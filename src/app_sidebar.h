@@ -467,6 +467,45 @@ public:
 	}
 };
 
+// A heading between groups of favourite searches: a rule, and the name of the group it starts, read as text where
+// the window is described. It is not a search, so it opens nothing, counts nothing and the keyboard passes over it;
+// one with no name is the rule alone.
+class sidebar_heading_element final :
+	public ui::text_element_base,
+	public std::enable_shared_from_this<sidebar_heading_element>
+{
+public:
+	explicit sidebar_heading_element(const std::string_view title) : text_element_base(title, flex_item::stretch)
+	{
+		_text_style = render::text_style::single_line;
+		update_measure_behavior();
+	}
+
+	const std::string& title() const { return text(); }
+
+	void render(render::draw_context& dc, const pointi element_offset) const override
+	{
+		const auto logical_bounds = bounds.offset(element_offset);
+		const auto line_height = core::round(1.1 * dc.scale_factor);
+		const auto rule_top = logical_bounds.top + (dc.padding2 - line_height) / 2;
+		dc.draw_rect({logical_bounds.left, rule_top, logical_bounds.right, rule_top + line_height},
+		             core::color(0x000000, dc.colors.alpha / 4.44f));
+
+		if (_text.empty()) return;
+
+		auto text_bounds = logical_bounds;
+		text_bounds.top += dc.padding2;
+		if (const auto& tl = text_layout(dc))
+			dc.draw_text(tl, text_bounds, core::color(dc.colors.foreground, dc.colors.alpha * 0.65f), {});
+	}
+
+	sizei measure(render::measure_context& mc, const int width_limit) const override
+	{
+		const auto rule = mc.padding2;
+		return {width_limit, _text.empty() ? rule : rule + mc.text_line_height(render::font_face::dialog)};
+	}
+};
+
 using search_item_ptr = std::shared_ptr<sidebar_element>;
 using drive_item_ptr = std::shared_ptr<sidebar_drive_element>;
 // Values only. The sidebar is rebuilt on a worker while the UI thread is still rendering the
@@ -492,9 +531,17 @@ class search_item_factory
 public:
 	struct sidebar_config_snapshot
 	{
-		settings_t::search_t search;
+		std::vector<favorite_search> favorite_searches;
 		settings_t::sidebar_t sidebar;
 		std::string favorite_tags;
+	};
+
+	// The favourite searches as the sidebar lists them: the rows, which are counted, and in order the elements that
+	// show them with the headings between them.
+	struct favorite_items
+	{
+		std::vector<search_item_ptr> rows;
+		std::vector<view_element_ptr> elements;
 	};
 
 	static std::vector<drive_item_ptr> create_drive_items(view_state& s, const platform::drives& drives)
@@ -509,34 +556,44 @@ public:
 		return results;
 	}
 
-	std::vector<search_item_ptr> create_search_items(view_state& s, const search_items_by_key_t& existing,
-	                                                 const sidebar_config_snapshot& config) const
+	// A favourite without a title or a search shows nothing, as it never has.
+	favorite_items create_search_items(view_state& s, const search_items_by_key_t& existing,
+	                                   const sidebar_config_snapshot& config) const
 	{
-		std::vector<search_item_ptr> results;
+		favorite_items results;
 
-		for (auto i = 0; i < config.search.count; i++)
+		for (const auto& favorite : config.favorite_searches)
 		{
-			auto&& title = config.search.title[i];
-			auto&& path = config.search.path[i];
-
-			if (!title.empty() && !path.empty())
+			if (favorite.heading)
 			{
-				auto search = df::search_t::parse(path);
-				auto item = create_or_find_item(s, existing, "s:"s + path);
+				results.elements.emplace_back(
+					std::make_shared<sidebar_heading_element>(tt.translate_text(favorite.title)));
+			}
+			else if (!favorite.title.empty() && !favorite.path.empty())
+			{
+				auto search = df::search_t::parse(favorite.path);
+				auto item = create_or_find_item(s, existing, "s:"s + favorite.path);
 
 				item->tooltip_icon = item->icon = search.has_selector() ? icon_index::folder : icon_index::search;
-				item->title_layout.text = tt.translate_text(title);
+				item->title_layout.text = tt.translate_text(favorite.title);
 				item->search = search;
 				item->calc_sum = [search](const view_state& s, const core::cancel_token& token)
 				{
 					return s.item_index.count_matches(search, token);
 				};
-				results.emplace_back(item);
+				results.rows.emplace_back(item);
+				results.elements.emplace_back(item);
 			}
 		}
 
-		results.emplace_back(
-			create_item(s, existing, "@duplicates"s, icon_index::compare, tt.duplicates, tt.duplicates_tooltip, 0));
+		// Duplicates is no favourite, so a rule keeps it out of the last group a heading started.
+		if (std::ranges::any_of(config.favorite_searches, &favorite_search::heading))
+			results.elements.emplace_back(std::make_shared<divider_element>());
+
+		const auto duplicates = create_item(s, existing, "@duplicates"s, icon_index::compare, tt.duplicates,
+		                                    tt.duplicates_tooltip, 0);
+		results.rows.emplace_back(duplicates);
+		results.elements.emplace_back(duplicates);
 
 		return results;
 	}
@@ -860,7 +917,7 @@ public:
 	{
 		if (event.type == view_element_event_type::invoke)
 		{
-			event.host->invoke(_faces ? commands::faces : commands::options);
+			_s.invoke(_faces ? commands::faces : commands::options);
 		}
 	}
 
@@ -871,11 +928,45 @@ public:
 	}
 };
 
-class sidebar_face_switch final : public view_element, public std::enable_shared_from_this<sidebar_face_switch>
+// docs/faces.md#94-the-sidebars-faces: while face search is off, its faces are one line - the switch that turns it
+// on, and the button that opens the Faces view at the line's end.
+class sidebar_face_switch final :
+	public view_element,
+	public std::enable_shared_from_this<sidebar_face_switch>,
+	public keyboard_parts_source
 {
 	view_state& _state;
+	mutable int _edge = render::measure_context::base_icon_cxy + render::measure_context::base_padding1;
+	mutable int _gap = render::measure_context::base_padding1;
+	mutable int _hover = -1;
+
+	// The switch and its words, then the button, a square no taller than the line.
+	std::vector<recti> parts(const recti r) const
+	{
+		const auto edge = std::min(_edge, r.height());
+		const auto top = r.top + (r.height() - edge) / 2;
+		const recti button(r.right - edge, top, r.right, top + edge);
+		return {recti(r.left, r.top, std::max(r.left, button.left - _gap), r.bottom), button};
+	}
+
+	int part_at(const pointi loc) const
+	{
+		const auto all = parts(bounds);
+		for (size_t i = 0; i < all.size(); ++i)
+			if (all[i].contains(loc)) return static_cast<int>(i);
+		return -1;
+	}
+
+	void act(const int part, const view_host_ptr& host) const
+	{
+		if (part == switch_part) turn_on_face_search(_state, host->owner());
+		else if (part == button_part) _state.invoke(commands::faces);
+	}
 
 public:
+	static constexpr int switch_part = 0;
+	static constexpr int button_part = 1;
+
 	explicit sidebar_face_switch(view_state& state) :
 		view_element(view_element_style::can_invoke | view_element_style::has_tooltip | flex_item::stretch),
 		_state(state)
@@ -884,7 +975,9 @@ public:
 
 	sizei measure(render::measure_context& mc, const int width) const override
 	{
-		const auto text_width = std::max(1, width - mc.icon_cxy * 3 / 2 - mc.padding2);
+		_edge = mc.icon_cxy + mc.padding1;
+		_gap = mc.padding1;
+		const auto text_width = std::max(1, width - mc.icon_cxy * 3 / 2 - mc.padding2 - _gap - _edge);
 		const auto text = mc.measure_text(tt.face_scan, render::font_face::dialog, render::text_style::multiline,
 		                                  text_width);
 		return {width, std::max(mc.icon_cxy, text.cy) + mc.padding1};
@@ -892,36 +985,81 @@ public:
 
 	void render(render::draw_context& dc, const pointi offset) const override
 	{
-		render_background(dc, offset);
-		const auto r = bounds.offset(offset);
+		// Only the part under the pointer lights, so pointing at the button does not seem to work the switch. The
+		// transparent background still records how far a repaint of the line reaches.
+		render_background(dc, offset, {});
+		const auto all = parts(bounds);
+		const auto area = all[switch_part].offset(offset);
+		const auto button = all[button_part].offset(offset);
+		if (_hover == switch_part) dc.draw_rounded_rect(area, calc_background_color(dc), dc.padding1);
+
 		const auto height = std::max(4, dc.icon_cxy * 3 / 4);
-		const auto top = r.top + (r.height() - height) / 2;
+		const auto top = area.top + (area.height() - height) / 2;
 		const auto clr = core::color(dc.colors.foreground, dc.colors.alpha);
-		const recti track(r.left, top, r.left + height * 2, top + height);
+		const recti track(area.left, top, area.left + height * 2, top + height);
 		dc.draw_rounded_rect(track, core::color(dc.colors.foreground, dc.colors.alpha * 0.3f), height / 2);
 		const recti thumb(track.left, top, track.left + height, top + height);
 		dc.fill_ellipse(thumb.inflate(-std::max(1, height / 5)), clr);
-		dc.draw_text(tt.face_scan, recti(track.right + dc.padding2, r.top, r.right, r.bottom),
+		dc.draw_text(tt.face_scan, recti(track.right + dc.padding2, area.top, area.right, area.bottom),
 		             render::font_face::dialog, render::text_style::multiline, clr, {});
+
+		dc.draw_rounded_rect(button,
+		                     core::color(dc.colors.foreground, dc.colors.alpha * (_hover == button_part ? 0.2f : 0.1f)),
+		                     dc.padding1);
+		xdraw_icon(dc, icon_index::album_artist, button, clr, {});
 	}
 
-	void tooltip(view_hover_element& hover, const pointi /*loc*/, const pointi offset) const override
+	void hover(interaction_context& ic) override
 	{
-		hover.elements->add(std::make_shared<text_element>(tt.face_scan));
-		hover.elements->add(std::make_shared<text_element>(tt.face_search_local));
-		hover.active_bounds = hover.window_bounds = bounds.offset(offset);
+		const auto part = ic.loc.x < 0 ? -1 : part_at(ic.loc - ic.element_offset);
+		if (part != _hover)
+		{
+			_hover = part;
+			ic.redraw = true;
+		}
+	}
+
+	void tooltip(view_hover_element& hover, const pointi loc, const pointi offset) const override
+	{
+		const auto part = part_at(loc - offset);
+		if (part < 0) return;
+
+		if (part == button_part)
+		{
+			hover.elements->add(std::make_shared<text_element>(tt.command_faces));
+			add_shortcut_hint(hover, _state.find_command(commands::faces));
+		}
+		else
+		{
+			hover.elements->add(std::make_shared<text_element>(tt.face_scan));
+			hover.elements->add(std::make_shared<text_element>(tt.face_search_local));
+		}
+
+		hover.active_bounds = hover.window_bounds = parts(bounds)[part].offset(offset);
 		hover.horizontal = true;
+	}
+
+	std::vector<recti> keyboard_parts() const override { return parts(bounds); }
+
+	bool press_keyboard_part(const int index, const view_host_ptr& host) override
+	{
+		act(index, host);
+		return true;
 	}
 
 	void dispatch_event(const view_element_event& event) override
 	{
-		if (event.type == view_element_event_type::invoke) turn_on_face_search(_state, event.host->owner());
+		if (event.type == view_element_event_type::invoke) act(_hover, event.host);
 	}
 
 	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc, const pointi offset,
 	                                             hit_test_context& ctx) override
 	{
-		return default_controller_from_location(*this, host, loc, offset, ctx);
+		const auto part = part_at(loc - offset);
+		if (part < 0) return nullptr;
+		const auto b = parts(bounds)[part].offset(offset);
+		ctx.confine(b);
+		return std::make_shared<clickable_controller>(host, shared_from_this(), offset, b);
 	}
 };
 
@@ -996,7 +1134,7 @@ private:
 	void act(const int part, const view_host_ptr& host) const
 	{
 		if (part < 0) return;
-		if (is_button(part)) host->invoke(commands::faces);
+		if (is_button(part)) _state.invoke(commands::faces);
 		else if (part < static_cast<int>(_sources.size()))
 			_state.open(host, df::search_t::parse(_sources[part].search), {});
 	}
@@ -1038,7 +1176,7 @@ public:
 			std::vector<tile> tiles(sources.size());
 			files ff;
 
-			for (size_t i = 0; i < sources.size() && !platform::is_closing; ++i)
+			for (size_t i = 0; i < sources.size() && !platform::is_closing(); ++i)
 			{
 				const auto& s = sources[i];
 				const auto item = state.item_index.find_item(s.path);
@@ -2224,36 +2362,41 @@ public:
 		return _tracking ? platform::cursor::hand_up : platform::cursor::hand_down;
 	}
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+	// Where the pointer was last seen over the calendar.
+	pointi last_loc() const { return _last_loc; }
+
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
-		view_controller::on_mouse_left_button_down(loc, keys);
+		if (e.button != platform::pointer_button::left) return;
+		view_controller::on_pointer_down(e);
 		_tracking = true;
 		_dragged = false;
 		_element->begin_pan();
 		_host->invalidate(ui::host_invalid::tooltip);
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
-		_last_loc = loc;
+		_last_loc = e.loc;
 		if (!_tracking)
 		{
-			update_hover(loc);
+			update_hover(e.loc);
 			return;
 		}
-		const auto delta = loc.x - _start_loc.x;
+		const auto delta = e.loc.x - _start_loc.x;
 		_dragged |= std::abs(delta) > 3;
 		if (_dragged && _element->pan_to(_element->_pan_origin - static_cast<double>(delta) / _element->_year_width))
 			invalidate();
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		if (!_tracking) return;
 		_tracking = false;
-		update_hover(loc);
+		update_hover(e.loc);
 		_host->invalidate(ui::host_invalid::tooltip);
-		if (!_dragged && _bounds.contains(loc)) _element->dispatch_event({view_element_event_type::invoke, _host});
+		if (!_dragged && _bounds.contains(e.loc)) _element->dispatch_event({view_element_event_type::invoke, _host});
 	}
 
 	bool escape() override
@@ -2362,9 +2505,12 @@ public:
 
 	bool set_expand_hovered(const bool hovered) { return std::exchange(_expand_hovered, hovered) != hovered; }
 
+	// The button in the corner pressed: Explore opens.
+	void expand() const { _state.invoke(commands::explore); }
+
 	bool press_keyboard_part(const int /*index*/, const view_host_ptr& /*host*/) override
 	{
-		_state.invoke(commands::explore);
+		expand();
 		return true;
 	}
 
@@ -2401,7 +2547,7 @@ private:
 
 		// A failed alloc still reports the requested extent, so the marker has to be abandoned before
 		// the loop below writes through the null it handed back. Leaving the key unset retries.
-		if (!surface->alloc(diameter, diameter, core::texture_format::ARGB)) return;
+		if (!surface->alloc(diameter, diameter, core::pixel_format::bgra8)) return;
 
 		const auto centre = (diameter - 1) / 2.0;
 		const auto radius = diameter / 2.0;
@@ -2689,7 +2835,7 @@ public:
 					}
 
 					auto surface = std::make_shared<core::surface>();
-					const auto pixels = surface->alloc(dims, core::texture_format::ARGB);
+					const auto pixels = surface->alloc(dims, core::pixel_format::bgra8);
 
 					if (!pixels)
 					{
@@ -2772,7 +2918,7 @@ private:
 			{
 				_globe_surface = std::make_shared<core::surface>();
 
-				if (!_globe_surface->alloc(extent, core::texture_format::ARGB))
+				if (!_globe_surface->alloc(extent, core::pixel_format::bgra8))
 				{
 					// A failed alloc still reports the requested extent, so the buffer has to be dropped
 					// rather than left to be recognised as the right size on the next frame.
@@ -3007,41 +3153,43 @@ public:
 		return _tracking ? platform::cursor::hand_up : platform::cursor::hand_down;
 	}
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
-		view_controller::on_mouse_left_button_down(loc, keys);
+		if (e.button != platform::pointer_button::left) return;
+		view_controller::on_pointer_down(e);
 		_tracking = true;
 		_turned = false;
 		_element->begin_drag();
-		update_hover(loc);
+		update_hover(e.loc);
 		_host->invalidate(ui::host_invalid::tooltip);
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
-		_last_loc = loc;
+		_last_loc = e.loc;
 
 		if (_tracking)
 		{
-			const auto drag = loc - _start_loc;
+			const auto drag = e.loc - _start_loc;
 			if (std::abs(drag.x) > 2 || std::abs(drag.y) > 2) _turned = true;
 			if (_element->drag_to(drag, _element_offset)) invalidate();
 			return;
 		}
 
-		update_hover(loc);
+		update_hover(e.loc);
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
-		_last_loc = loc;
+		if (e.button != platform::pointer_button::left) return;
+		_last_loc = e.loc;
 		const auto was_pressed = std::exchange(_tracking, false);
 		const auto was_turning = _turned;
-		update_hover(loc);
+		update_hover(e.loc);
 		_host->invalidate(ui::host_invalid::tooltip);
 
 		// docs/locations.md#map-and-globe: a drag is never read as a click.
-		if (should_invoke_globe_release(was_pressed, was_turning, _bounds.contains(loc)))
+		if (should_invoke_globe_release(was_pressed, was_turning, _bounds.contains(e.loc)))
 		{
 			const view_element_event click{view_element_event_type::click, _host};
 			const view_element_event invoke{view_element_event_type::invoke, _host};
@@ -3103,23 +3251,25 @@ public:
 
 	platform::cursor cursor() const override { return platform::cursor::link; }
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
-		_last_loc = loc;
-		set_hovered(_bounds.contains(loc));
+		_last_loc = e.loc;
+		set_hovered(_bounds.contains(e.loc));
 	}
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
-		view_controller::on_mouse_left_button_down(loc, keys);
+		if (e.button != platform::pointer_button::left) return;
+		view_controller::on_pointer_down(e);
 		_pressed = true;
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
-		const auto inside = _bounds.contains(loc);
+		if (e.button != platform::pointer_button::left) return;
+		const auto inside = _bounds.contains(e.loc);
 		set_hovered(inside);
-		if (std::exchange(_pressed, false) && inside) _host->invoke(commands::explore);
+		if (std::exchange(_pressed, false) && inside) _element->expand();
 	}
 
 	bool escape() override { return std::exchange(_pressed, false); }
@@ -3207,7 +3357,7 @@ public:
 			{
 				const auto logo_surface = std::make_shared<core::surface>();
 
-				if (logo_surface->alloc(logo_size, logo_size, core::texture_format::ARGB))
+				if (logo_surface->alloc(logo_size, logo_size, core::pixel_format::bgra8))
 				{
 					fill_app_logo(*logo_surface);
 					_logo_tex = t;
@@ -3280,9 +3430,9 @@ public:
 		const auto changed = logo_plasma._hover != value;
 		logo_plasma._hover = value;
 
-		const auto previous = _bg_color;
+		const auto previous = background_color;
 		set_style_bit(view_element_style::hover, value);
-		_bg_color = previous;
+		background_color = previous;
 		cancel_background_animation();
 		if (!changed) return false;
 
@@ -3291,25 +3441,25 @@ public:
 			_logo_background_target = view_handle_color(false, true, false, true, true,
 			                                            core::color(ui::style::colors.toolbar_background));
 
-			if (core::is_alpha_zero(_bg_color.a))
+			if (core::is_alpha_zero(background_color.a))
 			{
-				_bg_color.r = _logo_background_target.r;
-				_bg_color.g = _logo_background_target.g;
-				_bg_color.b = _logo_background_target.b;
+				background_color.r = _logo_background_target.r;
+				background_color.g = _logo_background_target.g;
+				background_color.b = _logo_background_target.b;
 			}
 		}
 		else
 		{
-			_logo_background_target = _bg_color;
+			_logo_background_target = background_color;
 			_logo_background_target.a = 0.0f;
 		}
 
 		return true;
 	}
 
-	bool step_background() { return ui::step_color_alpha(_bg_color, _logo_background_target); }
+	bool step_background() { return ui::step_color_alpha(background_color, _logo_background_target); }
 
-	bool step_background_if_animations_disabled() { return render::animations_enabled ? false : step_background(); }
+	bool step_background_if_animations_disabled() { return render::animations_enabled() ? false : step_background(); }
 
 	void free_graphics_resources() const
 	{
@@ -3392,7 +3542,7 @@ public:
 		fs.can_focus = true;
 		fs.colors = {ui::style::colors.sidebar_background, ui::style::colors.view_text,
 		             ui::style::colors.view_selected_background};
-		fs.timer_milliseconds = 1000 / 15;
+		fs.timer = std::chrono::milliseconds{1000 / 15};
 		_frame = owner->create_frame(weak_from_this(), fs);
 		_owner = owner;
 	}
@@ -3452,7 +3602,8 @@ public:
 		if (setting.sidebar.show_history) _elements.emplace_back(_history_chart);
 		if (_show_face_switch) _elements.emplace_back(_face_switch);
 		if (_show_face_indexing_control) _elements.emplace_back(_face_indexing);
-		_elements.emplace_back(_face_row);
+		// While face search is off, the switch's line holds the Faces button the row would hold alone.
+		if (!_show_face_switch) _elements.emplace_back(_face_row);
 
 		_elements.insert(_elements.end(), _item_elements.begin(), _item_elements.end());
 	}
@@ -3507,7 +3658,7 @@ public:
 
 		search_items_by_key_t existing;
 		const auto request_id = ++_structural_request_id;
-		const search_item_factory::sidebar_config_snapshot config{setting.search, setting.sidebar,
+		const search_item_factory::sidebar_config_snapshot config{setting.favorite_searches, setting.sidebar,
 		                                                          setting.favorite_tags};
 
 		for (const auto& i : _items)
@@ -3545,8 +3696,12 @@ public:
 
 			if (config.sidebar.show_favorite_searches)
 			{
-				add_elements(
-					search_item_factory::count_rows(s, counter, f.create_search_items(s, existing, config), false));
+				// The first section, so nothing stands before it; its headings stand between its rows.
+				auto favorites = f.create_search_items(s, existing, config);
+				favorites.rows = search_item_factory::count_rows(s, counter, std::move(favorites.rows), false);
+				added_elements.insert(favorites.rows.begin(), favorites.rows.end());
+				items.insert(items.end(), favorites.rows.begin(), favorites.rows.end());
+				item_elements.insert(item_elements.end(), favorites.elements.begin(), favorites.elements.end());
 			}
 
 			if (config.sidebar.show_drives)
@@ -3599,35 +3754,26 @@ public:
 
 			item_elements.emplace_back(std::make_shared<divider_element>());
 
-			const auto tag_show_text = config.sidebar.show_favorite_tags_only ? tt.command_all_tags
-			                                                                  : tt.command_favorite_tags;
-
-			auto tags_element = std::make_shared<link_element>(tag_show_text, commands::view_favorite_tags,
-			                                                   render::font_face::dialog,
-			                                                   render::text_style::multiline_center, flex_item::center);
-
-			auto customise_element = std::make_shared<link_element>(tt.command_customise, commands::options_sidebar,
-			                                                        render::font_face::dialog,
-			                                                        render::text_style::multiline_center,
-			                                                        flex_item::center);
-			auto favorite_tags_element = std::make_shared<link_element>(tt.customise_tags_title,
-			                                                            commands::favorite_tags,
-			                                                            render::font_face::dialog,
-			                                                            render::text_style::multiline_center,
-			                                                            flex_item::center);
-
-			item_elements.emplace_back(tags_element);
-			item_elements.emplace_back(favorite_tags_element);
-			item_elements.emplace_back(customise_element);
-
-			s.queue_ui(
-				[t, items = std::move(items), drives = std::move(drives), item_elements = std::move(item_elements),
-			     top_people = std::move(top_people), request_id]() mutable
+			s.queue_ui([t, items = std::move(items), drives = std::move(drives),
+			            item_elements = std::move(item_elements), top_people = std::move(top_people), request_id,
+			            favorite_tags_only = config.sidebar.show_favorite_tags_only]() mutable
 			{
 				if (!should_publish_sidebar_structural_request(t->_structural_request_id, request_id))
 				{
 					return;
 				}
+
+				// The links run the window's commands, which are the UI thread's to look up.
+				const auto link = [&t](const std::string_view text, const commands id)
+				{
+					return std::make_shared<link_element>(text, t->_state.find_command(id), render::font_face::dialog,
+					                                      render::text_style::multiline_center, flex_item::center);
+				};
+
+				item_elements.emplace_back(link(favorite_tags_only ? tt.command_all_tags : tt.command_favorite_tags,
+				                                commands::view_favorite_tags));
+				item_elements.emplace_back(link(tt.customise_tags_title, commands::favorite_tags));
+				item_elements.emplace_back(link(tt.command_customise, commands::options_sidebar));
 				t->update_content(std::move(items), std::move(drives), std::move(item_elements), std::move(top_people));
 			});
 		});
@@ -3908,9 +4054,9 @@ public:
 		return nullptr;
 	}
 
-	// What can be done with the row under a point, for the menu a right-click there opens: open it, as a click does,
-	// and for a row that is one folder, or a drive, show it in the file browser, copy its path or show its
-	// properties. None for anything but a row.
+	// What can be done with the row under a point, for the menu a right-click there opens: open it, as a click does;
+	// for a row that is one folder, or a drive, review its faces, show it in the file browser, copy its path or show
+	// its properties; and for a tag's row, rename the tag or take it off everywhere it is. None for anything but a row.
 	std::vector<ui::command_ptr> row_commands(const pointi loc)
 	{
 		const auto offset = -_scroller.scroll_offset();
@@ -3922,6 +4068,9 @@ public:
 
 			std::function<void()> open;
 			core::folder_path folder;
+			// docs/design.md#a-tag-everywhere: a tag's row, and how many items its count says hold the tag, while known.
+			std::string tag;
+			std::optional<uint64_t> tag_count;
 
 			if (const auto row = std::dynamic_pointer_cast<sidebar_element>(e))
 			{
@@ -3930,6 +4079,12 @@ public:
 					s.open(host, search, {});
 				};
 				if (row->search.selectors().size() == 1) folder = row->search.selectors().front().folder();
+
+				if (row->key.starts_with("t:"))
+				{
+					tag = row->key.substr(2);
+					if (row->summary_known) tag_count = row->summary.total_items().count;
+				}
 			}
 			else if (const auto drive = std::dynamic_pointer_cast<sidebar_drive_element>(e))
 			{
@@ -3958,12 +4113,29 @@ public:
 
 			if (!folder.is_empty())
 			{
+				// docs/faces.md#96-a-folders-faces: Faces, with Unknown limited to the folder and its subfolders.
+				result.emplace_back(make_review_faces_command(_state, folder));
 				add(icon_index::none, tt.command_show_in_file_browser,
 				    [folder] { platform::show_in_file_browser(folder); });
 				add(icon_index::edit_copy, tt.command_edit_copy_item_path,
 				    [folder] { platform::set_clipboard(folder.text()); });
 				add(icon_index::document_information, tt.command_file_properties,
 				    [folder] { platform::show_file_properties({}, {folder}); });
+			}
+
+			// Each opens Tags on the items holding the tag across the collection, listing what it changes before
+			// anything is written. A tag no item holds - a favourite not yet used - has nothing to change.
+			if (!tag.empty() && tag_count.value_or(1) > 0)
+			{
+				add(icon_index::rename, tt.tag_rename_everywhere,
+				    [&s = _state, tag] { s._events.open_tag_review(tag, true); });
+
+				if (tag_count)
+				{
+					add(icon_index::remove2,
+					    format_plural_text(tt.tag_remove_from_fmt, static_cast<int64_t>(*tag_count)),
+					    [&s = _state, tag] { s._events.open_tag_review(tag, false); });
+				}
 			}
 
 			return result;
@@ -3986,17 +4158,14 @@ public:
 		return false;
 	}
 
-	void on_mouse_wheel(const pointi loc, const int delta, const platform::key_state /*keys*/,
-	                    bool& was_handled) override
+	bool on_wheel(const platform::wheel_event& e) override
 	{
-		if (element_wheel(loc, delta))
-		{
-			was_handled = true;
-			return;
-		}
-		_scroller.offset(shared_from_this(), 0, -(delta / 2));
-		was_handled = _scroller.can_scroll();
-		update_controller(loc);
+		if (e.axis != platform::wheel_axis::vertical) return false;
+		if (element_wheel(e.loc, e.delta)) return true;
+		_scroller.offset(shared_from_this(), 0, -(e.delta / 2));
+		const auto handled = _scroller.can_scroll();
+		update_controller(e.loc);
+		return handled;
 	}
 
 	void layout() const
@@ -4113,10 +4282,6 @@ public:
 	const ui::frame_ptr owner() override { return _owner; }
 
 	void controller_changed() override { _state.invalidate_view(view_invalid::tooltip); }
-
-	void invoke(const commands cmd) override { _state.invoke(cmd); }
-
-	bool is_command_checked(const commands cmd) override { return _state.is_command_checked(cmd); }
 
 	// bounds are this frame's; the menu opens where they are on the screen, as the view frame's do.
 	void track_menu(const recti bounds, const std::vector<ui::command_ptr>& commands) override

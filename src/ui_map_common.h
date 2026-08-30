@@ -619,6 +619,8 @@ private:
 	bool _clusters_dirty = false;
 	sizei _cluster_extent;
 	size_t _last_cluster_work = 0;
+	// The crosshair marks a coordinate a map will write. A map that writes none at its centre leaves it out.
+	bool _crosshair = true;
 
 public:
 	map_engine(async_strategy& async, std::function<void()> invalidate) :
@@ -633,6 +635,11 @@ public:
 
 	const gps_coordinate& location() const { return _location; }
 	int zoom_level() const { return _zoom; }
+
+	void show_crosshair(const bool show)
+	{
+		if (std::exchange(_crosshair, show) != show) _invalidate();
+	}
 
 	void set_location(const gps_coordinate& loc, const recti& bounds)
 	{
@@ -713,7 +720,7 @@ public:
 
 		update_clusters_if_needed(extent);
 		render_markers(dc, extent);
-		render_crosshair(dc, extent);
+		if (_crosshair) render_crosshair(dc, extent);
 		render_attribution(dc, extent);
 	}
 

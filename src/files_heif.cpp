@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -55,14 +55,14 @@ const char* heif_hevc_decoder_id()
 
 namespace
 {
-	core::texture_format texture_format_of(const libfiles::pixel_format format)
+	core::pixel_format surface_format_of(const libfiles::pixel_format format)
 	{
 		switch (format)
 		{
-		case libfiles::pixel_format::bgra8: return core::texture_format::ARGB;
-		case libfiles::pixel_format::rgbx16: return core::texture_format::RGBX16;
-		case libfiles::pixel_format::rgba16: return core::texture_format::RGBA16;
-		default: return core::texture_format::RGB;
+		case libfiles::pixel_format::bgra8: return core::pixel_format::bgra8;
+		case libfiles::pixel_format::rgbx16: return core::pixel_format::rgbx16;
+		case libfiles::pixel_format::rgba16: return core::pixel_format::rgba16;
+		default: return core::pixel_format::bgrx8;
 		}
 	}
 
@@ -87,7 +87,7 @@ namespace
 		bool accept(const libfiles::frame_info& declared) override
 		{
 			const sizei dimensions{static_cast<int>(declared.source_width), static_cast<int>(declared.source_height)};
-			const auto format = texture_format_of(declared.format);
+			const auto format = surface_format_of(declared.format);
 
 			if (core::is_wide(format) && files::exceeds_decode_budget(dimensions, core::bytes_per_pixel(format)))
 			{
@@ -102,7 +102,7 @@ namespace
 		{
 			auto s = std::make_shared<core::surface>();
 			auto* const pixels = s->alloc(static_cast<int>(frame.width), static_cast<int>(frame.height),
-			                              texture_format_of(frame.format));
+			                              surface_format_of(frame.format));
 			if (!pixels) return {};
 			surface = std::move(s);
 			return {pixels, surface->stride()};
@@ -225,7 +225,7 @@ std::optional<gain_map_surface> load_heif_gain_map(read_stream& s, const bool pr
 		{
 			auto map = std::make_shared<core::surface>();
 			auto* const pixels = map->alloc(static_cast<int>(frame.width), static_cast<int>(frame.height),
-			                                core::texture_format::RGB);
+			                                core::pixel_format::bgrx8);
 			if (!pixels) return {};
 			surface = std::move(map);
 			return {pixels, surface->stride()};
@@ -268,28 +268,17 @@ const char* heif_primary_decoder_id(read_stream& s)
 // Packed pixels, a byte a channel or sixteen, as save_jxl takes them: a planar surface - a video frame - is converted
 // to packed by its caller first. Sixteen bits are written as the bits the parameters ask for, an HDR picture's signal
 // with its description, and a gain map beside the picture as ISO 21496-1 has one in a HEIF.
-core::image_ptr save_avif(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
-                          const file_encode_params& params, const std::optional<core::orientation> orientation)
+df::image_ptr save_avif(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
+                        const file_encode_params& params, const std::optional<core::orientation> orientation)
 {
 	if (!is_valid(surface_in)) return {};
 
 	const auto dimensions = surface_in->dimensions();
 	const auto turn = orientation.value_or(surface_in->orientation());
 
-	libfiles::image_view view;
-	view.pixels = surface_in->pixels();
-	view.stride = surface_in->stride();
-	view.width = static_cast<uint32_t>(dimensions.cx);
-	view.height = static_cast<uint32_t>(dimensions.cy);
-
-	switch (surface_in->format())
-	{
-	case core::texture_format::RGB: view.format = libfiles::pixel_format::bgrx8; break;
-	case core::texture_format::ARGB: view.format = libfiles::pixel_format::bgra8; break;
-	case core::texture_format::RGBX16: view.format = libfiles::pixel_format::rgbx16; break;
-	case core::texture_format::RGBA16: view.format = libfiles::pixel_format::rgba16; break;
-	default: return {};
-	}
+	auto view = libfiles_view(*surface_in);
+	if (!view) return {};
+	view->orientation = static_cast<uint16_t>(turn);
 
 	libfiles::avif_options options;
 	options.lossless = params.avif_lossless;
@@ -298,19 +287,22 @@ core::image_ptr save_avif(const core::const_surface_ptr& surface_in, const libfi
 
 	if (params.gain_map && is_valid(params.gain_map->pixels) && core::is_packed(params.gain_map->pixels->format()))
 	{
-		const auto& map = *params.gain_map->pixels;
-		options.gain_map = libfiles::gain_map_image{{map.pixels(), map.stride(), map.width(), map.height(),
-		                                             libfiles::pixel_format::bgrx8},
+		options.gain_map = libfiles::gain_map_image{libfiles_view(*params.gain_map->pixels,
+		                                                          libfiles::pixel_format::bgrx8),
 		                                            params.gain_map->metadata};
 	}
 
 	libfiles::embedded_metadata embedded(metadata);
 	embedded.hdr = params.hdr;
 
-	auto encoded = libfiles::encode_avif(view, static_cast<uint16_t>(turn), embedded, options);
-	for (const auto& note : encoded.notes) core::log(__FUNCTION__, note);
-	if (encoded.data.empty()) return {};
+	auto encoded = libfiles::encode_avif(*view, embedded, options);
 
-	return std::make_shared<core::image>(core::blob(std::move(encoded.data)), dimensions, core::image_format::AVIF,
-	                                     turn);
+	if (!encoded)
+	{
+		core::log(__FUNCTION__, encoded.message());
+		return {};
+	}
+
+	for (const auto& note : encoded->notes) core::log(__FUNCTION__, note);
+	return std::make_shared<df::image>(core::blob(std::move(encoded->data)), dimensions, df::image_format::AVIF, turn);
 }

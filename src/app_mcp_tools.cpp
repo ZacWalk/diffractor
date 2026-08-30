@@ -5,16 +5,16 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: The agent tools over the engine and the library (app_mcp.h): Movie projects checked and rendered, the
-// developer's tools - the test suite, the translations, the documentation and the duplicate report - and the
-// library's search, its items, and places for those taken without one from those taken nearest them in time. Long work
-// runs on the agent's own thread in a session, or here and now when -tool: calls it; the test suite and the
-// translations run in a copy of the program, whose output they report.
+// Purpose: The agent tools over the engine and the library (app_mcp.h): Movie projects checked and rendered, a folder
+// imported as Import would import it, the developer's tools - the test suite, the translations, the documentation and
+// the duplicate report - and the library's search, its items, and places for those taken without one from those taken
+// nearest them in time. Long work runs on the agent's own thread in a session, or here and now when -tool: calls it; the
+// test suite and the translations run in a copy of the program, whose output they report.
 
 #include "pch.h"
 
 #include "app_mcp.h"
-#include "app_mcp_json.h"
+#include "app_import_batch.h"
 #include "app_movie_batch.h"
 #include "app_dup_report.h"
 #include "model_db.h"
@@ -44,7 +44,8 @@ namespace
 
 	// In a session, work runs on the agent's thread as the call's job, which keeps what it prints; called once from
 	// the command line, it runs here, printing to stderr.
-	void run_work(mcp_host& host, const core::mcp::call_ptr& call, const std::string_view tool, work_fn work)
+	void run_work(ui::agent_host& host, app_frame& app, const core::mcp::call_ptr& call, const std::string_view tool,
+	              work_fn work)
 	{
 		if (host.is_console())
 		{
@@ -57,7 +58,7 @@ namespace
 		job->on_cancel([cancelled] { *cancelled = true; });
 		job->progress(-1.0, "waiting for the agent's thread");
 
-		host.app().queue_async(async_queue::agent, [job, cancelled, work = std::move(work)]
+		app.queue_async(async_queue::agent, [job, cancelled, work = std::move(work)]
 		{
 			const print_fn print = [&job](const std::string_view line)
 			{
@@ -71,7 +72,7 @@ namespace
 			job->complete(work(print, progress, core::cancel_token(*cancelled)));
 		});
 
-		host.wait(call, job, mcp_host::wait_seconds(*call), false);
+		host.wait(call, job, ui::agent_host::wait_seconds(*call), false);
 	}
 
 	///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -97,10 +98,10 @@ namespace
 		                   report.projects.size() == 1 ? "" : "s", counts);
 	}
 
-	void run_movie(mcp_host& host, const core::mcp::call_ptr& call, const std::string_view tool,
+	void run_movie(ui::agent_host& host, app_frame& app, const core::mcp::call_ptr& call, const std::string_view tool,
 	               movie_batch_options options)
 	{
-		run_work(host, call, tool,
+		run_work(host, app, call, tool,
 		         [tool = std::string(tool), options = std::move(options)](const print_fn& print,
 		                                                                  const progress_fn& progress,
 		                                                                  const core::cancel_token& cancel)
@@ -113,15 +114,15 @@ namespace
 				printed += '\n';
 			}, cancel, progress);
 
-			return structured_result(std::format("{}\n\n{}", movie_summary(tool, report), printed),
-			                         format_movie_batch_report(report), !report.succeeded);
+			return core::mcp::structured_result(std::format("{}\n\n{}", movie_summary(tool, report), printed),
+			                                    format_movie_batch_report(report), !report.succeeded);
 		});
 	}
 
 	constexpr std::string_view wait_property =
 		R"("wait_s":{"type":"number","minimum":0,"maximum":600,"description":"How long to wait for the answer before replying with a job to wait on; 50 by default."})";
 
-	void add_movie_check(mcp_host& host)
+	void add_movie_check(ui::agent_host& host, app_frame& app)
 	{
 		core::mcp::tool t;
 		t.name = "movie_check";
@@ -135,18 +136,18 @@ namespace
 			wait_property);
 		t.annotations.read_only = true;
 		t.annotations.idempotent = true;
-		t.handler = [&host](const core::mcp::call_ptr& call)
+		t.handler = [&host, &app](const core::mcp::call_ptr& call)
 		{
 			movie_batch_options options;
 			options.projects = call->text("projects");
 			options.skip_missing = call->flag("skip_missing", false);
 			options.mode = movie_batch_mode::check;
-			run_movie(host, call, "movie_check", std::move(options));
+			run_movie(host, app, call, "movie_check", std::move(options));
 		};
-		host.add(std::move(t), tool_tier::read, false);
+		host.add(std::move(t), ui::agent_tier::read, false);
 	}
 
-	void add_movie_render(mcp_host& host)
+	void add_movie_render(ui::agent_host& host, app_frame& app)
 	{
 		core::mcp::tool t;
 		t.name = "movie_render";
@@ -160,7 +161,7 @@ namespace
 			R"({{"type":"object","properties":{{"projects":{{"type":"string","description":"The full path of a .dfv project, or of a folder of them"}},"output":{{"type":"string","description":"The full path of the folder the movies go to"}},"overwrite":{{"type":"boolean"}},"skip_missing":{{"type":"boolean","description":"Leave out clips whose source cannot be used, rather than refusing the project"}},{}}},"required":["projects"],"additionalProperties":false}})",
 			wait_property);
 		t.annotations.destructive = true;
-		t.handler = [&host](const core::mcp::call_ptr& call)
+		t.handler = [&host, &app](const core::mcp::call_ptr& call)
 		{
 			movie_batch_options options;
 			options.projects = call->text("projects");
@@ -168,9 +169,75 @@ namespace
 			options.overwrite = call->flag("overwrite", false);
 			options.skip_missing = call->flag("skip_missing", false);
 			options.mode = movie_batch_mode::render;
-			run_movie(host, call, "movie_render", std::move(options));
+			run_movie(host, app, call, "movie_render", std::move(options));
 		};
-		host.add(std::move(t), tool_tier::write, false);
+		host.add(std::move(t), ui::agent_tier::write, false);
+	}
+
+	///////////////////////////////////////////////////////////////////////////////////////////////////
+	// Import
+	///////////////////////////////////////////////////////////////////////////////////////////////////
+
+	void add_import_files(ui::agent_host& host, app_frame& app)
+	{
+		core::mcp::tool t;
+		t.name = "import_files";
+		t.title = "Import a folder";
+		t.description =
+			"Imports the files a folder holds - a camera's card, a phone's synced folder, downloads - as the Import "
+			"view's Analyze and Run would, without the window: into Import's destination and folder structure, named "
+			"and dated as Import makes them, unless destination, structure, move or collision say otherwise. Copies "
+			"only what no import, the window's or this tool's, has taken before, so it can run on a schedule; and "
+			"nothing where Import would ask first: a file it would replace, or a name Block run finds taken. Answers "
+			"with how many files were imported and into which folders, how many were left as imported before or as "
+			"at the destination already, and each file that failed or folder it could not list, with why.";
+		t.input_schema = std::format(
+			R"({{"type":"object","properties":{{"source":{{"type":"string","description":"The full path of the folder to import from, with its subfolders"}},"destination":{{"type":"string","description":"The full path of the folder to import into; Import's by default"}},"structure":{{"type":"string","description":"The folders made under it from each file's metadata, as Import's folder structure names them: {{year}}\\{{created}}; Import's by default"}},"move":{{"type":"boolean","description":"Move the files rather than copy them; as Import's Move source items by default"}},"collision":{{"type":"string","enum":["skip","auto_rename","replace","block_run"],"description":"What happens to a file whose name the destination has taken; as Import's by default"}},{}}},"required":["source"],"additionalProperties":false}})",
+			wait_property);
+		t.annotations.destructive = true;
+		t.annotations.idempotent = true;
+		t.handler = [&host, &app](const core::mcp::call_ptr& call)
+		{
+			// A single call from the command line starts nothing a window does: it reads Import's settings, and the
+			// language a folder's name is made in, as the window would.
+			if (host.is_console())
+			{
+				load_file_types();
+				setting.read();
+				load_setting_language();
+			}
+
+			import_batch_options options;
+			options.import = make_import_options();
+			options.source = call->text("source");
+			options.destination = call->text("destination");
+			options.structure = call->text("structure");
+			if (call->has("move")) options.move = call->flag("move", false);
+			if (call->has("collision")) options.collision = collision_policy_named(call->text("collision"));
+			options.history = core::file_path(app_cache_folder(), index_database_name, ".db");
+			const auto console = host.is_console();
+
+			run_work(host, app, call, "import_files",
+			         [&app, options = std::move(options), console](const print_fn& print, const progress_fn& progress,
+			                                                       const core::cancel_token& cancel)
+			{
+				const auto report = run_import_batch(app._item_index, options, print, cancel, progress);
+
+				// What arrived is among the session's recent changes, as what the window's Import brings in is.
+				if (!console && !report.created.empty())
+				{
+					app.queue_ui([&app, created = report.created, moved = report.moved]() mutable
+					{
+						app._state.move_changed(moved);
+						app._state.record_change(icon_index::import, tt.command_import.sv(), std::move(created));
+					});
+				}
+
+				return core::mcp::structured_result(describe_import_batch(report), format_import_batch_report(report),
+				                                    !report.succeeded);
+			});
+		};
+		host.add(std::move(t), ui::agent_tier::write, false);
 	}
 
 	///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -179,7 +246,7 @@ namespace
 
 	// The test runner's report: a line a test, "  PASS  <name> (<n>ms)" or "  FAIL  <name> (<n>ms)" with why on the
 	// lines indented beneath, then "Results: <p> passed, <f> failed, <t> total".
-	core::mcp::tool_result test_report(const int exit_code, const std::string& out, const agent_job& job)
+	core::mcp::tool_result test_report(const int exit_code, const std::string& out, const ui::agent_job& job)
 	{
 		struct failure
 		{
@@ -221,9 +288,9 @@ namespace
 				const auto parts = core::split(text.substr(9), false, [](const char c) { return c == ','; });
 				if (parts.size() >= 3)
 				{
-					passed = parse_int(core::trim(parts[0]));
-					failed = parse_int(core::trim(parts[1]));
-					total = parse_int(core::trim(parts[2]));
+					passed = core::to_int(core::trim(parts[0]));
+					failed = core::to_int(core::trim(parts[1]));
+					total = core::to_int(core::trim(parts[2]));
 				}
 			}
 		}
@@ -235,7 +302,7 @@ namespace
 			                job.recent_output(40) + out.substr(out.size() > 4000 ? out.size() - 4000 : 0)));
 		}
 
-		json_writer json;
+		core::json::writer json;
 		json.object().integer("passed", passed).integer("failed", failed).integer("total", total);
 		json.integer("exit_code", exit_code).number("seconds", job.seconds());
 		json.key("failures").array();
@@ -244,10 +311,10 @@ namespace
 
 		auto text = std::format("{} passed, {} failed, {} total, in {:.0f} s", passed, failed, total, job.seconds());
 		for (const auto& f : failures) text += std::format("\n\nFAIL {}\n{}", f.test, f.message);
-		return structured_result(std::move(text), json.str(), failed > 0 || exit_code != 0);
+		return core::mcp::structured_result(std::move(text), json.str(), failed > 0 || exit_code != 0);
 	}
 
-	void add_run_tests(mcp_host& host)
+	void add_run_tests(ui::agent_host& host)
 	{
 		core::mcp::tool t;
 		t.name = "run_tests";
@@ -262,12 +329,28 @@ namespace
 		t.handler = [&host](const core::mcp::call_ptr& call)
 		{
 			const auto filter = call->text("filter", "*");
-			host.run_child(call, "run_tests", {std::format("-test:{}", filter)}, test_report);
+			// How many tests the run says it runs, and how many it has reported.
+			const auto tests = std::make_shared<std::pair<int, int>>(0, 0);
+
+			host.run_child(call, "run_tests", {std::format("-test:{}", filter)}, test_report,
+			               [tests](const std::string_view line, ui::agent_job& job)
+			{
+				if (line.starts_with("Running ") && line.ends_with(" tests..."))
+				{
+					tests->first = core::to_int(line.substr(8));
+				}
+				else if ((line.starts_with("  PASS") || line.starts_with("  FAIL")) && tests->first > 0)
+				{
+					++tests->second;
+					job.progress(static_cast<double>(tests->second) / tests->first,
+					             std::format("{} of {} tests", tests->second, tests->first));
+				}
+			});
 		};
-		host.add(std::move(t), tool_tier::dev, false);
+		host.add(std::move(t), ui::agent_tier::dev, false);
 	}
 
-	void add_validate_translations(mcp_host& host)
+	void add_validate_translations(ui::agent_host& host)
 	{
 		core::mcp::tool t;
 		t.name = "validate_translations";
@@ -281,18 +364,18 @@ namespace
 		t.handler = [&host](const core::mcp::call_ptr& call)
 		{
 			host.run_child(call, "validate_translations", {"-validate-po"},
-			               [](const int exit_code, const std::string& out, const agent_job&)
+			               [](const int exit_code, const std::string& out, const ui::agent_job&)
 			{
-				json_writer json;
+				core::json::writer json;
 				json.object().boolean("ok", exit_code == 0).integer("exit_code", exit_code).end_object();
-				return structured_result(out.empty() ? std::format("Ended with code {}", exit_code) : out, json.str(),
-				                         exit_code != 0);
+				return core::mcp::structured_result(out.empty() ? std::format("Ended with code {}", exit_code) : out,
+				                                    json.str(), exit_code != 0);
 			});
 		};
-		host.add(std::move(t), tool_tier::dev, false);
+		host.add(std::move(t), ui::agent_tier::dev, false);
 	}
 
-	void add_generate_docs(mcp_host& host)
+	void add_generate_docs(ui::agent_host& host, app_frame& app)
 	{
 		core::mcp::tool t;
 		t.name = "generate_docs";
@@ -302,9 +385,9 @@ namespace
 		t.input_schema = std::format(
 			R"({{"type":"object","properties":{{"folder":{{"type":"string","description":"The full path of the folder to write to"}},{}}},"additionalProperties":false}})",
 			wait_property);
-		t.handler = [&host](const core::mcp::call_ptr& call)
+		t.handler = [&host, &app](const core::mcp::call_ptr& call)
 		{
-			run_work(host, call, "generate_docs",
+			run_work(host, app, call, "generate_docs",
 			         [folder = call->text("folder")](const print_fn& print, const progress_fn&,
 			                                         const core::cancel_token&)
 			{
@@ -318,10 +401,10 @@ namespace
 				return code == 0 ? core::mcp::tool_result::text(printed) : core::mcp::tool_result::error(printed);
 			});
 		};
-		host.add(std::move(t), tool_tier::dev, false);
+		host.add(std::move(t), ui::agent_tier::dev, false);
 	}
 
-	void add_duplicate_report(mcp_host& host)
+	void add_duplicate_report(ui::agent_host& host, app_frame& app)
 	{
 		core::mcp::tool t;
 		t.name = "duplicate_report";
@@ -333,9 +416,9 @@ namespace
 			R"({{"type":"object","properties":{{"folder":{{"type":"string","description":"The full path of the library folder"}},"output":{{"type":"string","description":"The full path of a file to write the report to"}},{}}},"required":["folder"],"additionalProperties":false}})",
 			wait_property);
 		t.annotations.read_only = true;
-		t.handler = [&host](const core::mcp::call_ptr& call)
+		t.handler = [&host, &app](const core::mcp::call_ptr& call)
 		{
-			run_work(host, call, "duplicate_report",
+			run_work(host, app, call, "duplicate_report",
 			         [folder = call->text("folder"), output = call->text("output")](const print_fn& print,
 			                                                                        const progress_fn&,
 			                                                                        const core::cancel_token&)
@@ -350,7 +433,7 @@ namespace
 				return code == 0 ? core::mcp::tool_result::text(printed) : core::mcp::tool_result::error(printed);
 			});
 		};
-		host.add(std::move(t), tool_tier::dev, false);
+		host.add(std::move(t), ui::agent_tier::dev, false);
 	}
 
 	///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -375,18 +458,18 @@ namespace
 		return text;
 	}
 
-	void write_date(json_writer& json, const std::string_view key, const core::date_t date)
+	void write_date(core::json::writer& json, const std::string_view key, const core::date_t date)
 	{
 		if (date.is_valid()) json.text(key, date.to_xmp_date());
 	}
 
-	void write_text(json_writer& json, const std::string_view key, const core::cached value)
+	void write_text(core::json::writer& json, const std::string_view key, const core::cached value)
 	{
 		if (!value.is_empty()) json.text(key, value.sv());
 	}
 
 	// What the metadata says, leaving out what it does not.
-	void write_metadata(json_writer& json, const prop::item_metadata& md)
+	void write_metadata(core::json::writer& json, const prop::item_metadata& md)
 	{
 		json.key("metadata").object();
 		write_text(json, "title", md.title);
@@ -467,7 +550,7 @@ namespace
 	}
 
 	// One file the index holds: its kind, size and dates, the copies of it, and its metadata where asked.
-	void write_file(json_writer& json, const core::file_path path, const df::index_file_item& file,
+	void write_file(core::json::writer& json, const core::file_path path, const df::index_file_item& file,
 	                const bool with_metadata)
 	{
 		json.text("path", path.str()).text("kind", "file");
@@ -550,7 +633,7 @@ namespace
 		const auto first = std::min(offset, total);
 		const auto last = std::min(total, first + limit);
 
-		json_writer json;
+		core::json::writer json;
 		json.object().text("query", query).text("search", search.text());
 		json.integer("total", static_cast<int64_t>(total)).integer("offset", static_cast<int64_t>(first));
 		json.boolean("complete", complete).boolean("more", last < total).boolean("index_busy", index_busy);
@@ -598,10 +681,10 @@ namespace
 
 		json.end_array().end_object();
 		if (last < total) text += std::format("\n... {} more: offset {} reads on", total - last, last);
-		return structured_result(std::move(text), json.str());
+		return core::mcp::structured_result(std::move(text), json.str());
 	}
 
-	void add_search(mcp_host& host)
+	void add_search(ui::agent_host& host, app_frame& app)
 	{
 		core::mcp::tool t;
 		t.name = "search";
@@ -618,9 +701,8 @@ namespace
 			wait_property);
 		t.annotations.read_only = true;
 		t.annotations.idempotent = true;
-		t.handler = [&host](const core::mcp::call_ptr& call)
+		t.handler = [&host, &app](const core::mcp::call_ptr& call)
 		{
-			auto& app = host.app();
 			const auto query = call->text("query");
 			const auto limit = static_cast<size_t>(call->number("limit").value_or(100));
 			const auto offset = static_cast<size_t>(call->number("offset").value_or(0));
@@ -629,7 +711,7 @@ namespace
 			const auto order = sort == "created"      ? result_order::created
 			                   : sort == "duplicates" ? result_order::duplicates
 			                                          : result_order::path;
-			const auto wait_s = mcp_host::wait_seconds(*call);
+			const auto wait_s = ui::agent_host::wait_seconds(*call);
 
 			const auto job = host.start_job("search");
 			const auto cancelled = std::make_shared<std::atomic_bool>(false);
@@ -667,10 +749,10 @@ namespace
 
 			host.wait(call, job, wait_s + 10.0, false);
 		};
-		host.add(std::move(t), tool_tier::read, true);
+		host.add(std::move(t), ui::agent_tier::read, true);
 	}
 
-	void add_item_info(mcp_host& host)
+	void add_item_info(ui::agent_host& host, app_frame& app)
 	{
 		core::mcp::tool t;
 		t.name = "item_info";
@@ -683,9 +765,8 @@ namespace
 			R"({"type":"object","properties":{"path":{"type":"string","description":"The file's full path"}},"required":["path"],"additionalProperties":false})";
 		t.annotations.read_only = true;
 		t.annotations.idempotent = true;
-		t.handler = [&host](const core::mcp::call_ptr& call)
+		t.handler = [&host, &app](const core::mcp::call_ptr& call)
 		{
-			auto& app = host.app();
 			const auto text = call->text("path");
 
 			if (!core::is_path(text))
@@ -701,14 +782,15 @@ namespace
 
 			if (indexed.ft)
 			{
-				json_writer json;
+				core::json::writer json;
 				json.object().boolean("in_index", true);
 				write_file(json, path, indexed, true);
 				json.end_object();
 				const auto md = indexed.metadata.load();
-				call->finish(structured_result(file_summary(path, indexed.ft, indexed.size.to_int64(), md.get()) +
-				                                   "; in the index",
-				                               json.str()));
+				call->finish(
+					core::mcp::structured_result(file_summary(path, indexed.ft, indexed.size.to_int64(), md.get()) +
+				                                     "; in the index",
+				                                 json.str()));
 				return;
 			}
 
@@ -727,7 +809,7 @@ namespace
 				files reader;
 				const auto scanned = reader.scan_file(path, false, ft);
 
-				json_writer json;
+				core::json::writer json;
 				json.object().boolean("in_index", false).text("path", path.str()).text("kind", "file");
 				if (ft && ft->group) json.text("type", ft->group->name);
 				json.integer("size", static_cast<int64_t>(info.size));
@@ -737,15 +819,15 @@ namespace
 				if (md) write_metadata(json, *md);
 				json.end_object();
 
-				job->complete(
-					structured_result(file_summary(path, ft, info.size, md.get()) +
-				                          (md ? "; read from the file"s : "; Diffractor reads no metadata from it"s),
-				                      json.str()));
+				job->complete(core::mcp::structured_result(file_summary(path, ft, info.size, md.get()) +
+				                                               (md ? "; read from the file"s
+				                                                   : "; Diffractor reads no metadata from it"s),
+				                                           json.str()));
 			});
 
-			host.wait(call, job, mcp_host::wait_seconds(*call), false);
+			host.wait(call, job, ui::agent_host::wait_seconds(*call), false);
 		};
-		host.add(std::move(t), tool_tier::read, true);
+		host.add(std::move(t), ui::agent_tier::read, true);
 	}
 
 	///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -840,7 +922,7 @@ namespace
 		size_t suggested = 0;
 		for (const auto& group : a.groups) suggested += group.items.size();
 
-		json_writer json;
+		core::json::writer json;
 		json.object().text("query", a.query).integer("max_gap_minutes", a.max_gap_minutes);
 		json.integer("unplaced", static_cast<int64_t>(a.unplaced))
 			.integer("suggested", static_cast<int64_t>(suggested));
@@ -896,7 +978,8 @@ namespace
 			const auto last_taken = minute_text(group.items.back().created);
 			text += std::format("\n\nGroup {}: {} taken {}, within {} of {}, taken {} at {} {}{}. Search: {}", i + 1,
 			                    counted(group.items.size(), "item", "items"),
-			                    first_taken == last_taken ? first_taken : first_taken + " to " + last_taken,
+			                    first_taken == last_taken ? first_taken
+			                                              : std::format("{} to {}", first_taken, last_taken),
 			                    gap_text(widest), located.path, minute_text(located.created),
 			                    core::to_string(located.coordinate.latitude(), 5),
 			                    core::to_string(located.coordinate.longitude(), 5), place.empty() ? "" : ", " + place,
@@ -922,10 +1005,10 @@ namespace
 					"writes it.";
 		}
 
-		return structured_result(std::move(text), json.str());
+		return core::mcp::structured_result(std::move(text), json.str());
 	}
 
-	void add_location_suggest(mcp_host& host)
+	void add_location_suggest(ui::agent_host& host, app_frame& app)
 	{
 		core::mcp::tool t;
 		t.name = "location_suggest";
@@ -942,16 +1025,15 @@ namespace
 			wait_property);
 		t.annotations.read_only = true;
 		t.annotations.idempotent = true;
-		t.handler = [&host](const core::mcp::call_ptr& call)
+		t.handler = [&host, &app](const core::mcp::call_ptr& call)
 		{
-			auto& app = host.app();
 			location_suggest_answer answer;
 			answer.query = call->text("query");
 			answer.max_gap_minutes = std::clamp(static_cast<int64_t>(call->number("max_gap_minutes").value_or(15)),
 			                                    int64_t{1}, int64_t{1440});
 			const auto limit = static_cast<size_t>(call->number("limit").value_or(20));
 			const auto offset = static_cast<size_t>(call->number("offset").value_or(0));
-			const auto wait_s = mcp_host::wait_seconds(*call);
+			const auto wait_s = ui::agent_host::wait_seconds(*call);
 
 			const auto job = host.start_job("location_suggest");
 			const auto cancelled = std::make_shared<std::atomic_bool>(false);
@@ -1017,23 +1099,24 @@ namespace
 
 			host.wait(call, job, wait_s + 10.0, false);
 		};
-		host.add(std::move(t), tool_tier::read, true);
+		host.add(std::move(t), ui::agent_tier::read, true);
 	}
 }
 
-void add_engine_tools(mcp_host& host)
+void add_engine_tools(ui::agent_host& host, app_frame& app)
 {
-	add_movie_check(host);
-	add_movie_render(host);
+	add_movie_check(host, app);
+	add_movie_render(host, app);
+	add_import_files(host, app);
 	add_run_tests(host);
 	add_validate_translations(host);
-	add_generate_docs(host);
-	add_duplicate_report(host);
+	add_generate_docs(host, app);
+	add_duplicate_report(host, app);
 }
 
-void add_library_tools(mcp_host& host)
+void add_library_tools(ui::agent_host& host, app_frame& app)
 {
-	add_search(host);
-	add_item_info(host);
-	add_location_suggest(host);
+	add_search(host, app);
+	add_item_info(host, app);
+	add_location_suggest(host, app);
 }

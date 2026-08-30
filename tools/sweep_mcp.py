@@ -5,9 +5,11 @@
 # control, link and part ui_controls lists, putting the window back between. After each it checks that the process
 # lives, its answer is no error, the window settles, the log shows no new error, and a dialog or menu that opened is
 # described, then cancelled; the window must still draw. Ends with what coverage says was exercised and what was not,
-# and why. docs/testing.md describes it; give it the program's path.
+# and why. Where a build has fetched libfacedetection's sample portrait, the collection holds it and face search is on,
+# so the Faces view is swept with a face in it. docs/testing.md describes it; give it the program's path.
 
 import argparse
+import glob
 import json
 import math
 import os
@@ -25,8 +27,8 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_mcp_session import Session, taken, text_of, write_png  # noqa: E402
 
-# What acts outside the window - on the user's clipboard, desktop, drives or other programs, or the network - is not
-# pressed, and the report says so.
+# What acts outside the window - on the user's clipboard, desktop, folders, drives or other programs, or the network -
+# is not pressed, and the report says so.
 OUTSIDE = {
     "browse_open_containingfolder": "opens the system's file browser",
     "browse_open_in_file_browser": "opens the system's file browser",
@@ -34,6 +36,7 @@ OUTSIDE = {
     "view_help": "opens a web browser",
     "options_help": "opens a web browser",
     "print": "prints through the system",
+    "import_run": "copies into the user's Pictures folder",
     "tool_burn": "burns a disc through the system",
     "tool_desktop_background": "sets the user's desktop background",
     "tool_eject": "ejects a drive",
@@ -45,14 +48,16 @@ OUTSIDE = {
     "edit_cut": "writes the user's clipboard",
     "edit_paste": "reads the user's clipboard",
     "edit_copy_item_path": "writes the user's clipboard",
-    "tool_delete": "sends files to the user's Recycle Bin",
+    "tool_delete": "sends files to the user's Recycle Bin or Trash",
+    "face_delete": "sends files to the user's Recycle Bin or Trash",
     "info_check_for_updates": "reaches the network",
     "info_new_version": "installs another version",
     "exit": "ends the session",
 }
 
-# Pressed once, at the end, as they change the window itself: its size, or the language every label is in.
-WINDOW = ["view_minimize", "view_restore", "view_maximize", "view_restore"]
+# Pressed once, at the end, as they change the window itself: its size, or the language every label is in. Restore is
+# offered to a maximized window alone, as its caption button is, so a minimized one is maximized and then restored.
+WINDOW = ["view_minimize", "view_maximize", "view_restore"]
 LANGUAGE_MENU = "menu_language"
 # The Open menus list the programs that open the file as well as the window's own commands: a row with no command of
 # the window's own opens another program, and is not pressed.
@@ -70,6 +75,8 @@ ERROR_LINE = re.compile(r"\b(error|exception|assert(ion)?|failed|crash(ed)?)\b",
 BENIGN_LINE = re.compile(r"access is denied|scan_tools|cannot open folder", re.IGNORECASE)
 
 PHOTO = "beach.png"
+# A photograph with a face in it, so the Faces view has one to work on.
+FACE = "portrait.jpg"
 # The status bar's filter box: what it holds filters every state after, as an option does, so it is emptied.
 FILTER_BOX = "status/edit/filter"
 # A view holding work not yet saved - a movie - asks before it closes; the sweep leaves it without saving.
@@ -89,6 +96,19 @@ def write_wav(path, seconds=2.0, rate=22050):
         w.writeframes(bytes(frames))
 
 
+def face_portrait():
+    """libfacedetection's sample portrait, from a build tree the archive was fetched into: this repository keeps no
+    pictures of people. None where no build has fetched it."""
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    assets = os.path.join("_deps", "facedetection-src", "mobile", "Android", "FaceDetection", "app", "src", "main",
+                          "assets", "test.jpg")
+    for tree in ("build", "tmp"):
+        found = sorted(glob.glob(os.path.join(repo, tree, "*", assets)))
+        if found:
+            return found[0]
+    return None
+
+
 def make_collection(root):
     collection = os.path.join(root, "collection")
     trip = os.path.join(collection, "trip")
@@ -99,6 +119,11 @@ def make_collection(root):
     write_png(os.path.join(collection, "walk.png"), xmp=taken("2019-07-03T10:05:00"))
     write_png(os.path.join(trip, "hill.png"), 48, 32, xmp=taken("2020-05-01T09:00:00"))
     write_png(os.path.join(trip, "lake.png"), 40, 30)
+    portrait = face_portrait()
+    if portrait:
+        shutil.copy(portrait, os.path.join(collection, FACE))
+    else:
+        print("  NOTE  no build has fetched libfacedetection's sample portrait: the Faces view is swept empty")
     write_wav(os.path.join(collection, "tune.wav"))
     with open(os.path.join(collection, "notes.md"), "w", encoding="utf-8") as f:
         f.write("# Notes\n\nA *document* with a [link](https://example.com) and a list:\n\n- one\n- two\n")
@@ -192,12 +217,29 @@ class Sweep:
                                             "clientInfo": {"name": "sweep", "version": "1"}}, modern=False)
         self.call("window", {"width": 1280, "height": 800})
         self.call("wait_until_idle", {"timeout_s": 120}, timeout=150)
+        self.turn_on_faces()
         allow = self.call("status").get("structuredContent", {}).get("allow", {})
         self.guarded = "launch" in allow and not allow["launch"]
         self.mark = self.call("log_read", {"lines": 1}).get("structuredContent", {}).get("mark", 0)
 
     def alive(self):
         return self.session and self.session.process.poll() is None
+
+    def turn_on_faces(self):
+        """Face search on for photos, and the portrait read, where the collection holds it. Once for the profile: a
+        restarted session keeps it, and the check pressed again would turn it off."""
+        if not os.path.exists(os.path.join(self.collection, FACE)):
+            return
+        shown = self.call("faces_state").get("structuredContent", {})
+        if shown.get("face_search", {}).get("enabled"):
+            return
+        self.call("navigate", {"to": self.collection})
+        self.call("command_run", {"command": "faces"})
+        self.call("ui_act", {"id": "panel/check/Scan for faces in photos", "action": "press"})
+        self.call("dialog_respond", {"button": "Scan for faces"})
+        answer = self.call("faces_state", {"wait_s": 180}, timeout=210)
+        if not answer.get("structuredContent", {}).get("face_search", {}).get("faces"):
+            self.find("setup", "face search found no face in the portrait", text_of(answer)[:300])
 
     def restart(self, why):
         self.restarts += 1
@@ -260,6 +302,12 @@ class Sweep:
         return {c["name"]: bool(c.get("checked")) for c in listed
                 if c["name"].startswith(OPTIONS) and c["name"] != "playback_menu"}
 
+    def changed_options(self):
+        """The options not as the sweep began, of those listed now: a state that hides one - Edit hides the sidebar's -
+        has it neither listed nor run, so it is left as it is."""
+        now = self.checked_options()
+        return {name: now[name] for name, was in self.options.items() if name in now and now[name] != was}
+
     def restore_options(self):
         """Puts the window's options back as they were when the sweep began: those it had on first, which turns off
         the others of a choice, then any still on that it did not have."""
@@ -267,15 +315,12 @@ class Sweep:
             self.options = self.checked_options()
             return
         for wanted in (True, False):
-            now = self.checked_options()
-            for name, was in self.options.items():
-                if was == wanted and now.get(name) != was:
+            for name in self.changed_options():
+                if self.options[name] == wanted:
                     self.call("command_run", {"command": name})
                     self.close_modal()
         # One no command puts back - a choice none of whose options was on - is taken as it is now.
-        now = self.checked_options()
-        for name in [n for n, was in self.options.items() if now.get(n) != was]:
-            self.options[name] = now.get(name)
+        self.options.update(self.changed_options())
 
     def filtering(self):
         """Whether the filter box holds anything - typed there, or set by a button that filters."""
@@ -320,8 +365,7 @@ class Sweep:
 
     def back_home(self):
         shown = self.close_modal()
-        if (self.signature(shown) != self.home or (self.options and self.checked_options() != self.options) or
-                self.filtering()):
+        if self.signature(shown) != self.home or (self.options and self.changed_options()) or self.filtering():
             self.enter(self.state)
 
     def leave_unsaved(self, answer):

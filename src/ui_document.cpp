@@ -65,8 +65,8 @@ namespace
 			if (const auto doc = _document.lock())
 			{
 				const auto selection = this->current_selection();
-				const document_position anchor{selection._start.y, selection._start.x};
-				const document_position caret{selection._end.y, selection._end.x};
+				const document_position anchor{selection.start.y, selection.start.x};
+				const document_position caret{selection.end.y, selection.end.x};
 				changed = doc->anchor != anchor || doc->caret != caret;
 				doc->select(anchor, caret);
 			}
@@ -104,33 +104,33 @@ namespace
 			if (const auto doc = _document.lock()) doc->focused = focused;
 			selection_to_model(height);
 		}
-		void on_mouse_down(const pointi point, const platform::key_state keys) override
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
 			selection_from_model();
 			const auto height = this->content_extent().cy;
 			if (const auto doc = _document.lock()) doc->focused = true;
-			View::on_mouse_down(point, keys);
+			View::on_pointer_down(e);
 			selection_to_model(height);
 		}
-		void on_mouse_move(const pointi point, const bool captured) override
+		void on_pointer_move(const platform::pointer_event& e) override
 		{
 			selection_from_model();
 			const auto height = this->content_extent().cy;
-			View::on_mouse_move(point, captured);
+			View::on_pointer_move(e);
 			selection_to_model(height);
 		}
-		void on_mouse_up(const pointi point, const platform::key_state keys) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
 			selection_from_model();
 			const auto height = this->content_extent().cy;
-			View::on_mouse_up(point, keys);
+			View::on_pointer_up(e);
 			selection_to_model(height);
 		}
-		void on_double_click(const pointi point, const platform::key_state keys) override
+		void on_double_click(const platform::pointer_event& e) override
 		{
 			selection_from_model();
 			const auto height = this->content_extent().cy;
-			View::on_double_click(point, keys);
+			View::on_double_click(e);
 			selection_to_model(height);
 		}
 		bool on_key(const char32_t key, const platform::key_state keys) override
@@ -193,11 +193,13 @@ namespace
 
 		switch (style)
 		{
-		case ts::code_keyword: return keyword;
+		case ts::code_keyword:
+		case ts::code_control: return keyword;
 		case ts::code_comment:
 		case ts::md_quote: return comment;
 		case ts::code_number: return number;
 		case ts::code_string:
+		case ts::code_escape:
 		case ts::md_code: return string;
 		case ts::code_preprocessor: return preprocessor;
 		case ts::md_heading1: return heading1;
@@ -301,15 +303,16 @@ namespace
 
 		platform::cursor cursor() const override { return platform::cursor::text_select; }
 
-		void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
-			view_controller::on_mouse_left_button_down(loc, keys);
+			if (e.button != platform::pointer_button::left) return;
+			view_controller::on_pointer_down(e);
 
 			auto& doc = _control->document();
-			const auto at = _control->position_from_point(loc, element_offset());
+			const auto at = _control->position_from_point(e.loc, element_offset());
 
 			// Shift extends the selection from where it was anchored, as a text field does.
-			if (keys.shift) doc.caret = at;
+			if (e.keys.shift) doc.caret = at;
 			else doc.select(at, at);
 
 			doc.focused = true;
@@ -317,12 +320,12 @@ namespace
 			_host->invalidate_element(_control);
 		}
 
-		void on_mouse_move(const pointi loc) override
+		void on_pointer_move(const platform::pointer_event& e) override
 		{
 			if (!_tracking) return;
 
 			auto& doc = _control->document();
-			const auto at = _control->position_from_point(loc, element_offset());
+			const auto at = _control->position_from_point(e.loc, element_offset());
 
 			if (at != doc.caret)
 			{
@@ -331,19 +334,21 @@ namespace
 			}
 		}
 
-		void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
+			if (e.button != platform::pointer_button::left) return;
 			if (!_tracking) return;
-			on_mouse_move(loc);
+			on_pointer_move({.loc = e.loc});
 			_tracking = false;
 		}
 
 		// The word of the character under the pointer, not of the gap nearest it: the right half of a
 		// word's last letter is nearer the space after it.
-		void on_mouse_left_button_double_click(const pointi loc, const platform::key_state /*keys*/) override
+		void on_double_click(const platform::pointer_event& e) override
 		{
+			if (e.button != platform::pointer_button::left) return;
 			auto& doc = _control->document();
-			doc.select_word(_control->position_from_point(loc, element_offset(), true), _control->bytes());
+			doc.select_word(_control->position_from_point(e.loc, element_offset(), true), _control->bytes());
 			doc.focused = true;
 			_tracking = false;
 			_host->invalidate_element(_control);
@@ -543,8 +548,8 @@ void document_content::render(render::draw_context& dc, const pointi element_off
 				for (size_t c = 0; c < slots.size(); ++c)
 				{
 					const auto at = static_cast<int>(cells[c].source);
-					while (k + 1 < run_count && runs[k + 1]._char_pos <= at) ++k;
-					if (run_count > 0 && runs[k]._char_pos <= at) slots[c] = slot_of(runs[k]._color);
+					while (k + 1 < run_count && runs[k + 1].pos <= at) ++k;
+					if (run_count > 0 && runs[k].pos <= at) slots[c] = slot_of(runs[k].style);
 				}
 			}
 

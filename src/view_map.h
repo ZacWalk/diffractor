@@ -31,9 +31,9 @@ public:
 		return _tracking ? platform::cursor::hand_up : platform::cursor::hand_down;
 	}
 
-	void on_mouse_left_button_down(pointi loc, platform::key_state keys) override;
-	void on_mouse_move(pointi loc) override;
-	void on_mouse_left_button_up(pointi loc, platform::key_state keys) override;
+	void on_pointer_down(const platform::pointer_event& /*e*/) override;
+	void on_pointer_move(const platform::pointer_event& /*e*/) override;
+	void on_pointer_up(const platform::pointer_event& /*e*/) override;
 	void popup_from_location(view_hover_element& hover) override;
 };
 
@@ -130,24 +130,25 @@ inline map_pan_controller::map_pan_controller(map_view& view, const view_host_pt
 {
 }
 
-inline void map_pan_controller::on_mouse_left_button_down(const pointi loc, const platform::key_state keys)
+inline void map_pan_controller::on_pointer_down(const platform::pointer_event& e)
 {
-	view_controller::on_mouse_left_button_down(loc, keys);
+	if (e.button != platform::pointer_button::left) return;
+	view_controller::on_pointer_down(e);
 	_tracking = true;
 	_panned = false;
-	_view.pan_start(loc);
+	_view.pan_start(e.loc);
 	_host->invalidate(ui::host_invalid::tooltip);
 }
 
-inline void map_pan_controller::on_mouse_move(const pointi loc)
+inline void map_pan_controller::on_pointer_move(const platform::pointer_event& e)
 {
-	_last_loc = loc;
+	_last_loc = e.loc;
 
 	if (_tracking)
 	{
-		const auto drag = loc - _start_loc;
+		const auto drag = e.loc - _start_loc;
 		if (std::abs(drag.x) > 2 || std::abs(drag.y) > 2) _panned = true;
-		_view.pan(_start_loc, loc);
+		_view.pan(_start_loc, e.loc);
 		return;
 	}
 
@@ -158,7 +159,7 @@ inline void map_pan_controller::on_mouse_move(const pointi loc)
 	// app_frame::update_tooltip -> popup_from_location so the bubble shows/hides.
 	pointi anchor;
 	int count = 0;
-	const int marker = _view._engine.hit_test_marker(loc, _view._extent, anchor, count);
+	const int marker = _view._engine.hit_test_marker(e.loc, _view._extent, anchor, count);
 
 	if (marker != _hover_marker)
 	{
@@ -186,8 +187,9 @@ inline void map_pan_controller::popup_from_location(view_hover_element& hover)
 	}
 }
 
-inline void map_pan_controller::on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/)
+inline void map_pan_controller::on_pointer_up(const platform::pointer_event& e)
 {
+	if (e.button != platform::pointer_button::left) return;
 	if (_tracking)
 	{
 		_tracking = false;
@@ -195,11 +197,11 @@ inline void map_pan_controller::on_mouse_left_button_up(const pointi loc, const 
 		// Resolved before pan_end, which moves the map and invalidates the cluster anchors.
 		pointi anchor;
 		int count = 0;
-		const auto on_marker = !_panned && _view._engine.hit_test_marker(loc, _view._extent, anchor, count) >= 0;
+		const auto on_marker = !_panned && _view._engine.hit_test_marker(e.loc, _view._extent, anchor, count) >= 0;
 		const auto marker_gps = on_marker ? _view._engine.gps_at_screen(anchor, _view._extent) : gps_coordinate{};
 
-		_view.pan_end(_start_loc, loc);
-		_last_loc = loc;
+		_view.pan_end(_start_loc, e.loc);
+		_last_loc = e.loc;
 		_host->invalidate(ui::host_invalid::tooltip);
 
 		if (on_marker && marker_gps.is_valid())

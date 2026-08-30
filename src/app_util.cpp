@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -31,7 +31,7 @@ std::function<std::optional<platform::file_op_result>(core::file_path destinatio
 crash_files_db& crash_files()
 {
 	static crash_files_db instance(platform::probe_data_file("diffractor-files-that-crash.txt"),
-	                               crash_files_db::release_tag(s_app_version));
+	                               crash_files_db::release_tag(s_app_version), true);
 	return instance;
 }
 
@@ -47,7 +47,7 @@ void log_open_files_to_crash_files_list()
 
 // What a metadata write does, as the session's recent changes name it: the rating, label or tags it sets, or else
 // the title the caller gave it.
-static std::string describe_edits(const metadata_edits& edits, const std::string_view title)
+std::string describe_edits(const metadata_edits& edits, const std::string_view title)
 {
 	if (edits.remove_rating) return std::format("{}: {}", tt.prop_name_rating, prop::format_rating(0));
 	if (edits.rating) return std::format("{}: {}", tt.prop_name_rating, prop::format_rating(*edits.rating));
@@ -193,8 +193,9 @@ void view_state::modify_items(const df::results_ptr& results, const df::item_ele
 			std::vector<written_image> written_images;
 			// The open handle over the playable item the display is about to reopen.
 			platform::file_ptr detached_av_handle;
-			// What the write changed, for the session's recent changes.
+			// What the write changed, for the session's recent changes, and what it skipped as changed since review.
 			std::vector<core::file_path> written_paths;
+			std::vector<core::file_path> skipped_paths;
 
 			for (const auto& request : requests)
 			{
@@ -209,6 +210,14 @@ void view_state::modify_items(const df::results_ptr& results, const df::item_ele
 				}
 
 				results->start_item(request.name);
+
+				// Read again just before it is written: an item changed since the run was reviewed is left as it is.
+				if (spec.still_as_reviewed && !spec.still_as_reviewed(ff, request.path, request.xmp.sv()))
+				{
+					results->end_item(request.name, item_status::ignore);
+					skipped_paths.emplace_back(request.path);
+					continue;
+				}
 
 				const auto edits = spec.make_edits(request.path);
 				file_update_result update_result;
@@ -264,10 +273,13 @@ void view_state::modify_items(const df::results_ptr& results, const df::item_ele
 				[this, detach = detach, claimed = std::move(claimed), immediate_done = std::move(immediate_done),
 			     needs_force = std::move(needs_force), written_images = std::move(written_images), detached_av_path,
 			     detached_av_handle = std::move(detached_av_handle), written_paths = std::move(written_paths),
-			     change_icon = spec.change_icon, change_title = spec.change_title]() mutable
+			     skipped_paths = std::move(skipped_paths), change_icon = spec.change_icon,
+			     change_title = spec.change_title, finished = spec.finished]() mutable
 			{
 				item_index.release_write_claim(claimed);
 
+				// Before the results are shown, which follow this on the UI thread: what a result offers can depend on it.
+				if (finished) finished(written_paths, skipped_paths);
 				if (change_icon != icon_index::none) record_change(change_icon, change_title, std::move(written_paths));
 
 				for (auto& written : written_images)
@@ -316,8 +328,8 @@ static platform::file_op_result move_or_copy(const core::file_path source_path, 
 
 static platform::file_op_result delete_temp_file(const core::file_path path)
 {
-	if (path.is_empty()) return {platform::file_op_result_code::OK};
-	if (!platform::exists(path)) return {platform::file_op_result_code::OK};
+	if (path.is_empty()) return {platform::file_op_result_code::ok};
+	if (!platform::exists(path)) return {platform::file_op_result_code::ok};
 
 	platform::make_file_writable(path);
 	const auto result = platform::delete_file(path);
@@ -697,6 +709,20 @@ bool unchanged_since_analysis(const core::file_path path, const uint64_t modifie
 	return current.exists() && current.modified == modified && current.size == size;
 }
 
+import_options make_import_options()
+{
+	import_options result;
+	result.source_filter = setting.import.source_filter;
+	result.dest_folder = core::folder_path(setting.import.destination_path);
+	result.dest_structure = setting.import.dest_folder_structure.empty() ? default_custom_folder_structure
+	                                                                     : setting.import.dest_folder_structure;
+	result.is_move = setting.import.is_move;
+	result.collision = setting.import.collision;
+	result.set_created_date = setting.import.set_created_date;
+	result.rename_different_attributes = setting.import.rename_different_attributes;
+	return result;
+}
+
 import_analysis_result import_analysis(const std::vector<folder_scan_item>& src_items, const import_options& options,
                                        const item_import_set& previous_imported, const core::cancel_token& token)
 {
@@ -907,7 +933,7 @@ import_result import_copy(index_state& index, const df::results_ptr& results, co
 		{
 			const bool folder_out_exists = platform::exists(folder_out);
 			const auto create_folder_result = folder_out_exists
-			                                      ? platform::file_op_result{platform::file_op_result_code::OK, {}, {}}
+			                                      ? platform::file_op_result{platform::file_op_result_code::ok, {}, {}}
 			                                      : platform::create_folder(folder_out);
 
 			if (create_folder_result.failed())
@@ -991,6 +1017,7 @@ import_result import_copy(index_state& index, const df::results_ptr& results, co
 				state.success = false;
 				results->end_item(i.source.name(), item_status::fail);
 				++result.refused;
+				result.failures.emplace_back(i.source, std::string{});
 				continue;
 			}
 
@@ -1008,7 +1035,7 @@ import_result import_copy(index_state& index, const df::results_ptr& results, co
 				write_folders.emplace(undo.source.folder());
 				write_folders.emplace(undo.destination.folder());
 
-				platform::file_op_result undo_result{platform::file_op_result_code::OK, {}, {}};
+				platform::file_op_result undo_result{platform::file_op_result_code::ok, {}, {}};
 				if (!undo.rollback.is_empty())
 				{
 					platform::make_file_writable(undo.destination);
@@ -1046,7 +1073,7 @@ import_result import_copy(index_state& index, const df::results_ptr& results, co
 			};
 
 			std::vector<sidecar_undo> moved_sidecars;
-			auto move_or_copy_result = platform::file_op_result{platform::file_op_result_code::OK, {}, {}};
+			auto move_or_copy_result = platform::file_op_result{platform::file_op_result_code::ok, {}, {}};
 
 			for (const auto& sidecar : i.sidecars)
 			{
@@ -1126,7 +1153,7 @@ import_result import_copy(index_state& index, const df::results_ptr& results, co
 							continue;
 
 						write_folders.emplace(sidecar.source.folder());
-						auto cleanup = platform::file_op_result{platform::file_op_result_code::ALREADY_EXISTS};
+						auto cleanup = platform::file_op_result{platform::file_op_result_code::already_exists};
 						if (reviewed_source(sidecar.source, sidecar.source_fi))
 						{
 							platform::make_file_writable(sidecar.source);
@@ -1176,7 +1203,8 @@ import_result import_copy(index_state& index, const df::results_ptr& results, co
 				state.attempted = true;
 				state.success = false;
 				// A destination that appeared after the review is a file that changed, not a disk error.
-				if (move_or_copy_result.code == platform::file_op_result_code::ALREADY_EXISTS) ++result.refused;
+				if (move_or_copy_result.code == platform::file_op_result_code::already_exists) ++result.refused;
+				result.failures.emplace_back(i.source, move_or_copy_result.format_error());
 			}
 
 			results->end_item(i.source.name(), to_status(move_or_copy_result.code));
@@ -1265,7 +1293,8 @@ size_t count_import_collisions(const import_analysis_result& items)
 	size_t result = 0;
 	for (const auto& [folder, folder_items] : items)
 	{
-		result += std::ranges::count_if(folder_items, [](const auto& item) { return item.already_exists; });
+		result += std::ranges::count_if(folder_items, [](const auto& item)
+		{ return item.already_exists && item.action != import_action::already_imported; });
 	}
 	return result;
 }
@@ -1316,8 +1345,7 @@ std::vector<import_source> calc_import_sources(std::optional<import_source> sele
 
 	for (const auto& d : import_source_drives(drives, drive_max))
 	{
-		const auto text = std::format("{} {} {}", d.name, d.vol_name, d.used);
-		result.emplace_back(text, core::folder_path(d.name));
+		result.emplace_back(describe_import_drive(d), core::folder_path(d.name));
 	}
 
 	for (auto& device : platform::portable_devices())
@@ -1502,6 +1530,15 @@ platform::drives import_source_drives(const platform::drives& drives, const size
 	return result;
 }
 
+std::string describe_import_drive(const platform::drive_t& d)
+{
+	// The label stays beside a name that is a drive letter. A medium the desktop mounts is a folder named for its label,
+	// which its name already ends with.
+	const auto named_for_label = !d.vol_name.empty() &&
+	                             core::icmp(core::folder_path(d.name).name().sv(), d.vol_name) == 0;
+	return named_for_label ? std::format("{} {}", d.name, d.used) : std::format("{} {} {}", d.name, d.vol_name, d.used);
+}
+
 std::string relative_combine(const std::string& relative, const core::cached name)
 {
 	auto result = relative;
@@ -1593,7 +1630,7 @@ std::string sync_invalid_message(const sync_analysis_result& analysis)
 sync_analysis_result sync_analysis(const core::index_roots& local_roots, const core::folder_path remote_path,
                                    const bool sync_local_remote, const bool sync_remote_local,
                                    const bool sync_delete_local, const bool sync_delete_remote,
-                                   const core::cancel_token& token)
+                                   const core::cancel_token& token, const core::unique_folders& without_subfolders)
 {
 	sync_analysis_result result;
 	if (remote_path.is_empty() || local_roots.folders.empty())
@@ -1686,11 +1723,25 @@ sync_analysis_result sync_analysis(const core::index_roots& local_roots, const c
 				i.local_root = folder.root;
 			}
 
+			// A root the collection takes without its subfolders is synced so too. Its subfolders are claimed as
+			// an excluded folder is, so the same folders on the remote side are left alone rather than copied
+			// into the collection or deleted as missing from it.
+			const auto leaves_out_subfolders =
+				folder.path == folder.root && without_subfolders.contains(folder.path) &&
+				!collection_takes_subfolders(local_roots, without_subfolders, folder.path);
+
 			for (const auto& sub_folder : contents.folders)
 			{
 				auto relative = relative_combine(folder.relative, sub_folder.name);
 				auto sub_folder_path = folder.path.combine(sub_folder.name);
 				local_root_claims_by_relative[relative].roots.emplace(folder.root);
+
+				if (leaves_out_subfolders)
+				{
+					local_root_claims_by_relative[relative].excluded_roots.emplace(folder.root);
+					continue;
+				}
+
 				sync_analysis_folder unknown = {sub_folder_path, folder.root, relative};
 				local_folders_to_scan.emplace_back(unknown);
 
@@ -1769,8 +1820,15 @@ sync_analysis_result sync_analysis(const core::index_roots& local_roots, const c
 			return result;
 		}
 
+		// A remote folder whose place in the collection is left out - excluded, or below a root taken without its
+		// subfolders - is left alone.
+		const auto counterpart_left_out = !counterpart.is_empty() &&
+		                                  (is_excluded(local_roots, counterpart) ||
+		                                   (!without_subfolders.empty() &&
+		                                    !collection_includes_folder(local_roots, without_subfolders, counterpart)));
+
 		if (exclusion != remote_exclusion_result::skip && !is_excluded(local_roots, folder.path) &&
-		    (counterpart.is_empty() || !is_excluded(local_roots, counterpart)))
+		    !counterpart_left_out)
 		{
 			const auto contents = platform::iterate_file_items(folder.path, setting.show_hidden);
 			if (!contents.success)
@@ -1959,7 +2017,7 @@ sync_run_result sync_copy(const df::results_ptr& status, const sync_analysis_res
 			// A destination that appeared after the review is a file that changed, not a disk error.
 			const auto write = [&](const platform::file_op_result& op)
 			{
-				if (op.code == platform::file_op_result_code::ALREADY_EXISTS) ++result.refused;
+				if (op.code == platform::file_op_result_code::already_exists) ++result.refused;
 				status->end_item(name, to_status(op.code));
 			};
 
@@ -2022,6 +2080,17 @@ void toggle_collection_entry(settings_t::index_t& collection_settings, const cor
 		}
 
 		collection_settings.more_folders = more_folders;
+
+		// Put back later, a folder takes its subfolders again: a choice it had before is not kept out of sight.
+		std::vector<core::folder_path> without_subfolders;
+
+		for (const auto line : split_collection_folders(collection_settings.without_subfolders))
+		{
+			const auto existing = core::folder_path(core::trim(line));
+			if (!existing.is_empty() && existing != folder) without_subfolders.emplace_back(existing);
+		}
+
+		collection_settings.without_subfolders = format_folders_without_subfolders(without_subfolders);
 	}
 	else
 	{

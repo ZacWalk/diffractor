@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -6,7 +6,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: Media metadata write tests and the image editing model. Verifies metadata, rating, label,
-// tag and location updates across containers and sidecars, Windows shell tag interop, the edit
+// tag and location updates across containers and sidecars, Windows shell tag interop, bulk changes and their undo -
+// the write gate a bulk write passes, each format read back - the edit
 // operations (perspective, document detection, crop, temperature, preview, ICC/XMP round-trip), a JPEG
 // repacked as a JPEG XL that keeps giving it back, converted or turned, and the metadata a lossless audio
 // or video edit carries through the staged write.
@@ -15,7 +16,9 @@
 #include "test_fixtures.h"
 #include "av_format.h"
 #include "metadata.h"
+#include "model_bulk_change.h"
 #include "view_edit.h"
+#include "view_locate.h"
 #include "app_util.h"
 #include "app_commands.h"
 
@@ -72,7 +75,7 @@ static core::cached make_unique_tags(tag_set tags1, const tag_set& tags2)
 static void should_apply_perspective_correction()
 {
 	const auto source = std::make_shared<core::surface>();
-	source->alloc(16, 12, core::texture_format::RGB);
+	source->alloc(16, 12, core::pixel_format::bgrx8);
 
 	for (auto y = 0; y < 12; ++y)
 	{
@@ -174,7 +177,7 @@ static void should_fit_document_correction_to_controls()
 static void should_detect_only_clear_document_regions()
 {
 	const auto document = std::make_shared<core::surface>();
-	document->alloc(160, 120, core::texture_format::RGB);
+	document->alloc(160, 120, core::pixel_format::bgrx8);
 	constexpr std::array<pointd, 4> corners = {pointd(24, 18), pointd(140, 12), pointd(132, 108), pointd(18, 100)};
 	for (auto y = 0; y < 120; ++y)
 	{
@@ -200,7 +203,7 @@ static void should_detect_only_clear_document_regions()
 	assert_equal(true, detected.extent.cx > 100 && detected.extent.cy > 80, "document extent is plausible");
 
 	const auto ambiguous = std::make_shared<core::surface>();
-	ambiguous->alloc(160, 120, core::texture_format::RGB);
+	ambiguous->alloc(160, 120, core::pixel_format::bgrx8);
 	for (auto y = 0; y < 120; ++y)
 		for (auto x = 0; x < 160; ++x) ambiguous->set_pixel(x, y, core::rgba(220, 220, 220));
 	assert_equal(true, !detect_document(ambiguous, ambiguous->dimensions()), "rejects borderless bright image");
@@ -224,7 +227,7 @@ static void should_detect_photographed_document()
 static void should_detect_document_at_image_edge()
 {
 	const auto document = std::make_shared<core::surface>();
-	document->alloc(160, 120, core::texture_format::RGB);
+	document->alloc(160, 120, core::pixel_format::bgrx8);
 	for (auto y = 0; y < 120; ++y)
 	{
 		for (auto x = 0; x < 160; ++x)
@@ -241,7 +244,7 @@ static void should_detect_document_at_image_edge()
 static void should_detect_low_contrast_document()
 {
 	const auto document = std::make_shared<core::surface>();
-	document->alloc(240, 180, core::texture_format::RGB);
+	document->alloc(240, 180, core::pixel_format::bgrx8);
 	constexpr std::array<pointd, 4> corners = {pointd(34, 22), pointd(210, 30), pointd(202, 160), pointd(26, 152)};
 
 	for (auto y = 0; y < 180; ++y)
@@ -274,7 +277,7 @@ static void should_detect_low_contrast_document()
 static void should_crop_without_resampling()
 {
 	const auto source = std::make_shared<core::surface>();
-	source->alloc(16, 12, core::texture_format::RGB);
+	source->alloc(16, 12, core::pixel_format::bgrx8);
 
 	for (auto y = 0; y < 12; ++y)
 	{
@@ -304,7 +307,7 @@ static void should_crop_without_resampling()
 static void should_apply_temperature_and_tint()
 {
 	const auto source = std::make_shared<core::surface>();
-	source->alloc(1, 1, core::texture_format::RGB);
+	source->alloc(1, 1, core::pixel_format::bgrx8);
 	source->set_pixel(0, 0, core::rgba(128, 128, 128));
 
 	image_edits edits;
@@ -327,7 +330,7 @@ static void should_auto_colour_against_a_cast()
 	const auto cast_ramp = [](const double red, const double green, const double blue)
 	{
 		const auto ramp = std::make_shared<core::surface>();
-		ramp->alloc(176, 1, core::texture_format::RGB);
+		ramp->alloc(176, 1, core::pixel_format::bgrx8);
 		auto* const row = ramp->pixels_line(0);
 
 		for (auto x = 0; x < 176; ++x)
@@ -397,7 +400,7 @@ static void should_initialize_edit_rotation_from_orientation()
 	             "left-bottom orientation is portrait");
 
 	const auto source = std::make_shared<core::surface>();
-	source->alloc(3, 2, core::texture_format::RGB);
+	source->alloc(3, 2, core::pixel_format::bgrx8);
 	for (auto y = 0; y < 2; ++y)
 	{
 		for (auto x = 0; x < 3; ++x)
@@ -425,7 +428,7 @@ static void should_rotate_displayed_oriented_pixels_clockwise()
 	const auto assert_orientation = [](const core::orientation orientation, const std::string_view message)
 	{
 		const auto source = std::make_shared<core::surface>();
-		source->alloc(3, 2, core::texture_format::RGB);
+		source->alloc(3, 2, core::pixel_format::bgrx8);
 		for (auto y = 0; y < 2; ++y)
 		{
 			for (auto x = 0; x < 3; ++x)
@@ -478,7 +481,7 @@ static void should_build_straightened_edit_preview_without_black_corners()
 {
 	constexpr sizei loaded_dimensions(4000, 3000);
 	const auto source = std::make_shared<core::surface>();
-	source->alloc(192, 144, core::texture_format::RGB);
+	source->alloc(192, 144, core::pixel_format::bgrx8);
 	source->clear(core::rgba(255, 255, 255));
 
 	image_edits edits;
@@ -579,10 +582,15 @@ static std::vector<uint8_t> half_bright_jpeg(const sizei extent, const bool grey
 	metadata.xmp = std::span(std::bit_cast<const uint8_t*>(xmp.data()), xmp.size());
 	libfiles::jpeg_options options;
 	options.quality = 95;
-	options.grayscale = grey;
+	libfiles::image_view view;
+	view.pixels = pixels.data();
+	view.stride = static_cast<std::ptrdiff_t>(extent.cx) * channels;
+	view.width = extent.cx;
+	view.height = extent.cy;
+	view.format = grey ? libfiles::pixel_format::gray8 : libfiles::pixel_format::bgrx8;
 	libfiles::jpeg_encoder encoder;
-	return encoder.encode(extent.cx, extent.cy, pixels.data(), static_cast<size_t>(extent.cx) * channels, 1, metadata,
-	                      options);
+	auto encoded = encoder.encode(view, metadata, options);
+	return encoded ? std::move(encoded->data) : std::vector<uint8_t>{};
 }
 
 // An edited Ultra HDR JPEG keeps its gain map: the same picture as the photo, at a quarter of its size, so
@@ -708,7 +716,7 @@ static void should_keep_sixteen_bits_through_an_edit()
 {
 	constexpr sizei extent(256, 4);
 	const auto ramp = std::make_shared<core::surface>();
-	ramp->alloc(extent, core::texture_format::RGBX16);
+	ramp->alloc(extent, core::pixel_format::rgbx16);
 
 	for (auto y = 0; y < extent.cy; ++y)
 	{
@@ -729,7 +737,7 @@ static void should_keep_sixteen_bits_through_an_edit()
 
 	files ff;
 	const auto loaded = ff.load(source, false, decode_intent::edit);
-	assert_equal(static_cast<int>(core::texture_format::RGBX16),
+	assert_equal(static_cast<int>(core::pixel_format::rgbx16),
 	             static_cast<int>(loaded.to_surface({}, false, {}, decode_intent::edit)->format()),
 	             "an edit decodes it at sixteen bits");
 	assert_equal(false, core::is_wide(loaded.to_surface()->format()), "the display, at a byte");
@@ -741,7 +749,7 @@ static void should_keep_sixteen_bits_through_an_edit()
 	assert_equal(true, ff.update(source, saved, {}, edits, {}, false, {}).success(), "the edit saves");
 
 	const auto edited = ff.load(saved, false, decode_intent::edit).to_surface({}, false, {}, decode_intent::edit);
-	assert_equal(true, is_valid(edited) && edited->format() == core::texture_format::RGBX16,
+	assert_equal(true, is_valid(edited) && edited->format() == core::pixel_format::rgbx16,
 	             "the edit is saved at sixteen bits");
 	if (!is_valid(edited)) return;
 
@@ -756,7 +764,7 @@ static void should_keep_sixteen_bits_through_an_edit()
 static core::surface_ptr deep_ramp(const sizei extent)
 {
 	auto ramp = std::make_shared<core::surface>();
-	ramp->alloc(extent, core::texture_format::RGBX16);
+	ramp->alloc(extent, core::pixel_format::rgbx16);
 
 	for (auto y = 0; y < extent.cy; ++y)
 	{
@@ -816,7 +824,7 @@ static void should_keep_a_photos_bits_through_an_edit_saved_over_it()
 		assert_equal(bits, stored_bit_depth(path), message, "at the depth it had");
 
 		const auto edited = ff.load(path, false, decode_intent::edit).to_surface({}, false, {}, decode_intent::edit);
-		assert_equal(true, is_valid(edited) && edited->format() == core::texture_format::RGBX16, message,
+		assert_equal(true, is_valid(edited) && edited->format() == core::pixel_format::rgbx16, message,
 		             "an edit decodes it at sixteen bits");
 		if (!is_valid(edited)) continue;
 		assert_equal(4, static_cast<int>(edited->height()), message, "cropped");
@@ -828,7 +836,7 @@ static void should_keep_a_photos_bits_through_an_edit_saved_over_it()
 static core::surface_ptr pq_picture(const sizei extent)
 {
 	auto signal = std::make_shared<core::surface>();
-	signal->alloc(extent, core::texture_format::RGBX16);
+	signal->alloc(extent, core::pixel_format::rgbx16);
 
 	for (auto y = 0; y < extent.cy; ++y)
 	{
@@ -886,7 +894,7 @@ static void should_keep_hdr_through_an_edit()
 		assert_equal(true, after.signal.hdr && after.signal.hdr->transfer == libfiles::hdr_transfer::pq, message,
 		             "and keeps its HDR");
 		const auto edited = after.to_surface({}, false, {}, decode_intent::edit);
-		assert_equal(true, is_valid(edited) && edited->format() == core::texture_format::RGBX16, message,
+		assert_equal(true, is_valid(edited) && edited->format() == core::pixel_format::rgbx16, message,
 		             "as its signal");
 		if (!is_valid(edited)) continue;
 
@@ -925,8 +933,8 @@ static void should_keep_an_avif_gain_map_through_an_edit()
 	constexpr sizei map_extent(32, 24);
 	const auto photo = std::make_shared<core::surface>();
 	const auto map = std::make_shared<core::surface>();
-	photo->alloc(extent, core::texture_format::RGB);
-	map->alloc(map_extent, core::texture_format::RGB);
+	photo->alloc(extent, core::pixel_format::bgrx8);
+	map->alloc(map_extent, core::pixel_format::bgrx8);
 
 	for (auto y = 0; y < extent.cy; ++y)
 	{
@@ -1040,7 +1048,7 @@ static void should_show_and_edit_a_wide_gamut_photo_as_srgb()
 
 	// Display P3's (187, 105, 62), which is sRGB's (200, 100, 50).
 	const auto photo = std::make_shared<core::surface>();
-	photo->alloc(extent, core::texture_format::RGB);
+	photo->alloc(extent, core::pixel_format::bgrx8);
 
 	for (auto y = 0; y < extent.cy; ++y)
 	{
@@ -1058,7 +1066,7 @@ static void should_show_and_edit_a_wide_gamut_photo_as_srgb()
 	// The middle pixel's red, green and blue, where it is a byte a channel.
 	const auto centre = [](const core::const_surface_ptr& s) -> std::array<int, 3>
 	{
-		if (!is_valid(s) || (s->format() != core::texture_format::RGB && s->format() != core::texture_format::ARGB))
+		if (!is_valid(s) || (s->format() != core::pixel_format::bgrx8 && s->format() != core::pixel_format::bgra8))
 			return {-1000, -1000, -1000};
 		const auto* const p = s->pixels_line(static_cast<int>(s->height() / 2)) + (s->width() / 2) * 4;
 		return {p[2], p[1], p[0]};
@@ -1117,6 +1125,94 @@ static void should_show_and_edit_a_wide_gamut_photo_as_srgb()
 	}
 }
 
+// A TIFF, which ffmpeg decodes, is shown and thumbnailed in sRGB's colours where its profile describes another space's,
+// as the stills libfiles decodes are.
+static void should_show_a_wide_gamut_tiff_as_srgb()
+{
+	constexpr uint32_t width = 32;
+	constexpr uint32_t height = 16;
+	const auto profile = display_p3_profile();
+
+	// One strip of 8-bit RGB with the profile in tag 34675, written by hand: Diffractor's libfiles writes no TIFF.
+	std::vector<uint8_t> tiff;
+	const auto put16 = [&tiff](const uint32_t v)
+	{
+		tiff.push_back(static_cast<uint8_t>(v));
+		tiff.push_back(static_cast<uint8_t>(v >> 8));
+	};
+	const auto put32 = [&put16](const uint32_t v)
+	{
+		put16(v & 0xffffu);
+		put16(v >> 16);
+	};
+	constexpr uint32_t entries = 11;
+	constexpr uint32_t bits_at = 8 + 2 + entries * 12 + 4;
+	constexpr uint32_t icc_at = bits_at + 6;
+	const auto icc_size = static_cast<uint32_t>(profile.size());
+	const auto pixels_at = icc_at + icc_size + (icc_size & 1u);
+	const auto entry = [&](const uint32_t tag, const uint32_t type, const uint32_t count, const uint32_t value)
+	{
+		put16(tag);
+		put16(type);
+		put32(count);
+		if (type == 3 && count == 1)
+		{
+			put16(value);
+			put16(0);
+		}
+		else
+		{
+			put32(value);
+		}
+	};
+	put16('I' | 'I' << 8);
+	put16(42);
+	put32(8);
+	put16(entries);
+	entry(256, 3, 1, width);
+	entry(257, 3, 1, height);
+	entry(258, 3, 3, bits_at);
+	entry(259, 3, 1, 1);
+	entry(262, 3, 1, 2);
+	entry(273, 4, 1, pixels_at);
+	entry(277, 3, 1, 3);
+	entry(278, 3, 1, height);
+	entry(279, 4, 1, width * height * 3);
+	entry(284, 3, 1, 1);
+	entry(34675, 7, icc_size, icc_at);
+	put32(0);
+	for (auto i = 0; i < 3; ++i) put16(8);
+	tiff.insert(tiff.end(), profile.begin(), profile.end());
+	if (icc_size & 1u) tiff.push_back(0);
+
+	// Display P3's (187, 105, 62), which is sRGB's (200, 100, 50).
+	for (uint32_t i = 0; i < width * height; ++i)
+	{
+		tiff.push_back(187);
+		tiff.push_back(105);
+		tiff.push_back(62);
+	}
+
+	const auto path = test_temps.next_path(".tif");
+	assert_equal(true, platform::blob_save_to_file({tiff.data(), tiff.size()}, path),
+	             "the TIFF is written with its profile");
+
+	const auto centre_is_srgb = [](const core::const_surface_ptr& s)
+	{
+		if (!is_valid(s) || (s->format() != core::pixel_format::bgrx8 && s->format() != core::pixel_format::bgra8))
+			return false;
+		const auto* const p = s->pixels_line(static_cast<int>(s->height() / 2)) + (s->width() / 2) * 4;
+		return std::abs(p[2] - 200) <= 2 && std::abs(p[1] - 100) <= 2 && std::abs(p[0] - 50) <= 2;
+	};
+
+	files ff;
+	assert_equal(true, centre_is_srgb(ff.load(path, false).to_surface({}, true)), "shown in sRGB's colours");
+	assert_equal(true,
+	             centre_is_srgb(ff.image_to_surface({tiff.data(), tiff.size()}, {16, 8}, false,
+	                                                decode_intent::thumbnail)),
+	             "and thumbnailed in them");
+}
+
 // A raw file is developed at sixteen bits a channel for an edit, and a byte a channel for the display.
 static void should_develop_a_raw_at_sixteen_bits_for_an_edit()
 {
@@ -1126,8 +1222,8 @@ static void should_develop_a_raw_at_sixteen_bits_for_an_edit()
 	assert_equal(true, display.success && is_valid(display.s) && edit.success && is_valid(edit.s), "both develop");
 	if (!is_valid(display.s) || !is_valid(edit.s)) return;
 
-	assert_equal(static_cast<int>(core::texture_format::RGB), static_cast<int>(display.s->format()), "a byte");
-	assert_equal(static_cast<int>(core::texture_format::RGBX16), static_cast<int>(edit.s->format()), "sixteen bits");
+	assert_equal(static_cast<int>(core::pixel_format::bgrx8), static_cast<int>(display.s->format()), "a byte");
+	assert_equal(static_cast<int>(core::pixel_format::rgbx16), static_cast<int>(edit.s->format()), "sixteen bits");
 	assert_equal(true, display.s->dimensions() == edit.s->dimensions(), "the same picture");
 	assert_equal(static_cast<int>(display.s->orientation()), static_cast<int>(edit.s->orientation()), "turned alike");
 }
@@ -1238,7 +1334,7 @@ static core::file_path iptc_titled_jpeg()
 	assert_equal(true, plan.ok(), "source planned");
 
 	libfiles::memory_stream out;
-	libfiles::write_updated(r, plan, out);
+	assert_equal(true, static_cast<bool>(libfiles::write_updated(r, plan, out)), "source written");
 	const auto& written = out.bytes();
 	assert_equal(true, platform::blob_save_to_file({written.data(), written.size()}, source), "source stored");
 	return source;
@@ -1393,8 +1489,14 @@ static std::vector<uint8_t> gradient_jpeg(const uint32_t width, const uint32_t h
 
 	libfiles::embedded_metadata metadata;
 	metadata.exif = exif;
+	libfiles::image_view view;
+	view.pixels = pixels.data();
+	view.stride = static_cast<std::ptrdiff_t>(width) * 4;
+	view.width = static_cast<int>(width);
+	view.height = static_cast<int>(height);
 	libfiles::jpeg_encoder encoder;
-	return encoder.encode(width, height, pixels.data(), size_t{width} * 4, 1, metadata, {});
+	auto encoded = encoder.encode(view, metadata, {});
+	return encoded ? std::move(encoded->data) : std::vector<uint8_t>{};
 }
 
 // A JPEG XL repacked from a JPEG turns as that JPEG would, and gives back the JPEG turned with it: by the orientation
@@ -1405,7 +1507,8 @@ static void should_turn_a_jxl_repacked_from_a_jpeg_as_the_jpeg_would_turn()
 	const auto repacked = [](const std::vector<uint8_t>& jpeg)
 	{
 		const auto path = test_temps.next_path(".jxl");
-		const auto jxl = libfiles::transcode_jpeg_to_jxl(jpeg).data;
+		auto repack = libfiles::transcode_jpeg_to_jxl(jpeg);
+		const auto jxl = repack ? std::move(repack->data) : std::vector<uint8_t>{};
 		assert_equal(true, !jxl.empty() && platform::blob_save_to_file({jxl.data(), jxl.size()}, path), "repacked");
 		return path;
 	};
@@ -2711,12 +2814,12 @@ static void should_keep_empty_raw_sidecar_subject_authoritative()
 static void should_force_rescan_after_failed_live_metadata_write()
 {
 	file_update_result untouched_failure;
-	untouched_failure.code = platform::file_op_result_code::FAILED;
+	untouched_failure.code = platform::file_op_result_code::failed;
 	assert_equal(false, failed_write_needs_forced_rescan(untouched_failure),
 	             "ordinary failures keep existing failure reporting without a forced scan");
 
 	file_update_result changed_failure;
-	changed_failure.code = platform::file_op_result_code::FAILED;
+	changed_failure.code = platform::file_op_result_code::failed;
 	changed_failure.live_file_maybe_changed = true;
 	assert_equal(true, failed_write_needs_forced_rescan(changed_failure),
 	             "live-mutating failures are still failures and force a rescan");
@@ -2726,7 +2829,7 @@ static void should_force_rescan_after_failed_live_metadata_write()
 static void should_revalidate_folder_after_failed_live_date_write()
 {
 	file_update_result changed_failure;
-	changed_failure.code = platform::file_op_result_code::FAILED;
+	changed_failure.code = platform::file_op_result_code::failed;
 	changed_failure.live_file_maybe_changed = true;
 	changed_failure.error_message = "distinctive live write failure";
 
@@ -2999,13 +3102,13 @@ static void should_preserve_orientation()
 	const auto surface = loaded.to_surface();
 	const auto loaded_orientation = loaded.i->orientation();
 
-	const auto encoded_jpg = ff.surface_to_image(surface, {}, {}, core::image_format::JPEG);
+	const auto encoded_jpg = ff.surface_to_image(surface, {}, {}, df::image_format::JPEG);
 	assert_equal(loaded_orientation, encoded_jpg->orientation(), "orientation for created jpg");
 
-	const auto encoded_png = ff.surface_to_image(surface, {}, {}, core::image_format::PNG);
+	const auto encoded_png = ff.surface_to_image(surface, {}, {}, df::image_format::PNG);
 	assert_equal(loaded_orientation, encoded_png->orientation(), "orientation for created png");
 
-	const auto encoded_webp = ff.surface_to_image(surface, {}, {}, core::image_format::WEBP);
+	const auto encoded_webp = ff.surface_to_image(surface, {}, {}, df::image_format::WEBP);
 	assert_equal(loaded_orientation, encoded_webp->orientation(), "orientation for created webp");
 
 	const auto loaded_jpg = load_image_file(encoded_jpg->data());
@@ -3034,7 +3137,7 @@ static void should_roundtrip_small_icc()
 		metadata.icc[i] = static_cast<uint8_t>((i * 17u + 3u) & 0xffu);
 	}
 
-	const auto encoded = ff.surface_to_image(surface, metadata, {}, core::image_format::JPEG);
+	const auto encoded = ff.surface_to_image(surface, metadata, {}, df::image_format::JPEG);
 
 	mem_read_stream stream(encoded->data());
 	const auto scanned = scan_photo(stream);
@@ -3061,7 +3164,7 @@ static void should_roundtrip_large_icc()
 		metadata.icc[i] = static_cast<uint8_t>((i * 31u + 7u) & 0xffu);
 	}
 
-	const auto encoded = ff.surface_to_image(surface, metadata, {}, core::image_format::JPEG);
+	const auto encoded = ff.surface_to_image(surface, metadata, {}, df::image_format::JPEG);
 
 	mem_read_stream stream(encoded->data());
 	const auto scanned = scan_photo(stream);
@@ -3098,7 +3201,7 @@ static void should_roundtrip_largest_xmp()
 	libfiles::metadata_blocks metadata;
 	metadata.xmp = make_xmp_packet(65533u - xmp_signature_len);
 
-	const auto encoded = ff.surface_to_image(surface, metadata, {}, core::image_format::JPEG);
+	const auto encoded = ff.surface_to_image(surface, metadata, {}, df::image_format::JPEG);
 
 	mem_read_stream stream(encoded->data());
 	const auto scanned = scan_photo(stream);
@@ -3124,7 +3227,7 @@ static void should_report_oversized_xmp()
 
 	try
 	{
-		ff.surface_to_image(surface, oversized, {}, core::image_format::JPEG);
+		ff.surface_to_image(surface, oversized, {}, df::image_format::JPEG);
 	}
 	catch (const std::exception&)
 	{
@@ -3136,7 +3239,7 @@ static void should_report_oversized_xmp()
 	libfiles::metadata_blocks writable;
 	writable.xmp = make_xmp_packet(1024u);
 
-	const auto encoded = ff.surface_to_image(surface, writable, {}, core::image_format::JPEG);
+	const auto encoded = ff.surface_to_image(surface, writable, {}, df::image_format::JPEG);
 	assert_equal(true, is_valid(encoded), "encoder still usable after a rejected file");
 
 	mem_read_stream stream(encoded->data());
@@ -3169,7 +3272,7 @@ static void should_keep_metadata_through_a_lossless_edit(const std::string_view 
 
 	std::atomic_bool cancelled = true;
 	const auto refused = ff.update_av(path, path, edits, carried, true, {}, {}, {}, core::cancel_token(cancelled));
-	assert_equal(true, refused.code == platform::file_op_result_code::CANCELLED,
+	assert_equal(true, refused.code == platform::file_op_result_code::cancelled,
 	             std::format("{}: a cancelled save says so", name));
 	assert_equal(true, read_test_file(path) == bytes_before, std::format("{}: and leaves the file as it was", name));
 
@@ -3189,6 +3292,456 @@ static void should_keep_metadata_through_a_lossless_edit(const std::string_view 
 	assert_equal(true, read_test_file(original_path) == bytes_before,
 	             std::format("{}: the backup is the original", name));
 	platform::delete_file(original_path);
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+// Bulk changes, their undo, and the write gate before writing in bulk
+///////////////////////////////////////////////////////////////////////////////////////////////////
+
+namespace
+{
+	// What a run reported of each item, in order, and how it ended.
+	class recorded_results final : public df::status_i
+	{
+	public:
+		std::vector<std::pair<std::string, item_status>> items;
+		std::string ending;
+		bool ended = false;
+
+		void start_item(const std::string_view /*name*/) override {}
+
+		void end_item(const std::string_view name, const item_status status) override
+		{
+			items.emplace_back(name, status);
+		}
+
+		bool has_failures() const override { return count(item_status::fail) > 0; }
+
+		void abort(const std::string_view message) override
+		{
+			ending = message;
+			ended = true;
+		}
+
+		void complete(const std::string_view message) override
+		{
+			ending = message;
+			ended = true;
+		}
+
+		void show_errors() override {}
+		void message(const std::string_view /*message*/, int64_t /*pos*/, int64_t /*total*/) override {}
+
+		void show_message(const std::string_view message) override
+		{
+			ending = message;
+			ended = true;
+		}
+
+		bool is_canceled() const override { return false; }
+		void wait_for_complete() const override {}
+
+		size_t count(const item_status status) const
+		{
+			return static_cast<size_t>(
+				std::ranges::count_if(items, [status](const auto& i) { return i.second == status; }));
+		}
+	};
+
+	// A folder of copies, browsed as Items browses it, which a bulk change writes to as the application does.
+	struct bulk_folder
+	{
+		null_state_strategy ss;
+		null_async_strategy as;
+		const location_cache locations;
+		index_state index;
+		view_state state;
+		core::folder_path folder;
+
+		explicit bulk_folder(const std::string_view name) :
+			index(as, locations), state(ss, as, index, make_test_player()), folder(test_temps.next_folder(name))
+		{
+		}
+
+		// A copy of a test file under a name of its own, with a raw's sidecar copied beside it as its own.
+		core::file_path copy(const std::string_view name, const std::string_view as_name) const
+		{
+			const auto dot = core::find_ext(name);
+			const auto path = folder.combine_file(std::format("{}{}", as_name, name.substr(dot)));
+			platform::copy_file(test_files_folder().combine_file(name), path, false, false);
+
+			const auto sidecar = test_files_folder().combine_file(std::format("{}.xmp", name.substr(0, dot)));
+			if (files::is_raw(path) && platform::exists(sidecar))
+				platform::copy_file(sidecar, folder.combine_file(std::format("{}.xmp", as_name)), false, false);
+
+			return path;
+		}
+
+		void open()
+		{
+			state.view_mode(view_type::items);
+			state.open({}, df::search_t().add_selector(folder), {});
+			state.item_index.scan_items(state.search_items(), false, false, false, false, test_token);
+			state.update_item_groups();
+		}
+
+		// What the folder holds, by name, so a write that leaves something behind - a stage, a temporary copy
+		// (#207) - shows.
+		std::vector<std::string> listing() const
+		{
+			std::vector<std::string> result;
+			for (const auto& f : platform::iterate_file_items(folder, false).files) result.emplace_back(f.name.sv());
+			std::ranges::sort(result, [](const std::string& a, const std::string& b) { return core::icmp(a, b) < 0; });
+			return result;
+		}
+
+		std::shared_ptr<recorded_results> run(bulk_change change)
+		{
+			const auto results = std::make_shared<recorded_results>();
+			const auto items = state.bulk_change_items(change);
+			state.run_bulk_change(results, std::move(change), items, {});
+			return results;
+		}
+
+		std::shared_ptr<recorded_results> undo()
+		{
+			const auto results = std::make_shared<recorded_results>();
+			state.undo_bulk_change(results, {});
+			return results;
+		}
+	};
+}
+
+// The tags a file holds, read from it and its sidecar rather than any index.
+static std::string tags_on(const core::file_path path)
+{
+	files ff;
+	const auto md = read_current_metadata(ff, path, detect_xmp_sidecar(path));
+	return md ? tag_set(md->tags.sv()).to_string() : std::string("(unreadable)");
+}
+
+static std::string tags_after(const std::string_view before, const std::string_view take_off,
+                              const std::string_view put_on)
+{
+	tag_set result(before);
+	result.remove(tag_set(take_off));
+	result.add(tag_set(put_on));
+	result.make_unique();
+	return result.to_string();
+}
+
+// A tag renamed, or taken off where put_on is empty, as one change across the paths.
+static bulk_change tag_change(const std::vector<core::file_path>& paths, const std::string_view take_off,
+                              const std::string_view put_on)
+{
+	metadata_edits written;
+	metadata_edits undo;
+	written.remove_tags = tag_set(take_off);
+	undo.add_tags = tag_set(take_off);
+
+	if (!put_on.empty())
+	{
+		written.add_tags = tag_set(put_on);
+		undo.remove_tags = tag_set(put_on);
+	}
+
+	bulk_change change;
+	change.icon = icon_index::tag;
+	change.what = describe_edits(written, {});
+	const auto shared_written = std::make_shared<const metadata_edits>(written);
+	const auto shared_undo = std::make_shared<const metadata_edits>(undo);
+	for (const auto& path : paths) change.items.push_back({path, shared_written, shared_undo});
+	return change;
+}
+
+static void tag_file(const core::file_path path, const std::string_view add, const std::string_view take_off = {})
+{
+	files ff;
+	metadata_edits edits;
+	edits.add_tags = tag_set(add);
+	edits.remove_tags = tag_set(take_off);
+	const auto written = ff.update(path, edits, {}, {}, false, detect_xmp_sidecar(path));
+	assert_equal(true, written.success(), std::format("{} is tagged ({})", path.name(), written.format_error()));
+}
+
+// docs/design.md#undoing-a-bulk-change: an item holds what an edit wrote while every tag it added is there and none it
+// took off - taken off and added again, as a change of case is, it counts as added - and the place, rating and label
+// it set are; an edit of anything else cannot be told from a change since, so it is never taken as written.
+static void should_tell_whether_an_item_still_holds_what_an_edit_wrote()
+{
+	prop::item_metadata md;
+	md.tags = core::cache("Beach Keep");
+	md.rating = 3;
+	md.label = core::cache("Review");
+	md.coordinate = gps_coordinate(50.0870, 14.4207);
+	md.location_place = core::cache("Prague");
+
+	metadata_edits renamed;
+	renamed.remove_tags = tag_set("beach");
+	renamed.add_tags = tag_set("Beach");
+	assert_equal(true, holds_written(renamed, md), "a change of case is held as the tag it added");
+
+	metadata_edits taken_off;
+	taken_off.remove_tags = tag_set("Keep");
+	assert_equal(false, holds_written(taken_off, md), "a tag it took off is back");
+	taken_off.remove_tags = tag_set("winter");
+	assert_equal(true, holds_written(taken_off, md), "and one it took off is still gone");
+
+	metadata_edits added;
+	added.add_tags = tag_set("BEACH keep");
+	assert_equal(true, holds_written(added, md), "whatever the case of what it added");
+	added.add_tags = tag_set("seaside");
+	assert_equal(false, holds_written(added, md), "but not a tag taken off since");
+
+	metadata_edits placed;
+	placed.location_coordinate = gps_coordinate(50.08702, 14.42071);
+	placed.location_place = "prague";
+	assert_equal(true, holds_written(placed, md), "a place as it was written, to the second of arc it was written to");
+	placed.location_coordinate = gps_coordinate(50.1, 14.4207);
+	assert_equal(false, holds_written(placed, md), "not one moved since");
+
+	metadata_edits graded;
+	graded.rating = 3;
+	graded.label = "review";
+	assert_equal(true, holds_written(graded, md), "a rating and a label");
+	graded.rating = 4;
+	assert_equal(false, holds_written(graded, md), "but not a rating changed since");
+
+	metadata_edits titled;
+	titled.title = "Holiday";
+	assert_equal(false, holds_written(titled, md), "an edit it cannot compare is never taken as written");
+}
+
+// The write gate (#22, #123, #193, #209, #230, #231): a tag renamed in a file by a bulk change, as renaming a tag
+// everywhere does, is read back from the file - the new name in place of the old and the tag beside it kept - with
+// nothing left beside the file (#207). Undo puts its tags back as they were. On a network share, run with /test-temp.
+static void should_rename_a_tag_in_bulk_and_undo_it(const std::string_view name)
+{
+	bulk_folder f("bulk-rename");
+	const auto path = f.copy(name, "item");
+	tag_file(path, "beach Keep");
+	const auto before = tags_on(path);
+	const auto listing = f.listing();
+	f.open();
+
+	const auto ran = f.run(tag_change({path}, "beach", "seaside"));
+	assert_equal(1_z, ran->count(item_status::success), std::format("{}: written ({})", name, ran->ending));
+	assert_equal_strict(tags_after(before, "beach", "seaside"), tags_on(path), std::format("{}: read back", name));
+	assert_equal(true, f.listing() == listing, std::format("{}: nothing is left beside it", name));
+	assert_equal(true, f.state.last_bulk_change() != nullptr, std::format("{}: and Undo is offered", name));
+
+	const auto undone = f.undo();
+	assert_equal(1_z, undone->count(item_status::success), std::format("{}: put back ({})", name, undone->ending));
+	assert_equal_strict(before, tags_on(path), std::format("{}: as it was", name));
+	assert_equal(true, f.listing() == listing, std::format("{}: still with nothing beside it", name));
+	assert_equal(true, f.state.last_bulk_change() == nullptr, std::format("{}: and Undo is spent", name));
+}
+
+// docs/design.md#undoing-a-bulk-change: an item changed since the change - its new tag taken off again - is skipped
+// and listed, the rest put back; one given another tag since keeps it, as Undo takes off only what the change wrote.
+static void should_undo_a_bulk_change_only_where_it_still_holds()
+{
+	bulk_folder f("bulk-undo-changed");
+	const auto kept = f.copy("Test.jpg", "kept");
+	const auto added_to = f.copy("Test.jpg", "added-to");
+	const auto changed = f.copy("Test.jpg", "changed");
+	for (const auto& path : {kept, added_to, changed}) tag_file(path, "beach Keep");
+	const auto before = tags_on(kept);
+	f.open();
+
+	const auto ran = f.run(tag_change({kept, added_to, changed}, "beach", "seaside"));
+	assert_equal(3_z, ran->count(item_status::success), "the change is written to all three");
+
+	tag_file(added_to, "sunset");
+	tag_file(changed, {}, "seaside");
+
+	const auto undone = f.undo();
+	assert_equal(2_z, undone->count(item_status::success), "two are put back");
+	assert_equal(1_z, undone->count(item_status::ignore), "one is skipped");
+	const auto listed = [&changed](const auto& i)
+	{
+		return i.second == item_status::ignore && changed.name() == std::string_view(i.first);
+	};
+	assert_equal(true, std::ranges::any_of(undone->items, listed), "the one changed since, listed");
+
+	assert_equal_strict(before, tags_on(kept), "an item as the change left it is put back");
+	assert_equal_strict(tags_after(before, {}, "sunset"), tags_on(added_to), "keeping a tag added since");
+	assert_equal_strict(tags_after(before, "beach", {}), tags_on(changed), "and the one changed since is left alone");
+	assert_equal(true, f.state.last_bulk_change() == nullptr, "nothing is left to undo");
+}
+
+// An item changed after the change was reviewed, before it was written, is skipped rather than given a change made
+// for what it held then: renaming a tag it no longer holds would only add the new one.
+static void should_skip_an_item_changed_since_its_bulk_change_was_reviewed()
+{
+	bulk_folder f("bulk-reviewed");
+	const auto first = f.copy("Test.jpg", "first");
+	const auto second = f.copy("Test.jpg", "second");
+	tag_file(first, "beach");
+	tag_file(second, "beach");
+	const auto before = tags_on(second);
+	f.open();
+
+	auto change = tag_change({first, second}, "beach", "seaside");
+	tag_file(second, {}, "beach");
+
+	const auto ran = f.run(std::move(change));
+	assert_equal(1_z, ran->count(item_status::success), "the item as reviewed is written");
+	assert_equal(1_z, ran->count(item_status::ignore), "the one changed since is skipped");
+	assert_equal_strict(tags_after(before, "beach", {}), tags_on(second), "and not given the new name");
+	assert_equal(true, f.state.last_bulk_change() && f.state.last_bulk_change()->items.size() == 1,
+	             "Undo would put back only what was written");
+}
+
+// Rename and move take a bulk change's items along, as they do the session's recent changes, so Undo finds them.
+static void should_follow_a_bulk_changes_items_when_they_move()
+{
+	bulk_folder f("bulk-moved");
+	const auto path = f.copy("Test.jpg", "before");
+	tag_file(path, "beach");
+	const auto before = tags_on(path);
+	f.open();
+	f.run(tag_change({path}, "beach", "seaside"));
+
+	const auto moved = f.folder.combine_file("after.jpg");
+	assert_equal(true, platform::move_file(path, moved, true).success(), "the item is renamed");
+	f.state.move_changed(std::vector<std::pair<core::file_path, core::file_path>>{{path, moved}});
+	assert_equal(true, f.state.last_bulk_change() && f.state.last_bulk_change()->items.front().path == moved,
+	             "the change follows it");
+
+	const auto undone = f.undo();
+	assert_equal(1_z, undone->count(item_status::success), "Undo finds it where it went");
+	assert_equal_strict(before, tags_on(moved), "and puts it back");
+}
+
+// The write gate on storage that refuses a write (#211): a read-only file is refused before anything is written, and
+// the file is as it was with nothing left beside it (#207). Windows refuses a write asked of it directly, too.
+static void should_leave_a_read_only_file_as_it_was()
+{
+	bulk_folder f("bulk-read-only");
+	const auto path = f.copy("Test.jpg", "locked");
+	tag_file(path, "beach");
+	const auto bytes = read_test_file(path);
+	const auto listing = f.listing();
+	assert_equal(true, platform::set_file_attributes(path, {}, true).success(), "the file is made read-only");
+	const core::scope_exit writable([path] { platform::make_file_writable(path); });
+	f.open();
+
+	const auto ran = f.run(tag_change({path}, "beach", "seaside"));
+	assert_equal(0_z, ran->count(item_status::success), "a bulk change to it is refused");
+	assert_equal(false, ran->ending.empty(), "saying why");
+	assert_equal(true, f.state.last_bulk_change() == nullptr, "with nothing to undo");
+
+#ifdef _WIN32
+	files ff;
+	metadata_edits edits;
+	edits.remove_tags = tag_set("beach");
+	assert_equal(false, ff.update(path, edits, {}, {}, false, {}).success(), "a write asked of it directly fails");
+#endif
+
+	assert_equal(true, read_test_file(path) == bytes, "and the file is as it was");
+	assert_equal(true, f.listing() == listing, "with nothing left beside it");
+}
+
+// A format Diffractor cannot write tags to is refused before anything is written, rather than half written.
+static void should_refuse_a_bulk_change_to_a_format_that_cannot_hold_it()
+{
+	bulk_folder f("bulk-unwritable");
+	const auto path = f.copy("tagged.mkv", "film");
+	const auto bytes = read_test_file(path);
+	const auto listing = f.listing();
+	f.open();
+
+	const auto ran = f.run(tag_change({path}, "beach", "seaside"));
+	assert_equal(0_z, ran->count(item_status::success), "the change is refused");
+	assert_equal(false, ran->ending.empty(), "saying why");
+	assert_equal(true, read_test_file(path) == bytes, "and the file is as it was");
+	assert_equal(true, f.listing() == listing, "with nothing left beside it");
+}
+
+// One file written again and again, each change read back as soon as it is written: a later write never waits for
+// another try (#211), and the last change is the one Undo puts back.
+static void should_write_one_file_again_and_again()
+{
+	bulk_folder f("bulk-again");
+	const auto path = f.copy("IMG_0096.JPG", "again");
+	tag_file(path, "first");
+	const auto before = tags_on(path);
+	const auto listing = f.listing();
+	f.open();
+
+	auto held = std::string("first");
+	for (const auto next : {"second"sv, "third"sv, "fourth"sv})
+	{
+		const auto expected = tags_after(tags_on(path), held, next);
+		const auto ran = f.run(tag_change({path}, held, next));
+		assert_equal(1_z, ran->count(item_status::success), std::format("{} is written at once", next));
+		assert_equal_strict(expected, tags_on(path), std::format("{} is read back", next));
+		held = next;
+	}
+
+	assert_equal(true, f.listing() == listing, "nothing is left beside the file");
+	f.undo();
+	assert_equal_strict(tags_after(before, "first", "third"), tags_on(path), "Undo puts back the last change alone");
+}
+
+// The place a file holds, read from it and its sidecar rather than any index; none where it holds none.
+static gps_coordinate coordinate_on(const core::file_path path)
+{
+	files ff;
+	const auto md = read_current_metadata(ff, path, detect_xmp_sidecar(path));
+	return md ? md->coordinate : gps_coordinate{};
+}
+
+// docs/locations.md#places-from-nearby-photos: the groups ticked in Places from nearby photos are written as one bulk
+// change, each item read again just before - one without a place takes its group's, one given a place since the review
+// keeps its own - and Undo takes out exactly the places it wrote: from a photo's own EXIF as well as its packet, where
+// the place would otherwise outlast the undo.
+static void should_place_items_from_a_nearby_photo_and_undo_it(const std::string_view name)
+{
+	bulk_folder f("bulk-nearby");
+	const auto first = f.copy(name, "first");
+	const auto second = f.copy(name, "second");
+	const auto placed_since = f.copy("Test.jpg", "placed-since");
+	const auto own = coordinate_on(placed_since);
+	const auto listing = f.listing();
+	assert_equal(false, coordinate_on(first).is_valid(), std::format("{}: an item without a place", name));
+	assert_equal(true, own.is_valid(), "and one with a place of its own");
+	f.open();
+
+	location_suggestion group;
+	group.located = {core::date_t(2019, 7, 3, 10, 0, 0), gps_coordinate(40.75, 14.48),
+	                 f.folder.combine_file("pompei.jpg")};
+	for (const auto& path : {first, second, placed_since})
+		group.items.push_back({path, core::date_t(2019, 7, 3, 10, 5, 0), 300});
+
+	const auto ran = f.run(nearby_places_change({group}));
+	assert_equal(2_z, ran->count(item_status::success),
+	             std::format("{}: the items without a place are placed ({})", name, ran->ending));
+	assert_equal(1_z, ran->count(item_status::ignore), std::format("{}: the one with a place is skipped", name));
+
+	for (const auto& path : {first, second})
+	{
+		assert_equal(true, coordinate_on(path).distance_in_kilometers(group.located.coordinate) < 0.1,
+		             std::format("{}: the group's place is read back", name));
+	}
+
+	assert_equal(true, coordinate_on(placed_since).distance_in_kilometers(own) < 0.001, "the place it had is kept");
+	assert_equal(true, f.state.last_bulk_change() && f.state.last_bulk_change()->items.size() == 2,
+	             "Undo would take out only what was written");
+
+	const auto undone = f.undo();
+	assert_equal(2_z, undone->count(item_status::success), std::format("{}: put back ({})", name, undone->ending));
+
+	for (const auto& path : {first, second})
+	{
+		assert_equal(false, coordinate_on(path).is_valid(), std::format("{}: the place written is taken out", name));
+	}
+
+	assert_equal(true, coordinate_on(placed_since).distance_in_kilometers(own) < 0.001,
+	             "and a place it never wrote is left");
+	assert_equal(true, f.listing() == listing, std::format("{}: nothing is left beside the files", name));
+	assert_equal(true, f.state.last_bulk_change() == nullptr, std::format("{}: and Undo is spent", name));
 }
 
 void register_media_edit_tests(view_state& /*state*/, test_registry& tests)
@@ -3342,6 +3895,35 @@ void register_media_edit_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should update formatted description"s, should_update_formatted_text);
 	tests.add("Should update synopsis"s, should_update_synopsis);
 
+	//
+	// docs/design.md#undoing-a-bulk-change: bulk changes, their undo, and the write gate before writing in bulk
+	//
+	tests.add("Should tell whether an item still holds what an edit wrote"s,
+	          should_tell_whether_an_item_still_holds_what_an_edit_wrote);
+	for (const auto name : {"Test.jpg"sv, "melnik.heic"sv, "engine.png"sv, "gizmo.mp4"sv, "ipod.mov"sv, "gen.wmv"sv,
+	                        "gen.flv"sv, "Colorblind.mp3"sv, "Gherkin.CR2"sv})
+	{
+		tests.add(std::format("Should rename a tag in bulk and undo it {}", name),
+		          [name] { should_rename_a_tag_in_bulk_and_undo_it(name); });
+	}
+	tests.add("Should undo a bulk change only where it still holds"s,
+	          should_undo_a_bulk_change_only_where_it_still_holds);
+	tests.add("Should skip an item changed since its bulk change was reviewed"s,
+	          should_skip_an_item_changed_since_its_bulk_change_was_reviewed);
+	tests.add("Should follow a bulk change's items when they move"s, should_follow_a_bulk_changes_items_when_they_move);
+	// Issue #211 - ratings on read-only media, and #207 - files left beside a failed write
+	tests.add("Should leave a read-only file as it was"s, should_leave_a_read_only_file_as_it_was);
+	tests.add("Should refuse a bulk change to a format that cannot hold it"s,
+	          should_refuse_a_bulk_change_to_a_format_that_cannot_hold_it);
+	// Issue #211 - a write that took more than one try
+	tests.add("Should write one file again and again"s, should_write_one_file_again_and_again);
+	// docs/locations.md#places-from-nearby-photos: places from nearby photos written in bulk, and undone
+	for (const auto name : {"IMG_9340.JPG"sv, "engine.png"sv, "gizmo.mp4"sv, "Gherkin.CR2"sv})
+	{
+		tests.add(std::format("Should place items from a nearby photo and undo it {}", name),
+		          [name] { should_place_items_from_a_nearby_photo_and_undo_it(name); });
+	}
+
 	// Windows Explorer / Media Player tag interop (#123)
 	tests.add("Should read mp4 Xtra metadata gizmo.mp4"s, [] { should_read_mp4_xtra_metadata("gizmo.mp4", "xTag1"); });
 	tests.add("Should read mp4 Xtra metadata ipod.mov"s, [] { should_read_mp4_xtra_metadata("ipod.mov", "ipad"); });
@@ -3401,6 +3983,7 @@ void register_media_edit_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should not write a narrowed HDR photo back over itself"s,
 	          should_not_write_a_narrowed_hdr_photo_back_over_itself);
 	tests.add("Should show and edit a wide-gamut photo as sRGB"s, should_show_and_edit_a_wide_gamut_photo_as_srgb);
+	tests.add("Should show a wide-gamut TIFF as sRGB"s, should_show_a_wide_gamut_tiff_as_srgb);
 	tests.add("Should develop a raw at sixteen bits for an edit"s, should_develop_a_raw_at_sixteen_bits_for_an_edit);
 	tests.add("Should round-trip small ICC"s, should_roundtrip_small_icc);
 	tests.add("Should round-trip large ICC"s, should_roundtrip_large_icc);

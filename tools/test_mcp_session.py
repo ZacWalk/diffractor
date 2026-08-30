@@ -2,16 +2,17 @@
 # Purpose: Drives an agent session (-mcp) end to end over its pipes, as an MCP client does: the handshake each era of
 # client uses, the tool list and what the session withholds, a Movie project checked without a window, the window made
 # out of sight by the first tool that needs it, the index searched, the window's controls listed and a menu opened, read
-# and cancelled, a screenshot, task panels filled in and reviewed - fields a check box shows or enables among them - a
-# place suggested from the photo taken nearest in time and proposed by Locate, a tool's argument refused, and the end of
-# input ending the session. A second session, which may write, types a search into the address box as a user does,
-# waits while a large photo is read and decoded, reads back a file Convert has just written, and meets the prompt
-# Windows shows when Delete finds a file held open: listed with the dialogs, ending a wait, and cancelled. A third, over
-# libfacedetection's sample photographs where a build has fetched them, turns face search on for photos and then
-# videos, names faces, confirms one suggestion and rejects another, hides a face and shows it again, joins two people
-# and separates them, saves the face book to a file, and reads the saved book into a fourth with a profile of its own,
-# over the same photos renamed and copied. dd.ps1 test runs it against the program it built; give the program's path
-# to run it by hand.
+# and cancelled, a screenshot and the paints diagnostics counts, task panels filled in and reviewed - fields a check box
+# shows or enables among them - a place suggested from the photo taken nearest in time and proposed by Locate, a tool's
+# argument refused, and the end of input ending the session. A second session, which may write, types a search into the
+# address box as a user does, waits while a large photo is read and decoded, reads back a file Convert has just written,
+# imports a folder twice, taking nothing the second time, and meets the prompt Windows shows when Delete finds a file
+# held open: listed with the dialogs, ending a wait, and cancelled. A third, over libfacedetection's sample photographs
+# where a build has fetched them, turns face search on for photos and then videos, names faces, confirms one suggestion
+# and rejects another, hides a face and shows it again, joins two people and separates them, saves the face book to a
+# file, and reads the saved book into a fourth with a profile of its own, over the same photos renamed and copied. One
+# in a French profile imports a folder without making its window, naming the folders it makes in French. dd test runs
+# it against the program it built; give the program's path to run it by hand.
 
 import base64
 import glob
@@ -141,6 +142,61 @@ def text_of(result):
     return "\n".join(c.get("text", "") for c in result.get("content", []) if c.get("type") == "text")
 
 
+def catalog_text(exe, language, english):
+    """What the catalog beside the program says for an English string, where it says anything."""
+    path = os.path.join(os.path.dirname(os.path.abspath(exe)), "languages", f"{language}.po")
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    for line, following in zip(lines, lines[1:]):
+        if line == f'msgid "{english}"' and following.startswith('msgstr "') and following != 'msgstr ""':
+            return following[len('msgstr "'):-1]
+    return None
+
+
+def language_session(exe, root, check, failures):
+    """A session that has not made its window names what import_files makes in the user's language, as the window
+    and a -tool: call do."""
+    july = catalog_text(exe, "fr", "July")
+    if not july:
+        print("  SKIP  language: there is no French catalog beside the program")
+        return None
+
+    profile = os.path.join(root, "french-profile")
+    os.makedirs(profile)
+    # A profile's settings file as the program writes it - UTF-16 with its mark on Windows, UTF-8 elsewhere; the
+    # language is in the unnamed section.
+    encoding = "utf-16" if sys.platform == "win32" else "utf-8"
+    with open(os.path.join(profile, "diffractor.ini"), "w", encoding=encoding) as f:
+        f.write("[]\nlang=fr\n")
+    card = os.path.join(root, "french-card")
+    os.makedirs(card)
+    write_png(os.path.join(card, "IMG_1.png"), xmp=taken("2019-07-03T10:00:00"))
+    stderr_path = os.path.join(root, "french-stderr.txt")
+    session = Session([exe, "-mcp", f"-profile:{profile}", "-mcp-allow:write"], stderr_path)
+
+    try:
+        imported = session.call("import_files", {"source": card, "destination": os.path.join(root, "french-photos"),
+                                                 "structure": "{month.text}"}).get("structuredContent", {})
+        folders = [os.path.basename(f.get("path", "")) for f in imported.get("folders", [])]
+        made = session.call("status").get("structuredContent", {}).get("window", {}).get("made")
+        check(folders == [july] and made is False,
+              f"a session without its window names the folders it imports into in the user's language ({folders})")
+    except (AssertionError, queue.Empty) as e:
+        failures.append(str(e) or type(e).__name__)
+        print(f"  FAIL  {e}")
+    finally:
+        try:
+            code = session.close()
+            check(code == 0, f"the end of input ends the French session ({code})")
+        except subprocess.TimeoutExpired:
+            session.process.kill()
+            check(False, "the end of input ends the French session")
+
+    return stderr_path
+
+
 def face_samples():
     """libfacedetection's sample photographs, from the archive a build fetched: this repository keeps none of people."""
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -202,8 +258,14 @@ def faces_session(exe, root, check, failures):
             args["cells"] = cells
         return session.call("faces_select", args).get("structuredContent", {})
 
+    def find_listed(items, matches, what):
+        found = next((item for item in items if matches(item)), None)
+        if found is None:
+            raise AssertionError(f"{what} is not among the {len(items)} listed")
+        return found
+
     def named_file(items, file):
-        return next(i for i in items if os.path.basename(i["file"]) == file)
+        return find_listed(items, lambda i: os.path.basename(i["file"]) == file, f"a face in {file}")
 
     def assign(session, name):
         # docs/faces.md#95-naming-a-face: the popup's search box is called by its title, as Copy to folder's is.
@@ -252,7 +314,7 @@ def faces_session(exe, root, check, failures):
                   "naming a face confirms only that face; similar photos are suggestions")
             # docs/faces.md#92-faces: a suggestion's third shortcut asks for the name of that face alone, offering at a
             # press nobody it is already shown as.
-            suggestion = next(i for i in person["items"] if i["member"] == "suggested")
+            suggestion = find_listed(person["items"], lambda i: i["member"] == "suggested", "a suggested face")
             shortcuts = suggestion.get("shortcuts", [])
             labels = [s.get("label") for s in shortcuts]
             check(labels == ["Confirm Ann", "Not Ann", "Name as someone else"],
@@ -317,6 +379,22 @@ def faces_session(exe, root, check, failures):
             state(session)
             check(all(os.path.basename(i["file"]) != "ann3.jpg" for i in select(session, "Ann")["faces"]["items"]),
                   "showing a face again does not clear Not Ann")
+            # docs/faces.md#62-marks: N marks a face not a face - hidden, listed apart under Hidden and no longer counted
+            # among the faces found - and Show again brings it back.
+            found = state(session).get("face_search", {}).get("faces", 0)
+            unknown = select(session, "Unknown")["faces"]["items"]
+            select(session, "Unknown", [named_file(unknown, "ann3.jpg")["cell"]])
+            session.call("ui_act", {"id": "view/content/faces", "action": "key", "key": "n"})
+            marked = state(session).get("face_search", {})
+            hidden = select(session, "Hidden")["faces"]["items"]
+            check(len(hidden) == 1 and hidden[0].get("not_a_face") is True and marked.get("not_faces") == 1 and
+                  marked.get("faces") == found - 1,
+                  f"N marks a face not a face, listed under Hidden and counted as no face ({found}, {marked})")
+            select(session, "Hidden", [hidden[0]["cell"]])
+            session.call("command_run", {"command": "face_show_again"})
+            shown_again = state(session).get("face_search", {})
+            check(not select(session, "Hidden")["faces"]["items"] and shown_again.get("not_faces") == 0 and
+                  shown_again.get("faces") == found, f"and Show again brings it back ({shown_again})")
             unknown = select(session, "Unknown")["faces"]["items"]
             select(session, "Unknown", [named_file(unknown, "ann3.jpg")["cell"]])
             assign(session, "Alex")
@@ -363,7 +441,8 @@ def faces_session(exe, root, check, failures):
             # A panel button scrolled out of sight is scrolled to and pressed in one call, as a user scrolls to it.
             session.call("window", {"width": 1100, "height": 640})
             panel = session.call("ui_controls", {"scope": "panel"}).get("structuredContent", {}).get("controls", [])
-            delete = next(c for c in panel if c["id"] == "panel/button/Delete face data")
+            delete = find_listed(panel, lambda c: c["id"] == "panel/button/Delete face data",
+                                 "the Delete face data button")
             pressed = session.call("ui_act", {"id": delete["id"], "action": "press"})
             asked = session.call("ui_state").get("structuredContent", {}).get("dialogs") or []
             check(delete.get("scrolled_away") is True and any(d.get("title") == "Delete face data" for d in asked),
@@ -373,7 +452,7 @@ def faces_session(exe, root, check, failures):
             session.call("faces_data", {"export": exported})
             with open(exported, encoding="utf-8-sig") as f:
                 data = f.read()
-            check(data.startswith("Diffractor faces,4") and ".jpg" not in data and collection not in data,
+            check(data.startswith("Diffractor faces,5") and ".jpg" not in data and collection not in data,
                   "the exported face signatures include no photo filenames or paths")
             session.call("command_run", {"command": "view_items"})
             session.call("select", {"names": ["ann1.jpg"]})
@@ -478,8 +557,8 @@ def main(exe):
             names = {t["name"] for t in listed.get("tools", [])}
             check({"status", "help", "movie_check", "search", "ui_state", "screenshot", "faces_state"} <= names,
                   "the tools offered")
-            check("movie_render" not in names and "ui_input" not in names and "faces_data" not in names,
-                  "and write's withheld without write")
+            check("movie_render" not in names and "ui_input" not in names and "faces_data" not in names and
+                  "import_files" not in names, "and write's withheld without write")
 
             status = session.call("status").get("structuredContent", {})
             window = status.get("window", {})
@@ -526,6 +605,9 @@ def main(exe):
                   "screenshot returns the window as a PNG, though it is out of sight")
             size = picture.get("structuredContent", {})
             check(size.get("width", 0) > 200 and size.get("height", 0) > 200, f"at the window's size ({size})")
+            render = session.call("diagnostics").get("structuredContent", {}).get("render", {})
+            paints = render.get("ui", {}).get("paints", 0)
+            check(paints > 0, f"diagnostics counts the window's paints ({paints}, {render.get('renderer')})")
 
             toolbar = {c.get("command"): c["bounds"] for c in controls if c["scope"] == "title"}
             check("explore" in toolbar and "faces" in toolbar and toolbar["explore"][0] < toolbar["faces"][0],
@@ -725,6 +807,42 @@ def main(exe):
             check(shown.get("idle") is True, f"until it is shown ({shown.get('busy')})")
 
             writer.call("command_run", {"command": "view_fullscreen"})
+
+            # docs/design.md#another-screen, where there is one: the window and the other screen zoom the photo apart,
+            # each framing what the other shows, and Close on that screen turns it off.
+            def zooms():
+                st = writer.call("ui_state").get("structuredContent", {})
+                return st.get("zoom") or {}, st.get("other_screen")
+
+            writer.call("command_run", {"command": "view_other_screen"})
+            writer.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
+            window, other = zooms()
+            if not other:
+                print("  SKIP  another screen: there is one screen")
+            else:
+                check(not other.get("magnified") and not other.get("frames_window"),
+                      f"another screen shows the photo fitted ({other})")
+                writer.call("command_run", {"command": "view_zoom_100"})
+                window, other = zooms()
+                check(window.get("magnified") and not other.get("magnified") and other.get("frames_window"),
+                      f"zooming the window leaves it fitted, framing what the window shows ({window}, {other})")
+                writer.call("command_run", {"command": "view_zoom_fit"})
+                writer.call("ui_input", {"steps": "point presentation 0.5 0.5\nwheel up 3"})
+                window, other = zooms()
+                check(other.get("magnified") and not window.get("magnified") and window.get("frames_other_screen"),
+                      f"its wheel zooms it alone, and the window frames what it shows ({window}, {other})")
+                writer.call("ui_input", {"steps": "point presentation 0.5 0.5\ndouble-click"})
+                window, other = zooms()
+                check(not other.get("magnified") and not window.get("frames_other_screen"),
+                      f"a double-click there fits it again ({other})")
+                at = other.get("close_at") or [0, 0]
+                check(0.5 < at[0] < 1 and 0 < at[1] < 0.5, f"ui_state says where Close is, at its top right ({at})")
+                closing = writer.call("ui_input",
+                                      {"steps": f"point presentation 0.5 0.5\npoint presentation {at[0]} {at[1]}\nclick"})
+                writer.call("wait_until_idle", {"timeout_s": 30}, timeout=60)
+                left = zooms()[1]
+                check(left is None, f"Close, at its top right, turns it off ({left}; {text_of(closing)[:100]})")
+
             writer.call("select", {"names": ["beach.png"]})
             writer.call("command_run", {"command": "tool_convert"})
             for fmt in ("PNG", "WEBP", "JPEG XL", "AVIF", "JPEG"):
@@ -747,6 +865,20 @@ def main(exe):
             check(os.path.isfile(written) and size == (32, 24),
                   f"item_info reads a file Convert has just written, not the index's unread record of it ({info})")
 
+            # A folder imported as Import would, without the window, takes nothing a second time.
+            card = os.path.join(root, "card")
+            os.makedirs(card)
+            write_png(os.path.join(card, "IMG_1.png"), xmp=taken("2019-07-03T10:00:00"))
+            asked = {"source": card, "destination": os.path.join(root, "imported"), "structure": "{created}"}
+            first = writer.call("import_files", asked).get("structuredContent", {})
+            check(first.get("imported") == 1 and
+                  os.path.isfile(os.path.join(root, "imported", "2019-07-03", "IMG_1.png")),
+                  f"import_files imports a folder into the folders its structure names ({first})")
+            again = writer.call("import_files", asked)
+            check(not again.get("isError") and again.get("structuredContent", {}).get("imported") == 0 and
+                  "1 was imported before" in text_of(again),
+                  f"and run again, imports nothing it took before, and says so ({text_of(again)})")
+
             if sys.platform == "win32":
                 windows_prompt(writer, collection, check)
 
@@ -762,10 +894,13 @@ def main(exe):
                 writer.process.kill()
                 check(False, "the end of input ends the session that may write")
 
+        language_stderr_path = language_session(exe, root, check, failures)
         faces_stderr_paths = faces_session(exe, root, check, failures)
 
         if failures:
             logs = [("session", stderr_path), ("session that may write", writer_stderr_path)]
+            if language_stderr_path:
+                logs.append(("French session", language_stderr_path))
             logs += [(f"faces session {i + 1}", path) for i, path in enumerate(faces_stderr_paths)]
             for name, path in logs:
                 if not os.path.isfile(path):

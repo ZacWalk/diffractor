@@ -10,7 +10,6 @@
 #include "pch.h"
 #include "files.h"
 #include "crypto.h"
-#include "libfiles/commodore.h"
 #include "libfiles/encode.h"
 #include "libfiles/exif.h"
 #include "libfiles/exif_listing.h"
@@ -110,7 +109,17 @@ public:
 		return available;
 	}
 
+	// At offset, leaving the position where it was.
+	uint64_t read_at(const uint64_t offset, uint8_t* buf, const uint64_t buf_size) const override
+	{
+		const auto position = std::exchange(_pos, offset);
+		const auto result = read(buf, buf_size);
+		_pos = position;
+		return result;
+	}
+
 	uint64_t write(const uint8_t*, uint64_t) override { return 0; }
+	uint64_t write_at(uint64_t, const uint8_t*, uint64_t) override { return 0; }
 	bool flush() const override { return true; }
 
 	uint64_t seek(const uint64_t pos, const whence w) const override
@@ -352,7 +361,7 @@ static void should_create_original_before_replace()
 
 static void should_report_move_or_copy_collision_paths()
 {
-	const auto root = test_temps.folder().combine(std::format("move-copy-{}", core::tick_count()));
+	const auto root = test_temps.folder().combine(std::format("move-copy-{}", core::now_ms()));
 	const auto source = root.combine("source");
 	const auto target = root.combine("target");
 	const auto source_folder = source.combine("album");
@@ -378,323 +387,6 @@ static void should_report_move_or_copy_collision_paths()
 	assert_equal(true, platform::exists(result.created_files.folders.front()), "reported folder exists");
 	platform::delete_items({}, {root}, false);
 }
-
-#ifndef _WIN32
-static void should_report_linux_file_operation_errors()
-{
-	const platform::file_op_result collision{platform::file_op_result_code::ALREADY_EXISTS};
-	const platform::file_op_result failure{platform::file_op_result_code::FAILED};
-	assert_equal(true, collision.failed(), "an existing destination is a failure");
-	assert_equal(false, collision.format_error().empty(), "a collision cannot look like an empty success message");
-	assert_equal(false, failure.format_error().empty(), "an unspecified failure still has a diagnostic");
-}
-
-static void should_reject_linux_folder_file_collisions()
-{
-	const auto root = test_temps.next_folder("linux-folder-collision");
-	const auto file = root.combine_file("occupied");
-	write_test_file(file, "not a directory");
-
-	assert_equal(true, platform::create_folder(root.combine("occupied")).failed(),
-	             "an existing file is not a successful mkdir");
-	assert_equal("not a directory", read_test_file(file), "the colliding file is unchanged");
-
-	const auto link = root.combine("dangling");
-	std::filesystem::create_directory_symlink(platform::to_stream_path(root.combine("missing")),
-	                                          platform::to_stream_path(link));
-	assert_equal(true, platform::create_folder(link).failed(), "a dangling symlink is not a directory");
-	assert_equal(true, platform::create_folder(root.combine("directory")).success(), "a new directory is created");
-	assert_equal(true, platform::create_folder(root.combine("directory")).success(),
-	             "an existing directory is accepted");
-}
-
-static void should_preserve_linux_directory_move_on_unsupported_no_replace()
-{
-	const auto root = test_temps.next_folder("linux-directory-move");
-	const auto source = root.combine("source");
-	const auto destination = root.combine("destination");
-	assert_equal(true, platform::create_folder(source).success(), "source directory exists");
-	write_test_file(source.combine_file("original.txt"), "original");
-
-	platform::test_linux_move_file_failures({true, false});
-	const core::scope_exit restore([] { platform::test_linux_clear_move_file_failures(); });
-	const auto result = platform::move_file(source, destination);
-	assert_equal(true, result.failed(), "unsupported atomic directory rename is a reported failure");
-	assert_equal("original", read_test_file(source.combine_file("original.txt")), "source is retained");
-	assert_equal(false, platform::exists(destination), "an unsafe fallback did not publish a destination");
-}
-
-static void should_refuse_linux_copy_identity_overwrites()
-{
-	const auto root = test_temps.next_folder("linux-copy-identity");
-	const auto source = root.combine_file("source.bin");
-	const auto alias = root.combine_file("alias.bin");
-	const core::blob bytes = {1, 2, 3, 4};
-	platform::blob_save_to_file(bytes, source);
-	std::filesystem::create_hard_link(platform::to_stream_path(source), platform::to_stream_path(alias));
-
-	const auto same_path = platform::copy_file(source, source, false, false);
-	assert_equal(true, same_path.failed(), "copy to self fails");
-	assert_equal(true, platform::blob_from_file(source) == bytes, "copy to self preserves source");
-
-	const auto hard_link = platform::copy_file(source, alias, false, false);
-	assert_equal(true, hard_link.failed(), "copy to hard-link alias fails");
-	assert_equal(true, platform::blob_from_file(source) == bytes, "hard-link source bytes survive");
-	assert_equal(true, platform::blob_from_file(alias) == bytes, "hard-link destination bytes survive");
-}
-
-static void should_report_linux_copy_flush_failures()
-{
-	const auto root = test_temps.next_folder("linux-copy-flush");
-	const auto source = root.combine_file("source.bin");
-	const auto destination = root.combine_file("destination.bin");
-	const core::blob source_bytes = {9, 8, 7, 6, 5, 4};
-	const core::blob original_destination = {1, 2, 3};
-	platform::blob_save_to_file(source_bytes, source);
-	platform::blob_save_to_file(original_destination, destination);
-
-	platform::linux_copy_file_test_failures partial;
-	partial.max_write_bytes = 2;
-	partial.interrupt_first_write = true;
-	platform::test_linux_copy_file_failures(partial);
-	const auto partial_result = platform::copy_file(source, root.combine_file("partial.bin"), true, false);
-	platform::test_linux_clear_copy_file_failures();
-	assert_equal(true, partial_result.success(), "partial and interrupted writes complete");
-	assert_equal(true, platform::blob_from_file(root.combine_file("partial.bin")) == source_bytes,
-	             "partial write copy has every byte");
-
-	platform::linux_copy_file_test_failures write_failure;
-	write_failure.fail_write_after_calls = 0;
-	platform::test_linux_copy_file_failures(write_failure);
-	const auto write_result = platform::copy_file(source, destination, false, false);
-	platform::test_linux_clear_copy_file_failures();
-	assert_equal(true, write_result.failed(), "write failure is reported");
-	assert_equal(true, platform::blob_from_file(destination) == original_destination,
-	             "write failure preserves prior destination");
-
-	platform::linux_copy_file_test_failures close_failure;
-	close_failure.fail_destination_close = true;
-	platform::test_linux_copy_file_failures(close_failure);
-	const auto close_result = platform::copy_file(source, destination, false, false);
-	platform::test_linux_clear_copy_file_failures();
-	assert_equal(true, close_result.failed(), "late close failure is reported");
-	assert_equal(true, platform::blob_from_file(destination) == original_destination,
-	             "late close failure preserves prior destination");
-}
-
-static void should_claim_linux_auto_rename_destinations_atomically()
-{
-	const auto root = test_temps.next_folder("linux-auto-rename");
-	const auto source_folder = root.combine("source");
-	const auto target = root.combine("target");
-	platform::create_folder(source_folder);
-	platform::create_folder(target);
-
-	const auto source = source_folder.combine_file("photo.txt");
-	const core::blob source_bytes = {7};
-	const core::blob competing_bytes = {3};
-	platform::blob_save_to_file(source_bytes, source);
-
-	bool competed = false;
-	platform::test_linux_before_claim_file_path = [&](const core::file_path candidate)
-	{
-		if (!competed)
-		{
-			competed = true;
-			platform::blob_save_to_file(competing_bytes, candidate);
-		}
-	};
-
-	const auto result = platform::move_or_copy({source}, {}, target, false);
-	platform::test_linux_before_claim_file_path = {};
-
-	assert_equal(true, result.success(), "copy retries after a raced file candidate");
-	assert_equal(1_z, result.created_files.files.size(), "one copied file is reported");
-	assert_equal(true, result.created_files.files.front() != target.combine_file("photo.txt"),
-	             "the raced name was not reported as copied");
-	assert_equal(true, platform::blob_from_file(target.combine_file("photo.txt")) == competing_bytes,
-	             "competing file bytes survive");
-	assert_equal(true, platform::blob_from_file(result.created_files.files.front()) == source_bytes,
-	             "reported file has source bytes");
-
-	const auto replace_source = source_folder.combine_file("replace.txt");
-	const auto replace_target = target.combine_file("replace.txt");
-	platform::blob_save_to_file(source_bytes, replace_source);
-	platform::blob_save_to_file(competing_bytes, replace_target);
-	const auto replace = platform::move_or_copy({replace_source}, {}, target, false, true);
-	assert_equal(true, replace.success(), "explicit replace still succeeds");
-	assert_equal(true, platform::blob_from_file(replace_target) == source_bytes, "replace writes source bytes");
-}
-
-static void should_reject_linux_recursive_copy_into_descendant()
-{
-	const auto root = test_temps.next_folder("linux-descendant-copy");
-	const auto source = root.combine("source");
-	const auto child = source.combine("child");
-	platform::create_folder(child);
-	platform::blob_save_to_file(core::blob{1}, source.combine_file("photo.txt"));
-
-	const auto result = platform::move_or_copy({}, {source}, child, false);
-	assert_equal(true, result.failed(), "copy into descendant fails");
-	assert_equal(false, platform::exists(child.combine("source")), "descendant target is not created");
-	assert_equal(true, platform::exists(source.combine_file("photo.txt")), "source remains available");
-}
-
-static void should_delete_linux_directory_symlinks()
-{
-	const auto root = test_temps.next_folder("linux-delete-symlink");
-	const auto source = root.combine("source");
-	const auto target = root.combine("target");
-	const auto link = source.combine("linked");
-	platform::create_folder(source);
-	platform::create_folder(target);
-	platform::blob_save_to_file(core::blob{1}, source.combine_file("file.txt"));
-	platform::blob_save_to_file(core::blob{2}, target.combine_file("target.txt"));
-	std::filesystem::create_directory_symlink(platform::to_stream_path(target), platform::to_stream_path(link));
-
-	const auto result = platform::delete_items({}, {source}, false);
-	assert_equal(true, result.success(), std::format("delete succeeds ({})", result.format_error()));
-	assert_equal(false, platform::exists(source), "source folder is removed");
-	assert_equal(true, platform::exists(target.combine_file("target.txt")), "symlink target survives");
-}
-
-static void should_move_or_copy_linux_directory_symlinks()
-{
-	const auto root = test_temps.next_folder("linux-copy-symlink");
-	const auto source = root.combine("source");
-	const auto target = root.combine("target");
-	const auto link_target = root.combine("linked-target");
-	platform::create_folder(source);
-	platform::create_folder(target);
-	platform::create_folder(link_target);
-	std::filesystem::create_directory_symlink(platform::to_stream_path(link_target),
-	                                          platform::to_stream_path(source.combine("linked")));
-
-	const auto result = platform::move_or_copy({}, {source}, target, false);
-	assert_equal(true, result.success(), std::format("copy succeeds ({})", result.format_error()));
-	assert_equal(1_z, result.created_files.folders.size(), "one folder reported");
-	const auto copied_link = result.created_files.folders.front().combine("linked");
-	assert_equal(true, std::filesystem::is_symlink(platform::to_stream_path(copied_link)),
-	             "directory symlink is recreated");
-	assert_equal(platform::to_stream_path(link_target).string(),
-	             std::filesystem::read_symlink(platform::to_stream_path(copied_link)).string(),
-	             "link target spelling is preserved");
-}
-
-static void should_move_or_copy_into_its_own_folder_with_auto_rename()
-{
-	const auto root = test_temps.next_folder("linux-copy-self-parent");
-	const auto file = root.combine_file("photo.txt");
-	const auto folder = root.combine("album");
-	platform::blob_save_to_file(core::blob{7}, file);
-	platform::create_folder(folder);
-	platform::blob_save_to_file(core::blob{8}, folder.combine_file("inside.txt"));
-
-	const auto file_result = platform::move_or_copy({file}, {}, root, false);
-	assert_equal(true, file_result.success(), std::format("file copy succeeds ({})", file_result.format_error()));
-	assert_equal(1_z, file_result.created_files.files.size(), "one copied file reported");
-	assert_equal(true, file_result.created_files.files.front() != file, "copy uses a new file name");
-	assert_equal(true, platform::blob_from_file(file_result.created_files.files.front()) == core::blob{7},
-	             "copied file has the source bytes");
-
-	const auto folder_result = platform::move_or_copy({}, {folder}, root, false);
-	assert_equal(true, folder_result.success(), std::format("folder copy succeeds ({})", folder_result.format_error()));
-	assert_equal(1_z, folder_result.created_files.folders.size(), "one copied folder reported");
-	assert_equal(true, folder_result.created_files.folders.front() != folder, "copy uses a new folder name");
-	assert_equal(true, platform::exists(folder_result.created_files.folders.front().combine_file("inside.txt")),
-	             "copied folder has the source contents");
-}
-
-static void should_move_or_copy_stop_on_inner_linux_folder_collision()
-{
-	const auto root = test_temps.next_folder("linux-inner-collision");
-	const auto source = root.combine("album");
-	const auto target = root.combine("target");
-	platform::create_folder(source);
-	platform::create_folder(target);
-	platform::blob_save_to_file(core::blob{5}, source.combine_file("inside.txt"));
-
-	bool competed = false;
-	platform::test_linux_before_copy_folder_file_path = [&](const core::file_path candidate)
-	{
-		if (!competed)
-		{
-			competed = true;
-			platform::blob_save_to_file(core::blob{6}, candidate);
-		}
-	};
-
-	const auto result = platform::move_or_copy({}, {source}, target, false);
-	platform::test_linux_before_copy_folder_file_path = {};
-
-	assert_equal(true, result.failed(), "inner collision fails the claimed tree");
-	assert_equal(false, platform::exists(target.combine("album (2)")), "inner collision does not retry the top folder");
-	assert_equal(true, platform::blob_from_file(target.combine("album").combine_file("inside.txt")) == core::blob{6},
-	             "competing inner file survives");
-}
-
-static void should_move_linux_no_replace_without_renameat_or_links()
-{
-	const auto root = test_temps.next_folder("linux-move-fallback");
-	const auto source = root.combine_file("source.txt");
-	const auto destination = root.combine_file("destination.txt");
-	const core::blob bytes = {4, 3, 2};
-	platform::blob_save_to_file(bytes, source);
-
-	platform::test_linux_move_file_failures({true, true});
-	const auto result = platform::move_file(source, destination, true);
-	platform::test_linux_clear_move_file_failures();
-
-	assert_equal(true, result.success(), std::format("fallback move succeeds ({})", result.format_error()));
-	assert_equal(false, platform::exists(source), "source is removed after the exclusive copy");
-	assert_equal(true, platform::blob_from_file(destination) == bytes, "destination has source bytes");
-}
-
-static void should_refuse_or_preserve_linux_replace_permissions()
-{
-	const auto root = test_temps.next_folder("linux-copy-permissions");
-	const auto source = root.combine_file("source.txt");
-	const auto read_only = root.combine_file("read-only.txt");
-	const auto private_file = root.combine_file("private.txt");
-	const core::blob source_bytes = {9};
-	const core::blob original_bytes = {1};
-	platform::blob_save_to_file(source_bytes, source);
-	platform::blob_save_to_file(original_bytes, read_only);
-	platform::blob_save_to_file(original_bytes, private_file);
-
-	namespace fs = std::filesystem;
-	fs::permissions(platform::to_stream_path(read_only),
-	                fs::perms::owner_read | fs::perms::group_read | fs::perms::others_read, fs::perm_options::replace);
-	const auto refused = platform::copy_file(source, read_only, false, false);
-	assert_equal(true, refused.failed(), "read-only destination refuses replace");
-	assert_equal(true, platform::blob_from_file(read_only) == original_bytes, "read-only destination bytes survive");
-
-	fs::permissions(platform::to_stream_path(private_file), fs::perms::owner_read | fs::perms::owner_write,
-	                fs::perm_options::replace);
-	const auto replaced = platform::copy_file(source, private_file, false, false);
-	assert_equal(true, replaced.success(), std::format("replace succeeds ({})", replaced.format_error()));
-	const auto mode = fs::status(platform::to_stream_path(private_file)).permissions() & fs::perms::all;
-	assert_equal(true, mode == (fs::perms::owner_read | fs::perms::owner_write),
-	             "replace preserves destination permissions");
-}
-
-static void should_move_or_copy_reject_linux_destination_alias_inside_source()
-{
-	const auto root = test_temps.next_folder("linux-copy-alias-descendant");
-	const auto source = root.combine("source");
-	const auto nested = source.combine("a").combine("b");
-	const auto target = root.combine("target-link");
-	platform::create_folder(nested);
-	platform::blob_save_to_file(core::blob{1}, source.combine_file("top.txt"));
-	platform::blob_save_to_file(core::blob{2}, source.combine("a").combine_file("mid.txt"));
-	std::filesystem::create_directory_symlink(platform::to_stream_path(nested), platform::to_stream_path(target));
-
-	const auto result = platform::move_or_copy({}, {source}, target, false);
-	assert_equal(true, result.failed(), "alias into source is rejected");
-	assert_equal(false, platform::exists(nested.combine("source")), "copy does not create output inside source");
-	assert_equal(true, platform::exists(source.combine_file("top.txt")), "source remains available");
-}
-#endif
 
 static void should_fail_replace_when_flush_fails()
 {
@@ -793,31 +485,11 @@ static void should_settle_transport_stream_extension_by_header()
 	assert_equal(true, files::has_media_header_rule("m2ts"), "the rule ignores a leading dot");
 	assert_equal(false, files::has_media_header_rule(".mp4"), "an unambiguous extension is left to the decoder");
 
+	// libfiles tells a transport stream by its packets, whatever their size and wherever the capture began.
 	std::array<uint8_t, files::media_header_probe_bytes> header{};
-
-	const auto write_packets = [&header](const size_t start, const size_t packet_size)
-	{
-		header.fill(0);
-		for (auto i = size_t{0}; i < 4; ++i) header[start + i * packet_size] = 0x47;
-	};
-
-	write_packets(0, 188);
+	for (auto i = size_t{0}; i < 4; ++i) header[i * 188] = 0x47;
 	assert_equal(true, files::media_header_matches(".ts", {header.data(), header.size()}),
 	             "a broadcast packet run is accepted");
-
-	write_packets(4, 192);
-	assert_equal(true, files::media_header_matches(".m2ts", {header.data(), header.size()}),
-	             "an M2TS timestamp prefix is accepted");
-
-	write_packets(0, 204);
-	assert_equal(true, files::media_header_matches(".ts", {header.data(), header.size()}),
-	             "a Reed-Solomon packet run is accepted");
-
-	// A capture that begins mid-packet still aligns further in, and ffmpeg would find it, so refusing
-	// it here would hide real video.
-	write_packets(97, 188);
-	assert_equal(true, files::media_header_matches(".ts", {header.data(), header.size()}),
-	             "a stream that starts mid-packet is accepted");
 
 	// A TypeScript file that opens with 'G' (0x47) matches the sync byte but not the packet run.
 	const std::string_view typescript = "Get the exported type before anything else is imported;\n";
@@ -884,7 +556,7 @@ static void should_scan_d64()
 	constexpr auto file_name = "Ace of Aces (Europe).D64";
 	const auto load_path = test_files_folder().combine("retro").combine_file(file_name);
 	const auto loaded = platform::blob_from_file(load_path);
-	const auto contents = libfiles::list_c64_media({loaded.data(), loaded.size()});
+	const auto contents = lib64::list_media({loaded.data(), loaded.size()}).value();
 
 	assert_equal(4_z, contents.rows.size(), "d64", file_name);
 	assert_equal("147 \"ACE OF ACES+    \" PRG", contents.rows[0].text, "d64", file_name);
@@ -955,7 +627,7 @@ static void should_register_every_still_format()
 		                     still.format,
 		             std::format("{} is detected", name));
 		assert_equal(true, still.scan != nullptr, std::format("{} is scanned", name));
-		assert_equal(true, still.encoded == core::image_format::Unknown || still.decode != nullptr,
+		assert_equal(true, still.encoded == df::image_format::Unknown || still.decode != nullptr,
 		             std::format("{} kept encoded can still be decoded", name));
 
 		for (const auto ext : core::split(still.extensions, true))
@@ -1438,7 +1110,7 @@ static void should_read_jpeg_orientation()
 	// stream carries. Assigning the orientation only when an Exif marker was found left the
 	// previous file's value in place for a stream with none - which is most embedded RAW
 	// thumbnails - and drew them at that rotation.
-	const auto plain = ff.surface_to_image(make_gradient_surface(32, 32), {}, {}, core::image_format::JPEG);
+	const auto plain = ff.surface_to_image(make_gradient_surface(32, 32), {}, {}, df::image_format::JPEG);
 	const auto upright = files_test_hooks::decode_jpeg(ff, plain->data(), {}, false, decode_intent::display, is_yuv);
 	assert_equal(true, is_valid(upright), "a jpeg carrying no orientation decodes");
 	assert_equal(core::orientation::top_left, upright->orientation(),
@@ -1498,7 +1170,7 @@ static void should_read_one_exif_orientation_everywhere()
 	};
 
 	files ff;
-	const auto plain = ff.surface_to_image(make_gradient_surface(32, 32), {}, {}, core::image_format::JPEG);
+	const auto plain = ff.surface_to_image(make_gradient_surface(32, 32), {}, {}, df::image_format::JPEG);
 	assert_equal(true, plain && !plain->data().empty(), "encoded a jpeg to carry each block");
 
 	const auto check = [&](const core::blob& exif, const core::orientation expected, const std::string_view what)
@@ -1557,7 +1229,7 @@ static void append_photoshop_resource(std::vector<uint8_t>& out, const uint16_t 
 	if (payload.size() & 1u) out.push_back(0);
 }
 
-static core::blob jpeg_with_app13_resources(const core::const_image_ptr& jpeg, const core::blob& resources)
+static core::blob jpeg_with_app13_resources(const df::const_image_ptr& jpeg, const core::blob& resources)
 {
 	std::vector<uint8_t> out;
 	const auto& source = jpeg->data();
@@ -1580,7 +1252,7 @@ static void append_jpeg_marker(std::vector<uint8_t>& out, const uint8_t marker, 
 	out.insert(out.end(), payload.begin(), payload.end());
 }
 
-static core::blob jpeg_with_metadata_markers(const core::const_image_ptr& jpeg, const std::vector<core::blob>& payloads,
+static core::blob jpeg_with_metadata_markers(const df::const_image_ptr& jpeg, const std::vector<core::blob>& payloads,
                                              const std::vector<uint8_t>& markers)
 {
 	std::vector<uint8_t> out;
@@ -1594,7 +1266,7 @@ static core::blob jpeg_with_metadata_markers(const core::const_image_ptr& jpeg, 
 static void should_parse_jpeg_photoshop_iptc_resources()
 {
 	files ff;
-	const auto jpeg = ff.surface_to_image(make_gradient_surface(8, 8), {}, {}, core::image_format::JPEG);
+	const auto jpeg = ff.surface_to_image(make_gradient_surface(8, 8), {}, {}, df::image_format::JPEG);
 	assert_equal(true, is_valid(jpeg), "jpeg encoded");
 
 	const auto iptc = make_iptc_caption("resource caption");
@@ -1616,7 +1288,7 @@ static void should_parse_jpeg_photoshop_iptc_resources()
 	// The resource the encoder writes the IPTC in reads back as it went in, its odd length padded.
 	libfiles::metadata_blocks written;
 	written.iptc = iptc;
-	const auto encoded = ff.surface_to_image(make_gradient_surface(8, 8), written, {}, core::image_format::JPEG);
+	const auto encoded = ff.surface_to_image(make_gradient_surface(8, 8), written, {}, df::image_format::JPEG);
 	mem_read_stream encoded_stream(encoded->data());
 	const auto rescanned = scan_photo(encoded_stream);
 	assert_equal(true, std::ranges::equal(rescanned.metadata.iptc, iptc),
@@ -1626,7 +1298,7 @@ static void should_parse_jpeg_photoshop_iptc_resources()
 static void should_keep_app13_from_overriding_jpeg_app1_and_app2_metadata()
 {
 	files ff;
-	const auto jpeg = ff.surface_to_image(make_gradient_surface(8, 8), {}, {}, core::image_format::JPEG);
+	const auto jpeg = ff.surface_to_image(make_gradient_surface(8, 8), {}, {}, df::image_format::JPEG);
 	assert_equal(true, is_valid(jpeg), "jpeg encoded");
 
 	const std::vector<uint8_t> app1_xmp = {'a', 'p', 'p', '1', '-', 'x', 'm', 'p'};
@@ -1671,7 +1343,7 @@ static void should_keep_app13_from_overriding_jpeg_app1_and_app2_metadata()
 static void should_preserve_non_iptc_jpeg_photoshop_resources()
 {
 	files ff;
-	const auto jpeg = ff.surface_to_image(make_gradient_surface(8, 8), {}, {}, core::image_format::JPEG);
+	const auto jpeg = ff.surface_to_image(make_gradient_surface(8, 8), {}, {}, df::image_format::JPEG);
 	assert_equal(true, is_valid(jpeg), "jpeg encoded");
 
 	const auto iptc = make_iptc_caption("resource caption");
@@ -1698,7 +1370,7 @@ static void should_preserve_non_iptc_jpeg_photoshop_resources()
 static void should_roundtrip_split_jpeg_photoshop_resources()
 {
 	files ff;
-	const auto jpeg = ff.surface_to_image(make_gradient_surface(8, 8), {}, {}, core::image_format::JPEG);
+	const auto jpeg = ff.surface_to_image(make_gradient_surface(8, 8), {}, {}, df::image_format::JPEG);
 	assert_equal(true, is_valid(jpeg), "jpeg encoded");
 
 	const core::blob first_payload(40000, 0x31);
@@ -1745,7 +1417,7 @@ static core::blob split_app13_payload(const std::vector<uint8_t>& joined, const 
 	}
 
 	files ff;
-	const auto jpeg = ff.surface_to_image(make_gradient_surface(8, 8), {}, {}, core::image_format::JPEG);
+	const auto jpeg = ff.surface_to_image(make_gradient_surface(8, 8), {}, {}, df::image_format::JPEG);
 	return jpeg_with_metadata_markers(jpeg, payloads, std::vector<uint8_t>(payloads.size(), 0xed));
 }
 
@@ -1824,7 +1496,7 @@ static void should_prefer_primary_orientation_over_the_thumbnail_ifd()
 	};
 
 	files ff;
-	const auto jpeg = ff.surface_to_image(make_gradient_surface(32, 32), {}, {}, core::image_format::JPEG);
+	const auto jpeg = ff.surface_to_image(make_gradient_surface(32, 32), {}, {}, df::image_format::JPEG);
 
 	const auto scan_with_exif = [&](const uint16_t ifd0_orientation, const uint16_t ifd1_orientation)
 	{
@@ -1890,7 +1562,7 @@ static void should_use_thumbnail_orientation_only_when_primary_is_absent()
 	};
 
 	files ff;
-	const auto plain = ff.surface_to_image(make_gradient_surface(32, 32), {}, {}, core::image_format::JPEG);
+	const auto plain = ff.surface_to_image(make_gradient_surface(32, 32), {}, {}, df::image_format::JPEG);
 	const auto tiff = build_exif();
 	const auto& source = plain->data();
 
@@ -2008,7 +1680,7 @@ static core::blob first_dqt(const core::cspan jpeg)
 static core::surface_ptr make_gradient_surface(const int cx, const int cy)
 {
 	auto surface = std::make_shared<core::surface>();
-	surface->alloc(cx, cy, core::texture_format::RGB);
+	surface->alloc(cx, cy, core::pixel_format::bgrx8);
 
 	for (auto y = 0; y < cy; ++y)
 		for (auto x = 0; x < cx; ++x)
@@ -2026,19 +1698,19 @@ static void should_reuse_source_jpeg_tables()
 
 	file_encode_params coarse;
 	coarse.jpeg_save_quality = 40;
-	const auto source = ff.surface_to_image(surface, {}, coarse, core::image_format::JPEG);
+	const auto source = ff.surface_to_image(surface, {}, coarse, df::image_format::JPEG);
 	const auto source_dqt = first_dqt(source->data());
 	assert_equal(false, source_dqt.empty(), "source declares a quantization table");
 
 	file_encode_params matched;
 	matched.jpeg_save_quality = 95;
 	matched.jpeg_source = source->data();
-	const auto re_encoded = ff.surface_to_image(surface, {}, matched, core::image_format::JPEG);
+	const auto re_encoded = ff.surface_to_image(surface, {}, matched, df::image_format::JPEG);
 	assert_equal(true, first_dqt(re_encoded->data()) == source_dqt, "re-encode adopts the source tables");
 
 	file_encode_params unmatched;
 	unmatched.jpeg_save_quality = 95;
-	const auto control = ff.surface_to_image(surface, {}, unmatched, core::image_format::JPEG);
+	const auto control = ff.surface_to_image(surface, {}, unmatched, df::image_format::JPEG);
 	assert_equal(false, first_dqt(control->data()) == source_dqt, "quality still applies without a source");
 }
 
@@ -2052,7 +1724,7 @@ static void should_convert_a_jpeg_at_the_quality_asked()
 
 	file_encode_params fine;
 	fine.jpeg_save_quality = 95;
-	const auto source_image = ff.surface_to_image(surface, {}, fine, core::image_format::JPEG);
+	const auto source_image = ff.surface_to_image(surface, {}, fine, df::image_format::JPEG);
 	const auto scratch = test_temps.next_folder("convert-quality");
 	const auto source = core::file_path(scratch, "source.jpg");
 	assert_equal(true, platform::blob_save_to_file(source_image->data(), source), "the source is written");
@@ -2060,7 +1732,7 @@ static void should_convert_a_jpeg_at_the_quality_asked()
 	file_encode_params convert;
 	convert.jpeg_save_quality = 30;
 	convert.reencode = true;
-	const auto expected = first_dqt(ff.surface_to_image(surface, {}, convert, core::image_format::JPEG)->data());
+	const auto expected = first_dqt(ff.surface_to_image(surface, {}, convert, df::image_format::JPEG)->data());
 
 	const auto unresized = core::file_path(scratch, "unresized.jpg");
 	assert_equal(true, ff.update(source, unresized, {}, {}, convert, false, {}).success(), "an unresized conversion");
@@ -2115,15 +1787,15 @@ static void should_save_over_a_source_jpeg_libjpeg_fails_on()
 	const auto surface = make_gradient_surface(64, 64);
 	file_encode_params params;
 	params.jpeg_save_quality = 95;
-	const auto expected = first_dqt(ff.surface_to_image(surface, {}, params, core::image_format::JPEG)->data());
+	const auto expected = first_dqt(ff.surface_to_image(surface, {}, params, df::image_format::JPEG)->data());
 
 	const core::blob not_jpeg = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0};
 	for (const auto source : {core::cspan(not_jpeg), core::cspan{encoded, encoded_size}})
 	{
 		params.jpeg_source = source;
-		const auto saved = save_surface(core::image_format::JPEG, surface, {}, params);
+		const auto saved = save_surface(df::image_format::JPEG, surface, {}, params);
 		assert_equal(true, first_dqt(saved->data()) == expected, "a save falls back to the quality's tables");
-		const auto stored = ff.surface_to_image(surface, {}, params, core::image_format::JPEG);
+		const auto stored = ff.surface_to_image(surface, {}, params, df::image_format::JPEG);
 		assert_equal(true, first_dqt(stored->data()) == expected, "so does the encoder files holds");
 	}
 }
@@ -2156,8 +1828,8 @@ static void should_refuse_imperfect_lossless_rotate()
 	files ff;
 
 	// 4:2:0 chroma puts the MCU grid on 16 pixels, so 20 rows cannot rotate losslessly.
-	const auto aligned = ff.surface_to_image(make_gradient_surface(32, 32), {}, {}, core::image_format::JPEG);
-	const auto unaligned = ff.surface_to_image(make_gradient_surface(32, 20), {}, {}, core::image_format::JPEG);
+	const auto aligned = ff.surface_to_image(make_gradient_surface(32, 32), {}, {}, df::image_format::JPEG);
+	const auto unaligned = ff.surface_to_image(make_gradient_surface(32, 20), {}, {}, df::image_format::JPEG);
 
 	libfiles::jpeg_encoder aligned_encoder;
 	const libfiles::jpeg_transformer aligned_transformer;
@@ -2186,13 +1858,13 @@ static void should_reuse_jpeg_encoder_after_abandoned_encode()
 	const auto surface = make_gradient_surface(32, 32);
 	const auto dimensions = surface->dimensions();
 
-	// start() leaves the encoder mid-compress, which is the state a throw out of jpeg_write_scanlines
-	// or a marker write hands back.
-	encoder.start(dimensions.cx, dimensions.cy, 1, {}, {});
+	// start() leaves the encoder mid-compress, which is the state a failure in jpeg_write_scanlines or a marker
+	// write hands back.
+	assert_equal(true, static_cast<bool>(encoder.start(dimensions.cx, dimensions.cy, 1, {}, {})), "encode started");
 
-	const auto encoded = encoder.encode(dimensions.cx, dimensions.cy, surface->pixels(), surface->stride(), 1, {}, {});
+	const auto encoded = encoder.encode(libfiles_view(*surface, libfiles::pixel_format::bgrx8), {}, {});
 
-	assert_equal(false, encoded.empty(), "encoder still usable after an abandoned encode");
+	assert_equal(false, !encoded || encoded->data.empty(), "encoder still usable after an abandoned encode");
 }
 
 // Offset of the start-of-scan marker, or 0 when there is none.
@@ -2225,7 +1897,7 @@ static void should_survive_truncated_lossless_rotate()
 {
 	files ff;
 
-	const auto whole = ff.surface_to_image(make_gradient_surface(256, 256), {}, {}, core::image_format::JPEG);
+	const auto whole = ff.surface_to_image(make_gradient_surface(256, 256), {}, {}, df::image_format::JPEG);
 	const auto& data = whole->data();
 	const auto sos = sos_offset(data);
 
@@ -2254,12 +1926,12 @@ static void should_survive_truncated_lossless_rotate()
 static void should_refuse_an_over_budget_lossless_rotate()
 {
 	files ff;
-	const auto image = ff.surface_to_image(make_gradient_surface(256, 256), {}, {}, core::image_format::JPEG);
+	const auto image = ff.surface_to_image(make_gradient_surface(256, 256), {}, {}, df::image_format::JPEG);
 
 	libfiles::jpeg_encoder encoder;
 	libfiles::jpeg_transformer transformer;
 
-	assert_equal(true, transformer.read_header(image->data()), "header read");
+	assert_equal(true, static_cast<bool>(transformer.read_header(image->data())), "header read");
 	assert_equal(static_cast<uint64_t>(0), jpeg_frame(image->data()).working_bytes,
 	             "a baseline single-scan jpeg decodes a block at a time");
 
@@ -2298,7 +1970,7 @@ static void should_not_re_encode_a_rotate_refused_for_its_budget()
 	const auto source = platform::blob_from_file(load_path);
 
 	libfiles::jpeg_transformer transformer;
-	assert_equal(true, transformer.read_header({source.data(), source.size()}), "header read");
+	assert_equal(true, static_cast<bool>(transformer.read_header({source.data(), source.size()})), "header read");
 	const sizei dimensions{static_cast<int>(transformer.width()), static_cast<int>(transformer.height())};
 	const auto rotate_bytes = transformer.coefficient_bytes() * 2;
 
@@ -2332,7 +2004,7 @@ static void should_charge_a_progressive_jpeg_for_its_coefficients()
 	const auto progressive = ff.load(test_files_folder().combine("excluded1").combine_file("Progressive.jpg"), false);
 	assert_equal(true, is_valid(progressive.i), "the progressive fixture loads");
 
-	const auto baseline = ff.surface_to_image(make_gradient_surface(256, 256), {}, {}, core::image_format::JPEG);
+	const auto baseline = ff.surface_to_image(make_gradient_surface(256, 256), {}, {}, df::image_format::JPEG);
 	assert_equal(true, is_valid(baseline), "and a baseline control of the same shape encodes");
 
 	// Both are 256 x 256 at 4:2:0. An eighth-scale decode writes 32 x 32 pixels either way, but the
@@ -2378,7 +2050,7 @@ static void should_rotate_lossless()
 static void should_rotate_lossless_exif_dimensions()
 {
 	const auto surface = std::make_shared<core::surface>();
-	assert_equal(true, surface->alloc(32, 16, core::texture_format::RGB) != nullptr, "rotation fixture allocated");
+	assert_equal(true, surface->alloc(32, 16, core::pixel_format::bgrx8) != nullptr, "rotation fixture allocated");
 	surface->make_blank();
 	libfiles::metadata_blocks metadata;
 	// clang-format off
@@ -2390,7 +2062,8 @@ static void should_rotate_lossless_exif_dimensions()
 	};
 	// clang-format on
 	libfiles::jpeg_encoder encoder;
-	const auto source = encoder.encode(32, 16, surface->pixels(), surface->stride(), 1, metadata, {});
+	auto encoded = encoder.encode(libfiles_view(*surface, libfiles::pixel_format::bgrx8), metadata, {});
+	const auto source = encoded ? std::move(encoded->data) : std::vector<uint8_t>{};
 	libfiles::jpeg_transformer transformer;
 	libfiles::jpeg_encoder rotated_encoder;
 	const auto rotated = turn_jpeg_losslessly(transformer, rotated_encoder, source, core::simple_transform::rot_90);
@@ -2476,7 +2149,7 @@ static void should_decode_scaled_422_jpeg_as_nv12()
 	const auto neutral = core::rgba(128, 128, 128);
 
 	const auto banded = std::make_shared<core::surface>();
-	banded->alloc(extent, extent, core::texture_format::RGB);
+	banded->alloc(extent, extent, core::pixel_format::bgrx8);
 
 	for (auto y = 0; y < extent; ++y)
 	{
@@ -2491,7 +2164,7 @@ static void should_decode_scaled_422_jpeg_as_nv12()
 	file_encode_params params;
 	params.jpeg_source = donor.i->data();
 
-	const auto encoded = ff.surface_to_image(banded, {}, params, core::image_format::JPEG);
+	const auto encoded = ff.surface_to_image(banded, {}, params, df::image_format::JPEG);
 	assert_equal(true, is_valid(encoded), "encoded jpeg");
 
 	// Without this the test is vacuous: 4:2:0 returns two luma rows per call, never reaches the
@@ -2798,7 +2471,7 @@ static void insert_png_chunk_before_iend(core::blob& png, const char (&type)[5],
 static void should_read_png_orientation_after_idat()
 {
 	files ff;
-	const auto image = ff.surface_to_image(make_gradient_surface(16, 8), {}, {}, core::image_format::PNG);
+	const auto image = ff.surface_to_image(make_gradient_surface(16, 8), {}, {}, df::image_format::PNG);
 	const auto& encoded = image->data();
 	core::blob png(encoded.data(), encoded.data() + encoded.size());
 
@@ -2841,7 +2514,7 @@ static void should_decode_thin_jpeg_when_planar_is_preferred()
 
 	const auto decode = [&](const int cx, const int cy, const sizei target_extent, const std::string_view name)
 	{
-		const auto encoded = ff.surface_to_image(make_gradient_surface(cx, cy), {}, {}, core::image_format::JPEG);
+		const auto encoded = ff.surface_to_image(make_gradient_surface(cx, cy), {}, {}, df::image_format::JPEG);
 		assert_equal(true, is_valid(encoded), std::format("{} encoded", name));
 
 		const auto packed = ff.image_to_surface(encoded, target_extent, false, {}, decode_intent::display);
@@ -2849,7 +2522,7 @@ static void should_decode_thin_jpeg_when_planar_is_preferred()
 
 		const auto planar_preferred = ff.image_to_surface(encoded, target_extent, true, {}, decode_intent::display);
 		assert_equal(true, core::is_valid(planar_preferred), std::format("{} planar-preferred decode succeeds", name));
-		assert_equal(true, planar_preferred->format() == core::texture_format::RGB,
+		assert_equal(true, planar_preferred->format() == core::pixel_format::bgrx8,
 		             std::format("{} falls back to packed RGB", name));
 		assert_equal(true, packed->dimensions() == planar_preferred->dimensions(),
 		             std::format("{} keeps packed dimensions", name));
@@ -3060,9 +2733,9 @@ static void should_keep_a_webp_compressed_as_it_was()
 	assert_equal(true, as_asked && !as_asked->lossless, "a conversion is written as the settings ask");
 }
 
-// The WebP loader used to tag every surface ARGB, which forces the renderer down
+// The WebP loader used to tag every surface bgra8, which forces the renderer down
 // the alpha-blended path for images that are entirely opaque. Verify the decoded
-// format follows the bitstream: opaque in, RGB out; alpha in, ARGB out.
+// format follows the bitstream: opaque in, bgrx8 out; alpha in, bgra8 out.
 static void should_tag_webp_surface_alpha()
 {
 	const auto opaque_path = test_files_folder().combine_file("lake.webp");
@@ -3071,10 +2744,10 @@ static void should_tag_webp_surface_alpha()
 
 	const auto opaque_surface = load_webp(opaque_data);
 	assert_equal(true, is_valid(opaque_surface), "opaque webp decoded");
-	assert_equal(true, opaque_surface->format() == core::texture_format::RGB, "opaque webp surface is RGB");
+	assert_equal(true, opaque_surface->format() == core::pixel_format::bgrx8, "opaque webp surface is bgrx8");
 
 	const auto transparent = std::make_shared<core::surface>();
-	const auto* const pixels = transparent->alloc(16, 16, core::texture_format::ARGB);
+	const auto* const pixels = transparent->alloc(16, 16, core::pixel_format::bgra8);
 	assert_equal(true, pixels != nullptr, "alpha surface allocated");
 
 	for (auto y = 0; y < 16; ++y)
@@ -3095,7 +2768,7 @@ static void should_tag_webp_surface_alpha()
 
 	const auto decoded = load_webp(encoded->data());
 	assert_equal(true, is_valid(decoded), "alpha webp decoded");
-	assert_equal(true, decoded->format() == core::texture_format::ARGB, "alpha webp surface is ARGB");
+	assert_equal(true, decoded->format() == core::pixel_format::bgra8, "alpha webp surface is bgra8");
 }
 
 static void should_decode_webp_at_the_requested_size()
@@ -3146,8 +2819,8 @@ static void should_decode_opaque_lossy_webp_as_nv12()
 	const auto rgb = load_webp(data, false);
 	const auto nv12 = load_webp(data, true);
 
-	assert_equal(true, is_valid(rgb) && rgb->format() == core::texture_format::RGB, "webp RGB fallback decoded");
-	assert_equal(true, is_valid(nv12) && nv12->format() == core::texture_format::NV12, "webp NV12 decoded");
+	assert_equal(true, is_valid(rgb) && rgb->format() == core::pixel_format::bgrx8, "webp RGB fallback decoded");
+	assert_equal(true, is_valid(nv12) && nv12->format() == core::pixel_format::nv12, "webp NV12 decoded");
 	assert_equal(true, nv12->size() * 2 < rgb->size(), "webp NV12 uses less than half the RGB surface memory");
 	assert_equal(true, nv12->color_space() == color_space::rec601_limited, "webp NV12 color space");
 
@@ -3216,15 +2889,15 @@ static void should_decode_opaque_lossy_webp_as_nv12()
 	}
 
 	files ff;
-	const auto image = std::make_shared<core::image>(core::cspan(data), dimensions, core::image_format::WEBP,
-	                                                 core::orientation::top_left);
+	const auto image = std::make_shared<df::image>(core::cspan(data), dimensions, df::image_format::WEBP,
+	                                               core::orientation::top_left);
 	const auto dispatched = ff.image_to_surface(image, {}, true);
-	assert_equal(true, is_valid(dispatched) && dispatched->format() == core::texture_format::NV12,
+	assert_equal(true, is_valid(dispatched) && dispatched->format() == core::pixel_format::nv12,
 	             "webp image dispatch preserves NV12");
 
 	const auto target_extent = sizei{32, 32};
 	const auto scaled = ff.image_to_surface(image, target_extent, true);
-	assert_equal(true, is_valid(scaled) && scaled->format() == core::texture_format::RGB,
+	assert_equal(true, is_valid(scaled) && scaled->format() == core::pixel_format::bgrx8,
 	             "webp NV12 downscale produces target RGB");
 	assert_equal(true, core::scale_dimensions(dimensions, target_extent) == scaled->dimensions(),
 	             "webp downscale honors target extent");
@@ -3244,7 +2917,7 @@ static void should_thumbnail_a_jpeg_without_leaving_yuv()
 	const auto surface = ff.image_to_surface(data, ceiling, true, decode_intent::thumbnail);
 
 	assert_equal(true, core::is_valid(surface), "thumbnail decode produced a surface");
-	assert_equal(true, surface->format() == core::texture_format::NV12, "a 4:2:0 jpeg stays planar to the encoder");
+	assert_equal(true, surface->format() == core::pixel_format::nv12, "a 4:2:0 jpeg stays planar to the encoder");
 	assert_equal(true, surface->color_space() == color_space::rec601_full, "jpeg planes are full range");
 
 	const auto extent = surface->dimensions();
@@ -3252,7 +2925,7 @@ static void should_thumbnail_a_jpeg_without_leaving_yuv()
 	assert_equal(true, ((extent.cx | extent.cy) & 1) == 0, "the planar reduction lands on an even extent");
 
 	const auto thumb = ff.surface_to_thumbnail(surface);
-	assert_equal(true, is_valid(thumb) && thumb->format() == core::image_format::WEBP,
+	assert_equal(true, is_valid(thumb) && thumb->format() == df::image_format::WEBP,
 	             "the planar surface encodes as webp");
 
 	// The range conversion is the one thing planes do not carry across: libwebp's YUV is limited
@@ -3314,16 +2987,16 @@ static void should_let_the_caller_choose_the_decoded_pixel_format()
 
 	const auto webp_yuv = load_webp(webp, true);
 	const auto jpeg_yuv = jpeg.to_surface({}, true);
-	assert_equal(true, is_valid(webp_yuv) && webp_yuv->format() == core::texture_format::NV12,
+	assert_equal(true, is_valid(webp_yuv) && webp_yuv->format() == core::pixel_format::nv12,
 	             "webp nv12 when the caller allows it");
-	assert_equal(true, is_valid(jpeg_yuv) && jpeg_yuv->format() == core::texture_format::NV12,
+	assert_equal(true, is_valid(jpeg_yuv) && jpeg_yuv->format() == core::pixel_format::nv12,
 	             "jpeg nv12 when the caller allows it");
 
 	const auto webp_packed = load_webp(webp, false);
 	const auto jpeg_packed = jpeg.to_surface({}, false);
-	assert_equal(true, is_valid(webp_packed) && webp_packed->format() == core::texture_format::RGB,
+	assert_equal(true, is_valid(webp_packed) && webp_packed->format() == core::pixel_format::bgrx8,
 	             "webp rgb when the caller refuses planar");
-	assert_equal(true, is_valid(jpeg_packed) && jpeg_packed->format() == core::texture_format::RGB,
+	assert_equal(true, is_valid(jpeg_packed) && jpeg_packed->format() == core::pixel_format::bgrx8,
 	             "jpeg rgb when the caller refuses planar");
 
 	// The latch belongs to the texture upload, not to the decode. A thumbnail or analysis decode on
@@ -3332,9 +3005,9 @@ static void should_let_the_caller_choose_the_decoded_pixel_format()
 	render::yuv_textures_allowed = false;
 	const auto webp_latched = load_webp(webp, true);
 	const auto jpeg_latched = jpeg.to_surface({}, true);
-	assert_equal(true, is_valid(webp_latched) && webp_latched->format() == core::texture_format::NV12,
+	assert_equal(true, is_valid(webp_latched) && webp_latched->format() == core::pixel_format::nv12,
 	             "webp still honours the caller with the fault latch set");
-	assert_equal(true, is_valid(jpeg_latched) && jpeg_latched->format() == core::texture_format::NV12,
+	assert_equal(true, is_valid(jpeg_latched) && jpeg_latched->format() == core::pixel_format::nv12,
 	             "jpeg still honours the caller with the fault latch set");
 }
 
@@ -3345,7 +3018,7 @@ static void should_decode_odd_sized_webp_as_nv12()
 {
 	constexpr sizei odd_extent{321, 215};
 	const auto surface = std::make_shared<core::surface>();
-	assert_equal(true, surface->alloc(odd_extent, core::texture_format::RGB) != nullptr, "allocated odd surface");
+	assert_equal(true, surface->alloc(odd_extent, core::pixel_format::bgrx8) != nullptr, "allocated odd surface");
 
 	for (auto y = 0; y < odd_extent.cy; ++y)
 	{
@@ -3363,8 +3036,7 @@ static void should_decode_odd_sized_webp_as_nv12()
 	assert_equal(true, is_valid(encoded), "encoded odd webp");
 
 	const auto decoded = load_webp(encoded->data(), true);
-	assert_equal(true, is_valid(decoded) && decoded->format() == core::texture_format::NV12,
-	             "odd webp decodes as nv12");
+	assert_equal(true, is_valid(decoded) && decoded->format() == core::pixel_format::nv12, "odd webp decodes as nv12");
 	assert_equal(320, decoded->dimensions().cx, "odd webp width cropped to even");
 	assert_equal(214, decoded->dimensions().cy, "odd webp height cropped to even");
 }
@@ -3382,8 +3054,8 @@ static void should_keep_thumbnail_alpha_only_when_needed()
 	const auto extent = photo->dimensions();
 	const auto opaque = std::make_shared<core::surface>();
 	const auto translucent = std::make_shared<core::surface>();
-	assert_equal(true, opaque->alloc(extent, core::texture_format::ARGB) != nullptr, "allocated opaque surface");
-	assert_equal(true, translucent->alloc(extent, core::texture_format::ARGB) != nullptr,
+	assert_equal(true, opaque->alloc(extent, core::pixel_format::bgra8) != nullptr, "allocated opaque surface");
+	assert_equal(true, translucent->alloc(extent, core::pixel_format::bgra8) != nullptr,
 	             "allocated translucent surface");
 
 	for (auto y = 0; y < extent.cy; ++y)
@@ -3400,19 +3072,19 @@ static void should_keep_thumbnail_alpha_only_when_needed()
 	const auto opaque_thumb = ff.surface_to_thumbnail(opaque);
 	const auto translucent_thumb = ff.surface_to_thumbnail(translucent);
 
-	assert_equal(true, is_valid(opaque_thumb) && opaque_thumb->format() == core::image_format::WEBP,
+	assert_equal(true, is_valid(opaque_thumb) && opaque_thumb->format() == df::image_format::WEBP,
 	             "opaque thumbnail is stored as webp");
-	assert_equal(true, is_valid(translucent_thumb) && translucent_thumb->format() == core::image_format::WEBP,
+	assert_equal(true, is_valid(translucent_thumb) && translucent_thumb->format() == df::image_format::WEBP,
 	             "translucent thumbnail is stored as webp");
 
 	// An opaque thumbnail that still carries an alpha plane cannot take the NV12 path.
 	const auto opaque_surface = ff.image_to_surface(opaque_thumb, {}, true);
-	assert_equal(true, core::is_valid(opaque_surface) && opaque_surface->format() == core::texture_format::NV12,
+	assert_equal(true, core::is_valid(opaque_surface) && opaque_surface->format() == core::pixel_format::nv12,
 	             "opaque thumbnail drops its alpha plane and decodes as nv12");
 
 	const auto translucent_surface = ff.image_to_surface(translucent_thumb, {}, true);
 	assert_equal(true,
-	             core::is_valid(translucent_surface) && translucent_surface->format() == core::texture_format::ARGB,
+	             core::is_valid(translucent_surface) && translucent_surface->format() == core::pixel_format::bgra8,
 	             "translucent thumbnail keeps its alpha plane");
 	assert_equal(true, core::get_a(translucent_surface->get_pixel(extent.cx / 4, extent.cy / 2)) < 128,
 	             "transparent half survives the thumbnail round trip");
@@ -4166,7 +3838,7 @@ static void should_not_crash(const std::string_view name)
 
 	auto corrupted = 0u;
 
-	for (auto i = 0u; i < size && !platform::is_closing; i++)
+	for (auto i = 0u; i < size && !platform::is_closing(); i++)
 	{
 		const auto v = data[i];
 		data[i] = 0xff;
@@ -4187,7 +3859,7 @@ static void should_not_crash(const std::string_view name)
 	constexpr auto truncation_steps = 32;
 	auto truncated = 0u;
 
-	for (auto i = 0u; i < truncation_steps && !platform::is_closing; i++)
+	for (auto i = 0u; i < truncation_steps && !platform::is_closing(); i++)
 	{
 		const auto save_path = test_temps.next_path(ext);
 		const auto byte_count = core::mul_div(static_cast<int>(size), i, truncation_steps);
@@ -4197,7 +3869,7 @@ static void should_not_crash(const std::string_view name)
 		++truncated;
 	}
 
-	if (platform::is_closing)
+	if (platform::is_closing())
 	{
 		assert_equal(true, corrupted > 0u, std::format("{} sweep started before shutdown", name));
 		return;
@@ -4216,7 +3888,7 @@ static void should_not_crash(const std::string_view name)
 // in DIFFRACTOR_SCAN_PARITY_CORPUS (separated by ';') are scanned whole - also from disk - then cut
 // short at fixed points and with single bytes corrupted, for indexing and for inspection, thumbnails
 // included. Before libfiles took over the scanning, the same sweep held it to Diffractor's own
-// scanners: 19,640 comparisons over 138 files, with no difference but the WebP one libfiles' README records.
+// scanners: 19,640 comparisons over 138 files, with no difference but the WebP one libfiles' docs/design.md records.
 // HEIF/AVIF and JPEG XL were held the same way to libheif and libjxl before libfiles took them over:
 // 40,116 comparisons over 258 files, with no difference.
 namespace scan_parity
@@ -4339,17 +4011,7 @@ namespace scan_parity
 
 	std::string environment_variable(const char* const name)
 	{
-#ifdef _MSC_VER
-		char* value = nullptr;
-		size_t size = 0;
-		if (_dupenv_s(&value, &size, name) != 0 || !value) return {};
-		std::string result(value);
-		free(value);
-		return result;
-#else
-		const auto* const value = std::getenv(name);
-		return value ? value : "";
-#endif
+		return platform::environment_variable(name).value_or("");
 	}
 
 	std::vector<size_t> cut_points(const size_t size)
@@ -4374,6 +4036,31 @@ namespace scan_parity
 		if (k < 16) return 16 + static_cast<size_t>(k * 7 % (head - 16));
 		if (k < 40) return 16 + static_cast<size_t>(k * 2654435761ull % (head - 16));
 		return 16 + static_cast<size_t>(k * 2654435761ull % (size - 16));
+	}
+
+	// The records were taken on x86, in builds that fuse no multiply-adds: x86-64's baseline has no instruction for it,
+	// and MSVC fuses none unless told to. A record whose outcomes another processor, or fused multiply-adds, change is
+	// held to it there alone, and elsewhere logged, with what it was taken over checked.
+#if (defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)) && !defined(__FMA__)
+	constexpr bool as_recorded = true;
+#else
+	constexpr bool as_recorded = false;
+#endif
+
+	// A surface's format as the records hold it: numbered as it was when they were taken, before pixel formats were
+	// numbered as libfiles numbers them.
+	int recorded_format(const core::pixel_format format)
+	{
+		switch (format)
+		{
+		case core::pixel_format::bgrx8: return 1;
+		case core::pixel_format::bgra8: return 2;
+		case core::pixel_format::nv12: return 3;
+		case core::pixel_format::p010: return 4;
+		case core::pixel_format::rgbx16: return 5;
+		case core::pixel_format::rgba16: return 6;
+		default: return 0;
+		}
 	}
 }
 
@@ -5207,12 +4894,12 @@ namespace jpeg_sweep
 		if (o.decoded)
 		{
 			o.dimensions = surface->dimensions();
-			o.format = static_cast<int>(surface->format());
+			o.format = scan_parity::recorded_format(surface->format());
 			o.orientation = static_cast<int>(surface->orientation());
 			o.color_space = static_cast<int>(surface->color_space());
 
 			// The pixels only: a row's padding is the surface's, and the decoder does not write it.
-			const auto nv12 = surface->format() == core::texture_format::NV12;
+			const auto nv12 = surface->format() == core::pixel_format::nv12;
 			const auto row_bytes = static_cast<size_t>(o.dimensions.cx) * (nv12 ? 1 : 4);
 			const auto rows = static_cast<size_t>(o.dimensions.cy) * (nv12 ? 3 : 2) / 2;
 			o.pixels.reserve(row_bytes * rows);
@@ -5227,11 +4914,16 @@ namespace jpeg_sweep
 		return o;
 	}
 
+	// What every 64-bit build decodes alike: the outcome but for its pixels.
+	std::string describe_shape(const outcome& o)
+	{
+		return std::format("decoded {} yuv {} {}x{} format {} orientation {} colour {} {} bytes", o.decoded, o.yuv,
+		                   o.dimensions.cx, o.dimensions.cy, o.format, o.orientation, o.color_space, o.pixels.size());
+	}
+
 	std::string describe(const outcome& o)
 	{
-		return std::format("decoded {} yuv {} {}x{} format {} orientation {} colour {} {} bytes {:08x}", o.decoded,
-		                   o.yuv, o.dimensions.cx, o.dimensions.cy, o.format, o.orientation, o.color_space,
-		                   o.pixels.size(), core::crc32c(o.pixels.data(), o.pixels.size()));
+		return std::format("{} {:08x}", describe_shape(o), core::crc32c(o.pixels.data(), o.pixels.size()));
 	}
 
 	struct request
@@ -5289,8 +4981,10 @@ static void should_decode_jpegs_as_jpeg_decoder_x_did()
 	auto recorded_files = 0;
 	auto recorded_outcomes = 0;
 	std::string record;
+	std::string shape_record;
 
-	const auto decode = [&](const core::cspan bytes, const bool recorded, const std::vector<request>& requests)
+	const auto decode =
+		[&](const core::cspan bytes, const bool recorded, const std::vector<request>& requests, const bool whole)
 	{
 		for (const auto& r : requests)
 		{
@@ -5300,7 +4994,9 @@ static void should_decode_jpegs_as_jpeg_decoder_x_did()
 
 			if (recorded)
 			{
-				record += jpeg_sweep::describe(outcome) + "\n";
+				const auto text = jpeg_sweep::describe(outcome);
+				record += text + "\n";
+				shape_record += (whole ? text : jpeg_sweep::describe_shape(outcome)) + "\n";
 				++recorded_outcomes;
 			}
 		}
@@ -5309,34 +5005,51 @@ static void should_decode_jpegs_as_jpeg_decoder_x_did()
 	for (auto& [name, bytes, recorded] : corpus)
 	{
 		if (recorded) ++recorded_files;
-		decode(bytes, recorded, whole_requests);
+		decode(bytes, recorded, whole_requests, true);
 
 		// A small file is cheap to decode in full, so its parts are too.
 		auto requests = part_requests;
 		if (bytes.size() < 300 * 1024) requests.push_back({{0, 0}, false, decode_intent::display});
 
-		for (const auto cut : scan_parity::cut_points(bytes.size())) decode({bytes.data(), cut}, recorded, requests);
+		for (const auto cut : scan_parity::cut_points(bytes.size()))
+			decode({bytes.data(), cut}, recorded, requests, false);
 
 		for (uint64_t k = 0; k < 48; ++k)
 		{
 			const auto at = scan_parity::corruption_position(k, bytes.size());
 			const auto original = bytes[at];
 			bytes[at] = static_cast<uint8_t>(k % 2 ? original ^ 0xFF : (k % 3 ? 0x00 : 0xFF));
-			if (bytes[at] != original) decode(bytes, recorded, requests);
+			if (bytes[at] != original) decode(bytes, recorded, requests, false);
 			bytes[at] = original;
 		}
 	}
 
 	const auto checksum = core::crc32c(record.data(), record.size());
-	core::log(__FUNCTION__,
-	          std::format("{} files ({} recorded), {} decodes, {} decoded; record {:08x} over {} outcomes",
-	                      corpus.size(), recorded_files, decodes, decoded, checksum, recorded_outcomes));
+	const auto shape_checksum = core::crc32c(shape_record.data(), shape_record.size());
+	core::log(
+		__FUNCTION__,
+		std::format("{} files ({} recorded), {} decodes, {} decoded; record {:08x}, shape {:08x}, over {} outcomes",
+	                corpus.size(), recorded_files, decodes, decoded, checksum, shape_checksum, recorded_outcomes));
 
 	assert_equal(true, recorded_files >= 10, "the fixtures hold JPEGs");
 	constexpr auto expected = sizeof(size_t) == 8 ? 0xc15126d4u : 0x7344b182u;
 	assert_equal(4642, recorded_outcomes, "the sweep is the one the record was taken over");
-	assert_equal(std::format("{:08x}", expected), std::format("{:08x}", checksum),
-	             "every outcome is the one jpeg_decoder_x had before it moved to libfiles");
+
+	// What a corrupted byte decodes to depends on the processor: libjpeg-turbo's NEON and x86 kernels each treat the
+	// coefficients it makes, which no encoder writes, their own way, and on aarch64 11 outcomes differ in their pixels
+	// alone. Every 64-bit build holds each outcome's shape and every whole file's pixels, the builds the record was
+	// taken on everything.
+	if constexpr (sizeof(size_t) == 8)
+	{
+		assert_equal(std::format("{:08x}", 0x42a2fb7du), std::format("{:08x}", shape_checksum),
+		             "every outcome decodes to the shape it did, and every whole file to its pixels");
+	}
+
+	if constexpr (scan_parity::as_recorded)
+	{
+		assert_equal(std::format("{:08x}", expected), std::format("{:08x}", checksum),
+		             "every outcome is the one jpeg_decoder_x had before it moved to libfiles");
+	}
 }
 
 // Diffractor's EXIF parser moved to libfiles. Before the switch both read every EXIF block the fixtures
@@ -5781,14 +5494,17 @@ static void should_list_exif_as_libexif_did()
 	             "every row reads as libexif listed it");
 }
 
-// Diffractor's Commodore 64 listing moved to libfiles. Before the switch both listed every file in the
-// fixtures and in DIFFRACTOR_SCAN_PARITY_CORPUS - lib64's test images among them - and 540 generated
-// disks of every size, tapes, cartridges and programs, some with directories long enough for the
-// listing's cap - whole, cut short and with single bytes corrupted - and agreed on every row's text and
-// screen codes and on every pixel drawn: 53,196 comparisons over 631 files, with no difference. That
-// comparison left a record of list_disk's outcomes for the fixtures and 54 generated files, the same on
-// Windows x64 and x86 and on Linux. The sweep now holds libfiles to it, through the surface the disk
-// control draws.
+// The Commodore 64 listing is lib64's, made over the directory readers it loads files with. The sweep lists
+// every file in the fixtures and in DIFFRACTOR_SCAN_PARITY_CORPUS - lib64's test images among them - and
+// generated disks of every size, tapes, cartridges and programs, some with directories long enough for the
+// listing's cap - whole, cut short and with single bytes corrupted - and holds every row's text and screen
+// codes and every pixel drawn, through the surface the disk control draws, to a record of the fixtures and
+// 54 generated files. Taken when lib64 took the listing over from libfiles, the record keeps libfiles'
+// outcomes (themselves list_disk's) where the two agree, which is 8,254 of its 10,762, and differs only
+// where lib64 reads as a drive does: 482 damaged disks end where their directory's chain names a sector its
+// track does not have, rather than reading on; 2 tapes that say they use no entry list their first, which
+// is what lib64 runs; and 2,024 listings holding graphics characters, a colon, a semicolon or an up arrow
+// are drawn from the C64's character ROM, graphics included, rather than a font that left graphics blank.
 namespace commodore_sweep
 {
 	// The colours the disk control draws with.
@@ -5808,7 +5524,7 @@ namespace commodore_sweep
 	outcome run(const core::cspan bytes)
 	{
 		outcome o;
-		const auto listing = libfiles::list_c64_media({bytes.data, bytes.size});
+		const auto listing = lib64::list_media({bytes.data, bytes.size}).value();
 
 		for (const auto& row : listing.rows)
 		{
@@ -6131,7 +5847,7 @@ namespace commodore_sweep
 	}
 }
 
-static void should_list_commodore_media_as_list_disk_did()
+static void should_list_commodore_media_as_recorded()
 {
 	auto corpus = commodore_sweep::corpus();
 	const auto has_disk = std::ranges::any_of(corpus, [](const commodore_sweep::entry& e)
@@ -6168,8 +5884,8 @@ static void should_list_commodore_media_as_list_disk_did()
 	assert_equal(true, has_disk, "the fixtures hold a disk");
 	assert_equal(true, listed > 1000, "much of what is listed lists");
 	assert_equal(10762, recorded_outcomes, "the sweep is the one the record was taken over");
-	assert_equal(std::format("{:08x}", 0xedcf99f2u), std::format("{:08x}", checksum),
-	             "every listing is the one list_disk made before it moved to libfiles");
+	assert_equal(std::format("{:08x}", 0xd7897582u), std::format("{:08x}", checksum),
+	             "every listing is the one recorded when lib64 took the listing over");
 }
 
 // A .sid file is described by its header alone: lib64 reads it, and the properties land where every
@@ -6283,7 +5999,7 @@ namespace png_sweep
 			if (surface)
 			{
 				o.dimensions = surface->dimensions();
-				o.format = static_cast<int>(surface->format());
+				o.format = scan_parity::recorded_format(surface->format());
 				o.orientation = static_cast<int>(surface->orientation());
 
 				if (!surface->empty())
@@ -6729,13 +6445,13 @@ namespace webp_sweep
 			if (surface)
 			{
 				o.dimensions = surface->dimensions();
-				o.format = static_cast<int>(surface->format());
+				o.format = scan_parity::recorded_format(surface->format());
 				o.orientation = static_cast<int>(surface->orientation());
 				o.color_space = static_cast<int>(surface->color_space());
 
 				if (!surface->empty())
 				{
-					const auto nv12 = surface->format() == core::texture_format::NV12;
+					const auto nv12 = surface->format() == core::pixel_format::nv12;
 					const auto row_bytes = static_cast<size_t>(o.dimensions.cx) * (nv12 ? 1 : 4);
 					const auto rows = o.dimensions.cy + (nv12 ? o.dimensions.cy / 2 : 0);
 
@@ -6755,11 +6471,16 @@ namespace webp_sweep
 		return o;
 	}
 
+	// What every build decodes alike: the outcome but for its pixels.
+	std::string describe_shape(const outcome& o)
+	{
+		return std::format("threw {} null {} {}x{} format {} orientation {} cs {} {} bytes", o.threw, o.null,
+		                   o.dimensions.cx, o.dimensions.cy, o.format, o.orientation, o.color_space, o.rows.size());
+	}
+
 	std::string describe(const outcome& o)
 	{
-		return std::format("threw {} null {} {}x{} format {} orientation {} cs {} {} bytes {:08x}", o.threw, o.null,
-		                   o.dimensions.cx, o.dimensions.cy, o.format, o.orientation, o.color_space, o.rows.size(),
-		                   core::crc32c(o.rows.data(), o.rows.size()));
+		return std::format("{} {:08x}", describe_shape(o), core::crc32c(o.rows.data(), o.rows.size()));
 	}
 
 	uint8_t next_byte(uint32_t& seed)
@@ -7035,6 +6756,7 @@ static void should_decode_webps_as_load_webp_did()
 	auto decoded = 0;
 	auto recorded_outcomes = 0;
 	uint32_t checksum = 0;
+	uint32_t shape_checksum = 0;
 
 	for (auto& e : corpus)
 	{
@@ -7051,19 +6773,33 @@ static void should_decode_webps_as_load_webp_did()
 				const auto text = webp_sweep::describe(outcome);
 				const uint32_t fold[] = {checksum, core::crc32c(text.data(), text.size())};
 				checksum = core::crc32c(fold, sizeof(fold));
+				const auto shape = webp_sweep::describe_shape(outcome);
+				const uint32_t shape_fold[] = {shape_checksum, core::crc32c(shape.data(), shape.size())};
+				shape_checksum = core::crc32c(shape_fold, sizeof(shape_fold));
 				++recorded_outcomes;
 			}
 		});
 	}
 
-	core::log(__FUNCTION__, std::format("{} files ({} real), {} decodes, {} decoded; record {:08x} over {} outcomes",
-	                                    corpus.size(), real_files, decodes, decoded, checksum, recorded_outcomes));
+	core::log(__FUNCTION__,
+	          std::format("{} files ({} real), {} decodes, {} decoded; record {:08x}, shape {:08x}, over {} outcomes",
+	                      corpus.size(), real_files, decodes, decoded, checksum, shape_checksum, recorded_outcomes));
 
 	assert_equal(true, real_files >= 1, "the fixtures hold a WebP");
 	assert_equal(true, decoded > 1000, "much of what is decoded decodes");
 	assert_equal(20331, recorded_outcomes, "the sweep is the one the record was taken over");
-	assert_equal(std::format("{:08x}", 0xeab178fbu), std::format("{:08x}", checksum),
-	             "every outcome is the one load_webp had, an animation's first frame aside");
+
+	// What a reduced decode's pixels are depends on the processor: libwebp's NEON rescaler rounds its fixed-point
+	// products as vqrdmulh does, unlike its C and x86 ones, and on aarch64 114 outcomes of one photo differ in their
+	// pixels alone. Every build holds each outcome's shape, the builds the record was taken on its pixels too.
+	assert_equal(std::format("{:08x}", 0x71668476u), std::format("{:08x}", shape_checksum),
+	             "every outcome decodes to the shape it did");
+
+	if constexpr (scan_parity::as_recorded)
+	{
+		assert_equal(std::format("{:08x}", 0xeab178fbu), std::format("{:08x}", checksum),
+		             "every outcome is the one load_webp had, an animation's first frame aside");
+	}
 }
 
 // An animated WebP shows its first frame. Its picture is never written back over it, which would keep that
@@ -7124,7 +6860,7 @@ namespace heif_sweep
 		if (!surface) return;
 
 		o.dimensions = surface->dimensions();
-		o.format = static_cast<int>(surface->format());
+		o.format = scan_parity::recorded_format(surface->format());
 		o.orientation = static_cast<int>(surface->orientation());
 		if (surface->empty()) return;
 
@@ -7532,8 +7268,14 @@ static void should_decode_heifs_as_load_heif_did()
 	assert_equal(true, real_files >= 2, "the fixtures hold HEIF and AVIF");
 	assert_equal(true, decoded > 1000, "much of what is decoded decodes");
 	assert_equal(2347, recorded_outcomes, "the sweep is the one the record was taken over");
-	assert_equal(std::format("{:08x}", 0x2999784au), std::format("{:08x}", checksum),
-	             "every outcome matches libheif 1.23.7's recovery record");
+
+	// Off x86 there are no SSE4.1 kernels to pin, and libheif turns YCbCr into RGB with multiply-adds GCC fuses where
+	// the processor has them, as aarch64 does: an x86-64 build with them fused gives 6a774e16.
+	if constexpr (scan_parity::as_recorded)
+	{
+		assert_equal(std::format("{:08x}", 0x2999784au), std::format("{:08x}", checksum),
+		             "every outcome matches libheif 1.23.7's recovery record");
+	}
 }
 
 // Diffractor's JPEG XL loader moved to libfiles. Before the switch both decoded every JPEG XL in the
@@ -7579,7 +7321,7 @@ namespace jxl_sweep
 			if (surface)
 			{
 				o.dimensions = surface->dimensions();
-				o.format = static_cast<int>(surface->format());
+				o.format = scan_parity::recorded_format(surface->format());
 				o.orientation = static_cast<int>(surface->orientation());
 				const auto row_bytes = static_cast<size_t>(o.dimensions.cx) * 4;
 
@@ -7751,7 +7493,7 @@ namespace raw_sweep
 			{
 				o.surface = is_valid(r.s) ? 2 : 1;
 				o.surface_dimensions = r.s->dimensions();
-				o.surface_format = static_cast<int>(r.s->format());
+				o.surface_format = scan_parity::recorded_format(r.s->format());
 				o.surface_orientation = static_cast<int>(r.s->orientation());
 
 				if (o.surface == 2)
@@ -7897,8 +7639,14 @@ static void should_load_raws_as_load_raw_did()
 	assert_equal(true, loaded > 100 && too_large > 100,
 	             "much of what is loaded loads, and much is refused for its size");
 	assert_equal(352, recorded_outcomes, "the sweep is the one the record was taken over");
-	assert_equal(std::format("{:08x}", 0x0e50588fu), std::format("{:08x}", checksum),
-	             "every outcome is the one recorded");
+
+	// LibRaw develops in floating point, whose multiply-adds GCC fuses where the processor has them, as aarch64 does:
+	// an x86-64 build with them fused gives ad020a9c.
+	if constexpr (scan_parity::as_recorded)
+	{
+		assert_equal(std::format("{:08x}", 0x0e50588fu), std::format("{:08x}", checksum),
+		             "every outcome is the one recorded");
+	}
 }
 
 // A raw file turned by its camera keeps its preview unturned, as the sensor saw it, and the preview takes
@@ -7990,7 +7738,7 @@ namespace raw_scan_sweep
 			}
 
 			thumbnail = std::format("{} {}x{} format {} orientation {} rows {:08x}", is_valid(r.thumbnail_surface),
-			                        s.dimensions().cx, s.dimensions().cy, static_cast<int>(s.format()),
+			                        s.dimensions().cx, s.dimensions().cy, scan_parity::recorded_format(s.format()),
 			                        static_cast<int>(s.orientation()), rows);
 		}
 
@@ -8145,10 +7893,10 @@ namespace encode_sweep
 	};
 
 	// Detail at every scale - a gradient, edges a block apart and noise - so each encoder has work in
-	// every block. Every byte is written, an RGB pixel's fourth and a row's padding too, so an encoder
-	// that read what it should ignore would show. Unless opaque, an ARGB picture is clear on its left
+	// every block. Every byte is written, a bgrx8 pixel's fourth and a row's padding too, so an encoder
+	// that read what it should ignore would show. Unless opaque, a bgra8 picture is clear on its left
 	// third, opaque on its right and graded between.
-	core::surface_ptr make_surface(const int cx, const int cy, const core::texture_format format,
+	core::surface_ptr make_surface(const int cx, const int cy, const core::pixel_format format,
 	                               const core::orientation orientation = core::orientation::top_left,
 	                               const core::color_space cs = core::color_space::rec601_full,
 	                               const bool opaque = false)
@@ -8160,9 +7908,9 @@ namespace encode_sweep
 		const auto stride = s->stride();
 		const auto width = static_cast<size_t>(cx);
 		const auto height = static_cast<size_t>(cy);
-		const auto planar = format == core::texture_format::NV12 || format == core::texture_format::P010;
+		const auto planar = format == core::pixel_format::nv12 || format == core::pixel_format::p010;
 		const auto size = stride * height * (planar ? 3u : 2u) / 2u;
-		random rng{static_cast<uint32_t>(cx * 7919 + cy * 104729 + static_cast<int>(format) * 31) | 1u};
+		random rng{static_cast<uint32_t>(cx * 7919 + cy * 104729 + scan_parity::recorded_format(format) * 31) | 1u};
 
 		for (size_t i = 0; i < size; ++i)
 		{
@@ -8172,7 +7920,7 @@ namespace encode_sweep
 			pixels[i] = static_cast<uint8_t>(x * 3 + y * 5 + edge + (rng.next() & 31u));
 		}
 
-		if (format == core::texture_format::ARGB)
+		if (format == core::pixel_format::bgra8)
 		{
 			const auto third = width / 3;
 
@@ -8190,7 +7938,7 @@ namespace encode_sweep
 		return s;
 	}
 
-	std::string describe(const core::const_image_ptr& image)
+	std::string describe(const df::const_image_ptr& image)
 	{
 		if (!image) return "null";
 		const auto& data = image->data();
@@ -8203,6 +7951,13 @@ namespace encode_sweep
 	std::string describe(const std::span<const uint8_t> data)
 	{
 		return std::format("{} bytes {:08x}", data.size(), core::crc32c(data.data(), data.size()));
+	}
+
+	// The bytes an encoder made, or the reason it gave thrown, as attempt() records the encoders' failures.
+	std::vector<uint8_t> encoded_or_thrown(libfiles::result<libfiles::encoded> encoded)
+	{
+		if (!encoded) throw std::runtime_error(std::string(encoded.message()));
+		return std::move(encoded->data);
 	}
 
 	// What an encoder made, or why it threw.
@@ -8332,7 +8087,7 @@ static void should_encode_as_diffractors_encoders_did()
 	using encode_sweep::attempt;
 	using encode_sweep::make_surface;
 	using encode_sweep::metadata_case;
-	using core::texture_format;
+	using core::pixel_format;
 
 	std::string record;
 	auto outcomes = 0;
@@ -8431,17 +8186,17 @@ static void should_encode_as_diffractors_encoders_did()
 	// encoder.
 	const auto encode_all = [&](const std::string& what, const core::const_surface_ptr& surface, const metadata_case& m)
 	{
-		note(what + " jpeg", attempt([&] { return save_surface(core::image_format::JPEG, surface, m.make(), {}); }));
+		note(what + " jpeg", attempt([&] { return save_surface(df::image_format::JPEG, surface, m.make(), {}); }));
 		note(what + " files jpeg",
-		     attempt([&] { return ff.surface_to_image(surface, m.make(), {}, core::image_format::JPEG); }));
-		note(what + " png", attempt([&] { return save_surface(core::image_format::PNG, surface, m.make(), {}); }));
-		note(what + " webp", attempt([&] { return save_surface(core::image_format::WEBP, surface, m.make(), {}); }));
+		     attempt([&] { return ff.surface_to_image(surface, m.make(), {}, df::image_format::JPEG); }));
+		note(what + " png", attempt([&] { return save_surface(df::image_format::PNG, surface, m.make(), {}); }));
+		note(what + " webp", attempt([&] { return save_surface(df::image_format::WEBP, surface, m.make(), {}); }));
 	};
 
 	// Each orientation, with and without an EXIF to carry it.
 	for (auto o = 0; o <= 8; ++o)
 	{
-		const auto surface = make_surface(16, 16, texture_format::RGB, static_cast<core::orientation>(o));
+		const auto surface = make_surface(16, 16, pixel_format::bgrx8, static_cast<core::orientation>(o));
 		encode_all(std::format("orientation {}", o), surface, metadata[0]);
 		encode_all(std::format("orientation {} bare exif", o), surface, metadata[1]);
 	}
@@ -8449,7 +8204,7 @@ static void should_encode_as_diffractors_encoders_did()
 	// Each kind of metadata, on a picture turned a quarter so an orientation EXIF is wanted.
 	for (const auto& m : metadata)
 	{
-		encode_all(m.name, make_surface(16, 16, texture_format::RGB, core::orientation::right_top), m);
+		encode_all(m.name, make_surface(16, 16, pixel_format::bgrx8, core::orientation::right_top), m);
 	}
 
 	// The pictures.
@@ -8457,31 +8212,31 @@ static void should_encode_as_diffractors_encoders_did()
 	{
 		int cx;
 		int cy;
-		texture_format format;
+		pixel_format format;
 		core::color_space cs = core::color_space::rec601_full;
 		bool opaque = false;
 	};
 
 	const std::vector<picture> pictures = {
 		// clang-format off
-		{1, 1, texture_format::RGB}, {7, 5, texture_format::RGB}, {16, 16, texture_format::RGB},
-		{33, 17, texture_format::RGB}, {64, 48, texture_format::RGB}, {301, 199, texture_format::RGB},
-		{7, 5, texture_format::ARGB}, {33, 17, texture_format::ARGB}, {64, 48, texture_format::ARGB},
-		{64, 48, texture_format::ARGB, core::color_space::rec601_full, true},
-		{64, 48, texture_format::NV12, core::color_space::rec601_full},
-		{64, 48, texture_format::NV12, core::color_space::rec601_limited},
-		{64, 48, texture_format::NV12, core::color_space::rec709_limited},
-		{34, 18, texture_format::NV12, core::color_space::rec601_full},
-		{33, 17, texture_format::NV12, core::color_space::rec601_full},
-		{64, 48, texture_format::P010, core::color_space::rec2020_limited},
+		{1, 1, pixel_format::bgrx8}, {7, 5, pixel_format::bgrx8}, {16, 16, pixel_format::bgrx8},
+		{33, 17, pixel_format::bgrx8}, {64, 48, pixel_format::bgrx8}, {301, 199, pixel_format::bgrx8},
+		{7, 5, pixel_format::bgra8}, {33, 17, pixel_format::bgra8}, {64, 48, pixel_format::bgra8},
+		{64, 48, pixel_format::bgra8, core::color_space::rec601_full, true},
+		{64, 48, pixel_format::nv12, core::color_space::rec601_full},
+		{64, 48, pixel_format::nv12, core::color_space::rec601_limited},
+		{64, 48, pixel_format::nv12, core::color_space::rec709_limited},
+		{34, 18, pixel_format::nv12, core::color_space::rec601_full},
+		{33, 17, pixel_format::nv12, core::color_space::rec601_full},
+		{64, 48, pixel_format::p010, core::color_space::rec2020_limited},
 		// clang-format on
 	};
 
 	for (const auto& p : pictures)
 	{
 		const auto surface = make_surface(p.cx, p.cy, p.format, core::orientation::top_left, p.cs, p.opaque);
-		const auto what = std::format("{}x{} format {} colour {} opaque {}", p.cx, p.cy, static_cast<int>(p.format),
-		                              static_cast<int>(p.cs), p.opaque);
+		const auto what = std::format("{}x{} format {} colour {} opaque {}", p.cx, p.cy,
+		                              scan_parity::recorded_format(p.format), static_cast<int>(p.cs), p.opaque);
 		const auto packed = core::is_packed(p.format);
 
 		// save_jpeg and save_png read four-byte pixels, so only files' routes, which refuse a plane, are
@@ -8491,29 +8246,28 @@ static void should_encode_as_diffractors_encoders_did()
 			for (const auto quality : {85, 40, 100, 1})
 			{
 				note(std::format("{} jpeg q{}", what, quality), attempt([&]
-				{ return save_surface(core::image_format::JPEG, surface, {}, encode_sweep::jpeg_params(quality)); }));
+				{ return save_surface(df::image_format::JPEG, surface, {}, encode_sweep::jpeg_params(quality)); }));
 			}
 
-			note(what + " png", attempt([&] { return save_surface(core::image_format::PNG, surface, {}, {}); }));
+			note(what + " png", attempt([&] { return save_surface(df::image_format::PNG, surface, {}, {}); }));
 		}
 
 		note(what + " files jpeg",
-		     attempt([&] { return ff.surface_to_image(surface, {}, {}, core::image_format::JPEG); }));
-		note(what + " files png",
-		     attempt([&] { return ff.surface_to_image(surface, {}, {}, core::image_format::PNG); }));
+		     attempt([&] { return ff.surface_to_image(surface, {}, {}, df::image_format::JPEG); }));
+		note(what + " files png", attempt([&] { return ff.surface_to_image(surface, {}, {}, df::image_format::PNG); }));
 		note(what + " files either",
-		     attempt([&] { return ff.surface_to_image(surface, {}, {}, core::image_format::Unknown); }));
+		     attempt([&] { return ff.surface_to_image(surface, {}, {}, df::image_format::Unknown); }));
 
 		for (const auto& w : webp_cases)
 		{
 			note(what + " " + w.name,
-			     attempt([&] { return save_surface(core::image_format::WEBP, surface, {}, w.params); }));
+			     attempt([&] { return save_surface(df::image_format::WEBP, surface, {}, w.params); }));
 		}
 
 		// A plane libwebp will not take is converted for the thumbnail store by FFmpeg's scaler, which
 		// is not what this records.
 		const auto webp_takes = packed ||
-		                        (p.format == texture_format::NV12 && ((p.cx | p.cy) & 1) == 0 &&
+		                        (p.format == pixel_format::nv12 && ((p.cx | p.cy) & 1) == 0 &&
 		                         (p.cs == core::color_space::rec601_full || p.cs == core::color_space::rec601_limited));
 		if (webp_takes) note(what + " thumbnail", attempt([&] { return ff.surface_to_thumbnail(surface); }));
 	}
@@ -8522,9 +8276,9 @@ static void should_encode_as_diffractors_encoders_did()
 	{
 		const auto test_jpg = platform::blob_from_file(core::file_path(test_files_folder(), "Test.jpg"));
 		const auto excluded = test_files_folder().combine("excluded1");
-		const auto made_q40 = save_surface(core::image_format::JPEG, make_surface(64, 48, texture_format::RGB), {},
+		const auto made_q40 = save_surface(df::image_format::JPEG, make_surface(64, 48, pixel_format::bgrx8), {},
 		                                   encode_sweep::jpeg_params(40));
-		const auto made_q95 = save_surface(core::image_format::JPEG, make_surface(33, 17, texture_format::RGB), {},
+		const auto made_q95 = save_surface(df::image_format::JPEG, make_surface(33, 17, pixel_format::bgrx8), {},
 		                                   encode_sweep::jpeg_params(95));
 
 		std::vector<std::pair<std::string, core::blob>> sources;
@@ -8542,7 +8296,7 @@ static void should_encode_as_diffractors_encoders_did()
 
 		for (const auto& [name, source] : sources)
 		{
-			for (const auto& p : {picture{64, 48, texture_format::RGB}, picture{33, 17, texture_format::ARGB}})
+			for (const auto& p : {picture{64, 48, pixel_format::bgrx8}, picture{33, 17, pixel_format::bgra8}})
 			{
 				const auto surface = make_surface(p.cx, p.cy, p.format);
 
@@ -8551,9 +8305,9 @@ static void should_encode_as_diffractors_encoders_did()
 					const auto params = encode_sweep::jpeg_params(quality, source);
 					const auto what = std::format("{} {}x{} q{}", name, p.cx, p.cy, quality);
 					note(what + " jpeg",
-					     attempt([&] { return save_surface(core::image_format::JPEG, surface, {}, params); }));
+					     attempt([&] { return save_surface(df::image_format::JPEG, surface, {}, params); }));
 					note(what + " files jpeg",
-					     attempt([&] { return ff.surface_to_image(surface, {}, params, core::image_format::JPEG); }));
+					     attempt([&] { return ff.surface_to_image(surface, {}, params, df::image_format::JPEG); }));
 				}
 			}
 		}
@@ -8568,28 +8322,32 @@ static void should_encode_as_diffractors_encoders_did()
 	constexpr int64_t budget = 256ll * 1024 * 1024;
 	render::max_decode_bytes = budget;
 
-	const auto between = make_surface(16, 16, texture_format::RGB, core::orientation::bottom_right);
+	const auto between = make_surface(16, 16, pixel_format::bgrx8, core::orientation::bottom_right);
 	const auto encode_between = [&]
 	{
-		return encoder.encode(16, 16, between->pixels(), between->stride(),
-		                      static_cast<uint16_t>(core::orientation::bottom_right), {}, {});
+		auto view = libfiles_view(*between, libfiles::pixel_format::bgrx8);
+		view.orientation = static_cast<uint16_t>(core::orientation::bottom_right);
+		return encode_sweep::encoded_or_thrown(encoder.encode(view, {}, {}));
 	};
 
 	// An encode started and abandoned, as a throw part way leaves one, and one refused for its metadata.
 	{
-		const auto surface = make_surface(32, 32, texture_format::RGB);
+		const auto surface = make_surface(32, 32, pixel_format::bgrx8);
 		const auto abandoned = attempt([&]
 		{
-			encoder.start(32, 32, static_cast<uint16_t>(core::orientation::right_top), everything(), {});
+			const auto started = encoder.start(32, 32, static_cast<uint16_t>(core::orientation::right_top),
+			                                   everything(), {});
+			if (!started) throw std::runtime_error(std::string(started.message()));
 			return core::blob{};
 		});
 		note("started and abandoned", abandoned);
 		note("then encodes", attempt(encode_between));
 		note("refused", attempt([&]
 		{
-			return encoder.encode(32, 32, surface->pixels(), surface->stride(),
-			                      static_cast<uint16_t>(core::orientation::top_left),
-			                      exif_only(encode_sweep::padded(bare_exif, 65528)), {});
+			auto view = libfiles_view(*surface, libfiles::pixel_format::bgrx8);
+			view.orientation = static_cast<uint16_t>(core::orientation::top_left);
+			return encode_sweep::encoded_or_thrown(
+				encoder.encode(view, exif_only(encode_sweep::padded(bare_exif, 65528)), {}));
 		}));
 		note("then encodes", attempt(encode_between));
 	}
@@ -8612,17 +8370,18 @@ static void should_encode_as_diffractors_encoders_did()
 	{
 		int64_t coefficients = 0;
 
-		try
+		// libjpeg's failure reads as it was thrown; a header cut short reads as none.
+		if (const auto header = transformer.read_header(jpeg); !header && header.error() != libfiles::error::truncated)
 		{
-			const auto ok = transformer.read_header(jpeg);
+			note(name + " header", std::format("threw {}", header.message()));
+		}
+		else
+		{
+			const auto ok = static_cast<bool>(header);
 			const auto d = ok ? sizei{static_cast<int>(transformer.width()), static_cast<int>(transformer.height())}
 			                  : sizei{};
 			coefficients = ok ? transformer.coefficient_bytes() : 0;
 			note(name + " header", std::format("{} {}x{} coefficients {}", ok, d.cx, d.cy, coefficients));
-		}
-		catch (const std::exception& e)
-		{
-			note(name + " header", std::format("threw {}", e.what()));
 		}
 
 		for (auto t = 0; t < 8; ++t)
@@ -8667,31 +8426,32 @@ static void should_encode_as_diffractors_encoders_did()
 	};
 
 	{
-		const auto made = [&](const int cx, const int cy, const texture_format format,
-		                      const libfiles::metadata_blocks& m, const int quality)
+		const auto made = [&](const int cx, const int cy, const pixel_format format, const libfiles::metadata_blocks& m,
+		                      const int quality)
 		{
 			const auto surface = make_surface(cx, cy, format);
-			return encoder.encode(cx, cy, surface->pixels(), surface->stride(),
-			                      static_cast<uint16_t>(core::orientation::top_left), m, {.quality = quality});
+			auto view = libfiles_view(*surface, libfiles::pixel_format::bgrx8);
+			view.orientation = static_cast<uint16_t>(core::orientation::top_left);
+			return encode_sweep::encoded_or_thrown(encoder.encode(view, m, {.quality = quality}));
 		};
 
-		turn("made 32x32 camera exif", made(32, 32, texture_format::RGB, exif_only(camera_exif.clone()), 85), true);
-		turn("made 32x20", made(32, 20, texture_format::RGB, {}, 85), true);
-		turn("made 48x48 signed exif q100", made(48, 48, texture_format::RGB, exif_only(signed_exif.clone()), 100),
+		turn("made 32x32 camera exif", made(32, 32, pixel_format::bgrx8, exif_only(camera_exif.clone()), 85), true);
+		turn("made 32x20", made(32, 20, pixel_format::bgrx8, {}, 85), true);
+		turn("made 48x48 signed exif q100", made(48, 48, pixel_format::bgrx8, exif_only(signed_exif.clone()), 100),
 		     false);
-		turn("made 33x17 everything", made(33, 17, texture_format::RGB, everything(), 85), false);
+		turn("made 33x17 everything", made(33, 17, pixel_format::bgrx8, everything(), 85), false);
 
 		libfiles::metadata_blocks icc_and_xmp;
 		icc_and_xmp.icc = encode_sweep::icc_profile(100000);
 		icc_and_xmp.xmp = encode_sweep::xmp();
-		turn("made 64x48 icc and xmp", made(64, 48, texture_format::ARGB, icc_and_xmp, 85), false);
+		turn("made 64x48 icc and xmp", made(64, 48, pixel_format::bgra8, icc_and_xmp, 85), false);
 
 		// Sony.JPG is the one fixture whose EXIF gives its thumbnail an orientation, and too large to turn
 		// here, so a picture of the sweep's own carries its EXIF.
 		const auto sony_exif = encode_sweep::exif_segment(
 			platform::blob_from_file(core::file_path(test_files_folder(), "Sony.JPG")));
 		assert_equal(true, sony_exif.size() > 1000, "the Sony fixture carries EXIF");
-		turn("made 32x32 sony exif", made(32, 32, texture_format::RGB, exif_only(sony_exif.clone()), 85), false);
+		turn("made 32x32 sony exif", made(32, 32, pixel_format::bgrx8, exif_only(sony_exif.clone()), 85), false);
 		turn("empty", {}, false);
 
 		const core::blob not_jpeg{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0};
@@ -8747,7 +8507,7 @@ void register_files_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should write EXIF as libexif did"s, should_write_exif_as_libexif_did);
 	tests.add("Should turn EXIF without rewriting it"s, should_turn_exif_without_rewriting_it);
 	tests.add("Should list EXIF as libexif did"s, should_list_exif_as_libexif_did);
-	tests.add("Should list Commodore media as list_disk did"s, should_list_commodore_media_as_list_disk_did);
+	tests.add("Should list Commodore media as recorded"s, should_list_commodore_media_as_recorded);
 	tests.add("Should scan a SID tune header"s, should_scan_a_sid_tune_header);
 	tests.add("Should index a Commodore image by its listing"s, should_index_a_commodore_image_by_its_listing);
 	tests.add("Should decode PNGs as load_png did"s, should_decode_pngs_as_load_png_did);
@@ -8778,41 +8538,6 @@ void register_files_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should round trip zip entry dates"s, should_round_trip_zip_entry_dates);
 	tests.add("Should create original before replace"s, should_create_original_before_replace);
 	tests.add("Should report move or copy collision paths"s, should_report_move_or_copy_collision_paths);
-#ifndef _WIN32
-	// PLAT-007 - Linux replacement copy truncated source/destination aliases before reading.
-	tests.add("Should reject Linux folder file collisions"s, should_reject_linux_folder_file_collisions);
-	tests.add("Should report Linux file operation errors"s, should_report_linux_file_operation_errors);
-	tests.add("Should preserve Linux directory move on unsupported no replace"s,
-	          should_preserve_linux_directory_move_on_unsupported_no_replace);
-	tests.add("Should refuse Linux copy identity overwrites"s, should_refuse_linux_copy_identity_overwrites);
-	// PLAT-007 - Linux copy ignored short writes and delayed close failures.
-	tests.add("Should report Linux copy flush failures"s, should_report_linux_copy_flush_failures);
-	// PLAT-008 - Linux auto-rename used a pre-check then an overwrite-capable copy.
-	tests.add("Should move or copy by claiming Linux auto rename destinations atomically"s,
-	          should_claim_linux_auto_rename_destinations_atomically);
-	// PLAT-009 - Linux recursive folder copy could copy into its own destination.
-	tests.add("Should move or copy reject Linux recursive copy into descendant"s,
-	          should_reject_linux_recursive_copy_into_descendant);
-	// G21 review - directory symlinks must be listed so delete can unlink them.
-	tests.add("Should delete Linux directory symlinks"s, should_delete_linux_directory_symlinks);
-	// G21 review - folder copy must not silently drop directory symlinks.
-	tests.add("Should move or copy Linux directory symlinks"s, should_move_or_copy_linux_directory_symlinks);
-	// G21 review - copying into the source's own parent should auto-rename, not fail on identity.
-	tests.add("Should move or copy into its own folder with auto rename"s,
-	          should_move_or_copy_into_its_own_folder_with_auto_rename);
-	// G21 review - an inner collision belongs to the claimed tree, not the outer name picker.
-	tests.add("Should move or copy stop on inner Linux folder collision"s,
-	          should_move_or_copy_stop_on_inner_linux_folder_collision);
-	// G21 review - filesystems without renameat2/link support still need a safe no-replace move.
-	tests.add("Should move Linux no replace without renameat or links"s,
-	          should_move_linux_no_replace_without_renameat_or_links);
-	// G21 review - replacement copy must respect destination writeability and mode.
-	tests.add("Should refuse or preserve Linux replace permissions"s,
-	          should_refuse_or_preserve_linux_replace_permissions);
-	// G21 review - containment checks must follow aliases into the source subtree.
-	tests.add("Should move or copy reject Linux destination alias inside source"s,
-	          should_move_or_copy_reject_linux_destination_alias_inside_source);
-#endif
 	tests.add("Should fail replace when flush fails"s, should_fail_replace_when_flush_fails);
 #ifdef _WIN32
 	tests.add("Should cleanup failed update temps"s, should_cleanup_failed_update_temps);

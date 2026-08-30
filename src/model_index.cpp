@@ -18,6 +18,7 @@
 #include "model_index.h"
 #include "model_index_internal.h"
 #include "model_db.h"
+#include "model_explore.h"
 #include "model_faces_search.h"
 #include "model_locations.h"
 #include "model_property.h"
@@ -153,6 +154,53 @@ struct tally_items_result
 	}
 };
 
+// The years of what a search finds, by the Original date a date term compares each item by.
+struct years_of_items_result
+{
+	static constexpr bool lists_folders = false;
+
+	std::set<int> years;
+
+	void add(const df::index_file_item& file, const prop::item_metadata* const md)
+	{
+		const auto taken = df::date_term_keys_of(df::date_parts_prop::original, file, md).original;
+		if (taken.is_valid()) years.insert(taken.date().year);
+	}
+
+	void match_item(const core::file_path, const df::index_file_item& file, const df::search_result&)
+	{
+		const auto md = file.metadata.load();
+		add(file, md.get());
+	}
+
+	static void match_folder(const core::folder_path, const df::index_folder_item_ptr&) {}
+
+	void match_doc(const df::search_index& index, const uint32_t doc, const df::search_matcher&)
+	{
+		add(index.file(doc), index.metadata(doc));
+	}
+};
+
+// The paths of what a search finds.
+struct paths_of_items_result
+{
+	static constexpr bool lists_folders = false;
+
+	core::unique_paths paths;
+
+	void match_item(const core::file_path path, const df::index_file_item&, const df::search_result&)
+	{
+		paths.emplace(path);
+	}
+
+	static void match_folder(const core::folder_path, const df::index_folder_item_ptr&) {}
+
+	void match_doc(const df::search_index& index, const uint32_t doc, const df::search_matcher&)
+	{
+		paths.emplace(index.path(doc));
+	}
+};
+
 // A related search written as text - typed, or restored from a favorite or saved search -
 // carries only the path, so every field the relation axes compare is recovered from the
 // index before any matching happens. Files outside the collection fall back to the path.
@@ -242,6 +290,40 @@ static const df::search_t& resolve_related(const df::search_t& search, const ind
 	return storage;
 }
 
+// docs/design.md#navigation-and-search: the copy sets a duplicates: term's folder holds a member of and that have a
+// member outside it too - a set's count is its size across the collection, so more of it than the folder holds is a
+// copy elsewhere - handed to the matcher, which cannot ask the index itself.
+static void resolve_copy_groups(df::search_matcher& matcher, const df::search_t& search, const index_items& index)
+{
+	for (const auto& term : search.terms())
+	{
+		if (term.type != df::search_term_type::duplicate || term.text.empty()) continue;
+
+		core::hash_map<uint32_t, std::pair<uint32_t, uint32_t>> here;
+		core::hash_set<uint32_t> groups;
+
+		if (const auto folder = index.find(core::folder_path(term.text)); folder && folder->is_in_collection)
+		{
+			for (const auto& file : folder->files)
+			{
+				const auto duplicates = file.duplicates.load();
+				if (duplicates.group == 0 || duplicates.count < 2) continue;
+
+				auto& [members, size] = here[duplicates.group];
+				++members;
+				size = duplicates.count;
+			}
+		}
+
+		for (const auto& [group, counts] : here)
+		{
+			if (counts.second > counts.first) groups.emplace(group);
+		}
+
+		matcher.copy_groups(term.text, std::move(groups));
+	}
+}
+
 template <typename T>
 static void iterate_items(const df::search_t& search_in, T& results, index_state& state, core::cancel_token token,
                           index_items& index, bool refresh_from_file_system, bool show_sidecars,
@@ -251,6 +333,7 @@ static void iterate_items(const df::search_t& search_in, T& results, index_state
 	const auto& search = resolve_related(search_in, state, resolved_related);
 
 	df::search_matcher matcher(search, core::utc_now().to_days(), &state.locations(), state.faces().book().people());
+	resolve_copy_groups(matcher, search, index);
 
 	const auto now = core::utc_now();
 	const auto& selectors = search.selectors();
@@ -325,6 +408,9 @@ static void iterate_items(const df::search_t& search_in, T& results, index_state
 
 				const auto current_folder = folders.back();
 				folders.pop_back();
+
+				// docs/design.md#navigation-and-search: a folder the search leaves out, with all under it, is not read.
+				if (matcher.leaves_out_tree(current_folder.text())) continue;
 
 				if (!folders_scanned.contains(current_folder))
 				{
@@ -424,6 +510,8 @@ static void iterate_items(const df::search_t& search_in, T& results, index_state
 			{
 				return;
 			}
+
+			if (matcher.leaves_out_tree(folder_node.first.text())) return;
 
 			for (const auto& file_node : folder_node.second->files)
 			{
@@ -643,6 +731,172 @@ df::file_group_histogram index_state::count_matches(const df::search_t& search, 
 	return result.summary;
 }
 
+std::vector<int> index_state::years_of_matches(const df::search_t& search, const core::cancel_token& token)
+{
+	years_of_items_result result;
+
+	if (is_collection_search(search))
+	{
+		std::optional<search_context> context;
+		if (!search.has_selector() && !search.has_related()) context = make_search_context(search_execution::automatic);
+		iterate_items(search, result, *this, token, _items, false, search.has_related(), context ? &*context : nullptr);
+	}
+
+	// A walk cut short has seen only some of the years, and a count of some is not one to show.
+	if (token.is_cancelled()) return {};
+	return {result.years.begin(), result.years.end()};
+}
+
+core::unique_paths index_state::paths_of_matches(const df::search_t& search, const core::cancel_token& token)
+{
+	paths_of_items_result result;
+
+	if (is_collection_search(search))
+	{
+		std::optional<search_context> context;
+		if (!search.has_selector() && !search.has_related()) context = make_search_context(search_execution::automatic);
+		iterate_items(search, result, *this, token, _items, false, search.has_related(), context ? &*context : nullptr);
+	}
+
+	return std::move(result.paths);
+}
+
+// docs/design.md#explore: what the person's searches list is what their years count, so each count is what clicking it
+// lists. Their companions are the others held in their items as those searches hold a person: a name a file gives -
+// its former names read as the face book keeps it, and not where a correction contradicts it - or a face confirmed as
+// them. A year's face is the clearest face search found of them, a photo's before a video's, or else the largest
+// region a file of theirs places them in.
+void index_state::scope_explore_request(df::explore_request& request, const core::cancel_token& token)
+{
+	const auto& person = request.person;
+	if (person.empty()) return;
+
+	const auto theirs = paths_of_matches(df::explore_person_search(person), token);
+	const auto listed = paths_of_matches(df::explore_person_search(person, true), token);
+	if (token.is_cancelled()) return;
+
+	core::hash_map<core::file_path, uint32_t, core::ihash, core::ieq> their_days;
+
+	for (auto& sample : request.samples)
+	{
+		sample.scope = theirs.contains(sample.path)   ? df::explore_scope::theirs
+		               : listed.contains(sample.path) ? df::explore_scope::suggested
+		                                              : df::explore_scope::other;
+		if (sample.scope == df::explore_scope::theirs && sample.day != 0) their_days.emplace(sample.path, sample.day);
+	}
+
+	const auto overview = faces::active_overview();
+	const auto store = overview ? overview->store : nullptr;
+	const auto roster = faces().book().people();
+	const auto canonical = [&roster, &overview](const std::string_view name) -> std::string_view
+	{
+		if (roster) return roster->canonical_name(name);
+		return overview && overview->roster ? overview->roster->canonical_name(name) : name;
+	};
+
+	const auto* const found = overview ? overview->find_person(person) : nullptr;
+	if (found) request.suggested_faces = static_cast<uint32_t>(found->suggested.size());
+
+	struct chosen_face
+	{
+		df::explore_face face;
+		double rank = -1.0;
+	};
+
+	std::map<int, chosen_face> faces_by_year;
+
+	if (found && store)
+	{
+		// Best match first, so of two as clear the better match stands for the year.
+		for (const auto& member : found->confirmed)
+		{
+			if (member.face >= store->face_count()) continue;
+
+			const auto& entry = store->entry(member.face);
+			const auto& run = store->run(entry.run);
+			const auto day = their_days.find(run.path);
+			if (day == their_days.end()) continue;
+
+			const auto year = df::explore_date(day->second).year;
+			const auto rank = (entry.is_good() ? 2.0 : 0.0) + (run.video ? 0.0 : 1.0);
+			auto& chosen = faces_by_year[year];
+			if (rank <= chosen.rank) continue;
+
+			chosen.rank = rank;
+			chosen.face = {year, run.path, entry.bounds(), {}};
+			if (run.video) chosen.face.frame_ms = entry.time_ms;
+		}
+	}
+
+	std::vector<std::pair<uint32_t, std::vector<std::string>>> held;
+	held.reserve(their_days.size());
+	std::map<int, chosen_face> regions_by_year;
+
+	// In the collection's order, so where two spellings name one companion the same one is shown each time. An item
+	// with no date is still one they share, as their search lists it.
+	for (const auto& sample : request.samples)
+	{
+		if (sample.scope != df::explore_scope::theirs) continue;
+		if (token.is_cancelled()) return;
+
+		const auto& path = sample.path;
+		const auto file = find_item(path);
+		const auto md = file.metadata.load();
+		std::vector<std::string> names;
+
+		const auto add = [&names](const std::string_view name)
+		{
+			const auto same = [name](const std::string& n) { return core::icmp(n, name) == 0; };
+			if (!name.empty() && std::ranges::none_of(names, same)) names.emplace_back(name);
+		};
+
+		if (md && !prop::is_null(md->people))
+		{
+			core::split2(md->people, true, [&](const std::string_view part)
+			{
+				const auto raw = core::trim(part);
+				if (!raw.empty() && !(overview && overview->file_name_contradicted(path, raw))) add(canonical(raw));
+			});
+		}
+
+		if (overview)
+		{
+			if (const auto people = overview->picture_people.find(path); people != overview->picture_people.end())
+			{
+				for (const auto& p : people->second)
+				{
+					if (p.confirmed && p.person < overview->people.size()) add(overview->people[p.person].name);
+				}
+			}
+		}
+
+		held.emplace_back(sample.day, std::move(names));
+
+		if (!md || sample.day == 0) continue;
+		const auto year = df::explore_date(sample.day).year;
+		if (faces_by_year.contains(year)) continue;
+
+		for (const auto& region : faces::unpack_regions(md->face_regions, md->dimensions(), md->orientation))
+		{
+			if (!region.has_area() || core::icmp(canonical(region.name), person) != 0) continue;
+			if (overview && overview->file_name_contradicted(path, region.name)) continue;
+
+			// The largest, as the person is shown by the face they are clearest in; of two as large, by path, so the
+			// choice is the same whichever is read first.
+			const auto size = region.area.Width * region.area.Height;
+			auto& chosen = regions_by_year[year];
+			if (size < chosen.rank || (size == chosen.rank && !(path < chosen.face.path))) continue;
+
+			chosen.rank = size;
+			chosen.face = {year, path, region.area, {}};
+		}
+	}
+
+	request.companions = df::explore_companions(held, person);
+	for (auto& [year, chosen] : faces_by_year) request.faces.push_back(std::move(chosen.face));
+	for (auto& [year, chosen] : regions_by_year) request.faces.push_back(std::move(chosen.face));
+}
+
 index_state::search_context index_state::make_search_context(const search_execution execution) const
 {
 	search_context result;
@@ -714,13 +968,13 @@ void index_state::publish_search_index(std::shared_ptr<const df::search_index> i
 
 void index_state::update_search_index()
 {
-	if (platform::is_closing || !is_init_complete()) return;
+	if (platform::is_closing() || !is_init_complete()) return;
 
 	// Indexing rewrites folders faster than a snapshot could follow and needs the CPU a build would take.
 	// Searches scan meanwhile, as they always did, and the pass that ends indexing asks again.
 	const auto indexing_active = [this]
 	{
-		return platform::is_closing || indexing.load() > 0 || scanning_items.load() > 0;
+		return platform::is_closing() || indexing.load() > 0 || scanning_items.load() > 0;
 	};
 
 	const auto folders = _items.all_folders();
@@ -798,7 +1052,7 @@ void index_state::queue_update_search_index()
 {
 	_async.queue_async_after(async_queue::index_search_single, search_index_debounce_ms, [this]
 	{
-		if (platform::is_closing) return;
+		if (platform::is_closing()) return;
 		update_search_index();
 	});
 }
@@ -858,6 +1112,22 @@ std::optional<uint64_t> search_counter::try_count_items(const df::search_t& sear
 	return result.summary.total_items().count;
 }
 
+std::optional<uint32_t> search_counter::try_count_years(const df::search_t& search, const core::cancel_token& token)
+{
+	if (search.is_empty() || search.has_related() || search.has_selector()) return std::nullopt;
+
+	auto& ctx = context();
+	if (!ctx.evaluator) return std::nullopt;
+
+	// As try_count_items: only a nearly current index answers, so the folders scanned on top of it are few.
+	if (ctx.evaluator->view().stale_doc_count(ctx.evaluator->index()) > max_predicted_stale_docs) return std::nullopt;
+
+	years_of_items_result result;
+	iterate_items(search, result, _index, token, _index._items, false, false, &ctx);
+	if (token.is_cancelled()) return std::nullopt;
+	return static_cast<uint32_t>(result.years.size());
+}
+
 std::vector<index_state::auto_complete_word> search_counter::refinements(const df::search_t& search,
                                                                         const std::string_view prefix,
                                                                         const core::cancel_token& token)
@@ -875,7 +1145,8 @@ std::vector<index_state::auto_complete_word> search_counter::refinements(const d
 	auto& ctx = context();
 	if (!ctx.evaluator) return {};
 	const auto& index = ctx.evaluator->index();
-	const df::search_matcher matcher(search, core::utc_now().to_days(), &_index.locations(), _index.faces().book().people());
+	df::search_matcher matcher(search, core::utc_now().to_days(), &_index.locations(), _index.faces().book().people());
+	resolve_copy_groups(matcher, search, _index._items);
 	core::hash_map<std::string, int, core::ihash, core::ieq> counts;
 	const auto record = [&](const uint32_t doc)
 	{
@@ -998,7 +1269,8 @@ std::optional<uint64_t> search_counter::count_kept(const df::search_t& search, c
 	auto& ctx = context();
 	if (search.has_selector() || search.has_related() || !ctx.evaluator) return std::nullopt;
 
-	const df::search_matcher matcher(search, core::utc_now().to_days(), &_index.locations(), _index.faces().book().people());
+	df::search_matcher matcher(search, core::utc_now().to_days(), &_index.locations(), _index.faces().book().people());
+	resolve_copy_groups(matcher, search, _index._items);
 	const auto docs = ctx.evaluator->evaluate(matcher, token);
 
 	// Documents prepared against another snapshot number other items.
@@ -1035,7 +1307,7 @@ void index_state::visit_collection_pictures(
 {
 	for (const auto& [folder, node] : _items.all_folders())
 	{
-		if (platform::is_closing) return;
+		if (platform::is_closing()) return;
 		if (!node->is_in_collection.load()) continue;
 
 		for (const auto& file : node->files)
@@ -1082,7 +1354,7 @@ int index_state::face_threads()
 
 void index_state::enqueue_db_write(item_db_write write)
 {
-	if (_db_writes.enqueue(std::move(write)))
+	if (_db_writes.push(std::move(write)))
 	{
 		// The database worker flushes writes after every task batch. One no-op task on the
 		// empty-to-nonempty transition gives the write queue an explicit wake without flooding it.
@@ -1097,7 +1369,7 @@ void index_state::enqueue_db_writes(std::vector<item_db_write> writes)
 	// The worker drains the write queue on every pass, so a producer that enqueues one row at a time
 	// always finds it empty and wakes the database thread once per row - and each of those wakes opens
 	// its own transaction. Handing over the whole group keeps it to one wake and one transaction.
-	if (_db_writes.enqueue_all(std::move(writes)))
+	if (_db_writes.push_all(std::move(writes)))
 	{
 		_async.queue_database([](database&) {});
 	}
@@ -1286,6 +1558,30 @@ void index_state::invalidate_view(const view_invalid invalid) const
 	_async.invalidate_view(invalid);
 }
 
+bool collection_takes_subfolders(const core::index_roots& roots, const core::unique_folders& without_subfolders,
+                                 core::folder_path folder)
+{
+	for (;;)
+	{
+		if (core::is_excluded(roots, folder)) return false;
+		if (roots.folders.contains(folder) && !without_subfolders.contains(folder)) return true;
+
+		const auto parent = folder.parent();
+		if (parent == folder) return false;
+		folder = parent;
+	}
+}
+
+bool collection_includes_folder(const core::index_roots& roots, const core::unique_folders& without_subfolders,
+                                const core::folder_path folder)
+{
+	if (core::is_excluded(roots, folder)) return false;
+	if (roots.folders.contains(folder)) return true;
+
+	const auto parent = folder.parent();
+	return parent != folder && collection_takes_subfolders(roots, without_subfolders, parent);
+}
+
 bool index_state::is_in_collection(const core::folder_path folder) const
 {
 	const auto parent = folder.parent();
@@ -1299,7 +1595,9 @@ bool index_state::is_in_collection(const core::folder_path folder) const
 			return false;
 		}
 
-		if (roots.folders.contains(folder) || roots.folders.contains(parent))
+		// A root's subfolder is answered here only where the root takes its subfolders.
+		if (roots.folders.contains(folder) ||
+		    (roots.folders.contains(parent) && !_summary._roots_without_subfolders.contains(parent)))
 		{
 			return true;
 		}
@@ -1313,13 +1611,16 @@ bool index_state::is_in_collection(const core::folder_path folder) const
 	}
 
 	// Not indexed yet - created, copied in or renamed since the walk. It belongs with its nearest
-	// indexed ancestor, unless an exclude or a root comes first on the way up.
+	// indexed ancestor, unless an exclude or a root comes first on the way up. A root taken without its
+	// subfolders holds it only where another root reaches through that one.
 	for (auto ancestor = parent;; ancestor = ancestor.parent())
 	{
 		{
 			core::shared_lock lock(_summary_rw);
-			if (core::is_excluded(_summary._roots, ancestor)) return false;
-			if (_summary._roots.folders.contains(ancestor)) return true;
+			const auto& roots = _summary._roots;
+			if (core::is_excluded(roots, ancestor)) return false;
+			if (roots.folders.contains(ancestor))
+				return collection_takes_subfolders(roots, _summary._roots_without_subfolders, ancestor);
 		}
 
 		const auto found_ancestor = _items.find(ancestor);
@@ -1332,6 +1633,14 @@ bool index_state::is_excluded_from_collection(const core::folder_path folder) co
 {
 	core::shared_lock lock(_summary_rw);
 	return core::is_excluded(_summary._roots, folder);
+}
+
+bool index_state::member_takes_subfolders(const core::folder_path folder) const
+{
+	core::shared_lock lock(_summary_rw);
+	const auto& without_subfolders = _summary._roots_without_subfolders;
+	return !without_subfolders.contains(folder) ||
+	       collection_takes_subfolders(_summary._roots, without_subfolders, folder);
 }
 
 static df::index_folder_item_ptr find_or_create_folder(index_items& items, const core::folder_path path,
@@ -1463,12 +1772,14 @@ index_state::validate_folder_result index_state::validate_folder(const folder_pa
 			if (test_after_validate_folder_snapshot)
 				test_after_validate_folder_snapshot(folder_path, publication_attempt);
 			// A subfolder first seen here - created, copied in or renamed since the walk - belongs where this
-			// folder does, unless an exclude names it. Only a walk demotes a folder.
+			// folder does, unless an exclude names it or this folder is a root taken without its subfolders.
+			// Only a walk demotes a folder.
 			const auto is_member = existing_folder ? existing_folder->is_in_collection.load()
 			                                       : is_in_collection(folder_path);
-			const auto child_is_member = [this, is_member](const core::folder_path child)
+			const auto children_are_members = is_member && member_takes_subfolders(folder_path);
+			const auto child_is_member = [this, children_are_members](const core::folder_path child)
 			{
-				return is_member && !is_excluded_from_collection(child);
+				return children_are_members && !is_excluded_from_collection(child);
 			};
 			changes_detected = false;
 			updated_files.clear();
@@ -2043,7 +2354,8 @@ void index_state::scan_uncached(const core::cancel_token& token)
 }
 
 std::vector<folder_scan_item> index_state::scan_items(const core::index_roots& roots, const bool recursive,
-                                                      const bool scan_if_offline, const core::cancel_token& token)
+                                                      const bool scan_if_offline, const core::cancel_token& token,
+                                                      std::vector<core::folder_path>* const unlisted)
 {
 	const auto permit = _faces->scan_io().start_index();
 	if (!permit) return {};
@@ -2075,6 +2387,8 @@ std::vector<folder_scan_item> index_state::scan_items(const core::index_roots& r
 				folders_to_scan.insert(folders_to_scan.begin(), folder_path);
 				continue;
 			}
+
+			if (node.enumeration_failed && unlisted) unlisted->emplace_back(folder_path);
 
 			// Null when enumeration failed for a folder that was never indexed - an offline volume,
 			// a dropped share, or a directory that grants write but not list.
@@ -2135,7 +2449,7 @@ std::vector<folder_scan_item> index_state::scan_items(const core::index_roots& r
 // decoded.
 static platform::get_cached_file_properties_response read_cached_file_properties(const core::file_path path,
                                                                                  prop::item_metadata& properties_out,
-                                                                                 core::const_image_ptr& thumbnail_out)
+                                                                                 df::const_image_ptr& thumbnail_out)
 {
 	platform::shell_properties shell;
 	const auto result = platform::read_shell_properties(path, shell);
@@ -2171,27 +2485,17 @@ static platform::get_cached_file_properties_response read_cached_file_properties
 static platform::get_cached_file_properties_response read_shell_thumbnail(const core::file_path path,
                                                                           const sizei requested_extent,
                                                                           const bool allow_network,
-                                                                          core::const_image_ptr& thumbnail_out)
+                                                                          df::const_image_ptr& thumbnail_out)
 {
 	platform::bgra_pixels pixels;
 	const auto response = platform::get_shell_thumbnail(path, requested_extent, allow_network, pixels);
 	if (response != platform::get_cached_file_properties_response::ok) return response;
 
 	const auto surface = std::make_shared<core::surface>();
-
-	if (!surface->alloc(static_cast<int>(pixels.width), static_cast<int>(pixels.height), core::texture_format::ARGB,
-	                    core::orientation::top_left))
-	{
-		return platform::get_cached_file_properties_response::fail;
-	}
-
-	const auto row_bytes = static_cast<size_t>(pixels.width) * 4u;
-
-	for (uint32_t y = 0; y < pixels.height; ++y)
-	{
-		memcpy(surface->pixels() + static_cast<size_t>(y) * static_cast<size_t>(surface->stride()),
-		       pixels.pixels.data() + static_cast<size_t>(y) * row_bytes, row_bytes);
-	}
+	const auto view = core::packed_view(reinterpret_cast<const uint32_t*>(pixels.pixels.data()),
+	                                    static_cast<int>(pixels.width), static_cast<int>(pixels.height),
+	                                    core::pixel_format::bgra8);
+	if (!surface->assign(view)) return platform::get_cached_file_properties_response::fail;
 
 	files ff;
 	auto image = ff.surface_to_thumbnail(surface);
@@ -2215,7 +2519,7 @@ void index_state::scan_offline_item(const df::index_folder_item_ptr& /*folder*/,
 	const auto want_thumb = thumbnail_needed && publish_to_item;
 
 	auto metadata = std::make_shared<prop::item_metadata>();
-	core::const_image_ptr shell_thumbnail;
+	df::const_image_ptr shell_thumbnail;
 	const auto resp = read_cached_file_properties(file_path, *metadata, shell_thumbnail);
 
 	// A cloud-only video's name is read as any other's is, or it would lose the show, episode and kind its name gave.
@@ -2240,7 +2544,7 @@ void index_state::scan_offline_item(const df::index_folder_item_ptr& /*folder*/,
 		metadata->file_name = file_path.name();
 		derive_names();
 
-		core::const_image_ptr thumbnail_image;
+		df::const_image_ptr thumbnail_image;
 
 		if (is_valid(shell_thumbnail))
 		{
@@ -2390,8 +2694,8 @@ void index_state::apply_scan_result(const df::index_folder_item_ptr& folder, con
 		write.metadata_scanned = now;
 		write.clear_hashes = clear_existing_hashes;
 
-		core::const_image_ptr cover_art;
-		core::const_image_ptr thumbnail_image;
+		df::const_image_ptr cover_art;
+		df::const_image_ptr thumbnail_image;
 		core::const_surface_ptr thumbnail_surface;
 
 		// Indexing is metadata only. A thumbnail produced here was provisional anyway - it is stored
@@ -2518,6 +2822,8 @@ void index_state::apply_scan_result(const df::index_folder_item_ptr& folder, con
 		const auto published = _items.update_file(file_path, [&](const df::index_folder_item_ptr& current_folder,
 		                                                         const df::index_file_item& current_file)
 		{
+			const auto existing_crc = current_file.crc32c.load();
+
 			if (clear_existing_hashes)
 			{
 				current_file.crc32c = 0;
@@ -2533,6 +2839,14 @@ void index_state::apply_scan_result(const df::index_folder_item_ptr& folder, con
 				// Playback position lives only in the index and database, so a rescan that
 				// did not read it must carry it or the resume point is lost.
 				metadata->media_position = existing_metadata->media_position;
+
+				// docs/design.md#selection-and-viewing: so does a SID tune's length, which only the player finds,
+				// while the file holds the bytes it was found in.
+				if (mt->has_trait(file_traits::sid_tune) && sr.crc32c != 0 && sr.crc32c == existing_crc &&
+				    existing_metadata->duration != 0)
+				{
+					metadata->duration = existing_metadata->duration;
+				}
 			}
 
 			metadata->file_name = file_path.name();
@@ -2580,7 +2894,7 @@ void index_state::apply_scan_result(const df::index_folder_item_ptr& folder, con
 				const auto adoptable = is_valid(thumbnail_surface) && is_valid(thumbnail_image) &&
 				                       !is_valid(cover_art) &&
 				                       (handoff == surface_handoff::planar
-				                            ? thumbnail_surface->format() == core::texture_format::NV12
+				                            ? thumbnail_surface->format() == core::pixel_format::nv12
 				                            : handoff == surface_handoff::packed &&
 				                                  core::is_packed(thumbnail_surface->format()));
 
@@ -2930,6 +3244,62 @@ void index_state::save_media_position(const core::file_path id, const double med
 	enqueue_db_write(std::move(write));
 }
 
+void index_state::save_sid_tune_length(std::weak_ptr<df::item_element> item, const core::file_path id,
+                                       const index_file_revision revision, const int song, const double seconds)
+{
+	const auto duration = static_cast<uint16_t>(std::clamp(core::round(seconds), 1, 0xFFFF));
+	item_db_write write;
+
+	// Published as a playback position is, over the snapshot it was cloned from, and only to the revision the tune
+	// was opened at: a file changed since may hold another tune.
+	for (auto attempt = 0; attempt < 3 && !write.md.has_value(); ++attempt)
+	{
+		prop::item_metadata_ptr current;
+		_items.update_file(id, [&](const df::index_folder_item_ptr&, const df::index_file_item& file)
+		{
+			if (revision_of(file) == revision) current = file.metadata.load();
+			return false;
+		});
+
+		if (!current || (song != 0 && song != current->track.x) || current->duration == duration) return;
+
+		auto updated = std::make_shared<prop::item_metadata>(*current);
+		updated->duration = duration;
+
+		_items.update_file(id, [&](const df::index_folder_item_ptr& folder, const df::index_file_item& file)
+		{
+			auto expected = current;
+			if (!(revision_of(file) == revision) || !file.metadata.compare_exchange_strong(expected, updated))
+				return false;
+
+			file.calc_search_presence();
+			folder->update_search_presence(file);
+			write.md = updated;
+			// The row keeps the stamp of the scan it holds; a write without one reads as a file never scanned.
+			write.metadata_scanned = file.metadata_scanned.load();
+			return true;
+		});
+	}
+
+	if (!write.md.has_value()) return;
+
+	write.path = id;
+	enqueue_db_write(std::move(write));
+
+	// The item takes the length before the listing sorts again, so a sort by duration places it by what it lasts.
+	_async.queue_ui([this, item = std::move(item), id]
+	{
+		const auto current_item = item.lock();
+		if (!current_item || current_item->path() != id) return;
+
+		const auto current_info = find_item(id);
+		if (current_info.name == id.name() && current_item->update(id, current_info))
+		{
+			_async.invalidate_view(view_invalid::group_layout | view_invalid::view_layout | view_invalid::view_redraw);
+		}
+	});
+}
+
 void index_state::save_crc(const core::file_path id, const index_file_revision revision, const uint32_t crc)
 {
 	_async.queue_async(async_queue::work, [this, id, revision, crc]
@@ -3007,15 +3377,15 @@ void index_state::save_phashes(std::vector<phash_result> hashes, const bool cont
 
 		enqueue_db_writes(std::move(writes));
 
-		if (continue_predictions && !platform::is_closing)
+		if (continue_predictions && !platform::is_closing())
 		{
 			queue_update_predictions();
 		}
 	});
 }
 
-void index_state::save_thumbnail(const core::file_path id, const core::const_image_ptr& thumbnail_image,
-                                 const core::const_image_ptr& cover_art, const core::date_t scan_timestamp)
+void index_state::save_thumbnail(const core::file_path id, const df::const_image_ptr& thumbnail_image,
+                                 const df::const_image_ptr& cover_art, const core::date_t scan_timestamp)
 {
 	item_db_write write;
 	write.path = id;
@@ -3047,13 +3417,22 @@ void index_state::save_thumbnail(const core::file_path id, const core::const_ima
 /////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////
 
-void index_state::index_roots(core::index_roots roots)
+void index_state::index_roots(core::index_roots roots, core::unique_folders without_subfolders)
 {
+	// Only a root leaves its subfolders out; a folder below one is reached as the roots above it decide.
+	core::unique_folders roots_without_subfolders;
+
+	for (const auto& folder : without_subfolders)
+	{
+		if (roots.folders.contains(folder)) roots_without_subfolders.emplace(folder);
+	}
+
 	_fully_loaded = false;
 	_collection_discovery_complete = false;
 	{
 		core::exclusive_lock lock(_summary_rw);
 		std::swap(_summary._roots, roots);
+		std::swap(_summary._roots_without_subfolders, roots_without_subfolders);
 	}
 }
 
@@ -3161,10 +3540,12 @@ void index_state::index_folders(core::cancel_token token, const bool scan_collec
 	const auto permit = _faces->scan_io().start_index();
 	if (!permit) return;
 	core::index_roots roots;
+	core::unique_folders without_subfolders;
 
 	{
 		core::shared_lock lock(_summary_rw);
 		roots = _summary._roots;
+		without_subfolders = _summary._roots_without_subfolders;
 	}
 
 	const auto now = core::utc_now();
@@ -3233,6 +3614,12 @@ void index_state::index_folders(core::cancel_token token, const bool scan_collec
 
 			counted.emplace(folder_path);
 
+			// A folder the walk came down to passes its subfolders on, as does a root unless it is taken without
+			// them - and even then where another root reaches through it, since membership is the union of the
+			// roots. Roots are never queued again as subfolders, so only one of them needs the question asked.
+			const auto takes_subfolders = !without_subfolders.contains(folder_path) ||
+			                              collection_takes_subfolders(roots, without_subfolders, folder_path);
+
 			// See the comment at the other folders_snapshot() call sites: the returned shared_ptr must
 			// outlive the loop, not just the range-for initializer.
 			const auto folders_snapshot = node.folder->folders_snapshot();
@@ -3242,7 +3629,7 @@ void index_state::index_folders(core::cancel_token token, const bool scan_collec
 				const auto sub_folder_path = folder_path.combine(sub_folder->name);
 				const auto is_excluded = core::is_excluded(roots, sub_folder_path);
 
-				if (!unique_folder_paths.contains(sub_folder_path) && !is_excluded)
+				if (takes_subfolders && !unique_folder_paths.contains(sub_folder_path) && !is_excluded)
 				{
 					if (unique_folder_paths.size() < max_folders_to_index)
 					{
@@ -3277,29 +3664,6 @@ void index_state::index_folders(core::cancel_token token, const bool scan_collec
 		}
 	}
 
-	const auto containing_root = [&roots](const core::folder_path folder) -> std::optional<core::folder_path>
-	{
-		std::optional<core::folder_path> result;
-
-		for (const auto root : roots.folders)
-		{
-			if (!core::folder_contains(root.text().sv(), folder.text().sv())) continue;
-			if (!result || result->text().size() < root.text().size()) result = root;
-		}
-
-		return result;
-	};
-
-	const auto has_excluded_ancestor = [&roots](const core::folder_path root, core::folder_path folder)
-	{
-		for (;;)
-		{
-			if (core::is_excluded(roots, folder)) return true;
-			if (folder == root || folder.is_root()) return false;
-			folder = folder.parent();
-		}
-	};
-
 	for (const auto& cached : _items.all_folders())
 	{
 		if (counted.contains(cached.first)) continue;
@@ -3309,9 +3673,7 @@ void index_state::index_folders(core::cancel_token token, const bool scan_collec
 		{ return core::folder_contains(failed.text().sv(), cached.first.text().sv()); });
 
 		if (!under_failed_enumeration) continue;
-
-		const auto root = containing_root(cached.first);
-		if (!root || has_excluded_ancestor(*root, cached.first)) continue;
+		if (!collection_includes_folder(roots, without_subfolders, cached.first)) continue;
 
 		membership_changed |= !cached.second->is_in_collection.exchange(true);
 		unique_folder_paths.emplace(cached.first);
@@ -3337,12 +3699,12 @@ void index_state::index_folders(core::cancel_token token, const bool scan_collec
 	{
 		std::vector<core::folder_path> stale_cached_folders;
 
+		// A member folder by the declaration that the walk did not find, and not below a folder it could not
+		// list, is gone from the disk. One the declaration leaves out stays known, as a visited folder is.
 		for (const auto& cached : _items.all_folders())
 		{
-			const auto root = containing_root(cached.first);
-			if (!root) continue;
 			if (unique_folder_paths.contains(cached.first)) continue;
-			if (has_excluded_ancestor(*root, cached.first)) continue;
+			if (!collection_includes_folder(roots, without_subfolders, cached.first)) continue;
 
 			const auto under_failed_enumeration = std::ranges::any_of(failed_enumerations,
 			                                                          [&cached](const core::folder_path failed)
@@ -4932,7 +5294,7 @@ void index_state::pump_visible_thumbnails()
 	core::scope_locked_inc thumbnailing(thumbnailing_items);
 	const auto max_decodes = max_visible_decodes();
 
-	while (!platform::is_closing)
+	while (!platform::is_closing())
 	{
 		std::optional<item_scan_request> request;
 
@@ -4968,7 +5330,7 @@ void index_state::pump_visible_thumbnails()
 	}
 }
 
-void index_state::scan_visible_thumbnail(item_scan_request request)
+void index_state::scan_visible_thumbnail(const item_scan_request& request)
 {
 	core::scope_locked_inc scanning(scanning_items);
 	const auto node = validate_folder(request.folder, false, core::utc_now());
@@ -5168,7 +5530,7 @@ void index_state::queue_stage_thumbnails(const df::item_elements& items)
 }
 
 void index_state::publish_thumbnail(std::weak_ptr<df::item_element> item, core::file_path path,
-                                    core::const_image_ptr thumbnail, core::const_image_ptr cover_art,
+                                    df::const_image_ptr thumbnail, df::const_image_ptr cover_art,
                                     const core::date_t timestamp, const uint64_t generation, const bool fade_in,
                                     const bool stage_surface, core::const_surface_ptr surface) const
 {
@@ -5377,7 +5739,7 @@ void index_state::queue_scan_offline_thumbnails(const df::item_set& items, const
 	{
 		request source;
 		platform::get_cached_file_properties_response response = platform::get_cached_file_properties_response::fail;
-		core::const_image_ptr thumbnail;
+		df::const_image_ptr thumbnail;
 	};
 
 	std::vector<request> requests;
@@ -5403,7 +5765,7 @@ void index_state::queue_scan_offline_thumbnails(const df::item_set& items, const
 		{
 			// On shutdown the UI publication pass will not run at all, so there is nothing left to
 			// clear and the remaining requests are simply dropped.
-			if (platform::is_closing) break;
+			if (platform::is_closing()) break;
 
 			// A newer visible set has been queued, so the rest of this batch is stale. Report it as
 			// abandoned rather than breaking out: the UI pass must still clear every pending claim, and
@@ -5419,7 +5781,7 @@ void index_state::queue_scan_offline_thumbnails(const df::item_set& items, const
 				continue;
 			}
 
-			core::const_image_ptr shell_thumb;
+			df::const_image_ptr shell_thumb;
 			const auto response = read_shell_thumbnail(request.path, setting.thumbnail_max_dimension, true,
 			                                           shell_thumb);
 			result completed{request, response, {}};
@@ -5510,7 +5872,7 @@ void index_state::queue_update_predictions()
 
 	_async.queue_async_after(async_queue::index_predictions_single, summary_debounce_ms, [this, generation]
 	{
-		if (platform::is_closing) return;
+		if (platform::is_closing()) return;
 		if (generation != _predictions_generation.load()) return;
 
 		update_predictions();
@@ -5537,7 +5899,7 @@ void index_state::queue_update_summary()
 
 	_async.queue_async_after(async_queue::index_summary_single, summary_debounce_ms, [this, generation]
 	{
-		if (platform::is_closing) return;
+		if (platform::is_closing()) return;
 		{
 			core::shared_lock lock(_summary_rw);
 			if (generation != _summary_generation) return;
@@ -5555,7 +5917,7 @@ void index_state::queue_update_summary()
 	});
 }
 
-void index_state::queue_validate_changed_folders(core::unique_folders paths)
+void index_state::queue_validate_changed_folders(const core::unique_folders& paths)
 {
 	// Each folder's node as the change is reported. The scan of an item a listing shows validates its folder too, and
 	// can publish the change before this pass does, which then finds nothing left to change - and that scan asks for
@@ -5576,7 +5938,7 @@ void index_state::queue_validate_changed_folders(core::unique_folders paths)
 		{
 			// A large set is still a bounded walk, but nothing here is worth holding a worker open
 			// for while the application is closing.
-			if (platform::is_closing) return;
+			if (platform::is_closing()) return;
 			const auto node = validate_folder(path, true, now);
 			const auto updated = node.was_updated || (node.folder && node.folder != node_reported);
 			changed |= updated;
@@ -5621,7 +5983,7 @@ void index_state::queue_deferred_validation(const folder_path folder_path, const
 			}
 		}
 
-		if (platform::is_closing) return;
+		if (platform::is_closing()) return;
 
 		const auto now = core::utc_now();
 		auto changed = false;
@@ -5667,7 +6029,7 @@ void index_state::queue_scan_folders(core::unique_folders paths)
 
 		for (const auto& path : paths)
 		{
-			if (platform::is_closing) return;
+			if (platform::is_closing()) return;
 			changed |= scan_folder(path, is_in_collection(path), now);
 		}
 

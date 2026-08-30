@@ -143,7 +143,7 @@ msgid "&Convert"
 msgstr "&Konvertovat"
 
 msgid "&Delete"
-msgstr "O&dstranit"
+msgstr "&Odstranit"
 
 msgid "&Don't Save"
 msgstr "&Neukládat"
@@ -354,6 +354,15 @@ msgstr "Celá obrazovka"
 msgid "Group by Album/Show"
 msgstr "Seskupit podle alba/show"
 
+msgid "Group by Year"
+msgstr "Seskupit podle roku"
+
+msgid "Group by Artist"
+msgstr "Seskupit podle interpreta"
+
+msgid "Group by Genre"
+msgstr "Seskupit podle žánru"
+
 msgid "Group by Camera"
 msgstr "Seskupit podle fotoaparátu"
 
@@ -489,6 +498,12 @@ msgstr "Připnout nebo podržet položku"
 msgid "Play/Pause"
 msgstr "Přehrát/Pozastavit"
 
+msgid "Jump back"
+msgstr "Skočit zpět"
+
+msgid "Jump forward"
+msgstr "Skočit vpřed"
+
 msgid "Print"
 msgstr "Tisk"
 
@@ -608,6 +623,18 @@ msgstr "Zobrazit nejstarší položky jako první"
 
 msgid "Show newest items first"
 msgstr "Zobrazit nejnovější položky jako první"
+
+msgid "Show names from Z to A"
+msgstr "Zobrazit názvy od Z do A"
+
+msgid "Show names from A to Z"
+msgstr "Zobrazit názvy od A do Z"
+
+msgid "Show smallest items first"
+msgstr "Zobrazit nejmenší položky jako první"
+
+msgid "Show largest items first"
+msgstr "Zobrazit největší položky jako první"
 
 msgid "Sort by Group order (Default)"
 msgstr "Řadit podle pořadí skupiny (výchozí)"
@@ -757,6 +784,9 @@ msgstr "Zobrazit koláčový graf celkového počtu položek"
 
 msgid "Show world map"
 msgstr "Zobrazit mapu světa"
+
+msgid "One per line: [Title](search or folder), or # Heading to start a group."
+msgstr "Jedna na řádek: [Název](hledání nebo složka), nebo # Nadpis pro začátek skupiny."
 
 msgid "Darks"
 msgstr "Tmavé tóny"
@@ -1028,9 +1058,6 @@ msgstr "Nepodařilo se vytvořit složku: {}"
 
 msgid "Add '{}' to favorites."
 msgstr "Přidat '{}' k oblíbeným."
-
-msgid "Failed to add. Maximum number of favorites reached."
-msgstr "Přidání se nezdařilo. Bylo dosaženo maximálního počtu oblíbených."
 
 msgid "Remove '{}' from favorite folders or searches."
 msgstr "Odebrat '{}' z oblíbených složek nebo vyhledávání."
@@ -1764,6 +1791,9 @@ msgstr "Dnes"
 msgid "Yesterday"
 msgstr "Včera"
 
+msgid "Unspecified"
+msgstr "Neuvedeno"
+
 msgid "{} has modifications"
 msgstr "{} má úpravy"
 
@@ -2212,6 +2242,27 @@ msgstr "Nic nenalezeno."
 msgid "Empty Folder"
 msgstr "Prázdná složka"
 
+msgid "No item has both {} and {}."
+msgstr "Žádná položka nemá zároveň {} a {}."
+
+msgid "Show either"
+msgstr "Zobrazit kterékoli"
+
+msgid "{} holds only folders."
+msgstr "{} obsahuje pouze složky."
+
+msgid "{} was searched, but not its subfolders."
+msgstr "Prohledána byla složka {}, ale ne její podsložky."
+
+msgid "Include its subfolders"
+msgstr "Zahrnout podsložky"
+
+msgid "'{}:' isn't something Diffractor searches by, so it looked for '{}'."
+msgstr "Podle „{}:“ Diffractor nevyhledává, proto hledal „{}“."
+
+msgid "Also show items taken at {}"
+msgstr "Zobrazit také položky pořízené – {}"
+
 msgid "Search only covers folders in your collection."
 msgstr "Vyhledávání pokrývá pouze složky ve vaší sbírce."
 
@@ -2245,6 +2296,9 @@ msgstr "nástroj"
 msgid "Delay before showing the next item (in seconds)"
 msgstr "Prodleva před zobrazením další položky (v sekundách)"
 
+msgid "Jump back or forward by (seconds)"
+msgstr "Skok zpět nebo vpřed o (sekundy)"
+
 msgid "Advanced"
 msgstr "Pokročilé"
 
@@ -2259,6 +2313,9 @@ msgstr ""
 
 msgid "Check for updates by connecting to the internet"
 msgstr "Zkontrolujte aktualizace připojením k internetu"
+
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "Potvrďte při mazání položek. Smazané položky se přesunou do koše."
 
 msgid ""
 "Confirm when deleting items. Deleted items are moved to the recycle bin."
@@ -2304,6 +2361,18 @@ msgstr "Při otevírání souborů použít stávající okno"
 
 msgid "Show photos rotated based on recorded camera orientation"
 msgstr "Zobrazit fotografie otočené podle zaznamenané orientace fotoaparátu"
+
+msgid "Stop at the first and last item"
+msgstr "Zastavit na první a poslední položce"
+
+msgid "Leave out of On this day"
+msgstr "Vynechat z části V tento den"
+
+msgid "Each folder is left out with the folders in it. Searches you type still find everything."
+msgstr "Každá složka je vynechána i se složkami, které obsahuje. Hledání, která zadáte, stále najdou vše."
+
+msgid "People, one name per line."
+msgstr "Lidé, jedno jméno na řádek."
 
 msgid "Updates"
 msgstr "Aktualizace"
@@ -2681,6 +2750,9 @@ msgstr "Odebrat metadata"
 msgid "New name:"
 msgstr "Nový název:"
 
+msgid "Undo puts back what this change wrote. An item changed since is left as it is, and listed as skipped."
+msgstr "Zpět vrátí, co tato změna zapsala. Položka, která se mezitím změnila, zůstane beze změny a bude uvedena jako přeskočená."
+
 msgid "When specifying a template:"
 msgstr "Při zadávání šablony:"
 
@@ -2749,11 +2821,20 @@ msgstr "Skenování se nezdařilo."
 msgid "Christmas"
 msgstr "Vánoce"
 
+msgid "taken 24-26 December"
+msgstr "pořízeno 24.–26. prosince"
+
+msgid "taken 24 December"
+msgstr "pořízeno 24. prosince"
+
+msgid "taken 31 December and 1 January"
+msgstr "pořízeno 31. prosince a 1. ledna"
+
+msgid "taken Good Friday to Easter Monday"
+msgstr "pořízeno od Velkého pátku do Velikonočního pondělí"
+
 msgid "Last 7 days"
 msgstr "Posledních 7 dní"
-
-msgid "Search criteria or folder"
-msgstr "Kritéria hledání nebo složka"
 
 msgid "Searching..."
 msgstr "Hledání..."
@@ -2917,8 +2998,14 @@ msgstr "Soubory se po analýze změnily. Pro kontrolu aktualizovaných akcí pro
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "Místní soubory k odstranění: {}. Vzdálené soubory k odstranění: {}."
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "Synchronizace soubory trvale odstraní. Tyto soubory nelze obnovit z koše."
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "Synchronizace soubory trvale odstraní. Tyto soubory nelze obnovit z koše."
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "Stávající soubory budou přepsány. Jejich současný obsah nelze obnovit z koše."
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "Stávající soubory budou přepsány. Jejich současný obsah nelze obnovit z koše."
@@ -3229,6 +3316,12 @@ msgstr[0] "1 položka zde"
 msgstr[1] "{count} položky zde"
 msgstr[2] "{count} položek zde"
 
+msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgstr[0] "Čtení sbírky – zatím 1 položka. Složky se už otevírají a přehrávají; hledání, duplikáty a mapa se doplňují během čtení."
+msgstr[1] "Čtení sbírky – zatím {count} položky. Složky se už otevírají a přehrávají; hledání, duplikáty a mapa se doplňují během čtení."
+msgstr[2] "Čtení sbírky – zatím {count} položek. Složky se už otevírají a přehrávají; hledání, duplikáty a mapa se doplňují během čtení."
+
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
 msgstr[0] "Nastavit hodnocení na 1 hvězdičku"
@@ -3252,6 +3345,18 @@ msgid_plural "{count} duplicate items"
 msgstr[0] "1 duplicitní položka"
 msgstr[1] "{count} duplicitní položky"
 msgstr[2] "{count} duplicitních položek"
+
+msgid "{count} item here has copies in other folders"
+msgid_plural "{count} items here have copies in other folders"
+msgstr[0] "{count} položka zde má kopie v jiných složkách"
+msgstr[1] "{count} položky zde mají kopie v jiných složkách"
+msgstr[2] "{count} položek zde má kopie v jiných složkách"
+
+msgid "Show all {count}"
+msgid_plural "Show all {count}"
+msgstr[0] "Zobrazit {count}"
+msgstr[1] "Zobrazit všechny {count}"
+msgstr[2] "Zobrazit všech {count}"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3310,6 +3415,12 @@ msgstr[0] "1 položka byla importována, ale její datum vytvoření se nepodař
 msgstr[1] "{count} položky byly importovány, ale jejich datum vytvoření se nepodařilo nastavit."
 msgstr[2] "{count} položek bylo importováno, ale jejich datum vytvoření se nepodařilo nastavit."
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name} bude přesunuto do Koše."
+msgstr[1] "{count} položky ({size}) budou přesunuty do Koše."
+msgstr[2] "{count} položek ({size}) bude přesunuto do Koše."
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "{first-name} bude přesunut do Koše, pokud jej Windows dokáže přesunout do Koše."
@@ -3327,6 +3438,9 @@ msgid_plural "You are about to delete {count} items."
 msgstr[0] "Chystáte se odstranit {count} položku."
 msgstr[1] "Chystáte se odstranit {count} položky."
 msgstr[2] "Chystáte se odstranit {count} položek."
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "Tyto položky nelze přesunout do koše. Budou trvale odstraněny a nelze je obnovit."
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "Tyto položky se nacházejí na síťové cestě (UNC). Budou trvale odstraněny a nelze je obnovit z koše."
@@ -3367,6 +3481,12 @@ msgstr[0] "{first-name} bude mít štítky přidány nebo odebrány."
 msgstr[1] "U {count} položek budou přidány nebo odstraněny štítky."
 msgstr[2] "U {count} položek budou přidány nebo odstraněny štítky."
 
+msgid "Remove from {count} item..."
+msgid_plural "Remove from {count} items..."
+msgstr[0] "Odebrat z {count} položky..."
+msgstr[1] "Odebrat z {count} položek..."
+msgstr[2] "Odebrat z {count} položek..."
+
 msgid "{first-name} will have the date adjusted."
 msgid_plural "{count} items will have the date adjusted."
 msgstr[0] "{first-name} bude mít datum upraveno."
@@ -3406,6 +3526,18 @@ msgstr[1] ""
 msgstr[2] ""
 "{first-name} a {other} dalších položek bude mít přepsána stávající metadata "
 "polohy GPS."
+
+msgid "1 group"
+msgid_plural "{count} groups"
+msgstr[0] "1 skupina"
+msgstr[1] "{count} skupiny"
+msgstr[2] "{count} skupin"
+
+msgid "1 more group is not shown. Select fewer items to see it."
+msgid_plural "{count} more groups are not shown. Select fewer items to see them."
+msgstr[0] "1 další skupina není zobrazena. Pro její zobrazení vyberte méně položek."
+msgstr[1] "{count} další skupiny nejsou zobrazeny. Pro jejich zobrazení vyberte méně položek."
+msgstr[2] "{count} dalších skupin není zobrazeno. Pro jejich zobrazení vyberte méně položek."
 
 msgid "Choose a valid new starting date and time."
 msgstr "Zvolte platné nové počáteční datum a čas."
@@ -3494,6 +3626,15 @@ msgstr "Zadejte jednu nebo více značek k přidání nebo odebrání."
 
 msgid "no change"
 msgstr "beze změny"
+
+msgid "Rename..."
+msgstr "Přejmenovat..."
+
+msgid "Rename '{}' on every item in the collection that holds it. Their other tags stay, and a name another tag already has joins the two."
+msgstr "Přejmenovat štítek „{}“ u všech položek ve sbírce, které ho mají. Ostatní štítky zůstanou a název, který už má jiný štítek, oba spojí."
+
+msgid "Remove '{}' from every item in the collection that holds it. Their other tags stay."
+msgstr "Odebrat štítek „{}“ ze všech položek ve sbírce, které ho mají. Ostatní štítky zůstanou."
 
 msgid "Select items to tag"
 msgstr "Vyberte položky k označení"
@@ -3611,6 +3752,18 @@ msgstr "Hledat všechna místa s názvem {}"
 
 msgid "Show items with no location"
 msgstr "Zobrazit položky bez polohy"
+
+msgid "Places from nearby photos"
+msgstr "Místa z blízkých fotek"
+
+msgid "The selected items without a place, in groups each taken within 15 minutes of a photo with one, which is shown first. Tick the groups to give them that photo's place. Nothing is written until you press Add location, and a place already set is kept."
+msgstr "Vybrané položky bez místa ve skupinách, z nichž každá byla pořízena do 15 minut od fotky s místem, která je zobrazena jako první. Zaškrtněte skupiny, kterým se má přiřadit místo této fotky. Nic se nezapíše, dokud nestisknete Přidat umístění, a již nastavené místo zůstane zachováno."
+
+msgid "None of the selected items without a place was taken within 15 minutes of a photo with one."
+msgstr "Žádná z vybraných položek bez místa nebyla pořízena do 15 minut od fotky s místem."
+
+msgid "{}, within {}"
+msgstr "{}, do {}"
 
 msgid "Search within {} of {}"
 msgstr "Hledat v okruhu {} od {}"
@@ -3770,6 +3923,9 @@ msgstr "Pořízeno ve stejnou dobu"
 
 msgid "Taken in the same place"
 msgstr "Pořízeno na stejném místě"
+
+msgid "On this day"
+msgstr "V tento den"
 
 msgid "Recovered from a startup problem"
 msgstr "Obnoveno po problému při spuštění"
@@ -4069,11 +4225,11 @@ msgstr "Co obsahuje každá složka"
 msgid "Films and TV shows are named, numbered and dated from their file names. Personal recordings and music are left as they are. Decided by each file's name treats a file as a film or an episode when its name reads like a release."
 msgstr "Filmy a seriály se pojmenují, očíslují a datují podle názvů souborů. Vlastní nahrávky a hudba zůstanou beze změny. Volba „Podle názvu každého souboru“ považuje soubor za film nebo epizodu, když jeho název vypadá jako vydání."
 
-msgid "Choose collection folders above, and save, to say what each holds."
-msgstr "Výše vyberte složky sbírky a uložte, abyste mohli určit, co každá obsahuje."
+msgid "Choose collection folders above to say what each holds."
+msgstr "Vyberte výše složky sbírky a určete, co každá obsahuje."
 
-msgid "A folder added above is listed here once the options are saved."
-msgstr "Složka přidaná výše se zde objeví po uložení možností."
+msgid "Include subfolders of {0}"
+msgstr "Zahrnout podsložky složky {0}"
 
 msgid "Read titles, plots, seasons, episodes and dates from the .nfo files Kodi, Jellyfin and Emby keep beside videos. The collection is read again when this changes."
 msgstr "Načítat názvy, děje, řady, epizody a data ze souborů .nfo, které Kodi, Jellyfin a Emby ukládají vedle videí. Při změně této volby se sbírka načte znovu."
@@ -4300,6 +4456,30 @@ msgstr "Kliknutím zobrazíte položky pořízené tam na této cestě."
 msgid "Nothing was taken then."
 msgstr "V té době nebylo nic pořízeno."
 
+msgid "Click to show the items taken in these years."
+msgstr "Klepnutím zobrazíte položky pořízené v těchto letech."
+
+msgid "Show these years one by one"
+msgstr "Zobrazit tyto roky jednotlivě"
+
+msgid "Fold these years into one row"
+msgstr "Sbalit tyto roky do jednoho řádku"
+
+msgid "Calendar"
+msgstr "Kalendář"
+
+msgid "Click to show the day's items."
+msgstr "Klepnutím zobrazíte položky tohoto dne."
+
+msgid "Click to show the items taken on this date in every year."
+msgstr "Klepnutím zobrazíte položky pořízené v tento den v každém roce."
+
+msgid "Nothing names {} yet. Names come from your files, as photo apps write them, or from face search, which stays off until you turn it on in Faces."
+msgstr "Zatím nic neoznačuje osobu {}. Jména pocházejí z vašich souborů, jak je zapisují fotografické aplikace, nebo z hledání obličejů, které zůstává vypnuté, dokud ho nezapnete v Obličejích."
+
+msgid "Most often with"
+msgstr "Nejčastěji s"
+
 msgid "1 trip away"
 msgid_plural "{count} trips away"
 msgstr[0] "1 výlet"
@@ -4311,6 +4491,24 @@ msgid_plural "{count} items taken in {first-name}"
 msgstr[0] "1 položka pořízená – {first-name}"
 msgstr[1] "{count} položky pořízené – {first-name}"
 msgstr[2] "{count} položek pořízených – {first-name}"
+
+msgid "{total} of 1 year"
+msgid_plural "{total} of {count} years"
+msgstr[0] "{total} z 1 roku"
+msgstr[1] "{total} z {count} let"
+msgstr[2] "{total} z {count} let"
+
+msgid "Review 1 suggested face"
+msgid_plural "Review {count} suggested faces"
+msgstr[0] "Zkontrolovat 1 navržený obličej"
+msgstr[1] "Zkontrolovat {count} navržené obličeje"
+msgstr[2] "Zkontrolovat {count} navržených obličejů"
+
+msgid "1 year"
+msgid_plural "{count} years"
+msgstr[0] "1 rok"
+msgstr[1] "{count} roky"
+msgstr[2] "{count} let"
 
 msgid "Show in Explore"
 msgstr "Zobrazit v Prozkoumat"
@@ -4351,6 +4549,9 @@ msgstr "Pojmenovat vše"
 msgid "Hide all"
 msgstr "Skrýt vše"
 
+msgid "Mark all as not faces"
+msgstr "Označit vše jako neobličeje"
+
 msgid "Confirm every suggested face here as this person. You are asked first."
 msgstr "Potvrdí všechny zde navržené obličeje jako tuto osobu. Nejprve budete dotázáni."
 
@@ -4359,6 +4560,9 @@ msgstr "Pojmenuje všechny obličeje v této skupině jako jednu osobu: vyberte 
 
 msgid "Hide every face in this group from review. Hidden lists them, and Show again brings them back."
 msgstr "Skryje všechny obličeje této skupiny z kontroly. Najdete je ve Skrytých a příkaz Znovu zobrazit je vrátí."
+
+msgid "Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back."
+msgstr "Označí každý obličej zde jako neobličej. Najdete je ve Skrytých pod Nejsou obličeje a příkaz Znovu zobrazit je vrátí."
 
 msgid "Move to {}"
 msgstr "Přesunout do {}"
@@ -4386,6 +4590,9 @@ msgstr "Výběrem data nebo cesty otevřete příslušné položky."
 
 msgid "Hidden"
 msgstr "Skryté"
+
+msgid "Not faces"
+msgstr "Nejsou obličeje"
 
 msgid "Click to rename."
 msgstr "Kliknutím přejmenujete."
@@ -4465,6 +4672,30 @@ msgstr[0] "1 obličej"
 msgstr[1] "{count} obličeje"
 msgstr[2] "{count} obličejů"
 
+msgid "1 not a face"
+msgid_plural "{count} not faces"
+msgstr[0] "1 neobličej"
+msgstr[1] "{count} neobličeje"
+msgstr[2] "{count} neobličejů"
+
+msgid "Delete picture..."
+msgid_plural "Delete {count} pictures..."
+msgstr[0] "Smazat snímek..."
+msgstr[1] "Smazat {count} snímky..."
+msgstr[2] "Smazat {count} snímků..."
+
+msgid "Delete video..."
+msgid_plural "Delete {count} videos..."
+msgstr[0] "Smazat video..."
+msgstr[1] "Smazat {count} videa..."
+msgstr[2] "Smazat {count} videí..."
+
+msgid "Delete picture or video..."
+msgid_plural "Delete {count} pictures and videos..."
+msgstr[0] "Smazat snímek nebo video..."
+msgstr[1] "Smazat {count} snímky a videa..."
+msgstr[2] "Smazat {count} snímků a videí..."
+
 msgid "1 person"
 msgid_plural "{count} people"
 msgstr[0] "1 osoba"
@@ -4507,8 +4738,14 @@ msgstr "Skrýt"
 msgid "Show again"
 msgstr "Znovu zobrazit"
 
+msgid "Not a face"
+msgstr "Není obličej"
+
 msgid "Person search"
 msgstr "Hledání osob"
+
+msgid "Their years"
+msgstr "Roky této osoby"
 
 msgid "Open in folder"
 msgstr "Otevřít ve složce"
@@ -4536,6 +4773,21 @@ msgstr "Jedinečné obličeje"
 
 msgid "Small or unclear faces"
 msgstr "Malé nebo nezřetelné obličeje"
+
+msgid "Probably not faces"
+msgstr "Pravděpodobně nejsou obličeje"
+
+msgid "Lookalikes together, largest groups first, each by date taken"
+msgstr "Podobné obličeje pohromadě, největší skupiny první, každá podle data pořízení"
+
+msgid "Review faces here"
+msgstr "Projít obličeje zde"
+
+msgid "In {} and its subfolders"
+msgstr "Ve složce {} a jejích podsložkách"
+
+msgid "All Unknown"
+msgstr "Všechny neznámé"
 
 msgid "Finding faces..."
 msgstr "Hledání obličejů..."
@@ -4732,6 +4984,12 @@ msgstr "Tato osoba už nebude pro vybrané tváře navrhována. Můžete je pojm
 msgid "Show these faces again without changing their names or rejections."
 msgstr "Znovu zobrazí tyto tváře a zachová jejich jména i odmítnuté návrhy."
 
+msgid "Say the selected faces are not faces at all, such as a statue or a poster. They are hidden and counted as no faces, and faces very like them are listed apart. Show again brings them back."
+msgstr "Označí vybrané obličeje jako něco, co vůbec není obličej, například sochu nebo plakát. Skryjí se a nepočítají se jako obličeje a obličeje jim velmi podobné se zobrazí zvlášť. Příkaz Znovu zobrazit je vrátí."
+
+msgid "Delete the picture or video each selected face is in, as Delete does in Items."
+msgstr "Smaže snímek nebo video, ve kterém je každý vybraný obličej, stejně jako Smazat v Položkách."
+
 msgid "Select one named person."
 msgstr "Vyberte jednu pojmenovanou osobu."
 
@@ -4812,3 +5070,114 @@ msgstr "Počet neexportovaných rozhodnutí bez jednoznačného podpisu: {}."
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "Záznamy o tvářích se aktualizují. Počkejte na dokončení rozpoznávání a export zopakujte."
+
+msgid "{} cannot be read right now. {}"
+msgstr "{} nelze momentálně načíst. {}"
+
+msgid "All files"
+msgstr "Všechny soubory"
+
+msgid "&Open"
+msgstr "&Otevřít"
+
+msgid "&Replace"
+msgstr "&Nahradit"
+
+msgid "Select &Folder"
+msgstr "Vybrat &složku"
+
+msgid "&Up"
+msgstr "&Nahoru"
+
+msgid "Cannot read '{}'"
+msgstr "Nelze načíst '{}'"
+
+msgid "Choose a file to open"
+msgstr "Vyberte soubor, který chcete otevřít"
+
+msgid "{} folders, {} files"
+msgstr "Složek: {}, souborů: {}"
+
+msgid "This folder is empty"
+msgstr "Tato složka je prázdná"
+
+msgid "That is not a name a file can have"
+msgstr "Takový název soubor mít nemůže"
+
+msgid "Name:"
+msgstr "Název:"
+
+msgid "No folders in here"
+msgstr "Zde nejsou žádné složky"
+
+msgid "Nothing matches"
+msgstr "Nic neodpovídá"
+
+msgid "'{}' was not found"
+msgstr "'{}' nebylo nalezeno"
+
+msgid "Open File"
+msgstr "Otevřít soubor"
+
+msgid "Open Files"
+msgstr "Otevřít soubory"
+
+msgid "Desktop"
+msgstr "Plocha"
+
+msgid "Documents"
+msgstr "Dokumenty"
+
+msgid "Downloads"
+msgstr "Stažené"
+
+msgid "Home"
+msgstr "Domů"
+
+msgid "Pictures"
+msgstr "Obrázky"
+
+msgid "Videos"
+msgstr "Videa"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "'{}' již existuje. Chcete jej nahradit?"
+
+msgid "Replace File"
+msgstr "Nahradit soubor"
+
+msgid "Save As"
+msgstr "Uložit jako"
+
+msgid "Type a name to save as"
+msgstr "Zadejte název pro uložení"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "&Yes"
+msgstr "&Ano"
+
+msgid "&No"
+msgstr "&Ne"
+
+msgid "&Retry"
+msgstr "&Opakovat"
+
+msgid "Show on another screen"
+msgstr "Zobrazit na jiné obrazovce"
+
+msgid "Captions on the other screen"
+msgstr "Popisky na druhé obrazovce"
+
+msgid "Automatic"
+msgstr "Automaticky"
+
+msgid "Shows the selection full screen on another monitor, while this window shows its details"
+msgstr "Zobrazí výběr na celé obrazovce jiného monitoru, zatímco toto okno zobrazuje jeho podrobnosti"
+
+msgid "Shown on the other screen"
+msgstr "Zobrazeno na druhé obrazovce"
+
+msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
+msgstr "Přetažením rámečku posunete, co druhá obrazovka zobrazuje. Přiblížíte ho kolečkem nebo poklepáním."

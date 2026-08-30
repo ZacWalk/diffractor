@@ -190,7 +190,7 @@ public:
 	{
 		// Quitting ends every modal loop at once, and the completion comes back through the loop waited in here, so
 		// a quit while the work runs would otherwise leave this waiting on it for ever.
-		while (!_completed && !platform::is_closing)
+		while (!_completed && !platform::is_closing())
 		{
 			_dlg->wait_for_close();
 		}
@@ -391,10 +391,10 @@ inline item_status to_status(const platform::file_op_result_code code)
 {
 	switch (code)
 	{
-	case platform::file_op_result_code::OK: return item_status::success;
-	case platform::file_op_result_code::CANCELLED: return item_status::cancel;
-	case platform::file_op_result_code::FAILED: return item_status::fail;
-	case platform::file_op_result_code::ALREADY_EXISTS: return item_status::fail;
+	case platform::file_op_result_code::ok: return item_status::success;
+	case platform::file_op_result_code::cancelled: return item_status::cancel;
+	case platform::file_op_result_code::failed: return item_status::fail;
+	case platform::file_op_result_code::already_exists: return item_status::fail;
 	default:;
 	}
 

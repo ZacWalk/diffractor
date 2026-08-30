@@ -6,7 +6,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: Tagging workflow view. Previews the resulting tags for every selected item and
-// applies the add/remove actions using the shared run and progress model.
+// applies the add/remove actions using the shared run and progress model, completing each tag typed from the tags the
+// collection holds, which the tag review's new name is completed from too.
 
 #include "pch.h"
 #include "model.h"
@@ -138,6 +139,142 @@ std::string serialize_tag_actions(const std::vector<tag_action>& actions)
 	}
 
 	return core::combine(parts, " ", false);
+}
+
+std::shared_ptr<const tag_vocabulary> collection_tag_vocabulary(const view_state& state,
+                                                                const std::string_view leave_out)
+{
+	auto result = std::make_shared<tag_vocabulary>();
+	core::hash_map<std::string, size_t, core::ihash, core::ieq> at;
+
+	const auto add = [&](const std::string_view tag, const uint64_t count)
+	{
+		const auto name = core::trim(tag);
+		if (name.empty() || (!leave_out.empty() && same_tag(name, leave_out))) return;
+		const auto [found, added] = at.try_emplace(std::string(name), result->size());
+		if (added) result->emplace_back(std::string(name), count);
+		else (*result)[found->second].second += count;
+	};
+
+	for (const auto& [tag, counts] : state.item_index.distinct_tags()) add(tag, counts.total_items().count);
+	for (const auto& tag : core::split(setting.favorite_tags, true)) add(tag, 0);
+	for (const auto& tag : state.recent_tags.items()) add(tag, 0);
+
+	return result;
+}
+
+std::vector<std::string> tags_completing(const std::string_view typed, const tag_vocabulary& known)
+{
+	std::vector<std::string> result;
+	if (typed.empty()) return result;
+
+	std::vector<const std::pair<std::string, uint64_t>*> leading;
+	std::vector<const std::pair<std::string, uint64_t>*> later;
+
+	for (const auto& entry : known)
+	{
+		const std::string_view tag = entry.first;
+		if (tag == typed) continue;
+
+		if (core::starts(tag, typed))
+		{
+			leading.emplace_back(&entry);
+			continue;
+		}
+
+		for (auto space = tag.find(' '); space != std::string_view::npos; space = tag.find(' ', space + 1))
+		{
+			if (core::starts(tag.substr(space + 1), typed))
+			{
+				later.emplace_back(&entry);
+				break;
+			}
+		}
+	}
+
+	const auto most_held = [](const auto* a, const auto* b)
+	{
+		return a->second != b->second ? a->second > b->second : core::icmp(a->first, b->first) < 0;
+	};
+	std::ranges::sort(leading, most_held);
+	std::ranges::sort(later, most_held);
+
+	constexpr size_t max_offers = 20;
+
+	for (const auto* matches : {&leading, &later})
+	{
+		for (const auto* match : *matches)
+		{
+			if (result.size() == max_offers) return result;
+			result.emplace_back(match->first);
+		}
+	}
+
+	return result;
+}
+
+ui::word_completions complete_tag_at(const std::string_view text, const size_t caret, const tag_vocabulary& known)
+{
+	ui::word_completions result;
+	if (caret > text.size()) return result;
+
+	// The terms as parse_tag_actions reads them, to find the one the caret ends.
+	auto pos = 0_z;
+
+	while (pos < caret)
+	{
+		while (pos < text.size() && core::is_separator(text[pos])) ++pos;
+		if (pos >= caret) return result;
+
+		if (text[pos] == '-' || text[pos] == '!')
+		{
+			++pos;
+			while (pos < text.size() && core::is_separator(text[pos])) ++pos;
+		}
+
+		if (pos < text.size() && text[pos] == '#') ++pos;
+
+		const auto start = pos;
+		auto quoted = false;
+		auto closed = false;
+
+		if (pos < text.size() && (text[pos] == '"' || text[pos] == '\''))
+		{
+			const auto quote = text[pos++];
+			quoted = true;
+
+			while (pos < text.size() && !closed)
+			{
+				const auto c = text[pos++];
+				if (c != quote) continue;
+				if (pos < text.size() && text[pos] == quote) ++pos;
+				else closed = true;
+			}
+		}
+		else
+		{
+			while (pos < text.size() && !core::is_separator(text[pos])) ++pos;
+		}
+
+		// Only the end of what is typed is completed: a completion in the middle of a word would leave the rest of
+		// it after itself, and a closed quote has finished its tag.
+		if (start <= caret && caret <= pos)
+		{
+			if (caret != pos || closed) return result;
+
+			const auto word_start = quoted ? start + 1 : start;
+			result.start = start;
+
+			for (const auto& tag : tags_completing(text.substr(word_start, caret - word_start), known))
+			{
+				result.offers.emplace_back(quote_tag_action_literal(tag));
+			}
+
+			return result;
+		}
+	}
+
+	return result;
 }
 
 void tags_view::parse_tags()
@@ -290,6 +427,14 @@ view_bars tags_view::bars() const
 	return task_view_bars({commands::tags_run});
 }
 
+std::function<ui::word_completions(std::string_view, size_t)> tags_view::tag_completion() const
+{
+	return [known = collection_tag_vocabulary(_state)](const std::string_view text, const size_t caret)
+	{
+		return complete_tag_at(text, caret, *known);
+	};
+}
+
 view_controls_host_ptr tags_view::controls(const ui::frame_ptr& owner)
 {
 	auto result = std::make_shared<view_controls_host>(_state);
@@ -326,26 +471,23 @@ view_controls_host_ptr tags_view::controls(const ui::frame_ptr& owner)
 	controls.emplace_back(std::make_shared<text_element>(format_plural_text(tt.tag_info_fmt, items)));
 	controls.emplace_back(std::make_shared<divider_element>());
 	controls.emplace_back(std::make_shared<text_element>(tt.tag_add_or_remove_label));
+	// Issue #157: each tag typed is completed from the collection's tags.
 	controls.emplace_back(_edit = std::make_shared<ui::multi_line_edit_control>(frame, _tags, 6, false,
 	                                                                            [this](const std::string_view)
 	{
 		refresh();
 		refresh_words();
-	}));
+	}, true, tag_completion()));
 	controls.emplace_back(std::make_shared<text_element>(tt.help_tag_add_remove));
 
 	// Interned, not views into setting.favorite_tags: that string is reassigned by the
-	// options and favourite-tag commands, which do not rebuild these controls.
+	// options and favourite-tag commands, which do not rebuild these controls. Every favourite is
+	// offered, however many: they wrap onto as many rows as they need, and the panel scrolls.
 	_favorite_words.clear();
 
 	for (const auto& part : core::split(setting.favorite_tags, true))
 	{
 		_favorite_words.emplace_back(core::cache(part).sv());
-	}
-
-	if (_favorite_words.size() > recommended_tag_limit)
-	{
-		_favorite_words.resize(recommended_tag_limit);
 	}
 
 	if (!_favorite_words.empty())
@@ -356,7 +498,8 @@ view_controls_host_ptr tags_view::controls(const ui::frame_ptr& owner)
 			std::make_shared<ui::recommended_words_control>(frame, _favorite_words, add_tag, is_add, _word_refresh));
 	}
 
-	controls.emplace_back(std::make_shared<link_element>(tt.configure_favorite_tags, commands::favorite_tags));
+	controls.emplace_back(
+		std::make_shared<link_element>(tt.configure_favorite_tags, _state.find_command(commands::favorite_tags)));
 
 	_common_counts.clear();
 

@@ -119,7 +119,7 @@ msgid "&Analyze"
 msgstr "&Analyser"
 
 msgid "&Cancel"
-msgstr "A&nnuler"
+msgstr "&Annuler"
 
 msgid "Change..."
 msgstr "Modifier..."
@@ -149,13 +149,13 @@ msgid "As &JPEG"
 msgstr "Au format &JPEG"
 
 msgid "&Send"
-msgstr "En&voyer"
+msgstr "&Envoyer"
 
 msgid "&Synchronize"
 msgstr "&Synchroniser"
 
 msgid "&Tag"
-msgstr "É&tiqueter"
+msgstr "&Étiqueter"
 
 msgid "&Update"
 msgstr "&Mettre à jour"
@@ -332,6 +332,15 @@ msgstr "Plein écran"
 msgid "Group by Album/Show"
 msgstr "Regrouper par album/émission"
 
+msgid "Group by Year"
+msgstr "Regrouper par année"
+
+msgid "Group by Artist"
+msgstr "Regrouper par artiste"
+
+msgid "Group by Genre"
+msgstr "Regrouper par genre"
+
 msgid "Group by Camera"
 msgstr "Regrouper par appareil photo"
 
@@ -467,6 +476,12 @@ msgstr "Épingler ou conserver un élément"
 msgid "Play/Pause"
 msgstr "Lecture/Pause"
 
+msgid "Jump back"
+msgstr "Reculer"
+
+msgid "Jump forward"
+msgstr "Avancer"
+
 msgid "Print"
 msgstr "Imprimer"
 
@@ -586,6 +601,18 @@ msgstr "Afficher d'abord les éléments les plus anciens"
 
 msgid "Show newest items first"
 msgstr "Afficher d'abord les éléments les plus récents"
+
+msgid "Show names from Z to A"
+msgstr "Afficher les noms de Z à A"
+
+msgid "Show names from A to Z"
+msgstr "Afficher les noms de A à Z"
+
+msgid "Show smallest items first"
+msgstr "Afficher d'abord les éléments les plus petits"
+
+msgid "Show largest items first"
+msgstr "Afficher d'abord les éléments les plus grands"
 
 msgid "Sort by Group order (Default)"
 msgstr "Trier par ordre du groupe (par défaut)"
@@ -733,6 +760,9 @@ msgstr "Afficher le diagramme circulaire du total des éléments"
 
 msgid "Show world map"
 msgstr "Afficher la carte du monde"
+
+msgid "One per line: [Title](search or folder), or # Heading to start a group."
+msgstr "Une par ligne : [Titre](recherche ou dossier), ou # Titre pour commencer un groupe."
 
 msgid "Darks"
 msgstr "Tons foncés"
@@ -976,9 +1006,6 @@ msgstr "Échec de la création du dossier : {}"
 
 msgid "Add '{}' to favorites."
 msgstr "Ajoutez « {} » aux favoris."
-
-msgid "Failed to add. Maximum number of favorites reached."
-msgstr "Échec de l'ajout. Nombre maximum de favoris atteint."
 
 msgid "Remove '{}' from favorite folders or searches."
 msgstr "Supprimez « {} » des dossiers ou recherches favoris."
@@ -1712,6 +1739,9 @@ msgstr "Aujourd'hui"
 msgid "Yesterday"
 msgstr "Hier"
 
+msgid "Unspecified"
+msgstr "Non précisé"
+
 msgid "{} has modifications"
 msgstr "{} a des modifications"
 
@@ -2147,6 +2177,27 @@ msgstr "Rien trouvé."
 msgid "Empty Folder"
 msgstr "Dossier vide"
 
+msgid "No item has both {} and {}."
+msgstr "Aucun élément n'a à la fois {} et {}."
+
+msgid "Show either"
+msgstr "Afficher l'un ou l'autre"
+
+msgid "{} holds only folders."
+msgstr "{} ne contient que des dossiers."
+
+msgid "{} was searched, but not its subfolders."
+msgstr "{} a été parcouru, mais pas ses sous-dossiers."
+
+msgid "Include its subfolders"
+msgstr "Inclure ses sous-dossiers"
+
+msgid "'{}:' isn't something Diffractor searches by, so it looked for '{}'."
+msgstr "Diffractor ne recherche pas par « {}: », il a donc cherché « {} »."
+
+msgid "Also show items taken at {}"
+msgstr "Afficher aussi les éléments de {}"
+
 msgid "Search only covers folders in your collection."
 msgstr "La recherche ne couvre que les dossiers de votre collection."
 
@@ -2180,6 +2231,9 @@ msgstr "outil"
 msgid "Delay before showing the next item (in seconds)"
 msgstr "Délai avant d'afficher l'élément suivant (en secondes)"
 
+msgid "Jump back or forward by (seconds)"
+msgstr "Reculer ou avancer de (secondes)"
+
 msgid "Advanced"
 msgstr "Avancé"
 
@@ -2191,6 +2245,9 @@ msgstr "Lors de l'écrasement d'un fichier avec des modifications irréversibles
 
 msgid "Check for updates by connecting to the internet"
 msgstr "Vérifier les mises à jour en se connectant à Internet"
+
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "Confirmer lors de la suppression d'éléments. Les éléments supprimés sont déplacés vers la corbeille."
 
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "Confirmer lors de la suppression d'éléments. Les éléments supprimés sont déplacés vers la corbeille."
@@ -2230,6 +2287,18 @@ msgstr "Réutiliser la fenêtre existante lors de l'ouverture de fichiers"
 
 msgid "Show photos rotated based on recorded camera orientation"
 msgstr "Afficher les photos pivotées en fonction de l'orientation enregistrée de l'appareil photo"
+
+msgid "Stop at the first and last item"
+msgstr "S'arrêter au premier et au dernier élément"
+
+msgid "Leave out of On this day"
+msgstr "Exclure de « Ce jour-là »"
+
+msgid "Each folder is left out with the folders in it. Searches you type still find everything."
+msgstr "Chaque dossier est exclu avec les dossiers qu'il contient. Les recherches que vous saisissez trouvent toujours tout."
+
+msgid "People, one name per line."
+msgstr "Personnes, un nom par ligne."
 
 msgid "Updates"
 msgstr "Mises à jour"
@@ -2603,6 +2672,9 @@ msgstr "Supprimer les métadonnées"
 msgid "New name:"
 msgstr "Nouveau nom :"
 
+msgid "Undo puts back what this change wrote. An item changed since is left as it is, and listed as skipped."
+msgstr "Annuler rétablit ce que cette modification a écrit. Un élément modifié depuis reste tel quel et est indiqué comme ignoré."
+
 msgid "When specifying a template:"
 msgstr "Lors de la spécification d'un modèle :"
 
@@ -2663,11 +2735,20 @@ msgstr "Échec de la numérisation."
 msgid "Christmas"
 msgstr "Noël"
 
+msgid "taken 24-26 December"
+msgstr "pris du 24 au 26 décembre"
+
+msgid "taken 24 December"
+msgstr "pris le 24 décembre"
+
+msgid "taken 31 December and 1 January"
+msgstr "pris le 31 décembre et le 1er janvier"
+
+msgid "taken Good Friday to Easter Monday"
+msgstr "pris du Vendredi saint au lundi de Pâques"
+
 msgid "Last 7 days"
 msgstr "7 derniers jours"
-
-msgid "Search criteria or folder"
-msgstr "Critères de recherche ou dossier"
 
 msgid "Searching..."
 msgstr "Recherche..."
@@ -2831,8 +2912,14 @@ msgstr "Fichiers modifiés après analyse. Analysez à nouveau pour revoir les a
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "Fichiers locaux à supprimer : {}. Fichiers distants à supprimer : {}."
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "La synchronisation supprimera définitivement les fichiers. Ces fichiers ne peuvent pas être récupérés depuis la corbeille."
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "La synchronisation supprimera définitivement les fichiers. Ces fichiers ne peuvent pas être récupérés depuis la corbeille."
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "Les fichiers existants seront écrasés. Leur contenu actuel ne peut pas être récupéré depuis la corbeille."
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "Les fichiers existants seront écrasés. Leur contenu actuel ne peut pas être récupéré depuis la corbeille."
@@ -3127,6 +3214,11 @@ msgid_plural "{count} items here"
 msgstr[0] "1 élément ici"
 msgstr[1] "{count} éléments ici"
 
+msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgstr[0] "Lecture de votre collection – 1 élément pour l'instant. Les dossiers s'ouvrent et se lisent déjà ; la recherche, les doublons et la carte se complètent au fil de la lecture."
+msgstr[1] "Lecture de votre collection – {count} éléments pour l'instant. Les dossiers s'ouvrent et se lisent déjà ; la recherche, les doublons et la carte se complètent au fil de la lecture."
+
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
 msgstr[0] "Définir la note sur 1 étoile"
@@ -3146,6 +3238,16 @@ msgid "1 duplicate item"
 msgid_plural "{count} duplicate items"
 msgstr[0] "1 doublon"
 msgstr[1] "{count} doublons"
+
+msgid "{count} item here has copies in other folders"
+msgid_plural "{count} items here have copies in other folders"
+msgstr[0] "{count} élément ici a des copies dans d'autres dossiers"
+msgstr[1] "{count} éléments ici ont des copies dans d'autres dossiers"
+
+msgid "Show all {count}"
+msgid_plural "Show all {count}"
+msgstr[0] "Afficher {count}"
+msgstr[1] "Afficher les {count}"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3188,6 +3290,11 @@ msgid_plural ""
 msgstr[0] "1 élément a été importé, mais sa date de création n'a pas pu être définie."
 msgstr[1] "{count} éléments ont été importés, mais leur date de création n'a pas pu être définie."
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name} sera placé dans la Corbeille."
+msgstr[1] "{count} éléments ({size}) seront placés dans la Corbeille."
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "{first-name} sera placé dans la Corbeille si Windows peut le recycler."
@@ -3202,6 +3309,9 @@ msgid "You are about to delete {count} item."
 msgid_plural "You are about to delete {count} items."
 msgstr[0] "Vous êtes sur le point de supprimer {count} élément."
 msgstr[1] "Vous êtes sur le point de supprimer {count} éléments."
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "Ces éléments ne peuvent pas être déplacés vers la corbeille. Ils seront définitivement supprimés et ne pourront pas être récupérés."
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "Ces éléments se trouvent sur un chemin réseau. Ils seront définitivement supprimés et ne pourront pas être récupérés de la corbeille."
@@ -3236,6 +3346,11 @@ msgid_plural "{count} items will have tags added or removed."
 msgstr[0] "Des étiquettes seront ajoutées à {first-name} ou en seront supprimées."
 msgstr[1] "Des étiquettes seront ajoutées à {count} éléments ou en seront supprimées."
 
+msgid "Remove from {count} item..."
+msgid_plural "Remove from {count} items..."
+msgstr[0] "Retirer de {count} élément..."
+msgstr[1] "Retirer de {count} éléments..."
+
 msgid "{first-name} will have the date adjusted."
 msgid_plural "{count} items will have the date adjusted."
 msgstr[0] "La date de {first-name} sera ajustée."
@@ -3260,6 +3375,16 @@ msgid "{first-name} will have existing GPS position metadata overwritten."
 msgid_plural "{first-name} and {other} other items will have existing GPS position metadata overwritten."
 msgstr[0] "Les métadonnées de position GPS existantes de {first-name} seront remplacées."
 msgstr[1] "Les métadonnées de position GPS existantes de {first-name} et de {other} autres éléments seront remplacées."
+
+msgid "1 group"
+msgid_plural "{count} groups"
+msgstr[0] "1 groupe"
+msgstr[1] "{count} groupes"
+
+msgid "1 more group is not shown. Select fewer items to see it."
+msgid_plural "{count} more groups are not shown. Select fewer items to see them."
+msgstr[0] "1 groupe de plus n'est pas affiché. Sélectionnez moins d'éléments pour le voir."
+msgstr[1] "{count} groupes de plus ne sont pas affichés. Sélectionnez moins d'éléments pour les voir."
 
 msgid "Choose a valid new starting date and time."
 msgstr "Choisissez une nouvelle date et heure de début valides."
@@ -3346,6 +3471,15 @@ msgstr "Saisissez une ou plusieurs étiquettes à ajouter ou à supprimer."
 
 msgid "no change"
 msgstr "aucun changement"
+
+msgid "Rename..."
+msgstr "Renommer..."
+
+msgid "Rename '{}' on every item in the collection that holds it. Their other tags stay, and a name another tag already has joins the two."
+msgstr "Renommer « {} » sur chaque élément de la collection qui la porte. Leurs autres étiquettes restent, et un nom déjà porté par une autre étiquette réunit les deux."
+
+msgid "Remove '{}' from every item in the collection that holds it. Their other tags stay."
+msgstr "Retirer « {} » de chaque élément de la collection qui la porte. Leurs autres étiquettes restent."
 
 msgid "Select items to tag"
 msgstr "Sélectionnez les éléments à étiqueter"
@@ -3463,6 +3597,18 @@ msgstr "Rechercher tous les lieux nommés {}"
 
 msgid "Show items with no location"
 msgstr "Afficher les éléments sans localisation"
+
+msgid "Places from nearby photos"
+msgstr "Lieux des photos proches"
+
+msgid "The selected items without a place, in groups each taken within 15 minutes of a photo with one, which is shown first. Tick the groups to give them that photo's place. Nothing is written until you press Add location, and a place already set is kept."
+msgstr "Les éléments sélectionnés sans lieu, en groupes pris chacun à moins de 15 minutes d'une photo qui en a un, affichée en premier. Cochez les groupes auxquels donner le lieu de cette photo. Rien n'est écrit avant que vous appuyiez sur Ajouter un emplacement, et un lieu déjà défini est conservé."
+
+msgid "None of the selected items without a place was taken within 15 minutes of a photo with one."
+msgstr "Aucun des éléments sélectionnés sans lieu n'a été pris à moins de 15 minutes d'une photo qui en a un."
+
+msgid "{}, within {}"
+msgstr "{}, à moins de {}"
 
 msgid "Search within {} of {}"
 msgstr "Rechercher à moins de {} de {}"
@@ -3622,6 +3768,9 @@ msgstr "Pris au même moment"
 
 msgid "Taken in the same place"
 msgstr "Pris au même endroit"
+
+msgid "On this day"
+msgstr "Ce jour-là"
 
 msgid "Recovered from a startup problem"
 msgstr "Récupéré après un problème de démarrage"
@@ -3917,11 +4066,11 @@ msgstr "Contenu de chaque dossier"
 msgid "Films and TV shows are named, numbered and dated from their file names. Personal recordings and music are left as they are. Decided by each file's name treats a file as a film or an episode when its name reads like a release."
 msgstr "Les films et séries sont nommés, numérotés et datés d'après leur nom de fichier. Les enregistrements personnels et la musique restent tels quels. « Selon le nom de chaque fichier » traite un fichier comme un film ou un épisode lorsque son nom ressemble à celui d'une sortie."
 
-msgid "Choose collection folders above, and save, to say what each holds."
-msgstr "Choisissez des dossiers de collection ci-dessus, puis enregistrez, pour indiquer ce que chacun contient."
+msgid "Choose collection folders above to say what each holds."
+msgstr "Choisissez ci-dessus les dossiers de la collection pour indiquer ce que contient chacun."
 
-msgid "A folder added above is listed here once the options are saved."
-msgstr "Un dossier ajouté ci-dessus apparaîtra ici une fois les options enregistrées."
+msgid "Include subfolders of {0}"
+msgstr "Inclure les sous-dossiers de {0}"
 
 msgid "Read titles, plots, seasons, episodes and dates from the .nfo files Kodi, Jellyfin and Emby keep beside videos. The collection is read again when this changes."
 msgstr "Lire les titres, résumés, saisons, épisodes et dates dans les fichiers .nfo que Kodi, Jellyfin et Emby conservent à côté des vidéos. La collection est relue lorsque ce réglage change."
@@ -4052,7 +4201,7 @@ msgid "Diffractor cannot write these changes into {} files. Save the photo as an
 msgstr "Diffractor ne peut pas écrire ces modifications dans les fichiers {}. Enregistrer plutôt la photo au format AVIF, qui conserve le HDR et la profondeur de couleur qu'un JPEG perdrait ?"
 
 msgid "As &AVIF"
-msgstr "Au format &AVIF"
+msgstr "Au &format AVIF"
 
 msgid "This photo is HDR, and too large to edit in HDR. Save the changes as a standard-range copy, and leave the photo as it is?"
 msgstr "Cette photo est HDR et trop grande pour être modifiée en HDR. Enregistrer les modifications dans une copie en plage dynamique standard, et laisser la photo telle quelle ?"
@@ -4147,6 +4296,30 @@ msgstr "Cliquez pour afficher les éléments pris là-bas lors de ce voyage."
 msgid "Nothing was taken then."
 msgstr "Rien n'a été pris à cette période."
 
+msgid "Click to show the items taken in these years."
+msgstr "Cliquez pour afficher les éléments pris au cours de ces années."
+
+msgid "Show these years one by one"
+msgstr "Afficher ces années une par une"
+
+msgid "Fold these years into one row"
+msgstr "Regrouper ces années sur une ligne"
+
+msgid "Calendar"
+msgstr "Calendrier"
+
+msgid "Click to show the day's items."
+msgstr "Cliquez pour afficher les éléments de ce jour."
+
+msgid "Click to show the items taken on this date in every year."
+msgstr "Cliquez pour afficher les éléments pris à cette date chaque année."
+
+msgid "Nothing names {} yet. Names come from your files, as photo apps write them, or from face search, which stays off until you turn it on in Faces."
+msgstr "Rien ne nomme encore {}. Les noms viennent de vos fichiers, tels que les applications photo les écrivent, ou de la recherche de visages, désactivée tant que vous ne l'activez pas dans Visages."
+
+msgid "Most often with"
+msgstr "Le plus souvent avec"
+
 msgid "1 trip away"
 msgid_plural "{count} trips away"
 msgstr[0] "1 voyage"
@@ -4156,6 +4329,21 @@ msgid "1 item taken in {first-name}"
 msgid_plural "{count} items taken in {first-name}"
 msgstr[0] "1 élément pris – {first-name}"
 msgstr[1] "{count} éléments pris – {first-name}"
+
+msgid "{total} of 1 year"
+msgid_plural "{total} of {count} years"
+msgstr[0] "{total} sur 1 an"
+msgstr[1] "{total} sur {count} ans"
+
+msgid "Review 1 suggested face"
+msgid_plural "Review {count} suggested faces"
+msgstr[0] "Examiner 1 visage suggéré"
+msgstr[1] "Examiner {count} visages suggérés"
+
+msgid "1 year"
+msgid_plural "{count} years"
+msgstr[0] "1 an"
+msgstr[1] "{count} ans"
 
 msgid "Show in Explore"
 msgstr "Afficher dans Explorer"
@@ -4196,6 +4384,9 @@ msgstr "Tout nommer"
 msgid "Hide all"
 msgstr "Tout masquer"
 
+msgid "Mark all as not faces"
+msgstr "Tout marquer comme n’étant pas des visages"
+
 msgid "Confirm every suggested face here as this person. You are asked first."
 msgstr "Confirme tous les visages suggérés ici comme cette personne. Une confirmation vous est d’abord demandée."
 
@@ -4204,6 +4395,9 @@ msgstr "Nomme tous les visages de ce groupe comme une seule personne : choisisse
 
 msgid "Hide every face in this group from review. Hidden lists them, and Show again brings them back."
 msgstr "Masque tous les visages de ce groupe de la vérification. Masqués les répertorie, et Afficher à nouveau les rétablit."
+
+msgid "Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back."
+msgstr "Marque chaque visage ici comme n’étant pas un visage. Masqués les répertorie sous Pas des visages, et Afficher à nouveau les rétablit."
 
 msgid "Move to {}"
 msgstr "Déplacer vers {}"
@@ -4231,6 +4425,9 @@ msgstr "Choisissez une date ou un voyage pour en ouvrir les éléments."
 
 msgid "Hidden"
 msgstr "Masqués"
+
+msgid "Not faces"
+msgstr "Pas des visages"
 
 msgid "Click to rename."
 msgstr "Cliquez pour renommer."
@@ -4309,6 +4506,26 @@ msgid_plural "{count} faces"
 msgstr[0] "1 visage"
 msgstr[1] "{count} visages"
 
+msgid "1 not a face"
+msgid_plural "{count} not faces"
+msgstr[0] "1 n’est pas un visage"
+msgstr[1] "{count} ne sont pas des visages"
+
+msgid "Delete picture..."
+msgid_plural "Delete {count} pictures..."
+msgstr[0] "Supprimer l’image..."
+msgstr[1] "Supprimer {count} images..."
+
+msgid "Delete video..."
+msgid_plural "Delete {count} videos..."
+msgstr[0] "Supprimer la vidéo..."
+msgstr[1] "Supprimer {count} vidéos..."
+
+msgid "Delete picture or video..."
+msgid_plural "Delete {count} pictures and videos..."
+msgstr[0] "Supprimer l’image ou la vidéo..."
+msgstr[1] "Supprimer {count} images et vidéos..."
+
 msgid "1 person"
 msgid_plural "{count} people"
 msgstr[0] "1 personne"
@@ -4345,8 +4562,14 @@ msgstr "Masquer"
 msgid "Show again"
 msgstr "Afficher à nouveau"
 
+msgid "Not a face"
+msgstr "Pas un visage"
+
 msgid "Person search"
 msgstr "Recherche de personnes"
+
+msgid "Their years"
+msgstr "Ses années"
 
 msgid "Open in folder"
 msgstr "Ouvrir dans le dossier"
@@ -4374,6 +4597,21 @@ msgstr "Visages uniques"
 
 msgid "Small or unclear faces"
 msgstr "Visages petits ou flous"
+
+msgid "Probably not faces"
+msgstr "Probablement pas des visages"
+
+msgid "Lookalikes together, largest groups first, each by date taken"
+msgstr "Les visages semblables ensemble, les plus grands groupes d’abord, chacun par date de prise de vue"
+
+msgid "Review faces here"
+msgstr "Passer en revue les visages ici"
+
+msgid "In {} and its subfolders"
+msgstr "Dans {} et ses sous-dossiers"
+
+msgid "All Unknown"
+msgstr "Tous les inconnus"
 
 msgid "Finding faces..."
 msgstr "Recherche des visages..."
@@ -4559,6 +4797,12 @@ msgstr "Cette personne ne sera plus proposée pour ces visages. Vous pouvez touj
 msgid "Show these faces again without changing their names or rejections."
 msgstr "Affiche à nouveau ces visages sans modifier leurs noms ni les refus."
 
+msgid "Say the selected faces are not faces at all, such as a statue or a poster. They are hidden and counted as no faces, and faces very like them are listed apart. Show again brings them back."
+msgstr "Indique que les visages sélectionnés ne sont pas du tout des visages, comme une statue ou une affiche. Ils sont masqués et ne comptent pas comme des visages, et les visages très semblables sont répertoriés à part. Afficher à nouveau les rétablit."
+
+msgid "Delete the picture or video each selected face is in, as Delete does in Items."
+msgstr "Supprime l’image ou la vidéo où se trouve chaque visage sélectionné, comme Supprimer dans Éléments."
+
 msgid "Select one named person."
 msgstr "Sélectionnez une personne nommée."
 
@@ -4639,3 +4883,114 @@ msgstr "Décisions non exportées en l’absence de signature univoque : {}."
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "Le registre des visages est en cours de mise à jour. Attendez la fin de la reconnaissance, puis relancez l’exportation."
+
+msgid "{} cannot be read right now. {}"
+msgstr "{} ne peut pas être lu pour le moment. {}"
+
+msgid "All files"
+msgstr "Tous les fichiers"
+
+msgid "&Open"
+msgstr "&Ouvrir"
+
+msgid "&Replace"
+msgstr "&Remplacer"
+
+msgid "Select &Folder"
+msgstr "Sélectionner le &dossier"
+
+msgid "&Up"
+msgstr "Dossier &parent"
+
+msgid "Cannot read '{}'"
+msgstr "Impossible de lire « {} »"
+
+msgid "Choose a file to open"
+msgstr "Choisissez un fichier à ouvrir"
+
+msgid "{} folders, {} files"
+msgstr "{} dossiers, {} fichiers"
+
+msgid "This folder is empty"
+msgstr "Ce dossier est vide"
+
+msgid "That is not a name a file can have"
+msgstr "Un fichier ne peut pas porter ce nom"
+
+msgid "Name:"
+msgstr "Nom :"
+
+msgid "No folders in here"
+msgstr "Aucun dossier ici"
+
+msgid "Nothing matches"
+msgstr "Aucune correspondance"
+
+msgid "'{}' was not found"
+msgstr "« {} » est introuvable"
+
+msgid "Open File"
+msgstr "Ouvrir un fichier"
+
+msgid "Open Files"
+msgstr "Ouvrir des fichiers"
+
+msgid "Desktop"
+msgstr "Bureau"
+
+msgid "Documents"
+msgstr "Documents"
+
+msgid "Downloads"
+msgstr "Téléchargements"
+
+msgid "Home"
+msgstr "Dossier personnel"
+
+msgid "Pictures"
+msgstr "Images"
+
+msgid "Videos"
+msgstr "Vidéos"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "« {} » existe déjà. Voulez-vous le remplacer ?"
+
+msgid "Replace File"
+msgstr "Remplacer le fichier"
+
+msgid "Save As"
+msgstr "Enregistrer sous"
+
+msgid "Type a name to save as"
+msgstr "Tapez un nom pour enregistrer"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "&Yes"
+msgstr "&Oui"
+
+msgid "&No"
+msgstr "&Non"
+
+msgid "&Retry"
+msgstr "&Réessayer"
+
+msgid "Show on another screen"
+msgstr "Afficher sur un autre écran"
+
+msgid "Captions on the other screen"
+msgstr "Légendes sur l'autre écran"
+
+msgid "Automatic"
+msgstr "Automatique"
+
+msgid "Shows the selection full screen on another monitor, while this window shows its details"
+msgstr "Affiche la sélection en plein écran sur un autre moniteur, pendant que cette fenêtre en montre les détails"
+
+msgid "Shown on the other screen"
+msgstr "Affiché sur l'autre écran"
+
+msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
+msgstr "Faites glisser le cadre pour déplacer ce qu'affiche l'autre écran. Zoomez-y avec la molette ou un double-clic."

@@ -20,8 +20,8 @@
 // nothing and is reported as failed with the reason stated; the rows that still match still run, so
 // one changed file no longer discards a whole run.
 //
-// Deletes here are permanent. platform::delete_file bypasses the Recycle Bin, and a remote UNC path
-// has no Recycle Bin to bypass. That is why deletion is confirmed separately, with its permanence
+// Deletes here are permanent. platform::delete_file bypasses the Recycle Bin and the Trash, and a remote location
+// may have none to bypass. That is why deletion is confirmed separately, with its permanence
 // stated, even though every deletion is already a row the user read.
 
 #include "pch.h"
@@ -311,8 +311,8 @@ void sync_view::run()
 	{
 		const auto confirm = make_dlg(_host->owner());
 		std::vector<view_element_ptr> controls;
-		controls.emplace_back(
-			set_margin(std::make_shared<ui::title_control2>(confirm->_frame, icon, title, tt.sync_delete_warning)));
+		const auto& warning = wastebasket_text(tt.sync_delete_warning, tt.sync_delete_warning_trash);
+		controls.emplace_back(set_margin(std::make_shared<ui::title_control2>(confirm->_frame, icon, title, warning)));
 		controls.emplace_back(set_margin(std::make_shared<text_element>(
 			str_format(tt.sync_delete_count_fmt.sv(), delete_local_count, delete_remote_count))));
 		controls.emplace_back(std::make_shared<divider_element>());
@@ -363,6 +363,9 @@ void sync_view::run()
 void sync_view::analyze()
 {
 	const auto sync_source = calc_sync_source(_state.item_index.index_roots(), _select_other_folder);
+	// The collection's own roots keep its choice of which take their subfolders; a folder picked instead takes them.
+	const auto without_subfolders = _select_other_folder ? core::unique_folders{}
+	                                                     : _state.item_index.roots_without_subfolders();
 	const core::folder_path remote_path(setting.sync.remote_path);
 	const auto local_remote = setting.sync.sync_local_remote;
 	const auto remote_local = setting.sync.sync_remote_local;
@@ -378,14 +381,15 @@ void sync_view::analyze()
 	// The token points into cancel_source without owning it, and the next Analyze replaces the view's
 	// copy while this one may still be scanning, so the worker holds the source for as long as the token.
 	_state.queue_async(async_queue::work,
-	                   [&s = _state, sync_source, remote_path, local_remote, remote_local, delete_local, delete_remote,
-	                    t = shared_from_this(), token, cancel_source, processing_generation]
+	                   [&s = _state, sync_source, without_subfolders, remote_path, local_remote, remote_local,
+	                    delete_local, delete_remote, t = shared_from_this(), token, cancel_source,
+	                    processing_generation]
 	{
 		sync_analysis_result analysis_result;
 		try
 		{
 			analysis_result = sync_analysis(sync_source, remote_path, local_remote, remote_local, delete_local,
-			                                delete_remote, token);
+			                                delete_remote, token, without_subfolders);
 		}
 		catch (const std::exception& e)
 		{

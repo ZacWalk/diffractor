@@ -6,16 +6,16 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: The application's Linux glue: no hardware video decode for FFmpeg to use - the counterpart
-// of platform_win_av.cpp - no screen recorder, which platform_win_record.cpp is on Windows, because Linux has
-// no movie writer to record with, and no platform tests to register, since the Windows-only subject file is
-// not built here. The entry point and generated icon-font registration are shared in app.cpp, which calls
-// libdesktop's UI runner on both platforms.
+// of platform_win_av.cpp - the movie writer, which is FFmpeg's own here, libaom's AV1 and FFmpeg's AAC in an MP4
+// (av_movie_writer.cpp), since the system has no encoder to ask, the screen recorder - the counterpart of
+// platform_win_record.cpp - which films the window's own pixels, and the registration of the Linux platform tests,
+// test_platform_linux.cpp, in place of the Windows-only subject file. The entry point and generated icon-font
+// registration are shared in app.cpp, which calls libdesktop's UI runner on both platforms.
 
 #include "pch.h"
 #include "app_record.h"
 #include "av_format.h"
-#include "av_sound.h"
-#include "files.h"
+#include "av_movie_writer.h"
 #include "model.h"
 #include "test_runner.h"
 
@@ -54,18 +54,42 @@ void av_platform_decode_lock(const AVHWFramesContext*, render::video_picture&)
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
-// Recording. Linux has no movie writer, so there is nothing to record with.
+// Movies. FFmpeg's own writer: the system offers no encoder to write one with.
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-std::unique_ptr<screen_recording> start_screen_recording(const screen_recording_request&)
+bool df::can_write_movies()
 {
-	return nullptr;
+	return av_can_write_movies();
+}
+
+platform::movie_writer_ptr df::create_movie_writer(const platform::movie_writer_request& request)
+{
+	return av_create_movie_writer(request);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
-// Tests. The Windows-only subject file is not built here, so the registration is empty.
+// Recording. There is no desktop to ask for what the window shows with whatever is over it, so the window is
+// recorded as it draws itself: its own pixels, read on the UI thread as the software renderer left them.
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-void register_platform_tests(view_state&, test_registry&)
+std::unique_ptr<screen_recording> start_screen_recording(const screen_recording_request& request)
 {
+	if (!df::can_write_movies()) return nullptr;
+
+	if (request.present_window)
+	{
+		core::log(__FUNCTION__, "a window is not held above others here: it is recorded as it is");
+	}
+
+	return start_window_recording(request,
+	                              [window = request.window] { return platform::capture_window_surface(window); });
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+// Tests. The Windows-only subject file is not built here; its counterpart is test_platform_linux.cpp.
+///////////////////////////////////////////////////////////////////////////////////////////////////
+
+void register_platform_tests(view_state& state, test_registry& tests)
+{
+	register_platform_linux_tests(state, tests);
 }

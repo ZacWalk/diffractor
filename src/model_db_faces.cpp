@@ -16,13 +16,17 @@
 
 namespace
 {
-	constexpr int schema_version = 4;
+	// docs/faces.md#64-the-face-database: version 5 lets a mark say a face is not a face (2) as well as visible (0) and
+	// hidden (1). Older books declare both tables' check with the two values alone.
+	constexpr int schema_version = 5;
+	constexpr std::string_view visibility_check = "CHECK(hidden IN (0,1,2))";
+	constexpr std::string_view two_state_check = "CHECK(hidden IN (0,1))";
 	constexpr std::array<std::string_view, 3>
 		tables{"CREATE TABLE face_people (id INTEGER PRIMARY KEY CHECK(id BETWEEN 1 AND 4294967295), "
 	           "name TEXT NOT NULL CHECK(length(name) > 0))",
 	           "CREATE TABLE face_marks (id INTEGER PRIMARY KEY, folder TEXT NOT NULL, name TEXT NOT NULL, "
 	           "x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, position INTEGER NOT NULL, "
-	           "person INTEGER REFERENCES face_people(id), hidden INTEGER NOT NULL CHECK(hidden IN (0,1)))",
+	           "person INTEGER REFERENCES face_people(id), hidden INTEGER NOT NULL CHECK(hidden IN (0,1,2)))",
 	           "CREATE TABLE face_rejections (mark INTEGER NOT NULL REFERENCES face_marks(id) ON DELETE CASCADE, "
 	           "person INTEGER NOT NULL REFERENCES face_people(id), PRIMARY KEY(mark,person)) WITHOUT ROWID"};
 	constexpr std::string_view alias_table =
@@ -30,11 +34,27 @@ namespace
 		"person INTEGER NOT NULL REFERENCES face_people(id) ON DELETE CASCADE) WITHOUT ROWID";
 	constexpr std::array<std::string_view, 3> signature_tables{
 		"CREATE TABLE face_signatures (id INTEGER PRIMARY KEY, key BLOB NOT NULL UNIQUE, "
-		"person INTEGER REFERENCES face_people(id), hidden INTEGER NOT NULL CHECK(hidden IN (0,1)))",
+		"person INTEGER REFERENCES face_people(id), hidden INTEGER NOT NULL CHECK(hidden IN (0,1,2)))",
 		"CREATE TABLE face_signature_rejections (signature INTEGER NOT NULL REFERENCES face_signatures(id) ON DELETE CASCADE, "
 		"person INTEGER NOT NULL REFERENCES face_people(id), PRIMARY KEY(signature,person)) WITHOUT ROWID",
 		"CREATE TABLE face_mark_signatures (mark INTEGER PRIMARY KEY REFERENCES face_marks(id) ON DELETE CASCADE, "
 		"signature INTEGER NOT NULL REFERENCES face_signatures(id) DEFERRABLE INITIALLY DEFERRED)"};
+
+	// A table as a book of version `stored` declares it.
+	std::string as_declared(const std::string_view sql, const int stored)
+	{
+		std::string text(sql);
+		if (stored < schema_version)
+			if (const auto at = text.find(visibility_check); at != std::string::npos)
+				text.replace(at, visibility_check.size(), two_state_check);
+		return text;
+	}
+
+	faces::face_visibility visibility_of(const int64_t stored)
+	{
+		if (stored == 2) return faces::face_visibility::not_a_face;
+		return stored ? faces::face_visibility::hidden : faces::face_visibility::visible;
+	}
 
 	// Two little-endian 32-bit words followed by the quantized bytes. No native struct layout in the database.
 	using signature_blob = std::array<uint8_t, 8 + faces::vector_size>;
@@ -153,6 +173,47 @@ namespace
 			return {std::bit_cast<const char*>(value), static_cast<size_t>(sqlite3_column_bytes(_handle, column))};
 		}
 	};
+
+	std::string table_sql(sqlite3* db, const std::string_view name)
+	{
+		std::string sql;
+		const statement read(db,
+		                     std::format("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '{}'", name));
+		if (!read.read([&](const statement& row) { sql = row.text(0); })) sql.clear();
+		return sql;
+	}
+
+	// docs/faces.md#64-the-face-database: a book before version 5 lets a mark say only visible or hidden. Its two
+	// tables' check is widened in place to allow not a face, as SQLite's documentation describes for loosening a
+	// constraint: every row meets the wider check already, so no row is copied and no ID changes. Within the
+	// migration's transaction, after the tables a book lacked are made; nothing is changed unless both end as version 5
+	// declares them.
+	bool allow_not_a_face(sqlite3* db)
+	{
+		// Defensive mode refuses writable_schema and a new schema_version: it is let go of for this alone.
+		auto defensive = 0;
+		sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, -1, &defensive);
+		if (defensive) sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 0, nullptr);
+		const core::scope_exit restore([db, defensive]
+		{
+			if (defensive) sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 1, nullptr);
+		});
+
+		int64_t version = -1;
+		{
+			const statement read(db, "PRAGMA schema_version");
+			if (!read.read([&](const statement& row) { version = row.integer(0); }) || version < 0) return false;
+		}
+		if (!exec(db, "PRAGMA writable_schema = ON")) return false;
+		auto ok = exec(db,
+		               std::format("UPDATE sqlite_master SET sql = replace(sql, '{}', '{}') WHERE type = 'table' AND "
+		                           "name IN ('face_marks','face_signatures')",
+		                           two_state_check, visibility_check)) &&
+		          table_sql(db, "face_marks") == tables[1] && table_sql(db, "face_signatures") == signature_tables[0];
+		// A new schema version has every connection read the tables again, this one included.
+		ok = ok && exec(db, std::format("PRAGMA schema_version = {}", version + 1));
+		return exec(db, "PRAGMA writable_schema = OFF") && ok;
+	}
 }
 
 face_database::~face_database()
@@ -190,7 +251,7 @@ bool face_database::open(const core::file_path path, const access mode)
 		}
 	}
 
-	bool supported = stored == 0 || stored == 2 || stored == 3 || stored == schema_version;
+	bool supported = stored == 0 || (stored >= 2 && stored <= schema_version);
 	// A reader brings nothing up to date: the window writing the file does.
 	if (_read_only) supported = stored == schema_version;
 	size_t count = 0;
@@ -203,14 +264,19 @@ bool face_database::open(const core::file_path path, const access mode)
 		{
 			++count;
 			const auto sql = row.text(0);
-			if (std::ranges::find(tables, sql) == tables.end() && !(stored >= 3 && sql == alias_table) &&
-			    !(stored == schema_version && std::ranges::find(signature_tables, sql) != signature_tables.end()))
+			const auto declared = [&](const std::span<const std::string_view> list)
+			{
+				return std::ranges::any_of(list, [&](const std::string_view table)
+				{ return sql == as_declared(table, stored); });
+			};
+			if (!declared(tables) && !(stored >= 3 && sql == alias_table) &&
+			    !(stored >= 4 && declared(signature_tables)))
 				supported = false;
 		}))
 			supported = false;
-		supported = supported && count == (stored == 0 ? 0
-		                                               : tables.size() + (stored >= 3) +
-		                                                     (stored == schema_version ? signature_tables.size() : 0));
+		supported = supported &&
+		            count ==
+		                (stored == 0 ? 0 : tables.size() + (stored >= 3) + (stored >= 4 ? signature_tables.size() : 0));
 	}
 	if (!supported)
 	{
@@ -241,7 +307,9 @@ bool face_database::open(const core::file_path path, const access mode)
 			               "CREATE INDEX face_marks_place ON face_marks(folder COLLATE NOCASE,name COLLATE NOCASE)");
 		}
 		if (stored < 3) ok = ok && exec(_db, alias_table);
-		for (const auto table : signature_tables) ok = ok && exec(_db, table);
+		if (stored < 4)
+			for (const auto table : signature_tables) ok = ok && exec(_db, table);
+		if (stored) ok = ok && allow_not_a_face(_db);
 		if (!ok || !exec(_db, std::format("PRAGMA user_version = {}", schema_version)) || !exec(_db, "COMMIT"))
 		{
 			close(); // An uncommitted initialization or migration rolls back.
@@ -318,7 +386,7 @@ bool face_database::load(faces::face_book& book) const
 			}
 			auto& mark = signatures[*key];
 			mark.person = static_cast<uint32_t>(row.integer(1));
-			mark.hidden = row.integer(2) != 0;
+			mark.visibility = visibility_of(row.integer(2));
 			if (const auto rejected = row.integer(3)) mark.rejected.push_back(static_cast<uint32_t>(rejected));
 		}) ||
 		    !valid)
@@ -346,7 +414,7 @@ bool face_database::load(faces::face_book& book) const
 				mark->box = {row.real(3), row.real(4), row.real(5), row.real(6)};
 				mark->position = static_cast<int>(row.integer(7));
 				mark->person = static_cast<uint32_t>(row.integer(8));
-				mark->hidden = row.integer(9) != 0;
+				mark->visibility = visibility_of(row.integer(9));
 				if (row.integer(11))
 				{
 					mark->signature = unpack_key(row.blob(12));
@@ -406,7 +474,8 @@ bool face_database::write(const faces::book_write& write) const
 				if (!remove.run(bytes)) return false;
 				continue;
 			}
-			if (!put.run(bytes, int64_t{mark->person}, int64_t{mark->hidden}) || !reset.run(bytes)) return false;
+			if (!put.run(bytes, int64_t{mark->person}, static_cast<int64_t>(mark->visibility)) || !reset.run(bytes))
+				return false;
 			for (const auto person : mark->rejected)
 				if (!reject.run(bytes, int64_t{person})) return false;
 		}
@@ -434,7 +503,8 @@ bool face_database::write(const faces::book_write& write) const
 			for (const auto& m : marks)
 			{
 				if (!put.run(folder, name, m.box.X, m.box.Y, m.box.Width, m.box.Height,
-				             static_cast<int64_t>(m.position), static_cast<int64_t>(m.person), int64_t{m.hidden}))
+				             static_cast<int64_t>(m.position), static_cast<int64_t>(m.person),
+				             static_cast<int64_t>(m.visibility)))
 					return false;
 				const auto id = static_cast<int64_t>(sqlite3_last_insert_rowid(_db));
 				if (m.signature && !link.run(id, pack_key(*m.signature))) return false;

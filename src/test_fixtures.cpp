@@ -72,7 +72,7 @@ file_update_result ff_turn(files& ff, const core::file_path path, const simple_t
 
 core::const_surface_ptr ff_shown_picture(files& ff, const core::file_path path)
 {
-	const auto surface = ff.load(path, false).to_surface();
+	auto surface = ff.load(path, false).to_surface();
 	if (!is_valid(surface) || surface->orientation() == core::orientation::top_left) return surface;
 	return surface->transform(to_simple_transform(surface->orientation()));
 }
@@ -447,7 +447,7 @@ std::shared_ptr<av_session> make_test_session(std::function<void(core::file_path
 	return std::make_shared<av_session>(navh, std::move(save_position));
 }
 
-std::shared_ptr<av_session> make_test_session_with_decode_wake(std::shared_ptr<const core::thread_event> decode_wake)
+std::shared_ptr<av_session> make_test_session_with_decode_wake(std::function<void()> decode_wake)
 {
 	static null_av_host navh;
 	return std::make_shared<av_session>(navh, nullptr, std::move(decode_wake));

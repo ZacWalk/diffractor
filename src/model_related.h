@@ -6,12 +6,15 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: Bounded nearest-match collection for related-item searches. Holds only the closest
-// matches on each relation axis so a related search answers with a useful, bounded set.
+// matches on each relation axis so a related search answers with a useful, bounded set. Also says
+// what On this day finds - an item's day and month in every year - and what Options leaves out of it.
 
 #pragma once
 
 namespace df
 {
+	class search_t;
+
 	// Relation kinds a related search reports. This order is both the priority used when an item
 	// qualifies on more than one axis and the order the groups are presented in.
 	enum class related_axis : uint8_t
@@ -23,6 +26,9 @@ namespace df
 		album,
 		series,
 		time,
+		// docs/design.md#related-items: taken on the same day and month in another year, by capture date, less what
+		// Options leaves out of On this day - a sample of what the panel's On this day link lists.
+		on_this_day,
 		location,
 	};
 
@@ -41,6 +47,28 @@ namespace df
 		// Distance from the item the search started at, in units chosen by the axis. Lower is closer.
 		int64_t distance = 0;
 	};
+
+	// docs/design.md#selection-and-viewing: what Options leaves out of On this day - folders, each with every folder
+	// in it, and people by name. The searches On this day makes leave them out; a search typed never does.
+	struct on_this_day_exclusions
+	{
+		std::vector<std::string> folders;
+		std::vector<std::string> people;
+
+		bool empty() const { return folders.empty() && people.empty(); }
+
+		friend bool operator==(const on_this_day_exclusions&, const on_this_day_exclusions&) = default;
+	};
+
+	// What Options last saved, published whole so a search on any thread reads one consistent set.
+	std::shared_ptr<const on_this_day_exclusions> current_on_this_day_exclusions();
+	void set_on_this_day_exclusions(on_this_day_exclusions exclusions);
+
+	// The items taken on a day and month in any year, by their Original date, less what is left out of On this day:
+	// what the panel's On this day link counts and opens, and what Related's On this day group samples. Read from
+	// the text it shows, `original:dec-24 -c:\folder\** -person:"Name"`, so Back, a favorite and an agent read it
+	// as it was.
+	search_t on_this_day_search(int month, int day, const on_this_day_exclusions& exclusions);
 
 	// Keeps the lowest-distance payloads offered to it, dropping the worst once full. Ties break on
 	// path so the surviving set never depends on the order the index happened to be walked in.

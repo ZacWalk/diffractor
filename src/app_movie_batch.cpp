@@ -14,16 +14,15 @@
 #include "pch.h"
 #include "app_movie_batch.h"
 #include "app_text.h"
+#include "av_movie_writer.h"
 #include "files.h"
 #include "model_movie.h"
+#include "libdesktop/core/json_writer.h"
 #include "libdesktop/platform.h"
 #include "view_movie.h"
 
 #include <chrono>
 #include <cstdio>
-
-#include <rapidjson/stringbuffer.h>
-#include <rapidjson/writer.h>
 
 namespace
 {
@@ -598,98 +597,54 @@ namespace
 		return project_outcome::rendered;
 	}
 
-	void write_paths(rapidjson::Writer<rapidjson::StringBuffer>& w, const char* name,
-	                 const std::vector<core::file_path>& paths)
+	void write_paths(core::json::writer& json, const std::string_view name, const std::vector<core::file_path>& paths)
 	{
-		w.Key(name);
-		w.StartArray();
-
-		for (const auto& path : paths)
-		{
-			const auto text = path.str();
-			w.String(text.c_str(), static_cast<rapidjson::SizeType>(text.size()));
-		}
-
-		w.EndArray();
+		json.key(name).array();
+		for (const auto& path : paths) json.text(path.str());
+		json.end_array();
 	}
 
-	void write_text(rapidjson::Writer<rapidjson::StringBuffer>& w, const char* name, const std::string_view text)
+	void write_texts(core::json::writer& json, const std::string_view name, const std::vector<std::string>& texts)
 	{
-		w.Key(name);
-		w.String(text.data(), static_cast<rapidjson::SizeType>(text.size()));
+		json.key(name).array();
+		for (const auto& text : texts) json.text(text);
+		json.end_array();
 	}
 }
 
 std::string format_movie_batch_report(const movie_batch_report& report)
 {
-	rapidjson::StringBuffer buffer;
-	rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
-	w.StartObject();
-	w.Key("succeeded");
-	w.Bool(report.succeeded);
-	if (!report.failure.empty()) write_text(w, "failure", report.failure);
-	w.Key("projects");
-	w.StartArray();
+	core::json::writer json;
+	json.object().boolean("succeeded", report.succeeded);
+	if (!report.failure.empty()) json.text("failure", report.failure);
+	json.key("projects").array();
 
 	for (const auto& p : report.projects)
 	{
-		w.StartObject();
-		write_text(w, "project", p.project.str());
-		write_text(w, "outcome", p.outcome);
-		w.Key("reasons");
-		w.StartArray();
-		for (const auto& r : p.reasons) w.String(r.c_str(), static_cast<rapidjson::SizeType>(r.size()));
-		w.EndArray();
-		w.Key("unreadable_lines");
-		w.StartArray();
-
+		json.object().text("project", p.project.str()).text("outcome", p.outcome);
+		write_texts(json, "reasons", p.reasons);
+		json.key("unreadable_lines").array();
 		for (const auto& l : p.unreadable_lines)
-		{
-			w.StartObject();
-			w.Key("line");
-			w.Int(l.line);
-			write_text(w, "reason", l.reason);
-			w.EndObject();
-		}
-
-		w.EndArray();
-		w.Key("videos");
-		w.Uint64(p.videos);
-		w.Key("photos");
-		w.Uint64(p.photos);
-		w.Key("audio");
-		w.Uint64(p.audio);
-		w.Key("text_screens");
-		w.Uint64(p.text_screens);
-		w.Key("captions");
-		w.Uint64(p.captions);
-		w.Key("stabilize");
-		w.Uint64(p.stabilize);
-		w.Key("youtube_short");
-		w.Bool(p.youtube_short);
-		w.Key("seconds");
-		w.Double(p.seconds);
-		w.Key("width");
-		w.Int(p.size.cx);
-		w.Key("height");
-		w.Int(p.size.cy);
-		w.Key("frame_rate");
-		w.Int(p.frame_rate);
-		write_paths(w, "missing", p.missing);
-		write_paths(w, "unreadable", p.unreadable);
-		write_paths(w, "sounds_missing", p.sounds_missing);
-		write_paths(w, "sounds_unreadable", p.sounds_unreadable);
-		w.Key("warnings");
-		w.StartArray();
-		for (const auto& r : p.warnings) w.String(r.c_str(), static_cast<rapidjson::SizeType>(r.size()));
-		w.EndArray();
-		if (!p.movie.is_empty()) write_text(w, "movie", p.movie.str());
-		w.EndObject();
+			json.object().integer("line", l.line).text("reason", l.reason).end_object();
+		json.end_array();
+		json.integer("videos", static_cast<int64_t>(p.videos)).integer("photos", static_cast<int64_t>(p.photos));
+		json.integer("audio", static_cast<int64_t>(p.audio));
+		json.integer("text_screens", static_cast<int64_t>(p.text_screens));
+		json.integer("captions", static_cast<int64_t>(p.captions));
+		json.integer("stabilize", static_cast<int64_t>(p.stabilize));
+		json.boolean("youtube_short", p.youtube_short).number("seconds", p.seconds);
+		json.integer("width", p.size.cx).integer("height", p.size.cy).integer("frame_rate", p.frame_rate);
+		write_paths(json, "missing", p.missing);
+		write_paths(json, "unreadable", p.unreadable);
+		write_paths(json, "sounds_missing", p.sounds_missing);
+		write_paths(json, "sounds_unreadable", p.sounds_unreadable);
+		write_texts(json, "warnings", p.warnings);
+		if (!p.movie.is_empty()) json.text("movie", p.movie.str());
+		json.end_object();
 	}
 
-	w.EndArray();
-	w.EndObject();
-	return {buffer.GetString(), buffer.GetSize()};
+	json.end_array().end_object();
+	return json.str();
 }
 
 bool movie_batch_test_seams::project_is_skipped(const core::file_path project, const movie_batch_options& options)
@@ -790,7 +745,7 @@ movie_batch_report run_movie_batch(const movie_batch_options& options,
 	}
 
 	// Absent rather than failing per project: no project could render, so none is attempted.
-	if (mode == movie_batch_mode::render && !platform::can_write_movies())
+	if (mode == movie_batch_mode::render && !df::can_write_movies())
 	{
 		return refuse("this system has no movie encoder, so nothing can be rendered");
 	}

@@ -7,8 +7,8 @@
 
 // Purpose: Tests for application coordination (app*, view_* task views): command registration, what
 // each view declares for the frame's bars and how a bar is arranged, input dispatch, settings
-// persistence and the Options view that edits them, headless Movie batches, and rename, import, sync and
-// convert planning.
+// persistence and the Options view that edits them, headless Movie batches and imports, and rename, import,
+// sync and convert planning.
 
 #include "pch.h"
 #include "files.h"
@@ -21,9 +21,12 @@
 #include "util_crash_files_db.h"
 #include "util_zip.h"
 #include "app_command_line.h"
+#include "app_crash_report.h"
 #include "app_dup_report.h"
+#include "app_import_batch.h"
 #include "app_mcp.h"
 #include "app_movie_batch.h"
+#include "app_record.h"
 #include "app_util.h"
 #include "app_settings.h"
 #include "app_text.h"
@@ -45,9 +48,11 @@
 #include "view_items.h"
 #include "view_media.h"
 #include "view_options.h"
+#include "ui_music.h"
 #include "libdesktop/ui/test_support.h"
 
 extern std::function<void()> test_during_detach_file_handles;
+extern std::function<void(core::folder_path folder, int attempt)> test_after_validate_folder_snapshot;
 
 // Rolling a release back is ordinary, and the settings store is shared with the build rolled back
 // to. An order it cannot name falls through its switches to a default, so the user silently loses
@@ -103,61 +108,17 @@ static void should_store_an_order_an_older_build_can_read()
 	             static_cast<int>(resolve_stored_order<group_by>(static_cast<uint32_t>(group_by::date_created), 0,
 	                                                             false, group_order_older_builds_understand)),
 	             "a store with no extended key answers with what it has");
-}
 
-static void should_persist_to_ini_file()
-{
-	const auto settings_folder = test_temps.folder().combine("ini-settings");
-	platform::create_folder(settings_folder);
-	const auto settings = platform::create_ini_file_settings(settings_folder);
-
-	// A folder without an INI is a new settings root.
-	assert_equal(true, settings->root_created(), "root_created", "INI file settings");
-
-	// Test uint32_t
-	constexpr uint32_t test_uint32 = 12345;
-	settings->write("test_section", "uint32_value", test_uint32);
-	const auto existing_settings = platform::create_ini_file_settings(settings_folder);
-	assert_equal(false, existing_settings->root_created(), "existing root", "INI file settings");
-	uint32_t read_uint32 = 0;
-	assert_equal(true, settings->read("test_section", "uint32_value", read_uint32), "read uint32", "INI file settings");
-	assert_equal(test_uint32, read_uint32, "uint32 value", "INI file settings");
-
-	// Test uint64_t
-	constexpr uint64_t test_uint64 = 0xFFFFFFFFFFFFull;
-	settings->write("test_section", "uint64_value", test_uint64);
-	uint64_t read_uint64 = 0;
-	assert_equal(true, settings->read("test_section", "uint64_value", read_uint64), "read uint64", "INI file settings");
-	assert_equal(test_uint64, read_uint64, "uint64 value", "INI file settings");
-
-	// Test string
-	const auto test_string = "Hello, World! With special chars: äöü"s;
-	settings->write("test_section", "string_value", test_string);
-	std::string read_string;
-	assert_equal(true, settings->read("test_section", "string_value", read_string), "read string", "INI file settings");
-	assert_equal(test_string, read_string, "string value", "INI file settings");
-
-	for (const auto value : {"\"folder with spaces\" \"photo.jpg\""sv, "'quoted tag'"sv})
+	// A file's own Year, artist and genre are tags an older build groups by most nearly as albums and shows, and each
+	// comes back as itself.
+	for (const auto order : {group_by::year, group_by::artist, group_by::genre})
 	{
-		settings->write("test_section", "literal_value", value);
-		const auto reopened = platform::create_ini_file_settings(settings_folder);
-		std::string read_literal;
-		assert_equal(true, reopened->read("test_section", "literal_value", read_literal), "literal value is stored");
-		assert_equal(value, read_literal, "settings preserve literal quotes");
-	}
-
-	// Test binary data (base64 encoded)
-	const std::vector<uint8_t> test_binary = {0x00, 0x01, 0x02, 0xFF, 0xFE, 0xFD};
-	settings->write("test_section", "binary_value", core::cspan{test_binary.data(), test_binary.size()});
-	std::vector<uint8_t> read_buffer(test_binary.size());
-	size_t read_len = read_buffer.size();
-	assert_equal(true, settings->read("test_section", "binary_value", read_buffer.data(), read_len), "read binary",
-	             "INI file settings");
-	assert_equal(test_binary.size(), read_len, "binary length", "INI file settings");
-	for (size_t i = 0; i < test_binary.size(); ++i)
-	{
-		assert_equal(static_cast<uint32_t>(test_binary[i]), static_cast<uint32_t>(read_buffer[i]), "binary byte",
-		             "INI file settings");
+		assert_equal(static_cast<int>(group_by::album_show), static_cast<int>(plain(order)),
+		             "a collection's own tags stand in as album and show");
+		assert_equal(static_cast<int>(order),
+		             static_cast<int>(resolve_stored_order<group_by>(plain(order), ex(order), true,
+		                                                             group_order_older_builds_understand)),
+		             "and survive their stand-in");
 	}
 }
 
@@ -215,90 +176,6 @@ static void should_drop_damaged_recent_entries()
 	reread.read("", "recent_searches", settings);
 	assert_equal(true, recents.items() == reread.items(), "the cleaned list round-trips");
 }
-
-#ifndef _WIN32
-static void should_commit_linux_ini_file_settings_after_durable_save()
-{
-	const auto settings_folder = test_temps.folder().combine("linux-ini-settings");
-	platform::create_folder(settings_folder);
-	const auto settings_path = settings_folder.combine_file("diffractor.ini");
-
-	auto settings = platform::create_ini_file_settings(settings_folder);
-	assert_equal(true, settings->write("test_section", "string_value", "original"), "initial write");
-
-	for (const auto failure :
-	     {platform::linux_settings_test_failure::after_open, platform::linux_settings_test_failure::after_write,
-	      platform::linux_settings_test_failure::before_replace})
-	{
-		platform::test_linux_settings_failure(failure);
-		assert_equal(false, settings->write("test_section", "string_value", "updated"), "failed write reports false");
-		platform::test_linux_settings_failure(platform::linux_settings_test_failure::none);
-
-		std::string same_instance;
-		assert_equal(true, settings->read("test_section", "string_value", same_instance),
-		             "same instance still has committed value");
-		assert_equal("original", same_instance, "failed write does not publish uncommitted value");
-		assert_equal(false, platform::exists(settings_folder.combine_file(".diffractor.ini.tmp")),
-		             "failed write removes stage");
-
-		const auto reopened = platform::create_ini_file_settings(settings_folder);
-		std::string reopened_value;
-		assert_equal(true, reopened->read("test_section", "string_value", reopened_value),
-		             "reopened settings read committed value");
-		assert_equal("original", reopened_value, "failed write preserves on-disk value");
-		assert_equal(true, platform::exists(settings_path), "settings file remains present");
-	}
-
-	assert_equal(true, settings->write("test_section", "string_value", "updated"), "write succeeds after failures");
-	const auto reopened = platform::create_ini_file_settings(settings_folder);
-	std::string reopened_value;
-	assert_equal(true, reopened->read("test_section", "string_value", reopened_value), "reopened updated value");
-	assert_equal("updated", reopened_value, "successful write reaches disk");
-}
-
-static void should_skip_unchanged_linux_ini_file_settings()
-{
-	const auto settings_folder = test_temps.folder().combine("linux-ini-unchanged");
-	platform::create_folder(settings_folder);
-	auto settings = platform::create_ini_file_settings(settings_folder);
-
-	platform::test_linux_reset_settings_save_count();
-	assert_equal(true, settings->write("test_section", "string_value", "same"), "initial write");
-	const auto saves_after_first = platform::test_linux_settings_save_count();
-	assert_equal(true, saves_after_first > 0, "initial write saves");
-
-	assert_equal(true, settings->write("test_section", "string_value", "same"), "unchanged write succeeds");
-	assert_equal(saves_after_first, platform::test_linux_settings_save_count(), "unchanged write does not save");
-}
-
-static void should_commit_linux_ini_file_settings_from_owned_stage()
-{
-	const auto settings_folder = test_temps.folder().combine("linux-ini-owned-stage");
-	platform::create_folder(settings_folder);
-	auto first = platform::create_ini_file_settings(settings_folder);
-	auto second = platform::create_ini_file_settings(settings_folder);
-
-	assert_equal(true, first->write("test_section", "string_value", "original"), "initial write");
-
-	bool nested = false;
-	platform::test_linux_before_settings_replace = [&]
-	{
-		if (nested) return;
-		nested = true;
-		platform::test_linux_before_settings_replace = {};
-		assert_equal(true, second->write("test_section", "string_value", "second"), "nested write");
-	};
-
-	const auto first_write = first->write("test_section", "string_value", "first");
-	platform::test_linux_before_settings_replace = {};
-
-	assert_equal(true, first_write, "outer write succeeds with its own stage");
-	const auto reopened = platform::create_ini_file_settings(settings_folder);
-	std::string value;
-	assert_equal(true, reopened->read("test_section", "string_value", value), "reopened setting");
-	assert_equal("first", value, "outer complete write wins with complete bytes");
-}
-#endif
 
 static void should_rename_with_substitutions()
 {
@@ -531,7 +408,7 @@ static void should_cascade_skipped_rename_rows()
 
 static void should_group_rename_sidecar_collisions()
 {
-	const auto root = test_temps.folder().combine(std::format("rename-sidecar-{}", core::tick_count()));
+	const auto root = test_temps.folder().combine(std::format("rename-sidecar-{}", core::now_ms()));
 	platform::create_folder(root);
 	const auto source = root.combine_file("photo.jpg");
 	const auto sidecar = root.combine_file("photo.xmp");
@@ -559,7 +436,7 @@ static void should_group_rename_sidecar_collisions()
 // what it adds, so two subtitles with one extension never meet on one name; and a new name with a dot keeps all of it.
 static void should_rename_subtitles_with_their_language()
 {
-	const auto root = test_temps.folder().combine(std::format("rename-subtitles-{}", core::tick_count()));
+	const auto root = test_temps.folder().combine(std::format("rename-subtitles-{}", core::now_ms()));
 	platform::create_folder(root);
 	const core::blob contents = {1};
 	const auto video = root.combine_file("Movie.mkv");
@@ -597,7 +474,7 @@ static void should_rename_subtitles_with_their_language()
 // its row, or with the JPEG first the RAW's metadata went to the JPEG's new name.
 static void should_rename_a_shared_sidecar_with_the_raw_that_reads_it()
 {
-	const auto root = test_temps.folder().combine(std::format("rename-shared-sidecar-{}", core::tick_count()));
+	const auto root = test_temps.folder().combine(std::format("rename-shared-sidecar-{}", core::now_ms()));
 	platform::create_folder(root);
 	const auto sidecar = root.combine_file("IMG_1.xmp");
 	const core::blob contents = {1};
@@ -825,18 +702,6 @@ static void should_adjust_item_dates_from_snapshot()
 	             "so does a file carrying no date at all");
 }
 
-#ifdef _WIN32
-// The numbers are MAPI's own result codes, so there is nothing to classify where MAPI is absent.
-static void should_classify_mapi_results()
-{
-	assert_equal(true, platform::classify_mapi_send_result(0) == platform::mapi_send_result::sent, "MAPI success");
-	assert_equal(true, platform::classify_mapi_send_result(1) == platform::mapi_send_result::canceled,
-	             "MAPI user abort");
-	assert_equal(true, platform::classify_mapi_send_result(3) == platform::mapi_send_result::failed,
-	             "MAPI login failure");
-}
-#endif
-
 // Records what a run reported for each row so revalidation decisions can be asserted.
 struct recording_status final : df::status_i
 {
@@ -1012,6 +877,40 @@ static void should_resolve_sync_exclusions_across_multiple_roots()
 	const auto all_excluded = sync_analysis(roots, remote, true, true, true, true, test_token);
 	assert_equal(true, all_excluded.valid, "matching exclusions are not ambiguous");
 	assert_equal(0, static_cast<int>(count_sync_actions(all_excluded)), "the excluded remote folder is ignored");
+}
+
+// Sync's collection side is the collection: a folder taken without its subfolders syncs its own files, and the
+// folders below it are left alone on both sides - not copied out or in, and not deleted - as an excluded folder is.
+static void should_sync_a_collection_folder_without_its_subfolders()
+{
+	const auto root = test_temps.next_folder("sync-without-subfolders");
+	const auto local = root.combine("local");
+	const auto remote = root.combine("remote");
+	platform::create_folder(local.combine("Below"));
+	platform::create_folder(remote.combine("Below"));
+	platform::create_folder(remote.combine("Elsewhere"));
+	write_test_file(local.combine_file("own.txt"), "own");
+	write_test_file(local.combine("Below").combine_file("below.txt"), "below");
+	write_test_file(remote.combine("Below").combine_file("remote-below.txt"), "remote below");
+	write_test_file(remote.combine("Elsewhere").combine_file("elsewhere.txt"), "elsewhere");
+
+	core::index_roots roots;
+	roots.folders.emplace(local);
+	core::unique_folders without_subfolders;
+	without_subfolders.emplace(local);
+
+	const auto out = sync_analysis(roots, remote, true, false, false, false, test_token, without_subfolders);
+	assert_equal(true, out.valid, "the sync is valid");
+	assert_equal(1, static_cast<int>(count_sync_actions(out, sync_action::copy_remote)),
+	             "only the folder's own file is copied out");
+
+	const auto mirror = sync_analysis(roots, remote, true, true, true, true, test_token, without_subfolders);
+	assert_equal(true, mirror.valid, "a mirror is valid");
+	assert_equal(1, static_cast<int>(count_sync_actions(mirror)),
+	             "with every direction and deletion on, the folders below are left alone on both sides");
+
+	const auto whole = sync_analysis(roots, remote, true, true, true, true, test_token);
+	assert_equal(true, count_sync_actions(whole) > 1, "taken with its subfolders, the folders below are synced");
 }
 
 static void should_detect_duplicate_import_destinations()
@@ -1765,7 +1664,7 @@ static void should_restore_destination_sidecar_after_partial_overwrite_failure(s
 	{
 		if (path != destination_sidecar) return {};
 		write_test_file(destination_sidecar, "partial xmp");
-		return platform::file_op_result{platform::file_op_result_code::FAILED, "simulated sidecar overwrite failure"};
+		return platform::file_op_result{platform::file_op_result_code::failed, "simulated sidecar overwrite failure"};
 	};
 	const core::scope_exit restore_hook([] { test_import_sidecar_write_override = {}; });
 
@@ -1952,6 +1851,345 @@ static void should_clear_only_abandoned_device_staging()
 	assert_equal(false, platform::exists(ended), "an ended instance's staging is cleared");
 	assert_equal(false, platform::exists(own), "as is this one's, which holds nothing as Import opens");
 	assert_equal(false, platform::exists(stray), "and anything else there");
+}
+
+// An import a schedule runs, without the window, over a folder a phone keeps every photo in, copies only what is new.
+// What an import takes goes in the import history, which the next run reads, so a run after it imports nothing, and
+// says the photos were imported before, though the folder they went to has been renamed since.
+static void should_import_a_folder_without_the_window_only_once()
+{
+	const auto root = test_temps.next_folder("import-batch-once");
+	const auto phone = root.combine("phone");
+	const auto photos = root.combine("photos");
+	const auto day = photos.combine("2012-09-14");
+	platform::create_folder(phone);
+	const core::file_path photo(test_files_folder(), "Test.jpg");
+	platform::copy_file(photo, phone.combine_file("IMG_1.jpg"), false, false);
+	platform::copy_file(photo, phone.combine_file("IMG_2.jpg"), false, false);
+
+	import_batch_options options;
+	options.import.dest_folder = photos;
+	options.import.dest_structure = "{created}";
+	options.source = phone.text();
+	options.history = root.combine_file("history.db");
+	std::vector<std::string> printed;
+	// Each run is a process of its own, with an index of its own: only the history is carried from one to the next.
+	const auto run = [&options, &printed]
+	{
+		null_async_strategy as;
+		const location_cache locations;
+		index_state index(as, locations);
+		return run_import_batch(index, options, [&printed](const std::string_view line) { printed.emplace_back(line); },
+		                        test_token);
+	};
+
+	const auto first = run();
+	assert_equal(true, first.succeeded, "the first run succeeds");
+	assert_equal(2_z, first.imported, "importing both photos");
+	assert_equal(true,
+	             platform::exists(day.combine_file("IMG_1.jpg")) && platform::exists(day.combine_file("IMG_2.jpg")),
+	             "into the folder the day they were taken names");
+	assert_equal(false, printed.empty(), "saying what it does as it goes");
+
+	rapidjson::Document json;
+	json.Parse(format_import_batch_report(first).c_str());
+	assert_equal(true, json.IsObject() && json["succeeded"].GetBool(), "its report is a JSON object");
+	assert_equal(2, json["imported"].GetInt(), "counting what was imported");
+	assert_equal(day.text().sv(), std::string_view(json["folders"][0]["path"].GetString()), "and where to");
+
+	// Named as the user keeps a day's photos, the folder is no longer where the import put them.
+	std::error_code renamed;
+	std::filesystem::rename(platform::to_stream_path(day),
+	                        platform::to_stream_path(photos.combine("2012-09-14 Birthday")), renamed);
+	assert_equal(false, static_cast<bool>(renamed), "the folder is renamed");
+
+	const auto second = run();
+	assert_equal(true, second.succeeded, "a second run succeeds");
+	assert_equal(0_z, second.imported, "importing nothing");
+	assert_equal(2_z, second.previously_imported, "for both photos were imported before");
+	assert_equal(false, platform::exists(day), "and no folder is made again for them");
+	assert_equal(true, core::contains(describe_import_batch(second), "2 were imported before"), "which it says");
+
+	platform::copy_file(photo, phone.combine_file("IMG_3.jpg"), false, false);
+	const auto third = run();
+	assert_equal(1_z, third.imported, "a photo taken since is imported");
+	assert_equal(2_z, third.previously_imported, "and only that one");
+}
+
+// An import without the window plans as the Import view would: into Import's destination, in the folders its structure
+// names, moved or copied as its Move says, and named as its collision setting says where a name is taken - each
+// replaced only where the call gives its own.
+static void should_import_without_the_window_as_import_is_set()
+{
+	const auto root = test_temps.next_folder("import-batch-settings");
+	const auto card = root.combine("card");
+	const auto photos = root.combine("photos");
+	const auto day = photos.combine("2012_09_14");
+	platform::create_folder(card);
+	platform::create_folder(day);
+	const core::file_path photo(test_files_folder(), "Test.jpg");
+	platform::copy_file(photo, card.combine_file("IMG_1.jpg"), false, false);
+	platform::copy_file(photo, card.combine_file("IMG_2.jpg"), false, false);
+	// Another camera's photo of the first one's name is in that day's folder already.
+	write_test_file(day.combine_file("IMG_1.jpg"), "another camera's");
+
+	const auto saved_settings = setting;
+	const core::scope_exit restore([saved_settings] { setting = saved_settings; });
+	setting.import.destination_path = photos.text();
+	setting.import.dest_folder_structure = "{year}_{month}_{day}";
+	setting.import.is_move = true;
+	setting.import.collision = collision_policy::auto_rename;
+
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	import_batch_options options;
+	options.import = make_import_options();
+	options.source = card.text();
+	options.history = root.combine_file("history.db");
+	const auto ignore = [](std::string_view) {};
+
+	const auto imported = run_import_batch(index, options, ignore, test_token);
+	assert_equal(true, imported.succeeded, "the import succeeds");
+	assert_equal(true, platform::exists(day.combine_file("IMG_2.jpg")),
+	             "into Import's destination, in the folder its structure names, under the photo's own name");
+	assert_equal(true, platform::exists(day.combine_file("IMG_1 (2).jpg")),
+	             "a name the folder has taken given another, as Import's collision setting says");
+	assert_equal("another camera's"s, read_test_file(day.combine_file("IMG_1.jpg")), "leaving what was there");
+	assert_equal(false, platform::exists(card.combine_file("IMG_1.jpg")), "moved, as Import's Move says");
+
+	platform::copy_file(photo, card.combine_file("IMG_3.jpg"), false, false);
+	const auto elsewhere = root.combine("elsewhere");
+	options.destination = elsewhere.text();
+	options.structure = "{year}";
+	options.move = false;
+	const auto given = run_import_batch(index, options, ignore, test_token);
+	assert_equal(1_z, given.imported, "what the call gives takes the place of Import's own");
+	assert_equal(true, platform::exists(elsewhere.combine("2012").combine_file("IMG_3.jpg")),
+	             "its destination and folders");
+	assert_equal(true, platform::exists(card.combine_file("IMG_3.jpg")), "and its copy rather than a move");
+}
+
+// Where the Import view would ask before it ran - Replace about to write over a file - or would not run - Block run
+// finding a name the destination has taken - an import without the window copies nothing and says why: nobody is there
+// to answer. Told to Skip, it imports the rest.
+static void should_stop_an_import_without_the_window_where_import_would_ask()
+{
+	const auto root = test_temps.next_folder("import-batch-ask");
+	const auto card = root.combine("card");
+	const auto day = root.combine("photos").combine("2012-09-14");
+	platform::create_folder(card);
+	platform::create_folder(day);
+	const core::file_path photo(test_files_folder(), "Test.jpg");
+	platform::copy_file(photo, card.combine_file("IMG_1.jpg"), false, false);
+	platform::copy_file(photo, card.combine_file("IMG_2.jpg"), false, false);
+	write_test_file(day.combine_file("IMG_1.jpg"), "mine");
+
+	import_batch_options options;
+	options.import.dest_folder = root.combine("photos");
+	options.import.dest_structure = "{created}";
+	options.source = card.text();
+	options.history = root.combine_file("history.db");
+	const auto run = [&options]
+	{
+		null_async_strategy as;
+		const location_cache locations;
+		index_state index(as, locations);
+		return run_import_batch(index, options, [](std::string_view) {}, test_token);
+	};
+
+	for (const auto policy : {collision_policy::replace, collision_policy::block_run})
+	{
+		options.collision = policy;
+		const auto stopped = run();
+		const auto name = collision_policy_name(policy);
+		assert_equal(false, stopped.succeeded, std::format("{} fails", name));
+		assert_equal(false, stopped.failure.empty(), std::format("{} says why", name));
+		assert_equal(false, platform::exists(day.combine_file("IMG_2.jpg")), std::format("{} copies nothing", name));
+		assert_equal("mine"s, read_test_file(day.combine_file("IMG_1.jpg")),
+		             std::format("{} leaves what is there", name));
+	}
+
+	options.collision = collision_policy::skip;
+	const auto skipped = run();
+	assert_equal(true, skipped.succeeded, "told to Skip, it succeeds");
+	assert_equal(1_z, skipped.imported, "importing the photo whose name is free");
+	assert_equal(1_z, skipped.exists, "and leaving the one whose name is taken");
+	assert_equal("mine"s, read_test_file(day.combine_file("IMG_1.jpg")), "with what is there as it was");
+}
+
+// An import without the window fails, saying why, where it cannot be made - a source that is not there, a destination
+// that cannot be written to - and records nothing it did not import, so the next run tries again.
+static void should_fail_an_import_without_the_window_it_cannot_make()
+{
+	const auto root = test_temps.next_folder("import-batch-fail");
+	const auto card = root.combine("card");
+	platform::create_folder(card);
+	platform::copy_file(core::file_path(test_files_folder(), "Test.jpg"), card.combine_file("IMG_1.jpg"), false, false);
+
+	import_batch_options options;
+	options.import.dest_folder = root.combine("photos");
+	options.import.dest_structure = "{created}";
+	options.history = root.combine_file("history.db");
+	const auto run = [&options]
+	{
+		null_async_strategy as;
+		const location_cache locations;
+		index_state index(as, locations);
+		return run_import_batch(index, options, [](std::string_view) {}, test_token);
+	};
+
+	options.source = root.combine("no card").text();
+	const auto missing = run();
+	assert_equal(false, missing.succeeded, "a source that is not there fails");
+	assert_equal(true, core::contains(missing.failure, "no card"), "naming it");
+
+	// A file where the destination folder would be, so nothing can be written there.
+	const core::file_path in_the_way(root, "photos");
+	write_test_file(in_the_way, "in the way");
+	options.source = card.text();
+	const auto blocked = run();
+	assert_equal(false, blocked.succeeded, "a destination that cannot be written to fails");
+	assert_equal(1_z, blocked.failures.size(), "naming each file it could not import");
+	assert_equal(true, blocked.failures.front().path == card.combine_file("IMG_1.jpg"), "by its path");
+	assert_equal(false, blocked.failures.front().reason.empty(), "with why");
+
+	(void)platform::delete_file(in_the_way);
+	const auto retried = run();
+	assert_equal(1_z, retried.imported, "once it can be, the next run imports what failed");
+}
+
+// Block Run on a schedule: what an earlier run took is left alone, whatever its destination holds of it, so it blocks
+// nothing. A run with nothing new succeeds, and one after a photo is taken copies that photo alone.
+static void should_run_a_scheduled_import_without_the_window_under_block_run()
+{
+	const auto root = test_temps.next_folder("import-batch-block-run");
+	const auto card = root.combine("card");
+	const auto day = root.combine("photos").combine("2012-09-14");
+	platform::create_folder(card);
+	const core::file_path photo(test_files_folder(), "Test.jpg");
+	platform::copy_file(photo, card.combine_file("IMG_1.jpg"), false, false);
+	platform::copy_file(photo, card.combine_file("IMG_2.jpg"), false, false);
+
+	import_batch_options options;
+	options.import.dest_folder = root.combine("photos");
+	options.import.dest_structure = "{created}";
+	options.collision = collision_policy::block_run;
+	options.source = card.text();
+	options.history = root.combine_file("history.db");
+	const auto run = [&options]
+	{
+		null_async_strategy as;
+		const location_cache locations;
+		index_state index(as, locations);
+		return run_import_batch(index, options, [](std::string_view) {}, test_token);
+	};
+
+	const auto first = run();
+	assert_equal(2_z, first.imported, "the first run imports both photos");
+
+	const auto nothing_new = run();
+	assert_equal(true, nothing_new.succeeded, "a run with nothing new succeeds");
+	assert_equal(2_z, nothing_new.previously_imported, "leaving what it took before, though their names are taken");
+
+	platform::copy_file(photo, card.combine_file("IMG_3.jpg"), false, false);
+	const auto next = run();
+	assert_equal(true, next.succeeded, "a run after a photo is taken succeeds");
+	assert_equal(1_z, next.imported, "copying that photo alone");
+	assert_equal(true, platform::exists(day.combine_file("IMG_3.jpg")), "into the folder its day names");
+}
+
+// The window's Block Run keeps the same rule: a file Ignore previously imported items leaves alone blocks nothing,
+// though the destination holds its name, so Run can go ahead and the status line does not ask for another policy. A
+// name a file no import took holds still blocks it.
+static void should_let_block_run_import_past_what_was_imported_before()
+{
+	const auto root = test_temps.next_folder("import-block-run-previous");
+	const auto card = root.combine("card");
+	const auto photos = root.combine("photos");
+	platform::create_folder(card);
+	platform::create_folder(photos);
+	const core::file_path photo(test_files_folder(), "Test.jpg");
+	std::vector<folder_scan_item> items;
+
+	for (const auto name : {"IMG_1.jpg"sv, "IMG_2.jpg"sv, "IMG_3.jpg"sv, "IMG_4.jpg"sv})
+	{
+		platform::copy_file(photo, card.combine_file(name), false, false);
+		items.emplace_back(import_test_item(card.combine_file(name)));
+	}
+
+	// An earlier import took the first two, and they are at the destination still.
+	item_import_set previous;
+
+	for (size_t i = 0; i < 2; ++i)
+	{
+		const auto& item = items[i].item;
+		previous.emplace(item_import{item.name, item.file_modified, item.size, {}});
+		platform::copy_file(photo, photos.combine_file(item.name), false, false);
+	}
+
+	import_options options;
+	options.dest_folder = photos;
+	options.dest_structure = {};
+	options.collision = collision_policy::block_run;
+
+	null_state_strategy ss;
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	view_state state(ss, as, index, make_test_player());
+	const auto view = std::make_shared<import_view>(state, nullptr);
+
+	view->update_rows(import_analysis(items, options, previous, test_token), options);
+	assert_equal(true, view->can_run(), "Block Run runs past what was imported before");
+	assert_equal(false, core::contains(view->status(), format_collision_summary(collision_policy::block_run, 2)),
+	             "without asking for another policy");
+
+	write_test_file(photos.combine_file("IMG_4.jpg"), "another camera's");
+	view->update_rows(import_analysis(items, options, previous, test_token), options);
+	assert_equal(false, view->can_run(), "a name another file holds still blocks it");
+	assert_equal(true, core::contains(view->status(), format_collision_summary(collision_policy::block_run, 1)),
+	             "and the status line says so");
+}
+
+// An import without the window over a card with a folder whose files cannot be listed - a read error, access refused
+// - does not take that folder for empty: it imports what it could list, and fails, naming the folder.
+static void should_fail_an_import_without_the_window_over_a_folder_it_cannot_list()
+{
+	const auto root = test_temps.next_folder("import-batch-unlisted");
+	const auto card = root.combine("card");
+	const auto dcim = card.combine("DCIM");
+	const auto shots = dcim.combine("100CANON");
+	platform::create_folder(shots);
+	const core::file_path photo(test_files_folder(), "Test.jpg");
+	platform::copy_file(photo, card.combine_file("IMG_1.jpg"), false, false);
+	platform::copy_file(photo, shots.combine_file("IMG_2.jpg"), false, false);
+
+	// DCIM is listed, then goes before the folder in it is listed. A folder that goes alone has simply gone; one whose
+	// parent has gone too cannot be listed, as on a card that stopped reading.
+	const core::scope_exit clear_hook([] { test_after_validate_folder_snapshot = {}; });
+	test_after_validate_folder_snapshot = [dcim](const core::folder_path folder, const int attempt)
+	{
+		if (!(folder == dcim) || attempt != 0) return;
+		std::error_code ec;
+		std::filesystem::remove_all(platform::to_stream_path(dcim), ec);
+	};
+
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	import_batch_options options;
+	options.import.dest_folder = root.combine("photos");
+	options.import.dest_structure = "{created}";
+	options.source = card.text();
+	options.history = root.combine_file("history.db");
+	const auto report = run_import_batch(index, options, [](std::string_view) {}, test_token);
+
+	assert_equal(false, report.succeeded, "a folder it cannot list fails the import");
+	assert_equal(1_z, report.imported, "though what it could list is imported");
+	assert_equal(1_z, report.failures.size(), "naming that folder");
+	assert_equal(true, report.failures.front().path == core::file_path(shots), "by its path");
+	assert_equal(true, core::contains(describe_import_batch(report), "1 folder could not be listed"), "which it says");
 }
 
 static void should_reject_missing_sync_folder()
@@ -3539,9 +3777,13 @@ static void should_toggle_collection_entry(shared_test_context& /*stc*/)
 	assert_equal(test_files_folder().text(), settings.more_folders);
 
 	toggle_collection_entry(settings, local_folders.video, false);
+	const auto kept = core::folder_path(core::windows_path_semantics ? R"(C:\Kept)" : "/kept");
+	settings.without_subfolders = format_folders_without_subfolders({test_files_folder(), kept});
 	toggle_collection_entry(settings, test_files_folder(), true);
 	assert_equal(true, settings.video, "pictures remove");
 	assert_equal({}, settings.more_folders);
+	assert_equal(std::string(kept.text()), settings.without_subfolders,
+	             "a folder taken out keeps no choice of its subfolders to come back with");
 }
 
 // Options keeps the collection's other folders one per line, and an INI line cannot hold a line break:
@@ -3640,6 +3882,10 @@ static void should_record_crashes()
 	             "the tag carries no build number");
 	assert_equal(crash_files_db::release_tag("127.1") != crash_files_db::release_tag("128.0"), true,
 	             "the next release line retries");
+	assert_equal(crash_files_db::release_tag("1.27.4"), crash_files_db::release_tag("127.1"),
+	             "a list written by a two-part build keeps skipping on the same line");
+	assert_equal(crash_files_db::release_tag("1.27.4") != crash_files_db::release_tag("1.28.0"), true,
+	             "the next release line retries in the three-part form too");
 
 	// SRC-007 - overlapping registrations for the same path are independent; finishing one worker
 	// must not erase the other worker's still-live crash claim.
@@ -3666,6 +3912,438 @@ static void should_record_crashes()
 		}
 	}
 }
+
+#ifndef WINSTORE
+// Where a test plants a report: named as the application's reports are, which is how one is known for its own, in a
+// folder of the test's - never the application's, whose reports are the user's.
+static core::file_path planted_crash_report_path()
+{
+	static int next = 0;
+	return test_temps.next_folder("crash-report")
+	    .combine_file(std::format("{}-crash-20260101-000000-{}.txt", core::app_file_stem(), ++next));
+}
+
+#ifdef _WIN32
+// Windows reports in process and keeps no report for libdesktop to remove: a file a test plants there stays.
+static constexpr bool crash_reports_are_removed = false;
+#else
+static constexpr bool crash_reports_are_removed = true;
+#endif
+
+// What a run that was ended by a fatal signal leaves, as libdesktop reads it, for the next start to deal with.
+static platform::crash_report crash_report_of_a_run(const std::string_view release, const bool reports = true)
+{
+	const auto now = core::utc_now();
+	const auto seconds = static_cast<int64_t>(core::date_t::intervals_per_second);
+
+	platform::crash_report report;
+	report.path = planted_crash_report_path();
+	write_test_file(report.path, "a report, as far as the flow can tell");
+	report.application = "Diffractor";
+	report.process = 4200;
+	report.build_id = "8c7d00112233445566778899aabbccddeeff0011";
+	report.started = now - 90 * seconds;
+	report.time = now - 5 * seconds;
+	report.signal = 11;
+	report.signal_name = "SIGSEGV";
+	report.code = 1;
+	report.code_name = "SEGV_MAPERR";
+	report.thread = 100;
+	report.thread_name = "thumbnail_decode";
+	report.text = std::format("Release: {}\nBuild: 1316\nReports: {}\nVersion: {}.1316\nWindows: Test 64-bit release\n"
+	                          "Id: 0badf00d",
+	                          release, reports ? "yes" : "no", release);
+	report.work = {{100, std::format("decode thumbnail source\t{}", test_files_folder().combine_file("Test.jpg"))},
+	               {200,
+	                std::format("queue_calc_perceptual_hashes\t{}", test_files_folder().combine_file("Small.jpg"))}};
+	report.shareable = "libdesktop crash report 1\nsignal: 11 SIGSEGV\n-- backtrace\nthe frames\n-- end\n";
+	report.complete = true;
+	return report;
+}
+
+// The server, taken the place of: what it was sent, and what is in the zip it was sent.
+namespace
+{
+	struct crash_server
+	{
+		int status = 200;
+		int posts = 0;
+		std::string message;
+		std::string version;
+		std::string build;
+		std::string subject;
+		std::string path;
+		std::string file_name;
+		std::vector<std::string> entries;
+
+		crash_server()
+		{
+			df::test_crash_post = [this](const platform::web_request& request)
+			{
+				++posts;
+				path = request.path;
+				file_name = request.file_name;
+
+				for (const auto& [name, value] : request.form_data)
+				{
+					if (name == "message") message = value;
+					else if (name == "diffractor") version = value;
+					else if (name == "build") build = value;
+					else if (name == "subject") subject = value;
+				}
+
+				entries.clear();
+				if (!request.file_path.is_empty())
+					for (const auto& entry : df::zip_file::list(request.file_path)) entries.push_back(entry.filename);
+
+				return platform::web_response{.status_code = status};
+			};
+		}
+
+		~crash_server() { df::test_crash_post = nullptr; }
+		crash_server(const crash_server&) = delete;
+		crash_server& operator=(const crash_server&) = delete;
+	};
+
+	// The log the restart rotated to diffractor.previous.log is not what a test is about unless it says so.
+	struct no_previous_log
+	{
+		core::file_path saved = platform::previous_log_path;
+
+		no_previous_log() { platform::previous_log_path = {}; }
+		~no_previous_log() { platform::previous_log_path = saved; }
+		no_previous_log(const no_previous_log&) = delete;
+		no_previous_log& operator=(const no_previous_log&) = delete;
+	};
+}
+
+static void should_record_the_files_a_crash_report_names()
+{
+	const auto db_path = test_temps.next_path();
+	const auto build = "test-build-1"sv;
+	const auto first = test_files_folder().combine_file("Test.jpg");
+	const auto second = test_files_folder().combine_file("Small.jpg");
+	const auto third = test_files_folder().combine_file("Test90.jpg");
+
+	{
+		crash_files_db files(db_path, build);
+
+		// The thread that faulted had the first open, another thread the second: what the faulting thread had is the
+		// cause, as it is when a crash is recorded in process.
+		assert_equal(1_z, files.record_reported({{first, 7}, {second, 8}}, 7), "what the faulting thread had open");
+		assert_equal(true, files.is_known_crash_file(first), "is skipped at once, by the run that reads the report");
+		assert_equal(false, files.is_known_crash_file(second), "and what another thread had open is not");
+		assert_equal(0_z, files.record_reported({{first, 7}}, 7), "a file already recorded is not recorded again");
+	}
+
+	{
+		crash_files_db next(db_path, build);
+		assert_equal(true, next.is_known_crash_file(first), "and it is skipped by the next run too");
+		assert_equal(1_z, next.skipped_file_count(), "the list keeps one line for it");
+
+		// The recovery callback's rule, which a thread with nothing open falls back to: all of what was open.
+		assert_equal(2_z, next.record_reported({{second, 8}, {third, 9}}, 7), "a thread with none open records all");
+		assert_equal(0_z, next.record_reported({}, 7), "an empty report records nothing");
+	}
+
+	{
+		crash_files_db after(db_path, build);
+		assert_equal(3_z, after.skipped_file_count(), "all three are on the list");
+		crash_files_db next_release(db_path, "test-build-2"sv);
+		assert_equal(0_z, next_release.skipped_file_count(), "which the next release line tries again");
+	}
+}
+
+static void should_record_the_crash_files_of_this_release_line_only()
+{
+	const auto db_path = test_temps.next_path();
+	const auto release_tag = crash_files_db::release_tag(s_app_version);
+	const auto other_line = core::to_string(df::app_version(s_app_version).major + 1) + ".0";
+
+	{
+		crash_files_db files(db_path, release_tag);
+		const std::vector reports = {crash_report_of_a_run(other_line), crash_report_of_a_run(s_app_version)};
+		assert_equal(1_z, df::record_reported_crash_files(files, reports),
+		             "only the report of this release line records what it had open");
+		assert_equal(true, files.is_known_crash_file(test_files_folder().combine_file("Test.jpg")),
+		             "what the faulting thread had open");
+		assert_equal(false, files.is_known_crash_file(test_files_folder().combine_file("Small.jpg")),
+		             "and not what another thread had");
+	}
+
+	{
+		crash_files_db files(db_path, release_tag);
+		auto unsaid = crash_report_of_a_run(s_app_version);
+		unsaid.text.clear();
+		assert_equal(0_z, df::record_reported_crash_files(files, {unsaid}),
+		             "a report that names no release has no say in which files are skipped");
+
+		auto hostile = crash_report_of_a_run(s_app_version);
+		hostile.work = {{100, "no tab here"}, {100, "decode\tnot a path"}, {100, "\t"}};
+		assert_equal(0_z, df::record_reported_crash_files(files, {hostile}),
+		             "and work that names no file records none");
+	}
+}
+
+static void should_say_what_a_crash_report_may_tell_of_the_run()
+{
+	const auto saved_profile = command_line.profile_folder;
+	const auto saved_agent = command_line.agent;
+	const auto saved_network = df::network_allowed.load();
+	const core::scope_exit restore([&]
+	{
+		command_line.profile_folder = saved_profile;
+		command_line.agent = saved_agent;
+		df::network_allowed = saved_network;
+	});
+
+	command_line.profile_folder.clear();
+	command_line.agent.session = false;
+	df::network_allowed = true;
+	assert_equal(true, df::run_reports_to_diffractor(), "a run of the user's reports");
+
+	const auto run = df::read_crashed_run(df::crash_report_text());
+	assert_equal(std::string(s_app_version), run.release, "the report names the release");
+	assert_equal(std::string(g_app_build), run.build, "and the build");
+	assert_equal(true, run.reports, "and that the run reports");
+	assert_equal(true, df::crash_report_text().size() < platform::max_crash_report_text, "in the room there is for it");
+
+	command_line.profile_folder = "a profile of its own";
+	assert_equal(false, df::run_reports_to_diffractor(), "a run with a profile of its own reports nothing");
+	assert_equal(false, df::read_crashed_run(df::crash_report_text()).reports, "and says so in its report");
+	command_line.profile_folder.clear();
+
+	command_line.agent.session = true;
+	df::network_allowed = false;
+	assert_equal(false, df::run_reports_to_diffractor(), "nor does an agent session without the network");
+	df::network_allowed = true;
+	assert_equal(true, df::run_reports_to_diffractor(), "while one that was given it reports as any run does");
+
+	const auto none = df::read_crashed_run("");
+	assert_equal(true, none.release.empty() && none.build.empty() && none.reports,
+	             "no text names no run, and is not a report that was declined");
+	assert_equal(false, df::read_crashed_run("Reports: no\nRelease: 1.0").reports, "though it can say none is sent");
+}
+
+static void should_decide_what_becomes_of_a_crash_report()
+{
+	using df::crash_report_fate;
+	const df::crashed_run reporting{.release = "127.4", .build = "1316", .reports = true};
+	const df::crashed_run silent{.release = "127.4", .build = "1316", .reports = false};
+	const df::crash_report_policy ready{.run_may_report = true, .user_allows = true, .online = true};
+
+	assert_equal(true, df::decide_crash_report_fate(reporting, ready) == crash_report_fate::send, "it is sent");
+	assert_equal(true, df::decide_crash_report_fate(silent, ready) == crash_report_fate::remove,
+	             "unless the run that crashed reported nothing, which Windows would not have either");
+
+	auto declined = ready;
+	declined.user_allows = false;
+	assert_equal(true, df::decide_crash_report_fate(reporting, declined) == crash_report_fate::remove,
+	             "or the user has turned crash reports off, which drops it");
+
+	auto offline = ready;
+	offline.online = false;
+	assert_equal(true, df::decide_crash_report_fate(reporting, offline) == crash_report_fate::keep,
+	             "or there is no network, which keeps it for a start that has");
+
+	// A run with a profile of its own, or an agent session with no network, has settings of its own that say nothing of
+	// what the user wants: the report waits for a run that is theirs, whatever those settings say.
+	auto borrowed = ready;
+	borrowed.run_may_report = false;
+	assert_equal(true, df::decide_crash_report_fate(reporting, borrowed) == crash_report_fate::keep,
+	             "a run that may not report keeps it for one that may");
+	borrowed.user_allows = false;
+	assert_equal(true, df::decide_crash_report_fate(reporting, borrowed) == crash_report_fate::keep,
+	             "whatever its own setting says");
+	assert_equal(true, df::decide_crash_report_fate(silent, borrowed) == crash_report_fate::remove,
+	             "though a report no run could send is dropped by any");
+}
+
+static void should_send_a_crash_report_once_and_remove_it()
+{
+	const no_previous_log no_log;
+	const auto db_path = test_temps.next_path();
+	crash_files_db files(db_path, crash_files_db::release_tag(s_app_version));
+	const auto report = crash_report_of_a_run(s_app_version);
+	crash_server server;
+
+	df::collect_crash_reports(files, {report}, {.run_may_report = true, .user_allows = true});
+	assert_equal(true, files.is_known_crash_file(test_files_folder().combine_file("Test.jpg")),
+	             "what the report says was open is skipped before anything is sent");
+	assert_equal(0, server.posts, "and nothing is sent yet");
+
+	assert_equal(1_z, df::send_collected_crash_reports(), "the report is sent");
+	assert_equal(1, server.posts, "to the server once");
+	assert_equal("/crash", server.path, "at the address crashes go to");
+	assert_equal("Diffractor CRASH report", server.subject, "under the subject of a crash");
+	assert_equal("crash.zip", server.file_name, "as the zip a crash is");
+	assert_equal(std::string(s_app_version), server.version, "naming the release that crashed");
+	assert_equal("1316", server.build, "and its build");
+	assert_equal(!crash_reports_are_removed, platform::exists(report.path), "and the report is gone once it is sent");
+
+	assert_equal(0_z, df::send_collected_crash_reports(), "a second start of the flow sends nothing");
+	assert_equal(1, server.posts, "to nobody");
+
+	assert_equal(true,
+	             server.message.find("Release: ") != std::string::npos &&
+	                 server.message.find("Id: 0badf00d") != std::string::npos,
+	             "the message carries what the run said of itself");
+	assert_equal(true, server.message.find("Crash: SIGSEGV (SEGV_MAPERR) at 0x0") != std::string::npos,
+	             "and what the signal was");
+	assert_equal(true, server.message.find("Thread: thumbnail_decode") != std::string::npos, "on which thread");
+	assert_equal(true, server.message.find("Running: 85 seconds") != std::string::npos, "after how long");
+	assert_equal(true, server.message.find("Build id: 8c7d00112233445566778899aabbccddeeff0011") != std::string::npos,
+	             "of which binary, so its symbols can be found");
+	assert_equal(true,
+	             server.message.find("Open file .jpg in decode thumbnail source (faulting thread)") !=
+	                 std::string::npos,
+	             "and the type of the file the faulting thread had open, and the stage");
+	assert_equal(true, server.message.find("Open file .jpg in queue_calc_perceptual_hashes\n") != std::string::npos,
+	             "and of the files the others had");
+	assert_equal(true,
+	             server.message.find("Test.jpg") == std::string::npos &&
+	                 server.message.find(std::string(test_files_folder().text())) == std::string::npos,
+	             "but never a file's name, for the report is uploaded");
+
+	// The log of the crashed run is not there to send once this run has rotated it away, and nothing stands in for it.
+	assert_equal(static_cast<size_t>(1), server.entries.size(), "the zip holds the report alone");
+	const auto date = report.time.date();
+	assert_equal(std::format("Diffractor-{}-1316-{:04}{:02}{:02}-{:02}{:02}{:02}.crash.txt", s_app_version, date.year,
+	                         date.month, date.day, date.hour, date.minute, date.second),
+	             server.entries.empty() ? std::string{} : server.entries.front(),
+	             "named as a crash's minidump is, for the release, build and time that crashed");
+}
+
+static void should_send_the_log_of_the_crashed_run_with_its_report()
+{
+	const auto saved_previous = platform::previous_log_path;
+	const core::scope_exit restore([&] { platform::previous_log_path = saved_previous; });
+
+	const auto report = crash_report_of_a_run(s_app_version);
+	const auto log = test_temps.next_path(".log");
+	write_test_file(log, "the log the restart rotated to diffractor.previous.log");
+	platform::previous_log_path = log;
+	const auto logged = [&](const uint64_t when)
+	{
+		platform::set_file_attributes(log, when);
+		crash_server server;
+		auto copy = report;
+		copy.path = test_temps.next_path(".txt");
+		write_test_file(copy.path, "a report");
+		df::send_crash_reports({copy}, {.run_may_report = true, .user_allows = true, .online = true});
+		return server.entries;
+	};
+
+	const auto during = logged(report.time._i - 3 * core::date_t::intervals_per_second);
+	assert_equal(static_cast<size_t>(2), during.size(), "a log last written while the run lived goes too");
+	assert_equal(true, std::ranges::find(during, "diffractor.log") != during.end(),
+	             "as the log of the crash, which is what the run before the restart's was called");
+
+	assert_equal(static_cast<size_t>(1), logged(report.time._i + 600 * core::date_t::intervals_per_second).size(),
+	             "one that was written after it died is a later run's, and is not sent as its");
+	assert_equal(static_cast<size_t>(1), logged(report.started._i - 600 * core::date_t::intervals_per_second).size(),
+	             "nor is one that was last written before it began");
+}
+
+static void should_drop_keep_and_retry_crash_reports_as_the_run_decides()
+{
+	const df::crash_report_policy ready{.run_may_report = true, .user_allows = true, .online = true};
+
+	// What the server says decides whether it is tried again: not a transfer that failed, nor a server that could not.
+	for (const auto& [status, sent, kept] : std::vector<std::tuple<int, size_t, bool>>{{200, 1, false},
+	                                                                                   {204, 1, false},
+	                                                                                   {0, 0, true},
+	                                                                                   {500, 0, true},
+	                                                                                   {503, 0, true},
+	                                                                                   {400, 0, false},
+	                                                                                   {404, 0, false}})
+	{
+		crash_server server;
+		server.status = status;
+		const auto report = crash_report_of_a_run(s_app_version);
+		assert_equal(sent, df::send_crash_reports({report}, ready), std::format("status {} is sent or not", status));
+		assert_equal(1, server.posts, "the server was asked", std::to_string(status));
+		assert_equal(kept || !crash_reports_are_removed, platform::exists(report.path),
+		             std::format("status {} keeps the report or not", status));
+		platform::delete_file(report.path);
+	}
+
+	auto declined = ready;
+	declined.user_allows = false;
+	auto offline = ready;
+	offline.online = false;
+	auto borrowed = ready;
+	borrowed.run_may_report = false;
+
+	struct how
+	{
+		std::string_view what;
+		df::crash_report_policy policy;
+		bool reports;
+		bool kept;
+	};
+
+	for (const auto& [what, policy, reports, kept] : {how{"the user turned crash reports off", declined, true, false},
+	                                                  how{"the run that crashed reported nothing", ready, false, false},
+	                                                  how{"there is no network", offline, true, true},
+	                                                  how{"this run is not one that reports", borrowed, true, true}})
+	{
+		crash_server server;
+		const auto report = crash_report_of_a_run(s_app_version, reports);
+		assert_equal(static_cast<size_t>(0), df::send_crash_reports({report}, policy), "nothing is sent", what);
+		assert_equal(0, server.posts, "the network is not asked", what);
+		assert_equal(kept || !crash_reports_are_removed, platform::exists(report.path),
+		             "and the report is kept or dropped as it should be", what);
+		platform::delete_file(report.path);
+	}
+}
+
+#ifndef _WIN32
+static void should_read_the_report_a_linux_run_left_and_send_it()
+{
+	const no_previous_log no_log;
+	const auto epoch_offset = static_cast<int64_t>(core::date_t::offset_1970 / core::date_t::intervals_per_second);
+	const auto now = static_cast<int64_t>(core::utc_now().to_seconds()) - epoch_offset;
+	const auto text = std::format("Release: {}\nBuild: 1316\nReports: yes\nVersion: {}.1316", s_app_version,
+	                              s_app_version);
+	const auto first = test_files_folder().combine_file("Test.jpg");
+	const auto work = std::format("decode thumbnail source\t{}", first);
+	const std::string other_work = "scan\t/home/me/other.jpg";
+	const auto planted = std::format(
+		"libdesktop crash report 1\napplication: Diffractor\nexecutable: /opt/diffractor/diffractor\n"
+		"kernel: Linux 6.1 x86_64\nbuild-id: 0123abcd\nload-base: 0x55d0c0000000\nstarted: {}\nprocess: 4242\n"
+		"time: {}\nuptime: 60\nsignal: 11 SIGSEGV\ncode: 1 SEGV_MAPERR\naddress: 0x0000000000000008\nthread: 4243\n"
+		"thread-name: thumbnail_decode\n-- text {}\n{}\n-- work 4243 {}\n{}\n-- work 4244 {}\n{}\n"
+		"-- backtrace\n./diffractor(+0x1234)[0x55d0c0001234]\n-- end\n",
+		now - 60, now, text.size(), text, work.size(), work, other_work.size(), other_work);
+
+	const auto path = planted_crash_report_path();
+	write_test_file(path, planted);
+	const auto report = platform::read_crash_report(path);
+	assert_equal(true, report.has_value(), "a report libdesktop wrote is read");
+	if (!report) return;
+
+	assert_equal(true, report->complete, "whole");
+	assert_equal(4243, static_cast<int>(report->thread), "it names the thread that faulted");
+	assert_equal(static_cast<size_t>(2), report->work.size(), "and the work in flight");
+
+	const auto db_path = test_temps.next_path();
+	crash_files_db files(db_path, crash_files_db::release_tag(s_app_version));
+	crash_server server;
+	df::collect_crash_reports(files, {*report}, {.run_may_report = true, .user_allows = true});
+	assert_equal(true, files.is_known_crash_file(first), "the file the faulting thread had open is skipped");
+	assert_equal(false, files.is_known_crash_file(core::file_path("/home/me/other.jpg")),
+	             "and the one another thread had is not");
+
+	assert_equal(1_z, df::send_collected_crash_reports(), "the report is sent");
+	assert_equal(1, server.posts, "once");
+	assert_equal(std::string(s_app_version), server.version, "for the release the report names");
+	assert_equal(true, server.message.find("Crash: SIGSEGV (SEGV_MAPERR) at 0x8") != std::string::npos,
+	             "and says what happened");
+	assert_equal(false, platform::exists(path), "and the report is removed, since it is the run's to remove");
+}
+#endif
+#endif
 
 static duplicate_report_test_photo duplicate_report_photo(const std::string_view name, const uint64_t created_key,
                                                           const uint64_t hash)
@@ -3834,7 +4512,7 @@ static void should_retest_the_sidebar_globe_button_when_pointed_at()
 	index_state index(as, as.locations);
 	view_state state(ss, as, index, make_test_player());
 	const auto host = std::make_shared<sidebar_host>(state);
-	const core::scope_exit reset_controller([&host] { host->_active_controller.reset(); });
+	const core::scope_exit reset_controller([&host] { host->reset_controller(); });
 	host->_elements = {host->_map};
 	ui::test::fake_measure_context mc({8, 16});
 	host->layout_embedded(mc, recti(0, 0, 320, 600));
@@ -3851,46 +4529,73 @@ static void should_retest_the_sidebar_globe_button_when_pointed_at()
 	{ return t.font == render::font_face::icons && t.text == icon_to_utf8(icon_index::world); }),
 	             "the globe button draws the world icon");
 
-	host->on_mouse_move(on_globe, false);
-	host->on_mouse_move(on_button, false);
-	assert_equal(true, host->_active_controller && host->_active_controller->bounds() == button,
+	host->on_pointer_move({.loc = on_globe});
+	host->on_pointer_move({.loc = on_button});
+	assert_equal(true, host->active_controller() && host->active_controller()->bounds() == button,
 	             "moving directly from the globe picks up the button");
 	ui::test::fake_draw_context hovered;
 	globe.render(hovered, {});
 	assert_equal(true, std::ranges::any_of(hovered.ellipses, [button](const auto& e) { return e.bounds == button; }),
 	             "the globe button lights while the pointer is over it");
-	host->on_mouse_left_button_down(on_button, {});
-	host->on_mouse_left_button_up(on_button, {});
+	host->on_pointer_down({.loc = on_button});
+	host->on_pointer_up({.loc = on_button});
 	assert_equal(1, ss.opened, "the globe button opens Explore");
-	host->on_mouse_move(on_button, false);
-	host->on_mouse_left_button_down(on_button, {});
-	host->on_mouse_move(on_globe, true);
+	host->on_pointer_move({.loc = on_button});
+	host->on_pointer_down({.loc = on_button});
+	host->on_pointer_move({.loc = on_globe, .captured = true});
 	ui::test::fake_draw_context outside;
 	globe.render(outside, {});
 	assert_equal(true, outside.ellipses.empty(), "dragging off clears the button highlight");
-	host->on_mouse_left_button_up(on_globe, {});
+	host->on_pointer_up({.loc = on_globe});
 	assert_equal(1, ss.opened, "releasing off the globe button does not open Explore");
 }
 
-static void should_show_the_sidebar_faces_button_before_previews()
+static void should_show_the_sidebar_faces_button_beside_the_switch_and_before_previews()
 {
-	browsing_fixture fixture;
-	const auto host = std::make_shared<sidebar_host>(fixture.state);
-	ui::test::fake_measure_context mc({8, 16});
-	const auto check_button = [&]
+	struct record_faces final : null_state_strategy
 	{
-		host->layout_embedded(mc, recti(0, 0, 320, 800));
-		assert_equal(true, std::ranges::any_of(host->_elements, [&](const auto& e) { return e == host->_face_row; }),
-		             "the Faces row belongs to the sidebar before previews arrive");
-		const auto parts = host->_face_row->keyboard_parts();
-		assert_equal(1_z, parts.size(), "the empty row has just one button");
-		assert_equal(false, parts.front().is_empty(), "the Faces button has a usable target");
-	};
+		int opened = 0;
+		void invoke(const commands id) override
+		{
+			if (id == commands::faces) ++opened;
+		}
+	} ss;
+	null_async_strategy as;
+	index_state index(as, as.locations);
+	view_state state(ss, as, index, make_test_player());
+	const auto host = std::make_shared<sidebar_host>(state);
+	const core::scope_exit reset_controller([&host] { host->reset_controller(); });
+	ui::test::fake_measure_context mc({8, 16});
+	const auto shown = [&](const view_element_ptr& e)
+	{ return std::ranges::any_of(host->_elements, [&](const auto& shown_element) { return shown_element == e; }); };
 
-	check_button();
-	fixture.state.item_index.faces().configure(true, true, false);
 	host->faces_changed();
-	check_button();
+	host->layout_embedded(mc, recti(0, 0, 320, 800));
+	assert_equal(true, shown(host->_face_switch) && !shown(host->_face_row),
+	             "while face search is off its faces take the switch's line alone");
+	const auto& line = *host->_face_switch;
+	const auto parts = line.keyboard_parts();
+	assert_equal(2_z, parts.size(), "the line holds the switch and the Faces button");
+	const auto button = parts[sidebar_face_switch::button_part];
+	assert_equal(true,
+	             button.right == line.bounds.right && button.top >= line.bounds.top &&
+	                 button.bottom <= line.bounds.bottom && !button.is_empty(),
+	             "the Faces button ends the switch's line");
+	assert_equal(true, parts[sidebar_face_switch::switch_part].right < button.left,
+	             "the switch stops short of the button");
+	host->on_pointer_move({.loc = button.center()});
+	host->on_pointer_down({.loc = button.center()});
+	host->on_pointer_up({.loc = button.center()});
+	assert_equal(1, ss.opened, "the button beside the switch opens Faces");
+
+	index.faces().configure(true, true, false);
+	host->faces_changed();
+	host->layout_embedded(mc, recti(0, 0, 320, 800));
+	assert_equal(true, !shown(host->_face_switch) && shown(host->_face_row),
+	             "with face search on the row of faces holds the button, before previews arrive");
+	const auto row_parts = host->_face_row->keyboard_parts();
+	assert_equal(1_z, row_parts.size(), "the empty row has just one button");
+	assert_equal(false, row_parts.front().is_empty(), "the Faces button has a usable target");
 }
 
 static void should_pan_year_columns_in_the_sidebar_calendar()
@@ -3899,7 +4604,7 @@ static void should_pan_year_columns_in_the_sidebar_calendar()
 	for (const auto scale : {1, 2})
 	{
 		const auto host = std::make_shared<sidebar_host>(fixture.state);
-		const core::scope_exit reset_controller([&host] { host->_active_controller.reset(); });
+		const core::scope_exit reset_controller([&host] { host->reset_controller(); });
 		auto& calendar = *host->_history_chart;
 		calendar._offered = {calendar._current_year - 40, calendar._current_year};
 		ui::test::fake_measure_context mc({8 * scale, 16 * scale});
@@ -3972,8 +4677,8 @@ static void should_pan_year_columns_in_the_sidebar_calendar()
 		};
 		const auto hit = find_hit(index);
 		assert_equal(true, hit.x >= 0, "a narrow date cell retains a real hover target");
-		host->_extent = {calendar.bounds.right + 100, calendar.bounds.bottom + 100};
-		host->_scroller._offset = {0, 7 * scale};
+		host->extent({calendar.bounds.right + 100, calendar.bounds.bottom + 100});
+		host->_scroller.scroll_offset({0, 7 * scale});
 		const auto offset = -host->_scroller.scroll_offset();
 		const auto check_arrow = [&](const view_hover_element& popup, const int month)
 		{
@@ -3992,31 +4697,31 @@ static void should_pan_year_columns_in_the_sidebar_calendar()
 			}
 		};
 		const auto loc = calendar.bounds.top_left() + hit + offset;
-		host->on_mouse_move(loc, false);
-		assert_equal(true, host->_active_controller != nullptr,
+		host->on_pointer_move({.loc = loc});
+		assert_equal(true, host->active_controller() != nullptr,
 		             "the real sidebar routes the hover to its calendar controller");
 		assert_equal(index, calendar._hover_month, "the hit map still identifies the exact month and year");
 		view_hover_element popup;
 		popup.elements = std::make_shared<view_elements>();
-		host->_active_controller->popup_from_location(popup);
+		host->active_controller()->popup_from_location(popup);
 		assert_equal(true, popup.elements->size() >= 5, "hover supplies the date and counts in a popup bubble");
 		assert_equal(true, popup.active_bounds == calendar.bounds.offset(offset),
 		             "the bubble follows the scrolled sidebar");
-		assert_equal(true, host->_active_controller->_last_loc == loc,
-		             "the controller retains the actual hover position");
+		const auto* const pan = dynamic_cast<const history_pan_controller*>(host->active_controller().get());
+		assert_equal(true, pan && pan->last_loc() == loc, "the controller retains the actual hover position");
 		check_arrow(popup, index);
-		const auto* controller = host->_active_controller.get();
+		const auto* controller = host->active_controller().get();
 		const auto next = find_hit(index + 1);
 		assert_equal(true, next.x >= 0, "another month has a hover target");
-		host->on_mouse_move(calendar.bounds.top_left() + next + offset, false);
-		assert_equal(true, host->_active_controller.get() == controller,
+		host->on_pointer_move({.loc = calendar.bounds.top_left() + next + offset});
+		assert_equal(true, host->active_controller().get() == controller,
 		             "moving between cells retains the pan controller");
 		assert_equal(index + 1, calendar._hover_month, "the retained controller follows the next month");
 		popup.elements->clear();
-		host->_active_controller->popup_from_location(popup);
+		host->active_controller()->popup_from_location(popup);
 		assert_equal(true, popup.elements->size() >= 5, "the popup remains available when the hovered month changes");
 		check_arrow(popup, index + 1);
-		host->on_mouse_leave({-1, -1});
+		host->on_pointer_leave({.loc = {-1, -1}});
 		assert_equal(false, calendar.hover_month_is_valid(), "leaving the calendar clears its hover");
 	}
 }
@@ -4121,7 +4826,7 @@ static void should_hint_the_shortcut_for_the_action_under_the_pointer()
 	app->_state.view_mode(view_type::items);
 	const auto hint_for = [](const commands id, const app_frame& app)
 	{
-		return std::format("{} {}", tt.keyboard_accelerator_press, app.find_command(id)->keyboard_accelerator_text);
+		return std::format("{} {}", tt.keyboard_accelerator_press, ui::accelerator_text(*app.find_command(id)));
 	};
 	view_hover_element hover;
 	const auto last_hint = [&hover]
@@ -4186,22 +4891,19 @@ static void should_place_sidebar_and_bar_bubbles_in_screen_coordinates()
 	};
 	const auto help = setting.show_help_tooltips;
 	const auto debug_info = setting.show_debug_info;
-	const auto active = ui::command_active.load();
 	const core::scope_exit restore([=]
 	{
 		setting.show_help_tooltips = help;
 		setting.show_debug_info = debug_info;
-		ui::command_active = active;
 	});
 	setting.show_help_tooltips = true;
 	setting.show_debug_info = false;
-	ui::command_active = 0;
 	const auto app = std::make_shared<app_frame>();
 	const auto sidebar = app->_view_items->sidebar();
 	const core::scope_exit clear_controllers([&]
 	{
-		app->_view_frame->_active_controller.reset();
-		sidebar->_active_controller.reset();
+		app->_view_frame->reset_controller();
+		sidebar->reset_controller();
 	});
 	const auto frame = std::make_shared<child_frame>();
 	app->_view_frame->_frame = frame;
@@ -4211,7 +4913,7 @@ static void should_place_sidebar_and_bar_bubbles_in_screen_coordinates()
 	const auto bubble = std::make_shared<tooltip_test_bubble>();
 	app->_bubble = bubble;
 	bool first_hover = true;
-	uint64_t now = 0;
+	int64_t now = 0;
 	const auto finish_dwell = [&](const pointi position, const int scale)
 	{
 		app->update_tooltip_visibility(now, position, scale);
@@ -4233,8 +4935,8 @@ static void should_place_sidebar_and_bar_bubbles_in_screen_coordinates()
 				for (const auto fallback : {false, true})
 				{
 					const auto controller = std::make_shared<popup_controller>(sidebar, local);
-					app->_view_frame->_active_controller = fallback ? nullptr : controller;
-					sidebar->_active_controller = fallback ? controller : nullptr;
+					app->_view_frame->active_controller(fallback ? nullptr : controller);
+					sidebar->active_controller(fallback ? controller : nullptr);
 					app->update_tooltip();
 					if (first_hover)
 					{
@@ -4251,12 +4953,12 @@ static void should_place_sidebar_and_bar_bubbles_in_screen_coordinates()
 					             "the actual popup receives the screen anchor");
 					const auto& host = fallback ? std::static_pointer_cast<view_host>(sidebar)
 					                            : std::static_pointer_cast<view_host>(app->_view_frame);
-					assert_equal(true, host->_tooltip_bounds == local,
+					assert_equal(true, host->tooltip_bounds() == local,
 					             "hover tracking remains in the host's client coordinates");
 				}
 			}
-			app->_view_frame->_active_controller.reset();
-			sidebar->_active_controller.reset();
+			app->_view_frame->reset_controller();
+			sidebar->reset_controller();
 			app->_app_logo->bounds = {10, 4, 110, 30};
 			app->_app_logo_hover = true;
 			app->update_tooltip();
@@ -4280,18 +4982,15 @@ static void should_wait_for_a_still_pointer_before_showing_bubbles()
 {
 	const auto help = setting.show_help_tooltips;
 	const auto debug_info = setting.show_debug_info;
-	const auto active = ui::command_active.load();
-	const auto animations = render::animations_enabled;
+	const auto animations = render::animations_enabled();
 	const core::scope_exit restore([=]
 	{
 		setting.show_help_tooltips = help;
 		setting.show_debug_info = debug_info;
-		ui::command_active = active;
-		render::animations_enabled = animations;
+		render::enable_animations(animations);
 	});
 	setting.show_help_tooltips = true;
 	setting.show_debug_info = false;
-	ui::command_active = 0;
 	const auto app = std::make_shared<app_frame>();
 	const auto bubble = std::make_shared<tooltip_test_bubble>();
 	app->_bubble = bubble;
@@ -4299,8 +4998,8 @@ static void should_wait_for_a_still_pointer_before_showing_bubbles()
 	app->_app_logo_hover = true;
 	app->update_tooltip();
 	assert_equal(false, bubble->shown, "a new hover does not show a bubble immediately");
-	render::animations_enabled = false;
-	const auto sample = [&](const uint64_t now, const pointi position, const bool visible, const double scale = 1.0)
+	render::enable_animations(false);
+	const auto sample = [&](const int64_t now, const pointi position, const bool visible, const double scale = 1.0)
 	{
 		app->update_tooltip_visibility(now, position, scale);
 		assert_equal(visible, bubble->shown, std::format("bubble visibility at {}ms", now));
@@ -4342,9 +5041,10 @@ static void should_wait_for_a_still_pointer_before_showing_bubbles()
 	sample(8000, {109, 100}, false);
 	sample(8499, {109, 100}, false);
 	sample(8500, {109, 100}, true);
-	ui::command_active = 1;
-	sample(9500, {109, 100}, false);
-	ui::command_active = 0;
+	{
+		const ui::command_scope command;
+		sample(9500, {109, 100}, false);
+	}
 	app->update_tooltip();
 	sample(10000, {109, 100}, false);
 	sample(10499, {109, 100}, false);
@@ -4388,7 +5088,7 @@ static void should_follow_pointer_with_fast_hover_bubbles()
 	struct preview_controller final : view_controller
 	{
 		recti anchor{10, 10, 30, 30};
-		uint32_t delay = 0;
+		std::chrono::milliseconds delay{};
 
 		explicit preview_controller(const view_host_ptr& host) : view_controller(host, {}) {}
 
@@ -4406,15 +5106,15 @@ static void should_follow_pointer_with_fast_hover_bubbles()
 	const auto bubble = std::make_shared<tooltip_test_bubble>();
 	app->_bubble = bubble;
 	const auto preview = std::make_shared<preview_controller>(app->_view_frame);
-	const core::scope_exit clear_controller([&] { app->_view_frame->_active_controller.reset(); });
-	const auto sample = [&](const uint64_t now, const bool visible)
+	const core::scope_exit clear_controller([&] { app->_view_frame->reset_controller(); });
+	const auto sample = [&](const int64_t now, const bool visible)
 	{
 		app->update_tooltip_visibility(now, preview->anchor.center(), 1.0);
 		assert_equal(visible, bubble->shown, std::format("bubble visibility at {} ms", now));
 		if (visible) assert_equal(true, preview->anchor == bubble->anchor, "the bubble follows the current target");
 	};
 
-	app->_view_frame->_active_controller = preview;
+	app->_view_frame->active_controller(preview);
 	app->update_tooltip();
 	sample(0, true);
 	preview->anchor = preview->anchor.offset(0, 40);
@@ -4433,10 +5133,10 @@ static void should_follow_pointer_with_fast_hover_bubbles()
 	assert_equal(true, bubble->shown, "the bubble stays visible between sidebar rows");
 	sample(251, true);
 
-	app->_view_frame->_active_controller.reset();
+	app->_view_frame->reset_controller();
 	app->update_tooltip();
 	sample(252, false);
-	app->_view_frame->_active_controller = preview;
+	app->_view_frame->active_controller(preview);
 	app->update_tooltip();
 	sample(300, false);
 	sample(450, true);
@@ -4459,7 +5159,7 @@ static void should_follow_pointer_with_fast_hover_bubbles()
 	sample(998, false);
 	sample(999, true);
 
-	app->_view_frame->_active_controller.reset();
+	app->_view_frame->reset_controller();
 	app->_app_logo->bounds = preview->anchor;
 	app->_app_logo_hover = true;
 	app->update_tooltip();
@@ -4923,7 +5623,7 @@ static void should_refuse_convert_destination_claimed_during_staged_publication(
 	publish.fail_if_exists = true;
 	const auto result = ff.update(source, destination, {}, image_edits(16), params, false, {}, {}, {}, publish);
 
-	assert_equal(true, result.code == platform::file_op_result_code::ALREADY_EXISTS,
+	assert_equal(true, result.code == platform::file_op_result_code::already_exists,
 	             "the final publication refuses a claimed destination");
 	assert_equal("claimed during publication"s, read_test_file(destination), "the claimed file survives");
 	assert_equal(true, platform::exists(source), "the source survives the refused convert");
@@ -4952,7 +5652,7 @@ static void should_refuse_convert_replacement_changed_during_staged_publication(
 	publish.destination_attributes = reviewed;
 	const auto result = ff.update(source, destination, {}, image_edits(16), params, false, {}, {}, {}, publish);
 
-	assert_equal(true, result.code == platform::file_op_result_code::ALREADY_EXISTS,
+	assert_equal(true, result.code == platform::file_op_result_code::already_exists,
 	             "the final publication refuses a changed reviewed replacement");
 	assert_equal("changed during publication"s, read_test_file(destination), "the changed destination survives");
 	assert_equal(true, platform::exists(source), "the source survives the refused replacement");
@@ -4987,7 +5687,7 @@ static void should_refuse_convert_replacement_locked_during_staged_publication()
 	publish.destination_attributes = reviewed;
 	const auto result = ff.update(source, destination, {}, image_edits(16), params, false, {}, {}, {}, publish);
 
-	assert_equal(true, result.code == platform::file_op_result_code::ALREADY_EXISTS,
+	assert_equal(true, result.code == platform::file_op_result_code::already_exists,
 	             "the platform replace refuses a locked reviewed replacement");
 	assert_equal(false, result.error_message.empty(), "the refusal is actionable");
 	locked.reset();
@@ -5516,6 +6216,41 @@ static void should_step_over_items_that_cannot_play()
 	assert_equal(true, f.state.next_media_item(true, true) != nullptr, "wrapping from the last item finds one");
 }
 
+// #269: Stop at the first and last item keeps a step from either end where it is - the arrows', the wheel's and Page
+// Up and Page Down's alike - where stepping otherwise starts again at the other end.
+static void should_stop_at_the_first_and_last_item_when_asked()
+{
+	const auto stop = setting.stop_at_ends;
+	const core::scope_exit restore([stop] { setting.stop_at_ends = stop; });
+
+	browsing_fixture f;
+	const auto first = f.state.end_item(false);
+	const auto last = f.state.end_item(true);
+	assert_equal(true, first && last && first != last, "the listing has two ends");
+	assert_equal(true, f.state.groups().size() > 1, "in more than one group");
+
+	f.state.select(f.view, last, false, false, false);
+	setting.stop_at_ends = false;
+	assert_equal(true, f.state.next_item(true, false) == first, "left alone, a step on from the last item wraps");
+	assert_equal(true, f.state.next_group_item(true) == first, "as Page Down from the last group does");
+
+	setting.stop_at_ends = true;
+	assert_equal(true, f.state.next_item(true, false) == nullptr, "with the option, nothing follows the last item");
+	f.state.select_next(f.view, true, false, false);
+	assert_equal(true, f.state.focus_item() == last, "so a step from it stays on it");
+	assert_equal(true, f.state.next_item(false, false) != nullptr, "while a step back still moves");
+	assert_equal(true, f.state.next_group_item(true) == last, "and Page Down from the last group stays at the end");
+
+	f.state.select(f.view, first, false, false, false);
+	assert_equal(true, f.state.next_item(false, false) == nullptr, "nothing comes before the first item");
+	f.state.select_next(f.view, false, false, false);
+	assert_equal(true, f.state.focus_item() == first, "so a step back from it stays on it");
+	assert_equal(true, f.state.next_group_item(false) == first, "as Page Up from the first group does");
+
+	setting.stop_at_ends = false;
+	assert_equal(true, f.state.next_item(false, false) == last, "left alone, a step back from the first item wraps");
+}
+
 // design.md: "a slideshow that can no longer reach a playable item stops instead of appearing to
 // keep playing".
 static void should_offer_a_slideshow_only_when_something_can_play()
@@ -5663,13 +6398,13 @@ static void should_honor_no_indexing_for_collection_updates()
 
 	command_line.no_indexing = true;
 	app->update_index();
-	assert_equal(0_z, app->index_task_queue.dequeue_all().size(), "no-indexing suppresses collection refresh");
+	assert_equal(true, app->index_task_queue.empty(), "no-indexing suppresses collection refresh");
 	app->rebuild_index();
-	assert_equal(0_z, app->index_task_queue.dequeue_all().size(), "no-indexing does not queue cache invalidation");
+	assert_equal(true, app->index_task_queue.empty(), "no-indexing does not queue cache invalidation");
 
 	command_line.no_indexing = false;
 	app->update_index();
-	assert_equal(1_z, app->index_task_queue.dequeue_all().size(), "normal startup still queues collection refresh");
+	assert_equal(false, app->index_task_queue.empty(), "normal startup still queues collection refresh");
 }
 
 static void should_bind_every_advertised_command()
@@ -5810,15 +6545,18 @@ static void should_offer_a_menu_about_what_is_under_the_pointer()
 	sidebar->_elements = {row};
 
 	const auto on_row = app->context_menu(app->_view_items->context_menu({350, 20}));
-	assert_equal(true, on_row.size() > 5 && on_row[0] && on_row[0]->text == tt.command_open.sv(),
+	assert_equal(true, on_row.size() > 6 && on_row[0] && on_row[0]->text == tt.command_open.sv(),
 	             "a row's menu opens with what a click on it does");
-	assert_equal(std::string(tt.command_show_in_file_browser.sv()), on_row[1] ? on_row[1]->text : std::string{},
-	             "then shows its folder in the file browser");
-	assert_equal(std::string(tt.command_edit_copy_item_path.sv()), on_row[2] ? on_row[2]->text : std::string{},
+	// docs/faces.md#96-a-folders-faces
+	assert_equal(std::string(tt.command_review_faces.sv()), on_row[1] ? on_row[1]->text : std::string{},
+	             "then reviews its folder's faces");
+	assert_equal(std::string(tt.command_show_in_file_browser.sv()), on_row[2] ? on_row[2]->text : std::string{},
+	             "shows its folder in the file browser");
+	assert_equal(std::string(tt.command_edit_copy_item_path.sv()), on_row[3] ? on_row[3]->text : std::string{},
 	             "copies its path");
-	assert_equal(std::string(tt.command_file_properties.sv()), on_row[3] ? on_row[3]->text : std::string{},
+	assert_equal(std::string(tt.command_file_properties.sv()), on_row[4] ? on_row[4]->text : std::string{},
 	             "and shows its properties");
-	assert_equal(true, on_row[4] == nullptr, "before the sidebar's own commands");
+	assert_equal(true, on_row[5] == nullptr, "before the sidebar's own commands");
 	assert_equal(1, count(on_row, commands::options_sidebar), "which customise it");
 
 	const auto off_row = app->context_menu(app->_view_items->context_menu({350, 80}));
@@ -5858,7 +6596,7 @@ static void should_offer_the_menu_of_the_view_under_the_pointer()
 	const auto surface = std::make_shared<child_surface>();
 	auto& frame = *app->_view_frame;
 	frame._frame = surface;
-	frame._extent = surface->parent_bounds.extent();
+	frame.extent(surface->parent_bounds.extent());
 	frame._view_bounds = {0, 0, 800, 700};
 	app->_view = app->_view_items;
 	auto& items = *app->_view_items;
@@ -5873,6 +6611,8 @@ static void should_offer_the_menu_of_the_view_under_the_pointer()
 	assert_equal(true, offers(at({300, 100}), commands::menu_navigate), "the listing offers its own menu");
 	assert_equal(true, offers(at({600, 100}), commands::verbose_metadata),
 	             "the media pane offers the menu on what it shows, details without a picture");
+	assert_equal(true, offers(media_view_menu(), commands::view_other_screen),
+	             "and over a picture, showing it on another screen, where there is one");
 	assert_equal(true,
 	             offers(at({100, 100}), commands::options_sidebar) && offers(at({100, 100}), commands::tool_eject),
 	             "the sidebar offers its own commands, with the window's");
@@ -5916,9 +6656,9 @@ static void should_take_tab_round_the_window()
 	app->_status_bar->_controls = {status};
 
 	auto rating = 0;
-	const auto edit = ui::make_edit({}, "Old", [](const std::string&) {});
-	const auto one = ui::make_check_button(true, "One", true, [](bool) {}, 7);
-	const auto two = ui::make_check_button(false, "Two", true, [](bool) {}, 7);
+	const auto edit = ui::text_input("Old", [](const std::string&) {});
+	const auto one = ui::radio_button("One", true, [](bool) {}, 7);
+	const auto two = ui::radio_button("Two", false, [](bool) {}, 7);
 	const auto link = std::make_shared<link_element>("Link", [] {});
 	const auto stars = std::make_shared<rating_edit_control>(rating, nullptr);
 	const auto panel = std::make_shared<view_controls_host>(app->_state);
@@ -5942,8 +6682,7 @@ static void should_take_tab_round_the_window()
 
 	app->keyboard_to(stops[2]);
 	edit->on_text("New");
-	assert_equal(std::string("New"), edit->window_text(),
-	             "an edit is entered with its text selected, so typing replaces it");
+	assert_equal(std::string("New"), edit->text(), "an edit is entered with its text selected, so typing replaces it");
 
 	app->_show_bars = false;
 	assert_equal(5_z, app->keyboard_stops().size(), "full screen passes over the bars");
@@ -5995,9 +6734,9 @@ static void should_leave_a_focused_control_its_own_keys()
 	const auto command = std::make_shared<ui::command>();
 	command->invoke = [] {};
 	const auto toolbar = ui::make_toolbar({}, {command});
-	const auto button = ui::make_button("Go", [] {});
-	const auto check = ui::make_check_button(false, "Check", false, [](bool) {});
-	const auto edit = ui::make_edit({}, {}, [](const std::string&) {});
+	const auto button = ui::push_button("Go", [] {});
+	const auto check = ui::checkbox("Check", false, [](bool) {});
+	const auto edit = ui::text_input({}, [](const std::string&) {});
 	const platform::key_state none{};
 	platform::key_state control;
 	control.control = true;
@@ -6207,7 +6946,7 @@ static void should_invoke_link_commands_and_selection_shortcuts()
 
 	const auto click_link = [&app](const commands id, const std::string_view text)
 	{
-		const auto link = std::make_shared<link_element>(text, id);
+		const auto link = std::make_shared<link_element>(text, app->find_command(id));
 		link->bounds = recti(0, 0, 180, 24);
 		link->is_visible(true);
 		const pointi offset{20, 40};
@@ -6215,8 +6954,8 @@ static void should_invoke_link_commands_and_selection_shortcuts()
 		hit_test_context ctx{location, recti(0, 0, 200, 100)};
 		const auto controller = link->controller_from_location(app->_view_frame, location, offset, ctx);
 		assert_equal(true, controller != nullptr, "a command link can be clicked");
-		controller->on_mouse_left_button_down(location, {});
-		controller->on_mouse_left_button_up(location, {});
+		controller->on_pointer_down({.loc = location});
+		controller->on_pointer_up({.loc = location});
 	};
 
 	setting.sidebar.show_favorite_tags_only = true;
@@ -6389,7 +7128,7 @@ static void should_give_a_running_commodore_64_the_keyboard()
 	// Never started: the keys are handed to it all the same.
 	common_display_state_t common;
 	const auto display = std::make_shared<display_state_t>(app->_state._async, common);
-	display->_c64 = std::make_shared<c64_session>(core::file_path{}, std::vector<uint8_t>{});
+	display->_c64 = std::make_shared<lib64::host::session>(core::file_path{}, std::vector<uint8_t>{});
 	app->_state._display = display;
 	const core::scope_exit restore([&app] { app->_state._display.reset(); });
 
@@ -6405,11 +7144,149 @@ static void should_give_a_running_commodore_64_the_keyboard()
 	assert_equal(1, view->key_count, "once the machine has gone");
 }
 
+// A zoomed picture keeps the keys to itself but for those of its own zoom, full screen and the grades, whose group is
+// Diffractor's own (command_groups): each runs, and any other command's key is taken and runs nothing.
+static void should_give_a_zoomed_picture_the_keys_of_its_own_commands()
+{
+	const auto app = std::make_shared<app_frame>();
+	app->initialise_commands();
+	app->_state.view_mode(view_type::items);
+
+	std::map<commands, int> ran;
+	for (const auto id : {commands::rate_3, commands::view_zoom, commands::playback_volume_toggle, commands::tool_edit})
+	{
+		app->find_command(id)->invoke = [&ran, id]
+		{
+			++ran[id];
+		};
+	}
+
+	common_display_state_t common;
+	const auto display = std::make_shared<display_state_t>(app->_state._async, common);
+	display->_is_one = true;
+	display->_can_zoom = true;
+	display->zoom_layout({1000, 800}, {500, 400}, {0, 0});
+	display->zoom(true);
+	app->_state._display = display;
+	const core::scope_exit restore([&app] { app->_state._display.reset(); });
+	assert_equal(true, display->is_zoom_mode(), "the picture is zoomed");
+
+	assert_equal(true, app->key_down('3', {}) && app->key_down('Z', {}), "a grade's key and the zoom's are taken");
+	assert_equal(true, ran[commands::rate_3] == 1 && ran[commands::view_zoom] == 1, "and run their commands");
+	assert_equal(true, app->key_down(platform::keys::F7, {}) && app->key_down('E', {}), "the others' keys are taken");
+	assert_equal(0, ran[commands::playback_volume_toggle] + ran[commands::tool_edit], "and run nothing");
+
+	display->zoom(false);
+	assert_equal(false, display->is_zoom_mode(), "the picture fits again");
+	assert_equal(true, app->key_down(platform::keys::F7, {}), "where F7");
+	assert_equal(1, ran[commands::playback_volume_toggle], "runs its command again");
+}
+
+// docs/design.md#keyboard: , and . - the keys under < and > - jump back and on through what plays, and the scrubber's
+// bubble names them while they work. Text being typed keeps them, as a running Commodore 64 does, and with Shift they
+// are < and >, which jump nothing.
+static void should_jump_through_what_plays_with_comma_and_period()
+{
+	struct typing_view final : view_base
+	{
+		bool typing = false;
+
+		void activate(sizei) override {}
+		void deactivate() override {}
+		void refresh() override {}
+
+		bool key_down(const char32_t, const platform::key_state) override { return typing; }
+
+		ui::focus_mode focus_mode() const override
+		{
+			return typing ? ui::focus_mode::text_edit : ui::focus_mode::view;
+		}
+	};
+
+	const auto app = std::make_shared<app_frame>();
+	app->initialise_commands();
+	app->_state.view_mode(view_type::items);
+	const auto view = std::make_shared<typing_view>();
+	app->_view = view;
+	app->_view_has_focus = true;
+
+	std::map<commands, int> ran;
+	for (const auto id : {commands::playback_seek_back, commands::playback_seek_forward})
+	{
+		app->find_command(id)->invoke = [&ran, id]
+		{
+			++ran[id];
+		};
+	}
+
+	assert_equal(true, app->key_down(platform::keys::OEM_COMMA, {}) && app->key_down(platform::keys::OEM_PERIOD, {}),
+	             ", and . are taken");
+	assert_equal(true, ran[commands::playback_seek_back] == 1 && ran[commands::playback_seek_forward] == 1,
+	             ", jumps back and . on");
+
+	platform::key_state shift;
+	shift.shift = true;
+	app->key_down(platform::keys::OEM_PERIOD, shift);
+	assert_equal(1, ran[commands::playback_seek_forward], "> jumps nothing");
+
+	view->typing = true;
+	app->key_down(platform::keys::OEM_PERIOD, {});
+	assert_equal(1, ran[commands::playback_seek_forward], "text being typed keeps .");
+	view->typing = false;
+
+	common_display_state_t common;
+	const auto machine = std::make_shared<display_state_t>(app->_state._async, common);
+	machine->_c64 = std::make_shared<lib64::host::session>(core::file_path{}, std::vector<uint8_t>{});
+	app->_state._display = machine;
+	const core::scope_exit restore([&app] { app->_state._display.reset(); });
+	assert_equal(true, app->key_down(platform::keys::OEM_PERIOD, {}), "a running Commodore 64 takes .");
+	assert_equal(1, ran[commands::playback_seek_forward], "so it jumps nothing");
+	app->key_down(platform::keys::ESCAPE, {});
+
+	// A sound has no picture for the scrubber's bubble to wait for: it names the keys while they work.
+	const auto sound = std::make_shared<display_state_t>(app->_state._async, common);
+	sound->_is_one = true;
+	sound->_player_media_info.has_audio = true;
+	sound->_player_media_info.end = 60.0;
+	app->_state._display = sound;
+	std::shared_ptr<scrubber_element> scrubber;
+	make_media_transport(app->_state, sound)->visit_children([&scrubber](const view_element_ptr& e)
+	{
+		if (const auto found = std::dynamic_pointer_cast<scrubber_element>(e)) scrubber = found;
+	});
+	assert_equal(true, scrubber != nullptr, "the transport has its scrubber");
+	if (!scrubber) return;
+
+	ui::test::fake_measure_context mc;
+	scrubber->measure(mc, 600);
+	scrubber->layout(mc, {0, 0, 600, 20});
+	view_hover_element hover;
+	const auto hint = [&hover, &scrubber]
+	{
+		hover.clear();
+		scrubber->tooltip(hover, scrubber->calc_track_bounds({}).center(), {});
+		std::string text;
+		hover.elements->visit_children([&text](const view_element_ptr& child)
+		{
+			if (const auto found = std::dynamic_pointer_cast<action_element>(child)) text = found->text();
+		});
+		return text;
+	};
+	assert_equal(std::format("{} {}", tt.keyboard_accelerator_press,
+	                         platform::format_keyboard_accelerator(
+								 {{platform::keys::OEM_COMMA, 0}, {platform::keys::OEM_PERIOD, 0}})),
+	             hint(), "the scrubber's bubble names , and .");
+	app->find_command(commands::playback_seek_back)->enable = false;
+	assert_equal(std::string{}, hint(), "and not where they do not work");
+	assert_equal(true, hover.is_empty(), "where a sound's has nothing else to say");
+}
+
 // Two commands claiming one key means the second is unreachable, and nothing in the running app
-// reports it. Dispatch (app_frame::key_down) walks `_commands`, an UNORDERED map, and takes the
-// first match whose `enable` is set - so a collision is only safe while the two can never be
-// enabled at once, and is otherwise resolved arbitrarily. The pairs below qualify: browse_* is
-// enabled in the media and items views, edit_item_save_and_* only in the edit and locate views.
+// reports it. Dispatch (app_frame::key_down) offers the key to the commands in the order they are
+// declared and runs the first match whose `enable` is set - so a collision is only safe while the
+// two can never be enabled at once, and otherwise the later one is never reached. The pairs below
+// qualify: browse_* is enabled in the media and items views, edit_item_save_and_* only in the edit
+// and locate views.
 static void should_not_claim_one_key_for_two_commands()
 {
 	const auto table = default_keyboard_accelerators();
@@ -6451,6 +7328,8 @@ static void should_not_claim_one_key_for_two_commands()
 
 	assert_equal(true, bound(commands::refresh, platform::keys::F5, 0), "F5 refreshes");
 	assert_equal(true, bound(commands::view_fullscreen, platform::keys::F11, 0), "F11 is fullscreen");
+	assert_equal(true, bound(commands::view_other_screen, platform::keys::F11, platform::keyboard_accelerator_t::shift),
+	             "Shift+F11 shows the selection on another screen");
 	assert_equal(true, bound(commands::explore, platform::keys::F4, 0), "F4 opens Explore");
 	assert_equal(true, bound(commands::faces, platform::keys::F8, 0), "F8 opens Faces");
 	assert_equal(true, bound(commands::select_all, 'A', platform::keyboard_accelerator_t::control),
@@ -6584,16 +7463,16 @@ static void should_keep_the_items_controls_in_the_status_bar()
 	                 *std::next(totals) == bar_entry{commands::menu_group_toolbar},
 	             "the totals stand directly beside the grouping");
 
-	// The bar starts under the sidebar with one toolbar: the Options cog, beside the overview of the
-	// collection Options opens on; Tools, Playback options and Recent changes; then Open, labelled with what
-	// is selected, as a file browser's status bar says it. Commands alone, so the frame builds them as a single
-	// toolbar.
+	// The bar starts under the sidebar with one toolbar: Show on another screen, where there is another monitor;
+	// the Options cog, beside the overview of the collection Options opens on; Tools, Playback options and Recent
+	// changes; then Open, labelled with what is selected, as a file browser's status bar says it. Commands alone,
+	// so the frame builds them as a single toolbar.
 	const std::vector<bar_entry> leading = {
-		commands::options,          commands::menu_tools, commands::playback_menu, commands::menu_recent_changes,
-		commands::menu_open_status,
+		commands::view_other_screen, commands::options,          commands::menu_tools, commands::playback_menu,
+		commands::menu_recent_changes, commands::menu_open_status,
 	};
 	assert_equal(true, declared.bottom_leading == leading,
-	             "the status bar starts with Options, Tools, Playback, Recent changes, Open");
+	             "the status bar starts with Show on another screen, Options, Tools, Playback, Recent changes, Open");
 
 	for (const auto& entry : leading)
 	{
@@ -6757,7 +7636,7 @@ static void should_save_only_what_the_options_view_edits()
 	edited.collection.more_folders = R"(D:\Films)";
 	edited.collection.library_types = "films_tv\tD:\\Films";
 	edited.sidebar.show_world_map = !current.sidebar.show_world_map;
-	edited.search.title[2] = "Holidays";
+	edited.favorite_searches[2].title = "Holidays";
 	edited.favorite_tags = "beach family";
 	edited.jpeg_save_quality = 55;
 	edited.slideshow_delay = 1000;
@@ -6780,7 +7659,7 @@ static void should_save_only_what_the_options_view_edits()
 	assert_equal(R"(D:\Films)", current.collection.more_folders, "the collection's folders");
 	assert_equal("films_tv\tD:\\Films", current.collection.library_types, "and what they hold");
 	assert_equal(edited.sidebar.show_world_map, current.sidebar.show_world_map, "the sidebar");
-	assert_equal("Holidays", current.search.title[2], "a favourite search");
+	assert_equal("Holidays", current.favorite_searches[2].title, "a favourite search");
 	assert_equal("beach family", current.favorite_tags, "the favourite tags");
 	assert_equal(55, current.jpeg_save_quality, "a saving option");
 	assert_equal(settings_t::max_slideshow_delay, current.slideshow_delay, "a delay kept in range");
@@ -6789,6 +7668,48 @@ static void should_save_only_what_the_options_view_edits()
 	assert_equal(R"(C:\newer)", current.write_folder, "nor a task's folder");
 	assert_equal("newer", current.available_version, "nor what the app learnt while the page was open");
 	assert_equal("newer", current.copyright_notice, "nor what a metadata task remembers");
+}
+
+// Options keeps how far , and . jump, in range, and the screen Show on another screen uses - by its id, with the name
+// it had when chosen - and whether a line there names the picture.
+static void should_save_the_jump_and_the_other_screen_options_edits()
+{
+	settings_t edited;
+	settings_t current;
+	edited.seek_step = 1000;
+	edited.other_screen = "tv";
+	edited.other_screen_name = "LG TV";
+	edited.other_screen_captions = !current.other_screen_captions;
+	assert_equal(true, edited_options_differ(edited, current), "each is a change to save");
+
+	apply_edited_options(edited, current);
+	assert_equal(settings_t::max_seek_step, current.seek_step, "a jump kept in range");
+	assert_equal(true, current.other_screen == "tv" && current.other_screen_name == "LG TV",
+	             "the screen chosen, with its name");
+	assert_equal(edited.other_screen_captions, current.other_screen_captions, "and its captions");
+}
+
+// docs/design.md#another-screen: Options names each screen as it calls itself, numbered from the left where screens
+// share a name, and by its size where it gives none - left to right, as the screens stand.
+static void should_name_the_screens_options_offers()
+{
+	const std::vector<platform::monitor> all = {
+		{{0, 0, 2560, 1440}, {0, 0, 2560, 1400}, true, "middle", "DELL U2719D"},
+		{{-2560, 0, 0, 1440}, {-2560, 0, 0, 1400}, false, "left", "DELL U2719D"},
+		{{2560, 0, 4480, 1080}, {2560, 0, 4480, 1040}, false, "right", ""},
+		{{0, -2160, 3840, 0}, {0, -2160, 3840, 0}, false, "tv", "LG TV"},
+	};
+	const auto choices = screen_choices(all);
+	const auto offers = [&choices](const size_t i, const std::string_view id, const std::string_view name)
+	{
+		return i < choices.size() && choices[i].id == id && choices[i].name == name;
+	};
+
+	assert_equal(4_z, choices.size(), "every screen is offered");
+	assert_equal(true, offers(0, "left", "DELL U2719D (1)"), "screens of one name are numbered from the left");
+	assert_equal(true, offers(1, "tv", "LG TV"), "one of a name its own is named alone");
+	assert_equal(true, offers(2, "middle", "DELL U2719D (2)"), "the leftmost first, the higher of two in line");
+	assert_equal(true, offers(3, "right", prop::format_dimensions({1920, 1080})), "one with no name by its size");
 }
 
 // The page pauses what is playing while it shows, as the dialogs it replaced did, and resumes it however it is
@@ -6934,7 +7855,7 @@ static void should_ask_before_leaving_options_with_changes()
 	auto after = before;
 	after.item_scale = before.item_scale + 1;
 	assert_equal(false, edited_options_differ(before, after), "a setting the page does not edit is no change");
-	after.search.title[3] = "Holidays";
+	after.favorite_searches[3].title = "Holidays";
 	assert_equal(true, edited_options_differ(before, after), "a favourite search is one");
 	after = before;
 	after.collection.library_types = "films_tv\tD:\\Films";
@@ -6976,47 +7897,54 @@ static void should_offer_library_types_for_collection_folders()
 	}
 }
 
-// The bars right-align their parts and give what is left to the title or the status. Short of room,
-// a bar gives up what is optional, then narrows what can narrow, and then drops whole parts from the
-// leading end - the trailing end, where the commands are, is the last to go, and the last part
-// standing is clipped rather than lost.
-static void should_arrange_a_bar_from_its_trailing_end()
+// Options takes each collection folder with or without its subfolders and saves the choice with the collection - for
+// a folder still in it alone, so one taken out and put back takes its subfolders again rather than a choice unseen.
+static void should_save_whether_a_collection_folder_takes_its_subfolders()
 {
-	constexpr recti bounds(10, 0, 410, 40);
-	constexpr auto gap = 4;
-	const std::vector<bar_slot> slots = {
-		{{100, 20}, 0, true}, // optional, like the thumbnail size
-		{{150, 30}, 80},      // narrows, like the filter box
-		{{120, 36}},          // fixed, like a toolbar
+	null_state_strategy ss;
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	view_state state(ss, as, index, make_test_player());
+
+	const auto saved_settings = setting;
+	const core::scope_exit restore([saved_settings] { setting = saved_settings; });
+
+	const auto windows = core::windows_path_semantics;
+	const auto photos = core::folder_path(windows ? R"(D:\Photos)" : "/data/photos");
+	const auto scans = core::folder_path(windows ? R"(D:\Scans)" : "/data/scans");
+	const auto gone = core::folder_path(windows ? R"(D:\Gone)" : "/data/gone");
+	setting.collection = {};
+	setting.collection.more_folders = std::format("{}\n{}", photos.text(), scans.text());
+	// Quoted, as a value saved before the list was written a line at a time is.
+	setting.collection.without_subfolders = std::format("\"{}\"\n{}", scans.text(), gone.text());
+
+	const auto options = std::make_shared<options_view>(state, nullptr, options_view_actions{});
+	options->open(options_section::top);
+	assert_equal(false, options->has_changes(), "a choice kept for a folder gone from the collection is no change");
+
+	const auto choice = [&options](const core::folder_path folder)
+	{
+		const auto& listed = options->editing()->folders;
+		const auto found = std::ranges::find_if(listed, [folder](const auto& c) { return c->folder == folder; });
+		if (found == listed.end()) throw test_assert_exception(std::format("{} is not listed", folder.text()));
+		return *found;
 	};
 
-	const auto roomy = arrange_bar(bounds, slots, gap);
-	assert_equal(true, roomy.slots[2] == recti(290, 2, 410, 38), "the last slot ends the bar, centred in it");
-	assert_equal(true, roomy.slots[1] == recti(136, 5, 286, 35), "the one before it sits a gap to its left");
-	assert_equal(true, roomy.slots[0] == recti(32, 10, 132, 30), "and so on, in declared order");
-	assert_equal(true, roomy.remainder == recti(10, 0, 28, 40), "the leading end keeps what is left");
+	assert_equal(true, choice(photos)->subfolders, "a folder takes its subfolders unless set not to");
+	assert_equal(false, choice(scans)->subfolders, "and one set not to shows so");
 
-	const auto tight = arrange_bar(recti(10, 0, 310, 40), slots, gap);
-	assert_equal(true, tight.slots[0].is_empty(), "an optional slot is the first given up");
-	assert_equal(150, tight.slots[1].width(), "while the others still fit at their size");
-	assert_equal(true, tight.slots[2] == recti(190, 2, 310, 38), "and the trailing slot has not moved");
+	choice(photos)->subfolders = false;
+	assert_equal(true, options->has_changes(), "taking a folder without its subfolders is a change");
+	options->save();
+	assert_equal(std::format("{}\n{}", photos.text(), scans.text()), setting.collection.without_subfolders,
+	             "the folders in the collection are saved without their subfolders, the one gone from it not at all");
 
-	const auto tighter = arrange_bar(recti(10, 0, 220, 40), slots, gap);
-	assert_equal(true, tighter.slots[0].is_empty(), "the optional slot stays given up");
-	assert_equal(86, tighter.slots[1].width(), "a narrowing slot gives up width next");
-	assert_equal(120, tighter.slots[2].width(), "before the trailing slot loses any");
-	assert_equal(0, tighter.remainder.width(), "nothing is left for the status");
-
-	const auto cramped = arrange_bar(recti(10, 0, 150, 40), slots, gap);
-	assert_equal(true, cramped.slots[1].is_empty(), "past its minimum a leading slot goes whole");
-	assert_equal(true, cramped.slots[2] == recti(30, 2, 150, 38), "so the trailing slot still fits whole");
-
-	const auto clipped = arrange_bar(recti(10, 0, 70, 40), slots, gap);
-	assert_equal(60, clipped.slots[2].width(), "a lone slot wider than the bar is cut to the bar");
-	assert_equal(true, clipped.slots[2].right == 70, "from its leading end");
-
-	const auto empty = arrange_bar(bounds, {}, gap);
-	assert_equal(true, empty.remainder == bounds, "a bar with nothing declared is all remainder");
+	options->open(options_section::top);
+	options->editing()->more_folders = std::string(photos.text());
+	options->save();
+	assert_equal(std::string(photos.text()), setting.collection.without_subfolders,
+	             "a folder taken out of the collection keeps no choice");
 }
 
 // A run of a view's own commands short of room gives way from its leading end into a More menu, so the command
@@ -7060,41 +7988,12 @@ static void should_keep_a_short_status_bar_s_last_command()
 	assert_equal(true, app->_bar_overflow.empty(), "given the room again, nothing is left over");
 }
 
-// The status bar starts from both ends. What a view starts it with is arranged from the leading end,
-// in the room its trailing controls leave, by the same rules mirrored: short of room, the part
-// furthest from the end it starts from goes first. A part with nothing to show takes no room, not
-// even the gap beside it.
-static void should_arrange_a_bar_from_its_leading_end()
-{
-	constexpr recti bounds(10, 0, 410, 40);
-	constexpr auto gap = 4;
-	const std::vector<bar_slot> slots = {
-		{{120, 36}}, // a toolbar, like the one Items starts its status bar with
-		{{0, 0}},    // nothing to show
-		{{150, 30}}, // text, like the totals
-	};
-
-	const auto roomy = arrange_bar(bounds, slots, gap, bar_alignment::leading);
-	assert_equal(true, roomy.slots[0] == recti(10, 2, 130, 38), "the first slot starts the bar, centred in it");
-	assert_equal(true, roomy.slots[1].is_empty(), "a slot with nothing to show is not placed");
-	assert_equal(true, roomy.slots[2] == recti(134, 5, 284, 35), "so the next sits one gap after the first");
-	assert_equal(true, roomy.remainder == recti(288, 0, 410, 40), "and the trailing end keeps what is left");
-
-	const auto cramped = arrange_bar(recti(10, 0, 200, 40), slots, gap, bar_alignment::leading);
-	assert_equal(true, cramped.slots[2].is_empty(), "short of room the slot furthest from the start goes");
-	assert_equal(true, cramped.slots[0] == recti(10, 2, 130, 38), "while the first keeps its place");
-
-	const auto trailing = arrange_bar(bounds, slots, gap);
-	assert_equal(true, trailing.slots[1].is_empty(), "nor is one at the trailing end");
-	assert_equal(true, trailing.slots[0] == recti(136, 2, 256, 38), "which leaves no gap for it either");
-}
-
 // design.md "Navigation and search" specifies the address box as an editing session with a
 // committed address, a typed draft and a previewed completion. The two-stage Escape is the part a
 // user notices: losing it either throws away what they typed or traps them in the popup.
 static void should_run_an_address_editing_session()
 {
-	search_edit_session session;
+	ui::completion_session session;
 	session.begin("c:\\photos");
 
 	assert_equal("c:\\photos", session.original_text(), "focusing snapshots the committed address");
@@ -7107,7 +8006,7 @@ static void should_run_an_address_editing_session()
 	assert_equal("c:\\photos", session.original_text(), "typing does not disturb the committed address");
 
 	// Up and Down preview a completion without changing the draft.
-	session.preview("beach");
+	session.preview();
 	assert_equal(true, session.is_previewing(), "a highlighted completion is previewing");
 	assert_equal("bea", session.typed_text(), "previewing leaves the draft alone");
 
@@ -7139,10 +8038,10 @@ static void should_run_an_address_editing_session()
 // refreshes completions, keeps the popup open, and retains address focus."
 static void should_accept_a_completion_without_running_it()
 {
-	search_edit_session session;
+	ui::completion_session session;
 	session.begin("c:\\photos");
 	session.typed("bea");
-	session.preview("beach");
+	session.preview();
 
 	const auto accepted = session.accept(true, "beach ");
 	assert_equal(true, accepted.handled, "tab with a highlighted completion is handled");
@@ -7155,11 +8054,11 @@ static void should_accept_a_completion_without_running_it()
 	assert_equal("beach ", session.typed_text(), "the accepted completion becomes the draft");
 	assert_equal(false, session.is_previewing(), "accepting ends the preview");
 
-	session.preview("beach huts");
+	session.preview();
 	assert_equal("beach ", session.escape().edit_text, "escape after tab returns to the accepted draft");
 
 	// With nothing highlighted, Tab is not ours to handle - it must fall through to focus traversal.
-	search_edit_session untouched;
+	ui::completion_session untouched;
 	untouched.begin("c:\\photos");
 	const auto ignored = untouched.accept(false, {});
 	assert_equal(false, ignored.handled, "tab without a completion is not handled");
@@ -7171,10 +8070,10 @@ static void should_accept_a_completion_without_running_it()
 // it for the address. The draft the user actually typed has to come back with them.
 static void should_restore_the_draft_when_a_previewing_session_ends()
 {
-	search_edit_session session;
+	ui::completion_session session;
 	session.begin("c:\\photos");
 	session.typed("bea");
-	session.preview("beach huts");
+	session.preview();
 
 	const auto ended = session.end();
 	assert_equal(true, ended.set_edit_text, "ending while previewing puts the box back");
@@ -7182,16 +8081,16 @@ static void should_restore_the_draft_when_a_previewing_session_ends()
 	assert_equal(false, session.is_previewing(), "the preview is over");
 
 	// Nothing to undo when no preview was showing: the box already holds what the user typed.
-	search_edit_session typed_only;
+	ui::completion_session typed_only;
 	typed_only.begin("c:\\photos");
 	typed_only.typed("bea");
 	assert_equal(false, typed_only.end().set_edit_text, "ending without a preview leaves the box alone");
 
 	// And accepting a completion makes it the draft, so ending after that keeps it.
-	search_edit_session accepted;
+	ui::completion_session accepted;
 	accepted.begin("c:\\photos");
 	accepted.typed("bea");
-	accepted.preview("beach");
+	accepted.preview();
 	accepted.accept(true, "beach ");
 	assert_equal(false, accepted.end().set_edit_text, "an accepted completion is the draft and stays");
 }
@@ -7200,7 +8099,7 @@ static void should_restore_the_draft_when_a_previewing_session_ends()
 // the visible address."
 static void should_commit_the_highlighted_completion_or_the_visible_address()
 {
-	search_edit_session session;
+	ui::completion_session session;
 	session.begin("c:\\photos");
 	session.typed("bea");
 
@@ -7209,7 +8108,7 @@ static void should_commit_the_highlighted_completion_or_the_visible_address()
 	             "enter commits the visible address when nothing is highlighted");
 
 	// A preview shows in the address box, so committing with no selection still runs what is visible.
-	session.preview("beach");
+	session.preview();
 	assert_equal("beach", session.commit(false, {}, "beach"), "enter runs the address the user can see");
 }
 
@@ -7339,12 +8238,10 @@ static void should_hold_a_slideshow_while_a_menu_is_open()
 {
 	browsing_fixture fixture;
 	auto& s = fixture.state;
-	const auto active = ui::command_active.load();
 	const auto repeat = setting.repeat;
-	const core::scope_exit restore([&s, active, repeat]
+	const core::scope_exit restore([&s, repeat]
 	{
 		s.stop();
-		ui::command_active = active;
 		setting.repeat = repeat;
 	});
 	setting.repeat = repeat_mode::repeat_none;
@@ -7370,14 +8267,59 @@ static void should_hold_a_slideshow_while_a_menu_is_open()
 	assert_equal(true, display && display->is_slideshow(), "the slideshow runs");
 
 	display->_next_photo_tick = 1'000'000;
-	ui::command_active = 1;
-	s.tick(fixture.view, core::now());
-	assert_equal(true, s.focus_item() == first, "the photo waits while a menu is open");
-	assert_equal(true, display->is_slideshow(), "and the slideshow goes on");
+	{
+		const ui::menu_scope menu;
+		s.tick(fixture.view, core::now());
+		assert_equal(true, s.focus_item() == first, "the photo waits while a menu is open");
+		assert_equal(true, display->is_slideshow(), "and the slideshow goes on");
+	}
 
-	ui::command_active = 0;
 	s.tick(fixture.view, core::now());
 	assert_equal(true, s.focus_item() != nullptr && s.focus_item() != first, "it moves on once the menu has gone");
+}
+
+// docs/design.md#selection-and-viewing: only Items and Fullscreen show what plays, so another view opening - Explore,
+// which Back can return to, among them - stops a slideshow and pauses what plays rather than leaving it going on
+// behind it.
+static void should_stop_a_slideshow_when_a_view_that_hides_it_opens()
+{
+	browsing_fixture fixture;
+	auto& s = fixture.state;
+	const auto repeat = setting.repeat;
+	const core::scope_exit restore([&s, repeat]
+	{
+		s.stop();
+		setting.repeat = repeat;
+	});
+	setting.repeat = repeat_mode::repeat_none;
+
+	s.filter().add_group(file_group::photo);
+	s.update_item_groups();
+	df::item_element_ptr first;
+	for (const auto& group : s.groups())
+	{
+		for (const auto& item : group->items())
+		{
+			if (!first && !item->is_folder() && item->file_type()->has_trait(file_traits::bitmap)) first = item;
+		}
+	}
+	assert_equal(true, first != nullptr, "the fixture shows a photo");
+	s.select(fixture.view, first, false, false, false);
+	s.update_selection();
+	s.toggle_slideshow(fixture.view);
+	const auto display = s.display_state();
+	assert_equal(true, display && display->is_slideshow(), "the slideshow runs");
+	if (!display) return;
+
+	s.view_mode(view_type::media);
+	assert_equal(true, display->is_slideshow(), "Fullscreen shows it, so it goes on");
+
+	s.view_mode(view_type::explore);
+	assert_equal(false, display->is_slideshow(), "Explore hides it, so it stops");
+
+	display->_next_photo_tick = 1'000'000;
+	s.tick(fixture.view, core::now());
+	assert_equal(true, s.focus_item() == first, "and goes no further");
 }
 
 // index_state::auto_complete_words asserts it is not on the UI thread, because the real app reads
@@ -7518,6 +8460,66 @@ static void should_offer_recent_searches_for_an_empty_address()
 	{
 		assert_equal(true, !r->edit_text().empty(), "an empty address offers no blank completion");
 	}
+}
+
+// docs/design.md#navigation-and-search: typing the start of an occasion's name - a word, two words, a word after
+// another term, or the value after a date scope - offers the occasion as a date term, saying what it covers.
+static void should_offer_the_occasion_a_word_begins()
+{
+	null_state_strategy ss;
+	deferred_async_strategy as;
+	location_cache locations;
+	index_state index(as, locations);
+	view_state s(ss, as, index, make_test_player());
+	s.view_mode(view_type::items);
+
+	const auto completes = make_search_auto_complete(s, [](const std::string&) {});
+	completes->initialise([](const ui::auto_complete_results&) {});
+
+	ui::auto_complete_results results;
+
+	const auto run = [&](const std::string& query)
+	{
+		results.clear();
+		completes->search(query, [&results](const ui::auto_complete_results& r) { results = r; });
+		run_completion_worker(as);
+		as.drain_ui();
+	};
+
+	const auto row = [&results](const std::string_view text) -> std::shared_ptr<text_match>
+	{
+		for (const auto& r : results)
+		{
+			if (core::icmp(r->edit_text(), text) == 0) return std::dynamic_pointer_cast<text_match>(r);
+		}
+
+		return {};
+	};
+
+	const auto original = std::string(tt.query_original.sv());
+
+	run("chri");
+	const auto christmas = row(original + ":christmas");
+	assert_equal(true, christmas != nullptr, "the start of an occasion's name offers it");
+	assert_equal(std::format("Christmas \u00b7 {}", tt.occasion_christmas_days.sv()),
+	             christmas ? christmas->label : std::string{}, "saying what it covers");
+	assert_equal(true, row(original + ":\"christmas eve\"") != nullptr, "as it does every occasion it begins");
+
+	run("new ye");
+	assert_equal(true, row(original + ":\"new year\"") != nullptr, "a name of two words, as it is typed");
+
+	run("#beach chri");
+	assert_equal(true, row("#beach " + original + ":christmas") != nullptr, "after another term, beside it");
+
+	run("taken:eas");
+	assert_equal(true, row("taken:easter") != nullptr, "the value of a date scope");
+
+	run("c:chri");
+	assert_equal(true, row("c:christmas") == nullptr, "one letter before a colon is a drive's, not a date scope");
+
+	run("beach");
+	assert_equal(false, std::ranges::any_of(results, [&original](const ui::auto_complete_match_ptr& r)
+	{ return core::starts(r->edit_text(), original + ":"); }), "a word that begins no occasion's name offers none");
 }
 
 // Completions are computed off the UI thread while the user keeps typing. design.md requires the
@@ -7724,7 +8726,7 @@ static void should_deliver_address_portraits_without_replacing_the_prediction()
 	as.drain_ui();
 
 	int repaints = 0;
-	const auto completes = make_search_auto_complete(state, [](std::string) {}, [&] { ++repaints; });
+	const auto completes = make_search_auto_complete(state, [](const std::string&) {}, [&] { ++repaints; });
 	const auto run = [&]
 	{
 		std::shared_ptr<text_match> row;
@@ -7754,15 +8756,16 @@ static void should_deliver_address_portraits_without_replacing_the_prediction()
 
 static void should_gate_application_alpha_effects()
 {
-	const auto restore_animations = render::animations_enabled;
-	const auto restore_step = ui::animation_step_factor;
+	const auto restore_animations = render::animations_enabled();
+	const auto restore_step = ui::animation_step();
 	const core::scope_exit restore_scope([restore_animations, restore_step]
 	{
-		render::animations_enabled = restore_animations;
-		ui::animation_step_factor = restore_step;
+		render::enable_animations(restore_animations);
+		// The frame length that closes that fraction of a fade.
+		ui::step_animations(-std::log(1.0 - restore_step) / ui::alpha_fade_rate);
 	});
 
-	render::animations_enabled = false;
+	render::enable_animations(false);
 	assert_equal(0.65f, command_progress_alpha(true, 0, 0), "disabled indeterminate progress is stable");
 	assert_equal(0.65f, command_progress_alpha(true, 0, 600), "disabled progress ignores time");
 	assert_equal(false, command_progress_needs_animation(true, 0), "disabled progress requests no cadence");
@@ -7772,8 +8775,9 @@ static void should_gate_application_alpha_effects()
 	assert_equal(true, ui::step_color_alpha(logo, logo_target), "disabled logo step changes once");
 	assert_equal(0.0f, logo.a, "disabled logo step snaps to target alpha");
 
-	render::animations_enabled = true;
-	ui::animation_step_factor = 0.5f;
+	render::enable_animations(true);
+	// A frame that closes half of what is left of a fade.
+	ui::step_animations(std::log(2.0) / ui::alpha_fade_rate);
 	assert_equal(true, command_progress_needs_animation(true, 0), "enabled progress requests cadence");
 	assert_equal(true, command_progress_alpha(true, 0, 0) != command_progress_alpha(true, 0, 300),
 	             "enabled progress still pulses");
@@ -7785,20 +8789,20 @@ static void should_gate_application_alpha_effects()
 
 static void should_snap_app_logo_hover_when_animations_are_disabled()
 {
-	const auto restore_animations = render::animations_enabled;
-	const core::scope_exit restore_scope([restore_animations] { render::animations_enabled = restore_animations; });
+	const auto restore_animations = render::animations_enabled();
+	const core::scope_exit restore_scope([restore_animations] { render::enable_animations(restore_animations); });
 
 	browsing_fixture f;
 	app_logo_element logo(f.state);
 
-	render::animations_enabled = false;
+	render::enable_animations(false);
 	assert_equal(true, logo.hover(true), "hover enters");
 	assert_equal(true, logo.step_background_if_animations_disabled(), "disabled hover snaps background");
-	assert_equal(true, logo._bg_color.a > 0.0f, "hover highlight is visible immediately");
+	assert_equal(true, logo.background_color.a > 0.0f, "hover highlight is visible immediately");
 
 	assert_equal(true, logo.hover(false), "hover exits");
 	assert_equal(true, logo.step_background_if_animations_disabled(), "disabled leave snaps background");
-	assert_equal(0.0f, logo._bg_color.a, "hover highlight is hidden immediately");
+	assert_equal(0.0f, logo.background_color.a, "hover highlight is hidden immediately");
 }
 
 // Faded, the logo's plasma keeps drifting at an eighth of its busy speed and is redrawn only when that
@@ -7834,16 +8838,16 @@ static void should_keep_the_idle_logo_drifting_slowly()
 
 static void should_skip_stable_progress_repaints_when_animations_are_disabled()
 {
-	const auto restore_animations = render::animations_enabled;
-	const core::scope_exit restore_scope([restore_animations] { render::animations_enabled = restore_animations; });
+	const auto restore_animations = render::animations_enabled();
+	const core::scope_exit restore_scope([restore_animations] { render::enable_animations(restore_animations); });
 
-	render::animations_enabled = false;
+	render::enable_animations(false);
 	assert_equal(false, status_repaints(true, 0, false).status_bar,
 	             "stable disabled progress does not repaint the status bar");
 	assert_equal(false, status_repaints(true, 0, false).view, "nor the view");
 	assert_equal(true, status_repaints(true, 0, true).view, "debug overlays keep their live repaint");
 
-	render::animations_enabled = true;
+	render::enable_animations(true);
 	assert_equal(true, status_repaints(true, 0, false).status_bar, "enabled indeterminate progress still pulses");
 	assert_equal(false, status_repaints(true, 0, false).view, "in the status bar, not over the view");
 	assert_equal(false, status_repaints(true, 12, false).status_bar, "counted progress repaints only as it counts");
@@ -8057,6 +9061,217 @@ static void should_hand_the_last_ui_owned_reference_back_to_the_ui_thread()
 	assert_equal(true, released_on_ui, "and the destructor runs on the UI thread");
 }
 
+// The Christmas favourite a new profile starts with.
+static std::string default_christmas_search()
+{
+	const settings_t defaults;
+	const auto found = std::ranges::find(defaults.favorite_searches, "Christmas"s, &favorite_search::title);
+	return found == defaults.favorite_searches.end() ? std::string{} : found->path;
+}
+
+// Issues #67 and #109 - the ten slots favourites were kept in become a list, in order. An unused slot is left out and
+// one without a title is kept as it was, still showing nothing; the built-in Christmas favourite is corrected while it
+// is exactly the old default, and left alone once its search or its name was changed.
+static void should_migrate_the_ten_favourite_slots_in_order()
+{
+	const auto christmas = default_christmas_search();
+	assert_equal(false, christmas.empty(), "a new profile has a Christmas favourite");
+
+	std::vector<favorite_search> slots(10);
+	slots[0] = {"Last 7 days", "age: 7"};
+	slots[1] = {"Christmas", "created: dec.25"};
+	slots[3] = {"", "tag:untitled"};
+	slots[4] = {"Holidays", ""};
+	slots[6] = {"Christmas", "created: dec.25 tag:family"};
+	slots[9] = {"Christmas Day", "created: dec.25"};
+
+	const std::vector<favorite_search> expected = {
+		{"Last 7 days", "age: 7"},
+		{"Christmas", christmas},
+		{"", "tag:untitled"},
+		{"Holidays", ""},
+		{"Christmas", "created: dec.25 tag:family"},
+		{"Christmas Day", "created: dec.25"},
+	};
+
+	const auto list = favorites_from_slots(slots);
+	assert_equal(expected.size(), list.size(), "every slot in use, and no unused one");
+
+	for (size_t i = 0; i < std::min(expected.size(), list.size()); ++i)
+	{
+		assert_equal(expected[i].title, list[i].title, "in the slots' order");
+		assert_equal(expected[i].path, list[i].path, "each search as it was, but the untouched Christmas");
+		assert_equal(false, list[i].heading, "a slot was never a heading");
+	}
+}
+
+// Favourites are stored as a list and read back as they were written - more than ten, with their headings - while the
+// slots an earlier build reads hold the first ten, headings left out. The slots become the list once: the old
+// Christmas search typed in later is the user's own.
+static void should_keep_favourite_searches_across_a_restart()
+{
+	temp_files temps;
+	const auto folder = temps.next_folder("favourite-searches");
+	const core::scope_exit restore([profile = command_line.profile_folder]
+	{ use_profile_folder(core::folder_path(profile)); });
+	use_profile_folder(folder);
+
+	{
+		// As an earlier build wrote them: all ten slots, used or not.
+		const auto store = platform::settings();
+		for (auto i = 0; i < 10; ++i)
+		{
+			store->write("favorite_search", std::format("title{}", i), i == 0 ? "Christmas"s : std::string{});
+			store->write("favorite_search", std::format("path{}", i),
+			             i == 0 ? "created: dec.25"s : i == 1 ? "tag:untitled"s : std::string{});
+		}
+	}
+
+	settings_t migrated;
+	migrated.read();
+	const std::vector<favorite_search> expected = {{"Christmas", default_christmas_search()}, {"", "tag:untitled"}};
+	assert_equal(true, migrated.favorite_searches == expected,
+	             "a profile from before the list keeps its favourites, the untouched Christmas one corrected");
+
+	migrated.favorite_searches.push_back({"Trips", {}, true});
+	for (auto i = 0; i < 12; ++i)
+		migrated.favorite_searches.push_back({std::format("Trip {}", i), std::format("tag:trip{}", i)});
+	migrated.favorite_searches.front().path = "created: dec.25";
+	migrated.write();
+
+	settings_t restarted;
+	restarted.read();
+	assert_equal(true, restarted.favorite_searches == migrated.favorite_searches,
+	             "more than ten favourites and their headings come back as they were written");
+	assert_equal("created: dec.25"s, restarted.favorite_searches.front().path,
+	             "the old Christmas search typed in later stays the user's");
+
+	const auto store = platform::settings();
+	std::string title;
+	store->read("favorite_search", "title2", title);
+	assert_equal("Trip 0"s, title, "an earlier build's slots leave the heading out");
+	store->read("favorite_search", "title9", title);
+	assert_equal("Trip 7"s, title, "and stop at the tenth favourite");
+}
+
+// Options edits the favourites a line each: [Title](search or folder), or # and a heading. What it writes reads back
+// as it was - a favourite without a title or a search too, and a title with brackets of its own - and a line typed
+// another way is a favourite named after its search: #holiday searches a tag, where # and a space start a heading.
+static void should_edit_favourite_searches_a_line_each()
+{
+	const std::vector<favorite_search> favorites = {
+		{"Last 7 days", "age: 7"},
+		{"Trips", {}, true},
+		{"", "tag:untitled"},
+		{"Holidays", ""},
+		{"Rome [2019]", "(loc:rome or loc:ostia) 2019"},
+		{{}, {}, true},
+	};
+
+	const auto text = format_favorite_searches(favorites);
+	assert_equal("[Last 7 days](age: 7)\n# Trips\n[](tag:untitled)\n[Holidays]()\n"
+	             "[Rome [2019]]((loc:rome or loc:ostia) 2019)\n#"s,
+	             text, "a line each");
+	assert_equal(true, parse_favorite_searches(text) == favorites, "and read back as written");
+
+	const auto typed = parse_favorite_searches("  tag:holiday  \r\n\r\n#holiday\n## Folders\n[Desktop](D:\\Desktop)");
+	const std::vector<favorite_search> expected = {
+		{"tag:holiday", "tag:holiday"},
+		{"#holiday", "#holiday"},
+		{"Folders", {}, true},
+		{"Desktop", "D:\\Desktop"},
+	};
+	assert_equal(expected.size(), typed.size(), "blank lines are left out");
+	assert_equal(true, typed == expected, "a search alone is named after itself, and a tag's # is no heading");
+}
+
+// Issues #67, #109 and #91 - more favourites than the ten slots held, in groups under headings. A heading is no row:
+// nothing to count, open or star. Duplicates, no favourite, is ruled off from the last group a heading started.
+static void should_list_favourite_searches_under_their_headings()
+{
+	null_state_strategy ss;
+	null_async_strategy as;
+	location_cache locations;
+	index_state index(as, locations);
+	view_state s(ss, as, index, make_test_player());
+
+	search_item_factory::sidebar_config_snapshot config;
+	config.favorite_searches = {{"Recent", {}, true}, {"Last 7 days", "age: 7"}, {"Trips", {}, true}};
+	for (auto i = 0; i < 12; ++i)
+		config.favorite_searches.push_back({std::format("Trip {}", i), std::format("tag:trip{}", i)});
+	config.favorite_searches.push_back({"", "tag:untitled"});
+	config.favorite_searches.push_back({"Holidays", ""});
+
+	constexpr search_item_factory factory;
+	const auto favorites = factory.create_search_items(s, {}, config);
+	const auto& shown = favorites.elements;
+
+	assert_equal(14_z, favorites.rows.size(), "a row for each favourite with a title and a search, past ten, and one more");
+	assert_equal("@duplicates"s, favorites.rows.back()->key, "Duplicates follows them");
+	assert_equal(false,
+	             std::ranges::any_of(favorites.rows, [](const search_item_ptr& row) { return row->key == "s:tag:untitled"; }),
+	             "a favourite without a title shows nothing, as it never did");
+
+	const auto heading = [](const view_element_ptr& e) { return std::dynamic_pointer_cast<sidebar_heading_element>(e); };
+	assert_equal(17_z, shown.size(), "the rows, two headings and a rule");
+	assert_equal(true, heading(shown[0]) && heading(shown[0])->title() == "Recent", "a heading leads its group");
+	assert_equal(true, shown[1] == favorites.rows[0], "its favourite follows it");
+	assert_equal(true, heading(shown[2]) && heading(shown[2])->title() == "Trips", "then the next group's heading");
+	assert_equal(true, shown[3] == favorites.rows[1], "and that group's favourites");
+	assert_equal(true, std::dynamic_pointer_cast<divider_element>(shown[shown.size() - 2]) != nullptr,
+	             "a rule keeps Duplicates out of the last group");
+	assert_equal(true, shown.back() == favorites.rows.back(), "Duplicates ends the favourites");
+	assert_equal(false, shown[0]->can_invoke(), "a heading opens nothing, so the keyboard passes over it");
+
+	config.favorite_searches = {{"Last 7 days", "age: 7"}};
+	assert_equal(2_z, factory.create_search_items(s, {}, config).elements.size(),
+	             "without a heading Duplicates follows the favourites as it always has");
+}
+
+// The Christmas favourite lists the photographs taken over Christmas - the Eve, the day and Boxing Day - in any year,
+// and not a file made on Christmas Day of a photograph taken another day, which its old search found.
+static void should_list_christmas_photos_from_the_christmas_favourite()
+{
+	const auto christmas = default_christmas_search();
+
+	prop_test().date(2019, 12, 24).is_match(christmas);
+	prop_test().date(1998, 12, 25).is_match(christmas);
+	prop_test().date(2025, 12, 26).is_match(christmas);
+	prop_test().date(2019, 12, 23).is_not_match(christmas);
+	prop_test().date(2019, 12, 27).is_not_match(christmas);
+	prop_test().date(2019, 11, 25).is_not_match(christmas);
+	prop_test().file_created_date(2020, 12, 25).date(2020, 7, 4).is_not_match(christmas).is_match("created: dec.25");
+	// Taken when the file says it was made, when nothing says when it was taken.
+	prop_test().file_created_date(2020, 12, 25).is_match(christmas);
+}
+
+// Options edits the favourites a line each. Opened, the page holds no change; Save stores the favourites typed.
+static void should_edit_the_sidebar_in_options()
+{
+	null_state_strategy ss;
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	view_state state(ss, as, index, make_test_player());
+
+	const auto saved_settings = setting;
+	const core::scope_exit restore([saved_settings] { setting = saved_settings; });
+	setting.favorite_searches = {{"Last 7 days", "age: 7"}, {"", "tag:untitled"}, {"Holidays", ""}};
+
+	const auto options = std::make_shared<options_view>(state, nullptr, options_view_actions{});
+	options->open(options_section::sidebar);
+	auto& edit = *options->editing();
+	assert_equal(false, options->has_changes(), "the favourites read back as they were, those without a title too");
+
+	edit.favorite_searches += "\n# Trips\n[Rome](loc:rome)";
+	assert_equal(true, options->has_changes(), "a favourite is a change");
+	options->save();
+
+	const std::vector<favorite_search> expected = {
+		{"Last 7 days", "age: 7"}, {"", "tag:untitled"}, {"Holidays", ""}, {"Trips", {}, true}, {"Rome", "loc:rome"}};
+	assert_equal(true, setting.favorite_searches == expected, "with the heading and the favourite typed after it");
+}
+
 static void should_keep_sidebar_rebuild_packets_current()
 {
 	null_state_strategy ss;
@@ -8067,23 +9282,21 @@ static void should_keep_sidebar_rebuild_packets_current()
 
 	const auto restore = core::scope_exit([]
 	{
-		setting.search = {};
+		setting.favorite_searches = {};
 		setting.sidebar = {};
 		setting.favorite_tags.clear();
 	});
 
 	search_item_factory::sidebar_config_snapshot config;
-	config.search.title[0] = "Snapshot search";
-	config.search.path[0] = "tag:snapshot";
+	config.favorite_searches = {{"Snapshot search", "tag:snapshot"}};
 	config.sidebar.show_favorite_searches = true;
 	config.favorite_tags = "snapshot";
 
-	setting.search.title[0] = "Live search";
-	setting.search.path[0] = "tag:live";
+	setting.favorite_searches = {{"Live search", "tag:live"}};
 	setting.favorite_tags = "live";
 
 	constexpr search_item_factory factory;
-	const auto items = factory.create_search_items(s, {}, config);
+	const auto items = factory.create_search_items(s, {}, config).rows;
 
 	assert_equal(true,
 	             std::ranges::any_of(items, [](const search_item_ptr& item) { return item->key == "s:tag:snapshot"; }),
@@ -8271,39 +9484,6 @@ static void should_report_movie_projects_as_json()
 	assert_equal(2, projects[1]["unreadable_lines"][0]["line"].GetInt(), "by its number");
 }
 
-// -tool:<name> takes name=value pairs, each read as the tool's schema types it, so a call from the command line
-// reaches the tool with the arguments a client would send.
-static void should_type_a_tool_call_s_arguments()
-{
-	constexpr auto schema =
-		R"({"type":"object","properties":{"path":{"type":"string"},"count":{"type":"integer"},"scale":{"type":"number"},"overwrite":{"type":"boolean"},"names":{"type":"array","items":{"type":"string"}},"checks":{"type":"object"}}})"sv;
-
-	std::string error;
-	const auto arguments = tool_arguments_json(schema,
-	                                           {"path=C:\\a b\\c=d.dfv", "count=3", "scale=0.5", "overwrite=yes",
-	                                            "names=a.jpg,b.jpg", R"(checks={"Keep":true})", "other=7"},
-	                                           error);
-	assert_equal(std::string{}, error, "every pair reads");
-
-	rapidjson::Document json;
-	json.Parse(arguments.c_str());
-	assert_equal(true, json.IsObject(), "the arguments are an object");
-	assert_equal("C:\\a b\\c=d.dfv"s, std::string(json["path"].GetString()), "the first = ends the name");
-	assert_equal(3, json["count"].GetInt(), "an integer");
-	assert_equal(0.5, json["scale"].GetDouble(), "a number");
-	assert_equal(true, json["overwrite"].GetBool(), "yes is true");
-	assert_equal(2_z, static_cast<size_t>(json["names"].Size()), "a list is split at its commas");
-	assert_equal(true, json["checks"]["Keep"].GetBool(), "an object is given as JSON");
-	assert_equal("7"s, std::string(json["other"].GetString()), "a name the schema has not is text, which it refuses");
-
-	error.clear();
-	tool_arguments_json(schema, {"count=three"}, error);
-	assert_equal(false, error.empty(), "a number that is not one is refused");
-	error.clear();
-	tool_arguments_json(schema, {"overwrite"}, error);
-	assert_equal(false, error.empty(), "and a pair without its =");
-}
-
 // An agent's Save in the Edit view was answered as soon as the window caught up: the dialog saying the save was under
 // way read as a question to answer, and wait_until_idle as idle, while the file was still being written. A dialog
 // showing work is waited out, and says what it waits on; one that asks is answered.
@@ -8315,77 +9495,36 @@ static void should_wait_out_a_dialog_that_shows_work_under_way()
 		bool is_canceled() const override { return false; }
 	};
 
-	const auto work_before = dialogs_showing_work().size();
-	const auto asked_before = dialog_awaits_answer();
+	const auto app = std::make_shared<app_frame>();
+	diffractor_agent hooks(*app);
+	const auto host = std::make_shared<ui::agent_host>(hooks, ui::agent_options{}, true);
+	const auto busy_before = host->busy().size();
+	const auto asked_before = host->answerable_ui_open();
 
 	{
 		const auto saving = make_dlg(ui::no_frame());
 		saving->_frame = std::make_shared<shown_frame>();
 		saving->show_status(icon_index::save, "Saving photo.avif..."sv);
 
-		const auto work = dialogs_showing_work();
-		assert_equal(work_before + 1, work.size(), "a status shows work under way");
-		assert_equal("Saving photo.avif..."s, work.back(), "and says what it is");
-		assert_equal(asked_before, dialog_awaits_answer(), "with nothing to answer");
+		const auto busy = host->busy();
+		assert_equal(busy_before + 1, busy.size(), "a status shows work under way");
+		assert_equal("Saving photo.avif..."s, busy.back(), "and says what it is");
+		assert_equal(asked_before, host->answerable_ui_open(), "with nothing to answer");
 
 		const auto asking = make_dlg(ui::no_frame());
 		asking->_frame = std::make_shared<shown_frame>();
 		asking->show_controls({std::make_shared<ui::close_control>(asking->_frame)}, {44}, {44});
 		asking->list_as_open();
-		assert_equal(true, dialog_awaits_answer(), "a dialog that asks is answered");
-		assert_equal(work_before + 1, dialogs_showing_work().size(), "and is no work to wait out");
+		assert_equal(true, host->answerable_ui_open(), "a dialog that asks is answered");
+		assert_equal(busy_before + 1, host->busy().size(), "and is no work to wait out");
 	}
 
-	assert_equal(work_before, dialogs_showing_work().size(), "the work is not waited on once its dialog has gone");
-	assert_equal(asked_before, dialog_awaits_answer(), "nor the question");
-}
-
-// What -mcp-ui and -mcp-allow ask of a session. What is not understood is reported, not guessed at, and nothing
-// beyond reading is allowed unless asked for.
-static void should_read_an_agent_session_s_options()
-{
-	const auto options = parse_agent_options("visible", "write, capture,dev");
-	assert_equal(true, options.presence == agent_presence::visible, "the window on the desktop");
-	assert_equal(true, options.allow.write && options.allow.capture && options.allow.dev, "each tier asked for");
-	assert_equal(false, options.allow.network || options.allow.launch, "and no other");
-	assert_equal(true, options.problems.empty(), "spaces round a tier are allowed");
-	assert_equal(true, parse_agent_options({}, "launch").allow.launch, "opening other programs is a tier of its own");
-
-	const auto plain = parse_agent_options({}, {});
-	assert_equal(true, plain.presence == agent_presence::none, "no window until a tool needs one");
-	assert_equal(false,
-	             plain.allow.write || plain.allow.capture || plain.allow.network || plain.allow.dev ||
-	                 plain.allow.launch,
-	             "reading alone");
-
-	const auto wrong = parse_agent_options("hidden", "write,everything");
-	assert_equal(2_z, wrong.problems.size(), "what is not understood is reported");
-	assert_equal(true, wrong.presence == agent_presence::none && wrong.allow.write, "and what is understood is kept");
-}
-
-// What an agent session writes to the settings lasts as long as it does: it reads what is kept, and the user's next
-// start finds what was there before.
-static void should_keep_an_agent_session_s_settings_to_itself()
-{
-	const auto folder = test_temps.next_folder("session-settings");
-	assert_equal(true, platform::create_ini_file_settings(folder)->write("view", "zoom", static_cast<uint32_t>(3)),
-	             "a setting kept before the session");
-
-	const auto session = make_session_settings(platform::create_ini_file_settings(folder));
-	uint32_t zoom = 0;
-	assert_equal(true, session->read("view", "zoom", zoom) && zoom == 3, "the session reads what was kept");
-	assert_equal(true, session->write("view", "zoom", static_cast<uint32_t>(5)), "and writes its own");
-	assert_equal(true, session->write("view", "theme", "dark"sv), "of any kind");
-	assert_equal(true, session->read("view", "zoom", zoom) && zoom == 5, "which it reads back");
-
-	const auto reopened = platform::create_ini_file_settings(folder);
-	assert_equal(true, reopened->read("view", "zoom", zoom) && zoom == 3, "while the store keeps its own");
-	std::string theme;
-	assert_equal(false, reopened->read("view", "theme", theme), "and nothing the session added");
+	assert_equal(busy_before, host->busy().size(), "the work is not waited on once its dialog has gone");
+	assert_equal(asked_before, host->answerable_ui_open(), "nor the question");
 }
 
 // An agent and a tutorial script call a command by its name: every command the window defines has one, which calls
-// it back, and no two share one.
+// it back, carries it as its id, and no two share one.
 static void should_name_every_command()
 {
 	const auto app = std::make_shared<app_frame>();
@@ -8396,8 +9535,16 @@ static void should_name_every_command()
 	for (const auto& [id, command] : app->_commands)
 	{
 		const auto name = command_name(id);
-		if (name.empty()) unnamed.emplace_back(command->text);
-		else assert_equal(true, command_from_name(name) == id, "a name calls its own command");
+
+		if (name.empty())
+		{
+			unnamed.emplace_back(command->text);
+			continue;
+		}
+
+		assert_equal(true, command_from_name(name) == id, "a name calls its own command");
+		assert_equal(std::string(name), command->id, "the command carries its name as its id");
+		assert_equal(true, app->_command_set.find(name) == command, "by which the keys' commands find it");
 	}
 
 	std::ranges::sort(unnamed);
@@ -8443,6 +9590,110 @@ static core::file_path write_tone_wave(const double seconds)
 	const auto path = test_temps.next_path(".wav");
 	write_test_file(path, wave);
 	return path;
+}
+
+// The pointer a tutorial's script shows glides to where it is sent, eased as a hand moves a mouse; the first place it
+// is sent is where it appears, with nothing to glide from. A click spreads a ring from the pointer's tip that fades out
+// in a moment, and none is made for a pointer that is not shown.
+static void should_glide_the_scripted_pointer_and_spread_a_ring_for_a_click()
+{
+	recording_script script;
+	assert_equal(false, script.current().pointer.shown, "no pointer is shown until a script sends one");
+	assert_equal(false, script.current().ring(1.0, 48).has_value(), "and no ring");
+
+	script.pointer(pointi{100, 50}, 1.0, 2.0);
+	assert_equal(true, script.current().pointer.at(2.0) == pointi{100, 50}, "it appears where it is first sent");
+
+	script.pointer(pointi{300, 150}, 1.0, 3.0);
+	const auto view = script.current();
+	assert_equal(true, view.pointer.at(2.9) == pointi{100, 50}, "it stays where it was until it is sent");
+	assert_equal(true, view.pointer.at(3.5) == pointi{200, 100}, "and is half way when the glide is half done");
+	assert_equal(true, view.pointer.at(4.0) == pointi{300, 150}, "and where it was sent when it is done");
+	assert_equal(true, view.pointer.at(9.0) == pointi{300, 150}, "and stays");
+	assert_equal(true, view.pointer.at(3.25).x < 150 && view.pointer.at(3.75).x > 250, "easing in and out");
+
+	script.click(5.0);
+	const auto clicked = script.current();
+	assert_equal(false, clicked.ring(4.99, 48).has_value(), "a click has no ring before it is made");
+	const auto early = clicked.ring(5.1, 48);
+	const auto late = clicked.ring(5.4, 48);
+	assert_equal(true, early.has_value() && late.has_value(), "it spreads a ring for a moment");
+
+	if (early && late)
+	{
+		assert_equal(true, early->center == pointi{300, 150}, "from the pointer's tip");
+		assert_equal(true, late->radius > early->radius, "wider as it goes");
+		assert_equal(true, late->opacity < early->opacity && late->opacity > 0.0, "and fainter");
+		assert_equal(true, early->bounds().width() > early->radius * 2.0, "the bounds hold the whole ring");
+	}
+
+	assert_equal(false, clicked.ring(5.0 + click_ring_seconds, 48).has_value(), "and is gone when its time is up");
+
+	script.pointer(std::nullopt, 0.0, 6.0);
+	assert_equal(false, script.current().ring(5.1, 48).has_value(), "a hidden pointer makes no ring");
+}
+
+// The ring and the pointer are drawn over what is under them, and nowhere else, whatever the frame's edge.
+static void should_draw_the_scripted_pointer_and_a_click_ring_into_a_frame()
+{
+	const auto frame = std::make_shared<core::surface>();
+	frame->alloc(200, 120, core::pixel_format::bgrx8);
+	frame->make_blank();
+
+	const auto sum = [&frame](const recti block)
+	{
+		auto total = 0;
+
+		for (auto y = block.top; y < block.bottom; ++y)
+		{
+			for (auto x = block.left; x < block.right; ++x)
+			{
+				for (auto c = 0; c < 3; ++c) total += frame->pixels_line(y)[x * 4 + c];
+			}
+		}
+
+		return total;
+	};
+	const auto green = [&frame](const int x, const int y)
+	{
+		return static_cast<int>(frame->pixels_line(y)[x * 4 + 1]);
+	};
+
+	click_ring ring;
+	ring.center = {100, 60};
+	ring.radius = 20.0;
+	ring.thickness = 4.0;
+	ring.opacity = 1.0;
+	draw_click_ring(*frame, ring);
+	assert_equal(true, sum({118, 58, 124, 62}) > 0, "the ring is drawn on its circle");
+	assert_equal(0, sum({98, 58, 102, 62}), "and not inside it");
+	assert_equal(0, sum({0, 0, 40, 20}), "nor far from it");
+
+	ring.center = {-10, 200};
+	draw_click_ring(*frame, ring);
+
+	frame->make_blank();
+	draw_pointer_arrow(*frame, {20, 10}, 48);
+	assert_equal(true, green(22, 18) > 200, "the arrow's body is white");
+	assert_equal(true, green(19, 14) > 0 && green(19, 14) < 100, "with a dark edge round it");
+	assert_equal(0, sum({100, 80, 140, 110}), "and nothing else is drawn");
+
+	draw_pointer_arrow(*frame, {-5, -5}, 48);
+	draw_pointer_arrow(*frame, {195, 115}, 48);
+}
+
+// The moments a script names are written beside its movie, one `<seconds><TAB><name>` a line, ending with the movie's
+// own end: what a narration is laid to.
+static void should_write_the_moments_a_script_names_beside_its_movie()
+{
+	recording_script script;
+	script.mark("intro", 0.0);
+	script.mark("the second thing", 4.256);
+
+	const auto movie = test_temps.next_path(".mp4");
+	assert_equal(true, script.write_markers(movie, 9.5), "the markers are written");
+	assert_equal("0.000\tintro\n4.256\tthe second thing\n9.500\tend\n"s,
+	             read_test_file(screen_recording_markers_path(movie)), "a line for each, and the end");
 }
 
 // A photo has no sound of its own; given a sound file, the movie carries that sound while the photo shows. The
@@ -8602,7 +9853,7 @@ static void should_draw_the_logo()
 	for (const auto size : {16, 32, 44, 150, 256})
 	{
 		const auto s = std::make_shared<core::surface>();
-		assert_equal(true, s->alloc(size, size, core::texture_format::ARGB), "logo surface allocated");
+		assert_equal(true, s->alloc(size, size, core::pixel_format::bgra8), "logo surface allocated");
 		fill_app_logo(*s);
 
 		const auto last = size - 1;
@@ -8774,16 +10025,19 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should skip existing Movie batch outputs"s, should_skip_existing_movie_batch_outputs);
 	tests.add("Should render a Movie project only as written"s, should_render_a_movie_project_only_as_written);
 	tests.add("Should report Movie projects as JSON"s, should_report_movie_projects_as_json);
-	tests.add("Should type a tool call's arguments"s, should_type_a_tool_call_s_arguments);
-	tests.add("Should read an agent session's options"s, should_read_an_agent_session_s_options);
 	tests.add("Should wait out a dialog that shows work under way"s,
 	          should_wait_out_a_dialog_that_shows_work_under_way);
-	tests.add("Should keep an agent session's settings to itself"s, should_keep_an_agent_session_s_settings_to_itself);
 	tests.add("Should name every command"s, should_name_every_command);
 	tests.add("Should refuse a Movie output claimed during render"s,
 	          should_refuse_a_movie_output_claimed_during_render);
 	tests.add("Should render a Movie clip's sound file"s, should_render_a_clips_sound_file);
 	tests.add("Should render each Movie item as a Short"s, should_render_each_movie_item_as_a_short);
+	tests.add("Should glide a recording's scripted pointer and spread a ring for a click"s,
+	          should_glide_the_scripted_pointer_and_spread_a_ring_for_a_click);
+	tests.add("Should draw a recording's scripted pointer and click ring into a frame"s,
+	          should_draw_the_scripted_pointer_and_a_click_ring_into_a_frame);
+	tests.add("Should write a recording's markers beside its movie"s,
+	          should_write_the_moments_a_script_names_beside_its_movie);
 	tests.add("Should read a tutorial script"s, should_read_a_tutorial_script);
 	tests.add("Should read a script's pointer and keyboard steps"s, should_read_a_script_s_pointer_and_keyboard_steps);
 	tests.add("Should invoke link commands and selection shortcuts"s,
@@ -8791,19 +10045,12 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should move through Items by the common keys"s, should_move_through_items_by_the_common_keys);
 	tests.add("Should route focused view keyboard commands"s, should_route_focused_view_keyboard_commands);
 	tests.add("Should give a running Commodore 64 the keyboard"s, should_give_a_running_commodore_64_the_keyboard);
+	tests.add("Should give a zoomed picture the keys of its own commands"s,
+	          should_give_a_zoomed_picture_the_keys_of_its_own_commands);
+	tests.add("Should jump through what plays with comma and period"s,
+	          should_jump_through_what_plays_with_comma_and_period);
 	tests.add("Should honor no-indexing for collection updates"s, should_honor_no_indexing_for_collection_updates);
-	tests.add("INI file settings should persist values"s, should_persist_to_ini_file);
 	tests.add("Should drop damaged recent entries"s, should_drop_damaged_recent_entries);
-#ifndef _WIN32
-	// PLAT-010 - Linux INI writes published values before the file was durably replaced.
-	tests.add("Should commit Linux INI file settings after durable save"s,
-	          should_commit_linux_ini_file_settings_after_durable_save);
-	// G21 review - unchanged settings values should not restage and fsync the whole file.
-	tests.add("Should skip unchanged Linux INI file settings"s, should_skip_unchanged_linux_ini_file_settings);
-	// G21 review - each settings save needs its own stage path.
-	tests.add("Should commit Linux INI file settings from owned stage"s,
-	          should_commit_linux_ini_file_settings_from_owned_stage);
-#endif
 	tests.add("Should store an order an older build can read"s, should_store_an_order_an_older_build_can_read);
 	tests.add("Should Rename with substitutions"s, should_rename_with_substitutions);
 	tests.add("Should rename name token without extension"s, should_rename_name_token_without_extension);
@@ -8892,9 +10139,6 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	          should_prepare_shared_copies_under_their_own_names);
 	tests.add("Should adjust item dates from snapshot"s, should_adjust_item_dates_from_snapshot);
 	tests.add("Should round trip the environment mask"s, should_round_trip_the_environment_mask);
-#ifdef _WIN32
-	tests.add("Should classify MAPI results"s, should_classify_mapi_results);
-#endif
 	tests.add("Should detect duplicate import destinations"s, should_detect_duplicate_import_destinations);
 	tests.add("Should revalidate import rows"s, should_revalidate_import_rows);
 	tests.add("Should revalidate import sidecars"s, should_revalidate_import_sidecars);
@@ -8926,6 +10170,22 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	          should_offer_every_removable_drive_with_media_for_import);
 	tests.add("Should stage a device's files to Import"s, should_stage_a_devices_files_to_import);
 	tests.add("Should clear only abandoned device staging"s, should_clear_only_abandoned_device_staging);
+	// Discussion #199 - an import a schedule runs.
+	tests.add("Should import a folder without the window only once"s,
+	          should_import_a_folder_without_the_window_only_once);
+	tests.add("Should import without the window as Import is set"s, should_import_without_the_window_as_import_is_set);
+	tests.add("Should stop an import without the window where Import would ask"s,
+	          should_stop_an_import_without_the_window_where_import_would_ask);
+	tests.add("Should fail an import without the window it cannot make"s,
+	          should_fail_an_import_without_the_window_it_cannot_make);
+	// Review of #199 - Block Run stopped every scheduled run after the first, and a folder that could not be listed
+	// was taken for an empty one.
+	tests.add("Should run a scheduled import without the window under Block run"s,
+	          should_run_a_scheduled_import_without_the_window_under_block_run);
+	tests.add("Should let Block run import past what was imported before"s,
+	          should_let_block_run_import_past_what_was_imported_before);
+	tests.add("Should fail an import without the window over a folder it cannot list"s,
+	          should_fail_an_import_without_the_window_over_a_folder_it_cannot_list);
 	tests.add("Should reject missing sync folder"s, should_reject_missing_sync_folder);
 	tests.add("Should reject overlapping sync folders"s, should_reject_overlapping_sync_folders);
 	tests.add("Should reject ambiguous sync roots"s, should_reject_ambiguous_sync_roots);
@@ -8939,6 +10199,9 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	          should_apply_sync_full_path_exclusions_to_remote_counterparts);
 	tests.add("Should resolve Sync exclusions across multiple roots"s,
 	          should_resolve_sync_exclusions_across_multiple_roots);
+	// Issue #235 - Sync's collection side leaves out what the collection does.
+	tests.add("Should sync a collection folder without its subfolders"s,
+	          should_sync_a_collection_folder_without_its_subfolders);
 	tests.add("Should offer every matching external tool"s, should_offer_every_matching_tool);
 	// APP-006 - configured external tools declare a singular {item-path} target.
 	tests.add("Should offer configured tools only for one selected file"s,
@@ -8953,8 +10216,8 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	          should_choose_a_history_range_that_survives_wrong_dates);
 	tests.add("Should retest the sidebar globe button when pointed at"s,
 	          should_retest_the_sidebar_globe_button_when_pointed_at);
-	tests.add("Should show the sidebar Faces button before previews"s,
-	          should_show_the_sidebar_faces_button_before_previews);
+	tests.add("Should show the sidebar Faces button beside the switch and before previews"s,
+	          should_show_the_sidebar_faces_button_beside_the_switch_and_before_previews);
 	tests.add("Should pan year columns in the sidebar calendar"s, should_pan_year_columns_in_the_sidebar_calendar);
 	tests.add("Should fill the sidebar calendar with years"s, should_fill_the_sidebar_calendar_with_years);
 	tests.add("Should open a calendar month from the keyboard"s, should_open_a_calendar_month_from_the_keyboard);
@@ -9050,14 +10313,18 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should put task commands in the status bar"s, should_put_task_commands_in_the_status_bar);
 	tests.add("Should end the options view with save"s, should_end_the_options_view_with_save);
 	tests.add("Should save only what the options view edits"s, should_save_only_what_the_options_view_edits);
+	tests.add("Should save the jump and the other screen Options edits"s,
+	          should_save_the_jump_and_the_other_screen_options_edits);
+	tests.add("Should name the screens Options offers"s, should_name_the_screens_options_offers);
 	// Issue #267 - closing another window must not undo the current launch-routing preference.
 	tests.add("Should preserve newer window reuse preferences"s, should_preserve_newer_window_reuse_preferences);
 	tests.add("Should pause media while the options view shows"s, should_pause_media_while_the_options_view_shows);
 	tests.add("Should ask before leaving options with changes"s, should_ask_before_leaving_options_with_changes);
 	tests.add("Should offer library types for collection folders"s, should_offer_library_types_for_collection_folders);
-	tests.add("Should arrange a bar from its trailing end"s, should_arrange_a_bar_from_its_trailing_end);
+	// Issue #235 - each collection folder can be taken without its subfolders.
+	tests.add("Should save whether a collection folder takes its subfolders"s,
+	          should_save_whether_a_collection_folder_takes_its_subfolders);
 	tests.add("Should keep a short status bar's last command"s, should_keep_a_short_status_bar_s_last_command);
-	tests.add("Should arrange a bar from its leading end"s, should_arrange_a_bar_from_its_leading_end);
 	tests.add("Should summarise the selection for the status bar"s, should_summarise_the_selection_for_the_status_bar);
 
 	//
@@ -9071,6 +10338,7 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	          should_commit_the_highlighted_completion_or_the_visible_address);
 	tests.add("Should rank address completions"s, should_rank_address_completions);
 	tests.add("Should offer recent searches for an empty address"s, should_offer_recent_searches_for_an_empty_address);
+	tests.add("Should offer the occasion a word begins"s, should_offer_the_occasion_a_word_begins);
 	tests.add("Should discard a superseded completion"s, should_discard_a_superseded_completion);
 	tests.add("Should predict face book names in the address bar"s, should_predict_face_book_names_in_the_address_bar);
 	tests.add("Should count address completions"s, should_count_address_completions);
@@ -9101,11 +10369,22 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should count sidebar rows from the search index"s, should_count_sidebar_rows_from_the_search_index);
 	// APP-011 - cancelling a globe drag consumes its release.
 	tests.add("Should consume cancelled globe release"s, should_consume_cancelled_globe_release);
+	// Issues #67, #109, #91 - favourites that scale
+	tests.add("Should migrate the ten favourite slots in order"s, should_migrate_the_ten_favourite_slots_in_order);
+	tests.add("Should keep favourite searches across a restart"s, should_keep_favourite_searches_across_a_restart);
+	tests.add("Should edit favourite searches a line each"s, should_edit_favourite_searches_a_line_each);
+	tests.add("Should list favourite searches under their headings"s,
+	          should_list_favourite_searches_under_their_headings);
+	tests.add("Should list Christmas photos from the Christmas favourite"s,
+	          should_list_christmas_photos_from_the_christmas_favourite);
+	tests.add("Should edit the sidebar in Options"s, should_edit_the_sidebar_in_options);
 
 	//
 	// Browsing sequence
 	//
 	tests.add("Should step over items that cannot play"s, should_step_over_items_that_cannot_play);
+	// Issue #269 - stepping past the last item started again at the first
+	tests.add("Should stop at the first and last item when asked"s, should_stop_at_the_first_and_last_item_when_asked);
 	// Issue #250 - the cursor reset instead of landing after the set that left
 	tests.add("Should land on what followed a removed set"s, should_land_on_what_followed_a_removed_set);
 	tests.add("Issue #265: Should land on a copy that stays after deleting copies"s,
@@ -9118,6 +10397,8 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should move between sibling folders"s, should_move_between_sibling_folders);
 	tests.add("Should decide what follows an item"s, should_decide_what_follows_an_item);
 	tests.add("Should hold a slideshow while a menu is open"s, should_hold_a_slideshow_while_a_menu_is_open);
+	tests.add("Should stop a slideshow when a view that hides it opens"s,
+	          should_stop_a_slideshow_when_a_view_that_hides_it_opens);
 
 	//
 	// Rename execution
@@ -9135,6 +10416,24 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	// Issue #256 - a collection folder lost a letter, and every folder after the first, at a restart.
 	tests.add("Should keep collection folders across a restart"s, should_keep_collection_folders_across_a_restart);
 	tests.add("Should record crashes"s, should_record_crashes);
+#ifndef WINSTORE
+	// A run that was ended by a fatal signal (Linux) leaves a report, which the next start deals with.
+	tests.add("Should record the files a crash report names"s, should_record_the_files_a_crash_report_names);
+	tests.add("Should record the crash files of this release line only"s,
+	          should_record_the_crash_files_of_this_release_line_only);
+	tests.add("Should say what a crash report may tell of the run"s,
+	          should_say_what_a_crash_report_may_tell_of_the_run);
+	tests.add("Should decide what becomes of a crash report"s, should_decide_what_becomes_of_a_crash_report);
+	tests.add("Should send a crash report once and remove it"s, should_send_a_crash_report_once_and_remove_it);
+	tests.add("Should send the log of the crashed run with its report"s,
+	          should_send_the_log_of_the_crashed_run_with_its_report);
+	tests.add("Should drop, keep and retry crash reports as the run decides"s,
+	          should_drop_keep_and_retry_crash_reports_as_the_run_decides);
+#ifndef _WIN32
+	tests.add("Should read the report a Linux run left and send it"s,
+	          should_read_the_report_a_linux_run_left_and_send_it);
+#endif
+#endif
 	// APP-013 - bucket size is not an unset global photo index.
 	tests.add("Should anchor duplicate report sets"s, should_anchor_duplicate_report_sets);
 	// APP-014 - requested output errors are command failures, not stdout fallback.

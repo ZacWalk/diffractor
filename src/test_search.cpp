@@ -174,6 +174,40 @@ static void should_update_duplicate_search_presence()
 	assert_equal(false, matcher.match_item({}, file).is_match(), "removed exact duplicate state");
 }
 
+// Issue #265 - a folder's copies are `duplicates:` and its path, which reads back as itself and finds only the copy
+// sets the index says the folder shares with another folder; `@duplicates` is left as it was.
+static void should_read_a_folders_copies_back_as_itself()
+{
+	const auto folder = core::windows_path_semantics ? "C:\\Pictures\\2020-07-10"s : "/home/someone/2020-07-10"s;
+	const auto typed = "duplicates:\"" + folder + "\"";
+	const auto made = df::copies_elsewhere_search(core::folder_path(folder));
+	assert_equal(typed, made.text(), "the search the footer opens reads as typed");
+
+	const auto parsed = df::search_t::parse(typed);
+	assert_equal(true, parsed.terms().size() == 1 && parsed.terms().front().type == df::search_term_type::duplicate,
+	             "one duplicates term");
+	assert_equal(folder, parsed.terms().front().text, "naming the folder");
+	assert_equal(typed, parsed.format_terms(), "which reads back as itself");
+	assert_equal("@duplicates", df::search_t::parse("@duplicates").format_terms(), "@duplicates is unchanged");
+
+	df::index_item_infos files(1);
+	files.front().ft = files::file_type_from_name("copy.jpg");
+	files.front().calc_search_presence();
+	const auto holder = std::make_shared<df::index_folder_item>(std::move(files));
+	holder->reset_search_presence();
+	const auto& file = holder->files.front();
+	file.update_duplicates(holder, df::duplicate_info{.group = 7, .count = 2});
+
+	df::search_matcher matcher(parsed);
+	assert_equal(false, matcher.match_item({}, file).is_match(), "nothing before the index names the sets");
+
+	matcher.copy_groups(folder, {7});
+	assert_equal(true, matcher.match_item({}, file).is_match(), "a copy in a set the folder shares");
+
+	matcher.copy_groups(folder, {8});
+	assert_equal(false, matcher.match_item({}, file).is_match(), "and not one in another set");
+}
+
 static void should_search_boolean_presence_terms(shared_test_context& stc)
 {
 	stc.lazy_load_index();
@@ -272,6 +306,48 @@ static void should_match_terms()
 		.is_match("original:2000-jan");
 }
 
+// docs/design.md#navigation-and-search: a year and a month find that month whether the month is named or, after a
+// dash, numbered with or without its leading zero - one search, so the same items, the same prediction and the same
+// line saying how it was read. A whole date is a day, and a number that numbers no month, or anything else that is no
+// year and month, is looked for as the text it is.
+static void should_search_a_year_and_a_month_number_as_that_month(shared_test_context& stc)
+{
+	const auto may = df::search_t::parse("2022-may").terms();
+
+	for (const auto text : {"2022-05", "2022-5"})
+	{
+		assert_equal(true, df::search_t::parse(text).terms() == may, std::format("{} is May 2022", text));
+	}
+
+	assert_equal(true,
+	             df::search_t::parse("original:2022-05").terms() == df::search_t::parse("original:2022-may").terms(),
+	             "after a date scope too");
+	assert_equal(true, df::search_t::parse(">2022-05").terms() == df::search_t::parse(">2022-may").terms(),
+	             "and after a comparison");
+	assert_equal(true, search_icon("2022-05") == icon_index::time, "predicted as a date");
+
+	prop_test().date(2022, 5, 3).is_match("2022-05").is_match("2022-5").is_match("2022-may");
+	prop_test().date(2022, 6, 3).is_not_match("2022-05").is_not_match("2022-may");
+	prop_test().date(2021, 5, 3).is_not_match("2022-05").is_not_match("2022-may");
+
+	stc.lazy_load_index();
+	const auto september = count_search_results(stc.test_index, "2012-sep");
+	assert_equal(true, september > 0, "the collection holds items from September 2012");
+	assert_equal(september, count_search_results(stc.test_index, "2012-09"), "which 2012-09 finds too");
+
+	prop_test().date(2022, 5, 1).is_match("2022-05-01");
+	prop_test().date(2022, 5, 2).is_not_match("2022-05-01");
+
+	for (const auto text : {"2022-13", "2022-0", "2022-005", "1850-05", "2022-05x"})
+	{
+		const auto terms = df::search_t::parse(text).terms();
+		assert_equal(true,
+		             terms.size() == 1 && terms.front().type == df::search_term_type::text &&
+		                 terms.front().text == text,
+		             std::format("{} is looked for as text", text));
+	}
+}
+
 // A query the user is midway through typing has an unbalanced '(' on almost every
 // keystroke. The Boolean evaluator must fold that open group back into the outermost
 // level, otherwise the outermost level keeps its initial 'true' and the query silently
@@ -304,6 +380,89 @@ static void should_ignore_unknown_property_scopes()
 		.is_match("with:tag");
 
 	prop_test().rate(4).is_match("with:rating").is_not_match("without:rating");
+}
+
+// A word typed before a colon that names nothing to search by is read as though the scope were not there, and the
+// search keeps the scope so the listing can say it was not understood.
+static void should_record_a_scope_it_does_not_know()
+{
+	const auto beach = df::search_t::parse("abcdef:beach");
+	assert_equal(1_z, beach.unknown_scopes().size(), "an unknown scope is recorded");
+	assert_equal(true, beach.unknown_scopes().front() == df::unknown_scope{"abcdef", "beach"},
+	             "with the word looked for in its place");
+	assert_equal(true, beach.terms() == df::search_t::parse("beach").terms(),
+	             "which is searched for as though it were typed alone");
+
+	const auto year = df::search_t::parse("abcdef:2019");
+	assert_equal(1_z, year.unknown_scopes().size(), "a word read as a year keeps its scope too");
+	assert_equal(true, year.terms() == df::search_t::parse("2019").terms(), "and is read as that year");
+
+	for (const auto text : {"beach", "#beach", "title:beach", "camera:canon", "with:not-a-property",
+	                        "without:not-a-property", "face:beach", "@hdrr", "original:2019"})
+	{
+		assert_equal(0_z, df::search_t::parse(text).unknown_scopes().size(),
+		             "a scope it knows, or none, is not recorded");
+	}
+}
+
+// docs/design.md#navigation-and-search: one letter before a colon is a drive's, as in c:\photos, which the tokenizer
+// keeps whole, so no scope is a single letter - none is read as one, offered by with: or listed by the agent session's
+// help - and y:2020 is looked for as the text it always was.
+static void should_name_no_search_scope_by_one_letter()
+{
+	const auto year = df::search_t::parse("y:2020");
+	assert_equal(1_z, year.terms().size(), "y:2020 is one term");
+	assert_equal(true, year.terms().front().type == df::search_term_type::text && year.terms().front().text == "y:2020",
+	             "looked for as the text it is");
+	prop_test().date(2020, 6, 1).md([](prop::item_metadata& md) { md.year = 2020; }).is_not_match("y:2020");
+
+	for (auto letter = 'a'; letter <= 'z'; ++letter)
+	{
+		const std::string name(1, letter);
+		assert_equal(true, prop::from_prefix(name) == prop::null, std::format("'{}' names no property", name));
+		assert_equal(false, df::search_t::parse("with:" + name).has_term_type(df::search_term_type::has_type),
+		             std::format("with:{} asks for no property", name));
+	}
+
+	for (const auto& scopes : {prop::search_scopes(), prop::key_scopes()})
+	{
+		for (const auto& s : scopes)
+		{
+			assert_equal(true, s.scope.size() > 1, std::format("'{}' is offered, and is not one letter", s.scope));
+		}
+	}
+
+	const auto drive = df::search_t::parse(as_platform_path("c:\\photos"));
+	assert_equal(true, drive.has_selector() && drive.terms().empty(), "a drive's path is a folder");
+}
+
+// A folder a search names is read wherever it is, in the collection or not, but only its own items: one whose matches
+// are all in its subfolders lists none of them until they are included, which is why `"...\test-media" beach` listed
+// nothing.
+static void should_search_the_folder_a_search_names_outside_the_collection()
+{
+	const core::file_path source(test_files_folder(), "Test.jpg");
+	const auto outside = test_temps.next_folder("outside-named");
+	const auto photos = outside.combine("photos");
+	platform::create_folder(photos);
+	assert_equal(true, platform::copy_file(source, outside.combine_file("notes.jpg"), false, false).success(),
+	             "copy a photo into the folder");
+	assert_equal(true, platform::copy_file(source, photos.combine_file("beach.jpg"), false, false).success(),
+	             "and one into its subfolder");
+
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	assert_equal(false, index.is_in_collection(outside), "the folder is outside the collection");
+
+	const auto quoted = std::format("\"{}\" ", outside.text().sv());
+	assert_equal(1, count_search_results(index, quoted + "notes"), "the folder is read, though outside the collection");
+	assert_equal(0, count_search_results(index, quoted + "beach"),
+	             "but only its own items: a match in its subfolder is not listed");
+	assert_equal(1,
+	             count_search_results(index, df::search_t().add_selector(core::item_selector(outside, true)).with(
+	                                             std::string_view("beach"))),
+	             "until its subfolders are included");
 }
 
 // Property kinds that the parser used to drop entirely, leaving an empty term list and
@@ -865,26 +1024,47 @@ static void should_not_call_a_cancelled_query_complete(shared_test_context& stc)
 
 static void should_match_volume_label()
 {
-	// Map a drive letter to a volume label so the volume: term can be matched
-	// deterministically without depending on the drives present on the machine.
-	core::hash_map<char, core::cached> labels;
-	labels['X'] = core::cache("Backup");
+	// The drives are made up so the volume: term can be matched without depending on those this machine has. A drive
+	// is named by its path, as scan_drives names it: a letter's root on Windows, a mount point on Linux.
+	constexpr auto windows = core::windows_path_semantics;
+	const auto drive = [](const std::string_view name, const std::string_view label)
+	{
+		platform::drive_t d;
+		d.name = name;
+		d.vol_name = label;
+		return d;
+	};
 
-	const auto exact = df::search_t::parse("volume:Backup");
-	const auto& exact_term = exact.terms().front();
+	const auto backup = drive(windows ? "X:\\" : "/media/zac/Backup", "Backup");
+	const auto photos = drive(windows ? "Y:\\" : "/media/zac/Photos", "Photos");
+	const auto system = drive(windows ? "C:\\" : "/", {});
+	const auto labels = df::labelled_drives({system, backup, photos});
+	assert_equal(2_z, labels.size(), "a drive with no label has none to match");
 
-	assert_equal(true, df::match_volume_label("X:\\photos\\2024", labels, exact_term), "match on drive X");
-	assert_equal(true, df::match_volume_label("x:\\photos", labels, exact_term), "drive letter case-insensitive");
-	assert_equal(false, df::match_volume_label("Y:\\photos", labels, exact_term), "different drive");
-	assert_equal(false, df::match_volume_label("\\\\server\\share", labels, exact_term),
-	             "unc path has no drive letter");
+	const auto on = [](const platform::drive_t& d, const std::string_view folder)
+	{
+		return std::string(core::folder_path(d.name).combine(folder).text().sv());
+	};
+	const auto volume = [&labels](const std::string_view folder, const std::string_view query)
+	{
+		const auto search = df::search_t::parse(std::format("volume:{}", query));
+		return df::match_volume_label(folder, labels, search.terms().front());
+	};
 
-	assert_equal(true, df::match_volume_label("X:\\x", labels, df::search_t::parse("volume:BACKUP").terms().front()),
-	             "label case-insensitive");
-	assert_equal(true, df::match_volume_label("X:\\x", labels, df::search_t::parse("volume:Back*").terms().front()),
-	             "label wildcard");
-	assert_equal(false, df::match_volume_label("X:\\x", labels, df::search_t::parse("volume:Other").terms().front()),
-	             "non-matching label");
+	assert_equal(true, volume(on(backup, "photos/2024"), "Backup"), "match on the drive");
+	assert_equal(true, volume(backup.name, "Backup"), "and on the drive itself");
+	assert_equal(false, volume(on(photos, "photos"), "Backup"), "different drive");
+	assert_equal(false, volume(on(system, "photos"), "Backup"), "a drive with no label");
+
+	if constexpr (windows)
+	{
+		assert_equal(true, volume("x:\\photos", "Backup"), "drive letter case-insensitive");
+		assert_equal(false, volume("\\\\server\\share", "Backup"), "unc path has no drive letter");
+	}
+
+	assert_equal(true, volume(on(backup, "x"), "BACKUP"), "label case-insensitive");
+	assert_equal(true, volume(on(backup, "x"), "Back*"), "label wildcard");
+	assert_equal(false, volume(on(backup, "x"), "Other"), "non-matching label");
 }
 
 static void should_match_date(const std::string_view query, const core::date_t d)
@@ -1020,7 +1200,7 @@ static void should_read_a_favourite_without_the_file_system()
 }
 
 // The toolbar's star shows whether the search in view is a favourite, worked out at each navigation from
-// the favourites as saved - one after an empty slot, as removing another leaves them.
+// the favourites as saved - one without a title too - and never from a heading, which is not a search.
 static void should_star_a_favourite_search_in_view()
 {
 	null_state_strategy ss;
@@ -1029,17 +1209,16 @@ static void should_star_a_favourite_search_in_view()
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
 	const view_host_base_ptr view;
-	const auto saved = setting.search;
-	const core::scope_exit restore([saved] { setting.search = saved; });
+	const auto saved = setting.favorite_searches;
+	const core::scope_exit restore([saved] { setting.favorite_searches = saved; });
 
 	const auto starred = test_temps.next_folder("starred");
 	const auto folder = df::search_t().add_selector(starred);
 	const auto filtered = df::search_t::parse(df::quote_path_term(starred.text()) + " 2019");
 	const auto other = df::search_t().add_selector(test_temps.next_folder("unstarred"));
 
-	setting.search = {};
-	setting.search.path[3] = folder.text();
-	setting.search.path[5] = filtered.text();
+	// The heading holds the folder too, as a store edited by hand might: it is still no search.
+	setting.favorite_searches = {{"Folders", folder.text(), true}, {{}, folder.text()}, {"Filtered", filtered.text()}};
 	state.view_mode(view_type::items);
 
 	assert_equal(true, state.open(view, folder, {}), "the favourite folder opens");
@@ -1049,9 +1228,9 @@ static void should_star_a_favourite_search_in_view()
 	assert_equal(true, state.open(view, other, {}), "another folder opens");
 	assert_equal(false, state.search_is_favorite(), "another folder is not starred");
 
-	setting.search.path[3].clear();
+	setting.favorite_searches.erase(setting.favorite_searches.begin() + 1);
 	assert_equal(true, state.open(view, folder, {}), "the folder opens again");
-	assert_equal(false, state.search_is_favorite(), "a folder no longer a favourite is not starred");
+	assert_equal(false, state.search_is_favorite(), "a heading holding the folder does not star it");
 }
 
 static bool contains(const std::vector<platform::file_info>& files, const std::string_view find)
@@ -1248,6 +1427,7 @@ static std::string_view related_axis_name(const df::related_axis axis)
 	case df::related_axis::album: return "album";
 	case df::related_axis::series: return "series";
 	case df::related_axis::time: return "time";
+	case df::related_axis::on_this_day: return "on this day";
 	default: return "location";
 	}
 }
@@ -1446,6 +1626,113 @@ static void should_report_the_strongest_related_axis()
 	candidate.safe_ps()->dates.clear();
 	assert_equal("location", matched_axis(match_related(anchor, "everything.jpg", candidate)),
 	             "place is the weakest relation");
+}
+
+// docs/design.md#selection-and-viewing: On this day finds its day and month in every year, by the Original date,
+// and leaves out what Options says - a folder with every folder in it, and a person - reading back as it shows.
+static void should_find_a_day_and_month_in_every_year_with_on_this_day()
+{
+	const auto taken = [](const core::date_t d, const std::string_view person = {})
+	{
+		df::index_file_item item;
+		item.ft = files::file_type_from_name("photo.jpg");
+		item.name = core::cache("photo.jpg");
+		item.safe_ps()->dates.add(prop::date_source::exif_original, d);
+		// A list of names, so one with a space in it is quoted.
+		if (!person.empty()) item.safe_ps()->people = core::cache(core::combine(std::vector{std::string(person)}));
+		return item;
+	};
+
+	const core::folder_path kept(as_platform_path("c:\\photos\\kept"));
+	const core::folder_path left_out(as_platform_path("c:\\photos\\left out"));
+	const auto found = [](const df::search_t& search, const df::index_file_item& item, const core::folder_path folder)
+	{
+		const df::search_matcher matcher(search);
+		return matcher.match_item(core::file_path(folder, "photo.jpg"), item).is_match();
+	};
+
+	const auto christmas_eve = df::on_this_day_search(12, 24, {});
+	assert_equal(true, found(christmas_eve, taken(core::date_t(2019, 12, 24, 10, 0, 0)), kept), "the day finds itself");
+	assert_equal(true, found(christmas_eve, taken(core::date_t(2005, 12, 24, 18, 0, 0)), kept), "in any year");
+	assert_equal(false, found(christmas_eve, taken(core::date_t(2019, 12, 25, 10, 0, 0)), kept),
+	             "and no other day");
+
+	const auto leap_day = df::on_this_day_search(2, 29, {});
+	assert_equal(true, found(leap_day, taken(core::date_t(2020, 2, 29, 12, 0, 0)), kept), "29 February finds itself");
+	assert_equal(false, found(leap_day, taken(core::date_t(2021, 3, 1, 12, 0, 0)), kept),
+	             "and not 1 March in a year without one");
+	assert_equal(false, found(leap_day, taken(core::date_t(2021, 2, 28, 12, 0, 0)), kept), "nor 28 February");
+
+	df::on_this_day_exclusions exclusions;
+	exclusions.folders = {std::string(left_out.text()), "not a folder"};
+	exclusions.people = {"Ann Lee"};
+	const auto without = df::on_this_day_search(12, 24, exclusions);
+	const auto christmas = core::date_t(2019, 12, 24, 10, 0, 0);
+
+	assert_equal(false, found(without, taken(christmas, "Ann Lee"), kept), "a person left out is left out");
+	assert_equal(true, found(without, taken(christmas, "Bob Lee"), kept), "and only that person");
+	assert_equal(false, found(without, taken(christmas), left_out), "a folder left out is left out");
+	assert_equal(false, found(without, taken(christmas), left_out.combine("deeper")), "with every folder in it");
+	assert_equal(true, found(without, taken(christmas), core::folder_path(as_platform_path("c:\\photos\\left outside"))),
+	             "but not a folder whose name only begins the same");
+	assert_equal(true, found(christmas_eve, taken(christmas, "Ann Lee"), left_out),
+	             "and what is left out is found by a search that does not say so");
+
+	// A line that names no folder by its path leaves nothing out, rather than every item whose text holds it.
+	assert_equal(1, static_cast<int>(std::ranges::count(without.terms(), df::search_term_type::folder,
+	                                                    &df::search_term::type)),
+	             "one folder left out");
+
+	// The search is the text the address box shows, so Back, a favorite or an agent finds the same items.
+	assert_equal(true, df::search_t::parse(without.text()).terms() == without.terms(), "it reads back as it is written");
+}
+
+// docs/design.md#related-items: Related's On this day group holds the anchor's capture day and month in other years -
+// after the same time, before the same place - and leaves out what Options leaves out of On this day.
+static void should_relate_the_same_day_in_other_years_as_on_this_day()
+{
+	const auto saved = df::current_on_this_day_exclusions();
+	const core::scope_exit restore([saved] { df::set_on_this_day_exclusions(*saved); });
+	df::set_on_this_day_exclusions({});
+
+	auto anchor = make_related_anchor();
+	anchor.metadata_created = core::date_t(2019, 12, 24, 10, 0, 0);
+	anchor.gps = gps_coordinate(51.5007, -0.1246);
+
+	auto earlier = make_related_candidate("christmas-2015.jpg");
+	earlier.safe_ps()->dates.add(prop::date_source::exif_original, core::date_t(2015, 12, 24, 10, 0, 30));
+
+	const auto match = match_related(anchor, "christmas-2015.jpg", earlier);
+	assert_equal("on this day", matched_axis(match), "another year's same day is On this day");
+	assert_equal(4 * 24 * 60 * 60 + 30, static_cast<int>(match.distance), "the years apart, then the time of day");
+
+	earlier.safe_ps()->coordinate = anchor.gps;
+	assert_equal("on this day", matched_axis(match_related(anchor, "christmas-2015.jpg", earlier)),
+	             "On this day outranks the same place");
+
+	// Left out of On this day, it is found by its place as it was before there was a group for the day.
+	earlier.safe_ps()->people = core::cache(core::combine(std::vector<std::string>{"Ann Lee"}));
+	df::on_this_day_exclusions exclusions;
+	exclusions.people = {"Ann Lee"};
+	df::set_on_this_day_exclusions(exclusions);
+	assert_equal("location", matched_axis(match_related(anchor, "christmas-2015.jpg", earlier)),
+	             "a person left out of On this day is left out of its group");
+	df::set_on_this_day_exclusions({});
+
+	auto same_day = make_related_candidate("later.jpg");
+	same_day.safe_ps()->dates.add(prop::date_source::exif_original, core::date_t(2019, 12, 24, 11, 0, 0));
+	assert_equal("time", matched_axis(match_related(anchor, "later.jpg", same_day)),
+	             "the same day of the same year is the same time");
+
+	// A file's own stamp says when it was copied, not when it was taken.
+	auto copied = make_related_candidate("copied.jpg");
+	copied.safe_ps()->title = core::cache("Copied");
+	copied.file_created = core::date_t(2015, 12, 24, 12, 0, 0);
+	assert_equal(false, match_related(anchor, "copied.jpg", copied).is_match(), "a file stamp alone is not On this day");
+
+	auto next_day = make_related_candidate("boxing-day.jpg");
+	next_day.safe_ps()->dates.add(prop::date_source::exif_original, core::date_t(2015, 12, 25, 10, 0, 0));
+	assert_equal(false, match_related(anchor, "boxing-day.jpg", next_day).is_match(), "another day is not");
 }
 
 // A file matched by two overlapping selectors is still one file. `folders_scanned` only stops a
@@ -2082,6 +2369,274 @@ static void should_evaluate_folder_wildcards_inside_boolean_search()
 	             "grouped or folder matches still respect exclusions");
 	assert_equal(true, matches("(**Private** or **Public**) #shown", "c:\\photos\\Public", "shown"),
 	             "grouped folder matches remain positive terms");
+}
+
+// Issue #177 - a minus before a folder's path leaves the folder out, quoted or not, rather than making it the folder
+// searched; with `\**` everything under it is left out too.
+static void should_leave_out_a_folder_a_minus_names()
+{
+	const auto collection = as_platform_path("C:\\collection");
+	const auto year = as_platform_path("C:\\collection\\2020");
+	const auto year_tree = as_platform_path("C:\\collection\\2020\\**");
+	const auto summer = as_platform_path("C:\\collection\\2020\\summer");
+	const auto spaced = as_platform_path("C:\\my photos\\2020");
+
+	const auto tree = df::search_t::parse(std::format("#beach -{}", year_tree));
+	assert_equal(false, tree.has_selector(), "a folder left out is not the folder searched");
+	assert_equal(2_z, tree.terms().size(), "the tag and the folder");
+	const auto tree_folder = !tree.terms().empty() ? tree.terms().back() : df::search_term{};
+	assert_equal(true, tree_folder.type == df::search_term_type::folder, "the folder is a term");
+	assert_equal(false, tree_folder.modifiers.positive, "and left out");
+	assert_equal(true, tree_folder.folder_val.is_recursive(), "with everything under it");
+
+	const auto quoted = df::search_t::parse(std::format("#beach -\"{}\"", spaced));
+	const auto quoted_folder = !quoted.terms().empty() ? quoted.terms().back() : df::search_term{};
+	assert_equal(true, !quoted.has_selector() && quoted_folder.type == df::search_term_type::folder,
+	             "a quoted path is left out too");
+	assert_equal(core::folder_path(spaced).text().sv(), quoted_folder.folder_val.folder().text().sv(),
+	             "the whole path, spaces and all");
+	assert_equal(false, quoted_folder.folder_val.is_recursive(), "the folder alone");
+
+	const auto bang = df::search_t::parse(std::format("!{}", year));
+	assert_equal(true, !bang.has_selector() && bang.terms().size() == 1 &&
+	                       bang.terms().front().type == df::search_term_type::folder,
+	             "a bang leaves a folder out as a minus does");
+	assert_equal(true, df::search_t::parse_without_probing(std::format("{} #beach", collection)).has_selector(),
+	             "without a minus a path is still the folder searched");
+
+	for (const auto& text : {std::format("#beach -{}", year_tree), std::format("#beach -\"{}\"", spaced)})
+	{
+		assert_equal(text, df::search_t::parse(text).format_terms(), "written back as it was read");
+		assert_equal(true, df::search_t::parse(text).can_be_read_from(text), "read alike with or without probing");
+	}
+
+	const auto finds = [](const df::search_t& search, const std::string_view folder, const std::string_view name)
+	{
+		df::index_file_item file;
+		file.name = core::cache(name);
+		file.ft = files::file_type_from_name(name);
+		file.safe_ps()->tags = "beach"_c;
+		file.calc_search_presence();
+
+		const df::search_matcher matcher(search);
+		return matcher.match_item(core::file_path(core::folder_path(folder), name), file).is_match();
+	};
+
+	assert_equal(false, finds(tree, year, "a.jpg"), "what the folder holds is left out");
+	assert_equal(false, finds(tree, summer, "b.jpg"), "and what is under it");
+	assert_equal(true, finds(tree, as_platform_path("C:\\collection\\2021"), "c.jpg"), "another folder is not");
+	assert_equal(true, finds(tree, as_platform_path("C:\\collection\\20201"), "d.jpg"),
+	             "nor one whose name only begins the same");
+
+	const auto alone = df::search_t::parse(std::format("#beach -{}", year));
+	assert_equal(false, finds(alone, year, "a.jpg"), "a folder named without \\** is left out");
+	assert_equal(true, finds(alone, summer, "b.jpg"), "but not the folders under it");
+
+	const auto pattern =
+		df::search_t::parse(std::format("#beach -{}", as_platform_path("C:\\collection\\2020\\*.tmp")));
+	assert_equal(false, finds(pattern, year, "x.tmp"), "a file pattern leaves out the files it names");
+	assert_equal(true, finds(pattern, year, "a.jpg"), "and only those");
+
+	const auto only = df::search_t::parse(std::format("-{}", year_tree));
+	const df::search_matcher only_matcher(only);
+	assert_equal(false, only_matcher.match_folder(core::folder_path(year).text(), "2020"_c).is_match(),
+	             "the folder itself is not listed");
+	assert_equal(true, only_matcher.match_folder(core::folder_path(as_platform_path("C:\\collection\\2021")).text(),
+	                                             "2021"_c)
+	                       .is_match(),
+	             "another folder is");
+
+	const df::search_matcher tree_matcher(tree);
+	assert_equal(true, tree_matcher.leaves_out_tree(core::folder_path(summer).text()), "a walk need not read under it");
+	assert_equal(false, tree_matcher.leaves_out_tree(core::folder_path(collection).text()),
+	             "but reads the folder above it");
+
+	const auto either = df::search_t::parse(std::format("#beach or -{}", year_tree));
+	assert_equal(false, df::search_matcher(either).leaves_out_tree(core::folder_path(summer).text()),
+	             "an OR may still find what the folder holds, so it is read");
+	assert_equal(false, df::search_matcher(alone).leaves_out_tree(core::folder_path(year).text()),
+	             "nor is a folder left out alone skipped, since its folders are not");
+}
+
+// Issue #177 - the search index answers a folder left out as a scan does, and a walk of the folders skips it.
+static void should_search_with_a_folder_left_out(shared_test_context& stc)
+{
+	stc.lazy_load_index();
+
+	const auto raw = test_files_folder().combine("raw");
+	const auto photos = count_search_results(stc.test_index, "@photo");
+
+	// Screws.CR2 is the one photo in raw.
+	assert_equal(photos - 1, count_search_results(stc.test_index, std::format("@photo -\"{}\\**\"", raw.text())),
+	             "everything under a folder is left out");
+	assert_equal(photos - 1, count_search_results(stc.test_index, std::format("@photo -\"{}\"", raw.text())),
+	             "and what a folder holds");
+	assert_equal(0, count_search_results(stc.test_index, std::format("@photo -\"{}\\**\"", test_files_folder().text())),
+	             "leaving out the whole collection leaves nothing");
+	assert_equal(photos - 1,
+	             count_search_results(stc.empty_index, std::format("\"{}\\**\" @photo -excluded -\"{}\\**\"",
+	                                                               test_files_folder().text(), raw.text())),
+	             "a walk of the folders leaves it out too");
+}
+
+// Issue #177 - a wildcard is found wherever its word is - inside a name, a text field and a place's name - so it
+// finds at least what the word finds.
+static void should_find_with_a_wildcard_what_its_word_finds()
+{
+	const auto finds = [](const std::string_view query, const std::string_view name,
+	                      const std::function<void(prop::item_metadata&)>& set)
+	{
+		df::index_file_item file;
+		file.name = core::cache(name);
+		file.ft = files::file_type_from_name(name);
+		set(*file.safe_ps());
+		file.calc_search_presence();
+
+		const auto search = df::search_t::parse(query);
+		const df::search_matcher matcher(search, core::utc_now().to_days(), &test_locations());
+		return matcher.match_item(core::file_path(core::folder_path(as_platform_path("C:\\photos")), name), file)
+		    .is_match();
+	};
+
+	const auto nothing = [](prop::item_metadata&) {};
+	const auto described = [](prop::item_metadata& md) { md.description = "At the beach"_c; };
+	const auto tagged = [](prop::item_metadata& md) { md.tags = "beach"_c; };
+	// Long Beach, named from where it was taken.
+	const auto placed = [](prop::item_metadata& md) { md.coordinate = gps_coordinate(33.767, -118.19); };
+
+	for (const auto query : {"beach", "bea*", "*each", "b*ch", "BEA*"})
+	{
+		assert_equal(true, finds(query, "longbeach.jpg", nothing), std::format("'{}' inside a file's name", query));
+		assert_equal(true, finds(query, "IMG_1.jpg", described), std::format("'{}' inside a description", query));
+		assert_equal(true, finds(query, "IMG_2.jpg", tagged), std::format("'{}' a tag", query));
+		assert_equal(true, finds(query, "IMG_3.jpg", placed), std::format("'{}' a place's name", query));
+		assert_equal(false, finds(query, "IMG_4.jpg", nothing), std::format("'{}' and nothing else", query));
+	}
+
+	assert_equal(false, finds("bea*z", "longbeach.jpg", nothing), "the letters after a star still have to follow");
+
+	// Free text finds a person by the start of a word of the name, with a wildcard as without; person: still matches
+	// a wildcard against the whole name.
+	prop_test().people({"Mary-Ann Smith"}).is_match("ann").is_match("ann*").is_not_match("person:ann*");
+	prop_test().people({"Joanna Smith"}).is_not_match("ann*");
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+// Occasions: a date scope names the days of a time of year, found in every year.
+///////////////////////////////////////////////////////////////////////////////////////////////////
+
+static void should_find_an_occasion_in_every_year()
+{
+	prop_test().date(2019, 12, 24).is_match("original:christmas").is_match("taken:Christmas");
+	prop_test().date(2019, 12, 25).is_match("original:christmas").is_match("original:vánoce");
+	prop_test().date(1999, 12, 26).is_match("original:christmas").is_match("original:vanoce");
+	prop_test().date(2019, 12, 23).is_not_match("original:christmas");
+	prop_test().date(2019, 12, 27).is_not_match("original:christmas");
+
+	prop_test().date(2019, 12, 24).is_match("original:\"christmas eve\"").is_match("original:\"Štědrý den\"");
+	prop_test().date(2019, 12, 25).is_not_match("original:\"christmas eve\"");
+
+	prop_test().date(2019, 12, 31).is_match("original:\"new year\"");
+	prop_test().date(2020, 1, 1).is_match("original:\"new year\"");
+	prop_test().date(2019, 12, 30).is_not_match("original:\"new year\"");
+	prop_test().date(2020, 1, 2).is_not_match("original:\"new year\"");
+
+	// Good Friday to Easter Monday: 19-22 April 2019 and 18-21 April 2025 in the West, 26-29 April 2019 in the East,
+	// which in 2025 kept Easter on the same day.
+	for (const auto day : {19, 20, 21, 22}) prop_test().date(2019, 4, day).is_match("original:easter");
+	for (const auto day : {18, 23}) prop_test().date(2019, 4, day).is_not_match("original:easter");
+	for (const auto day : {18, 19, 20, 21}) prop_test().date(2025, 4, day).is_match("original:easter");
+	prop_test().date(2025, 4, 17).is_not_match("original:easter");
+	prop_test().date(2025, 4, 22).is_not_match("original:easter");
+	for (const auto day : {26, 27, 28, 29}) prop_test().date(2019, 4, day).is_match("original:пасха");
+	prop_test().date(2019, 4, 21).is_not_match("original:пасха").is_not_match("original:\"orthodox easter\"");
+	prop_test().date(2025, 4, 20).is_match("original:\"orthodox easter\"").is_match("original:easter");
+
+	// Negation and combination work as for any date.
+	prop_test().date(2019, 12, 25).is_not_match("-original:christmas");
+	prop_test().date(2019, 12, 27).is_match("-original:christmas");
+	prop_test().date(2019, 12, 25).is_match("original:christmas original:2019");
+	prop_test().date(2018, 12, 25).is_not_match("original:christmas original:2019");
+	prop_test().date(2019, 4, 21).is_match("original:christmas or original:easter");
+	// An occasion has no order, so a comparison finds none of its days.
+	prop_test().date(2019, 12, 25).is_not_match("< original:christmas");
+
+	// The Original date: when taken, else when the file was created.
+	prop_test().date(2019, 8, 3).file_created_date(2019, 12, 25).is_not_match("original:christmas");
+	prop_test().file_created_date(2019, 12, 25).is_match("original:christmas");
+
+	// A plain word goes on finding what it found: the word, not the days.
+	const auto plain = df::search_t::parse("christmas");
+	assert_equal(true, plain.terms().size() == 1 && plain.terms().front().type == df::search_term_type::text,
+	             "a plain word is text");
+	prop_test().date(2019, 12, 25).is_not_match("christmas");
+}
+
+static void should_work_out_easter_for_each_year()
+{
+	const auto sunday = [](const int year, const bool orthodox)
+	{
+		const auto day = df::easter_sunday(year, orthodox);
+		return std::format("{}-{:02}-{:02}", day.year, day.month, day.day);
+	};
+
+	assert_equal("2008-03-23", sunday(2008, false), "the West's earliest in a lifetime");
+	assert_equal("2019-04-21", sunday(2019, false), "the West, 2019");
+	assert_equal("2024-03-31", sunday(2024, false), "the West, 2024");
+	assert_equal("2025-04-20", sunday(2025, false), "the West, 2025");
+	assert_equal("2038-04-25", sunday(2038, false), "the West's latest");
+	assert_equal("2019-04-28", sunday(2019, true), "the East, 2019");
+	assert_equal("2021-05-02", sunday(2021, true), "the East, 2021");
+	assert_equal("2024-05-05", sunday(2024, true), "the East, 2024");
+	assert_equal("2025-04-20", sunday(2025, true), "the East, 2025");
+
+	assert_equal(true, df::is_occasion_day(df::occasion_type::easter, {2024, 3, 29}), "Good Friday in March");
+	assert_equal(true, df::is_occasion_day(df::occasion_type::easter, {2024, 4, 1}), "Easter Monday in April");
+	assert_equal(false, df::is_occasion_day(df::occasion_type::easter, {2024, 4, 2}), "Tuesday is past it");
+	assert_equal(true, df::is_occasion_day(df::occasion_type::orthodox_easter, {2024, 5, 6}),
+	             "the East's Monday in May");
+}
+
+static void should_name_occasions_in_the_interface_language()
+{
+	const auto occasion_of = [](const std::optional<df::search_t>& search)
+	{
+		return search && search->terms().size() == 1 ? search->terms().front().date_val.occasion
+		                                             : df::occasion_type::none;
+	};
+
+	const auto christmas = df::occasion_search_for_word("Christmas", "en");
+	assert_equal(true, occasion_of(christmas) == df::occasion_type::christmas, "an English word names its occasion");
+	assert_equal(std::format("{}:christmas", tt.query_original.sv()), christmas ? christmas->text() : std::string{},
+	             "as a term of the Original date");
+	assert_equal(true, occasion_of(df::occasion_search_for_word("new year", "en")) == df::occasion_type::new_year,
+	             "a name of two words");
+	assert_equal(true, occasion_of(df::occasion_search_for_word("vánoce", "cs")) == df::occasion_type::christmas,
+	             "the interface's language names it");
+	assert_equal(true, occasion_of(df::occasion_search_for_word("christmas", "cs")) == df::occasion_type::christmas,
+	             "and English still does");
+	assert_equal(true, occasion_of(df::occasion_search_for_word("пасха", "ru")) == df::occasion_type::orthodox_easter,
+	             "the Russian Easter is the Orthodox one");
+	assert_equal(false, df::occasion_search_for_word("natal", "en").has_value(),
+	             "another language's name is no occasion to a plain word");
+	assert_equal(false, df::occasion_search_for_word("beach", "en").has_value(), "nor is any other word");
+
+	const auto offered = [](const std::string_view prefix, const std::string_view language)
+	{
+		std::vector<std::string> names;
+		for (const auto& o : df::occasions_named_from(prefix, language)) names.emplace_back(o.name);
+		return core::combine(names);
+	};
+
+	assert_equal(core::combine(std::vector<std::string>{"Christmas", "Christmas Eve"}), offered("chr", "en"),
+	             "completion offers the names a prefix begins");
+	assert_equal(core::combine(std::vector<std::string>{"Velikonoce"}), offered("vel", "cs"),
+	             "in the interface's language");
+	assert_equal(5_z, df::occasions_named_from({}, "cs").size(), "every occasion once for no prefix");
+	assert_equal("Vánoce", std::string(df::occasion_display_name(df::occasion_type::christmas, "cs")),
+	             "named in the interface's language");
+	assert_equal("Orthodox Easter", std::string(df::occasion_display_name(df::occasion_type::orthodox_easter, "cs")),
+	             "or in English where it has no name of its own");
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -2785,6 +3340,8 @@ void register_search_tests(view_state& /*state*/, test_registry& tests)
 	          should_bound_a_recursive_selector_at_a_folder_boundary);
 	tests.add("Should calculate safe presence requirements"s, should_calculate_safe_presence_requirements);
 	tests.add("Should update duplicate search presence"s, should_update_duplicate_search_presence);
+	// Issue #265 - copies side by side, wherever they are
+	tests.add("Should read a folder's copies back as itself"s, should_read_a_folders_copies_back_as_itself);
 	tests.add("Should next date search"s, should_next_date_search);
 	tests.add("Should parse selector"s, should_parse_selector);
 	tests.add("Should detect folder browse"s, should_detect_folder_browse);
@@ -2803,8 +3360,16 @@ void register_search_tests(view_state& /*state*/, test_registry& tests)
 	// Search matching
 	//
 	tests.add("Should match terms"s, should_match_terms);
+	tests.add("Should search a year and a month's number as that month"s,
+	          should_search_a_year_and_a_month_number_as_that_month);
 	tests.add("Should match unbalanced groups"s, should_match_unbalanced_groups);
 	tests.add("Should ignore unknown property scopes"s, should_ignore_unknown_property_scopes);
+	// Issue #178 - a word before a colon that names nothing to search by
+	tests.add("Should record a scope it does not know"s, should_record_a_scope_it_does_not_know);
+	tests.add("Should name no search scope by one letter"s, should_name_no_search_scope_by_one_letter);
+	// Issue #154 - a folder search outside the collection
+	tests.add("Should search the folder a search names outside the collection"s,
+	          should_search_the_folder_a_search_names_outside_the_collection);
 	tests.add("Should match parsed property values"s, should_match_parsed_property_values);
 	tests.add("Should search Boolean presence terms"s, should_search_boolean_presence_terms);
 	tests.add("Should match related"s, should_match_related);
@@ -2825,6 +3390,10 @@ void register_search_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should match related by capture time"s, should_match_related_by_capture_time);
 	tests.add("Should match related by capture place"s, should_match_related_by_capture_place);
 	tests.add("Should report the strongest related axis"s, should_report_the_strongest_related_axis);
+	tests.add("Should find a day and month in every year with On this day"s,
+	          should_find_a_day_and_month_in_every_year_with_on_this_day);
+	tests.add("Should relate the same day in other years as On this day"s,
+	          should_relate_the_same_day_in_other_years_as_on_this_day);
 	tests.add("Should match volume label"s, should_match_volume_label);
 	tests.add("Should match multi-value genre"s, should_match_multi_value_genre);
 	// Issue #139/#178 - quoted search terms
@@ -2853,6 +3422,14 @@ void register_search_tests(view_state& /*state*/, test_registry& tests)
 	// MOD-012 - folder wildcard terms must stay inside the Boolean evaluator
 	tests.add("Should evaluate folder wildcards inside Boolean search"s,
 	          should_evaluate_folder_wildcards_inside_boolean_search);
+	// Issue #177 - a folder left out, and a wildcard found wherever its word is
+	tests.add("Should leave out a folder a minus names"s, should_leave_out_a_folder_a_minus_names);
+	tests.add("Should search with a folder left out"s, should_search_with_a_folder_left_out);
+	tests.add("Should find with a wildcard what its word finds"s, should_find_with_a_wildcard_what_its_word_finds);
+	// Occasions a date scope names
+	tests.add("Should find an occasion in every year"s, should_find_an_occasion_in_every_year);
+	tests.add("Should work out Easter for each year"s, should_work_out_easter_for_each_year);
+	tests.add("Should name occasions in the interface language"s, should_name_occasions_in_the_interface_language);
 
 	// Issue #174 - exclude dot folders
 	tests.add("Should exclude dot folders with wildcard"s, should_exclude_dot_folders_with_wildcard);
@@ -2954,6 +3531,9 @@ void register_search_tests(view_state& /*state*/, test_registry& tests)
 	// negation and split the component off as a term of its own.
 	register_assert_format(df::search_t().location(gps_coordinate(51.5142, -0.0985), 2.0));
 	register_assert_format(df::search_t().with_extension("jpg"));
+	register_assert_format(
+		df::search_t().with(prop::tag, alfie).without_folder(core::item_selector(app_data_folder, true)));
+	register_assert_format(df::search_t().occasion(df::occasion_type::new_year));
 
 	auto register_assert_parse = [&tests](const std::string& query, const std::string& expected = {})
 	{
@@ -2989,6 +3569,12 @@ void register_search_tests(view_state& /*state*/, test_registry& tests)
 	register_assert_parse("modified:2020-aug"s);
 	register_assert_parse("modified:2020-aug-16"s);
 	register_assert_parse("modified:aug-16"s);
+	// An occasion is written back in the words it was typed in.
+	register_assert_parse("original:christmas"s);
+	register_assert_parse("original:\"new year\""s);
+	register_assert_parse("-original:easter"s);
+	register_assert_parse("taken:Vánoce"s, "original:Vánoce"s);
+	register_assert_parse("modified:christmas original:2019"s);
 	register_assert_parse("@duplicates"s);
 	register_assert_parse("@remote"s);
 	register_assert_parse("@panorama"s);
@@ -3117,7 +3703,10 @@ void register_search_tests(view_state& /*state*/, test_registry& tests)
 	register_should_search("not_exist", 0, 0, 0);
 	register_should_search("Tag:not_exist", 0, 0, 0);
 	register_should_search("#ke*", 4, 4, 4);
-	register_should_search("ke*", 5, 5, 5);
+	// Issue #177: a wildcard is found where its word is. Beside Test, Test90, Test180 and Test270, tagged key1, and
+	// Keane's Is It Any Wonder, it finds lake.webp by its name, gizmo.mp4 by its encoder, HandBrake, and retro's
+	// giana.mod by its format, ProTracker MOD - which the top folder alone leaves out.
+	register_should_search("ke*", 8, 8, 7);
 
 	register_should_search("Megapixels:1.6 dog", 1, 1, 1);
 	register_should_search("Megapixels:1.6", 2, 2, 2);

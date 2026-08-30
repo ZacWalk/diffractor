@@ -1,0 +1,5 @@
+if(NOT WIN32 OR NOT MSVC)
+    message(FATAL_ERROR "GUI apps currently require Windows/MSVC.")
+endif()
+libdesktop_add_app(app SOURCES src/main.cpp OUTPUT_NAME app)
+target_link_libraries(app PRIVATE libdesktop::ui)

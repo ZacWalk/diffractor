@@ -211,7 +211,7 @@ static void II(uint32_t& a, const uint32_t b, const uint32_t c, const uint32_t d
 void md5::Transform(const uint8_t* block)
 {
 	uint32_t a = state[0], b = state[1], c = state[2], d = state[3], x[16];
-	Decode(x, {block, 64});
+	Decode(x, block, 64);
 	core::assert_true(!_finalized); // not just a user error, since the method is private
 
 	/* Round 1 */
@@ -312,13 +312,13 @@ void md5::Encode(uint8_t* output, const uint32_t* input, const size_t len)
 
 // Decodes input (uint8_t) into output (uint32_t). Assumes len is
 // a multiple of 4.
-void md5::Decode(uint32_t* output, const core::cspan input)
+void md5::Decode(uint32_t* output, const uint8_t* input, const size_t len)
 {
 	uint32_t i, j;
 
-	for (i = 0, j = 0; j < input.size; i++, j += 4)
+	for (i = 0, j = 0; j < len; i++, j += 4)
 	{
-		output[i] = static_cast<uint32_t>(input.data[j]) | static_cast<uint32_t>(input.data[j + 1]) << 8 |
-		            static_cast<uint32_t>(input.data[j + 2]) << 16 | static_cast<uint32_t>(input.data[j + 3]) << 24;
+		output[i] = static_cast<uint32_t>(input[j]) | static_cast<uint32_t>(input[j + 1]) << 8 |
+		            static_cast<uint32_t>(input[j + 2]) << 16 | static_cast<uint32_t>(input[j + 3]) << 24;
 	}
 }

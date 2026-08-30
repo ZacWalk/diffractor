@@ -7,10 +7,10 @@
 
 // Purpose: The search index - an immutable snapshot of the collection laid out to answer a search a set
 // at a time - and its evaluation. Items are numbered in path order, the distinct values free-text and tag
-// terms read are mapped to the items holding them, rating and label terms are answered once per value and
-// date terms once per day, and a search's terms become sets combined through the same steps the matcher
-// applies to one item, so an answer from here is the answer a scan of every item gives. index_state
-// builds and publishes it and scans the folders that changed since it was read.
+// terms read are mapped to the items holding them, rating and label terms are answered once per value,
+// date terms once per day and folder terms once per folder, and a search's terms become sets combined through
+// the same steps the matcher applies to one item, so an answer from here is the answer a scan of every item
+// gives. index_state builds and publishes it and scans the folders that changed since it was read.
 
 #pragma once
 
@@ -191,6 +191,7 @@ namespace df
 		doc_set evaluate_text(const search_matcher& matcher, const search_term& term,
 		                      const core::cancel_token& token) const;
 		doc_set evaluate_tag(const search_term& term) const;
+		doc_set evaluate_folder(const search_term& term) const;
 		doc_set evaluate_each(const search_matcher& matcher, const search_term& term, const doc_set& within,
 		                      const core::cancel_token& token) const;
 

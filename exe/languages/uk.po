@@ -332,6 +332,15 @@ msgstr "Повний екран"
 msgid "Group by Album/Show"
 msgstr "Групувати за альбомом/шоу"
 
+msgid "Group by Year"
+msgstr "Групувати за роком"
+
+msgid "Group by Artist"
+msgstr "Групувати за виконавцем"
+
+msgid "Group by Genre"
+msgstr "Групувати за жанром"
+
 msgid "Group by Camera"
 msgstr "Групувати за камерою"
 
@@ -467,6 +476,12 @@ msgstr "Закріпити або утримати елемент"
 msgid "Play/Pause"
 msgstr "Відтворення/Пауза"
 
+msgid "Jump back"
+msgstr "Перейти назад"
+
+msgid "Jump forward"
+msgstr "Перейти вперед"
+
 msgid "Print"
 msgstr "Роздрукувати"
 
@@ -586,6 +601,18 @@ msgstr "Показувати спочатку найстаріші елемен�
 
 msgid "Show newest items first"
 msgstr "Показувати спочатку найновіші елементи"
+
+msgid "Show names from Z to A"
+msgstr "Показувати назви від Я до А"
+
+msgid "Show names from A to Z"
+msgstr "Показувати назви від А до Я"
+
+msgid "Show smallest items first"
+msgstr "Показувати спочатку найменші елементи"
+
+msgid "Show largest items first"
+msgstr "Показувати спочатку найбільші елементи"
 
 msgid "Sort by Group order (Default)"
 msgstr "Сортувати за порядком групи (типово)"
@@ -733,6 +760,9 @@ msgstr "Показати кругову діаграму загальної кі
 
 msgid "Show world map"
 msgstr "Показати карту світу"
+
+msgid "One per line: [Title](search or folder), or # Heading to start a group."
+msgstr "По одній на рядок: [Назва](пошук або папка) або # Заголовок, щоб почати групу."
 
 msgid "Darks"
 msgstr "Темні тони"
@@ -976,9 +1006,6 @@ msgstr "Не вдалося створити папку: {}"
 
 msgid "Add '{}' to favorites."
 msgstr "Додайте '{}' до вибраного."
-
-msgid "Failed to add. Maximum number of favorites reached."
-msgstr "Не вдалося додати. Досягнуто максимальної кількості улюблених."
 
 msgid "Remove '{}' from favorite folders or searches."
 msgstr "Видаліть '{}' з улюблених папок або пошуків."
@@ -1712,6 +1739,9 @@ msgstr "Сьогодні"
 msgid "Yesterday"
 msgstr "Вчора"
 
+msgid "Unspecified"
+msgstr "Не вказано"
+
 msgid "{} has modifications"
 msgstr "{} має модифікації"
 
@@ -2147,6 +2177,27 @@ msgstr "Нічого не знайдено."
 msgid "Empty Folder"
 msgstr "Порожня папка"
 
+msgid "No item has both {} and {}."
+msgstr "Немає елементів, які мають і {}, і {}."
+
+msgid "Show either"
+msgstr "Показати будь-який"
+
+msgid "{} holds only folders."
+msgstr "{} містить лише папки."
+
+msgid "{} was searched, but not its subfolders."
+msgstr "Пошук виконано в {}, але не в її вкладених папках."
+
+msgid "Include its subfolders"
+msgstr "Включити вкладені папки"
+
+msgid "'{}:' isn't something Diffractor searches by, so it looked for '{}'."
+msgstr "Diffractor не шукає за «{}:», тому шукав «{}»."
+
+msgid "Also show items taken at {}"
+msgstr "Показати також елементи, зняті у свято: {}"
+
 msgid "Search only covers folders in your collection."
 msgstr "Пошук охоплює лише папки у вашій колекції."
 
@@ -2180,6 +2231,9 @@ msgstr "інструмент"
 msgid "Delay before showing the next item (in seconds)"
 msgstr "Затримка перед показом наступного елемента (у секундах)"
 
+msgid "Jump back or forward by (seconds)"
+msgstr "Перехід назад або вперед на (секунди)"
+
 msgid "Advanced"
 msgstr "Додатково"
 
@@ -2191,6 +2245,9 @@ msgstr "У разі перезапису файлу з незворотними 
 
 msgid "Check for updates by connecting to the internet"
 msgstr "Перевірте наявність оновлень, підключившись до Інтернету"
+
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "Підтверджуйте при видаленні елементів. Видалені елементи переміщуються до смітника."
 
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "Підтверджуйте при видаленні елементів. Видалені елементи переміщуються до кошика."
@@ -2230,6 +2287,18 @@ msgstr "Відкривати файли в наявному вікні"
 
 msgid "Show photos rotated based on recorded camera orientation"
 msgstr "Показувати фотографії, повернуті відповідно до записаної орієнтації камери"
+
+msgid "Stop at the first and last item"
+msgstr "Зупинятися на першому й останньому елементі"
+
+msgid "Leave out of On this day"
+msgstr "Виключити з «Цього дня»"
+
+msgid "Each folder is left out with the folders in it. Searches you type still find everything."
+msgstr "Кожна папка виключається разом із вкладеними папками. Пошуки, які ви вводите, як і раніше знаходять усе."
+
+msgid "People, one name per line."
+msgstr "Люди, по одному імені в рядку."
 
 msgid "Updates"
 msgstr "Оновлення"
@@ -2603,6 +2672,9 @@ msgstr "Видалити метадані"
 msgid "New name:"
 msgstr "Нова назва:"
 
+msgid "Undo puts back what this change wrote. An item changed since is left as it is, and listed as skipped."
+msgstr "Скасування повертає те, що записала ця зміна. Елемент, змінений після неї, залишається як є і позначається як пропущений."
+
 msgid "When specifying a template:"
 msgstr "При вказівці шаблону:"
 
@@ -2663,11 +2735,20 @@ msgstr "Не вдалося сканувати."
 msgid "Christmas"
 msgstr "Різдво"
 
+msgid "taken 24-26 December"
+msgstr "знято 24–26 грудня"
+
+msgid "taken 24 December"
+msgstr "знято 24 грудня"
+
+msgid "taken 31 December and 1 January"
+msgstr "знято 31 грудня та 1 січня"
+
+msgid "taken Good Friday to Easter Monday"
+msgstr "знято з Страсної п'ятниці до Світлого понеділка"
+
 msgid "Last 7 days"
 msgstr "Останні 7 днів"
-
-msgid "Search criteria or folder"
-msgstr "Критерії пошуку або папка"
 
 msgid "Searching..."
 msgstr "Пошук..."
@@ -2831,8 +2912,14 @@ msgstr "Файли змінені після аналізу. Проаналіз�
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "Локальні файли для видалення: {}. Віддалені файли для видалення: {}."
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "Синхронізація остаточно видалить файли. Ці файли неможливо відновити зі смітника."
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "Синхронізація остаточно видалить файли. Ці файли неможливо відновити з кошика."
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "Наявні файли буде перезаписано. Їхній поточний вміст неможливо відновити зі смітника."
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "Наявні файли буде перезаписано. Їхній поточний вміст неможливо відновити з кошика."
@@ -3135,6 +3222,12 @@ msgstr[1] "{count} елементи тут"
 msgstr[2] "{count} елементів тут"
 msgstr[3] "{count} елемента тут"
 
+msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgstr[0] "Читання колекції — поки що 1 елемент. Папки вже відкриваються й відтворюються; пошук, дублікати й мапа заповнюються під час читання."
+msgstr[1] "Читання колекції — поки що {count} елементи. Папки вже відкриваються й відтворюються; пошук, дублікати й мапа заповнюються під час читання."
+msgstr[2] "Читання колекції — поки що {count} елементів. Папки вже відкриваються й відтворюються; пошук, дублікати й мапа заповнюються під час читання."
+
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
 msgstr[0] "Встановити оцінку 1 зірка"
@@ -3162,6 +3255,18 @@ msgstr[0] "1 дублікат"
 msgstr[1] "{count} дублікати"
 msgstr[2] "{count} дублікатів"
 msgstr[3] "{count} дубліката"
+
+msgid "{count} item here has copies in other folders"
+msgid_plural "{count} items here have copies in other folders"
+msgstr[0] "{count} елемент тут має копії в інших папках"
+msgstr[1] "{count} елементи тут мають копії в інших папках"
+msgstr[2] "{count} елементів тут мають копії в інших папках"
+
+msgid "Show all {count}"
+msgid_plural "Show all {count}"
+msgstr[0] "Показати {count}"
+msgstr[1] "Показати всі {count}"
+msgstr[2] "Показати всі {count}"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3220,6 +3325,12 @@ msgstr[1] "Імпортовано {count} елементи, але не вдал
 msgstr[2] "Імпортовано {count} елементів, але не вдалося встановити їхню дату створення."
 msgstr[3] "Імпортовано {count} елемента, але не вдалося встановити їхню дату створення."
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name} буде переміщено до смітника."
+msgstr[1] "{count} елементи ({size}) буде переміщено до смітника."
+msgstr[2] "{count} елементів ({size}) буде переміщено до смітника."
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "{first-name} буде переміщено до кошика, якщо Windows зможе це зробити."
@@ -3240,6 +3351,9 @@ msgstr[0] "Ви збираєтеся видалити {count} елемент."
 msgstr[1] "Ви збираєтеся видалити {count} елементи."
 msgstr[2] "Ви збираєтеся видалити {count} елементів."
 msgstr[3] "Ви збираєтеся видалити {count} елемента."
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "Ці елементи неможливо перемістити до смітника. Їх буде остаточно видалено, і їх неможливо буде відновити."
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "Ці елементи знаходяться на мережевому шляху. Їх буде остаточно видалено, і їх неможливо буде відновити з кошика."
@@ -3286,6 +3400,12 @@ msgstr[1] "Для {count} елементів буде додано або вил
 msgstr[2] "Для {count} елементів буде додано або вилучено теги."
 msgstr[3] "Для {count} елементів буде додано або вилучено теги."
 
+msgid "Remove from {count} item..."
+msgid_plural "Remove from {count} items..."
+msgstr[0] "Вилучити з {count} елемента..."
+msgstr[1] "Вилучити з {count} елементів..."
+msgstr[2] "Вилучити з {count} елементів..."
+
 msgid "{first-name} will have the date adjusted."
 msgid_plural "{count} items will have the date adjusted."
 msgstr[0] "Для {first-name} буде скориговано дату."
@@ -3320,6 +3440,18 @@ msgstr[0] "Для {first-name} наявні метадані GPS-позиції 
 msgstr[1] "Для {first-name} та ще {other} елементів наявні метадані GPS-позиції буде перезаписано."
 msgstr[2] "Для {first-name} та ще {other} елементів наявні метадані GPS-позиції буде перезаписано."
 msgstr[3] "Для {first-name} та ще {other} елементів наявні метадані GPS-позиції буде перезаписано."
+
+msgid "1 group"
+msgid_plural "{count} groups"
+msgstr[0] "1 група"
+msgstr[1] "{count} групи"
+msgstr[2] "{count} груп"
+
+msgid "1 more group is not shown. Select fewer items to see it."
+msgid_plural "{count} more groups are not shown. Select fewer items to see them."
+msgstr[0] "Ще 1 група не показана. Виберіть менше елементів, щоб побачити її."
+msgstr[1] "Ще {count} групи не показані. Виберіть менше елементів, щоб побачити їх."
+msgstr[2] "Ще {count} груп не показано. Виберіть менше елементів, щоб побачити їх."
 
 msgid "Choose a valid new starting date and time."
 msgstr "Виберіть припустимі нові дату й час початку."
@@ -3410,6 +3542,15 @@ msgstr "Введіть один або кілька тегів для додав
 
 msgid "no change"
 msgstr "без змін"
+
+msgid "Rename..."
+msgstr "Перейменувати..."
+
+msgid "Rename '{}' on every item in the collection that holds it. Their other tags stay, and a name another tag already has joins the two."
+msgstr "Перейменувати «{}» в усіх елементах колекції, що мають його. Інші теги залишаться, а назва, яку вже має інший тег, об'єднає їх."
+
+msgid "Remove '{}' from every item in the collection that holds it. Their other tags stay."
+msgstr "Вилучити «{}» з усіх елементів колекції, що мають його. Інші теги залишаться."
 
 msgid "Select items to tag"
 msgstr "Виберіть елементи для тегування"
@@ -3527,6 +3668,18 @@ msgstr "Шукати всі місця з назвою {}"
 
 msgid "Show items with no location"
 msgstr "Показати об'єкти без розташування"
+
+msgid "Places from nearby photos"
+msgstr "Місця із сусідніх фото"
+
+msgid "The selected items without a place, in groups each taken within 15 minutes of a photo with one, which is shown first. Tick the groups to give them that photo's place. Nothing is written until you press Add location, and a place already set is kept."
+msgstr "Вибрані елементи без місця, згруповані за знімками, зробленими в межах 15 хвилин від фото з місцем, яке показано першим. Позначте групи, яким потрібно дати місце цього фото. Нічого не записується, доки ви не натиснете «Додати розташування», а вже задане місце зберігається."
+
+msgid "None of the selected items without a place was taken within 15 minutes of a photo with one."
+msgstr "Жоден із вибраних елементів без місця не знято в межах 15 хвилин від фото з місцем."
+
+msgid "{}, within {}"
+msgstr "{}, у межах {}"
 
 msgid "Search within {} of {}"
 msgstr "Шукати в радіусі {} від {}"
@@ -3686,6 +3839,9 @@ msgstr "Знято в той самий час"
 
 msgid "Taken in the same place"
 msgstr "Знято в тому самому місці"
+
+msgid "On this day"
+msgstr "Цього дня"
 
 msgid "Recovered from a startup problem"
 msgstr "Відновлено після проблеми із запуском"
@@ -3987,11 +4143,11 @@ msgstr "Що містить кожна папка"
 msgid "Films and TV shows are named, numbered and dated from their file names. Personal recordings and music are left as they are. Decided by each file's name treats a file as a film or an episode when its name reads like a release."
 msgstr "Фільми та серіали отримують назви, номери й дати за іменами файлів. Особисті записи й музика залишаються як є. Режим «За іменем кожного файлу» вважає файл фільмом або епізодом, якщо його ім'я схоже на ім'я релізу."
 
-msgid "Choose collection folders above, and save, to say what each holds."
-msgstr "Виберіть вище папки колекції та збережіть, щоб указати, що містить кожна."
+msgid "Choose collection folders above to say what each holds."
+msgstr "Виберіть вище папки колекції, щоб указати, що містить кожна."
 
-msgid "A folder added above is listed here once the options are saved."
-msgstr "Папку, додану вище, буде показано тут після збереження параметрів."
+msgid "Include subfolders of {0}"
+msgstr "Включити вкладені папки {0}"
 
 msgid "Read titles, plots, seasons, episodes and dates from the .nfo files Kodi, Jellyfin and Emby keep beside videos. The collection is read again when this changes."
 msgstr "Читати назви, сюжети, сезони, епізоди й дати з файлів .nfo, які Kodi, Jellyfin і Emby зберігають поруч із відео. Після зміни цього параметра колекцію буде прочитано знову."
@@ -4218,6 +4374,30 @@ msgstr "Клацніть, щоб показати елементи, зняті �
 msgid "Nothing was taken then."
 msgstr "У цей час нічого не знято."
 
+msgid "Click to show the items taken in these years."
+msgstr "Клацніть, щоб показати елементи, зняті в ці роки."
+
+msgid "Show these years one by one"
+msgstr "Показати ці роки окремо"
+
+msgid "Fold these years into one row"
+msgstr "Згорнути ці роки в один рядок"
+
+msgid "Calendar"
+msgstr "Календар"
+
+msgid "Click to show the day's items."
+msgstr "Клацніть, щоб показати елементи цього дня."
+
+msgid "Click to show the items taken on this date in every year."
+msgstr "Клацніть, щоб показати елементи, зняті цього дня в кожному році."
+
+msgid "Nothing names {} yet. Names come from your files, as photo apps write them, or from face search, which stays off until you turn it on in Faces."
+msgstr "Поки що ніщо не називає {}. Імена беруться з ваших файлів, куди їх записують фотопрограми, або з пошуку облич, який вимкнено, доки ви не ввімкнете його в розділі «Обличчя»."
+
+msgid "Most often with"
+msgstr "Найчастіше з"
+
 msgid "1 trip away"
 msgid_plural "{count} trips away"
 msgstr[0] "1 подорож"
@@ -4231,6 +4411,24 @@ msgstr[0] "1 елемент знято – {first-name}"
 msgstr[1] "{count} елементи знято – {first-name}"
 msgstr[2] "{count} елементів знято – {first-name}"
 msgstr[3] "{count} елемента знято – {first-name}"
+
+msgid "{total} of 1 year"
+msgid_plural "{total} of {count} years"
+msgstr[0] "{total} з 1 року"
+msgstr[1] "{total} з {count} років"
+msgstr[2] "{total} з {count} років"
+
+msgid "Review 1 suggested face"
+msgid_plural "Review {count} suggested faces"
+msgstr[0] "Переглянути 1 запропоноване обличчя"
+msgstr[1] "Переглянути {count} запропоновані обличчя"
+msgstr[2] "Переглянути {count} запропонованих облич"
+
+msgid "1 year"
+msgid_plural "{count} years"
+msgstr[0] "1 рік"
+msgstr[1] "{count} роки"
+msgstr[2] "{count} років"
 
 msgid "Show in Explore"
 msgstr "Показати в «Дослідити»"
@@ -4271,6 +4469,9 @@ msgstr "Назвати всі"
 msgid "Hide all"
 msgstr "Приховати всі"
 
+msgid "Mark all as not faces"
+msgstr "Позначити всі як не обличчя"
+
 msgid "Confirm every suggested face here as this person. You are asked first."
 msgstr "Підтверджує всі запропоновані тут обличчя як цю людину. Спершу з’явиться запитання."
 
@@ -4279,6 +4480,9 @@ msgstr "Призначає всім обличчям цієї групи ім’
 
 msgid "Hide every face in this group from review. Hidden lists them, and Show again brings them back."
 msgstr "Приховує всі обличчя цієї групи з перегляду. Їх видно в розділі «Приховані», а «Показати знову» повертає їх."
+
+msgid "Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back."
+msgstr "Позначає кожне обличчя тут як не обличчя. Їх видно в розділі «Приховані» під заголовком «Не обличчя», а «Показати знову» повертає їх."
 
 msgid "Move to {}"
 msgstr "Перемістити до {}"
@@ -4306,6 +4510,9 @@ msgstr "Виберіть дату або подорож, щоб відкрити
 
 msgid "Hidden"
 msgstr "Приховані"
+
+msgid "Not faces"
+msgstr "Не обличчя"
 
 msgid "Click to rename."
 msgstr "Клацніть, щоб перейменувати."
@@ -4386,6 +4593,30 @@ msgstr[1] "{count} обличчя"
 msgstr[2] "{count} облич"
 msgstr[3] "{count} обличчя"
 
+msgid "1 not a face"
+msgid_plural "{count} not faces"
+msgstr[0] "1 не обличчя"
+msgstr[1] "{count} не обличчя"
+msgstr[2] "{count} не облич"
+
+msgid "Delete picture..."
+msgid_plural "Delete {count} pictures..."
+msgstr[0] "Видалити знімок..."
+msgstr[1] "Видалити {count} знімки..."
+msgstr[2] "Видалити {count} знімків..."
+
+msgid "Delete video..."
+msgid_plural "Delete {count} videos..."
+msgstr[0] "Видалити відео..."
+msgstr[1] "Видалити {count} відео..."
+msgstr[2] "Видалити {count} відео..."
+
+msgid "Delete picture or video..."
+msgid_plural "Delete {count} pictures and videos..."
+msgstr[0] "Видалити знімок або відео..."
+msgstr[1] "Видалити {count} знімки й відео..."
+msgstr[2] "Видалити {count} знімків і відео..."
+
 msgid "1 person"
 msgid_plural "{count} people"
 msgstr[0] "1 людина"
@@ -4434,8 +4665,14 @@ msgstr "Приховати"
 msgid "Show again"
 msgstr "Показати знову"
 
+msgid "Not a face"
+msgstr "Не обличчя"
+
 msgid "Person search"
 msgstr "Пошук людей"
+
+msgid "Their years"
+msgstr "Роки цієї людини"
 
 msgid "Open in folder"
 msgstr "Відкрити в папці"
@@ -4463,6 +4700,21 @@ msgstr "Унікальні обличчя"
 
 msgid "Small or unclear faces"
 msgstr "Дрібні або нечіткі обличчя"
+
+msgid "Probably not faces"
+msgstr "Імовірно, не обличчя"
+
+msgid "Lookalikes together, largest groups first, each by date taken"
+msgstr "Схожі разом, спершу найбільші групи, кожна за датою зйомки"
+
+msgid "Review faces here"
+msgstr "Переглянути обличчя тут"
+
+msgid "In {} and its subfolders"
+msgstr "У {} та її вкладених папках"
+
+msgid "All Unknown"
+msgstr "Усі невідомі"
 
 msgid "Finding faces..."
 msgstr "Пошук облич..."
@@ -4670,6 +4922,12 @@ msgstr "Цю людину більше не пропонуватимуть дл�
 msgid "Show these faces again without changing their names or rejections."
 msgstr "Знову показує ці обличчя, не змінюючи імен і відхилених пропозицій."
 
+msgid "Say the selected faces are not faces at all, such as a statue or a poster. They are hidden and counted as no faces, and faces very like them are listed apart. Show again brings them back."
+msgstr "Позначає, що вибрані обличчя зовсім не обличчя, наприклад статуя чи плакат. Їх приховано й не враховано як обличчя, а дуже схожі на них обличчя показано окремо. «Показати знову» повертає їх."
+
+msgid "Delete the picture or video each selected face is in, as Delete does in Items."
+msgstr "Видаляє знімок або відео, де є кожне вибране обличчя, як «Видалити» в «Елементах»."
+
 msgid "Select one named person."
 msgstr "Виберіть одну людину з іменем."
 
@@ -4750,3 +5008,114 @@ msgstr "Не експортовано рішень без однозначної
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "Записи про обличчя оновлюються. Дочекайтеся завершення розпізнавання та повторіть експорт."
+
+msgid "{} cannot be read right now. {}"
+msgstr "Наразі не вдається прочитати {}. {}"
+
+msgid "All files"
+msgstr "Всі файли"
+
+msgid "&Open"
+msgstr "&Відкрити"
+
+msgid "&Replace"
+msgstr "&Замінити"
+
+msgid "Select &Folder"
+msgstr "Вибрати &папку"
+
+msgid "&Up"
+msgstr "&Вгору"
+
+msgid "Cannot read '{}'"
+msgstr "Не вдалося прочитати «{}»"
+
+msgid "Choose a file to open"
+msgstr "Виберіть файл для відкриття"
+
+msgid "{} folders, {} files"
+msgstr "Папок: {}, файлів: {}"
+
+msgid "This folder is empty"
+msgstr "Ця папка порожня"
+
+msgid "That is not a name a file can have"
+msgstr "Файл не може мати таку назву"
+
+msgid "Name:"
+msgstr "Назва:"
+
+msgid "No folders in here"
+msgstr "Тут немає папок"
+
+msgid "Nothing matches"
+msgstr "Збігів немає"
+
+msgid "'{}' was not found"
+msgstr "«{}» не знайдено"
+
+msgid "Open File"
+msgstr "Відкрити файл"
+
+msgid "Open Files"
+msgstr "Відкрити файли"
+
+msgid "Desktop"
+msgstr "Стільниця"
+
+msgid "Documents"
+msgstr "Документи"
+
+msgid "Downloads"
+msgstr "Завантаження"
+
+msgid "Home"
+msgstr "Домівка"
+
+msgid "Pictures"
+msgstr "Зображення"
+
+msgid "Videos"
+msgstr "Відео"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "«{}» уже існує. Замінити його?"
+
+msgid "Replace File"
+msgstr "Замінити файл"
+
+msgid "Save As"
+msgstr "Зберегти як"
+
+msgid "Type a name to save as"
+msgstr "Введіть назву для збереження"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "&Yes"
+msgstr "&Так"
+
+msgid "&No"
+msgstr "&Ні"
+
+msgid "&Retry"
+msgstr "&Повторити"
+
+msgid "Show on another screen"
+msgstr "Показати на іншому екрані"
+
+msgid "Captions on the other screen"
+msgstr "Підписи на іншому екрані"
+
+msgid "Automatic"
+msgstr "Автоматично"
+
+msgid "Shows the selection full screen on another monitor, while this window shows its details"
+msgstr "Показує вибране на весь екран іншого монітора, а це вікно показує подробиці"
+
+msgid "Shown on the other screen"
+msgstr "Показано на іншому екрані"
+
+msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
+msgstr "Перетягніть рамку, щоб зсунути те, що показує інший екран. Масштабуйте там коліщатком або подвійним клацанням."

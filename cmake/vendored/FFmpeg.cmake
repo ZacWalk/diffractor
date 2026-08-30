@@ -89,6 +89,22 @@ if (TARGET libfiles-dav1d)
             "$<JOIN:$<TARGET_PROPERTY:libfiles-dav1d,INTERFACE_INCLUDE_DIRECTORIES>, -I>" "-lpthread -lm")
 endif ()
 
+# Movies are written here, not by the platform as on Windows (src/av_movie_writer.cpp): AV1 by the libaom
+# libfiles already builds for AVIF, and AAC by FFmpeg's own encoder, which needs nothing external. Only the
+# encoder is wanted of libaom: libfiles builds it without its decoder, so FFmpeg's libaom decoder - which would
+# be configured with the library, and reference a decoder interface the archive does not have - is turned
+# off, and libdav1d stays the software AV1 decoder. The 3.15.1 is libfiles' pin; configure asks for 2.0.0.
+set(_ff_encoders "")
+
+if (TARGET libfiles-aom)
+    set(_ff_encoders
+            --enable-libaom
+            --enable-encoder=aac,libaom_av1
+            --disable-decoder=libaom_av1)
+    _ff_describe_vendored(aom libfiles-aom 3.15.1
+            "$<JOIN:$<TARGET_PROPERTY:libfiles-aom,INTERFACE_INCLUDE_DIRECTORIES>, -I>" "-lpthread -lm")
+endif ()
+
 # bzlib and lzma have no pkg-config path in configure at all -- it probes them with a hard coded
 # -lbz2 and -llzma -- so the vendored archives are staged under the names it looks for. Naming the
 # system copies instead would put a second bzip2 and a second lzma in a binary that already links
@@ -127,11 +143,12 @@ endif ()
 # organizer opens a socket, and it removes the RTP, RTSP, SAP and SDP demuxers from the attack
 # surface along with the protocol layer beneath them.
 #
-# Diffractor is a broad-support reader: every decoder and demuxer is wanted, and no encoder is. The
-# encoder, muxer, filter, device and protocol switches below are the Windows configure line from
-# docs/third-party.md, which this had not been matching -- the whole encoder and muxer set was being
-# compiled in here. file is the one intentional protocol. The muxers named are the containers Edit's
-# lossless audio and video edits copy a file back into, packets as they are; no other is built.
+# Diffractor is a broad-support reader: every decoder and demuxer is wanted, and no encoder is but the two
+# above that write a movie on Linux. The encoder, muxer, filter, device and protocol switches below are the
+# Windows configure line from docs/third-party.md, which this had not been matching -- the whole encoder and
+# muxer set was being compiled in here. file is the one intentional protocol. The muxers named are the
+# containers Edit's lossless audio and video edits copy a file back into, packets as they are, and the movie
+# writer's MP4; no other is built.
 #
 # --enable-small is deliberately absent. It buys a smaller binary by stripping codec and profile
 # names and by sending H.264 macroblocks, MPEG motion compensation and swscale output down their
@@ -149,6 +166,7 @@ ExternalProject_Add(ffmpeg_external
         --disable-autodetect
         --disable-network
         --disable-encoders
+        ${_ff_encoders}
         --disable-muxers
         --enable-muxer=mov,mp4,ipod,tgp,tg2,matroska,webm,mpegts,avi,asf,flv,mp3,flac,ogg,oga,opus,wav,aiff,adts
         --disable-devices
@@ -195,7 +213,7 @@ set_property(GLOBAL PROPERTY DIFFRACTOR_GROUPED_ARCHIVES "${_ff_archives}")
 
 # configure links a probe against the archives named in the .pc files, so they have to be on disk
 # before the external project starts rather than merely before the application links.
-foreach (_ff_dep IN ITEMS diffractor_openmpt libfiles-zlib libfiles-dav1d ffmpeg_compression_libs)
+foreach (_ff_dep IN ITEMS diffractor_openmpt libfiles-zlib libfiles-dav1d libfiles-aom ffmpeg_compression_libs)
     if (TARGET ${_ff_dep})
         add_dependencies(ffmpeg_external ${_ff_dep})
     endif ()

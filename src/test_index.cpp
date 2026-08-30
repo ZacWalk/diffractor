@@ -18,6 +18,7 @@
 
 #include "test_fixtures.h"
 #include "model_db_pack.h"
+#include "model_explore.h"
 #include "model_faces.h"
 #include "model_faces_search.h"
 #include "model_postings.h"
@@ -526,6 +527,105 @@ static void should_hold_a_saved_playback_position_in_the_index()
 	             "the index holds the saved position, so a rescan carries it rather than the old one");
 }
 
+// docs/design.md#selection-and-viewing: a SID file does not say how long its tunes play, so its scan gives the
+// span every tune is given, and the player opening a tune finds how long it lasts. That length reaches the item's
+// duration - for the tune the file starts on, which the duration describes - where duration: searches and a sort by
+// duration find it, and the index keeps it: saved and loaded, and through a scan of the same bytes.
+static void should_keep_a_sid_tunes_measured_length_in_the_index()
+{
+	const auto root = test_temps.next_folder("sid-tune-length");
+	const auto path = root.combine_file("tune.sid");
+	// One note, let go after a hundred frames, which has died away within three seconds.
+	const auto tune = make_test_sid_tune_playing({
+		// clang-format off
+		0xE6, 0xFB, 0xA5, 0xFB, 0xC9, 0x64, 0xD0, 0x0A, // INC $FB, LDA $FB, CMP #100, BNE +10
+		0xA9, 0xF9, 0x8D, 0x06, 0xD4, // LDA #$F9, STA $D406: sustain 15, release 9
+		0xA9, 0x20, 0x8D, 0x04, 0xD4, 0x60, // LDA #$20, STA $D404: sawtooth, gate off; RTS
+		// clang-format on
+	});
+	assert_equal(true, platform::blob_save_to_file({tune.data(), tune.size()}, path), "the tune is written");
+
+	const auto db_path = test_temps.next_path();
+	null_state_strategy ss;
+	null_async_strategy as;
+	const location_cache locations;
+	const auto duration_of = [&path](const index_state& index)
+	{
+		const auto md = index.find_item(path).metadata.load();
+		return md ? static_cast<int>(md->duration) : -1;
+	};
+	auto heard = 0;
+
+	{
+		index_state index(as, locations);
+		database db(index);
+		db.open(db_path.folder(), db_path.file_name_without_extension());
+		core::index_roots roots;
+		roots.folders.emplace(root);
+		index.index_roots(roots);
+		index.index_folders(test_token);
+		index.scan_uncached(test_token);
+		assert_equal(180, duration_of(index), "its scan gives the tune the span every tune is given");
+
+		view_state s(ss, as, index, make_test_player());
+		common_display_state_t common;
+		const auto d = std::make_shared<display_state_t>(as, common);
+		const auto item = std::make_shared<df::item_element>(path, index.find_item(path));
+		d->_item1 = item;
+
+		// Beside a track of a minute, listed in details and sorted by its Duration heading.
+		df::index_file_item minute;
+		minute.name = "minute.mp3"_c;
+		minute.ft = files::file_type_from_name(minute.name);
+		const auto minute_md = std::make_shared<prop::item_metadata>();
+		minute_md->duration = 60;
+		minute.metadata.store(minute_md);
+		const df::group_key key(group_key_type::audio);
+		const auto group = std::make_shared<df::item_group>(
+			s, df::item_elements{item, std::make_shared<df::item_element>(root.combine_file("minute.mp3"), minute)},
+			df::item_group_display::detail, key);
+		s.sort_detail_group(key, df::detail_column::duration, true);
+		const auto shortest = [&group]
+		{
+			group->sort(group_by::file_type, sort_by::name, false);
+			return std::string(group->items().front()->name());
+		};
+		assert_equal("minute.mp3"s, shortest(), "three minutes sort after a minute");
+
+		// Opened as Items opens it, its length found on a worker - which runs here at once.
+		d->_sid_song = 1;
+		s.open_av_session(d, item, false, -1, -1, false);
+		assert_equal(true, d->_sid && d->_sid->end_found(), "opening the file's first tune finds how long it lasts");
+		assert_equal(180, duration_of(index), "which is not the tune the duration describes");
+
+		d->_sid_song = 0;
+		s.open_av_session(d, item, false, -1, -1, false);
+		assert_equal(true, d->_sid && d->_sid->end_found(), "opening the tune the file starts on finds its length");
+		heard = d->_sid ? core::round(d->_sid->end_seconds()) : 0;
+		assert_equal(true, heard > 0 && heard < 10, std::format("a few seconds ({})", heard));
+		assert_equal(heard, duration_of(index), "which the index takes as its duration");
+		assert_equal(heard, item->metadata() ? static_cast<int>(item->metadata()->duration) : -1, "and the item shows");
+		assert_equal(1, count_search_results(index, std::format("duration:{}", heard)), "duration: finds it by it");
+		assert_equal(0, count_search_results(index, "duration:3:00"), "and not by the span it was given");
+		assert_equal("tune.sid"s, shortest(), "and a sort by duration places it by it");
+
+		db.perform_writes();
+		db.close();
+	}
+
+	index_state reloaded(as, locations);
+	database db(reloaded);
+	db.open(db_path.folder(), db_path.file_name_without_extension());
+	assert_equal(heard, duration_of(reloaded), "the index keeps it once saved and loaded");
+
+	const auto node = reloaded.validate_folder(root, true, core::utc_now());
+	const auto loaded = reloaded.find_item(path).metadata.load();
+	reloaded.scan_item(node.folder, path, false, false, false, false, {}, false, files::file_type_from_name(path),
+	                   true);
+	assert_equal(true, reloaded.find_item(path).metadata.load() != loaded, "the same bytes are read again");
+	assert_equal(heard, duration_of(reloaded), "and keep it");
+}
+
 // A database written before db_metadata_version records place text that cannot be told apart from
 // text the file itself carried, so opening it must drop the cached metadata and force a rescan.
 // Everything a rescan does not replace is kept, or the upgrade would cost a full thumbnail rebuild.
@@ -936,17 +1036,17 @@ static void should_run_without_a_database()
 	item_db_write w;
 	w.path = file_path;
 	w.md = std::make_shared<prop::item_metadata>();
-	index.db_writes().enqueue(std::move(w));
+	index.db_writes().push(std::move(w));
 
 	db.perform_writes();
-	assert_equal(true, index.db_writes().dequeue_all().empty(), "write queue drained");
+	assert_equal(true, index.db_writes().take_all().empty(), "write queue drained");
 
 	assert_equal(true, db.load_item_imports().empty(), "no import history");
 	db.writes_item_imports({});
 	db.web_service_cache("key", "value");
 	assert_equal(true, db.web_service_cache("key").empty(), "no web cache");
 	db.clean({file_path});
-	assert_equal(false, core::is_valid(db.load_thumbnail(file_path).thumb), "no thumbnail");
+	assert_equal(false, df::is_valid(db.load_thumbnail(file_path).thumb), "no thumbnail");
 }
 
 // The scan loops hand their rows to the database in groups. One row at a time found the write queue
@@ -965,7 +1065,7 @@ static void should_hand_scan_results_to_the_database_in_groups()
 		void queue_database(std::function<void(database&)> /*f*/) override
 		{
 			++drains;
-			rows += index->db_writes().dequeue_all().size();
+			rows += index->db_writes().take_all().size();
 		}
 	};
 
@@ -983,7 +1083,7 @@ static void should_hand_scan_results_to_the_database_in_groups()
 	index.index_folders(test_token);
 	index.scan_uncached(test_token);
 
-	as.rows += index.db_writes().dequeue_all().size();
+	as.rows += index.db_writes().take_all().size();
 
 	// Without the fixtures actually being scanned the comparison below would pass vacuously.
 	assert_equal(expected_cached_item_count, index.stats.media_item_count, "cached item count");
@@ -1668,6 +1768,85 @@ static void should_not_restore_deleted_cached_collection_folders()
 	             "cached descendants are restored only below folders whose enumeration failed");
 }
 
+// docs/design.md#selection-and-viewing: On this day's link counts the years its search lists, so what Options leaves
+// out - a folder with the folders in it, a person - is left out of the count and of the items it opens alike.
+static void should_count_the_years_on_this_day_finds()
+{
+	// Folders that cannot be read keep the rows the database gave them, which is a collection of chosen dates.
+	const auto root = test_temps.folder().combine("on-this-day-missing").combine("collection");
+	const auto kept = root.combine("kept");
+	const auto left_out = root.combine("left out");
+
+	const auto row = [](const std::string_view name, const core::date_t taken, const std::string_view person = {})
+	{
+		db_item_t item;
+		item.path = core::cache(name);
+		item.metadata_scanned = core::date_t(2026, 1, 1);
+		item.metadata = std::make_shared<prop::item_metadata>();
+		item.metadata->file_name = item.path;
+		item.metadata->dates.add(prop::date_source::exif_original, taken);
+		// A list of names, so one with a space in it is quoted.
+		if (!person.empty()) item.metadata->people = core::cache(core::combine(std::vector{std::string(person)}));
+		return item;
+	};
+
+	// In name order, as the database gives a folder's rows.
+	db_items_t kept_items;
+	kept_items.emplace_back(row("2010.jpg", core::date_t(2010, 12, 24, 9, 0, 0)));
+	kept_items.emplace_back(row("2015-evening.jpg", core::date_t(2015, 12, 24, 19, 0, 0)));
+	kept_items.emplace_back(row("2015-morning.jpg", core::date_t(2015, 12, 24, 9, 0, 0)));
+	kept_items.emplace_back(row("2019.jpg", core::date_t(2019, 12, 24, 12, 0, 0)));
+	kept_items.emplace_back(row("ann.jpg", core::date_t(2003, 12, 24, 12, 0, 0), "Ann Lee"));
+	kept_items.emplace_back(row("boxing-day.jpg", core::date_t(2012, 12, 25, 12, 0, 0)));
+	db_items_t left_out_items;
+	left_out_items.emplace_back(row("2001.jpg", core::date_t(2001, 12, 24, 12, 0, 0)));
+	db_items_t deeper_items;
+	deeper_items.emplace_back(row("2002.jpg", core::date_t(2002, 12, 24, 12, 0, 0)));
+
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	db_items_t no_root_items;
+	index.merge_folder(root, no_root_items);
+	index.merge_folder(kept, kept_items);
+	index.merge_folder(left_out, left_out_items);
+	index.merge_folder(left_out.combine("deeper"), deeper_items);
+	index.cache_load_complete();
+
+	core::index_roots roots;
+	roots.folders.emplace(root);
+	index.index_roots(roots);
+	index.index_folders(test_token);
+	index.scan_uncached(test_token);
+
+	const auto years_text = [](const std::vector<int>& years)
+	{
+		std::string result;
+		for (const auto year : years)
+		{
+			if (!result.empty()) result += ' ';
+			result += std::to_string(year);
+		}
+		return result;
+	};
+
+	const auto every_year = df::on_this_day_search(12, 24, {});
+	assert_equal("2001 2002 2003 2010 2015 2019", years_text(index.years_of_matches(every_year, test_token)),
+	             "each year with an item on the day, once");
+	assert_equal(7, static_cast<int>(index.count_matches(every_year, test_token).total_items().count),
+	             "and its search lists every item that day");
+
+	df::on_this_day_exclusions exclusions;
+	exclusions.folders = {std::string(left_out.text())};
+	exclusions.people = {"Ann Lee"};
+	const auto search = df::on_this_day_search(12, 24, exclusions);
+
+	assert_equal("2010 2015 2019", years_text(index.years_of_matches(search, test_token)),
+	             "what Options leaves out is left out of the count");
+	assert_equal(4, static_cast<int>(index.count_matches(search, test_token).total_items().count),
+	             "and of the items the link opens");
+}
+
 // The startup query validates the folder on screen before the database cache reaches it, so the cache
 // merges into a node that already holds each file's modified time. A row scanned before the file last
 // changed holds hashes of bytes that are gone: adopting them reported an edited picture as identical to
@@ -1983,6 +2162,163 @@ static void should_not_offer_a_collection_folder_twice_after_a_re_walk()
 	             "a re-walk does not offer a collection folder a second time");
 }
 
+// A collection folder taken without its subfolders holds its own files alone: the folders below it are not members,
+// nor is one made below it after the walk, which is_in_collection once answered from its root shortcut.
+static void should_take_a_collection_folder_without_its_subfolders()
+{
+	const core::file_path source(test_files_folder(), "Test.jpg");
+	const auto root = test_temps.next_folder("without-subfolders");
+	const auto below = root.combine("below");
+	platform::create_folder(below);
+	assert_equal(true, platform::copy_file(source, root.combine_file("own.jpg"), false, false).success(), "copy own");
+	assert_equal(true, platform::copy_file(source, below.combine_file("below.jpg"), false, false).success(),
+	             "copy below");
+
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+
+	core::index_roots roots;
+	roots.folders.emplace(root);
+	core::unique_folders without_subfolders;
+	without_subfolders.emplace(root);
+	index.index_roots(roots, without_subfolders);
+	index.index_folders(test_token);
+	index.scan_uncached(test_token);
+
+	assert_equal(1, count_search_results(index, "@photo"), "only the folder's own photo is in the collection");
+	assert_equal(true, index.is_in_collection(root), "the folder is a member");
+	assert_equal(false, index.is_in_collection(below), "the folder below it is not");
+
+	// What the folder watcher does for a folder made below it after the walk.
+	const auto later = root.combine("later");
+	platform::create_folder(later);
+	assert_equal(true, platform::copy_file(source, later.combine_file("later.jpg"), false, false).success(),
+	             "copy later");
+	index.validate_folder(root, true, core::utc_now());
+	assert_equal(false, index.is_in_collection(later), "nor is a folder made below it later");
+	assert_equal(false, index.is_in_collection(later.combine("deeper")), "or anything below that");
+
+	// Taking its subfolders again is a walk away, as any change to the collection is.
+	index.index_roots(roots);
+	index.index_folders(test_token);
+	index.scan_uncached(test_token);
+	assert_equal(true, index.is_in_collection(below), "taken with its subfolders, the folder below it is a member");
+	assert_equal(3, count_search_results(index, "@photo"), "and every photo is in the collection");
+}
+
+// Membership is the union of the collection folders, each by its own setting, less the exclusions: a folder taken
+// without its subfolders still passes them on where another collection folder reaches it, and a collection folder
+// below one taken without them takes its own as it is set to.
+static void should_take_the_union_of_collection_folders()
+{
+	const core::file_path source(test_files_folder(), "Test.jpg");
+	const auto root = test_temps.next_folder("union-of-folders");
+	const auto outer = root.combine("outer");
+	const auto inner = outer.combine("inner");
+	const auto inner_below = inner.combine("below");
+	const auto other = root.combine("other");
+	const auto other_kept = other.combine("kept");
+	const auto other_kept_below = other_kept.combine("below");
+	const auto other_left = other.combine("left");
+
+	for (const auto& folder : {inner_below, other_kept_below, other_left})
+	{
+		platform::create_folder(folder);
+		assert_equal(true, platform::copy_file(source, folder.combine_file("photo.jpg"), false, false).success(),
+		             "copy fixture");
+	}
+
+	core::index_roots roots;
+	core::unique_folders without_subfolders;
+	roots.folders.emplace(outer);
+	roots.folders.emplace(inner);
+	without_subfolders.emplace(inner);
+	roots.folders.emplace(other);
+	without_subfolders.emplace(other);
+	roots.folders.emplace(other_kept);
+
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	index.index_roots(roots, without_subfolders);
+	index.index_folders(test_token);
+	index.scan_uncached(test_token);
+
+	assert_equal(true, index.is_in_collection(inner_below),
+	             "a folder taken without its subfolders passes them on where another collection folder reaches it");
+	assert_equal(true, index.is_in_collection(other_kept_below),
+	             "a collection folder below one taken without them takes its own");
+	assert_equal(false, index.is_in_collection(other_left), "and the other folders below are left out");
+	assert_equal(2, count_search_results(index, "@photo"), "the collection holds the photos its folders reach");
+
+	// The same rule read from the declaration alone. A full-path exclusion holds a folder out until a collection
+	// folder inside it brings it back, and then only as far as that folder's own setting.
+	const auto base = core::folder_path(core::windows_path_semantics ? R"(C:\union)" : "/union");
+	const auto photos = base.combine("photos");
+	const auto secret = photos.combine("secret");
+	const auto shared = secret.combine("shared");
+	core::index_roots declared;
+	declared.folders.emplace(photos);
+	declared.folders.emplace(shared);
+	declared.excludes.emplace(secret);
+	declared.exclude_wildcards.emplace(core::cache("cache*"));
+	core::unique_folders shared_alone;
+	shared_alone.emplace(shared);
+
+	assert_equal(true, collection_includes_folder(declared, shared_alone, photos.combine("2024")),
+	             "a folder below one that takes its subfolders is in");
+	assert_equal(false, collection_includes_folder(declared, shared_alone, secret.combine("notes")),
+	             "a folder an exclusion holds is out");
+	assert_equal(true, collection_includes_folder(declared, shared_alone, shared),
+	             "a collection folder inside the exclusion is in");
+	assert_equal(false, collection_includes_folder(declared, shared_alone, shared.combine("drafts")),
+	             "but not its subfolders, taken without them");
+	assert_equal(true, collection_includes_folder(declared, {}, shared.combine("drafts")),
+	             "which taking its subfolders brings in");
+	assert_equal(false, collection_includes_folder(declared, {}, photos.combine("cache1").combine("thumbs")),
+	             "while a wildcard exclusion holds out what is below the folder it names");
+}
+
+// A collection folder taken without its subfolders that cannot be listed - its drive away - keeps its own cached
+// files in the collection, and does not bring back the cached folders below it, as a folder taking them would.
+static void should_not_restore_a_left_out_collection_subfolder_from_the_cache()
+{
+	const auto root = test_temps.folder().combine("missing-parent").combine("offline-without-subfolders");
+	const auto below = root.combine("below");
+
+	const auto cached_photo = [](const std::string_view name)
+	{
+		db_items_t items;
+		db_item_t item;
+		item.path = core::cache(name);
+		item.metadata_scanned = core::date_t(2026, 1, 1);
+		item.metadata = std::make_shared<prop::item_metadata>();
+		item.metadata->file_name = item.path;
+		items.emplace_back(std::move(item));
+		return items;
+	};
+
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	index.merge_folder(root, cached_photo("own.jpg"));
+	index.merge_folder(below, cached_photo("below.jpg"));
+	index.cache_load_complete();
+
+	core::index_roots roots;
+	roots.folders.emplace(root);
+	core::unique_folders without_subfolders;
+	without_subfolders.emplace(root);
+	index.index_roots(roots, without_subfolders);
+	index.index_folders(test_token);
+	index.scan_uncached(test_token);
+
+	assert_equal(1, count_search_results(index, "@photo"),
+	             "an offline folder taken without its subfolders keeps only its own files");
+	assert_equal(false, index.is_in_collection(below), "the cached folder below it stays out");
+}
+
 static void should_invalidate_metadata_when_sidecar_identity_changes()
 {
 	const auto temp_folder = test_temps.next_folder("sidecar-identity");
@@ -2132,6 +2468,11 @@ static void should_reload_thumb_after_scan()
 
 	df::item_set items;
 	items._items = {test_item, sony_item};
+
+	// A scan is told by the time it stamps, and utc_now moves by the system tick - 15.6 ms on Windows - so the forced
+	// scan waits for the tick after the one build_index stamped.
+	for (const auto stamped = core::utc_now(); core::utc_now() == stamped;)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
 	// Stage 1: a metadata refresh persists no thumbnail at all, so the item is still waiting on the
 	// visible-item pass for one.
@@ -2532,7 +2873,7 @@ static void should_request_a_re_query_only_when_a_folder_changed(shared_test_con
 
 	assert_equal(true, platform::delete_items({removed}, {}, false).success(), "delete");
 
-	index.queue_validate_changed_folders(std::move(touched));
+	index.queue_validate_changed_folders(touched);
 	assert_equal(true, as.run_next(async_queue::scan_folder), "validate ran");
 	assert_equal(true, as.was_invalidated(view_invalid::refresh_items), "a changed folder asks for the re-query");
 }
@@ -2561,7 +2902,7 @@ static void should_request_a_re_query_when_another_pass_published_the_change(sha
 
 	core::unique_folders touched;
 	touched.emplace(temp_folder);
-	index.queue_validate_changed_folders(std::move(touched));
+	index.queue_validate_changed_folders(touched);
 
 	// The scan of an item shown gets there first.
 	assert_equal(true, index.validate_folder(temp_folder, true, core::utc_now()).was_updated,
@@ -2603,7 +2944,7 @@ static void should_drop_deleted_items_from_a_search_with_no_folder(shared_test_c
 
 	core::unique_folders touched;
 	touched.emplace(removed.folder());
-	index.queue_validate_changed_folders(std::move(touched));
+	index.queue_validate_changed_folders(touched);
 
 	assert_equal(1, count_search_results(index, search), "the deleted copy is gone from the list");
 }
@@ -2648,7 +2989,7 @@ static void should_drop_descendants_of_a_deleted_folder(shared_test_context& /*s
 
 	core::unique_folders touched;
 	touched.emplace(root);
-	index.queue_validate_changed_folders(std::move(touched));
+	index.queue_validate_changed_folders(touched);
 
 	assert_equal(1, count_search_results(index, search), "only the file outside the deleted branch survives");
 }
@@ -2952,6 +3293,55 @@ static void should_list_duplicates_wherever_the_collection_is()
 	}, test_token);
 
 	assert_equal(true, other_copy_listed, "and the search the badge opens lists the other copy as a duplicate");
+}
+
+// Issue #265 - copies in other folders are found from the folder holding them and listed whole, beside the copies
+// elsewhere; a folder's copies of each other alone are not, and the count its listing gives is what the search lists.
+static void should_list_a_folders_copies_whole()
+{
+	const auto root = test_temps.next_folder("folder-copies");
+	const auto here = root.combine("here");
+	const auto there = root.combine("there");
+	platform::create_folder(here);
+	platform::create_folder(there);
+
+	const auto copy = [](const core::file_path from, const core::file_path to)
+	{
+		assert_equal(true, platform::copy_file(from, to, false, false).success(), "a copy is made");
+	};
+
+	const auto first = here.combine_file("first.jpg");
+	const auto tune1 = here.combine_file("tune1.mp3");
+	const auto tune2 = here.combine_file("tune2.mp3");
+	const auto cube = here.combine_file("cube.png");
+	copy(test_files_folder().combine_file("Test.jpg"), first);
+	copy(test_files_folder().combine_file("Test.jpg"), there.combine_file("copy.jpg"));
+	copy(test_files_folder().combine_file("Colorblind.mp3"), tune1);
+	copy(test_files_folder().combine_file("Colorblind.mp3"), tune2);
+	copy(test_files_folder().combine_file("Cube.png"), cube);
+
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	core::index_roots roots;
+	roots.folders.emplace(root);
+	index.index_roots(roots);
+	index.index_folders(test_token);
+	index.scan_uncached(test_token);
+	index.update_predictions();
+
+	assert_equal(2u, index.find_item(first).duplicates.load().count, "the picture has a copy in the other folder");
+	assert_equal(2u, index.find_item(tune1).duplicates.load().count, "and the tunes are copies of each other");
+
+	df::item_elements listed;
+	for (const auto& path : {first, tune1, tune2, cube})
+		listed.emplace_back(std::make_shared<df::item_element>(path, index.find_item(path)));
+
+	const auto copies = df::count_copies_elsewhere(df::item_set(listed));
+	assert_equal(1u, copies.here, "one item here has a copy in another folder");
+	assert_equal(2u, copies.total, "and its set holds two");
+	assert_equal(static_cast<int>(copies.total), count_search_results(index, df::copies_elsewhere_search(here)),
+	             "which is what the search lists");
 }
 
 // Deleting one copy of a pair re-queried the listing but never asked for duplicates or the summary
@@ -3487,17 +3877,17 @@ static void should_publish_a_phash_without_storing_it_when_asked()
 	roots.folders.emplace(file_path.folder());
 	index.index_roots(roots);
 	index.index_folders(test_token);
-	index.db_writes().dequeue_all();
+	index.db_writes().take_all();
 
 	const crypto::phash_rotations declined{crypto::phash_declined, 0, 0, 0};
 	index.save_phash(file_path, revision_of(index.find_item(file_path)), declined, false);
 	assert_equal(true, async.run_next(async_queue::work), "the unstored refusal is published");
 	assert_equal(true, index.find_item(file_path).phash.load() != nullptr, "the index holds it");
-	assert_equal(true, index.db_writes().dequeue_all().empty(), "and the database is not asked to store it");
+	assert_equal(true, index.db_writes().take_all().empty(), "and the database is not asked to store it");
 
 	index.save_phash(file_path, revision_of(index.find_item(file_path)), declined);
 	assert_equal(true, async.run_next(async_queue::work), "a stored refusal is published");
-	assert_equal(1_z, index.db_writes().dequeue_all().size(), "and written");
+	assert_equal(1_z, index.db_writes().take_all().size(), "and written");
 }
 
 // The perceptual walk holds no index lock, so a rescan of an edited picture can clear a record's hash
@@ -3731,7 +4121,7 @@ static void should_index_concurrently()
 
 	// A single writer, matching the real design (one indexing thread), repeatedly rebuilds
 	// the folder index while readers are in their acknowledged active phase.
-	for (auto i = 0; i < 8 && !platform::is_closing; ++i)
+	for (auto i = 0; i < 8 && !platform::is_closing(); ++i)
 	{
 		index.index_roots(paths);
 		index.index_folders(test_token);
@@ -4610,7 +5000,8 @@ static void should_answer_searches_from_the_search_index_as_a_scan_does(shared_t
 		     "size:1mb", "> size:1mb", "loc:London", "place:London", "country:\"United Kingdom\"",
 		     "#\"tag with space\"", "\"tag with space\"", "camera:canon", "Canon", "london", "**test**",
 		     "caf\xc3\xa9", "\xed\x95\x9c\xea\xb5\xad", "-\xed\x95\x9c\xea\xb5\xad", "with:tag or @video",
-		     "person:ja", "person:\"Jana\"", "ja", "-ja", "with:person"
+		     "person:ja", "person:\"Jana\"", "ja", "-ja", "with:person", "lak*", "*ake", "-lak*", "la*e or ke*",
+		     "original:christmas", "-original:easter", "taken:\"new year\" or 2019", "original:christmas -@video"
 	     })
 	// clang-format on
 	{
@@ -4637,6 +5028,35 @@ static void should_answer_searches_from_the_search_index_as_a_scan_does(shared_t
 	                                        index_state::search_execution::automatic);
 	assert_equal(true, retro.find("folder ") != std::string::npos && retro.find("retro") != std::string::npos,
 	             "a folder the search names is listed");
+}
+
+// Issue #177 - a folder a minus leaves out is answered a folder at a time by the search index, and that answer is a
+// scan's: alone, beside other terms, under an OR and naming files by a pattern.
+static void should_leave_out_a_folder_through_the_search_index_as_a_scan_does(shared_test_context& stc)
+{
+	stc.lazy_load_index();
+	auto& index = stc.test_index;
+
+	const auto raw = test_files_folder().combine("raw");
+	const auto retro = test_files_folder().combine("retro");
+	const auto answers_before = df::query_perf.index_answers.load();
+
+	for (const auto& query :
+	     {std::format("-\"{}\\**\"", raw), std::format("@photo -\"{}\"", raw),
+	      std::format("#key1 or -\"{}\\**\"", retro), std::format("-\"{}\\*.jpg\"", test_files_folder()),
+	      std::format("-\"{}\\**\" @photo", test_files_folder())})
+	{
+		const auto search = df::search_t::parse(query);
+		const auto scanned = describe_query_items(index, search, index_state::search_execution::scan);
+		const auto indexed = describe_query_items(index, search, index_state::search_execution::automatic);
+		assert_equal(scanned, indexed, std::format("what '{}' finds", query));
+
+		const auto scan_counts = index.count_matches(search, test_token, index_state::search_execution::scan);
+		assert_equal(true, scan_counts == index.count_matches(search, test_token),
+		             std::format("what '{}' counts", query));
+	}
+
+	assert_equal(true, df::query_perf.index_answers.load() > answers_before, "the search index answered");
 }
 
 static void make_search_index_collection(const core::folder_path folder, index_state& index)
@@ -4755,6 +5175,81 @@ static void should_find_the_face_books_names_through_the_search_index_as_a_scan_
 	for (const auto execution : {index_state::search_execution::scan, index_state::search_execution::automatic})
 		assert_equal(uint64_t{1}, index.count_matches(merged, test_token, execution).total_items().count,
 		             "the surviving name finds unchanged file metadata without scanning faces");
+}
+
+// docs/design.md#explore: a person's years mark each item of the collection as their searches list it - theirs where a
+// file names them or a face is confirmed as them, apart where face search only suggests them - and gather the people
+// held beside them in their items, and a face for each year: a region of a file naming them, where face search found
+// none of theirs.
+static void should_gather_a_persons_years_from_what_their_searches_list()
+{
+	const auto folder = test_temps.next_folder("person-years");
+	for (const auto name : {"IMG_0001.jpg", "IMG_0002.jpg", "IMG_0003.jpg", "IMG_0004.jpg"})
+		platform::copy_file(test_files_folder().combine_file("Test.jpg"), folder.combine_file(name), false, true);
+
+	// The first names Ronan and Ivy in its face regions.
+	files ff;
+	metadata_edits edits;
+	edits.faces = face_name_edits{{{face_name_edit::kind::name, rectd{0.1, 0.1, 0.3, 0.3}, "Ronan Quill", {}},
+	                               {face_name_edit::kind::name, rectd{0.6, 0.1, 0.2, 0.2}, "Ivy Quill", {}}},
+	                              {},
+	                              core::orientation::top_left};
+	assert_equal(true, ff.update(folder.combine_file("IMG_0001.jpg"), edits, {}, {}, false, {}).success(),
+	             "a file names them both");
+
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	make_search_index_collection(folder, index);
+
+	// Face search confirms both in the third, and only suggests Ronan in the fourth.
+	const auto overview = std::make_shared<faces::overview>();
+	overview->people = {{1, "Ronan Quill"}, {2, "Ivy Quill"}};
+	overview->people[0].suggested = {{0, faces::not_compared, faces::member_kind::suggested}};
+	overview->picture_people[folder.combine_file("IMG_0003.jpg")] = {{0, true}, {1, true}};
+	overview->picture_people[folder.combine_file("IMG_0004.jpg")] = {{0, false}};
+	const auto previous = faces::active_overview();
+	const core::scope_exit restore([previous] { faces::set_active_overview(previous); });
+	faces::set_active_overview(overview);
+
+	df::explore_request request;
+	request.person = "Ronan Quill";
+	request.samples = index.explore_samples();
+	index.scope_explore_request(request, test_token);
+
+	const auto scope_of = [&request, &folder](const std::string_view name)
+	{
+		const auto found = std::ranges::find(request.samples, folder.combine_file(name), &df::explore_sample::path);
+		return found == request.samples.end() ? std::optional<df::explore_scope>{} : found->scope;
+	};
+	assert_equal(true, scope_of("IMG_0001.jpg") == df::explore_scope::theirs, "a file naming him makes an item his");
+	assert_equal(true, scope_of("IMG_0003.jpg") == df::explore_scope::theirs, "and so does a face confirmed as him");
+	assert_equal(true, scope_of("IMG_0004.jpg") == df::explore_scope::suggested,
+	             "one face search only suggests him in is apart");
+	assert_equal(true, scope_of("IMG_0002.jpg") == df::explore_scope::other, "and one naming nobody is not his");
+	assert_equal(1u, request.suggested_faces, "the faces suggested as him are those his page in Faces lists");
+
+	assert_equal(1_z, request.companions.size(), "Ivy is with him");
+	if (!request.companions.empty())
+	{
+		const auto& ivy = request.companions.front();
+		assert_equal("Ivy Quill"s, ivy.name, "by name");
+		assert_equal(2u, ivy.items, "in the file naming both and the picture confirming both");
+		assert_equal(uint64_t{2},
+		             index.count_matches(df::explore_companion_search("Ronan Quill", ivy), test_token)
+		                 .total_items()
+		                 .count,
+		             "which is what their search lists");
+	}
+
+	assert_equal(1_z, request.faces.size(), "a face for the year of his items");
+	if (!request.faces.empty())
+	{
+		assert_equal(true,
+		             request.faces.front().path == folder.combine_file("IMG_0001.jpg") &&
+		                 request.faces.front().has_area(),
+		             "the region of the file naming him, where face search found no face of his");
+	}
 }
 
 // A folder that changed after the search index read it is asked item by item, so a search answers with
@@ -5486,7 +5981,7 @@ static void should_index_offline_placeholder()
 	                                                search_presence_mask::tag) != 0;
 	// The shell property store also surfaces keywords and GPS for a placeholder (no hydration), which
 	// the offline scan reads for free to help index non-downloaded files.
-	const std::string offline_tags(offline_md ? offline_md->tags.sv() : std::string_view{});
+	[[maybe_unused]] const std::string offline_tags(offline_md ? offline_md->tags.sv() : std::string_view{});
 	const auto offline_has_gps = offline_md && offline_md->coordinate.is_valid();
 	[[maybe_unused]] const auto offline_gps_ok = offline_has_gps &&
 	                                             std::abs(offline_md->coordinate.latitude() - 50.08806) < 0.01 &&
@@ -5519,7 +6014,7 @@ static void should_index_offline_placeholder()
 
 	const auto online_status = online_item->online_status();
 	const auto online_crc = online_item->crc32c();
-	const auto online_thumb_valid = core::is_valid(online_item->thumbnail());
+	const auto online_thumb_valid = df::is_valid(online_item->thumbnail());
 	const auto online_md = online_item->metadata();
 	const std::string online_tags(online_md ? online_md->tags.sv() : std::string_view{});
 
@@ -6316,7 +6811,7 @@ static void should_preserve_metadata_when_dehydrated()
 	platform::test_offline_predicate = nullptr;
 
 	const auto offline_md = item->metadata();
-	const std::string offline_tags(offline_md ? offline_md->tags.sv() : std::string_view{});
+	[[maybe_unused]] const std::string offline_tags(offline_md ? offline_md->tags.sv() : std::string_view{});
 	const auto offline_status = item->online_status();
 	const auto offline_has_crc = item->crc32c() != 0;
 
@@ -6381,7 +6876,7 @@ static void should_fetch_shell_thumbnail_only_for_offline_visible()
 	// so it is fetched if it later scrolls into view.
 	const auto hidden_pending_after = hidden->shell_thumbnail_pending();
 	const auto hidden_still_eligible = hidden->should_load_shell_thumbnail();
-	const auto hidden_has_thumb = core::is_valid(hidden->thumbnail());
+	const auto hidden_has_thumb = df::is_valid(hidden->thumbnail());
 
 	// Once hydrated (online), the shell-thumbnail path is not used (the normal scan handles it).
 	platform::test_offline_predicate = nullptr;
@@ -6444,7 +6939,7 @@ static void should_bound_shell_thumbnail_retries()
 
 	const auto eligible_after_cap = item->should_load_shell_thumbnail();
 	const auto failed_after_cap = item->failed_loading_thumbnail();
-	const auto has_thumb = core::is_valid(item->thumbnail());
+	const auto has_thumb = df::is_valid(item->thumbnail());
 
 	assert_equal(true, eligible_after_abandons, "abandoned batches re-arm without spending an attempt");
 	assert_equal(static_cast<int>(df::max_shell_thumbnail_retries), armed, "provider retries are bounded");
@@ -6604,9 +7099,14 @@ void register_index_tests(view_state& /*state*/, test_registry& tests)
 	          should_combine_sets_as_the_matcher_combines_answers);
 	tests.add("Should answer searches from the search index as a scan does"s,
 	          should_answer_searches_from_the_search_index_as_a_scan_does);
+	// Issue #177 - a folder left out
+	tests.add("Should leave out a folder through the search index as a scan does"s,
+	          should_leave_out_a_folder_through_the_search_index_as_a_scan_does);
 	tests.add("Should confirm what the trigram index suggests"s, should_confirm_what_the_trigram_index_suggests);
 	tests.add("Should find the face book's names through the search index as a scan does"s,
 	          should_find_the_face_books_names_through_the_search_index_as_a_scan_does);
+	tests.add("Should gather a person's years from what their searches list"s,
+	          should_gather_a_persons_years_from_what_their_searches_list);
 	tests.add("Should scan folders changed since the search index was read"s,
 	          should_scan_folders_changed_since_the_search_index_was_read);
 	tests.add("Should read the search index again once no search would use it"s,
@@ -6650,6 +7150,8 @@ void register_index_tests(view_state& /*state*/, test_registry& tests)
 	// Concurrency review #11 - a rescan wrote the position loaded at startup over a saved one.
 	tests.add("Should hold a saved playback position in the index"s,
 	          should_hold_a_saved_playback_position_in_the_index);
+	tests.add("Should keep a SID tune's measured length in the index"s,
+	          should_keep_a_sid_tunes_measured_length_in_the_index);
 	tests.add("Should invalidate cached metadata from an older build"s,
 	          should_invalidate_cached_metadata_written_by_an_older_build);
 	tests.add("Should keep answering while upgrading to the date pack"s,
@@ -6703,6 +7205,8 @@ void register_index_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should bound weak duplicate buckets"s, should_bound_weak_duplicate_buckets);
 	// Issue #8 - duplicates on a network share were badged but not listed; `dd bean` runs this on a NAS
 	tests.add("Should list duplicates wherever the collection is"s, should_list_duplicates_wherever_the_collection_is);
+	// Issue #265 - copies side by side, wherever they are
+	tests.add("Should list a folder's copies whole"s, should_list_a_folders_copies_whole);
 	// Index review #56 - a deleted copy left its partner a duplicate until an unrelated pass.
 	tests.add("Should recount duplicates when a copy is deleted"s, should_recount_duplicates_when_a_copy_is_deleted);
 	// Index review #60 - set ids were renumbered every pass, emptying the copies tooltip.
@@ -6752,6 +7256,7 @@ void register_index_tests(view_state& /*state*/, test_registry& tests)
 	          should_restore_cached_offline_collection_descendant_membership);
 	tests.add("Should not restore deleted cached collection folders"s,
 	          should_not_restore_deleted_cached_collection_folders);
+	tests.add("Should count the years On this day finds"s, should_count_the_years_on_this_day_finds);
 	// Concurrency review #9 - the startup query validated a folder before the cache merged into it.
 	tests.add("Should not adopt cached hashes older than the file"s,
 	          should_not_adopt_cached_hashes_older_than_the_file);
@@ -6768,6 +7273,12 @@ void register_index_tests(view_state& /*state*/, test_registry& tests)
 	          should_not_offer_a_collection_folder_twice_after_a_re_walk);
 	tests.add("Should not cancel replacement collection walk when scan starts"s,
 	          should_not_cancel_replacement_collection_walk_when_scan_starts);
+	// Issue #235 - a collection folder can be taken without its subfolders.
+	tests.add("Should take a collection folder without its subfolders"s,
+	          should_take_a_collection_folder_without_its_subfolders);
+	tests.add("Should take the union of collection folders"s, should_take_the_union_of_collection_folders);
+	tests.add("Should not restore a left-out collection subfolder from the cache"s,
+	          should_not_restore_a_left_out_collection_subfolder_from_the_cache);
 	// SRC-047 - changing the selected sidecar set invalidates effective metadata.
 	tests.add("Should invalidate metadata when sidecar identity changes"s,
 	          should_invalidate_metadata_when_sidecar_identity_changes);

@@ -41,5 +41,5 @@ private:
 	// that length is implied to be 64.
 
 	static void Encode(uint8_t* dest, const uint32_t* src, size_t length);
-	static void Decode(uint32_t* dest, core::cspan src);
+	static void Decode(uint32_t* dest, const uint8_t* src, size_t length);
 };

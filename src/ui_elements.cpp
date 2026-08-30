@@ -31,7 +31,7 @@ void add_shortcut_hint(view_hover_element& hover, const std::string_view keys)
 
 void add_shortcut_hint(view_hover_element& hover, const ui::command_ptr& command)
 {
-	if (command && command->enable) add_shortcut_hint(hover, command->keyboard_accelerator_text);
+	if (command && command->enable) add_shortcut_hint(hover, ui::accelerator_text(*command));
 }
 
 view_info_element::view_info_element(const icon_index icon, const std::string_view heading,
@@ -233,19 +233,21 @@ public:
 		}
 	}
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
-		_parent->compare(loc.x, _tracking);
+		_parent->compare(e.loc.x, _tracking);
 		_parent->_display->_async.invalidate_view(view_invalid::tooltip);
 	}
 
-	void on_mouse_move(const pointi loc) override { _parent->compare(loc.x, _tracking); }
+	void on_pointer_move(const platform::pointer_event& e) override { _parent->compare(e.loc.x, _tracking); }
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = false;
-		_parent->compare(loc.x, _tracking);
+		_parent->compare(e.loc.x, _tracking);
 	}
 
 	bool escape() override
@@ -297,32 +299,34 @@ public:
 
 	platform::cursor cursor() const override { return platform::cursor::link; }
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
-		_hover = _bounds.contains(loc);
+		if (e.button != platform::pointer_button::left) return;
+		_hover = _bounds.contains(e.loc);
 		_tracking = true;
 		_parent->set_style_bit(view_element_style::tracking, true);
 		_parent->set_style_bit(view_element_style::hover, _hover);
-		on_mouse_move(loc);
+		on_pointer_move({.loc = e.loc});
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
-		_hover = _bounds.contains(loc);
+		_hover = _bounds.contains(e.loc);
 		_parent->set_style_bit(view_element_style::hover, _hover);
 
 		if (_tracking)
 		{
-			const auto pos = std::clamp(loc.x - _scrubber_bounds.left, 0, _scrubber_bounds.width());
+			const auto pos = std::clamp(e.loc.x - _scrubber_bounds.left, 0, _scrubber_bounds.width());
 			_parent->_display->_compare_video_pos = pos;
 			_parent->_display->load_compare_preview(pos, _scrubber_bounds.width());
 			_parent->_display->_async.invalidate_view(view_invalid::view_redraw);
 		}
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
-		_hover = _bounds.contains(loc);
+		if (e.button != platform::pointer_button::left) return;
+		_hover = _bounds.contains(e.loc);
 		_tracking = false;
 		_parent->set_style_bit(view_element_style::tracking, false);
 		_parent->set_style_bit(view_element_style::hover, _hover);
@@ -372,39 +376,40 @@ public:
 
 	void draw(render::draw_context& /*dc*/) override {}
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
-		_last_loc = _start_loc = loc;
+		_last_loc = _start_loc = e.loc;
 		_inspect_active = false;
 		_committed = false;
 
 		// design.md: Ctrl and drag draws a region on the picture. It is read here rather than when the
 		// controller was chosen, because the modifier is only known at the moment of the press.
-		_drawing_region = keys.control;
+		_drawing_region = e.keys.control;
 		if (_drawing_region)
 		{
 			_parent_element->begin_region_drag();
 			return;
 		}
 
-		const auto local = loc - _view_bounds.top_left();
+		const auto local = e.loc - _view_bounds.top_left();
 		_parent_element->_display->inspect_at_100(pointd(local));
 		_inspect_active = true;
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
 		if (!_tracking) return;
-		_last_loc = loc;
+		_last_loc = e.loc;
 
 		if (_drawing_region)
 		{
-			_parent_element->drag_region(_start_loc, loc, _element_offset);
+			_parent_element->drag_region(_start_loc, e.loc, _element_offset);
 			return;
 		}
 
-		const auto local = loc - _view_bounds.top_left();
+		const auto local = e.loc - _view_bounds.top_left();
 		const auto extent = _view_bounds.extent();
 
 		// zoom.md: the same positional traversal, applied to whatever is being shown. Over a
@@ -420,8 +425,9 @@ public:
 		     std::clamp(local.y / static_cast<double>(std::max(1, extent.cy)), 0.0, 1.0)});
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		// Escape may already have ended the gesture and restored the view. The release still arrives --
 		// the button was down when it was cancelled -- so completing here would restore a second time,
 		// and for a cancelled region draw would restore a zoom state captured when this controller was
@@ -440,7 +446,7 @@ public:
 		if (_drawing_region)
 		{
 			_drawing_region = false;
-			_parent_element->end_region_drag(_start_loc, loc, _element_offset);
+			_parent_element->end_region_drag(_start_loc, e.loc, _element_offset);
 			return;
 		}
 
@@ -595,9 +601,10 @@ static void render_zoom_overlay(render::draw_context& dc, const display_state_pt
 			actual_bounds = recti(out_bounds.right, label_bounds.top, in_bounds.left, label_bounds.bottom);
 		}
 		const auto excluded = core::color(0, thumb_alpha / 2.0f);
-		const auto sampler = calc_sampler(zoom_bounds.extent(), zoom_texture->dimensions(), zoom_texture->_orientation);
+		const auto sampler = calc_sampler(zoom_bounds.extent(), zoom_texture->dimensions(),
+		                                  zoom_texture->orientation());
 		const auto dst_quad = setting.show_rotated
-		                          ? quadd(zoom_bounds).transform(to_simple_transform(zoom_texture->_orientation))
+		                          ? quadd(zoom_bounds).transform(to_simple_transform(zoom_texture->orientation()))
 		                          : quadd(zoom_bounds);
 
 		dc.draw_rect(label_bounds, core::color(0, alpha * 0.5f));
@@ -663,27 +670,30 @@ void side_by_side_control::render_zoom_thumb(render::draw_context& dc, const poi
 
 class zoom_command_controller final : public view_controller
 {
+	view_state& _state;
 	commands _command;
 	bool _tracking = false;
 
 public:
-	zoom_command_controller(const view_host_ptr& host, const recti bounds, const commands command) :
-		view_controller(host, bounds), _command(command)
+	zoom_command_controller(const view_host_ptr& host, view_state& state, const recti bounds, const commands command) :
+		view_controller(host, bounds), _state(state), _command(command)
 	{
 	}
 
 	platform::cursor cursor() const override { return platform::cursor::link; }
 
-	void on_mouse_left_button_down(const pointi /*loc*/, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
-		const auto invoke = _tracking && _bounds.contains(loc);
+		if (e.button != platform::pointer_button::left) return;
+		const auto invoke = _tracking && _bounds.contains(e.loc);
 		_tracking = false;
-		if (invoke) _host->invoke(_command);
+		if (invoke) _state.invoke(_command);
 	}
 
 	bool escape() override
@@ -707,14 +717,16 @@ public:
 
 	platform::cursor cursor() const override { return platform::cursor::link; }
 
-	void on_mouse_left_button_down(const pointi /*loc*/, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
-		const auto show = _tracking && _bounds.contains(loc);
+		if (e.button != platform::pointer_button::left) return;
+		const auto show = _tracking && _bounds.contains(e.loc);
 		_tracking = false;
 		if (!show) return;
 		const auto command = _state.find_command(commands::menu_zoom);
@@ -745,14 +757,16 @@ public:
 
 	platform::cursor cursor() const override { return platform::cursor::link; }
 
-	void on_mouse_left_button_down(const pointi /*loc*/, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
-		const auto invoke = _tracking && _bounds.contains(loc);
+		if (e.button != platform::pointer_button::left) return;
+		const auto invoke = _tracking && _bounds.contains(e.loc);
 		_tracking = false;
 		if (invoke) _display->toggle_panorama_projection();
 	}
@@ -778,20 +792,22 @@ public:
 
 	platform::cursor cursor() const override { return platform::cursor::size_all; }
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
-		move_to(loc);
+		move_to(e.loc);
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
-		if (_tracking) move_to(loc);
+		if (_tracking) move_to(e.loc);
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
-		if (_tracking) move_to(loc);
+		if (e.button != platform::pointer_button::left) return;
+		if (_tracking) move_to(e.loc);
 		_tracking = false;
 	}
 
@@ -850,13 +866,14 @@ public:
 		}
 	}
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_display->active_zoom_pane(_pane);
 		_start_zoom_state = _display->zoom_state();
 		_tracking = true;
-		_last_loc = _start_loc = loc;
-		_region_select = keys.control;
+		_last_loc = _start_loc = e.loc;
+		_region_select = e.keys.control;
 		_inspect_active = false;
 		_pan_active = false;
 		_committed = false;
@@ -867,37 +884,38 @@ public:
 		}
 		else
 		{
-			_display->inspect_at_100(pointd(loc - _bounds.top_left()));
+			_display->inspect_at_100(pointd(e.loc - _bounds.top_left()));
 			_inspect_active = true;
 		}
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
 		if (!_tracking) return;
-		_last_loc = loc;
+		_last_loc = e.loc;
 		if (_region_select) return;
 		if (_pan_active)
 		{
-			const auto delta = pointd(loc - _start_loc);
+			const auto delta = pointd(e.loc - _start_loc);
 			const auto ramp = 120.0 * _host->owner()->scale_factor();
 			_display->pan_zoom(df::zoom_view_state::accelerate_pan(delta, ramp), _start_zoom_state);
 		}
 		else if (_inspect_active)
 		{
-			const auto local = loc - _bounds.top_left();
+			const auto local = e.loc - _bounds.top_left();
 			const auto extent = _bounds.extent();
 			_display->zoom_center({std::clamp(local.x / static_cast<double>(std::max(1, extent.cx)), 0.0, 1.0),
 			                       std::clamp(local.y / static_cast<double>(std::max(1, extent.cy)), 0.0, 1.0)});
 		}
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = false;
 		if (_region_select)
 		{
-			const auto selection = recti(_start_loc, loc).normalise().crop(_bounds);
+			const auto selection = recti(_start_loc, e.loc).normalise().crop(_bounds);
 			_region_select = false;
 			if (selection.width() >= 8 && selection.height() >= 8)
 				_display->zoom_region(rectd(selection.offset(-_bounds.top_left())));
@@ -949,14 +967,16 @@ public:
 
 	platform::cursor cursor() const override { return platform::cursor::link; }
 
-	void on_mouse_left_button_down(const pointi /*loc*/, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
-		const auto invoke = _tracking && _bounds.contains(loc);
+		if (e.button != platform::pointer_button::left) return;
+		const auto invoke = _tracking && _bounds.contains(e.loc);
 		_tracking = false;
 		if (invoke) _display->active_zoom_pane(_pane);
 	}
@@ -1007,43 +1027,45 @@ public:
 		return platform::current_key_state().control ? platform::cursor::select : platform::cursor::size_all;
 	}
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
-		_last_loc = _start_loc = loc;
+		_last_loc = _start_loc = e.loc;
 		_start_region = _parent->region();
 
 		// design.md: a drag replaces whatever was there. Ctrl at the moment of the press means draw,
 		// even inside the rectangle that is already here, so a smaller region does not first need the
 		// current one cleared.
-		_moving = !keys.control;
+		_moving = !e.keys.control;
 		if (_moving) _parent->begin_region_move();
 		else _parent->begin_region_drag();
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
 		if (!_tracking) return;
-		_last_loc = loc;
+		_last_loc = e.loc;
 
 		const auto image = _parent->image_bounds(_element_offset);
 		const auto source = _parent->source_extent();
 
 		if (_moving)
 		{
-			const auto delta = pointd(loc - _start_loc);
+			const auto delta = pointd(e.loc - _start_loc);
 			const auto scale_x = image.Width > 0.0 ? source.Width / image.Width : 0.0;
 			const auto scale_y = image.Height > 0.0 ? source.Height / image.Height : 0.0;
 			_parent->region(df::offset_source_rect(_start_region, {delta.X * scale_x, delta.Y * scale_y}, source));
 			return;
 		}
 
-		_parent->region(df::client_rect_to_source(rectd(recti(_start_loc, loc)), image, source));
+		_parent->region(df::client_rect_to_source(rectd(recti(_start_loc, e.loc)), image, source));
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
-		on_mouse_move(loc);
+		if (e.button != platform::pointer_button::left) return;
+		on_pointer_move({.loc = e.loc});
 		_tracking = false;
 		_parent->release_region_drag();
 
@@ -1086,14 +1108,16 @@ public:
 
 	platform::cursor cursor() const override { return platform::cursor::link; }
 
-	void on_mouse_left_button_down(const pointi /*loc*/, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
-		const auto invoke = _tracking && _bounds.contains(loc);
+		if (e.button != platform::pointer_button::left) return;
+		const auto invoke = _tracking && _bounds.contains(e.loc);
 		_tracking = false;
 		if (!invoke) return;
 
@@ -1135,7 +1159,7 @@ public:
 
 		_state._pending_edit_crop = view_state::pending_edit_crop_t{item->path(), normalised};
 		_parent->clear_region();
-		_host->invoke(_command);
+		_state.invoke(_command);
 	}
 
 	bool escape() override
@@ -1172,7 +1196,7 @@ public:
 
 	~pan_controller() override
 	{
-		ui::animations.erase(this);
+		ui::stop_animation(this);
 		// An interrupted drag would otherwise leave _region_dragging set, and the region's buttons are
 		// hidden while it is - permanently, since nothing else clears it.
 		if (_drawing_region) _parent->cancel_region_drag();
@@ -1192,8 +1216,14 @@ public:
 		return platform::cursor::size_all;
 	}
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button == platform::pointer_button::middle)
+		{
+			toggle_auto_pan(e.loc);
+			return;
+		}
+		if (e.button != platform::pointer_button::left) return;
 		if (_auto_pan)
 		{
 			stop_auto_pan();
@@ -1202,13 +1232,13 @@ public:
 		_start_zoom_state = _parent->_display->zoom_state();
 		_start_panorama_view = _parent->_display->panorama().view;
 		_looking = _parent->_display->is_panorama_projected();
-		_last_loc = _start_loc = loc;
+		_last_loc = _start_loc = e.loc;
 		_tracking = true;
 
 		// design.md: Ctrl and drag draws a region on the picture, at whatever scale it is being shown.
 		// Not over a projection: the rectangle would be drawn in sphere space and stored as source
 		// pixels, which is a crop of somewhere else.
-		_drawing_region = keys.control && !_looking;
+		_drawing_region = e.keys.control && !_looking;
 		if (_drawing_region)
 		{
 			_parent->begin_region_drag();
@@ -1217,14 +1247,14 @@ public:
 
 		if (_looking) return;
 
-		scroll_to(loc);
+		scroll_to(e.loc);
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
 		if (_auto_pan)
 		{
-			_auto_velocity = df::zoom_view_state::auto_pan_velocity(pointd(loc - _start_loc),
+			_auto_velocity = df::zoom_view_state::auto_pan_velocity(pointd(e.loc - _start_loc),
 			                                                        12.0 * _host->owner()->scale_factor());
 			return;
 		}
@@ -1232,17 +1262,17 @@ public:
 		{
 			if (_drawing_region)
 			{
-				_last_loc = loc;
-				_parent->drag_region(_start_loc, loc, _element_offset);
+				_last_loc = e.loc;
+				_parent->drag_region(_start_loc, e.loc, _element_offset);
 				return;
 			}
 			if (_looking)
 			{
-				_last_loc = loc;
-				_parent->_display->panorama_drag(pointd(loc - _start_loc), _start_panorama_view);
+				_last_loc = e.loc;
+				_parent->_display->panorama_drag(pointd(e.loc - _start_loc), _start_panorama_view);
 				return;
 			}
-			scroll_to(loc);
+			scroll_to(e.loc);
 			return;
 		}
 
@@ -1250,22 +1280,25 @@ public:
 		// drag, and press-and-hold inspect zoom is untouched.
 		if (_parent->_display->is_looking_around())
 		{
-			_parent->_display->look_around_at(pointd(loc - _parent->bounds.offset(_element_offset).top_left()));
+			_parent->_display->look_around_at(pointd(e.loc - _parent->bounds.offset(_element_offset).top_left()));
 		}
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = false;
 		_looking = false;
 		if (_drawing_region)
 		{
 			_drawing_region = false;
-			_parent->end_region_drag(_start_loc, loc, _element_offset);
+			_parent->end_region_drag(_start_loc, e.loc, _element_offset);
 		}
 	}
 
-	void on_mouse_middle_button_down(const pointi loc, const platform::key_state /*keys*/) override
+	// A middle press starts the picture panning by itself, as fast as the pointer is far from where it was pressed,
+	// and the next press stops it.
+	void toggle_auto_pan(const pointi loc)
 	{
 		if (_auto_pan)
 		{
@@ -1284,7 +1317,7 @@ public:
 		_auto_last_time = core::now();
 		_auto_pan = true;
 		const auto weak = weak_from_this();
-		ui::animations[this] = [weak]
+		ui::animate(this, [weak]
 		{
 			const auto controller = weak.lock();
 			if (!controller || !controller->_auto_pan) return false;
@@ -1295,7 +1328,7 @@ public:
 			controller->_parent->_display->pan_zoom(controller->_auto_offset, controller->_start_zoom_state);
 			controller->_host->invalidate(ui::host_invalid::redraw);
 			return true;
-		};
+		});
 		_host->invalidate(ui::host_invalid::animations);
 	}
 
@@ -1332,7 +1365,7 @@ public:
 	{
 		_auto_pan = false;
 		_auto_velocity = {};
-		ui::animations.erase(this);
+		ui::stop_animation(this);
 		_host->invalidate(ui::host_invalid::controller | ui::host_invalid::redraw);
 	}
 
@@ -1348,6 +1381,199 @@ public:
 		}
 	}
 };
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+// Another screen: docs/design.md#another-screen
+///////////////////////////////////////////////////////////////////////////////////////////////////
+
+void draw_shown_elsewhere(render::draw_context& dc, const recti bounds)
+{
+	if (bounds.is_empty()) return;
+	const auto line = std::max(1, core::round(2.0 * dc.scale_factor));
+	const auto edge = std::max(1, core::round(dc.scale_factor));
+	const auto white = core::color(1.0f, 1.0f, 1.0f, dc.colors.alpha * 0.9f);
+	const auto black = core::color(0.0f, 0.0f, 0.0f, dc.colors.alpha * 0.5f);
+	dc.draw_border(bounds.inflate(-edge), bounds, black, black);
+	dc.draw_border(bounds, bounds.inflate(line), white, white);
+	dc.draw_border(bounds.inflate(line), bounds.inflate(line + edge), black, black);
+}
+
+// The frame the window draws round what the other screen shows, dragged to move what that screen shows.
+class other_shown_controller final : public view_controller
+{
+	std::shared_ptr<photo_control> _parent;
+	pointi _element_offset;
+	df::zoom_view_state _start;
+	bool _tracking = false;
+
+public:
+	other_shown_controller(const view_host_ptr& host, std::shared_ptr<photo_control> parent, const recti bounds,
+	                       const pointi element_offset) :
+		view_controller(host, bounds), _parent(std::move(parent)), _element_offset(element_offset)
+	{
+	}
+
+	platform::cursor cursor() const override { return platform::cursor::size_all; }
+
+	void on_pointer_down(const platform::pointer_event& e) override
+	{
+		if (e.button != platform::pointer_button::left) return;
+		_tracking = true;
+		_last_loc = _start_loc = e.loc;
+		_start = _parent->_display->other_zoom_state();
+	}
+
+	void on_pointer_move(const platform::pointer_event& e) override
+	{
+		if (!_tracking) return;
+		_last_loc = e.loc;
+		const auto image = _parent->image_bounds(_element_offset);
+		const auto source = _parent->source_extent();
+		if (image.Width <= 0.0 || image.Height <= 0.0) return;
+		const auto delta = pointd(e.loc - _start_loc);
+		_parent->_display->move_other_shown({delta.X * source.Width / image.Width,
+		                                     delta.Y * source.Height / image.Height},
+		                                    _start);
+	}
+
+	void on_pointer_up(const platform::pointer_event& e) override
+	{
+		if (e.button != platform::pointer_button::left || !_tracking) return;
+		on_pointer_move(e);
+		_tracking = false;
+		_host->invalidate(ui::host_invalid::controller);
+	}
+
+	bool escape() override
+	{
+		if (!_tracking) return false;
+		_tracking = false;
+		_parent->_display->restore_other_zoom(_start);
+		return true;
+	}
+
+	void popup_from_location(view_hover_element& hover) override
+	{
+		if (_tracking) return;
+		hover.elements->add(make_icon_element(icon_index::other_screen, flex_item::no_break));
+		hover.elements->add(std::make_shared<text_element>(tt.other_screen_shown));
+		hover.elements->add(std::make_shared<text_element>(tt.other_screen_shown_tooltip));
+		hover.preferred_size = core::mul_div(hover.preferred_size, 5, 8);
+		hover.window_bounds = hover.active_bounds = _bounds;
+	}
+};
+
+// The other screen's picture, zoomed there as the window's is in the window and apart from it: a press held on it
+// fitted looks at it magnified until let go, its centre following the pointer; a drag moves it magnified; and a
+// double-click goes between Fit and 100%. The wheel steps it, through presentation_view.
+class other_screen_picture_controller final : public view_controller
+{
+	display_state_ptr _display;
+	df::zoom_view_state _start;
+	bool _tracking = false;
+	bool _inspecting = false;
+
+	pointd local(const pointi loc) const { return pointd(loc - _bounds.top_left()); }
+
+public:
+	other_screen_picture_controller(const view_host_ptr& host, display_state_ptr display, const recti bounds) :
+		view_controller(host, bounds), _display(std::move(display))
+	{
+	}
+
+	~other_screen_picture_controller() override
+	{
+		if (_tracking && _inspecting) _display->restore_other_zoom(_start);
+	}
+
+	platform::cursor cursor() const override
+	{
+		if (_tracking) return _inspecting ? platform::cursor::zoom : platform::cursor::hand_down;
+		return _display->other_zoom_magnified() ? platform::cursor::hand_up : platform::cursor::zoom;
+	}
+
+	void on_pointer_down(const platform::pointer_event& e) override
+	{
+		if (e.button != platform::pointer_button::left || !_display->other_screen_zooms()) return;
+		_tracking = true;
+		_last_loc = _start_loc = e.loc;
+		_start = _display->other_zoom_state();
+		_inspecting = !_display->other_zoom_magnified();
+		if (_inspecting) _display->inspect_other_at(local(e.loc));
+	}
+
+	void on_pointer_move(const platform::pointer_event& e) override
+	{
+		if (!_tracking) return;
+		_last_loc = e.loc;
+		if (_inspecting)
+		{
+			_display->other_zoom_center(local(e.loc));
+			return;
+		}
+		const auto ramp = 120.0 * _host->frame()->scale_factor();
+		_display->pan_other_zoom(df::zoom_view_state::accelerate_pan(pointd(e.loc - _start_loc), ramp), _start);
+	}
+
+	void on_pointer_up(const platform::pointer_event& e) override
+	{
+		if (e.button != platform::pointer_button::left || !_tracking) return;
+		_tracking = false;
+		if (_inspecting) _display->restore_other_zoom(_start);
+		_inspecting = false;
+	}
+
+	void on_double_click(const platform::pointer_event& e) override
+	{
+		if (e.button == platform::pointer_button::left) _display->toggle_other_zoom(local(e.loc));
+	}
+};
+
+view_controller_ptr make_other_screen_close_controller(const view_host_ptr& host, view_state& state, const recti bounds)
+{
+	// Close on the other screen: Show on another screen turned off, as from the window, once the press that asked has
+	// finished with the screen it closes.
+	class close_controller final : public view_controller
+	{
+		view_state& _state;
+		bool _tracking = false;
+
+	public:
+		close_controller(const view_host_ptr& host, view_state& state, const recti bounds) :
+			view_controller(host, bounds), _state(state)
+		{
+		}
+
+		platform::cursor cursor() const override { return platform::cursor::link; }
+
+		void on_pointer_down(const platform::pointer_event& e) override
+		{
+			if (e.button == platform::pointer_button::left) _tracking = true;
+		}
+
+		void on_pointer_up(const platform::pointer_event& e) override
+		{
+			if (e.button != platform::pointer_button::left) return;
+			const auto invoke = _tracking && _bounds.contains(e.loc);
+			_tracking = false;
+			if (!invoke) return;
+			auto& state = _state;
+			state.queue_ui([&state]
+			{
+				if (setting.show_other_screen) state.invoke(commands::view_other_screen);
+			});
+		}
+
+		bool escape() override
+		{
+			if (!_tracking) return false;
+			_tracking = false;
+			return true;
+		}
+	};
+
+	return std::make_shared<close_controller>(host, state, bounds);
+}
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 // Faces on a picture: docs/faces.md#93-faces-on-a-picture
@@ -1457,7 +1683,7 @@ void picture_faces::press_face_button(const size_t face, const int button)
 	case face_button::show:
 		// The Faces view opens on the group the face is in, the face selected.
 		_face_state._pending_face = id;
-		_face_host->invoke(commands::faces);
+		_face_state.invoke(commands::faces);
 		break;
 	case face_button::name:
 	{
@@ -1468,7 +1694,7 @@ void picture_faces::press_face_button(const size_t face, const int button)
 		                                         [this](const face_on_picture& f) { return face_showing(f); }) == 1;
 		const auto named = name_picture_face(_face_state, _face_host->owner(), id, how, alone);
 		if (named.named) _face_host->invalidate(ui::host_invalid::controller | ui::host_invalid::redraw);
-		if (named.next) _face_host->invoke(commands::browse_next_item);
+		if (named.next) _face_state.invoke(commands::browse_next_item);
 		break;
 	}
 	case face_button::confirm:
@@ -1609,48 +1835,46 @@ namespace
 			if (_picture) _picture->draw(dc);
 		}
 
-		void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+		// The left button presses the face's buttons; every other press, and the left's elsewhere, is the picture's.
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
-			_last_loc = loc;
-			if (const auto b = button_at(loc); b >= 0)
+			if (e.button == platform::pointer_button::left)
 			{
-				_pressed = b;
-				return;
+				_last_loc = e.loc;
+				if (const auto b = button_at(e.loc); b >= 0)
+				{
+					_pressed = b;
+					return;
+				}
 			}
-			if (_picture) _picture->on_mouse_left_button_down(loc, keys);
+			if (_picture) _picture->on_pointer_down(e);
 		}
 
-		void on_mouse_move(const pointi loc) override
+		void on_pointer_move(const platform::pointer_event& e) override
 		{
-			_last_loc = loc;
-			_parent->hover_face(static_cast<int>(_face), button_at(loc));
-			if (_picture && _pressed < 0) _picture->on_mouse_move(loc);
+			_last_loc = e.loc;
+			_parent->hover_face(static_cast<int>(_face), button_at(e.loc));
+			if (_picture && _pressed < 0) _picture->on_pointer_move(e);
 		}
 
-		void on_mouse_left_button_up(const pointi loc, const platform::key_state keys) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
-			_last_loc = loc;
-			if (_pressed >= 0)
+			if (e.button == platform::pointer_button::left)
 			{
-				if (button_at(loc) == std::exchange(_pressed, -1)) _parent->press_face_button(_face, button_at(loc));
-				return;
+				_last_loc = e.loc;
+				if (_pressed >= 0)
+				{
+					if (button_at(e.loc) == std::exchange(_pressed, -1))
+						_parent->press_face_button(_face, button_at(e.loc));
+					return;
+				}
 			}
-			if (_picture) _picture->on_mouse_left_button_up(loc, keys);
+			if (_picture) _picture->on_pointer_up(e);
 		}
 
-		void on_mouse_left_button_double_click(const pointi loc, const platform::key_state keys) override
+		void on_double_click(const platform::pointer_event& e) override
 		{
-			if (button_at(loc) < 0 && _picture) _picture->on_mouse_left_button_double_click(loc, keys);
-		}
-
-		void on_mouse_middle_button_down(const pointi loc, const platform::key_state keys) override
-		{
-			if (_picture) _picture->on_mouse_middle_button_down(loc, keys);
-		}
-
-		void on_mouse_middle_button_up(const pointi loc, const platform::key_state keys) override
-		{
-			if (_picture) _picture->on_mouse_middle_button_up(loc, keys);
+			if (button_at(e.loc) < 0 && _picture) _picture->on_double_click(e);
 		}
 
 		bool key_down(const char32_t key, const platform::key_state keys) override
@@ -1772,6 +1996,14 @@ view_controller_ptr picture_faces::face_controller(const view_host_ptr& host,
 view_controller_ptr photo_control::controller_from_location(const view_host_ptr& host, const pointi loc,
                                                             const pointi element_offset, hit_test_context& ctx)
 {
+	// The other screen's picture zooms there, apart from the window's.
+	if (_other_screen)
+	{
+		const auto view = bounds.offset(element_offset);
+		if (!_display->other_screen_zooms() || !ctx.occluded(view)) return nullptr;
+		return std::make_shared<other_screen_picture_controller>(host, _display, view);
+	}
+
 	const auto logical_loc = loc + element_offset;
 	const auto image_bounds = _display->_selected_texture1
 	                              ? _display->_selected_texture1->display_bounds().offset(element_offset)
@@ -1810,7 +2042,7 @@ view_controller_ptr photo_control::controller_from_location(const view_host_ptr&
 		{
 			if (ctx.occluded(command_bounds))
 			{
-				return std::make_shared<zoom_command_controller>(host, command_bounds, command);
+				return std::make_shared<zoom_command_controller>(host, _state, command_bounds, command);
 			}
 		}
 
@@ -1843,6 +2075,13 @@ view_controller_ptr photo_control::controller_from_location(const view_host_ptr&
 		}
 	}
 
+	// The frame round what the other screen shows moves it, wherever on the picture it is.
+	if (const auto shown = other_shown_bounds(element_offset).intersection(bounds.offset(element_offset));
+	    ctx.occluded(shown))
+	{
+		return std::make_shared<other_shown_controller>(host, shared_from_this(), shown, element_offset);
+	}
+
 	view_controller_ptr picture;
 
 	if (!_display->zoom() && !image_bounds.is_empty() && image_bounds.contains(loc) && _display->can_zoom())
@@ -1864,6 +2103,7 @@ view_controller_ptr photo_control::controller_from_location(const view_host_ptr&
 view_controller_ptr video_control::controller_from_location(const view_host_ptr& host, const pointi loc,
                                                             const pointi element_offset, hit_test_context& ctx)
 {
+	if (_other_screen) return nullptr;
 	// The face a video was opened at stays outlined until the pointer comes onto the video.
 	if (bounds.contains(loc - element_offset)) _state._opened_face.reset();
 
@@ -1876,12 +2116,14 @@ view_controller_ptr video_control::controller_from_location(const view_host_ptr&
 view_controller_ptr audio_control::controller_from_location(const view_host_ptr& host, const pointi loc,
                                                             const pointi element_offset, hit_test_context& ctx)
 {
+	if (_other_screen) return nullptr;
 	return default_controller_from_location(*this, host, loc, element_offset, ctx);
 }
 
 view_controller_ptr side_by_side_control::controller_from_location(const view_host_ptr& host, const pointi loc,
                                                                    const pointi element_offset, hit_test_context& ctx)
 {
+	if (_other_screen) return nullptr;
 	const auto durable_zoom = _display->zoom() && !_display->is_temporary_zoom();
 	if (durable_zoom)
 	{
@@ -1903,7 +2145,7 @@ view_controller_ptr side_by_side_control::controller_from_location(const view_ho
 		{
 			if (ctx.occluded(command_bounds))
 			{
-				return std::make_shared<zoom_command_controller>(host, command_bounds, command);
+				return std::make_shared<zoom_command_controller>(host, _state, command_bounds, command);
 			}
 		}
 		if (ctx.occluded(_zoom_navigator_bounds))
@@ -2092,7 +2334,7 @@ static ui::command_ptr def_menu_command(const icon_index icon, const std::string
 	auto c = std::make_shared<ui::command>();
 	c->icon = icon;
 	c->text = text;
-	c->clr = clr;
+	c->color = clr;
 	c->invoke = std::move(invoke);
 	c->checked = is_checked;
 	c->enable = is_enabled;
@@ -2135,7 +2377,7 @@ void rate_label_control::dispatch_event(const view_element_event& event)
 			if (show_accelerator)
 			{
 				const auto command = _state.find_command(rate_label_commands[n]);
-				if (command) c->keyboard_accelerator_text = command->keyboard_accelerator_text;
+				if (command) c->accelerator_text = ui::accelerator_text(*command);
 			}
 
 			menu.emplace_back(std::move(c));
@@ -2365,6 +2607,7 @@ const view_menu& media_view_menu()
 				commands::play,
 				commands::slideshow,
 				commands::view_fullscreen,
+				commands::view_other_screen,
 				commands::none,
 				commands::browse_previous_item,
 				commands::browse_next_item,
@@ -2549,8 +2792,8 @@ void press_keyboard_part(const view_host_ptr& host, const keyboard_part& part)
 
 	if (const auto controller = host->controller_from_location(at, ctx))
 	{
-		controller->on_mouse_left_button_down(at, {});
-		controller->on_mouse_left_button_up(at, {});
+		controller->on_pointer_down({.loc = at});
+		controller->on_pointer_up({.loc = at});
 	}
 }
 

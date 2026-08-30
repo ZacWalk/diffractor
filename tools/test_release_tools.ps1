@@ -5,8 +5,8 @@ $repo = Split-Path -Parent $PSScriptRoot
 $tokens = $null
 $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile(
-    (Join-Path $repo 'dd.ps1'), [ref]$tokens, [ref]$errors)
-if ($errors.Count) { throw "dd.ps1 has syntax errors: $errors" }
+    (Join-Path $repo 'tools/diffractor.ps1'), [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw "tools/diffractor.ps1 has syntax errors: $errors" }
 foreach ($name in 'Get-SymStore', 'Add-ToSymbolStore') {
     $definition = @($ast.FindAll({
         param($node)

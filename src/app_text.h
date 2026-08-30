@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -95,6 +95,13 @@ std::string format_plural_text(const plural_text& fmt, const df::item_set& items
 std::string format_plural_text(const plural_text& fmt, const std::vector<std::string>& result);
 
 std::string_view tt_prep(std::string_view);
+
+// What Delete moves items to is the Recycle Bin on Windows and the Trash on Linux, so the words that name it follow
+// the platform's family. Windows keeps its text and translations; Linux takes the _trash text beside each, English
+// until it is translated.
+bool wastebasket_is_trash(platform::os_family family);
+const text_t& wastebasket_text(const text_t& recycle_bin, const text_t& trash);
+const plural_text& wastebasket_text(const plural_text& recycle_bin, const plural_text& trash);
 
 // Which media a known genre name belongs to, so a picker can offer only the genres that
 // make sense for the current selection.
@@ -197,6 +204,13 @@ struct app_text_t
 	text_t command_print = "Print";
 	text_t command_nav_bar = "Show sidebar";
 	text_t tooltip_nav_bar = "Contains common folders, searches and favorites";
+	text_t command_other_screen = "Show on another screen";
+	text_t tooltip_other_screen = "Shows the selection full screen on another monitor, while this window shows its details";
+	text_t other_screen_shown = "Shown on the other screen";
+	text_t other_screen_shown_tooltip = "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click.";
+	// docs/design.md#another-screen: the screen Show on another screen uses, when none is chosen, and its captions.
+	text_t screen_automatic = "Automatic";
+	text_t command_other_screen_captions = "Captions on the other screen";
 	text_t command_delete = "Delete";
 	text_t command_select_invert = "Invert selection";
 	text_t command_copy = "Copy to folder";
@@ -247,6 +261,9 @@ struct app_text_t
 	text_t related_group_series = "Same series";
 	text_t related_group_time = "Taken at the same time";
 	text_t related_group_location = "Taken in the same place";
+	// docs/design.md#selection-and-viewing: Related's group of the same day in other years, and the panel's link to
+	// all of them.
+	text_t related_group_on_this_day = "On this day";
 	text_t command_pin = "Pin or hold item";
 	text_t tooltip_pin =
 		"Pinned items stay selected. Use this when you want to quickly compare an item to other items.";
@@ -285,6 +302,9 @@ struct app_text_t
 	text_t command_browse_next_item_extend = "Extend selection to next item";
 	text_t command_play = "Play/Pause";
 	text_t tooltip_play = "Play or pause the displayed video or audio file.";
+	// The keys under < and > and the wheel over the scrubber: back or on by Playback's step.
+	text_t command_seek_back = "Jump back";
+	text_t command_seek_forward = "Jump forward";
 	text_t command_slideshow = "Slideshow";
 	text_t tooltip_slideshow =
 		"Play through the visible items. Photos are shown for the slideshow delay; video and audio play to the end.";
@@ -350,11 +370,18 @@ struct app_text_t
 	text_t command_group_resolution = "Group by Resolution";
 	text_t command_group_camera = "Group by Camera";
 	text_t command_group_album = "Group by Album/Show";
+	text_t command_group_year = "Group by Year";
+	text_t command_group_artist = "Group by Artist";
+	text_t command_group_genre = "Group by Genre";
 	text_t command_group_aspect_ratio = "Group by Aspect ratio";
 	text_t command_group_presence = "Group by Collection presence";
 	text_t command_group_folder = "Group by Folder";
 	text_t command_sort_dates_descending = "Show newest items first";
 	text_t command_sort_dates_ascending = "Show oldest items first";
+	text_t command_sort_names_descending = "Show names from Z to A";
+	text_t command_sort_names_ascending = "Show names from A to Z";
+	text_t command_sort_sizes_ascending = "Show smallest items first";
+	text_t command_sort_sizes_descending = "Show largest items first";
 	text_t command_sort_name = "Sort by Name";
 	text_t command_sort_size = "Sort by Size";
 	text_t command_sort_def = "Sort by Group order (Default)";
@@ -432,7 +459,6 @@ struct app_text_t
 	text_t num_of = "of";
 	text_t before = "Before";
 	text_t after = "After";
-	text_t search_or_folder = "Search criteria or folder";
 	text_t button_change = "Change...";
 	text_t button_ok = "&OK";
 	text_t button_cancel = "&Cancel";
@@ -509,6 +535,17 @@ struct app_text_t
 	text_t widen_to_fmt = "Widen to {}";
 	text_t search_all_named_fmt = "Search all places named {}";
 	text_t show_without_location = "Show items with no location";
+	// docs/locations.md#places-from-nearby-photos: Locate's review of the selected items without a place, in groups
+	// taken near in time to a photo with one. The explanation names the Add location command (`command_locate`)
+	// literally rather than by substitution.
+	text_t locate_nearby = "Places from nearby photos";
+	text_t locate_nearby_info =
+		"The selected items without a place, in groups each taken within 15 minutes of a photo with one, which is shown first. Tick the groups to give them that photo's place. Nothing is written until you press Add location, and a place already set is kept.";
+	text_t locate_nearby_none =
+		"None of the selected items without a place was taken within 15 minutes of a photo with one.";
+	// How many items a group holds, then how long before or after its photo with a place the furthest of them was
+	// taken: "7 items, within 4 minutes".
+	text_t locate_nearby_group_fmt = "{}, within {}";
 	text_t search_within_fmt = "Search within {} of {}";
 	text_t height_high_altitude = "High altitude";
 	text_t timeline_title = "Timeline";
@@ -568,6 +605,18 @@ struct app_text_t
 	text_t nothing_found2 = "Search only covers folders in your collection.";
 	text_t nothing_found_add_folders = "Add folders to your collection (F6)";
 	text_t empty_folder = "Empty Folder";
+	// The line above Items' results that says how a search was answered, each with a count in brackets after it:
+	// "No item has both #ski (38) and #beach (89)."
+	text_t search_notice_both_fmt = "No item has both {} and {}.";
+	text_t search_notice_show_either = "Show either";
+	// A folder named in a search, as a path.
+	text_t search_notice_only_folders_fmt = "{} holds only folders.";
+	text_t search_notice_not_subfolders_fmt = "{} was searched, but not its subfolders.";
+	text_t search_notice_include_subfolders = "Include its subfolders";
+	// A word typed before a colon that names nothing to search by, then the word searched for instead.
+	text_t search_notice_unknown_scope_fmt = "'{}:' isn't something Diffractor searches by, so it looked for '{}'.";
+	// An occasion such as Christmas, named as the search names it.
+	text_t search_notice_also_occasion_fmt = "Also show items taken at {}";
 	text_t button_save = "&Save";
 	text_t button_dont_save = "&Don't Save";
 	text_t save_changes = "Save Changes";
@@ -592,6 +641,12 @@ struct app_text_t
 	text_t options_webp_quality = "WEBP save quality";
 	text_t options_jxl_quality = "JPEG XL save quality";
 	text_t options_avif_quality = "AVIF save quality";
+	// The picture formats Diffractor writes, each with what it suits, as a save picker and Convert offer them.
+	text_t jpeg_best = "JPEG - Best compression for photos";
+	text_t png_best = "PNG - Best for non photos";
+	text_t webp_best = "WEBP - Best for the web";
+	text_t jxl_best = "JPEG XL - Smallest files for photos";
+	text_t avif_best = "AVIF - Small files, widely supported";
 	text_t help_tag1 = "Separate each tag with a space: Australia holiday camping.";
 	text_t help_tag2 = "Join 2 words together in one tag using quotes: \"national park\".";
 	text_t help_artist = "Separate each artist with a comma ',' or slash '/'";
@@ -653,6 +708,7 @@ struct app_text_t
 	text_t group_title_size_range_fmt = "{} to {}";
 	text_t group_title_today = "Today";
 	text_t group_title_yesterday = "Yesterday";
+	text_t group_title_unspecified = "Unspecified";
 	text_t group_title_items = "Items";
 	text_t cancel_was_pressed_after = "Cancel was pressed after {}";
 	text_t rate_title = "Rate selected items";
@@ -722,6 +778,15 @@ struct app_text_t
 	text_t tags_column_result = "Tags after run";
 	text_t tags_nothing_to_do = "Enter one or more tags to add or remove.";
 	text_t tags_unchanged = "no change";
+	// docs/design.md#a-tag-everywhere: a tag's row in the sidebar renames it, or takes it off, everywhere it is.
+	text_t tag_rename_everywhere = "Rename...";
+	text_t tag_rename_info_fmt =
+		"Rename '{}' on every item in the collection that holds it. Their other tags stay, and a name another tag already has joins the two.";
+	text_t tag_remove_info_fmt = "Remove '{}' from every item in the collection that holds it. Their other tags stay.";
+	text_t tag_new_name = "New name:";
+	// docs/design.md#undoing-a-bulk-change: what Undo does, in the result of a change it can put back.
+	text_t bulk_undo_info =
+		"Undo puts back what this change wrote. An item changed since is left as it is, and listed as skipped.";
 	text_t adjust_date_help1 =
 		"Capture metadata and the Windows file created time will be shifted to start at a new local date and time.";
 	text_t adjust_date_help2 =
@@ -748,6 +813,10 @@ struct app_text_t
 	text_t import_ignore_previous = "Ignore previously imported items.";
 	text_t import_replace_warning =
 		"The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin.";
+	// A _trash text is Linux's words for the Recycle Bin's text above it; wastebasket_text chooses between the two,
+	// and Linux's are English until they are translated.
+	text_t import_replace_warning_trash =
+		"The existing files will be overwritten. Their current contents cannot be recovered from the Trash.";
 	text_t import_dest_folder_structure = "Destination folder structure:";
 	text_t move_items = "Move source items.";
 	text_t import_set_created_date = "Set file date created to metadata date created.";
@@ -814,11 +883,20 @@ struct app_text_t
 	text_t options_advanced = "Advanced";
 	text_t index_maintenance_title = "Maintenance";
 	text_t options_show_rotated = "Show photos rotated based on recorded camera orientation";
+	// #269: stepping past either end of the items stays there.
+	text_t options_stop_at_ends = "Stop at the first and last item";
+	// docs/design.md#selection-and-viewing: the Options card of what On this day leaves out.
+	text_t options_on_this_day_title = "Leave out of On this day";
+	text_t options_on_this_day_help =
+		"Each folder is left out with the folders in it. Searches you type still find everything.";
+	text_t options_on_this_day_people = "People, one name per line.";
 	text_t options_show_hidden = "Show hidden files";
 	text_t options_reuse_existing_window = "Reuse existing window when opening files";
 	text_t options_confirm_del = "Confirm when deleting items. Deleted items are moved to the recycle bin.";
+	text_t options_confirm_del_trash = "Confirm when deleting items. Deleted items are moved to the Trash.";
 	text_t options_confirm_rotate = "Confirm when rotating one item. Rotating several items is always confirmed.";
 	text_t option_slideshow_delay = "Delay before showing the next item (in seconds)";
+	text_t option_seek_step = "Jump back or forward by (seconds)";
 	text_t options_check_for_update = "Check for updates by connecting to the internet";
 	text_t options_use_gpu = "Use hardware acceleration to draw the Diffractor user interface (requires restart)";
 	text_t options_use_gpu_video = "Use hardware acceleration to decode video (when available)";
@@ -845,8 +923,8 @@ struct app_text_t
 	text_t options_library_types_title = "What each folder holds";
 	text_t options_library_types_help =
 		"Films and TV shows are named, numbered and dated from their file names. Personal recordings and music are left as they are. Decided by each file's name treats a file as a film or an episode when its name reads like a release.";
-	text_t options_library_types_none = "Choose collection folders above, and save, to say what each holds.";
-	text_t options_library_types_added = "A folder added above is listed here once the options are saved.";
+	text_t options_library_types_choose = "Choose collection folders above to say what each holds.";
+	text_t options_include_subfolders = "Include subfolders of {0}";
 	text_t options_read_nfo =
 		"Read titles, plots, seasons, episodes and dates from the .nfo files Kodi, Jellyfin and Emby keep beside videos. The collection is read again when this changes.";
 	text_t library_kind_automatic = "Decided by each file's name";
@@ -880,6 +958,7 @@ struct app_text_t
 	text_t customize_history_start_year =
 		"Earliest year the history navigator offers. Empty works it out from your photos.";
 	text_t customize_show_world_map = "Show world map";
+	text_t customize_searches_help = "One per line: [Title](search or folder), or # Heading to start a group.";
 	text_t customize_show_drives = "Show drives";
 	text_t customize_show_searches = "Show favorite searches";
 	text_t customize_show_tags = "Show tags";
@@ -1162,6 +1241,11 @@ struct app_text_t
 	text_t genre_world = "World";
 	text_t search_last_7_days = "Last 7 days";
 	text_t search_christmas = "Christmas";
+	// What an occasion a completion offers covers, beside its name: "Christmas · taken 24-26 December".
+	text_t occasion_christmas_days = "taken 24-26 December";
+	text_t occasion_christmas_eve_days = "taken 24 December";
+	text_t occasion_new_year_days = "taken 31 December and 1 January";
+	text_t occasion_easter_days = "taken Good Friday to Easter Monday";
 	text_t total_title = "{} ({}) total items in {} folders.";
 	text_t index_size_fmt = "Currently the index database is {} in size and contains metadata from {} items.";
 	text_t count = "Count";
@@ -1401,6 +1485,19 @@ struct app_text_t
 	text_t explore_click_weeks = "Release to show these weeks' items.";
 	text_t explore_click_trip = "Click to show the items taken there on this trip.";
 	text_t explore_none_taken = "Nothing was taken then.";
+	// Explore's older years, before those the collection lives in, folded into one row, and its chevron.
+	text_t explore_click_years = "Click to show the items taken in these years.";
+	text_t explore_show_years = "Show these years one by one";
+	text_t explore_fold_years = "Fold these years into one row";
+	// Explore's calendar, a lens beside Places, the globe: a row for each year and a column for each date.
+	text_t explore_calendar = "Calendar";
+	text_t explore_click_day = "Click to show the day's items.";
+	text_t explore_click_date = "Click to show the items taken on this date in every year.";
+	// docs/design.md#explore: a person's years - why nothing is shown of someone, and the heading over the people most
+	// often with them.
+	text_t explore_person_unnamed_fmt =
+		"Nothing names {} yet. Names come from your files, as photo apps write them, or from face search, which stays off until you turn it on in Faces.";
+	text_t explore_most_often_with = "Most often with";
 	text_t sidebar_expand_globe = "Expand the globe into Explore: where the collection was taken, beside when.";
 	// docs/design.md#recent-changes: the session's changes, kept in sight.
 	text_t command_recent_changes = "Recent changes";
@@ -1421,6 +1518,8 @@ struct app_text_t
 	text_t command_face_rename_person = "Rename";
 	text_t command_face_hide = "Hide";
 	text_t command_face_show_again = "Show again";
+	// docs/faces.md#62-marks: what is no face at all - a statue, a poster, a pattern - hidden, and counted as no face.
+	text_t command_face_not_a_face = "Not a face";
 	text_t faces_confirm_hint =
 		"Confirm that the selected faces belong to the indicated person. This changes the face book, not the pictures.";
 	text_t faces_reject_hint =
@@ -1428,8 +1527,14 @@ struct app_text_t
 	text_t faces_hide_hint =
 		"Hide the selected faces from review. Similar faces stay visible. Choose Show again to bring them back.";
 	text_t faces_show_hint = "Show these faces again without changing their names or rejections.";
+	text_t faces_not_a_face_hint =
+		"Say the selected faces are not faces at all, such as a statue or a poster. They are hidden and counted as no faces, and faces very like them are listed apart. Show again brings them back.";
+	// docs/faces.md#92-faces: deleting the pictures and videos the selected faces are in.
+	text_t faces_delete_hint = "Delete the picture or video each selected face is in, as Delete does in Items.";
 	text_t faces_undo_hint = "Restore the face book to before this last change. The picture files are not changed.";
 	text_t command_face_person_search = "Person search";
+	// docs/faces.md#92-faces: a named person's years, in Explore.
+	text_t command_face_person_years = "Their years";
 	text_t command_face_open_in_folder = "Open in folder";
 	text_t faces_search_tooltip = "Open pictures with a strong match for this face in Items.";
 	text_t faces_person_search_tooltip_fmt = "Find pictures of {} in Items.";
@@ -1456,19 +1561,31 @@ struct app_text_t
 	text_t faces_backup_info =
 		"Export face data saves the people you named and your decisions to a file. Import face data reads one back, on this PC or another.";
 	text_t faces_hidden_section = "Hidden";
+	// docs/faces.md#91-people: Hidden's heading over the faces marked not faces.
+	text_t faces_not_faces_section = "Not faces";
 	text_t faces_suggested = "Suggested";
-	// docs/faces.md#91-people: the headings Unknown lists its faces under.
+	// docs/faces.md#91-people: the headings Unknown lists its faces under, and how it orders them, under its name.
 	text_t faces_similar = "Similar faces";
 	text_t faces_other = "Unique faces";
 	text_t faces_unclear = "Small or unclear faces";
+	text_t faces_probably_not_faces = "Probably not faces";
+	text_t faces_unknown_order = "Lookalikes together, largest groups first, each by date taken";
+	// docs/faces.md#96-a-folders-faces: a folder's menu opening Faces on the folder's faces, what Unknown's header then
+	// says it is limited to, and the link back to all of it.
+	text_t command_review_faces = "Review faces here";
+	text_t faces_in_folder_fmt = "In {} and its subfolders";
+	text_t faces_all_unknown = "All Unknown";
 	// docs/faces.md#9-the-faces-view: the buttons at the end of a heading, and what their bubbles say.
 	text_t faces_confirm_all = "Confirm all";
 	text_t faces_name_all = "Name all";
 	text_t faces_hide_all = "Hide all";
+	text_t faces_all_not_faces = "Mark all as not faces";
 	text_t faces_confirm_all_hint = "Confirm every suggested face here as this person. You are asked first.";
 	text_t faces_name_all_hint = "Name every face in this group as one person: choose a name, or type a new one.";
 	text_t faces_hide_all_hint =
 		"Hide every face in this group from review. Hidden lists them, and Show again brings them back.";
+	text_t faces_all_not_faces_hint =
+		"Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back.";
 	text_t faces_rename_hint = "Click to rename.";
 	text_t faces_reading = "Reading the collection...";
 	text_t faces_finding = "Finding faces...";
@@ -1567,7 +1684,6 @@ struct app_text_t
 		"Your collection is the folders you choose, including their subfolders. Diffractor indexes them so search, duplicate detection and totals cover everything at once. Adding or removing a folder changes only what Diffractor knows. No files are moved or copied.";
 	text_t favorite_title = "Favorite title";
 	text_t favorite_info = "Favorites are listed in the sidebar for quick access.";
-	text_t favorite_failed_to_add = "Failed to add. Maximum number of favorites reached.";
 
 	text_t km_from = "km from";
 
@@ -1591,6 +1707,8 @@ struct app_text_t
 	text_t sync_analysis_changed = "Files changed after analysis. Analyze again to review the updated actions.";
 	text_t sync_delete_warning =
 		"Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin.";
+	text_t sync_delete_warning_trash =
+		"Synchronization will permanently delete files. These files cannot be recovered from the Trash.";
 	text_t sync_delete_count_fmt = "Local files to delete: {}. Remote files to delete: {}.";
 	text_t button_sync = "&Synchronize";
 
@@ -1603,6 +1721,8 @@ struct app_text_t
 	text_t import_copying_device_fmt = "Copying from {}: {} of {}";
 	text_t import_device_empty_fmt =
 		"No photos or videos were found on {}. If it is locked, unlock it, and if it asks, allow this computer to access its files.";
+	// The platform's sentence for why a listed device cannot be read now - on Linux, one the file manager holds.
+	text_t import_device_unavailable_fmt = "{} cannot be read right now. {}";
 	text_t import_device_no_space_fmt = "There is not enough free space to copy from {}: {} more is needed.";
 	text_t import_device_copies = "Photos and videos are copied from a phone or camera: it keeps its own.";
 	text_t button_analyze = "&Analyze";
@@ -1678,13 +1798,30 @@ struct app_text_t
 	plural_text title_folder_count_fmt = {"1 folder", "{count} folders"};
 	plural_text title_item_count_fmt = {"{count} item", "{count} items"};
 	plural_text map_items_here_fmt = {"1 item here", "{count} items here"};
+	// Above Items' results while a new collection is read the first time, counting the items read so far.
+	plural_text reading_collection_fmt = {
+		"Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads.",
+		"Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."};
 	plural_text explore_trips_fmt = {"1 trip away", "{count} trips away"};
 	plural_text explore_items_there_fmt = {"1 item taken in {first-name}", "{count} items taken in {first-name}"};
+	// A date in Explore's calendar: {total} of the years shown hold items taken on it, of the {count} that could - 29
+	// February only leap years. The plural follows {count}, the years that could.
+	plural_text explore_years_of_fmt = {"{total} of 1 year", "{total} of {count} years"};
+	// docs/design.md#explore: a person's years link to the faces face search suggests as them, on their page in Faces.
+	plural_text explore_review_suggested_fmt = {"Review 1 suggested face", "Review {count} suggested faces"};
+	// docs/design.md#selection-and-viewing: how many years On this day finds, after its name in the panel's link.
+	plural_text on_this_day_years_fmt = {"1 year", "{count} years"};
+	// docs/design.md#navigation-and-search: how many years hold items taken at an occasion completion offers.
+	plural_text occasion_years_fmt = {"1 year", "{count} years"};
 	plural_text rating_set_fmt = {"Set rating to 1 star", "Set rating to {count} stars"};
 	plural_text cannot_process_fmt = {"Cannot process {first-name}.",
 	                                  "Cannot process {first-name} and {other} other items."};
 	plural_text rename_fmt = {"{first-name} will be renamed.", "{count} items will be renamed."};
 	plural_text dup_count_fmt = {"1 duplicate item", "{count} duplicate items"};
+	// docs/design.md#application-structure: a folder's items with copies in other folders, and the copy sets whole.
+	plural_text copies_elsewhere_fmt = {"{count} item here has copies in other folders",
+	                                    "{count} items here have copies in other folders"};
+	plural_text show_all_copies_fmt = {"Show all {count}", "Show all {count}"};
 	plural_text sidecar_count_fmt = {"1 sidecar item", "{count} sidecar items"};
 	plural_text processed_x_of_x_fmt = {"{count} of 1 item was processed.", "{count} of {total} items were processed."};
 	plural_text processed_fmt = {"1 item was processed.", "{count} items were processed."};
@@ -1701,12 +1838,16 @@ struct app_text_t
 	plural_text delete_info_fmt =
 		{"{first-name} will be moved to the recycle bin when Windows can recycle it.",
 	     "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."};
+	plural_text delete_info_trash_fmt = {"{first-name} will be moved to the Trash.",
+	                                     "{count} items ({size}) will be moved to the Trash."};
 	plural_text delete_info_permanent_fmt = {"{first-name} will be permanently deleted.",
 	                                         "{count} items ({size}) will be permanently deleted."};
 	plural_text delete_many_warning_fmt = {"You are about to delete {count} item.",
 	                                       "You are about to delete {count} items."};
 	text_t delete_no_recycle_warning =
 		"These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin.";
+	text_t delete_no_trash_warning =
+		"These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered.";
 	plural_text copy_fmt = {"{first-name} will be copied.", "{count} items ({size}) will be copied."};
 	plural_text move_fmt = {"{first-name} will be moved.", "{count} items ({size}) will be moved."};
 	plural_text be_updated_fmt = {"{first-name} will be updated.", "{count} items will be updated."};
@@ -1718,6 +1859,8 @@ struct app_text_t
 	                                "{count} items will be converted and copied to a folder."};
 	plural_text tag_info_fmt = {"{first-name} will have tags added or removed.",
 	                            "{count} items will have tags added or removed."};
+	// docs/design.md#a-tag-everywhere: a tag's row in the sidebar, saying how many items taking the tag off changes.
+	plural_text tag_remove_from_fmt = {"Remove from {count} item...", "Remove from {count} items..."};
 	plural_text adjust_date_info_fmt = {"{first-name} will have the date adjusted.",
 	                                    "{count} items will have the date adjusted."};
 	plural_text email_info_fmt = {"A desktop email draft will be opened with {first-name} attached.",
@@ -1730,6 +1873,11 @@ struct app_text_t
 	plural_text gps_overwrite_count_fmt =
 		{"{first-name} will have existing GPS position metadata overwritten.",
 	     "{first-name} and {other} other items will have existing GPS position metadata overwritten."};
+	// docs/locations.md#places-from-nearby-photos: the groups Locate's review found, in its status line, and those it found
+	// past the most it lists.
+	plural_text locate_nearby_groups_fmt = {"1 group", "{count} groups"};
+	plural_text locate_nearby_more_fmt = {"1 more group is not shown. Select fewer items to see it.",
+	                                      "{count} more groups are not shown. Select fewer items to see them."};
 	plural_text movie_skipped_lines_fmt = {"1 line of the project could not be read and was left out.",
 	                                       "{count} lines of the project could not be read and were left out."};
 	plural_text movie_missing_fmt = {"1 clip cannot find its source file.",
@@ -1747,6 +1895,12 @@ struct app_text_t
 	plural_text faces_hours_fmt = {"1 hour", "{count} hours"};
 	plural_text faces_selected_fmt = {"1 face selected", "{count} faces selected"};
 	plural_text faces_count_fmt = {"1 face", "{count} faces"};
+	// docs/faces.md#91-people: the things Hidden lists that are marked not faces, counted apart from its faces.
+	plural_text faces_not_faces_fmt = {"1 not a face", "{count} not faces"};
+	// docs/faces.md#92-faces: what deleting the files the selected faces are in deletes.
+	plural_text faces_delete_pictures_fmt = {"Delete picture...", "Delete {count} pictures..."};
+	plural_text faces_delete_videos_fmt = {"Delete video...", "Delete {count} videos..."};
+	plural_text faces_delete_items_fmt = {"Delete picture or video...", "Delete {count} pictures and videos..."};
 	plural_text faces_people_fmt = {"1 person", "{count} people"};
 	// docs/faces.md#6-the-face-book: what the user decided about faces, counted.
 	plural_text faces_decisions_fmt = {"1 decision", "{count} decisions"};

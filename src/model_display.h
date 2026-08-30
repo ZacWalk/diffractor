@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -13,7 +13,7 @@
 #pragma once
 
 #include "model.h"
-#include "av_c64.h"
+#include "lib64/host/session.h"
 #include "av_format.h"
 #include "av_player.h"
 #include "av_sid.h"
@@ -104,6 +104,11 @@ public:
 	mutable float _audio_element_alpha = 1.0f;
 	// The audio panel as last drawn, in the view's pixels, which holds the bars and their shadows.
 	mutable recti _audio_panel_bounds;
+	// The other screen's visualizer: bars of its own in its own band, brought up to date with the window's.
+	mutable render::vertices_ptr _other_audio_verts;
+	mutable pointi _other_audio_element_offset;
+	mutable recti _other_audio_element_bounds;
+	mutable float _other_audio_element_alpha = 1.0f;
 	// Where what update_for_present last brought up to date is drawn, for present_bounds, and whether any of
 	// it has no such place yet.
 	mutable recti _present_bounds;
@@ -112,14 +117,16 @@ public:
 	// The SID tune playing here: the session reads its samples through a WAV stream, and the SID monitor
 	// reads the chip's state beside them. The tune and the voices the user silenced are this display's
 	// choice, so they survive reopening the session for another tune. UI thread only.
-	std::shared_ptr<sid_tune_render> _sid;
+	std::shared_ptr<lib64::host::sid_tune_render> _sid;
 	int _sid_song = 0;
-	sid_voice_mix _sid_mix;
+	lib64::host::sid_voice_mix _sid_mix;
 	// What of the SID monitor moves with the music, as the monitor last placed it, so each present can bring
 	// it up to the session's position without the scene being rebuilt, and the monitor as last drawn, in the
 	// view's pixels. UI thread only.
 	mutable std::shared_ptr<sid_monitor_motion> _sid_motion;
 	mutable recti _sid_monitor_bounds;
+	// The other screen's SID monitor moves parts of its own, placed where it draws them.
+	mutable std::shared_ptr<sid_monitor_motion> _other_sid_motion;
 	std::shared_ptr<tracker_tune_render> _tracker;
 	tracker_channel_mix _tracker_mix;
 	// Last pattern position painted; only a changed row or meter tick earns a scene rebuild.
@@ -136,11 +143,11 @@ public:
 	// of its listing; empty while the listing shows. The keys held on it, and the texture its pictures are
 	// uploaded into, with the number of the picture last uploaded, the state last drawn and where the picture
 	// was last drawn, in the view's pixels. UI thread only.
-	std::shared_ptr<c64_session> _c64;
-	mutable c64_keyboard _c64_keyboard;
+	std::shared_ptr<lib64::host::session> _c64;
+	mutable lib64::host::keyboard _c64_keyboard;
 	mutable render::texture_ptr _c64_texture;
 	mutable uint64_t _c64_frame_number = 0;
-	mutable c64_session::status _c64_drawn_status = c64_session::status::starting;
+	mutable lib64::host::session::status _c64_drawn_status = lib64::host::session::status::starting;
 	mutable recti _c64_picture_bounds;
 
 	// The subtitles the user picked from the menu for this item; empty while the settings choose. Kept
@@ -156,6 +163,10 @@ public:
 	// The top of the media controls floating over the picture while the media view draws it, in the
 	// view's pixels; zero when none float there.
 	int _overlay_top = 0;
+	// docs/design.md#another-screen: the top of the caption under the picture while the other screen draws it, in that
+	// screen's pixels, and how far it has faded in; zero while none shows.
+	int _other_overlay_top = 0;
+	float _other_overlay_alpha = 0.0f;
 
 	int _compare_hover_loc = 0;
 	int _compare_video_pos = 0;
@@ -189,6 +200,8 @@ public:
 	};
 
 	std::array<zoom_layout_state, 2> _zoom_layouts;
+	// The other screen's picture as it last laid it out, in that screen's pixels; empty while it shows none.
+	zoom_layout_state _other_zoom_layout;
 	// The declaration request this display has already queued. Held here rather than on the session
 	// because the session outlives every display: a read released with its display publishes nothing,
 	// and the next display is the thing that should ask again.
@@ -196,15 +209,12 @@ public:
 	sizei _panorama_read_source;
 	core::date_t _panorama_read_modified;
 
-	std::vector<core::const_image_ptr> _images;
+	std::vector<df::const_image_ptr> _images;
 	std::vector<core::const_surface_ptr> _surfaces;
 	// UI-owned, index-aligned with _images/_surfaces so a collage cell can name the item it shows.
 	df::item_elements _collage_source_items;
 	mutable std::vector<render::texture_ptr> _textures;
-	std::vector<recti> _surface_bounds;
 	size_t _selection_item_count = 0;
-	size_t _collage_image_count = 0;
-	size_t _selection_overflow_count = 0;
 	static constexpr size_t max_surfaces = 24;
 	pointi media_offset;
 
@@ -235,8 +245,9 @@ public:
 	// present: the window shows it again there alone. Empty when that is not known, for the whole view.
 	recti present_bounds() const { return _present_whole ? recti{} : _present_bounds; }
 	// Draws the subtitles on show over the video frame last drawn, scaled from the video's pixels to the
-	// picture. Lines at the bottom rise clear of the media controls while those show.
-	void draw_subtitles(render::draw_context& dc) const;
+	// picture. Lines at the bottom rise clear of the media controls while those show - and, on the other screen,
+	// where nothing else floats over the picture, of its caption.
+	void draw_subtitles(render::draw_context& dc, bool other_screen = false) const;
 
 	double media_pos() const { return _session ? _session->last_frame_time() : 0.0; }
 
@@ -877,9 +888,163 @@ public:
 		                       view_invalid::controller);
 	}
 
+	// docs/design.md#another-screen: the other screen zooms a picture as the window does - the same ladder, anchors
+	// and pan - on a scale and centre of its own, so each shows its own part of the picture, and each marks on its
+	// picture what the other shows of it. The anchors and deltas are in the other screen's pixels.
+	const df::zoom_view_state& other_zoom_state() const noexcept { return _common._other_zoom; }
+
+	double other_zoom_fit_scale() const
+	{
+		return df::zoom_view_state::fit_scale(_other_zoom_layout.source_extent, _other_zoom_layout.viewport_extent,
+		                                      setting.scale_up);
+	}
+
+	// Whether the other screen shows one picture it can zoom, as last laid out.
+	bool other_screen_zooms() const
+	{
+		const auto& layout = _other_zoom_layout;
+		return _can_zoom && _is_one && layout.viewport_extent.Width > 0.0 && layout.viewport_extent.Height > 0.0 &&
+		       layout.source_extent.Width > 0.0 && layout.source_extent.Height > 0.0;
+	}
+
+	bool other_zoom_magnified() const
+	{
+		return other_screen_zooms() && _common._other_zoom.is_magnified(other_zoom_fit_scale());
+	}
+
+	// Where the other screen's picture goes in a viewport of that extent at origin, as zoom_layout lays out the
+	// window's.
+	df::zoom_geometry other_zoom_layout(const sized source, const sized viewport, const pointd origin)
+	{
+		_other_zoom_layout.source_extent = source;
+		_other_zoom_layout.viewport_extent = viewport;
+		_other_zoom_layout.viewport_origin = origin;
+		_common._other_zoom.update_source(source, other_zoom_fit_scale());
+		return _common._other_zoom.geometry(source, viewport, other_zoom_fit_scale());
+	}
+
+	// The other screen shows no picture to zoom.
+	void end_other_zoom_layout() { _other_zoom_layout = {}; }
+
+	void step_other_zoom(const int direction, const pointd anchor)
+	{
+		if (!other_screen_zooms() || direction == 0) return;
+		const auto& layout = _other_zoom_layout;
+		_common._other_zoom.step(direction, other_zoom_fit_scale(), layout.source_extent, layout.viewport_extent,
+		                         anchor);
+		other_zoom_changed();
+	}
+
+	// Fit, from a picture magnified; otherwise 100% about anchor, or the step past Fit where Fit is 100% already.
+	void toggle_other_zoom(const pointd anchor)
+	{
+		if (!other_screen_zooms()) return;
+		auto& zoom = _common._other_zoom;
+		const auto& layout = _other_zoom_layout;
+		const auto fit = other_zoom_fit_scale();
+		if (zoom.is_magnified(fit)) zoom.fit();
+		else if (fit < 1.0)
+			zoom.set_anchored(1.0, zoom.effective_scale(fit), layout.source_extent, layout.viewport_extent, anchor);
+		else zoom.step(1, fit, layout.source_extent, layout.viewport_extent, anchor);
+		other_zoom_changed();
+	}
+
+	// A press held on the other screen's fitted picture looks at it at 100% about the pointer, as inspect zoom does
+	// in the window; its centre then follows the pointer across the screen.
+	void inspect_other_at(const pointd anchor)
+	{
+		if (!other_screen_zooms()) return;
+		auto& zoom = _common._other_zoom;
+		const auto& layout = _other_zoom_layout;
+		const auto fit = other_zoom_fit_scale();
+		zoom.set_anchored(fit < 1.0 ? 1.0 : fit * 2.0, zoom.effective_scale(fit), layout.source_extent,
+		                  layout.viewport_extent, anchor);
+		other_zoom_changed();
+	}
+
+	void other_zoom_center(const pointd local)
+	{
+		const auto& layout = _other_zoom_layout;
+		if (!other_screen_zooms()) return;
+		_common._other_zoom.set_center(df::zoom_view_state::navigator_center(local, layout.viewport_extent));
+		other_zoom_changed();
+	}
+
+	// Moves what the other screen shows by a drag of delta across it, from where the drag began.
+	void pan_other_zoom(const pointd delta, const df::zoom_view_state& start)
+	{
+		if (!other_screen_zooms()) return;
+		const auto scale = start.effective_scale(other_zoom_fit_scale());
+		move_other_shown({-delta.X / scale, -delta.Y / scale}, start);
+	}
+
+	// Moves what the other screen shows by delta in the picture's own pixels, from where a drag began: dragging the
+	// frame the window draws round it.
+	void move_other_shown(const pointd source_delta, const df::zoom_view_state& start)
+	{
+		if (!other_screen_zooms()) return;
+		const auto& layout = _other_zoom_layout;
+		auto& zoom = _common._other_zoom;
+		zoom = start;
+		zoom.pan_source(source_delta, layout.source_extent, layout.viewport_extent, other_zoom_fit_scale());
+		other_zoom_changed();
+	}
+
+	void restore_other_zoom(const df::zoom_view_state& state)
+	{
+		_common._other_zoom = state;
+		other_zoom_changed();
+	}
+
+	// What of the picture a viewport shows at a zoom, in source pixels; empty where it shows all of it.
+	static rectd shown_source(const df::zoom_view_state& zoom, const zoom_layout_state& layout, const double fit)
+	{
+		const auto source = layout.source_extent;
+		const auto viewport = layout.viewport_extent;
+		if (source.Width <= 0.0 || source.Height <= 0.0 || viewport.Width <= 0.0 || viewport.Height <= 0.0) return {};
+		const auto destination = zoom.geometry(source, viewport, fit).destination;
+		const auto shown = df::client_rect_to_source({0.0, 0.0, viewport.Width, viewport.Height}, destination, source);
+		if (shown.Width >= source.Width - 1.0 && shown.Height >= source.Height - 1.0) return {};
+		return shown;
+	}
+
+	// What the other screen shows of the picture, where it is less than all of it: the window marks it.
+	rectd other_shown_source() const
+	{
+		return other_screen_zooms() ? shown_source(_common._other_zoom, _other_zoom_layout, other_zoom_fit_scale())
+		                            : rectd{};
+	}
+
+	// What the window shows of the picture, where it is less than all of it: the other screen marks it. A projection
+	// shows no rectangle of it.
+	rectd window_shown_source() const
+	{
+		if (!_can_zoom || !_is_one || is_panorama_projected()) return {};
+		return shown_source(current_zoom_state(), current_zoom_layout(), zoom_fit_scale());
+	}
+
+	// The window and the other screen draw again: each marks what the other shows.
+	void other_zoom_changed()
+	{
+		mark_zoom_activity();
+		_async.invalidate_view(view_invalid::view_redraw);
+	}
+
 	bool player_has_video() const { return _player_media_info.has_video; }
 
 	bool can_play_media() const { return (_player_media_info.has_video || _player_media_info.has_audio) && _session; }
+
+	// docs/design.md#keyboard: whether , and . and the wheel over the scrubber can jump through what this display plays
+	// - one video or sound file whose length is known, its session open - and where a number of Playback's steps from
+	// where it plays now take it, back where negative, kept to its timeline.
+	bool can_seek_steps() const { return _is_one && can_play_media() && media_end() > media_start(); }
+
+	double seek_steps_target(const int steps, const double time_now) const
+	{
+		const auto start = media_start();
+		return std::clamp(playback_position(time_now) + steps * static_cast<double>(setting.seek_step), start,
+		                  std::max(start, media_end()));
+	}
 
 	bool is_playing_media() const
 	{
@@ -892,7 +1057,7 @@ public:
 	{
 		if (!_c64) return false;
 		const auto status = _c64->state();
-		return status == c64_session::status::starting || status == c64_session::status::running;
+		return status == lib64::host::session::status::starting || status == lib64::host::session::status::running;
 	}
 
 	bool is_playing() const { return _common._is_slideshow || is_playing_media(); }
@@ -982,12 +1147,13 @@ public:
 
 	bool is_multi() const { return _is_multi; }
 
-	bool step()
+	// Steps the picture's fades by the part of the way one frame closes (ui::animation_step(seconds)).
+	bool step(const float part)
 	{
 		bool invalid = false;
-		invalid |= _loading_alpha_animation.step();
-		invalid |= _selected_texture1 && _selected_texture1->step();
-		invalid |= _selected_texture2 && _selected_texture2->step();
+		invalid |= _loading_alpha_animation.step(part);
+		invalid |= _selected_texture1 && _selected_texture1->step(part);
+		invalid |= _selected_texture2 && _selected_texture2->step(part);
 		return invalid;
 	}
 

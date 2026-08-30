@@ -86,7 +86,7 @@ function(diffractor_dependency NAME)
                 "Dependency '${NAME}' did not resolve.\n"
                 "  system:   ${DEP_PKG_CONFIG} (pkg-config)\n"
                 "  module:   cmake/${DEP_VENDORED_MODULE}.cmake\n"
-                "Run './dd setup' to install the system packages.")
+                "Run 'python3 tools/dd.py setup' to install the system packages.")
     endif ()
 endfunction()
 

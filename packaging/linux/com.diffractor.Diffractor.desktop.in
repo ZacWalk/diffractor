@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Diffractor
+GenericName=Photo and Video Organizer
+Comment=The fastest way to organize photos and videos on your computer
+Exec=@DIFFRACTOR_DESKTOP_EXEC@ %F
+Icon=@DIFFRACTOR_DESKTOP_ICON@
+Terminal=false
+Categories=Graphics;Photography;
+Keywords=photo;picture;image;video;audio;organizer;metadata;
+StartupNotify=true
+StartupWMClass=com.diffractor.Diffractor

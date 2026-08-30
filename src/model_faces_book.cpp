@@ -55,10 +55,6 @@ namespace faces
 	// moves by far less than this; a neighbour overlaps it by far less.
 	constexpr auto least_share = 0.5;
 
-	// A face read again from the same picture after its pixels changed resembles itself far more than this; two people,
-	// even brothers and sisters, seldom do.
-	constexpr auto same_face = 0.8f;
-
 	static std::optional<size_t> mark_index(const std::span<const face_mark> marks, const rectd& box,
 	                                        const int position)
 	{
@@ -234,7 +230,7 @@ namespace faces
 	static void project(face_mark& mark, const face_mark& exact)
 	{
 		mark.person = exact.person;
-		mark.hidden = exact.hidden;
+		mark.visibility = exact.visibility;
 		mark.rejected = exact.rejected;
 	}
 
@@ -347,7 +343,7 @@ namespace faces
 		    std::ranges::binary_search(other.rejected, merged.person))
 			return false;
 		if (!merged.person) merged.person = other.person;
-		merged.hidden |= other.hidden;
+		merged.visibility = std::max(merged.visibility, other.visibility);
 		for (const auto id : other.rejected) add_rejection(merged, id);
 		return true;
 	}
@@ -491,15 +487,16 @@ namespace faces
 		{
 		case face_action::assign:
 			mark.person = id;
-			mark.hidden = false;
+			mark.visibility = face_visibility::visible;
 			std::erase(mark.rejected, id);
 			break;
 		case face_action::reject:
 			if (mark.person == id) mark.person = 0;
 			add_rejection(mark, id);
 			break;
-		case face_action::hide: mark.hidden = true; break;
-		case face_action::unhide: mark.hidden = false; break;
+		case face_action::hide: mark.visibility = face_visibility::hidden; break;
+		case face_action::not_a_face: mark.visibility = face_visibility::not_a_face; break;
+		case face_action::unhide: mark.visibility = face_visibility::visible; break;
 		case face_action::unassign: mark.person = 0; break;
 		}
 	}
@@ -725,14 +722,15 @@ namespace faces
 		}
 	}
 
-	// A picture's marks after its pixels changed: each goes to the face found again that resembles the face it marked by
-	// `same_face`, the likeliest pairs first, each face taken once. A mark whose face is not found again stays where it
-	// was - on its own face, where the edit moved none, such as one that changed only colours, and waiting where its
-	// face is lost - unless the edit moved its face away and another is there now.
+	// A picture's marks after its pixels changed: each goes to the face found again that resembles the face it marked
+	// by `tuning::same_face`, the likeliest pairs first, each face taken once. A mark whose face is not found again
+	// stays where it was - on its own face, where the edit moved none, such as one that changed only colours, and
+	// waiting where its face is lost - unless the edit moved its face away and another is there now.
 	static std::vector<face_mark> follow_marks(const std::span<const face_mark> marks,
 	                                           const std::span<const found_face> before,
 	                                           const std::span<const found_face> after, const uint32_t model)
 	{
+		const auto same_face = defaults().same_face;
 		std::vector<rectd> boxes;
 		boxes.reserve(before.size());
 		for (const auto& f : before) boxes.push_back(f.box);
@@ -864,7 +862,8 @@ namespace faces
 	// ---- CSV (docs/faces.md#65-saving-and-moving-the-face-book) -------------------------------------
 
 	static constexpr std::string_view csv_format = "Diffractor faces";
-	static constexpr int csv_version = 4;
+	// Version 5 says a face is not a face with a 2 where hidden says 1; version 4 has the same columns.
+	static constexpr int csv_version = 5;
 	static constexpr std::array<std::string_view, 9> csv_columns{"type",      "person",     "name",
 	                                                             "model",     "scale_bits", "values",
 	                                                             "confirmed", "hidden",     "rejected"};
@@ -943,6 +942,15 @@ namespace faces
 	{
 		const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
 		return error == std::errc{} && end == text.data() + text.size();
+	}
+
+	// A mark's visibility as a file of `version` writes it: 0 or 1, and from version 5 not a face, 2.
+	static std::optional<face_visibility> csv_visibility(const std::string_view text, const int version)
+	{
+		if (text == "0") return face_visibility::visible;
+		if (text == "1") return face_visibility::hidden;
+		if (text == "2" && version >= 5) return face_visibility::not_a_face;
+		return {};
 	}
 
 	// A file's full path as a file read from elsewhere spells it, or none for text that is not one: a path is made only
@@ -1033,7 +1041,7 @@ namespace faces
 			                     std::format("{:08x}", std::bit_cast<uint32_t>(key.hash.scale)),
 			                     hex_values(key.hash),
 			                     m.person ? std::to_string(m.person) : std::string{},
-			                     m.hidden ? "1" : "0",
+			                     std::to_string(static_cast<int>(m.visibility)),
 			                     rejected});
 		}
 		return csv;
@@ -1064,12 +1072,12 @@ namespace faces
 		}
 
 		int version = 0;
-		if (!csv_number(row[1], version) || (version != 2 && version != 3 && version != csv_version))
+		if (!csv_number(row[1], version) || version < 2 || version > csv_version)
 		{
 			result.error = "unsupported face data version";
 			return result;
 		}
-		const bool portable = version == csv_version;
+		const bool portable = version >= 4;
 		if (!read_csv_row(csv, row) ||
 		    !(portable ? std::ranges::equal(row, csv_columns) : std::ranges::equal(row, legacy_columns)))
 		{
@@ -1116,9 +1124,10 @@ namespace faces
 					        m.position >= 0 && m.position <= 255;
 				}
 				const auto state = row.last<3>();
+				const auto visibility = csv_visibility(state[1], version);
 				valid = valid && (state[0].empty() || (csv_number(state[0], m.person) && m.person)) &&
-				        (state[1] == "0" || state[1] == "1");
-				m.hidden = state[1] == "1";
+				        visibility.has_value();
+				m.visibility = visibility.value_or(face_visibility::visible);
 				auto rejected = std::string_view(state[2]);
 				while (valid && !rejected.empty())
 				{
@@ -1222,7 +1231,7 @@ namespace faces
 		const auto merge_local = [](face_mark& m, const face_mark& old)
 		{
 			if (old.person) m.person = old.person;
-			m.hidden |= old.hidden;
+			m.visibility = std::max(m.visibility, old.visibility);
 			for (const auto id : old.rejected) add_rejection(m, id);
 			if (old.person) std::erase(m.rejected, old.person);
 			else if (std::ranges::binary_search(m.rejected, m.person)) m.person = 0;

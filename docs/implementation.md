@@ -11,7 +11,7 @@ rebuildable index and thumbnail cache; media files and sidecars stay authoritati
 file, reads and writes its metadata, and decodes and encodes most still formats. FFmpeg decodes audio,
 video and the stills libfiles is not built to decode here - GIF and TIFF among them - and copies a video's
 or sound file's packets into a new file for Edit's lossless edits. lib64 emulates the Commodore 64 that
-plays SID tunes and runs disks, tapes, cartridges and programs. libmug finds faces and makes each a vector
+plays SID tunes and runs disks, tapes, cartridges and programs, and lists what each holds. libmug finds faces and makes each a vector
 for [face search](faces.md). Diffractor's own `platform*` files hold only what is the application's: its
 side of hardware decoding, the screen recorder, its resource identifiers and its Linux stand-ins.
 
@@ -91,11 +91,11 @@ client-relative. Native child-window bounds are parent-relative, not a desktop o
 menu at its bounds converted through its frame's `client_to_screen`; a right-click, which arrives as a
 screen point, reaches the view by the view surface's screen origin.
 
-A bubble shows once the pointer has dwelt for its target's delay (`bubble_delay`; half a second for help),
-observed after input and queued UI work in monotonic milliseconds (`pointer_dwell`). The dwell allows four
-logical pixels of jitter round where it started, not round the last sample, so slow drift restarts it;
-sidebar and scroll-bar entries follow the pointer instead. Idle ticks complete a dwell without another
-mouse event, and refreshed content keeps its target's timer.
+A bubble shows once the pointer has dwelt for its target's delay (`bubble_delay`), observed after input and queued UI
+work in monotonic milliseconds (libdesktop's `ui::pointer_dwell`). The dwell allows four logical pixels of jitter
+round where it started, not round the last sample, so slow drift restarts it; sidebar and scroll-bar entries follow
+the pointer instead. Idle ticks complete a dwell without another mouse event, and refreshed content keeps its
+target's timer.
 
 ## View Invalidation
 
@@ -118,13 +118,16 @@ downstream invalidation.
 
 UI execution is disjoint from file I/O, decoding, database access, indexing, hashing, queries, maps and
 network work. `async_strategy` ([model.h](../src/model.h)) owns the named queues (`async_queue`) and the
-database, tile-database, location and media-preview queues; `state_strategy` carries `view_state`'s
-notifications to the frame. Tests substitute null or deferred strategies.
-[app_workers.cpp](../src/app_workers.cpp) gives each queue its threads, several only on first use.
+database, tile-database, location and media-preview queues, and gives a long-running loop a thread of its own
+(`start_thread`); `state_strategy` carries `view_state`'s notifications to the frame. Tests substitute null or
+deferred strategies. [app_workers.cpp](../src/app_workers.cpp) serves each queue with libdesktop's workers
+(`platform::start_worker`), several only on first use, and counts what each queue's work costs for the performance
+summary; the media player's read, decode and sound loops and the preview's are threads of their own
+(`platform::start_thread`).
 
 Long work an agent starts - a Movie render, the duplicate report - runs on `agent`, a thread of its own, so
-the window's `work` queue never waits behind it ([agents](agents.md)); a running Commodore 64 holds
-`emulator`. Face search's scan reads pictures in order on `faces` and decodes, detects and embeds them on
+the window's `work` queue never waits behind it ([agents](agents.md)); a running Commodore 64 is a thread of its
+own. Face search's scan reads pictures in order on `faces` and decodes, detects and embeds them on
 `faces_work` ([faces](faces.md#32-the-scan)); its overview of people and suggestions runs on
 `faces_overview`, so a pass never holds back the scan, and `faces_work` threads take pieces of a pass's
 comparisons when free ([faces](faces.md#7-recognizing-people)). The presence, sidebar, prediction and
@@ -144,7 +147,9 @@ cancelled or superseded, and completion releases every claim even when the resul
 SQLite is built in multi-thread mode (`SQLITE_THREADSAFE=2`), so each connection has one owning queue. The
 index and the face database (`diffractor-people.db`, which the index's `database` opens) use the database
 queue; `map-tiles-cache.db` uses the tile-database queue. `database` and `tile_cache_db` assert their owning
-thread in Debug. A new connection requires its own documented execution owner.
+thread in Debug. A new connection requires its own documented execution owner. `import_history`, the import
+history alone on a connection of its own to the index's file, is opened, used and closed by the one thread
+that runs an import without the window: the `agent` queue in a session, the main thread in a `-tool:` call.
 
 ### Synchronized Types
 
@@ -208,11 +213,11 @@ insufficient.
   references under a lock of its own: a tune only plays forward, so a reader with its own render would
   emulate it again from its start. A clip's frames are drawn into a display and monitor made for it, with a
   software draw context whose text engine the drawing worker made ([movie](movie.md#8-ownership-and-limits)).
-- **A running Commodore 64** (`c64_session`): the emulator queue's worker alone touches the machine. A
-  short frame lock publishes each finished picture whole - the worker writes two surfaces in turn and
+- **A running Commodore 64** (lib64's `lib64::host::session`): its thread alone touches the machine. A
+  short frame lock publishes each finished picture whole - the thread writes two surfaces in turn and
   replaces, rather than reuses, one the UI still holds - and a short input lock hands key changes the other
-  way; the joystick, its port, the volume, RESTORE, the status and the stop request are atomics. Immutable
-  publication alone cannot carry input into a machine that runs on between pictures.
+  way; the joystick, its port, the volume, RESTORE and the status are atomics, and stopping is the thread's own.
+  Immutable publication alone cannot carry input into a machine that runs on between pictures.
 - **Faces.** The face store has one writer, and readers see only what it has published; the face book
   takes a reader-writer lock and publishes its edits in commit order ([faces](faces.md#52-the-face-store)).
 
@@ -280,9 +285,11 @@ and the names the face book gives a picture's faces are asked of the matcher's o
 `match_term` asks it. A search's terms become item sets combined by `combine_search_terms`, the steps the
 matcher applies to one item, and the matcher's own predicate confirms every suggestion. Rating and label
 terms are answered once per group of items sharing the value; date terms compare each day once, through the
-`date_term_keys_of` and `date_term_found` the matcher uses too; a term no table can answer, such as a size
-comparison, is answered by `match_term` over each item's captured metadata. An answer from the index is
-therefore the answer a scan gives, and the index tests compare the two over representative searches.
+`date_term_keys_of` and `date_term_found` the matcher uses too, an occasion's days included; a folder a minus
+leaves out is answered a folder at a time through the `folder_term_holds` the matcher uses, a folder's items
+being numbered together; a term no table can answer, such as a size comparison or a wildcard, is answered by
+`match_term` over each item's captured metadata. An answer from the index is therefore the answer a scan
+gives, and the index tests compare the two over representative searches.
 
 Each folder entry keeps the folder node and search revision it was read from; a folder changed since is
 scanned on top of the snapshot. Duplicates, checksums, picture hashes and presence are always read live, so
@@ -308,7 +315,13 @@ counts from the snapshot only while few items have changed since it was read, an
 Prediction counts are budgeted per keystroke and stopped by the next. Where the snapshot cannot answer
 cheaply - there is none yet, too many items changed, the search walks a folder tree or is a related search -
 a prediction's count is left out rather than scanned, and a folder search with a term is never counted,
-since that would read the folder's unread files on every keystroke.
+since that would read the folder's unread files on every keystroke. An occasion's prediction also counts the
+years its items were taken in, by the same rule. The counts in the line that says how a search was answered
+are one background pass on the query queue per question - the search, whether it listed anything, and
+whether the collection is being read - counted through `search_counter` where the collection's index can
+answer, and through `count_matches` over the index's nodes for a collection folder's subfolders; a new
+question cancels the pass before it, and an answer to one since replaced is dropped. It counts nothing
+while the collection is read and nothing a folder outside the collection holds.
 
 ### Thumbnail Pipeline
 
@@ -352,8 +365,9 @@ without claiming to undo completed effects.
 A native tune - a SID tune or a tracker module - reaches the player through [av_pcm.cpp](../src/av_pcm.cpp),
 a shared WAV stream that is never written, so the session's clock, seeking, pausing and end are the
 ordinary ones. The stream describes the original tune at the decoder boundary, so sessions, metadata and
-monitors never expose the generated WAV's codec or bit rate. [av_sid.cpp](../src/av_sid.cpp) runs the tune
-in lib64's Commodore 64 as the decoder's read thread asks for samples, and keeps each PAL frame's SID
+monitors never expose the generated WAV's codec or bit rate. lib64's host library
+(`lib64::host::sid_tune_render`) runs the tune in its Commodore 64 as the decoder's read thread asks
+[av_sid.cpp](../src/av_sid.cpp)'s stream for samples, and keeps each PAL frame's SID
 registers beside its samples for the SID monitor ([ui_sid.cpp](../src/ui_sid.cpp)) to read on the UI
 thread. Reads are kept short and the WAV demuxer asks for small packets, so a muted voice is heard to stop
 within half a second.
@@ -374,7 +388,11 @@ period. A scan that reaches thirty minutes takes the shortest period it kept fin
 passes each match the one before at least 85%. Results are remembered per file, by its content, and tune.
 A repeating tune fades out over three seconds as it starts again, and samples past the end are silence, so
 the session never learns of it: `display_state_t::media_end` gives the transport the render's end, and the
-tick ends the item there. What the user hears is [design](design.md#selection-and-viewing)'s.
+tick ends the item there. The same worker hands the length of the tune a file starts on to
+`index_state::save_sid_tune_length`, which publishes it as the item's duration over the snapshot it cloned,
+for the revision opened, writes the row keeping its scan stamp, and updates the item on the UI thread before
+the listing sorts again; a rescan of the same bytes, by their checksum, carries it as it carries a playback
+position. What the user hears is [design](design.md#selection-and-viewing)'s.
 
 [av_tracker.cpp](../src/av_tracker.cpp) renders MOD, XM, S3M, IT and the other supported tracker formats
 in libopenmpt, not through its FFmpeg demuxer, for every decoder entry point including metadata and audio
@@ -393,13 +411,16 @@ rebuilding the scene redraws: ten times a second while they change, and not at a
 been drawn for two seconds. For other audio the visualizer marks the presented position
 (`av_session::mark_presented`).
 
-[av_c64.cpp](../src/av_c64.cpp) runs what a Commodore 64 listing's row names - a disk's or a tape's program,
-a cartridge, a program file - on the emulator queue's worker. lib64's autostart types the load and the `RUN`
+lib64's host library (`lib64::host::session`, which `view_state::start_c64` in [model.cpp](../src/model.cpp)
+starts) runs what a Commodore 64 listing's row names - a disk's or a tape's program,
+a cartridge, a program file - on a thread of its own, which the application starts as it starts any of its
+own (`df::async_i::start_thread`). lib64's autostart types the load and the `RUN`
 as a user would; the boot and the load run unpaced and silent, then a PAL frame at a time, paced by the
 sound device, or by the clock without one. `update_for_present` uploads each newer picture to the texture
 [ui_c64.cpp](../src/ui_c64.cpp) draws, so the scene is presented again rather than rebuilt; starting,
 failing and the first picture rebuild it. Keys reach the machine through `view_state::c64_key_down` ahead of
-the application's own, and are let go when polling finds them up, since key-ups are not delivered.
+the application's own - `lib64::host::c64_key` chooses the C64 key a host key stands for, and lib64's `keyboard.h` where
+that key sits in its matrix - and are let go when polling finds them up, since key-ups are not delivered.
 
 Subtitles ride the playing session ([av_subtitle.cpp](../src/av_subtitle.cpp)). The read thread decodes the
 chosen embedded stream's packets as it demuxes them, or a sidecar whole when the session opens, into events
@@ -419,14 +440,23 @@ capabilities over libdesktop's web client. Application settings decide whether e
 `df::network_allowed`, which an agent session clears unless allowed `network`, withholds them all.
 Feature-use and performance counters are relaxed aggregate diagnostics and never control behavior.
 
+A build that something other than Diffractor updates - the Microsoft Store's (`WINSTORE`), the Flatpak
+([packaging](../packaging/flatpak/README.md)) and any Linux build, whose source checkout updates it and for which
+the published installer, a Windows program, means nothing - offers no update of its own: each compiles out the
+update check, its dialog, commands and setting (`DIFFRACTOR_PACKAGE_UPDATES`, which CMake defines for all of
+them). Only the Store build also compiles out crash reports.
+
 ## Crash-Loop Protection
 
 Graphics crash guards disable only the risky capability whose durable marker survived a crash
 ([Rendering](rendering.md#resilience)). `crash_files_db` records the files the faulting thread had open
 during a scan, thumbnail read or picture hash - or every open file when that thread had none, as in Windows'
-recovery callback, which runs on its own - and skips them for the rest of the release line (the major
-version) during unattended indexing, thumbnailing and duplicate hashing. Explicit user opens are still
-attempted.
+recovery callback, which runs on its own - and skips them for the rest of the release line (major and minor:
+1.27.4 and 1.27.5 are one line) during unattended indexing, thumbnailing and duplicate hashing. Explicit user
+opens are still attempted. A process that crashes on Windows records them itself; one that dies of a signal on
+Linux cannot, so the list also keeps what is open where libdesktop's handler reads it
+(`platform::add_crash_work`), the report it writes carries it, and the next start records it before any work
+starts - for a report of its own release line only, so that the release tag keeps meaning what it does.
 
 Two unsettled starts in a row make the next a safe start: it resets presentation settings and turns off
 GPU rendering and hardware decode before the first window, so that window can explain the recovery.
@@ -456,10 +486,10 @@ none and leaves the graphics crash guards alone. Crash report contents and symbo
   [model_faces_search.cpp](../src/model_faces_search.cpp): the face scan and its admission gate beside the
   file scan.
 - [av_pcm.cpp](../src/av_pcm.cpp): the WAV stream native tunes play through; [av_sid.cpp](../src/av_sid.cpp)
-  and [ui_sid.cpp](../src/ui_sid.cpp): SID tunes played through lib64, how long each lasts, and the SID
-  monitor; [av_tracker.cpp](../src/av_tracker.cpp): tracker modules through libopenmpt.
-- [av_c64.cpp](../src/av_c64.cpp) and [ui_c64.cpp](../src/ui_c64.cpp): the Commodore 64 run in the
-  media pane, its keyboard, the listing whose rows start it, and its screen.
+  and [ui_sid.cpp](../src/ui_sid.cpp): SID tunes played through lib64's host library, which also finds how long
+  each lasts, and the SID monitor; [av_tracker.cpp](../src/av_tracker.cpp): tracker modules through libopenmpt.
+- [ui_c64.cpp](../src/ui_c64.cpp): the Commodore 64 run in the media pane - the machine and its keyboard are
+  lib64's host library's - the listing whose rows start it, and its screen.
 - [av_subtitle.cpp](../src/av_subtitle.cpp): subtitles - styling, placement, the events a session
   keeps, and the choice of track.
 - [ui_view.h](../src/ui_view.h), [ui_elements.h](../src/ui_elements.h) and
@@ -469,10 +499,10 @@ none and leaves the graphics crash guards alone. Crash report contents and symbo
   [view_list.h](../src/view_list.h): the document panel adapters and task-table policy over
   libdesktop's document views, table elements and shared column layout.
 - [app_mcp.cpp](../src/app_mcp.cpp), [app_mcp_tools.cpp](../src/app_mcp_tools.cpp),
-  [app_mcp_ui.cpp](../src/app_mcp_ui.cpp), [app_mcp_controls.cpp](../src/app_mcp_controls.cpp) and
-  [app_mcp_faces.cpp](../src/app_mcp_faces.cpp): the agent session and its tools, which [agents](agents.md)
-  owns.
+  [app_mcp_ui.cpp](../src/app_mcp_ui.cpp) and [app_mcp_faces.cpp](../src/app_mcp_faces.cpp): what Diffractor tells
+  libdesktop's agent host, and its own tools, which [agents](agents.md) owns.
 - [util_crash_files_db.h](../src/util_crash_files_db.h): media crash-loop protection;
+  [app_crash_report.cpp](../src/app_crash_report.cpp): the crash post, and the reports a crashed Linux run left;
   [app_settings.h](../src/app_settings.h) and [app_settings.cpp](../src/app_settings.cpp): when a start is
   safe, and the settings it resets.
 - libdesktop's [core.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/core.h):
