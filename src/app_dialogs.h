@@ -15,11 +15,13 @@
 
 class view_state;
 
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 void show_update_dialog(view_state& s, const ui::frame_ptr& parent);
 #endif
-void show_keyboard_reference(view_state& s, const ui::frame_ptr& parent, const commands_map& commands);
-void about_invoke(view_state& s, const ui::frame_ptr& parent, commands_map& commands);
+// The keys of the commands that have them, each under its group.
+void show_keyboard_reference(view_state& s, const ui::frame_ptr& parent, const commands_map& commands,
+                             const command_groups& groups);
+void about_invoke(view_state& s, const ui::frame_ptr& parent, commands_map& commands, const command_groups& groups);
 // Checks the index, then offers to defragment or reset it, each behind its own dialog.
 void index_maintenance_invoke(const view_state& s, const ui::frame_ptr& parent);
 // How large the index is and how many items it describes.

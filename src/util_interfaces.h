@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <deque>
 #include <variant>
 
 namespace df
@@ -35,6 +36,46 @@ namespace df
 		return std::make_shared<core::scope_locked_inc>(loading_media);
 	}
 
+	// What threads hand to one that takes it all at once - the database's writes, the face book's, the window's
+	// callbacks. push answers whether the queue was empty, so a producer wakes its consumer once for a run of values
+	// rather than once a value.
+	template <typename T> class handoff_queue
+	{
+		core::mutex _rw;
+		_Guarded_by_(_rw) std::deque<T> _values;
+
+	public:
+		bool push(T value)
+		{
+			core::exclusive_lock lock(_rw);
+			const auto was_empty = _values.empty();
+			_values.emplace_back(std::move(value));
+			return was_empty;
+		}
+
+		// A run of values under one lock, with one answer for the run.
+		bool push_all(std::vector<T> values)
+		{
+			core::exclusive_lock lock(_rw);
+			const auto was_empty = _values.empty();
+			for (auto& v : values) _values.emplace_back(std::move(v));
+			return was_empty && !_values.empty();
+		}
+
+		// Everything waiting, which the caller destroys outside the lock, since it may own what it captured.
+		std::deque<T> take_all()
+		{
+			std::deque<T> result;
+
+			{
+				core::exclusive_lock lock(_rw);
+				std::swap(result, _values);
+			}
+
+			return result;
+		}
+	};
+
 	// Where a path is once folders have moved: beneath one of them, by the platform's rule for when two paths name one
 	// place - case aside on Windows, not on Linux - it moves with the first that holds it; elsewhere it stays put.
 	inline std::optional<core::file_path> moved_with_folder(
@@ -57,8 +98,12 @@ namespace df
 	}
 }
 
-// The groups the app's commands fall in, which a ui::command carries for it; none comes first, so a
-// value-initialized group is none.
+// The app's commands, which app_commands.h enumerates; declared here for the headers that only name one.
+enum class commands;
+
+// The groups the app's commands fall in, which app_frame keeps for each (command_groups): the keyboard reference lists
+// a command under its group, and a zoomed picture leaves the keys of the rate_flag group working. None comes first,
+// so a value-initialized group is none.
 enum class command_group
 {
 	none,
@@ -229,8 +274,6 @@ enum class async_queue
 	index_search_single,
 	web,
 	map_tile,
-	// A running Commodore 64: one task for as long as it runs, so its own thread, started on first use.
-	emulator,
 	// An agent's long work - a Movie render, the duplicate report, the documentation (app_mcp_tools.cpp): its own
 	// thread, started on first use, so the window's work queue never waits behind a render.
 	agent,
@@ -340,5 +383,9 @@ namespace df
 	{
 		virtual void queue_ui(std::function<void()> f) = 0;
 		virtual void queue_async(async_queue q, std::function<void()> f) = 0;
+		// A thread of its own for a long-running loop - a machine the user plays - until the handle is let go or
+		// stopped: platform::start_thread's, ready for the shell; none where a test only notes that it was asked for.
+		virtual platform::worker_thread_ptr start_thread(std::string_view name,
+		                                                 std::function<void(platform::worker_thread&)> loop) = 0;
 	};
 };

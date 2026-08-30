@@ -332,6 +332,15 @@ msgstr "Tam ekran"
 msgid "Group by Album/Show"
 msgstr "Albüme/Gösteriye göre grupla"
 
+msgid "Group by Year"
+msgstr "Yıla göre grupla"
+
+msgid "Group by Artist"
+msgstr "Sanatçıya göre grupla"
+
+msgid "Group by Genre"
+msgstr "Türe göre grupla"
+
 msgid "Group by Camera"
 msgstr "Kameraya göre gruplandır"
 
@@ -467,6 +476,12 @@ msgstr "Öğeyi sabitleyin veya tutun"
 msgid "Play/Pause"
 msgstr "Oynat/Duraklat"
 
+msgid "Jump back"
+msgstr "Geri atla"
+
+msgid "Jump forward"
+msgstr "İleri atla"
+
 msgid "Print"
 msgstr "Yazdır"
 
@@ -586,6 +601,18 @@ msgstr "Önce en eski öğeleri göster"
 
 msgid "Show newest items first"
 msgstr "Önce en yeni öğeleri göster"
+
+msgid "Show names from Z to A"
+msgstr "Adları Z'den A'ya göster"
+
+msgid "Show names from A to Z"
+msgstr "Adları A'dan Z'ye göster"
+
+msgid "Show smallest items first"
+msgstr "Önce en küçük öğeleri göster"
+
+msgid "Show largest items first"
+msgstr "Önce en büyük öğeleri göster"
 
 msgid "Sort by Group order (Default)"
 msgstr "Grup sırasına göre sırala (varsayılan)"
@@ -733,6 +760,9 @@ msgstr "Toplam öğe pasta grafiğini göster"
 
 msgid "Show world map"
 msgstr "Dünya haritasını göster"
+
+msgid "One per line: [Title](search or folder), or # Heading to start a group."
+msgstr "Satır başına bir tane: [Başlık](arama veya klasör) ya da bir grup başlatmak için # Başlık."
 
 msgid "Darks"
 msgstr "Koyu tonlar"
@@ -976,9 +1006,6 @@ msgstr "Klasör oluşturulamadı: {}"
 
 msgid "Add '{}' to favorites."
 msgstr "'{}' öğesini favorilere ekleyin."
-
-msgid "Failed to add. Maximum number of favorites reached."
-msgstr "Eklenemedi. Maksimum favori sayısına ulaşıldı."
 
 msgid "Remove '{}' from favorite folders or searches."
 msgstr "'{}' öğesini favori klasörlerden veya aramalardan kaldırın."
@@ -1712,6 +1739,9 @@ msgstr "Bugün"
 msgid "Yesterday"
 msgstr "Dün"
 
+msgid "Unspecified"
+msgstr "Belirtilmemiş"
+
 msgid "{} has modifications"
 msgstr "{}'da değişiklikler var"
 
@@ -2147,6 +2177,27 @@ msgstr "Hiçbir şey bulunamadı."
 msgid "Empty Folder"
 msgstr "Boş Klasör"
 
+msgid "No item has both {} and {}."
+msgstr "Hem {} hem de {} içeren öğe yok."
+
+msgid "Show either"
+msgstr "Herhangi birini göster"
+
+msgid "{} holds only folders."
+msgstr "{} yalnızca klasör içeriyor."
+
+msgid "{} was searched, but not its subfolders."
+msgstr "{} arandı, ancak alt klasörleri aranmadı."
+
+msgid "Include its subfolders"
+msgstr "Alt klasörleri dahil et"
+
+msgid "'{}:' isn't something Diffractor searches by, so it looked for '{}'."
+msgstr "Diffractor '{}:' ile arama yapmaz, bu yüzden '{}' aradı."
+
+msgid "Also show items taken at {}"
+msgstr "{} döneminde çekilen öğeleri de göster"
+
 msgid "Search only covers folders in your collection."
 msgstr "Arama yalnızca koleksiyonunuzdaki klasörleri kapsar."
 
@@ -2180,6 +2231,9 @@ msgstr "araç"
 msgid "Delay before showing the next item (in seconds)"
 msgstr "Sonraki öğenin gösterilmesinden önceki gecikme (saniye cinsinden)"
 
+msgid "Jump back or forward by (seconds)"
+msgstr "Geri veya ileri atlama (saniye)"
+
 msgid "Advanced"
 msgstr "Gelişmiş"
 
@@ -2191,6 +2245,9 @@ msgstr "Geri dönüşü olmayan değişiklikler içeren bir dosyanın üzerine y
 
 msgid "Check for updates by connecting to the internet"
 msgstr "İnternete bağlanarak güncellemeleri kontrol edin"
+
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "Öğeleri silerken onaylayın. Silinen öğeler çöpe taşınır."
 
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "Öğeleri silerken onaylayın. Silinen öğeler geri dönüşüm kutusuna taşınır."
@@ -2230,6 +2287,18 @@ msgstr "Dosyaları açarken mevcut pencereyi yeniden kullan"
 
 msgid "Show photos rotated based on recorded camera orientation"
 msgstr "Kaydedilen kamera yönüne göre döndürülmüş fotoğrafları göster"
+
+msgid "Stop at the first and last item"
+msgstr "İlk ve son öğede dur"
+
+msgid "Leave out of On this day"
+msgstr "“Bu günde” dışında bırak"
+
+msgid "Each folder is left out with the folders in it. Searches you type still find everything."
+msgstr "Her klasör, içindeki klasörlerle birlikte dışarıda bırakılır. Yazdığınız aramalar yine her şeyi bulur."
+
+msgid "People, one name per line."
+msgstr "Kişiler, satır başına bir ad."
 
 msgid "Updates"
 msgstr "Güncellemeler"
@@ -2603,6 +2672,9 @@ msgstr "Meta verileri kaldır"
 msgid "New name:"
 msgstr "Yeni ad:"
 
+msgid "Undo puts back what this change wrote. An item changed since is left as it is, and listed as skipped."
+msgstr "Geri al, bu değişikliğin yazdıklarını geri koyar. O zamandan beri değişen bir öğe olduğu gibi bırakılır ve atlandı olarak listelenir."
+
 msgid "When specifying a template:"
 msgstr "Bir şablon belirlerken:"
 
@@ -2663,11 +2735,20 @@ msgstr "Tarama Başarısız."
 msgid "Christmas"
 msgstr "Noel"
 
+msgid "taken 24-26 December"
+msgstr "24-26 Aralık'ta çekilen"
+
+msgid "taken 24 December"
+msgstr "24 Aralık'ta çekilen"
+
+msgid "taken 31 December and 1 January"
+msgstr "31 Aralık ve 1 Ocak'ta çekilen"
+
+msgid "taken Good Friday to Easter Monday"
+msgstr "Kutsal Cuma'dan Paskalya Pazartesisi'ne kadar çekilen"
+
 msgid "Last 7 days"
 msgstr "Son 7 gün"
-
-msgid "Search criteria or folder"
-msgstr "Arama ölçütleri veya klasör"
 
 msgid "Searching..."
 msgstr "Aranıyor..."
@@ -2831,8 +2912,14 @@ msgstr "Dosyalar analizden sonra değiştirildi. Güncellenen eylemleri gözden 
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "Silinecek yerel dosyalar: {}. Silinecek uzak dosyalar: {}."
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "Senkronizasyon dosyaları kalıcı olarak silecektir. Bu dosyalar Çöp'ten kurtarılamaz."
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "Senkronizasyon dosyaları kalıcı olarak silecektir. Bu dosyalar Geri Dönüşüm Kutusu'ndan kurtarılamaz."
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "Var olan dosyaların üzerine yazılacak. Bu dosyaların geçerli içeriği Çöp'ten kurtarılamaz."
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "Var olan dosyaların üzerine yazılacak. Bu dosyaların geçerli içeriği Geri Dönüşüm Kutusu'ndan kurtarılamaz."
@@ -3127,6 +3214,11 @@ msgid_plural "{count} items here"
 msgstr[0] "burada 1 öğe"
 msgstr[1] "burada {count} öğe"
 
+msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgstr[0] "Koleksiyonunuz okunuyor - şimdiye kadar 1 öğe. Klasörler şimdiden açılıp oynatılabilir; arama, kopyalar ve harita okundukça dolar."
+msgstr[1] "Koleksiyonunuz okunuyor - şimdiye kadar {count} öğe. Klasörler şimdiden açılıp oynatılabilir; arama, kopyalar ve harita okundukça dolar."
+
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
 msgstr[0] "Derecelendirmeyi 1 yıldız yap"
@@ -3146,6 +3238,16 @@ msgid "1 duplicate item"
 msgid_plural "{count} duplicate items"
 msgstr[0] "1 kopya öğe"
 msgstr[1] "{count} yinelenen öğe"
+
+msgid "{count} item here has copies in other folders"
+msgid_plural "{count} items here have copies in other folders"
+msgstr[0] "Buradaki {count} öğenin başka klasörlerde kopyaları var"
+msgstr[1] "Buradaki {count} öğenin başka klasörlerde kopyaları var"
+
+msgid "Show all {count}"
+msgid_plural "Show all {count}"
+msgstr[0] "{count} öğeyi göster"
+msgstr[1] "{count} öğenin tümünü göster"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3188,6 +3290,11 @@ msgid_plural ""
 msgstr[0] "1 öğe içe aktarıldı ancak oluşturulma tarihi ayarlanamadı."
 msgstr[1] "{count} öğe içe aktarıldı ancak oluşturulma tarihleri ayarlanamadı."
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name} Çöp'e taşınacak."
+msgstr[1] "{count} öğe ({size}) Çöp'e taşınacak."
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "Windows geri dönüştürebilirse {first-name} Geri Dönüşüm Kutusu'na taşınacak."
@@ -3202,6 +3309,9 @@ msgid "You are about to delete {count} item."
 msgid_plural "You are about to delete {count} items."
 msgstr[0] "{count} öğeyi silmek üzeresiniz."
 msgstr[1] "{count} öğeyi silmek üzeresiniz."
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "Bu öğeler çöpe taşınamaz. Kalıcı olarak silinecekler ve kurtarılamayacaklar."
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "Bu öğeler bir ağ yolundadır. Kalıcı olarak silinecekler ve geri dönüşüm kutusundan kurtarılamayacaklar."
@@ -3236,6 +3346,11 @@ msgid_plural "{count} items will have tags added or removed."
 msgstr[0] "{first-name} etiketleri eklenecek veya kaldırılacak."
 msgstr[1] "{count} öğelerin etiketleri eklenecek veya kaldırılacak."
 
+msgid "Remove from {count} item..."
+msgid_plural "Remove from {count} items..."
+msgstr[0] "{count} öğeden kaldır..."
+msgstr[1] "{count} öğeden kaldır..."
+
 msgid "{first-name} will have the date adjusted."
 msgid_plural "{count} items will have the date adjusted."
 msgstr[0] "{first-name} tarihi ayarlayacak."
@@ -3260,6 +3375,16 @@ msgid "{first-name} will have existing GPS position metadata overwritten."
 msgid_plural "{first-name} and {other} other items will have existing GPS position metadata overwritten."
 msgstr[0] "{first-name}, mevcut GPS konum meta verilerinin üzerine yazılacaktır."
 msgstr[1] "{first-name} ve {other} diğer öğelerin üzerine mevcut GPS konum meta verileri yazılacaktır."
+
+msgid "1 group"
+msgid_plural "{count} groups"
+msgstr[0] "1 grup"
+msgstr[1] "{count} grup"
+
+msgid "1 more group is not shown. Select fewer items to see it."
+msgid_plural "{count} more groups are not shown. Select fewer items to see them."
+msgstr[0] "1 grup daha gösterilmiyor. Görmek için daha az öğe seçin."
+msgstr[1] "{count} grup daha gösterilmiyor. Görmek için daha az öğe seçin."
 
 msgid "Choose a valid new starting date and time."
 msgstr "Geçerli bir yeni başlangıç tarihi ve saati seçin."
@@ -3346,6 +3471,15 @@ msgstr "Eklenecek veya kaldırılacak bir ya da daha fazla etiket girin."
 
 msgid "no change"
 msgstr "değişiklik yok"
+
+msgid "Rename..."
+msgstr "Yeniden adlandır..."
+
+msgid "Rename '{}' on every item in the collection that holds it. Their other tags stay, and a name another tag already has joins the two."
+msgstr "Koleksiyonda '{}' etiketini taşıyan her öğede yeniden adlandır. Diğer etiketler kalır; başka bir etiketin zaten kullandığı ad ikisini birleştirir."
+
+msgid "Remove '{}' from every item in the collection that holds it. Their other tags stay."
+msgstr "Koleksiyonda '{}' etiketini taşıyan her öğeden kaldır. Diğer etiketler kalır."
 
 msgid "Select items to tag"
 msgstr "Etiketlenecek öğeleri seçin"
@@ -3463,6 +3597,18 @@ msgstr "{} adlı tüm yerlerde ara"
 
 msgid "Show items with no location"
 msgstr "Konumu olmayan öğeleri göster"
+
+msgid "Places from nearby photos"
+msgstr "Yakındaki fotoğraflardan yerler"
+
+msgid "The selected items without a place, in groups each taken within 15 minutes of a photo with one, which is shown first. Tick the groups to give them that photo's place. Nothing is written until you press Add location, and a place already set is kept."
+msgstr "Yeri olmayan seçili öğeler, yeri olan bir fotoğraftan 15 dakika içinde çekilmiş gruplar hâlinde gösterilir; o fotoğraf önce gösterilir. O fotoğrafın yerini vermek istediğiniz grupları işaretleyin. Konum ekle'ye basana kadar hiçbir şey yazılmaz ve önceden ayarlanmış bir yer korunur."
+
+msgid "None of the selected items without a place was taken within 15 minutes of a photo with one."
+msgstr "Yeri olmayan seçili öğelerin hiçbiri yeri olan bir fotoğraftan 15 dakika içinde çekilmemiş."
+
+msgid "{}, within {}"
+msgstr "{}, {} içinde"
 
 msgid "Search within {} of {}"
 msgstr "{} yarıçapında ara: {}"
@@ -3622,6 +3768,9 @@ msgstr "Aynı zamanda çekildi"
 
 msgid "Taken in the same place"
 msgstr "Aynı yerde çekildi"
+
+msgid "On this day"
+msgstr "Bu günde"
 
 msgid "Recovered from a startup problem"
 msgstr "Başlatma sorunundan kurtarıldı"
@@ -3917,11 +4066,11 @@ msgstr "Her klasörün içeriği"
 msgid "Films and TV shows are named, numbered and dated from their file names. Personal recordings and music are left as they are. Decided by each file's name treats a file as a film or an episode when its name reads like a release."
 msgstr "Filmler ve diziler dosya adlarından adlandırılır, numaralandırılır ve tarihlenir. Kişisel kayıtlar ve müzik olduğu gibi bırakılır. “Her dosyanın adına göre” seçeneği, adı bir yayına benzeyen dosyayı film veya bölüm olarak ele alır."
 
-msgid "Choose collection folders above, and save, to say what each holds."
-msgstr "Her birinin neyi içerdiğini belirtmek için yukarıdan koleksiyon klasörlerini seçip kaydedin."
+msgid "Choose collection folders above to say what each holds."
+msgstr "Her birinin ne içerdiğini belirtmek için yukarıdan koleksiyon klasörlerini seçin."
 
-msgid "A folder added above is listed here once the options are saved."
-msgstr "Yukarıda eklenen bir klasör, seçenekler kaydedildikten sonra burada listelenir."
+msgid "Include subfolders of {0}"
+msgstr "{0} alt klasörlerini dahil et"
 
 msgid "Read titles, plots, seasons, episodes and dates from the .nfo files Kodi, Jellyfin and Emby keep beside videos. The collection is read again when this changes."
 msgstr "Kodi, Jellyfin ve Emby'nin videoların yanında tuttuğu .nfo dosyalarından başlıkları, konuları, sezonları, bölümleri ve tarihleri oku. Bu değiştiğinde koleksiyon yeniden okunur."
@@ -4147,6 +4296,30 @@ msgstr "Bu gezide orada çekilen öğeleri göstermek için tıklayın."
 msgid "Nothing was taken then."
 msgstr "O zaman hiçbir şey çekilmedi."
 
+msgid "Click to show the items taken in these years."
+msgstr "Bu yıllarda çekilen öğeleri göstermek için tıklayın."
+
+msgid "Show these years one by one"
+msgstr "Bu yılları tek tek göster"
+
+msgid "Fold these years into one row"
+msgstr "Bu yılları tek satırda topla"
+
+msgid "Calendar"
+msgstr "Takvim"
+
+msgid "Click to show the day's items."
+msgstr "Günün öğelerini göstermek için tıklayın."
+
+msgid "Click to show the items taken on this date in every year."
+msgstr "Her yıl bu tarihte çekilen öğeleri göstermek için tıklayın."
+
+msgid "Nothing names {} yet. Names come from your files, as photo apps write them, or from face search, which stays off until you turn it on in Faces."
+msgstr "Henüz hiçbir şey {} adını vermiyor. Adlar, fotoğraf uygulamalarının yazdığı şekliyle dosyalarınızdan veya Yüzler'de açana kadar kapalı kalan yüz aramasından gelir."
+
+msgid "Most often with"
+msgstr "En çok birlikte olduğu kişiler"
+
 msgid "1 trip away"
 msgid_plural "{count} trips away"
 msgstr[0] "1 gezi"
@@ -4156,6 +4329,21 @@ msgid "1 item taken in {first-name}"
 msgid_plural "{count} items taken in {first-name}"
 msgstr[0] "{first-name} konumunda çekilen 1 öğe"
 msgstr[1] "{first-name} konumunda çekilen {count} öğe"
+
+msgid "{total} of 1 year"
+msgid_plural "{total} of {count} years"
+msgstr[0] "{total}/1 yıl"
+msgstr[1] "{total}/{count} yıl"
+
+msgid "Review 1 suggested face"
+msgid_plural "Review {count} suggested faces"
+msgstr[0] "Önerilen 1 yüzü gözden geçir"
+msgstr[1] "Önerilen {count} yüzü gözden geçir"
+
+msgid "1 year"
+msgid_plural "{count} years"
+msgstr[0] "1 yıl"
+msgstr[1] "{count} yıl"
 
 msgid "Show in Explore"
 msgstr "Keşfet'te göster"
@@ -4196,6 +4384,9 @@ msgstr "Tümünü adlandır"
 msgid "Hide all"
 msgstr "Tümünü gizle"
 
+msgid "Mark all as not faces"
+msgstr "Tümünü yüz değil olarak işaretle"
+
 msgid "Confirm every suggested face here as this person. You are asked first."
 msgstr "Buradaki tüm önerilen yüzleri bu kişi olarak doğrular. Önce size sorulur."
 
@@ -4204,6 +4395,9 @@ msgstr "Bu gruptaki tüm yüzleri tek bir kişi olarak adlandırır: bir ad seç
 
 msgid "Hide every face in this group from review. Hidden lists them, and Show again brings them back."
 msgstr "Bu gruptaki tüm yüzleri incelemeden gizler. Gizlenenler bölümünde listelenirler; Yeniden göster onları geri getirir."
+
+msgid "Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back."
+msgstr "Buradaki her yüzü yüz değil olarak işaretler. Gizlenenler bölümünde Yüz olmayanlar altında listelenirler; Yeniden göster onları geri getirir."
 
 msgid "Move to {}"
 msgstr "{} grubuna taşı"
@@ -4231,6 +4425,9 @@ msgstr "İlgili öğeleri açmak için bir tarih veya gezi seçin."
 
 msgid "Hidden"
 msgstr "Gizlenenler"
+
+msgid "Not faces"
+msgstr "Yüz olmayanlar"
 
 msgid "Click to rename."
 msgstr "Yeniden adlandırmak için tıklayın."
@@ -4309,6 +4506,26 @@ msgid_plural "{count} faces"
 msgstr[0] "1 yüz"
 msgstr[1] "{count} yüz"
 
+msgid "1 not a face"
+msgid_plural "{count} not faces"
+msgstr[0] "1 yüz değil"
+msgstr[1] "{count} yüz değil"
+
+msgid "Delete picture..."
+msgid_plural "Delete {count} pictures..."
+msgstr[0] "Resmi sil..."
+msgstr[1] "{count} resmi sil..."
+
+msgid "Delete video..."
+msgid_plural "Delete {count} videos..."
+msgstr[0] "Videoyu sil..."
+msgstr[1] "{count} videoyu sil..."
+
+msgid "Delete picture or video..."
+msgid_plural "Delete {count} pictures and videos..."
+msgstr[0] "Resmi veya videoyu sil..."
+msgstr[1] "{count} resmi ve videoyu sil..."
+
 msgid "1 person"
 msgid_plural "{count} people"
 msgstr[0] "1 kişi"
@@ -4345,8 +4562,14 @@ msgstr "Gizle"
 msgid "Show again"
 msgstr "Yeniden göster"
 
+msgid "Not a face"
+msgstr "Yüz değil"
+
 msgid "Person search"
 msgstr "Kişi arama"
+
+msgid "Their years"
+msgstr "Yılları"
 
 msgid "Open in folder"
 msgstr "Klasörde aç"
@@ -4374,6 +4597,21 @@ msgstr "Benzersiz yüzler"
 
 msgid "Small or unclear faces"
 msgstr "Küçük veya belirsiz yüzler"
+
+msgid "Probably not faces"
+msgstr "Muhtemelen yüz değil"
+
+msgid "Lookalikes together, largest groups first, each by date taken"
+msgstr "Benzerler bir arada, en büyük gruplar önce, her biri çekim tarihine göre"
+
+msgid "Review faces here"
+msgstr "Buradaki yüzleri gözden geçir"
+
+msgid "In {} and its subfolders"
+msgstr "{} ve alt klasörlerinde"
+
+msgid "All Unknown"
+msgstr "Tüm bilinmeyenler"
 
 msgid "Finding faces..."
 msgstr "Yüzler bulunuyor..."
@@ -4559,6 +4797,12 @@ msgstr "Bu kişi bu yüzler için bir daha önerilmez. Yüzleri başka biri olar
 msgid "Show these faces again without changing their names or rejections."
 msgstr "Adları veya reddedilen önerileri değiştirmeden bu yüzleri yeniden gösterir."
 
+msgid "Say the selected faces are not faces at all, such as a statue or a poster. They are hidden and counted as no faces, and faces very like them are listed apart. Show again brings them back."
+msgstr "Seçili yüzlerin heykel ya da poster gibi aslında yüz olmadığını belirtir. Gizlenirler ve yüz olarak sayılmazlar; onlara çok benzeyen yüzler ayrıca listelenir. Yeniden göster onları geri getirir."
+
+msgid "Delete the picture or video each selected face is in, as Delete does in Items."
+msgstr "Seçili her yüzün bulunduğu resmi veya videoyu, Öğeler’deki Sil gibi siler."
+
 msgid "Select one named person."
 msgstr "Adı olan bir kişi seçin."
 
@@ -4639,3 +4883,114 @@ msgstr "Belirsiz veya eksik imza nedeniyle dışa aktarılmayan karar sayısı: 
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "Yüz kayıtları güncelleniyor. Tanıma işleminin bitmesini bekleyip yeniden dışa aktarın."
+
+msgid "{} cannot be read right now. {}"
+msgstr "{} şu anda okunamıyor. {}"
+
+msgid "All files"
+msgstr "Tüm dosyalar"
+
+msgid "&Open"
+msgstr "&Aç"
+
+msgid "&Replace"
+msgstr "&Değiştir"
+
+msgid "Select &Folder"
+msgstr "&Klasör Seç"
+
+msgid "&Up"
+msgstr "&Yukarı"
+
+msgid "Cannot read '{}'"
+msgstr "'{}' okunamıyor"
+
+msgid "Choose a file to open"
+msgstr "Açılacak bir dosya seçin"
+
+msgid "{} folders, {} files"
+msgstr "{} klasör, {} dosya"
+
+msgid "This folder is empty"
+msgstr "Bu klasör boş"
+
+msgid "That is not a name a file can have"
+msgstr "Bir dosyaya bu ad verilemez"
+
+msgid "Name:"
+msgstr "Ad:"
+
+msgid "No folders in here"
+msgstr "Burada klasör yok"
+
+msgid "Nothing matches"
+msgstr "Eşleşen yok"
+
+msgid "'{}' was not found"
+msgstr "'{}' bulunamadı"
+
+msgid "Open File"
+msgstr "Dosya Aç"
+
+msgid "Open Files"
+msgstr "Dosyaları Aç"
+
+msgid "Desktop"
+msgstr "Masaüstü"
+
+msgid "Documents"
+msgstr "Belgeler"
+
+msgid "Downloads"
+msgstr "İndirilenler"
+
+msgid "Home"
+msgstr "Ev"
+
+msgid "Pictures"
+msgstr "Resimler"
+
+msgid "Videos"
+msgstr "Videolar"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "'{}' zaten mevcut. Değiştirmek istiyor musunuz?"
+
+msgid "Replace File"
+msgstr "Dosyayı Değiştir"
+
+msgid "Save As"
+msgstr "Farklı Kaydet"
+
+msgid "Type a name to save as"
+msgstr "Kaydetmek için bir ad yazın"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "&Yes"
+msgstr "&Evet"
+
+msgid "&No"
+msgstr "&Hayır"
+
+msgid "&Retry"
+msgstr "&Yeniden dene"
+
+msgid "Show on another screen"
+msgstr "Başka bir ekranda göster"
+
+msgid "Captions on the other screen"
+msgstr "Diğer ekranda açıklamalar"
+
+msgid "Automatic"
+msgstr "Otomatik"
+
+msgid "Shows the selection full screen on another monitor, while this window shows its details"
+msgstr "Seçimi başka bir monitörde tam ekran gösterir, bu pencere ise ayrıntılarını gösterir"
+
+msgid "Shown on the other screen"
+msgstr "Diğer ekranda gösteriliyor"
+
+msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
+msgstr "Diğer ekranın gösterdiğini taşımak için çerçeveyi sürükleyin. Orada tekerlekle veya çift tıklayarak yakınlaştırın."

@@ -117,13 +117,13 @@ bool chart_surface::prepare(const sizei extent)
 	if (!core::is_valid(_scratch) || _scratch->dimensions() != supersampled)
 	{
 		_scratch = std::make_shared<core::surface>();
-		_scratch->alloc(supersampled, core::texture_format::ARGB);
+		_scratch->alloc(supersampled, core::pixel_format::bgra8);
 	}
 
 	if (!core::is_valid(_pixels) || _pixels->dimensions() != extent)
 	{
 		_pixels = std::make_shared<core::surface>();
-		_pixels->alloc(extent, core::texture_format::ARGB);
+		_pixels->alloc(extent, core::pixel_format::bgra8);
 	}
 
 	if (_extent != extent)

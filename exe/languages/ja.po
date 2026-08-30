@@ -332,6 +332,15 @@ msgstr "全画面表示"
 msgid "Group by Album/Show"
 msgstr "アルバム/番組でグループ化"
 
+msgid "Group by Year"
+msgstr "年でグループ化"
+
+msgid "Group by Artist"
+msgstr "アーティストでグループ化"
+
+msgid "Group by Genre"
+msgstr "ジャンルでグループ化"
+
 msgid "Group by Camera"
 msgstr "カメラでグループ化"
 
@@ -467,6 +476,12 @@ msgstr "アイテムをピン留め/固定"
 msgid "Play/Pause"
 msgstr "再生/一時停止"
 
+msgid "Jump back"
+msgstr "少し戻る"
+
+msgid "Jump forward"
+msgstr "少し進む"
+
 msgid "Print"
 msgstr "印刷"
 
@@ -586,6 +601,18 @@ msgstr "古いアイテムを先に表示"
 
 msgid "Show newest items first"
 msgstr "新しいアイテムを先に表示"
+
+msgid "Show names from Z to A"
+msgstr "名前を Z から A の順に表示"
+
+msgid "Show names from A to Z"
+msgstr "名前を A から Z の順に表示"
+
+msgid "Show smallest items first"
+msgstr "小さいアイテムを先に表示"
+
+msgid "Show largest items first"
+msgstr "大きいアイテムを先に表示"
 
 msgid "Sort by Group order (Default)"
 msgstr "グループ順（デフォルト）で並べ替え"
@@ -733,6 +760,9 @@ msgstr "アイテム合計の円グラフを表示"
 
 msgid "Show world map"
 msgstr "世界地図を表示"
+
+msgid "One per line: [Title](search or folder), or # Heading to start a group."
+msgstr "1 行に 1 つ: [タイトル](検索またはフォルダー)、またはグループを始めるには # 見出し。"
 
 msgid "Darks"
 msgstr "暗部"
@@ -976,9 +1006,6 @@ msgstr "フォルダーの作成に失敗しました: {}"
 
 msgid "Add '{}' to favorites."
 msgstr "'{}' をお気に入りに追加"
-
-msgid "Failed to add. Maximum number of favorites reached."
-msgstr "追加に失敗しました。お気に入りの最大数に達しました。"
 
 msgid "Remove '{}' from favorite folders or searches."
 msgstr "お気に入りのフォルダーまたは検索から '{}' を削除"
@@ -1712,6 +1739,9 @@ msgstr "今日"
 msgid "Yesterday"
 msgstr "昨日"
 
+msgid "Unspecified"
+msgstr "指定なし"
+
 msgid "{} has modifications"
 msgstr "{} は変更されています"
 
@@ -2147,6 +2177,27 @@ msgstr "何も見つかりませんでした。"
 msgid "Empty Folder"
 msgstr "空のフォルダー"
 
+msgid "No item has both {} and {}."
+msgstr "{} と {} の両方を持つアイテムはありません。"
+
+msgid "Show either"
+msgstr "どちらかを表示"
+
+msgid "{} holds only folders."
+msgstr "{} にはフォルダーしかありません。"
+
+msgid "{} was searched, but not its subfolders."
+msgstr "{} は検索しましたが、そのサブフォルダーは検索していません。"
+
+msgid "Include its subfolders"
+msgstr "サブフォルダーを含める"
+
+msgid "'{}:' isn't something Diffractor searches by, so it looked for '{}'."
+msgstr "Diffractor は「{}:」で検索できないため、「{}」を検索しました。"
+
+msgid "Also show items taken at {}"
+msgstr "{} に撮影したアイテムも表示"
+
 msgid "Search only covers folders in your collection."
 msgstr "検索の対象はコレクション内のフォルダーのみです。"
 
@@ -2180,6 +2231,9 @@ msgstr "ツール"
 msgid "Delay before showing the next item (in seconds)"
 msgstr "次のアイテムを表示するまでの遅延 (秒)"
 
+msgid "Jump back or forward by (seconds)"
+msgstr "戻る・進む間隔 (秒)"
+
 msgid "Advanced"
 msgstr "詳細設定"
 
@@ -2191,6 +2245,9 @@ msgstr "元に戻せない変更を伴うファイルを上書きする際に、
 
 msgid "Check for updates by connecting to the internet"
 msgstr "インターネットに接続して更新を確認する"
+
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "アイテムを削除する際に確認する。削除されたアイテムはごみ箱に移動されます。"
 
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "アイテムを削除する際に確認する。削除されたアイテムはごみ箱に移動されます。"
@@ -2228,6 +2285,18 @@ msgstr "ファイルを開くときに既存のウィンドウを再利用する
 
 msgid "Show photos rotated based on recorded camera orientation"
 msgstr "記録されたカメラの向きに基づいて写真を回転して表示する"
+
+msgid "Stop at the first and last item"
+msgstr "最初と最後のアイテムで止める"
+
+msgid "Leave out of On this day"
+msgstr "「この日」から除外"
+
+msgid "Each folder is left out with the folders in it. Searches you type still find everything."
+msgstr "各フォルダーは、その中のフォルダーとともに除外されます。入力した検索では、引き続きすべてが見つかります。"
+
+msgid "People, one name per line."
+msgstr "人物 (1 行に 1 人の名前)。"
 
 msgid "Updates"
 msgstr "更新"
@@ -2601,6 +2670,9 @@ msgstr "メタデータを削除"
 msgid "New name:"
 msgstr "新しい名前:"
 
+msgid "Undo puts back what this change wrote. An item changed since is left as it is, and listed as skipped."
+msgstr "元に戻すと、この変更で書き込んだ内容が元に戻ります。その後に変更されたアイテムはそのまま残り、スキップとして表示されます。"
+
 msgid "When specifying a template:"
 msgstr "テンプレートを指定する場合:"
 
@@ -2663,11 +2735,20 @@ msgstr "スキャンに失敗しました。"
 msgid "Christmas"
 msgstr "クリスマス"
 
+msgid "taken 24-26 December"
+msgstr "12 月 24 日～26 日に撮影"
+
+msgid "taken 24 December"
+msgstr "12 月 24 日に撮影"
+
+msgid "taken 31 December and 1 January"
+msgstr "12 月 31 日と 1 月 1 日に撮影"
+
+msgid "taken Good Friday to Easter Monday"
+msgstr "聖金曜日から復活祭の月曜日までに撮影"
+
 msgid "Last 7 days"
 msgstr "過去7日間"
-
-msgid "Search criteria or folder"
-msgstr "検索条件またはフォルダー"
 
 msgid "Searching..."
 msgstr "検索中..."
@@ -2831,8 +2912,14 @@ msgstr "分析後にファイルが変更されました。更新された操作
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "削除するローカルファイル: {}。削除するリモートファイル: {}。"
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "同期によってファイルが完全に削除されます。これらのファイルはごみ箱から復元できません。"
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "同期によってファイルが完全に削除されます。これらのファイルはごみ箱から復元できません。"
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "既存のファイルは上書きされます。現在の内容はごみ箱から復元できません。"
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "既存のファイルは上書きされます。現在の内容はごみ箱から復元できません。"
@@ -3127,6 +3214,11 @@ msgid_plural "{count} items here"
 msgstr[0] "ここに1個のアイテム"
 msgstr[1] "ここに{count}個のアイテム"
 
+msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgstr[0] "コレクションを読み込んでいます - これまでに 1 アイテム。フォルダーはすでに開いて再生できます。検索、重複、地図は読み込みに合わせて追加されます。"
+msgstr[1] "コレクションを読み込んでいます - これまでに {count} アイテム。フォルダーはすでに開いて再生できます。検索、重複、地図は読み込みに合わせて追加されます。"
+
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
 msgstr[0] "評価を星1つに設定"
@@ -3146,6 +3238,16 @@ msgid "1 duplicate item"
 msgid_plural "{count} duplicate items"
 msgstr[0] "1個の重複アイテム"
 msgstr[1] "{count}個の重複アイテム"
+
+msgid "{count} item here has copies in other folders"
+msgid_plural "{count} items here have copies in other folders"
+msgstr[0] "ここにある {count} 個のアイテムに、ほかのフォルダーのコピーがあります"
+msgstr[1] "ここにある {count} 個のアイテムに、ほかのフォルダーのコピーがあります"
+
+msgid "Show all {count}"
+msgid_plural "Show all {count}"
+msgstr[0] "{count} 件を表示"
+msgstr[1] "{count} 件すべてを表示"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3188,6 +3290,11 @@ msgid_plural ""
 msgstr[0] "1 個のアイテムをインポートしましたが、作成日を設定できませんでした。"
 msgstr[1] "{count} 個のアイテムをインポートしましたが、作成日を設定できませんでした。"
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name} はごみ箱に移動されます。"
+msgstr[1] "{count} 個の項目 ({size}) はごみ箱に移動されます。"
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "{first-name} は、Windows でリサイクルできる場合、ごみ箱に移動されます。"
@@ -3202,6 +3309,9 @@ msgid "You are about to delete {count} item."
 msgid_plural "You are about to delete {count} items."
 msgstr[0] "{count} 個のアイテムを削除しようとしています。"
 msgstr[1] "{count} 個のアイテムを削除しようとしています。"
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "これらのアイテムはごみ箱に移動できません。完全に削除され、復元することはできません。"
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "これらのアイテムはネットワークパス上にあります。完全に削除され、ごみ箱から復元することはできません。"
@@ -3236,6 +3346,11 @@ msgid_plural "{count} items will have tags added or removed."
 msgstr[0] "{first-name} のタグが追加または削除されます。"
 msgstr[1] "{count} 個のアイテムのタグが追加または削除されます。"
 
+msgid "Remove from {count} item..."
+msgid_plural "Remove from {count} items..."
+msgstr[0] "{count} 個のアイテムから削除..."
+msgstr[1] "{count} 個のアイテムから削除..."
+
 msgid "{first-name} will have the date adjusted."
 msgid_plural "{count} items will have the date adjusted."
 msgstr[0] "{first-name} の日付が調整されます。"
@@ -3260,6 +3375,16 @@ msgid "{first-name} will have existing GPS position metadata overwritten."
 msgid_plural "{first-name} and {other} other items will have existing GPS position metadata overwritten."
 msgstr[0] "{first-name} の既存のGPS位置メタデータは上書きされます。"
 msgstr[1] "{first-name} と他の {other} 個のアイテムの既存のGPS位置メタデータは上書きされます。"
+
+msgid "1 group"
+msgid_plural "{count} groups"
+msgstr[0] "1 グループ"
+msgstr[1] "{count} グループ"
+
+msgid "1 more group is not shown. Select fewer items to see it."
+msgid_plural "{count} more groups are not shown. Select fewer items to see them."
+msgstr[0] "ほかに 1 グループが表示されていません。表示するには選択するアイテムを減らしてください。"
+msgstr[1] "ほかに {count} グループが表示されていません。表示するには選択するアイテムを減らしてください。"
 
 msgid "Choose a valid new starting date and time."
 msgstr "有効な新しい開始日時を選択してください。"
@@ -3346,6 +3471,15 @@ msgstr "追加または削除するタグを 1 つ以上入力してください
 
 msgid "no change"
 msgstr "変更なし"
+
+msgid "Rename..."
+msgstr "名前の変更..."
+
+msgid "Rename '{}' on every item in the collection that holds it. Their other tags stay, and a name another tag already has joins the two."
+msgstr "コレクション内で「{}」が付いているすべてのアイテムで名前を変更します。ほかのタグはそのまま残り、既存のタグと同じ名前にすると 2 つが統合されます。"
+
+msgid "Remove '{}' from every item in the collection that holds it. Their other tags stay."
+msgstr "コレクション内で「{}」が付いているすべてのアイテムからこのタグを削除します。ほかのタグはそのまま残ります。"
 
 msgid "Select items to tag"
 msgstr "タグを付ける項目を選択してください"
@@ -3463,6 +3597,18 @@ msgstr "{}という名前の場所をすべて検索"
 
 msgid "Show items with no location"
 msgstr "位置情報のない項目を表示"
+
+msgid "Places from nearby photos"
+msgstr "近くの写真から場所を設定"
+
+msgid "The selected items without a place, in groups each taken within 15 minutes of a photo with one, which is shown first. Tick the groups to give them that photo's place. Nothing is written until you press Add location, and a place already set is kept."
+msgstr "場所のない選択アイテムを、場所のある写真から 15 分以内に撮影されたグループごとに表示します (その写真が先頭に表示されます)。その写真の場所を付けるグループにチェックを付けてください。[場所を追加] を押すまで何も書き込まれず、すでに設定されている場所はそのまま残ります。"
+
+msgid "None of the selected items without a place was taken within 15 minutes of a photo with one."
+msgstr "場所のない選択アイテムのうち、場所のある写真から 15 分以内に撮影されたものはありません。"
+
+msgid "{}, within {}"
+msgstr "{}、{} 以内"
 
 msgid "Search within {} of {}"
 msgstr "{}以内を検索（{}）"
@@ -3622,6 +3768,9 @@ msgstr "同じ時間に撮影"
 
 msgid "Taken in the same place"
 msgstr "同じ場所で撮影"
+
+msgid "On this day"
+msgstr "この日"
 
 msgid "Recovered from a startup problem"
 msgstr "起動時の問題から復帰しました"
@@ -3917,11 +4066,11 @@ msgstr "各フォルダーの内容"
 msgid "Films and TV shows are named, numbered and dated from their file names. Personal recordings and music are left as they are. Decided by each file's name treats a file as a film or an episode when its name reads like a release."
 msgstr "映画とテレビ番組は、ファイル名から名前、番号、日付が付けられます。個人の録画と音楽はそのままです。「各ファイルの名前で判断」は、名前がリリース名のように見えるファイルを映画またはエピソードとして扱います。"
 
-msgid "Choose collection folders above, and save, to say what each holds."
-msgstr "上でコレクションのフォルダーを選んで保存すると、それぞれの内容を指定できます。"
+msgid "Choose collection folders above to say what each holds."
+msgstr "上でコレクションのフォルダーを選ぶと、それぞれの内容を指定できます。"
 
-msgid "A folder added above is listed here once the options are saved."
-msgstr "上で追加したフォルダーは、オプションを保存するとここに表示されます。"
+msgid "Include subfolders of {0}"
+msgstr "{0} のサブフォルダーを含める"
 
 msgid "Read titles, plots, seasons, episodes and dates from the .nfo files Kodi, Jellyfin and Emby keep beside videos. The collection is read again when this changes."
 msgstr "Kodi、Jellyfin、Emby が動画の横に保存する .nfo ファイルから、タイトル、あらすじ、シーズン、エピソード、日付を読み取ります。これを変更すると、コレクションが読み直されます。"
@@ -4147,6 +4296,30 @@ msgstr "クリックすると、この旅行でそこで撮影した項目を表
 msgid "Nothing was taken then."
 msgstr "この期間に撮影された項目はありません。"
 
+msgid "Click to show the items taken in these years."
+msgstr "クリックすると、これらの年に撮影されたアイテムを表示します。"
+
+msgid "Show these years one by one"
+msgstr "これらの年を 1 年ずつ表示"
+
+msgid "Fold these years into one row"
+msgstr "これらの年を 1 行にまとめる"
+
+msgid "Calendar"
+msgstr "カレンダー"
+
+msgid "Click to show the day's items."
+msgstr "クリックすると、その日のアイテムを表示します。"
+
+msgid "Click to show the items taken on this date in every year."
+msgstr "クリックすると、毎年この日付に撮影されたアイテムを表示します。"
+
+msgid "Nothing names {} yet. Names come from your files, as photo apps write them, or from face search, which stays off until you turn it on in Faces."
+msgstr "{} を示すものはまだありません。名前は、写真アプリが書き込んだファイル内の情報か、顔検索から得られます。顔検索は [顔] でオンにするまでオフのままです。"
+
+msgid "Most often with"
+msgstr "よく一緒にいる人"
+
 msgid "1 trip away"
 msgid_plural "{count} trips away"
 msgstr[0] "1回の旅行"
@@ -4156,6 +4329,21 @@ msgid "1 item taken in {first-name}"
 msgid_plural "{count} items taken in {first-name}"
 msgstr[0] "{first-name}で撮影した1個の項目"
 msgstr[1] "{first-name}で撮影した{count}個の項目"
+
+msgid "{total} of 1 year"
+msgid_plural "{total} of {count} years"
+msgstr[0] "1 年中 {total} 年"
+msgstr[1] "{count} 年中 {total} 年"
+
+msgid "Review 1 suggested face"
+msgid_plural "Review {count} suggested faces"
+msgstr[0] "候補の顔 1 件を確認"
+msgstr[1] "候補の顔 {count} 件を確認"
+
+msgid "1 year"
+msgid_plural "{count} years"
+msgstr[0] "1 年"
+msgstr[1] "{count} 年"
 
 msgid "Show in Explore"
 msgstr "探索で表示"
@@ -4196,6 +4384,9 @@ msgstr "すべてに名前を付ける"
 msgid "Hide all"
 msgstr "すべて非表示"
 
+msgid "Mark all as not faces"
+msgstr "すべて顔ではないとする"
+
 msgid "Confirm every suggested face here as this person. You are asked first."
 msgstr "ここで提案されたすべての顔をこの人物として確定します。先に確認が表示されます。"
 
@@ -4204,6 +4395,9 @@ msgstr "このグループのすべての顔に 1 人の人物として名前を
 
 msgid "Hide every face in this group from review. Hidden lists them, and Show again brings them back."
 msgstr "このグループのすべての顔を確認対象から非表示にします。[非表示] に一覧表示され、[再表示] で元に戻せます。"
+
+msgid "Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back."
+msgstr "ここにあるすべての顔を、顔ではないとしてマークします。[非表示] の [顔ではないもの] に一覧表示され、[再表示] で元に戻せます。"
 
 msgid "Move to {}"
 msgstr "{} に移動"
@@ -4231,6 +4425,9 @@ msgstr "日付または旅行を選ぶと、該当する項目が開きます。
 
 msgid "Hidden"
 msgstr "非表示"
+
+msgid "Not faces"
+msgstr "顔ではないもの"
 
 msgid "Click to rename."
 msgstr "クリックして名前を変更します。"
@@ -4309,6 +4506,26 @@ msgid_plural "{count} faces"
 msgstr[0] "1 個の顔"
 msgstr[1] "{count} 個の顔"
 
+msgid "1 not a face"
+msgid_plural "{count} not faces"
+msgstr[0] "顔ではないもの 1 個"
+msgstr[1] "顔ではないもの {count} 個"
+
+msgid "Delete picture..."
+msgid_plural "Delete {count} pictures..."
+msgstr[0] "画像を削除..."
+msgstr[1] "{count} 枚の画像を削除..."
+
+msgid "Delete video..."
+msgid_plural "Delete {count} videos..."
+msgstr[0] "動画を削除..."
+msgstr[1] "{count} 本の動画を削除..."
+
+msgid "Delete picture or video..."
+msgid_plural "Delete {count} pictures and videos..."
+msgstr[0] "画像または動画を削除..."
+msgstr[1] "{count} 件の画像と動画を削除..."
+
 msgid "1 person"
 msgid_plural "{count} people"
 msgstr[0] "1 人"
@@ -4345,8 +4562,14 @@ msgstr "非表示"
 msgid "Show again"
 msgstr "再表示"
 
+msgid "Not a face"
+msgstr "顔ではない"
+
 msgid "Person search"
 msgstr "人物検索"
+
+msgid "Their years"
+msgstr "この人の年月"
 
 msgid "Open in folder"
 msgstr "フォルダー内で開く"
@@ -4374,6 +4597,21 @@ msgstr "単独の顔"
 
 msgid "Small or unclear faces"
 msgstr "小さい顔、不鮮明な顔"
+
+msgid "Probably not faces"
+msgstr "おそらく顔ではないもの"
+
+msgid "Lookalikes together, largest groups first, each by date taken"
+msgstr "似ている顔をまとめ、大きいグループから順に、各グループは撮影日順"
+
+msgid "Review faces here"
+msgstr "ここの顔を確認"
+
+msgid "In {} and its subfolders"
+msgstr "{} とそのサブフォルダー内"
+
+msgid "All Unknown"
+msgstr "不明 (すべて)"
 
 msgid "Finding faces..."
 msgstr "顔を検索しています..."
@@ -4559,6 +4797,12 @@ msgstr "これらの顔に対して、この人物を再び候補にしません
 msgid "Show these faces again without changing their names or rejections."
 msgstr "名前や却下した候補を変更せずに、これらの顔を再表示します。"
 
+msgid "Say the selected faces are not faces at all, such as a statue or a poster. They are hidden and counted as no faces, and faces very like them are listed apart. Show again brings them back."
+msgstr "選択した顔が、彫像やポスターなど、顔ではないことを示します。非表示になって顔として数えられず、よく似た顔は別に一覧表示されます。[再表示] で元に戻せます。"
+
+msgid "Delete the picture or video each selected face is in, as Delete does in Items."
+msgstr "選択した各顔が含まれる画像または動画を、[アイテム] の [削除] と同じように削除します。"
+
 msgid "Select one named person."
 msgstr "名前のある人物を1人選択してください。"
 
@@ -4639,3 +4883,114 @@ msgstr "明確な署名がなく、エクスポートできなかった顔の記
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "顔の記録を更新しています。認識が完了したら、もう一度エクスポートしてください。"
+
+msgid "{} cannot be read right now. {}"
+msgstr "{} は現在読み込めません。{}"
+
+msgid "All files"
+msgstr "すべてのファイル"
+
+msgid "&Open"
+msgstr "開く(&O)"
+
+msgid "&Replace"
+msgstr "置き換える(&R)"
+
+msgid "Select &Folder"
+msgstr "フォルダーを選択(&F)"
+
+msgid "&Up"
+msgstr "上へ(&U)"
+
+msgid "Cannot read '{}'"
+msgstr "'{}' を読み込めません"
+
+msgid "Choose a file to open"
+msgstr "開くファイルを選択してください"
+
+msgid "{} folders, {} files"
+msgstr "{} 個のフォルダー、{} 個のファイル"
+
+msgid "This folder is empty"
+msgstr "このフォルダーは空です"
+
+msgid "That is not a name a file can have"
+msgstr "ファイルにその名前は付けられません"
+
+msgid "Name:"
+msgstr "名前:"
+
+msgid "No folders in here"
+msgstr "ここにはフォルダーがありません"
+
+msgid "Nothing matches"
+msgstr "一致するものはありません"
+
+msgid "'{}' was not found"
+msgstr "'{}' が見つかりません"
+
+msgid "Open File"
+msgstr "ファイルを開く"
+
+msgid "Open Files"
+msgstr "複数のファイルを開く"
+
+msgid "Desktop"
+msgstr "デスクトップ"
+
+msgid "Documents"
+msgstr "ドキュメント"
+
+msgid "Downloads"
+msgstr "ダウンロード"
+
+msgid "Home"
+msgstr "ホーム"
+
+msgid "Pictures"
+msgstr "画像"
+
+msgid "Videos"
+msgstr "ビデオ"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "'{}' は既に存在します。置き換えますか？"
+
+msgid "Replace File"
+msgstr "ファイルを置き換える"
+
+msgid "Save As"
+msgstr "名前を付けて保存"
+
+msgid "Type a name to save as"
+msgstr "保存する名前を入力してください"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "&Yes"
+msgstr "はい(&Y)"
+
+msgid "&No"
+msgstr "いいえ(&N)"
+
+msgid "&Retry"
+msgstr "再試行(&R)"
+
+msgid "Show on another screen"
+msgstr "別の画面に表示"
+
+msgid "Captions on the other screen"
+msgstr "別の画面にキャプションを表示"
+
+msgid "Automatic"
+msgstr "自動"
+
+msgid "Shows the selection full screen on another monitor, while this window shows its details"
+msgstr "選択した項目を別のモニターに全画面で表示し、このウィンドウにはその詳細を表示します"
+
+msgid "Shown on the other screen"
+msgstr "別の画面に表示中"
+
+msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
+msgstr "枠をドラッグすると、別の画面に表示される範囲を移動できます。ホイールまたはダブルクリックでそこを拡大します。"

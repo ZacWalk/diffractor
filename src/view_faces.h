@@ -22,6 +22,20 @@ namespace ui
 }
 using view_controls_host_ptr = std::shared_ptr<view_controls_host>;
 
+// docs/faces.md#96-a-folders-faces: what Unknown is limited to - a folder and its subfolders - or, empty, nothing.
+struct faces_scope
+{
+	core::folder_path folder;
+
+	bool is_empty() const { return folder.is_empty(); }
+	// Whether a picture or video is in the folder or below it; anything is, where nothing limits Unknown.
+	bool contains(const core::file_path path) const
+	{
+		return is_empty() || core::folder_contains(folder.text().sv(), path.folder().text().sv());
+	}
+	bool operator==(const faces_scope& other) const { return folder == other.folder; }
+};
+
 // What the Faces view shows, made off the UI thread from the index and face search, and replaced whole.
 struct faces_view_model
 {
@@ -56,14 +70,26 @@ struct faces_view_model
 	// Most pictures first.
 	std::vector<person> people;
 	const person* find_person(std::string_view name) const;
+
+	// docs/faces.md#96-a-folders-faces: the folder Unknown was limited to when this was made; each picture and video of
+	// the store, by its run, in it or not; and, in face order, the faces of the one group of its Unknown the folder's
+	// name is offered for, empty where no group is.
+	faces_scope scope;
+	std::vector<bool> scoped_runs;
+	std::vector<uint32_t> named_by_folder;
+	// Works out the three from the store and the overview, off the UI thread.
+	void limit_to(faces_scope to);
+	// Whether a face is in the scope this was made for.
+	bool in_scope(uint32_t face) const;
 };
 
 using faces_view_model_ptr = std::shared_ptr<const faces_view_model>;
 
 // The people the collection's pictures name, with where each region places them, and face search's overview when it
-// is on. `cancel` answers true once the model is no longer wanted.
+// is on, limited as `scope` limits Unknown. `cancel` answers true once the model is no longer wanted.
 faces_view_model_ptr make_faces_view_model(const index_state& index, faces::face_store_const_ptr store,
-                                           faces::overview_ptr overview, const std::function<bool()>& cancel);
+                                           faces::overview_ptr overview, const std::function<bool()>& cancel,
+                                           const faces_scope& scope = {});
 
 using face_edits_by_path = core::hash_map<core::file_path, face_name_edits, core::ihash, core::ieq>;
 
@@ -122,6 +148,11 @@ struct picture_face_target
 
 picture_face_target only_face_on_picture(view_state& state, core::file_path path);
 
+// docs/faces.md#96-a-folders-faces: Faces, opened from wherever a folder's faces are reviewed, with Unknown limited to
+// the folder and its subfolders; and Review faces here, on a folder's menu, which opens it so.
+void review_faces_in(view_state& state, core::folder_path folder);
+ui::command_ptr make_review_faces_command(view_state& state, core::folder_path folder);
+
 namespace ui
 {
 	class complete_strategy_t;
@@ -138,12 +169,13 @@ struct person_word
 
 using person_vocabulary = std::function<std::vector<person_word>(std::string_view query, size_t limit)>;
 
-// The naming popup's list, for tests: `dialog` is what a double-click on a row answers.
-std::shared_ptr<ui::complete_strategy_t> make_person_picker_for_test(view_state& state, ui::frame_ptr dialog,
+// The naming popup's list, for tests: `dialog` is what a double-click on a row answers, and `offer` the name a folder
+// offers (docs/faces.md#96-a-folders-faces).
+std::shared_ptr<ui::complete_strategy_t> make_person_picker_for_test(view_state& state, ui::dialog_frame_ptr dialog,
                                                                      std::vector<std::string> likely,
                                                                      std::vector<std::string> recent,
                                                                      std::vector<std::string> leave_out, bool preselect,
-                                                                     person_vocabulary people);
+                                                                     person_vocabulary people, std::string offer = {});
 
 class face_crop_queue;
 
@@ -188,26 +220,33 @@ public:
 		faces::member_kind member = faces::member_kind::unknown;
 		float score = 0.0f;
 		bool hidden = false;
+		// docs/faces.md#62-marks: on Hidden, marked no face at all; in Unknown, very like a face so marked.
+		bool not_a_face = false;
+		bool probably_not_face = false;
 		// In the faces pane's content.
 		recti bounds;
 	};
 
 	// docs/faces.md#9-the-faces-view: what a button at the end of a heading does to every face listed under it - in
-	// Suggested, confirm them, once the user agrees; in Unknown, name them as one person or hide them.
+	// Suggested, confirm them, once the user agrees; in Unknown, name them as one person or hide them, and those very
+	// like a face marked not a face, mark them not faces.
 	enum class heading_action : uint8_t
 	{
 		confirm_all,
 		name,
 		hide,
+		not_faces,
 	};
 
 	// docs/faces.md#92-faces: the shortcuts on a hovered suggestion, each acting on that face alone - confirm it, rule
-	// the person out for it, or name it as someone else.
+	// the person out for it, or name it as someone else; and on a face in Unknown very like one marked not a face,
+	// mark it not a face too.
 	enum class suggestion_action : uint8_t
 	{
 		confirm,
 		reject,
 		name,
+		not_a_face,
 	};
 
 	struct heading_button
@@ -299,6 +338,12 @@ private:
 	ui::list_selection<std::string> _face_selection;
 	std::string _faces_title;
 	std::string _faces_detail;
+	// docs/faces.md#96-a-folders-faces: the folder Unknown is limited to, until All Unknown - the link its header ends
+	// in, in the view's coordinates - shows the whole of it again.
+	faces_scope _scope;
+	std::shared_ptr<link_element> _all_unknown_link;
+	// docs/faces.md#92-faces: a named person's page header ends in Their years, which opens their years in Explore.
+	std::shared_ptr<link_element> _years_link;
 	int _hover = -1;
 	view_scroller _faces_scroller;
 	int _faces_content_height = 0;
@@ -393,6 +438,8 @@ private:
 		float score = 0;
 		faces::member_kind kind = faces::member_kind::unknown;
 		uint64_t generation = 0;
+		// Moved to Hidden as no face at all.
+		bool not_a_face = false;
 	};
 	core::hash_map<uint32_t, moved_face> _moved, _before_placement;
 	// docs/faces.md#91-people: Unknown in the order it was shown, while it stays selected - each face's place in it, and
@@ -406,12 +453,13 @@ private:
 		// Puts the faces shown before back in the order they were shown, those new to the list after them, and answers
 		// each run's key.
 		std::vector<std::string> arrange(std::vector<std::vector<uint32_t>>& runs, std::vector<uint32_t>& others,
-		                                 std::vector<uint32_t>& unclear);
+		                                 std::vector<uint32_t>& unclear, std::vector<uint32_t>& unlike);
 	};
 	unknown_order _unknown_order;
 	std::string _review_person;
 	std::string _confirm_label;
 	std::string _remove_label;
+	std::string _delete_label;
 	std::string _selection_title;
 	std::string _selection_detail;
 	std::string _last_placement;
@@ -496,6 +544,11 @@ private:
 	std::vector<std::string> selectable_row_keys() const;
 	// The selected people have changed: the faces pane lists theirs afresh.
 	void show_selected_rows();
+	// docs/faces.md#96-a-folders-faces: whether the model is made for the folder Unknown is limited to, so it can say
+	// which faces are there; whether a face is, where it can; and whether Unknown alone is shown.
+	bool scope_ready() const;
+	bool in_scope(uint32_t face) const;
+	bool showing_unknown() const;
 	const faces_view_model::shown* single_selected_face() const;
 	const faces_view_model::shown* face_search_target() const;
 	std::string person_search_target() const;
@@ -568,8 +621,20 @@ public:
 
 	// Opens the view, on a named person if supplied.
 	void open(std::string_view person = {});
-	// Opens the face's person or inbox with the face selected.
+	// Opens the face's person or inbox with the face selected; outside the folder Unknown is limited to, among all of
+	// Unknown.
 	void open_at_face(uint32_t face);
+	// docs/faces.md#96-a-folders-faces: opens the view on Unknown limited to a folder and its subfolders, which it stays
+	// until All Unknown, or until it is opened at a face outside them; and All Unknown.
+	void review_folder(core::folder_path folder);
+	void show_all_unknown();
+	const faces_scope& scope() const { return _scope; }
+	// docs/design.md#explore: the named person whose page is shown, whose years Their years opens in Explore; empty on
+	// any other page.
+	std::string years_person() const { return _review_person; }
+	// The folder's name, where the faces the cells show are all of the one group its name is offered for: what the
+	// naming popup offers them, and for tests.
+	std::string folder_name_offered(const std::vector<int>& cells) const;
 	std::string_view filter_text() const { return _filter; }
 	void filter_people(std::string_view text);
 	std::string_view status_detail() const { return _selection_detail; }
@@ -587,6 +652,8 @@ public:
 	std::string_view rename_text() const;
 	std::string_view confirm_text() const;
 	std::string_view remove_text() const;
+	// docs/faces.md#92-faces: what deleting the selected faces' files deletes - a picture, a video, or how many.
+	std::string_view delete_text() const;
 	void search_tooltip(view_hover_element& hover, commands id);
 	bool can_rename() const;
 	std::string placement_destination() const;
@@ -596,21 +663,28 @@ public:
 	void undo_placement();
 	bool can_hide() const;
 	bool can_show_again() const;
+	bool can_mark_not_a_face() const;
 	bool can_reject() const;
 	bool can_name_faces() const;
 	bool can_confirm() const;
 	bool can_search_face() const;
 	bool can_search_person() const;
 	bool can_open_in_folder() const;
+	bool can_delete_pictures() const;
 	bool can_save_names() const;
 	void rename();
 	void hide(bool hidden);
+	// docs/faces.md#62-marks: the selected faces are no faces at all.
+	void mark_not_a_face();
 	void reject();
 	void name_faces();
 	void confirm();
 	void search_face();
 	void search_person();
 	void open_in_folder();
+	// docs/faces.md#92-faces: the pictures and videos the selected faces are in, each once, deleted as Items' Delete
+	// deletes - asking first where it asks - and the faces leave as the index lets the files go.
+	void delete_pictures();
 	void save_names();
 	void export_data();
 	void import_data();
@@ -641,6 +715,7 @@ public:
 	std::vector<int> selected_rows() const;
 	std::vector<int> selected_cells() const;
 	std::string_view faces_title() const { return _faces_title; }
+	std::string_view faces_detail() const { return _faces_detail; }
 	bool surname_collapsed(std::string_view surname) const;
 	void select_rows(const std::vector<int>& rows);
 	void select_cells(const std::vector<int>& cells);
@@ -652,13 +727,15 @@ public:
 	// What a heading's button says, and the icon beside it.
 	std::string_view heading_action_text(heading_action action) const;
 	static icon_index heading_action_icon(heading_action action);
-	// A hovered suggestion's shortcuts: what each says in its bubble, and where it is drawn in the view's coordinates -
-	// empty while scrolled out of sight. None for any other face, nor where the face book cannot be changed.
+	// A hovered face's shortcuts - a suggestion's three, or Not a face on a face of Unknown very like one marked so:
+	// what each does, what it says in its bubble, and where it is drawn in the view's coordinates - empty while
+	// scrolled out of sight. None for any other face, nor where the face book cannot be changed.
 	struct suggestion_button
 	{
 		suggestion_action action = suggestion_action::confirm;
 		recti bounds;
 	};
+	std::vector<suggestion_action> shortcuts_of(int cell) const;
 	std::vector<suggestion_button> suggestion_buttons(int cell) const;
 	std::string suggestion_action_text(suggestion_action action) const;
 	const faces_view_model_ptr& model() const { return _model; }

@@ -295,43 +295,26 @@ namespace faces
 			return value >= 1 && value <= 8 ? static_cast<libmug::orientation>(value) : libmug::orientation::top_left;
 		}
 
-		bool is_limited(const core::color_space cs)
-		{
-			return cs == core::color_space::rec601_limited || cs == core::color_space::rec709_limited ||
-			       cs == core::color_space::rec2020_limited;
-		}
 
 		// A decode as libmug reads it, without a copy: packed 32-bit as its blue, green and red, NV12 as its two
 		// planes, each with the orientation it is shown in. None for any other format.
-		std::optional<libmug::image_view> view_of(const core::const_surface_ptr& surface)
+		std::optional<libmug::image_view> libmug_view(const core::const_surface_ptr& surface, const bool luma_only = false)
 		{
 			if (!core::is_valid(surface)) return {};
 
-			const auto extent = surface->dimensions();
-			libmug::image_view view;
-			view.width = extent.cx;
-			view.height = extent.cy;
-			view.pixels = surface->pixels();
-			view.stride = static_cast<std::ptrdiff_t>(surface->stride());
-			view.orientation = to_libmug(surface->orientation());
+			const auto v = surface->view();
+			const auto nv12 = v.format == core::pixel_format::nv12 && v.width % 2 == 0 && v.height % 2 == 0;
+			if (!core::is_packed(v.format) && !nv12) return {};
 
-			if (core::is_packed(surface->format()))
-			{
-				view.format = libmug::pixel_format::bgrx8;
-				return view;
-			}
+			// Detection uses only the luma plane, irrespective of the matrix used to reconstruct RGB.
+			if (nv12 && luma_only)
+				return libmug::image_view{v.pixels, v.stride, v.width, v.height, libmug::pixel_format::gray8,
+				                          v.limited_range, to_libmug(v.orientation)};
 
-			// The chroma plane follows the luma plane, at its stride: NV12 surfaces are even in both dimensions.
-			if (surface->format() == core::texture_format::NV12 && extent.cx % 2 == 0 && extent.cy % 2 == 0)
-			{
-				view.format = libmug::pixel_format::nv12;
-				view.chroma = surface->pixels() + surface->stride() * extent.cy;
-				view.chroma_stride = view.stride;
-				view.limited_range = is_limited(surface->color_space());
-				return view;
-			}
-
-			return {};
+			auto view = core::view_as<libmug::image_view>(v);
+			if (!view.valid()) return {};
+			view.orientation = to_libmug(v.orientation);
+			return view;
 		}
 
 		libmug::detect_options detect_options_of(const tuning& t)
@@ -364,24 +347,25 @@ namespace faces
 
 	face_set find_faces(libmug::face_detector& detector, const core::const_surface_ptr& surface, const tuning& t)
 	{
-		const auto view = view_of(surface);
+		const auto view = libmug_view(surface, true);
 		if (!view) return {};
-		return faces_of(detector.detect(*view, detect_options_of(t)));
+		// None where libmug cannot read the view, or its network: a failed detection's value is no faces.
+		return faces_of(*detector.detect(*view, detect_options_of(t)));
 	}
 
 	bool embed_face(libmug::face_embedder& embedder, const core::const_surface_ptr& decoded, const landmarks& marks,
 	                face_vector& result, const tuning& t)
 	{
 		// libmug reads NV12's colour as BT.601's, which the crop depends on.
-		const auto view = view_of(decoded);
-		if (!view ||
-		    (view->format == libmug::pixel_format::nv12 && decoded->color_space() != core::color_space::rec601_full &&
-		     decoded->color_space() != core::color_space::rec601_limited))
-			return false;
+		const auto view = libmug_view(decoded);
+		if (!view) return false;
 
 		libmug::landmarks points{};
 		for (auto i = 0; i < landmark_count; ++i) points[i] = {marks[i].X, marks[i].Y};
-		return embedder.embed(*view, points, t.max_outside, result);
+		const auto embedded = embedder.embed(*view, points, t.max_outside);
+		if (!embedded) return false;
+		result = *embedded;
+		return true;
 	}
 
 	uint32_t model_id()
@@ -421,7 +405,7 @@ namespace faces
 		}
 
 		auto result = std::make_shared<core::surface>();
-		result->alloc(edge, edge, core::texture_format::RGB);
+		result->alloc(edge, edge, core::pixel_format::bgrx8);
 
 		const auto last_x = extent.cx - 1;
 		const auto last_y = extent.cy - 1;
@@ -961,7 +945,7 @@ namespace faces
 			constexpr std::array reflected{top_right, top_left, bottom_left, bottom_right,
 			                               right_top, left_top, left_bottom, right_bottom};
 			picture.orientation = reflected[static_cast<int>(picture.orientation) - 1];
-			auto found = detector.detect(picture, options);
+			auto found = *detector.detect(picture, options);
 			for (auto& f : found.faces)
 			{
 				f.bounds.x = found.shown.width - (f.bounds.x + f.bounds.width);
@@ -981,7 +965,7 @@ namespace faces
 		face_record record;
 		record.model = model_id();
 
-		const auto picture = core::is_valid(decoded) && core::is_packed(decoded->format()) ? view_of(decoded)
+		const auto picture = core::is_valid(decoded) && core::is_packed(decoded->format()) ? libmug_view(decoded)
 		                                                                                   : std::nullopt;
 		if (!picture)
 		{
@@ -994,7 +978,7 @@ namespace faces
 		// Weak small candidates can justify a closer look, but cannot themselves become reported faces.
 		probe.confidence = std::min(options.confidence, 55);
 		probe.min_face_edge = std::min(options.min_face_edge, 0.02);
-		auto found = faces_of(detector.detect(*picture, probe));
+		auto found = faces_of(*detector.detect(*picture, probe));
 		record.extent = found.extent;
 		const auto short_edge = std::min(found.extent.cx, found.extent.cy);
 		const auto small = short_edge * 0.08;
@@ -1049,8 +1033,8 @@ namespace faces
 
 			// libmug reads the part where it lies, turned as the whole picture is.
 			auto within = faces_of(
-				detector.detect(picture->part(stored_px.left, stored_px.top, stored_px.width(), stored_px.height()),
-			                    detect_options_of(t)));
+				*detector.detect(picture->part(stored_px.left, stored_px.top, stored_px.width(), stored_px.height()),
+			                     detect_options_of(t)));
 			if (within.faces.empty()) continue;
 
 			// The most confident face of the part that is not one already found - a neighbour the enlarged area reaches

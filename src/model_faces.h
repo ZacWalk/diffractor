@@ -103,6 +103,10 @@ namespace faces
 		// How much more a face must resemble the person it is offered to than anyone else: young children resemble
 		// each other more than a threshold can separate, while each still resembles their own faces most.
 		float margin = 0.05f;
+		// docs/faces.md#62-marks: a face read again after its picture's pixels changed resembles itself at least this
+		// much, far above any two people, even brothers and sisters. An unknown face this like one marked not a face is
+		// listed as probably not a face (docs/faces.md#91-people).
+		float same_face = 0.8f;
 		// Maximum positive (and separately negative) exemplars per person: docs/faces.md#72-suggestions.
 		int exemplars = 64;
 		// docs/faces.md#33-videos: faces from two of a video's frames are one person's where they resemble each

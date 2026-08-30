@@ -11,6 +11,7 @@
 
 #include "pch.h"
 
+#include "libdesktop/ui/agent.h"
 #include "model_index.h"
 #include "model.h"
 #include "ui_dialog.h"
@@ -141,12 +142,6 @@ namespace
 		return value;
 	}
 
-	size_t count_characters(const std::string_view text)
-	{
-		return static_cast<size_t>(
-			std::ranges::count_if(text, [](const char c) { return (static_cast<uint8_t>(c) & 0xC0) != 0x80; }));
-	}
-
 	struct cue_span
 	{
 		size_t begin = 0;
@@ -260,62 +255,6 @@ namespace
 		{"options", commands::options},
 	};
 
-	std::optional<char32_t> key_code(const std::string_view name)
-	{
-		if (name.size() == 1)
-		{
-			const auto c = name[0];
-			if (c >= 'a' && c <= 'z') return static_cast<char32_t>(c - 'a' + 'A');
-			if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return static_cast<char32_t>(c);
-			return {};
-		}
-
-		// The platform's codes are its own, so they are looked up as the script is read rather than tabled.
-		const std::pair<std::string_view, const char32_t*> named[] = {
-			{"enter", &platform::keys::RETURN},   {"escape", &platform::keys::ESCAPE},
-			{"space", &platform::keys::SPACE},    {"tab", &platform::keys::TAB},
-			{"backspace", &platform::keys::BACK}, {"delete", &platform::keys::DEL},
-			{"left", &platform::keys::LEFT},      {"right", &platform::keys::RIGHT},
-			{"up", &platform::keys::UP},          {"down", &platform::keys::DOWN},
-			{"home", &platform::keys::HOME},      {"end", &platform::keys::END},
-			{"page-up", &platform::keys::PRIOR},  {"page-down", &platform::keys::NEXT},
-			{"insert", &platform::keys::INSERT},  {"apps", &platform::keys::APPS},
-			{"plus", &platform::keys::OEM_PLUS},  {"minus", &platform::keys::OEM_MINUS},
-			{"f1", &platform::keys::F1},          {"f2", &platform::keys::F2},
-			{"f3", &platform::keys::F3},          {"f4", &platform::keys::F4},
-			{"f5", &platform::keys::F5},          {"f6", &platform::keys::F6},
-			{"f7", &platform::keys::F7},          {"f8", &platform::keys::F8},
-			{"f9", &platform::keys::F9},          {"f10", &platform::keys::F10},
-			{"f11", &platform::keys::F11},        {"f12", &platform::keys::F12},
-		};
-
-		for (const auto& [key_name, code] : named)
-		{
-			if (core::icmp(key_name, name) == 0) return *code;
-		}
-
-		return {};
-	}
-
-	// ctrl+, shift+ and alt+, in any order, then the key.
-	bool parse_key(std::string_view chord, char32_t& key, platform::key_state& keys)
-	{
-		for (auto plus = chord.find('+'); plus != std::string_view::npos && plus + 1 < chord.size();
-		     plus = chord.find('+'))
-		{
-			const auto modifier = chord.substr(0, plus);
-			if (core::icmp(modifier, "ctrl") == 0) keys.control = true;
-			else if (core::icmp(modifier, "shift") == 0) keys.shift = true;
-			else if (core::icmp(modifier, "alt") == 0) keys.alt = true;
-			else return false;
-			chord.remove_prefix(plus + 1);
-		}
-
-		const auto code = key_code(chord);
-		if (code) key = *code;
-		return code.has_value();
-	}
-
 	std::string read_text(const core::file_path path)
 	{
 		const auto file = platform::open_file(path, platform::file_open_mode::read);
@@ -357,11 +296,6 @@ std::optional<commands> tutorial_command(const std::string_view name)
 
 	// Any command by its full name, as the agent tools name it.
 	return command_from_name(name);
-}
-
-bool parse_tutorial_key(const std::string_view chord, char32_t& key, platform::key_state& keys)
-{
-	return parse_key(chord, key, keys);
 }
 
 std::optional<double> tutorial_narration::cue(const std::string_view name) const
@@ -406,13 +340,14 @@ std::string tutorial_spoken_text(const std::string_view narration)
 tutorial_narration estimate_tutorial_narration(const std::string_view narration)
 {
 	tutorial_narration result;
-	const auto spoken = static_cast<double>(count_characters(tutorial_spoken_text(narration)));
+	const auto spoken = static_cast<double>(core::utf8_codepoint_count(tutorial_spoken_text(narration)));
 	const auto speaking = spoken / guessed_characters_per_second;
 	result.seconds = speaking + guessed_breath_seconds;
 
 	for (const auto& cue : find_cues(narration))
 	{
-		const auto before = static_cast<double>(count_characters(tutorial_spoken_text(narration.substr(0, cue.begin))));
+		const auto before = static_cast<double>(
+			core::utf8_codepoint_count(tutorial_spoken_text(narration.substr(0, cue.begin))));
 		result.cues.emplace_back(cue.name, spoken > 0.0 ? speaking * before / spoken : 0.0);
 	}
 
@@ -651,15 +586,15 @@ tutorial_script parse_tutorial_script(const std::string_view text)
 					used = 5;
 				}
 			}
-			else if (name == "at")
+			else if (name == "at" || name == "presentation")
 			{
-				anchor.kind = tutorial_anchor_kind::at;
+				anchor.kind = name == "at" ? tutorial_anchor_kind::at : tutorial_anchor_kind::presentation;
 				const auto x = numeric(2);
 				const auto y = numeric(3);
 
 				if (!x || !y || *x > 1.0 || *y > 1.0)
 				{
-					problem(std::format("{} at takes x and y, each from 0 to 1", verb));
+					problem(std::format("{} {} takes x and y, each from 0 to 1", verb, *name));
 					return;
 				}
 
@@ -737,7 +672,7 @@ tutorial_script parse_tutorial_script(const std::string_view text)
 		{
 			step.kind = tutorial_step_kind::key;
 
-			if (!word(1) || !parse_key(*word(1), step.key, step.keys))
+			if (!word(1) || !ui::parse_key_chord(*word(1), step.key, step.keys))
 			{
 				problem(std::format("key {} is no key", word(1).value_or("")));
 				return;
@@ -1007,9 +942,9 @@ void tutorial_player::tick()
 
 	// A step that opens a dialog or a menu runs its modal loop inside this call, and that loop ticks the frame - and
 	// so this - again. Nothing runs inside itself, and nothing runs under a dialog or menu, whoever opened it: a
-	// script cannot close one, and what it would act on is behind it. A command raises command_active while its
-	// dialog shows, a menu while it is open, and any dialog disables the window. The script waits until it has gone.
-	const auto dialog_is_open = ui::command_active != 0 || (_app._app_frame && !_app._app_frame->is_enabled());
+	// script cannot close one, and what it would act on is behind it. A command is active while its dialog shows, as
+	// a menu is while it is open, and any dialog disables the window. The script waits until it has gone.
+	const auto dialog_is_open = ui::is_command_active() || (_app._app_frame && !_app._app_frame->is_enabled());
 
 	if (dialog_is_open && _options.steps_only && !_ticking)
 	{
@@ -1218,7 +1153,7 @@ void tutorial_player::begin_step(const tutorial_step& step)
 			const auto glide = step.seconds > 0.0 ? step.seconds : glide_seconds;
 			_step_seconds = _pointer_shown ? glide : 0.0;
 			_pointed = step.anchor;
-			move_pointer(*at, glide);
+			move_pointer(at, glide);
 		}
 		else
 		{
@@ -1255,14 +1190,15 @@ void tutorial_player::begin_step(const tutorial_step& step)
 		else if (const auto to = anchor_point(step.anchor))
 		{
 			// Pressed where the pointer is; the press follows the pointer as it glides, and is let go of once there.
-			if (send_pointer_input(ui::pointer_input::down, platform::pointer_button::left, step.keys, _pointer_to))
+			if (send_pointer_input(platform::pointer_action::down, platform::pointer_button::left, step.keys,
+			                       _pointer_to))
 			{
 				const auto glide = step.seconds > 0.0 ? step.seconds : glide_seconds;
 				_dragging = true;
 				_dragged_to = _pointer_to;
 				_step_seconds = glide;
 				_pointed = step.anchor;
-				move_pointer(*to, glide);
+				move_pointer(to, glide);
 			}
 			else
 			{
@@ -1282,7 +1218,8 @@ void tutorial_player::begin_step(const tutorial_step& step)
 		break;
 
 	case tutorial_step_kind::text:
-		_step_seconds = static_cast<double>(count_characters(step.text)) / typing_characters_per_second + typed_seconds;
+		_step_seconds = static_cast<double>(core::utf8_codepoint_count(step.text)) / typing_characters_per_second +
+		                typed_seconds;
 		if (!ui::send_text(app._app_frame, step.text))
 		{
 			++_outcome.missed;
@@ -1292,10 +1229,11 @@ void tutorial_player::begin_step(const tutorial_step& step)
 
 	case tutorial_step_kind::type:
 		if (!app._search_has_focus) app._search_edit->focus();
-		app._search_edit->window_text({});
+		app._search_edit->text({});
 		app.search_text_changed({});
 		_typed = 0;
-		_step_seconds = static_cast<double>(count_characters(step.text)) / typing_characters_per_second + typed_seconds;
+		_step_seconds = static_cast<double>(core::utf8_codepoint_count(step.text)) / typing_characters_per_second +
+		                typed_seconds;
 		break;
 
 	case tutorial_step_kind::key:
@@ -1406,7 +1344,7 @@ bool tutorial_player::step_is_done(const tutorial_step& step, const double beat_
 		{
 			_typed = end;
 			const auto typed = std::string_view(text).substr(0, end);
-			_app._search_edit->window_text(typed);
+			_app._search_edit->text(typed);
 			_app.search_text_changed(typed);
 		}
 
@@ -1419,8 +1357,8 @@ bool tutorial_player::step_is_done(const tutorial_step& step, const double beat_
 		if (_dragging)
 		{
 			_dragging = false;
-			send_pointer_input(ui::pointer_input::move, platform::pointer_button::left, step.keys, _pointer_to);
-			send_pointer_input(ui::pointer_input::up, platform::pointer_button::left, step.keys, _pointer_to);
+			send_pointer_input(platform::pointer_action::move, platform::pointer_button::left, step.keys, _pointer_to);
+			send_pointer_input(platform::pointer_action::up, platform::pointer_button::left, step.keys, _pointer_to);
 		}
 
 		return true;
@@ -1497,7 +1435,7 @@ std::optional<pointi> tutorial_player::anchor_point(const tutorial_anchor& ancho
 
 	case tutorial_anchor_kind::preview: return browsing ? in_view(items->calc_media_bounds()) : std::nullopt;
 
-	case tutorial_anchor_kind::view: return in_view(recti(view_frame->_extent));
+	case tutorial_anchor_kind::view: return in_view(recti(view_frame->extent()));
 
 	case tutorial_anchor_kind::button:
 	{
@@ -1538,9 +1476,26 @@ std::optional<pointi> tutorial_player::anchor_point(const tutorial_anchor& ancho
 		return app._app_frame->client_to_screen(
 			{static_cast<int>(std::lround(extent.cx * anchor.x)), static_cast<int>(std::lround(extent.cy * anchor.y))});
 	}
+
+	case tutorial_anchor_kind::presentation:
+	{
+		if (!app._other_screen_frame) return {};
+		const auto& frame = app._other_screen_frame->frame();
+		const auto extent = frame->client_extent();
+		return frame->client_to_screen(
+			{static_cast<int>(std::lround(extent.cx * anchor.x)), static_cast<int>(std::lround(extent.cy * anchor.y))});
+	}
 	}
 
 	return {};
+}
+
+// The window a point on the screen is on: what the window shows on another screen, or the window.
+ui::frame_ptr tutorial_player::frame_at(const pointi at) const
+{
+	if (const auto& other = _app._other_screen_frame; other && other->frame()->window_bounds().contains(at))
+		return other->frame();
+	return _app._app_frame;
 }
 
 void tutorial_player::move_pointer(const std::optional<pointi> to, const double seconds)
@@ -1581,7 +1536,7 @@ void tutorial_player::hover()
 	{
 		if (const auto at = pointer_now(); at != _dragged_to)
 		{
-			send_pointer_input(ui::pointer_input::move, platform::pointer_button::left, {}, at);
+			send_pointer_input(platform::pointer_action::move, platform::pointer_button::left, {}, at);
 			_dragged_to = at;
 		}
 
@@ -1592,19 +1547,32 @@ void tutorial_player::hover()
 	if (!view_frame) return;
 
 	std::optional<pointi> local;
+	std::optional<pointi> elsewhere;
 
 	if (_pointer_shown)
 	{
 		const auto origin = view_frame->frame()->client_to_screen({});
 		const auto at = pointer_now();
 		const pointi p{at.x - origin.x, at.y - origin.y};
-		if (recti(view_frame->_extent).contains(p)) local = p;
+		if (frame_at(at) != _app._app_frame) elsewhere = at;
+		else if (recti(view_frame->extent()).contains(p)) local = p;
+	}
+
+	// On the other screen it moves as over the window, and leaves it as it leaves.
+	if (elsewhere != _hovered_elsewhere)
+	{
+		if (elsewhere)
+			send_pointer_input(platform::pointer_action::move, platform::pointer_button::left, {}, *elsewhere);
+		else
+			send_pointer_input(platform::pointer_action::leave, platform::pointer_button::left, {},
+			                   *_hovered_elsewhere);
+		_hovered_elsewhere = elsewhere;
 	}
 
 	if (local == _hovered) return;
 
-	if (local) view_frame->on_mouse_move(*local, false);
-	else if (_hovered) view_frame->on_mouse_leave(*_hovered);
+	if (local) view_frame->on_pointer_move({.loc = *local});
+	else if (_hovered) view_frame->on_pointer_leave({.loc = *_hovered});
 	_hovered = local;
 }
 
@@ -1625,18 +1593,18 @@ void tutorial_player::click(const bool twice, const platform::key_state keys)
 	// system's pointer is; this one is still here.
 	const auto left = platform::pointer_button::left;
 
-	if (send_pointer_input(ui::pointer_input::move, left, keys, _pointer_to))
+	if (send_pointer_input(platform::pointer_action::move, left, keys, _pointer_to))
 	{
-		send_pointer_input(ui::pointer_input::down, left, keys, _pointer_to);
-		send_pointer_input(ui::pointer_input::up, left, keys, _pointer_to);
+		send_pointer_input(platform::pointer_action::down, left, keys, _pointer_to);
+		send_pointer_input(platform::pointer_action::up, left, keys, _pointer_to);
 
 		if (twice)
 		{
-			send_pointer_input(ui::pointer_input::double_click, left, keys, _pointer_to);
-			send_pointer_input(ui::pointer_input::up, left, keys, _pointer_to);
+			send_pointer_input(platform::pointer_action::double_click, left, keys, _pointer_to);
+			send_pointer_input(platform::pointer_action::up, left, keys, _pointer_to);
 		}
 
-		send_pointer_input(ui::pointer_input::move, left, keys, _pointer_to);
+		send_pointer_input(platform::pointer_action::move, left, keys, _pointer_to);
 		return;
 	}
 
@@ -1662,7 +1630,7 @@ void tutorial_player::click(const bool twice, const platform::key_state keys)
 	const auto origin = view_frame->frame()->client_to_screen({});
 	const pointi p{_pointer_to.x - origin.x, _pointer_to.y - origin.y};
 
-	if (!recti(view_frame->_extent).contains(p))
+	if (!recti(view_frame->extent()).contains(p))
 	{
 		++_outcome.missed;
 		say("a click outside the view does nothing");
@@ -1672,25 +1640,25 @@ void tutorial_player::click(const bool twice, const platform::key_state keys)
 	// A press on the view gives it the keyboard.
 	if (!app._view_has_focus) app.focus_view();
 
-	view_frame->on_mouse_move(p, false);
-	view_frame->on_mouse_left_button_down(p, keys);
-	view_frame->on_mouse_left_button_up(p, keys);
+	view_frame->on_pointer_move({.loc = p});
+	view_frame->on_pointer_down({.loc = p, .keys = keys});
+	view_frame->on_pointer_up({.loc = p, .keys = keys});
 
 	if (twice)
 	{
-		view_frame->on_mouse_left_button_double_click(p, keys);
-		view_frame->on_mouse_left_button_up(p, keys);
+		view_frame->on_double_click({.loc = p, .keys = keys});
+		view_frame->on_pointer_up({.loc = p, .keys = keys});
 	}
 
 	// The release looks again at where the system's pointer is; this one is still here.
-	view_frame->on_mouse_move(p, false);
+	view_frame->on_pointer_move({.loc = p});
 	_hovered = p;
 }
 
-bool tutorial_player::send_pointer_input(const ui::pointer_input input, const platform::pointer_button button,
+bool tutorial_player::send_pointer_input(const platform::pointer_action input, const platform::pointer_button button,
                                          const platform::key_state keys, const pointi at)
 {
-	const auto& frame = _app._app_frame;
+	const auto frame = frame_at(at);
 	return frame && ui::send_pointer(frame, input, button, at - frame->client_to_screen({}), keys);
 }
 
@@ -1699,7 +1667,8 @@ void tutorial_player::right_click(const platform::key_state keys)
 	auto& app = _app;
 	if (app._recording && _pointer_shown) app._recording->click();
 
-	if (!_pointed || !send_pointer_input(ui::pointer_input::move, platform::pointer_button::left, keys, _pointer_to))
+	if (!_pointed ||
+	    !send_pointer_input(platform::pointer_action::move, platform::pointer_button::left, keys, _pointer_to))
 	{
 		++_outcome.missed;
 		say(_pointed ? "the window took no right-click" : "a right-click with the pointer on nothing does nothing");
@@ -1707,14 +1676,14 @@ void tutorial_player::right_click(const platform::key_state keys)
 	}
 
 	// As the platform raises a context menu once the right button is let go.
-	send_pointer_input(ui::pointer_input::down, platform::pointer_button::right, keys, _pointer_to);
-	send_pointer_input(ui::pointer_input::up, platform::pointer_button::right, keys, _pointer_to);
+	send_pointer_input(platform::pointer_action::down, platform::pointer_button::right, keys, _pointer_to);
+	send_pointer_input(platform::pointer_action::up, platform::pointer_button::right, keys, _pointer_to);
 	ui::send_context_menu(app._app_frame, _pointer_to - app._app_frame->client_to_screen({}));
 }
 
 void tutorial_player::wheel(const int notches)
 {
-	const auto& frame = _app._app_frame;
+	const auto frame = _pointed ? frame_at(_pointer_to) : nullptr;
 
 	if (!_pointed || !frame ||
 	    !ui::send_wheel(frame, _pointer_to - frame->client_to_screen({}), notches * wheel_detent))
@@ -1744,7 +1713,7 @@ void tutorial_player::finish(const std::string_view outcome, const bool ok)
 	if (_dragging)
 	{
 		_dragging = false;
-		send_pointer_input(ui::pointer_input::up, platform::pointer_button::left, {}, pointer_now());
+		send_pointer_input(platform::pointer_action::up, platform::pointer_button::left, {}, pointer_now());
 	}
 
 	say(outcome);

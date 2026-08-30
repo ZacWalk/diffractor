@@ -36,7 +36,7 @@ namespace
 	constexpr double hidden_after_seconds = 2.0;
 
 	// As the data sheet names the registers $D400-$D418.
-	constexpr std::string_view register_names[sid_register_count] = {
+	constexpr std::string_view register_names[lib64::host::sid_register_count] = {
 		// clang-format off
 		"FQ1L", "FQ1H", "PW1L", "PW1H", "CTL1", "AD1", "SR1",
 		"FQ2L", "FQ2H", "PW2L", "PW2H", "CTL2", "AD2", "SR2",
@@ -46,13 +46,13 @@ namespace
 	};
 
 	constexpr int register_columns = 7;
-	constexpr int register_rows = (sid_register_count + register_columns - 1) / register_columns;
+	constexpr int register_rows = (lib64::host::sid_register_count + register_columns - 1) / register_columns;
 	// Upright, beside the voices: a column for each voice's seven registers, and the filter's four in rows below them.
 	constexpr int voice_register_count = 7;
 	constexpr int register_voice_columns = 3;
-	constexpr int register_voice_rows = voice_register_count +
-	                                    (sid_register_count - voice_register_count * 3 + register_voice_columns - 1) /
-	                                        register_voice_columns;
+	constexpr int register_voice_rows = voice_register_count + (lib64::host::sid_register_count -
+	                                                            voice_register_count * 3 + register_voice_columns - 1) /
+	                                                               register_voice_columns;
 
 	// Where register i sits in its grid, as {column, row}.
 	pointi register_cell(const int i, const bool by_voice)
@@ -83,14 +83,16 @@ namespace
 
 		platform::cursor cursor() const override { return platform::cursor::link; }
 
-		void on_mouse_left_button_down(const pointi /*loc*/, const platform::key_state /*keys*/) override
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
+			if (e.button != platform::pointer_button::left) return;
 			_pressed = true;
 		}
 
-		void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
-			if (std::exchange(_pressed, false) && _bounds.contains(loc)) _invoke();
+			if (e.button != platform::pointer_button::left) return;
+			if (std::exchange(_pressed, false) && _bounds.contains(e.loc)) _invoke();
 		}
 
 	private:
@@ -190,7 +192,7 @@ namespace
 		int attack = 0, decay = 0, sustain = 0, release = 0;
 		uint8_t envelope = 0;
 
-		voice_view(const sid_frame_state& f, const int v)
+		voice_view(const lib64::host::sid_frame_state& f, const int v)
 		{
 			const auto* const r = f.regs.data() + v * 7;
 			frequency = static_cast<uint16_t>(r[0] | (r[1] << 8));
@@ -598,9 +600,10 @@ sid_monitor_layout fit_sid_monitor(const recti bounds, const double scale, const
 	return lay_out(bounds, used_scale, detail);
 }
 
-std::array<float, sid_register_count> sid_register_activity(const sid_frame_state* frames, const size_t count)
+std::array<float, lib64::host::sid_register_count> sid_register_activity(const lib64::host::sid_frame_state* frames,
+                                                                         const size_t count)
 {
-	std::array<float, sid_register_count> result = {};
+	std::array<float, lib64::host::sid_register_count> result = {};
 	if (count < 2) return result;
 
 	// A register glows when the tune gave it a new value, and the glow fades over the frames after.
@@ -609,7 +612,7 @@ std::array<float, sid_register_count> sid_register_activity(const sid_frame_stat
 		const auto age = static_cast<float>(count - 1 - f);
 		const auto strength = std::max(0.0f, 1.0f - age / static_cast<float>(activity_frames));
 
-		for (int r = 0; r < sid_register_count; ++r)
+		for (int r = 0; r < lib64::host::sid_register_count; ++r)
 		{
 			if (frames[f].regs[r] != frames[f - 1].regs[r])
 			{
@@ -621,10 +624,11 @@ std::array<float, sid_register_count> sid_register_activity(const sid_frame_stat
 	return result;
 }
 
-sid_monitor_control::sid_monitor_control(view_state& state, display_state_ptr display) :
+sid_monitor_control::sid_monitor_control(view_state& state, display_state_ptr display, const bool other_screen) :
 	sid_monitor_control(std::move(display))
 {
 	_state = &state;
+	_other_screen = other_screen;
 }
 
 sid_monitor_control::sid_monitor_control(display_state_ptr display) :
@@ -724,6 +728,7 @@ void sid_monitor_control::dispatch_event(const view_element_event& event)
 view_controller_ptr sid_monitor_control::controller_from_location(const view_host_ptr& host, const pointi loc,
                                                                   const pointi element_offset, hit_test_context& ctx)
 {
+	if (_other_screen) return nullptr;
 	if (!_state) return view_element::controller_from_location(host, loc, element_offset, ctx);
 
 	if (_panels)
@@ -816,7 +821,7 @@ void sid_monitor_control::render(render::draw_context& dc, const pointi element_
 
 	const auto line_height = dc.text_line_height(render::font_face::code);
 	const auto logical = bounds.offset(element_offset);
-	_display->_sid_monitor_bounds = logical;
+	if (!_other_screen) _display->_sid_monitor_bounds = logical;
 	update_layout(dc);
 	const auto scale = _used_scale;
 	auto l = _drawn;
@@ -847,11 +852,11 @@ void sid_monitor_control::render(render::draw_context& dc, const pointi element_
 	const auto lh = std::max(line_height, p.px(10));
 	const auto pad = p.px(ui::panel_element::content_padding);
 	const auto& sid = _display->_sid;
-	const auto details = sid ? sid->details() : sid_tune_details{};
+	const auto details = sid ? sid->details() : lib64::host::sid_tune_details{};
 	const auto& mix = _display->_sid_mix;
 	const auto position = _display->playback_position(dc.time_now);
 
-	sid_frame_state state;
+	lib64::host::sid_frame_state state;
 	if (sid) sid->frame_at(position, state);
 
 	// A part that moves with the music has its badge, track or panel drawn here and is left to the vertex
@@ -895,7 +900,7 @@ void sid_monitor_control::render(render::draw_context& dc, const pointi element_
 		const auto x1 = r.right - pad;
 		auto y = r.top + pad;
 
-		const auto wave = sid_waveform_name(voice.control);
+		const auto wave = lib64::host::sid_waveform_name(voice.control);
 		const auto wave_w = p.text_width(wave) + p.px(12);
 		p.text(str_format(tt.sid_voice_fmt.sv(), v + 1), recti(x0, y, x1 - wave_w, y + lh), palette::text(), a);
 		p.badge(wave, recti(x1 - wave_w, y - p.px(2), x1, y + lh + p.px(2)), p.c(palette::information(), a),
@@ -958,7 +963,7 @@ void sid_monitor_control::render(render::draw_context& dc, const pointi element_
 			part.gate = recti(x0, row_top, x0 + gate_w, row_bottom);
 			p.badge("GATE", part.gate, p.c(palette::raised, a), palette::text(), a);
 
-			const auto note = sid_note_name(voice.frequency, details.clock_hz);
+			const auto note = lib64::host::sid_note_name(voice.frequency, details.clock_hz);
 			p.text(note.empty() ? std::string("-") : note,
 			       recti(part.gate.right + p.px(8), row_top, note_right, row_bottom), palette::text(), a);
 
@@ -1075,7 +1080,7 @@ void sid_monitor_control::render(render::draw_context& dc, const pointi element_
 		// their height.
 		const auto cell_h = std::max(lh * 2 + p.px(8), (r.bottom - pad - y - cell_gap * (grid_rows - 1)) / grid_rows);
 
-		for (int i = 0; i < sid_register_count; ++i)
+		for (int i = 0; i < lib64::host::sid_register_count; ++i)
 		{
 			const auto at = register_cell(i, by_voice);
 			const auto left = x0 + at.x * (cell_w + cell_gap);
@@ -1092,8 +1097,9 @@ void sid_monitor_control::render(render::draw_context& dc, const pointi element_
 	}
 
 	// The moving parts, over the backgrounds and under the text.
-	if (!_display->_sid_motion) _display->_sid_motion = std::make_shared<sid_monitor_motion>();
-	const auto& motion = _display->_sid_motion;
+	auto& slot = _other_screen ? _display->_other_sid_motion : _display->_sid_motion;
+	if (!slot) slot = std::make_shared<sid_monitor_motion>();
+	const auto& motion = slot;
 	if (!motion->_verts) motion->_verts = dc.create_vertices();
 	motion->place(parts, sid, mix, dc.colors.alpha, position, state, dc.time_now);
 	if (motion->_verts) dc.draw_vertices(motion->_verts);
@@ -1104,9 +1110,9 @@ void sid_monitor_control::render(render::draw_context& dc, const pointi element_
 	}
 }
 
-void sid_monitor_motion::place(const parts& p, std::shared_ptr<sid_tune_render> sid, const sid_voice_mix& mix,
-                               const float alpha, const double position, const sid_frame_state& text_state,
-                               const double time_now)
+void sid_monitor_motion::place(const parts& p, std::shared_ptr<lib64::host::sid_tune_render> sid,
+                               const lib64::host::sid_voice_mix& mix, const float alpha, const double position,
+                               const lib64::host::sid_frame_state& text_state, const double time_now)
 {
 	_parts = p;
 	_sid = std::move(sid);
@@ -1119,7 +1125,7 @@ void sid_monitor_motion::place(const parts& p, std::shared_ptr<sid_tune_render> 
 	if (_verts) _verts->update_rects(rects);
 }
 
-render_valid sid_monitor_motion::update(const std::shared_ptr<sid_tune_render>& sid, const double position,
+render_valid sid_monitor_motion::update(const std::shared_ptr<lib64::host::sid_tune_render>& sid, const double position,
                                         const double time_now)
 {
 	if (!_verts || time_now - _text_time > hidden_after_seconds) return render_valid::valid;
@@ -1138,7 +1144,7 @@ render_valid sid_monitor_motion::update(const std::shared_ptr<sid_tune_render>& 
 
 	if (time_now - _text_time >= text_refresh_seconds)
 	{
-		sid_frame_state now;
+		lib64::host::sid_frame_state now;
 
 		if (_sid->frame_at(position, now) && (now.regs != _text_state.regs || now.envelope != _text_state.envelope))
 		{
@@ -1155,9 +1161,9 @@ const std::vector<render::vertex_rect>& sid_monitor_motion::build(const double p
 	_rects.clear();
 	if (!_sid) return _rects;
 
-	sid_frame_state frames[activity_frames + 1];
+	lib64::host::sid_frame_state frames[activity_frames + 1];
 	const auto frame_count = _sid->frames_before(position, frames, std::size(frames));
-	const auto state = frame_count ? frames[frame_count - 1] : sid_frame_state{};
+	const auto state = frame_count ? frames[frame_count - 1] : lib64::host::sid_frame_state{};
 	const auto colour = [this](const core::color32 rgb, const float a = 1.0f)
 	{
 		return core::color(rgb, _alpha * a);

@@ -18,12 +18,16 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    # The x64 legs keep their names; the legs on Arm's runner add arm64, and there FFmpeg's configure
+    # chooses its aarch64 assembly and nasm goes unused.
+    name: build (${{ matrix.config }}${{ matrix.os == 'ubuntu-24.04-arm' && ', arm64' || '' }})
+    runs-on: ${{ matrix.os }}
 
     strategy:
       fail-fast: false
       matrix:
         config: [ Debug, Release ]
+        os: [ ubuntu-24.04, ubuntu-24.04-arm ]
 
     steps:
     - uses: actions/checkout@v4
@@ -33,7 +37,10 @@ jobs:
     # The vendored build is the default (DIFFRACTOR_PREFER_SYSTEM is OFF), so these are the
     # toolchain rather than the dependencies. FFmpeg is driven by its own configure and make.
     # libdesktop-render's window layer sets text with Pango and drives X11 and Wayland through SDL3,
-    # which it builds from its pin, so it needs their development packages.
+    # which it builds from its pin, so it needs their development packages. libdesktop-platform's
+    # web client is the system's libcurl and its JPEG decoder the system's libjpeg-turbo; SDL3 builds
+    # its PulseAudio, ALSA and PipeWire audio backends only where their development packages are
+    # installed; and a phone or camera is reached over MTP through libmtp, which speaks USB through libusb.
     - name: Install toolchain
       run: |
         sudo apt-get update
@@ -41,28 +48,32 @@ jobs:
           libpango1.0-dev libfontconfig-dev libfreetype-dev \
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
           libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libgl-dev libgles-dev libdrm-dev \
-          libgbm-dev libdecor-0-dev libdbus-1-dev libudev-dev
+          libgbm-dev libdecor-0-dev libdbus-1-dev libudev-dev \
+          libcurl4-openssl-dev libjpeg-dev libpulse-dev libasound2-dev libpipewire-0.3-dev libmtp-dev \
+          libusb-1.0-0-dev
 
     # FFmpeg and the 25 vendored CMake modules are most of the build time and change rarely.
     # CCACHE_DIR is set rather than assumed: ccache 4.x defaults to ~/.cache/ccache, not ~/.ccache,
-    # so caching the older path would silently cache nothing.
+    # so caching the older path would silently cache nothing. An ARM64 leg's key names its
+    # architecture, so neither architecture restores the other's objects.
     - name: Cache compiler output
       uses: actions/cache@v4
       with:
         path: ~/.cache/ccache
-        key: ccache-${{ runner.os }}-${{ matrix.config }}-${{ github.sha }}
+        key: ccache-${{ runner.os }}${{ runner.arch == 'ARM64' && '-ARM64' || '' }}-${{ matrix.config }}-${{ github.sha }}
         restore-keys: |
-          ccache-${{ runner.os }}-${{ matrix.config }}-
+          ccache-${{ runner.os }}${{ runner.arch == 'ARM64' && '-ARM64' || '' }}-${{ matrix.config }}-
 
-    # bash ./dd rather than ./dd: the launcher is checked in from Windows and carries no
-    # executable bit. It prefers pwsh and falls back to tools/dd.py, which is what runs here.
+    # tools/dd.py rather than dd: dd runs on x64 hosts alone, and builds only targets that declare the
+    # host, where Diffractor's one target is a Windows GUI. tools/dd.py builds and tests Linux on both
+    # architectures, as on a developer's machine.
     - name: Build
-      run: bash ./dd build --config ${{ matrix.config }}
+      run: python3 tools/dd.py build --config ${{ matrix.config }}
 
     # The whole suite, not a subset: docs/linux.md records that Linux runs the six tests guarded
     # by #ifndef _DEBUG in both configurations, because _DEBUG is an MSVC macro.
     - name: Run tests
-      run: bash ./dd test
+      run: python3 tools/dd.py test
 
     # FFmpeg is configured twice and nothing else notices when the two answers drift. It only
     # needs one configuration, since the comparison is against the checked-in Windows config.

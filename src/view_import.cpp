@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -44,20 +44,6 @@
 #include "app_commands.h"
 #include "app_util.h"
 #include "ui_dialog.h"
-
-static import_options make_import_options()
-{
-	import_options result;
-	result.source_filter = setting.import.source_filter;
-	result.dest_folder = core::folder_path(setting.import.destination_path);
-	result.dest_structure = setting.import.dest_folder_structure.empty() ? default_custom_folder_structure
-	                                                                     : setting.import.dest_folder_structure;
-	result.is_move = setting.import.is_move;
-	result.collision = setting.import.collision;
-	result.set_created_date = setting.import.set_created_date;
-	result.rename_different_attributes = setting.import.rename_different_attributes;
-	return result;
-}
 
 void import_view::invalidate_analysis()
 {
@@ -157,6 +143,7 @@ void import_view::populate_controls(const view_controls_host_ptr& result, const 
 		                                                 radio_group_scope);
 		// A phone keeps its pictures: Import copies from one, whatever Move says.
 		if (!src.device.id.empty()) check->child(std::make_shared<text_element>(tt.import_device_copies));
+		if (!src.device.unavailable.empty()) check->child(std::make_shared<text_element>(src.device.unavailable));
 		controls.emplace_back(check);
 		is_first_source = false;
 		++source_index;
@@ -230,7 +217,6 @@ void import_view::update_rows(const import_analysis_result& analysis_result, con
 	int imports = 0;
 	int exists = 0;
 	int already_imported = 0;
-	int collisions = 0;
 	// Rows are built in the order import_copy consumes the same analysis, so the count of importing
 	// rows so far is the work index the run will report.
 	int work_index = 0;
@@ -242,8 +228,6 @@ void import_view::update_rows(const import_analysis_result& analysis_result, con
 			auto row = std::make_shared<row_element>(*this);
 			row->_text[1] = i.source.pack();
 			row->_text[3] = i.destination.pack();
-
-			if (i.already_exists) collisions += 1;
 
 			// The Action column sorts by what each row does - imports, then what exists, then what was imported
 			// before - rather than by how the action reads.
@@ -311,7 +295,8 @@ void import_view::update_rows(const import_analysis_result& analysis_result, con
 	                      already_imported + _left_on_device, tt.previously_imported);
 
 	// State the named policy that resolved the destination collisions rather than leaving it implicit.
-	// Block Run and Skip report every collision, because that is what they answer. Replace and
+	// Block Run and Skip report every collision, because that is what they answer - the count Block Run
+	// refuses on, so the line never asks for another policy where Run can go ahead. Replace and
 	// Auto-rename report only the rows the plan will write, so the count matches what the run does and
 	// what the confirmation about to follow it states.
 	const auto collision_summary = format_collision_summary(options.collision,
@@ -319,7 +304,8 @@ void import_view::update_rows(const import_analysis_result& analysis_result, con
 	                                                                options.collision == collision_policy::auto_rename
 	                                                            ? static_cast<int>(
 																	  count_import_colliding_writes(analysis_result))
-	                                                            : collisions);
+	                                                            : static_cast<int>(
+																	  count_import_collisions(analysis_result)));
 
 	if (!collision_summary.empty())
 	{
@@ -438,7 +424,8 @@ void import_view::run()
 				set_margin(std::make_shared<ui::title_control2>(confirm->_frame, icon_index::import, tt.command_import,
 			                                                    format_collision_summary(collision_policy::replace,
 			                                                                             replace_count))));
-			controls.emplace_back(set_margin(std::make_shared<text_element>(tt.import_replace_warning)));
+			controls.emplace_back(set_margin(std::make_shared<text_element>(
+				wastebasket_text(tt.import_replace_warning, tt.import_replace_warning_trash))));
 			controls.emplace_back(std::make_shared<divider_element>());
 			controls.emplace_back(std::make_shared<ui::ok_cancel_control>(confirm->_frame, tt.collision_replace));
 			if (confirm->show_modal(controls) != ui::close_result::ok) return;
@@ -604,7 +591,10 @@ void import_view::analyze()
 					{
 						if (files.empty())
 						{
-							fail(str_format(tt.import_device_empty_fmt.sv(), name));
+							// A device that would not open lists nothing; say why rather than that it is empty.
+							fail(device->unavailable.empty()
+							         ? str_format(tt.import_device_empty_fmt.sv(), name)
+							         : str_format(tt.import_device_unavailable_fmt.sv(), name, device->unavailable));
 							return;
 						}
 

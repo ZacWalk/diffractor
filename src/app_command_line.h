@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include "libdesktop/ui/agent.h"
+
 struct command_line_t
 {
 	core::file_path selection;
@@ -24,14 +26,10 @@ struct command_line_t
 	std::string test_temp_folder;
 	bool validate_po = false;
 
-	// -mcp: serve tools to an agent on stdin and stdout (app_mcp.h); -mcp-ui: where its window is, and -mcp-allow:
-	// what beyond reading it may do. docs/agents.md owns the session.
-	bool agent = false;
-	std::string agent_ui;
-	std::string agent_allow;
-	// -tool:<name> key=value...: one tool, called once without a session, its result printed as JSON.
-	std::string tool;
-	std::vector<std::string> tool_arguments;
+	// -mcp: serve tools to an agent on stdin and stdout, -mcp-ui: where its window is, -mcp-allow: what beyond reading
+	// it may do, and -tool:<name> key=value...: one tool, called once without a session, its result printed as JSON.
+	// docs/agents.md owns the session.
+	ui::agent_command_line agent;
 
 	// Keeps settings, the index and the map's tiles in this folder instead of the user's (-profile:<folder>).
 	std::string profile_folder;

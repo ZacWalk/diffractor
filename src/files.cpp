@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -30,7 +30,8 @@
 #include "libfiles/scan.h"
 #include "libfiles/write.h"
 
-#include "machine.h"
+#include "lib64/listing.h"
+#include "lib64/sid.h"
 
 #define LIBARCHIVE_STATIC
 #include <archive.h>
@@ -330,18 +331,18 @@ static void build_file_types()
 		{file_group::video, "isma", {}, {}},
 		{file_group::video, "ismv", {}, {}},
 		{file_group::audio, "it", {}, {}},
-		{file_group::video, "ivf", "Indeo Video Technology", {}},
+		{file_group::video, "ivf", "On2 IVF video", {}},
 		{file_group::video, "ivr", {}, {}},
 		{file_group::audio, "j2b", {}, {}},
 		{file_group::photo, "j2c", {}, {}},
 		{file_group::photo, "j2k", {}, {}},
 		{file_group::photo, "jif", {}, {}},
 		{file_group::video, "jls", {}, {}},
-		{file_group::photo, "jp2", "JPEG2000", {}},
+		{file_group::photo, "jp2", "JPEG 2000", {}},
 		still_file_type(libfiles::image_format::jpeg),
 		// Its metadata goes to a sidecar: nothing Diffractor uses writes a JPEG 2000 packet, and its own
 		// scan would not read one back.
-		{file_group::photo, "jpx", "Jpeg 2000", file_traits::edit},
+		{file_group::photo, "jpx", "JPEG 2000", file_traits::edit},
 		still_file_type(libfiles::image_format::jxl),
 		{file_group::video, "jss", {}, {}},
 		{file_group::photo, "koa", {}, {}},
@@ -368,7 +369,7 @@ static void build_file_types()
 		{file_group::video, "mjpeg", {}, {}},
 		{file_group::video, "mjpg", {}, {}},
 		{file_group::video, "mk3d", {}, {}},
-		{file_group::audio, "mka", {}, {}},
+		{file_group::audio, "mka", "Matroska audio", {}},
 		{file_group::video, "mks", {}, {}},
 		{file_group::video, "mkv", "Matroska video", {}},
 		{file_group::video, "mlp", {}, {}},
@@ -381,7 +382,8 @@ static void build_file_types()
 		{file_group::photo, "mos", "Leaf raw", file_traits::raw | file_traits::edit},
 		{file_group::audio, "mp3", "MPEG Layer 3",
 	     file_traits::embedded_xmp | file_traits::edit | file_traits::thumbnail | file_traits::in_place_metadata},
-		{file_group::video, "mov", {}, file_traits::embedded_xmp | file_traits::edit | file_traits::in_place_metadata},
+		{file_group::video, "mov", "QuickTime movie",
+	     file_traits::embedded_xmp | file_traits::edit | file_traits::in_place_metadata},
 		{file_group::video, "mp4,mp4a,mp4v,m4v,m4b,f4v,3g2,3gp2,3gp,3gpp,crm", "MPEG-4",
 	     file_traits::embedded_xmp | file_traits::edit | file_traits::in_place_metadata},
 		{file_group::video, "crm", "Canon Cinema RAW Light",
@@ -415,9 +417,9 @@ static void build_file_types()
 		{file_group::video, "nut", {}, {}},
 		{file_group::video, "obu", "AV1 video stream", {}},
 		{file_group::audio, "oga", "Ogg audio", {}},
-		{file_group::audio, "ogg", "container, multimedia", {}},
+		{file_group::audio, "ogg", "Ogg audio", {}},
 		{file_group::video, "ogm", {}, {}},
-		{file_group::video, "ogv", {}, {}},
+		{file_group::video, "ogv", "Ogg video", {}},
 		{file_group::video, "ogx", {}, {}},
 		{file_group::audio, "okt", {}, {}},
 		{file_group::video, "oma", {}, {}},
@@ -445,7 +447,7 @@ static void build_file_types()
 		{file_group::photo, "ppm", "Portable Pixmap", {}},
 		still_file_type(libfiles::image_format::psd),
 		{file_group::audio, "psm", {}, {}},
-		{file_group::video, "psp", "Paint Shop Pro image", {}},
+		{file_group::video, "psp", "Sony PSP video", {}},
 		{file_group::audio, "pt36", {}, {}},
 		{file_group::audio, "ptm", {}, {}},
 		{file_group::video, "pvf", {}, {}},
@@ -459,7 +461,7 @@ static void build_file_types()
 		{file_group::video, "rcv", {}, {}},
 		{file_group::video, "rmd,r3d", "RED", {}},
 		{file_group::video, "rgb", "Silicon Graphics Image", {}},
-		{file_group::video, "rm", "RealAudio (RA, RM)", {}},
+		{file_group::video, "rm", "RealMedia", {}},
 		{file_group::video, "roq", "Quake 3 video", {}},
 		{file_group::video, "rsd", {}, {}},
 		{file_group::video, "rso", {}, {}},
@@ -552,29 +554,29 @@ static void build_file_types()
 		{file_group::video, "yuv", "Raw YUV video format", {}},
 		{file_group::video, "yuv10", {}, {}},
 
-		{file_group::archive, "zip", {}, {file_traits::archive}},
-		{file_group::archive, "rar", {}, {file_traits::archive}},
-		{file_group::archive, "7z", {}, {file_traits::archive}},
-		{file_group::archive, "gz", {}, {file_traits::archive}},
-		{file_group::archive, "tgz", {}, {file_traits::archive}},
-		{file_group::archive, "cpio", {}, {file_traits::archive}},
-		{file_group::archive, "iso", {}, {file_traits::archive}},
-		{file_group::archive, "cab", {}, {file_traits::archive}},
-		{file_group::archive, "pax", {}, {file_traits::archive}},
-		{file_group::archive, "lzip", {}, {file_traits::archive}},
+		{file_group::archive, "zip", "ZIP archive", {file_traits::archive}},
+		{file_group::archive, "rar", "RAR archive", {file_traits::archive}},
+		{file_group::archive, "7z", "7-Zip archive", {file_traits::archive}},
+		{file_group::archive, "gz", "gzip-compressed tar archive", {file_traits::archive}},
+		{file_group::archive, "tgz", "gzip-compressed tar archive", {file_traits::archive}},
+		{file_group::archive, "cpio", "cpio archive", {file_traits::archive}},
+		{file_group::archive, "iso", "ISO 9660 disc image", {file_traits::archive}},
+		{file_group::archive, "cab", "Microsoft Cabinet", {file_traits::archive}},
+		{file_group::archive, "pax", "POSIX pax archive", {file_traits::archive}},
+		{file_group::archive, "lzip", "lzip-compressed tar archive", {file_traits::archive}},
 		{file_group::archive, "lza", {}, {file_traits::archive}},
-		{file_group::archive, "bzip2,bz2", {}, {file_traits::archive}},
-		{file_group::archive, "tar", {}, {file_traits::archive}},
-		{file_group::archive, "lha", {}, {file_traits::archive}},
-		{file_group::archive, "a,ar", {}, {file_traits::archive}},
+		{file_group::archive, "bzip2,bz2", "bzip2-compressed tar archive", {file_traits::archive}},
+		{file_group::archive, "tar", "Tape archive (tar)", {file_traits::archive}},
+		{file_group::archive, "lha", "LHA archive", {file_traits::archive}},
+		{file_group::archive, "a,ar", "Unix ar archive", {file_traits::archive}},
 
-		{file_group::commodore, "d64", {}, {file_traits::disk_image | file_traits::commodore}},
-		{file_group::commodore, "d71", {}, {file_traits::disk_image | file_traits::commodore}},
-		{file_group::commodore, "d81", {}, {file_traits::disk_image | file_traits::commodore}},
-		{file_group::commodore, "t64", {}, {file_traits::commodore}},
-		{file_group::commodore, "crt", {}, {file_traits::commodore}},
-		{file_group::commodore, "prg", {}, {file_traits::commodore}},
-		{file_group::commodore, "p00", {}, {file_traits::commodore}},
+		{file_group::commodore, "d64", "Commodore 1541 disk", {file_traits::disk_image | file_traits::commodore}},
+		{file_group::commodore, "d71", "Commodore 1571 disk", {file_traits::disk_image | file_traits::commodore}},
+		{file_group::commodore, "d81", "Commodore 1581 disk", {file_traits::disk_image | file_traits::commodore}},
+		{file_group::commodore, "t64", "Commodore 64 tape archive", {file_traits::commodore}},
+		{file_group::commodore, "crt", "Commodore 64 cartridge", {file_traits::commodore}},
+		{file_group::commodore, "prg", "Commodore 64 program", {file_traits::commodore}},
+		{file_group::commodore, "p00", "Commodore 64 program saved by PC64", {file_traits::commodore}},
 	};
 
 	int next_id = 0;
@@ -1053,7 +1055,7 @@ namespace
 		std::vector<uint8_t> png() const override
 		{
 			const auto s = _loaded.to_surface();
-			const auto view = is_valid(s) ? libfiles_view(*s) : std::nullopt;
+			auto view = is_valid(s) ? libfiles_view(*s) : std::nullopt;
 
 			if (!view)
 			{
@@ -1061,9 +1063,11 @@ namespace
 				throw std::invalid_argument("Invalid clipboard image");
 			}
 
-			auto encoded = libfiles::encode_png(*view, 1, {});
-			for (const auto& note : encoded.notes) core::log_once("libpng", note);
-			return std::move(encoded.data);
+			view->orientation = static_cast<uint16_t>(core::orientation::top_left);
+			auto encoded = libfiles::encode_png(*view, {});
+			if (!encoded) throw std::runtime_error(std::string(encoded.message()));
+			for (const auto& note : encoded->notes) core::log_once("libpng", note);
+			return std::move(encoded->data);
 		}
 	};
 }
@@ -1144,39 +1148,6 @@ namespace
 		return core::icmp(ext, "ts") == 0 || core::icmp(ext, "m2t") == 0 || core::icmp(ext, "m2ts") == 0 ||
 		       core::icmp(ext, "mts") == 0;
 	}
-
-	// A transport stream is a run of fixed-size packets, each opening with the 0x47 sync byte: 188
-	// bytes broadcast, 192 with the M2TS/AVCHD arrival timestamp, 204 with Reed-Solomon parity. The
-	// run is found rather than assumed to start at zero, because a partial capture or a PVR dump can
-	// begin mid-packet or behind a prefix. Requiring four aligned packet starts is what separates a
-	// stream from a TypeScript file that happens to contain 'G'.
-	bool is_mpeg_transport_stream(const core::cspan header)
-	{
-		constexpr size_t packet_sizes[] = {188, 192, 204};
-		constexpr size_t max_packet_size = 204;
-		constexpr size_t required_packets = 4;
-		constexpr uint8_t sync_byte = 0x47;
-
-		for (auto start = size_t{0}; start < max_packet_size; ++start)
-		{
-			for (const auto packet_size : packet_sizes)
-			{
-				// Anything shorter cannot show the run, and is far too short to be a stream anyway.
-				if (start + (required_packets - 1) * packet_size >= header.size) continue;
-
-				auto matched = true;
-
-				for (auto i = size_t{0}; i < required_packets && matched; ++i)
-				{
-					matched = header.data[start + i * packet_size] == sync_byte;
-				}
-
-				if (matched) return true;
-			}
-		}
-
-		return false;
-	}
 }
 
 bool files::has_media_header_rule(const std::string_view extension)
@@ -1186,9 +1157,11 @@ bool files::has_media_header_rule(const std::string_view extension)
 
 bool files::media_header_matches(const std::string_view extension, const core::cspan header)
 {
+	// libfiles knows a transport stream by its packets' sync bytes, 188, 192 or 204 bytes apart, from a capture that
+	// began mid-packet too, and a TypeScript file that opens with 'G' by their absence.
 	if (is_transport_stream_extension(extension))
 	{
-		return is_mpeg_transport_stream(header);
+		return libfiles::identify({header.data, header.size}) == libfiles::file_type::mpeg_ts;
 	}
 
 	return true;
@@ -1349,6 +1322,17 @@ bool files::can_save_extension(const std::string_view ext)
 	return save_extensions.contains(ext);
 }
 
+std::vector<platform::file_dialog_filter> files::picture_save_filters()
+{
+	return {
+		{std::string(tt.jpeg_best), "*.jpg;*.jpe;*.jpeg"},
+		{std::string(tt.png_best), "*.png"},
+		{std::string(tt.webp_best), "*.webp"},
+		{std::string(tt.jxl_best), "*.jxl"},
+		{std::string(tt.avif_best), "*.avif"},
+	};
+}
+
 bool files::can_turn(const core::file_path path)
 {
 	if (can_save(path) && file_type_from_name(path)->can_edit_photo()) return true;
@@ -1389,31 +1373,31 @@ files::~files()
 	_scaler.reset();
 }
 
-core::const_image_ptr files::surface_to_image(const core::const_surface_ptr& surface_in,
-                                              const libfiles::metadata_blocks& metadata,
-                                              const file_encode_params& params, const core::image_format format)
+df::const_image_ptr files::surface_to_image(const core::const_surface_ptr& surface_in,
+                                            const libfiles::metadata_blocks& metadata, const file_encode_params& params,
+                                            const df::image_format format)
 {
-	core::const_image_ptr result;
+	df::const_image_ptr result;
 
 	// save_png and the jpeg encoder both walk the surface as four-byte pixels, so a planar one would
 	// be written out as its luma plane read as BGRX - grey and tiled rather than a visible failure.
 	if (is_valid(surface_in) && core::is_packed(surface_in->format()))
 	{
-		const auto has_alpha = surface_in->format() == core::texture_format::ARGB;
+		const auto has_alpha = surface_in->format() == core::pixel_format::bgra8;
 
-		if (format == core::image_format::PNG || (format == core::image_format::Unknown && has_alpha))
+		if (format == df::image_format::PNG || (format == df::image_format::Unknown && has_alpha))
 		{
 			result = save_png(surface_in, metadata);
 		}
-		else if (format == core::image_format::WEBP)
+		else if (format == df::image_format::WEBP)
 		{
 			result = save_webp(surface_in, metadata, params);
 		}
-		else if (format == core::image_format::JXL)
+		else if (format == df::image_format::JXL)
 		{
 			result = save_jxl(surface_in, metadata, params);
 		}
-		else if (format == core::image_format::AVIF)
+		else if (format == df::image_format::AVIF)
 		{
 			result = save_avif(surface_in, metadata, params);
 		}
@@ -1429,7 +1413,7 @@ core::const_image_ptr files::surface_to_image(const core::const_surface_ptr& sur
 // Thumbnails are a rebuildable cache, so the format is chosen for bytes rather than fidelity. A
 // lossy WebP is materially smaller than the JPEG or PNG it replaces at the same measured quality,
 // and libwebp drops the alpha plane itself for a surface that turns out to be opaque.
-core::const_image_ptr files::surface_to_thumbnail(const core::const_surface_ptr& surface_in)
+df::const_image_ptr files::surface_to_thumbnail(const core::const_surface_ptr& surface_in)
 {
 	if (!is_valid(surface_in)) return {};
 
@@ -1439,7 +1423,7 @@ core::const_image_ptr files::surface_to_thumbnail(const core::const_surface_ptr&
 	params.webp_lossy_alpha = true;
 	params.webp_fast = true;
 
-	core::const_image_ptr result = save_webp(surface_in, {}, params);
+	df::const_image_ptr result = save_webp(surface_in, {}, params);
 
 	// The fallbacks below encode packed pixels only, so a planar surface the WebP encoder would not
 	// take - a video frame carrying a rec709 matrix, say - is converted rather than dropped.
@@ -1450,7 +1434,7 @@ core::const_image_ptr files::surface_to_thumbnail(const core::const_surface_ptr&
 		if (scaler().convert_yuv_surface(*surface_in, packed) && core::is_valid(packed))
 		{
 			result = save_webp(packed, {}, params);
-			if (!is_valid(result)) result = surface_to_image(packed, {}, params, core::image_format::Unknown);
+			if (!is_valid(result)) result = surface_to_image(packed, {}, params, df::image_format::Unknown);
 		}
 
 		return result;
@@ -1459,7 +1443,7 @@ core::const_image_ptr files::surface_to_thumbnail(const core::const_surface_ptr&
 	// save_webp accepts packed pixels and the NV12 planes VP8 encodes natively, so anything else
 	// falls back to what the thumbnail store held before WebP: PNG when the surface carries alpha,
 	// JPEG otherwise.
-	if (!is_valid(result)) result = surface_to_image(surface_in, {}, params, core::image_format::Unknown);
+	if (!is_valid(result)) result = surface_to_image(surface_in, {}, params, df::image_format::Unknown);
 
 	return result;
 }
@@ -1487,7 +1471,7 @@ template <typename Ptr> Ptr files::fit_within_impl(Ptr surface_in, const sizei c
 
 		// NV12 carries one chroma pair per 2x2 luma block, so a fitted extent has to be even for the
 		// planar reduction to take it. Rounding down keeps it inside the ceiling.
-		if (surface_in->format() == core::texture_format::NV12)
+		if (surface_in->format() == core::pixel_format::nv12)
 		{
 			fitted = {std::max(2, fitted.cx & ~1), std::max(2, fitted.cy & ~1)};
 		}
@@ -1524,8 +1508,8 @@ core::const_surface_ptr files::fit_within(core::const_surface_ptr surface_in, co
 	return fit_within_impl(std::move(surface_in), ceiling);
 }
 
-core::pixel_difference_result files::pixel_difference(const core::const_image_ptr& expected,
-                                                      const core::const_image_ptr& actual)
+core::pixel_difference_result files::pixel_difference(const df::const_image_ptr& expected,
+                                                      const df::const_image_ptr& actual)
 {
 	if (!is_empty(expected) || !is_empty(actual))
 	{
@@ -1591,10 +1575,10 @@ namespace
 			if (frame.format == libfiles::pixel_format::nv12)
 			{
 				// JPEG/JFIF is full-range BT.601, which the shader applies through rec601_full.
-				if (!s->alloc(dimensions, core::texture_format::NV12, orientation)) return {};
+				if (!s->alloc(dimensions, core::pixel_format::nv12, orientation)) return {};
 				s->color_space(color_space::rec601_full);
 			}
-			else if (!s->alloc(dimensions, core::texture_format::RGB, orientation))
+			else if (!s->alloc(dimensions, core::pixel_format::bgrx8, orientation))
 			{
 				return {};
 			}
@@ -1661,14 +1645,14 @@ int64_t files::estimate_decode_bytes(const sizei source_dimensions, const int by
 	return static_cast<int64_t>(source_dimensions.cx) * source_dimensions.cy * bytes_per_pixel;
 }
 
-int64_t files::estimate_decode_bytes(const core::const_image_ptr& image, const sizei scale_hint)
+int64_t files::estimate_decode_bytes(const df::const_image_ptr& image, const sizei scale_hint)
 {
 	if (!is_valid(image)) return 0;
 
 	const auto dims = image->dimensions();
 	auto pixels = static_cast<int64_t>(dims.cx) * dims.cy;
 
-	if (image->format() == core::image_format::JPEG)
+	if (image->format() == df::image_format::JPEG)
 	{
 		// Mirrors what image_to_surface hands libjpeg, so the estimate tracks the real allocation.
 		const auto factor = core::calc_scale_down_factor(dims, scale_hint);
@@ -1683,7 +1667,7 @@ bool files::exceeds_decode_budget(const sizei source_dimensions, const int bytes
 	return estimate_decode_bytes(source_dimensions, bytes_per_pixel) > render::max_decode_bytes;
 }
 
-bool files::exceeds_decode_budget(const core::const_image_ptr& image, const sizei scale_hint)
+bool files::exceeds_decode_budget(const df::const_image_ptr& image, const sizei scale_hint)
 {
 	return estimate_decode_bytes(image, scale_hint) > render::max_decode_bytes;
 }
@@ -1706,7 +1690,7 @@ bool reject_over_budget_source(load_diagnostic* const diagnostic, const sizei so
 	return true;
 }
 
-core::surface_ptr files::image_to_surface(const core::const_image_ptr& image, const sizei target_extent,
+core::surface_ptr files::image_to_surface(const df::const_image_ptr& image, const sizei target_extent,
                                           const bool can_use_yuv, const core::cancel_token& token,
                                           const decode_intent intent)
 {
@@ -1734,7 +1718,7 @@ core::surface_ptr files::image_to_surface(const core::const_image_ptr& image, co
 		{
 			const auto format = image->format();
 
-			if (format == core::image_format::JPEG)
+			if (format == df::image_format::JPEG)
 			{
 				bool is_yuv = false;
 				auto decoded = decode_jpeg(image->data(), target_extent, can_use_yuv, image->orientation(), is_yuv,
@@ -1748,7 +1732,7 @@ core::surface_ptr files::image_to_surface(const core::const_image_ptr& image, co
 					                     : fit_within(std::move(decoded), target_extent);
 				}
 			}
-			else if (format == core::image_format::PNG)
+			else if (format == df::image_format::PNG)
 			{
 				try
 				{
@@ -1768,7 +1752,7 @@ core::surface_ptr files::image_to_surface(const core::const_image_ptr& image, co
 					core::log(__FUNCTION__, e.what());
 				}
 			}
-			else if (format == core::image_format::WEBP)
+			else if (format == df::image_format::WEBP)
 			{
 				try
 				{
@@ -1784,7 +1768,7 @@ core::surface_ptr files::image_to_surface(const core::const_image_ptr& image, co
 					core::log(__FUNCTION__, e.what());
 				}
 			}
-			else if (format == core::image_format::JXL)
+			else if (format == df::image_format::JXL)
 			{
 				mem_read_stream stream(image->data());
 				auto loaded = load_jxl(stream);
@@ -1794,7 +1778,7 @@ core::surface_ptr files::image_to_surface(const core::const_image_ptr& image, co
 					surface_result = fit_within(std::move(loaded), target_extent);
 				}
 			}
-			else if (format == core::image_format::AVIF)
+			else if (format == df::image_format::AVIF)
 			{
 				mem_read_stream stream(image->data());
 				auto loaded = load_heif(stream, nullptr, nullptr, intent != decode_intent::edit);
@@ -1820,6 +1804,20 @@ core::surface_ptr files::image_to_surface(const core::cspan image_buffer_in, con
 	return decode_still(image_buffer_in, still_decode_request{target_extent, can_use_yuv, intent});
 }
 
+// The colours a still's ICC profile describes, shown as sRGB's, in place: what a decoder that knows no profile - ffmpeg,
+// for a TIFF - gives is mapped here, as libfiles maps the stills it decodes itself. A profile libfiles cannot apply
+// leaves the pixels as they were.
+static void show_profile_as_srgb(const std::span<const uint8_t> file, core::surface& pixels)
+{
+	libfiles::reader profile_reader(file);
+	const auto icc = libfiles::scan(profile_reader).metadata.icc;
+	if (!libfiles::icc_maps_to_srgb(icc)) return;
+	if (const auto view = libfiles_view(pixels))
+	{
+		(void)libfiles::map_icc_to_srgb(*view, icc, {pixels.pixels(), pixels.stride()});
+	}
+}
+
 core::surface_ptr files::decode_still(const core::cspan image_buffer_in, const still_decode_request& request)
 {
 	core::surface_ptr surface_result;
@@ -1840,6 +1838,11 @@ core::surface_ptr files::decode_still(const core::cspan image_buffer_in, const s
 				// Everything without a decoder of its own - GIF, BMP, TIFF, TGA, SGI, the portable
 				// pixmaps, DPX - reaches ffmpeg, which carries all of them on every platform.
 				surface_result = av_decode_still(image_buffer_in, request.target_extent);
+
+				if (is_valid(surface_result) && request.intent != decode_intent::edit)
+				{
+					show_profile_as_srgb({image_buffer_in.data, image_buffer_in.size}, *surface_result);
+				}
 			}
 		}
 	}
@@ -1876,11 +1879,11 @@ static bool build_phash_gray(const core::const_surface_ptr& surface, std::array<
 		return false;
 	}
 
-	// RGB and ARGB are both four bytes a pixel; the planar YUV formats are not laid out this way and
+	// bgrx8 and bgra8 are both four bytes a pixel; the planar YUV formats are not laid out this way and
 	// are never what a still decodes to here.
 	const auto format = surface->format();
 
-	if (format != core::texture_format::RGB && format != core::texture_format::ARGB)
+	if (format != core::pixel_format::bgrx8 && format != core::pixel_format::bgra8)
 	{
 		return false;
 	}
@@ -2062,33 +2065,6 @@ bool file_read_stream::open(const core::file_path path)
 	return open(open_file(path, platform::file_open_mode::sequential_scan));
 }
 
-uint64_t platform_file_stream::size()
-{
-	return _f->size();
-}
-
-size_t platform_file_stream::read(const uint64_t offset, void* data, const size_t size)
-{
-	if (_f->seek(offset, platform::file::whence::begin) != offset) return 0;
-	return static_cast<size_t>(_f->read(static_cast<uint8_t*>(data), size));
-}
-
-bool platform_file_stream::write(const uint64_t offset, const void* data, const size_t size)
-{
-	if (_f->seek(offset, platform::file::whence::begin) != offset) return false;
-	return _f->write(static_cast<const uint8_t*>(data), size) == size;
-}
-
-bool platform_file_stream::resize(const uint64_t size)
-{
-	return _f->trunc(size);
-}
-
-bool platform_file_stream::flush()
-{
-	return _f->flush();
-}
-
 bool file_read_stream::open(platform::file_ptr h)
 {
 	_loaded_start_pos = 0;
@@ -2175,7 +2151,7 @@ core::blob file_read_stream::read_all()
 bool files::save(const core::file_path path, const file_load_result& loaded)
 {
 	const auto save_format = extension_to_format(path.extension());
-	core::const_image_ptr saved;
+	df::const_image_ptr saved;
 
 	if (is_valid(loaded.i) && loaded.i->format() == save_format)
 	{
@@ -2201,7 +2177,7 @@ bool files::save(const core::file_path path, const file_load_result& loaded)
 // embedded in it is.
 constexpr uint64_t max_folder_art_bytes = 16ull * 1024ull * 1024ull;
 
-static core::image_ptr read_folder_art_file(const core::file_path path)
+static df::image_ptr read_folder_art_file(const core::file_path path)
 {
 	if (!platform::exists(path)) return nullptr;
 
@@ -2223,12 +2199,12 @@ static core::image_ptr read_folder_art_file(const core::file_path path)
 // when the folder holds that film alone, named for it. Elsewhere - home videos beside Explorer's folder.jpg, a
 // folder of many films, a season of episodes - folder art would make every video look the same. The folder's own
 // art is remembered briefly, so an album read track by track reads it once.
-static core::image_ptr load_folder_art(const core::file_path path, const file_type_ref ft)
+static df::image_ptr load_folder_art(const core::file_path path, const file_type_ref ft)
 {
 	static core::mutex cache_mutex;
 	static core::folder_path cached_folder;
 	static bool cached_is_audio = false;
-	static core::image_ptr cached_art;
+	static df::image_ptr cached_art;
 	static int64_t cached_ms = 0;
 	constexpr int64_t cache_ms = 60 * 1000;
 
@@ -2261,7 +2237,7 @@ static core::image_ptr load_folder_art(const core::file_path path, const file_ty
 		"poster.jpg", "Poster.jpg", "poster.png", "folder.jpg", "Folder.jpg", "cover.jpg", "movie.jpg",
 	};
 
-	core::image_ptr art;
+	df::image_ptr art;
 
 	for (const auto name :
 	     is_audio ? std::span<const std::string_view>(album_names) : std::span<const std::string_view>(film_names))
@@ -2458,6 +2434,7 @@ file_scan_result files::scan_file(const platform::file_ptr& f, const core::file_
 
 			// A still's bytes went to scan_still_bytes, which checksums them; a small file of any other kind
 			// is checksummed here.
+			// NOLINTNEXTLINE(bugprone-use-after-move): data is moved only for a still, which this skips
 			if (!is_bitmap && !data.empty())
 			{
 				result.crc32c = crc32c(data.data(), data.size());
@@ -2538,9 +2515,9 @@ file_scan_result files::scan_still_bytes(core::blob data, const libfiles::scan_i
 		// The bytes read become the image, rather than a copy of them parsed a second time: the scan above
 		// has already said what they are.
 		const auto* const still = find_still_format(detected);
-		const auto format = still ? still->encoded : core::image_format::Unknown;
-		result.thumbnail_image = std::make_shared<core::image>(std::move(data), result.dimensions(), format,
-		                                                       result.orientation);
+		const auto format = still ? still->encoded : df::image_format::Unknown;
+		result.thumbnail_image = std::make_shared<df::image>(std::move(data), result.dimensions(), format,
+		                                                     result.orientation);
 		// The same object: these bytes are the whole file, so a display that wants the written image never
 		// has to read it back.
 		result.full_image = result.thumbnail_image;
@@ -2567,9 +2544,9 @@ file_scan_result files::scan_still_bytes(core::blob data, const libfiles::scan_i
 	return result;
 }
 
-core::image_ptr load_image_file(core::cspan file)
+df::image_ptr load_image_file(core::cspan file)
 {
-	core::image_ptr result;
+	df::image_ptr result;
 	mem_read_stream stream(file);
 
 	if (stream.size() > 16)
@@ -2583,9 +2560,9 @@ core::image_ptr load_image_file(core::cspan file)
 			// and scan_jpg carries a 64K buffer per frame, so that ends in a blown stack.
 			const auto info = scan_photo(stream);
 			const auto* const still = find_still_format(info.format);
-			const auto format = still ? still->encoded : core::image_format::Unknown;
+			const auto format = still ? still->encoded : df::image_format::Unknown;
 
-			result = std::make_shared<core::image>(file, info.dimensions(), format, info.orientation);
+			result = std::make_shared<df::image>(file, info.dimensions(), format, info.orientation);
 		}
 		else if (detected != libfiles::image_format::unknown)
 		{
@@ -2707,7 +2684,16 @@ file_load_result files::load(const core::file_path path, const bool can_load_pre
 								if (scanned_dimensions.is_empty() ||
 								    !reject_over_budget_source(&diagnostic, scanned_dimensions, "image"))
 								{
-									result.s = av_decode_still(file, {}, path.extension(), &diagnostic);
+									auto decoded = av_decode_still(file, {}, path.extension(), &diagnostic);
+
+									// An edit maps a profile's colours itself below, and carries what it changes back
+									// into them.
+									if (is_valid(decoded) && intent != decode_intent::edit)
+									{
+										show_profile_as_srgb(std::span<const uint8_t>(file.data(), file.size()), *decoded);
+									}
+
+									result.s = std::move(decoded);
 								}
 							}
 
@@ -2769,14 +2755,14 @@ static simple_transform angle_to_transform(const int a)
 	return core::simple_transform::none;
 }
 
-core::image_format extension_to_format(const std::string_view ext)
+df::image_format extension_to_format(const std::string_view ext)
 {
-	static const core::hash_map<std::string_view, core::image_format, core::ihash, core::ieq> extensions = {
-		{".jpg", core::image_format::JPEG},  {".jpeg", core::image_format::JPEG}, {".jpe", core::image_format::JPEG},
-		{".png", core::image_format::PNG},   {".webp", core::image_format::WEBP}, {".jxl", core::image_format::JXL},
-		{".avif", core::image_format::AVIF}, {"jpg", core::image_format::JPEG},   {"jpeg", core::image_format::JPEG},
-		{"jpe", core::image_format::JPEG},   {"png", core::image_format::PNG},    {"webp", core::image_format::WEBP},
-		{"jxl", core::image_format::JXL},    {"avif", core::image_format::AVIF},
+	static const core::hash_map<std::string_view, df::image_format, core::ihash, core::ieq> extensions = {
+		{".jpg", df::image_format::JPEG},  {".jpeg", df::image_format::JPEG}, {".jpe", df::image_format::JPEG},
+		{".png", df::image_format::PNG},   {".webp", df::image_format::WEBP}, {".jxl", df::image_format::JXL},
+		{".avif", df::image_format::AVIF}, {"jpg", df::image_format::JPEG},   {"jpeg", df::image_format::JPEG},
+		{"jpe", df::image_format::JPEG},   {"png", df::image_format::PNG},    {"webp", df::image_format::WEBP},
+		{"jxl", df::image_format::JXL},    {"avif", df::image_format::AVIF},
 	};
 
 	const auto found = extensions.find(ext);
@@ -2786,29 +2772,29 @@ core::image_format extension_to_format(const std::string_view ext)
 		return found->second;
 	}
 
-	return core::image_format::Unknown;
+	return df::image_format::Unknown;
 }
 
-core::image_ptr save_surface(const core::image_format& format, const core::const_surface_ptr& surface,
-                             const libfiles::metadata_blocks& metadata, const file_encode_params& params)
+df::image_ptr save_surface(const df::image_format& format, const core::const_surface_ptr& surface,
+                           const libfiles::metadata_blocks& metadata, const file_encode_params& params)
 {
-	if (format == core::image_format::JPEG)
+	if (format == df::image_format::JPEG)
 	{
 		return save_jpeg(surface, metadata, params);
 	}
-	if (format == core::image_format::PNG)
+	if (format == df::image_format::PNG)
 	{
 		return save_png(surface, metadata, params.hdr);
 	}
-	if (format == core::image_format::WEBP)
+	if (format == df::image_format::WEBP)
 	{
 		return save_webp(surface, metadata, params);
 	}
-	if (format == core::image_format::JXL)
+	if (format == df::image_format::JXL)
 	{
 		return save_jxl(surface, metadata, params);
 	}
-	if (format == core::image_format::AVIF)
+	if (format == df::image_format::AVIF)
 	{
 		return save_avif(surface, metadata, params);
 	}
@@ -2880,7 +2866,7 @@ static bool jxl_takes_orientation(const core::file_path path, const core::orient
 	auto f = platform::open_file(path, platform::file_open_mode::read);
 	if (!f) return false;
 
-	platform_file_stream stream(std::move(f));
+	platform::file_stream<libfiles::stream> stream(std::move(f));
 	libfiles::reader r(stream);
 	libfiles::metadata_update turn;
 	turn.legacy.orientation = static_cast<int>(orientation);
@@ -2913,8 +2899,14 @@ static core::blob repack_as_jxl(const core::cspan jpeg, const core::file_path pa
 	metadata_xmp::update(path_stage, path_src, edits, src_xmp_name, path_stage.extension(".xmp"), in_sidecar, path_dst);
 	const auto staged = platform::blob_from_file(path_stage);
 	auto repacked = libfiles::transcode_jpeg_to_jxl({staged.data(), staged.size()});
-	for (const auto& note : repacked.notes) core::log(__FUNCTION__, note);
-	return core::blob(std::move(repacked.data));
+	if (!repacked)
+	{
+		core::log(__FUNCTION__, repacked.message());
+		return {};
+	}
+
+	for (const auto& note : repacked->notes) core::log(__FUNCTION__, note);
+	return core::blob(std::move(repacked->data));
 }
 
 // A HEIF's gain map restated as its photo stands. libheif turns each item by its own rotation and mirror, and Apple's
@@ -2949,7 +2941,7 @@ static std::optional<gain_map_surface> source_gain_map(const file_load_result& l
 {
 	std::optional<gain_map_surface> found;
 
-	if (core::is_jpeg(loaded.i))
+	if (df::is_jpeg(loaded.i))
 	{
 		const auto& data = loaded.i->data();
 		found = load_jpeg_gain_map({data.data(), data.size()});
@@ -2977,22 +2969,16 @@ static std::optional<gain_map_surface> gain_map_for(const core::const_surface_pt
 		return {};
 	}
 
-	const libfiles::image_view signal_view{signal->pixels(), signal->stride(), signal->width(), signal->height(),
-	                                       core::has_alpha(signal->format()) ? libfiles::pixel_format::rgba16
-	                                                                         : libfiles::pixel_format::rgbx16};
-	const libfiles::image_view base_view{rendition->pixels(), rendition->stride(), rendition->width(),
-	                                     rendition->height(),
-	                                     core::has_alpha(rendition->format()) ? libfiles::pixel_format::bgra8
-	                                                                          : libfiles::pixel_format::bgrx8};
+	const auto signal_view = libfiles_view(*signal, core::has_alpha(signal->format()) ? libfiles::pixel_format::rgba16
+	                                                                                  : libfiles::pixel_format::rgbx16);
+	const auto base_view = libfiles_view(*rendition, core::has_alpha(rendition->format())
+	                                                     ? libfiles::pixel_format::bgra8
+	                                                     : libfiles::pixel_format::bgrx8);
 	const auto made = libfiles::make_gain_map(signal_view, hdr, base_view, 2);
 	if (made.pixels.empty()) return {};
 
 	auto map = std::make_shared<core::surface>();
-	if (!map->alloc(static_cast<int>(made.width), static_cast<int>(made.height), core::texture_format::RGB)) return {};
-
-	const auto row = std::size_t{4} * made.width;
-	for (std::uint32_t y = 0; y < made.height; ++y)
-		std::memcpy(map->pixels_line(static_cast<int>(y)), made.pixels.data() + row * y, row);
+	if (!map->assign(core::view_of(made.view()))) return {};
 
 	return gain_map_surface{std::move(map), made.metadata};
 }
@@ -3005,7 +2991,7 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
                                             const av_edits* const av, const core::cancel_token* const cancel,
                                             file_update_result* const av_report)
 {
-	platform::file_op_result result = {platform::file_op_result_code::OK};
+	platform::file_op_result result = {platform::file_op_result_code::ok};
 
 	bool temp_file_created = false;
 	const auto path_temp = platform::temp_file(path_dst.extension(), path_dst.folder());
@@ -3058,7 +3044,7 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 				// Without the source there is no way to honour a crop, a rotation or a re-encode into
 				// another format, and falling through would report the no-op return below - or a raw copy
 				// under the new extension - as a successful save.
-				result.code = platform::file_op_result_code::FAILED;
+				result.code = platform::file_op_result_code::failed;
 				result.error_message = "the file could not be opened for reading";
 				return result;
 			}
@@ -3068,7 +3054,7 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 		// others out. A copy written elsewhere is a picture of that frame, which is what it was asked for.
 		if (has_photo_edits && !path_change && scan_result.animated)
 		{
-			result.code = platform::file_op_result_code::FAILED;
+			result.code = platform::file_op_result_code::failed;
 			result.error_message = "it is an animation, and its picture written back would keep only the first frame";
 			return result;
 		}
@@ -3194,7 +3180,7 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 		// would only uncompress it, or be refused in one whose JPEG it keeps has no room for the packet as
 		// it is written now.
 		const auto copied_as_is = !has_photo_edits && !metadata_edits.has_changes() && !av &&
-		                          extension_to_format(path_dst.extension()) == core::image_format::JXL;
+		                          extension_to_format(path_dst.extension()) == df::image_format::JXL;
 
 		if (av)
 		{
@@ -3214,18 +3200,18 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 
 			if (copied.status == av_remux_status::cancelled)
 			{
-				result.code = platform::file_op_result_code::CANCELLED;
+				result.code = platform::file_op_result_code::cancelled;
 			}
 			else if (copied.status != av_remux_status::done)
 			{
-				result.code = platform::file_op_result_code::FAILED;
+				result.code = platform::file_op_result_code::failed;
 				result.error_message = copied.error;
 			}
 			else if (copied.repairs.any() && !path_change && !create_original)
 			{
 				// What a repaired copy left out may be the only part another tool could still recover, so the file
 				// is replaced by it only where a backup keeps the file.
-				result.code = platform::file_op_result_code::FAILED;
+				result.code = platform::file_op_result_code::failed;
 				result.error_message = "the repaired copy leaves part of the file out, and no backup would keep it";
 				if (av_report) av_report->repair_needs_backup = true;
 			}
@@ -3240,8 +3226,8 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 			// pixels decoded and encoded once more. Any other says how it was compressed.
 			core::blob jxl_source;
 
-			if (extension_to_format(path_src.extension()) == core::image_format::JXL &&
-			    (dst_format == core::image_format::JPEG || dst_format == core::image_format::JXL))
+			if (extension_to_format(path_src.extension()) == df::image_format::JXL &&
+			    (dst_format == df::image_format::JPEG || dst_format == df::image_format::JXL))
 			{
 				jxl_source = platform::blob_from_file(path_src);
 				const auto given_back = libfiles::reconstruct_jpeg({jxl_source.data(), jxl_source.size()});
@@ -3249,7 +3235,7 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 				if (!given_back.empty())
 				{
 					loaded.i = load_image_file({given_back.data(), given_back.size()});
-					loaded.success = core::is_jpeg(loaded.i);
+					loaded.success = df::is_jpeg(loaded.i);
 				}
 			}
 
@@ -3263,26 +3249,26 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 			{
 				// Without a decoded source there is nothing to write; carrying on would
 				// hand a non-existent temp file to the metadata update and the replace.
-				result.code = platform::file_op_result_code::FAILED;
+				result.code = platform::file_op_result_code::failed;
 			}
 			else if (loaded.signal.tone_mapped && !path_change)
 			{
 				// Too large to edit in HDR, the picture was decoded as its SDR rendition, which never replaces it. A
 				// copy written elsewhere is that rendition, which is what it was asked for.
-				result.code = platform::file_op_result_code::FAILED;
+				result.code = platform::file_op_result_code::failed;
 				result.error_message = "it is HDR, too large to edit in HDR, and written back would lose it";
 			}
 			else
 			{
 				const auto dimensions_in = loaded.dimensions();
 				const auto dst_path_is_jpeg = is_jpeg(path_dst);
-				const auto jpeg_to_jpeg = core::is_jpeg(loaded.i) && dst_path_is_jpeg;
+				const auto jpeg_to_jpeg = df::is_jpeg(loaded.i) && dst_path_is_jpeg;
 				const auto no_loss = photo_edits.is_no_loss(dimensions_in);
 				const auto turn = angle_to_transform(core::round(photo_edits.rotation_angle()));
 				// A JPEG goes into a JPEG XL whole where the edit loses nothing: always when it was one, which keeps
 				// how it was compressed as a WebP does, unless a conversion asks for its settings; otherwise when a
 				// lossless JPEG XL is asked for.
-				const auto repack = core::is_jpeg(loaded.i) && dst_format == core::image_format::JXL && no_loss &&
+				const auto repack = df::is_jpeg(loaded.i) && dst_format == df::image_format::JXL && no_loss &&
 				                    (params.jxl_lossless || (given_back && !reencode));
 
 				core::blob transformed;
@@ -3324,7 +3310,7 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 					// Lossless was possible and refused for the coefficients it would hold. The
 					// re-encode would hold the decoded picture and a rotated copy - more than that -
 					// and give up quality besides, so the edit fails rather than falling back.
-					result.code = platform::file_op_result_code::FAILED;
+					result.code = platform::file_op_result_code::failed;
 				}
 				else if (!transformed.empty())
 				{
@@ -3335,7 +3321,7 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 
 					if (!platform::blob_save_to_file(transformed, path_temp))
 					{
-						result.code = platform::file_op_result_code::FAILED;
+						result.code = platform::file_op_result_code::failed;
 					}
 				}
 				else
@@ -3349,16 +3335,16 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 					                                                             loaded.signal.profile);
 					const auto save_format = extension_to_format(path_temp.extension());
 					// AVIF, JPEG XL and PNG keep an HDR picture's signal; JPEG and WebP take its SDR rendition.
-					const auto keeps_hdr = hdr && (save_format == core::image_format::AVIF ||
-					                               save_format == core::image_format::JXL ||
-					                               save_format == core::image_format::PNG);
+					const auto keeps_hdr = hdr && (save_format == df::image_format::AVIF ||
+					                               save_format == df::image_format::JXL ||
+					                               save_format == df::image_format::PNG);
 					const auto temp_surface = hdr && !keeps_hdr && is_valid(edited)
 					                              ? core::const_surface_ptr(sdr_rendition(edited, *hdr, false))
 					                              : edited;
 
 					if (is_empty(temp_surface))
 					{
-						result.code = platform::file_op_result_code::FAILED;
+						result.code = platform::file_op_result_code::failed;
 					}
 					else
 					{
@@ -3372,12 +3358,12 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 						// The gain map an AVIF or a JPEG is written with: the photo's own - a JPEG's, a HEIF's -
 						// edited as the photo is, or one made for an HDR picture a JPEG holds the SDR rendition of. A
 						// JPEG written as a JPEG keeps its own as it is, below.
-						if (save_format == core::image_format::AVIF && !hdr)
+						if (save_format == df::image_format::AVIF && !hdr)
 						{
 							encode_params.gain_map = source_gain_map(loaded, scan_result, path_src, photo_edits,
 							                                         surface_in);
 						}
-						else if (save_format == core::image_format::JPEG && !jpeg_to_jpeg)
+						else if (save_format == df::image_format::JPEG && !jpeg_to_jpeg)
 						{
 							encode_params.gain_map = hdr ? gain_map_for(edited, *hdr, temp_surface)
 							                             : source_gain_map(loaded, scan_result, path_src, photo_edits,
@@ -3392,8 +3378,8 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 						// A WebP written as a WebP again keeps how it was compressed, as a JPEG keeps its
 						// tables: a lossless one stays lossless, and a lossy one is written at no less than
 						// the quality it was - unless the slider is what a conversion asks for.
-						if (!reencode && loaded.i && loaded.i->format() == core::image_format::WEBP &&
-						    extension_to_format(path_dst.extension()) == core::image_format::WEBP)
+						if (!reencode && loaded.i && loaded.i->format() == df::image_format::WEBP &&
+						    extension_to_format(path_dst.extension()) == df::image_format::WEBP)
 						{
 							const auto& source = loaded.i->data();
 							const auto compression = libfiles::read_webp_compression({source.data(), source.size()});
@@ -3406,7 +3392,7 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 						// A JPEG XL written as a JPEG XL again keeps how it was compressed, as a WebP does: a lossless
 						// one stays lossless - unless the settings are what a conversion asks for. A lossy one holds
 						// no quality to keep, and is written at the one asked for.
-						if (!reencode && !jxl_source.empty() && dst_format == core::image_format::JXL)
+						if (!reencode && !jxl_source.empty() && dst_format == df::image_format::JXL)
 						{
 							const auto compression = libfiles::read_jxl_compression(
 								{jxl_source.data(), jxl_source.size()});
@@ -3416,8 +3402,8 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 						// An AVIF written as an AVIF again keeps how it was compressed, as a JPEG XL does: one coded as
 						// RGB itself - the identity matrix a lossless AVIF is coded with - stays lossless, unless the
 						// settings are what a conversion asks for. A lossy one holds no quality to keep.
-						if (!reencode && dst_format == core::image_format::AVIF &&
-						    extension_to_format(path_src.extension()) == core::image_format::AVIF &&
+						if (!reencode && dst_format == df::image_format::AVIF &&
+						    extension_to_format(path_src.extension()) == df::image_format::AVIF &&
 						    scan_result.picture.chroma == libfiles::chroma_format::rgb)
 						{
 							encode_params.avif_lossless = true;
@@ -3456,8 +3442,8 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 						// carries over - rather than encoded bare and then updated: libjxl and libheif write
 						// the boxes and items in the one pass, and the metadata update below is skipped.
 						libfiles::metadata_blocks packet_meta;
-						const auto encodes_packet = save_format == core::image_format::JXL ||
-						                            save_format == core::image_format::AVIF;
+						const auto encodes_packet = save_format == df::image_format::JXL ||
+						                            save_format == df::image_format::AVIF;
 
 						if (encodes_packet)
 						{
@@ -3472,18 +3458,18 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 							staged_with_edit = true;
 						}
 
-						core::image_ptr saved;
+						df::image_ptr saved;
 
 						// A JPEG XL repacked from a JPEG is written again as that JPEG would be - encoded against its
 						// own tables, with its own segments, upright - and repacked, so it still gives a JPEG back:
 						// unless a conversion names its settings, or a lossless JPEG XL is asked for.
-						if (given_back && !reencode && !params.jxl_lossless && dst_format == core::image_format::JXL &&
+						if (given_back && !reencode && !params.jxl_lossless && dst_format == df::image_format::JXL &&
 						    written_orientation(metadata_edits, encode_meta, temp_surface) ==
 						        core::orientation::top_left)
 						{
 							auto jpeg_params = encode_params;
 							jpeg_params.jpeg_source = loaded.i->data();
-							const auto bare = save_surface(core::image_format::JPEG, temp_surface, {}, jpeg_params);
+							const auto bare = save_surface(df::image_format::JPEG, temp_surface, {}, jpeg_params);
 							const auto& source = loaded.i->data();
 							const auto encoded = is_empty(bare) ? std::vector<uint8_t>{}
 							                                    : libfiles::carry_jpeg_metadata(source, bare->data(),
@@ -3499,16 +3485,16 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 								                              in_sidecar);
 
 								if (!repacked.empty())
-									saved = std::make_shared<core::image>(std::move(repacked), bare->dimensions(),
-									                                      core::image_format::JXL,
-									                                      core::orientation::top_left);
+									saved = std::make_shared<df::image>(std::move(repacked), bare->dimensions(),
+									                                    df::image_format::JXL,
+									                                    core::orientation::top_left);
 							}
 						}
 
 						if (is_empty(saved) && encodes_packet)
 						{
 							const auto orientation = written_orientation(metadata_edits, encode_meta, temp_surface);
-							saved = save_format == core::image_format::AVIF
+							saved = save_format == df::image_format::AVIF
 							            ? save_avif(temp_surface, packet_meta, encode_params, orientation)
 							            : save_jxl(temp_surface, packet_meta, encode_params, orientation);
 						}
@@ -3520,23 +3506,23 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 						// A JPEG keeps its gain map, so the photo still shows in HDR where it did.
 						if (jpeg_to_jpeg && !is_empty(saved))
 						{
-							saved = std::make_shared<core::image>(with_edited_gain_map(saved->data(), loaded.i->data(),
-							                                                           photo_edits,
-							                                                           surface_in->dimensions(),
-							                                                           simple_transform::none),
-							                                      saved->dimensions(), core::image_format::JPEG,
-							                                      saved->orientation());
+							saved = std::make_shared<df::image>(with_edited_gain_map(saved->data(), loaded.i->data(),
+							                                                         photo_edits,
+							                                                         surface_in->dimensions(),
+							                                                         simple_transform::none),
+							                                    saved->dimensions(), df::image_format::JPEG,
+							                                    saved->orientation());
 						}
-						else if (save_format == core::image_format::JPEG && encode_params.gain_map && !is_empty(saved))
+						else if (save_format == df::image_format::JPEG && encode_params.gain_map && !is_empty(saved))
 						{
-							saved = std::make_shared<core::image>(with_gain_map(saved->data(), *encode_params.gain_map),
-							                                      saved->dimensions(), core::image_format::JPEG,
-							                                      saved->orientation());
+							saved = std::make_shared<df::image>(with_gain_map(saved->data(), *encode_params.gain_map),
+							                                    saved->dimensions(), df::image_format::JPEG,
+							                                    saved->orientation());
 						}
 
 						if (is_empty(saved))
 						{
-							result.code = platform::file_op_result_code::FAILED;
+							result.code = platform::file_op_result_code::failed;
 						}
 						else
 						{
@@ -3545,7 +3531,7 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 
 							if (!platform::blob_save_to_file(saved->data(), path_temp))
 							{
-								result.code = platform::file_op_result_code::FAILED;
+								result.code = platform::file_op_result_code::failed;
 							}
 						}
 					}
@@ -3620,11 +3606,11 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 
 			if (moved == av_index_move::cancelled)
 			{
-				result.code = platform::file_op_result_code::CANCELLED;
+				result.code = platform::file_op_result_code::cancelled;
 			}
 			else if (moved == av_index_move::failed)
 			{
-				result.code = platform::file_op_result_code::FAILED;
+				result.code = platform::file_op_result_code::failed;
 				result.error_message = "the copy's index could not be moved before its media";
 			}
 			else if (moved == av_index_move::moved)
@@ -3657,7 +3643,7 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 			// written, after the copy itself was made, discards it and leaves the file as it was.
 			if (result.success() && cancel && cancel->is_cancelled())
 			{
-				result.code = platform::file_op_result_code::CANCELLED;
+				result.code = platform::file_op_result_code::cancelled;
 			}
 
 			if (result.success())
@@ -3694,7 +3680,7 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 				if (xmp_replace.failed())
 				{
 					media_handle.reset();
-					auto rollback_result = platform::file_op_result{platform::file_op_result_code::OK};
+					auto rollback_result = platform::file_op_result{platform::file_op_result_code::ok};
 					if (rollback_file_created)
 					{
 						rollback_result = platform::replace_file(path_dst, path_rollback, false);
@@ -3730,7 +3716,7 @@ platform::file_op_result files::update_impl(const core::file_path path_src, cons
 	{
 		core::log(__FUNCTION__, e.what());
 
-		result.code = platform::file_op_result_code::FAILED;
+		result.code = platform::file_op_result_code::failed;
 		result.error_message = core::utf8_cast(e.what());
 	}
 
@@ -4689,8 +4675,9 @@ namespace
 		{
 			.format = libfiles::image_format::webp,
 			.extensions = "webp",
+			.description = "WebP image",
 			.traits = xmp_edit,
-			.encoded = core::image_format::WEBP,
+			.encoded = df::image_format::WEBP,
 			.scan = scan_photo_libfiles,
 			.decode = [](files& ff, const core::cspan data, const still_decode_request& r)
 			{
@@ -4706,7 +4693,7 @@ namespace
 			.extensions = "jpeg,jpg,jpe,jfif",
 			.description = "Joint Photographic Experts Group",
 			.traits = xmp_edit,
-			.encoded = core::image_format::JPEG,
+			.encoded = df::image_format::JPEG,
 			.scan = scan_photo_libfiles,
 			.decode = decode_still_jpeg,
 		},
@@ -4721,7 +4708,7 @@ namespace
 			.extensions = "png",
 			.description = "Portable Network Graphic",
 			.traits = xmp_edit,
-			.encoded = core::image_format::PNG,
+			.encoded = df::image_format::PNG,
 			.scan = scan_photo_libfiles,
 			.decode = [](files& ff, const core::cspan data, const still_decode_request& r)
 			{
@@ -5168,7 +5155,7 @@ media_scan_read scan_media_file(const platform::file_ptr& f, const libfiles::sca
 
 	try
 	{
-		platform_file_stream stream(f);
+		platform::file_stream<libfiles::stream> stream(f);
 		libfiles::reader r(stream);
 		auto scan = std::make_shared<libfiles::media_scan_result>(libfiles::scan_media(r, intent));
 
@@ -5835,10 +5822,10 @@ namespace
 		for (const auto& note : encoder.notes()) core::log("jpeg_encoder", note);
 	}
 
-	[[noreturn]] void fail(const std::string_view where, const libfiles::encode_error& e)
+	[[noreturn]] void fail(const std::string_view where, const std::string_view why)
 	{
-		core::log(where, e.what());
-		throw app_exception(e.what());
+		core::log(where, why);
+		throw app_exception(std::string(why));
 	}
 }
 
@@ -5848,28 +5835,26 @@ core::blob turn_jpeg_losslessly(const libfiles::jpeg_transformer& transformer, l
 {
 	if (over_budget) *over_budget = false;
 
-	try
-	{
-		// simple_transform counts from none at 0, where the EXIF orientation libfiles takes counts from 1.
-		const auto orientation = static_cast<uint16_t>(static_cast<int>(transform) + 1);
-		const auto budget = static_cast<uint64_t>(std::max<int64_t>(render::max_decode_bytes, 0));
-		auto turned = transformer.turn(src, encoder, orientation, budget);
+	// simple_transform counts from none at 0, where the EXIF orientation libfiles takes counts from 1.
+	const auto orientation = static_cast<uint16_t>(static_cast<int>(transform) + 1);
+	const auto budget = static_cast<uint64_t>(std::max<int64_t>(render::max_decode_bytes, 0));
+	auto turned = transformer.turn(src, encoder, orientation, budget);
 
-		if (turned.over_budget)
-		{
-			core::log(__FUNCTION__,
-			          std::format("rotate of {} x {} needs {}, over the {} budget", turned.width, turned.height,
-			                      platform::format_size(core::file_size(turned.workspace_bytes)),
-			                      platform::format_size(core::file_size(render::max_decode_bytes))));
-			if (over_budget) *over_budget = true;
-		}
+	// libjpeg failed part way through a stream it could read, which is an error; a stream cut short is a turn
+	// that cannot be lossless, and leaves the caller to encode it again.
+	if (turned.resource_limit) throw std::bad_alloc();
+	if (turned.invalid && !turned.truncated) fail(__FUNCTION__, turned.error);
 
-		return core::blob(std::move(turned.data));
-	}
-	catch (const libfiles::encode_error& e)
+	if (turned.over_budget)
 	{
-		fail(__FUNCTION__, e);
+		core::log(__FUNCTION__,
+		          std::format("rotate of {} x {} needs {}, over the {} budget", turned.width, turned.height,
+		                      platform::format_size(core::file_size(turned.workspace_bytes)),
+		                      platform::format_size(core::file_size(render::max_decode_bytes))));
+		if (over_budget) *over_budget = true;
 	}
+
+	return core::blob(std::move(turned.data));
 }
 
 // The edits that move a photo's pixels, at its gain map's scale.
@@ -5932,12 +5917,13 @@ std::vector<uint8_t> files::encode_gain_map(const core::const_surface_ptr& map, 
 
 	libfiles::jpeg_options options;
 	options.quality = 95;
-	options.grayscale = grey;
 	options.source = tables;
 
+	// Its four bytes a pixel, blue, green and red; or, grey, its green alone, which the encoder writes as one channel.
+	// It stands as its photo does, which says how both are shown.
+	auto view = libfiles_view(*edited, libfiles::pixel_format::bgrx8);
+	view.orientation = static_cast<uint16_t>(core::orientation::top_left);
 	std::vector<uint8_t> grey_rows;
-	const auto* pixels = edited->pixels();
-	auto stride = edited->stride();
 
 	if (grey)
 	{
@@ -5949,13 +5935,15 @@ std::vector<uint8_t> files::encode_gain_map(const core::const_surface_ptr& map, 
 			for (size_t x = 0; x < width; ++x) grey_rows[y * width + x] = line[x * 4 + 1];
 		}
 
-		pixels = grey_rows.data();
-		stride = width;
+		view.pixels = grey_rows.data();
+		view.stride = static_cast<std::ptrdiff_t>(width);
+		view.format = libfiles::pixel_format::gray8;
 	}
 
-	auto encoded = _jpeg_encoder.encode(extent.cx, extent.cy, pixels, stride, 1, {}, options);
+	auto encoded = _jpeg_encoder.encode(view, {}, options);
+	if (!encoded) throw std::runtime_error(std::string(encoded.message()));
 	log_notes(_jpeg_encoder);
-	return encoded;
+	return std::move(encoded->data);
 }
 
 std::vector<uint8_t> files::edit_gain_map(const std::span<const uint8_t> gain_map, const image_edits& edits,
@@ -6045,12 +6033,11 @@ core::surface_ptr sdr_rendition(const core::const_surface_ptr& signal, const lib
 	if (!is_valid(signal) || !core::is_wide(signal->format())) return {};
 
 	const auto alpha = core::has_alpha(signal->format());
-	const auto format = wide ? signal->format() : alpha ? core::texture_format::ARGB : core::texture_format::RGB;
+	const auto format = wide ? signal->format() : alpha ? core::pixel_format::bgra8 : core::pixel_format::bgrx8;
 	auto out = std::make_shared<core::surface>();
 	if (!out->alloc(signal->dimensions(), format, signal->orientation())) return {};
 
-	const libfiles::image_view view{signal->pixels(), signal->stride(), signal->width(), signal->height(),
-	                                alpha ? libfiles::pixel_format::rgba16 : libfiles::pixel_format::rgbx16};
+	const auto view = libfiles_view(*signal, alpha ? libfiles::pixel_format::rgba16 : libfiles::pixel_format::rgbx16);
 	const auto to = wide ? (alpha ? libfiles::pixel_format::rgba16 : libfiles::pixel_format::rgbx16)
 	                     : (alpha ? libfiles::pixel_format::bgra8 : libfiles::pixel_format::bgrx8);
 	if (!libfiles::map_hdr_to_sdr(view, hdr, to, {out->pixels(), out->stride()})) return {};
@@ -6059,18 +6046,15 @@ core::surface_ptr sdr_rendition(const core::const_surface_ptr& signal, const lib
 
 std::optional<libfiles::image_view> libfiles_view(const core::surface& s)
 {
-	libfiles::pixel_format format;
+	if (!core::is_packed(s.format()) && !core::is_wide(s.format())) return {};
+	return core::view_as<libfiles::image_view>(s.view());
+}
 
-	switch (s.format())
-	{
-	case core::texture_format::RGB: format = libfiles::pixel_format::bgrx8; break;
-	case core::texture_format::ARGB: format = libfiles::pixel_format::bgra8; break;
-	case core::texture_format::RGBX16: format = libfiles::pixel_format::rgbx16; break;
-	case core::texture_format::RGBA16: format = libfiles::pixel_format::rgba16; break;
-	default: return {};
-	}
-
-	return libfiles::image_view{s.pixels(), s.stride(), s.width(), s.height(), format};
+libfiles::image_view libfiles_view(const core::surface& s, const libfiles::pixel_format format)
+{
+	auto view = core::view_as<libfiles::image_view>(s.view());
+	view.format = format;
+	return view;
 }
 
 core::const_surface_ptr profile_rendition(const core::const_surface_ptr& pixels, const std::span<const uint8_t> profile,
@@ -6142,13 +6126,12 @@ static core::const_surface_ptr narrowed(const core::const_surface_ptr& surface)
 	return is_valid(surface) && core::is_wide(surface->format()) ? core::to_8_bit(surface) : surface;
 }
 
-core::image_ptr save_jpeg(const core::const_surface_ptr& surface, const libfiles::metadata_blocks& metadata,
-                          const file_encode_params& encoder_params, libfiles::jpeg_encoder* const encoder)
+df::image_ptr save_jpeg(const core::const_surface_ptr& surface, const libfiles::metadata_blocks& metadata,
+                        const file_encode_params& encoder_params, libfiles::jpeg_encoder* const encoder)
 {
 	const auto surface_in = narrowed(surface);
 	if (!is_valid(surface_in)) return {};
 
-	const auto dimensions_in = surface_in->dimensions();
 	const auto orientation_in = surface_in->orientation();
 
 	libfiles::jpeg_options options;
@@ -6158,65 +6141,57 @@ core::image_ptr save_jpeg(const core::const_surface_ptr& surface, const libfiles
 	std::optional<libfiles::jpeg_encoder> own;
 	auto& e = encoder ? *encoder : own.emplace();
 
-	try
-	{
-		auto data = e.encode(dimensions_in.cx, dimensions_in.cy, surface_in->pixels(), surface_in->stride(),
-		                     static_cast<uint16_t>(orientation_in), metadata, options);
-		log_notes(e);
+	// Four bytes a pixel, the fourth not written, as JPEG has no alpha.
+	auto view = libfiles_view(*surface_in, libfiles::pixel_format::bgrx8);
+	view.orientation = static_cast<uint16_t>(orientation_in);
+	auto encoded = e.encode(view, metadata, options);
+	log_notes(e);
+	if (!encoded) fail(__FUNCTION__, encoded.message());
 
-		return std::make_shared<core::image>(core::blob(std::move(data)),
-		                                     sizei{static_cast<int>(e.width()), static_cast<int>(e.height())},
-		                                     core::image_format::JPEG, orientation_in);
-	}
-	catch (const libfiles::encode_error& ex)
-	{
-		log_notes(e);
-		fail(__FUNCTION__, ex);
-	}
+	return std::make_shared<df::image>(core::blob(std::move(encoded->data)),
+	                                   sizei{static_cast<int>(e.width()), static_cast<int>(e.height())},
+	                                   df::image_format::JPEG, orientation_in);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 // PNG files: decoded into a surface and encoded by libfiles, with their ICC profile, EXIF and XMP.
 
-core::image_ptr save_png(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
-                         const std::optional<libfiles::hdr_description>& hdr)
+df::image_ptr save_png(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
+                       const std::optional<libfiles::hdr_description>& hdr)
 {
 	if (!is_valid(surface_in)) return {};
 
 	const auto dims = surface_in->dimensions();
 
-	libfiles::image_view view;
-	view.pixels = surface_in->pixels();
-	view.stride = surface_in->stride();
-	view.width = static_cast<uint32_t>(dims.cx);
-	view.height = static_cast<uint32_t>(dims.cy);
-	// Sixteen bits a channel stay sixteen. Anything but RGB is written with its fourth channel as alpha.
+	// Sixteen bits a channel stay sixteen. Anything but bgrx8 is written with its fourth channel as alpha.
+	auto format = libfiles::pixel_format::bgra8;
 	switch (surface_in->format())
 	{
-	case core::texture_format::RGB: view.format = libfiles::pixel_format::bgrx8; break;
-	case core::texture_format::RGBX16: view.format = libfiles::pixel_format::rgbx16; break;
-	case core::texture_format::RGBA16: view.format = libfiles::pixel_format::rgba16; break;
-	default: view.format = libfiles::pixel_format::bgra8; break;
+	case core::pixel_format::bgrx8: format = libfiles::pixel_format::bgrx8; break;
+	case core::pixel_format::rgbx16: format = libfiles::pixel_format::rgbx16; break;
+	case core::pixel_format::rgba16: format = libfiles::pixel_format::rgba16; break;
+	default: break;
 	}
+
+	auto view = libfiles_view(*surface_in, format);
+	view.orientation = static_cast<uint16_t>(surface_in->orientation());
 
 	libfiles::embedded_metadata embedded(metadata);
 	embedded.hdr = hdr;
 
-	try
-	{
-		auto encoded = libfiles::encode_png(view, static_cast<uint16_t>(surface_in->orientation()), embedded);
+	auto encoded = libfiles::encode_png(view, embedded);
 
-		// libpng's warnings go to the quiet debug log rather than the console and the test output.
-		for (const auto& note : encoded.notes) core::log_once("libpng", note);
-
-		return std::make_shared<core::image>(core::blob(std::move(encoded.data)), dims, core::image_format::PNG,
-		                                     surface_in->orientation());
-	}
-	catch (const libfiles::encode_error& e)
+	if (!encoded)
 	{
-		core::log_once(__FUNCTION__, e.what());
-		throw app_exception(e.what());
+		core::log_once(__FUNCTION__, encoded.message());
+		throw app_exception(std::string(encoded.message()));
 	}
+
+	// libpng's warnings go to the quiet debug log rather than the console and the test output.
+	for (const auto& note : encoded->notes) core::log_once("libpng", note);
+
+	return std::make_shared<df::image>(core::blob(std::move(encoded->data)), dims, df::image_format::PNG,
+	                                   surface_in->orientation());
 }
 
 namespace
@@ -6236,9 +6211,9 @@ namespace
 		libfiles::pixel_buffer allocate(const libfiles::frame_info& frame) override
 		{
 			const sizei dimensions{static_cast<int>(frame.width), static_cast<int>(frame.height)};
-			const auto format = frame.format == libfiles::pixel_format::rgba16   ? core::texture_format::RGBA16
-			                    : frame.format == libfiles::pixel_format::rgbx16 ? core::texture_format::RGBX16
-			                                                                     : core::texture_format::ARGB;
+			const auto format = frame.format == libfiles::pixel_format::rgba16   ? core::pixel_format::rgba16
+			                    : frame.format == libfiles::pixel_format::rgbx16 ? core::pixel_format::rgbx16
+			                                                                     : core::pixel_format::bgra8;
 
 			// The cspan decode path carries no budget gate of its own, and IHDR dimensions cost nothing to
 			// declare: a small, highly compressible PNG can otherwise ask for gigabytes.
@@ -6343,16 +6318,16 @@ namespace
 			{
 				// libfiles crops an odd edge, as decode_jpeg does, so an odd-sized image still reaches the
 				// GPU as NV12: a 320x213 thumbnail would otherwise cost 4 bytes a pixel rather than 1.5.
-				pixels = s->alloc(dimensions, core::texture_format::NV12);
+				pixels = s->alloc(dimensions, core::pixel_format::nv12);
 				s->color_space(frame.limited_range ? color_space::rec601_limited : color_space::rec601_full);
 			}
 			else
 			{
-				// Opaque images decode into the ignored X byte, so tag them RGB and let the renderer skip
+				// Opaque images decode into the ignored X byte, so tag them bgrx8 and let the renderer skip
 				// blending.
 				pixels = s->alloc(dimensions, frame.format == libfiles::pixel_format::bgra8
-				                                  ? core::texture_format::ARGB
-				                                  : core::texture_format::RGB);
+				                                  ? core::pixel_format::bgra8
+				                                  : core::pixel_format::bgrx8);
 			}
 
 			if (!pixels) return {};
@@ -6385,33 +6360,28 @@ core::surface_ptr load_webp(const core::cspan data, const bool can_use_yuv, cons
 	return sink.surface;
 }
 
-core::image_ptr save_webp(const core::const_surface_ptr& surface, const libfiles::metadata_blocks& metadata,
-                          const file_encode_params& params)
+df::image_ptr save_webp(const core::const_surface_ptr& surface, const libfiles::metadata_blocks& metadata,
+                        const file_encode_params& params)
 {
 	const auto surface_in = narrowed(surface);
 	if (!is_valid(surface_in)) return {};
 
 	const auto dimensions = surface_in->dimensions();
 	const auto cs = surface_in->color_space();
+	const auto format = surface_in->format();
 
-	libfiles::image_view view;
-	view.pixels = surface_in->pixels();
-	view.stride = surface_in->stride();
-	view.width = static_cast<uint32_t>(dimensions.cx);
-	view.height = static_cast<uint32_t>(dimensions.cy);
-
-	switch (surface_in->format())
+	// Packed pixels, or NV12 at only the matrix VP8 assumes: a rec709 or rec2020 frame would be encoded as if it were
+	// 601.
+	if (format == core::pixel_format::nv12)
 	{
-	case core::texture_format::RGB: view.format = libfiles::pixel_format::bgrx8; break;
-	case core::texture_format::ARGB: view.format = libfiles::pixel_format::bgra8; break;
-	case core::texture_format::NV12:
-		// Only the matrix VP8 assumes: a rec709 or rec2020 frame would be encoded as if it were 601.
 		if (cs != core::color_space::rec601_full && cs != core::color_space::rec601_limited) return {};
-		view.format = libfiles::pixel_format::nv12;
-		view.limited_range = cs == core::color_space::rec601_limited;
-		break;
-	default: return {};
 	}
+	else if (!core::is_packed(format))
+	{
+		return {};
+	}
+
+	const auto view = core::view_as<libfiles::image_view>(surface_in->view());
 
 	libfiles::webp_options options;
 	options.lossless = params.webp_lossless;
@@ -6419,12 +6389,17 @@ core::image_ptr save_webp(const core::const_surface_ptr& surface, const libfiles
 	options.lossy_alpha = params.webp_lossy_alpha;
 	options.fast = params.webp_fast;
 
-	auto encoded = libfiles::encode_webp(view, static_cast<uint16_t>(surface_in->orientation()), metadata, options);
-	for (const auto& note : encoded.notes) core::log(__FUNCTION__, note);
-	if (encoded.data.empty()) return {};
+	auto encoded = libfiles::encode_webp(view, metadata, options);
 
-	return std::make_shared<core::image>(core::blob(std::move(encoded.data)), dimensions, core::image_format::WEBP,
-	                                     surface_in->orientation());
+	if (!encoded)
+	{
+		core::log(__FUNCTION__, encoded.message());
+		return {};
+	}
+
+	for (const auto& note : encoded->notes) core::log(__FUNCTION__, note);
+	return std::make_shared<df::image>(core::blob(std::move(encoded->data)), dimensions, df::image_format::WEBP,
+	                                   surface_in->orientation());
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -6455,7 +6430,7 @@ namespace
 			if (reject_over_budget_source(_diagnostic, dimensions, _format)) return {};
 
 			auto s = std::make_shared<core::surface>();
-			if (!s->alloc(dimensions, core::texture_format::RGB)) return {};
+			if (!s->alloc(dimensions, core::pixel_format::bgrx8)) return {};
 			surface = std::move(s);
 			return {surface->pixels(), surface->stride()};
 		}
@@ -6477,8 +6452,8 @@ core::surface_ptr load_psd(read_stream& s, load_diagnostic* const diagnostic, co
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
-// Commodore 64 disk, tape, cartridge and program images: the listing libfiles makes of one, drawn by
-// libfiles into a surface for the disk control's texture. And SID tunes, whose header lib64 reads.
+// Commodore 64 disk, tape, cartridge and program images: the listing lib64 makes of one, drawn by lib64
+// into a surface for the disk control's texture. And SID tunes, whose header lib64 reads.
 
 namespace
 {
@@ -6508,20 +6483,22 @@ namespace
 	}
 }
 
-core::const_surface_ptr files::c64_listing_surface(const libfiles::c64_listing& listing, const uint32_t fg,
+core::const_surface_ptr files::c64_listing_surface(const lib64::media_listing& listing, const uint32_t fg,
                                                    const uint32_t bg)
 {
 	if (listing.rows.empty() || listing.columns == 0) return {};
 
 	auto surface = std::make_shared<core::surface>();
 	auto* const pixels = surface->alloc(static_cast<int>(listing.width()), static_cast<int>(listing.height()),
-	                                    core::texture_format::RGB);
+	                                    core::pixel_format::bgrx8);
 	if (!pixels) return {};
 
-	// RGB textures upload as B8G8R8X8, the order libfiles draws in, given its colours as 0xRRGGBB. A
-	// listing is a whole number of eight-pixel cells wide, so its rows fill their stride, and no padding
-	// goes to the GPU unwritten.
-	libfiles::draw_c64_listing(listing, {pixels, surface->stride()}, core::bgr(fg), core::bgr(bg));
+	// bgrx8 textures upload as B8G8R8X8, which is how lib64's 0x00RRGGBB pixels lie in memory. A listing is a
+	// whole number of eight-pixel cells wide, so its rows fill their stride, and no padding goes to the GPU
+	// unwritten.
+	const auto stride = surface->stride() / sizeof(uint32_t);
+	const std::span<uint32_t> rows(reinterpret_cast<uint32_t*>(pixels), stride * listing.height());
+	if (!lib64::draw_listing(listing, rows, stride, core::bgr(fg), core::bgr(bg))) return {};
 	return surface;
 }
 
@@ -6530,7 +6507,7 @@ file_scan_result files::scan_c64_media(const core::cspan data)
 	file_scan_result result;
 	if (data.empty()) return result;
 
-	const auto listing = libfiles::list_c64_media({data.data, data.size});
+	const auto listing = lib64::list_media({data.data, data.size}).value();
 	if (listing.rows.empty() && listing.title.empty()) return result;
 
 	// Each file by its name as the listing prints it, between its quotes. A cartridge, or a program file holding the
@@ -6564,15 +6541,16 @@ file_scan_result files::scan_c64_media(const core::cspan data)
 file_scan_result files::scan_sid(const core::cspan data)
 {
 	file_scan_result result;
-	sid_tune_info info;
-	if (data.empty() || !machine::parse_sid(data.data, data.size, info)) return result;
+	const auto tune = lib64::read_sid_tune({data.data, data.size});
+	if (!tune) return result;
+	const auto& info = *tune;
 
-	const auto texts = read_sid_header_texts(data);
+	const auto texts = lib64::host::read_sid_header_texts(data);
 	const auto& title = texts.title;
 	const auto& author = texts.author;
 	const auto& released = texts.released;
 	const auto [year, publisher] = split_sid_release(released);
-	const auto chip = sid_chip_name(info.chip_8580);
+	const auto chip = lib64::host::sid_chip_name(info.chip_8580);
 
 	// Named as FFmpeg names a container's tags, so the properties are read the way every other audio
 	// file's are. The release field was once the copyright field, and its year and publisher are what a
@@ -6586,9 +6564,11 @@ file_scan_result files::scan_sid(const core::cspan data)
 	kv.emplace_back("track", std::format("{}/{}", info.start_song, info.songs));
 	kv.emplace_back("system", "Commodore 64");
 
-	result.duration = sid_tune_seconds;
+	// The file does not say how long the tune plays: the span every tune is given until the player opens it and finds
+	// out, which the index then keeps in its place.
+	result.duration = lib64::host::sid_tune_seconds;
 	result.audio_codec = core::cache(chip);
-	result.audio_sample_rate = sid_sample_rate;
+	result.audio_sample_rate = lib64::host::sid_sample_rate;
 	result.audio_channels = 1;
 	result.audio_sample_type = prop::audio_sample_t::signed_16bit;
 	result.nb_streams = 1;

@@ -47,8 +47,8 @@ class audio_buffer final : core::no_copy
 	uint32_t end_pos = 0;
 
 	double time = 0.0;
-	const uint32_t data_alignment = 16u;
-	const uint32_t data_padding = 64u;
+	static constexpr uint32_t data_alignment = 16u;
+	static constexpr uint32_t data_padding = 64u;
 
 	audio_info_t format;
 

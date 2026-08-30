@@ -16,5 +16,8 @@ if (NOT WIN32)
             "${minizip_SOURCE_DIR}/mz_strm_os_posix.c"
             "${minizip_SOURCE_DIR}/mz_crypt_openssl.c")
 
+    # Ahead of the Windows mz_config.h: it denies <dirent.h> and the rest, which these sources need.
+    target_include_directories(diffractor_minizip BEFORE PUBLIC "${CMAKE_CURRENT_LIST_DIR}/minizip-linux")
+
     target_link_libraries(diffractor_minizip PRIVATE crypto)
 endif ()

@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -10,9 +10,9 @@
 // The dialogs that are features in their own right are in app_dialogs.cpp.
 
 #include "pch.h"
-
 #include "util_top.h"
 #include "model.h"
+#include "model_bulk_change.h"
 #include "model_index.h"
 #include "model_db.h"
 #include "model_document.h"
@@ -34,6 +34,7 @@
 #include "view_batch.h"
 #include "view_sync.h"
 #include "view_tags.h"
+#include "view_tag_review.h"
 #include "view_options.h"
 #include "view_explore.h"
 #include "view_faces.h"
@@ -299,7 +300,7 @@ static void rename_invoke(view_state& s, const ui::frame_ptr& parent, const view
 					{
 						changed.emplace(i->path().folder());
 					}
-					s.item_index.queue_validate_changed_folders(std::move(changed));
+					s.item_index.queue_validate_changed_folders(changed);
 				}
 			}
 		}
@@ -753,7 +754,7 @@ static void capture_invoke(view_state& s, const ui::frame_ptr& parent)
 				save_path = core::file_path(save_folder, std::format("{}-{}", save_name, i++), save_ext);
 			}
 
-			if (platform::prompt_for_save_path(save_path))
+			if (platform::prompt_for_save_path(save_path, files::picture_save_filters()))
 			{
 				files ff;
 
@@ -978,7 +979,7 @@ class folder_auto_complete final :
 	uint64_t _request_id = 0;
 	std::weak_ptr<void> _picker_lifetime;
 	// The dialog a double-click on a folder answers, as OK does.
-	ui::frame_ptr _dialog;
+	ui::dialog_frame_ptr _dialog;
 
 public:
 	std::string no_results_message() override { return std::string(tt.type_to_search); }
@@ -987,7 +988,7 @@ public:
 
 	folder_auto_complete(view_state& s, ui::frame_ptr parent, const std::shared_ptr<void>& picker_lifetime = {},
 	                     std::shared_ptr<const core::folder_counts> folders = {},
-	                     destination_folder_enumerator enumerate_child_folders = {}, ui::frame_ptr dialog = {}) :
+	                     destination_folder_enumerator enumerate_child_folders = {}, ui::dialog_frame_ptr dialog = {}) :
 		_state(s),
 		_folders(folders ? std::move(folders) : std::make_shared<core::folder_counts>(_state.known_folders())),
 		_enumerate_child_folders(std::move(enumerate_child_folders)), _parent(std::move(parent)),
@@ -1203,7 +1204,7 @@ public:
 
 std::shared_ptr<ui::complete_strategy_t> make_destination_folder_auto_complete_for_test(
 	view_state& state, const std::shared_ptr<void>& picker_lifetime, std::shared_ptr<const core::folder_counts> folders,
-	destination_folder_enumerator enumerate_child_folders, ui::frame_ptr dialog)
+	destination_folder_enumerator enumerate_child_folders, ui::dialog_frame_ptr dialog)
 {
 	return std::make_shared<folder_auto_complete>(state, nullptr, picker_lifetime, std::move(folders),
 	                                              std::move(enumerate_child_folders), std::move(dialog));
@@ -1320,7 +1321,7 @@ static void copy_move_invoke(view_state& s, const ui::frame_ptr& parent, const s
 					{
 						s.recent_folders.add(write_folder.text());
 						s.item_index.queue_scan_folder(write_folder);
-						if (!sources.empty()) s.item_index.queue_validate_changed_folders(std::move(sources));
+						if (!sources.empty()) s.item_index.queue_validate_changed_folders(sources);
 						record_copy_or_move(s, icon, title, files, folders, result.created_files, is_move);
 
 						if (setting.show_results)
@@ -1343,9 +1344,9 @@ static void copy_move_invoke(view_state& s, const ui::frame_ptr& parent, const s
 						// learns of both either way, or those files stay out of every listing until
 						// something else happens to rescan there.
 						s.item_index.queue_scan_folder(write_folder);
-						if (!sources.empty()) s.item_index.queue_validate_changed_folders(std::move(sources));
+						if (!sources.empty()) s.item_index.queue_validate_changed_folders(sources);
 
-						if (result.code != platform::file_op_result_code::CANCELLED)
+						if (result.code != platform::file_op_result_code::cancelled)
 						{
 							dlg->show_message(icon_index::error, title, result.format_error());
 						}
@@ -1512,13 +1513,13 @@ class open_with_auto_complete final :
 	view_state& _state;
 	ui::auto_complete_match_ptr _result;
 	std::vector<command_info_ptr> _cmds;
-	ui::frame_ptr _parent;
+	ui::dialog_frame_ptr _parent;
 	std::shared_ptr<df::item_set> _items;
 
 public:
 	std::string no_results_message() override { return std::string(tt.type_to_search); }
 
-	open_with_auto_complete(view_state& s, std::shared_ptr<df::item_set> items, ui::frame_ptr parent,
+	open_with_auto_complete(view_state& s, std::shared_ptr<df::item_set> items, ui::dialog_frame_ptr parent,
 	                        std::vector<command_info_ptr> cmds) :
 		_state(s), _cmds(std::move(cmds)), _parent(std::move(parent)), _items(std::move(items))
 	{
@@ -1778,6 +1779,14 @@ static void show_eject_dialog(view_state& s, const ui::frame_ptr& parent, const 
 
 static void eject_invoke(view_state& s, const ui::frame_ptr& parent, std::function<void()> complete)
 {
+	// The command is absent where eject cannot work; this keeps a route that skips its state from listing drives
+	// that eject is bound to fail on.
+	if (!platform::can_eject())
+	{
+		if (complete) complete();
+		return;
+	}
+
 	s.queue_async(async_queue::work, [&s, weak_parent = std::weak_ptr(parent), complete = std::move(complete)]() mutable
 	{
 		auto drives = platform::scan_drives();
@@ -1836,81 +1845,46 @@ static void browse_parent_invoke(view_state& s, const view_host_base_ptr& view)
 static void favorite_invoke(view_state& state, const ui::frame_ptr& parent)
 {
 	const auto search = state.search();
-	const bool is_favorite = state.search_is_favorite();
 
-	bool updated = false;
-
-	if (is_favorite)
+	if (state.search_is_favorite())
 	{
-		// Removal has to consider every slot. Sharing one loop with the add path meant an empty
-		// slot before the favourite ended the scan on the Add dialog, so removing a favourite that
-		// sat after a gap offered to add a second copy of it instead - and accepting that is how
-		// the duplicate got there. Every copy goes, which also clears up any already made.
-		for (auto i = 0; i < setting.search.count; i++)
-		{
-			if (core::is_empty(setting.search.path[i])) continue;
-
-			if (search.can_be_read_from(setting.search.path[i]))
-			{
-				setting.search.path[i].clear();
-				setting.search.title[i].clear();
-				updated = true;
-			}
-		}
-	}
-	else
-	{
-		for (auto i = 0; i < setting.search.count && !updated; i++)
-		{
-			if (!core::is_empty(setting.search.path[i])) continue;
-
-			auto dlg = make_dlg(parent);
-			auto dlg_parent = dlg->_frame;
-
-			const auto text = str_format(tt.favorite_add_fmt.sv(), search.text());
-			std::string title_text;
-
-			if (search.selectors().size() == 1)
-			{
-				title_text = search.selectors().front().folder().name();
-			}
-
-			std::vector<view_element_ptr> controls = {
-				set_margin(std::make_shared<ui::title_control>(icon_index::star_solid, tt.command_favorite)),
-				std::make_shared<divider_element>(),
-				set_margin(std::make_shared<text_element>(text)),
-				set_margin(std::make_shared<text_element>(tt.favorite_title)),
-				set_margin(std::make_shared<ui::edit_control>(dlg_parent, title_text)),
-				std::make_shared<divider_element>(),
-				std::make_shared<ui::ok_cancel_control>(dlg->_frame),
-			};
-
-			pause_media pause(state);
-
-			if (dlg->show_modal(controls) == ui::close_result::ok)
-			{
-				setting.search.path[i] = search.text();
-				setting.search.title[i] = title_text;
-				updated = true;
-			}
-			else
-			{
-				// exit on cancel
-				return;
-			}
-		}
-	}
-
-	if (updated)
-	{
-		state.invalidate_view(view_invalid::sidebar | view_invalid::command_state);
-		state.update_search_is_favorite_or_collection_root();
+		// Every copy goes, which also clears up any an earlier build made. Headings stay where they are.
+		std::erase_if(setting.favorite_searches, [&search](const favorite_search& favorite)
+		{ return !favorite.heading && !core::is_empty(favorite.path) && search.can_be_read_from(favorite.path); });
 	}
 	else
 	{
 		auto dlg = make_dlg(parent);
-		dlg->show_message(icon_index::folder, tt.command_favorite, tt.favorite_failed_to_add);
+		auto dlg_parent = dlg->_frame;
+
+		const auto text = str_format(tt.favorite_add_fmt.sv(), search.text());
+		std::string title_text;
+
+		if (search.selectors().size() == 1)
+		{
+			title_text = search.selectors().front().folder().name();
+		}
+
+		std::vector<view_element_ptr> controls = {
+			set_margin(std::make_shared<ui::title_control>(icon_index::star_solid, tt.command_favorite)),
+			std::make_shared<divider_element>(),
+			set_margin(std::make_shared<text_element>(text)),
+			set_margin(std::make_shared<text_element>(tt.favorite_title)),
+			set_margin(std::make_shared<ui::edit_control>(dlg_parent, title_text)),
+			std::make_shared<divider_element>(),
+			std::make_shared<ui::ok_cancel_control>(dlg->_frame),
+		};
+
+		pause_media pause(state);
+
+		if (dlg->show_modal(controls) != ui::close_result::ok) return;
+
+		// A new favourite joins the end of the list, after the last of the user's groups.
+		setting.favorite_searches.push_back({title_text, search.text()});
 	}
+
+	state.invalidate_view(view_invalid::sidebar | view_invalid::command_state);
+	state.update_search_is_favorite_or_collection_root();
 }
 
 namespace
@@ -1956,16 +1930,21 @@ namespace
 		{commands::exit, "exit"},
 		{commands::explore, "explore"},
 		{commands::explore_item, "explore_item"},
+		{commands::explore_places, "explore_places"},
+		{commands::explore_calendar, "explore_calendar"},
 		{commands::face_confirm, "face_confirm"},
+		{commands::face_delete, "face_delete"},
 		{commands::face_export, "face_export"},
 		{commands::face_open_in_folder, "face_open_in_folder"},
 		{commands::face_hide, "face_hide"},
 		{commands::face_import, "face_import"},
 		{commands::face_name, "face_name"},
 		{commands::face_name_picture, "face_name_picture"},
+		{commands::face_not_a_face, "face_not_a_face"},
 		{commands::face_reject, "face_reject"},
 		{commands::face_rename_person, "face_rename_person"},
 		{commands::face_person_search, "face_person_search"},
+		{commands::face_person_years, "face_person_years"},
 		{commands::face_save_names, "face_save_names"},
 		{commands::face_search, "face_search"},
 		{commands::face_show_again, "face_show_again"},
@@ -1979,6 +1958,7 @@ namespace
 		{commands::filter_photos, "filter_photos"},
 		{commands::filter_videos, "filter_videos"},
 		{commands::group_album, "group_album"},
+		{commands::group_artist, "group_artist"},
 		{commands::group_aspect_ratio, "group_aspect_ratio"},
 		{commands::group_camera, "group_camera"},
 		{commands::group_created, "group_created"},
@@ -1986,6 +1966,7 @@ namespace
 		{commands::group_extension, "group_extension"},
 		{commands::group_file_type, "group_file_type"},
 		{commands::group_folder, "group_folder"},
+		{commands::group_genre, "group_genre"},
 		{commands::group_location, "group_location"},
 		{commands::group_modified, "group_modified"},
 		{commands::group_pixels, "group_pixels"},
@@ -1994,10 +1975,12 @@ namespace
 		{commands::group_shuffle, "group_shuffle"},
 		{commands::group_size, "group_size"},
 		{commands::group_toggle, "group_toggle"},
+		{commands::group_year, "group_year"},
 		{commands::import_analyze, "import_analyze"},
 		{commands::import_run, "import_run"},
 		{commands::locate_run, "locate_run"},
-#ifndef WINSTORE
+		{commands::locate_undo, "locate_undo"},
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 		{commands::info_new_version, "info_new_version"},
 		{commands::info_check_for_updates, "info_check_for_updates"},
 #endif
@@ -2043,9 +2026,12 @@ namespace
 		{commands::playback_auto_advance, "playback_auto_advance"},
 		{commands::playback_last_played_pos, "playback_last_played_pos"},
 		{commands::playback_menu, "playback_menu"},
+		{commands::playback_other_screen_captions, "playback_other_screen_captions"},
 		{commands::playback_repeat_all, "playback_repeat_all"},
 		{commands::playback_repeat_none, "playback_repeat_none"},
 		{commands::playback_repeat_one, "playback_repeat_one"},
+		{commands::playback_seek_back, "playback_seek_back"},
+		{commands::playback_seek_forward, "playback_seek_forward"},
 		{commands::playback_volume_toggle, "playback_volume_toggle"},
 		{commands::playback_volume0, "playback_volume0"},
 		{commands::playback_volume100, "playback_volume100"},
@@ -2076,10 +2062,15 @@ namespace
 		{commands::sort_dates_descending, "sort_dates_descending"},
 		{commands::sort_def, "sort_def"},
 		{commands::sort_name, "sort_name"},
+		{commands::sort_names_ascending, "sort_names_ascending"},
+		{commands::sort_names_descending, "sort_names_descending"},
 		{commands::sort_size, "sort_size"},
+		{commands::sort_sizes_ascending, "sort_sizes_ascending"},
+		{commands::sort_sizes_descending, "sort_sizes_descending"},
 		{commands::sync_analyze, "sync_analyze"},
 		{commands::sync_run, "sync_run"},
 		{commands::tags_run, "tags_run"},
+		{commands::tags_undo, "tags_undo"},
 		{commands::tool_adjust_date, "tool_adjust_date"},
 		{commands::tool_burn, "tool_burn"},
 		{commands::tool_convert, "tool_convert"},
@@ -2128,6 +2119,7 @@ namespace
 		{commands::view_minimize, "view_minimize"},
 		{commands::view_restore, "view_restore"},
 		{commands::view_show_sidebar, "view_show_sidebar"},
+		{commands::view_other_screen, "view_other_screen"},
 		{commands::view_zoom, "view_zoom"},
 		{commands::view_zoom_fit, "view_zoom_fit"},
 		{commands::view_zoom_fit_width, "view_zoom_fit_width"},
@@ -2224,13 +2216,13 @@ void app_frame::initialise_commands()
 	_commands[commands::playback_volume_toggle]->icon_can_change = true;
 	_commands[commands::favorite]->icon_can_change = true;
 
-	_commands[commands::option_highlight_large_items]->clr = app_colors::rank_background;
-	_commands[commands::rate_rejected]->clr = color_rate_rejected;
-	_commands[commands::label_approved]->clr = color_label_approved;
-	_commands[commands::label_to_do]->clr = color_label_to_do;
-	_commands[commands::label_select]->clr = color_label_select;
-	_commands[commands::label_review]->clr = color_label_review;
-	_commands[commands::label_second]->clr = color_label_second;
+	_commands[commands::option_highlight_large_items]->color = app_colors::rank_background;
+	_commands[commands::rate_rejected]->color = color_rate_rejected;
+	_commands[commands::label_approved]->color = color_label_approved;
+	_commands[commands::label_to_do]->color = color_label_to_do;
+	_commands[commands::label_select]->color = color_label_select;
+	_commands[commands::label_review]->color = color_label_review;
+	_commands[commands::label_second]->color = color_label_second;
 
 	const auto t = shared_from_this();
 
@@ -2296,17 +2288,27 @@ void app_frame::initialise_commands()
 	{
 		if (const auto item = _state.command_item()) _view_explore->show_item(item->path());
 	});
+	add_command_invoke(commands::explore_places, [this] { _view_explore->show_lens(explore_view::lens::places); });
+	add_command_invoke(commands::explore_calendar,
+	                   [this] { _view_explore->show_lens(explore_view::lens::calendar); });
 	add_command_invoke(commands::faces, [this]
 	{
-		// Opened from a face on a picture, the view shows that face among its group's.
+		// Opened from a face on a picture, the view shows that face among its group's; from a folder's menu, Unknown
+		// limited to that folder (docs/faces.md#96-a-folders-faces); from a person's years, the person's page.
 		if (const auto face = std::exchange(_state._pending_face, std::nullopt)) _view_faces->open_at_face(*face);
+		else if (const auto folder = std::exchange(_state._pending_faces_folder, std::nullopt))
+			_view_faces->review_folder(*folder);
+		else if (const auto person = std::exchange(_state._pending_faces_person, std::nullopt))
+			_view_faces->open(*person);
 		else _view_faces->open();
 	});
 	add_command_invoke(commands::face_rename_person, [this] { _view_faces->rename(); });
 	add_command_invoke(commands::face_follow_placement, [this] { _view_faces->follow_placement(); });
 	add_command_invoke(commands::face_undo_placement, [this] { _view_faces->undo_placement(); });
 	add_command_invoke(commands::face_hide, [this] { _view_faces->hide(true); });
+	add_command_invoke(commands::face_not_a_face, [this] { _view_faces->mark_not_a_face(); });
 	add_command_invoke(commands::face_show_again, [this] { _view_faces->hide(false); });
+	add_command_invoke(commands::face_delete, [this] { _view_faces->delete_pictures(); });
 	add_command_invoke(commands::face_reject, [this] { _view_faces->reject(); });
 	add_command_invoke(commands::face_name, [this] { _view_faces->name_faces(); });
 	add_command_invoke(commands::face_name_picture, [this]
@@ -2323,20 +2325,25 @@ void app_frame::initialise_commands()
 	add_command_invoke(commands::face_confirm, [this] { _view_faces->confirm(); });
 	add_command_invoke(commands::face_search, [this] { _view_faces->search_face(); });
 	add_command_invoke(commands::face_person_search, [this] { _view_faces->search_person(); });
+	// docs/design.md#explore: Explore scoped to the named person whose page Faces shows.
+	add_command_invoke(commands::face_person_years, [this]
+	{
+		if (const auto person = _view_faces->years_person(); !person.empty()) _view_explore->open_person(person);
+	});
 	add_command_invoke(commands::face_open_in_folder, [this] { _view_faces->open_in_folder(); });
 	add_command_invoke(commands::face_save_names, [this] { _view_faces->save_names(); });
 	add_command_invoke(commands::face_export, [this] { _view_faces->export_data(); });
 	add_command_invoke(commands::face_import, [this] { _view_faces->import_data(); });
 
 	add_command_invoke(commands::view_minimize,
-	                   [this] { _app_frame->sys_command(platform::sys_command_type::MINIMIZE); });
+	                   [this] { _app_frame->sys_command(platform::sys_command_type::minimize); });
 	add_command_invoke(commands::view_maximize,
-	                   [this] { _app_frame->sys_command(platform::sys_command_type::MAXIMIZE); });
+	                   [this] { _app_frame->sys_command(platform::sys_command_type::maximize); });
 	add_command_invoke(commands::view_restore,
-	                   [this] { _app_frame->sys_command(platform::sys_command_type::RESTORE); });
+	                   [this] { _app_frame->sys_command(platform::sys_command_type::restore); });
 	// Either one is, to Windows, the window's maximize button. The platform decides when it offers snap layouts on it.
-	find_or_create_command_info(commands::view_maximize)->caption_maximize = true;
-	find_or_create_command_info(commands::view_restore)->caption_maximize = true;
+	find_or_create_command_info(commands::view_maximize)->caption = ui::caption_glyph::maximize;
+	find_or_create_command_info(commands::view_restore)->caption = ui::caption_glyph::restore;
 	add_command_invoke(commands::view_close, [this] { _view->exit(); });
 	add_command_invoke(commands::edit_item_save, [this]
 	{
@@ -2425,11 +2432,22 @@ void app_frame::initialise_commands()
 	{ setting_invoke(_state, setting.sort_dates_descending, !setting.sort_dates_descending); });
 	add_command_invoke(commands::sort_dates_ascending,
 	                   [this] { setting_invoke(_state, setting.sort_dates_descending, false); });
+	// Name and size remember their own directions, each the toggle its menu entry shows and the set the end of the
+	// listing offers by name, as dates do.
+	add_command_invoke(commands::sort_names_descending, [this]
+	{ setting_invoke(_state, setting.sort_names_descending, !setting.sort_names_descending); });
+	add_command_invoke(commands::sort_names_ascending,
+	                   [this] { setting_invoke(_state, setting.sort_names_descending, false); });
+	add_command_invoke(commands::sort_sizes_ascending, [this]
+	{ setting_invoke(_state, setting.sort_sizes_ascending, !setting.sort_sizes_ascending); });
+	add_command_invoke(commands::sort_sizes_descending,
+	                   [this] { setting_invoke(_state, setting.sort_sizes_ascending, false); });
 	add_command_invoke(commands::options, [this] { _view_options->open(options_section::top); });
 	add_command_invoke(commands::options_save, [this] { _view_options->save(); });
 	add_command_invoke(commands::options_cancel, [this] { _view_options->cancel(); });
 	add_command_invoke(commands::options_help, [] { options_view::help(); });
-	add_command_invoke(commands::keyboard, [this] { show_keyboard_reference(_state, _app_frame, _commands); });
+	add_command_invoke(commands::keyboard,
+	                   [this] { show_keyboard_reference(_state, _app_frame, _commands, _command_groups); });
 	add_command_invoke(commands::tool_locate, [this]
 	{
 		if (can_process_selection_or_explain(_state, _view_frame, _app_frame, tt.command_locate,
@@ -2442,8 +2460,14 @@ void app_frame::initialise_commands()
 	                   [this] { copy_move_invoke(_state, _app_frame, _view_frame, true); });
 	add_command_invoke(commands::view_show_sidebar,
 	                   [this] { setting_invoke(_state, setting.show_sidebar, !setting.show_sidebar); });
+	add_command_invoke(commands::view_other_screen, [this]
+	{
+		setting.show_other_screen = !setting.show_other_screen;
+		update_other_screen();
+		invalidate_view(view_invalid::command_state | view_invalid::options_save);
+	});
 	add_command_invoke(commands::tool_new_folder, [this] { new_folder_invoke(_state, _app_frame, _view_frame); });
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	add_command_invoke(commands::info_new_version, [this] { show_update_dialog(_state, _app_frame); });
 	add_command_invoke(commands::info_check_for_updates, [this] { show_update_dialog(_state, _app_frame); });
 #endif
@@ -2456,6 +2480,13 @@ void app_frame::initialise_commands()
 	                   [this] { open_with_invoke(_state, _app_frame, _view_frame, _commands); });
 	add_command_invoke(commands::pin_item, [this] { pin_invoke(_state); });
 	add_command_invoke(commands::play, [this] { _state.play(_view_frame); });
+	add_command_invoke(commands::playback_seek_back, [this] { _state.seek_steps(-1); });
+	add_command_invoke(commands::playback_seek_forward, [this] { _state.seek_steps(1); });
+	add_command_invoke(commands::playback_other_screen_captions, [this]
+	{
+		setting.other_screen_captions = !setting.other_screen_captions;
+		invalidate_view(view_invalid::media_elements | view_invalid::command_state | view_invalid::options_save);
+	});
 	add_command_invoke(commands::slideshow, [this] { _state.toggle_slideshow(_view_frame); });
 	add_command_invoke(commands::print, [this] { print_invoke(_state, _app_frame, _view_frame); });
 	add_command_invoke(commands::rate_none, [this] { rate_items_invoke(_state, _app_frame, _view_frame, 0); });
@@ -2523,7 +2554,7 @@ void app_frame::initialise_commands()
 		toggle_layout_scale_invoke(_state, _app_frame);
 		invalidate_view(view_invalid::view_layout);
 	});
-	add_command_invoke(commands::view_help, [this] { about_invoke(_state, _app_frame, _commands); });
+	add_command_invoke(commands::view_help, [this] { about_invoke(_state, _app_frame, _commands, _command_groups); });
 	add_command_invoke(commands::view_items, [this] { _view->exit(); });
 	add_command_invoke(commands::large_font, [this] { font_invoke(_state, _app_frame); });
 	add_command_invoke(commands::playback_volume_toggle, [this] { toggle_volume(); });
@@ -2577,6 +2608,9 @@ void app_frame::initialise_commands()
 	});
 
 	add_command_invoke(commands::group_album, [this] { _state.group_order(group_by::album_show, {}); });
+	add_command_invoke(commands::group_year, [this] { _state.group_order(group_by::year, {}); });
+	add_command_invoke(commands::group_artist, [this] { _state.group_order(group_by::artist, {}); });
+	add_command_invoke(commands::group_genre, [this] { _state.group_order(group_by::genre, {}); });
 	add_command_invoke(commands::group_aspect_ratio, [this] { _state.group_order(group_by::aspect_ratio, {}); });
 	add_command_invoke(commands::group_camera, [this] { _state.group_order(group_by::camera, {}); });
 	add_command_invoke(commands::group_created, [this] { _state.group_order(group_by::date_created, {}); });
@@ -2618,11 +2652,17 @@ void app_frame::initialise_commands()
 	add_command_invoke(commands::import_run, [this] { _view_import->run(); });
 
 	add_command_invoke(commands::locate_run, [this] { _view_locate->run(); });
+	add_command_invoke(commands::locate_undo, [this] { _view_locate->undo_nearby(); });
 
 	add_command_invoke(commands::sync_analyze, [this] { _view_sync->analyze(); });
 	add_command_invoke(commands::sync_run, [this] { _view_sync->run(); });
 
-	add_command_invoke(commands::tags_run, [this] { _view_tags->run(); });
+	add_command_invoke(commands::tags_run, [this]
+	{
+		if (_view == _view_tag_review) _view_tag_review->run();
+		else _view_tags->run();
+	});
+	add_command_invoke(commands::tags_undo, [this] { _view_tag_review->undo(); });
 
 	// Cancel stops the running task and leaves the view open; Close always exits the view.
 	add_command_invoke(commands::view_cancel, [this]
@@ -2638,9 +2678,15 @@ void app_frame::initialise_commands()
 		return _bar_overflow;
 	};
 
+	// Chrome's menu: what is looked at first, the menus by subject, the tools, then Cut, Copy and Paste as one row of
+	// buttons, and help and Exit last.
 	_commands[commands::menu_main]->menu = [this]
 	{
+		const auto edit = std::make_shared<ui::command>();
+		edit->buttons = {find_command(commands::edit_cut), find_command(commands::edit_copy),
+		                 find_command(commands::edit_paste)};
 		std::vector<ui::command_ptr> result = {find_command(commands::view_fullscreen),
+		                                       find_command(commands::view_other_screen),
 		                                       find_command(commands::play),
 		                                       find_command(commands::slideshow),
 		                                       find_command(commands::browse_search),
@@ -2660,13 +2706,11 @@ void app_frame::initialise_commands()
 		                                       find_command(commands::tool_new_folder),
 		                                       find_command(commands::favorite),
 		                                       nullptr,
-		                                       find_command(commands::edit_cut),
-		                                       find_command(commands::edit_copy),
-		                                       find_command(commands::edit_paste),
+		                                       edit,
 		                                       nullptr,
 		                                       find_command(commands::keyboard),
 		                                       find_command(commands::view_help),
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 		                                       find_command(commands::info_check_for_updates),
 #endif
 		                                       find_command(commands::exit)};
@@ -2804,6 +2848,21 @@ void app_frame::initialise_commands()
 			result.emplace_back(command);
 		}
 
+		// docs/design.md#undoing-a-bulk-change: the last bulk change, opened again with Undo ready, until another
+		// replaces it.
+		if (const auto& change = _state.last_bulk_change())
+		{
+			auto command = std::make_shared<ui::command>();
+			command->icon = icon_index::undo;
+			command->text = std::format("{}: {}", tt.platform_text.menu_undo, change->what);
+			command->invoke = [this]
+			{
+				open_bulk_change();
+			};
+			result.emplace_back(nullptr);
+			result.emplace_back(command);
+		}
+
 		return result;
 	};
 	_commands[commands::menu_language]->menu = [this]
@@ -2878,6 +2937,9 @@ void app_frame::initialise_commands()
 	{
 		std::vector<ui::command_ptr> result = {
 			find_command(commands::group_album),
+			find_command(commands::group_year),
+			find_command(commands::group_artist),
+			find_command(commands::group_genre),
 			find_command(commands::group_aspect_ratio),
 			find_command(commands::group_camera),
 			find_command(commands::group_created),
@@ -2901,8 +2963,10 @@ void app_frame::initialise_commands()
 			nullptr,
 			// A direction, not a sort key, so it sits outside the Sort by group. One item rather than the
 			// ascending/descending pair it was: of those two the tick was permanently on one, and clicking
-			// the ticked one set the value it already had.
+			// the ticked one set the value it already had. Names and sizes each have theirs.
 			find_command(commands::sort_dates_descending),
+			find_command(commands::sort_names_descending),
+			find_command(commands::sort_sizes_ascending),
 			find_command(commands::group_shuffle),
 			find_command(commands::group_toggle),
 		};
@@ -3046,6 +3110,15 @@ void app_frame::initialise_commands()
 			find_command(commands::playback_repeat_none),
 		};
 
+		// docs/design.md#another-screen: where there is another screen, showing the selection on it, and whether a line
+		// there names the picture.
+		if (const auto captions = find_command(commands::playback_other_screen_captions); captions && captions->visible)
+		{
+			result.emplace_back(nullptr);
+			result.emplace_back(find_command(commands::view_other_screen));
+			result.emplace_back(captions);
+		}
+
 		const auto devices = platform::list_audio_playback_devices();
 
 		if (!devices.empty())
@@ -3142,8 +3215,9 @@ void app_frame::initialise_commands()
 		return result;
 	};
 
-	for (const auto& c : _commands)
+	// The keys run the commands in the order they are declared: where two share a key, the first enabled.
+	for (const auto id : all_commands())
 	{
-		c.second->opaque = c.first;
+		if (const auto command = find_command(id)) _command_set.add(command);
 	}
 }

@@ -5,12 +5,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Tests for Windows platform integration. These are the only tests whose subject is the
-// operating system itself -- the application manifest, extended path syntax, DXGI device loss, adapter
+// Purpose: Tests for Windows platform integration, the counterpart of test_platform_linux.cpp. These are the only
+// tests whose subject is Windows itself -- the application manifest, extended path syntax, DXGI device loss, adapter
 // classification and the texture budget taken from it, the adapter the decode device is made on, texture
-// recycling, the crash-guard recovery session, the system font stack, the registry settings store, time zone
-// conversion, the shell drag data object and the snap-layouts caption button.
-// Keeping them here is what lets every other test file stay free of system headers.
+// recycling, the crash-guard recovery session, the system font stack, time zone conversion, the shell drag data
+// object, the snap-layouts caption button, the software renderer's window-sized buffer and the Recycle Bin's words.
+// Keeping them here is what lets every other test file stay free of Windows headers.
 
 #include "pch.h"
 #include "libdesktop/platform/win32.h"
@@ -19,6 +19,7 @@
 #include "av_format.h"
 
 #include "test_fixtures.h"
+#include "app_text.h"
 
 #include <mmreg.h>
 
@@ -257,24 +258,6 @@ static void should_tabulate_local_time_once_per_year()
 	const auto queries = platform::time_zone_system_queries() - before;
 	assert_equal(true, queries <= 1000,
 	             std::format("{} system conversions for 20000 dates (checksum {})", queries, total));
-}
-
-static void should_initialize_unicode_ini_settings()
-{
-	const auto folder = test_temps.next_folder("unicode-ini");
-	const auto ini = folder.combine_file("diffractor.ini");
-	const auto settings = platform::create_ini_file_settings(folder);
-	const std::string value = "C:\\\xe6\x9d\xb1\xe4\xba\xac\\\xf0\x9f\x8e\xac.mp4";
-	assert_equal(true, settings->write("paths", "movie", value), "Unicode setting is written");
-	const auto bytes = platform::blob_from_file(ini);
-	assert_equal(true, bytes.size() >= 2 && bytes[0] == 0xff && bytes[1] == 0xfe,
-	             "new INI files explicitly select Unicode independent of the ANSI code page");
-
-	const auto reopened = platform::create_ini_file_settings(folder);
-	std::string read;
-	assert_equal(true, reopened->read("paths", "movie", read), "setting remains readable after reopening");
-	assert_equal(value, read, "the complete Unicode path survives");
-	assert_equal(false, reopened->root_created(), "existing configuration is not replaced");
 }
 
 // The measured length excludes the terminator a string_view does not carry, so converting with -1
@@ -752,14 +735,14 @@ static void should_recycle_a_texture_only_when_nothing_draws_it()
 	if (!device) return;
 
 	constexpr sizei thumb = {64, 48};
-	constexpr auto argb = core::texture_format::ARGB;
+	constexpr auto argb = core::pixel_format::bgra8;
 	const auto thumb_bytes = d3d11_texture_pool::texture_bytes(thumb, argb);
 	d3d11_texture_pool pool(thumb_bytes * 8);
 
 	const auto released = create_plain_texture(device.Get(), thumb);
 	pool.give({thumb, argb, released, {}});
 	assert_equal(true, pool.take({64, 50}, argb).texture == nullptr, "a different size is not handed out");
-	assert_equal(true, pool.take(thumb, core::texture_format::RGB).texture == nullptr, "nor a different format");
+	assert_equal(true, pool.take(thumb, core::pixel_format::bgrx8).texture == nullptr, "nor a different format");
 	assert_equal(true, pool.take(thumb, argb).texture == released, "the same size and format is");
 	assert_equal(0_z, pool.size(), "and leaves the pool");
 
@@ -849,21 +832,21 @@ static void should_overwrite_a_recycled_texture_with_the_new_picture()
 	{
 		const auto first = d3d11_create_texture(f);
 		assert_equal(true,
-		             first->update(dims, core::texture_format::ARGB, core::orientation::top_left,
+		             first->update(dims, core::pixel_format::bgra8, core::orientation::top_left,
 		                           reinterpret_cast<const uint8_t*>(first_picture.data()), stride,
 		                           bytes) == render::texture_update_result::tex_created,
 		             "the first picture makes a texture");
 	}
 
 	assert_equal(1_z, f->texture_pool->size(), "which is kept when it is released");
-	auto kept = f->texture_pool->take(dims, core::texture_format::ARGB);
+	auto kept = f->texture_pool->take(dims, core::pixel_format::bgra8);
 	const auto first_texture = kept.texture;
 	f->texture_pool->give(std::move(kept));
 
 	{
 		const auto second = d3d11_create_texture(f);
 		assert_equal(true,
-		             second->update(dims, core::texture_format::ARGB, core::orientation::top_left,
+		             second->update(dims, core::pixel_format::bgra8, core::orientation::top_left,
 		                            reinterpret_cast<const uint8_t*>(second_picture.data()), stride,
 		                            bytes) == render::texture_update_result::tex_created,
 		             "a texture taken from the pool is new to its caller");
@@ -873,7 +856,7 @@ static void should_overwrite_a_recycled_texture_with_the_new_picture()
 	assert_equal(1ull, render::gpu_perf.textures_created.load() - created_before, "one texture was made");
 	assert_equal(1ull, render::gpu_perf.textures_reused.load() - reused_before, "and one reused");
 
-	const auto returned = f->texture_pool->take(dims, core::texture_format::ARGB);
+	const auto returned = f->texture_pool->take(dims, core::pixel_format::bgra8);
 	assert_equal(true, returned.texture == first_texture, "the second picture was drawn into the first texture");
 	assert_equal(true, returned.texture && texture_holds(device.Get(), context.Get(), returned.texture.Get(), green),
 	             "and holds the new picture, not the old one");
@@ -904,7 +887,7 @@ public:
 	bool scale_surface(const render::video_frame&, const core::surface_ptr& surface_out) override
 	{
 		++*frames;
-		return surface_out->alloc(32, 16, core::texture_format::RGB) != nullptr;
+		return surface_out->alloc(32, 16, core::pixel_format::bgrx8) != nullptr;
 	}
 };
 
@@ -923,7 +906,7 @@ static std::shared_ptr<fake_video_frame> make_prepared_video_frame(const sizei d
 {
 	auto frame = std::make_shared<fake_video_frame>();
 	const auto picture = std::make_shared<core::surface>();
-	picture->alloc(dimensions, core::texture_format::RGB);
+	picture->alloc(dimensions, core::pixel_format::bgrx8);
 	frame->prepared = picture;
 	return frame;
 }
@@ -1110,107 +1093,6 @@ static void should_key_glyph_cache_by_size()
 	             "a different glyph yields a distinct key");
 }
 
-class registry_test_root
-{
-	std::string _root;
-	std::wstring _root_w;
-
-public:
-	explicit registry_test_root(const std::string_view name)
-	{
-		_root = std::format("Software\\DiffractorTest\\{}-{}", name, core::tick_count());
-		_root_w = core::utf8_to_utf16(_root);
-	}
-
-	~registry_test_root() { RegDeleteTreeW(HKEY_CURRENT_USER, _root_w.c_str()); }
-
-	registry_test_root(const registry_test_root&) = delete;
-	registry_test_root& operator=(const registry_test_root&) = delete;
-
-	const std::string& path() const { return _root; }
-
-	std::wstring subkey(const std::string_view section) const
-	{
-		return core::utf8_to_utf16(std::format("{}\\{}", _root, section));
-	}
-};
-
-static void should_persist_to_registry()
-{
-	const registry_test_root root("strings");
-	const auto archive = platform::create_registry_settings(root.path());
-
-	const std::vector<std::string> vals = {
-		"Hello World"s,    "\r\n\t hello"s,      "Доброго ранку!"s, "Japanese こんにちは世界"s,
-		"Доброго ранку!"s, std::string(64, 'x'),
-	};
-
-	for (const auto& expected : vals)
-	{
-		std::string actual;
-		archive->write({}, "test", expected);
-		archive->read({}, "test", actual);
-
-		assert_equal_strict(expected, actual, "Persist To Registry");
-	}
-}
-
-static void should_validate_registry_value_types_and_sizes()
-{
-	const registry_test_root root("malformed");
-	const auto section = std::format("test-malformed-{}", core::tick_count());
-	const auto sectionW = root.subkey(section);
-	HKEY key = nullptr;
-	assert_equal(static_cast<int>(ERROR_SUCCESS),
-	             static_cast<int>(RegCreateKeyExW(HKEY_CURRENT_USER, sectionW.c_str(), 0, nullptr,
-	                                              REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, nullptr, &key, nullptr)),
-	             "create registry test section");
-	const core::scope_exit close_key([&key]
-	{
-		if (key) RegCloseKey(key);
-	});
-
-	constexpr wchar_t text[] = L"text";
-	constexpr uint16_t short_number = 42;
-	constexpr wchar_t unterminated[] = {L'r', L'a', L'w'};
-	assert_equal(static_cast<int>(ERROR_SUCCESS),
-	             static_cast<int>(RegSetValueExW(key, L"wrong-number-type", 0, REG_SZ,
-	                                             reinterpret_cast<const BYTE*>(text), sizeof(text))),
-	             "write wrong-number-type");
-	assert_equal(static_cast<int>(ERROR_SUCCESS),
-	             static_cast<int>(RegSetValueExW(key, L"short-number", 0, REG_DWORD,
-	                                             reinterpret_cast<const BYTE*>(&short_number), sizeof(short_number))),
-	             "write short-number");
-	assert_equal(static_cast<int>(ERROR_SUCCESS),
-	             static_cast<int>(RegSetValueExW(key, L"unterminated-string", 0, REG_SZ,
-	                                             reinterpret_cast<const BYTE*>(unterminated), sizeof(unterminated))),
-	             "write unterminated-string");
-	assert_equal(static_cast<int>(ERROR_SUCCESS),
-	             static_cast<int>(RegSetValueExW(key, L"wrong-binary-type", 0, REG_SZ,
-	                                             reinterpret_cast<const BYTE*>(text), sizeof(text))),
-	             "write wrong-binary-type");
-	RegCloseKey(key);
-	key = nullptr;
-
-	{
-		const auto archive = platform::create_registry_settings(root.path());
-		uint32_t number = 99;
-		assert_equal(false, archive->read(section, "wrong-number-type", number), "reject numeric type");
-		assert_equal(99u, number, "preserve numeric output after wrong type");
-		assert_equal(false, archive->read(section, "short-number", number), "reject short numeric value");
-		assert_equal(99u, number, "preserve numeric output after short value");
-
-		std::string string_value;
-		assert_equal(true, archive->read(section, "unterminated-string", string_value),
-		             "read unterminated registry string");
-		assert_equal("raw"s, string_value, "unterminated registry string value");
-
-		uint8_t binary[16] = {};
-		auto binary_size = std::size(binary);
-		assert_equal(false, archive->read(section, "wrong-binary-type", binary, binary_size), "reject binary type");
-	}
-}
-
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 // Premiere duplicate-import investigation
 // The drag/clipboard IDataObject advertises BOTH CF_HDROP and CFSTR_SHELLIDLIST. Per the Windows
@@ -1312,16 +1194,16 @@ static void should_double_terminate_shell_destination_buffers()
 
 static void should_classify_an_aborted_shell_operation_as_cancelled()
 {
-	assert_equal(static_cast<int>(platform::file_op_result_code::CANCELLED),
+	assert_equal(static_cast<int>(platform::file_op_result_code::cancelled),
 	             static_cast<int>(platform::probe_shell_file_operation_w(shell_aborts_w).result.code),
 	             "wide shell abort is cancellation");
-	assert_equal(static_cast<int>(platform::file_op_result_code::CANCELLED),
+	assert_equal(static_cast<int>(platform::file_op_result_code::cancelled),
 	             static_cast<int>(platform::probe_shell_file_operation_a(shell_aborts_a).result.code),
 	             "narrow shell abort is cancellation");
-	assert_equal(static_cast<int>(platform::file_op_result_code::OK),
+	assert_equal(static_cast<int>(platform::file_op_result_code::ok),
 	             static_cast<int>(platform::probe_shell_delete_operation(shell_success_w, true).result.code),
 	             "zero and no abort is success");
-	assert_equal(static_cast<int>(platform::file_op_result_code::FAILED),
+	assert_equal(static_cast<int>(platform::file_op_result_code::failed),
 	             static_cast<int>(platform::probe_shell_delete_operation(shell_fails_w, true).result.code),
 	             "nonzero shell result is failure");
 }
@@ -1395,7 +1277,7 @@ static void should_pass_bare_save_dialog_extensions()
 
 static void should_publish_pasted_bitmap_after_closing_stage()
 {
-	const auto folder = test_temps.folder().combine(std::format("pasted-bitmap-{}", core::tick_count()));
+	const auto folder = test_temps.folder().combine(std::format("pasted-bitmap-{}", core::now_ms()));
 	assert_equal(true, platform::create_folder(folder).success(), "create bitmap paste temp folder");
 
 	const uint32_t pixels[] = {0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff};
@@ -1506,16 +1388,24 @@ static void should_read_coherent_number_format_snapshots()
 	assert_equal(",", platform::number_dec_sep(), "the separator belongs to the same refreshed snapshot");
 }
 
-static void should_bound_the_software_buffer_as_the_client_grows()
+// The software renderer draws into one buffer as large as the window, kept while a drag of the window's edge stays
+// within a step of it, and presents each frame once, and only the damage it repainted.
+static void should_hold_a_window_sized_software_buffer_across_a_resize_drag()
 {
-	const auto probe = render::probe_software_tiling();
+	const auto probe = render::probe_software_present();
 
-	// Without this the assertion below would still pass if the buffer went back to tracking the
-	// window, which is the thing tiling exists to stop.
-	assert_equal(true, probe.grown_buffer_pixels < probe.grown_client_pixels / 4,
-	             "the buffer stayed bounded while the client grew");
-	assert_equal(probe.grown_client_pixels, probe.grown_writable_pixels,
-	             "a grown client is writable to its new edges without reallocating the tile");
+	assert_equal(1, probe.presents, "a frame is presented once");
+	assert_equal(true, probe.presented_the_damage, "and what it presents is the damage");
+	assert_equal(true, probe.kept_pixels_outside_damage, "a partial repaint keeps the pixels outside the damage");
+
+	assert_equal(0, probe.reallocations_growing_within_step, "a client grown within its buffer keeps it");
+	assert_equal(0, probe.reallocations_shrinking_a_little, "and one shrunk a little");
+	assert_equal(1, probe.reallocations_shrinking_to_half, "a client under half of it is worth a smaller buffer");
+	assert_equal(1, probe.reallocations_growing_past_buffer, "and one grown past it needs a larger");
+	assert_equal(true, probe.grown_buffer_pixels >= probe.grown_client_pixels, "the buffer is as large as the client");
+	assert_equal(probe.grown_client_pixels, probe.grown_writable_pixels, "and writable to its new edges");
+
+	assert_equal(true, probe.repainted_client_into_fresh_buffer, "a fresh buffer is presented whole");
 }
 
 static void should_translate_highlight_spans_to_utf16_clusters()
@@ -1576,14 +1466,14 @@ static void should_clear_text_highlights_between_draws()
 
 static void should_gate_native_bubble_alpha_steps()
 {
-	const auto restore_animations = render::animations_enabled;
-	const core::scope_exit restore_scope([restore_animations] { render::animations_enabled = restore_animations; });
+	const auto restore_animations = render::animations_enabled();
+	const core::scope_exit restore_scope([restore_animations] { render::enable_animations(restore_animations); });
 
-	render::animations_enabled = true;
+	render::enable_animations(true);
 	assert_equal(72, ui::fade_alpha_step(0, 255), "enabled fade advances toward visible");
 	assert_equal(0, ui::fade_alpha_step(1, 0), "enabled fade snaps the terminal hidden alpha");
 
-	render::animations_enabled = false;
+	render::enable_animations(false);
 	auto alpha = 0;
 	alpha = ui::gated_fade_alpha_step(alpha, 255);
 	assert_equal(255, alpha, "disabled show snaps visible");
@@ -1616,6 +1506,18 @@ static void should_snap_gpu_text_in_pixel_coordinates()
 	             "text callbacks report enabled snapping, identity transform and one pixel per DIP");
 }
 
+static void should_keep_the_recycle_bins_words_on_windows()
+{
+	// Windows keeps the text its translations are of; the Trash's is Linux's.
+	assert_equal(false, wastebasket_is_trash(platform::environment().family), "Windows' wastebasket is not a Trash");
+	assert_equal(true,
+	             &wastebasket_text(tt.delete_no_recycle_warning, tt.delete_no_trash_warning) ==
+	                 &tt.delete_no_recycle_warning,
+	             "so the warning is the one about a network path");
+	assert_equal(true, &wastebasket_text(tt.delete_info_fmt, tt.delete_info_trash_fmt) == &tt.delete_info_fmt,
+	             "and Delete says it will recycle when Windows can");
+}
+
 static void should_refuse_an_impossible_movie()
 {
 	// The probe is the whole of whether Render is offered, so an unstable answer would make the
@@ -1640,6 +1542,14 @@ static void should_refuse_an_impossible_movie()
 	assert_equal(false, platform::exists(request.path), "and still leaves nothing behind");
 }
 
+// The numbers are MAPI's own result codes, the email draft's answer on Windows.
+static void should_classify_mapi_results()
+{
+	assert_equal(true, platform::classify_mapi_result(0) == platform::mail_result::sent, "MAPI success");
+	assert_equal(true, platform::classify_mapi_result(1) == platform::mail_result::canceled, "MAPI user abort");
+	assert_equal(true, platform::classify_mapi_result(3) == platform::mail_result::failed, "MAPI login failure");
+}
+
 void register_platform_tests(view_state& /*state*/, test_registry& tests)
 {
 	tests.add("Should preserve writability probe collisions"s, should_preserve_writability_probe_collisions);
@@ -1647,7 +1557,6 @@ void register_platform_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should tabulate time zone offsets like the system"s, should_tabulate_time_zone_offsets_like_the_system);
 	tests.add("Should convert the current zone like the system"s, should_convert_the_current_zone_like_the_system);
 	tests.add("Should tabulate local time once per year"s, should_tabulate_local_time_once_per_year);
-	tests.add("Should initialize Unicode INI settings"s, should_initialize_unicode_ini_settings);
 	tests.add("Should use screen coordinates for saved window placement"s,
 	          should_use_screen_coordinates_for_saved_window_placement);
 	tests.add("Should not treat pointer wheel IDs as modifiers"s, should_not_treat_pointer_wheel_ids_as_modifiers);
@@ -1682,8 +1591,6 @@ void register_platform_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Issue #219: Should fall back for missing glyphs"s, should_fall_back_for_missing_glyphs);
 	tests.add("Issue #232/#189: Should cache font faces per face and size"s, should_cache_font_faces_per_face_and_size);
 	tests.add("Issue #189: Should key glyph cache by size"s, should_key_glyph_cache_by_size);
-	tests.add("Should persist strings in registry"s, should_persist_to_registry);
-	tests.add("Should validate registry value types and sizes"s, should_validate_registry_value_types_and_sizes);
 	tests.add("Premiere dup: drag offers each format once"s, should_offer_each_drag_format_once);
 	// PLAT-002 - shell destination double-NUL.
 	tests.add("Should double-terminate shell destination buffers"s, should_double_terminate_shell_destination_buffers);
@@ -1705,8 +1612,8 @@ void register_platform_tests(view_state& /*state*/, test_registry& tests)
 	          should_answer_hit_tests_on_the_maximize_toolbar_button_as_the_caption_button);
 	// PLAT-018 - coherent locale-format snapshots.
 	tests.add("Should read coherent number format snapshots"s, should_read_coherent_number_format_snapshots);
-	tests.add("Should bound the software buffer as the client grows"s,
-	          should_bound_the_software_buffer_as_the_client_grows);
+	tests.add("Should hold a window sized software buffer across a resize drag"s,
+	          should_hold_a_window_sized_software_buffer_across_a_resize_drag);
 	// UI-006 - Unicode highlights must be translated to the UTF-16 clusters DirectWrite draws.
 	tests.add("Should translate highlight spans to utf16 clusters"s,
 	          should_translate_highlight_spans_to_utf16_clusters);
@@ -1720,5 +1627,7 @@ void register_platform_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should gate native bubble alpha steps"s, should_gate_native_bubble_alpha_steps);
 	// PLAT-016 - a missing font renderer is a degraded text outcome, not a null dereference.
 	tests.add("Should handle unavailable font layout"s, should_handle_unavailable_font_layout);
+	tests.add("Should keep the Recycle Bin's words on Windows"s, should_keep_the_recycle_bins_words_on_windows);
 	tests.add("Should refuse an impossible movie"s, should_refuse_an_impossible_movie);
+	tests.add("Should classify MAPI results"s, should_classify_mapi_results);
 }

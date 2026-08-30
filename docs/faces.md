@@ -17,8 +17,8 @@ apart because different parties vouch for them:
   they are searchable whether or not face search is on.
 - **Faces** are what Diffractor finds - each face's box, landmarks and face hash, from the pixels of
   pictures and videos' key frames - once the user turns face search on. All of it is a rebuildable cache.
-- **The face book** records whom the user confirmed, whom each face is not, and which faces they hid. It
-  lives apart from the index and can be exported.
+- **The face book** records whom the user confirmed, whom each face is not, which faces they hid, and what they
+  said is no face at all. It lives apart from the index and can be exported.
 
 The user names groups of lookalikes in **Unknown**, then confirms or rules out the **Suggested** faces each
 person's page lists. A suggestion never becomes a name by itself, and every confirmation is one more example
@@ -29,7 +29,7 @@ this release ([§10](#10-saving-names-to-files)).
 
 ### 2.1 Reading names
 
-Names are read with the rest of a file's metadata, from its packet or its sidecar, by libfiles
+libfiles reads names with the rest of a file's metadata, from its packet or its sidecar
 ([properties.h](https://github.com/ZacWalk/libfiles/blob/main/include/libfiles/properties.h)):
 
 | Schema | Gives | Read |
@@ -46,9 +46,8 @@ case, and a person is shown as most of their pictures spell them.
 
 Names are a multi-valued property, stored as tags are in the item's cached record. Each region's area is
 kept as the file states it - four 16-bit fractions, with the dimensions the file says it measured on - and
-is turned upright, or found stale ([§2.2](#22-where-a-region-is)), as the record is read. A region is
-therefore placed without reading the file, and a correction to how its space is judged needs nothing read
-again.
+is turned upright, or found stale ([§2.2](#22-where-a-region-is)), as the record is read: a region is placed
+without reading the file, and a correction to how its space is judged needs nothing read again.
 
 ### 2.2 Where a region is
 
@@ -324,13 +323,14 @@ nothing. The dot product is written by hand for AVX2, SSE2 and NEON rather than 
 result would depend on its flags; every path sums the same products exactly in integers and scales them in
 the same order, so all agree to the bit.
 
-Two thresholds and a margin, in [model_faces.h](../src/model_faces.h), decide what resembles what:
+Three thresholds and a margin, in [model_faces.h](../src/model_faces.h), decide what resembles what:
 
 | Threshold | Decides |
 | --- | --- |
 | `similar` | The `face:` resemblance search, and the least likeness at which naming a face offers a person ([§9.5](#95-naming-a-face)). It starts at 0.363, SFace's published operating point for one person |
 | `confident` | Above `similar`: the least a face nobody has placed must resemble a person to be offered to them ([§7.2](#72-suggestions)) |
 | `margin` | 0.05: how much more a face must resemble the person it is offered to than anyone else it could be; naming a face offers those within it of the first |
+| `same_face` | 0.8, far above any two people: how much a face found again after its picture's pixels changed must resemble a marked face to take its mark ([§6.2](#62-marks)), and an unknown face one marked not a face to be listed as probably not a face ([§9.1](#91-people)) |
 
 A threshold trades missed faces against lookalikes; none separates identities. SFace's operating point holds
 for adults - two different adults in one photograph rarely reach `similar` - but not for young children,
@@ -367,9 +367,17 @@ including names known only from files, until the next book edit.
 Each marked face records three independent facts:
 
 - **Identity:** one confirmed person, or unknown. A suggestion confirms nothing.
-- **Visibility:** hidden or visible, independent of identity.
+- **Visibility:** visible, hidden, or **not a face** - a statue, a poster, a pattern the network took for one -
+  independent of identity.
 - **Rejections:** every person ruled out for this face. **Not Zac** adds Zac and removes a confirmation of
   him, hiding nothing and rejecting no one else.
+
+Not a face is hidden too: it trains no profile, is suggested to nobody and is shown on no page but Hidden's, even
+marked as someone. It is also no face at all, where a hidden face is still one: `@face` and its marks on a video
+([§8](#8-searching)), the faces found the Faces view and an agent session report, Hidden's count and a folder's
+pictures with faces ([§9.6](#96-a-folders-faces)) leave it out. Where two marks for one face are joined - legacy marks
+bound to one signature, or a book and an import - the stronger visibility is kept: not a face over hidden over
+visible.
 
 Assigning a face to Alex shows it, confirms Alex and removes only Alex from its rejections. One Undo restores
 the identity, visibility and rejections of every face a placement touched and removes a person it created,
@@ -418,13 +426,17 @@ The database thread loads the book at start. Each edit writes what it touches in
 order. A failed transaction rolls back, and the whole book - every person, former name, signature and mark -
 is then written over the file every two seconds until a write succeeds, skipping edits a whole write already
 holds; meanwhile the Faces view says the latest changes are not saved, and Export face data keeps a copy. The
-schema is version 4 (`PRAGMA user_version`); a version 2 or 3 book gains the missing tables in one
-transaction, keeping its IDs, names and marks. Only an empty file is initialized; any other schema is refused
-and left untouched. A database that cannot be opened leaves the book in memory for the session, and an export
-saves its portable evidence.
+schema is version 5 (`PRAGMA user_version`), whose marks can say a face is not a face as well as hidden or
+visible. A version 2, 3 or 4 book is brought up to it in one transaction, keeping its IDs, names and marks: a
+version 2 or 3 book gains the missing tables, and the check on an older book's marks is widened in place to allow
+not a face, as [SQLite](https://www.sqlite.org/lang_altertable.html#otheralter) describes for loosening a
+constraint - its table definitions rewritten (`PRAGMA writable_schema`), with SQLite's defensive mode let go of for
+that alone, and committed only where they then read as version 5's. Only an empty file is initialized; any other
+schema is refused and left untouched. A database that cannot be opened leaves the book in memory for the session,
+and an export saves its portable evidence.
 
 One window writes the book: the first to open the database claims it, by a lock named for its path. Any other
-opens it read only - a version 4 book, never upgraded or created - refuses every change and says another
+opens it read only - a version 5 book, never upgraded or created - refuses every change and says another
 window is changing faces, offering no command, shortcut or button that would change the book. Every two
 seconds a read-only window claims the database once the writer has closed, reading the book whole again
 first, or else rereads it if the writer has changed it (`PRAGMA data_version`).
@@ -435,20 +447,21 @@ holding the file only postpones that to the next forget.
 
 ### 6.5 Saving and moving the face book
 
-**Export face data** writes a version 4 UTF-8 CSV of people, their former names and `signature` records -
-each a model ID and face hash with its decisions - as `to_csv` lays it out. No filename, folder, box or
-position is exported. A path-only decision has no portable key: it is counted as left out and stays local
-until scanning its picture makes it portable. The file holds face descriptors and names, so it is private.
+**Export face data** writes a version 5 UTF-8 CSV of people, their former names and `signature` records -
+each a model ID and face hash with its decisions, its visibility 0, 1 or 2 for visible, hidden or not a face - as
+`to_csv` lays it out. No filename, folder, box or position is exported. A path-only decision has no portable key:
+it is counted as left out and stays local until scanning its picture makes it portable. The file holds face
+descriptors and names, so it is private.
 
-**Import face data** reads versions 4, 3 and 2 (2 has no former names). People are joined by current or former
-name, keeping the local ID and spelling and adding names not known here; an imported person whose names
-belong to two local people refuses the import, unchanged - combine them first. Person IDs are remapped. A
-version 4 signature can be restored before its picture is available, and matches once a scan finds it
-anywhere. Import never reassigns a confirmation: a local rejection blocks an incoming confirmation, and a
-local confirmation is never turned into a rejection; otherwise rejections are joined, and hiding in either
-book is kept. Reimporting a file changes nothing. Older `face` records stay bound to their path and box until
-a scan binds them. An unsupported version, a malformed record, a duplicate signature or a dangling person
-reference refuses the import before anything changes.
+**Import face data** reads versions 5, 4, 3 and 2 (2 has no former names, and only 5 says not a face). People are
+joined by current or former name, keeping the local ID and spelling and adding names not known here; an imported
+person whose names belong to two local people refuses the import, unchanged - combine them first. Person IDs are
+remapped. A version 4 or 5 signature can be restored before its picture is available, and matches once a scan
+finds it anywhere. Import never reassigns a confirmation: a local rejection blocks an incoming confirmation, and a
+local confirmation is never turned into a rejection; otherwise rejections are joined, and of the two books'
+visibilities the stronger is kept ([§6.2](#62-marks)). Reimporting a file changes nothing. Older `face` records
+stay bound to their path and box until a scan binds them. An unsupported version, a malformed record, a duplicate
+signature or a dangling person reference refuses the import before anything changes.
 
 ## 7. Recognizing people
 
@@ -464,8 +477,8 @@ or a file.
 **People** lists named people, including those known only from files or offered a face by a picture's names
 ([§7.2](#72-suggestions)). An explicit confirmation and a matched, uncontradicted named region are both
 trusted, and a confirmed face stays confirmed however poor its resemblance. **Unknown** holds the visible
-unassigned faces nobody is suggested for, unclear ones included; **Hidden** only faces explicitly hidden. No
-person is inferred: Unknown's groups are only an order ([§9.1](#91-people)).
+unassigned faces nobody is suggested for, unclear ones included; **Hidden** only faces explicitly hidden or marked
+not a face. No person is inferred: Unknown's groups are only an order ([§9.1](#91-people)).
 
 A mark that assigns someone else, rejects the region's person or hides the face overrides the region;
 rejecting *another* person does not. An unmatched name still identifies the picture for search, but no face,
@@ -493,8 +506,9 @@ rejected for the face; a clear resemblance to someone else wins over the picture
 
 **Not Zac** rules Zac out for that face and nobody else, and its face hash becomes negative evidence: a
 candidate must beat its likeness to his negative examples by the same margin. The exclusion itself holds even
-without a hash. Hidden faces and suggestions never train a profile. The overview keeps each profile and each
-face's exclusions, so naming a face ranks people by the same evidence ([§9.5](#95-naming-a-face)).
+without a hash. Hidden faces, those marked not a face among them, and suggestions never train a profile. The
+overview keeps each profile and each face's exclusions, so naming a face ranks people by the same evidence
+([§9.5](#95-naming-a-face)).
 
 A person's confirmed or named faces and suggested faces are listed apart, strongest first, each scored against
 *other* examples; a face with no hash, or no other usable example, has no score rather than a perfect one.
@@ -502,6 +516,11 @@ Scores only order faces and are never shown, since a resemblance is not a probab
 the pictures they are confirmed or named in, with suggestions beside it - **12 pictures · 3 suggested** - in
 People, the sidebar and on a picture. An offer appears only on its person's page, returns to Unknown if it
 loses its match, and shows a question mark on its picture. Nothing is hidden automatically.
+
+The same pass compares each unknown face with the faces marked not a face - up to 64, spread far apart, as a
+profile's examples are - and one left in Unknown that resembles any of them by `same_face`
+([§5.3](#53-comparing-faces)) is listed there apart, as probably not a face ([§9.1](#91-people)); it stays
+unknown until the user marks it.
 
 ## 8. Searching
 
@@ -514,7 +533,7 @@ loses its match, and shows a question mark on its picture. Nothing is hidden aut
 | `zac!`, `person:zac!` | Only pictures naming, or with a face confirmed as, someone with a word of their name starting with Zac; no suggestion, no ordinary text | As `person:` |
 | `person:"Zac Walker"!` | The same confirmed-only search for the whole name | As `person:` |
 | `with:person`, `without:person` | Pictures that name anyone, or no one, by metadata or a held face (not a suggestion) | As `person:` |
-| `@face` | Pictures with at least one face found | Face search |
+| `@face` | Pictures with at least one face found, not counting what is marked not a face ([§6.2](#62-marks)) | Face search |
 | `face:IMG_1234.jpg:2` | Pictures with a face resembling the second face found in IMG_1234.jpg | Face search |
 
 A name is found by the start of a word - after a space or punctuation such as a hyphen or an apostrophe - so
@@ -545,15 +564,16 @@ indexed collection only, names wherever metadata does, and `@face` is offered in
 finds something.
 
 A video a search lists is marked where the faces it was found by are seen ([§3.3](#33-videos)): a bar along
-the foot of its scrubber, in the orange of a search's matches, for each stretch. `@face` marks every face,
-`face:` the faces at least `similar`, a person their faces as the search lists them - suggestions too unless
-`!` - and `with:person` the faces held for anyone.
+the foot of its scrubber, in the orange of a search's matches, for each stretch. `@face` marks every face but what
+is marked not a face, `face:` the faces at least `similar`, a person their faces as the search lists them -
+suggestions too unless `!` - and `with:person` the faces held for anyone.
 
 ## 9. The Faces view
 
-Faces opens from the navigation toolbar, the Navigate menu or the sidebar ([design](design.md#faces)), or from
-a face on a picture. People are on the left and faces in the middle. The panel on the right says what the view
-is for and that Diffractor learns as the user confirms faces ([§7.2](#72-suggestions)), then holds **Scan for
+Faces opens as [design](design.md#faces) says, from a face on a picture, or on a folder's faces
+([§9.6](#96-a-folders-faces)). People are on the left and faces in
+the middle. The panel on the right says what the view is for and that Diffractor learns as the user confirms
+faces ([§7.2](#72-suggestions)), then holds **Scan for
 faces in photos** and **Scan for faces in videos** ([§3.1](#31-turning-it-on-and-off)) with the progress and
 **Pause**; **Backup** - **Export face data** and **Import face data** ([§6.5](#65-saving-and-moving-the-face-book)),
 a privacy note and where the data is kept; and **Delete face data**. The filter and the face-size slider lead
@@ -562,28 +582,37 @@ the status bar.
 Review commands act on the visible selection and are shown only where they apply
 ([design](design.md#command-availability)), and none that would change the book is offered in a window that
 only shows faces ([§6.4](#64-the-face-database)). **F2** names the selected faces or renames the selected
-person, **Delete** rules out the person shown, **C** confirms the selected suggestions, and **H** hides the
-selected faces or shows hidden ones again.
+person, **Delete** rules out the person shown - it deletes no file - **C** confirms the selected suggestions,
+**H** hides the selected faces or shows hidden ones again, and **N** marks them not faces.
 
 ### 9.1 People
 
 **Unknown** lists the faces still needing a person, in review order. Clear faces that resemble one another
 form groups - each joined to the clear face most like it, where alike enough to offer - listed under **Similar
-faces · N** headings, the largest first, so the people photographed most are named first; clicking a heading
-selects its faces. Then come single clear faces under **Unique faces**, and last, however alike, those too
-small or unclear to carry an identity ([§4.4](#44-quality)) under **Small or unclear faces**. The scroll bar
-names each heading's band, as Items' does, wrapping names so the bar is no wider than the widest word.
+faces · N** headings, the largest first, so the people photographed most are named first, and of two groups alike
+in size the one whose first picture was taken first; clicking a heading selects its faces. Then come single clear
+faces under **Unique faces**, then, however alike, those too small or unclear to carry an identity
+([§4.4](#44-quality)) under **Small or unclear faces**, and last, under **Probably not faces** and in no group,
+those resembling a face marked not a face by `same_face` ([§5.3](#53-comparing-faces)) - found by comparing Unknown
+with the faces so marked alone, which are few. A group's faces, and those of each heading after the groups, are in
+the order their pictures were taken, the oldest first and those with no date last, then by path; the line under
+Unknown's name says so - **Lookalikes together, largest groups first, each by date taken**. The scroll bar names
+each heading's band, as Items' does, wrapping names so the bar is no wider than the widest word.
 
 Where the book can be changed, a group's heading ends with **Name all**, naming every face under it as one
 person through the popup **F2** opens ([§9.5](#95-naming-a-face)), and **Hide all**; the unique and unclear
 headings, of many people, have **Hide all** alone. Each acts as selecting the faces and pressing **F2** or **H**
-does, leaving the same receipt and **Undo**, its bubble saying what it will do to how many faces.
+does, leaving the same receipt and **Undo**, its bubble saying what it will do to how many faces. **Probably not
+faces** ends with **Mark all as not faces**, as selecting them and pressing **N** does, and pointing at one of its
+faces shows **Not a face** at its bottom left, for that face alone. Until marked, they are Unknown's like any other,
+in every count and search: nothing is hidden automatically.
 
 Groups are only an order: they make no person, assign no name and remove no face. While Unknown stays selected
 its order holds - as faces are named and their lookalikes become suggestions, groups keep their places and
 headings, and newcomers follow what is shown in their group or section; choosing Unknown again, or returning
 to Faces, sorts it afresh. Naming one face can take several from Unknown unconfirmed: they are under the
-person's **Suggested** heading. **Hidden** lists the explicitly hidden faces.
+person's **Suggested** heading. **Hidden** lists the explicitly hidden faces under **Hidden** and those marked not a
+face under **Not faces**, each heading only where it has any, and counts the two apart - **3 faces · 2 not faces**.
 
 Each person has one row, with the pictures they are confirmed in, the faces suggested for them and up to three
 representative confirmed faces. People are filed by family name - the last word, before a suffix such as Jr.
@@ -599,12 +628,27 @@ heading, confirms every suggestion once the user agrees. A low score never revok
 suggestion shows three shortcuts for that face alone: **Confirm** at the top left, **Not this person** at the
 bottom left and **Name as someone else** at the bottom right ([§9.5](#95-naming-a-face)).
 
+The line under a named person's name, how many faces their page lists, ends in **Their years**, which their
+row's menu offers too: Explore scoped to them, with a face for each year, the people most often with them and
+their items through the years, those face search only suggests them in faintly beside them
+([design](design.md#explore)). Back returns here, and its link to the faces suggested as them opens this page.
+It counts the pictures and videos a file names them in or a face is confirmed as them in, as `person:"Ann"!`
+lists them, and writes nothing.
+
 Dragging faces onto a name assigns them, and onto **Hidden** hides them. **Not Zac** excludes Zac without
-hiding the face or stopping it being named Alex; **Hide** is visibility, not rejection; **Show again**, or
-naming a hidden face, reveals it. Renaming someone to an existing name asks **Combine people?**
+hiding the face or stopping it being named Alex; **Hide** is visibility, not rejection; **Not a face**, right after
+**Hide** on a face's menu, hides the faces as no faces at all ([§6.2](#62-marks)); **Show again**, or naming a hidden
+face, reveals it, whether hidden or not a face. Renaming someone to an existing name asks **Combine people?**
 ([§6.1](#61-named-people)): **OK** combines them under the destination's name, **Cancel** changes nothing. A
 placement leaves a receipt in the status bar linking to its destination, with **Undo**, whose bubble says what
 it reverses, until the next edit.
+
+A face's menu also deletes the files the selected faces are in, each once, through Items' **Delete**
+([design](design.md#metadata-editing-and-files)): to the Recycle Bin or Trash where it can be, asking first
+where Options asks to confirm deletions or the files cannot be recycled. It says what it deletes -
+**Delete picture...**, **Delete video...** for a video's face, which deletes the video, or how many pictures,
+videos or both - and the faces leave the view as the index lets the files go ([§3.2](#32-the-scan)). It changes no
+mark.
 
 The page holds its place through confirmations, drags and new suggestions: a visible heading keeps its screen
 position, and elsewhere a nearby face still in the same section stays put. Unknown and Hidden only lose faces
@@ -639,9 +683,10 @@ video. Ctrl+F2 names a video's face where the video holds one person's face, wha
 
 ### 9.4 The sidebar's faces
 
-The sidebar's Faces button opens the view even before previews are ready. Its portraits are of named people,
-those confirmed in the most pictures first, each saying how many pictures and suggested faces the person has
-and opening that person's search.
+While face search is off, the sidebar's faces are one line: the **Scan for faces** switch, with the Faces button
+at its end. Once face search is on, the button ends a row of portraits and opens the view even before previews
+are ready. The portraits are of named people, those confirmed in the most pictures first, each saying how many
+pictures and suggested faces the person has and opening that person's search.
 
 ### 9.5 Naming a face
 
@@ -649,7 +694,8 @@ and opening that person's search.
 are in one popup, laid out as Copy to folder is: the faces being named beside the title - up to seven, then
 how many more - and a search box, which has the keyboard from the start, over a list of people, each with a
 portrait and how many pictures they are in. Before anything is typed it lists the people the faces most
-likely are, then the names given faces this session (kept nowhere else), then the people in the most
+likely are, then the name a folder offers ([§9.6](#96-a-folders-faces)), then the names given faces this session
+(kept nowhere else), then the people in the most
 pictures; typing narrows it to the names that match, in that order, adding **New person** where nobody is
 called what was typed. Up and Down choose a row; Enter or a double-click names the faces as it and closes the
 popup, and a name typed with no row chosen is used as typed. The likeliest person starts chosen, so Enter
@@ -663,6 +709,27 @@ cannot tell apart, as so often young siblings, and so never chooses between. Nob
 ruled out for, who is confirmed on another face of its picture, or whom it resembles no more than the faces
 ruled out for them; nor anyone the faces are already shown as, except by **Ctrl+F2**, which offers the
 suggestion first, so Ctrl+F2 then Enter confirms it.
+
+### 9.6 A folder's faces
+
+**Review faces here**, on a folder's menu - a folder in Items, Items' listing of one folder away from its items,
+or a folder or drive in the sidebar - opens Faces on **Unknown** limited to that folder and its subfolders, for a
+collection already sorted into folders by person. Under Unknown's name the header says how many faces it lists
+and where - **In C:\Photos\Anna and its subfolders** - and ends in **All Unknown**, which shows all of Unknown
+again. The limit holds back the faces of pictures and videos elsewhere and keeps the order of the rest
+([§9.1](#91-people)), a group with only one face in the folder joining the single faces ahead of them. Unknown's
+row counts what is listed, and its headings, **Select all** and every command act on those faces alone; people,
+their pages and Hidden stay the whole collection's. Until Diffractor can tell which faces are in the folder,
+Unknown lists and counts nothing. The limit lasts while Diffractor runs, so Faces opened again finds it as it was
+left, until **All Unknown**, or until Faces is opened at a face outside the folder, which it shows among all of
+Unknown.
+
+Naming faces there can offer the folder's name, in the naming popup alone ([§9.5](#95-naming-a-face)). Where one
+group - one of Unknown's groups of lookalikes, or a person confirmed or named there - appears in at least three of
+the folder's pictures and videos with faces found, and in more than half of them, and that group is one of
+Unknown's, naming faces all of it lists the folder's name after the people they most likely are: as whoever is
+called so, or as a new person. It never starts chosen, so nothing is named after a folder unless the user chooses
+it.
 
 ## 10. Saving names to files
 
@@ -723,7 +790,8 @@ These are decisions rather than omissions:
 - A rejection is specific to a person and a face; to correct one made in error, name that face as the person.
 - Faces in paintings, sculpture and drawings are found like any other, but the network was made for
   photographs and they resemble one another more than people do, so they gather in Unknown's groups and are
-  offered more often; a group's **Hide all** hides them.
+  offered more often; a group's **Hide all** hides them, and **Not a face** says they are none, after which faces
+  very like them are listed apart as probably not faces ([§9.1](#91-people)).
 
 ## Where this lives
 
@@ -738,13 +806,16 @@ These are decisions rather than omissions:
 | The face store, the scan and its admission gate, face terms and the faces on a picture | `face_store` and `scan_io_gate` in [model_faces_search.h](../src/model_faces_search.h); [model_faces_search.cpp](../src/model_faces_search.cpp) |
 | The face book: people, face evidence and the CSV file | [model_faces_book.h](../src/model_faces_book.h), [model_faces_book.cpp](../src/model_faces_book.cpp), with `to_csv` and `import_csv` |
 | Marks following their pictures: renamed and moved, turned, and changed in their pixels | `paths_moved` and `restamp_face_record` in [model_index.cpp](../src/model_index.cpp), told of moves by [model_items.cpp](../src/model_items.cpp), [view_rename.cpp](../src/view_rename.cpp), [app_commands.cpp](../src/app_commands.cpp) and [app_util.cpp](../src/app_util.cpp); `moved`, `turned` and `follow` in [model_faces_book.cpp](../src/model_faces_book.cpp), followed from `apply_results` in [model_faces_search.cpp](../src/model_faces_search.cpp) |
-| The face database: one writer, read-only windows, retries and secure deletion | [model_db_faces.h](../src/model_db_faces.h), [model_db_faces.cpp](../src/model_db_faces.cpp); `database::open_faces`, `write_faces` and `poll_faces` in [model_db.cpp](../src/model_db.cpp) |
-| The overview: placement, suggestions and a picture's names' offers, Unknown's order and portraits | [model_faces_groups.cpp](../src/model_faces_groups.cpp); `queue_overview` and `lend_faces_work` in [model_faces_search.cpp](../src/model_faces_search.cpp); `dot_values` in [model_faces.cpp](../src/model_faces.cpp) |
+| The face database: one writer, read-only windows, retries, secure deletion and an older book widened to say not a face | [model_db_faces.h](../src/model_db_faces.h), [model_db_faces.cpp](../src/model_db_faces.cpp) with `allow_not_a_face`; `database::open_faces`, `write_faces` and `poll_faces` in [model_db.cpp](../src/model_db.cpp) |
+| The overview: placement, suggestions and a picture's names' offers, Unknown's order by groups and dates taken, the faces probably not faces, and portraits | [model_faces_groups.cpp](../src/model_faces_groups.cpp) with `order_unknown`; `queue_overview` and `lend_faces_work` in [model_faces_search.cpp](../src/model_faces_search.cpp); `dot_values` in [model_faces.cpp](../src/model_faces.cpp) |
+| What is not a face left out of the faces counted: `@face`, its marks on a video, the faces found and the completion offering `@face` | `holds_faces`, `has_found_faces` and `face_search::faces_found` in [model_faces_search.cpp](../src/model_faces_search.cpp); `face_spans_found` in [model_search.cpp](../src/model_search.cpp); [model_index_summary.cpp](../src/model_index_summary.cpp) |
 | The face record in the index: loaded, written, deleted and stamped afresh | `prop::cache::faces` in [model_property.h](../src/model_property.h); `load_face_records` and `delete_face_records` in [model_db.cpp](../src/model_db.cpp); `apply_scan_now` and `spend_face_restamps` in [model_index.cpp](../src/model_index.cpp) |
-| The Faces view: its panes, drags, crops, commands and panel; saving names, export and import | [view_faces.h](../src/view_faces.h), [view_faces.cpp](../src/view_faces.cpp), [view_faces_actions.cpp](../src/view_faces_actions.cpp); [app_commands.cpp](../src/app_commands.cpp), [app_toolbar.cpp](../src/app_toolbar.cpp) |
+| The Faces view: its panes, drags, crops, commands and panel - Not a face and N, Hidden's two headings, the faces probably not faces and their buttons, and deleting the faces' files through `delete_items` - saving names, export and import | [view_faces.h](../src/view_faces.h), [view_faces.cpp](../src/view_faces.cpp), [view_faces_actions.cpp](../src/view_faces_actions.cpp) with `faces_view::mark_not_a_face` and `delete_pictures`; [app_commands.cpp](../src/app_commands.cpp), [app_toolbar.cpp](../src/app_toolbar.cpp); `app_frame::delete_items` in [app.cpp](../src/app.cpp) |
+| A named person's page leading to their years: Their years and the person shown | `face_person_years` in [app_commands.cpp](../src/app_commands.cpp) and [app_toolbar.cpp](../src/app_toolbar.cpp); `faces_view::years_person` in [view_faces.h](../src/view_faces.h); Explore scoped to them, `explore_view::open_person` in [view_explore.h](../src/view_explore.h), and back to their page through `_pending_faces_person` ([model.h](../src/model.h)) |
 | Faces on a picture | `picture_faces`, shared by `photo_control` and `video_control`, in [ui_controls.h](../src/ui_controls.h) and [ui_elements.cpp](../src/ui_elements.cpp) |
 | A video opened at a face, and its scrubber's marks | `faces_view::double_click_cell` in [view_faces.cpp](../src/view_faces.cpp); `_pending_media_start` in [model.h](../src/model.h), taken by `load_display_state` in [model.cpp](../src/model.cpp); `face_spans_found` in [model_search.cpp](../src/model_search.cpp); `scrubber_element` in [ui_controls.h](../src/ui_controls.h), given its marks by `make_media_transport` in [ui_music.cpp](../src/ui_music.cpp) |
 | Naming a face: the people offered, the popup and Ctrl+F2 | `likely_people` in [model_faces_groups.cpp](../src/model_faces_groups.cpp); `person_picker`, `ask_face_name`, `name_picture_face`, `only_face_on_picture` and `faces_view::name_cells` in [view_faces_actions.cpp](../src/view_faces_actions.cpp); `face_name_picture` in [app_commands.cpp](../src/app_commands.cpp) and [app_toolbar.cpp](../src/app_toolbar.cpp) |
+| A folder's faces: Review faces here, Unknown limited to the folder, its header and the folder's name offered | `faces_scope`, `faces_view_model::limit_to`, `faces_view::review_folder`, `show_all_unknown` and `build_cells` in [view_faces.h](../src/view_faces.h) and [view_faces.cpp](../src/view_faces.cpp); `review_faces_in`, `make_review_faces_command` and `faces_view::folder_name_offered` in [view_faces_actions.cpp](../src/view_faces_actions.cpp); the menus offering it, `row_commands` in [app_sidebar.h](../src/app_sidebar.h) and `items_view::context_menu` in [view_items.cpp](../src/view_items.cpp); the Faces command taking `_pending_faces_folder` ([model.h](../src/model.h)) in [app_commands.cpp](../src/app_commands.cpp) |
 | Writing names: the edits and the regions written | `face_name_edits` in [files.h](../src/files.h); `apply_face_names` in [metadata.cpp](../src/metadata.cpp) |
 | The agent tools over faces | [app_mcp_faces.cpp](../src/app_mcp_faces.cpp); [agents](agents.md#5-the-tools) |
 

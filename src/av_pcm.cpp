@@ -90,21 +90,28 @@ namespace
 
 		uint64_t read(uint8_t* buf, const uint64_t buf_size) const override
 		{
+			const auto done = read_at(_pos, buf, buf_size);
+			_pos += done;
+			return done;
+		}
+
+		uint64_t read_at(const uint64_t offset, uint8_t* buf, const uint64_t buf_size) const override
+		{
 			const auto total = size();
-			if (!_ok || _pos >= total || buf_size == 0) return 0;
-			const auto wanted = std::min({buf_size, total - _pos, max_read_bytes});
+			if (!_ok || offset >= total || buf_size == 0) return 0;
+			const auto wanted = std::min({buf_size, total - offset, max_read_bytes});
 			uint64_t done = 0;
 
-			if (_pos < wav_header_bytes)
+			if (offset < wav_header_bytes)
 			{
-				done = std::min(wanted, wav_header_bytes - _pos);
-				memcpy(buf, _header.data() + _pos, static_cast<size_t>(done));
+				done = std::min(wanted, wav_header_bytes - offset);
+				memcpy(buf, _header.data() + offset, static_cast<size_t>(done));
 			}
 
 			if (done < wanted)
 			{
 				const auto frame_bytes = static_cast<uint64_t>(_format.channels) * sample_bytes;
-				const auto byte = _pos + done - wav_header_bytes;
+				const auto byte = offset + done - wav_header_bytes;
 				const auto first = byte / frame_bytes;
 				const auto skip = byte % frame_bytes;
 				const auto count = static_cast<size_t>((skip + wanted - done + frame_bytes - 1) / frame_bytes);
@@ -124,11 +131,11 @@ namespace
 				done += bytes;
 			}
 
-			_pos += done;
 			return done;
 		}
 
 		uint64_t write(const uint8_t*, uint64_t) override { return 0; }
+		uint64_t write_at(uint64_t, const uint8_t*, uint64_t) override { return 0; }
 		bool flush() const override { return true; }
 		bool trunc(uint64_t) const override { return false; }
 		uint64_t pos() const override { return _pos; }

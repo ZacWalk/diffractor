@@ -18,7 +18,7 @@ raised bars ([render.md](https://github.com/ZacWalk/libdesktop/blob/main/docs/re
 A picture with a look of its own - the sidebar's charts, the cartridge's shadow - is rasterised on the CPU into a
 surface and drawn as a texture, so it cannot differ.
 
-Alpha animation runs only while `render::animations_enabled` allows it, and only through `ui::animate_alpha`.
+Alpha animation runs only while `render::animations_enabled()` allows it, and only through `ui::animate_alpha`.
 Under the software renderer every transition completes at once, with the same result.
 
 ## Image Budgets
@@ -68,12 +68,11 @@ so their pixels are the same under either backend. The globe's model, projection
 shared, and the charts match the pointer against the pixels they drew. Tile and globe cache identities include
 projection, dimensions, theme and source revision.
 
-Zoomed in, the globe rasteriser drapes map tiles over the sphere: each strip of the disc samples the tile level
-whose pixels are nearest its own, through the tiles' Mercator projection, and a tile not yet arrived is read from
-the finer tiles still held from before a zoom out, then its nearest arrived ancestor, then the built-in map, so a
-frame never waits on one. Each pixel depends only on the view, the map and the tiles, so on Windows bands of rows
-are drawn side by side on the system's thread pool; elsewhere, where the standard library would need TBB for it,
-the bands are drawn in turn. The tiles a frame wanted are named after it is drawn, and fetching them is the
+Zoomed in, the globe rasteriser drapes map tiles over the sphere as [locations](locations.md#explores-globe)
+describes, each strip of the disc sampling its tile level through the tiles' Mercator projection, so a frame never
+waits on a tile. Each pixel depends only on the view, the map and the tiles, so on Windows bands of rows are drawn
+side by side on the system's thread pool; elsewhere, where the standard library would need TBB for it, the bands
+are drawn in turn. The tiles a frame wanted are named after it is drawn, and fetching them is the
 [tile cache](locations.md#tile-cache)'s.
 
 Where the backend projects panoramas, the GPU projects the frame with a shader; elsewhere the panorama rasteriser
@@ -92,7 +91,8 @@ Sizes follow the script's canvas, so a line takes the same share of the picture 
 thread uploads each bitmap once while it stays up and draws it over the frame the picture last drew. A line
 coming, going or finishing its rasterising rebuilds the scene once, since the lines are recorded into it. Two
 lines up at once are stacked rather than drawn over each other, and lines in the lower half rise clear of media
-controls floating over the picture as those fade in.
+controls floating over the picture as those fade in - on [another screen](design.md#another-screen), of the
+caption under the picture as that fades in.
 
 ## Video Decode
 
@@ -194,12 +194,9 @@ HDR stream, or any HDR on a device that samples no P010, is tone mapped into BGR
 ## HDR Stills
 
 A PQ or HLG still - a HEIF or AVIF its colour box marks so, a JPEG XL by its colour encoding, a PNG by its cICP
-chunk - is shown as SDR by the policy of HDR video above: 203-nit white, PQ rolled off by the BT.2390 EETF from its
-content light level (else its mastering display's peak, else 1000 nits), HLG at a system gamma of 1.0 for a
-display whose peak is SDR white, wide gamut taken into BT.709, and a channel past white desaturated towards its
-luminance. libfiles maps it as it decodes, a pixel at a time through tables rather than a cube, whose error a
-still's saturated highlights would show, and encodes it with the sRGB curve, as stills are shown, where video takes
-BT.1886's.
+chunk - is shown as SDR by the [HDR video](#hdr-video) policy above. libfiles maps it as it decodes, a pixel at a
+time through tables rather than a cube, whose error a still's saturated highlights would show, and encodes it with
+the sRGB curve, as stills are shown, where video takes BT.1886's.
 
 A JPEG, HEIF or AVIF with a gain map - Ultra HDR's, Adobe's, Apple's or ISO 21496-1's - is shown as its SDR photo,
 since the view presents SDR. An edit keeps the gain map for the HDR displays that show it, and keeps a PQ or HLG
@@ -212,8 +209,9 @@ A still whose ICC profile describes colours other than sRGB's - a phone's Displa
 ProPhoto RGB, a grey of another gamma - is shown and thumbnailed in sRGB's: libfiles maps each pixel as a JPEG,
 PNG, WebP, HEIF, AVIF or PSD decodes, through the profile's tone curves and colorants, white to white, and clips
 what sRGB cannot show, as colour-managed viewers do; such a JPEG or WebP never reaches the GPU as YUV planes. A
-profile libfiles cannot apply - a press's CMYK, one of lookup tables alone - leaves the picture as it was, an HDR
-still is shown by its own description instead, and a TIFF's profile, which FFmpeg decodes, is not read. The info
+TIFF, which FFmpeg decodes, has the profile its scan reads applied to what FFmpeg gives, in the same way. A
+profile libfiles cannot apply - a press's CMYK, one of lookup tables alone - leaves the picture as it was, and an
+HDR still is shown by its own description instead. The info
 pane's ICC block says which. An edit works in the file's own colours and shows, and adjusts, their sRGB rendition
 ([File I/O](file-io.md#writing)).
 
@@ -239,7 +237,8 @@ device and survive it, and repeated failure never loops device creation.
   subtitles over the picture.
 - [av_format.cpp](../src/av_format.cpp): video decode, hardware decode selection, decode-thread
   picture preparation, the matrix an untagged picture is assumed to have and where its chroma lies,
-  the HDR mapping, and hardware-frame publication.
+  the HDR mapping - by the PQ and BT.2390 functions of libfiles' `hdr.h`, which show HDR stills - and
+  hardware-frame publication.
 - [av_deinterlace.cpp](../src/av_deinterlace.cpp): the deinterlacer that makes each field of an
   interlaced frame a whole picture.
 - [platform_win_av.cpp](../src/platform_win_av.cpp): the D3D11VA decoder the renderer presents from,

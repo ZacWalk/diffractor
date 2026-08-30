@@ -515,6 +515,8 @@ bool df::search_index::is_indexed_term(const search_term& term, const bool forma
 {
 	if (groups_of(term)) return true;
 	if (term.is_date()) return dates_current;
+	// A folder's documents are numbered together, so a folder term is answered a folder at a time.
+	if (term.type == search_term_type::folder) return true;
 
 	// An empty or wildcard term matches by other rules than equality and containment, so the documents
 	// are asked one by one.
@@ -589,6 +591,7 @@ df::doc_set df::search_index::evaluate_term(const search_matcher& matcher, const
 	if (const auto* const groups = groups_of(term)) return evaluate_groups(*groups, matcher, term);
 	if (term.is_date())
 		return dates_current ? evaluate_dates(matcher, term) : evaluate_each(matcher, term, within, token);
+	if (term.type == search_term_type::folder) return evaluate_folder(term);
 
 	if (is_indexed_term(term, formats_current, dates_current))
 	{
@@ -696,6 +699,33 @@ df::doc_set df::search_index::evaluate_tag(const search_term& term) const
 	if (const auto found = _tag_ids.find(search_fold_key(term.text)); found != _tag_ids.end())
 	{
 		_tag_docs.add_to(result, found->second);
+	}
+
+	if (!term.modifiers.positive) result.invert();
+	return result;
+}
+
+// What match_term answers for a folder term, a folder at a time: a folder's documents are in it or not together, and
+// only a file pattern asks each of them.
+df::doc_set df::search_index::evaluate_folder(const search_term& term) const
+{
+	doc_set result(doc_count());
+	const auto names_files = term.folder_val.has_wildcard();
+
+	for (const auto& folder : _folders)
+	{
+		const auto folder_name = folder.path.text();
+
+		if (!names_files)
+		{
+			if (folder_term_holds(term, folder_name, {})) result.set_range(folder.first_doc, folder.doc_count);
+			continue;
+		}
+
+		for (auto doc = folder.first_doc; doc < folder.first_doc + folder.doc_count; ++doc)
+		{
+			if (folder_term_holds(term, folder_name, _files[doc]->name)) result.set(doc);
+		}
 	}
 
 	if (!term.modifiers.positive) result.invert();

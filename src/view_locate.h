@@ -8,7 +8,10 @@
 // Purpose: Location assignment view. Provides a map-based interface for setting
 // GPS coordinates on selected items, with search and reverse geocoding.
 // The map fills the main view area (left panel) and search/properties are in
-// the right panel (view_controls).
+// the right panel (view_controls). Places from nearby photos reviews, in the same
+// panel and map, the selected items without a place in groups taken near in time
+// to a photo with one, and writes the ticked groups' places as one bulk change
+// that Undo puts back: docs/locations.md#places-from-nearby-photos.
 
 #pragma once
 
@@ -17,16 +20,26 @@
 class view_controls_host;
 using view_controls_host_ptr = std::shared_ptr<view_controls_host>;
 class locate_auto_complete_strategy;
+class locate_controls_host;
+struct locate_nearby_group;
+struct location_suggestion;
+struct bulk_change;
 
 namespace ui
 {
 	class complete_strategy_t;
+	class check_control;
 }
 
 // What Locate places and so what its selector strip offers and Add location and next steps to: an item whose
 // metadata can be written, less those that already carry a location while the strip is set to hide them, so a long
 // list can be walked down to nothing left to place.
 bool locate_offers(const df::item_element_ptr& item);
+
+// docs/locations.md#places-from-nearby-photos: the bulk change placing the items of the groups given, each given the
+// coordinate of its group's photo with a place - written only where, read again just before, the item still has none -
+// and put back by taking that coordinate out again.
+bulk_change nearby_places_change(const std::vector<location_suggestion>& groups);
 
 class locate_view final : public map_view, public std::enable_shared_from_this<locate_view>
 {
@@ -62,6 +75,40 @@ class locate_view final : public map_view, public std::enable_shared_from_this<l
 	core::unique_paths _thumbnail_requests;
 	bool run(detach_file_handles& detach);
 
+	// docs/locations.md#places-from-nearby-photos: the review shown in place of the selection's placement, from the
+	// panel's link until Back or the view is left.
+	enum class nearby_review
+	{
+		closed,
+		// The groups are being found: when it opens, and again after a run or an undo.
+		finding,
+		shown,
+	};
+
+	nearby_review _nearby = nearby_review::closed;
+	// The items the review was opened on, fixed then, each with whether a place can be written to it.
+	std::vector<std::pair<core::file_path, bool>> _nearby_scope;
+	std::vector<std::shared_ptr<locate_nearby_group>> _nearby_groups;
+	// The items the review has placed. Their places are its own suggestions taken, so they lend none on.
+	core::unique_paths _nearby_placed;
+	// The collection was still being read when the groups were found, so more could come.
+	bool _nearby_reading = false;
+	// The groups found past the most the panel lists, which it says are not shown.
+	size_t _nearby_more = 0;
+	// Whether every group is ticked, as the panel's Select all shows it.
+	bool _nearby_all = false;
+	// The group whose place the map is centred on.
+	size_t _nearby_shown = 0;
+	// Each finding supersedes the one before.
+	uint64_t _nearby_generation = 0;
+	// The bulk change the review wrote, or was opened on, while Undo can put it back.
+	uint64_t _nearby_made = 0;
+	// The review's panel, its Select all, and each group's row and check box, while the panel exists.
+	std::weak_ptr<locate_controls_host> _nearby_panel;
+	std::weak_ptr<ui::check_control> _nearby_all_check;
+	std::vector<std::weak_ptr<view_element>> _nearby_rows;
+	std::vector<std::weak_ptr<ui::check_control>> _nearby_checks;
+
 public:
 	locate_view(view_state& state, view_host_ptr host) : map_view(state, std::move(host))
 	{
@@ -73,10 +120,22 @@ public:
 	void run_and_next(bool forward);
 	void refresh() override;
 
-	bool can_run() const
-	{
-		return gps_coordinate(_location->latitude, _location->longitude).is_valid() && !_state.selected_items().empty();
-	}
+	// Whether Add location can run now: on the ticked groups while Places from nearby photos is shown, otherwise on the
+	// selection, at the crosshair.
+	bool can_run() const;
+	// Whether Add location and open next, or previous, can: on the selection alone, so never during the review.
+	bool can_run_and_step() const { return !reviews_nearby() && can_run(); }
+
+	// docs/locations.md#places-from-nearby-photos: the review of the selection, opened from the panel's link.
+	void review_nearby();
+	// The review opened on the last bulk change, Locate's, with Undo ready: from Recent changes.
+	void review_nearby_undo();
+	// Back to placing the selection.
+	void close_nearby_review();
+	bool reviews_nearby() const { return _nearby != nearby_review::closed; }
+	// Whether Undo can put back the bulk change the review wrote, or was opened on.
+	bool can_undo_nearby() const;
+	void undo_nearby();
 
 	std::string_view status() override { return _status; }
 
@@ -119,4 +178,22 @@ private:
 	// request with a monotonic id so stale results from earlier requests are
 	// discarded when the user pans rapidly or makes an explicit selection.
 	void request_reverse_geocode(const gps_coordinate& gps);
+
+	void open_nearby_review();
+	// Finds the groups off the UI thread, superseding any finding still running.
+	void find_nearby();
+	void show_nearby(std::vector<location_suggestion> groups, std::vector<std::string> places, bool reading);
+	// Centres the map on a group's place and marks the group, scrolling the panel to it where asked.
+	void show_nearby_group(size_t index, bool scroll);
+	// Where a group is in the review now; past the end once a finding has replaced it.
+	size_t nearby_index(const locate_nearby_group* group) const;
+	void nearby_ticked(const locate_nearby_group* group);
+	void tick_all_nearby(bool ticked);
+	bool run_nearby();
+	// The items the run placed lend no place, and the groups are found again without them.
+	void nearby_written(uint64_t made);
+	std::string nearby_status() const;
+	view_controls_host_ptr nearby_controls(const ui::frame_ptr& owner);
+	// Asks for the panel again, once the input that changed what it shows has been handled.
+	void rebuild_panel() const;
 };

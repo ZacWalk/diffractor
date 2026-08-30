@@ -2,9 +2,9 @@
 # retiring df.sln; see docs/linux.md#one-build-description. Nothing on any commit built CMake on Windows
 # before this, which was the last hole in the build gate.
 #
-# It drives the dd gateway rather than calling cmake directly, so CI exercises the same path a
-# developer does. tools/dd.py finds Visual Studio, captures the vcvars environment and builds with
-# Ninja, and it puts the binary in exe/ under the shipped name.
+# It drives tools/dd.py rather than dd: dd builds the x64 presets alone, and this matrix builds the
+# 32-bit and Store binaries the packages ship as well. tools/dd.py finds Visual Studio, captures the
+# vcvars environment and builds with Ninja, and it puts the binary in exe/ under the shipped name.
 
 name: Windows
 
@@ -47,8 +47,8 @@ jobs:
     - name: Build
       run: python tools/dd.py build --config ${{ matrix.config }} --arch ${{ matrix.arch }}
 
-    # The binary name carries the architecture and the configuration, because dd.ps1, the NSIS
-    # script and the MSIX staging all name it rather than asking the build.
+    # The binary name carries the architecture and the configuration, because tools/diffractor.ps1, the
+    # NSIS script and the MSIX staging all name it rather than asking the build.
     - name: Name the binary
       id: binary
       run: |

@@ -14,7 +14,7 @@
 #include "model_location.h"
 #include "model_property.h"
 
-#include "libfiles/commodore.h"
+#include "lib64/listing.h"
 #include "libfiles/decode.h"
 #include "libfiles/encode.h"
 #include "libfiles/exif.h"
@@ -56,6 +56,121 @@ struct file_tool;
 
 // Tools are shared so a menu command can keep the one it captured alive across a config reload.
 using file_tool_ptr = std::shared_ptr<file_tool>;
+
+namespace df
+{
+	// The formats Diffractor keeps an encoded picture in: a file's own bytes shown without re-encoding, a thumbnail,
+	// an encode's output.
+	enum class image_format
+	{
+		Unknown = 0,
+		JPEG,
+		PNG,
+		WEBP,
+		JXL,
+		AVIF,
+	};
+
+	// An encoded picture - its bytes, the size and orientation they decode to, and their format - decoded only when
+	// something draws or edits it.
+	class image final
+	{
+		core::blob _data;
+		sizei _dimensions;
+		image_format _format = image_format::Unknown;
+		mutable core::orientation _orientation = core::orientation::top_left;
+
+	public:
+		image() noexcept = default;
+		~image() noexcept = default;
+
+		// Images are only ever owned through const_image_ptr; a copy would deep-copy the encoded blob.
+		image(const image&) = delete;
+		image& operator=(const image&) = delete;
+		image(image&&) noexcept = default;
+		image& operator=(image&&) noexcept = default;
+
+		image(core::blob&& data, const sizei d, const image_format f, const core::orientation orientation) noexcept :
+			_data(std::move(data)), _dimensions(d), _format(f), _orientation(orientation)
+		{
+		}
+
+		// Not noexcept: the copy can be large, and its std::bad_alloc must reach the caller's catch
+		// rather than terminate the process.
+		image(const core::cspan data, const sizei d, const image_format f, const core::orientation orientation) :
+			_data(data.begin(), data.end()), _dimensions(d), _format(f), _orientation(orientation)
+		{
+		}
+
+		friend bool operator==(const image& lhs, const image& rhs)
+		{
+			return lhs._data == rhs._data && lhs._dimensions == rhs._dimensions;
+		}
+
+		friend bool operator!=(const image& lhs, const image& rhs) { return !(lhs == rhs); }
+
+		bool empty() const
+		{
+			return _format == image_format::Unknown || _data.empty() || _dimensions.cx == 0 || _dimensions.cy == 0;
+		}
+
+		const sizei dimensions() const noexcept { return _dimensions; }
+
+		image_format format() const { return _format; }
+
+		uint32_t width() const noexcept { return _dimensions.cx; }
+
+		uint32_t height() const noexcept { return _dimensions.cy; }
+
+		core::orientation orientation() const noexcept { return _orientation; }
+
+		void orientation(const core::orientation ori) const noexcept { _orientation = ori; }
+
+		const core::blob& data() const noexcept { return _data; }
+
+		void clear() noexcept
+		{
+			_data.clear();
+			_dimensions.cx = 0;
+			_dimensions.cy = 0;
+		}
+
+		std::string_view extension() const
+		{
+			switch (_format)
+			{
+			case image_format::JPEG: return "jpg";
+			case image_format::PNG: return "png";
+			case image_format::WEBP: return "webp";
+			case image_format::JXL: return "jxl";
+			case image_format::AVIF: return "avif";
+			case image_format::Unknown: break;
+			default: break;
+			}
+
+			core::assert_true(false); // Unknown extension
+			return "x";
+		}
+	};
+
+	using image_ptr = std::shared_ptr<image>;
+	using const_image_ptr = std::shared_ptr<const image>;
+
+	inline bool is_empty(const const_image_ptr& i)
+	{
+		return i == nullptr || i->empty();
+	}
+
+	inline bool is_valid(const const_image_ptr& i)
+	{
+		return !is_empty(i);
+	}
+
+	inline bool is_jpeg(const const_image_ptr& i)
+	{
+		return i != nullptr && i->format() == image_format::JPEG;
+	}
+}
 
 struct media_name_props
 {
@@ -368,12 +483,12 @@ public:
 	// What a Commodore disk or tape holds: its files' names, one a line.
 	core::cached contents = {};
 
-	mutable core::const_image_ptr thumbnail_image;
+	mutable df::const_image_ptr thumbnail_image;
 	core::surface_ptr thumbnail_surface;
-	mutable core::const_image_ptr cover_art;
+	mutable df::const_image_ptr cover_art;
 	// The whole encoded file wrapped for display. Set only where the scan already read the file into
 	// memory and the bytes are directly displayable (JPEG/PNG/WEBP), so it costs nothing to keep.
-	core::const_image_ptr full_image;
+	df::const_image_ptr full_image;
 
 	// The blocks as libfiles read them. Move-only: each is a full metadata buffer, so an implicit copy
 	// would be a silent deep copy.
@@ -504,7 +619,7 @@ struct file_load_result
 	sizei source_dimensions;
 
 	core::const_surface_ptr s;
-	core::const_image_ptr i;
+	df::const_image_ptr i;
 	// For an edit's load: the picture's depth, range and gain map. An HDR picture's s is its signal, which to_surface
 	// gives an edit as it is and anything else as its SDR rendition.
 	picture_signal signal;
@@ -534,7 +649,7 @@ struct file_load_result
 		signal = {};
 	}
 
-	bool is_empty() const { return core::is_empty(s) && core::is_empty(i); }
+	bool is_empty() const { return core::is_empty(s) && df::is_empty(i); }
 
 	core::orientation orientation() const
 	{
@@ -546,7 +661,7 @@ struct file_load_result
 		return {};
 	}
 
-	bool is_jpeg() const { return success && core::is_jpeg(i); }
+	bool is_jpeg() const { return success && df::is_jpeg(i); }
 };
 
 // A loaded picture as the clipboard offers it: decoded into a target's rows only when one asks. Null
@@ -766,32 +881,33 @@ core::surface_ptr sdr_rendition(const core::const_surface_ptr& signal, const lib
 // cannot be mapped - planar, say.
 core::const_surface_ptr profile_rendition(const core::const_surface_ptr& pixels, std::span<const uint8_t> profile,
                                           bool wide);
-// A packed surface as libfiles reads one - RGB as bgrx8, ARGB as bgra8, RGBX16 and RGBA16 as themselves - and nothing
-// for a planar one.
+// A packed surface - bgrx8, bgra8, rgbx16 or rgba16 - as libfiles reads it, and nothing for a planar one.
 std::optional<libfiles::image_view> libfiles_view(const core::surface& s);
+// A surface's pixels as libfiles reads them, as the format given, upright.
+libfiles::image_view libfiles_view(const core::surface& s, libfiles::pixel_format format);
 // The gain map a JPEG holds after its primary, decoded, with how it applies; nothing when it holds none, or says
 // nothing a gain map applies by. Apple's is said in ISO 21496-1's terms, its headroom from the primary's maker note.
 std::optional<gain_map_surface> load_jpeg_gain_map(std::span<const uint8_t> jpeg);
 
-core::image_ptr save_png(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
-                         const std::optional<libfiles::hdr_description>& hdr = {});
-core::image_ptr save_webp(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
-                          const file_encode_params& params);
+df::image_ptr save_png(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
+                       const std::optional<libfiles::hdr_description>& hdr = {});
+df::image_ptr save_webp(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
+                        const file_encode_params& params);
 // Written by encoder, the caller's long-lived one, or by one of its own when none is given.
-core::image_ptr save_jpeg(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
-                          const file_encode_params& encoder_params, libfiles::jpeg_encoder* encoder = nullptr);
+df::image_ptr save_jpeg(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
+                        const file_encode_params& encoder_params, libfiles::jpeg_encoder* encoder = nullptr);
 // The pixels' orientation goes in the codestream, and the metadata in boxes, so the packet given is the
 // one the file is written with. An orientation given overrides the surface's, which an edited surface
 // does not hold reliably.
-core::image_ptr save_jxl(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
-                         const file_encode_params& params, std::optional<core::orientation> orientation = {});
+df::image_ptr save_jxl(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
+                       const file_encode_params& params, std::optional<core::orientation> orientation = {});
 // As save_jxl: the orientation goes in the file as the image's rotation and mirror, which a HEIF reader turns the
 // picture by whatever the EXIF says, and the metadata in items of their own.
-core::image_ptr save_avif(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
-                          const file_encode_params& params, std::optional<core::orientation> orientation = {});
-core::image_ptr save_surface(const core::image_format& format, const core::const_surface_ptr& surface,
-                             const libfiles::metadata_blocks& metadata, const file_encode_params& params);
-core::image_format extension_to_format(std::string_view ext);
+df::image_ptr save_avif(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
+                        const file_encode_params& params, std::optional<core::orientation> orientation = {});
+df::image_ptr save_surface(const df::image_format& format, const core::const_surface_ptr& surface,
+                           const libfiles::metadata_blocks& metadata, const file_encode_params& params);
+df::image_format extension_to_format(std::string_view ext);
 
 // What Diffractor adds to libfiles' JPEG codecs - its decode budget for a lossless turn, its log and its
 // errors - and the signatures the metadata blocks in a JPEG's markers begin with. libfiles encodes,
@@ -973,22 +1089,6 @@ public:
 	// Reads straight off the handle: routing the whole file through the sliding window would
 	// allocate and copy it a second time.
 	core::blob read_all() override;
-};
-
-// A platform file as the stream libfiles reads and writes. Every access seeks first, so the handle's
-// own position is not to be shared with another reader.
-class platform_file_stream final : public libfiles::writable_stream
-{
-	platform::file_ptr _f;
-
-public:
-	explicit platform_file_stream(platform::file_ptr f) : _f(std::move(f)) {}
-
-	uint64_t size() override;
-	size_t read(uint64_t offset, void* data, size_t size) override;
-	bool write(uint64_t offset, const void* data, size_t size) override;
-	bool resize(uint64_t size) override;
-	bool flush() override;
 };
 
 // A read_stream as libfiles' positional stream. libfiles keeps its own window, so the reads go through
@@ -1272,6 +1372,9 @@ public:
 	bool remove_rating = false;
 
 	std::optional<gps_coordinate> location_coordinate;
+	// Takes the coordinate out - of the packet and wherever else the format keeps one - as undoing a place written
+	// does. A location_coordinate set beside it is written instead.
+	bool remove_location_coordinate = false;
 	std::optional<std::string> location_place;
 	std::optional<std::string> location_state;
 	std::optional<std::string> location_country;
@@ -1297,7 +1400,7 @@ public:
 		       year.has_value() || rating.has_value() || label.has_value() || track_num.has_value() ||
 		       disk_num.has_value() || location_coordinate.has_value() || location_place.has_value() ||
 		       location_state.has_value() || location_country.has_value() || orientation.has_value() ||
-		       !add_tags.is_empty() || !remove_tags.is_empty() || remove_rating ||
+		       !add_tags.is_empty() || !remove_tags.is_empty() || remove_rating || remove_location_coordinate ||
 		       (faces.has_value() && !faces->edits.empty());
 	}
 
@@ -1341,7 +1444,7 @@ struct still_format
 	std::string_view description;
 	file_traits traits = file_traits::none;
 	// A loaded file keeps its encoded bytes in this form rather than decoding them.
-	core::image_format encoded = core::image_format::Unknown;
+	df::image_format encoded = df::image_format::Unknown;
 	// Dimensions, metadata and, when asked for, a thumbnail, read without decoding the frame.
 	file_scan_result (*scan)(read_stream& s, libfiles::scan_intent intent, bool want_thumbnail,
 	                         files* decoder) = nullptr;
@@ -1363,10 +1466,10 @@ core::surface_ptr decode_still_jpeg(files& ff, core::cspan data, const still_dec
 inline bool is_image_format(const libfiles::image_format& format)
 {
 	const auto* const still = find_still_format(format);
-	return still && still->encoded != core::image_format::Unknown;
+	return still && still->encoded != df::image_format::Unknown;
 }
 
-core::image_ptr load_image_file(core::cspan data);
+df::image_ptr load_image_file(core::cspan data);
 // want_thumbnail is opt-in because extracting an embedded thumbnail is not free: it reads the
 // thumbnail's bytes off the file and copies them, or decodes them, none of which a metadata scan
 // has any use for. decoder is the caller's own files instance, borrowed only when a thumbnail in
@@ -1511,11 +1614,11 @@ public:
 	files();
 	~files() override;
 
-	core::const_image_ptr surface_to_image(const core::const_surface_ptr& surface_in,
-	                                       const libfiles::metadata_blocks& metadata, const file_encode_params& params,
-	                                       core::image_format format);
-	core::const_image_ptr surface_to_thumbnail(const core::const_surface_ptr& surface_in);
-	core::surface_ptr image_to_surface(const core::const_image_ptr& image, sizei scale_hint = {},
+	df::const_image_ptr surface_to_image(const core::const_surface_ptr& surface_in,
+	                                     const libfiles::metadata_blocks& metadata, const file_encode_params& params,
+	                                     df::image_format format);
+	df::const_image_ptr surface_to_thumbnail(const core::const_surface_ptr& surface_in);
+	core::surface_ptr image_to_surface(const df::const_image_ptr& image, sizei scale_hint = {},
 	                                   bool can_use_yuv = false, const core::cancel_token& token = {},
 	                                   decode_intent intent = decode_intent::display);
 	core::surface_ptr image_to_surface(core::cspan data, sizei scale_hint = {}, bool can_use_yuv = false,
@@ -1544,27 +1647,27 @@ public:
 	// Bytes a decode must allocate before its result can be scaled down. libjpeg reduces while
 	// decoding, by up to 1/8, so a JPEG never materialises its full frame; the other deferred codecs
 	// build the whole thing at native size first.
-	static int64_t estimate_decode_bytes(const core::const_image_ptr& image, sizei scale_hint);
+	static int64_t estimate_decode_bytes(const df::const_image_ptr& image, sizei scale_hint);
 	static int64_t estimate_decode_bytes(sizei source_dimensions, int bytes_per_pixel = 4);
 
 	// True when that allocation is more than render::max_decode_bytes allows on this machine.
-	static bool exceeds_decode_budget(const core::const_image_ptr& image, sizei scale_hint);
+	static bool exceeds_decode_budget(const df::const_image_ptr& image, sizei scale_hint);
 	static bool exceeds_decode_budget(sizei source_dimensions, int bytes_per_pixel = 4);
-	core::pixel_difference_result pixel_difference(const core::const_image_ptr& expected,
-	                                               const core::const_image_ptr& actual);
+	core::pixel_difference_result pixel_difference(const df::const_image_ptr& expected,
+	                                               const df::const_image_ptr& actual);
 
 	bool save(core::file_path path, const file_load_result& loaded);
 
-	static std::string_view to_string(const core::image_format f)
+	static std::string_view to_string(const df::image_format f)
 	{
 		switch (f)
 		{
-		case core::image_format::JPEG: return "JPEG";
-		case core::image_format::PNG: return "PNG";
-		case core::image_format::WEBP: return "WEBP";
-		case core::image_format::JXL: return "JXL";
-		case core::image_format::AVIF: return "AVIF";
-		case core::image_format::Unknown: break;
+		case df::image_format::JPEG: return "JPEG";
+		case df::image_format::PNG: return "PNG";
+		case df::image_format::WEBP: return "WEBP";
+		case df::image_format::JXL: return "JXL";
+		case df::image_format::AVIF: return "AVIF";
+		case df::image_format::Unknown: break;
 		default:;
 		}
 
@@ -1578,7 +1681,7 @@ public:
 	// stream and a TypeScript file. Where the container carries a signature strong enough to settle
 	// it, the header answers before anything tries to decode the bytes as media. Only extensions
 	// has_media_header_rule accepts are covered; everything else is left to the decoder as before.
-	static constexpr size_t media_header_probe_bytes = 1024;
+	static constexpr size_t media_header_probe_bytes = libfiles::identify_bytes;
 	static bool has_media_header_rule(std::string_view extension);
 	static bool media_header_matches(std::string_view extension, core::cspan header);
 
@@ -1586,6 +1689,8 @@ public:
 	// is rewritten in place only where its format is also one Diffractor edits.
 	static bool can_save(core::file_path path);
 	static bool can_save_extension(std::string_view ext);
+	// What a save picker offers for a picture: the formats Diffractor writes, JPEG first.
+	static std::vector<platform::file_dialog_filter> picture_save_filters();
 	// Whether Rotate turns the file in place: one whose pixels Diffractor saves, or a HEIF or JPEG XL, whose own
 	// structure keeps the turn.
 	static bool can_turn(core::file_path path);
@@ -1651,10 +1756,10 @@ public:
 
 	static std::vector<archive_item> list_archive(core::file_path zip_file_path);
 
-	// A Commodore 64 image's listing, as libfiles lists it, drawn by libfiles into an RGB surface eight
-	// pixels a character, the glyphs in fg on bg; null when there is nothing to draw. The caller scales
-	// the texture to fit the space it has.
-	static core::const_surface_ptr c64_listing_surface(const libfiles::c64_listing& listing, uint32_t fg, uint32_t bg);
+	// A Commodore 64 image's listing, as lib64 lists it, drawn by lib64 into a bgrx8 surface eight pixels a
+	// character, the glyphs in fg on bg; null when there is nothing to draw. The caller scales the texture to
+	// fit the space it has.
+	static core::const_surface_ptr c64_listing_surface(const lib64::media_listing& listing, uint32_t fg, uint32_t bg);
 	// A Commodore 64 image's listing as its properties: the name it gives itself as its title, and the names of
 	// the files it holds as its contents, so a search finds a game by a file on its disk.
 	static file_scan_result scan_c64_media(core::cspan data);

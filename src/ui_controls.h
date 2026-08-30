@@ -117,9 +117,9 @@ public:
 
 	void tooltip(view_hover_element& hover, const pointi /*loc*/, const pointi element_offset) const override
 	{
-		if (_command->opaque.type() == typeid(commands))
+		if (command_from_name(_command->id))
 		{
-			hover.id = std::any_cast<commands>(_command->opaque);
+			hover.command = _command;
 			hover.active_bounds = hover.window_bounds = bounds.offset(element_offset);
 		}
 	}
@@ -181,9 +181,9 @@ private:
 		{
 			if (host) host->track_menu(_device_bounds, menu);
 		}
-		else if (_command->invoke)
+		else
 		{
-			_command->invoke();
+			ui::run_command(_command);
 		}
 	}
 };
@@ -679,7 +679,7 @@ public:
 
 	void tooltip(view_hover_element& hover, const pointi /*loc*/, const pointi element_offset) const override
 	{
-		hover.id = commands::pin_item;
+		hover.command = _state.find_command(commands::pin_item);
 		hover.active_bounds = hover.window_bounds = bounds.offset(element_offset);
 	}
 
@@ -706,14 +706,16 @@ public:
 
 	platform::cursor cursor() const override { return platform::cursor::link; }
 
-	void on_mouse_left_button_down(const pointi /*loc*/, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_pressed = true;
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
-		if (std::exchange(_pressed, false) && _bounds.contains(loc))
+		if (e.button != platform::pointer_button::left) return;
+		if (std::exchange(_pressed, false) && _bounds.contains(e.loc))
 		{
 			_state._pin_item.reset();
 			_state.invalidate_view(view_invalid::view_layout | view_invalid::view_redraw | view_invalid::command_state);
@@ -722,7 +724,7 @@ public:
 
 	void popup_from_location(view_hover_element& hover) override
 	{
-		hover.id = commands::pin_item;
+		hover.command = _state.find_command(commands::pin_item);
 		hover.active_bounds = hover.window_bounds = _bounds;
 	}
 };
@@ -1171,13 +1173,14 @@ public:
 
 	void tooltip(view_hover_element& hover, const pointi /*loc*/, const pointi element_offset) const override
 	{
-		hover.id = commands::play;
+		hover.command = _state.find_command(commands::play);
 		hover.active_bounds = hover.window_bounds = bounds.offset(element_offset);
 	}
 };
 
-// Seeks to where it is clicked, which the keyboard has no centre for. In Edit, a handle at each end of the track
-// sets the trim of the video or sound being edited.
+// Seeks to where it is clicked, which the keyboard has no centre for, and a step of Playback's back or on for each notch
+// of the wheel turned over it. In Edit, a handle at each end of the track sets the trim of the video or sound being
+// edited.
 class scrubber_element final :
 	public std::enable_shared_from_this<scrubber_element>,
 	public view_element,
@@ -1188,6 +1191,14 @@ class scrubber_element final :
 	// Edit's: told the range a dragged trim handle leaves kept - seconds on the timeline, an end of 0 keeping the
 	// rest. The handles are offered while the display says the trim can be set.
 	std::function<void(double start, double end)> _trim_changed;
+	// docs/design.md#keyboard: the keys that jump through what plays, which the bubble names while they work; empty
+	// where they do not.
+	std::function<std::string()> _seek_keys;
+	// What a touchpad has turned short of a whole notch, carried to the next turn.
+	double _wheel_pending = 0.0;
+	// The view offers its elements the wheel in its scrolling units, half the platform's 120 to a notch
+	// (view_frame::dispatch_wheel).
+	static constexpr double wheel_notch = 60.0;
 	// The handle being dragged, drawn as held: 0 the start, 1 the end.
 	int _held_handle = -1;
 	// The handle under the pointer, drawn lit, and the controller that lit it: one torn down after its successor was
@@ -1224,6 +1235,18 @@ public:
 
 	void trim_changed(std::function<void(double start, double end)> changed) { _trim_changed = std::move(changed); }
 	void found_by(std::function<found_spans()> found) { _found = std::move(found); }
+	void seek_keys(std::function<std::string()> keys) { _seek_keys = std::move(keys); }
+
+	// The wheel turned anywhere over the scrubber is its: it jumps where what plays can seek, and does nothing else.
+	bool wheel(const pointi loc, const pointi element_offset, const int delta) override
+	{
+		if (!bounds.offset(element_offset).contains(loc)) return false;
+
+		const auto notches = platform::accumulate_wheel_steps(_wheel_pending, delta, wheel_notch);
+		if (notches != 0 && _display->can_seek_steps())
+			_player->seek(_display->_session, _display->seek_steps_target(notches, core::now()), false);
+		return true;
+	}
 
 	bool has_trim_handles() const
 	{
@@ -1556,21 +1579,29 @@ public:
 	{
 		const auto& surface = _display->_hover_surface;
 		const auto track_bounds = calc_track_bounds(element_offset);
+		if (track_bounds.is_empty()) return;
 
-		if (!track_bounds.is_empty() && is_valid(surface))
-		{
-			const auto x = std::clamp(loc.x, track_bounds.left, track_bounds.right);
+		// A video's bubble waits for the frame under the pointer. A sound has no picture to wait for, and shows a bubble
+		// only where there are keys to name.
+		const auto keys = _seek_keys ? _seek_keys() : std::string{};
+		const auto picture = is_valid(surface);
+		if (!picture && (_display->player_has_video() || keys.empty())) return;
 
-			hover.elements->add(std::make_shared<surface_element>(surface, 200, view_element_style::none));
-			hover.elements->add(std::make_shared<text_element>(core::format_seconds(core::round(surface->time())),
-			                                                   render::font_face::dialog,
-			                                                   render::text_style::single_line,
-			                                                   flex_item::center | flex_item::new_line));
+		const auto x = std::clamp(loc.x, track_bounds.left, track_bounds.right);
+		const auto media_start = _display->media_start();
+		const auto media_len = std::max(0.0, _display->media_end() - media_start);
+		const auto time = picture ? surface->time()
+		                          : media_start + (x - track_bounds.left) * media_len / std::max(1, track_bounds.width());
 
-			hover.window_bounds = track_bounds;
-			hover.active_bounds = recti(x, track_bounds.top, x + 1, track_bounds.bottom);
-			hover.x_focus = _display->_hover_scrubber_pos;
-		}
+		if (picture) hover.elements->add(std::make_shared<surface_element>(surface, 200, view_element_style::none));
+		hover.elements->add(std::make_shared<text_element>(core::format_seconds(core::round(time)),
+		                                                   render::font_face::dialog, render::text_style::single_line,
+		                                                   flex_item::center | flex_item::new_line));
+		add_shortcut_hint(hover, keys);
+
+		hover.window_bounds = track_bounds;
+		hover.active_bounds = recti(x, track_bounds.top, x + 1, track_bounds.bottom);
+		hover.x_focus = _display->_hover_scrubber_pos;
 	}
 
 	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
@@ -1600,12 +1631,13 @@ public:
 
 	platform::cursor cursor() const override { return platform::cursor::left_right; }
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
-		view_controller::on_mouse_left_button_down(loc, keys);
+		if (e.button != platform::pointer_button::left) return;
+		view_controller::on_pointer_down(e);
 
 		_held = true;
-		_press_x = loc.x;
+		_press_x = e.loc.x;
 		_pressed_trim = _scrubber->trim();
 		_pressed_kept = _scrubber->kept_range();
 		_pressed_position = _scrubber->position();
@@ -1614,16 +1646,17 @@ public:
 		_host->frame()->invalidate();
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
-		if (_held) _scrubber->drag_trim_handle(_handle, _pressed_kept, loc.x - _press_x);
+		if (_held) _scrubber->drag_trim_handle(_handle, _pressed_kept, e.loc.x - _press_x);
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		if (!_held) return;
 
-		_scrubber->drag_trim_handle(_handle, _pressed_kept, loc.x - _press_x);
+		_scrubber->drag_trim_handle(_handle, _pressed_kept, e.loc.x - _press_x);
 		let_go();
 	}
 
@@ -1870,6 +1903,12 @@ protected:
 	                                    const view_controller_ptr& picture) const;
 };
 
+// docs/design.md#another-screen: where the window, or the other screen, shows part of a picture, drawn on the picture
+// the other one shows - a white frame edged in black, which reads on a light picture and a dark one alike.
+void draw_shown_elsewhere(render::draw_context& dc, recti bounds);
+// The other screen's Close, at bounds in that screen's pixels: turns Show on another screen off.
+view_controller_ptr make_other_screen_close_controller(const view_host_ptr& host, view_state& state, recti bounds);
+
 class photo_control final :
 	public view_element,
 	public std::enable_shared_from_this<photo_control>,
@@ -1880,6 +1919,13 @@ public:
 	view_state& _state;
 	display_state_ptr _display;
 	view_host_ptr _host;
+	// What the window shows on another screen: the picture alone, laid out at that screen's size and zoomed there
+	// apart from the window (docs/design.md#another-screen).
+	bool _other_screen = false;
+	// Where the picture is drawn: on the other screen, at that screen's zoom, as it was last drawn, and the size it
+	// was decoded for.
+	mutable recti _image_bounds;
+	mutable sizei _presented_extent;
 
 	bool _can_pan = false;
 	mutable recti _zoom_navigator_bounds;
@@ -1961,6 +2007,41 @@ public:
 		return df::source_rect_to_client(region(), image_bounds(element_offset), source_extent()).round();
 	}
 
+	// docs/design.md#another-screen: where what the other screen shows is on the picture here, while it shows less
+	// than all of it. The window frames it, and a drag of the frame moves it.
+	recti other_shown_bounds(const pointi element_offset) const
+	{
+		if (_other_screen) return {};
+		const auto shown = _display->other_shown_source();
+		if (shown.is_empty()) return {};
+		return df::source_rect_to_client(shown, image_bounds(element_offset), source_extent()).round();
+	}
+
+	// The other screen's picture where its zoom puts it now, so a pan draws without laying the screen out again, and
+	// decoded for the size it is shown at.
+	void place_on_other_screen() const
+	{
+		const auto st = _display->_selected_texture1;
+		const auto source = sized(st->calc_display_dimensions());
+		const auto viewport = sized(bounds.extent());
+		const auto origin = pointd(bounds.top_left());
+
+		if (source.Width <= 0.0 || source.Height <= 0.0) _image_bounds = bounds;
+		else if (!_display->can_zoom())
+			_image_bounds = df::zoom_view_state{}
+			                    .geometry(source, viewport,
+			                              df::zoom_view_state::fit_scale(source, viewport, setting.scale_up))
+			                    .destination.offset(origin)
+			                    .round();
+		else _image_bounds = _display->other_zoom_layout(source, viewport, origin).destination.offset(origin).round();
+
+		if (_image_bounds.extent() != _presented_extent)
+		{
+			_presented_extent = _image_bounds.extent();
+			st->layout_presentation(_image_bounds, _display->_item1);
+		}
+	}
+
 	// A drag replaces whatever was there: two rectangles at once would be two answers to a question
 	// that has one.
 	void begin_region_drag()
@@ -2003,11 +2084,11 @@ public:
 		region(restore);
 	}
 
-	photo_control(view_state& state, display_state_ptr display, view_host_ptr host) :
+	photo_control(view_state& state, display_state_ptr display, view_host_ptr host, const bool other_screen = false) :
 		view_element(view_element_style::can_invoke | flex_item::media), picture_faces(state, host), _state(state),
-		_display(std::move(display)), _host(std::move(host))
+		_display(std::move(display)), _host(std::move(host)), _other_screen(other_screen)
 	{
-		if (_display->is_one())
+		if (_display->is_one() && !_other_screen)
 		{
 			const auto& item = _display->_item1;
 			_zoom_grading_element = std::make_shared<view_elements>();
@@ -2025,6 +2106,47 @@ public:
 
 	void render(render::draw_context& dc, const pointi element_offset) const override
 	{
+		// The picture is drawn smooth while it is zoomed or moved, and sharp again once that stops.
+		if (_display->_selected_texture1)
+		{
+			const auto generation = _display->zoom_activity_generation();
+			if (generation != _zoom_quality_generation)
+			{
+				_zoom_quality_generation = generation;
+				const auto weak = weak_from_this();
+				ui::animate(&_zoom_quality_generation, [weak]
+				{
+					const auto element = weak.lock();
+					if (!element) return false;
+					element->_host->invalidate(ui::host_invalid::redraw);
+					return element->_display->zoom_interactive(core::now());
+				});
+				_host->invalidate(ui::host_invalid::animations);
+			}
+		}
+
+		if (_other_screen)
+		{
+			// The picture alone, at this screen's zoom, framed where the window shows less than all of it: the
+			// window's overlays are the window's.
+			if (const auto st = _display->_selected_texture1)
+			{
+				_display->update_for_present(dc.time_now);
+				place_on_other_screen();
+				st->draw_in(dc, _image_bounds, element_offset, 0, true, _display->zoom_interactive(dc.time_now));
+
+				const auto shown = _display->window_shown_source();
+				if (!shown.is_empty())
+				{
+					const auto picture = rectd(_image_bounds.offset(element_offset));
+					const render::scoped_clip clip(dc, bounds.offset(element_offset));
+					draw_shown_elsewhere(
+						dc, df::source_rect_to_client(shown, picture, sized(st->calc_display_dimensions())).round());
+				}
+			}
+			return;
+		}
+
 		if (_display->_selected_texture1)
 		{
 			const auto st = _display->_selected_texture1;
@@ -2032,20 +2154,6 @@ public:
 			_display->media_offset = element_offset;
 			_display->update_for_present(dc.time_now);
 
-			const auto generation = _display->zoom_activity_generation();
-			if (generation != _zoom_quality_generation)
-			{
-				_zoom_quality_generation = generation;
-				const auto weak = weak_from_this();
-				ui::animations[&_zoom_quality_generation] = [weak]
-				{
-					const auto element = weak.lock();
-					if (!element) return false;
-					element->_host->invalidate(ui::host_invalid::redraw);
-					return element->_display->zoom_interactive(core::now());
-				};
-				_host->invalidate(ui::host_invalid::animations);
-			}
 			if (const auto request = _display->panorama_draw_request(); request.active)
 			{
 				st->draw_panorama(dc, element_offset, request.geometry, request.view);
@@ -2059,6 +2167,11 @@ public:
 			// a rectangle drawn across the navigator must not hide it and must not claim its clicks.
 			render_faces(dc, element_offset);
 			render_region(dc, element_offset);
+			if (const auto shown = other_shown_bounds(element_offset); !shown.is_empty())
+			{
+				const render::scoped_clip clip(dc, bounds.offset(element_offset));
+				draw_shown_elsewhere(dc, shown);
+			}
 			if (_display->zoom()) render_zoom_thumb(dc, element_offset);
 			if (_display->is_zoom_mode() && !_display->is_temporary_zoom() && _zoom_grading_element &&
 			    !_zoom_grading_element->bounds.is_empty())
@@ -2138,8 +2251,9 @@ public:
 			if (dimensions.Width <= 0.0 || dimensions.Height <= 0.0)
 				return {width_limit, std::min(width_limit, height_limit)};
 			const auto viewport = sized(width_limit, height_limit);
+			const auto& zoom = _display->zoom_state();
 			const auto fit = df::zoom_view_state::fit_scale(dimensions, viewport, setting.scale_up);
-			const auto image_scale = _display->zoom_state().effective_scale(fit);
+			const auto image_scale = _other_screen ? fit : zoom.effective_scale(fit);
 
 			const auto cx = std::max(1.0, dimensions.Width * image_scale);
 			const auto cy = std::max(1.0, dimensions.Height * image_scale);
@@ -2164,6 +2278,14 @@ public:
 			const auto i = _display->_item1;
 			const auto source = sized(st->calc_display_dimensions());
 			const auto viewport = sized(bounds.extent());
+
+			if (_other_screen)
+			{
+				_presented_extent = {};
+				place_on_other_screen();
+				return;
+			}
+
 			_display->zoom_layout(source, viewport, pointd(bounds.top_left()));
 			const auto geometry = _display->zoom_state().geometry(source, viewport, _display->zoom_fit_scale());
 
@@ -2225,12 +2347,16 @@ public:
 	view_state& _state;
 	display_state_ptr _display;
 	view_host_ptr _host;
+	// What the window shows on another screen: the frames alone, at that screen's size (photo_control's).
+	bool _other_screen = false;
+	recti _image_bounds;
 	// The face a video was opened at is outlined once, as if pointed at, until the pointer finds another.
 	mutable bool _opened_face_taken = false;
 
-	video_control(view_state& s, display_state_ptr display, view_host_ptr host) noexcept :
+	video_control(view_state& s, display_state_ptr display, view_host_ptr host,
+	              const bool other_screen = false) noexcept :
 		view_element(view_element_style::can_invoke | flex_item::media), picture_faces(s, host), _state(s),
-		_display(std::move(display)), _host(std::move(host))
+		_display(std::move(display)), _host(std::move(host)), _other_screen(other_screen)
 	{
 	}
 
@@ -2242,12 +2368,19 @@ public:
 			{
 				const auto st = _display->_selected_texture1;
 
-				_display->media_offset = element_offset;
+				if (!_other_screen) _display->media_offset = element_offset;
 				_display->update_for_present(dc.time_now);
 
 				if (_display->player_has_video() && !st->_vid_tex)
 				{
 					st->_vid_tex = dc.create_texture();
+				}
+
+				if (_other_screen)
+				{
+					st->draw_in(dc, _image_bounds, element_offset, 0, false);
+					_display->draw_subtitles(dc, true);
+					return;
 				}
 
 				st->draw(dc, element_offset, 0, false);
@@ -2301,7 +2434,17 @@ public:
 			const auto i = _display->_item1;
 
 			const auto layout_extent = calc_tex_extent(bounds.width(), bounds.height());
-			st->layout(mc, center_rect(layout_extent, bounds), i);
+			const auto picture = center_rect(layout_extent, bounds);
+
+			if (_other_screen)
+			{
+				_image_bounds = picture;
+				st->layout_presentation(picture, i);
+			}
+			else
+			{
+				st->layout(mc, picture, i);
+			}
 		}
 	}
 
@@ -2379,13 +2522,16 @@ public:
 	display_state_ptr _display;
 	// Fullscreen has more height to give the band and the art.
 	const bool _fullscreen;
+	// What the window shows on another screen: bars of its own in its own band, the art laid out at that screen's
+	// size (photo_control's).
+	const bool _other_screen;
 	recti _art;
 	recti _band;
 
-	audio_control(view_state& s, display_state_ptr display, view_host_ptr host, const bool fullscreen = false) noexcept
-		:
+	audio_control(view_state& s, display_state_ptr display, view_host_ptr host, const bool fullscreen = false,
+	              const bool other_screen = false) noexcept :
 		view_element(view_element_style::can_invoke | flex_item::media), _state(s), _host(std::move(host)),
-		_display(std::move(display)), _fullscreen(fullscreen)
+		_display(std::move(display)), _fullscreen(fullscreen), _other_screen(other_screen)
 	{
 		// Its panel meets the column's edges, as the selection panel below it does.
 		padding(0);
@@ -2442,7 +2588,8 @@ public:
 		{
 			const recti limit(inner.left, inner.top, inner.right, inner.top + art_space);
 			_art = center_rect(core::scale_dimensions(art_dimensions(), limit), limit);
-			_display->_selected_texture1->layout(mc, _art, _display->_item1);
+			if (_other_screen) _display->_selected_texture1->layout_presentation(_art, _display->_item1);
+			else _display->_selected_texture1->layout(mc, _art, _display->_item1);
 		}
 		else
 		{
@@ -2457,17 +2604,27 @@ public:
 
 		// The bars' shadows spill past them; the panel holds them.
 		const render::scoped_clip clip(dc, panel);
+		const auto band_bounds = _band.inflate(0, -std::max(4, _band.height() / 10));
 
-		_display->_audio_panel_bounds = panel;
-		_display->_audio_element_offset = element_offset;
-		_display->_audio_element_alpha = dc.colors.alpha;
-		_display->_audio_element_bounds = _band.inflate(0, -std::max(4, _band.height() / 10));
+		if (_other_screen)
+		{
+			_display->_other_audio_element_offset = element_offset;
+			_display->_other_audio_element_alpha = dc.colors.alpha;
+			_display->_other_audio_element_bounds = band_bounds;
+		}
+		else
+		{
+			_display->_audio_panel_bounds = panel;
+			_display->_audio_element_offset = element_offset;
+			_display->_audio_element_alpha = dc.colors.alpha;
+			_display->_audio_element_bounds = band_bounds;
+		}
 
 		if (_display->_selected_texture1)
 		{
 			const auto st = _display->_selected_texture1;
 
-			_display->media_offset = element_offset;
+			if (!_other_screen) _display->media_offset = element_offset;
 			_display->update_for_present(dc.time_now);
 
 			if (_display->player_has_video() && !st->_vid_tex)
@@ -2477,7 +2634,8 @@ public:
 
 			if (_display->player_has_video() && st->_vid_tex && !_art.is_empty() && st->prepare_picture(dc))
 			{
-				st->draw(dc, element_offset, 0, false);
+				if (_other_screen) st->draw_in(dc, _art, element_offset, 0, false);
+				else st->draw(dc, element_offset, 0, false);
 			}
 		}
 
@@ -2487,15 +2645,17 @@ public:
 		dc.draw_rect(recti(band.left, middle, band.right, middle + std::max(1, core::round(dc.scale_factor))),
 		             core::color(ui::style::colors.view_text, dc.colors.alpha * 0.12f));
 
-		if (!_display->_audio_verts)
+		auto& verts = _other_screen ? _display->_other_audio_verts : _display->_audio_verts;
+
+		if (!verts)
 		{
-			_display->_audio_verts = dc.create_vertices();
+			verts = dc.create_vertices();
 		}
 
-		if (_display->_audio_verts)
+		if (verts)
 		{
 			_display->update_for_present(dc.time_now);
-			dc.draw_vertices(_display->_audio_verts);
+			dc.draw_vertices(verts);
 		}
 	}
 
@@ -2522,6 +2682,10 @@ public:
 	view_state& _state;
 	display_state_ptr _display;
 	view_host_ptr _host;
+	// What the window shows on another screen: the pair side by side, or the one magnified, at that screen's size
+	// (photo_control's); the split, the timeline and the pane markers are the window's.
+	bool _other_screen = false;
+	mutable std::array<recti, 2> _image_bounds{};
 	mutable recti _zoom_navigator_bounds;
 	mutable recti _zoom_fit_bounds;
 	mutable recti _zoom_out_bounds;
@@ -2535,8 +2699,10 @@ public:
 	// Height reserved above the images for the A and B pane markers; zero while magnified or split.
 	mutable int _pane_marker_height = 0;
 
-	side_by_side_control(view_state& state, display_state_ptr display, view_host_ptr host) :
-		view_element(flex_item::media), _state(state), _display(std::move(display)), _host(std::move(host))
+	side_by_side_control(view_state& state, display_state_ptr display, view_host_ptr host,
+	                     const bool other_screen = false) :
+		view_element(flex_item::media), _state(state), _display(std::move(display)), _host(std::move(host)),
+		_other_screen(other_screen)
 	{
 		const std::array items{_display->_item1, _display->_item2};
 		for (auto index = 0u; index < items.size(); ++index)
@@ -2556,6 +2722,20 @@ public:
 
 	void render(render::draw_context& dc, const pointi element_offset) const override
 	{
+		if (_other_screen)
+		{
+			if (!_display->is_two()) return;
+			_display->update_for_present(dc.time_now);
+			const auto interactive = _display->zoom_interactive(dc.time_now);
+			const std::array textures{_display->_selected_texture1, _display->_selected_texture2};
+			for (auto i = 0u; i < textures.size(); ++i)
+			{
+				if (textures[i] && !_image_bounds[i].is_empty())
+					textures[i]->draw_in(dc, _image_bounds[i], element_offset, 0, true, interactive);
+			}
+			return;
+		}
+
 		_display->_pane_marker_bounds = {};
 		const auto compare_pos = calc_compare_pos();
 
@@ -2747,8 +2927,8 @@ public:
 		std::vector<sizei> result;
 		if (_display->is_two())
 		{
-			const auto ww = _display->_comparing ? width_limit : (width_limit - 10) / 2;
-			const auto reserved_height = (_display->_is_compare_video ? compare_timeline_height : 0) +
+			const auto ww = _display->_comparing && !_other_screen ? width_limit : (width_limit - 10) / 2;
+			const auto reserved_height = (_display->_is_compare_video && !_other_screen ? compare_timeline_height : 0) +
 			                             _pane_marker_height;
 			const auto selected_textures = {_display->_selected_texture1, _display->_selected_texture2};
 
@@ -2776,7 +2956,7 @@ public:
 	// Panes are named in reserved space above the images; a magnified pane is named by an overlay instead.
 	int calc_pane_marker_height(render::measure_context& mc) const
 	{
-		if (!_display->is_comparison() || _display->_comparing || _display->is_zoom_mode()) return 0;
+		if (_other_screen || !_display->is_comparison() || _display->_comparing || _display->is_zoom_mode()) return 0;
 		return mc.measure_text("A", render::font_face::title, render::text_style::single_line_center, 200).cy +
 		       mc.padding2;
 	}
@@ -2822,6 +3002,28 @@ public:
 			const std::array<texture_state_ptr, 2> selected_textures{_display->_selected_texture1,
 			                                                         _display->_selected_texture2};
 			const std::array<df::item_element_ptr, 2> selected_items{_display->_item1, _display->_item2};
+
+			if (_other_screen)
+			{
+				// The pair side by side, each fitted to its half: the window's zoom is the window's.
+				for (auto i = 0u; i < tex_count; i++)
+				{
+					auto tex_bounds = bounds;
+					tex_bounds.left = bounds.left + core::mul_div(i, bounds.width(), tex_count);
+					tex_bounds.right = bounds.left + core::mul_div(i + 1, bounds.width(), tex_count);
+					const auto source = sized(selected_textures[i]->calc_display_dimensions());
+					const auto viewport = sized(tex_bounds.extent());
+					const auto fit = df::zoom_view_state::fit_scale(source, viewport, setting.scale_up);
+					_image_bounds[i] = source.Width <= 0.0 || source.Height <= 0.0
+					                       ? tex_bounds
+					                       : df::zoom_view_state{}
+					                             .geometry(source, viewport, fit)
+					                             .destination.offset(pointd(tex_bounds.top_left()))
+					                             .round();
+					selected_textures[i]->layout_presentation(_image_bounds[i], selected_items[i]);
+				}
+				return;
+			}
 
 			for (auto i = 0u; i < tex_count; i++)
 			{
@@ -2965,6 +3167,11 @@ class images_control2 final : public view_element, public std::enable_shared_fro
 	view_state& _state;
 	display_state_ptr _display;
 	recti _pin_badge_bounds;
+	// The cells as this collage laid them out - the window's and the other screen's each lay out their own - how
+	// many show a picture, and how many of the selection the last cell counts beyond them.
+	std::vector<recti> _cells;
+	size_t _shown = 0;
+	size_t _overflow = 0;
 
 public:
 	images_control2(view_state& state, display_state_ptr display) noexcept : _state(state), _display(std::move(display))
@@ -3021,16 +3228,13 @@ public:
 		const auto cell_capacity = std::clamp(area_capacity, 6_z, display_state_t::max_surfaces);
 		const auto visible_without_overflow = std::min(_display->_surfaces.size(), cell_capacity);
 		const auto has_overflow = _display->_selection_item_count > visible_without_overflow;
-		_display->_collage_image_count = std::min(_display->_surfaces.size(), cell_capacity - (has_overflow ? 1 : 0));
+		_shown = std::min(_display->_surfaces.size(), cell_capacity - (has_overflow ? 1 : 0));
 		// Unsigned: a selection smaller than the cells built for it would otherwise read as billions.
-		_display->_selection_overflow_count = _display->_selection_item_count > _display->_collage_image_count
-		                                          ? _display->_selection_item_count - _display->_collage_image_count
-		                                          : 0;
-		_display->_surface_bounds = ui::layout_collage(collage_bounds,
-		                                               surface_dims(_display->_collage_image_count, has_overflow));
+		_overflow = _display->_selection_item_count > _shown ? _display->_selection_item_count - _shown : 0;
+		_cells = ui::layout_collage(collage_bounds, surface_dims(_shown, has_overflow));
 
 		const auto gutter = std::max(1, core::round(2 * mc.scale_factor));
-		for (auto& surface_bounds : _display->_surface_bounds)
+		for (auto& surface_bounds : _cells)
 		{
 			if (surface_bounds.width() > gutter * 2 && surface_bounds.height() > gutter * 2)
 			{
@@ -3064,13 +3268,13 @@ public:
 			}
 		}
 
-		const auto texture_count = std::min(_display->_textures.size(), _display->_collage_image_count);
-		for (auto i = 0u; i < std::min(texture_count, _display->_surface_bounds.size()); ++i)
+		const auto texture_count = std::min(_display->_textures.size(), _shown);
+		for (auto i = 0u; i < std::min(texture_count, _cells.size()); ++i)
 		{
 			const auto& texture = _display->_textures[i];
 			if (!texture) continue;
 			const auto orientation = _display->_surfaces[i]->orientation();
-			const auto draw_bounds = _display->_surface_bounds[i].offset(element_offset);
+			const auto draw_bounds = _cells[i].offset(element_offset);
 			const auto texture_dimensions = texture->dimensions();
 			const auto flip = setting.show_rotated && flips_xy(orientation);
 			const auto draw_width = flip ? draw_bounds.height() : draw_bounds.width();
@@ -3089,19 +3293,16 @@ public:
 			dc.draw_texture(texture, destination, source_bounds, dc.colors.alpha, sampler);
 		}
 
-		if (_display->_selection_overflow_count > 0 &&
-		    _display->_surface_bounds.size() > _display->_collage_image_count)
+		if (_overflow > 0 && _cells.size() > _shown)
 		{
-			const auto overflow_bounds = _display->_surface_bounds[_display->_collage_image_count].offset(
-				element_offset);
+			const auto overflow_bounds = _cells[_shown].offset(element_offset);
 
 			// With no cells beside it there is nothing for a "+N" to be additional to, so while the
 			// thumbnails are still decoding the cell names the whole selection and becomes a remainder
 			// once they arrive.
-			const auto text = _display->_collage_image_count == 0
-			                      ? format_plural_text(tt.title_item_count_fmt,
-			                                           static_cast<int64_t>(_display->_selection_item_count))
-			                      : std::format("+{}", _display->_selection_overflow_count);
+			const auto text = _shown == 0 ? format_plural_text(tt.title_item_count_fmt,
+			                                                   static_cast<int64_t>(_display->_selection_item_count))
+			                              : std::format("+{}", _overflow);
 
 			dc.draw_rect(overflow_bounds, core::color(ui::style::colors.group_background, dc.colors.alpha));
 			dc.draw_text(text, overflow_bounds, render::font_face::dialog, render::text_style::single_line_center,
@@ -3117,13 +3318,11 @@ public:
 	// The pinned item always leads the collage, so its badge sits on the first cell.
 	recti calc_pin_badge_bounds(const int icon_cxy) const
 	{
-		if (!_state._pin_item || _display->_collage_image_count == 0 || _display->_surface_bounds.empty() ||
-		    _display->_collage_source_items.empty())
-			return {};
+		if (!_state._pin_item || _shown == 0 || _cells.empty() || _display->_collage_source_items.empty()) return {};
 
 		if (_display->_collage_source_items.front() != _state._pin_item) return {};
 
-		const auto cell = _display->_surface_bounds.front();
+		const auto cell = _cells.front();
 		const auto cxy = std::min({icon_cxy * 3 / 2, cell.width(), cell.height()});
 		return {cell.left, cell.top, cell.left + cxy, cell.top + cxy};
 	}

@@ -5,13 +5,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Tests for the rendering layer (render*, util_simd) -- software blends, YUV conversion for the software backend, packed-surface area downscaling, surface transforms (resize, rotate) and the drawn logo.
+// Purpose: Tests for the rendering layer (render*) -- YUV conversion for the software backend, packed-surface area downscaling, surface transforms (resize, rotate) and the drawn logo.
 
 #include "pch.h"
 #include "test.h"
-#include "libdesktop/core/simd.h"
 #include "av_format.h"
 #include "libdesktop/render/software.h"
+#include "libfiles/pixels.h"
+#include "libmug/image.h"
 #include "test_fixtures.h"
 #include "test_runner.h"
 #include "ui_elements.h"
@@ -19,15 +20,35 @@
 #include "ui_globe.h"
 #include "ui_panorama.h"
 
-static uint8_t blend_opaque_channel(const uint8_t dest, const float src, const float alpha)
+static void should_keep_planar_surface_colour_across_views()
 {
-	return static_cast<uint8_t>(std::clamp(static_cast<int>(src * alpha + dest * (1.0f - alpha) + 0.5f), 0, 255));
+	core::surface source;
+	assert_equal(true, source.alloc(4, 2, core::pixel_format::nv12, core::orientation::right_top) != nullptr,
+	             "source allocated");
+	source.color_space(core::color_space::rec709_full);
+	source.chroma_siting(core::chroma_siting::left);
+	const auto borrowed = source.view();
+	core::surface copied;
+	assert_equal(true, copied.assign(borrowed), "planar copy");
+	assert_equal(true, copied.color_space() == source.color_space() && copied.chroma_siting() == source.chroma_siting(),
+	             "copy preserves the matrix, range and chroma siting");
+	assert_equal(false, core::view_as<libfiles::image_view>(borrowed).valid(), "libfiles cannot consume a BT.709 view");
+	assert_equal(false, core::view_as<libmug::image_view>(borrowed).valid(), "libmug cannot consume a BT.709 view");
+
+	source.color_space(core::color_space::rec601_limited);
+	const auto files = core::view_as<libfiles::image_view>(source.view());
+	const auto mug = core::view_as<libmug::image_view>(source.view());
+	assert_equal(true, files.valid() && mug.valid() && files.pixels == mug.pixels && files.chroma == mug.chroma,
+	             "the real sibling views share the same borrowed planes");
+	assert_equal(true, files.limited_range && mug.limited_range && files.orientation == 6 &&
+	                       mug.orientation == libmug::orientation::right_top,
+	             "the real sibling views keep the range and orientation");
 }
 
 static void should_unpremultiply_surface_alpha()
 {
 	core::surface surface;
-	assert_equal(true, surface.alloc(3, 1, core::texture_format::ARGB) != nullptr, "alpha fixture allocated");
+	assert_equal(true, surface.alloc(3, 1, core::pixel_format::bgra8) != nullptr, "alpha fixture allocated");
 	surface.set_pixel(0, 0, 0x80402010u);
 	surface.set_pixel(1, 0, 0x00112233u);
 	surface.set_pixel(2, 0, 0xff336699u);
@@ -35,83 +56,6 @@ static void should_unpremultiply_surface_alpha()
 	assert_equal(0x80804020u, surface.get_pixel(0, 0), "associated channels are divided by alpha");
 	assert_equal(0u, surface.get_pixel(1, 0), "transparent pixels have defined zero colors");
 	assert_equal(0xff336699u, surface.get_pixel(2, 0), "opaque pixels are unchanged");
-}
-
-static uint8_t blend_opaque_normalized_channel(const uint8_t dest, const float src, const float alpha)
-{
-	const auto value = src * alpha + (dest / 255.0f) * (1.0f - alpha);
-	return static_cast<uint8_t>(std::clamp(static_cast<int>(value * 255.0f + 0.5f), 0, 255));
-}
-
-static void should_match_simd_software_blends()
-{
-#if defined(COMPILE_SIMD_INTRINSIC)
-	constexpr size_t max_pixels = 19;
-	alignas(16) std::array<uint8_t, max_pixels * 4> original{};
-	alignas(16) std::array<uint8_t, max_pixels * 4> source{};
-	alignas(16) std::array<uint8_t, max_pixels> coverage{};
-
-	for (size_t i = 0; i < original.size(); ++i) original[i] = static_cast<uint8_t>(i * 47u + 13u);
-	for (size_t i = 0; i < source.size(); ++i) source[i] = static_cast<uint8_t>(i * 29u + 7u);
-	for (size_t i = 0; i < coverage.size(); ++i) coverage[i] = static_cast<uint8_t>(i * 61u + 3u);
-
-	constexpr std::array<float, 5> alphas = {0.0f, 0.13f, 0.5f, 0.87f, 1.0f};
-	constexpr float sb = 37.0f;
-	constexpr float sg = 149.0f;
-	constexpr float sr = 231.0f;
-
-	for (size_t count = 0; count <= max_pixels; ++count)
-	{
-		for (const auto alpha : alphas)
-		{
-			auto check = [&](auto&& scalar, auto&& simd, const std::string_view message)
-			{
-				auto expected = original;
-				auto actual = original;
-				for (size_t i = 0; i < count; ++i) scalar(expected.data() + i * 4, i);
-				const auto processed = simd(actual.data());
-				assert_equal(count & ~size_t{3}, processed, message);
-				for (size_t i = processed; i < count; ++i) scalar(actual.data() + i * 4, i);
-				assert_equal(true, expected == actual, message);
-			};
-
-			auto blend_solid_pixel = [](uint8_t* dest, const float b, const float g, const float r, const float a)
-			{
-				dest[0] = blend_opaque_normalized_channel(dest[0], b, a);
-				dest[1] = blend_opaque_normalized_channel(dest[1], g, a);
-				dest[2] = blend_opaque_normalized_channel(dest[2], r, a);
-				dest[3] = 255;
-			};
-
-			check([&](uint8_t* dest, size_t)
-			{ blend_solid_pixel(dest, sb / 255.0f, sg / 255.0f, sr / 255.0f, alpha); }, [&](uint8_t* dest) {
-				return blend_solid_opaque_sse2(dest, count, sb / 255.0f, sg / 255.0f, sr / 255.0f, alpha);
-			}, "SIMD solid blend");
-
-			check([&](uint8_t* dest, const size_t i) {
-				blend_solid_pixel(dest, sb / 255.0f, sg / 255.0f, sr / 255.0f, alpha * coverage[i] / 255.0f);
-			}, [&](uint8_t* dest) {
-				return blend_glyph_opaque_sse2(dest, coverage.data(), count, sb / 255.0f, sg / 255.0f, sr / 255.0f,
-				                               alpha);
-			}, "SIMD glyph blend");
-
-			for (const auto has_alpha : {false, true})
-			{
-				check([&](uint8_t* dest, const size_t i)
-				{
-					const auto* src = source.data() + i * 4;
-					const auto pixel_alpha = (has_alpha ? src[3] / 255.0f : 1.0f) * alpha;
-					dest[0] = blend_opaque_channel(dest[0], src[0], pixel_alpha);
-					dest[1] = blend_opaque_channel(dest[1], src[1], pixel_alpha);
-					dest[2] = blend_opaque_channel(dest[2], src[2], pixel_alpha);
-					dest[3] = 255;
-				}, [&](uint8_t* dest) {
-					return blend_bgra_opaque_sse2(dest, source.data(), count, has_alpha, alpha);
-				}, "SIMD BGRA blend");
-			}
-		}
-	}
-#endif
 }
 
 // The CPU renderer and every CPU conversion map HDR through the cube the GPU samples, so the lookup has
@@ -262,7 +206,7 @@ static void should_convert_yuv_surfaces_for_software_rendering()
 	av_scaler scaler;
 	const auto output = std::make_shared<core::surface>();
 	core::surface nv12;
-	nv12.alloc(4, 2, core::texture_format::NV12);
+	nv12.alloc(4, 2, core::pixel_format::nv12);
 	nv12.color_space(color_space::rec601_limited);
 	for (auto y = 0; y < 2; ++y)
 	{
@@ -278,10 +222,10 @@ static void should_convert_yuv_surfaces_for_software_rendering()
 	const auto nv12_view = core::const_surface_ptr(&nv12, [](const core::surface*) {});
 	assert_equal(true, scaler.scale_surface(nv12_view, scaled, {2, 1}), "scale NV12 surface");
 	assert_equal(true, scaled->dimensions() == sizei{2, 1}, "scaled NV12 dimensions");
-	assert_equal(true, scaled->format() == core::texture_format::RGB, "scaled NV12 format");
+	assert_equal(true, scaled->format() == core::pixel_format::bgrx8, "scaled NV12 format");
 
 	core::surface p010;
-	p010.alloc(4, 2, core::texture_format::P010);
+	p010.alloc(4, 2, core::pixel_format::p010);
 	p010.color_space(color_space::rec601_limited);
 	for (auto y = 0; y < 2; ++y)
 	{
@@ -296,7 +240,7 @@ static void should_convert_yuv_surfaces_for_software_rendering()
 	const auto p010_view = core::const_surface_ptr(&p010, [](const core::surface*) {});
 	assert_equal(true, scaler.scale_surface(p010_view, scaled, {2, 1}), "scale P010 surface");
 	assert_equal(true, scaled->dimensions() == sizei{2, 1}, "scaled P010 dimensions");
-	assert_equal(true, scaled->format() == core::texture_format::RGB, "scaled P010 format");
+	assert_equal(true, scaled->format() == core::pixel_format::bgrx8, "scaled P010 format");
 }
 
 // An enlargement is what area_downscale refuses, and it is the case the software backend hits every
@@ -307,7 +251,7 @@ static void should_bilinear_resize_packed_surfaces()
 	const auto make_source = [](const int cx, const int cy)
 	{
 		auto s = std::make_shared<core::surface>();
-		s->alloc(cx, cy, core::texture_format::ARGB, core::orientation::left_bottom);
+		s->alloc(cx, cy, core::pixel_format::bgra8, core::orientation::left_bottom);
 		s->color_space(color_space::rec709_limited);
 		return s;
 	};
@@ -323,7 +267,7 @@ static void should_bilinear_resize_packed_surfaces()
 		core::surface_ptr dst;
 		assert_equal(true, core::bilinear_resize(src, dst, {4, 1}), "widen a two sample ramp");
 		assert_equal(true, dst->dimensions() == sizei{4, 1}, "enlarged dimensions");
-		assert_equal(true, dst->format() == core::texture_format::ARGB, "enlarged format");
+		assert_equal(true, dst->format() == core::pixel_format::bgra8, "enlarged format");
 		assert_equal(true, dst->orientation() == core::orientation::left_bottom, "enlarged orientation");
 		assert_equal(true, dst->color_space() == color_space::rec709_limited, "enlarged colour space");
 
@@ -384,7 +328,7 @@ static void should_bilinear_resize_packed_surfaces()
 	// Planar surfaces are four bytes a pixel to this walk; they belong to swscale.
 	{
 		core::surface nv12;
-		nv12.alloc(8, 8, core::texture_format::NV12);
+		nv12.alloc(8, 8, core::pixel_format::nv12);
 		const auto nv12_view = core::const_surface_ptr(&nv12, [](const core::surface*) {});
 
 		core::surface_ptr dst;
@@ -394,7 +338,7 @@ static void should_bilinear_resize_packed_surfaces()
 
 static void should_area_downscale_packed_and_planar_surfaces()
 {
-	const auto make_source = [](const int cx, const int cy, const core::texture_format format)
+	const auto make_source = [](const int cx, const int cy, const core::pixel_format format)
 	{
 		auto s = std::make_shared<core::surface>();
 		s->alloc(cx, cy, format, core::orientation::left_bottom);
@@ -405,7 +349,7 @@ static void should_area_downscale_packed_and_planar_surfaces()
 	// A flat source must survive a reduction untouched. Any weight run that does not sum to exactly
 	// 256 shifts the level here, which is the failure this whole scheme has to rule out.
 	{
-		const auto src = make_source(97, 61, core::texture_format::ARGB);
+		const auto src = make_source(97, 61, core::pixel_format::bgra8);
 
 		for (auto y = 0; y < 61; ++y)
 		{
@@ -422,7 +366,7 @@ static void should_area_downscale_packed_and_planar_surfaces()
 		core::surface_ptr dst;
 		assert_equal(true, core::area_downscale(src, dst, {13, 9}), "reduce a flat surface");
 		assert_equal(true, dst->dimensions() == sizei{13, 9}, "reduced dimensions");
-		assert_equal(true, dst->format() == core::texture_format::ARGB, "reduced format");
+		assert_equal(true, dst->format() == core::pixel_format::bgra8, "reduced format");
 		assert_equal(true, dst->orientation() == core::orientation::left_bottom, "reduced orientation");
 		assert_equal(true, dst->color_space() == color_space::rec709_limited, "reduced colour space");
 
@@ -443,7 +387,7 @@ static void should_area_downscale_packed_and_planar_surfaces()
 	// An exact 2:1 reduction must be the mean of each 2x2 block, so a checkerboard of 0 and 200
 	// answers 100 everywhere. Nearest neighbour or a dropped contribution cannot produce that.
 	{
-		const auto src = make_source(64, 64, core::texture_format::RGB);
+		const auto src = make_source(64, 64, core::pixel_format::bgrx8);
 
 		for (auto y = 0; y < 64; ++y)
 		{
@@ -471,7 +415,7 @@ static void should_area_downscale_packed_and_planar_surfaces()
 	// A horizontal ramp reduced 4:1 must stay monotonic and keep its ends, which a wrong first index
 	// or a truncated run would break.
 	{
-		const auto src = make_source(256, 8, core::texture_format::RGB);
+		const auto src = make_source(256, 8, core::pixel_format::bgrx8);
 
 		for (auto y = 0; y < 8; ++y)
 		{
@@ -497,20 +441,20 @@ static void should_area_downscale_packed_and_planar_surfaces()
 
 	// Refusals hand the work back to swscale rather than producing a wrong picture.
 	{
-		const auto rgb = make_source(8, 8, core::texture_format::RGB);
+		const auto rgb = make_source(8, 8, core::pixel_format::bgrx8);
 		core::surface_ptr dst;
 		assert_equal(false, core::area_downscale(rgb, dst, {16, 4}), "refuse an enlargement");
 		assert_equal(false, core::area_downscale(rgb, dst, {0, 4}), "refuse an empty extent");
 
 		// P010 samples are 16 bit, which the Q8 accumulators cannot hold.
 		core::surface p010;
-		p010.alloc(8, 8, core::texture_format::P010);
+		p010.alloc(8, 8, core::pixel_format::p010);
 		const auto p010_view = core::const_surface_ptr(&p010, [](const core::surface*) {});
 		assert_equal(false, core::area_downscale(p010_view, dst, {4, 4}), "refuse a 16 bit planar format");
 
 		// NV12 chroma is one pair per 2x2 luma block, so an odd extent has no whole answer.
 		core::surface nv12;
-		nv12.alloc(8, 8, core::texture_format::NV12);
+		nv12.alloc(8, 8, core::pixel_format::nv12);
 		const auto nv12_view = core::const_surface_ptr(&nv12, [](const core::surface*) {});
 		assert_equal(false, core::area_downscale(nv12_view, dst, {5, 4}), "refuse an odd nv12 extent");
 	}
@@ -519,7 +463,7 @@ static void should_area_downscale_packed_and_planar_surfaces()
 	// extent. A flat picture must survive both, and U must not bleed into V.
 	{
 		core::surface nv12;
-		nv12.alloc(64, 32, core::texture_format::NV12);
+		nv12.alloc(64, 32, core::pixel_format::nv12);
 		nv12.color_space(color_space::rec601_full);
 
 		const auto stride = nv12.stride();
@@ -546,7 +490,7 @@ static void should_area_downscale_packed_and_planar_surfaces()
 
 		core::surface_ptr dst;
 		assert_equal(true, core::area_downscale(nv12_view, dst, {32, 16}), "reduce an nv12 surface");
-		assert_equal(true, dst->format() == core::texture_format::NV12, "reduced nv12 format");
+		assert_equal(true, dst->format() == core::pixel_format::nv12, "reduced nv12 format");
 		assert_equal(true, dst->color_space() == color_space::rec601_full, "reduced nv12 colour space");
 
 		const auto dst_stride = dst->stride();
@@ -576,7 +520,7 @@ static void should_area_downscale_packed_and_planar_surfaces()
 
 	// Same size on one axis is still a reduction; the identity run must not be rejected or shifted.
 	{
-		const auto src = make_source(40, 10, core::texture_format::RGB);
+		const auto src = make_source(40, 10, core::pixel_format::bgrx8);
 
 		for (auto y = 0; y < 10; ++y)
 		{
@@ -598,7 +542,7 @@ static void should_area_downscale_packed_and_planar_surfaces()
 	// it was reduced on. Sizes are deliberately not multiples of the vector widths so both the wide
 	// loops and their scalar tails are covered.
 	{
-		const auto src = make_source(211, 97, core::texture_format::ARGB);
+		const auto src = make_source(211, 97, core::pixel_format::bgra8);
 		auto seed = 0x9e3779b9u;
 
 		for (auto y = 0; y < 97; ++y)
@@ -635,18 +579,18 @@ static void should_area_downscale_packed_and_planar_surfaces()
 static void should_estimate_decode_cost()
 {
 	// The estimate reads only the header fields, but an image with no bytes counts as empty.
-	const auto make_image = [](const core::image_format format)
+	const auto make_image = [](const df::image_format format)
 	{
 		core::blob bytes;
 		bytes.resize(16);
-		return std::make_shared<core::image>(std::move(bytes), sizei{4000, 3000}, format, core::orientation::top_left);
+		return std::make_shared<df::image>(std::move(bytes), sizei{4000, 3000}, format, core::orientation::top_left);
 	};
 
-	const auto png = make_image(core::image_format::PNG);
+	const auto png = make_image(df::image_format::PNG);
 	assert_equal(4000ll * 3000ll * 4, static_cast<uint64_t>(files::estimate_decode_bytes(png, {400, 300})),
 	             "a PNG builds the whole frame however small a target is asked for");
 
-	const auto jpeg = make_image(core::image_format::JPEG);
+	const auto jpeg = make_image(df::image_format::JPEG);
 	assert_equal(500ll * 375ll * 4, static_cast<uint64_t>(files::estimate_decode_bytes(jpeg, {400, 300})),
 	             "libjpeg reduces by up to 1/8 while decoding");
 	assert_equal(4000ll * 3000ll * 4, static_cast<uint64_t>(files::estimate_decode_bytes(jpeg, {4000, 3000})),
@@ -711,9 +655,9 @@ static void should_animate_alpha_between_values()
 {
 	// The gate is off when the CPU software backend is active, so force the animated
 	// behaviour under test and restore whatever the running renderer selected.
-	const auto restore_animations = render::animations_enabled;
-	const core::scope_exit restore_scope([restore_animations] { render::animations_enabled = restore_animations; });
-	render::animations_enabled = true;
+	const auto restore_animations = render::animations_enabled();
+	const core::scope_exit restore_scope([restore_animations] { render::enable_animations(restore_animations); });
+	render::enable_animations(true);
 
 	ui::animate_alpha alpha;
 	alpha.reset(0.0f, 1.0f);
@@ -741,19 +685,19 @@ static void should_animate_alpha_between_values()
 // in the same place whatever the refresh rate that produced it.
 static void should_fade_at_the_same_rate_on_any_refresh_rate()
 {
-	const auto restore_animations = render::animations_enabled;
-	const auto restore_factor = ui::animation_step_factor;
+	const auto restore_animations = render::animations_enabled();
+	const auto restore_factor = ui::animation_step();
 	const core::scope_exit restore_scope([restore_animations, restore_factor]
 	{
-		render::animations_enabled = restore_animations;
-		ui::animation_step_factor = restore_factor;
+		render::enable_animations(restore_animations);
+		// The frame length that closes that fraction of a fade.
+		ui::step_animations(-std::log(1.0 - restore_factor) / ui::alpha_fade_rate);
 	});
-	render::animations_enabled = true;
+	render::enable_animations(true);
 
 	const auto fade_for = [](const int frames_per_second, const double seconds)
 	{
-		const auto dt = 1.0 / frames_per_second;
-		ui::animation_step_factor = static_cast<float>(1.0 - std::exp(-ui::alpha_fade_rate * dt));
+		ui::step_animations(1.0 / frames_per_second);
 
 		ui::animate_alpha alpha;
 		alpha.reset(0.0f, 1.0f);
@@ -774,17 +718,17 @@ static void should_fade_at_the_same_rate_on_any_refresh_rate()
 
 	// The replaced constant: a 60Hz frame must still close a third of the remaining distance, so
 	// nothing about the feel of a fade changes on the refresh rate almost every display reports.
-	ui::animation_step_factor = static_cast<float>(1.0 - std::exp(-ui::alpha_fade_rate / 60.0));
-	assert_equal(true, std::abs(ui::animation_step_factor - 0.333f) < 0.001f, "60Hz reproduces the old step");
+	ui::step_animations(1.0 / 60.0);
+	assert_equal(true, std::abs(ui::animation_step() - 0.333f) < 0.001f, "60Hz reproduces the old step");
 }
 
 static void should_skip_alpha_animation_when_disabled()
 {
 	// CPU software rendering cannot afford per-frame fades: every alpha reaches its target
 	// immediately so draws stay on the opaque fast paths and no extra frames are requested.
-	const auto restore_animations = render::animations_enabled;
-	const core::scope_exit restore_scope([restore_animations] { render::animations_enabled = restore_animations; });
-	render::animations_enabled = false;
+	const auto restore_animations = render::animations_enabled();
+	const core::scope_exit restore_scope([restore_animations] { render::enable_animations(restore_animations); });
+	render::enable_animations(false);
 
 	ui::animate_alpha alpha;
 	alpha.reset(0.0f, 1.0f);
@@ -908,7 +852,7 @@ static void should_rotate()
 static void should_not_cpu_transform_planar_surfaces()
 {
 	const auto planar = std::make_shared<core::surface>();
-	assert_equal(true, planar->alloc(8, 8, core::texture_format::NV12), "nv12 surface allocates");
+	assert_equal(true, planar->alloc(8, 8, core::pixel_format::nv12), "nv12 surface allocates");
 
 	const auto rotated = planar->transform(core::simple_transform::rot_90);
 	assert_equal(false, core::is_valid(rotated), "planar surfaces are not transformed as packed pixels");
@@ -941,7 +885,7 @@ static void should_rotate133()
 static void should_leave_colour_unchanged_when_neutral()
 {
 	const auto src = std::make_shared<core::surface>();
-	assert_equal(true, src->alloc(16, 4, core::texture_format::ARGB), "neutral source allocated");
+	assert_equal(true, src->alloc(16, 4, core::pixel_format::bgra8), "neutral source allocated");
 
 	for (auto y = 0; y < 4; ++y)
 	{
@@ -957,7 +901,7 @@ static void should_leave_colour_unchanged_when_neutral()
 	}
 
 	const auto dst = std::make_shared<core::surface>();
-	assert_equal(true, dst->alloc(16, 4, core::texture_format::ARGB), "neutral destination allocated");
+	assert_equal(true, dst->alloc(16, 4, core::pixel_format::bgra8), "neutral destination allocated");
 
 	render::color_adjust adjust;
 	adjust.color_params(0, 0, 0, 0, 0, 0, 0);
@@ -1032,7 +976,7 @@ static void should_match_the_preview_curve_to_the_applied_curve()
 
 	// A grey ramp isolates the curve: with no saturation change the output luma is the curve itself.
 	const auto src = std::make_shared<core::surface>();
-	assert_equal(true, src->alloc(render::texture_transform::curve_len, 1, core::texture_format::ARGB),
+	assert_equal(true, src->alloc(render::texture_transform::curve_len, 1, core::pixel_format::bgra8),
 	             "ramp source allocated");
 
 	auto* const row = src->pixels_line(0);
@@ -1046,7 +990,7 @@ static void should_match_the_preview_curve_to_the_applied_curve()
 	}
 
 	const auto dst = std::make_shared<core::surface>();
-	assert_equal(true, dst->alloc(render::texture_transform::curve_len, 1, core::texture_format::ARGB),
+	assert_equal(true, dst->alloc(render::texture_transform::curve_len, 1, core::pixel_format::bgra8),
 	             "ramp destination allocated");
 	adjust.apply(src, dst->pixels(), dst->stride(), {});
 
@@ -1073,7 +1017,7 @@ static void should_match_the_preview_curve_to_the_applied_curve()
 		desaturate.color_params(0, -1.0, 0, 0, 0, 0, 0);
 
 		const auto primaries = std::make_shared<core::surface>();
-		assert_equal(true, primaries->alloc(3, 1, core::texture_format::ARGB), "primary source allocated");
+		assert_equal(true, primaries->alloc(3, 1, core::pixel_format::bgra8), "primary source allocated");
 		auto* const primary_row = primaries->pixels_line(0);
 		const std::array<std::array<uint8_t, 4>, 3> bgra_pixels{{{0, 0, 255, 255}, // red in BGRA memory order
 		                                                         {0, 255, 0, 255},
@@ -1081,7 +1025,7 @@ static void should_match_the_preview_curve_to_the_applied_curve()
 		for (auto x = 0; x < 3; ++x) std::memcpy(primary_row + x * 4, bgra_pixels[x].data(), 4);
 
 		const auto primary_out = std::make_shared<core::surface>();
-		assert_equal(true, primary_out->alloc(3, 1, core::texture_format::ARGB), "primary destination allocated");
+		assert_equal(true, primary_out->alloc(3, 1, core::pixel_format::bgra8), "primary destination allocated");
 		assert_equal(true, desaturate.apply(primaries, primary_out->pixels(), primary_out->stride(), {}),
 		             "primary desaturation applied");
 
@@ -1106,13 +1050,13 @@ static void should_match_the_preview_curve_to_the_applied_curve()
 		warm.color_params(0, 0, 0, 0, 0, 0, 0, 1.0, 0);
 
 		const auto src_warm = std::make_shared<core::surface>();
-		assert_equal(true, src_warm->alloc(2, 1, core::texture_format::ARGB), "temperature source allocated");
+		assert_equal(true, src_warm->alloc(2, 1, core::pixel_format::bgra8), "temperature source allocated");
 		auto* const row_warm = src_warm->pixels_line(0);
 		const std::array<std::array<uint8_t, 4>, 2> bgra_pixels{{{10, 20, 160, 255}, {160, 20, 10, 255}}};
 		for (auto x = 0; x < 2; ++x) std::memcpy(row_warm + x * 4, bgra_pixels[x].data(), 4);
 
 		const auto dst_warm = std::make_shared<core::surface>();
-		assert_equal(true, dst_warm->alloc(2, 1, core::texture_format::ARGB), "temperature destination allocated");
+		assert_equal(true, dst_warm->alloc(2, 1, core::pixel_format::bgra8), "temperature destination allocated");
 		assert_equal(true, warm.apply(src_warm, dst_warm->pixels(), dst_warm->stride(), {}),
 		             "temperature adjustment applied");
 
@@ -1127,7 +1071,7 @@ static void should_match_the_preview_curve_to_the_applied_curve()
 static void should_desaturate_to_grey()
 {
 	const auto src = std::make_shared<core::surface>();
-	assert_equal(true, src->alloc(8, 1, core::texture_format::ARGB), "chroma source allocated");
+	assert_equal(true, src->alloc(8, 1, core::pixel_format::bgra8), "chroma source allocated");
 
 	auto* const row = src->pixels_line(0);
 
@@ -1140,7 +1084,7 @@ static void should_desaturate_to_grey()
 	}
 
 	const auto dst = std::make_shared<core::surface>();
-	assert_equal(true, dst->alloc(8, 1, core::texture_format::ARGB), "chroma destination allocated");
+	assert_equal(true, dst->alloc(8, 1, core::pixel_format::bgra8), "chroma destination allocated");
 
 	render::color_adjust adjust;
 	adjust.color_params(0, -1.0, 0, 0, 0, 0, 0);
@@ -1234,7 +1178,7 @@ namespace
 	core::const_surface_ptr make_globe_test_source()
 	{
 		auto source = std::make_shared<core::surface>();
-		source->alloc(256, 128, core::texture_format::ARGB);
+		source->alloc(256, 128, core::pixel_format::bgra8);
 
 		for (auto y = 0; y < 128; ++y)
 		{
@@ -1257,7 +1201,7 @@ namespace
 	core::const_surface_ptr make_globe_ramp_source()
 	{
 		auto source = std::make_shared<core::surface>();
-		source->alloc(256, 128, core::texture_format::ARGB);
+		source->alloc(256, 128, core::pixel_format::bgra8);
 
 		for (auto y = 0; y < 128; ++y)
 		{
@@ -1304,7 +1248,7 @@ static void should_drape_map_tiles_over_the_globe()
 
 		one_tile()
 		{
-			blue->alloc(256, 256, core::texture_format::ARGB);
+			blue->alloc(256, 256, core::pixel_format::bgra8);
 
 			for (auto y = 0; y < 256; ++y)
 			{
@@ -1330,7 +1274,7 @@ static void should_drape_map_tiles_over_the_globe()
 	constexpr pointi center(104, 104);
 
 	core::surface destination;
-	destination.alloc(208, 208, core::texture_format::ARGB);
+	destination.alloc(208, 208, core::pixel_format::bgra8);
 
 	one_tile tiles;
 	const globe_projection west({0.0, -90.0}, center, radius);
@@ -1372,7 +1316,7 @@ static void should_stand_finer_map_tiles_in_after_a_zoom_out()
 
 		finer_tiles()
 		{
-			green->alloc(256, 256, core::texture_format::ARGB);
+			green->alloc(256, 256, core::pixel_format::bgra8);
 
 			for (auto y = 0; y < 256; ++y)
 			{
@@ -1398,7 +1342,7 @@ static void should_stand_finer_map_tiles_in_after_a_zoom_out()
 	constexpr pointi center(104, 104);
 
 	core::surface destination;
-	destination.alloc(208, 208, core::texture_format::ARGB);
+	destination.alloc(208, 208, core::pixel_format::bgra8);
 
 	finer_tiles tiles;
 	assert_equal(true, renderer.render(destination, globe_projection({0.0, -90.0}, center, radius), &tiles),
@@ -1421,7 +1365,7 @@ static void should_render_the_globe()
 	constexpr pointi center(104, 104);
 
 	core::surface destination;
-	destination.alloc(208, 208, core::texture_format::ARGB);
+	destination.alloc(208, 208, core::pixel_format::bgra8);
 
 	const auto render_view = [&](const gps_coordinate view)
 	{
@@ -1538,7 +1482,7 @@ namespace
 	core::const_surface_ptr make_panorama_test_source()
 	{
 		auto source = std::make_shared<core::surface>();
-		source->alloc(512, 256, core::texture_format::ARGB);
+		source->alloc(512, 256, core::pixel_format::bgra8);
 
 		for (auto y = 0; y < 256; ++y)
 		{
@@ -1577,7 +1521,7 @@ static void should_render_a_projected_panorama()
 	const prop::panorama_geometry sphere{512, 256, 0, 0, 512, 256};
 
 	core::surface destination;
-	destination.alloc(240, 160, core::texture_format::ARGB);
+	destination.alloc(240, 160, core::pixel_format::bgra8);
 
 	constexpr auto middle_x = 120;
 	constexpr auto middle_y = 80;
@@ -1617,7 +1561,7 @@ static void should_render_a_projected_panorama()
 	// could not give.
 	const auto strip = prop::panorama_geometry::assumed({512, 64});
 	auto strip_source = std::make_shared<core::surface>();
-	strip_source->alloc(512, 64, core::texture_format::ARGB);
+	strip_source->alloc(512, 64, core::pixel_format::bgra8);
 	for (auto y = 0; y < 64; ++y)
 	{
 		auto* const line = std::bit_cast<core::color32*>(strip_source->pixels_line(y));
@@ -1683,7 +1627,7 @@ static void should_render_a_projected_panorama()
 	// as colour values a luma plane is grey and tiles, and it fails looking like a broken projection
 	// rather than like a surface that cannot be read - so the renderer refuses it outright.
 	auto planar = std::make_shared<core::surface>();
-	planar->alloc(512, 256, core::texture_format::NV12);
+	planar->alloc(512, 256, core::pixel_format::nv12);
 
 	panorama_renderer yuv;
 	yuv.set_source(planar);
@@ -1950,10 +1894,7 @@ static void should_keep_an_overlapped_month_selectable()
 void register_render_tests(view_state& /*state*/, test_registry& tests)
 {
 	tests.add("Should unpremultiply surface alpha"s, should_unpremultiply_surface_alpha);
-#if defined(COMPILE_SIMD_INTRINSIC)
-	// TEST-007 - registration follows the compiled assertion body.
-	tests.add("Should match SIMD software blends"s, should_match_simd_software_blends);
-#endif
+	tests.add("Should keep planar surface colour across views"s, should_keep_planar_surface_colour_across_views);
 	tests.add("Should rasterise tiles identically to the whole surface"s,
 	          should_rasterise_tiles_identically_to_the_whole_surface);
 	tests.add("Should rasterise one scene to one answer on every platform"s,

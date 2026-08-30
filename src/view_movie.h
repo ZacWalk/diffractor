@@ -551,14 +551,14 @@ public:
 	std::shared_ptr<text_element> _clip_text;
 	std::shared_ptr<movie_trim_control> _trim;
 	std::shared_ptr<movie_song_control> _song;
-	std::shared_ptr<ui::slider_control> _hold_slider;
+	std::shared_ptr<ui::slider_row> _hold_slider;
 	std::shared_ptr<text_element> _text_label;
 	std::shared_ptr<ui::multi_line_edit_control> _text_edit;
 	std::shared_ptr<ui::check_control> _stabilize_check;
 
 	movie_view_controls(view_state& s, movie_view_state& ms) : view_controls_host(s), _movie_state(ms)
 	{
-		_scroller._scroll_child_controls = true;
+		_scroller.scroll_child_controls = true;
 	}
 
 	void create_controls();

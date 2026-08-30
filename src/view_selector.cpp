@@ -35,36 +35,38 @@ public:
 		return _tracking ? platform::cursor::hand_up : platform::cursor::hand_down;
 	}
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
-		view_controller::on_mouse_left_button_down(loc, keys);
+		if (e.button != platform::pointer_button::left) return;
+		view_controller::on_pointer_down(e);
 		_tracking = true;
 		_dragging = false;
-		_last_loc = loc;
+		_last_loc = e.loc;
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
 		if (!_tracking) return;
 
 		// The distance every press goes before it is a drag, measured along the strip, the only way it pans.
-		if (_dragging || ui::is_drag(_start_loc, {loc.x, _start_loc.y}))
+		if (_dragging || ui::is_drag(_start_loc, {e.loc.x, _start_loc.y}))
 		{
 			_dragging = true;
-			_view.scroll_by(_last_loc.x - loc.x);
-			_last_loc = loc;
+			_view.scroll_by(_last_loc.x - e.loc.x);
+			_last_loc = e.loc;
 		}
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state keys) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		if (_tracking && _dragging)
 		{
-			_view.scroll_by(_last_loc.x - loc.x);
+			_view.scroll_by(_last_loc.x - e.loc.x);
 		}
-		else if (_tracking && _bounds.contains(loc) && _select_item && _item)
+		else if (_tracking && _bounds.contains(e.loc) && _select_item && _item)
 		{
-			_select_item(_item, keys);
+			_select_item(_item, e.keys);
 		}
 		_tracking = false;
 		_dragging = false;
@@ -93,24 +95,26 @@ public:
 
 	platform::cursor cursor() const override { return platform::cursor::left_right; }
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
 		const auto thumb = _view.scrollbar_thumb_bounds();
-		_grab_offset = thumb.contains(loc) ? loc.x - thumb.left : thumb.width() / 2;
-		_view.scrollbar_to(loc.x - _grab_offset);
+		_grab_offset = thumb.contains(e.loc) ? e.loc.x - thumb.left : thumb.width() / 2;
+		_view.scrollbar_to(e.loc.x - _grab_offset);
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
-		if (_tracking) _view.scrollbar_to(loc.x - _grab_offset);
+		if (_tracking) _view.scrollbar_to(e.loc.x - _grab_offset);
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		if (_tracking)
 		{
-			_view.scrollbar_to(loc.x - _grab_offset);
+			_view.scrollbar_to(e.loc.x - _grab_offset);
 			_tracking = false;
 		}
 	}
@@ -407,14 +411,14 @@ size_t selector_view::retire_off_band_resources(std::vector<selector_item>& item
 	return retired;
 }
 
-bool selector_view::publish_decoded_surface(const df::item_element_ptr& item, const core::const_image_ptr& image,
+bool selector_view::publish_decoded_surface(const df::item_element_ptr& item, const df::const_image_ptr& image,
                                             const uint64_t request, core::surface_ptr surface)
 {
 	return publish_decoded_surface(_items, resource_logical_bounds(), item, image, request, std::move(surface));
 }
 
 bool selector_view::publish_decoded_surface(std::vector<selector_item>& items, const recti logical_bounds,
-                                            const df::item_element_ptr& item, const core::const_image_ptr& image,
+                                            const df::item_element_ptr& item, const df::const_image_ptr& image,
                                             const uint64_t request, core::surface_ptr surface)
 {
 	const auto found = std::ranges::find(items, item, &selector_item::item);
@@ -483,6 +487,15 @@ void selector_view::layout(render::measure_context& mc, const sizei extent)
 		                                 : 0;
 		if (required_height == _scrollbar_height) break;
 		_scrollbar_height = required_height;
+	}
+
+	const auto track = can_scroll() ? scrollbar_bounds() : recti{};
+	_scroll_map.reset(track.extent());
+	if (!track.is_empty())
+	{
+		const auto ink = ui::scroll_map::pixel_color(ui::style::colors.view_text);
+		for (const auto& entry : _items)
+			_scroll_map.plot({entry.bounds.center().x, track.height() / 2}, {_content_width, track.height()}, ink);
 	}
 
 	// A strip first laid out at a passing size - as a task view opens - has spent its activation's reveal on it, and
@@ -644,6 +657,7 @@ void selector_view::render(render::draw_context& dc, const view_controller_ptr c
 		const auto thumb = scrollbar_thumb_bounds();
 		dc.draw_rounded_rect(track, core::color(dc.colors.foreground, dc.colors.alpha * 0.15f), track.height() / 2);
 		dc.draw_rounded_rect(thumb, core::color(dc.colors.foreground, dc.colors.alpha * 0.55f), thumb.height() / 2);
+		_scroll_map.draw(dc, track.top_left(), 0.75f);
 
 		const auto mark_clr = core::color(ui::style::colors.view_selected_background, dc.colors.alpha);
 		for (const auto& mark : scrollbar_marks()) dc.draw_rect(mark, mark_clr);
@@ -754,6 +768,7 @@ void selector_view::broadcast_event(const view_element_event& event) const
 	if (event.type == view_element_event_type::free_graphics_resources ||
 	    event.type == view_element_event_type::dpi_changed)
 	{
+		_scroll_map.free_graphics_resources();
 		// The decode latch is dropped with the textures: a decode that failed under memory pressure or
 		// at a previous scale deserves one more attempt once the view is rebuilt.
 		for (auto& entry : const_cast<std::vector<selector_item>&>(_items))
@@ -822,8 +837,8 @@ selector_view::resource_stats selector_view::test_resource_retirement(const size
 	std::vector<selector_item> items;
 	items.reserve(count);
 
-	const auto image = std::make_shared<core::image>(core::blob(16), sizei(16, 16), core::image_format::JPEG,
-	                                                 core::orientation::top_left);
+	const auto image = std::make_shared<df::image>(core::blob(16), sizei(16, 16), df::image_format::JPEG,
+	                                               core::orientation::top_left);
 
 	for (size_t index = 0; index < count; ++index)
 	{
@@ -833,7 +848,7 @@ selector_view::resource_stats selector_view::test_resource_retirement(const size
 		auto item = std::make_shared<df::item_element>(core::file_path(core::print("c:\\resource%zu.jpg", index)),
 		                                               indexed);
 		auto surface = std::make_shared<core::surface>();
-		surface->alloc({8, 8}, core::texture_format::ARGB, core::orientation::top_left);
+		surface->alloc({8, 8}, core::pixel_format::bgra8, core::orientation::top_left);
 		items.push_back(
 			{std::move(item),
 		     recti(static_cast<int>(index) * item_width, 0, static_cast<int>(index + 1) * item_width, extent.cy),
@@ -859,12 +874,12 @@ selector_view::resource_stats selector_view::test_resource_retirement(const size
 	stats.after_retire = retained();
 
 	auto stale_surface = std::make_shared<core::surface>();
-	stale_surface->alloc({8, 8}, core::texture_format::ARGB, core::orientation::top_left);
+	stale_surface->alloc({8, 8}, core::pixel_format::bgra8, core::orientation::top_left);
 	publish_decoded_surface(items, scrolled_bounds, stale_item, image, stale_request, std::move(stale_surface));
 	stats.after_stale_publish = retained();
 
 	auto reentry_surface = std::make_shared<core::surface>();
-	reentry_surface->alloc({8, 8}, core::texture_format::ARGB, core::orientation::top_left);
+	reentry_surface->alloc({8, 8}, core::pixel_format::bgra8, core::orientation::top_left);
 	auto& reentry = items.front();
 	reentry.image = image;
 	const auto reentry_request = ++reentry.decode_request;

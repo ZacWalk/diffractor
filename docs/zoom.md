@@ -1,7 +1,7 @@
 # Zoom
 
 This document owns image magnification: the zoom model and its laws, panning, comparison linking, panorama
-projection and looking around, input, rendering tiers, and the navigator. [Rendering](rendering.md) owns image
+projection and looking around, input, rendering tiers, the navigator, and the zoom of another screen. [Rendering](rendering.md) owns image
 budgets, the draw backends are libdesktop's, and [File I/O](file-io.md) owns the decoded representations zoom
 consumes.
 
@@ -47,7 +47,8 @@ fullscreen commands; commands whose target or effect is not visible are suppress
 ## Rendering Tiers
 
 GPU and software backends consume the same zoom geometry and sampler choice. The GPU scales, translates and fades
-a retained texture; the software backend samples only the clipped viewport, a bounded tile at a time. Interactive
+a retained texture; the software backend samples only the clipped viewport, into the window's own buffer, a
+cache-sized band at a time. Interactive
 input uses the affordable path for its backend; settled output may use higher-quality downsampling. Alpha
 transitions run only when the rendering animation gate is open, and disabling them changes no anchoring, final
 geometry or image quality.
@@ -63,10 +64,10 @@ clamped to the same visible interval used for drawing, so reversing at an edge m
 rather than consuming hidden overscroll. Pan acceleration derives from displacement rather than event frequency.
 Wheel fractions accumulate before producing a step, so precision devices do not lose motion.
 
-Ctrl and drag draws a region on the picture, held in source space; its Zoom button sets the explicit scale that
-fits that rectangle to the viewport, centred on it - not a ladder value, but kept within the ladder's range, or
-Fit where Fit lies beyond it. A drag under the drag threshold remains a click and keeps any earlier region. While
-projected, a region is hidden rather than drawn, and kept for the flat picture.
+A region drawn on the picture ([design](design.md#selection-and-viewing)) is held in source space; its Zoom button
+sets the explicit scale that fits that rectangle to the viewport, centred on it - not a ladder value, but kept
+within the ladder's range, or Fit where Fit lies beyond it. While projected, a region is hidden rather than drawn,
+and kept for the flat picture.
 
 ## Comparison
 
@@ -106,6 +107,17 @@ The navigator appears when magnified and shows the visible source region. Clicki
 center. The setting offers Auto-hide or Off; activity reveals the auto-hidden navigator for a bounded interval.
 Panorama mode draws the field-of-view patch in the same surface.
 
+## Another screen
+
+The picture shown on [another screen](design.md#another-screen) has a scale and center of its own, kept beside
+the window's and carried to the next picture as the window's is, on the same ladder, anchors and pan. The window's
+zoom commands and keys zoom the window alone. On that screen the wheel steps its zoom about the pointer, Control
+or not, and a tilt pans; a press held on its fitted picture inspects it at 100% - twice Fit where Fit is 100% or
+more - its center following the pointer until let go; a drag pans it magnified; and a double-click goes between
+Fit and 100%. Each frames on its picture what the other shows of it: the window's frame is that screen's
+navigator, dragged to move it, so that screen draws none. A panorama is shown flat there, and a projection in the
+window frames nothing.
+
 ## Input
 
 ### The Wheel
@@ -138,8 +150,8 @@ the model's scale and center.
   [ui_elements.cpp](../src/ui_elements.cpp): media input and presentation, the wheel, inspect zoom, panning,
   drawing a region and looking around.
 - [model_display.h](../src/model_display.h): display state, inspect zoom, zoom mode, the panorama session and its
-  flat/projected choice, looking around, and comparison coordination; `displays_as_panorama` in
-  [model_property.h](../src/model_property.h): what is shown as a panorama.
+  flat/projected choice, looking around, comparison coordination, and the other screen's zoom; `displays_as_panorama`
+  in [model_property.h](../src/model_property.h): what is shown as a panorama.
 - [model.cpp](../src/model.cpp)'s `calc_sampler` and `calc_video_sampler`: the sampler law 8 chooses.
 - [ui_panorama.h](../src/ui_panorama.h) and [render_panorama.cpp](../src/render_panorama.cpp): panorama camera and
   software projection.

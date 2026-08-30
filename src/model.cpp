@@ -10,8 +10,10 @@
 
 #include "pch.h"
 #include "model.h"
+#include "model_bulk_change.h"
 #include "model_display.h"
 #include "model_document.h"
+#include "model_faces_search.h"
 #include "model_index.h"
 
 #include "app_command_line.h"
@@ -456,7 +458,7 @@ void view_state::rescan_hydrated_display_item()
 		if (!core::is_valid(thumb_surface)) return;
 
 		auto thumb_image = ff.surface_to_thumbnail(thumb_surface);
-		if (!core::is_valid(thumb_image) || thumb_image->data().size() >= core::two_fifty_six_k) return;
+		if (!df::is_valid(thumb_image) || thumb_image->data().size() >= core::two_fifty_six_k) return;
 
 		queue_ui([this, lifetime, path, modified, thumb_image = std::move(thumb_image)]
 		{
@@ -554,7 +556,7 @@ detach_file_handles::detach_file_handles(view_state& s) : _state(s)
 				teardown->complete();
 			}, true);
 
-			platform::wait_for({teardown->done, platform::event_exit}, 10000, false);
+			platform::wait_for({teardown->done}, std::chrono::seconds(10));
 
 			s._async.invalidate_view(view_invalid::view_layout | view_invalid::screen_saver | view_invalid::app_layout |
 			                         view_invalid::media_elements | view_invalid::command_state);
@@ -776,10 +778,10 @@ void view_state::browse_history(const view_host_base_ptr& view, const int direct
 	if (leaving_view) view_mode(view_type::items);
 }
 
-void view_state::open_in_history(const view_type v)
+void view_state::open_in_history(const view_type v, df::search_t scope)
 {
 	if (_view_mode == v) return;
-	history.history_add_view(v, _selected.ids());
+	history.history_add_view(v, _selected.ids(), std::move(scope));
 	view_mode(v);
 }
 
@@ -819,6 +821,9 @@ void view_state::move_changed(const std::vector<std::pair<core::file_path, core:
 	for (auto& change : _session_changes)
 		for (auto& p : change.paths)
 			if (const auto found = moved_to.find(p); found != moved_to.end()) p = found->second;
+
+	// What Undo would put back follows its items too.
+	if (_bulk_change) _bulk_change = bulk_change_moved(*_bulk_change, moved_to);
 }
 
 void view_state::move_changed(const std::vector<std::pair<core::folder_path, core::folder_path>>& folder_moves)
@@ -906,9 +911,14 @@ void view_state::view_mode(const view_type m)
 			if (_search.reads_faces()) invalidate_view(view_invalid::refresh_items);
 		}
 
-		// A task view or the options hide the pane a running machine is drawn in, so it stops rather than
-		// playing on unseen and taking the keys. Full screen shows it, so the media view keeps it.
-		if (m != view_type::items && m != view_type::media) stop_c64();
+		// Only Items and Fullscreen show what plays; any other view hides it. A running machine stops there rather than
+		// playing on unseen and taking the keys, and a slideshow stops and a video or a sound pauses rather than going
+		// on behind it. Full screen shows them, so the media view keeps them.
+		if (m != view_type::items && m != view_type::media)
+		{
+			stop_c64();
+			stop();
+		}
 
 		_view_mode = m;
 		record_feature_use(features::view_bit(m));
@@ -954,6 +964,84 @@ void view_state::pause()
 	}
 
 	stop();
+}
+
+bool view_state::can_seek_steps() const
+{
+	const auto d = _display;
+	return d && d->can_seek_steps();
+}
+
+void view_state::seek_steps(const int steps) const
+{
+	const auto d = _display;
+	if (!d || !d->can_seek_steps() || steps == 0) return;
+
+	// A seek leaves playing or paused as it was.
+	_player->seek(d->_session, d->seek_steps_target(steps, core::now()), false);
+}
+
+std::string view_state::other_screen_caption()
+{
+	const auto d = _display;
+	if (!d || !d->is_one() || !d->_item1) return {};
+
+	const auto& item = d->_item1;
+	const auto md = item->metadata();
+	std::string result;
+
+	// When it was taken, else when its file was made, as search reads the Original date.
+	if (const auto taken = item->media_created(); taken.is_valid())
+	{
+		const auto day = taken.date();
+		core::join(result, std::format("{} {} {}", day.day, core::month(day.month, true), day.year),
+		           " \xC2\xB7 ", false);
+	}
+
+	// The most particular place the file names, or else the one its coordinate is known by once that is found.
+	if (md)
+	{
+		std::string place;
+		if (!is_empty(md->location_place)) place = md->location_place.sv();
+		else if (!is_empty(md->location_state)) place = md->location_state.sv();
+		else if (!is_empty(md->location_country)) place = md->location_country.sv();
+		else if (const auto* const derived = derived_location(md->coordinate); derived && derived->is_located())
+			place = !core::is_empty(derived->place.place) ? derived->place.place.sv() : derived->place.country.sv();
+		core::join(result, place, " \xC2\xB7 ", false);
+	}
+
+	// docs/faces.md: the people the file names that the face book does not say are someone else, then those confirmed.
+	std::vector<std::string> people;
+	const auto add_person = [&people](const std::string_view name)
+	{
+		const auto same = [name](const std::string& p) { return core::icmp(p, name) == 0; };
+		if (!name.empty() && std::ranges::none_of(people, same)) people.emplace_back(name);
+	};
+	const auto overview = faces::active_overview();
+	if (md && !prop::is_null(md->people))
+	{
+		for (const auto& part : core::split(md->people, true))
+		{
+			const auto name = core::trim(part);
+			if (!overview || !overview->file_name_contradicted(item->path(), name)) add_person(name);
+		}
+	}
+	for (const auto& name : faces::people_in(item->path())) add_person(name);
+
+	constexpr size_t most_people = 6;
+	std::string names;
+	for (size_t i = 0; i < std::min(people.size(), most_people); ++i) core::join(names, people[i], ", ", false);
+	if (people.size() > most_people) core::join(names, std::format("+{}", people.size() - most_people), " ", false);
+	core::join(result, names, " \xC2\xB7 ", false);
+
+	return result;
+}
+
+bool view_state::other_screen_caption_shown() const
+{
+	// As fullscreen's panel over a picture: while what plays is paused, and otherwise while the user is at the window.
+	if (_display && _display->can_play_media() && !_display->is_playing_media()) return true;
+	return platform::seconds_since_user_action() < 5.0 || ui::is_command_active();
 }
 
 void view_state::toggle_slideshow(const view_host_base_ptr& view)
@@ -1033,17 +1121,26 @@ void view_state::open_av_session(const std::shared_ptr<display_state_t>& d, cons
 	// A SID tune is played from its render, which reads the file on the player's thread when the session
 	// opens. Every tune starts at its beginning: resuming one part way would render all that comes before.
 	// How long it lasts is found apart, on a worker, by running the tune silently far faster than it plays;
-	// it starts with the span every tune once got, and the transport and the end of play follow the scan.
+	// it starts with the span every tune once got, and the transport and the end of play follow the scan,
+	// as does the item's duration in the index, which a scan of the file cannot know.
 	if (!file && i->file_type()->has_trait(file_traits::sid_tune))
 	{
-		d->_sid = std::make_shared<sid_tune_render>(i->path(), d->_sid_song);
+		d->_sid = std::make_shared<lib64::host::sid_tune_render>(i->path(), d->_sid_song);
 		d->_sid->mix(d->_sid_mix);
 		file = open_rendered_audio_stream(d->_sid);
 		resume = false;
 
-		_async.queue_async(async_queue::work, [&async = _async, render = std::weak_ptr(d->_sid)]
+		const index_file_revision revision{i->file_modified(), i->file_size().to_int64()};
+		_async.queue_async(async_queue::work, [&async = _async, &index = item_index, render = std::weak_ptr(d->_sid),
+		                                       item = std::weak_ptr(i), revision]
 		{
-			if (find_sid_tune_end(render)) async.invalidate_view(view_invalid::view_redraw);
+			if (!lib64::host::find_sid_tune_end(render)) return;
+			async.invalidate_view(view_invalid::view_redraw);
+
+			if (const auto r = render.lock())
+			{
+				index.save_sid_tune_length(item, r->path(), revision, r->requested_song(), r->end_seconds());
+			}
 		});
 	}
 	else if (!file && is_tracker_extension(i->path().extension()))
@@ -1092,7 +1189,7 @@ void view_state::select_sid_song(const int song) const
 	open_av_session(d, d->_item1, auto_play, -1, -1, false);
 }
 
-void view_state::mix_sid_voices(const sid_voice_mix& mix) const
+void view_state::mix_sid_voices(const lib64::host::sid_voice_mix& mix) const
 {
 	const auto d = _display;
 	if (!d) return;
@@ -1120,19 +1217,26 @@ void view_state::start_c64(const size_t row) const
 
 	// The row is one of the listing the panel draws, made from the same bytes.
 	const auto& data = d->_selected_item_data;
-	const auto listing = libfiles::list_c64_media({data.data(), data.size()});
+	const auto listing = lib64::list_media({data.data(), data.size()}).value();
 	if (row >= listing.rows.size()) return;
 
 	const auto& entry = listing.rows[row];
-	if (!c64_row_runs(entry.file_type, file_type->extension == "t64")) return;
+	if (!entry.runs) return;
 
 	d->_c64_keyboard = {};
 	d->_c64_texture.reset();
 	d->_c64_frame_number = 0;
-	d->_c64_drawn_status = c64_session::status::starting;
-	d->_c64 = std::make_shared<c64_session>(d->_item1->path(), entry.name);
+	d->_c64_drawn_status = lib64::host::session::status::starting;
+	d->_c64 = std::make_shared<lib64::host::session>(d->_item1->path(), entry.name);
 	d->_c64->volume(std::clamp(setting.media_volume, 0, 1000) / 1000.0);
-	d->_c64->start(_async, setting.sound_device);
+	// Each picture is drawn as the machine makes it: the emulator's thread asks for a pass of the window's frame tick.
+	// The thread is the application's, so a test sees it asked for and runs none.
+	d->_c64->start(setting.sound_device, [&async = _async]
+	{
+		async.invalidate_view(view_invalid::animations);
+		platform::queue_idle();
+	}, [&async = _async](const std::string_view name, std::function<void(platform::worker_thread&)> loop)
+	{ return async.start_thread(name, std::move(loop)); });
 
 	invalidate_view(view_invalid::media_elements | view_invalid::view_layout | view_invalid::screen_saver |
 	                view_invalid::command_state);
@@ -1164,7 +1268,7 @@ bool view_state::c64_key_down(const char32_t key, const platform::key_state keys
 	}
 
 	// A machine that could not start has nothing to type into; the keys are the application's again.
-	if (d->_c64->state() == c64_session::status::failed) return false;
+	if (d->_c64->state() == lib64::host::session::status::failed) return false;
 	return d->_c64_keyboard.press(*d->_c64, key, keys.repeat);
 }
 
@@ -1231,7 +1335,8 @@ void view_state::toggle_group_order()
 		group_by::file_type,    group_by::size,          group_by::extension,    group_by::location,
 		group_by::rating_label, group_by::date_original, group_by::date_created, group_by::date_modified,
 		group_by::camera,       group_by::resolution,    group_by::aspect_ratio, group_by::album_show,
-		group_by::folder,       group_by::presence,
+		group_by::year,         group_by::artist,        group_by::genre,        group_by::folder,
+		group_by::presence,
 	};
 
 	bool found_order = false;
@@ -1324,9 +1429,9 @@ void view_state::size_detail_column(const df::group_key& key, const df::detail_c
 	_events.invalidate_view(view_invalid::view_layout);
 }
 
-core::const_image_ptr view_state::first_selected_thumb() const
+df::const_image_ptr view_state::first_selected_thumb() const
 {
-	core::const_image_ptr result;
+	df::const_image_ptr result;
 
 	for (const auto& b : _item_groups)
 	{
@@ -1909,7 +2014,10 @@ void view_state::move_focus(const df::item_element_ptr& i)
 		const auto previous = _focus;
 		_focus = i;
 		_events.item_focus_changed(i, previous);
-		invalidate_view(view_invalid::view_redraw);
+		// Stepping on from the focus stops at either end when the option says so, so where it is decides whether
+		// the step commands can run.
+		invalidate_view(setting.stop_at_ends ? view_invalid::view_redraw | view_invalid::command_state
+		                                     : view_invalid::view_redraw);
 	}
 
 	make_visible(i);
@@ -2070,6 +2178,28 @@ static view_element_ptr make_link(view_state& s, std::string_view text, const pr
 	auto element = std::make_shared<search_element>(s, text, df::search_t().with(prop, text), prop);
 	if (current_search.is_match(prop)) element->set_style_bit(view_element_style::important, true);
 	return element;
+}
+
+// docs/design.md#selection-and-viewing: On this day, beside the date the panel shows - the years with items taken on
+// its day and month, this one included - opening the search that lists them. There only once another year is known
+// to have some: until the count arrives it is left out rather than guessed.
+static view_element_ptr make_on_this_day_link(view_state& s, const df::item_element_ptr& item)
+{
+	// A photo or a video is taken on its day; a song's date is when it became a file.
+	const auto* const group = item->file_type()->group;
+	if (group != &file_group::photo && group != &file_group::video) return {};
+
+	const auto taken = item->media_created();
+	if (!taken.is_valid()) return {};
+
+	const auto day = taken.date();
+	const auto* const years = s.on_this_day_years(day.month, day.day);
+	if (!years || std::ranges::all_of(*years, [&day](const int year) { return year == day.year; })) return {};
+
+	const auto text = std::format("{} \xC2\xB7 {}", tt.related_group_on_this_day.sv(),
+	                              format_plural_text(tt.on_this_day_years_fmt, static_cast<int64_t>(years->size())));
+	return std::make_shared<search_element>(
+		s, text, df::on_this_day_search(day.month, day.day, *df::current_on_this_day_exclusions()));
 }
 
 static uint32_t calc_rank_color()
@@ -2329,8 +2459,8 @@ static std::vector<view_element_ptr> create_place_elements(view_state& s, const 
 {
 	auto results = create_location_elements(s, md, search_result);
 	if (!results.empty() && md && md->coordinate.is_valid())
-		results.emplace_back(
-			make_icon_link_element(icon_index::world, commands::explore_item, view_element_style::none));
+		results.emplace_back(make_icon_link_element(icon_index::world, s.find_command(commands::explore_item),
+		                                            view_element_style::none));
 	return results;
 }
 
@@ -2919,7 +3049,8 @@ view_elements_ptr view_state::create_selection_controls(const bool compact)
 
 				if (md && md->orientation != core::orientation::top_left && md->orientation != core::orientation::none)
 				{
-					viewing->add(make_icon_link_element(icon_index::orientation, commands::option_show_rotated,
+					viewing->add(make_icon_link_element(icon_index::orientation,
+					                                    s.find_command(commands::option_show_rotated),
 					                                    view_element_style::none));
 				}
 
@@ -2949,8 +3080,11 @@ view_elements_ptr view_state::create_selection_controls(const bool compact)
 				if (compact)
 				{
 					// When the photo was taken describes the subject, not the file that holds it, so it
-					// survives full screen even though the folder, filename and size do not.
-					append_bullet(elements, icon_index::time, {std::make_shared<items_dates_control>(s, item)});
+					// survives full screen even though the folder, filename and size do not - and On this day
+					// with it.
+					std::vector<view_element_ptr> date_elements = {std::make_shared<items_dates_control>(s, item)};
+					if (auto on_this_day = make_on_this_day_link(s, item)) date_elements.emplace_back(on_this_day);
+					append_bullet(elements, icon_index::time, date_elements);
 				}
 				else
 				{
@@ -2960,17 +3094,18 @@ view_elements_ptr view_state::create_selection_controls(const bool compact)
 						elements.emplace_back(std::make_shared<bullet_element>(
 							icon_index::folder,
 							std::make_shared<link_element>(item->folder().text(),
-						                                   commands::browse_open_containingfolder),
+						                                   s.find_command(commands::browse_open_containingfolder)),
 							view_element_style::none));
 					}
 
 					std::vector<view_element_ptr> file_elements;
-					auto file_browser_element = std::make_shared<link_element>(item->path().name(),
-					                                                           commands::browse_open_in_file_browser);
+					auto file_browser_element = std::make_shared<link_element>(
+						item->path().name(), s.find_command(commands::browse_open_in_file_browser));
 					if (search_result.is_match(prop::file_name))
 						file_browser_element->set_style_bit(view_element_style::important, true);
 					file_elements.emplace_back(file_browser_element);
 					file_elements.emplace_back(std::make_shared<items_dates_control>(s, item));
+					if (auto on_this_day = make_on_this_day_link(s, item)) file_elements.emplace_back(on_this_day);
 
 					auto file_size = std::make_shared<text_element>(platform::format_size(item->file_size()),
 					                                                view_element_style::none);
@@ -3135,8 +3270,9 @@ view_elements_ptr view_state::create_selection_controls(const bool compact)
 
 				if (!is_shown_folder(_search, item->folder()))
 				{
-					table->add(tt.folder_title, std::make_shared<link_element>(item->folder().text(),
-					                                                           commands::browse_open_containingfolder));
+					table->add(tt.folder_title,
+					           std::make_shared<link_element>(item->folder().text(),
+					                                          s.find_command(commands::browse_open_containingfolder)));
 				}
 
 				// What a Commodore image says of itself - its own name, its machine and the files it holds - each
@@ -3603,6 +3739,60 @@ void view_state::invalidate_day_counts()
 	_day_counts.clear();
 	_counting_days.clear();
 	++_day_counts_generation;
+
+	// On this day's link keeps the years it shows until they are counted again, rather than leaving the panel
+	// while the collection is read.
+	for (auto& [key, answer] : _on_this_day) answer.stale = true;
+	++_on_this_day_index_generation;
+}
+
+const std::vector<int>* view_state::on_this_day_years(const int month, const int day)
+{
+	core::assert_true(platform::is_ui_thread());
+	if (month < 1 || month > 12 || day < 1 || day > 31) return nullptr;
+
+	const auto key = static_cast<uint32_t>(month * 32 + day);
+	const auto known = _on_this_day.find(key);
+	const auto needs_count = known == _on_this_day.end() || known->second.stale;
+
+	// Queued once for each question. The search is made here, from what Options leaves out now, so the count is of
+	// what the link it labels opens.
+	if (needs_count && _counting_on_this_day.emplace(key).second)
+	{
+		auto search = df::on_this_day_search(month, day, *df::current_on_this_day_exclusions());
+
+		_async.queue_async(async_queue::query, [this, key, search = std::move(search),
+		                                        generation = _on_this_day_generation,
+		                                        index_generation = _on_this_day_index_generation]
+		{
+			// As for a day's count, no shared version: only shutdown should stop one.
+			auto years = item_index.years_of_matches(search, {});
+
+			_async.queue_ui([this, key, years = std::move(years), generation, index_generation]() mutable
+			{
+				if (generation != _on_this_day_generation) return;
+
+				_counting_on_this_day.erase(key);
+				auto& answer = _on_this_day[key];
+				const auto changed = answer.years != years;
+				answer.years = std::move(years);
+				answer.stale = index_generation != _on_this_day_index_generation;
+				if (changed) invalidate_view(view_invalid::media_elements);
+			});
+		});
+	}
+
+	const auto answered = _on_this_day.find(key);
+	return answered != _on_this_day.end() ? &answered->second.years : nullptr;
+}
+
+void view_state::forget_on_this_day()
+{
+	core::assert_true(platform::is_ui_thread());
+
+	_on_this_day.clear();
+	_counting_on_this_day.clear();
+	++_on_this_day_generation;
 }
 
 uint64_t view_state::count_total(const file_group_ref fg) const
@@ -3699,7 +3889,7 @@ bool view_state::should_show_overlays() const
 {
 	if (_display && _display->is_zoom_mode())
 	{
-		return platform::ticks_since_last_user_action < render::default_ticks_per_second * 5 || ui::command_active;
+		return platform::seconds_since_user_action() < 5.0 || ui::is_command_active();
 	}
 
 	if (_selected.has_folders())
@@ -3729,7 +3919,7 @@ bool view_state::should_show_overlays() const
 		return true;
 	}
 
-	return platform::ticks_since_last_user_action < render::default_ticks_per_second * 5 || ui::command_active;
+	return platform::seconds_since_user_action() < 5.0 || ui::is_command_active();
 }
 
 void view_state::stop_slideshow() const
@@ -3761,13 +3951,13 @@ static bool calc_search_is_favorite(const df::search_t& search)
 {
 	if (!search.is_empty())
 	{
-		for (auto i = 0; i < setting.search.count; i++)
+		for (const auto& favorite : setting.favorite_searches)
 		{
-			if (!core::is_empty(setting.search.path[i]))
+			if (!favorite.heading && !core::is_empty(favorite.path))
 			{
 				// Read, not parsed: this runs on the UI thread at every navigation, and parsing a
 				// favourite on a share that is away waits on the network.
-				if (search.can_be_read_from(setting.search.path[i]))
+				if (search.can_be_read_from(favorite.path))
 				{
 					return true;
 				}
@@ -4117,6 +4307,11 @@ df::item_element_ptr view_state::next_item(const bool forward, const bool extend
 		}
 	}
 
+	// #269: with Stop at the first and last item, nothing follows the last item and nothing comes before the first,
+	// so a step from either stays where it is rather than starting again at the other end. With no focus in the
+	// listing there is no end to stop at, and the step still lands on the first item or the last.
+	if (found && setting.stop_at_ends) return nullptr;
+
 	if (forward)
 	{
 		for (auto b = _item_groups.cbegin(); b != _item_groups.cend(); ++b)
@@ -4296,6 +4491,10 @@ df::item_element_ptr view_state::next_group_item(const bool forward) const
 
 			found = found || b == start;
 		}
+
+		// #269: past the last group, or before the first, Stop at the first and last item goes to that end of the
+		// listing, as a listing of one group does, rather than starting again at the other.
+		if (start && setting.stop_at_ends) return end_item(forward);
 
 		for (const auto& b : groups)
 		{
@@ -4640,6 +4839,7 @@ void view_state::load_display_state()
 			{
 				if (display_file_type->group == file_group::archive)
 				{
+					// NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks): a shared_ptr owns it; MSVC count opaque
 					_async.queue_async(async_queue::load, [new_display = ui_owned(_async, new_display), display_path,
 					                                       loading = df::hold_loading_media()]
 					{
@@ -4823,7 +5023,7 @@ void view_state::tick(const view_host_base_ptr& view, const double time_now)
 
 				// A menu or a command acts on the selection, so the sequence never moves it while one is open.
 				// An item that ends meanwhile waits at its end, which is seen again on the first tick after.
-				const auto held = ui::command_active != 0 && (media_ended || photo_ended);
+				const auto held = ui::is_command_active() && (media_ended || photo_ended);
 
 				// pause and seek are applied by the player thread, so the session can still report
 				// the same end on the next tick. Acting on it twice advanced two items at once.
@@ -5093,7 +5293,7 @@ void texture_state::refresh(const df::item_element_ptr& i)
 
 		const auto reload = _photo_loaded && out_of_date;
 		const auto first_load_needed = _load_retry_count == 0 &&
-		                               (_display_bounds.width() > _loaded.dimensions().cx || out_of_date);
+		                               (decode_extent().cx > _loaded.dimensions().cx || out_of_date);
 		const auto load_needed = !_photo_loaded && (_load_retry_pending || first_load_needed || out_of_date);
 
 		if (load_needed || reload)
@@ -5256,7 +5456,7 @@ sizei texture_state::calc_scale_hint() const
 	// file's own, and the decode budget above still refuses what will not fit.
 	if (_panorama.active && _panorama.geometry.is_valid())
 	{
-		const auto full_width_needed = _display_bounds.width() * 2.0 * M_PI / std::max(0.01, _panorama.view.fov());
+		const auto full_width_needed = decode_extent().cx * 2.0 * M_PI / std::max(0.01, _panorama.view.fov());
 		const auto wanted = std::min(1.0, full_width_needed / std::max(1, _panorama.geometry.full_width));
 		const auto target = sizei{std::max(1, core::round(dims.cx * wanted)),
 		                          std::max(1, core::round(dims.cy * wanted))};
@@ -5264,7 +5464,7 @@ sizei texture_state::calc_scale_hint() const
 		return clamp_to_texture_budget(target);
 	}
 
-	const auto scale = core::calc_scale_down_factor(dims, _display_bounds.extent());
+	const auto scale = core::calc_scale_down_factor(dims, decode_extent());
 	const auto target = scale < 2 ? dims : sizei{dims.cx / scale, dims.cy / scale};
 
 	return clamp_to_texture_budget(target);
@@ -5274,9 +5474,9 @@ sizei texture_state::calc_scale_hint() const
 // the resolution asked for, and calc_scale_hint owns that.
 void texture_state::update_decode(render::draw_context& rc)
 {
-	const auto media_bounds = _display_bounds;
+	const auto extent = decode_extent();
 
-	if (media_bounds.is_empty()) return;
+	if (extent.cx <= 0 || extent.cy <= 0) return;
 
 	{
 		const auto scale_hint = calc_scale_hint();
@@ -5430,8 +5630,12 @@ static core::orientation turned_orientation(const core::orientation orientation,
 void texture_state::draw(render::draw_context& rc, const pointi offset, const int compare_pos, const bool first_texture,
                          const bool interactive)
 {
-	const auto media_bounds = _display_bounds;
+	draw_in(rc, _display_bounds, offset, compare_pos, first_texture, interactive);
+}
 
+void texture_state::draw_in(render::draw_context& rc, const recti media_bounds, const pointi offset,
+                            const int compare_pos, const bool first_texture, const bool interactive)
+{
 	// Leaving the projection is the only moment its resources stop being needed while the item stays
 	// on screen, and nothing else releases them until it is navigated away from.
 	if (_panorama.active) release_panorama_resources();
@@ -5474,7 +5678,7 @@ void texture_state::draw(render::draw_context& rc, const pointi offset, const in
 		}
 		else if (alpha < 1.0f)
 		{
-			const auto fade_orientation = _fade_out_tex->_orientation;
+			const auto fade_orientation = _fade_out_tex->orientation();
 			const auto fade_bounds = df::fit_preserving_aspect(rectd(media_bounds),
 			                                                   sized(oriented_extent(fade_dims, fade_orientation)));
 			const auto fade_dst_quad = setting.show_rotated ? quadd(fade_bounds.offset(pointd(offset)))
@@ -5492,8 +5696,8 @@ void texture_state::draw(render::draw_context& rc, const pointi offset, const in
 	if (tex && tex->is_valid())
 	{
 		const auto tex_dims = tex->source_extent();
-		const auto orientation = tex == _vid_tex ? turned_orientation(tex->_orientation, _preview_quarter_turns)
-		                                         : tex->_orientation;
+		const auto orientation = tex == _vid_tex ? turned_orientation(tex->orientation(), _preview_quarter_turns)
+		                                         : tex->orientation();
 
 		// rendering.md: the destination is shaped by what the item is, not by what has arrived to
 		// draw into it, and a stand-in staged before the decode need not be that shape. Fitting it
@@ -5629,6 +5833,12 @@ void texture_state::layout(render::measure_context& /*mc*/, const recti bounds, 
 	refresh(i);
 }
 
+void texture_state::layout_presentation(const recti bounds, const df::item_element_ptr& i)
+{
+	_presentation_extent = bounds.extent();
+	refresh(i);
+}
+
 // zoom.md: the file declared a sphere, so the user is put inside it. The GPU projects it with a
 // shader where it can and the CPU rasterises the same frame where it cannot; rendering.md owns the
 // two tiers, and the camera both are handed is derived once so neither can hold a different one.
@@ -5637,6 +5847,7 @@ void texture_state::layout(render::measure_context& /*mc*/, const recti bounds, 
 void texture_state::draw_panorama(render::draw_context& rc, const pointi offset,
                                   const prop::panorama_geometry& geometry, const panorama_view& view)
 {
+	const auto media_bounds = _display_bounds;
 	_panorama = {true, geometry, view};
 	update_decode(rc);
 
@@ -5647,7 +5858,6 @@ void texture_state::draw_panorama(render::draw_context& rc, const pointi offset,
 	_fade_out_tex.reset();
 	_display_alpha_animation.reset(1.0f);
 
-	const auto media_bounds = _display_bounds;
 	if (media_bounds.is_empty()) return;
 
 	// Sphere the file does not hold, and every frame before the first decode arrives, read as the
@@ -5723,7 +5933,7 @@ void texture_state::draw_panorama(render::draw_context& rc, const pointi offset,
 		{
 			_panorama_surface = std::make_shared<core::surface>();
 
-			if (!_panorama_surface->alloc(extent, core::texture_format::ARGB))
+			if (!_panorama_surface->alloc(extent, core::pixel_format::bgra8))
 			{
 				// A failed alloc still reports the requested extent, so the buffer has to be dropped
 				// rather than left to be recognised as the right size on the next frame.
@@ -5974,6 +6184,14 @@ render_valid display_state_t::update_for_present(const double time_now) const
 				presented(_audio_panel_bounds);
 			}
 
+			if (_other_audio_verts)
+			{
+				const auto tex_bounds = core::scale_dimensions(sizei{512, 256}, _other_audio_element_bounds);
+				_session->update_visualizer(_other_audio_verts, tex_bounds, _other_audio_element_offset,
+				                            _other_audio_element_alpha, time_now);
+				if (result == render_valid::valid) result = render_valid::present;
+			}
+
 			if (_selected_texture1 && _selected_texture1->_vid_tex)
 			{
 				const auto update_texture_result = _session->update_texture(_selected_texture1->_vid_tex);
@@ -6022,6 +6240,14 @@ render_valid display_state_t::update_for_present(const double time_now) const
 				else if (motion == render_valid::present && result == render_valid::valid)
 					result = render_valid::present;
 				if (motion == render_valid::present) presented(_sid_monitor_bounds);
+			}
+
+			if (_other_sid_motion)
+			{
+				const auto motion = _other_sid_motion->update(_sid, _session->pos(time_now), time_now);
+				if (motion == render_valid::invalid) result = render_valid::invalid;
+				else if (motion == render_valid::present && result == render_valid::valid)
+					result = render_valid::present;
 			}
 		}
 
@@ -6090,7 +6316,7 @@ render_valid display_state_t::update_for_present(const double time_now) const
 	return result;
 }
 
-void display_state_t::draw_subtitles(render::draw_context& dc) const
+void display_state_t::draw_subtitles(render::draw_context& dc, const bool other_screen) const
 {
 	// Whatever this draws answers any repaint asked for since, so a later return to a key asked for
 	// before is asked for again.
@@ -6121,9 +6347,11 @@ void display_state_t::draw_subtitles(render::draw_context& dc) const
 	}
 
 	// Lines in the lower half rise over controls floating on the picture, as far as they need and as the
-	// controls fade in.
-	const auto raise = _overlay_top > 0 ? static_cast<double>(dc.colors.overlay_alpha) : 0.0;
-	const auto placements = place_subtitles_on_picture(shown, video, picture, _overlay_top, raise,
+	// controls fade in; on the other screen, over its caption as that fades in.
+	const auto overlay_top = other_screen ? _other_overlay_top : _overlay_top;
+	const auto overlay_alpha = other_screen ? _other_overlay_alpha : dc.colors.overlay_alpha;
+	const auto raise = overlay_top > 0 ? static_cast<double>(overlay_alpha) : 0.0;
+	const auto placements = place_subtitles_on_picture(shown, video, picture, overlay_top, raise,
 	                                                   core::round(8 * dc.scale_factor));
 
 	using texture_entry = std::pair<core::const_surface_ptr, render::texture_ptr>;
@@ -6172,7 +6400,7 @@ texture_state::texture_state(async_strategy& async, const df::item_element_ptr& 
 	// A newly displayed item is shown at once; the only dissolve is between resolutions of one item.
 	_display_alpha_animation.reset(1.0f);
 
-	if (_display_dimensions.is_empty() && core::is_valid(_loaded.i))
+	if (_display_dimensions.is_empty() && df::is_valid(_loaded.i))
 	{
 		// A stand-in, not an answer: the thumbnail carries the shape but a rounded version of it, so the
 		// geometry stays unknown and the first load replaces it. Claiming it as known froze the rounded

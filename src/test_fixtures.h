@@ -112,8 +112,6 @@ public:
 
 	void command_hover(const ui::command_ptr& /*c*/, const recti /*window_bounds*/) override {}
 
-	bool is_command_checked(const commands /*cmd*/) override { return false; }
-
 	ui::command_ptr find_command(const commands /*cmd*/) const override { return nullptr; }
 
 	void focus_view() override {}
@@ -190,6 +188,13 @@ public:
 
 	void queue_async(async_queue /*q*/, const std::function<void()> f) override { f(); }
 
+	// A loop runs until it is stopped, which a test running everything inline never reaches.
+	platform::worker_thread_ptr start_thread(std::string_view /*name*/,
+	                                         std::function<void(platform::worker_thread&)> /*loop*/) override
+	{
+		return nullptr;
+	}
+
 	// The delay is a scheduling concession to the running application; a test wants the result.
 	void queue_async_after(async_queue /*q*/, uint32_t, const std::function<void()> f) override { f(); }
 
@@ -206,6 +211,7 @@ class deferred_async_strategy final : public null_async_strategy
 {
 	std::deque<std::function<void()>> _ui;
 	std::deque<std::pair<async_queue, std::function<void()>>> _workers;
+	std::vector<std::string> _threads;
 	view_invalid _invalids = view_invalid::none;
 
 public:
@@ -227,6 +233,14 @@ public:
 	void queue_ui(const std::function<void()> f) override { _ui.emplace_back(f); }
 
 	void queue_async(const async_queue q, const std::function<void()> f) override { _workers.emplace_back(q, f); }
+
+	// Noted by name and not started: a test sees that a loop was given its thread.
+	platform::worker_thread_ptr start_thread(const std::string_view name,
+	                                         std::function<void(platform::worker_thread&)> /*loop*/) override
+	{
+		_threads.emplace_back(name);
+		return nullptr;
+	}
 
 	// Deferred like any other worker task; run_next drives it, so the debounce is not a test's problem.
 	void queue_async_after(const async_queue q, uint32_t, const std::function<void()> f) override
@@ -252,6 +266,8 @@ public:
 	{
 		return std::ranges::count(_workers, q, &std::pair<async_queue, std::function<void()>>::first);
 	}
+
+	size_t started_thread_count(const std::string_view name) const { return std::ranges::count(_threads, name); }
 
 	bool was_invalidated(const view_invalid invalid) const { return (_invalids & invalid) != view_invalid::none; }
 
@@ -302,7 +318,7 @@ class temp_files
 
 			for (auto attempt = 0; attempt < 100; ++attempt)
 			{
-				const auto candidate = base.combine(std::format("diffractor-{}-{}", core::tick_count(), attempt));
+				const auto candidate = base.combine(std::format("diffractor-{}-{}", core::now_ms(), attempt));
 				if (platform::exists(candidate)) continue;
 
 				const auto result = platform::create_folder(candidate);
@@ -509,6 +525,15 @@ inline std::vector<uint8_t> make_test_sid_tune()
 	return t;
 }
 
+// The test tune with another play routine at $1020; its init routine has voice 1 sawing at full volume.
+inline std::vector<uint8_t> make_test_sid_tune_playing(const std::initializer_list<uint8_t> play)
+{
+	auto tune = make_test_sid_tune();
+	tune.resize(0x7C + 2 + 0x20);
+	tune.insert(tune.end(), play.begin(), play.end());
+	return tune;
+}
+
 // A C64 BASIC program as a .prg: its load address, $0801, then 10 PRINT "<text>". The text is upper-case
 // ASCII, which PETSCII spells the same, so it appears on the screen as the program runs.
 inline std::vector<uint8_t> make_test_c64_program(const std::string_view text)
@@ -654,8 +679,8 @@ std::shared_ptr<av_player> make_test_player();
 // Never opened, so it holds no file and no decoder threads; only its identity is of interest.
 std::shared_ptr<av_session> make_test_session();
 std::shared_ptr<av_session> make_test_session(std::function<void(core::file_path, double)> save_position);
-// A session as a player makes one: the presenter sets decode_wake when it takes frames from the queue.
-std::shared_ptr<av_session> make_test_session_with_decode_wake(std::shared_ptr<const core::thread_event> decode_wake);
+// A session as a player makes one: the presenter calls decode_wake when it takes frames from the queue.
+std::shared_ptr<av_session> make_test_session_with_decode_wake(std::function<void()> decode_wake);
 
 // The gazetteer costs seconds to load, so every test that needs real place data shares one
 // loaded instance. A test that mutates it (set_display_language) must restore it before returning.

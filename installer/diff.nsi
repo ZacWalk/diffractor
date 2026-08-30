@@ -4,9 +4,9 @@
 !define PRODUCT32_EXE "diffractor32.exe"
 !define PRODUCT64_EXE "diffractor64.exe"
 !define PRODUCT_PUBLISHER "Diffractor"
-!define BUILD_NUM "1316"
-!define PRODUCT_VERSION "127.4"
-!define FILE_VERSION "1.27.4.${BUILD_NUM}"
+!define BUILD_NUM "1317"
+!define PRODUCT_VERSION "1.27.5"
+!define FILE_VERSION "1.27.5.${BUILD_NUM}"
 !define PRODUCT_WEB_SITE "http://www.Diffractor.com/"
 !define PRODUCT_STARTMENU_REGVAL "NSIS:StartMenuDir"
 !define PRODUCT_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
@@ -173,7 +173,8 @@ VIAddVersionKey LegalCopyright "Copyright (C) 2026 Zac Walker"
 !define MUI_HEADERIMAGE_RIGHT
 !define MUI_WELCOMEFINISHPAGE_BITMAP "install.bmp"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "uninstall.bmp"
-!define MUI_COMPONENTSPAGE_SMALLDESC
+; The components page holds one choice, whose tick box says what it is.
+!define MUI_COMPONENTSPAGE_NODESC
 
 
 
@@ -188,8 +189,8 @@ VIAddVersionKey LegalCopyright "Copyright (C) 2026 Zac Walker"
 !define MUI_LICENSEPAGE_TEXT_BOTTOM "$(^ClickNext)"
 !define MUI_LICENSEPAGE_BUTTON "$(^NextBtn)"
 !insertmacro MUI_PAGE_LICENSE "License.txt"
-;!insertmacro MUI_PAGE_COMPONENTS
-;!insertmacro MUI_PAGE_DIRECTORY
+; Diffractor in Explorer's right-click menu, a tick box (#166).
+!insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION "StartDiffractor"
@@ -293,6 +294,21 @@ LangString LICENCE_TOP ${LANG_TURKISH} "Devamını okumak için Page Down tuşun
 LangString LICENCE_TOP ${LANG_UKRAINIAN} "Натисніть Page Down, щоб прочитати решту."
 LangString LICENCE_TOP ${LANG_SIMPCHINESE} "按 Page Down 键阅读其余部分。"
 
+LangString EXPLORER_MENU ${LANG_ENGLISH} "Diffractor in Explorer's right-click menu"
+LangString EXPLORER_MENU ${LANG_CZECH} "Diffractor v místní nabídce Průzkumníka"
+LangString EXPLORER_MENU ${LANG_GERMAN} "Diffractor im Kontextmenü des Explorers"
+LangString EXPLORER_MENU ${LANG_SPANISH} "Diffractor en el menú contextual del Explorador"
+LangString EXPLORER_MENU ${LANG_FRENCH} "Diffractor dans le menu contextuel de l'Explorateur"
+LangString EXPLORER_MENU ${LANG_ITALIAN} "Diffractor nel menu contestuale di Esplora file"
+LangString EXPLORER_MENU ${LANG_JAPANESE} "エクスプローラーの右クリック メニューに Diffractor を表示"
+LangString EXPLORER_MENU ${LANG_KOREAN} "파일 탐색기의 오른쪽 클릭 메뉴에 Diffractor 표시"
+LangString EXPLORER_MENU ${LANG_POLISH} "Diffractor w menu kontekstowym Eksploratora"
+LangString EXPLORER_MENU ${LANG_PORTUGUESEBR} "Diffractor no menu de contexto do Explorador"
+LangString EXPLORER_MENU ${LANG_RUSSIAN} "Diffractor в контекстном меню Проводника"
+LangString EXPLORER_MENU ${LANG_TURKISH} "Dosya Gezgini'nin sağ tıklama menüsünde Diffractor"
+LangString EXPLORER_MENU ${LANG_UKRAINIAN} "Diffractor у контекстному меню Провідника"
+LangString EXPLORER_MENU ${LANG_SIMPCHINESE} "在资源管理器右键菜单中显示 Diffractor"
+
 ;--------------------------------
 ;Reserve Files
   
@@ -320,6 +336,8 @@ Function .onInit
   ${If} $EXISTING_INSTALL != ""
     StrCpy $IS_UPDATE "1"
   ${EndIf}
+
+  Call InitExplorerMenu
 
   Var /GLOBAL DEF_LANG
   ReadRegStr $DEF_LANG HKCU "${PRODUCT_SETTINGS_KEY}" "lang"
@@ -388,6 +406,9 @@ FunctionEnd
 ;Installer Sections
 
 Section "Diffractor"
+
+	; Always installed: the components page shows it ticked and greyed, beside the choices that are not.
+	SectionIn RO
 
 	Var /GLOBAL PRODUCT_EXE
 
@@ -472,14 +493,6 @@ Section "Diffractor"
 	; folder navigation in Explorer (folders opened in Diffractor instead of opening).
 	DeleteRegKey SHCTX "Software\Classes\Folder\shell\diffractor"
 
-	; Register the folder context-menu entry under the "Directory" class (file-system
-	; folders). "Directory\shell" ships with its default verb set to "none", so this stays
-	; a right-click entry only and never becomes the default double-click action.
-	WriteRegStr SHCTX "Software\Classes\Directory\shell\diffractor" "" "Diffractor"
-  	WriteRegStr SHCTX "Software\Classes\Directory\shell\diffractor\command" "" '"$INSTDIR\$PRODUCT_EXE" "%1"'
-  	WriteRegStr SHCTX "Software\Classes\File\shell\diffractor" "" "Diffractor"
-  	WriteRegStr SHCTX "Software\Classes\File\shell\diffractor\command" "" '"$INSTDIR\$PRODUCT_EXE" "%1"'
-
 	WriteUninstaller "$INSTDIR\Uninstall.exe"
 
 	!insertmacro OPEN_WITH_TYPES OPEN_WITH
@@ -491,13 +504,62 @@ Section "Diffractor"
 	;WriteRegStr HKCU "Software\Classes\${PRODUCT_NAME}\DefaultIcon" "" "$INSTDIR\Clipboard.ico"
     WriteRegStr HKCU "Software\Classes\${PRODUCT_NAME}\shell\open\command" "" '"$INSTDIR\$PRODUCT_EXE" "%1"'
 
-	!insertmacro UPDATEFILEASSOC
-
 	WriteRegStr HKCU "${PRODUCT_SETTINGS_KEY}" "lang" "$(APP_LANG)"
 
 	WriteRegStr HKCU "${PRODUCT_SETTINGS_KEY}" "install_lang" $LANGUAGE
 
 SectionEnd
+
+; Diffractor in Explorer's right-click menu (#166), the components page's tick box: InitExplorerMenu, below, ticks it
+; or not before any page shows, and a silent install takes it as it was left.
+Section "$(EXPLORER_MENU)" SEC_EXPLORER_MENU
+
+	; Register the folder context-menu entry under the "Directory" class (file-system
+	; folders). "Directory\shell" ships with its default verb set to "none", so this stays
+	; a right-click entry only and never becomes the default double-click action.
+	WriteRegStr SHCTX "Software\Classes\Directory\shell\diffractor" "" "Diffractor"
+	WriteRegStr SHCTX "Software\Classes\Directory\shell\diffractor\command" "" '"$INSTDIR\$PRODUCT_EXE" "%1"'
+	WriteRegStr SHCTX "Software\Classes\File\shell\diffractor" "" "Diffractor"
+	WriteRegStr SHCTX "Software\Classes\File\shell\diffractor\command" "" '"$INSTDIR\$PRODUCT_EXE" "%1"'
+
+SectionEnd
+
+; Hidden, so it always runs, and last: the entries an earlier install wrote go once the tick box is cleared, and
+; Explorer hears of every change made here.
+Section "-Explorer"
+
+	${IfNot} ${SectionIsSelected} ${SEC_EXPLORER_MENU}
+		DeleteRegKey SHCTX "Software\Classes\Directory\shell\diffractor"
+		DeleteRegKey SHCTX "Software\Classes\File\shell\diffractor"
+	${EndIf}
+
+	!insertmacro UPDATEFILEASSOC
+
+SectionEnd
+
+; The tick box starts ticked on a first install. An update keeps the entry only where it is still there, since
+; clearing the tick box removes it, so the last choice stands - and so does an entry removed by other means.
+; /EXPLORERMENU=0 or /EXPLORERMENU=1 decides instead, which is how a silent install chooses. Called by .onInit.
+Function InitExplorerMenu
+	${If} $IS_UPDATE == "1"
+		ClearErrors
+		ReadRegStr $0 SHCTX "Software\Classes\Directory\shell\diffractor" ""
+		${If} ${Errors}
+			!insertmacro UnselectSection ${SEC_EXPLORER_MENU}
+		${EndIf}
+	${EndIf}
+
+	${GetParameters} $1
+	ClearErrors
+	${GetOptions} $1 "/EXPLORERMENU=" $0
+	${IfNot} ${Errors}
+		${If} $0 == "0"
+			!insertmacro UnselectSection ${SEC_EXPLORER_MENU}
+		${ElseIf} $0 == "1"
+			!insertmacro SelectSection ${SEC_EXPLORER_MENU}
+		${EndIf}
+	${EndIf}
+FunctionEnd
 
  
 ;--------------------------------

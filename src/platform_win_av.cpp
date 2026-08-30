@@ -5,10 +5,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: FFmpeg's D3D11VA hardware decoding on Windows, the application's side of it: the one decoder
+// Purpose: The application's Windows side of media: FFmpeg's D3D11VA hardware decoding, the one decoder
 // whose pictures the renderer can present, whether the driver decodes a stream, and the decode device -
 // the render device itself where it carries the video interfaces, else one made on the GPU the renderer
-// draws with.
+// draws with - and the movie writer, which is the system's here: Media Foundation's, through libdesktop.
 
 #include "pch.h"
 
@@ -19,6 +19,7 @@
 #include <d3d11.h>
 
 #include "av_format.h"
+#include "av_movie_writer.h"
 
 extern "C"
 {
@@ -216,4 +217,16 @@ void av_platform_decode_lock(const AVHWFramesContext* frames, render::video_pict
 	picture.lock = hwctx->lock;
 	picture.unlock = hwctx->unlock;
 	picture.lock_context = hwctx->lock_ctx;
+}
+
+// Movies are written by the system here: Media Foundation's H.264 and AAC encoders, through libdesktop. The
+// FFmpeg the Windows build links has no encoder to write one with.
+bool df::can_write_movies()
+{
+	return platform::can_write_movies();
+}
+
+platform::movie_writer_ptr df::create_movie_writer(const platform::movie_writer_request& request)
+{
+	return platform::create_movie_writer(request);
 }

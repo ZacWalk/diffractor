@@ -7,7 +7,8 @@
 
 // Purpose: View state coordination and navigation. view_state owns the scope and query, results,
 // grouping, filtering, selection and history, and the current display - whose type, with its media
-// playback, is in model_display.h - plus the durable states the Movie and Edit views keep. Also the
+// playback, is in model_display.h - plus the durable states the Movie and Edit views keep, the session's
+// recent changes and the last bulk change, which Undo puts back. Also the batch write's description, and the
 // strategies view_state reaches the application through, including how long-running work reports
 // its progress for the taskbar button.
 
@@ -86,9 +87,16 @@ class av_format_decoder;
 class files;
 class scrubber_element;
 class display_state_t;
-struct sid_voice_mix;
 struct tracker_channel_mix;
 struct subtitle_choice;
+// docs/design.md#undoing-a-bulk-change, in model_bulk_change.h.
+struct bulk_change;
+using bulk_change_ptr = std::shared_ptr<const bulk_change>;
+
+namespace lib64::host
+{
+	struct sid_voice_mix;
+}
 
 using display_state_ptr = std::shared_ptr<display_state_t>;
 
@@ -159,7 +167,7 @@ struct media_preview_state
 // - web, cloud, map_tile             : Network operations
 // - query, auto_complete             : Search and suggestions
 //
-// See app.cpp for the implementation using platform::task_queue and worker threads.
+// See app_workers.cpp for the implementation: platform::work_queue queues and the workers that serve them.
 class async_strategy : public av_host, public df::async_i
 {
 public:
@@ -168,7 +176,7 @@ public:
 	void queue_ui(std::function<void()> f) override = 0;
 	void queue_async(async_queue q, std::function<void()> f) override = 0;
 	// Runs f no sooner than delay_ms from now, superseding anything already waiting on that queue. The
-	// wait happens in the worker's event wait, so it costs no thread. Only the coalescing queues
+	// wait happens in the worker's own wait, so it costs no thread. Only the coalescing queues
 	// support it - the deadline belongs to the queue, not to f.
 	virtual void queue_async_after(async_queue q, uint32_t delay_ms, std::function<void()> f) = 0;
 	virtual void queue_location(std::function<void(location_cache&)>) = 0;
@@ -227,8 +235,8 @@ private:
 // release D3D textures and cross-device keyed mutexes, tear down av_session decoder threads, and
 // every worker runs in its own single-threaded apartment. Capturing a plain shared_ptr lets that
 // happen whenever the worker drops the final reference - an early return, a thrown task, or the
-// queue truncation each worker performs as it exits. This guard hands that final reference back to
-// queue_ui instead, so teardown always runs on the owning context. app_frame joins every worker
+// queue a worker drops as it stops. This guard hands that final reference back to
+// queue_ui instead, so teardown always runs on the owning context. app_frame stops every worker
 // before draining _ui_queue, which is what makes the shutdown hand-back land on the UI thread.
 template <typename T> class ui_owned_ptr
 {
@@ -318,7 +326,6 @@ struct state_strategy
 
 	// Command handling
 	virtual void invoke(commands id) = 0;
-	virtual bool is_command_checked(commands cmd) = 0;
 	virtual ui::command_ptr find_command(commands id) const = 0;
 	virtual void command_hover(const ui::command_ptr& c, recti window_bounds) = 0;
 
@@ -334,6 +341,12 @@ struct state_strategy
 
 	// Rendering invalidation
 	virtual void invalidate_view(view_invalid invalid) = 0;
+
+	// docs/design.md#a-tag-everywhere: Tags opened to rename a tag, or take it off, everywhere it is. A host without
+	// the Tags view ignores it.
+	virtual void open_tag_review(std::string_view /*tag*/, bool /*rename*/) {}
+	// docs/design.md#undoing-a-bulk-change: the result of the last bulk change opened again, with Undo ready.
+	virtual void open_bulk_change() {}
 };
 
 class recent_state final : public core::no_copy
@@ -419,10 +432,6 @@ public:
 
 	template <class t> void add_items(t&& v) { add_list(_items, v); }
 
-	static std::string combine(const std::vector<std::string>& strings) { return core::combine(strings); }
-
-	static std::string combine(const std::vector<core::folder_path>& strings) { return combine_paths(strings); }
-
 	static int compare(const std::string_view l, const std::string_view r) { return core::icmp(l, r); }
 
 	static int compare(const core::folder_path l, const core::folder_path r) { return l.compare(r); }
@@ -441,19 +450,16 @@ public:
 
 	void read(const std::string_view section, const std::string_view key, const platform::setting_file_ptr& properties)
 	{
-		std::string str;
-		properties->read(section, key, str);
-
-		for (const auto& item : core::split(str, true))
+		for (auto& item : properties->get(section, key, std::vector<std::string>{}))
 		{
-			if (!is_damaged_entry(item)) _items.emplace_back(item);
+			if (!is_damaged_entry(item)) _items.emplace_back(std::move(item));
 		}
 	}
 
 	void write(const std::string_view section, const std::string_view key,
 	           const platform::setting_file_ptr& properties) const
 	{
-		properties->write(section, key, combine(_items));
+		properties->write(section, key, _items);
 	}
 };
 
@@ -461,7 +467,8 @@ class history_state final : public core::no_copy
 {
 public:
 	// A search Items listed, with the items selected in it; or a view a search is opened from - Explore or Faces -
-	// which Back and Forward return to as it was left, over the listing behind it.
+	// which Back and Forward return to as it was left, over the listing behind it. A view's search is what it was
+	// scoped to: the person whose years Explore showed (docs/design.md#explore), or nothing.
 	struct history_entry
 	{
 		df::search_t search;
@@ -578,7 +585,10 @@ public:
 	}
 
 	// A view a search is opened from, opened over the current entry: it is no new entry where it is the current one.
-	void history_add_view(const view_type v, core::paths selected) { push({{}, {}, v}, std::move(selected)); }
+	void history_add_view(const view_type v, core::paths selected, df::search_t scope = {})
+	{
+		push({std::move(scope), {}, v}, std::move(selected));
+	}
 
 	// What the current entry shows: Items' listing, or a view over it.
 	view_type current_view() const
@@ -736,6 +746,15 @@ private:
 	std::atomic_int _preview_rendering = 0;
 
 	recti _display_bounds;
+	// The extent the other screen shows the picture at, empty where it does not.
+	sizei _presentation_extent;
+
+	// What the picture is decoded for: the larger of where the window and the other screen show it.
+	sizei decode_extent() const
+	{
+		return {std::max(_display_bounds.width(), _presentation_extent.cx),
+		        std::max(_display_bounds.height(), _presentation_extent.cy)};
+	}
 
 	render::texture_ptr _zoom_texture;
 	core::const_surface_ptr _zoom_staged_surface;
@@ -813,11 +832,19 @@ public:
 	// file's own, so the stamp stays in the same clock domain as the item's timestamps.
 	void publish_written_image(core::file_path path, file_load_result loaded, core::date_t modified);
 	void draw(render::draw_context& rc, pointi offset, int compare_pos, bool first_texture, bool interactive = false);
+	// Draws as draw does in media_bounds rather than where the window laid the picture out: what the window shows on
+	// another screen lays the same picture out at its own size.
+	void draw_in(render::draw_context& rc, recti media_bounds, pointi offset, int compare_pos, bool first_texture,
+	             bool interactive = false);
 	// zoom.md: the same image drawn as the sphere it declares itself to be. Shares the decode ladder
 	// with draw; only the presentation differs.
 	void draw_panorama(render::draw_context& rc, pointi offset, const prop::panorama_geometry& geometry,
 	                   const panorama_view& view);
 	void layout(render::measure_context& mc, recti bounds, const df::item_element_ptr& i);
+	// Where the other screen lays the picture out at its own zoom, which the window's layout never moves; the picture
+	// is decoded for the larger of the two. end_presentation forgets it once the other screen no longer shows it.
+	void layout_presentation(recti bounds, const df::item_element_ptr& i);
+	void end_presentation() { _presentation_extent = {}; }
 	sizei calc_display_dimensions() const;
 	void clear();
 	bool is_empty() const;
@@ -830,7 +857,7 @@ public:
 
 	const file_load_result& loaded() const { return _loaded; }
 
-	bool step() { return _display_alpha_animation.step(); }
+	bool step(const float part) { return _display_alpha_animation.step(part); }
 
 	void free_graphics_resources();
 
@@ -867,7 +894,7 @@ public:
 
 		auto texture_dims = _tex->source_extent();
 		auto loaded_dims = _loaded.dimensions();
-		if (setting.show_rotated && flips_xy(_tex->_orientation)) std::swap(texture_dims.cx, texture_dims.cy);
+		if (setting.show_rotated && flips_xy(_tex->orientation())) std::swap(texture_dims.cx, texture_dims.cy);
 		if (setting.show_rotated && flips_xy(_loaded.orientation())) std::swap(loaded_dims.cx, loaded_dims.cy);
 		if (_loaded.is_preview)
 			return _display_bounds.width() > texture_dims.cx || _display_bounds.height() > texture_dims.cy;
@@ -932,6 +959,9 @@ struct common_display_state_t
 	// True only while the slideshow mode is running. Media transport state lives on the av_session.
 	bool _is_slideshow = false;
 	df::zoom_view_state _zoom;
+	// The other screen's zoom of a picture, apart from the window's and carried to the next picture as it is
+	// (docs/design.md#another-screen).
+	df::zoom_view_state _other_zoom;
 	panorama_session _panorama;
 	std::vector<std::pair<core::file_path, texture_state_ptr>> _recent_textures;
 
@@ -1105,6 +1135,14 @@ struct batch_edit_spec
 	// What the write does, as the session's recent changes name it; none keeps it out of them.
 	icon_index change_icon = icon_index::none;
 	std::string change_title;
+	// Runs on the worker just before each item is written, given the worker's files, the item's path and its
+	// sidecar's name, and with the same care as make_edits: an item it refuses - changed since its run was reviewed -
+	// is skipped, and reported so, while the run goes on. Unset, every item is written.
+	std::function<bool(files&, core::file_path, std::string_view)> still_as_reviewed;
+	// Runs on the UI thread once the write ends, with the items it wrote and those still_as_reviewed skipped, each in
+	// the order the write reached them.
+	std::function<void(const std::vector<core::file_path>& written, const std::vector<core::file_path>& skipped)>
+		finished;
 };
 
 // One change the user made to their files this session - what it did, and the items it changed, by their paths as
@@ -1221,6 +1259,20 @@ private:
 	core::hash_set<uint32_t> _counting_days;
 	uint32_t _day_counts_generation = 1;
 
+	// What On this day found for each day and month, keyed month * 32 + day, as the panel's link counts it. Filled in
+	// by the query worker; forgotten when what Options leaves out changes, and counted again, once asked for, when the
+	// index does.
+	struct on_this_day_answer
+	{
+		std::vector<int> years;
+		bool stale = false;
+	};
+
+	core::hash_map<uint32_t, on_this_day_answer> _on_this_day;
+	core::hash_set<uint32_t> _counting_on_this_day;
+	uint32_t _on_this_day_generation = 1;
+	uint32_t _on_this_day_index_generation = 1;
+
 	// Bumped whenever the memo is cleared. A worker result carrying a stale stamp is dropped rather
 	// than published, because the display language it was resolved in is no longer the current one.
 	uint32_t _resolved_places_generation = 1;
@@ -1321,6 +1373,14 @@ public:
 
 	// docs/faces.md#93-faces-on-a-picture: the face to select when opening Faces from a picture.
 	std::optional<uint32_t> _pending_face;
+
+	// docs/faces.md#96-a-folders-faces: the folder whose faces Faces opens on, its Unknown limited to the folder and its
+	// subfolders (view_faces.h's review_faces_in). Taken by the Faces command, and dropped where that does not run.
+	std::optional<core::folder_path> _pending_faces_folder;
+
+	// docs/design.md#explore: the person whose page Faces opens on, from their years in Explore, where the faces
+	// suggested as them are reviewed. Taken by the Faces command, and dropped where that does not run.
+	std::optional<std::string> _pending_faces_person;
 
 	// docs/faces.md#93-faces-on-a-picture: a video opened at a face - paused on the frame the face was found in, the face
 	// outlined - taken by the next session opened for that video, if it opens soon.
@@ -1464,6 +1524,15 @@ public:
 	// The counts describe the index, so a scan that changed it makes them stale.
 	void invalidate_day_counts();
 
+	// docs/design.md#selection-and-viewing: the years with items On this day finds for a day and month - taken then,
+	// less what Options leaves out of it - earliest first, or null until the query worker first answers. Counting
+	// walks the collection, so it never runs on the UI thread; an answer the index has changed under stays until the
+	// count made again arrives.
+	const std::vector<int>* on_this_day_years(int month, int day);
+
+	// What On this day leaves out changed, so every answer is to another question.
+	void forget_on_this_day();
+
 	// docs/locations.md#visits and docs/locations.md#the-places-row: the published visit nodes and place
 	// breakdown for the current results. Empty until the worker answers, which keeps the strip out of the first
 	// paint after a search rather than letting it appear and then re-shape itself.
@@ -1476,8 +1545,6 @@ public:
 	{
 		_events.command_hover(c, window_bounds);
 	}
-
-	bool is_command_checked(const commands cmd) const { return _events.is_command_checked(cmd); }
 
 	ui::command_ptr find_command(const commands cmd) const { return _events.find_command(cmd); }
 
@@ -1529,9 +1596,25 @@ public:
 	// Opens where changed items are now, with them selected.
 	bool open_changed(const view_host_base_ptr& view, const std::vector<core::file_path>& paths);
 
+	// docs/design.md#undoing-a-bulk-change: the last bulk change, which Undo puts back, until a later bulk change that
+	// writes something replaces it or Diffractor closes; null when there is none. UI thread only.
+	const bulk_change_ptr& last_bulk_change() const { return _bulk_change; }
+	// Writes a reviewed bulk change to `items`, each written only where, read again just before, it still holds what
+	// was reviewed, and keeps exactly the items it wrote as the last bulk change. Answers the change's id.
+	uint64_t run_bulk_change(const df::results_ptr& results, bulk_change change, const df::item_elements& items,
+	                         const view_host_base_ptr& view);
+	// Puts the last bulk change back on each of its items that still holds what it wrote, skipping the rest. What a
+	// failure or a cancel left unreached stays to be undone.
+	void undo_bulk_change(const df::results_ptr& results, const view_host_base_ptr& view);
+	// A bulk change's items, in its order: as the listing holds them, else as the index does, else - a file gone or
+	// moved outside Diffractor, which the write then skips - by its path alone.
+	df::item_elements bulk_change_items(const bulk_change& change) const;
+
 private:
 	std::deque<session_change> _session_changes;
 	core::unique_paths _changed_this_session;
+	bulk_change_ptr _bulk_change;
+	void keep_bulk_change(bulk_change_ptr change);
 
 public:
 	recent_state recent_folders;
@@ -1573,7 +1656,7 @@ public:
 
 	core::folder_path save_path() const;
 
-	core::const_image_ptr first_selected_thumb() const;
+	df::const_image_ptr first_selected_thumb() const;
 	void capture_display(const std::function<void(file_load_result)>& f) const;
 
 	core::string_counts selected_tags() const;
@@ -1728,8 +1811,9 @@ public:
 	// Whether Back and Forward work where the user is: in Items and Fullscreen, and in the views a search is opened
 	// from, which are themselves in the history.
 	bool can_browse_history() const { return is_items_or_media_view() || history_state::is_history_view(_view_mode); }
-	// Opens Explore or Faces as a step of the history, so Back from the items it opens returns to it as it was left.
-	void open_in_history(view_type v);
+	// Opens Explore or Faces as a step of the history, so Back from the items it opens returns to it as it was left;
+	// with what it is scoped to, which the entry keeps.
+	void open_in_history(view_type v, df::search_t scope = {});
 	void close() const;
 
 	df::search_parent parent_search() const { return _parent_search; }
@@ -1756,11 +1840,11 @@ public:
 	void change_audio_device(const std::string& id) const;
 	// Plays another tune of the displayed .sid file, 1-based, keeping the voices the user silenced.
 	void select_sid_song(int song) const;
-	// Silences voices of the playing SID tune; see sid_voice_mix.
-	void mix_sid_voices(const sid_voice_mix& mix) const;
+	// Silences voices of the playing SID tune; see lib64::host::sid_voice_mix.
+	void mix_sid_voices(const lib64::host::sid_voice_mix& mix) const;
 	void mix_tracker_channels(const tracker_channel_mix& mix) const;
 	// Runs what a row of the displayed Commodore 64 file's listing names - a disk's or a tape's program, the
-	// cartridge, the program file - in a machine shown in place of the listing; see c64_session.
+	// cartridge, the program file - in a machine shown in place of the listing; see lib64::host::session.
 	void start_c64(size_t row) const;
 	// Ends the running machine and shows the listing again.
 	void stop_c64() const;
@@ -1778,6 +1862,14 @@ public:
 	// so moving between files keeps playing, or keeps waiting, without either pressed again.
 	void play(const view_host_base_ptr& view);
 	void pause();
+	// docs/design.md#keyboard: , and . jump a step of Playback's back or on through the video or sound file displayed
+	// for each of steps, playing or paused as it was; nothing where it cannot seek.
+	bool can_seek_steps() const;
+	void seek_steps(int steps) const;
+	// docs/design.md#another-screen: the line under a photo or a video on the other screen - when it was taken, where,
+	// and who is in it - each left out where it is not known; and whether it shows now, as fullscreen's panel would.
+	std::string other_screen_caption();
+	bool other_screen_caption_shown() const;
 	void toggle_slideshow(const view_host_base_ptr& view);
 
 	df::unique_items existing_items() const;

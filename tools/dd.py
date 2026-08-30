@@ -2,21 +2,25 @@
 # This file is part of the Diffractor photo and video organizer
 # Copyright 2026  Zac Walker
 #
-# Purpose: Cross-platform build backend behind the dd gateway. dd.ps1 owns the Windows release
-# machinery (signing, MSIX, GitHub); this owns the CMake/Ninja build on both hosts, and is the only
-# place that knows how to bring a machine up to being able to build Diffractor.
+# Purpose: The build dd does not do. dd (dd.ps1, with CMakePresets.json) builds Debug and Release x64 on
+# Windows; this builds the 32-bit and Store binaries, which tools/diffractor.ps1 packages, every Windows
+# architecture for CI, and the Linux application, and is the only place that knows how to bring a machine
+# up to being able to build Diffractor.
 #
-# Invoke through the gateway rather than directly: ./dd <command> or .\dd.ps1 <command>.
+# On Linux run it directly, python3 tools/dd.py <command>; on Windows tools/diffractor.ps1 runs it.
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import platform
 import re
 import shutil
 import subprocess
 import sys
+import textwrap
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -41,7 +45,6 @@ APT_TOOLCHAIN = [
 APT_DEPENDENCIES = [
     "zlib1g-dev",
     "libpng-dev",
-    "libjpeg-dev",  # virtual: resolves to libjpeg-turbo on Debian and Ubuntu
     "libsqlite3-dev",
     "libwebp-dev",
     "libarchive-dev",
@@ -50,7 +53,7 @@ APT_DEPENDENCIES = [
 ]
 
 # libdesktop-render's window layer: Pango sets text, and SDL3, built from its pin, drives X11 and
-# Wayland through these system libraries. The same list as .github/workflows/linux.yml installs.
+# Wayland through these system libraries. .github/workflows/linux.yml installs them, then the platform's.
 APT_WINDOW_LAYER = [
     "libpango1.0-dev",
     "libfontconfig-dev",
@@ -74,6 +77,21 @@ APT_WINDOW_LAYER = [
     "libdecor-0-dev",
     "libdbus-1-dev",
     "libudev-dev",
+]
+
+# libdesktop-platform's services on Linux, which the default build cannot do without either: the web client is the
+# system's libcurl, pictures are decoded through libjpeg-turbo besides SDL3, SDL3 builds its PulseAudio, ALSA and
+# PipeWire audio backends only where these development packages are installed, and a phone or camera is reached over
+# MTP through libmtp, which speaks USB through libusb. .github/workflows/linux.yml installs them after the window
+# layer's.
+APT_PLATFORM_SERVICES = [
+    "libcurl4-openssl-dev",  # the web client; the build fails without it
+    "libjpeg-dev",  # JPEG decoding; virtual, resolving to libjpeg-turbo on Debian and Ubuntu
+    "libpulse-dev",  # SDL3's PulseAudio backend
+    "libasound2-dev",  # SDL3's ALSA backend
+    "libpipewire-0.3-dev",  # SDL3's PipeWire backend
+    "libmtp-dev",  # portable devices over MTP
+    "libusb-1.0-0-dev",  # libmtp's transport
 ]
 
 
@@ -120,8 +138,8 @@ def linux_build_dir() -> Path:
 def build_dir(args: argparse.Namespace) -> Path:
     """One directory per host, architecture and product, not per configuration.
 
-    The configuration is a CMake cache entry rather than part of the path, so that `dd test` after
-    `dd build --config Release` finds the binary that was just built. cmd_build reconfigures when
+    The configuration is a CMake cache entry rather than part of the path, so that `test` after
+    `build --config Release` finds the binary that was just built. cmd_build reconfigures when
     the cached configuration differs from the requested one, which is what makes that safe.
 
     The Store variant does get its own directory. It differs by a CMake option rather than by build
@@ -296,9 +314,10 @@ def cmd_setup(args: argparse.Namespace) -> None:
         sys.exit("setup currently understands apt only. Install the equivalents by hand:\n"
                  f"  toolchain:    {' '.join(APT_TOOLCHAIN)}\n"
                  f"  window layer: {' '.join(APT_WINDOW_LAYER)}\n"
+                 f"  platform:     {' '.join(APT_PLATFORM_SERVICES)}\n"
                  f"  dependencies: {' '.join(APT_DEPENDENCIES)}")
 
-    wanted = APT_TOOLCHAIN + APT_WINDOW_LAYER + APT_DEPENDENCIES
+    wanted = APT_TOOLCHAIN + APT_WINDOW_LAYER + APT_PLATFORM_SERVICES + APT_DEPENDENCIES
     missing = missing_apt_packages(wanted)
 
     say("")
@@ -315,7 +334,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
         return
 
     if args.check:
-        say(f"{len(missing)} package(s) missing. Run './dd setup' to install them.")
+        say(f"{len(missing)} package(s) missing. Run 'python3 tools/dd.py setup' to install them.")
         sys.exit(1)
 
     say("Installing. This needs sudo and will prompt for your password.")
@@ -326,7 +345,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     say("Configuring git for a working tree mirrored from Windows.")
     configure_git_for_mirrored_tree()
     say("")
-    say("Setup complete. Next: ./dd build")
+    say("Setup complete. Next: python3 tools/dd.py build")
 
 
 def find_ninja() -> str | None:
@@ -416,7 +435,7 @@ def cmd_build(args: argparse.Namespace) -> None:
 def cmd_run(args: argparse.Namespace) -> None:
     binary = binary_path(args)
     if not binary.exists():
-        sys.exit(f"{binary} does not exist. Run 'dd build' first.")
+        sys.exit(f"{binary} does not exist. Run 'python3 tools/dd.py build' first.")
     run([str(binary), *args.rest], check=False)
 
 
@@ -424,16 +443,16 @@ def cmd_linux(args: argparse.Namespace) -> None:
     """Build the Linux application and run it: from Windows inside WSL, whose WSLg shows the window."""
     if is_windows():
         if not shutil.which("wsl"):
-            sys.exit("dd linux needs WSL. Install it with 'wsl --install', then run './dd setup' inside it.")
+            sys.exit("linux needs WSL. Install it with 'wsl --install', then run 'python3 tools/dd.py setup' inside it.")
         forwarded = ["--config", args.config, *args.rest]
         sys.exit(run(["wsl", "--cd", str(REPO_ROOT), "--exec", "python3", "tools/dd.py", "linux", *forwarded],
                      check=False))
 
     # The packages the default build cannot do without; the bring-up conveniences are not needed.
     if shutil.which("dpkg-query"):
-        missing = missing_apt_packages(APT_TOOLCHAIN + APT_WINDOW_LAYER)
+        missing = missing_apt_packages(APT_TOOLCHAIN + APT_WINDOW_LAYER + APT_PLATFORM_SERVICES)
         if missing:
-            sys.exit(f"Missing {' '.join(missing)}. Run './dd setup' in this Linux shell; it needs sudo.")
+            sys.exit(f"Missing {' '.join(missing)}. Run 'python3 tools/dd.py setup' in this Linux shell; it needs sudo.")
 
     if not os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
         sys.exit("No display: neither WAYLAND_DISPLAY nor DISPLAY is set. Under WSL, WSLg provides both.")
@@ -446,7 +465,7 @@ def cmd_linux(args: argparse.Namespace) -> None:
 def cmd_test(args: argparse.Namespace) -> None:
     binary = binary_path(args)
     if not binary.exists():
-        sys.exit(f"{binary} does not exist. Run 'dd build' first.")
+        sys.exit(f"{binary} does not exist. Run 'python3 tools/dd.py build' first.")
     # '/' begins a path, not a switch, outside Windows.
     switch = "/test" if is_windows() else "--test"
     sys.exit(run([str(binary), switch, *args.rest], check=False))
@@ -482,12 +501,215 @@ def cmd_info(args: argparse.Namespace) -> None:
     say("")
 
 
+# -------------------------------------------------------------------------------------------
+# Debian package
+# -------------------------------------------------------------------------------------------
+
+DEB_PACKAGE = "diffractor"
+
+# Libraries the binary loads while it runs rather than links, named by the stem of their soname. SDL3, built static
+# from libdesktop's pin, loads its video and audio backends this way, and libdesktop loads libjpeg and the X screen
+# saver extension; dpkg-shlibdeps sees only what is linked, so these are stated here. What a window and JPEG decoding
+# need on X11 or Wayland is a dependency, the rest a recommendation. A library the binary does not name is skipped,
+# so a backend SDL stops loading drops out by itself; KMSDRM, Vulkan, the tray and the rest SDL could load are
+# neither, as Diffractor never asks for them.
+DEB_RUNTIME_DEPENDS = ("libjpeg", "libX11", "libXext", "libXcursor", "libXi", "libXrandr", "libXfixes", "libXss",
+                       "libxkbcommon", "libwayland-client", "libwayland-cursor", "libwayland-egl", "libEGL",
+                       "libGLESv2", "libGL", "libasound")
+DEB_RUNTIME_RECOMMENDS = ("libpulse", "libpipewire-0.3", "libdecor-0", "libdbus-1", "libXtst")
+
+
+def app_version() -> str:
+    """The version the application reports: s_app_version and g_app_build in src/app.cpp."""
+    text = (REPO_ROOT / "src" / "app.cpp").read_text(encoding="utf-8")
+    version = re.search(r's_app_version\s*=\s*"([0-9.]+)"', text)
+    build = re.search(r'g_app_build\s*=\s*"([0-9]+)"', text)
+    if not version or not build:
+        sys.exit("src/app.cpp has no s_app_version or g_app_build to version the package by")
+    return f"{version.group(1)}.{build.group(1)}"
+
+
+def embedded_sonames(binary: Path) -> set[str]:
+    """The sonames written into the binary as strings: what it, and SDL inside it, hand to dlopen."""
+    found = re.findall(rb"(?<![A-Za-z0-9_+.-])(lib[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*?\.so(?:\.[0-9]+)*)\x00",
+                       binary.read_bytes())
+    return {name.decode() for name in found}
+
+
+def soname_stem(soname: str) -> str:
+    return soname.split(".so", 1)[0]
+
+
+def soname_packages(sonames: set[str], stems: tuple[str, ...], required: bool) -> list[str]:
+    """The packages that install, on this machine, the sonames whose stems are listed."""
+    multiarch = subprocess.run(["dpkg-architecture", "-qDEB_HOST_MULTIARCH"], capture_output=True, text=True,
+                               check=True).stdout.strip()
+    # dpkg records the path a package ships, the merged /usr one on current releases and /lib on older ones.
+    directories = (f"/usr/lib/{multiarch}", f"/lib/{multiarch}", "/usr/lib", "/lib")
+
+    packages: list[str] = []
+    for soname in sorted(s for s in sonames if soname_stem(s) in stems):
+        owner = None
+        for directory in directories:
+            query = subprocess.run(["dpkg", "-S", f"{directory}/{soname}"], capture_output=True, text=True)
+            if query.returncode == 0:
+                owner = query.stdout.split(":", 1)[0].strip()
+                break
+        if not owner:
+            message = f"{soname}, which the binary loads, is not installed here, so no package can be named for it"
+            if required:
+                sys.exit(message + ". Run 'python3 tools/dd.py setup'.")
+            say(f"  warning: {message}")
+            continue
+        if owner not in packages:
+            packages.append(owner)
+    return packages
+
+
+def shlib_depends(binary: Path, work: Path) -> list[str]:
+    """What dpkg-shlibdeps says the linked libraries need: their packages, at the oldest versions that serve.
+
+    It reads work/debian/control and expects the binary staged beneath work/debian/<package>, as a source package
+    lays one out.
+    """
+    (work / "debian" / "control").write_text(
+        f"Source: {DEB_PACKAGE}\n\nPackage: {DEB_PACKAGE}\nArchitecture: any\n", encoding="utf-8")
+    result = subprocess.run(["dpkg-shlibdeps", "-O", str(binary.relative_to(work))], cwd=work, capture_output=True,
+                            text=True)
+    if result.stderr.strip():
+        say(result.stderr.rstrip())
+    if result.returncode != 0:
+        sys.exit("dpkg-shlibdeps failed; it comes with dpkg-dev, which build-essential installs")
+    line = next((text for text in result.stdout.splitlines() if text.startswith("shlibs:Depends=")), "")
+    return [item.strip() for item in line.partition("=")[2].split(",") if item.strip()]
+
+
+def deb_description() -> str:
+    """The control file's description, from the AppStream metadata a software centre shows."""
+    root = ElementTree.parse(REPO_ROOT / "packaging" / "linux" / "com.diffractor.Diffractor.metainfo.xml").getroot()
+    description = root.find("description")
+    lines = [" ".join((root.findtext("summary") or "").split())]
+    for block in description if description is not None else []:
+        if lines[1:]:
+            lines.append(" .")
+        if block.tag == "p":
+            lines += [" " + text for text in textwrap.wrap(" ".join((block.text or "").split()), 78)]
+        elif block.tag == "ul":
+            # Two spaces make a line verbatim, so each item stays a line of its own.
+            for item in block.findall("li"):
+                wrapped = textwrap.wrap(" ".join((item.text or "").split()), 74)
+                lines += ["  - " + wrapped[0]] + ["    " + text for text in wrapped[1:]]
+    return "\n".join(lines)
+
+
+def cmd_deb(args: argparse.Namespace) -> None:
+    """Build the Release binary and package it as a .deb in the repository root, for the system it is built on."""
+    if is_windows():
+        if not shutil.which("wsl"):
+            sys.exit("deb needs WSL. Install it with 'wsl --install', then run 'python3 tools/dd.py setup' inside it.")
+        sys.exit(run(["wsl", "--cd", str(REPO_ROOT), "--exec", "python3", "tools/dd.py", "deb", *args.rest],
+                     check=False))
+
+    if not shutil.which("dpkg-deb") or not shutil.which("dpkg-shlibdeps"):
+        sys.exit("deb builds a Debian package and needs dpkg-dev: run 'python3 tools/dd.py setup'.")
+    if args.config != "Release":
+        sys.exit("A package is made from the Release build; leave out --config.")
+
+    cmd_build(args)
+
+    version = app_version()
+    architecture = subprocess.run(["dpkg", "--print-architecture"], capture_output=True, text=True,
+                                  check=True).stdout.strip()
+    name = f"{DEB_PACKAGE}_{version}_{architecture}"
+
+    # Staged on the build's own file system, where modes and links are kept, never on a mounted Windows drive.
+    work = build_dir(args) / "deb"
+    if work.exists():
+        shutil.rmtree(work)
+    stage = work / "debian" / DEB_PACKAGE
+    run([find_cmake(), "--install", str(build_dir(args)), "--prefix", "/usr"], env={**os.environ, "DESTDIR": str(stage)})
+
+    binary = stage / "usr" / "lib" / "diffractor" / "diffractor"
+    if not binary.exists():
+        sys.exit(f"cmake --install left no {binary}")
+
+    # The debug information vendored libraries carry (FFmpeg's configure compiles with -g) goes beside the package,
+    # not in it. The symbol table stays, so a crash report still names functions, and the .debug file, which the
+    # binary names and whose build id it shares, resolves a tester's report to source lines.
+    debug = work / f"{name}.debug"
+    run(["objcopy", "--only-keep-debug", str(binary), str(debug)])
+    run(["strip", "--strip-debug", str(binary)])
+    run(["objcopy", f"--add-gnu-debuglink={debug}", str(binary)])
+
+    documents = stage / "usr" / "share" / "doc" / DEB_PACKAGE
+    documents.mkdir(parents=True, exist_ok=True)
+    (documents / "copyright").write_text(
+        "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n"
+        "Upstream-Name: Diffractor\n"
+        "Source: https://github.com/ZacWalk/diffractor\n"
+        "\n"
+        "Files: *\n"
+        "Copyright: 2026 Zac Walker\n"
+        "License: MPL-2.0\n"
+        " Diffractor's licence, and the licences of the libraries it links statically, are in\n"
+        " /usr/share/licenses/com.diffractor.Diffractor/.\n", encoding="utf-8")
+
+    sonames = embedded_sonames(binary)
+    # dpkg-shlibdeps finds the package's root by its DEBIAN directory.
+    control = stage / "DEBIAN"
+    control.mkdir()
+    depends = shlib_depends(binary, work)
+    named = {item.split(" ", 1)[0] for item in depends}
+    depends += [package for package in soname_packages(sonames, DEB_RUNTIME_DEPENDS, True) if package not in named]
+    named = {item.split(" ", 1)[0] for item in depends}
+    recommends = [package for package in soname_packages(sonames, DEB_RUNTIME_RECOMMENDS, False)
+                  if package not in named]
+
+    files = [path for path in sorted(stage.rglob("*")) if path.is_file() and not path.is_symlink()]
+    installed_kib = (sum(path.stat().st_size for path in files) + 1023) // 1024
+
+    fields = [
+        f"Package: {DEB_PACKAGE}",
+        f"Version: {version}",
+        f"Architecture: {architecture}",
+        "Maintainer: Zac Walker <181544+ZacWalk@users.noreply.github.com>",
+        f"Installed-Size: {installed_kib}",
+        f"Depends: {', '.join(depends)}",
+    ]
+    if recommends:
+        fields.append(f"Recommends: {', '.join(recommends)}")
+    fields += [
+        "Section: graphics",
+        "Priority: optional",
+        "Homepage: https://www.diffractor.com",
+        f"Description: {deb_description()}",
+    ]
+    (control / "control").write_text("\n".join(fields) + "\n", encoding="utf-8")
+
+    (control / "md5sums").write_text("".join(
+        f"{hashlib.md5(path.read_bytes()).hexdigest()}  {path.relative_to(stage).as_posix()}\n" for path in files),
+        encoding="utf-8")
+
+    package = work / f"{name}.deb"
+    run(["dpkg-deb", "--build", "--root-owner-group", "-Zxz", str(stage), str(package)])
+    target = REPO_ROOT / package.name
+    shutil.copyfile(package, target)
+    shutil.copyfile(debug, REPO_ROOT / debug.name)
+
+    say("")
+    say((control / "control").read_text(encoding="utf-8"))
+    say(f"Built {target}")
+    say(f"  and {REPO_ROOT / debug.name}, its debug information, for resolving crash reports")
+    say(f"Install it with: sudo apt install ./{package.name}")
+
+
 COMMANDS = {
     "setup": cmd_setup,
     "configure": cmd_configure,
     "build": cmd_build,
     "run": cmd_run,
     "linux": cmd_linux,
+    "deb": cmd_deb,
     "test": cmd_test,
     "clean": cmd_clean,
     "info": cmd_info,
@@ -495,9 +717,9 @@ COMMANDS = {
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="dd", description="Diffractor build backend")
+    parser = argparse.ArgumentParser(prog="tools/dd.py", description="Diffractor's Linux, 32-bit and Store builds")
     parser.add_argument("command", choices=sorted(COMMANDS))
-    parser.add_argument("--config", help="CMake build type (default: Debug; Release for linux)")
+    parser.add_argument("--config", help="CMake build type (default: Debug; Release for linux and deb)")
     parser.add_argument("--arch", default="x64", choices=sorted(VCVARS_ARCH),
                         help="Windows target architecture (default: x64)")
     parser.add_argument("--winstore", action="store_true", help="build the Microsoft Store variant")
@@ -507,7 +729,7 @@ def main() -> None:
     parser.add_argument("--label", help="test label regex (available label: headless)")
 
     # Not a REMAINDER positional. REMAINDER takes everything after the command, including this
-    # script's own options, so `dd build --config Release` silently built Debug -- which is what
+    # script's own options, so `tools/dd.py build --config Release` silently built Debug -- which is what
     # the Linux CI matrix was doing on both of its legs.
     args, args.rest = parser.parse_known_args()
 
@@ -521,8 +743,8 @@ def main() -> None:
         if not selected:
             parser.error(f"No tests selected by label {args.label!r}. Available label: headless.")
 
-    # Running the application to look at it wants the optimised build, as dd.ps1 run does.
-    args.config = args.config or ("Release" if args.command == "linux" else "Debug")
+    # Running the application to look at it wants the optimised build, as dd run does, and a package ships it.
+    args.config = args.config or ("Release" if args.command in ("linux", "deb") else "Debug")
 
     # The Store variant is Release by definition; it is the Release configuration plus a define.
     if args.winstore:

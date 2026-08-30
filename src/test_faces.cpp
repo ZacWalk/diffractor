@@ -351,7 +351,7 @@ static void should_detect_faces_alike_in_planar_and_packed_decodes()
 	const auto packed = decode_picture(face_sample("test2.jpg"));
 	const auto planar = decode_picture(face_sample("test2.jpg"), true);
 	assert_equal(true, core::is_valid(packed) && core::is_packed(packed->format()), "the sample decodes packed"sv);
-	assert_equal(true, core::is_valid(planar) && planar->format() == core::texture_format::NV12,
+	assert_equal(true, core::is_valid(planar) && planar->format() == core::pixel_format::nv12,
 	             "the sample decodes planar"sv);
 
 	libmug::face_detector detector;
@@ -415,7 +415,7 @@ static void should_detect_no_face_where_there_is_none()
 	}
 
 	const auto ten_bit = std::make_shared<core::surface>();
-	assert_equal(true, ten_bit->alloc({64, 64}, core::texture_format::P010) != nullptr, "P010 surface"sv);
+	assert_equal(true, ten_bit->alloc({64, 64}, core::pixel_format::p010) != nullptr, "P010 surface"sv);
 	assert_equal(0, static_cast<int>(faces::find_faces(detector, ten_bit).faces.size()),
 	             "a format the detector does not read finds no face"sv);
 	assert_equal(0, static_cast<int>(faces::find_faces(detector, nullptr).faces.size()), "no picture, no face"sv);
@@ -435,7 +435,7 @@ static core::surface_ptr wave_picture(const bool turned)
 	const sizei shown{400, 300};
 	const auto stored = turned ? sizei{shown.cy, shown.cx} : shown;
 	auto result = std::make_shared<core::surface>();
-	if (!result->alloc(stored, core::texture_format::ARGB)) return {};
+	if (!result->alloc(stored, core::pixel_format::bgra8)) return {};
 	result->orientation(turned ? core::orientation::right_top : core::orientation::top_left);
 
 	for (auto y = 0; y < shown.cy; ++y)
@@ -571,7 +571,7 @@ static void should_keep_a_face_tile_inside_its_picture()
 {
 	// Each pixel's red is its column and its green its row, so a tile shows where in the picture it was cut from.
 	auto picture = std::make_shared<core::surface>();
-	picture->alloc(200, 100, core::texture_format::RGB);
+	picture->alloc(200, 100, core::pixel_format::bgrx8);
 	for (auto y = 0; y < 100; ++y)
 	{
 		auto* line = picture->pixels_line(y);
@@ -1088,6 +1088,60 @@ static void should_put_away_the_faces_of_pictures_the_index_no_longer_holds()
 	assert_equal(1u, search.progress().done, "with nothing left to read"sv);
 }
 
+// docs/faces.md#31-turning-it-on-and-off: a kind turned on while face search is on puts away what it holds and loads
+// it again, and the scan reads the collection afresh - also where a pass was already waiting to run. That pass, for the
+// session that was put away, reads nothing; it must not forget the pass the new session asked for while it waited.
+static void should_scan_for_a_kind_turned_on_while_a_pass_waits_to_run()
+{
+	const auto folder = test_temps.next_folder("faces-turn-on-again");
+	platform::copy_file(test_files_folder().combine_file("Test.jpg"), test_temps.next_path_in(folder, ".jpg"), false,
+	                    false);
+
+	// The faces queue's thread runs a pass when it gets to it, which may be after the database's has loaded the
+	// records: here the passes wait for the test, and every other task runs at once.
+	class waiting_scans final : public null_async_strategy
+	{
+	public:
+		std::deque<std::function<void()>> scans;
+
+		void queue_async(const async_queue q, const std::function<void()> f) override
+		{
+			if (q == async_queue::faces) scans.push_back(f);
+			else f();
+		}
+	};
+
+	waiting_scans as;
+	const location_cache locations;
+	index_state index(as, locations);
+	core::index_roots roots;
+	roots.folders.emplace(folder);
+	index.index_roots(roots);
+	index.index_folders(test_token);
+	index.cache_load_complete();
+	index.scan_uncached(test_token);
+
+	auto& search = index.faces();
+	search.configure(true, false, false);
+	search.loaded();
+	// What turning videos on does: resumes, which asks for a pass, then asks for the other kind...
+	search.pause(false);
+	search.turn_on(true, true);
+	// ...and what the database's task does once it has loaded the records: its pass finds the first still waiting.
+	search.loaded();
+	search.start_scan();
+
+	while (!as.scans.empty())
+	{
+		const auto scan = std::move(as.scans.front());
+		as.scans.pop_front();
+		scan();
+	}
+
+	assert_equal(1u, search.progress().eligible, "the collection's picture is counted"sv);
+	assert_equal(1u, search.progress().done, "and read by the pass the new session asked for"sv);
+}
+
 // A video of `frames` a second apiece - each a picture of `extent`, or grey where there is none - written as YUV4MPEG2,
 // which FFmpeg reads with no encoder, every frame a key frame.
 static void write_y4m(const core::file_path path, const std::vector<core::const_surface_ptr>& frames,
@@ -1399,11 +1453,12 @@ static void should_round_trip_the_face_book_as_csv()
 	edit_faces(book, refs, reject, zac);
 	edit_faces(book, measured_again, reject, tom);
 	edit_faces(book, refs, hide);
-	assert_equal(true, book.marks(path).size() == 1 && book.marks(path).front().hidden,
+	assert_equal(true, book.marks(path).size() == 1 && book.marks(path).front().is_hidden(),
 	             "one face found again and hidden"sv);
 	edit_faces(book, refs, unhide);
 	edit_faces(book, refs, assign, alex);
-	assert_equal(true, book.marks(path).front().rejected == std::vector{zac, tom} && !book.marks(path).front().hidden,
+	assert_equal(true,
+	             book.marks(path).front().rejected == std::vector{zac, tom} && !book.marks(path).front().is_hidden(),
 	             "showing and assigning to someone else preserve both rejections"sv);
 	edit_faces(book, refs, hide);
 	const std::array legacy{faces::face_ref{folder.combine_file("private.jpg"), refs[0].box, 0}};
@@ -1428,7 +1483,7 @@ static void should_round_trip_the_face_book_as_csv()
 	const auto local_alex = people->named("Alex")->id;
 	const auto mark = restored.signature_mark(key);
 	assert_equal(true,
-	             restored.marks(path).empty() && restored.mark_count() == 1 && mark && mark->hidden &&
+	             restored.marks(path).empty() && restored.mark_count() == 1 && mark && mark->is_hidden() &&
 	                 mark->person == local_alex && mark->rejected == std::vector{local_tom, local_zac},
 	             "hidden, Alex, and both rejected identities survive together"sv);
 	auto wrong = key;
@@ -1444,7 +1499,7 @@ static void should_round_trip_the_face_book_as_csv()
 	const auto move = edit_faces(restored, refs, assign, local_zac);
 	const auto moved = restored.marks(path);
 	assert_equal(true,
-	             move.has_value() && moved.front().person == local_zac && !moved.front().hidden &&
+	             move.has_value() && moved.front().person == local_zac && !moved.front().is_hidden() &&
 	                 moved.front().rejected == std::vector{local_tom},
 	             "only deliberate assignment to Zac overrides Not Zac; Not Tom remains"sv);
 	assert_equal(true, move && restored.undo(*move) && restored.to_csv() == before,
@@ -1467,7 +1522,7 @@ static void should_round_trip_the_face_book_as_csv()
 	edit_faces(restored, refs, hide);
 	assert_equal(true,
 	             restored.import_csv(csv).ok && restored.signature_mark(key)->person == local_tom &&
-	                 restored.signature_mark(key)->hidden,
+	                 restored.signature_mark(key)->is_hidden(),
 	             "import cannot replace or reject a locally confirmed person"sv);
 }
 
@@ -1478,11 +1533,12 @@ static void should_refuse_invalid_face_csv_without_changing_the_book()
 	const auto before = book.to_csv();
 	const auto generation = book.generation();
 	auto persisted = false;
-	book.persist_to([&](faces::book_write) { persisted = true; });
+	book.persist_to([&](const faces::book_write&) { persisted = true; });
 	const auto header = legacy_face_header(3);
 	const auto person = "person,10,Alice,,,,,,,,,\r\n"s;
 	const auto path = core::windows_path_semantics ? "C:\\Photos\\one.jpg"sv : "/photos/one.jpg"sv;
 	const auto face = std::format("face,,,{},0.1,0.2,0.3,0.4,0,", path);
+	const auto valid = header + person;
 	for (const auto& bad :
 	     {person, "person,20,aLiCe,,,,,,,,,\r\n"s, "group,10,2,,,,,,,,,\r\n"s, "person,20,\"unterminated,,,,,,,,,\r\n"s,
 	      "alias,99,Former,,,,,,,,,\r\n"s, "alias,10,aLiCe,,,,,,,,,\r\n"s, face + "99,0,\r\n", face + ",0,99\r\n",
@@ -1491,7 +1547,7 @@ static void should_refuse_invalid_face_csv_without_changing_the_book()
 	      std::format("face,,,{},0.1,0.2,-0.3,0.4,0,,0,\r\n", path),
 	      std::format("face,,,{},0.1,0.2,0.3,0.4,256,,0,\r\n", path)})
 	{
-		const auto result = book.import_csv(header + person + bad);
+		const auto result = book.import_csv(valid + bad);
 		assert_equal(true, !result.ok && !result.error.empty(), "malformed or inconsistent CSV refused"sv);
 	}
 	for (const char version : {'1', '9'})
@@ -1548,7 +1604,7 @@ static void should_keep_marks_with_pictures_as_they_move_and_change()
 	{
 		const auto marks = book.marks(path);
 		return marks.size() == 1
-		           ? std::optional(marks.front().hidden ? faces::face_action::hide : faces::face_action::assign)
+		           ? std::optional(marks.front().is_hidden() ? faces::face_action::hide : faces::face_action::assign)
 		           : std::nullopt;
 	};
 
@@ -1682,7 +1738,7 @@ static void should_keep_the_face_book_in_its_own_database()
 	assert_equal(true,
 	             marks.size() == 1 && marks.front().signature == refs[0].signature &&
 	                 marks.front().rejected.size() == 2 && marks.front().person == book.people()->named("Alex")->id &&
-	                 marks.front().hidden == core::case_insensitive_path_identity,
+	                 marks.front().is_hidden() == core::case_insensitive_path_identity,
 	             "picture identity follows the platform's path comparison"sv);
 }
 
@@ -1727,13 +1783,13 @@ static void should_backfill_face_signatures_without_choosing_between_conflicting
 	assert_equal(true, db.load(disk), "load the backfilled book"sv);
 	const auto exact = disk.signature_mark(key);
 	assert_equal(true,
-	             exact && exact->hidden && exact->person == ann && exact->rejected == std::vector{tom} &&
+	             exact && exact->is_hidden() && exact->person == ann && exact->rejected == std::vector{tom} &&
 	                 disk.unportable_count() == 0 && disk.mark_count() == 1 &&
 	                 disk.marks(b.path).front().signature == key && disk.marks(b.path).front().person == ann,
 	             "both pictures link to the one complete decision after reopening"sv);
 	const auto edit = edit_faces(book, std::array{b}, assign, tom);
 	assert_equal(true,
-	             edit && book.marks(a.path).front().person == tom && !book.marks(a.path).front().hidden &&
+	             edit && book.marks(a.path).front().person == tom && !book.marks(a.path).front().is_hidden() &&
 	                 book.undo(*edit) && book.marks(a.path).front().person == ann,
 	             "the other picture sees the current exact decision, including Undo"sv);
 	book.clear();
@@ -1829,9 +1885,9 @@ static void should_combine_face_people_and_undo_as_one_database_edit()
 	const auto pair = book.marks(path);
 	const auto other = book.marks(unknown.path);
 	assert_equal(true,
-	             pair.size() == 2 && pair[0].person == target && pair[1].person == target && pair[0].hidden &&
-	                 !pair[1].hidden && pair[0].rejected == std::vector{tom, zac} &&
-	                 pair[1].rejected == std::vector{tom, zac} && other.size() == 1 && other[0].hidden &&
+	             pair.size() == 2 && pair[0].person == target && pair[1].person == target && pair[0].is_hidden() &&
+	                 !pair[1].is_hidden() && pair[0].rejected == std::vector{tom, zac} &&
+	                 pair[1].rejected == std::vector{tom, zac} && other.size() == 1 && other[0].is_hidden() &&
 	                 !other[0].person && other[0].rejected == std::vector{target, tom, zac},
 	             "explicit confirmations take precedence in either direction; all other rejections and hiding stay"sv);
 	faces::face_book disk;
@@ -1889,7 +1945,7 @@ static void should_restore_combined_face_names_from_csv()
 	const auto joined = local.signature_mark(*confirmed.front().signature);
 	assert_equal(true,
 	             merged.ok && merged.people_joined == 1 && !merged.people_added && joined &&
-	                 joined->person == existing && joined->hidden && local.create("Anne") == existing &&
+	                 joined->person == existing && joined->is_hidden() && local.create("Anne") == existing &&
 	                 local.people()->canonical_name("Annie") == "Ann, Jr." && local.import_csv(csv).ok &&
 	                 local.generation() == after,
 	             "join even by an imported former name, keeping local ID and spelling; reimport is a no-op"sv);
@@ -1905,7 +1961,7 @@ static void should_restore_combined_face_names_from_csv()
 	const auto marks = local.marks(path);
 	const auto* local_zac = local.people()->named("Zac");
 	assert_equal(true,
-	             imported.ok && local_zac && marks.size() == 1 && marks[0].hidden && !marks[0].person &&
+	             imported.ok && local_zac && marks.size() == 1 && marks[0].is_hidden() && !marks[0].person &&
 	                 marks[0].rejected == std::vector{existing, local_zac->id},
 	             "older backups resolve aliases and preserve the union of rejections"sv);
 
@@ -1957,7 +2013,7 @@ static void should_migrate_an_older_face_database_without_losing_evidence()
 		const auto marks = book.marks(core::file_path(core::folder_path(folder), "one.jpg"));
 		assert_equal(true,
 		             book.people()->people.size() == 3 && marks.size() == 1 && marks[0].person == 7 &&
-		                 marks[0].hidden && marks[0].position == 2 && marks[0].rejected == std::vector{15u, 27u} &&
+		                 marks[0].is_hidden() && marks[0].position == 2 && marks[0].rejected == std::vector{15u, 27u} &&
 		                 book.unportable_count() == 1 && (version == 2 || book.people()->canonical_name("A.") == "Ann"),
 		             "the migration preserves the user's original IDs, positive and negative evidence"sv);
 		book.persist_to([&](const faces::book_write& w)
@@ -1967,6 +2023,134 @@ static void should_migrate_an_older_face_database_without_losing_evidence()
 		assert_equal(true, edit && db.open(path) && db.load(disk) && disk.to_csv() == book.to_csv(),
 		             "migrated book can persist a former name and reopen"sv);
 	}
+}
+
+// docs/faces.md#64-the-face-database: a version 4 book, as the release before not a face wrote it, opens as version 5
+// with every name, mark and decision it held, and can then say a face is not a face - written by the connection that
+// widened it and read back by another - while its check still refuses anything else. A window that only reads opens no
+// version 4 book, and leaves it as it was.
+static void should_keep_every_mark_of_a_version_4_face_database_and_let_it_mark_not_faces()
+{
+	// SQLite is built to be initialized before its first use, which a test run alone may not have made yet.
+	sqlite3_initialize();
+	const auto path = test_temps.next_path(".db");
+	const auto folder = core::windows_path_semantics ? "C:\\Photos"sv : "/photos"sv;
+	const auto picture = core::file_path(core::folder_path(folder), "one.jpg");
+	const auto key = test_signature(9);
+	const auto exec = [&path](const std::string_view sql)
+	{
+		sqlite3* raw = nullptr;
+		auto result = sqlite3_open(path.str().c_str(), &raw);
+		if (result == SQLITE_OK) result = sqlite3_exec(raw, std::string(sql).c_str(), nullptr, nullptr, nullptr);
+		sqlite3_close(raw);
+		return result;
+	};
+	const auto query = [&path](const std::string_view sql)
+	{
+		sqlite3* raw = nullptr;
+		sqlite3_stmt* read = nullptr;
+		std::string answer;
+		if (sqlite3_open(path.str().c_str(), &raw) == SQLITE_OK &&
+		    sqlite3_prepare_v2(raw, std::string(sql).c_str(), -1, &read, nullptr) == SQLITE_OK &&
+		    sqlite3_step(read) == SQLITE_ROW)
+			if (const auto* const text = sqlite3_column_text(read, 0)) answer = std::bit_cast<const char*>(text);
+		sqlite3_finalize(read);
+		sqlite3_close(raw);
+		return answer;
+	};
+
+	// Its tables as version 4 declared them, a mark's visibility 0 or 1 alone.
+	const auto fixture = std::format(
+		"CREATE TABLE face_people (id INTEGER PRIMARY KEY CHECK(id BETWEEN 1 AND 4294967295), "
+		"name TEXT NOT NULL CHECK(length(name) > 0));"
+		"CREATE TABLE face_marks (id INTEGER PRIMARY KEY, folder TEXT NOT NULL, name TEXT NOT NULL, "
+		"x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, position INTEGER NOT NULL, "
+		"person INTEGER REFERENCES face_people(id), hidden INTEGER NOT NULL CHECK(hidden IN (0,1)));"
+		"CREATE TABLE face_rejections (mark INTEGER NOT NULL REFERENCES face_marks(id) ON DELETE CASCADE, "
+		"person INTEGER NOT NULL REFERENCES face_people(id), PRIMARY KEY(mark,person)) WITHOUT ROWID;"
+		"CREATE INDEX face_marks_exact ON face_marks(folder,name);"
+		"CREATE INDEX face_marks_place ON face_marks(folder COLLATE NOCASE,name COLLATE NOCASE);"
+		"CREATE TABLE face_aliases (name TEXT PRIMARY KEY CHECK(length(name) > 0), "
+		"person INTEGER NOT NULL REFERENCES face_people(id) ON DELETE CASCADE) WITHOUT ROWID;"
+		"CREATE TABLE face_signatures (id INTEGER PRIMARY KEY, key BLOB NOT NULL UNIQUE, "
+		"person INTEGER REFERENCES face_people(id), hidden INTEGER NOT NULL CHECK(hidden IN (0,1)));"
+		"CREATE TABLE face_signature_rejections (signature INTEGER NOT NULL REFERENCES face_signatures(id) ON DELETE "
+		"CASCADE, person INTEGER NOT NULL REFERENCES face_people(id), PRIMARY KEY(signature,person)) WITHOUT ROWID;"
+		"CREATE TABLE face_mark_signatures (mark INTEGER PRIMARY KEY REFERENCES face_marks(id) ON DELETE CASCADE, "
+		"signature INTEGER NOT NULL REFERENCES face_signatures(id) DEFERRABLE INITIALLY DEFERRED);"
+		"INSERT INTO face_people VALUES (7,'Ann'),(15,'Zac');"
+		"INSERT INTO face_aliases VALUES ('A.',7);"
+		"INSERT INTO face_marks VALUES (5,'{}','one.jpg',0.1,0.2,0.3,0.4,2,7,1);"
+		"INSERT INTO face_rejections VALUES (5,15);"
+		"PRAGMA user_version=4;",
+		folder);
+	{
+		sqlite3* raw = nullptr;
+		assert_equal(SQLITE_OK, sqlite3_open(path.str().c_str(), &raw), "create a version 4 book"sv);
+		assert_equal(SQLITE_OK, sqlite3_exec(raw, fixture.c_str(), nullptr, nullptr, nullptr), "with what it held"sv);
+		// A decision by signature, its key laid out as the face database lays it out.
+		std::array<uint8_t, 8 + faces::vector_size> blob{};
+		const auto scale = std::bit_cast<uint32_t>(key.hash.scale);
+		for (size_t i = 0; i < 4; ++i)
+		{
+			blob[i] = static_cast<uint8_t>(key.model >> (8 * i));
+			blob[4 + i] = static_cast<uint8_t>(scale >> (8 * i));
+		}
+		std::memcpy(blob.data() + 8, key.hash.values.data(), key.hash.values.size());
+		sqlite3_stmt* put = nullptr;
+		assert_equal(SQLITE_OK,
+		             sqlite3_prepare_v2(raw, "INSERT INTO face_signatures VALUES (1, ?, NULL, 1)", -1, &put, nullptr),
+		             "a hidden decision by signature"sv);
+		sqlite3_bind_blob(put, 1, blob.data(), static_cast<int>(blob.size()), SQLITE_TRANSIENT);
+		assert_equal(SQLITE_DONE, sqlite3_step(put), "is kept"sv);
+		sqlite3_finalize(put);
+		assert_equal(SQLITE_OK,
+		             sqlite3_exec(raw, "INSERT INTO face_signature_rejections VALUES (1,7)", nullptr, nullptr, nullptr),
+		             "ruling out Ann"sv);
+		sqlite3_close(raw);
+	}
+
+	face_database reader;
+	assert_equal(true, !reader.open(path, face_database::access::read) && query("PRAGMA user_version") == "4",
+	             "a window that only reads opens no version 4 book, and leaves it as it was"sv);
+
+	face_database db;
+	faces::face_book book;
+	assert_equal(true, db.open(path) && db.load(book), "the window writing the book opens it"sv);
+	const auto marks = book.marks(picture);
+	const auto decision = book.signature_mark(key);
+	assert_equal(true,
+	             book.people()->people.size() == 2 && book.people()->canonical_name("A.") == "Ann" &&
+	                 marks.size() == 1 && marks[0].person == 7 &&
+	                 marks[0].visibility == faces::face_visibility::hidden && marks[0].position == 2 &&
+	                 marks[0].rejected == std::vector{15u} && decision &&
+	                 decision->visibility == faces::face_visibility::hidden && decision->rejected == std::vector{7u},
+	             "with every name, mark and decision it held"sv);
+	assert_equal(true,
+	             query("PRAGMA user_version") == "5" &&
+	                 query("SELECT sql FROM sqlite_master WHERE name = 'face_marks'")
+	                     .ends_with("CHECK(hidden IN (0,1,2)))") &&
+	                 query("SELECT sql FROM sqlite_master WHERE name = 'face_signatures'")
+	                     .ends_with("CHECK(hidden IN (0,1,2)))") &&
+	                 query("PRAGMA integrity_check") == "ok",
+	             "as version 5, whose marks can say a face is not a face"sv);
+
+	book.persist_to([&db](const faces::book_write& w) { assert_equal(true, db.write(w), "not a face is written"sv); });
+	edit_faces(book, std::array{faces::face_ref{picture, {0.1, 0.2, 0.3, 0.4}, 2}}, faces::face_action::not_a_face);
+	edit_faces(book, std::array{faces::face_ref{test_temps.next_path(".jpg"), {0.1, 0.1, 0.2, 0.2}, 0, key}},
+	           faces::face_action::not_a_face);
+	face_database again;
+	faces::face_book disk;
+	assert_equal(true,
+	             again.open(path, face_database::access::read) && again.load(disk) && !disk.marks(picture).empty() &&
+	                 disk.marks(picture).front().visibility == faces::face_visibility::not_a_face &&
+	                 disk.signature_mark(key) &&
+	                 disk.signature_mark(key)->visibility == faces::face_visibility::not_a_face,
+	             "by the window that widened it, and read back by another"sv);
+	assert_equal(true,
+	             exec("UPDATE face_marks SET hidden = 3") == SQLITE_CONSTRAINT &&
+	                 exec("UPDATE face_signatures SET hidden = 3") == SQLITE_CONSTRAINT,
+	             "while anything else is still refused"sv);
 }
 
 static void should_refuse_an_incompatible_face_database()
@@ -2208,6 +2392,7 @@ namespace
 			const auto piece = std::max<size_t>(1, count / (static_cast<size_t>(threads) * 8));
 			std::atomic_size_t next = 0;
 			std::vector<std::jthread> pool;
+			pool.reserve(static_cast<size_t>(threads));
 			for (auto t = 0; t < threads; ++t)
 				pool.emplace_back([&]
 				{
@@ -2237,7 +2422,7 @@ static void should_distinguish_a_named_face_from_an_offer_and_a_contradicted_nam
 	const auto hidden = fixture.add("hidden.jpg", {face});
 	fixture.marks[fixture.path("corrected.jpg")] = {{r, 0, jana}};
 	fixture.marks[fixture.path("two.jpg")] = {{r, 1, jana}};
-	fixture.marks[fixture.path("hidden.jpg")] = {{l, 0, 0, true}};
+	fixture.marks[fixture.path("hidden.jpg")] = {{l, 0, 0, faces::face_visibility::hidden}};
 
 	const auto o = fixture.compare([&](const core::file_path path) -> faces::picture_evidence
 	{
@@ -2263,6 +2448,111 @@ static void should_distinguish_a_named_face_from_an_offer_and_a_contradicted_nam
 	assert_equal(true,
 	             faces::faces_on_picture(*fixture.store, o.get(), fixture.book, fixture.path("hidden.jpg")).empty(),
 	             "no overlay on the hidden face"sv);
+}
+
+// docs/faces.md#62-marks: a face marked not a face is hidden - suggested to nobody, training nobody's profile, shown on
+// no page but Hidden's, even marked as someone - and no face at all: @face, and @face's marks on a video, leave it out,
+// where a hidden face still counts. The CSV keeps it as a 2, which no version 4 file may hold; of two marks for one
+// face the stronger is kept; and Show again makes it a face again.
+static void should_leave_faces_marked_not_a_face_out_of_every_count_of_faces()
+{
+	recognition_fixture f;
+	const auto ann = f.book.create("Ann");
+	const auto& l = f.left;
+	const auto& r = f.right;
+	const auto confirmed = f.add("ann.jpg", {face_like(axis_vector(1, 0.04f, 1), l)});
+	const auto statue = f.add("statue.jpg", {face_like(axis_vector(61, 0.04f, 2), l)});
+	const auto hidden = f.add("hidden.jpg", {face_like(axis_vector(31, 0.04f, 3), l)});
+	const auto pair = f.add("two.jpg",
+	                        {face_like(axis_vector(91, 0.04f, 4), l), face_like(axis_vector(121, 0.04f, 5), r)});
+	// Were the statue's face Ann's evidence, a face like it would be offered to her.
+	const auto like_statue = f.add("like-statue.jpg", {face_like(axis_vector(61, 0.04f, 6), l)});
+	faces::face_record video;
+	video.model = faces::model_id();
+	video.video = true;
+	video.faces = {face_like(axis_vector(11, 0.04f, 7), l), face_like(axis_vector(21, 0.04f, 8), r)};
+	video.faces[0].time_ms = 1'000;
+	video.faces[0].seen = {{0, 2'000}};
+	video.faces[1].time_ms = 6'000;
+	video.faces[1].seen = {{5'000, 9'000}};
+	const auto clip = f.path("clip.mp4");
+	f.store->add(clip, video);
+	f.marks[f.path("ann.jpg")] = {{l, 0, ann}};
+	f.marks[f.path("statue.jpg")] = {{l, 0, ann, faces::face_visibility::not_a_face}};
+	f.marks[f.path("hidden.jpg")] = {{l, 0, 0, faces::face_visibility::hidden}};
+	f.marks[f.path("two.jpg")] = {{l, 0, 0, faces::face_visibility::not_a_face}};
+	f.marks[clip] = {{r, 1, 0, faces::face_visibility::not_a_face}};
+
+	const auto o = f.compare();
+	assert_equal(true,
+	             o->not_faces.size() == 3 && o->not_faces[0] == statue && o->not_faces[1] == pair &&
+	                 o->hidden.size() == 4 && std::ranges::binary_search(o->hidden, hidden) &&
+	                 std::ranges::includes(o->hidden, o->not_faces) &&
+	                 !std::ranges::binary_search(o->unknown, statue) && !std::ranges::binary_search(o->unknown, pair),
+	             "a face marked not a face is hidden, and listed apart as no face"sv);
+	const auto* p = o->find_person("Ann");
+	assert_equal(true,
+	             p && p->confirmed.size() == 1 && p->confirmed.front().face == confirmed && p->suggested.empty() &&
+	                 !o->members.contains(like_statue),
+	             "it is nobody's, even marked as someone, and trains nobody"sv);
+	assert_equal(true, faces::faces_on_picture(*f.store, o.get(), f.book, f.path("statue.jpg")).empty(),
+	             "nor is it shown on its picture"sv);
+
+	const auto old_store = faces::active_store();
+	const auto old_overview = faces::active_overview();
+	faces::set_active_store(f.store);
+	faces::set_active_overview(o);
+	const core::scope_exit restore([&]
+	{
+		faces::set_active_store(old_store);
+		faces::set_active_overview(old_overview);
+	});
+	assert_equal(true,
+	             !faces::has_found_faces(f.path("statue.jpg")) && faces::has_found_faces(f.path("two.jpg")) &&
+	                 faces::has_found_faces(f.path("hidden.jpg")),
+	             "@face lists no picture whose only face is not a face, and still one with a hidden face"sv);
+	assert_equal(true,
+	             df::face_spans_found(df::search_t::parse("@face"), clip) == std::vector<faces::time_span>{{0, 2'000}},
+	             "nor marks where a video shows what is not a face"sv);
+
+	const auto key = test_signature(5);
+	const std::array poster{faces::face_ref{test_temps.next_path(".jpg"), l, 0, key}};
+	faces::face_book book;
+	edit_faces(book, poster, faces::face_action::not_a_face);
+	const auto csv = book.to_csv();
+	faces::face_book restored;
+	assert_equal(true,
+	             csv.starts_with("Diffractor faces,5") && csv.find(",2,\r\n") != std::string::npos &&
+	                 restored.import_csv(csv).ok && restored.signature_mark(key) &&
+	                 restored.signature_mark(key)->visibility == faces::face_visibility::not_a_face,
+	             "the CSV keeps not a face as a 2, and reads it back"sv);
+	auto older = csv;
+	older.replace(0, "Diffractor faces,5"sv.size(), "Diffractor faces,4");
+	assert_equal(false, faces::face_book{}.import_csv(older).ok, "which no version 4 file holds"sv);
+
+	faces::face_book local;
+	edit_faces(local, poster, faces::face_action::hide);
+	const auto hidden_csv = local.to_csv();
+	assert_equal(true,
+	             local.import_csv(csv).ok &&
+	                 local.signature_mark(key)->visibility == faces::face_visibility::not_a_face &&
+	                 restored.import_csv(hidden_csv).ok &&
+	                 restored.signature_mark(key)->visibility == faces::face_visibility::not_a_face,
+	             "of a hidden mark and not a face, joined, not a face is kept"sv);
+	faces::face_book legacy;
+	faces::face_ref a{test_temps.next_path(".jpg"), l, 0}, b{test_temps.next_path(".jpg"), l, 0};
+	edit_faces(legacy, std::array{a}, faces::face_action::not_a_face);
+	edit_faces(legacy, std::array{b}, faces::face_action::hide);
+	a.signature = b.signature = test_signature(6);
+	const std::array candidates{std::pair{a, legacy.marks(a.path).front()}, std::pair{b, legacy.marks(b.path).front()}};
+	assert_equal(true,
+	             legacy.bind_signatures(candidates, legacy.generation()) && legacy.signature_mark(*a.signature) &&
+	                 legacy.signature_mark(*a.signature)->visibility == faces::face_visibility::not_a_face,
+	             "as it is of two marks found to be one face's"sv);
+
+	edit_faces(book, poster, faces::face_action::unhide);
+	assert_equal(true, book.signature_mark(key)->visibility == faces::face_visibility::visible,
+	             "Show again makes it a face again"sv);
 }
 
 static void should_keep_faces_below_half_similarity_in_unknown()
@@ -2337,6 +2627,7 @@ static void should_make_the_same_overview_on_one_thread_as_on_several()
 {
 	recognition_fixture f;
 	std::vector<uint32_t> ids;
+	ids.reserve(6);
 	for (auto p = 0; p < 6; ++p) ids.push_back(f.book.create(std::format("Person {}", p)));
 	for (auto k = 0; k < 400; ++k)
 	{
@@ -2489,7 +2780,7 @@ static void should_name_or_hide_a_whole_unknown_group_from_its_heading()
 	const auto hidden = [&](const std::string_view name)
 	{
 		const auto marks = book.marks(f.path(name));
-		return marks.size() == 1 && marks.front().hidden;
+		return marks.size() == 1 && marks.front().is_hidden();
 	};
 	assert_equal(true, hidden("u1.jpg") && hidden("u2.jpg") && book.marks(f.path("single.jpg")).empty(),
 	             "Hide all hides the faces under its heading, and no others");
@@ -2510,6 +2801,604 @@ static void should_name_or_hide_a_whole_unknown_group_from_its_heading()
 	view->deactivate();
 }
 
+namespace
+{
+	// The Faces view over a recognition fixture's store and overview, the face book it changes holding the fixture's
+	// marks: for the tests of what it lists and what its commands do.
+	struct faces_view_fixture
+	{
+		null_state_strategy& events;
+		deferred_async_strategy async;
+		location_cache locations;
+		index_state index{async, locations};
+		view_state state;
+		std::shared_ptr<faces_view> view;
+		ui::test::fake_measure_context mc;
+
+		faces_view_fixture(null_state_strategy& e, recognition_fixture& f, const faces::regions_of& read = no_regions) :
+			events(e), state(events, async, index, make_test_player())
+		{
+			const auto overview = f.compare(read);
+			index.faces().book().load(*f.book.people(), f.marks);
+			view = std::make_shared<faces_view>(state, nullptr);
+			auto model = std::make_shared<faces_view_model>();
+			model->store = f.store;
+			model->overview = overview;
+			view->model_arrived_for_tests(model);
+			mc.scale_metrics(1.0);
+			view->layout(mc, {1000, 600});
+		}
+
+		~faces_view_fixture() { view->deactivate(); }
+		faces_view_fixture(const faces_view_fixture&) = delete;
+		faces_view_fixture& operator=(const faces_view_fixture&) = delete;
+
+		void select_row(const faces_view::row::kind kind)
+		{
+			const auto& rows = view->rows();
+			view->select_rows({static_cast<int>(std::ranges::find(rows, kind, &faces_view::row::what) - rows.begin())});
+			view->layout(mc, {1000, 600});
+		}
+
+		int cell_of(const uint32_t face) const
+		{
+			const auto& cells = view->cells();
+			return static_cast<int>(
+				std::ranges::find_if(cells, [face](const auto& c) { return c.shown.face == face; }) - cells.begin());
+		}
+
+		const faces_view::cell* cell(const uint32_t face) const
+		{
+			const auto at = cell_of(face);
+			return at < static_cast<int>(view->cells().size()) ? &view->cells()[at] : nullptr;
+		}
+	};
+}
+
+// Issue #258 - not a face
+// docs/faces.md#91-people: Hidden lists the faces hidden under Hidden and what is marked not a face under Not faces,
+// each heading only where it has faces, and counts the two apart; N, as Not a face after Hide on a face's menu, marks
+// the selected faces not faces, with an Undo, and Show again makes one a face again.
+static void should_list_hidden_faces_and_not_faces_apart_and_mark_not_faces_with_n()
+{
+	recognition_fixture f;
+	const auto& l = f.left;
+	const auto unknown = f.add("unknown.jpg", {face_like(axis_vector(1, 0.04f, 1), l)});
+	const auto hidden = f.add("hidden.jpg", {face_like(axis_vector(31, 0.04f, 2), l)});
+	const auto statue = f.add("statue.jpg", {face_like(axis_vector(61, 0.04f, 3), l)});
+	f.marks[f.path("hidden.jpg")] = {{l, 0, 0, faces::face_visibility::hidden}};
+	f.marks[f.path("statue.jpg")] = {{l, 0, 0, faces::face_visibility::not_a_face}};
+	null_state_strategy events;
+	faces_view_fixture v(events, f);
+	const auto& view = v.view;
+	auto& book = v.index.faces().book();
+	const auto visibility = [&](const std::string_view name)
+	{
+		const auto marks = book.marks(f.path(name));
+		return marks.empty() ? faces::face_visibility::visible : marks.front().visibility;
+	};
+
+	const auto both = std::format("{} \u00b7 {}", format_plural_text(tt.faces_count_fmt, 1),
+	                              format_plural_text(tt.faces_not_faces_fmt, 1));
+	const auto hidden_row = std::ranges::find(view->rows(), faces_view::row::kind::hidden_faces,
+	                                          &faces_view::row::what);
+	assert_equal(true, hidden_row != view->rows().end() && hidden_row->detail == both,
+	             "Hidden counts its faces, and what is not a face apart"sv);
+	v.select_row(faces_view::row::kind::hidden_faces);
+	const auto& headings = view->headings();
+	const auto& cells = view->cells();
+	assert_equal(true,
+	             headings.size() == 2 && headings[0].text == tt.faces_hidden_section.sv() && headings[0].before == 0 &&
+	                 headings[1].text == tt.faces_not_faces_section.sv() && headings[1].before == 1 &&
+	                 cells.size() == 2 && cells[0].shown.face == hidden && !cells[0].not_a_face &&
+	                 cells[1].shown.face == statue && cells[1].not_a_face && view->faces_detail() == both,
+	             "and lists each under a heading of its own"sv);
+	view->select_cells({v.cell_of(statue)});
+	assert_equal(true, view->can_show_again() && !view->can_hide() && !view->can_mark_not_a_face(),
+	             "what is not a face can be shown again"sv);
+
+	v.select_row(faces_view::row::kind::unknown);
+	const auto menu = view->context_menu(view->cell_bounds(v.cell_of(unknown)).center());
+	const auto hide_at = std::ranges::find(menu.list, commands::face_hide);
+	assert_equal(true,
+	             hide_at != menu.list.end() && std::next(hide_at) != menu.list.end() &&
+	                 *std::next(hide_at) == commands::face_not_a_face && view->can_mark_not_a_face(),
+	             "a face's menu offers Not a face, right after Hide"sv);
+	assert_equal(true,
+	             view->key_down(U'n', {}) && visibility("unknown.jpg") == faces::face_visibility::not_a_face &&
+	                 view->can_undo_placement(),
+	             "which N does, with an Undo"sv);
+	view->follow_placement();
+	assert_equal(true,
+	             view->faces_title() == tt.faces_hidden_section.sv() && view->headings().size() == 2 &&
+	                 view->cells().size() == 3 && v.cell(unknown) && v.cell(unknown)->not_a_face,
+	             "listing the face on Hidden, with what is not a face"sv);
+	view->undo_placement();
+	assert_equal(true, visibility("unknown.jpg") == faces::face_visibility::visible, "until Undo"sv);
+
+	view->select_cells({v.cell_of(statue)});
+	view->hide(false);
+	assert_equal(true,
+	             visibility("statue.jpg") == faces::face_visibility::visible && view->headings().size() == 1 &&
+	                 view->headings().front().text == tt.faces_hidden_section.sv(),
+	             "Show again makes it a face again, and Not faces goes with the last of them"sv);
+}
+
+// Issue #258 - an order that doesn't look random
+// docs/faces.md#91-people: Unknown keeps its runs of lookalikes largest first, but lists each run's faces, and the
+// faces in each section after the runs, by when their pictures were taken, the oldest first and the undated last; two
+// runs alike in size by their first picture. Its header says so.
+static void should_order_unknown_faces_by_date_taken_within_their_groups()
+{
+	recognition_fixture f;
+	const auto& l = f.left;
+	const auto a = [&l](const int i)
+	{
+		return face_like(axis_vector(1, 0.04f, i), l);
+	};
+	const auto b = [&l](const int i)
+	{
+		return face_like(axis_vector(31, 0.04f, i), l);
+	};
+	const auto c = [&l](const int i)
+	{
+		return face_like(axis_vector(45, 0.04f, i), l);
+	};
+	// In the order a scan finds them, which is not the order they were taken in.
+	const auto a1 = f.add("a1.jpg", {a(1)});
+	const auto b1 = f.add("b1.jpg", {b(2)});
+	const auto a2 = f.add("a2.jpg", {a(3)});
+	const auto u1 = f.add("u1.jpg", {face_like(axis_vector(61, 0.04f, 4), l)});
+	const auto b2 = f.add("b2.jpg", {b(5)});
+	const auto u2 = f.add("u2.jpg", {face_like(axis_vector(75, 0.04f, 6), l)});
+	const auto a3 = f.add("a3.jpg", {a(7)});
+	const auto c1 = f.add("c1.jpg", {c(8)});
+	const auto u3 = f.add("u3.jpg", {face_like(axis_vector(91, 0.04f, 9), l)});
+	const auto c2 = f.add("c2.jpg", {c(10)});
+	const std::map<std::string, core::date_t, std::less<>> taken{{"a1.jpg", core::date_t(2021, 5, 1)},
+	                                                             {"a2.jpg", core::date_t(2019, 5, 1)},
+	                                                             {"a3.jpg", core::date_t(2020, 5, 1)},
+	                                                             {"b1.jpg", core::date_t(2018, 5, 1)},
+	                                                             {"b2.jpg", core::date_t(2017, 5, 1)},
+	                                                             {"c1.jpg", core::date_t(2016, 5, 1)},
+	                                                             {"c2.jpg", core::date_t(2015, 5, 1)},
+	                                                             {"u1.jpg", core::date_t(2022, 5, 1)},
+	                                                             {"u3.jpg", core::date_t(2010, 5, 1)}};
+	const faces::regions_of dated = [&taken](const core::file_path path) -> faces::picture_evidence
+	{
+		const auto at = taken.find(path.name().sv());
+		return {{}, 0, {}, at == taken.end() ? core::date_t{} : at->second};
+	};
+	const auto o = f.compare(dated);
+	assert_equal(true, o->unknown_runs == std::vector<uint32_t>{3, 2, 2}, "the runs, the largest first"sv);
+	assert_equal(true, o->unknown_for_review() == std::vector{a2, a3, a1, c2, c1, b2, b1, u3, u1, u2},
+	             "each by date taken, of two alike in size the one taken first first, then the unique faces by date "
+	             "and the undated last"sv);
+
+	null_state_strategy events;
+	faces_view_fixture v(events, f, dated);
+	std::vector<uint32_t> shown;
+	for (const auto& cell : v.view->cells()) shown.push_back(cell.shown.face.value());
+	assert_equal(true,
+	             shown == o->unknown_for_review() &&
+	                 v.view->faces_detail() == std::format("{} \u00b7 {}", format_plural_text(tt.faces_count_fmt, 10),
+	                                                       tt.faces_unknown_order.sv()),
+	             "and Unknown lists them so, saying how under its name"sv);
+}
+
+namespace
+{
+	// What Items' Delete is asked to delete: app_frame asks first where it should, and deletes it.
+	class deleting_state_strategy final : public null_state_strategy
+	{
+	public:
+		std::vector<core::file_path> deleted;
+
+		void delete_items(const df::item_set& items) override
+		{
+			for (const auto& i : items.items()) deleted.push_back(i->path());
+		}
+	};
+}
+
+// Issue #258 - delete from Faces
+// docs/faces.md#92-faces: a face's menu deletes the pictures and videos the selected faces are in, each once, as Items'
+// Delete does, named for what it deletes; and Delete, the key, still deletes nothing.
+static void should_delete_the_pictures_of_the_selected_faces_through_the_delete_path()
+{
+	recognition_fixture f;
+	const auto& l = f.left;
+	const auto& r = f.right;
+	const auto left = f.add("one.jpg",
+	                        {face_like(axis_vector(1, 0.04f, 1), l), face_like(axis_vector(31, 0.04f, 2), r)});
+	const auto right = left + 1;
+	const auto two = f.add("two.jpg", {face_like(axis_vector(61, 0.04f, 3), l)});
+	const auto three = f.add("three.jpg", {face_like(axis_vector(91, 0.04f, 4), l)});
+	faces::face_record video;
+	video.model = faces::model_id();
+	video.video = true;
+	video.faces = {face_like(axis_vector(11, 0.04f, 5), l)};
+	video.faces[0].time_ms = 3'000;
+	const auto clip = f.store->face_count();
+	f.store->add(f.path("clip.mp4"), video);
+	deleting_state_strategy events;
+	faces_view_fixture v(events, f);
+	const auto& view = v.view;
+	const auto deleted = [&events]
+	{
+		auto paths = std::exchange(events.deleted, {});
+		std::ranges::sort(paths, [](const auto& x, const auto& y) { return x.icmp(y) < 0; });
+		return paths;
+	};
+
+	view->select_cells({v.cell_of(left), v.cell_of(right), v.cell_of(two)});
+	const auto menu = view->context_menu(view->cell_bounds(v.cell_of(two)).center());
+	assert_equal(true,
+	             std::ranges::find(menu.list, commands::face_delete) != menu.list.end() &&
+	                 view->selected_cells().size() == 3 && view->can_delete_pictures() &&
+	                 view->delete_text() == format_plural_text(tt.faces_delete_pictures_fmt, 2),
+	             "a face's menu offers to delete the two pictures the three faces are in"sv);
+	view->delete_pictures();
+	assert_equal(true, deleted() == std::vector{f.path("one.jpg"), f.path("two.jpg")},
+	             "which deletes those, each once, as Items' Delete does, and no other"sv);
+
+	view->select_cells({v.cell_of(three)});
+	assert_equal(tt.faces_delete_pictures_fmt.one.sv(), view->delete_text(), "one picture is a picture"sv);
+	view->select_cells({v.cell_of(clip)});
+	assert_equal(tt.faces_delete_videos_fmt.one.sv(), view->delete_text(), "a video's face deletes the video"sv);
+	view->delete_pictures();
+	assert_equal(true, deleted() == std::vector{f.path("clip.mp4")}, "and nothing else"sv);
+	view->select_cells({v.cell_of(clip), v.cell_of(three)});
+	assert_equal(format_plural_text(tt.faces_delete_items_fmt, 2), std::string(view->delete_text()),
+	             "both are pictures and videos"sv);
+
+	assert_equal(true, view->key_down(platform::keys::DEL, {}) && deleted().empty(),
+	             "the Delete key deletes no picture in Faces"sv);
+}
+
+// Issue #258 - probably not faces
+// docs/faces.md#91-people: faces of Unknown very like one marked not a face are listed last, under Probably not faces,
+// and stay Unknown's - counted, and in no run - while a face only somewhat like it is not; nothing is marked until the
+// user asks: a face's shortcut marks it, and the heading's button marks them all.
+static void should_list_unknown_faces_like_one_marked_not_a_face_apart_as_probably_not_faces()
+{
+	recognition_fixture f;
+	const auto& l = f.left;
+	f.add("statue.jpg", {face_like(axis_vector(1, 0.02f, 1), l)});
+	const auto like = f.add("statue-2.jpg", {face_like(axis_vector(1, 0.02f, 2), l)});
+	const auto also = f.add("statue-3.jpg", {face_like(axis_vector(1, 0.02f, 3), l)});
+	const auto person = f.add("person.jpg", {face_like(axis_vector(31, 0.04f, 4), l)});
+	// Like the statue, as a face is like itself in another picture - but not as like as one picture of it is to
+	// another.
+	const auto somewhat = f.add("somewhat.jpg", {face_like(leaning_vector(1, 61, 1.0f, 5), l)});
+	f.marks[f.path("statue.jpg")] = {{l, 0, 0, faces::face_visibility::not_a_face}};
+
+	const auto o = f.compare();
+	const auto& review = o->unknown_for_review();
+	assert_equal(true,
+	             o->probably_not_faces == std::vector{like, also} && o->unknown.size() == 4 &&
+	                 o->unknown_runs.empty() && review.size() == 4 && review[2] == like && review[3] == also,
+	             "faces very like it are listed last, and stay Unknown's, in no run"sv);
+	assert_equal(true,
+	             std::ranges::binary_search(o->unknown, person) && std::ranges::binary_search(o->unknown, somewhat) &&
+	                 !o->is_probably_not_a_face(person) && !o->is_probably_not_a_face(somewhat),
+	             "faces unlike it, or only somewhat like it, are not"sv);
+
+	null_state_strategy events;
+	faces_view_fixture v(events, f);
+	const auto& view = v.view;
+	auto& book = v.index.faces().book();
+	const auto unknown_row = std::ranges::find(view->rows(), faces_view::row::kind::unknown, &faces_view::row::what);
+	const auto& headings = view->headings();
+	assert_equal(true,
+	             unknown_row != view->rows().end() &&
+	                 unknown_row->detail == format_plural_text(tt.faces_count_fmt, 4) && !headings.empty() &&
+	                 headings.back().text == tt.faces_probably_not_faces.sv() &&
+	                 headings.back().has(faces_view::heading_action::not_faces) && v.cell(like) &&
+	                 v.cell(like)->probably_not_face && book.marks(f.path("statue-2.jpg")).empty() &&
+	                 book.marks(f.path("statue-3.jpg")).empty(),
+	             "Unknown counts them, and lists them under Probably not faces, marking nothing"sv);
+
+	const auto shortcuts = view->suggestion_buttons(v.cell_of(like));
+	assert_equal(true,
+	             shortcuts.size() == 1 && shortcuts.front().action == faces_view::suggestion_action::not_a_face &&
+	                 !shortcuts.front().bounds.is_empty() && view->suggestion_buttons(v.cell_of(person)).empty(),
+	             "each has a shortcut that says it is not a face"sv);
+	if (shortcuts.empty()) return;
+	const auto at = shortcuts.front().bounds.center();
+	hit_test_context ctx(at, recti(0, 0, 1000, 600));
+	auto press = view->controller_from_location({}, at, ctx);
+	assert_equal(true, press != nullptr, "which can be pressed"sv);
+	if (!press) return;
+	press->on_pointer_down({.loc = at});
+	press->on_pointer_up({.loc = at});
+	press.reset();
+	assert_equal(true,
+	             book.marks(f.path("statue-2.jpg")).size() == 1 &&
+	                 book.marks(f.path("statue-2.jpg")).front().visibility == faces::face_visibility::not_a_face &&
+	                 book.marks(f.path("statue-3.jpg")).empty() && view->can_undo_placement(),
+	             "marking that face alone, with an Undo"sv);
+	view->undo_placement();
+
+	view->press_heading_button(static_cast<int>(headings.size()) - 1, faces_view::heading_action::not_faces);
+	const auto marked = [&](const std::string_view name)
+	{
+		const auto marks = book.marks(f.path(name));
+		return marks.size() == 1 && marks.front().visibility == faces::face_visibility::not_a_face;
+	};
+	assert_equal(true,
+	             marked("statue-2.jpg") && marked("statue-3.jpg") && book.marks(f.path("person.jpg")).empty() &&
+	                 book.marks(f.path("somewhat.jpg")).empty(),
+	             "and the heading's button marks them all, and no other"sv);
+}
+
+// A picture in `folder` holding `found`, added to the fixture's store: the number of its first face.
+static uint32_t add_picture(recognition_fixture& f, const std::string_view folder, const std::string_view name,
+                            std::vector<faces::found_face> found)
+{
+	const auto first = f.store->face_count();
+	faces::face_record record;
+	record.model = faces::model_id();
+	record.faces = std::move(found);
+	f.store->add(core::file_path(core::folder_path(folder), name), record);
+	return first;
+}
+
+// docs/faces.md#96-a-folders-faces: a folder's review lists the faces of Unknown in the folder and below it - not in a
+// folder beside it whose name starts the same - in Unknown's order, a run left with one face there among the single
+// faces. Its header says what it is limited to, its headings act on its faces alone, All Unknown lists every face again,
+// and Faces opened at a face outside the folder shows it among all of Unknown.
+static void should_limit_unknown_faces_to_a_folder_and_show_all_of_them_again()
+{
+	recognition_fixture f;
+	const auto a = [&f](const int i)
+	{
+		return face_like(axis_vector(1, 0.04f, i), f.left);
+	};
+	const auto b = [&f](const int i)
+	{
+		return face_like(axis_vector(31, 0.04f, i), f.left);
+	};
+	constexpr auto anna = "C:\\pictures\\anna"sv;
+	constexpr auto other = "C:\\pictures\\other"sv;
+	const auto a1 = add_picture(f, anna, "a1.jpg", {a(1)});
+	const auto b1 = add_picture(f, anna, "b1.jpg", {b(2)});
+	const auto a2 = add_picture(f, "C:\\pictures\\anna\\2019", "a2.jpg", {a(3)});
+	const auto single = add_picture(f, anna, "single.jpg", {face_like(axis_vector(61, 0.04f, 4), f.left)});
+	const auto unclear = add_picture(f, anna, "unclear.jpg", {face_like(axis_vector(91, 0.04f, 5), f.left, false)});
+	add_picture(f, "C:\\pictures\\annabel", "a3.jpg", {a(6)});
+	const auto b2 = add_picture(f, other, "b2.jpg", {b(7)});
+	add_picture(f, other, "b3.jpg", {b(8)});
+	add_picture(f, other, "single.jpg", {face_like(axis_vector(45, 0.04f, 9), f.left)});
+	const auto overview = f.compare();
+	assert_equal(true, overview->unknown.size() == 9 && overview->unknown_runs == std::vector<uint32_t>{3, 3},
+	             "the collection's Unknown: two runs of three lookalikes, then single faces"sv);
+
+	null_state_strategy ss;
+	deferred_async_strategy as;
+	location_cache locations;
+	index_state index(as, locations);
+	view_state state(ss, as, index, make_test_player());
+	const auto view = std::make_shared<faces_view>(state, nullptr);
+	const auto folder = core::folder_path(anna);
+	const auto where = str_format(tt.faces_in_folder_fmt, folder.text().sv());
+	const auto count = [](const int64_t n)
+	{
+		return format_plural_text(tt.faces_count_fmt, n);
+	};
+	const auto shown = [&view]
+	{
+		std::vector<uint32_t> faces;
+		for (const auto& c : view->cells()) faces.push_back(c.shown.face.value());
+		return faces;
+	};
+
+	view->review_folder(folder);
+	auto whole = std::make_shared<faces_view_model>();
+	whole->store = f.store;
+	whole->overview = overview;
+	view->model_arrived_for_tests(whole);
+	const auto& rows = view->rows();
+	assert_equal(true, view->selected_rows() == std::vector{0} && rows[0].what == faces_view::row::kind::unknown,
+	             "the folder's review opens on Unknown"sv);
+	assert_equal(true, view->cells().empty() && rows[0].detail.empty() && view->faces_detail() == where,
+	             "which says where it is limited to, but lists and counts nothing until it can tell what is there"sv);
+
+	auto scoped = std::make_shared<faces_view_model>();
+	scoped->store = f.store;
+	scoped->overview = overview;
+	scoped->limit_to({folder});
+	view->model_arrived_for_tests(scoped);
+	const auto& headings = view->headings();
+	assert_equal(true, shown() == std::vector{a1, a2, b1, single, unclear},
+	             "the folder's faces and its subfolder's, in Unknown's order, the lookalike alone here with the single "
+	             "faces"sv);
+	assert_equal(true,
+	             headings.size() == 3 && headings[0].before == 0 && headings[0].label == tt.faces_similar.sv() &&
+	                 headings[1].before == 2 && headings[1].text == tt.faces_other.sv() && headings[2].before == 4,
+	             "under the headings Unknown has, its run of two lookalikes first"sv);
+	assert_equal(true,
+	             rows[0].detail == count(5) && view->faces_detail() == std::format("{} \u00b7 {} \u00b7 {}", count(5),
+	                                                                               where, tt.faces_unknown_order.sv()),
+	             "Unknown counts the faces it lists, and its header says where they are"sv);
+
+	ui::test::fake_measure_context mc;
+	mc.scale_metrics(1.0);
+	view->layout(mc, {800, 400});
+	const auto regions = view->keyboard_regions();
+	const auto parts = regions.size() == 1 ? find_keyboard_parts(regions.front().roots, regions.front().offset)
+	                                       : std::vector<keyboard_part>{};
+	const auto pane = view->faces_scroller().client_bounds();
+	assert_equal(true,
+	             parts.size() == 1 && !parts.front().bounds.is_empty() && parts.front().bounds.left >= pane.left &&
+	                 parts.front().bounds.top < pane.top,
+	             "All Unknown, in the header above the faces, is where the keyboard can go"sv);
+
+	auto& book = index.faces().book();
+	const auto hidden = [&book](const std::string_view in, const std::string_view name)
+	{
+		const auto marks = book.marks(core::file_path(core::folder_path(in), name));
+		return marks.size() == 1 && marks.front().is_hidden();
+	};
+	view->press_heading_button(1, faces_view::heading_action::hide);
+	assert_equal(true,
+	             hidden(anna, "b1.jpg") && hidden(anna, "single.jpg") && !hidden(other, "b2.jpg") &&
+	                 !hidden(other, "b3.jpg") && !hidden(other, "single.jpg") && !hidden(anna, "a1.jpg"),
+	             "Hide all hides the faces under its heading here, and none of their lookalikes elsewhere"sv);
+	view->undo_placement();
+
+	parts.front().element->dispatch_event({view_element_event_type::invoke, {}});
+	auto all = shown();
+	std::ranges::sort(all);
+	assert_equal(true,
+	             view->scope().is_empty() && all.size() == 9 && rows[0].detail == count(9) &&
+	                 view->faces_detail() == std::format("{} \u00b7 {}", count(9), tt.faces_unknown_order.sv()) &&
+	                 view->keyboard_regions().empty(),
+	             "All Unknown lists and counts every face of Unknown again, and says nothing of a folder"sv);
+
+	view->review_folder(folder);
+	view->open_at_face(a1);
+	assert_equal(true, view->scope() == faces_scope{folder} && shown().size() == 5,
+	             "opened at a face in the folder, the review stays limited to it"sv);
+	view->open_at_face(b2);
+	assert_equal(true, view->scope().is_empty(), "opened at a face elsewhere, Faces shows it among all of Unknown"sv);
+	view->deactivate();
+}
+
+// docs/faces.md#96-a-folders-faces: naming faces of a folder's Unknown offers the folder's name where they are all of
+// the one group that appears in at least three of the folder's pictures with faces, and in most of them - a picture
+// with no face found counting for nothing. Two groups as common, a person named in most of them, half of them or fewer
+// than three pictures offer nothing; and the naming popup lists the name after the likely people, never chosen by
+// itself.
+static void should_offer_a_folders_name_for_the_one_group_of_faces_that_fills_it()
+{
+	const auto a = [](const int i, const rectd box)
+	{
+		return face_like(axis_vector(1, 0.04f, i), box);
+	};
+	const auto c = [](const int i, const rectd box)
+	{
+		return face_like(axis_vector(31, 0.04f, i), box);
+	};
+	const auto offered = [](recognition_fixture& f, const std::string_view folder)
+	{
+		faces_view_model model;
+		model.store = f.store;
+		model.overview = f.compare();
+		model.limit_to({core::folder_path(folder)});
+		return model.named_by_folder;
+	};
+
+	null_state_strategy ss;
+	deferred_async_strategy as;
+	location_cache locations;
+	index_state index(as, locations);
+	view_state state(ss, as, index, make_test_player());
+	{
+		recognition_fixture f;
+		constexpr auto anna = "C:\\pictures\\Anna"sv;
+		const auto a1 = add_picture(f, anna, "1.jpg", {a(1, f.left)});
+		const auto a2 = add_picture(f, anna, "2.jpg", {a(2, f.left), c(3, f.right)});
+		const auto a3 = add_picture(f, anna, "3.jpg", {a(4, f.left)});
+		add_picture(f, anna, "4.jpg", {face_like(axis_vector(61, 0.04f, 5), f.left)});
+		add_picture(f, anna, "5.jpg", {});
+		add_picture(f, anna, "6.jpg", {});
+		add_picture(f, "C:\\pictures\\other", "7.jpg", {c(6, f.left)});
+		assert_equal(true, offered(f, anna) == std::vector{a1, a2, a3},
+		             "a group in three of the four pictures with faces found is offered the folder's name"sv);
+
+		const auto view = std::make_shared<faces_view>(state, nullptr);
+		view->review_folder(core::folder_path(anna));
+		auto model = std::make_shared<faces_view_model>();
+		model->store = f.store;
+		model->overview = f.compare();
+		model->limit_to({core::folder_path(anna)});
+		view->model_arrived_for_tests(model);
+		assert_equal("Anna"s, view->folder_name_offered({0, 1, 2}), "naming the group offers the folder's name"sv);
+		assert_equal("Anna"s, view->folder_name_offered({1}), "as naming any of its faces does"sv);
+		assert_equal(std::string{}, view->folder_name_offered({0, 3}), "but not with another's face among them"sv);
+		view->show_all_unknown();
+		assert_equal(std::string{}, view->folder_name_offered({0, 1, 2}), "nor once all of Unknown is shown"sv);
+		view->deactivate();
+	}
+	{
+		recognition_fixture f;
+		constexpr auto twins = "C:\\pictures\\Twins"sv;
+		for (auto i = 0; i < 3; ++i)
+			add_picture(f, twins, std::format("{}.jpg", i), {a(10 + i, f.left), c(20 + i, f.right)});
+		add_picture(f, twins, "3.jpg", {face_like(axis_vector(61, 0.04f, 5), f.left)});
+		assert_equal(true, offered(f, twins).empty(), "of two groups in most of its pictures, neither is offered it"sv);
+	}
+	{
+		recognition_fixture f;
+		const auto zac = f.book.create("Zac");
+		constexpr auto named = "C:\\pictures\\Named"sv;
+		for (auto i = 0; i < 3; ++i)
+		{
+			const auto name = std::format("{}.jpg", i);
+			add_picture(f, named, name, {face_like(axis_vector(71, 0.04f, 30 + i), f.left), a(40 + i, f.right)});
+			f.marks[core::file_path(core::folder_path(named), name)] = {{f.left, 0, zac}};
+		}
+		add_picture(f, named, "3.jpg", {face_like(axis_vector(61, 0.04f, 5), f.left)});
+		assert_equal(true, offered(f, named).empty(),
+		             "nor is a group beside someone named in most of the folder's pictures"sv);
+	}
+	{
+		recognition_fixture f;
+		constexpr auto half = "C:\\pictures\\Half"sv;
+		for (auto i = 0; i < 6; ++i)
+		{
+			auto found = std::vector{face_like(axis_vector(51 + i, 0.04f, 60 + i), f.right)};
+			if (i < 3) found.push_back(a(50 + i, f.left));
+			add_picture(f, half, std::format("{}.jpg", i), std::move(found));
+		}
+		assert_equal(true, offered(f, half).empty(), "nor one in half the pictures with faces"sv);
+		recognition_fixture pair;
+		constexpr auto two = "C:\\pictures\\Pair"sv;
+		add_picture(pair, two, "1.jpg", {a(70, pair.left)});
+		add_picture(pair, two, "2.jpg", {a(71, pair.left)});
+		assert_equal(true, offered(pair, two).empty(), "nor one in fewer than three pictures"sv);
+	}
+
+	const std::vector<person_word> collection = {{"Tom", {}, 210}, {"Sam", {}, 152}};
+	const person_vocabulary people = [&collection](const std::string_view query, const size_t limit)
+	{
+		std::vector<person_word> found;
+		for (const auto& w : collection)
+			if (w.text.size() >= query.size() &&
+			    core::icmp(std::string_view(w.text).substr(0, query.size()), query) == 0)
+				found.push_back(w);
+		if (found.size() > limit) found.resize(limit);
+		return found;
+	};
+	const auto dialog = std::make_shared<answered_test_frame>();
+	const auto list = [](const std::shared_ptr<ui::complete_strategy_t>& picker, const std::string_view query)
+	{
+		ui::auto_complete_results rows;
+		picker->search(std::string(query), [&rows](const ui::auto_complete_results& r) { rows = r; });
+		return rows;
+	};
+	const auto named = [](const ui::auto_complete_results& rows)
+	{
+		std::vector<std::string> result;
+		for (const auto& r : rows) result.push_back(r->edit_text());
+		return result;
+	};
+	auto picker = make_person_picker_for_test(state, dialog, {}, {}, {}, true, people, "Anna");
+	auto rows = list(picker, {});
+	const auto first = rows.empty() ? nullptr : std::dynamic_pointer_cast<text_match>(rows.front());
+	assert_equal(true,
+	             first && first->edit_text() == "Anna" && first->label == str_format(tt.faces_new_person_fmt, "Anna") &&
+	                 named(rows) == std::vector<std::string>{"Anna", "Tom", "Sam"} && !picker->auto_select_first,
+	             "the folder's name leads the popup's list as a new person, and is not chosen by itself"sv);
+	picker = make_person_picker_for_test(state, dialog, {"Sam"}, {}, {}, true, people, "Tom");
+	rows = list(picker, {});
+	assert_equal(true, named(rows) == std::vector<std::string>{"Sam", "Tom"} && picker->auto_select_first,
+	             "after the likely person, who starts chosen, it is whoever is called so"sv);
+	assert_equal(true, named(list(picker, "s")) == std::vector<std::string>{"Sam", "s"},
+	             "and once a name is typed, the names that match it are listed as ever"sv);
+}
+
 // docs/faces.md#72-suggestions: a picture holding one face, whose metadata names one person and places nobody, offers
 // that face to them, as a suggestion; two faces, two names, a region or a rejection offer nothing.
 static void should_offer_the_one_face_of_a_picture_to_the_one_person_it_names()
@@ -2528,10 +3417,10 @@ static void should_offer_the_one_face_of_a_picture_to_the_one_person_it_names()
 	const auto rejected = f.add("rejected.jpg", {face(31)});
 	const auto placed = f.add("placed.jpg", {face(41)});
 	const auto bob = f.add("bob.jpg", {face(51)});
-	f.marks[f.path("rejected.jpg")] = {{f.left, 0, 0, false, {ann}}};
+	f.marks[f.path("rejected.jpg")] = {{f.left, 0, 0, faces::face_visibility::visible, {ann}}};
 	const auto read = [&](const core::file_path path) -> faces::picture_evidence
 	{
-		const auto names = [](std::vector<std::string> n)
+		const auto names = [](const std::vector<std::string>& n)
 		{
 			return core::cache(core::combine(n));
 		};
@@ -2599,8 +3488,8 @@ static void should_offer_only_clear_face_matches_using_positive_and_negative_evi
 	const auto eligible = f.add("rejected-for-a.jpg", {face(-0.6f)});
 	f.marks[f.path("a.jpg")] = {{box, 0, amy}};
 	f.marks[f.path("b.jpg")] = {{box, 0, ben}};
-	f.marks[f.path("not-a.jpg")] = {{box, 0, 0, false, {amy}}};
-	f.marks[f.path("rejected-for-a.jpg")] = {{box, 0, 0, false, {amy}}};
+	f.marks[f.path("not-a.jpg")] = {{box, 0, 0, faces::face_visibility::visible, {amy}}};
+	f.marks[f.path("rejected-for-a.jpg")] = {{box, 0, 0, faces::face_visibility::visible, {amy}}};
 	const auto o = f.compare();
 	assert_equal(true, o->member_of_face(a)->score == faces::not_compared, "the one anchor cannot score itself"sv);
 	assert_equal(true, o->person_of_face(either) == nullptr, "runner-up margin rules out an ambiguous match"sv);
@@ -2728,7 +3617,7 @@ static void should_not_offer_whom_a_face_cannot_be_when_naming_it()
 		recognition_fixture f;
 		const auto ids = people_on_axes(f, {"Amy", "Ben"});
 		const auto face = f.add("not-amy.jpg", {face_alike(f.left, {60, 58, 0, 0})});
-		f.marks[f.path("not-amy.jpg")] = {{f.left, 0, 0, false, {ids[0]}}};
+		f.marks[f.path("not-amy.jpg")] = {{f.left, 0, 0, faces::face_visibility::visible, {ids[0]}}};
 		assert_equal("Ben"s, only(*f.compare(), face), "not a person it is ruled out for"sv);
 	}
 	{
@@ -2750,7 +3639,7 @@ static void should_not_offer_whom_a_face_cannot_be_when_naming_it()
 		not_ben.hash.scale = 1.0f;
 		not_ben.hash.values[2] = 1;
 		f.add("not-ben.jpg", {not_ben});
-		f.marks[f.path("not-ben.jpg")] = {{f.left, 0, 0, false, {ids[1]}}};
+		f.marks[f.path("not-ben.jpg")] = {{f.left, 0, 0, faces::face_visibility::visible, {ids[1]}}};
 		const auto face = f.add("like-not-ben.jpg", {face_alike(f.left, {58, 60, 70, 0})});
 		assert_equal("Amy"s, only(*f.compare(), face), "nor one it resembles no more than a face ruled out for them"sv);
 	}
@@ -2901,7 +3790,7 @@ static void should_collapse_surnames_independently()
 	assert_equal(true, view->row_bounds(at("Ben Smith")).is_empty() && !view->row_bounds(at("Barry Lane")).is_empty(),
 	             "only the chosen family collapses");
 	assert_equal(true,
-	             view->groups_scroller()._mark_centres == std::vector{view->rows()[at("Smith")].bounds.center().y},
+	             view->groups_scroller().mark_centres() == std::vector{view->rows()[at("Smith")].bounds.center().y},
 	             "a selected person folded away is marked at their own heading");
 	view->key_down(platform::keys::RIGHT, {});
 	assert_equal(false, view->row_bounds(at("Ben Smith")).is_empty(), "Right expands the focused family");
@@ -3049,11 +3938,11 @@ static void should_review_name_and_undo_selected_faces()
 		auto action = view->controller_from_location({}, at, ctx);
 		assert_equal(true, action != nullptr, "suggestion corner has a hit target");
 		if (!action) return;
-		action->on_mouse_left_button_down(at, {});
-		action->on_mouse_left_button_up(view->cell_bounds(i).center(), {});
+		action->on_pointer_down({.loc = at});
+		action->on_pointer_up({.loc = view->cell_bounds(i).center()});
 		assert_equal(true, book.marks(store->run_of_face(3).path).empty(), "releasing outside cancels the edit");
-		action->on_mouse_left_button_down(at, {});
-		action->on_mouse_left_button_up(at, {});
+		action->on_pointer_down({.loc = at});
+		action->on_pointer_up({.loc = at});
 		action.reset();
 		const auto marks = book.marks(store->run_of_face(3).path);
 		assert_equal(true,
@@ -3097,8 +3986,8 @@ static void should_review_name_and_undo_selected_faces()
 		             lines.size() == 2 && lines[0] == tt.faces_name_someone_else.sv() &&
 		                 lines[1] == tt.faces_name_someone_else_hint.sv(),
 		             "its bubble says what it does");
-		action->on_mouse_left_button_down(name.center(), {});
-		action->on_mouse_left_button_up(name.center(), {});
+		action->on_pointer_down({.loc = name.center()});
+		action->on_pointer_up({.loc = name.center()});
 		action.reset();
 		assert_equal(true, book.marks(store->run_of_face(3).path).empty() && view->selected_cells() == std::vector{0},
 		             "with no window to ask the name in, it changes nothing");
@@ -3125,7 +4014,7 @@ static void should_review_name_and_undo_selected_faces()
 	view->key_down(platform::keys::DEL, {});
 	const auto rejected = book.marks(store->run_of_face(3).path);
 	assert_equal(true,
-	             rejected.size() == 1 && rejected.front().rejected == std::vector{ann} && !rejected.front().hidden,
+	             rejected.size() == 1 && rejected.front().rejected == std::vector{ann} && !rejected.front().is_hidden(),
 	             "Delete rejects just this person, without hiding the face");
 	assert_equal(true, view->cells().size() == 4 && view->placement_destination() == tt.unknown.sv(),
 	             "rejection removes the offer immediately and links to Unknown");
@@ -3148,14 +4037,14 @@ static void should_review_name_and_undo_selected_faces()
 	view->move_cells_to_name(view->selected_cells(), "Jean Lake");
 	const auto marks = book.marks(store->run_of_face(5).path);
 	assert_equal(true,
-	             marks.size() == 1 && marks[0].person == book.people()->named("Jean Lake")->id && !marks[0].hidden,
+	             marks.size() == 1 && marks[0].person == book.people()->named("Jean Lake")->id && !marks[0].is_hidden(),
 	             "naming a hidden face unhides it");
 	assert_equal(true, book.marks(store->run_of_face(3).path).empty() && book.marks(store->run_of_face(4).path).empty(),
 	             "no neighbor has been assigned");
 	view->undo_placement();
 	assert_equal(true,
 	             !book.people()->named("Jean Lake") && view->cells().size() == 1 &&
-	                 book.marks(store->run_of_face(5).path).front().hidden,
+	                 book.marks(store->run_of_face(5).path).front().is_hidden(),
 	             "undo recovers hidden state and roster");
 	view->select_cells({0});
 	view->hide(false);
@@ -3230,7 +4119,7 @@ static void should_keep_faces_scrolled_at_suggested_after_review()
 		return view->headings().back().bounds.top - view->faces_scroller().scroll_offset().y;
 	};
 	const auto heading_top = view->headings().back().bounds.top;
-	assert_equal(true, view->mouse_wheel({500, 220}, {.delta = 20 - heading_top, .keys = {}}),
+	assert_equal(true, view->mouse_wheel({500, 220}, {.delta = 20 - heading_top}),
 	             "Suggested can be brought near the top of the pane");
 	const auto y = heading_y();
 	assert_equal(20, y, "the heading starts in view");
@@ -3336,7 +4225,7 @@ static void should_keep_unknown_in_place_as_its_faces_are_named()
 	view->layout(mc, extent);
 	assert_equal(true, keys() == std::vector<std::string>{"run:0", "run:10", "run:19", "run:24", "other"},
 	             "Unknown lists its runs largest first, then the faces alone");
-	assert_equal(true, view->mouse_wheel({500, 300}, {.delta = -heading("run:10")->bounds.top, .keys = {}}),
+	assert_equal(true, view->mouse_wheel({500, 300}, {.delta = -heading("run:10")->bounds.top}),
 	             "the second run can be brought to the top of the page");
 	assert_equal(0, y_of("run:10"), "its heading starts the page");
 	const auto next_y = y_of("run:19");
@@ -3417,7 +4306,7 @@ static void should_scroll_resize_and_mark_the_people_list()
 	layout();
 	const auto& rows = view->rows();
 	const std::vector<int> centres{rows[0].bounds.center().y, rows[11].bounds.center().y, rows[21].bounds.center().y};
-	assert_equal(true, list._mark_centres == centres && view->row_bounds(21).is_empty(), "offscreen people marked");
+	assert_equal(true, list.mark_centres() == centres && view->row_bounds(21).is_empty(), "offscreen people marked");
 	ui::test::fake_draw_context dc;
 	dc.scale_metrics(1.0);
 	view->render(dc, nullptr);
@@ -3432,37 +4321,37 @@ static void should_scroll_resize_and_mark_the_people_list()
 	const auto grab = list.thumb_bounds().center();
 	const auto scroll = hit(grab);
 	assert_equal(true, scroll && scroll->cursor() == platform::cursor::up_down, "lower half scrolls");
-	scroll->on_mouse_left_button_down(grab, {});
-	scroll->on_mouse_move({grab.x + 40, grab.y + 60});
-	scroll->on_mouse_left_button_up({grab.x + 40, grab.y + 60}, {});
+	scroll->on_pointer_down({.loc = grab});
+	scroll->on_pointer_move({.loc = {grab.x + 40, grab.y + 60}});
+	scroll->on_pointer_up({.loc = {grab.x + 40, grab.y + 60}});
 	const auto y = list.scroll_offset().y;
 	assert_equal(true,
-	             y > 0 && view->row_bounds(0).is_empty() && list._mark_centres == centres &&
+	             y > 0 && view->row_bounds(0).is_empty() && list.mark_centres() == centres &&
 	                 view->faces_scroller().scroll_offset().y == 0 && setting.faces.groups_width == 200,
 	             "dragging the thumb scrolls only people and does not move their marks");
 	assert_equal(true,
-	             view->can_scroll(upper) && view->mouse_wheel(upper, {.delta = -20, .keys = {}}) &&
+	             view->can_scroll(upper) && view->mouse_wheel(upper, {.delta = -20}) &&
 	                 list.scroll_offset().y == y + 20,
 	             "the wheel over the divider belongs to People");
 
 	const pointi wider{upper.x + 50, upper.y + 80};
-	resize->on_mouse_left_button_down(upper, {});
-	resize->on_mouse_move(wider);
+	resize->on_pointer_down({.loc = upper});
+	resize->on_pointer_move({.loc = wider});
 	layout();
 	assert_equal(250, list.scroll_bounds().right, "horizontal drag keeps its grab point across both halves");
 	assert_equal(y + 20, list.scroll_offset().y, "resizing does not scroll");
 	assert_equal(true, resize->escape(), "Escape cancels a resize");
-	resize->on_mouse_left_button_up(wider, {});
+	resize->on_pointer_up({.loc = wider});
 	layout();
 	assert_equal(200, list.scroll_bounds().right, "cancel and release restore the width");
-	resize->on_mouse_left_button_down(upper, {});
-	resize->on_mouse_left_button_up(wider, {});
+	resize->on_pointer_down({.loc = upper});
+	resize->on_pointer_up({.loc = wider});
 	layout();
 	assert_equal(250, setting.faces.groups_width, "release remembers the new width");
 
 	view->filter_people("Person 21");
 	layout();
-	assert_equal(true, !list.can_scroll() && list._mark_centres == std::vector{view->rows().front().bounds.center().y},
+	assert_equal(true, !list.can_scroll() && list.mark_centres() == std::vector{view->rows().front().bounds.center().y},
 	             "filtering removes stale marks and moves the surviving one with its row");
 	const auto full = hit(list.scroll_bounds().center());
 	assert_equal(true,
@@ -3470,7 +4359,7 @@ static void should_scroll_resize_and_mark_the_people_list()
 	                 full->bounds() == recti(list.client_bounds().right, 0, 250, extent.cy),
 	             "when the rows fit, even the lower half resizes");
 	view->select_rows({});
-	assert_equal(true, list._mark_centres.empty(), "clearing the selection clears the marks");
+	assert_equal(true, list.mark_centres().empty(), "clearing the selection clears the marks");
 	view->deactivate();
 }
 
@@ -3610,7 +4499,7 @@ static void should_outline_the_hovered_face_on_an_upright_preview()
 		}
 	};
 	const auto stored = std::make_shared<core::surface>();
-	stored->alloc(300, 200, core::texture_format::RGB);
+	stored->alloc(300, 200, core::pixel_format::bgrx8);
 	stored->orientation(core::orientation::right_top);
 	const auto saved = setting.show_rotated;
 	const core::scope_exit restore([saved] { setting.show_rotated = saved; });
@@ -3760,6 +4649,69 @@ static void should_preview_face_search_targets_and_open_the_picture_in_its_folde
 	state.browse_back(nullptr);
 	assert_equal(true, state.view_mode() == view_type::faces && view->is_cell_selected(0),
 	             "Back returns to Faces even when opening the same folder"sv);
+}
+
+// docs/faces.md#92-faces: a named person's page leads to their years in Explore - its header ends in Their years, which
+// the keyboard and an agent reach, and their row's menu offers it - and no other page does.
+static void should_lead_a_named_persons_page_to_their_years()
+{
+	null_state_strategy ss;
+	deferred_async_strategy as;
+	location_cache locations;
+	index_state index(as, locations);
+	view_state state(ss, as, index, make_test_player());
+
+	const core::file_path path(core::folder_path("C:\\pictures"), "portrait.jpg");
+	const rectd box{0.1, 0.1, 0.2, 0.2};
+	const auto store = std::make_shared<faces::face_store>();
+	faces::face_record record;
+	record.model = faces::model_id();
+	record.faces = {face_like(axis_vector(1, 0.04f, 1), box)};
+	store->add(path, record);
+	store->publish();
+	auto& book = index.faces().book();
+	const auto ann = book.create("Ann Smith");
+	const faces::placement_batch assign_ann{ann, {}, {faces::face_ref{path, box, 0}}};
+	book.place(std::span(&assign_ann, 1), faces::face_action::assign, book.generation());
+
+	const auto view = std::make_shared<faces_view>(state, nullptr);
+	auto model = std::make_shared<faces_view_model>();
+	model->store = store;
+	model->overview = faces::make_overview(store, no_regions, book, [] { return false; });
+	view->model_arrived_for_tests(model);
+	ui::test::fake_measure_context mc;
+	mc.scale_metrics(1.0);
+
+	const auto years_link_shown = [&view]
+	{
+		auto found = false;
+		for (const auto& region : view->keyboard_regions())
+		{
+			for (const auto& root : region.roots)
+			{
+				const auto* link = dynamic_cast<const ui::text_element_base*>(root.get());
+				found |= link && link->is_visible() && link->text() == tt.command_face_person_years.sv();
+			}
+		}
+		return found;
+	};
+
+	const auto ann_row = static_cast<int>(std::ranges::find(view->rows(), "Ann Smith"sv, &faces_view::row::title) -
+	                                      view->rows().begin());
+	view->select_rows({ann_row});
+	view->layout(mc, {1000, 600});
+	assert_equal("Ann Smith"s, view->years_person(), "a named person's page leads to their years"sv);
+	assert_equal(true, years_link_shown(), "its header ends in Their years, which the keyboard reaches"sv);
+	const auto menu = view->context_menu(view->row_bounds(ann_row).center());
+	assert_equal(true, std::ranges::find(menu.list, commands::face_person_years) != menu.list.end(),
+	             "and their row's menu offers it"sv);
+
+	const auto unknown = std::ranges::find(view->rows(), faces_view::row::kind::unknown, &faces_view::row::what);
+	assert_equal(true, unknown != view->rows().end(), "Unknown is listed"sv);
+	if (unknown == view->rows().end()) return;
+	view->select_rows({static_cast<int>(unknown - view->rows().begin())});
+	view->layout(mc, {1000, 600});
+	assert_equal(true, view->years_person().empty() && !years_link_shown(), "Unknown has no years of its own"sv);
 }
 
 static void should_open_a_newly_named_picture_face_on_its_person_page()
@@ -3985,6 +4937,23 @@ void register_faces_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should keep unclear lookalikes out of runs"s, should_keep_unclear_lookalikes_out_of_runs);
 	tests.add("Should name or hide a whole unknown group from its heading"s,
 	          should_name_or_hide_a_whole_unknown_group_from_its_heading);
+	// Issue #258 - an order that doesn't look random
+	tests.add("Should order Unknown faces by date taken within their groups"s,
+	          should_order_unknown_faces_by_date_taken_within_their_groups);
+	// Issue #258 - not a face
+	tests.add("Should list hidden faces and not faces apart, and mark not faces with N"s,
+	          should_list_hidden_faces_and_not_faces_apart_and_mark_not_faces_with_n);
+	// Issue #258 - probably not faces
+	tests.add("Should list Unknown faces like one marked not a face apart as probably not faces"s,
+	          should_list_unknown_faces_like_one_marked_not_a_face_apart_as_probably_not_faces);
+	// Issue #258 - delete from Faces
+	tests.add("Should delete the pictures of the selected faces through the delete path"s,
+	          should_delete_the_pictures_of_the_selected_faces_through_the_delete_path);
+	// Issue #258 - reviewing faces folder by folder
+	tests.add("Should limit Unknown faces to a folder and show all of them again"s,
+	          should_limit_unknown_faces_to_a_folder_and_show_all_of_them_again);
+	tests.add("Should offer a folder's name for the one group of faces that fills it"s,
+	          should_offer_a_folders_name_for_the_one_group_of_faces_that_fills_it);
 	tests.add("Should offer the one face of a picture to the one person it names"s,
 	          should_offer_the_one_face_of_a_picture_to_the_one_person_it_names);
 	tests.add("Should show a clear face as a person's portrait"s, should_show_a_clear_face_as_a_persons_portrait);
@@ -3993,6 +4962,9 @@ void register_faces_tests(view_state& /*state*/, test_registry& tests)
 	          should_mark_where_a_video_shows_the_faces_a_search_found);
 	tests.add("Should distinguish a named face from an offer and a contradicted name"s,
 	          should_distinguish_a_named_face_from_an_offer_and_a_contradicted_name);
+	// Issue #258 - not a face
+	tests.add("Should leave faces marked not a face out of every count of faces"s,
+	          should_leave_faces_marked_not_a_face_out_of_every_count_of_faces);
 	tests.add("Should offer only clear face matches using positive and negative evidence"s,
 	          should_offer_only_clear_face_matches_using_positive_and_negative_evidence);
 	tests.add("Should compare and show different looks without training on suggested faces"s,
@@ -4017,6 +4989,8 @@ void register_faces_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should keep faces in the store by picture"s, should_keep_faces_in_the_store_by_picture);
 	tests.add("Should put away the faces of pictures the index no longer holds"s,
 	          should_put_away_the_faces_of_pictures_the_index_no_longer_holds);
+	tests.add("Should scan for a kind turned on while a pass waits to run"s,
+	          should_scan_for_a_kind_turned_on_while_a_pass_waits_to_run);
 	tests.add("Should read a video's faces from its key frames"s, should_read_a_videos_faces_from_its_key_frames);
 	tests.add("Should tell the window of face scan progress a few times a second"s,
 	          should_tell_the_window_of_face_scan_progress_a_few_times_a_second);
@@ -4029,6 +5003,9 @@ void register_faces_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should restore combined face names from CSV"s, should_restore_combined_face_names_from_csv);
 	tests.add("Should migrate an older face database without losing evidence"s,
 	          should_migrate_an_older_face_database_without_losing_evidence);
+	// Issue #258 - not a face
+	tests.add("Should keep every mark of a version 4 face database and let it mark not faces"s,
+	          should_keep_every_mark_of_a_version_4_face_database_and_let_it_mark_not_faces);
 	tests.add("Should round trip the face book as CSV"s, should_round_trip_the_face_book_as_csv);
 	tests.add("Should refuse invalid face CSV without changing the book"s,
 	          should_refuse_invalid_face_csv_without_changing_the_book);
@@ -4069,6 +5046,7 @@ void register_faces_tests(view_state& /*state*/, test_registry& tests)
 	          should_say_while_the_face_suggestions_are_made_again);
 	tests.add("Should preview face search targets and open the picture in its folder"s,
 	          should_preview_face_search_targets_and_open_the_picture_in_its_folder);
+	tests.add("Should lead a named person's page to their years"s, should_lead_a_named_persons_page_to_their_years);
 	tests.add("Should open a newly named picture face on its person page"s,
 	          should_open_a_newly_named_picture_face_on_its_person_page);
 	tests.add("Should list each person a picture names, each shown by their face region"s,

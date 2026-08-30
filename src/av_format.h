@@ -15,6 +15,7 @@
 
 #include "av_sound.h"
 #include "av_subtitle.h"
+#include "files.h"
 
 struct SwsContext;
 struct AVFormatContext;
@@ -614,7 +615,7 @@ class av_media_info
 public:
 	std::vector<av_stream_info> streams;
 	std::vector<metadata_block> metadata;
-	core::image_ptr cover_art;
+	df::image_ptr cover_art;
 
 	core::cached pixel_format = {};
 	core::cached video_codec = {};
@@ -692,7 +693,7 @@ public:
 
 	int64_t bitrate() const;
 
-	const core::image_ptr& cover_art() const { return _cover_art; }
+	const df::image_ptr& cover_art() const { return _cover_art; }
 
 	// Opens one of the file's subtitle streams beside the playing ones, after init_streams, so the demuxer
 	// reads it rather than skipping it. False when the stream is no subtitle or no decoder will take it.
@@ -739,7 +740,7 @@ private:
 	int64_t _bitrate = 0;
 
 	std::vector<av_stream_info> _streams;
-	core::image_ptr _cover_art;
+	df::image_ptr _cover_art;
 
 	double _start_time = 0;
 	double _end_time = 0;

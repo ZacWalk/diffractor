@@ -520,6 +520,7 @@ bool database::request_rescan_since(const int stored_version) const
 std::vector<int> database_test_seams::metadata_change_versions()
 {
 	std::vector<int> result;
+	result.reserve(metadata_changes.size());
 	for (const auto& change : metadata_changes) result.push_back(change.version);
 	return result;
 }
@@ -789,7 +790,7 @@ platform::file_op_result database::delete_database_files() const
 	// reporting a failed delete would block the reset that doubles as a retry of the open.
 	if (!platform::exists(_db_path))
 	{
-		return {platform::file_op_result_code::OK};
+		return {platform::file_op_result_code::ok};
 	}
 
 	const auto result = platform::delete_file(_db_path);
@@ -1432,7 +1433,7 @@ void database::load_index_values() const
 			std::format("Failed to read the index: {}\n\nPath: {}", core::utf8_cast(sqlite3_errmsg(_db)), _db_path));
 	}
 
-	while (items.read() && !platform::is_closing)
+	while (items.read() && !platform::is_closing())
 	{
 		const auto folder = core::folder_path(items.text(0));
 		const auto name = core::cache(items.text(1));
@@ -1526,7 +1527,7 @@ void database::load_face_records(faces::face_search& faces) const
 	const db_statement items(_db, "select folder, name, properties from item_properties where properties IS NOT NULL"s);
 	if (!items.is_valid()) return;
 
-	while (items.read() && !platform::is_closing)
+	while (items.read() && !platform::is_closing())
 	{
 		const auto properties = items.data(2);
 
@@ -1805,17 +1806,15 @@ void database::web_service_cache(const std::string_view key, const std::string_v
 		"DELETE FROM web_service_cache WHERE rowid IN (SELECT rowid FROM web_service_cache ORDER BY created_date DESC, rowid DESC LIMIT -1 OFFSET 1000);"s);
 }
 
-item_import_set database::load_item_imports() const
+// The import history, read and added to by the index's own connection and by one of its own for an import without the
+// index (import_history): every row, false where the query cannot be made; and rows added in the transaction the caller
+// holds, answering how many were.
+static bool read_item_imports(sqlite3* db, item_import_set& results)
 {
-	core::assert_true(is_db_thread());
+	const db_statement items(db, "select name, modified, size, imported from item_imports"s);
+	if (!items.is_valid()) return false;
 
-	item_import_set results;
-
-	if (!is_open()) return results;
-
-	const db_statement items(_db, "select name, modified, size, imported from item_imports"s);
-
-	while (items.read() && !platform::is_closing)
+	while (items.read() && !platform::is_closing())
 	{
 		item_import i;
 		i.name = core::cache(items.text(0));
@@ -1826,6 +1825,34 @@ item_import_set database::load_item_imports() const
 		results.emplace(i);
 	}
 
+	return true;
+}
+
+static size_t insert_item_imports(sqlite3* db, const item_import_set& imports)
+{
+	const auto before = sqlite3_total_changes(db);
+	const db_statement insert_properties(
+		db, "insert or replace into item_imports (name, modified, size, imported) values (?, ?, ?, ?)"s);
+
+	for (const auto& i : imports)
+	{
+		insert_properties.bind(1, i.name);
+		insert_properties.bind(2, i.modified.to_int64());
+		insert_properties.bind(3, i.size.to_int64());
+		insert_properties.bind(4, i.imported.to_int64());
+		insert_properties.exec();
+		insert_properties.reset();
+	}
+
+	return static_cast<size_t>(sqlite3_total_changes(db) - before);
+}
+
+item_import_set database::load_item_imports() const
+{
+	core::assert_true(is_db_thread());
+
+	item_import_set results;
+	if (is_open()) read_item_imports(_db, results);
 	return results;
 }
 
@@ -1836,18 +1863,76 @@ void database::writes_item_imports(const item_import_set& writes) const
 	if (!is_open()) return;
 
 	transaction t(_db);
-	const db_statement insert_properties(
-		_db, "insert or replace into item_imports (name, modified, size, imported) values (?, ?, ?, ?)"s);
+	insert_item_imports(_db, writes);
+}
 
-	for (const auto& i : writes)
+// A scheduled import is in no hurry: it waits this long for whoever is writing - the window's index, or another
+// import - before it gives up.
+constexpr int import_history_busy_ms = 10'000;
+
+import_history::~import_history()
+{
+	close();
+}
+
+std::string import_history::last_error() const
+{
+	return _db == nullptr ? "the database is not open"s : std::string(core::utf8_cast(sqlite3_errmsg(_db)));
+}
+
+std::string import_history::open(const core::file_path path)
+{
+	close();
+	sqlite3_initialize();
+
+	// A profile no window has used yet has no folder for its cache.
+	(void)platform::create_folder(path.folder());
+
+	if (sqlite3_open(std::bit_cast<const char*>(path.str().c_str()), &_db) != SQLITE_OK)
 	{
-		insert_properties.bind(1, i.name);
-		insert_properties.bind(2, i.modified.to_int64());
-		insert_properties.bind(3, i.size.to_int64());
-		insert_properties.bind(4, i.imported.to_int64());
-		insert_properties.exec();
-		insert_properties.reset();
+		const auto why = last_error();
+		close();
+		return why;
 	}
+
+	sqlite3_busy_timeout(_db, import_history_busy_ms);
+
+	// Where the history is the first thing the file holds, it is made with the index's tables, as the window makes it.
+	if (db_exec(_db, load_create_sql()) != SQLITE_OK)
+	{
+		const auto why = last_error();
+		close();
+		return why;
+	}
+
+	return {};
+}
+
+void import_history::close()
+{
+	if (_db == nullptr) return;
+	sqlite3_close_v2(_db);
+	_db = nullptr;
+}
+
+std::string import_history::load(item_import_set& imports) const
+{
+	if (_db == nullptr || !read_item_imports(_db, imports)) return last_error();
+	return {};
+}
+
+std::string import_history::add(const item_import_set& imports) const
+{
+	if (imports.empty()) return {};
+	if (_db == nullptr) return last_error();
+
+	transaction t(_db);
+	if (!t.acquired()) return last_error();
+
+	// What was added stays added, though another row could not be.
+	const auto why = insert_item_imports(_db, imports) == imports.size() ? std::string{} : last_error();
+	if (!t.commit()) return "the history could not be committed"s;
+	return why;
 }
 
 bool database::is_db_thread() const
@@ -1894,7 +1979,7 @@ void database::load_thumbnails(const index_state& index, const thumbnail_request
 
 	for (const auto& request : requests)
 	{
-		if (platform::is_closing) break;
+		if (platform::is_closing()) break;
 
 		// Every file asked about is answered, found or not: the answer is what releases a scan held back for
 		// it. So a read that fails answers that nothing was found, and a folder that fails cannot stop the
@@ -1910,7 +1995,7 @@ void database::load_thumbnails(const index_state& index, const thumbnail_request
 
 					if (is_valid(loaded.thumb) || is_valid(loaded.cover_art))
 					{
-						cover_art_loaded |= core::is_valid(loaded.cover_art);
+						cover_art_loaded |= df::is_valid(loaded.cover_art);
 						results.emplace_back(request.lifetime, request.path, std::move(loaded.thumb),
 						                     std::move(loaded.cover_art), loaded.last_indexed, request.generation);
 						return false;
@@ -1930,7 +2015,7 @@ void database::load_thumbnails(const index_state& index, const thumbnail_request
 			else
 			{
 				auto loaded = load_thumbnail(request.path);
-				cover_art_loaded |= core::is_valid(loaded.cover_art);
+				cover_art_loaded |= df::is_valid(loaded.cover_art);
 				results.emplace_back(request.lifetime, request.path, std::move(loaded.thumb),
 				                     std::move(loaded.cover_art), loaded.last_indexed, request.generation);
 			}
@@ -1959,7 +2044,7 @@ void database::perform_writes()
 
 	// Dequeued even with nothing to write to. These carry encoded thumbnails, so leaving them to
 	// pile up while the index scans would spend memory on writes that can never be made.
-	perform_writes(_state.db_writes().dequeue_all());
+	perform_writes(_state.db_writes().take_all());
 
 	// The face book's changes, in the order they were made, to the face database's own file.
 	for (const auto& write : _state.faces().take_book_writes()) write_faces(write);
@@ -2267,7 +2352,7 @@ void database::maintenance(const bool is_reset)
 		// Writes queued against the old database carry the scan timestamps the rebuild is
 		// about to invalidate. Flushing them would let a rebuild interrupted by shutdown
 		// leave those files looking scanned on the next launch.
-		_state.db_writes().dequeue_all();
+		_state.db_writes().take_all();
 
 		open();
 	}

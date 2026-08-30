@@ -121,7 +121,8 @@ struct edit_histogram
 };
 
 // Red, green and blue from 0 to 1 of about `most` of a packed or sixteen-bit picture's pixels, spread over all of it
-// and leaving out any wholly transparent: what the histogram counts, graded again as the colour changes.
+// and leaving out any wholly transparent, a byte's channel read as somewhere within the step it was rounded to: what
+// the histogram counts, graded again as the colour changes.
 std::vector<std::array<float, 3>> edit_histogram_samples(const core::const_surface_ptr& surface, int most = 16384);
 // The samples counted as `grade` - the colour the preview is drawn with - leaves them, or as they are without one.
 edit_histogram count_edit_histogram(std::span<const std::array<float, 3>> samples,
@@ -205,17 +206,17 @@ public:
 	// How a copy of a video or a sound file is written.
 	std::shared_ptr<ui::check_control> _index_first_check;
 	std::shared_ptr<ui::check_control> _repair_check;
-	std::shared_ptr<ui::slider_control> _jpeg_quality_slider;
-	std::shared_ptr<ui::slider_control> _webp_quality_slider;
+	std::shared_ptr<ui::slider_row> _jpeg_quality_slider;
+	std::shared_ptr<ui::slider_row> _webp_quality_slider;
 	std::shared_ptr<ui::check_control> _webp_lossless_check;
-	std::shared_ptr<ui::slider_control> _jxl_quality_slider;
+	std::shared_ptr<ui::slider_row> _jxl_quality_slider;
 	std::shared_ptr<ui::check_control> _jxl_lossless_check;
-	std::shared_ptr<ui::slider_control> _avif_quality_slider;
+	std::shared_ptr<ui::slider_row> _avif_quality_slider;
 	std::shared_ptr<ui::check_control> _avif_lossless_check;
 
 	edit_view_controls(view_state& s, edit_view_state& es) : view_controls_host(s), _edit_state(es)
 	{
-		_scroller._scroll_child_controls = true;
+		_scroller.scroll_child_controls = true;
 	}
 
 	void layout_controls(render::measure_context& mc) override;

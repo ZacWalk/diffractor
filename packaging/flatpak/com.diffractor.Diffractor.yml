@@ -1,0 +1,107 @@
+# Diffractor as a Flatpak, built from the checkouts that sit beside this repository - diffractor, libdesktop, libfiles,
+# lib64 and libmug - as Diffractor's CMake builds them, rather than from the pins in cmake/Diffractor*.cmake.
+# packaging/flatpak/README.md has the commands.
+app-id: com.diffractor.Diffractor
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: diffractor
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  # Map tiles, spelling dictionaries and crash reports. This build has no update check of its own.
+  - --share=network
+  # An organizer works on the user's whole collection, wherever it is, removable drives among it, and deletes to the
+  # host's Trash (~/.local/share/Trash), which libdesktop reaches from inside the sandbox.
+  - --filesystem=host
+  # Phones and cameras that speak MTP, over USB.
+  - --device=all
+
+modules:
+  # libmtp reads phones and cameras through the runtime's libusb. MTPZ, Zune's extension, would need libgcrypt, and the
+  # udev rules and probe have no use inside a sandbox. The mtp-detect and mtp-files tools stay, for a tester to run with
+  # --command.
+  - name: libmtp
+    config-opts:
+      - --disable-static
+      - --disable-mtpz
+      - --disable-doxygen
+      - --with-udev=/app/lib/udev
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - /lib/udev
+      - '*.la'
+    sources:
+      - type: archive
+        url: https://github.com/libmtp/libmtp/releases/download/v1.1.23/libmtp-1.1.23.tar.gz
+        sha256: 74a2b6e8cb4a0304e95b995496ea3ac644c29371649b892b856e22f12a0bdeed
+
+  # The five checkouts are laid out as siblings, where Diffractor's CMake finds libdesktop, libfiles, lib64 and libmug
+  # and builds them rather than their pins; the build runs in diffractor. Paths are relative to this file, so the same
+  # manifest builds the main checkouts and a set of worktrees. CMake fetches the pinned third-party archives, which is
+  # why this module may use the network.
+  - name: diffractor
+    buildsystem: cmake-ninja
+    builddir: true
+    subdir: diffractor
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+    build-options:
+      build-args:
+        - --share=network
+    sources:
+      # Only what the build reads. The rest of the checkout is build output and packages - gigabytes of it in a checkout
+      # that builds on Windows - and exe/test* is the test fixtures, around 100 MB.
+      - type: file
+        path: ../../CMakeLists.txt
+        dest: diffractor
+      - type: file
+        path: ../../LICENSE
+        dest: diffractor
+      - type: dir
+        path: ../../cmake
+        dest: diffractor/cmake
+      - type: dir
+        path: ../../src
+        dest: diffractor/src
+      - type: dir
+        path: ../../licences
+        dest: diffractor/licences
+      - type: dir
+        path: ../../packaging
+        dest: diffractor/packaging
+      - type: dir
+        path: ../../exe/languages
+        dest: diffractor/exe/languages
+      - type: dir
+        path: ../../exe/dictionaries
+        dest: diffractor/exe/dictionaries
+      - type: file
+        path: ../../exe/location-countries.txt
+        dest: diffractor/exe
+      - type: file
+        path: ../../exe/location-places.txt
+        dest: diffractor/exe
+      - type: file
+        path: ../../exe/location-states.txt
+        dest: diffractor/exe
+      - type: dir
+        path: ../../../libdesktop
+        dest: libdesktop
+        skip: [.git, build, tmp]
+      - type: dir
+        path: ../../../libfiles
+        dest: libfiles
+        skip: [.git, build, tmp]
+      - type: dir
+        path: ../../../lib64
+        dest: lib64
+        skip: [.git, .vs, bin, build, intermediate, tmp]
+      - type: dir
+        path: ../../../libmug
+        dest: libmug
+        skip: [.git, build, tmp]

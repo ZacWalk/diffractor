@@ -30,3 +30,9 @@ void tag_set::remove(const tag_set& other)
 	const core::hash_set<std::string_view, core::ihash, core::ieq> unique(other._tags.cbegin(), other._tags.cend());
 	std::erase_if(_tags, [&unique](const std::string_view tag) { return unique.contains(tag); });
 }
+
+bool same_tag(const std::string_view a, const std::string_view b)
+{
+	if (core::is_ascii(a) && core::is_ascii(b)) return core::icmp(a, b) == 0;
+	return core::icmp(platform::normalize_nfc(a), platform::normalize_nfc(b)) == 0;
+}

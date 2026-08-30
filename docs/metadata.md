@@ -125,9 +125,13 @@ are never rewritten, and a native field the edit does not set is left as it is. 
 when a field it holds is written, and is written as UTF-8. libfiles'
 [How it writes](https://github.com/ZacWalk/libfiles/blob/main/docs/design.md#how-it-writes) gives each
 format's fields and where they go. A tag edit on a packet without `dc:subject` starts from the tags the
-item shows, legacy keywords included. A conversion writes the source's packet - or, for a file libfiles
-cannot update, such as a camera raw without a sidecar, the packet its scan finds - and fills what the
-packet lacks from what the item shows, since the new format may have no place for the source's IPTC.
+item shows, legacy keywords included. A coordinate taken out - as undoing a place written takes it out -
+goes from the packet and from EXIF's GPS directory together, so the file's own cannot outlast it. A
+conversion writes the source's packet - or, for a file libfiles cannot update, such as a camera raw
+without a sidecar, the packet its scan finds - and fills what the packet lacks from what the item shows,
+since the new format may have no place for the source's IPTC.
+A packet libfiles rejects whole, or one in which it cannot read or make what the edit touches, is never
+written ([File I/O](file-io.md#failure-and-recovery)).
 
 ## Audio And Video Metadata
 
@@ -234,8 +238,8 @@ the projection. A valid embedded declaration - read from HEIF, AVIF and JPEG XL 
 included - wins; otherwise a sidecar's is read on its own, never joined to an incomplete embedded one.
 These values feed [zoom.md](zoom.md#panorama) and are never written back.
 
-`@panorama` and `@pano` search the declared projection and canonicalize to one term. `@wide` asks the
-shape instead: anything shown at least twice as wide as it is tall, declared or not.
+`@panorama`, or `@pano`, which canonicalizes to it, searches the declared projection; `@wide` asks the shape
+instead ([design](design.md#navigation-and-search)).
 
 ## Where this lives
 
@@ -251,7 +255,7 @@ shape instead: anything shown at least twice as wide as it is tall, declared or 
   with `list_iptc`.
 - [model_dates.h](../src/model_dates.h): date sources, their ranking (`date_sources`), and the date pack.
 - libdesktop's [win/platform.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/win/platform.cpp)
-  and [linux/platform.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/linux/platform.cpp):
+  and [posix/platform.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/posix/platform.cpp):
   date-sensitive conversion between UTC and local wall time.
 - [files.cpp](../src/files.cpp)'s `scan_media_file` and `file_scan_result::parse_media_properties`: an
   audio or video file as libfiles' media scan reads it, in Diffractor's own terms; and

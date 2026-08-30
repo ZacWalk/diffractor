@@ -285,10 +285,46 @@ std::vector<location_suggestion> suggest_locations(std::vector<unplaced_item> it
 
 		item.gap_s = gap / per_second;
 		if (result.empty() || !(result.back().located.path == nearest->path)) result.push_back({*nearest, {}});
-		result.back().items.push_back(std::move(item));
+		result.back().items.push_back(item);
 	}
 
 	return result;
+}
+
+std::vector<location_suggestion> suggest_nearby_places(const std::vector<nearby_item>& given,
+                                                       std::vector<dated_location> located,
+                                                       const core::unique_paths& placed, const int64_t max_gap_s)
+{
+	if (!placed.empty()) std::erase_if(located, [&placed](const dated_location& l) { return placed.contains(l.path); });
+
+	const auto collection_located = located.size();
+	std::vector<unplaced_item> unplaced;
+
+	for (const auto& item : given)
+	{
+		if (!item.created.is_valid()) continue;
+
+		if (item.coordinate.is_valid())
+		{
+			if (!placed.contains(item.path)) located.push_back({item.created, item.coordinate, item.path});
+		}
+		else if (item.can_place)
+		{
+			unplaced.push_back({item.path, item.created});
+		}
+	}
+
+	if (located.size() != collection_located)
+	{
+		// A given item the collection holds is among the located already, and lends its place once.
+		std::ranges::sort(located, [](const dated_location& l, const dated_location& r)
+		{ return l.created != r.created ? l.created < r.created : l.path < r.path; });
+		const auto twice = std::ranges::unique(located, [](const dated_location& l, const dated_location& r)
+		{ return l.created == r.created && l.path == r.path; });
+		located.erase(twice.begin(), twice.end());
+	}
+
+	return suggest_locations(std::move(unplaced), located, max_gap_s);
 }
 
 void index_state::update_summary(const uint64_t generation)
@@ -335,7 +371,7 @@ void index_state::update_summary(const uint64_t generation)
 		{
 			for (const auto& file : ifn.second->files)
 			{
-				if (platform::is_closing) return;
+				if (platform::is_closing()) return;
 				if (generation != 0 && --files_until_currency_check == 0)
 				{
 					files_until_currency_check = 256;
@@ -369,12 +405,12 @@ void index_state::update_summary(const uint64_t generation)
 
 					for (const auto& tag : companion_tags)
 					{
-						if (platform::is_closing) return;
+						if (platform::is_closing()) return;
 						for (const auto& companion : companion_tags)
 						{
 							if ((++tag_companion_work & 255u) == 0)
 							{
-								if (platform::is_closing) return;
+								if (platform::is_closing()) return;
 								if (generation != 0)
 								{
 									core::shared_lock lock(_summary_rw);
@@ -517,14 +553,16 @@ void index_state::update_summary(const uint64_t generation)
 	// are. Seeded once at startup, they were lost from the first rebuild on.
 	at_words.add_to(distinct_words);
 
-	// docs/faces.md#8-searching: `@face` is offered while face search has found a face in a picture.
+	// docs/faces.md#8-searching: `@face` is offered while face search has found a face in a picture - one the user has
+	// not said is not a face.
 	if (const auto store = faces::active_store())
 	{
+		const auto overview = faces::active_overview();
 		auto pictures = 0;
 		for (uint32_t r = 0; r < store->run_count(); ++r)
 		{
 			const auto& run = store->run(r);
-			if (run.is_current() && run.count > 0) ++pictures;
+			if (run.is_current() && faces::holds_faces(*store, overview.get(), run)) ++pictures;
 		}
 		if (pictures > 0) distinct_words[core::cache("@face"sv)] += pictures;
 	}
@@ -801,20 +839,23 @@ std::vector<core::cached> index_state::distinct_genres() const
 	           : std::vector<core::cached>{};
 }
 
-static core::count_and_size sum_items(const df::index_folder_info_const_ptr& folder)
+static core::count_and_size sum_items(const df::index_folder_info_const_ptr& folder, const bool with_subfolders = true)
 {
 	core::count_and_size result;
 
-	// folders_snapshot() returns a temporary shared_ptr; dereferencing it into the range-for only
-	// extends the pointee's lifetime through the initializer, not the loop body, so the snapshot is
-	// bound to a name here to keep the vector alive for the whole loop. A concurrent replace_child()
-	// dropping the last other reference mid-loop would otherwise free it out from under the recursion -
-	// the observed crash (null index_folder_item read in folders_snapshot -> _Lock_and_load).
-	const auto folders_snapshot = folder->folders_snapshot();
-
-	for (const auto& sub_folder : *folders_snapshot)
+	if (with_subfolders)
 	{
-		result += sum_items(sub_folder);
+		// folders_snapshot() returns a temporary shared_ptr; dereferencing it into the range-for only
+		// extends the pointee's lifetime through the initializer, not the loop body, so the snapshot is
+		// bound to a name here to keep the vector alive for the whole loop. A concurrent replace_child()
+		// dropping the last other reference mid-loop would otherwise free it out from under the recursion -
+		// the observed crash (null index_folder_item read in folders_snapshot -> _Lock_and_load).
+		const auto folders_snapshot = folder->folders_snapshot();
+
+		for (const auto& sub_folder : *folders_snapshot)
+		{
+			result += sum_items(sub_folder);
+		}
 	}
 
 	for (const auto& file : folder->files)
@@ -829,10 +870,12 @@ static core::count_and_size sum_items(const df::index_folder_info_const_ptr& fol
 std::vector<index_state::folder_total> index_state::includes_with_totals() const
 {
 	core::unique_folders includes;
+	core::unique_folders without_subfolders;
 
 	{
 		core::shared_lock lock(_summary_rw);
 		includes = _summary._roots.folders;
+		without_subfolders = _summary._roots_without_subfolders;
 	}
 
 	std::vector<folder_total> results;
@@ -846,7 +889,8 @@ std::vector<index_state::folder_total> index_state::includes_with_totals() const
 
 		if (existing_folder)
 		{
-			const auto sum_result = sum_items(existing_folder);
+			// A root taken without its subfolders holds its own files alone.
+			const auto sum_result = sum_items(existing_folder, !without_subfolders.contains(f));
 			size = sum_result.size;
 			count = sum_result.count;
 		}

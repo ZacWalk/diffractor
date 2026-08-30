@@ -1,12 +1,13 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Crash-loop protection. Records which media files were open when the process faulted so
-// the next launch does not scan them again, and keeps that list bounded, attributed and recoverable.
+// Purpose: Crash-loop protection. Records which media files were open when the process faulted - by the process
+// itself, or where its crash is reported by the next start, from the report it left - so the next launch does not
+// scan them again, and keeps that list bounded, attributed and recoverable.
 
 #pragma once
 
@@ -17,6 +18,8 @@ class crash_files_db
 		core::file_path path;
 		std::string_view context;
 		uint32_t thread_id = 0;
+		// The piece of the crash report's work that stands for this file, ended with it.
+		platform::crash_work_id work = 0;
 	};
 
 	using open_file_id = uint64_t;
@@ -30,6 +33,9 @@ class crash_files_db
 
 	core::file_path _crash_files_path;
 	std::string _release_tag;
+	// Whether the files open are also kept where a crash report reads them, for a process whose crash is reported
+	// by the next start rather than in process: only the process's own list does, which is not a test's.
+	bool _publish_open_files = false;
 
 	path_set _crash_files;
 	size_t _lines_on_disk = 0;
@@ -62,17 +68,26 @@ class crash_files_db
 	}
 
 public:
+	// A file a run that has ended had open when it crashed, as the report it left names it, and the thread that had it.
+	struct reported_open_file
+	{
+		core::file_path path;
+		uint32_t thread_id = 0;
+	};
+
 	// Deliberately the release line and not the build or the point release. The build number changes
 	// on every compile, so tagging with it retried every recorded file after almost any update and
 	// handed the user the same crash again. Retrying once per release line is where a decoder fix
-	// actually reaches them, and costs at most one repeat crash per file.
+	// actually reaches them, and costs at most one repeat crash per file. 1.27.4 and 127.4 are one line,
+	// tagged 127 as lists written by the two-part builds are.
 	static std::string release_tag(const std::string_view app_version)
 	{
-		return core::to_string(core::version(app_version).major);
+		return core::to_string(df::app_version(app_version).line());
 	}
 
-	crash_files_db(const core::file_path path, const std::string_view release_tag) :
-		_crash_files_path(path), _release_tag(release_tag)
+	crash_files_db(const core::file_path path, const std::string_view release_tag,
+	               const bool publish_open_files = false) :
+		_crash_files_path(path), _release_tag(release_tag), _publish_open_files(publish_open_files)
 	{
 		try
 		{
@@ -98,16 +113,26 @@ public:
 
 	open_file_id add_open(const core::file_path path, const std::string_view context)
 	{
+		// Where a crash report reads it, for a fatal signal cannot ask this list, whose lock the faulting thread may
+		// hold. Made before the lock: nothing here may wait on it.
+		const auto work = _publish_open_files && platform::crash_reporting()
+		                      ? platform::add_crash_work(std::format("{}\t{}", context, path.str()))
+		                      : 0;
+
 		core::exclusive_lock lock(_mtx);
 		const auto id = _next_open_file_id++;
-		_open_files[id] = {path, context, core::current_thread_id()};
+		_open_files[id] = {path, context, core::current_thread_id(), work};
 		return id;
 	}
 
 	void remove_open(const open_file_id id)
 	{
 		core::exclusive_lock lock(_mtx);
-		_open_files.erase(id);
+		const auto found = _open_files.find(id);
+		if (found == _open_files.end()) return;
+
+		platform::remove_crash_work(found->second.work);
+		_open_files.erase(found);
 	}
 
 	// The following two readers run from the crash / application-recovery handler
@@ -187,6 +212,51 @@ public:
 			                                    open.thread_id == faulting_thread ? " (faulting thread)" : ""));
 		}
 	}
+
+	// Records what a run that has ended had open when it crashed, as the report it left names it: the files the
+	// thread that faulted had open, or every one where it had none, as flush_open_files chooses. Unlike it this runs
+	// in a process that goes on, so what it records is skipped from now on by this run as well as the next, and it
+	// belongs before any work starts, which is what reads the list. Answers how many files it recorded.
+	size_t record_reported(const std::vector<reported_open_file>& files, const uint32_t faulting_thread)
+	{
+		if (is_full()) return 0;
+
+		const auto attributed = std::ranges::any_of(files, [faulting_thread](const auto& i)
+		{ return i.thread_id == faulting_thread; });
+
+		auto room = max_entries - _lines_on_disk;
+		std::string appended;
+		size_t recorded = 0;
+
+		for (const auto& [path, thread_id] : files)
+		{
+			if (room == 0) break;
+			if (attributed && thread_id != faulting_thread) continue;
+			if (path.is_empty() || _crash_files.contains(path)) continue;
+
+			core::log(__FUNCTION__, std::format("Add file type to crash list {}", path.extension()));
+			appended += std::format("{}\t{}\n", _release_tag, path.str());
+			_crash_files.emplace(path);
+			--room;
+			++recorded;
+		}
+
+		if (appended.empty()) return 0;
+
+		// Appended, as flush_open_files does, so that a second crash cannot truncate away what earlier ones earned.
+		std::ofstream file(platform::to_stream_path(_crash_files_path), std::ios_base::app);
+		file << appended;
+
+		// Skipped by this run all the same, but not on the disk for the next, which is stated.
+		if (!file)
+		{
+			core::log(__FUNCTION__, std::format("could not write {}", _crash_files_path.str()));
+			return recorded;
+		}
+
+		_lines_on_disk += recorded;
+		return recorded;
+	}
 };
 
 struct record_open_path
@@ -204,7 +274,7 @@ struct record_open_path
 };
 
 // Constructed on first use rather than as a global: the constructor resolves known folders and reads
-// a file, and before WinMain a throw there would end the process with no log and no message box.
+// a file, and before main a throw there would end the process with no log and no message box.
 crash_files_db& crash_files();
 
 // Called from the crash handler and the shutdown path.

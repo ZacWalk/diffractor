@@ -6,9 +6,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: Search query parsing and matching. Parses search expressions into terms,
-// handles property filters, date ranges, location queries, duplicate and related-item
-// matching, and the scope-aware autocompletion classifier. The text predicates, the date keys and the way
-// term answers combine are shared with the search index (model_search_index.h), so the two cannot disagree.
+// handles property filters, date ranges and the occasions date terms name, folders left out, location queries,
+// duplicate and related-item matching, and the scope-aware autocompletion classifier. The text predicates, the date
+// keys and the way term answers combine are shared with the search index (model_search_index.h), so the two cannot
+// disagree.
 
 #pragma once
 #include "model_property.h"
@@ -52,6 +53,7 @@ namespace df
 		related_time,
 		related_location,
 		related_film,
+		related_on_this_day,
 	};
 
 	// `similar` carries the duplicate axis because it already means "a possible copy" everywhere else.
@@ -63,6 +65,7 @@ namespace df
 		case related_axis::album: return search_result_type::related_album;
 		case related_axis::series: return search_result_type::related_series;
 		case related_axis::time: return search_result_type::related_time;
+		case related_axis::on_this_day: return search_result_type::related_on_this_day;
 		case related_axis::location: return search_result_type::related_location;
 		default: return search_result_type::similar;
 		}
@@ -76,6 +79,7 @@ namespace df
 		case search_result_type::related_album: return related_axis::album;
 		case search_result_type::related_series: return related_axis::series;
 		case search_result_type::related_time: return related_axis::time;
+		case search_result_type::related_on_this_day: return related_axis::on_this_day;
 		case search_result_type::related_location: return related_axis::location;
 		default: return related_axis::duplicate;
 		}
@@ -111,6 +115,9 @@ namespace df
 		// with a face resembling the one the term spells, in text. Both answer from face search's store.
 		face_found,
 		face,
+		// docs/design.md#navigation-and-search: a folder a minus leaves out - `-C:\photos\2020` what that folder holds,
+		// `-C:\photos\2020\**` everything under it too - held in folder_val, and written as its path in text.
+		folder,
 	};
 
 	// A kind of item a `@` word asks for, read from its file type or its record and never stored as itself:
@@ -520,6 +527,22 @@ namespace df
 		original
 	};
 
+	// docs/design.md#navigation-and-search: a time of year people remember by, which a date term names instead of a
+	// date - `original:christmas` - and finds in every year.
+	enum class occasion_type : uint8_t
+	{
+		none,
+		// 24 to 26 December.
+		christmas,
+		// 24 December.
+		christmas_eve,
+		// 31 December and 1 January.
+		new_year,
+		// Good Friday to Easter Monday, by the Western date or by the Orthodox one.
+		easter,
+		orthodox_easter,
+	};
+
 	struct date_parts
 	{
 		int age = 0;
@@ -528,6 +551,8 @@ namespace df
 		int day = 0;
 
 		date_parts_prop target = date_parts_prop::any;
+		// Set, the term finds the occasion's days rather than a date.
+		occasion_type occasion = occasion_type::none;
 
 		date_parts() noexcept = default;
 		date_parts(const date_parts&) noexcept = default;
@@ -542,7 +567,10 @@ namespace df
 
 		friend auto operator<=>(const date_parts&, const date_parts&) = default;
 
-		bool is_empty() const { return age == 0 && year == 0 && month == 0 && day == 0; }
+		bool is_empty() const
+		{
+			return age == 0 && year == 0 && month == 0 && day == 0 && occasion == occasion_type::none;
+		}
 	};
 
 	// NFC form of a term's text, computed once at construction so matching never re-normalises the
@@ -576,6 +604,7 @@ namespace df
 		core::xy16 xy_val = {0, 0};
 		file_group_ref fg_val = nullptr;
 		date_parts date_val;
+		core::item_selector folder_val;
 
 		search_term() noexcept = default;
 		search_term(const search_term&) = default;
@@ -666,6 +695,16 @@ namespace df
 		{
 		}
 
+		// docs/design.md#navigation-and-search: the items a folder holds, as its selector names them; behind a minus,
+		// the folder left out.
+		static search_term in_folder(const core::item_selector& folder, const search_term_modifier& mods)
+		{
+			search_term result(search_term_type::folder, mods);
+			result.text = folder.str();
+			result.folder_val = folder;
+			return result;
+		}
+
 		bool is_empty() const { return type == search_term_type::empty; }
 
 		bool no_modifiers() const { return modifiers.is_defaults(); }
@@ -753,11 +792,16 @@ namespace df
 	// address box and by folder completion, which would otherwise disagree about the same path.
 	std::string quote_path_term(std::string_view path);
 
-	// Returns true when folder_name is on a drive whose volume label matches the
-	// term text (case-insensitive, wildcards supported). drive_labels maps an
-	// upper-case drive letter to its current volume label.
-	bool match_volume_label(std::string_view folder_name, const core::hash_map<char, core::cached>& drive_labels,
-	                        const search_term& term);
+	// The volume label of each drive that has one, with the drive's path - C:\ on Windows, a mount point such as
+	// /media/zac/Backup on Linux - which is how a folder finds the drive it is on. The innermost drive comes first, so
+	// a mount inside another decides for the folders in it.
+	using drive_labels_t = std::vector<std::pair<std::string, core::cached>>;
+	drive_labels_t labelled_drives(const platform::drives& drives);
+
+	// Returns true when folder_name is on a drive whose volume label matches the term text (case-insensitive,
+	// wildcards supported). The drive a folder is on is the one whose path holds it, with a path's case read as the
+	// platform reads it.
+	bool match_volume_label(std::string_view folder_name, const drive_labels_t& drive_labels, const search_term& term);
 
 	// docs/locations.md#location-search: merges the tokens that follow a location scope into its term when they
 	// are recognisably part of the place - a country code, a distance, or comma-bound text.
@@ -820,12 +864,22 @@ namespace df
 		void load(const item_element_ptr& i);
 	};
 
+	// Issue #178: a scope typed before a colon that the search does not know, and the word it looked for instead.
+	struct unknown_scope
+	{
+		std::string scope;
+		std::string term;
+
+		friend bool operator==(const unknown_scope&, const unknown_scope&) = default;
+	};
+
 	class search_t
 	{
 		std::vector<core::item_selector> _selectors;
 		std::vector<search_term> _terms;
 		related_info _related;
 		std::string _raw;
+		std::vector<unknown_scope> _unknown_scopes;
 
 	public:
 		search_t() noexcept = default;
@@ -1036,6 +1090,15 @@ namespace df
 			return *this;
 		}
 
+		// docs/design.md#navigation-and-search: leaves out what a folder holds - and with a recursive selector,
+		// everything under it - as a minus before its path does.
+		search_t& without_folder(const core::item_selector& folder)
+		{
+			_terms.emplace_back(search_term::in_folder(folder, search_term_modifier(false)));
+			_raw.clear();
+			return *this;
+		}
+
 		bool has_date() const
 		{
 			return std::ranges::find_if(_terms, [](auto&& v) { return v.is_date(); }) != _terms.end();
@@ -1179,6 +1242,20 @@ namespace df
 			d.month = m;
 			d.day = dd;
 			_terms.emplace_back(search_term_type::date, d, search_term_modifier(true));
+			_raw.clear();
+			return *this;
+		}
+
+		// docs/design.md#navigation-and-search: the items dated on an occasion's days in any year, the occasion
+		// spelled - when a spelling is given - as it was typed. Only a date scope names an occasion, so one asked of
+		// any date is asked of the original one.
+		search_t& occasion(const occasion_type o, const date_parts_prop target = date_parts_prop::original,
+		                   const std::string_view spelled = {})
+		{
+			date_parts d;
+			d.target = target == date_parts_prop::any ? date_parts_prop::original : target;
+			d.occasion = o;
+			_terms.emplace_back(search_term_type::date, d, search_term_modifier(true)).text = spelled;
 			_raw.clear();
 			return *this;
 		}
@@ -1391,6 +1468,10 @@ namespace df
 
 		void raw_text(const std::string_view raw) { _raw = raw; };
 		const std::string& raw_text() const { return _raw; };
+
+		// Issue #178: the scopes parsing did not know, in the order typed, each with the word looked for in its
+		// place. They describe the text the search was read from, so they are not part of its identity.
+		const std::vector<unknown_scope>& unknown_scopes() const { return _unknown_scopes; }
 
 		std::string text() const;
 		std::string format_terms() const;
@@ -1609,7 +1690,7 @@ namespace df
 		const search_presence_mask _required_presence;
 		const uint32_t _now_days = 0;
 		const location_cache* _locations = nullptr;
-		core::hash_map<char, core::cached> _drive_labels;
+		drive_labels_t _drive_labels;
 
 		struct resolved_place
 		{
@@ -1639,11 +1720,25 @@ namespace df
 		std::shared_ptr<const faces::overview> _face_people;
 		std::shared_ptr<const faces::roster> _face_roster;
 
+		// docs/design.md#navigation-and-search: the copy sets each folder a duplicates: term names holds a member of and
+		// has a member outside, as the index answered them before the search began; by the term's folder.
+		core::hash_map<std::string, core::hash_set<uint32_t>, core::ihash, core::ieq> _copy_groups;
+
 		attributed_location attributed(gps_coordinate coord) const;
 		// The names face search gives the picture's faces, or null where it gives none.
 		std::span<const faces::picture_person> face_people_of(core::cached folder_name, core::cached name) const;
 		core::cached matching_person(core::cached folder, core::cached file, const prop::item_metadata* md,
 		                             const search_term& term) const;
+
+		// docs/design.md#related-items: On this day for the item a related search started at - its capture day and
+		// month, matched as the search the panel's On this day link opens, so what Options leaves out of one is left
+		// out of the other. Null where the search is not related or that item has no capture date.
+		struct on_this_day_relation;
+		std::shared_ptr<const on_this_day_relation> _on_this_day;
+
+		void relate_on_this_day();
+		std::optional<related_match> on_this_day_match(core::file_path path, const index_file_item& file,
+		                                               const prop::item_metadata* md) const;
 
 	public:
 		search_matcher(const search_t& s, const uint32_t now_days = core::utc_now().to_days(),
@@ -1654,25 +1749,30 @@ namespace df
 		{
 			if (s.has_volume_term())
 			{
-				// Resolve current drive letters to volume labels once so a volume:
-				// term can match items by the label of the drive they live on.
-				for (const auto& d : platform::scan_drives())
-				{
-					if (!d.name.empty() && !core::is_empty(d.vol_name))
-					{
-						_drive_labels[static_cast<char>(core::to_upper(static_cast<unsigned char>(d.name[0])))] =
-							core::cache(d.vol_name);
-					}
-				}
+				// Resolve the current drives to volume labels once so a volume: term can match items by the
+				// label of the drive they live on.
+				_drive_labels = labelled_drives(platform::scan_drives());
 			}
 
 			if (locations && s.has_named_location())
 			{
 				resolve_location_centres();
 			}
+
+			if (has_related)
+			{
+				relate_on_this_day();
+			}
 		}
 
 		void resolve_location_centres();
+
+		// Which copy sets a duplicates: term naming this folder finds, which only the index can say: whoever runs the
+		// search hands them over before it matches anything. A folder never handed over finds nothing.
+		void copy_groups(std::string_view folder, core::hash_set<uint32_t> groups)
+		{
+			_copy_groups.insert_or_assign(std::string(folder), std::move(groups));
+		}
 
 		gps_coordinate resolved_centre(const std::string& name) const
 		{
@@ -1708,6 +1808,10 @@ namespace df
 		                              const prop::item_metadata* md) const;
 		// A positive free-text term holding `**` matches every item in a folder its path matches.
 		bool text_term_matches_folder(const search_term& term, core::cached folder_name) const;
+		// docs/design.md#navigation-and-search: whether every item in a folder and under it is left out whatever
+		// else it holds - every term has to hold, and one is a minus before a folder this one is in, with `\**` - so
+		// a walk need not read the folder at all.
+		bool leaves_out_tree(core::cached folder_name) const;
 		// docs/faces.md#8-searching: each picture whose faces the face book names someone a free-text term finds, as
 		// match_term finds them, so the search index answers the face book's names as a scan does.
 		void for_each_face_named(const search_term& term, const core::cancel_token& token,
@@ -1731,4 +1835,41 @@ namespace df
 	// docs/faces.md#8-searching: the search for one face, by its picture's file name and its position there, made as a
 	// term rather than parsed from text, so a name holding brackets, commas or quotes is searched for as it is.
 	search_t search_for_face(std::string_view file, int position);
+
+	// docs/design.md#navigation-and-search: whether a folder term's folder holds an item in `folder_name` called
+	// `name` - a folder's item being in the folder it is - read alike by the matcher and the search index.
+	bool folder_term_holds(const search_term& term, core::cached folder_name, core::cached name);
+
+	// Easter Sunday of a year in the Gregorian calendar: the Western date, or the Orthodox one, which the Julian
+	// calendar works out.
+	core::day_t easter_sunday(int year, bool orthodox);
+	// Whether a day is one of an occasion's days in its own year.
+	bool is_occasion_day(occasion_type occasion, const core::day_t& day);
+
+	// docs/design.md#navigation-and-search: an occasion's name in one language: English, or a language the interface is
+	// shown in, by its code.
+	struct occasion_name
+	{
+		occasion_type occasion = occasion_type::none;
+		std::string_view language;
+		std::string_view name;
+	};
+
+	// The occasion a name in English or any interface language names, compared as search compares words, or none: what
+	// a date scope reads, whatever language the interface is in now.
+	occasion_type find_occasion(std::string_view name);
+	// How an occasion is named in a language, or in English where that language gives it no name of its own.
+	std::string_view occasion_display_name(occasion_type occasion, std::string_view language);
+	// The occasions whose names in a language, or in English, begin with `prefix`, the language's names first and
+	// each occasion once; every one for an empty prefix. What completion offers.
+	std::vector<occasion_name> occasions_named_from(std::string_view prefix, std::string_view language);
+	// How an occasion term is written: its scope, a colon and the occasion's name, quoted where the tokenizer would
+	// split it - `original:"new year"`.
+	std::string format_occasion_term(std::string_view scope, std::string_view name);
+
+	// docs/design.md#navigation-and-search: the search for the items taken at the occasion a plain word - or phrase,
+	// "new year" - names in English or the interface's language, or none. The word itself goes on finding what it
+	// finds; this is what it could also mean, which the results line offers. The second form names the language.
+	std::optional<search_t> occasion_search_for_word(std::string_view word);
+	std::optional<search_t> occasion_search_for_word(std::string_view word, std::string_view language);
 }

@@ -351,6 +351,14 @@ namespace faces
 		return names;
 	}
 
+	bool holds_faces(const face_store& store, const overview* o, const picture_run& run)
+	{
+		if (!o || o->store.get() != &store || o->not_faces.empty()) return run.count > 0;
+		for (uint32_t i = 0; i < run.count; ++i)
+			if (!o->is_not_a_face(run.first + i)) return true;
+		return false;
+	}
+
 	std::vector<face_on_picture> faces_on_picture(const face_store& store, const overview* o, const face_book& book,
 	                                              const core::file_path path)
 	{
@@ -393,7 +401,7 @@ namespace faces
 			}
 			if (mark)
 			{
-				if (mark->hidden) continue;
+				if (mark->is_hidden()) continue;
 				if (const auto* placed = people->person(mark->person))
 				{
 					f.name = placed->name;
@@ -542,7 +550,7 @@ namespace faces
 		const auto r = store->find(path);
 		if (!r) return false;
 		const auto& run = store->run(*r);
-		return run.count > 0 && run.model == model_id();
+		return run.model == model_id() && holds_faces(*store, active_overview().get(), run);
 	}
 
 	// ---- Scan admission ------------------------------------------------------------------------------
@@ -572,7 +580,7 @@ namespace faces
 		std::unique_lock lock(_state->mutex);
 		auto& own = face ? _state->faces : _state->index;
 		const auto& other = face ? _state->index : _state->faces;
-		if (platform::is_closing || (face && other.blocks(seek_free))) return {};
+		if (platform::is_closing() || (face && other.blocks(seek_free))) return {};
 
 		// Count a waiting index as well, or incoming face reads could keep it waiting indefinitely.
 		++own.active;
@@ -583,7 +591,7 @@ namespace faces
 
 		while (!face && other.blocks(seek_free))
 		{
-			if (platform::is_closing) return {};
+			if (platform::is_closing()) return {};
 			_state->changed.wait_for(lock, std::chrono::milliseconds(100));
 		}
 		return ticket;
@@ -610,7 +618,7 @@ namespace faces
 		// writes the queue after every batch of its tasks.
 		_book.persist_to([this](book_write write)
 		{
-			if (_book_writes.enqueue(std::move(write))) _async.queue_database([](database&) {});
+			if (_book_writes.push(std::move(write))) _async.queue_database([](database&) {});
 			queue_overview();
 			_index.invalidate_view(view_invalid::faces);
 		});
@@ -656,6 +664,17 @@ namespace faces
 	{
 		core::shared_lock lock(_rw);
 		return _progress;
+	}
+
+	uint32_t face_search::faces_found() const
+	{
+		const auto found = progress().faces;
+		const auto o = _overview.load();
+		if (!o || o->store != _store.load()) return found;
+		uint32_t not_faces = 0;
+		for (const auto f : o->not_faces)
+			if (o->store->run_of_face(f).is_current()) ++not_faces;
+		return found > not_faces ? found - not_faces : 0;
 	}
 
 	bool face_search::is_settled() const
@@ -903,7 +922,7 @@ namespace faces
 
 	static void wait_on(core::thread_event& event, const uint32_t ms)
 	{
-		platform::wait_for({event, platform::event_exit}, ms, false);
+		platform::wait_for({event}, std::chrono::milliseconds(ms));
 	}
 
 	void face_search::scan(const uint64_t session)
@@ -922,7 +941,9 @@ namespace faces
 			scan_pass(session);
 		}
 
-		if (_scan_wanted.load() && !platform::is_closing) start_scan();
+		// A pass for a session that has ended read nothing, and the request it cleared as it began may have been the
+		// next session's: made while this pass waited to run, it found the pass running and left it to ask again.
+		if ((_scan_wanted.load() || !is_current(session)) && !platform::is_closing()) start_scan();
 	}
 
 	void face_search::scan_pass(const uint64_t session)
@@ -960,7 +981,7 @@ namespace faces
 			core::hash_map<core::folder_path, bool, core::ihash, core::ieq> volumes;
 			for (const auto& folder : looked_for)
 			{
-				if (platform::is_closing) return;
+				if (platform::is_closing()) return;
 				const auto volume = volume_of(folder);
 				auto present = true;
 				if (!volume.is_empty())
@@ -1089,7 +1110,7 @@ namespace faces
 		core::folder_path source_folder;
 		auto seek_free = false;
 
-		while (is_current(session) && !platform::is_closing && !_paused.load())
+		while (is_current(session) && !platform::is_closing() && !_paused.load())
 		{
 			// Let on-demand item scans go first. The permit below coordinates the background disk reads.
 			if (_index.scanning_items.load() > 0 || _in_flight.load() >= max_in_flight ||
@@ -1147,7 +1168,7 @@ namespace faces
 			}
 
 			auto permit = _scan_io.try_start_face(seek_free);
-			while (!permit && is_current(session) && !platform::is_closing && !_paused.load())
+			while (!permit && is_current(session) && !platform::is_closing() && !_paused.load())
 			{
 				apply_due();
 				wait_on(_wake, 100);
@@ -1157,7 +1178,7 @@ namespace faces
 				}
 				permit = _scan_io.try_start_face(seek_free);
 			}
-			if (!is_current(session) || platform::is_closing || _paused.load()) break;
+			if (!is_current(session) || platform::is_closing() || _paused.load()) break;
 			if (!permit) continue;
 			taken[*pick] = true;
 
@@ -1206,7 +1227,7 @@ namespace faces
 			}
 		}
 
-		while (_in_flight.load() > 0 && !platform::is_closing)
+		while (_in_flight.load() > 0 && !platform::is_closing())
 		{
 			apply_due();
 			wait_on(_wake, 100);
@@ -1342,7 +1363,7 @@ namespace faces
 		const auto max_in_flight = index_state::face_threads() * 2;
 		const auto stopped = [&]
 		{
-			return !is_current(session) || platform::is_closing || _paused.load();
+			return !is_current(session) || platform::is_closing() || _paused.load();
 		};
 		auto in_order = false;
 		auto reads = 0;
@@ -1650,13 +1671,14 @@ namespace faces
 		std::vector<std::pair<face_ref, face_mark>> bindings;
 		for (const auto& [path, marks] : _book.all_marks())
 		{
-			if (!is_current(session) || platform::is_closing) return;
+			if (!is_current(session) || platform::is_closing()) return;
 			if (std::ranges::none_of(marks, [](const auto& m) { return !m.signature; })) continue;
 			const auto r = store->find(path);
 			if (!r) continue;
 			const auto& run = store->run(*r);
 			if (run.model != model_id() || !run.is_current()) continue;
 			std::vector<rectd> boxes;
+			boxes.reserve(run.count);
 			for (uint32_t i = 0; i < run.count; ++i) boxes.push_back(store->entry(run.first + i).bounds());
 			const auto matched = match_marks(marks, boxes);
 			for (size_t m = 0; m < matched.size(); ++m)
@@ -1680,7 +1702,7 @@ namespace faces
 
 		_async.queue_async(async_queue::faces_overview, [this, function = __FUNCTION__]
 		{
-			while (_overview_wanted.exchange(false) && !platform::is_closing)
+			while (_overview_wanted.exchange(false) && !platform::is_closing())
 			{
 				const auto store = _store.load();
 				if (!store) break;
@@ -1696,7 +1718,8 @@ namespace faces
 					const auto created = item.created();
 					return picture_evidence{md ? unpack_regions(md->face_regions, md->dimensions(), md->orientation)
 					                           : std::vector<named_region>{},
-					                        created.is_valid() ? created.year() : 0, md ? md->people : core::cached{}};
+					                        created.is_valid() ? created.year() : 0, md ? md->people : core::cached{},
+					                        created};
 				};
 
 				const auto started_ms = core::now_ms();
@@ -1707,7 +1730,7 @@ namespace faces
 				try
 				{
 					made = make_overview(store, regions, _book, [this, session, book_generation] {
-						return !is_current(session) || platform::is_closing || _book.generation() != book_generation;
+						return !is_current(session) || platform::is_closing() || _book.generation() != book_generation;
 					}, defaults(), lend_faces_work(_async));
 				}
 				catch (const std::exception& e)

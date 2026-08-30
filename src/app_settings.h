@@ -22,6 +22,11 @@ namespace prop
 	enum class library_kind : uint8_t;
 }
 
+namespace df
+{
+	struct on_this_day_exclusions;
+}
+
 constexpr auto default_custom_folder_structure = "{year}\\{created}";
 
 // Volume boost above 100%. The device volume caps at 100%, so the 100%..200%
@@ -166,6 +171,27 @@ constexpr bool should_seed_default_favorite_tags(const bool initialized, const b
 	return !initialized && current_is_empty && settings_root_created;
 }
 
+// A favourite search the sidebar lists, or a heading between groups of them. A heading names the favourites after
+// it and is not a search: it has no path and opens nothing.
+struct favorite_search
+{
+	std::string title;
+	std::string path;
+	bool heading = false;
+
+	bool operator==(const favorite_search&) const = default;
+};
+
+// The ten slots a profile kept its favourites in before they were a list, as the list: in order, with an empty slot
+// left out and one without a title kept as it is. The built-in Christmas favourite is corrected while it is exactly
+// the old default; one the user edited is left alone.
+std::vector<favorite_search> favorites_from_slots(const std::vector<favorite_search>& slots);
+
+// The favourites as Options edits them, one a line: [Title](search or folder), or # and a heading. A line that is
+// neither is a favourite named after the search it holds.
+std::string format_favorite_searches(const std::vector<favorite_search>& favorites);
+std::vector<favorite_search> parse_favorite_searches(std::string_view text);
+
 // A start is "settled" once the window is up and the message loop has gone idle at least once.
 // Anything that crashes before that repeats on every relaunch with no user action to blame it on,
 // and the user has nothing to click to escape it. After this many consecutive starts that never
@@ -236,10 +262,14 @@ public:
 	// A zero delay would advance the slideshow every tick and divide by zero when drawing progress.
 	static constexpr int min_slideshow_delay = 1;
 	static constexpr int max_slideshow_delay = 30;
+	// How far , and . and the wheel over the scrubber jump through what plays, in seconds.
+	static constexpr int min_seek_step = 1;
+	static constexpr int max_seek_step = 60;
 
 	sizei thumbnail_max_dimension;
 	int media_volume = 0;
 	int slideshow_delay = 0;
+	int seek_step = 0;
 	int item_scale = 5;
 	int item_scale_position = -1;
 	int item_splitter_pos = 5;
@@ -314,6 +344,9 @@ public:
 	bool confirm_rotations = false;
 	bool first_run_today = false;
 	bool first_run_ever = false;
+	// docs/design.md#navigation-and-search: the profile has read its collection to the end once, so Items no longer
+	// says that it is reading it for the first time. A profile that ran before this was kept counts as having done so.
+	bool collection_read = false;
 	bool show_rotated = false;
 	bool show_results = false;
 	bool create_originals = false;
@@ -321,8 +354,10 @@ public:
 	// far as it can be read, rather than not at all.
 	bool media_index_first = false;
 	bool media_repair = false;
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	bool check_for_updates = false;
+#endif
+#ifndef WINSTORE
 	bool send_crash_dumps = false;
 #endif
 	repeat_mode repeat = repeat_mode::repeat_none;
@@ -337,7 +372,25 @@ public:
 	bool scale_up = false;
 	bool highlight_large_items = false;
 	bool sort_dates_descending = false;
+	// #269: stepping on from the last item, or back from the first, stays there rather than starting again at the
+	// other end. Off, as stepping always was, until chosen in Options.
+	bool stop_at_ends = false;
+	// docs/design.md#selection-and-viewing: what On this day leaves out, one a line - folders, each with every folder
+	// in it, and people by name. on_this_day_exclusions_of reads them.
+	std::string on_this_day_folders;
+	std::string on_this_day_people;
+	// Name and size remember their own directions: names from Z to A, and sizes smallest first, rather than the reverse.
+	bool sort_names_descending = false;
+	bool sort_sizes_ascending = false;
 	bool show_sidebar = false;
+	// Shows the selection full screen on another monitor while the window shows its details beside it.
+	bool show_other_screen = false;
+	// docs/design.md#another-screen: the monitor it shows on, by its platform::monitor id, with the name Options gave it
+	// when it was chosen, to show while it is away; empty for the first other one. And whether a line there names the
+	// picture's date, place and people.
+	std::string other_screen;
+	std::string other_screen_name;
+	bool other_screen_captions = false;
 	bool use_gpu = false;
 	bool use_d3d11va = false;
 	bool use_yuv = false;
@@ -371,6 +424,12 @@ public:
 		int history_start_year = 0;
 		int width = 0; // user-set sidebar width in logical pixels; 0 = auto (preferred width)
 	} sidebar;
+
+	// What Explore's left half shows, as the user last chose: the calendar of every year, or Places, the globe.
+	struct explore_t
+	{
+		bool calendar = false;
+	} explore;
 
 	struct import_t
 	{
@@ -462,6 +521,9 @@ public:
 		// What each collection folder holds, one per line as "kind<TAB>folder": personal, films_tv or music.
 		// A folder not listed is automatic - its names decide.
 		std::string library_types;
+		// The collection folders taken without their subfolders, one per line: only the files directly in each are
+		// members, unless another collection folder reaches them. A folder not listed takes its subfolders.
+		std::string without_subfolders;
 
 		bool operator==(const index_t&) const = default;
 	} collection;
@@ -486,15 +548,8 @@ public:
 		bool operator==(const faces_t&) const = default;
 	} faces;
 
-	struct search_t
-	{
-		static constexpr int count = 10;
-
-		std::string title[count];
-		std::string path[count];
-
-		bool operator==(const search_t&) const = default;
-	} search;
+	// The favourite searches and the headings between them, in the order the sidebar lists them.
+	std::vector<favorite_search> favorite_searches;
 
 	gps_coordinate default_location;
 
@@ -504,20 +559,14 @@ public:
 
 extern settings_t setting;
 
-// Where settings are kept, and where the caches that can be rebuilt - the index and the map's tiles - are
-// written: the user's own, or with -profile:<folder>, that folder, so a tutorial or test run neither reads nor
-// changes the user's collection, settings or index.
-platform::setting_file_ptr app_settings_store();
+// Where the caches that can be rebuilt - the index and the map's tiles - are written: the user's own, or with
+// -profile:<folder>, that folder, so a tutorial or test run neither reads nor changes the user's collection, settings
+// or index. The settings themselves are platform::settings(), which use_profile_folder keeps in that folder too.
 core::folder_path app_cache_folder();
 // Where what the user made and nothing rebuilds is kept - the face database (docs/faces.md#64-the-face-database):
 // the application's own data folder, or the -profile folder.
 core::folder_path app_data_folder();
 void use_profile_folder(core::folder_path folder);
-// From now on, settings are read from where they are kept and what changes them lasts as long as the process: an
-// agent session's (docs/agents.md).
-void keep_settings_to_session();
-// The store keep_settings_to_session puts in place: beneath's settings, with what is written kept in memory instead.
-platform::setting_file_ptr make_session_settings(platform::setting_file_ptr beneath);
 
 // Hands the renderer its YUV latch from setting.use_yuv, and keeps it there when a driver fault
 // clears it: a backend reads render::yuv_textures_allowed when it starts and calls render::on_yuv_fault.
@@ -525,9 +574,17 @@ void connect_yuv_latch();
 
 std::vector<std::string_view> split_collection_folders(std::string_view text);
 
+// docs/design.md#selection-and-viewing: what On this day leaves out, as the settings hold it - the folders and the
+// people, one a line, each trimmed, the empty lines dropped.
+df::on_this_day_exclusions on_this_day_exclusions_of(const settings_t& s);
+
 // The collection roots the settings name, includes and excludes alike. Defined with the index
 // workers that start from it; the Movie command line reads the same roots to search the collection.
 core::index_roots index_folders(const settings_t::index_t& collection);
+
+// The collection folders taken without their subfolders, from the text that stores them, and that text.
+core::unique_folders parse_folders_without_subfolders(std::string_view text);
+std::string format_folders_without_subfolders(const std::vector<core::folder_path>& folders);
 
 // The library kind of each folder the collection settings give one, and the text that stores them.
 std::vector<std::pair<core::folder_path, prop::library_kind>> parse_library_types(std::string_view text);
