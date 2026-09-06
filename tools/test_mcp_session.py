@@ -23,6 +23,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import wave
 import tempfile
 import threading
 import time
@@ -519,6 +520,76 @@ def windows_prompt(session, collection, check):
             kernel32.CloseHandle(handle)
 
 
+def window_lifetimes_session(exe, root, check):
+    collection = os.path.join(root, "window-lifetimes")
+    remote = os.path.join(root, "sync-target")
+    os.makedirs(collection)
+    os.makedirs(remote)
+    path = os.path.join(collection, "photo.png")
+    write_png(path, xmp=taken("2019-07-03T10:00:00"))
+    with wave.open(os.path.join(collection, "sound.wav"), "wb") as audio:
+        audio.setparams((1, 2, 22050, 0, "NONE", "not compressed"))
+        audio.writeframes(b"\x00\x00" * 44100)
+    stderr_path = os.path.join(root, "stderr-lifetimes.txt")
+    session = Session([exe, "-mcp", "-mcp-ui:offscreen", "-mcp-allow:write",
+                       f"-profile:{os.path.join(root, 'lifetime-profile')}", f"-collection:{collection}"], stderr_path)
+
+    def call(tool, **arguments):
+        result = session.call(tool, arguments)
+        assert not result.get("isError"), f"{tool}: {text_of(result)}"
+        return result.get("structuredContent", {})
+
+    def settle():
+        assert call("wait_until_idle", timeout_s=15).get("idle"), "window did not settle"
+
+    try:
+        session.request("initialize", {"protocolVersion": LEGACY, "capabilities": {},
+                                       "clientInfo": {"name": "lifetime", "version": "1"}}, modern=False)
+        call("window", width=1280, height=800)
+        call("navigate", to=collection)
+        call("select", names=["photo.png"])
+        call("command_run", command="view_fullscreen")
+        call("command_run", command="search_related")
+        settle()
+        call("command_run", command="view_fullscreen")
+        settle()
+        check(call("ui_state").get("view") == "items", "leaving fullscreen after Related Items returns to Items")
+
+        call("navigate", to=collection)
+        call("select", names=["sound.wav"])
+        call("command_run", command="view_fullscreen")
+        settle()
+        control = "media/part/rating_control 1"
+        controls = call("ui_controls", contains=control).get("controls", [])
+        assert any(c["id"] == control for c in controls), "fullscreen rating control was not exposed"
+        call("ui_act", id=control)
+        settle()
+        check(call("ui_state").get("full_screen") is True,
+              "clicking a fullscreen WAV rating survives the replacement of its media controls")
+        call("ui_act", id="media/part/items_dates_control")
+        settle()
+        check(call("ui_state").get("full_screen") is True,
+              "the fullscreen WAV date control survives the search it opens")
+        call("command_run", command="view_fullscreen")
+
+        call("navigate", to=collection)
+        call("command_run", command="tool_sync")
+        call("task_set", fields={"Remote folder": remote})
+        call("command_run", command="sync_analyze")
+        settle()
+        call("command_run", command="sync_run")
+        settle()
+        copied = os.path.join(remote, "photo.png")
+        with open(path, "rb") as source, open(copied, "rb") as destination:
+            check(source.read() == destination.read(), "Sync publishes the fixture file without altering its contents")
+    except (AssertionError, OSError, queue.Empty) as e:
+        check(False, f"window lifetime workflow: {e}")
+    finally:
+        code = session.close()
+        check(code == 0, f"closing the input after Sync ends the session cleanly ({code:#x})")
+    return stderr_path
+
+
 def main(exe):
     failures = []
     checks = 0
@@ -896,11 +967,14 @@ def main(exe):
 
         language_stderr_path = language_session(exe, root, check, failures)
         faces_stderr_paths = faces_session(exe, root, check, failures)
+        stderr_lifetime = window_lifetimes_session(exe, root, check) if sys.platform == "win32" else None
 
         if failures:
             logs = [("session", stderr_path), ("session that may write", writer_stderr_path)]
             if language_stderr_path:
                 logs.append(("French session", language_stderr_path))
+            if stderr_lifetime:
+                logs.append(("window lifetime session", stderr_lifetime))
             logs += [(f"faces session {i + 1}", path) for i, path in enumerate(faces_stderr_paths)]
             for name, path in logs:
                 if not os.path.isfile(path):

@@ -61,9 +61,9 @@ uint32_t count_sync_actions(const sync_analysis_result& analysis, const sync_act
 	return result;
 }
 
-static auto calc_sync_source(const core::index_roots& roots, const bool select_other_folder)
+static auto calc_sync_source(const df::index_roots& roots, const bool select_other_folder)
 {
-	core::index_roots result;
+	df::index_roots result;
 
 	if (select_other_folder)
 	{
@@ -101,19 +101,20 @@ view_bars sync_view::bars() const
 	return task_view_bars({commands::sync_analyze, commands::sync_run});
 }
 
-view_controls_host_ptr sync_view::controls(const ui::frame_ptr& owner)
+view_controls_host& sync_view::controls(ui::frame& owner)
 {
-	auto result = std::make_shared<view_controls_host>(_state);
-	const auto& frame = owner;
+	_panel = std::make_unique<view_controls_host>(_state, _host);
+	auto* const result = _panel.get();
+	auto& frame = owner;
 
 	std::vector<view_element_ptr> controls;
 
 	// Sync compares two folder trees, so the item selection is not its target and showing it as one
 	// misstates what will be copied. The example belongs to the sentence that explains the view.
-	controls.emplace_back(std::make_shared<view_info_element>(icon_index::sync, tt.command_sync,
+	controls.emplace_back(std::make_unique<view_info_element>(icon_index::sync, tt.command_sync,
 	                                                          std::format("{} {} {}", tt.sync_info_1.sv(),
 	                                                                      tt.for_example.sv(), tt.sync_info_2.sv())));
-	controls.emplace_back(std::make_shared<text_element>(tt.sync_local));
+	controls.emplace_back(std::make_unique<text_element>(tt.sync_local));
 
 	// Initialise _select_other_folder from the persisted setting so analyze()
 	// and run() see the user's last choice when controls() is rebuilt.
@@ -122,7 +123,7 @@ view_controls_host_ptr sync_view::controls(const ui::frame_ptr& owner)
 	// Bind directly to the persisted setting and member field so toggle state
 	// survives the lifetime of this controls() call (the previous code bound
 	// the check to a stack-local bool, so changes were silently discarded).
-	auto collection_check = std::make_shared<ui::check_control>(frame, tt.sync_collection, setting.sync.sync_collection,
+	auto collection_check = std::make_unique<ui::check_control>(frame, tt.sync_collection, setting.sync.sync_collection,
 	                                                            true, false, [this](const bool checked)
 	{
 		invalidate_analysis();
@@ -132,9 +133,9 @@ view_controls_host_ptr sync_view::controls(const ui::frame_ptr& owner)
 			_select_other_folder = false;
 		}
 	}, radio_group_scope);
-	controls.emplace_back(collection_check);
+	controls.emplace_back(std::move(collection_check));
 
-	auto other_folder_check = std::make_shared<ui::check_control>(frame, tt.sync_other_folder, _select_other_folder,
+	auto other_folder_check = std::make_unique<ui::check_control>(frame, tt.sync_other_folder, _select_other_folder,
 	                                                              true, false, [this](const bool checked)
 	{
 		invalidate_analysis();
@@ -144,32 +145,32 @@ view_controls_host_ptr sync_view::controls(const ui::frame_ptr& owner)
 			_select_other_folder = true;
 		}
 	}, radio_group_scope);
-	other_folder_check->child(std::make_shared<ui::folder_picker_control>(frame, setting.sync.local_path, false,
+	other_folder_check->child(std::make_unique<ui::folder_picker_control>(frame, setting.sync.local_path, false,
 	                                                                      [this](const std::string_view)
 	{ invalidate_analysis(); }));
-	controls.emplace_back(other_folder_check);
+	controls.emplace_back(std::move(other_folder_check));
 
-	controls.emplace_back(std::make_shared<divider_element>());
-	controls.emplace_back(std::make_shared<text_element>(tt.sync_remote));
-	controls.emplace_back(std::make_shared<ui::folder_picker_control>(frame, setting.sync.remote_path, false,
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::make_unique<text_element>(tt.sync_remote));
+	controls.emplace_back(std::make_unique<ui::folder_picker_control>(frame, setting.sync.remote_path, false,
 	                                                                  [this](const std::string_view)
 	{ invalidate_analysis(); }));
 
 	// These choose what sync does in each direction; without a break they read as options of the
 	// remote folder picker above them.
-	controls.emplace_back(std::make_shared<divider_element>());
-	controls.emplace_back(std::make_shared<ui::check_control>(frame, tt.sync_local_remote,
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::make_unique<ui::check_control>(frame, tt.sync_local_remote,
 	                                                          setting.sync.sync_local_remote, false, false,
 	                                                          [this](const bool) { invalidate_analysis(); }));
-	controls.emplace_back(std::make_shared<ui::check_control>(frame, tt.sync_remote_local,
+	controls.emplace_back(std::make_unique<ui::check_control>(frame, tt.sync_remote_local,
 	                                                          setting.sync.sync_remote_local, false, false,
 	                                                          [this](const bool) { invalidate_analysis(); }));
-	controls.emplace_back(std::make_shared<divider_element>());
-	controls.emplace_back(std::make_shared<ui::title_control>(icon_index::del, tt.command_delete));
-	controls.emplace_back(std::make_shared<ui::check_control>(frame, tt.sync_delete_local,
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::make_unique<ui::title_control>(icon_index::del, tt.command_delete));
+	controls.emplace_back(std::make_unique<ui::check_control>(frame, tt.sync_delete_local,
 	                                                          setting.sync.sync_delete_local, false, false,
 	                                                          [this](const bool) { invalidate_analysis(); }));
-	controls.emplace_back(std::make_shared<ui::check_control>(frame, tt.sync_delete_remote,
+	controls.emplace_back(std::make_unique<ui::check_control>(frame, tt.sync_delete_remote,
 	                                                          setting.sync.sync_delete_remote, false, false,
 	                                                          [this](const bool) { invalidate_analysis(); }));
 
@@ -179,10 +180,9 @@ view_controls_host_ptr sync_view::controls(const ui::frame_ptr& owner)
 		c->margin.cy = 4;
 	}
 
-	result->_controls = controls;
-	result->_frame = frame;
+	result->_controls = std::move(controls);
 
-	return result;
+	return *result;
 }
 
 void sync_view::update_rows(const sync_analysis_result& analysis_result)
@@ -300,7 +300,6 @@ void sync_view::run()
 	const auto title = tt.command_sync;
 	constexpr auto icon = icon_index::sync;
 
-	record_feature_use(features::sync);
 	const auto delete_local_count = count_sync_actions(_analysis, sync_action::delete_local);
 	const auto delete_remote_count = count_sync_actions(_analysis, sync_action::delete_remote);
 
@@ -309,15 +308,15 @@ void sync_view::run()
 	// exists to state the permanence, which a row cannot.
 	if (delete_local_count > 0 || delete_remote_count > 0)
 	{
-		const auto confirm = make_dlg(_host->owner());
+		const auto confirm = make_dlg(_host.owner());
 		std::vector<view_element_ptr> controls;
 		const auto& warning = wastebasket_text(tt.sync_delete_warning, tt.sync_delete_warning_trash);
-		controls.emplace_back(set_margin(std::make_shared<ui::title_control2>(confirm->_frame, icon, title, warning)));
-		controls.emplace_back(set_margin(std::make_shared<text_element>(
+		controls.emplace_back(set_margin(std::make_unique<ui::title_control2>(confirm->frame(), icon, title, warning)));
+		controls.emplace_back(set_margin(std::make_unique<text_element>(
 			str_format(tt.sync_delete_count_fmt.sv(), delete_local_count, delete_remote_count))));
-		controls.emplace_back(std::make_shared<divider_element>());
-		controls.emplace_back(std::make_shared<ui::ok_cancel_control>(confirm->_frame, tt.button_sync));
-		if (confirm->show_modal(controls) != ui::close_result::ok) return;
+		controls.emplace_back(std::make_unique<divider_element>());
+		controls.emplace_back(std::make_unique<ui::ok_cancel_control>(confirm->frame(), tt.button_sync));
+		if (confirm->show_modal(std::move(controls)) != ui::close_result::ok) return;
 	}
 
 	// Track the remote sync target as a recent folder (previously this added the
@@ -341,8 +340,7 @@ void sync_view::run()
 	auto token = core::cancel_token(*cancel_source);
 	_status = std::string(tt.processing.sv());
 	const auto detach = std::make_shared<detach_file_handles>(_state);
-	const auto view = shared_from_this();
-	const auto results = make_run_status(view, processing_generation, cancel_source, completion_status);
+	const auto results = make_run_status(*this, processing_generation, cancel_source, completion_status);
 
 	_state.queue_async(async_queue::work, [results, analysis_result, token, detach, &index = _state.item_index]
 	{
@@ -378,12 +376,28 @@ void sync_view::analyze()
 	auto token = core::cancel_token(*cancel_source);
 	_status = std::string(tt.analyzing.sv());
 
+	// What the worker hands back reaches the view only while it lives, and only for this Analyze.
+	auto failed = _scope.guard([this, processing_generation](const std::string& error)
+	{
+		if (!is_processing_generation(processing_generation)) return;
+		end_processing();
+		_analysis.clear();
+		_analysis_valid = false;
+		_status = error;
+		_state.invalidate_view(view_invalid::status | view_invalid::command_state);
+	});
+	auto analysed = _scope.guard([this, processing_generation](const sync_analysis_result& analysis_result)
+	{
+		if (!is_processing_generation(processing_generation)) return;
+		end_processing();
+		update_rows(analysis_result);
+	});
+
 	// The token points into cancel_source without owning it, and the next Analyze replaces the view's
 	// copy while this one may still be scanning, so the worker holds the source for as long as the token.
-	_state.queue_async(async_queue::work,
-	                   [&s = _state, sync_source, without_subfolders, remote_path, local_remote, remote_local,
-	                    delete_local, delete_remote, t = shared_from_this(), token, cancel_source,
-	                    processing_generation]
+	_state.queue_async(async_queue::work, [&s = _state, sync_source, without_subfolders, remote_path, local_remote,
+	                                       remote_local, delete_local, delete_remote, failed = std::move(failed),
+	                                       analysed = std::move(analysed), token, cancel_source]
 	{
 		sync_analysis_result analysis_result;
 		try
@@ -393,52 +407,23 @@ void sync_view::analyze()
 		}
 		catch (const std::exception& e)
 		{
-			s.queue_ui([t, processing_generation, error = core::utf8_cast(e.what())]
-			{
-				if (!t->is_processing_generation(processing_generation)) return;
-				t->end_processing();
-				t->_analysis.clear();
-				t->_analysis_valid = false;
-				t->_status = error;
-				t->_state.invalidate_view(view_invalid::status | view_invalid::command_state);
-			});
+			s.queue_ui([failed, error = std::string(core::utf8_cast(e.what()))]() mutable { failed(error); });
 			return;
 		}
 
 		if (!token.is_cancelled() && analysis_result.valid)
 		{
-			s.queue_ui([analysis_result, t, processing_generation]
-			{
-				if (!t->is_processing_generation(processing_generation)) return;
-				t->end_processing();
-				t->update_rows(analysis_result);
-			});
+			s.queue_ui([analysed, analysis_result]() mutable { analysed(analysis_result); });
 		}
 		else if (!token.is_cancelled())
 		{
 			// Report why the inputs could not be analyzed. These are ordinary configuration
 			// mistakes, not an internal fault, so the message must name the cause.
-			s.queue_ui([t, processing_generation, error = sync_invalid_message(analysis_result)]
-			{
-				if (!t->is_processing_generation(processing_generation)) return;
-				t->end_processing();
-				t->_analysis.clear();
-				t->_analysis_valid = false;
-				t->_status = error;
-				t->_state.invalidate_view(view_invalid::status | view_invalid::command_state);
-			});
+			s.queue_ui([failed, error = sync_invalid_message(analysis_result)]() mutable { failed(error); });
 		}
 		else
 		{
-			s.queue_ui([t, processing_generation]
-			{
-				if (!t->is_processing_generation(processing_generation)) return;
-				t->end_processing();
-				t->_analysis.clear();
-				t->_analysis_valid = false;
-				t->_status = std::string(tt.error_analysis_cancelled.sv());
-				t->_state.invalidate_view(view_invalid::status | view_invalid::command_state);
-			});
+			s.queue_ui([failed]() mutable { failed(std::string(tt.error_analysis_cancelled.sv())); });
 		}
 	});
 }

@@ -306,11 +306,9 @@ namespace df
 
 	inline bool is_probably_selector(const std::string_view text)
 	{
-		return core::item_selector::can_iterate(text) && text.find(" #") == std::string::npos &&
-		       text.find(" @") == std::string::npos && text.find(" *") == std::string::npos &&
-		       text.find("** ") == std::string::npos && text.find("**\\ ") == std::string::npos &&
-		       text.find("**/ ") == std::string::npos && text.find("\\ ") == std::string::npos &&
-		       text.find("/ ") == std::string::npos;
+		return core::item_selector::can_iterate(text) && !text.contains(" #") && !text.contains(" @") &&
+		       !text.contains(" *") && !text.contains("** ") && !text.contains("**\\ ") && !text.contains("**/ ") &&
+		       !text.contains("\\ ") && !text.contains("/ ");
 	}
 
 	// Scope-aware search auto-completion helpers (Issue #157). These classify the active
@@ -370,8 +368,8 @@ namespace df
 			case search_scope_kind::with: return std::format("with:{}", candidate);
 			case search_scope_kind::without: return std::format("without:{}", candidate);
 			// docs/faces.md#8-searching: a name chosen is the whole name, which is written quoted.
-			case search_scope_kind::person: return std::format("person:{}{}", quote_term_value(candidate),
-			                                                   confirmed_person ? "!" : "");
+			case search_scope_kind::person:
+				return std::format("person:{}{}", quote_term_value(candidate), confirmed_person ? "!" : "");
 			case search_scope_kind::group:
 			case search_scope_kind::location:
 			default: return std::string(candidate);
@@ -1744,8 +1742,9 @@ namespace df
 		search_matcher(const search_t& s, const uint32_t now_days = core::utc_now().to_days(),
 		               const location_cache* locations = nullptr, std::shared_ptr<const faces::roster> roster = {}) :
 			_search(s), _required_presence(s.calc_required_presence()), _now_days(now_days), _locations(locations),
-			_face_people(faces::active_overview()), _face_roster(std::move(roster)), has_terms(s.has_terms()), need_metadata(s.needs_metadata()),
-			can_match_folder(_search.can_match_folder()), has_related(s.has_related())
+			_face_people(faces::active_overview()), _face_roster(std::move(roster)), has_terms(s.has_terms()),
+			need_metadata(s.needs_metadata()), can_match_folder(_search.can_match_folder()),
+			has_related(s.has_related())
 		{
 			if (s.has_volume_term())
 			{

@@ -381,6 +381,22 @@ namespace faces
 		core::hash_map<uint32_t, std::vector<uint32_t>> occupied;
 		// docs/faces.md#72-suggestions: the face a picture's metadata offers to the one person it names, by face.
 		core::hash_map<uint32_t, uint32_t> named_offers;
+		auto mark_overrides_file_name = [&](const face_mark* const mark, const std::string_view raw_name)
+		{
+			if (!mark) return false;
+			if (mark->visibility != face_visibility::visible) return true;
+			const std::string canonical(o->roster->canonical_name(raw_name));
+			const auto at = by_name.find(canonical);
+			if (at != by_name.end() && std::ranges::binary_search(mark->rejected, people[at->second].id)) return true;
+			if (mark->person != 0)
+			{
+				const auto assigned = by_id.find(mark->person);
+				if (assigned == by_id.end() || core::icmp(people[assigned->second].name, canonical) != 0) return true;
+			}
+			return false;
+		};
+
+		core::hash_set<core::file_path, core::ihash, core::ieq> visited_marked_paths;
 		for (uint32_t r = 0; r < runs; ++r)
 		{
 			if ((r & 255) == 0 && cancel()) return {};
@@ -397,15 +413,26 @@ namespace faces
 			const auto matched = match_regions(info.regions, found);
 			std::vector<const std::string*> name_of(run.count);
 			std::vector<std::string> retained, overridden;
+			const auto picture = marks.find(run.path);
+			if (picture != marks.end()) visited_marked_paths.insert(run.path);
 			for (size_t k = 0; k < matched.size(); ++k)
 			{
 				const auto& name = info.regions[k].name;
 				if (name.empty()) continue;
 				if (matched[k] >= 0) name_of[matched[k]] = &name;
-				else retained.push_back(name); // Another region, even one without a detection, still speaks.
+				else
+				{
+					// An unmatched file region (no detector hit) can still be rejected, hidden, or
+					// reassigned in the face book (#258).
+					const auto* const mark = picture != marks.end() && info.regions[k].has_area()
+					                             ? find_mark(picture->second, info.regions[k].area, 0)
+					                             : nullptr;
+					if (mark_overrides_file_name(mark, name)) overridden.push_back(name);
+					else retained.push_back(name);
+				}
 			}
 			std::vector<const face_mark*> mark_of(run.count);
-			if (const auto picture = marks.find(run.path); picture != marks.end())
+			if (picture != marks.end())
 			{
 				const auto matched_marks = match_marks(picture->second, boxes);
 				for (size_t k = 0; k < matched_marks.size(); ++k)
@@ -522,6 +549,32 @@ namespace faces
 			for (const auto& n : retained)
 				if (const auto at = by_name.find(n); at != by_name.end() && !people[at->second].id)
 					++spellings[at->second][n];
+		}
+
+		// File-metadata face regions on pictures with no current scan run can still be rejected or
+		// hidden in the face book; mark those names contradicted here so search and sidebar counts agree.
+		for (const auto& [path, pic_marks] : marks)
+		{
+			if (visited_marked_paths.contains(path)) continue;
+			if (cancel()) return {};
+			const auto info = regions(path);
+			if (info.regions.empty()) continue;
+			std::vector<std::string> retained, overridden;
+			for (const auto& region : info.regions)
+			{
+				if (region.name.empty() || !region.has_area()) continue;
+				const auto* const mark = find_mark(pic_marks, region.area, 0);
+				if (mark_overrides_file_name(mark, region.name)) overridden.push_back(region.name);
+				else retained.push_back(region.name);
+			}
+			for (const auto& n : overridden)
+			{
+				if (contains_name(retained, n)) continue;
+				auto& discarded = o->contradicted[path];
+				if (contains_name(discarded, n)) continue;
+				discarded.push_back(n);
+				--o->count_adjustments[n];
+			}
 		}
 
 		const auto limit = static_cast<size_t>(std::max(1, t.exemplars));

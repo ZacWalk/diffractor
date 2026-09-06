@@ -460,8 +460,9 @@ static void should_search_the_folder_a_search_names_outside_the_collection()
 	assert_equal(0, count_search_results(index, quoted + "beach"),
 	             "but only its own items: a match in its subfolder is not listed");
 	assert_equal(1,
-	             count_search_results(index, df::search_t().add_selector(core::item_selector(outside, true)).with(
-	                                             std::string_view("beach"))),
+	             count_search_results(index, df::search_t()
+	                                             .add_selector(core::item_selector(outside, true))
+	                                             .with(std::string_view("beach"))),
 	             "until its subfolders are included");
 }
 
@@ -598,7 +599,7 @@ static void should_preserve_unavailable_path_scopes()
 	const location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const view_host_base_ptr view;
+	view_host_base* const view = nullptr;
 	const auto root = test_temps.next_folder("unavailable-scope");
 	const auto current = df::search_t().add_selector(root);
 	state.view_mode(view_type::items);
@@ -734,15 +735,12 @@ class null_complete_strategy final : public ui::complete_strategy_t
 {
 public:
 	std::string no_results_message() override { return {}; }
-	void selected(const ui::auto_complete_match_ptr& /*i*/, select_type /*st*/) override {}
-	ui::auto_complete_match_ptr selected() const override { return nullptr; }
+	void selected(ui::auto_complete_match* /*i*/, select_type /*st*/) override {}
+	ui::auto_complete_match* selected() const override { return nullptr; }
 
-	void search(const std::string& /*query*/,
-	            std::function<void(const ui::auto_complete_results&)> /*complete*/) override
-	{
-	}
+	void search(const std::string& /*query*/, std::function<void(ui::auto_complete_results)> /*complete*/) override {}
 
-	void initialise(std::function<void(const ui::auto_complete_results&)> /*complete*/) override {}
+	void initialise(std::function<void(ui::auto_complete_results)> /*complete*/) override {}
 };
 
 static void should_format_search_predictions()
@@ -759,8 +757,10 @@ static void should_format_search_predictions()
 	ui::test::fake_draw_context dc;
 	const text_match person(strategy, "person:\"Zac Walker\"", "london ", {{8, 3}});
 	person.render(dc, {});
-	assert_equal(true, std::ranges::any_of(dc.texts, [](const auto& draw)
-	{ return draw.text == "london person:\"Zac Walker\""; }), "the separator is part of the drawn line");
+	assert_equal(true,
+	             std::ranges::any_of(dc.texts,
+	                                 [](const auto& draw) { return draw.text == "london person:\"Zac Walker\""; }),
+	             "the separator is part of the drawn line");
 
 	const auto my_photos = as_platform_path("C:\\My Photos");
 	const auto photos = as_platform_path("C:\\Photos");
@@ -1208,7 +1208,7 @@ static void should_star_a_favourite_search_in_view()
 	const location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const view_host_base_ptr view;
+	view_host_base* const view = nullptr;
 	const auto saved = setting.favorite_searches;
 	const core::scope_exit restore([saved] { setting.favorite_searches = saved; });
 
@@ -1654,8 +1654,7 @@ static void should_find_a_day_and_month_in_every_year_with_on_this_day()
 	const auto christmas_eve = df::on_this_day_search(12, 24, {});
 	assert_equal(true, found(christmas_eve, taken(core::date_t(2019, 12, 24, 10, 0, 0)), kept), "the day finds itself");
 	assert_equal(true, found(christmas_eve, taken(core::date_t(2005, 12, 24, 18, 0, 0)), kept), "in any year");
-	assert_equal(false, found(christmas_eve, taken(core::date_t(2019, 12, 25, 10, 0, 0)), kept),
-	             "and no other day");
+	assert_equal(false, found(christmas_eve, taken(core::date_t(2019, 12, 25, 10, 0, 0)), kept), "and no other day");
 
 	const auto leap_day = df::on_this_day_search(2, 29, {});
 	assert_equal(true, found(leap_day, taken(core::date_t(2020, 2, 29, 12, 0, 0)), kept), "29 February finds itself");
@@ -1673,18 +1672,21 @@ static void should_find_a_day_and_month_in_every_year_with_on_this_day()
 	assert_equal(true, found(without, taken(christmas, "Bob Lee"), kept), "and only that person");
 	assert_equal(false, found(without, taken(christmas), left_out), "a folder left out is left out");
 	assert_equal(false, found(without, taken(christmas), left_out.combine("deeper")), "with every folder in it");
-	assert_equal(true, found(without, taken(christmas), core::folder_path(as_platform_path("c:\\photos\\left outside"))),
+	assert_equal(true,
+	             found(without, taken(christmas), core::folder_path(as_platform_path("c:\\photos\\left outside"))),
 	             "but not a folder whose name only begins the same");
 	assert_equal(true, found(christmas_eve, taken(christmas, "Ann Lee"), left_out),
 	             "and what is left out is found by a search that does not say so");
 
 	// A line that names no folder by its path leaves nothing out, rather than every item whose text holds it.
-	assert_equal(1, static_cast<int>(std::ranges::count(without.terms(), df::search_term_type::folder,
-	                                                    &df::search_term::type)),
+	assert_equal(1,
+	             static_cast<int>(
+					 std::ranges::count(without.terms(), df::search_term_type::folder, &df::search_term::type)),
 	             "one folder left out");
 
 	// The search is the text the address box shows, so Back, a favorite or an agent finds the same items.
-	assert_equal(true, df::search_t::parse(without.text()).terms() == without.terms(), "it reads back as it is written");
+	assert_equal(true, df::search_t::parse(without.text()).terms() == without.terms(),
+	             "it reads back as it is written");
 }
 
 // docs/design.md#related-items: Related's On this day group holds the anchor's capture day and month in other years -
@@ -1728,7 +1730,8 @@ static void should_relate_the_same_day_in_other_years_as_on_this_day()
 	auto copied = make_related_candidate("copied.jpg");
 	copied.safe_ps()->title = core::cache("Copied");
 	copied.file_created = core::date_t(2015, 12, 24, 12, 0, 0);
-	assert_equal(false, match_related(anchor, "copied.jpg", copied).is_match(), "a file stamp alone is not On this day");
+	assert_equal(false, match_related(anchor, "copied.jpg", copied).is_match(),
+	             "a file stamp alone is not On this day");
 
 	auto next_day = make_related_candidate("boxing-day.jpg");
 	next_day.safe_ps()->dates.add(prop::date_source::exif_original, core::date_t(2015, 12, 25, 10, 0, 0));
@@ -1909,7 +1912,7 @@ static void should_clear_exact_duplicate_shortcut_outside_collection()
 	const location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots first_roots;
+	df::index_roots first_roots;
 	first_roots.folders.emplace(first_root);
 	index.index_roots(first_roots);
 	index.index_folders(test_token);
@@ -1918,7 +1921,7 @@ static void should_clear_exact_duplicate_shortcut_outside_collection()
 	assert_equal(true, index.find_item(first_a).exact_duplicate_group.load() != 0,
 	             "first collection earned an exact group");
 
-	core::index_roots second_roots;
+	df::index_roots second_roots;
 	second_roots.folders.emplace(second_root);
 	index.index_roots(second_roots);
 	index.index_folders(test_token);
@@ -2094,7 +2097,7 @@ static void should_parse_search_input()
 
 	null_state_strategy ss;
 	null_async_strategy as;
-	const view_host_base_ptr view;
+	view_host_base* const view = nullptr;
 	const location_cache locations;
 	index_state index(as, locations);
 	view_state s(ss, as, index, make_test_player());
@@ -2129,12 +2132,12 @@ static void should_parent()
 	null_state_strategy ss;
 	null_async_strategy as;
 	location_cache locations;
-	view_host_base_ptr view;
+	view_host_base* view = nullptr;
 	index_state index(as, locations);
 	view_state s(ss, as, index, make_test_player());
 	s.view_mode(view_type::items);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders = {test_files_folder()};
 	s.item_index.index_roots(roots);
 	s.item_index.index_folders(test_token);
@@ -2223,11 +2226,11 @@ static void should_escape()
 	null_state_strategy ss;
 	null_async_strategy as;
 	const location_cache locations;
-	const view_host_base_ptr view;
+	view_host_base* const view = nullptr;
 	index_state index(as, locations);
 	view_state s(ss, as, index, make_test_player());
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders = {test_files_folder()};
 	s.item_index.index_roots(roots);
 	s.item_index.index_folders(test_token);
@@ -2398,8 +2401,9 @@ static void should_leave_out_a_folder_a_minus_names()
 	assert_equal(false, quoted_folder.folder_val.is_recursive(), "the folder alone");
 
 	const auto bang = df::search_t::parse(std::format("!{}", year));
-	assert_equal(true, !bang.has_selector() && bang.terms().size() == 1 &&
-	                       bang.terms().front().type == df::search_term_type::folder,
+	assert_equal(true,
+	             !bang.has_selector() && bang.terms().size() == 1 &&
+	                 bang.terms().front().type == df::search_term_type::folder,
 	             "a bang leaves a folder out as a minus does");
 	assert_equal(true, df::search_t::parse_without_probing(std::format("{} #beach", collection)).has_selector(),
 	             "without a minus a path is still the folder searched");
@@ -2432,8 +2436,8 @@ static void should_leave_out_a_folder_a_minus_names()
 	assert_equal(false, finds(alone, year, "a.jpg"), "a folder named without \\** is left out");
 	assert_equal(true, finds(alone, summer, "b.jpg"), "but not the folders under it");
 
-	const auto pattern =
-		df::search_t::parse(std::format("#beach -{}", as_platform_path("C:\\collection\\2020\\*.tmp")));
+	const auto pattern = df::search_t::parse(
+		std::format("#beach -{}", as_platform_path("C:\\collection\\2020\\*.tmp")));
 	assert_equal(false, finds(pattern, year, "x.tmp"), "a file pattern leaves out the files it names");
 	assert_equal(true, finds(pattern, year, "a.jpg"), "and only those");
 
@@ -2441,9 +2445,9 @@ static void should_leave_out_a_folder_a_minus_names()
 	const df::search_matcher only_matcher(only);
 	assert_equal(false, only_matcher.match_folder(core::folder_path(year).text(), "2020"_c).is_match(),
 	             "the folder itself is not listed");
-	assert_equal(true, only_matcher.match_folder(core::folder_path(as_platform_path("C:\\collection\\2021")).text(),
-	                                             "2021"_c)
-	                       .is_match(),
+	assert_equal(true,
+	             only_matcher.match_folder(core::folder_path(as_platform_path("C:\\collection\\2021")).text(), "2021"_c)
+	                 .is_match(),
 	             "another folder is");
 
 	const df::search_matcher tree_matcher(tree);
@@ -2499,10 +2503,19 @@ static void should_find_with_a_wildcard_what_its_word_finds()
 	};
 
 	const auto nothing = [](prop::item_metadata&) {};
-	const auto described = [](prop::item_metadata& md) { md.description = "At the beach"_c; };
-	const auto tagged = [](prop::item_metadata& md) { md.tags = "beach"_c; };
+	const auto described = [](prop::item_metadata& md)
+	{
+		md.description = "At the beach"_c;
+	};
+	const auto tagged = [](prop::item_metadata& md)
+	{
+		md.tags = "beach"_c;
+	};
 	// Long Beach, named from where it was taken.
-	const auto placed = [](prop::item_metadata& md) { md.coordinate = gps_coordinate(33.767, -118.19); };
+	const auto placed = [](prop::item_metadata& md)
+	{
+		md.coordinate = gps_coordinate(33.767, -118.19);
+	};
 
 	for (const auto query : {"beach", "bea*", "*each", "b*ch", "BEA*"})
 	{
@@ -2646,28 +2659,28 @@ static void should_name_occasions_in_the_interface_language()
 
 static void should_exclude_dot_folders_with_wildcard()
 {
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.exclude_wildcards.emplace(".*"_c); // pattern to match any dot-prefixed folder
 
 	// Folder names starting with '.' should be excluded
-	assert_equal(true, core::is_excluded(roots, core::folder_path("c:\\photos\\.git")), ".git excluded");
-	assert_equal(true, core::is_excluded(roots, core::folder_path("c:\\photos\\.thumbnails")), ".thumbnails excluded");
-	assert_equal(true, core::is_excluded(roots, core::folder_path("c:\\photos\\.hidden")), ".hidden excluded");
+	assert_equal(true, df::is_excluded(roots, core::folder_path("c:\\photos\\.git")), ".git excluded");
+	assert_equal(true, df::is_excluded(roots, core::folder_path("c:\\photos\\.thumbnails")), ".thumbnails excluded");
+	assert_equal(true, df::is_excluded(roots, core::folder_path("c:\\photos\\.hidden")), ".hidden excluded");
 
 	// Folder names NOT starting with '.' should NOT be excluded
-	assert_equal(false, core::is_excluded(roots, core::folder_path("c:\\photos\\vacation")), "vacation not excluded");
-	assert_equal(false, core::is_excluded(roots, core::folder_path("c:\\photos\\2024")), "2024 not excluded");
+	assert_equal(false, df::is_excluded(roots, core::folder_path("c:\\photos\\vacation")), "vacation not excluded");
+	assert_equal(false, df::is_excluded(roots, core::folder_path("c:\\photos\\2024")), "2024 not excluded");
 }
 
 static void should_exclude_specific_folder_name()
 {
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.exclude_wildcards.emplace("Proxy"_c);
 
-	assert_equal(true, core::is_excluded(roots, core::folder_path("c:\\photos\\Proxy")), "Proxy excluded");
-	assert_equal(true, core::is_excluded(roots, core::folder_path("c:\\videos\\Proxy")),
+	assert_equal(true, df::is_excluded(roots, core::folder_path("c:\\photos\\Proxy")), "Proxy excluded");
+	assert_equal(true, df::is_excluded(roots, core::folder_path("c:\\videos\\Proxy")),
 	             "Proxy in different parent excluded");
-	assert_equal(false, core::is_excluded(roots, core::folder_path("c:\\photos\\originals")), "originals not excluded");
+	assert_equal(false, df::is_excluded(roots, core::folder_path("c:\\photos\\originals")), "originals not excluded");
 }
 
 // Reproduces the follow-up report on #174: excluding a dot-folder by NAME
@@ -2677,41 +2690,40 @@ static void should_exclude_specific_folder_name()
 static void should_parse_exclude_dot_folder_by_name()
 {
 	// Exclude a dot-folder by bare name.
-	core::index_roots by_name;
+	df::index_roots by_name;
 	parse_more_folders(by_name, "-.dtrash");
 
 	assert_equal(0_z, by_name.excludes.size(), "no full-path excludes");
 	assert_equal(1_z, by_name.exclude_wildcards.size(), "dot name stored as wildcard");
 	assert_equal(".dtrash", *by_name.exclude_wildcards.begin(), "wildcard text preserved");
 
-	assert_equal(true, core::is_excluded(by_name, core::folder_path("c:\\photos\\.dtrash")),
-	             ".dtrash excluded by name");
-	assert_equal(true, core::is_excluded(by_name, core::folder_path("d:\\other\\sub\\.dtrash")),
+	assert_equal(true, df::is_excluded(by_name, core::folder_path("c:\\photos\\.dtrash")), ".dtrash excluded by name");
+	assert_equal(true, df::is_excluded(by_name, core::folder_path("d:\\other\\sub\\.dtrash")),
 	             ".dtrash excluded by name in any parent");
-	assert_equal(false, core::is_excluded(by_name, core::folder_path("c:\\photos\\dtrash")),
+	assert_equal(false, df::is_excluded(by_name, core::folder_path("c:\\photos\\dtrash")),
 	             "non-dot folder not excluded");
 
 	// Exclude the same dot-folder by full path - the case the user confirmed works.
-	core::index_roots by_path;
+	df::index_roots by_path;
 	const auto dtrash = as_platform_path("c:\\photos\\.dtrash");
 	parse_more_folders(by_path, "-" + dtrash);
 
 	assert_equal(1_z, by_path.excludes.size(), "full path stored as exclude");
-	assert_equal(true, core::is_excluded(by_path, core::folder_path(dtrash)), ".dtrash excluded by full path");
+	assert_equal(true, df::is_excluded(by_path, core::folder_path(dtrash)), ".dtrash excluded by full path");
 }
 
 // A dot-prefixed wildcard ("-.*") entered in the collection box should also
 // round-trip through the parser into an exclude wildcard.
 static void should_parse_exclude_dot_wildcard()
 {
-	core::index_roots roots;
+	df::index_roots roots;
 	parse_more_folders(roots, "-.*");
 
 	assert_equal(1_z, roots.exclude_wildcards.size(), "dot wildcard stored");
 	assert_equal(".*", *roots.exclude_wildcards.begin(), "wildcard text preserved");
 
-	assert_equal(true, core::is_excluded(roots, core::folder_path("c:\\photos\\.git")), ".git excluded by .* wildcard");
-	assert_equal(false, core::is_excluded(roots, core::folder_path("c:\\photos\\normal")),
+	assert_equal(true, df::is_excluded(roots, core::folder_path("c:\\photos\\.git")), ".git excluded by .* wildcard");
+	assert_equal(false, df::is_excluded(roots, core::folder_path("c:\\photos\\normal")),
 	             "normal folder not excluded by .* wildcard");
 }
 
@@ -2815,8 +2827,8 @@ static void should_handle_emoji_tags()
 	// Removing one emoji tag leaves the other intact.
 	tags.remove(tag_set(cat));
 	assert_equal(1, static_cast<int>(tags.size()), "emoji tag count after remove");
-	assert_equal(true, tags.to_string().find(cat) == std::string::npos, "cat emoji removed");
-	assert_equal(true, tags.to_string().find(party) != std::string::npos, "party emoji remains");
+	assert_equal(true, !tags.to_string().contains(cat), "cat emoji removed");
+	assert_equal(true, tags.to_string().contains(party), "party emoji remains");
 
 	// An emoji tag is searchable via a #tag query.
 	prop_test().tag(party).is_match(std::format("#{}", party)).is_not_match(std::format("#{}", cat));

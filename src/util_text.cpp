@@ -14,7 +14,7 @@
 
 std::string str::decode_xml_entities(const std::string_view text)
 {
-	if (text.find('&') == std::string_view::npos) return std::string(text);
+	if (!text.contains('&')) return std::string(text);
 
 	std::string result;
 	result.reserve(text.size());
@@ -110,7 +110,7 @@ static bool is_wanted_word(const std::string_view text)
 	return !unwanted_english_word.contains(text);
 }
 
-void str::count_ranges(core::dense_string_counts& totals, const std::string_view text)
+void str::count_ranges(df::dense_string_counts& totals, const std::string_view text)
 {
 	if (!text.empty())
 	{

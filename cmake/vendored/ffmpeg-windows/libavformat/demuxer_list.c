@@ -243,6 +243,7 @@ static const FFInputFormat * const demuxer_list[] = {
     &ff_rsd_demuxer,
     &ff_rso_demuxer,
     &ff_s337m_demuxer,
+    &ff_sacd_demuxer,
     &ff_sami_demuxer,
     &ff_sbc_demuxer,
     &ff_sbg_demuxer,

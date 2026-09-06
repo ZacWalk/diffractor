@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -75,7 +75,7 @@ namespace
 			{
 				if (const auto host = this->host())
 				{
-					if (const auto listener = std::dynamic_pointer_cast<ui::element_host>(host->listener()))
+					if (auto* const listener = host->listener() ? host->listener()->as_element_host() : nullptr)
 						listener->invalidate(ui::host_invalid::layout | ui::host_invalid::redraw);
 				}
 			}
@@ -96,48 +96,15 @@ namespace
 			selection_from_model();
 			View::paint(dc, focused);
 		}
-		void on_focus(const bool focused, const bool select_all) override
+		bool on_event(const ui::control_event& event) override
 		{
 			selection_from_model();
 			const auto height = this->content_extent().cy;
-			View::on_focus(focused, select_all);
-			if (const auto doc = _document.lock()) doc->focused = focused;
-			selection_to_model(height);
-		}
-		void on_pointer_down(const platform::pointer_event& e) override
-		{
-			selection_from_model();
-			const auto height = this->content_extent().cy;
-			if (const auto doc = _document.lock()) doc->focused = true;
-			View::on_pointer_down(e);
-			selection_to_model(height);
-		}
-		void on_pointer_move(const platform::pointer_event& e) override
-		{
-			selection_from_model();
-			const auto height = this->content_extent().cy;
-			View::on_pointer_move(e);
-			selection_to_model(height);
-		}
-		void on_pointer_up(const platform::pointer_event& e) override
-		{
-			selection_from_model();
-			const auto height = this->content_extent().cy;
-			View::on_pointer_up(e);
-			selection_to_model(height);
-		}
-		void on_double_click(const platform::pointer_event& e) override
-		{
-			selection_from_model();
-			const auto height = this->content_extent().cy;
-			View::on_double_click(e);
-			selection_to_model(height);
-		}
-		bool on_key(const char32_t key, const platform::key_state keys) override
-		{
-			selection_from_model();
-			const auto height = this->content_extent().cy;
-			const auto handled = View::on_key(key, keys);
+			if (std::holds_alternative<ui::pointer_down_event>(event))
+				if (const auto doc = _document.lock()) doc->focused = true;
+			const auto handled = View::on_event(event);
+			if (const auto* f = std::get_if<ui::focus_event>(&event))
+				if (const auto doc = _document.lock()) doc->focused = f->focused;
 			selection_to_model(height);
 			return handled;
 		}
@@ -282,7 +249,7 @@ namespace
 
 	class document_select_controller final : public view_controller
 	{
-		std::shared_ptr<document_content> _control;
+		document_content& _control;
 		pointi _element_offset;
 		bool _tracking = false;
 
@@ -290,75 +257,77 @@ namespace
 		// document is drawn is read from the display each time, not kept from when the press landed.
 		pointi element_offset() const
 		{
-			const auto& display = _control->display();
+			const auto& display = _control.display();
 			return display ? display->media_offset : _element_offset;
 		}
 
+		void move_caret(const pointi loc)
+		{
+			auto& doc = _control.document();
+			const auto at = _control.position_from_point(loc, element_offset());
+
+			if (at != doc.caret)
+			{
+				doc.caret = at;
+				_host.invalidate_element(_control);
+			}
+		}
+
 	public:
-		document_select_controller(const view_host_ptr& host, std::shared_ptr<document_content> control,
-		                           const recti bounds, const pointi element_offset) :
-			view_controller(host, bounds), _control(std::move(control)), _element_offset(element_offset)
+		document_select_controller(ui::element_host& host, document_content& control, const recti bounds,
+		                           const pointi element_offset) :
+			view_controller(host, control, bounds), _control(control), _element_offset(element_offset)
 		{
 		}
 
 		platform::cursor cursor() const override { return platform::cursor::text_select; }
 
-		void on_pointer_down(const platform::pointer_event& e) override
+		bool on_event(const ui::controller_event& event) override
 		{
-			if (e.button != platform::pointer_button::left) return;
-			view_controller::on_pointer_down(e);
-
-			auto& doc = _control->document();
-			const auto at = _control->position_from_point(e.loc, element_offset());
-
-			// Shift extends the selection from where it was anchored, as a text field does.
-			if (e.keys.shift) doc.caret = at;
-			else doc.select(at, at);
-
-			doc.focused = true;
-			_tracking = true;
-			_host->invalidate_element(_control);
-		}
-
-		void on_pointer_move(const platform::pointer_event& e) override
-		{
-			if (!_tracking) return;
-
-			auto& doc = _control->document();
-			const auto at = _control->position_from_point(e.loc, element_offset());
-
-			if (at != doc.caret)
+			return ui::dispatch(
+				event,
+				[this](const ui::pointer_down_event& e)
 			{
-				doc.caret = at;
-				_host->invalidate_element(_control);
-			}
-		}
+				if (e.button != platform::pointer_button::left) return;
 
-		void on_pointer_up(const platform::pointer_event& e) override
-		{
-			if (e.button != platform::pointer_button::left) return;
-			if (!_tracking) return;
-			on_pointer_move({.loc = e.loc});
-			_tracking = false;
-		}
+				auto& doc = _control.document();
+				const auto at = _control.position_from_point(e.loc, element_offset());
 
-		// The word of the character under the pointer, not of the gap nearest it: the right half of a
-		// word's last letter is nearer the space after it.
-		void on_double_click(const platform::pointer_event& e) override
-		{
-			if (e.button != platform::pointer_button::left) return;
-			auto& doc = _control->document();
-			doc.select_word(_control->position_from_point(e.loc, element_offset(), true), _control->bytes());
-			doc.focused = true;
-			_tracking = false;
-			_host->invalidate_element(_control);
-		}
+				// Shift extends the selection from where it was anchored, as a text field does.
+				if (e.keys.shift) doc.caret = at;
+				else doc.select(at, at);
 
-		bool escape() override
-		{
-			if (!_tracking) return false;
-			_tracking = false;
-			return true;
+				doc.focused = true;
+				_tracking = true;
+				_host.invalidate_element(_control);
+			},
+				[this](const ui::pointer_move_event& e)
+			{
+				if (_tracking) move_caret(e.loc);
+			},
+				[this](const ui::pointer_up_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				if (!_tracking) return;
+				move_caret(e.loc);
+				_tracking = false;
+			},
+				// The word of the character under the pointer, not of the gap nearest it: the right half of a
+				// word's last letter is nearer the space after it.
+				[this](const ui::double_click_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				auto& doc = _control.document();
+				doc.select_word(_control.position_from_point(e.loc, element_offset(), true), _control.bytes());
+				doc.focused = true;
+				_tracking = false;
+				_host.invalidate_element(_control);
+			}, [this](const ui::escape_event&) -> bool
+			{
+				if (!_tracking) return false;
+				_tracking = false;
+				return true;
+			});
 		}
 	};
 }
@@ -392,7 +361,7 @@ sizei document_content::measure(render::measure_context& mc, const int width_lim
 	if (_formatted)
 	{
 		_formatted->bounds = {0, 0, std::max(64, width_limit), 1};
-		_formatted->on_placed(mc);
+		_formatted->send_event(ui::placed_event{&mc});
 		return {std::max(0, width_limit), _formatted->content_extent().cy};
 	}
 	auto& doc = *_document;
@@ -465,7 +434,7 @@ document_position document_content::position_from_point(const pointi loc, const 
 	return at(row, (loc.x - text_left(logical_bounds)) / _char_width);
 }
 
-view_controller_ptr document_content::controller_from_location(const view_host_ptr& host, const pointi loc,
+view_controller_ptr document_content::controller_from_location(ui::element_host& host, const pointi loc,
                                                                const pointi element_offset, hit_test_context& ctx)
 {
 	if (_formatted) return view_element::controller_from_location(host, loc, element_offset, ctx);
@@ -476,7 +445,7 @@ view_controller_ptr document_content::controller_from_location(const view_host_p
 	const auto logical_bounds = bounds.offset(element_offset);
 	if (!ctx.occluded(logical_bounds)) return nullptr;
 
-	return std::make_shared<document_select_controller>(host, shared_from_this(), logical_bounds, element_offset);
+	return std::make_unique<document_select_controller>(host, *this, logical_bounds, element_offset);
 }
 
 void document_content::render(render::draw_context& dc, const pointi element_offset) const
@@ -621,22 +590,23 @@ void document_content::layout(render::measure_context& mc, const recti bounds_in
 	if (_formatted) _formatted->ui::control::layout(mc, bounds_in);
 }
 
-void document_content::visit_children(const std::function<void(const view_element_ptr&)>& visit) const
+void document_content::visit_children(core::function_ref<void(view_element&)> visit) const
 {
-	if (_formatted) visit(_formatted);
+	if (_formatted) visit(*_formatted);
 }
 
-document_control::document_control(std::shared_ptr<document_content> content, const view_element_options& options) :
-	ui::document_panel(content, options), _content(std::move(content))
+document_control::document_control(std::unique_ptr<document_content> content, const view_element_options& options) :
+	ui::document_panel(nullptr, options), _content(*content)
 {
+	add(std::move(content));
 }
 
 document_control::document_control(display_state_ptr display, const view_element_options& options) :
-	document_control(std::make_shared<document_content>(std::move(display), view_element_options{}), options)
+	document_control(std::make_unique<document_content>(std::move(display), view_element_options{}), options)
 {
 }
 
 document_control::document_control(std::vector<uint8_t> bytes, const view_element_options& options) :
-	document_control(std::make_shared<document_content>(std::move(bytes), view_element_options{}), options)
+	document_control(std::make_unique<document_content>(std::move(bytes), view_element_options{}), options)
 {
 }

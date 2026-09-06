@@ -914,7 +914,7 @@ namespace faces
 			{
 				const auto end = csv.find_first_of(",\r\n");
 				const auto text = csv.substr(0, end);
-				if (text.find('"') != std::string_view::npos) return false;
+				if (text.contains('"')) return false;
 				field = text;
 				csv.remove_prefix(text.size());
 			}

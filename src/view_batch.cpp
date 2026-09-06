@@ -219,20 +219,20 @@ void batch_tool_view::refresh_convert()
 	_convert_plan.clear();
 	_status = std::string(tt.analyzing.sv());
 
-	const std::weak_ptr<batch_tool_view> weak_view = shared_from_this();
-	_state.queue_async(async_queue::work, [&s = _state, weak_view, sources, write_folder, extension, policy, generation]
+	auto publish = _scope.guard([this, generation](std::vector<convert_item_plan> plan)
+	{
+		if (generation != _plan_generation) return;
+		_convert_plan = std::move(plan);
+		_plan_valid = true;
+		_reviewing = false;
+		describe_convert_plan();
+	});
+
+	_state.queue_async(async_queue::work,
+	                   [&s = _state, publish = std::move(publish), sources, write_folder, extension, policy]
 	{
 		auto plan = plan_convert_outputs(write_folder, sources, extension, policy);
-
-		s.queue_ui([weak_view, plan = std::move(plan), generation]() mutable
-		{
-			const auto view = weak_view.lock();
-			if (!view || generation != view->_plan_generation) return;
-			view->_convert_plan = std::move(plan);
-			view->_plan_valid = true;
-			view->_reviewing = false;
-			view->describe_convert_plan();
-		});
+		s.queue_ui([publish, plan = std::move(plan)]() mutable { publish(std::move(plan)); });
 	});
 }
 
@@ -426,7 +426,7 @@ void batch_tool_view::append_blocked_reason()
 {
 	// A dimmed Run is only honest if the view says what would make it work. One answer, appended
 	// after whatever the mode already stated about scope.
-	if (const auto blocked = run_blocked_reason(); !blocked.empty() && _status.find(blocked) == std::string::npos)
+	if (const auto blocked = run_blocked_reason(); !blocked.empty() && !_status.contains(blocked))
 	{
 		if (!_status.empty()) _status += "   ";
 		_status += blocked;
@@ -492,33 +492,49 @@ void batch_tool_view::show_run_results(const std::vector<item_status>& statuses,
 	_status = conclude_run(format_operation_summary(outcomes), std::string(error), {});
 }
 
-void batch_tool_view::queue_run_results(const view_state& s, const std::shared_ptr<batch_tool_view>& view,
-                                        const size_t generation, std::vector<item_status> statuses, std::string fatal,
-                                        std::string first_error, std::shared_ptr<detach_file_handles> detach,
-                                        std::string title, session_change change)
+batch_tool_view::run_results batch_tool_view::finish_run(const size_t generation,
+                                                         std::shared_ptr<detach_file_handles> detach, std::string title)
 {
-	s.queue_ui([view, generation, statuses = std::move(statuses), detach = std::move(detach), title = std::move(title),
-	            fatal = std::move(fatal), first_error = std::move(first_error), change = std::move(change)]() mutable
+	return _scope.guard([this, generation, detach = std::move(detach),
+	                     title = std::move(title)](const std::vector<item_status>& statuses, const std::string& fatal,
+	                                               const std::string& first_error, session_change change)
 	{
 		// The files changed whether or not this run's review is still on screen.
-		view->_state.record_change(change.icon, change.what, std::move(change.paths));
+		_state.record_change(change.icon, change.what, std::move(change.paths));
 
-		if (!view->is_processing_generation(generation)) return;
-		view->end_processing();
+		if (!is_processing_generation(generation)) return;
+		end_processing();
 
 		// A fault that stopped everything before any row was attempted has no per-row story to
 		// tell, so the review is left as it was rather than filled with statuses nothing earned.
 		if (!fatal.empty())
 		{
-			view->_status = fatal;
-			view->_state.invalidate_view(view_invalid::status | view_invalid::command_state);
-			const auto dlg = make_dlg(view->_host->owner());
+			_status = fatal;
+			_state.invalidate_view(view_invalid::status | view_invalid::command_state);
+			const auto dlg = make_dlg(_host.owner());
 			dlg->show_message(icon_index::error, title, fatal);
 			return;
 		}
 
-		view->show_run_results(statuses, first_error);
+		show_run_results(statuses, first_error);
 	});
+}
+
+std::function<void(size_t, size_t)> batch_tool_view::reach_run_row(const size_t generation)
+{
+	return _scope.guard([this, generation](const size_t plan_index, const size_t tried)
+	{
+		if (is_processing_generation(generation)) processing_work_item(plan_index, tried);
+	});
+}
+
+void batch_tool_view::queue_run_results(const view_state& s, const run_results& finished,
+                                        std::vector<item_status> statuses, std::string fatal, std::string first_error,
+                                        session_change change)
+{
+	s.queue_ui([finished, statuses = std::move(statuses), fatal = std::move(fatal),
+	            first_error = std::move(first_error), change = std::move(change)]() mutable
+	{ finished(std::move(statuses), std::move(fatal), std::move(first_error), std::move(change)); });
 }
 
 std::string batch_tool_view::run_blocked_reason() const
@@ -607,7 +623,6 @@ void batch_tool_view::run_convert()
 		                      convert_max_side(entry.source.dimensions, max_side));
 	}
 	const auto title = std::string(tt.command_convert_or_resize.sv());
-	record_feature_use(max_side > 0 ? features::convert | features::resize : features::convert);
 	const auto jpeg_quality = setting.convert.jpeg_quality;
 	const auto webp_quality = setting.convert.webp_quality;
 	const auto webp_lossless = setting.convert.webp_lossless;
@@ -626,10 +641,12 @@ void batch_tool_view::run_convert()
 	const auto cancel_source = processing_cancel_source();
 	const auto cancel_version = cancel_source->load();
 	_status = std::string(tt.processing.sv());
-	_state.queue_async(async_queue::work, [&s = _state, view = shared_from_this(), requests = std::move(requests),
-	                                       statuses = std::move(statuses), cancel_source, cancel_version, generation,
-	                                       jpeg_quality, webp_quality, webp_lossless, jxl_quality, jxl_lossless,
-	                                       avif_quality, avif_lossless, write_folder, detach, title]() mutable
+	_state.queue_async(async_queue::work,
+	                   [&s = _state, reached = reach_run_row(generation),
+	                    finished = finish_run(generation, detach, title), requests = std::move(requests),
+	                    statuses = std::move(statuses), cancel_source, cancel_version, jpeg_quality, webp_quality,
+	                    webp_lossless, jxl_quality, jxl_lossless, avif_quality, avif_lossless, write_folder,
+	                    title]() mutable
 	{
 		std::string fatal;
 		std::string first_error;
@@ -649,11 +666,7 @@ void batch_tool_view::run_convert()
 				{
 					const auto& request = requests[index];
 					const auto plan_index = request.plan_index;
-					s.queue_ui([view, generation, plan_index, index]
-					{
-						if (view->is_processing_generation(generation))
-							view->processing_work_item(plan_index, index + 1);
-					});
+					s.queue_ui([reached, plan_index, index] { reached(plan_index, index + 1); });
 					file_encode_params params;
 					params.jpeg_save_quality = jpeg_quality;
 					params.webp_quality = webp_quality;
@@ -722,8 +735,8 @@ void batch_tool_view::run_convert()
 			fatal = core::utf8_cast(e.what());
 		}
 
-		queue_run_results(s, view, generation, std::move(statuses), std::move(fatal), std::move(first_error), detach,
-		                  title, std::move(change));
+		queue_run_results(s, finished, std::move(statuses), std::move(fatal), std::move(first_error),
+		                  std::move(change));
 	});
 }
 
@@ -733,7 +746,6 @@ void batch_tool_view::run_metadata()
 	std::vector<update_request> requests;
 	requests.reserve(items.size());
 	for (const auto& item : items) requests.push_back({item->path(), item->xmp(), {}});
-	record_feature_use(features::batch_edit);
 	run_updates(icon_index::edit_metadata, std::string(tt.command_edit_metadata.sv()), std::move(requests),
 	            metadata_changes());
 }
@@ -746,7 +758,6 @@ void batch_tool_view::run_dates()
 	for (const auto& item : items)
 		requests.push_back(
 			{item->path(), item->xmp(), adjusted_item_date(item->media_created(), _new_start, _original_start)});
-	record_feature_use(features::adjust_date);
 	run_updates(icon_index::time, std::string(tt.command_adjust_date.sv()), std::move(requests), {});
 }
 
@@ -762,9 +773,11 @@ void batch_tool_view::run_updates(const icon_index icon, std::string title, std:
 	const auto cancel_source = processing_cancel_source();
 	const auto cancel_version = cancel_source->load();
 	_status = std::string(tt.processing.sv());
-	_state.queue_async(async_queue::work, [&s = _state, view = shared_from_this(), icon, title = std::move(title),
-	                                       requests = std::move(requests), edits = std::move(edits), cancel_source,
-	                                       cancel_version, generation, detach]() mutable
+	auto finished = finish_run(generation, detach, title);
+	_state.queue_async(async_queue::work,
+	                   [&s = _state, reached = reach_run_row(generation), finished = std::move(finished), icon,
+	                    title = std::move(title), requests = std::move(requests), edits = std::move(edits),
+	                    cancel_source, cancel_version]() mutable
 	{
 		// Nothing has been attempted yet, so a row the run never reaches reports itself
 		// as not run.
@@ -778,10 +791,7 @@ void batch_tool_view::run_updates(const icon_index icon, std::string title, std:
 			metadata_edits dated;
 			for (size_t index = 0; index < requests.size() && cancel_source->load() == cancel_version; ++index)
 			{
-				s.queue_ui([view, generation, index]
-				{
-					if (view->is_processing_generation(generation)) view->processing_work_item(index, index + 1);
-				});
+				s.queue_ui([reached, index] { reached(index, index + 1); });
 				const auto& request = requests[index];
 				if (request.date_original)
 				{
@@ -821,139 +831,144 @@ void batch_tool_view::run_updates(const icon_index icon, std::string title, std:
 		for (size_t index = 0; index < requests.size(); ++index)
 			if (statuses[index] == item_status::success) change.paths.emplace_back(requests[index].path);
 
-		queue_run_results(s, view, generation, std::move(statuses), std::move(fatal), std::move(first_error), detach,
-		                  title, std::move(change));
+		queue_run_results(s, finished, std::move(statuses), std::move(fatal), std::move(first_error),
+		                  std::move(change));
 	});
 }
 
-view_controls_host_ptr batch_tool_view::controls(const ui::frame_ptr& owner)
+view_controls_host& batch_tool_view::controls(ui::frame& owner)
 {
-	auto result = std::make_shared<view_controls_host>(_state);
-	const auto& frame = owner;
+	_panel = std::make_unique<view_controls_host>(_state, _host);
+	auto* const result = _panel.get();
+	auto& frame = owner;
 	std::vector<view_element_ptr> controls;
 	const auto& items = _state.selected_items();
-	auto selection_thumbnails = std::make_shared<ui::selection_thumbnails_control>(frame);
+	auto selection_thumbnails = std::make_unique<ui::selection_thumbnails_control>(frame);
 	selection_thumbnails->selection_async(items.thumbs(), items.size(), _state._async);
 
 	if (_mode == batch_tool_mode::convert)
 	{
 		controls.emplace_back(
-			std::make_shared<view_info_element>(icon_index::convert, tt.command_convert, tt.convert_info));
-		controls.emplace_back(selection_thumbnails);
-		controls.emplace_back(std::make_shared<text_element>(format_plural_text(tt.convert_info_fmt, items)));
-		controls.emplace_back(std::make_shared<divider_element>());
-		controls.emplace_back(std::make_shared<text_element>(tt.destination_folder));
-		controls.emplace_back(std::make_shared<ui::folder_picker_control>(frame, setting.write_folder, false,
+			std::make_unique<view_info_element>(icon_index::convert, tt.command_convert, tt.convert_info));
+		controls.emplace_back(std::move(selection_thumbnails));
+		controls.emplace_back(std::make_unique<text_element>(format_plural_text(tt.convert_info_fmt, items)));
+		controls.emplace_back(std::make_unique<divider_element>());
+		controls.emplace_back(std::make_unique<text_element>(tt.destination_folder));
+		controls.emplace_back(std::make_unique<ui::folder_picker_control>(frame, setting.write_folder, false,
 		                                                                  [this](std::string_view) { refresh(); }));
-		const auto jpeg_options = std::make_shared<ui::group_control>();
-		jpeg_options->add(std::make_shared<text_element>(tt.options_jpeg_quality));
-		jpeg_options->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, setting.convert.jpeg_quality, 1,
-		                                                   100, [this] { refresh_encode_settings(); }));
-		jpeg_options->add(std::make_shared<text_element>(tt.convert_jpeg_hdr));
-		const auto png_options = std::make_shared<ui::group_control>();
-		png_options->add(std::make_shared<text_element>(tt.convert_gain_map_left_out));
-		const auto webp_options = std::make_shared<ui::group_control>();
-		webp_options->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, setting.convert.webp_quality, 1,
-		                                                   100, [this] { refresh_encode_settings(); }));
-		webp_options->add(std::make_shared<ui::check_control>(frame, tt.lossless_compression,
+		auto jpeg_options = std::make_unique<ui::group_control>();
+		jpeg_options->add(std::make_unique<text_element>(tt.options_jpeg_quality));
+		jpeg_options->add(std::make_unique<ui::slider_row>(std::string_view{}, setting.convert.jpeg_quality, 1, 100,
+		                                                   [this] { refresh_encode_settings(); }));
+		jpeg_options->add(std::make_unique<text_element>(tt.convert_jpeg_hdr));
+		auto png_options = std::make_unique<ui::group_control>();
+		png_options->add(std::make_unique<text_element>(tt.convert_gain_map_left_out));
+		auto webp_options = std::make_unique<ui::group_control>();
+		webp_options->add(std::make_unique<ui::slider_row>(std::string_view{}, setting.convert.webp_quality, 1, 100,
+		                                                   [this] { refresh_encode_settings(); }));
+		webp_options->add(std::make_unique<ui::check_control>(frame, tt.lossless_compression,
 		                                                      setting.convert.webp_lossless, false, false,
 		                                                      [this](bool) { refresh_encode_settings(); }));
-		webp_options->add(std::make_shared<text_element>(tt.convert_webp_hdr));
-		const auto jxl_options = std::make_shared<ui::group_control>();
-		jxl_options->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, setting.convert.jxl_quality, 1,
-		                                                  100, [this] { refresh_encode_settings(); }));
-		jxl_options->add(std::make_shared<ui::check_control>(frame, tt.lossless_compression,
+		webp_options->add(std::make_unique<text_element>(tt.convert_webp_hdr));
+		auto jxl_options = std::make_unique<ui::group_control>();
+		jxl_options->add(std::make_unique<ui::slider_row>(std::string_view{}, setting.convert.jxl_quality, 1, 100,
+		                                                  [this] { refresh_encode_settings(); }));
+		jxl_options->add(std::make_unique<ui::check_control>(frame, tt.lossless_compression,
 		                                                     setting.convert.jxl_lossless, false, false,
 		                                                     [this](bool) { refresh_encode_settings(); }));
-		jxl_options->add(std::make_shared<text_element>(tt.convert_gain_map_left_out));
-		const auto avif_options = std::make_shared<ui::group_control>();
-		avif_options->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, setting.convert.avif_quality, 1,
-		                                                   100, [this] { refresh_encode_settings(); }));
-		avif_options->add(std::make_shared<ui::check_control>(frame, tt.lossless_compression,
+		jxl_options->add(std::make_unique<text_element>(tt.convert_gain_map_left_out));
+		auto avif_options = std::make_unique<ui::group_control>();
+		avif_options->add(std::make_unique<ui::slider_row>(std::string_view{}, setting.convert.avif_quality, 1, 100,
+		                                                   [this] { refresh_encode_settings(); }));
+		avif_options->add(std::make_unique<ui::check_control>(frame, tt.lossless_compression,
 		                                                      setting.convert.avif_lossless, false, false,
 		                                                      [this](bool) { refresh_encode_settings(); }));
-		avif_options->add(std::make_shared<text_element>(tt.convert_keeps_hdr));
+		avif_options->add(std::make_unique<text_element>(tt.convert_keeps_hdr));
 		struct format_choice
 		{
 			std::string_view label;
 			bool* selected;
-			std::shared_ptr<ui::group_control> options;
+			ui::group_control* options;
 			std::string_view extension;
 		};
 		const std::array<format_choice, 5> formats{{
-			{tt.jpeg_best, &setting.convert.to_jpeg, jpeg_options, ".jpg"},
-			{tt.png_best, &setting.convert.to_png, png_options, ".png"},
-			{tt.webp_best, &setting.convert.to_webp, webp_options, ".webp"},
-			{tt.jxl_best, &setting.convert.to_jxl, jxl_options, ".jxl"},
-			{tt.avif_best, &setting.convert.to_avif, avif_options, ".avif"},
+			{tt.jpeg_best, &setting.convert.to_jpeg, jpeg_options.get(), ".jpg"},
+			{tt.png_best, &setting.convert.to_png, png_options.get(), ".png"},
+			{tt.webp_best, &setting.convert.to_webp, webp_options.get(), ".webp"},
+			{tt.jxl_best, &setting.convert.to_jxl, jxl_options.get(), ".jxl"},
+			{tt.avif_best, &setting.convert.to_avif, avif_options.get(), ".avif"},
 		}};
 		const auto extension = convert_extension();
 		for (const auto& format : formats)
 		{
 			*format.selected = format.extension == extension;
 			format.options->is_visible(*format.selected);
-			controls.emplace_back(std::make_shared<ui::check_control>(
-				frame, format.label, *format.selected, true, false,
-				[this, formats, selected = format.selected, host = std::weak_ptr(result)](const bool checked)
+			controls.emplace_back(std::make_unique<ui::check_control>(frame, format.label, *format.selected, true,
+			                                                          false,
+			                                                          [this, formats, selected = format.selected,
+			                                                           &panel = *result](const bool checked)
 			{
 				if (!checked) return;
 				choose_convert_format(*selected);
 				for (const auto& f : formats) f.options->is_visible(f.selected == selected);
-				if (const auto panel = host.lock()) panel->scroll_controls();
+				panel.scroll_controls();
 				refresh();
-			}, radio_group_format));
+			},
+			                                                          radio_group_format));
 		}
-		controls.emplace_back(std::make_shared<divider_element>());
-		auto dimension = std::make_shared<ui::check_control>(frame, tt.limit_output_dimensions,
+		controls.emplace_back(std::make_unique<divider_element>());
+		auto dimension = std::make_unique<ui::check_control>(frame, tt.limit_output_dimensions,
 		                                                     setting.convert.limit_dimension, false, false,
 		                                                     [this](bool) { refresh_encode_settings(); });
-		dimension->child(std::make_shared<ui::num_control>(frame, std::string_view{}, setting.convert.max_side, false,
+		dimension->child(std::make_unique<ui::num_control>(frame, std::string_view{}, setting.convert.max_side, false,
 		                                                   [this](int) { refresh_encode_settings(); }));
-		controls.emplace_back(dimension);
-		controls.emplace_back(std::make_shared<divider_element>());
+		controls.emplace_back(std::move(dimension));
+		controls.emplace_back(std::make_unique<divider_element>());
 		controls.emplace_back(create_collision_policy_control(frame, setting.convert.collision, [this] { refresh(); }));
-		controls.emplace_back(std::make_shared<divider_element>());
-		for (const auto& format : formats) controls.emplace_back(format.options);
+		controls.emplace_back(std::make_unique<divider_element>());
+		controls.emplace_back(std::move(jpeg_options));
+		controls.emplace_back(std::move(png_options));
+		controls.emplace_back(std::move(webp_options));
+		controls.emplace_back(std::move(jxl_options));
+		controls.emplace_back(std::move(avif_options));
 	}
 	else if (_mode == batch_tool_mode::metadata)
 	{
-		controls.emplace_back(std::make_shared<view_info_element>(icon_index::edit_metadata, tt.command_edit_metadata,
+		controls.emplace_back(std::make_unique<view_info_element>(icon_index::edit_metadata, tt.command_edit_metadata,
 		                                                          tt.edit_metadata_info));
-		controls.emplace_back(selection_thumbnails);
-		controls.emplace_back(std::make_shared<text_element>(format_plural_text(tt.edit_metadata_fmt, items)));
-		controls.emplace_back(std::make_shared<divider_element>());
-		controls.emplace_back(std::make_shared<text_element>(tt.metadata_select_field));
-		std::weak_ptr<view_controls_host> weak_controls = result;
+		controls.emplace_back(std::move(selection_thumbnails));
+		controls.emplace_back(std::make_unique<text_element>(format_plural_text(tt.edit_metadata_fmt, items)));
+		controls.emplace_back(std::make_unique<divider_element>());
+		controls.emplace_back(std::make_unique<text_element>(tt.metadata_select_field));
 		// Only a checked field shows its editor, so the panel stays a readable list of field names
 		// until the user chooses what this run is about.
 		auto make_check = [&](const text_t& label, bool& selected)
 		{
-			auto check = std::make_shared<ui::check_control>(frame, label, selected, false, false,
-			                                                 [this, weak_controls](bool)
+			return std::make_unique<ui::check_control>(frame, label, selected, false, false,
+			                                           [this, &panel = *result](bool)
 			{
 				refresh();
-				if (const auto host = weak_controls.lock()) host->scroll_controls();
+				panel.scroll_controls();
 			});
-			return check;
 		};
 		auto add_field = [&](const text_t& label, bool& selected, std::string& value, const bool multiline = false)
 		{
 			auto check = make_check(label, selected);
 			if (multiline)
-				check->child(std::make_shared<ui::multi_line_edit_control>(frame, value, 6, true,
+				check->child(std::make_unique<ui::multi_line_edit_control>(frame, value, 6, true,
 				                                                           [this](std::string_view) { refresh(); }));
 			else
-				check->child(std::make_shared<ui::edit_control>(frame, std::string_view{}, value,
+				check->child(std::make_unique<ui::edit_control>(frame, std::string_view{}, value,
 				                                                [this](std::string_view) { refresh(); }));
 			check->collapse_child_when_unchecked();
-			controls.emplace_back(check);
+			controls.emplace_back(std::move(check));
 		};
-		auto add_control_field = [&](const text_t& label, bool& selected, const view_element_ptr& child)
+		auto add_control_field = [&](const text_t& label, bool& selected, view_element_ptr child)
 		{
 			auto check = make_check(label, selected);
-			check->child(child);
+			check->child(std::move(child));
 			check->collapse_child_when_unchecked();
-			controls.emplace_back(check);
+			controls.emplace_back(std::move(check));
 		};
 		add_field(tt.prop_name_title, setting.set_title, _metadata_title);
 		add_field(tt.prop_name_comment, setting.set_comment, _metadata_comment, true);
@@ -962,17 +977,17 @@ view_controls_host_ptr batch_tool_view::controls(const ui::frame_ptr& owner)
 		add_field(tt.prop_name_description, setting.set_caption, setting.caption, true);
 		add_field(tt.prop_name_album, setting.set_album, setting.album);
 		add_field(tt.album_artist, setting.set_album_artist, setting.album_artist);
-		const auto genre_group = std::make_shared<ui::group_control>();
-		genre_group->add(std::make_shared<ui::edit_picker_control>(frame, setting.genre,
+		auto genre_group = std::make_unique<ui::group_control>();
+		genre_group->add(std::make_unique<ui::edit_picker_control>(frame, setting.genre,
 		                                                           genre_suggestions(_state, items),
 		                                                           [this](std::string_view) { refresh(); }));
-		genre_group->add(std::make_shared<text_element>(tt.genre_separator_help));
-		add_control_field(tt.prop_name_genre, setting.set_genre, genre_group);
+		genre_group->add(std::make_unique<text_element>(tt.genre_separator_help));
+		add_control_field(tt.prop_name_genre, setting.set_genre, std::move(genre_group));
 		add_field(tt.prop_name_show, setting.set_tv_show, setting.tv_show);
 		add_control_field(tt.prop_name_rating, setting.set_rating,
-		                  std::make_shared<rating_edit_control>(_metadata_rating, [this](int) { refresh(); }));
+		                  std::make_unique<rating_edit_control>(_metadata_rating, [this](int) { refresh(); }));
 		add_control_field(tt.prop_name_year, setting.set_year,
-		                  std::make_shared<ui::num_control>(frame, std::string_view{}, _metadata_year, true,
+		                  std::make_unique<ui::num_control>(frame, std::string_view{}, _metadata_year, true,
 		                                                    [this](int) { refresh(); }));
 		// A date field carries what the item holds now, inside the checkbox: the value a run is about
 		// to replace is worth seeing beside its replacement, and worth nothing while the field is not
@@ -980,17 +995,17 @@ view_controls_host_ptr batch_tool_view::controls(const ui::frame_ptr& owner)
 		auto add_date_field =
 			[&](const text_t& label, bool& selected, core::date_t& value, const prop::date_concept kind)
 		{
-			const auto group = std::make_shared<ui::group_control>();
-			group->add(std::make_shared<ui::date_control>(frame, value, true, [this] { refresh(); }));
+			auto group = std::make_unique<ui::group_control>();
+			group->add(std::make_unique<ui::date_control>(frame, value, true, [this] { refresh(); }));
 
 			if (const auto current = agreed_date(items, label.sv(), kind))
 			{
-				const auto table = std::make_shared<ui::table_element>();
+				auto table = std::make_unique<ui::table_element>();
 				table->add(current->label, current->value, current->source);
-				group->add(table);
+				group->add(std::move(table));
 			}
 
-			add_control_field(label, selected, group);
+			add_control_field(label, selected, std::move(group));
 		};
 		add_date_field(tt_prep(tt.prop_name_original.sv()), setting.set_original, _metadata_date_original,
 		               prop::date_concept::original);
@@ -1000,21 +1015,21 @@ view_controls_host_ptr batch_tool_view::controls(const ui::frame_ptr& owner)
 		// offer it. Named only where the whole selection agrees, for the reason above.
 		if (const auto modified = agreed_date(items, tt_prep(tt.prop_name_modified.sv()), prop::date_concept::modified))
 		{
-			const auto table = std::make_shared<ui::table_element>();
+			auto table = std::make_unique<ui::table_element>();
 			table->add(modified->label, modified->value, modified->source);
-			controls.emplace_back(table);
+			controls.emplace_back(std::move(table));
 		}
 		add_control_field(tt.prop_name_episode, setting.set_episode,
-		                  std::make_shared<ui::num_pair_control>(frame, std::string_view{}, _metadata_episode,
+		                  std::make_unique<ui::num_pair_control>(frame, std::string_view{}, _metadata_episode,
 		                                                         [this] { refresh(); }));
 		add_control_field(tt.prop_name_season, setting.set_season,
-		                  std::make_shared<ui::num_control>(frame, std::string_view{}, _metadata_season, true,
+		                  std::make_unique<ui::num_control>(frame, std::string_view{}, _metadata_season, true,
 		                                                    [this](int) { refresh(); }));
 		add_control_field(tt.prop_name_track, setting.set_track,
-		                  std::make_shared<ui::num_pair_control>(frame, std::string_view{}, _metadata_track,
+		                  std::make_unique<ui::num_pair_control>(frame, std::string_view{}, _metadata_track,
 		                                                         [this] { refresh(); }));
 		add_control_field(tt.prop_name_disk, setting.set_disk,
-		                  std::make_shared<ui::num_pair_control>(frame, std::string_view{}, _metadata_disk,
+		                  std::make_unique<ui::num_pair_control>(frame, std::string_view{}, _metadata_disk,
 		                                                         [this] { refresh(); }));
 		add_field(tt.copyright_notice, setting.set_copyright_notice, setting.copyright_notice, true);
 		add_field(tt.copyright_creator, setting.set_copyright_creator, setting.copyright_creator);
@@ -1028,16 +1043,16 @@ view_controls_host_ptr batch_tool_view::controls(const ui::frame_ptr& owner)
 		// or the picker would show a date that neither the preview nor the run would use.
 		update_date_start();
 		controls.emplace_back(
-			std::make_shared<view_info_element>(icon_index::time, tt.command_adjust_date, tt.adjust_date_info));
-		controls.emplace_back(selection_thumbnails);
-		controls.emplace_back(std::make_shared<text_element>(format_plural_text(tt.adjust_date_info_fmt, items)));
-		controls.emplace_back(std::make_shared<divider_element>());
-		controls.emplace_back(std::make_shared<text_element>(tt.adjust_date_help1));
-		controls.emplace_back(std::make_shared<text_element>(tt.adjust_date_help2));
-		controls.emplace_back(std::make_shared<text_element>(tt.adjust_date_help3));
-		controls.emplace_back(std::make_shared<divider_element>());
-		controls.emplace_back(std::make_shared<text_element>(tt.starting_date_label));
-		controls.emplace_back(std::make_shared<ui::date_control>(frame, _new_start, true, [this] { refresh(); }));
+			std::make_unique<view_info_element>(icon_index::time, tt.command_adjust_date, tt.adjust_date_info));
+		controls.emplace_back(std::move(selection_thumbnails));
+		controls.emplace_back(std::make_unique<text_element>(format_plural_text(tt.adjust_date_info_fmt, items)));
+		controls.emplace_back(std::make_unique<divider_element>());
+		controls.emplace_back(std::make_unique<text_element>(tt.adjust_date_help1));
+		controls.emplace_back(std::make_unique<text_element>(tt.adjust_date_help2));
+		controls.emplace_back(std::make_unique<text_element>(tt.adjust_date_help3));
+		controls.emplace_back(std::make_unique<divider_element>());
+		controls.emplace_back(std::make_unique<text_element>(tt.starting_date_label));
+		controls.emplace_back(std::make_unique<ui::date_control>(frame, _new_start, true, [this] { refresh(); }));
 	}
 
 	for (const auto& control : controls)
@@ -1046,6 +1061,5 @@ view_controls_host_ptr batch_tool_view::controls(const ui::frame_ptr& owner)
 		control->margin.cy = 4;
 	}
 	result->_controls = std::move(controls);
-	result->_frame = frame;
-	return result;
+	return *result;
 }

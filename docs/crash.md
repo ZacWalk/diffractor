@@ -36,9 +36,9 @@ a user asking for help, not a fault.
 
 The dump is the part most likely to be missing: writing it needs `dbghelp` and a writable temp file, and
 without either the logs go alone, the log saying `no minidump was written - reporting logs only`. A report
-with no `.dmp` is therefore a real crash, not a truncated upload. Both temp files are deleted once the
-attempt ends, so nothing is left on the user's machine to ask for. On Linux the report stays in the data folder
-until it is sent or dropped.
+with no `.dmp` is therefore a real crash, not a truncated upload. The zip is deleted once the attempt ends, and
+libdesktop deletes the dump when `crash` returns, sent or not, so nothing is left on the user's machine to ask
+for. On Linux the report stays in the data folder until it is sent or dropped.
 
 One thread claims the handler (`df::handling_crash`), so a report never duplicates a second fault inside
 the first; on Linux libdesktop's handler claims it, and a thread that faults meanwhile waits for that report.
@@ -206,7 +206,7 @@ In order, and stopping as soon as the answer is unambiguous:
   inside a system DLL. The corrupter ran earlier and left no frame. Go back to the log
   and look for a swallowed fault, a third-party or driver call, or an operation that
   writes a buffer — and check whether the previous session shows the same thing.
-- **Deliberate crashes.** A Debug build's `debug_action` tool ([agents](agents.md)) crashes on purpose:
+- **Deliberate crashes.** A Debug build's `debug_action` tool ([mcp](mcp.md)) crashes on purpose:
   `crash` writes through a null pointer in `app_frame::run_test_action`, and `send-crash-report` sends a
   report whose "dump" is the fixture `Test.jpg`. A crash with `run_console_tests` on its stack and an
   uptime of seconds is a `/test` console run, not a user session. `run_test_action` is compiled under MSVC's

@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -45,16 +45,16 @@ static df::picture_hashes_ptr picture_hashes_from_db(const crypto::phash_rotatio
 	return complete ? df::make_picture_hashes(rotations) : nullptr;
 }
 
-df_assert_pod(core::file_path);
-df_assert_pod(df::file_group_histogram);
-df_assert_pod(search_presence_mask);
-df_assert_pod(key_val);
-df_assert_movable(df::index_file_item);
-df_assert_movable(folder_scan_item);
-df_assert_movable(index_state::query_item);
-df_assert_movable(index_state::item_scan_request);
-df_assert_movable(index_state::thumbnail_result);
-df_assert_movable(index_state::validate_folder_result);
+core_assert_pod(core::file_path);
+core_assert_pod(df::file_group_histogram);
+core_assert_pod(search_presence_mask);
+core_assert_pod(key_val);
+core_assert_movable(df::index_file_item);
+core_assert_movable(folder_scan_item);
+core_assert_movable(index_state::query_item);
+core_assert_movable(index_state::item_scan_request);
+core_assert_movable(index_state::thumbnail_result);
+core_assert_movable(index_state::validate_folder_result);
 
 static_assert(sizeof(search_presence_mask) == 4);
 static_assert(sizeof(core::file_path) == sizeof(core::cached) * 2);
@@ -186,7 +186,7 @@ struct paths_of_items_result
 {
 	static constexpr bool lists_folders = false;
 
-	core::unique_paths paths;
+	df::unique_paths paths;
 
 	void match_item(const core::file_path path, const df::index_file_item&, const df::search_result&)
 	{
@@ -354,7 +354,7 @@ static void iterate_items(const df::search_t& search_in, T& results, index_state
 	// Two selectors can name overlapping trees - `folders_scanned` only stops one selector walking a
 	// folder twice - and a file matched by both is still one file. The set is only paid for when
 	// there is more than one selector to overlap, and folders cannot repeat within a single walk.
-	core::unique_paths emitted;
+	df::unique_paths emitted;
 	core::unique_folders emitted_folders;
 	const auto selectors_can_overlap = selectors.size() > 1;
 
@@ -595,31 +595,7 @@ void index_state::query_items(const df::search_t& search,
 
 	_async.invalidate_view(view_invalid::view_layout);
 
-	if (search.has_related())
-	{
-		record_feature_use(features::search_related);
-	}
-
-	if (search.is_duplicates())
-	{
-		record_feature_use(features::search_duplicates);
-	}
-
-	const auto& selectors = search.selectors();
-	const auto has_selector = !selectors.empty();
-
-	if (has_selector)
-	{
-		record_feature_use(features::search_folder);
-
-		for (const auto& selector : selectors)
-		{
-			if (selector.is_recursive())
-			{
-				record_feature_use(features::search_flatten);
-			}
-		}
-	}
+	const auto has_selector = !search.selectors().empty();
 
 	query_items_result results;
 	{
@@ -645,21 +621,6 @@ void index_state::query_items(const df::search_t& search,
 
 			results.results.push_back({query_item_kind::existing, id, {}, {}, {}, anchor});
 		}
-	}
-
-	if (search.has_term_type(df::search_term_type::text))
-	{
-		record_feature_use(features::search_text);
-	}
-
-	if (search.has_term_type(df::search_term_type::value))
-	{
-		record_feature_use(features::search_property);
-	}
-
-	if (search.has_term_type(df::search_term_type::has_type))
-	{
-		record_feature_use(features::search_type);
 	}
 
 	// The walk stops where the token was raised, so a cancelled pass has a partial set and must not
@@ -747,7 +708,7 @@ std::vector<int> index_state::years_of_matches(const df::search_t& search, const
 	return {result.years.begin(), result.years.end()};
 }
 
-core::unique_paths index_state::paths_of_matches(const df::search_t& search, const core::cancel_token& token)
+df::unique_paths index_state::paths_of_matches(const df::search_t& search, const core::cancel_token& token)
 {
 	paths_of_items_result result;
 
@@ -846,7 +807,10 @@ void index_state::scope_explore_request(df::explore_request& request, const core
 
 		const auto add = [&names](const std::string_view name)
 		{
-			const auto same = [name](const std::string& n) { return core::icmp(n, name) == 0; };
+			const auto same = [name](const std::string& n)
+			{
+				return core::icmp(n, name) == 0;
+			};
 			if (!name.empty() && std::ranges::none_of(names, same)) names.emplace_back(name);
 		};
 
@@ -893,8 +857,9 @@ void index_state::scope_explore_request(df::explore_request& request, const core
 	}
 
 	request.companions = df::explore_companions(held, person);
-	for (auto& [year, chosen] : faces_by_year) request.faces.push_back(std::move(chosen.face));
-	for (auto& [year, chosen] : regions_by_year) request.faces.push_back(std::move(chosen.face));
+	request.faces.reserve(faces_by_year.size() + regions_by_year.size());
+	for (auto& [year, chosen] : faces_by_year) request.faces.push_back(chosen.face);
+	for (auto& [year, chosen] : regions_by_year) request.faces.push_back(chosen.face);
 }
 
 index_state::search_context index_state::make_search_context(const search_execution execution) const
@@ -904,7 +869,8 @@ index_state::search_context index_state::make_search_context(const search_execut
 
 	if (execution == search_execution::automatic)
 	{
-		if (auto snapshot = search_index(); snapshot && snapshot->location_version() == _locations.search_names_version())
+		if (auto snapshot = search_index();
+		    snapshot && snapshot->location_version() == _locations.search_names_version())
 		{
 			result.evaluator.emplace(std::move(snapshot), result.folders);
 			if (!result.evaluator->is_useful()) result.evaluator.reset();
@@ -1129,8 +1095,8 @@ std::optional<uint32_t> search_counter::try_count_years(const df::search_t& sear
 }
 
 std::vector<index_state::auto_complete_word> search_counter::refinements(const df::search_t& search,
-                                                                        const std::string_view prefix,
-                                                                        const core::cancel_token& token)
+                                                                         const std::string_view prefix,
+                                                                         const core::cancel_token& token)
 {
 	if (!search.has_terms() || search.has_related() || search.has_selector() || token.is_cancelled()) return {};
 	// Appending a term to an OR need not narrow the whole expression.
@@ -1141,7 +1107,8 @@ std::vector<index_state::auto_complete_word> search_counter::refinements(const d
 		       t.type == df::search_term_type::volume || t.type == df::search_term_type::face ||
 		       t.type == df::search_term_type::location || t.type == df::search_term_type::area ||
 		       t.type == df::search_term_type::remote;
-	})) return {};
+	}))
+		return {};
 	auto& ctx = context();
 	if (!ctx.evaluator) return {};
 	const auto& index = ctx.evaluator->index();
@@ -1158,11 +1125,13 @@ std::vector<index_state::auto_complete_word> search_counter::refinements(const d
 				if (existing.type != t.type) return false;
 				if (t.type == df::search_term_type::media_type) return true;
 				return existing.key == t.key && (t.key != prop::tag || core::icmp(existing.text, t.text) == 0);
-			})) return;
+			}))
+				return;
 
 			auto text = df::format_term(t);
-			if (const auto sep = text.find(": "); t.type == df::search_term_type::value && t.key != prop::tag &&
-			    sep != std::string::npos) text.erase(sep + 1, 1);
+			if (const auto sep = text.find(": ");
+			    t.type == df::search_term_type::value && t.key != prop::tag && sep != std::string::npos)
+				text.erase(sep + 1, 1);
 			if (prefix.empty() || core::starts(text, prefix) || (!t.text.empty() && core::starts(t.text, prefix)))
 				++counts[text];
 		};
@@ -1189,8 +1158,8 @@ std::vector<index_state::auto_complete_word> search_counter::refinements(const d
 
 	constexpr uint32_t sample = 64;
 	constexpr uint32_t max_probes = 1024;
-	if (index.doc_count() <= max_probes || std::ranges::all_of(search.terms(), [&](const auto& t)
-	{ return index.is_indexed_term(t, false, false); }))
+	if (index.doc_count() <= max_probes ||
+	    std::ranges::all_of(search.terms(), [&](const auto& t) { return index.is_indexed_term(t, false, false); }))
 	{
 		const auto matches = ctx.evaluator->evaluate(matcher, token);
 		if (!token.is_cancelled()) matches.for_each(record, sample);
@@ -1385,121 +1354,121 @@ void index_state::init_item_index()
 		++summary->_distinct_words[core::cache(std::format("@{}", f->plural_name))];
 	}
 
-	summary->_distinct_text[prop::genre] = core::dense_unique_strings{"Abstract"_c,
-	                                                                  "Action & Adventure"_c,
-	                                                                  "Action"_c,
-	                                                                  "Aerial"_c,
-	                                                                  "Alternative"_c,
-	                                                                  "Analog"_c,
-	                                                                  "Animation"_c,
-	                                                                  "Anime"_c,
-	                                                                  "Architectural"_c,
-	                                                                  "Aviation"_c,
-	                                                                  "Blues"_c,
-	                                                                  "Brazilian"_c,
-	                                                                  "Candid"_c,
-	                                                                  "Children's"_c,
-	                                                                  "Christian & Gospel"_c,
-	                                                                  "Classic"_c,
-	                                                                  "Classical"_c,
-	                                                                  "Close-up"_c,
-	                                                                  "Cloudscape"_c,
-	                                                                  "Comedy"_c,
-	                                                                  "Conceptual"_c,
-	                                                                  "Concert Films"_c,
-	                                                                  "Concert"_c,
-	                                                                  "Conservation"_c,
-	                                                                  "Country"_c,
-	                                                                  "Dance"_c,
-	                                                                  "Documentary"_c,
-	                                                                  "Drama"_c,
-	                                                                  "Easy Listening"_c,
-	                                                                  "Electronic"_c,
-	                                                                  "Family"_c,
-	                                                                  "Fashion"_c,
-	                                                                  "Film Noir"_c,
-	                                                                  "Film still"_c,
-	                                                                  "Fine-art"_c,
-	                                                                  "Fire"_c,
-	                                                                  "Fireworks"_c,
-	                                                                  "Fitness & Workout"_c,
-	                                                                  "Food"_c,
-	                                                                  "Foreign"_c,
-	                                                                  "Forensic"_c,
-	                                                                  "Geophotography"_c,
-	                                                                  "Glamour"_c,
-	                                                                  "High key"_c,
-	                                                                  "High-speed"_c,
-	                                                                  "Hip-Hop/Rap"_c,
-	                                                                  "Holiday"_c,
-	                                                                  "Horror"_c,
-	                                                                  "Independent"_c,
-	                                                                  "Instrumental"_c,
-	                                                                  "Jazz"_c,
-	                                                                  "Kids & Family"_c,
-	                                                                  "Kids"_c,
-	                                                                  "Kirlian"_c,
-	                                                                  "Landscape"_c,
-	                                                                  "Latin"_c,
-	                                                                  "Lifestyle"_c,
-	                                                                  "Lo-fi"_c,
-	                                                                  "Lomography"_c,
-	                                                                  "Long-exposure"_c,
-	                                                                  "Low key"_c,
-	                                                                  "Macro"_c,
-	                                                                  "Medical"_c,
-	                                                                  "Monochrome"_c,
-	                                                                  "Music Documentaries"_c,
-	                                                                  "Music Feature Films"_c,
-	                                                                  "Musicals"_c,
-	                                                                  "Narrative"_c,
-	                                                                  "New Age"_c,
-	                                                                  "Night"_c,
-	                                                                  "Nonfiction"_c,
-	                                                                  "Opera"_c,
-	                                                                  "Panorama"_c,
-	                                                                  "Panoramic"_c,
-	                                                                  "Photo op"_c,
-	                                                                  "Photobiography"_c,
-	                                                                  "Photojournalism"_c,
-	                                                                  "Photowalking"_c,
-	                                                                  "Podcast"_c,
-	                                                                  "Polaroid"_c,
-	                                                                  "Pop"_c,
-	                                                                  "Portrait"_c,
-	                                                                  "R&B"_c,
-	                                                                  "Reality TV"_c,
-	                                                                  "Reggae"_c,
-	                                                                  "Rock"_c,
-	                                                                  "Romance"_c,
-	                                                                  "Satellite"_c,
-	                                                                  "Sci-Fi & Fantasy"_c,
-	                                                                  "Short Films"_c,
-	                                                                  "Singer/Songwriter"_c,
-	                                                                  "Social"_c,
-	                                                                  "Soft focus"_c,
-	                                                                  "Soul"_c,
-	                                                                  "Soundtrack"_c,
-	                                                                  "Special Interest"_c,
-	                                                                  "Sports"_c,
-	                                                                  "Star trail"_c,
-	                                                                  "Still life"_c,
-	                                                                  "Stock"_c,
-	                                                                  "Street"_c,
-	                                                                  "Subminiature"_c,
-	                                                                  "Teens"_c,
-	                                                                  "Thriller"_c,
-	                                                                  "Time-lapse"_c,
-	                                                                  "Travel"_c,
-	                                                                  "Ultraviolet"_c,
-	                                                                  "Underwater"_c,
-	                                                                  "Urban"_c,
-	                                                                  "Vernacular"_c,
-	                                                                  "Vintage"_c,
-	                                                                  "Vocal"_c,
-	                                                                  "War"_c,
-	                                                                  "Western"_c,
-	                                                                  "World"_c};
+	summary->_distinct_text[prop::genre] = df::dense_unique_strings{"Abstract"_c,
+	                                                                "Action & Adventure"_c,
+	                                                                "Action"_c,
+	                                                                "Aerial"_c,
+	                                                                "Alternative"_c,
+	                                                                "Analog"_c,
+	                                                                "Animation"_c,
+	                                                                "Anime"_c,
+	                                                                "Architectural"_c,
+	                                                                "Aviation"_c,
+	                                                                "Blues"_c,
+	                                                                "Brazilian"_c,
+	                                                                "Candid"_c,
+	                                                                "Children's"_c,
+	                                                                "Christian & Gospel"_c,
+	                                                                "Classic"_c,
+	                                                                "Classical"_c,
+	                                                                "Close-up"_c,
+	                                                                "Cloudscape"_c,
+	                                                                "Comedy"_c,
+	                                                                "Conceptual"_c,
+	                                                                "Concert Films"_c,
+	                                                                "Concert"_c,
+	                                                                "Conservation"_c,
+	                                                                "Country"_c,
+	                                                                "Dance"_c,
+	                                                                "Documentary"_c,
+	                                                                "Drama"_c,
+	                                                                "Easy Listening"_c,
+	                                                                "Electronic"_c,
+	                                                                "Family"_c,
+	                                                                "Fashion"_c,
+	                                                                "Film Noir"_c,
+	                                                                "Film still"_c,
+	                                                                "Fine-art"_c,
+	                                                                "Fire"_c,
+	                                                                "Fireworks"_c,
+	                                                                "Fitness & Workout"_c,
+	                                                                "Food"_c,
+	                                                                "Foreign"_c,
+	                                                                "Forensic"_c,
+	                                                                "Geophotography"_c,
+	                                                                "Glamour"_c,
+	                                                                "High key"_c,
+	                                                                "High-speed"_c,
+	                                                                "Hip-Hop/Rap"_c,
+	                                                                "Holiday"_c,
+	                                                                "Horror"_c,
+	                                                                "Independent"_c,
+	                                                                "Instrumental"_c,
+	                                                                "Jazz"_c,
+	                                                                "Kids & Family"_c,
+	                                                                "Kids"_c,
+	                                                                "Kirlian"_c,
+	                                                                "Landscape"_c,
+	                                                                "Latin"_c,
+	                                                                "Lifestyle"_c,
+	                                                                "Lo-fi"_c,
+	                                                                "Lomography"_c,
+	                                                                "Long-exposure"_c,
+	                                                                "Low key"_c,
+	                                                                "Macro"_c,
+	                                                                "Medical"_c,
+	                                                                "Monochrome"_c,
+	                                                                "Music Documentaries"_c,
+	                                                                "Music Feature Films"_c,
+	                                                                "Musicals"_c,
+	                                                                "Narrative"_c,
+	                                                                "New Age"_c,
+	                                                                "Night"_c,
+	                                                                "Nonfiction"_c,
+	                                                                "Opera"_c,
+	                                                                "Panorama"_c,
+	                                                                "Panoramic"_c,
+	                                                                "Photo op"_c,
+	                                                                "Photobiography"_c,
+	                                                                "Photojournalism"_c,
+	                                                                "Photowalking"_c,
+	                                                                "Podcast"_c,
+	                                                                "Polaroid"_c,
+	                                                                "Pop"_c,
+	                                                                "Portrait"_c,
+	                                                                "R&B"_c,
+	                                                                "Reality TV"_c,
+	                                                                "Reggae"_c,
+	                                                                "Rock"_c,
+	                                                                "Romance"_c,
+	                                                                "Satellite"_c,
+	                                                                "Sci-Fi & Fantasy"_c,
+	                                                                "Short Films"_c,
+	                                                                "Singer/Songwriter"_c,
+	                                                                "Social"_c,
+	                                                                "Soft focus"_c,
+	                                                                "Soul"_c,
+	                                                                "Soundtrack"_c,
+	                                                                "Special Interest"_c,
+	                                                                "Sports"_c,
+	                                                                "Star trail"_c,
+	                                                                "Still life"_c,
+	                                                                "Stock"_c,
+	                                                                "Street"_c,
+	                                                                "Subminiature"_c,
+	                                                                "Teens"_c,
+	                                                                "Thriller"_c,
+	                                                                "Time-lapse"_c,
+	                                                                "Travel"_c,
+	                                                                "Ultraviolet"_c,
+	                                                                "Underwater"_c,
+	                                                                "Urban"_c,
+	                                                                "Vernacular"_c,
+	                                                                "Vintage"_c,
+	                                                                "Vocal"_c,
+	                                                                "War"_c,
+	                                                                "Western"_c,
+	                                                                "World"_c};
 
 	rebuild_sorted_words(*summary);
 
@@ -1558,12 +1527,12 @@ void index_state::invalidate_view(const view_invalid invalid) const
 	_async.invalidate_view(invalid);
 }
 
-bool collection_takes_subfolders(const core::index_roots& roots, const core::unique_folders& without_subfolders,
+bool collection_takes_subfolders(const df::index_roots& roots, const core::unique_folders& without_subfolders,
                                  core::folder_path folder)
 {
 	for (;;)
 	{
-		if (core::is_excluded(roots, folder)) return false;
+		if (df::is_excluded(roots, folder)) return false;
 		if (roots.folders.contains(folder) && !without_subfolders.contains(folder)) return true;
 
 		const auto parent = folder.parent();
@@ -1572,10 +1541,10 @@ bool collection_takes_subfolders(const core::index_roots& roots, const core::uni
 	}
 }
 
-bool collection_includes_folder(const core::index_roots& roots, const core::unique_folders& without_subfolders,
+bool collection_includes_folder(const df::index_roots& roots, const core::unique_folders& without_subfolders,
                                 const core::folder_path folder)
 {
-	if (core::is_excluded(roots, folder)) return false;
+	if (df::is_excluded(roots, folder)) return false;
 	if (roots.folders.contains(folder)) return true;
 
 	const auto parent = folder.parent();
@@ -1590,7 +1559,7 @@ bool index_state::is_in_collection(const core::folder_path folder) const
 		core::shared_lock lock(_summary_rw);
 		const auto& roots = _summary._roots;
 
-		if (core::is_excluded(roots, folder))
+		if (df::is_excluded(roots, folder))
 		{
 			return false;
 		}
@@ -1618,7 +1587,7 @@ bool index_state::is_in_collection(const core::folder_path folder) const
 		{
 			core::shared_lock lock(_summary_rw);
 			const auto& roots = _summary._roots;
-			if (core::is_excluded(roots, ancestor)) return false;
+			if (df::is_excluded(roots, ancestor)) return false;
 			if (roots.folders.contains(ancestor))
 				return collection_takes_subfolders(roots, _summary._roots_without_subfolders, ancestor);
 		}
@@ -1632,7 +1601,7 @@ bool index_state::is_in_collection(const core::folder_path folder) const
 bool index_state::is_excluded_from_collection(const core::folder_path folder) const
 {
 	core::shared_lock lock(_summary_rw);
-	return core::is_excluded(_summary._roots, folder);
+	return df::is_excluded(_summary._roots, folder);
 }
 
 bool index_state::member_takes_subfolders(const core::folder_path folder) const
@@ -1735,7 +1704,7 @@ index_state::validate_folder_result index_state::validate_folder(const folder_pa
 		// Files whose stored checksum or picture hash no longer describes their bytes. Clearing the
 		// node's copy only lasts the session: the rows keep theirs, and the next launch loads them.
 		std::vector<core::file_path> stale_hashes;
-		core::dense_unique_strings loaded_from_database;
+		df::dense_unique_strings loaded_from_database;
 
 		[[maybe_unused]] auto less_ptr_name = [](const auto& a, const auto& b)
 		{
@@ -2353,7 +2322,7 @@ void index_state::scan_uncached(const core::cancel_token& token)
 	_fully_loaded = !token.is_cancelled() && _collection_discovery_complete;
 }
 
-std::vector<folder_scan_item> index_state::scan_items(const core::index_roots& roots, const bool recursive,
+std::vector<folder_scan_item> index_state::scan_items(const df::index_roots& roots, const bool recursive,
                                                       const bool scan_if_offline, const core::cancel_token& token,
                                                       std::vector<core::folder_path>* const unlisted)
 {
@@ -2447,13 +2416,13 @@ std::vector<folder_scan_item> index_state::scan_items(const core::index_roots& r
 
 // What the shell's property store says about a file, in the item's terms, with its cached thumbnail
 // decoded.
-static platform::get_cached_file_properties_response read_cached_file_properties(const core::file_path path,
-                                                                                 prop::item_metadata& properties_out,
-                                                                                 df::const_image_ptr& thumbnail_out)
+static df::get_cached_file_properties_response read_cached_file_properties(const core::file_path path,
+                                                                           prop::item_metadata& properties_out,
+                                                                           df::const_image_ptr& thumbnail_out)
 {
-	platform::shell_properties shell;
-	const auto result = platform::read_shell_properties(path, shell);
-	if (result != platform::get_cached_file_properties_response::ok) return result;
+	df::shell_properties shell;
+	const auto result = df::read_shell_properties(path, shell);
+	if (result != df::get_cached_file_properties_response::ok) return result;
 
 	if (shell.album_artist) properties_out.album_artist = core::cache(*shell.album_artist);
 	if (shell.artist) properties_out.artist = core::cache(*shell.artist);
@@ -2482,27 +2451,27 @@ static platform::get_cached_file_properties_response read_cached_file_properties
 }
 
 // The shell's thumbnail, made into an item thumbnail. Pixels that make no thumbnail are a fail.
-static platform::get_cached_file_properties_response read_shell_thumbnail(const core::file_path path,
-                                                                          const sizei requested_extent,
-                                                                          const bool allow_network,
-                                                                          df::const_image_ptr& thumbnail_out)
+static df::get_cached_file_properties_response read_shell_thumbnail(const core::file_path path,
+                                                                    const sizei requested_extent,
+                                                                    const bool allow_network,
+                                                                    df::const_image_ptr& thumbnail_out)
 {
-	platform::bgra_pixels pixels;
-	const auto response = platform::get_shell_thumbnail(path, requested_extent, allow_network, pixels);
-	if (response != platform::get_cached_file_properties_response::ok) return response;
+	df::bgra_pixels pixels;
+	const auto response = df::get_shell_thumbnail(path, requested_extent, allow_network, pixels);
+	if (response != df::get_cached_file_properties_response::ok) return response;
 
 	const auto surface = std::make_shared<core::surface>();
 	const auto view = core::packed_view(reinterpret_cast<const uint32_t*>(pixels.pixels.data()),
 	                                    static_cast<int>(pixels.width), static_cast<int>(pixels.height),
 	                                    core::pixel_format::bgra8);
-	if (!surface->assign(view)) return platform::get_cached_file_properties_response::fail;
+	if (!surface->assign(view)) return df::get_cached_file_properties_response::fail;
 
 	files ff;
 	auto image = ff.surface_to_thumbnail(surface);
-	if (!is_valid(image)) return platform::get_cached_file_properties_response::fail;
+	if (!is_valid(image)) return df::get_cached_file_properties_response::fail;
 
 	thumbnail_out = std::move(image);
-	return platform::get_cached_file_properties_response::ok;
+	return df::get_cached_file_properties_response::ok;
 }
 
 void index_state::scan_offline_item(const df::index_folder_item_ptr& /*folder*/, const file_path file_path,
@@ -2537,7 +2506,7 @@ void index_state::scan_offline_item(const df::index_folder_item_ptr& /*folder*/,
 	write.path = file_path;
 	write.metadata_scanned = now;
 	auto in_collection = false;
-	if (resp == platform::get_cached_file_properties_response::ok)
+	if (resp == df::get_cached_file_properties_response::ok)
 	{
 		core::scope_locked_inc l(scanning_items);
 
@@ -3417,7 +3386,7 @@ void index_state::save_thumbnail(const core::file_path id, const df::const_image
 /////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////
 
-void index_state::index_roots(core::index_roots roots, core::unique_folders without_subfolders)
+void index_state::index_roots(df::index_roots roots, const core::unique_folders& without_subfolders)
 {
 	// Only a root leaves its subfolders out; a folder below one is reached as the roots above it decide.
 	core::unique_folders roots_without_subfolders;
@@ -3539,7 +3508,7 @@ void index_state::index_folders(core::cancel_token token, const bool scan_collec
 	core::scope_locked_inc l(detecting);
 	const auto permit = _faces->scan_io().start_index();
 	if (!permit) return;
-	core::index_roots roots;
+	df::index_roots roots;
 	core::unique_folders without_subfolders;
 
 	{
@@ -3627,7 +3596,7 @@ void index_state::index_folders(core::cancel_token token, const bool scan_collec
 			for (const auto& sub_folder : *folders_snapshot)
 			{
 				const auto sub_folder_path = folder_path.combine(sub_folder->name);
-				const auto is_excluded = core::is_excluded(roots, sub_folder_path);
+				const auto is_excluded = df::is_excluded(roots, sub_folder_path);
 
 				if (takes_subfolders && !unique_folder_paths.contains(sub_folder_path) && !is_excluded)
 				{
@@ -4618,7 +4587,7 @@ static bool is_release_text(const std::string_view text8, const std::string_view
 		return true;
 
 	// Star.Wars.Rebels.4x05.The.Occupation: words joined by dots with no space is a scene name. S.W.A.T. is not.
-	if (text.find(' ') == std::string_view::npos)
+	if (!text.contains(' '))
 	{
 		auto words = 0;
 		auto long_words = 0;
@@ -4637,7 +4606,7 @@ static bool is_release_text(const std::string_view text8, const std::string_view
 	{
 		const auto group = core::trim(text8.substr(dash + 3));
 
-		if (group.size() > 1 && group.find(' ') == std::string_view::npos)
+		if (group.size() > 1 && !group.contains(' '))
 		{
 			const auto name_tokens_list = name_tokens(file_name);
 			const auto first_tag = std::ranges::find_if(name_tokens_list, [](const std::string& t)
@@ -4800,7 +4769,7 @@ bool index_state::scan_items(const item_scan_requests& requests, const bool refr
 		core::scope_locked_inc l(scanning_items);
 		const auto permit = _faces->scan_io().start_index();
 		if (!permit) return false;
-		core::folder_groups items_by_folder;
+		df::folder_groups items_by_folder;
 		items_by_folder.build(requests, [](const item_scan_request& r) { return r.folder; },
 		                      [](const item_scan_request& r) { return !r.is_folder; });
 
@@ -5738,7 +5707,7 @@ void index_state::queue_scan_offline_thumbnails(const df::item_set& items, const
 	struct result
 	{
 		request source;
-		platform::get_cached_file_properties_response response = platform::get_cached_file_properties_response::fail;
+		df::get_cached_file_properties_response response = df::get_cached_file_properties_response::fail;
 		df::const_image_ptr thumbnail;
 	};
 
@@ -5777,7 +5746,7 @@ void index_state::queue_scan_offline_thumbnails(const df::item_set& items, const
 
 			if (!request.eligible || request.abandoned)
 			{
-				results.emplace_back(request, platform::get_cached_file_properties_response::pending, nullptr);
+				results.emplace_back(request, df::get_cached_file_properties_response::pending, nullptr);
 				continue;
 			}
 
@@ -5786,7 +5755,7 @@ void index_state::queue_scan_offline_thumbnails(const df::item_set& items, const
 			                                           shell_thumb);
 			result completed{request, response, {}};
 
-			if (response == platform::get_cached_file_properties_response::ok && is_valid(shell_thumb))
+			if (response == df::get_cached_file_properties_response::ok && is_valid(shell_thumb))
 			{
 				// Downscale/re-encode to the thumbnail size budget, matching scan_offline_item.
 				files ff;
@@ -5844,7 +5813,7 @@ void index_state::queue_scan_offline_thumbnails(const df::item_set& items, const
 					                   previous_orientation != item->layout_orientation();
 					item->stage_thumbnail_surface(_async);
 				}
-				else if (completed.response == platform::get_cached_file_properties_response::pending)
+				else if (completed.response == df::get_cached_file_properties_response::pending)
 				{
 					core::bump(df::thumbnail_perf.shell_retries);
 					item->shell_thumbnail_retry_pending(true);

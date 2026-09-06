@@ -177,7 +177,14 @@ namespace df
 		{
 			for (const auto& t : terms)
 			{
-				_terms[std::string(t)].add(id);
+				if (const auto found = _terms.find(t); found != _terms.end())
+				{
+					found->second.add(id);
+				}
+				else
+				{
+					_terms.emplace(std::string(t), posting_list{}).first->second.add(id);
+				}
 			}
 
 			_doc_count = std::max(_doc_count, id == UINT32_MAX ? id : id + 1);
@@ -188,7 +195,7 @@ namespace df
 		// The sorted item ids that contain `term` (empty if the term is unknown).
 		std::vector<uint32_t> find(const std::string_view term) const
 		{
-			const auto found = _terms.find(std::string(term));
+			const auto found = _terms.find(term);
 			return found == _terms.end() ? std::vector<uint32_t>{} : found->second.to_vector();
 		}
 

@@ -21,8 +21,8 @@
 #include "model.h"
 #include "util_text.h"
 
-static void add_words(core::dense_string_counts& distinct_words, strings_by_prop& distinct_text,
-                      const core::cached text, const prop::key_ref key)
+static void add_words(df::dense_string_counts& distinct_words, strings_by_prop& distinct_text, const core::cached text,
+                      const prop::key_ref key)
 {
 	str::count_ranges(distinct_words, text);
 	distinct_text[key].emplace(text);
@@ -66,7 +66,7 @@ namespace
 			if (md->is_in_progress()) ++in_progress;
 		}
 
-		void add_to(core::dense_string_counts& words) const
+		void add_to(df::dense_string_counts& words) const
 		{
 			const auto add = [&words](const std::string_view word, const int count)
 			{
@@ -178,7 +178,7 @@ void location_matrix::finalize()
 }
 
 location_matrix index_state::build_location_matrix(const location_matrix_params& params,
-                                                   const core::unique_paths& excluded) const
+                                                   const df::unique_paths& excluded) const
 {
 	location_matrix result{params};
 
@@ -293,7 +293,7 @@ std::vector<location_suggestion> suggest_locations(std::vector<unplaced_item> it
 
 std::vector<location_suggestion> suggest_nearby_places(const std::vector<nearby_item>& given,
                                                        std::vector<dated_location> located,
-                                                       const core::unique_paths& placed, const int64_t max_gap_s)
+                                                       const df::unique_paths& placed, const int64_t max_gap_s)
 {
 	if (!placed.empty()) std::erase_if(located, [&placed](const dated_location& l) { return placed.contains(l.path); });
 
@@ -345,7 +345,7 @@ void index_state::update_summary(const uint64_t generation)
 	prop_text_summary distinct_people;
 	core::hash_map<std::string_view, core::hash_map<uint32_t, int>, core::ihash, core::ieq> people_spellings;
 
-	core::dense_string_counts distinct_words;
+	df::dense_string_counts distinct_words;
 	strings_by_prop distinct_text;
 	core::unique_folders distinct_other_folders;
 	size_t tag_companion_work = 0;

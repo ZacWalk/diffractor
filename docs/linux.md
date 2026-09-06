@@ -83,10 +83,9 @@ may support headless tests, but never reports success for a user-visible operati
 
 Path identity follows the filesystem: case-insensitive on Windows, case-sensitive on Linux. Case-folded
 comparison suits media types, tags and other vocabulary, not path-keyed containers; a Linux drive is named
-by its mount point, so the drive a folder is on is the one whose path holds it. Property ratios and search
-terms are read with `_snscanf_s` (in `model_property.cpp` and `model_search.cpp`), which libdesktop shims
-on Linux and which can read damaged text differently there; dates, and the numbers in a photo's metadata,
-parse by one rule on both platforms - libdesktop's and libfiles'.
+by its mount point, so the drive a folder is on is the one whose path holds it. Property ratios, search
+terms, dates and photo metadata numbers all parse through standard C++ / libdesktop / libfiles parsers
+by one rule on every platform.
 
 ## Unavailable On Linux
 
@@ -109,8 +108,9 @@ one. In Diffractor that means no:
 CMake is the only build description. Linux builds the same fetched dependencies, upstream FFmpeg through
 its own configure and make - with libfiles' libaom and FFmpeg's AAC encoder for the movie writer - and
 libfiles, libdesktop, lib64 and libmug at their pins, or sibling `../libfiles`, `../libdesktop`,
-`../lib64` and `../libmug` checkouts. The system supplies the window layer's libraries, libcurl, libjpeg-turbo,
-the audio backends' development packages and libmtp. The binary stays in the build directory, with the runtime
+`../lib64` and `../libmug` checkouts. The system supplies the window layer's libraries, libcurl,
+the audio backends' development packages and libmtp; libdesktop's Linux JPEG loader shares libfiles'
+static libjpeg-turbo (`LIBDESKTOP_JPEG_TARGET=libfiles::jpeg`). The binary stays in the build directory, with the runtime
 fixtures, catalogs, dictionaries and location data linked beside it.
 
 The executable exports none of its static libraries' symbols. It links libpng, zlib, bzip2 and Brotli, and
@@ -168,8 +168,9 @@ its libraries otherwise. `sudo apt install ./diffractor_<version>_amd64.deb` ins
 depends on, and `sudo apt remove diffractor` removes it.
 
 - Its dependencies are the libraries dpkg-shlibdeps finds the binary linked against, and those it loads
-  while it runs, which [tools/dd.py](../tools/dd.py) names: SDL's X11, Wayland, EGL and ALSA backends and
-  libjpeg-turbo are dependencies, its PulseAudio, PipeWire, libdecor, D-Bus and XTest ones recommendations.
+  while it runs, which [tools/dd.py](../tools/dd.py) names: SDL's X11, Wayland, EGL and ALSA backends
+  are dependencies, its PulseAudio, PipeWire, libdecor, D-Bus and XTest ones recommendations. JPEG decoding
+  uses libfiles' static libjpeg-turbo, so the package neither links nor depends on a system libjpeg package.
 - The packaged binary keeps its symbol table but none of the debug information vendored libraries are built
   with: that goes to `diffractor_<version>_<architecture>.debug` beside the package, which shares the
   binary's build id and resolves a tester's crash report to source lines.
@@ -212,7 +213,7 @@ a build directory - keeps its log beside itself.
   crash report.
 - [test_platform_linux.cpp](../src/test_platform_linux.cpp): the Linux platform tests.
 - libdesktop's [dialect.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/core/dialect.h):
-  cross-platform compatibility helpers, `_snscanf_s` among them.
+  minimal cross-platform compiler and POSIX compatibility helpers.
 - [CMakeLists.txt](../CMakeLists.txt) and the `cmake/` modules: the build description, the Linux sources,
   the runtime links, the `.desktop` launcher and the install rules
   ([DiffractorLinuxInstall.cmake](../cmake/DiffractorLinuxInstall.cmake)).

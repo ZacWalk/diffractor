@@ -55,6 +55,12 @@ inline int db_exec(sqlite3* db, const std::string& sql)
 	return result;
 }
 
+void sqlite_connection_close::operator()(sqlite3* const db) const noexcept
+{
+	// close_v2 lets go of the connection even with statements still outstanding, which finish it once they go.
+	if (sqlite3_close_v2(db) != SQLITE_OK) db_trace_error(db, "sqlite3_close_v2"sv);
+}
+
 class db_statement
 {
 	sqlite3* _db;
@@ -369,9 +375,9 @@ public:
 	}
 };
 
-df_assert_pod(item_import);
-df_assert_move_only(db_item_t);
-df_assert_move_only(item_db_write);
+core_assert_pod(item_import);
+core_assert_move_only(db_item_t);
+core_assert_move_only(item_db_write);
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -390,6 +396,7 @@ database::database(index_state& s) : _state(s)
 database::~database()
 {
 	close();
+	close_faces();
 }
 
 void database::open(const core::folder_path folder, const std::string_view file_name)
@@ -463,7 +470,7 @@ static constexpr std::array<metadata_change, 6> metadata_changes{{
 // failure leaves the rows untouched and the older version stamp in place to retry.
 bool database::invalidate_cached_metadata() const
 {
-	return db_exec(_db, "UPDATE item_properties SET properties = NULL, last_scanned = NULL;"s) == SQLITE_OK;
+	return db_exec(_db.get(), "UPDATE item_properties SET properties = NULL, last_scanned = NULL;"s) == SQLITE_OK;
 }
 
 // The date pack needs the file re-read, but the row it replaces is still usable in the meantime, so
@@ -474,7 +481,7 @@ bool database::invalidate_cached_metadata() const
 // half-succeed without saying so, and would save less than re-reading those types costs.
 bool database::request_date_pack_rescan() const
 {
-	return db_exec(_db, "UPDATE item_properties SET last_scanned = NULL;"s) == SQLITE_OK;
+	return db_exec(_db.get(), "UPDATE item_properties SET last_scanned = NULL;"s) == SQLITE_OK;
 }
 
 bool database::request_rescan(const std::function<bool(std::string_view name)>& admits) const
@@ -482,7 +489,7 @@ bool database::request_rescan(const std::function<bool(std::string_view name)>& 
 	std::vector<std::pair<std::string, core::cached>> rows;
 
 	{
-		const db_statement items(_db, "select folder, name from item_properties where properties IS NOT NULL"s);
+		const db_statement items(_db.get(), "select folder, name from item_properties where properties IS NOT NULL"s);
 		if (!items.is_valid()) return false;
 
 		while (items.read())
@@ -492,8 +499,8 @@ bool database::request_rescan(const std::function<bool(std::string_view name)>& 
 		}
 	}
 
-	transaction t(_db);
-	const db_statement update(_db, "UPDATE item_properties SET last_scanned = NULL where folder=? and name=?"s);
+	transaction t(_db.get());
+	const db_statement update(_db.get(), "UPDATE item_properties SET last_scanned = NULL where folder=? and name=?"s);
 
 	for (const auto& [folder, name] : rows)
 	{
@@ -560,7 +567,7 @@ void database::upgrade_cached_metadata()
 	int stored_version = 0;
 
 	{
-		const db_statement user_version(_db, "PRAGMA user_version"s);
+		const db_statement user_version(_db.get(), "PRAGMA user_version"s);
 		if (user_version.read()) stored_version = user_version.int32(0);
 	}
 
@@ -572,7 +579,7 @@ void database::upgrade_cached_metadata()
 	// down costs one background re-scan per direction change and keeps the number meaningful.
 	if (stored_version > db_metadata_version)
 	{
-		db_exec(_db, std::format("PRAGMA user_version = {};", db_metadata_version));
+		db_exec(_db.get(), std::format("PRAGMA user_version = {};", db_metadata_version));
 
 		core::log(__FUNCTION__, std::format("Cached metadata was written by a newer build: version {} -> {}",
 		                                    stored_version, db_metadata_version));
@@ -602,7 +609,7 @@ void database::upgrade_cached_metadata()
 		return;
 	}
 
-	db_exec(_db, std::format("PRAGMA user_version = {};", db_metadata_version));
+	db_exec(_db.get(), std::format("PRAGMA user_version = {};", db_metadata_version));
 
 	core::log(__FUNCTION__,
 	          std::format("Cached metadata invalidated: version {} -> {}", stored_version, db_metadata_version));
@@ -611,7 +618,7 @@ void database::upgrade_cached_metadata()
 // Memory-mapped reads replace a syscall and a page copy with a page fault. Measured 1.7-1.8x on
 // random thumbnail reads, which is where nearly all of this database's bytes are. 32-bit builds get
 // none: their 2 GB address space is already the scarce resource next to decoded images.
-constexpr int64_t db_mmap_size = sizeof(void*) >= 8 ? 1LL << 30 : 0;
+constexpr int64_t db_mmap_size = sizeof(void*) >= 8 ? 64LL << 20 : 0;
 
 // True only for codes that mean the file itself cannot be read as a database. Busy, locked, I/O,
 // permission, and disk-full faults are environmental: the database is probably intact and
@@ -756,29 +763,22 @@ static schema_check_result schema_is_usable(sqlite3* db)
 // permission fault that replacing the file would not fix.
 bool database::connect()
 {
-	const auto rc = sqlite3_open(std::bit_cast<const char*>(_db_path.str().c_str()), &_db);
+	sqlite3* opened = nullptr;
+	const auto rc = sqlite3_open(std::bit_cast<const char*>(_db_path.str().c_str()), &opened);
+	// Held even where the open failed: what failed is still a connection to close.
+	_db.reset(opened);
 
 	if (rc != SQLITE_OK)
 	{
-		// Get error message before closing
-		std::string error_msg;
-
-		if (_db != nullptr)
-		{
-			error_msg = core::utf8_cast(sqlite3_errmsg(_db));
-			sqlite3_close(_db);
-		}
-		else
-		{
-			error_msg = "Failed to allocate database connection"s;
-		}
-
-		_db = nullptr;
+		// The message is read before the connection goes.
+		const auto error_msg = _db != nullptr ? std::string(core::utf8_cast(sqlite3_errmsg(_db.get())))
+		                                      : "Failed to allocate database connection"s;
+		_db.reset();
 		core::log(__FUNCTION__, std::format("Failed to open database: {}", error_msg));
 		return false;
 	}
 
-	sqlite3_busy_timeout(_db, 1000);
+	sqlite3_busy_timeout(_db.get(), 1000);
 	return true;
 }
 
@@ -824,28 +824,24 @@ platform::file_op_result database::delete_database_files() const
 // Everything else throws, so a transient fault never costs the user their cache.
 bool database::prepare_database(const bool can_replace)
 {
-	auto journal_result = database_test_seams::set_journal_mode(_db, "WAL"sv);
-	if (SQLITE_OK == journal_result) journal_result = database_test_seams::probe_journal_mode(_db);
+	auto journal_result = database_test_seams::set_journal_mode(_db.get(), "WAL"sv);
+	if (SQLITE_OK == journal_result) journal_result = database_test_seams::probe_journal_mode(_db.get());
 	auto using_rollback_journal = false;
 
 	if (is_shared_memory_failure_result(journal_result))
 	{
 		core::log(__FUNCTION__, "Shared memory unavailable - using a rollback journal"sv);
 
-		if (sqlite3_close_v2(_db) != SQLITE_OK)
-		{
-			db_trace_error(_db, "sqlite3_close_v2"s);
-		}
-		_db = nullptr;
+		_db.reset();
 
 		if (!connect())
 		{
 			throw app_exception(std::format("Failed to reopen database for rollback journal\n\nPath: {}", _db_path));
 		}
 
-		db_exec(_db, "PRAGMA locking_mode=EXCLUSIVE;"s);
-		journal_result = database_test_seams::set_journal_mode(_db, "DELETE"sv);
-		db_exec(_db, "PRAGMA locking_mode=NORMAL;"s);
+		db_exec(_db.get(), "PRAGMA locking_mode=EXCLUSIVE;"s);
+		journal_result = database_test_seams::set_journal_mode(_db.get(), "DELETE"sv);
+		db_exec(_db.get(), "PRAGMA locking_mode=NORMAL;"s);
 		if (SQLITE_OK == journal_result) db_fails.store(0);
 		using_rollback_journal = SQLITE_OK == journal_result;
 	}
@@ -853,7 +849,7 @@ bool database::prepare_database(const bool can_replace)
 	if (SQLITE_OK != journal_result)
 	{
 		const auto message = std::format("Failed to select database journal mode: {}\n\nPath: {}",
-		                                 core::utf8_cast(sqlite3_errmsg(_db)), _db_path);
+		                                 core::utf8_cast(sqlite3_errmsg(_db.get())), _db_path);
 		core::log(__FUNCTION__, message);
 
 		if (can_replace && is_unusable_db_file(journal_result))
@@ -866,7 +862,7 @@ bool database::prepare_database(const bool can_replace)
 
 	// The first statement to touch the file is where an unreadable header surfaces, so this one
 	// takes part in the replace decision too.
-	const auto configure_result = db_exec(_db, "PRAGMA cache_size=-32768; PRAGMA trusted_schema=OFF;"s);
+	const auto configure_result = db_exec(_db.get(), "PRAGMA cache_size=-8192; PRAGMA trusted_schema=OFF;"s);
 
 	if (SQLITE_OK != configure_result)
 	{
@@ -880,16 +876,16 @@ bool database::prepare_database(const bool can_replace)
 
 	if constexpr (db_mmap_size > 0)
 	{
-		db_exec(_db, std::format("PRAGMA mmap_size={};", db_mmap_size));
+		db_exec(_db.get(), std::format("PRAGMA mmap_size={};", db_mmap_size));
 	}
 
 	const auto sql = load_create_sql();
-	const auto create_result = db_exec(_db, sql);
+	const auto create_result = db_exec(_db.get(), sql);
 
 	if (SQLITE_OK != create_result)
 	{
 		const auto message = std::format("Failed to create database: {}\n\nPath: {}",
-		                                 core::utf8_cast(sqlite3_errmsg(_db)), _db_path);
+		                                 core::utf8_cast(sqlite3_errmsg(_db.get())), _db_path);
 		core::log(__FUNCTION__, message);
 
 		if (can_replace && is_unusable_db_file(create_result))
@@ -902,7 +898,7 @@ bool database::prepare_database(const bool can_replace)
 
 	if (using_rollback_journal)
 	{
-		journal_result = database_test_seams::set_journal_mode(_db, "DELETE"sv);
+		journal_result = database_test_seams::set_journal_mode(_db.get(), "DELETE"sv);
 		if (SQLITE_OK != journal_result)
 		{
 			throw app_exception(std::format("Failed to retain rollback journal mode\n\nPath: {}", _db_path));
@@ -910,7 +906,7 @@ bool database::prepare_database(const bool can_replace)
 	}
 
 	{
-		const db_statement journal_mode(_db, "PRAGMA journal_mode"s);
+		const db_statement journal_mode(_db.get(), "PRAGMA journal_mode"s);
 		const auto mode = journal_mode.read() ? journal_mode.text(0) : std::string{};
 
 		if (mode != "wal")
@@ -921,7 +917,7 @@ bool database::prepare_database(const bool can_replace)
 		}
 	}
 
-	db_exec(_db, "PRAGMA optimize=0x10002;"s);
+	db_exec(_db.get(), "PRAGMA optimize=0x10002;"s);
 
 	// The periodic run below is what keeps statistics current on a connection that lives for the
 	// whole session; the open above has just done the work for today.
@@ -929,18 +925,18 @@ bool database::prepare_database(const bool can_replace)
 
 	// Schema upgrades must run before the index load, which selects the columns they add.
 	// Otherwise that select fails to prepare and the whole index loads empty and silent.
-	sqlite3_exec(_db, "ALTER TABLE item_properties ADD COLUMN crc INTEGER;", nullptr, nullptr, nullptr);
-	sqlite3_exec(_db, "ALTER TABLE item_properties ADD COLUMN phash INTEGER;", nullptr, nullptr, nullptr);
+	sqlite3_exec(_db.get(), "ALTER TABLE item_properties ADD COLUMN crc INTEGER;", nullptr, nullptr, nullptr);
+	sqlite3_exec(_db.get(), "ALTER TABLE item_properties ADD COLUMN phash INTEGER;", nullptr, nullptr, nullptr);
 	// The stored hash keeps its meaning, so existing rows stay valid for an unturned comparison. A row
 	// with phash set but phash90 null has simply not been hashed in the other orientations yet.
-	sqlite3_exec(_db, "ALTER TABLE item_properties ADD COLUMN phash90 INTEGER;", nullptr, nullptr, nullptr);
-	sqlite3_exec(_db, "ALTER TABLE item_properties ADD COLUMN phash180 INTEGER;", nullptr, nullptr, nullptr);
-	sqlite3_exec(_db, "ALTER TABLE item_properties ADD COLUMN phash270 INTEGER;", nullptr, nullptr, nullptr);
-	sqlite3_exec(_db, "ALTER TABLE item_thumbnails ADD COLUMN cover_art BLOB NULL;", nullptr, nullptr, nullptr);
+	sqlite3_exec(_db.get(), "ALTER TABLE item_properties ADD COLUMN phash90 INTEGER;", nullptr, nullptr, nullptr);
+	sqlite3_exec(_db.get(), "ALTER TABLE item_properties ADD COLUMN phash180 INTEGER;", nullptr, nullptr, nullptr);
+	sqlite3_exec(_db.get(), "ALTER TABLE item_properties ADD COLUMN phash270 INTEGER;", nullptr, nullptr, nullptr);
+	sqlite3_exec(_db.get(), "ALTER TABLE item_thumbnails ADD COLUMN cover_art BLOB NULL;", nullptr, nullptr, nullptr);
 
 	// Those upgrades report nothing when they fail, so the schema they were meant to reach is
 	// checked rather than assumed.
-	switch (schema_is_usable(_db))
+	switch (schema_is_usable(_db.get()))
 	{
 	case schema_check_result::usable: break;
 	case schema_check_result::incompatible:
@@ -959,15 +955,15 @@ bool database::prepare_database(const bool can_replace)
 	load_index_values();
 	core::log(__FUNCTION__, std::format("Loaded index in {} ms", _state.stats.index_load_ms));
 
-	find_web_request = std::make_unique<db_statement>(_db, "select value from web_service_cache where key=?"s);
+	find_web_request = std::make_unique<db_statement>(_db.get(), "select value from web_service_cache where key=?"s);
 	find_folder_thumbnail = std::make_unique<db_statement>(
-		_db, "select bitmap, cover_art, last_scanned from item_thumbnails where folder=?"s);
+		_db.get(), "select bitmap, cover_art, last_scanned from item_thumbnails where folder=?"s);
 	find_thumbnail = std::make_unique<db_statement>(
-		_db, "select bitmap, cover_art, last_scanned from item_thumbnails where folder=? AND name=?"s);
+		_db.get(), "select bitmap, cover_art, last_scanned from item_thumbnails where folder=? AND name=?"s);
 
-	_state.stats.database_size = platform::file_attributes(_db_path).size;
+	_state.stats.database_size = core::file_size{platform::file_attributes(_db_path).size};
 	_state.stats.database_path = _db_path;
-	core::log(__FUNCTION__, std::format("Index open {}", _state.stats.database_size));
+	core::log(__FUNCTION__, std::format("Index open {}", _state.stats.database_size.load()));
 
 	return true;
 }
@@ -1054,27 +1050,29 @@ bool database::is_open() const
 
 void database::close()
 {
+	// The statements are finalised on the connection's thread too.
+	if (_db != nullptr) core::assert_true(is_db_thread());
 	find_web_request.reset();
 	find_folder_thumbnail.reset();
 	find_thumbnail.reset();
 
 	if (_db != nullptr)
 	{
-		core::assert_true(is_db_thread());
-		db_exec(_db, "PRAGMA optimize;"s);
+		db_exec(_db.get(), "PRAGMA optimize;"s);
 
-		// close_v2 hands ownership to sqlite even if something is still outstanding, so the handle
-		// is always released here. Keeping a non-null _db would let maintenance() delete the file
-		// and reopen over a live connection.
-		const auto close_result = sqlite3_close_v2(_db);
-
-		if (close_result != SQLITE_OK)
-		{
-			db_trace_error(_db, "sqlite3_close_v2"s);
-		}
-
-		_db = nullptr;
+		// The connection always goes here, even with something still outstanding: one kept would let
+		// maintenance() delete the file and reopen over a live connection.
+		_db.reset();
 	}
+}
+
+void database::close_faces()
+{
+	if (!_face_db && !_face_writer) return;
+	core::assert_true(is_db_thread());
+	_face_db.reset();
+	// The claim goes once the file is closed, so a window that takes over writing it finds it whole.
+	_face_writer.reset();
 }
 
 inline void metadata_packer::pack(const prop::item_metadata_ptr& md)
@@ -1226,8 +1224,9 @@ void database::clean(const std::vector<core::file_path>& indexed_items) const
 
 	const auto today = core::utc_now().to_days();
 
-	transaction t(_db);
-	const db_statement update_properties(_db, "update item_properties set last_indexed = ? where folder=? and name=?"s);
+	transaction t(_db.get());
+	const db_statement update_properties(_db.get(),
+	                                     "update item_properties set last_indexed = ? where folder=? and name=?"s);
 
 	for (const auto& i : indexed_items)
 	{
@@ -1238,16 +1237,16 @@ void database::clean(const std::vector<core::file_path>& indexed_items) const
 		update_properties.reset();
 	}
 
-	const db_statement delete_old_properties(_db, "DELETE FROM item_properties where last_indexed < ?"s);
+	const db_statement delete_old_properties(_db.get(), "DELETE FROM item_properties where last_indexed < ?"s);
 	delete_old_properties.bind(1, today - 30);
 	delete_old_properties.exec();
 
-	const db_statement delete_old_cache(_db, "DELETE FROM web_service_cache where created_date < ?"s);
+	const db_statement delete_old_cache(_db.get(), "DELETE FROM web_service_cache where created_date < ?"s);
 	delete_old_cache.bind(1, today - 7);
 	delete_old_cache.exec();
 
 	db_exec(
-		_db,
+		_db.get(),
 		"DELETE FROM item_thumbnails WHERE NOT EXISTS (SELECT 1 FROM item_properties WHERE item_properties.name = item_thumbnails.name AND item_properties.folder = item_thumbnails.folder);"s);
 }
 
@@ -1422,15 +1421,15 @@ void database::load_index_values() const
 	const auto load_faces = _state.faces().is_enabled();
 
 	const db_statement items(
-		_db,
+		_db.get(),
 		"select folder, name, properties, crc, media_position, last_scanned, phash, phash90, phash180, phash270 from item_properties order by folder"s);
 
 	if (!items.is_valid())
 	{
 		// Reading no rows here is indistinguishable from an empty collection, and the index would
 		// go on to re-scan everything and then let clean() delete the rows it could not read.
-		throw app_exception(
-			std::format("Failed to read the index: {}\n\nPath: {}", core::utf8_cast(sqlite3_errmsg(_db)), _db_path));
+		throw app_exception(std::format("Failed to read the index: {}\n\nPath: {}",
+		                                core::utf8_cast(sqlite3_errmsg(_db.get())), _db_path));
 	}
 
 	while (items.read() && !platform::is_closing())
@@ -1517,6 +1516,9 @@ void database::load_index_values() const
 
 	if (load_faces) _state.faces().loaded();
 	_state.cache_load_complete();
+	// The full-table scan touched every page of item_properties; release SQLite's temporary cache pages
+	// now that the index is held in memory.
+	sqlite3_db_release_memory(_db.get());
 }
 
 void database::load_face_records(faces::face_search& faces) const
@@ -1524,7 +1526,8 @@ void database::load_face_records(faces::face_search& faces) const
 	core::assert_true(is_db_thread());
 	if (!is_open()) return;
 
-	const db_statement items(_db, "select folder, name, properties from item_properties where properties IS NOT NULL"s);
+	const db_statement items(_db.get(),
+	                         "select folder, name, properties from item_properties where properties IS NOT NULL"s);
 	if (!items.is_valid()) return;
 
 	while (items.read() && !platform::is_closing())
@@ -1542,6 +1545,8 @@ void database::load_face_records(faces::face_search& faces) const
 			core::log(__FUNCTION__, e.what());
 		}
 	}
+
+	sqlite3_db_release_memory(_db.get());
 }
 
 void database::delete_face_records() const
@@ -1553,22 +1558,22 @@ void database::delete_face_records() const
 	// time rather than the whole collection's at once; and all in one transaction, so data the user deleted is deleted
 	// whole, or left whole to delete. Not cut short when Diffractor closes, for the same reason.
 	constexpr int batch = 1000;
-	const db_statement items(_db, std::format("select rowid, properties from item_properties where rowid > ? and "
-	                                          "properties IS NOT NULL order by rowid limit {}",
-	                                          batch));
-	const db_statement update(_db, "update item_properties set properties = ? where rowid = ?"s);
+	const db_statement items(_db.get(), std::format("select rowid, properties from item_properties where rowid > ? and "
+	                                                "properties IS NOT NULL order by rowid limit {}",
+	                                                batch));
+	const db_statement update(_db.get(), "update item_properties set properties = ? where rowid = ?"s);
 	if (!items.is_valid() || !update.is_valid()) return;
 
 	// docs/faces.md#11-privacy-and-recovery: what the rows give up is overwritten, not left in the file's free space,
 	// and the checkpoint after carries the overwritten pages from the log into the file.
-	db_exec(_db, "PRAGMA secure_delete = ON;"s);
+	db_exec(_db.get(), "PRAGMA secure_delete = ON;"s);
 	const core::scope_exit restore([this]
 	{
-		db_exec(_db, "PRAGMA secure_delete = OFF;"s);
-		db_exec(_db, "PRAGMA wal_checkpoint(TRUNCATE);"s);
+		db_exec(_db.get(), "PRAGMA secure_delete = OFF;"s);
+		db_exec(_db.get(), "PRAGMA wal_checkpoint(TRUNCATE);"s);
 	});
 
-	transaction t(_db);
+	transaction t(_db.get());
 	int64_t after = 0;
 
 	for (auto read = batch; read == batch;)
@@ -1622,6 +1627,8 @@ namespace
 
 void database::open_faces(const core::file_path path)
 {
+	// The face book is opened before the index, on the thread that serves both.
+	_db_thread_id = core::current_thread_id();
 	_face_db = std::make_unique<face_database>();
 	_face_path = path;
 	auto& faces = _state.faces();
@@ -1649,6 +1656,7 @@ void database::open_faces(const core::file_path path)
 
 void database::write_faces(const faces::book_write& write)
 {
+	core::assert_true(is_db_thread());
 	if (!_face_db || !_face_db->is_open() || _face_db->is_read_only()) return;
 	// Already in the file: a write of the whole book made after it held it.
 	if (write.generation && write.generation <= _face_written) return;
@@ -1661,6 +1669,7 @@ void database::write_faces(const faces::book_write& write)
 
 void database::write_faces_whole()
 {
+	core::assert_true(is_db_thread());
 	auto& faces = _state.faces();
 	const auto whole = faces.book().whole();
 
@@ -1680,6 +1689,7 @@ void database::write_faces_whole()
 
 void database::poll_faces()
 {
+	core::assert_true(is_db_thread());
 	auto& faces = _state.faces();
 
 	if (_face_unsaved)
@@ -1781,10 +1791,10 @@ void database::web_service_cache(const std::string_view key, const std::string_v
 	if (!is_open()) return;
 
 	const auto today = core::utc_now().to_days();
-	transaction t(_db);
+	transaction t(_db.get());
 
 	const db_statement insert_web_request(
-		_db, "insert or replace into web_service_cache (key, value, created_date) values (?, ?, ?)"s);
+		_db.get(), "insert or replace into web_service_cache (key, value, created_date) values (?, ?, ?)"s);
 	insert_web_request.bind(1, key);
 	insert_web_request.bind(2, value);
 	insert_web_request.bind(3, today);
@@ -1795,14 +1805,14 @@ void database::web_service_cache(const std::string_view key, const std::string_v
 	{
 		_web_cache_pruned_day = today;
 
-		const db_statement delete_old_cache(_db, "DELETE FROM web_service_cache where created_date < ?"s);
+		const db_statement delete_old_cache(_db.get(), "DELETE FROM web_service_cache where created_date < ?"s);
 		delete_old_cache.bind(1, today - 7);
 		delete_old_cache.exec();
 	}
 
 	// The row cap is a hard bound, so it is enforced on every write.
 	db_exec(
-		_db,
+		_db.get(),
 		"DELETE FROM web_service_cache WHERE rowid IN (SELECT rowid FROM web_service_cache ORDER BY created_date DESC, rowid DESC LIMIT -1 OFFSET 1000);"s);
 }
 
@@ -1852,7 +1862,7 @@ item_import_set database::load_item_imports() const
 	core::assert_true(is_db_thread());
 
 	item_import_set results;
-	if (is_open()) read_item_imports(_db, results);
+	if (is_open()) read_item_imports(_db.get(), results);
 	return results;
 }
 
@@ -1862,8 +1872,8 @@ void database::writes_item_imports(const item_import_set& writes) const
 
 	if (!is_open()) return;
 
-	transaction t(_db);
-	insert_item_imports(_db, writes);
+	transaction t(_db.get());
+	insert_item_imports(_db.get(), writes);
 }
 
 // A scheduled import is in no hurry: it waits this long for whoever is writing - the window's index, or another
@@ -1877,7 +1887,7 @@ import_history::~import_history()
 
 std::string import_history::last_error() const
 {
-	return _db == nullptr ? "the database is not open"s : std::string(core::utf8_cast(sqlite3_errmsg(_db)));
+	return _db == nullptr ? "the database is not open"s : std::string(core::utf8_cast(sqlite3_errmsg(_db.get())));
 }
 
 std::string import_history::open(const core::file_path path)
@@ -1888,17 +1898,21 @@ std::string import_history::open(const core::file_path path)
 	// A profile no window has used yet has no folder for its cache.
 	(void)platform::create_folder(path.folder());
 
-	if (sqlite3_open(std::bit_cast<const char*>(path.str().c_str()), &_db) != SQLITE_OK)
+	sqlite3* opened = nullptr;
+	const auto rc = sqlite3_open(std::bit_cast<const char*>(path.str().c_str()), &opened);
+	_db.reset(opened);
+
+	if (rc != SQLITE_OK)
 	{
 		const auto why = last_error();
 		close();
 		return why;
 	}
 
-	sqlite3_busy_timeout(_db, import_history_busy_ms);
+	sqlite3_busy_timeout(_db.get(), import_history_busy_ms);
 
 	// Where the history is the first thing the file holds, it is made with the index's tables, as the window makes it.
-	if (db_exec(_db, load_create_sql()) != SQLITE_OK)
+	if (db_exec(_db.get(), load_create_sql()) != SQLITE_OK)
 	{
 		const auto why = last_error();
 		close();
@@ -1910,14 +1924,12 @@ std::string import_history::open(const core::file_path path)
 
 void import_history::close()
 {
-	if (_db == nullptr) return;
-	sqlite3_close_v2(_db);
-	_db = nullptr;
+	_db.reset();
 }
 
 std::string import_history::load(item_import_set& imports) const
 {
-	if (_db == nullptr || !read_item_imports(_db, imports)) return last_error();
+	if (_db == nullptr || !read_item_imports(_db.get(), imports)) return last_error();
 	return {};
 }
 
@@ -1926,11 +1938,11 @@ std::string import_history::add(const item_import_set& imports) const
 	if (imports.empty()) return {};
 	if (_db == nullptr) return last_error();
 
-	transaction t(_db);
+	transaction t(_db.get());
 	if (!t.acquired()) return last_error();
 
 	// What was added stays added, though another row could not be.
-	const auto why = insert_item_imports(_db, imports) == imports.size() ? std::string{} : last_error();
+	auto why = insert_item_imports(_db.get(), imports) == imports.size() ? std::string{} : last_error();
 	if (!t.commit()) return "the history could not be committed"s;
 	return why;
 }
@@ -2059,7 +2071,7 @@ void database::perform_writes()
 		if (_optimized_day != today)
 		{
 			_optimized_day = today;
-			db_exec(_db, "PRAGMA optimize;"s);
+			db_exec(_db.get(), "PRAGMA optimize;"s);
 		}
 	}
 }
@@ -2075,12 +2087,12 @@ void database::perform_writes(std::deque<item_db_write> writes) const
 	core::bump(df::db_perf.items_written, writes.size());
 	core::perf_timer timer(df::db_perf.write_us, &df::db_perf.write_max_us);
 
-	transaction t(_db);
+	transaction t(_db.get());
 	// A metadata write is a partial update: it carries properties and scan state, and only
 	// sometimes a CRC or a playback position. Upserting the named columns keeps the ones this
 	// write knows nothing about, where `insert or replace` used to overwrite them with zero.
 	const db_statement insert_properties(
-		_db,
+		_db.get(),
 		"insert into item_properties (folder, name, properties, crc, media_position, last_scanned, last_indexed, phash, phash90, phash180, phash270) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
 		"on conflict(folder, name) do update set properties = excluded.properties, "
 		"crc = coalesce(excluded.crc, item_properties.crc), "
@@ -2091,22 +2103,23 @@ void database::perform_writes(std::deque<item_db_write> writes) const
 		"media_position = coalesce(excluded.media_position, item_properties.media_position), "
 		"last_scanned = excluded.last_scanned, last_indexed = excluded.last_indexed"s);
 	const db_statement update_metadata_scanned(
-		_db, "update item_properties set last_scanned = ?, last_indexed = ? where folder = ? and name = ?"s);
-	const db_statement previous_properties(_db, "select properties from item_properties where folder=? and name=?"s);
-	const db_statement update_hash(_db, "update item_properties set hash = ? where folder=? and name=?"s);
-	const db_statement update_crc(_db, "update item_properties set crc = ? where folder=? and name=?"s);
+		_db.get(), "update item_properties set last_scanned = ?, last_indexed = ? where folder = ? and name = ?"s);
+	const db_statement previous_properties(_db.get(),
+	                                       "select properties from item_properties where folder=? and name=?"s);
+	const db_statement update_hash(_db.get(), "update item_properties set hash = ? where folder=? and name=?"s);
+	const db_statement update_crc(_db.get(), "update item_properties set crc = ? where folder=? and name=?"s);
 	const db_statement update_phash(
-		_db,
+		_db.get(),
 		"update item_properties set phash = ?, phash90 = ?, phash180 = ?, phash270 = ? where folder=? and name=?"s);
 	const db_statement clear_hashes(
-		_db,
+		_db.get(),
 		"update item_properties set crc = null, phash = null, phash90 = null, phash180 = null, phash270 = null where folder=? and name=?"s);
 	const db_statement
-		update_media_position(_db, "update item_properties set media_position = ? where folder=? and name=?"s);
+		update_media_position(_db.get(), "update item_properties set media_position = ? where folder=? and name=?"s);
 	const db_statement insert_thumbnails(
-		_db,
+		_db.get(),
 		"insert or replace into item_thumbnails (folder, name, bitmap, cover_art, last_scanned) values (?, ?, ?, ?, ?)"s);
-	const db_statement update_properties(_db,
+	const db_statement update_properties(_db.get(),
 	                                     "update item_properties set properties = ? where folder = ? and name = ?"s);
 	metadata_packer packer;
 
@@ -2290,7 +2303,7 @@ void database::perform_writes(std::deque<item_db_write> writes) const
 
 			// The update inserts no row of its own, so a file with no properties row silently keeps no
 			// hash and is decoded again on the next pass that asks about it.
-			if (sqlite3_changes(_db) == 0) core::bump(df::index_perf.phash_unwritten);
+			if (sqlite3_changes(_db.get()) == 0) core::bump(df::index_perf.phash_unwritten);
 		}
 
 		if (write.media_position.has_value())
@@ -2319,7 +2332,7 @@ void database::perform_writes(std::deque<item_db_write> writes) const
 		}
 	}
 
-	_state.stats.database_size = platform::file_attributes(_db_path).size;
+	_state.stats.database_size = core::file_size{platform::file_attributes(_db_path).size};
 }
 
 bool database::has_errors() const
@@ -2362,8 +2375,8 @@ void database::maintenance(const bool is_reset)
 		throw app_exception(std::format("Index database is not open\n\nPath: {}", _db_path));
 	}
 
-	db_exec(_db, "vacuum;"s);
-	_state.stats.database_size = platform::file_attributes(_db_path).size;
+	db_exec(_db.get(), "vacuum;"s);
+	_state.stats.database_size = core::file_size{platform::file_attributes(_db_path).size};
 
 	close();
 	open();

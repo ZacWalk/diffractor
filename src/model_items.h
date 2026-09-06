@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -146,8 +146,8 @@ inline double calc_thumb_scale(const sizei dimensions, const sizei limit, const 
 
 std::string format_invalid_name_message(std::string_view name);
 std::string_view item_presence_text(item_presence v, bool long_text);
-void parse_more_folders(core::index_roots& result, std::string_view more_folders);
-void parse_more_folders(core::index_roots& result, std::string_view more_folders, const platform::drives& drives);
+void parse_more_folders(df::index_roots& result, std::string_view more_folders);
+void parse_more_folders(df::index_roots& result, std::string_view more_folders, const platform::drives& drives);
 
 namespace df
 {
@@ -1231,23 +1231,29 @@ namespace df
 
 		bool is_selected() const { return is_style_bit_set(view_element_style::selected); }
 
-		void select(const bool s, const view_host_base_ptr& view, const view_element_ptr& e)
+		// The host the item is drawn in fades the change in; with none, it shows at once.
+		void select(const bool s, view_host_base* view)
 		{
-			set_style_bit(view_element_style::selected, s, view, e);
-			is_error(s && is_error(), view, e);
+			set_style_bit(view_element_style::selected, s, view);
+			is_error(s && is_error(), view);
 		}
 
 		bool is_error() const { return is_style_bit_set(view_element_style::error); }
 
-		void is_error(const bool val, const view_host_base_ptr& view, const view_element_ptr& e)
+		void is_error(const bool val, view_host_base* view) { set_style_bit(view_element_style::error, val, view); }
+
+		void invert_selection(view_host_base* view)
 		{
-			set_style_bit(view_element_style::error, val, view, e);
+			set_style_bit(view_element_style::selected, !is_selected(), view);
+			is_error(is_selected() && is_error(), view);
 		}
 
-		void invert_selection(const view_host_base_ptr& view, const view_element_ptr& e)
+		using view_element::set_style_bit;
+
+		void set_style_bit(const view_element_style mask, const bool state, view_host_base* const view)
 		{
-			set_style_bit(view_element_style::selected, !is_selected(), view, e);
-			is_error(is_selected() && is_error(), view, e);
+			if (view) view_element::set_style_bit(mask, state, *view);
+			else view_element::set_style_bit(mask, state);
 		}
 
 		search_result search() const { return _search; }
@@ -1422,7 +1428,7 @@ namespace df
 
 		sizei measure(render::measure_context& mc, int width_limit) const override;
 		void layout(render::measure_context& mc, recti bounds_in) override;
-		view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+		view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 		                                             hit_test_context& ctx) override;
 
 		platform::file_op_result rename(index_state& index, std::string_view name);
@@ -1435,8 +1441,8 @@ namespace df
 
 		void add_to(item_set& results);
 		void add_to(core::paths& paths);
-		void add_to(core::unique_paths& paths);
-		void open(view_state& s, const view_host_base_ptr& view) const;
+		void add_to(df::unique_paths& paths);
+		void open(view_state& s, view_host_base* view) const;
 
 		search_t containing() const
 		{
@@ -1818,7 +1824,7 @@ namespace df
 		}
 
 		void record_error(const item_element_ptr& i, const process_result_code result_code, const bool mark_errors,
-		                  const view_host_base_ptr& view)
+		                  view_host_base* view)
 		{
 			if (code == process_result_code::ok || code == result_code)
 			{
@@ -1828,7 +1834,7 @@ namespace df
 					first_file_name = i->name();
 					first_file_extension = i->extension();
 				}
-				if (mark_errors) i->is_error(true, view, i);
+				if (mark_errors) i->is_error(true, view);
 				items_count += 1;
 			}
 		}
@@ -1984,15 +1990,14 @@ namespace df
 			return ft;
 		}
 
-		std::vector<df::const_image_ptr> thumbs(size_t max = core::max_thumbnails_to_display,
+		std::vector<df::const_image_ptr> thumbs(size_t max = df::max_thumbnails_to_display,
 		                                        const item_element_ptr& skip_this = nullptr) const;
-		std::vector<core::const_surface_ptr> thumbnail_surfaces(size_t max = core::max_thumbnails_to_display,
+		std::vector<core::const_surface_ptr> thumbnail_surfaces(size_t max = df::max_thumbnails_to_display,
 		                                                        const item_element_ptr& skip_this = nullptr) const;
-		void stage_thumbnail_surfaces(async_strategy& async, size_t max = core::max_thumbnails_to_display,
+		void stage_thumbnail_surfaces(async_strategy& async, size_t max = df::max_thumbnails_to_display,
 		                              const item_element_ptr& skip_this = nullptr) const;
 
-		process_result can_process(process_items_type file_types, bool mark_errors,
-		                           const view_host_base_ptr& view) const;
+		process_result can_process(process_items_type file_types, bool mark_errors, view_host_base* view) const;
 
 		item_set selected() const
 		{
@@ -2363,16 +2368,15 @@ namespace df
 		// Title controls are derived from the key plus the search and grouping, so they survive the
 		// group_layout passes that only reshuffle items. Rebuilding them was O(groups) allocations
 		// and search_t copies per pass.
-		std::shared_ptr<group_title_control> _title;
+		std::unique_ptr<group_title_control> _title;
 		uint32_t _title_generation = 0;
 
 		std::string scroll_text;
 		icon_index icon = icon_index::none;
 
-		item_group(view_state& s, item_elements items, const item_group_display display, group_key key) noexcept :
-			_state(s), _items(std::move(items)), _display(display), _key(key)
-		{
-		}
+		item_group(view_state& s, item_elements items, item_group_display display, group_key key) noexcept;
+
+		~item_group() override;
 
 		void sort(group_by group_mode, sort_by sort_order, bool group_by_dups);
 
@@ -2405,10 +2409,9 @@ namespace df
 		void render(render::draw_context& dc, pointi element_offset) const override;
 		sizei measure(render::measure_context& mc, int width_limit) const override;
 		void layout(render::measure_context& mc, recti bounds_in) override;
-		void scroll_tooltip(const item_element_ptr& item, const view_elements_ptr& elements,
-		                    async_strategy& async) const;
+		void scroll_tooltip(const item_element_ptr& item, view_elements& elements, async_strategy& async) const;
 		void tooltip(view_hover_element& hover, pointi loc, pointi element_offset) const override;
-		view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+		view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 		                                             hit_test_context& ctx) override;
 
 		item_element_ptr drawable_from_layout_location(pointi loc) const;
@@ -2419,8 +2422,7 @@ namespace df
 		friend class item_group_header;
 	};
 
-	std::shared_ptr<group_title_control> build_group_title(view_state& s, const view_host_base_ptr& view,
-	                                                       const item_group_ptr& g);
+	group_title_control* build_group_title(view_state& s, view_host_base* view, const item_group_ptr& g);
 
 	// docs/design.md#application-structure: how many of a folder's listed items have copies in other folders, and how
 	// many items those copy sets hold in all. Each item carries its set and the set's size across the collection, so a

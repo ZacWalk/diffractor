@@ -21,13 +21,14 @@ public:
 	quadd _existing_selection;
 	bool _tracking = false;
 
-	selection_move_controller(const view_host_ptr& host, TParent& parent, const recti bounds_in) :
+	selection_move_controller(ui::element_host& host, TParent& parent, const recti bounds_in) :
 		view_controller(host, bounds_in), _parent(parent)
 	{
 		_tracking = false;
 	}
 
-	~selection_move_controller() override
+private:
+	void released() noexcept override
 	{
 		if (_tracking)
 		{
@@ -36,30 +37,10 @@ public:
 		}
 	}
 
+public:
 	platform::cursor cursor() const override
 	{
 		return _tracking ? platform::cursor::hand_up : platform::cursor::hand_down;
-	}
-
-	void on_pointer_down(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		if (!_tracking)
-		{
-			_tracking = true;
-			_last_loc = _start_loc = e.loc;
-			_device_start = _parent.device_selection();
-			_existing_selection = _parent.selection();
-		}
-	}
-
-	void on_pointer_move(const platform::pointer_event& e) override
-	{
-		if (_tracking)
-		{
-			_last_loc = e.loc;
-			update(true);
-		}
 	}
 
 	void update(bool /*tracking*/) const
@@ -69,24 +50,44 @@ public:
 		_parent.device_selection(rr, false, true);
 	}
 
-	void on_pointer_up(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		if (_tracking)
+		return ui::dispatch(event,
+		                    [this](const ui::pointer_down_event& e)
 		{
+			if (e.button != platform::pointer_button::left) return;
+			if (!_tracking)
+			{
+				_tracking = true;
+				_device_start = _parent.device_selection();
+				_existing_selection = _parent.selection();
+			}
+		},
+		                    [this](const ui::pointer_move_event& e)
+		{
+			if (_tracking)
+			{
+				_last_loc = e.loc;
+				update(true);
+			}
+		},
+		                    [this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			if (_tracking)
+			{
+				_tracking = false;
+				_last_loc = e.loc;
+				_parent._state.invalidate_view(view_invalid::controller);
+				update(false);
+			}
+		}, [this](const ui::escape_event&) -> bool
+		{
+			if (!_tracking) return false;
 			_tracking = false;
-			_last_loc = e.loc;
-			_parent._state.invalidate_view(view_invalid::controller);
-			update(false);
-		}
-	}
-
-	bool escape() override
-	{
-		if (!_tracking) return false;
-		_tracking = false;
-		_parent.selection(_existing_selection);
-		return true;
+			_parent.selection(_existing_selection);
+			return true;
+		});
 	}
 };
 
@@ -103,7 +104,7 @@ public:
 	bool _right = false;
 	bool _bottom = false;
 
-	handle_move_controller(const view_host_ptr& host, TParent& parent, const rectd& start, const bool l, const bool t,
+	handle_move_controller(ui::element_host& host, TParent& parent, const rectd& start, const bool l, const bool t,
 	                       const bool r, const bool b) : view_controller(host, start.round()), _parent(parent)
 	{
 		_left = l;
@@ -114,7 +115,8 @@ public:
 		_tracking = false;
 	}
 
-	~handle_move_controller() override
+private:
+	void released() noexcept override
 	{
 		if (_tracking)
 		{
@@ -123,28 +125,8 @@ public:
 		}
 	}
 
+public:
 	platform::cursor cursor() const override { return platform::cursor::move; }
-
-	void on_pointer_down(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		if (!_tracking)
-		{
-			_last_loc = _start_loc = e.loc;
-			_device_start = _parent.device_selection();
-			_existing_selection = _parent.selection();
-			_tracking = true;
-		}
-	}
-
-	void on_pointer_move(const platform::pointer_event& e) override
-	{
-		if (_tracking)
-		{
-			_last_loc = e.loc;
-			update(true);
-		}
-	}
 
 	void update(bool /*tracking*/) const
 	{
@@ -166,22 +148,42 @@ public:
 		_parent.device_selection2(rr, active_point);
 	}
 
-	void on_pointer_up(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		if (_tracking)
+		return ui::dispatch(event,
+		                    [this](const ui::pointer_down_event& e)
 		{
+			if (e.button != platform::pointer_button::left) return;
+			if (!_tracking)
+			{
+				_device_start = _parent.device_selection();
+				_existing_selection = _parent.selection();
+				_tracking = true;
+			}
+		},
+		                    [this](const ui::pointer_move_event& e)
+		{
+			if (_tracking)
+			{
+				_last_loc = e.loc;
+				update(true);
+			}
+		},
+		                    [this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			if (_tracking)
+			{
+				_tracking = false;
+				_last_loc = e.loc;
+				update(false);
+			}
+		}, [this](const ui::escape_event&) -> bool
+		{
+			if (!_tracking) return false;
 			_tracking = false;
-			_last_loc = e.loc;
-			update(false);
-		}
-	}
-
-	bool escape() override
-	{
-		if (!_tracking) return false;
-		_tracking = false;
-		_parent.selection(_existing_selection);
-		return true;
+			_parent.selection(_existing_selection);
+			return true;
+		});
 	}
 };

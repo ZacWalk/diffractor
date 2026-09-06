@@ -23,7 +23,6 @@ using file_group_ref = const file_group*;
 namespace core
 {
 	class surface;
-	class image;
 	enum class orientation : uint8_t;
 }
 

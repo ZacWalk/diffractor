@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -9,6 +9,7 @@
 // suggestions, and custom dictionary management.
 
 #include "pch.h"
+#include <fstream>
 #include "util_spell.h"
 
 #define HUNSPELL_STATIC

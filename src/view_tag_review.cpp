@@ -102,9 +102,21 @@ void tag_review_view::review_tag(std::string tag, const bool rename)
 	static std::atomic_int version;
 	++version;
 
-	_state.queue_async(async_queue::query, [&index = _state.item_index, &async = _state._async, weak = weak_from_this(),
-	                                        search = df::search_t().with(prop::tag, _tag), tag = _tag, generation,
-	                                        token = core::cancel_token(version)]
+	auto publish = _scope.guard([this, generation](index_state::query_item_results found)
+	{
+		if (_generation != generation || _subject != subject::change) return;
+
+		_holders = std::make_shared<const df::item_elements>(
+			_state.item_index.materialize_query_items(std::move(found), _state.existing_items()).items());
+		show_target();
+		refresh();
+		// The panel says how many were found, which it is laid out again for.
+		_state.invalidate_view(view_invalid::app_layout);
+	});
+
+	_state.queue_async(async_queue::query,
+	                   [&index = _state.item_index, &async = _state._async, publish = std::move(publish),
+	                    search = df::search_t().with(prop::tag, _tag), tag = _tag, token = core::cancel_token(version)]
 	{
 		index_state::query_item_results found;
 		index.query_items(search, [&found](index_state::query_item_results results, bool)
@@ -121,19 +133,7 @@ void tag_review_view::review_tag(std::string tag, const bool rename)
 			return true;
 		});
 
-		async.queue_ui([weak, generation, found = std::move(found)]() mutable
-		{
-			const auto self = weak.lock();
-			if (!self || self->_generation != generation || self->_subject != subject::change) return;
-
-			auto& state = self->_state;
-			self->_holders = std::make_shared<const df::item_elements>(
-				state.item_index.materialize_query_items(std::move(found), state.existing_items()).items());
-			self->show_target();
-			self->refresh();
-			// The panel says how many were found, which it is laid out again for.
-			state.invalidate_view(view_invalid::app_layout);
-		});
+		async.queue_ui([publish, found = std::move(found)]() mutable { publish(std::move(found)); });
 	});
 
 	refresh();
@@ -164,8 +164,8 @@ void tag_review_view::deactivate()
 	_plan.clear();
 	_made = 0;
 	++_generation;
-	_info.reset();
-	_count.reset();
+	_info = 0;
+	_count = 0;
 }
 
 std::vector<review_list::row_element_ptr> tag_review_view::change_rows()
@@ -269,8 +269,6 @@ void tag_review_view::run()
 {
 	if (!can_run() || progress().active) return;
 
-	record_feature_use(features::tag);
-
 	const auto name = _rename ? std::string(core::trim(_new_name)) : std::string{};
 	metadata_edits named;
 	named.remove_tags.add_one(_tag);
@@ -316,8 +314,8 @@ void tag_review_view::run()
 	const auto review_status = _status;
 	_status = std::string(tt.processing.sv());
 
-	const auto results = make_run_status(shared_from_this(), processing_generation, cancel_source, review_status);
-	_made = _state.run_bulk_change(results, std::move(change), items, _host);
+	const auto results = make_run_status(*this, processing_generation, cancel_source, review_status);
+	_made = _state.run_bulk_change(results, std::move(change), items, &_host);
 	if (!name.empty()) _state.recent_tags.add(name);
 }
 
@@ -345,8 +343,8 @@ void tag_review_view::undo()
 	const auto review_status = _status;
 	_status = std::string(tt.processing.sv());
 
-	const auto results = make_run_status(shared_from_this(), processing_generation, cancel_source, review_status);
-	_state.undo_bulk_change(results, _host);
+	const auto results = make_run_status(*this, processing_generation, cancel_source, review_status);
+	_state.undo_bulk_change(results, &_host);
 }
 
 view_bars tag_review_view::bars() const
@@ -359,22 +357,22 @@ view_bars tag_review_view::bars() const
 
 void tag_review_view::show_target()
 {
-	if (_info)
+	if (auto* const info = find_panel_part<view_info_element>(_panel, _info))
 	{
 		if (_subject == subject::undo)
 		{
 			const auto& change = _state.last_bulk_change();
-			_info->heading(tt.platform_text.menu_undo.sv());
-			_info->text(change ? std::string_view(change->what) : std::string_view{});
+			info->heading(tt.platform_text.menu_undo.sv());
+			info->text(change ? std::string_view(change->what) : std::string_view{});
 		}
 		else
 		{
-			_info->heading(tt.tags_title.sv());
-			_info->text(str_format(_rename ? tt.tag_rename_info_fmt.sv() : tt.tag_remove_info_fmt.sv(), _tag));
+			info->heading(tt.tags_title.sv());
+			info->text(str_format(_rename ? tt.tag_rename_info_fmt.sv() : tt.tag_remove_info_fmt.sv(), _tag));
 		}
 	}
 
-	if (_count)
+	if (auto* const count_text = find_panel_part<text_element>(_panel, _count))
 	{
 		std::optional<size_t> count;
 		if (_subject == subject::undo)
@@ -386,39 +384,43 @@ void tag_review_view::show_target()
 			count = _holders->size();
 		}
 
-		_count->text(count ? format_plural_text(tt.title_item_count_fmt, static_cast<int64_t>(*count))
-		                   : std::string(tt.searching_text.sv()));
+		count_text->text(count ? format_plural_text(tt.title_item_count_fmt, static_cast<int64_t>(*count))
+		                       : std::string(tt.searching_text.sv()));
 	}
 }
 
-view_controls_host_ptr tag_review_view::controls(const ui::frame_ptr& owner)
+view_controls_host& tag_review_view::controls(ui::frame& owner)
 {
-	auto result = std::make_shared<view_controls_host>(_state);
+	_panel = std::make_unique<view_controls_host>(_state, _host);
+	auto* const result = _panel.get();
 	std::vector<view_element_ptr> controls;
 
-	_info = std::make_shared<view_info_element>(_subject == subject::undo ? icon_index::undo : icon_index::tag,
-	                                            std::string_view{}, std::string_view{});
-	controls.emplace_back(_info);
-	_count = std::make_shared<text_element>(tt.searching_text);
-	controls.emplace_back(_count);
+	auto info = std::make_unique<view_info_element>(_subject == subject::undo ? icon_index::undo : icon_index::tag,
+	                                                std::string_view{}, std::string_view{});
+	_info = info->id();
+	controls.emplace_back(std::move(info));
+	auto count = std::make_unique<text_element>(tt.searching_text);
+	_count = count->id();
+	controls.emplace_back(std::move(count));
 
-	std::shared_ptr<ui::edit_control> name;
+	ui::edit_control* name_raw = nullptr;
 
 	if (_subject == subject::change && _rename)
 	{
-		controls.emplace_back(std::make_shared<divider_element>());
+		controls.emplace_back(std::make_unique<divider_element>());
 		auto complete =
 			[names = collection_tag_vocabulary(_state, _tag)](const std::string_view text, const size_t caret)
 		{
 			return complete_tag_name(text, caret, *names);
 		};
-		name = std::make_shared<ui::edit_control>(owner, tt.tag_new_name, _new_name,
-		                                          [this](const std::string_view) { refresh(); }, std::move(complete));
-		controls.emplace_back(name);
+		auto name = std::make_unique<ui::edit_control>(owner, tt.tag_new_name, _new_name, [this](const std::string_view)
+		{ refresh(); }, std::move(complete));
+		name_raw = name.get();
+		controls.emplace_back(std::move(name));
 	}
 
-	controls.emplace_back(std::make_shared<divider_element>());
-	controls.emplace_back(std::make_shared<text_element>(tt.bulk_undo_info));
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::make_unique<text_element>(tt.bulk_undo_info));
 
 	for (const auto& c : controls)
 	{
@@ -426,17 +428,16 @@ view_controls_host_ptr tag_review_view::controls(const ui::frame_ptr& owner)
 		c->margin.cy = 4;
 	}
 
-	result->_controls = controls;
-	result->_frame = owner;
+	result->_controls = std::move(controls);
 	// A rename waits for its name, so the panel opens ready for typing it.
-	if (name)
+	if (name_raw)
 	{
-		result->initial_focus = [name]
+		result->initial_focus = [name_raw]
 		{
-			name->focus();
+			name_raw->focus();
 		};
 	}
 
 	show_target();
-	return result;
+	return *result;
 }

@@ -18,7 +18,7 @@
 #include "view_map.h"
 
 class view_controls_host;
-using view_controls_host_ptr = std::shared_ptr<view_controls_host>;
+using view_controls_host_ptr = std::unique_ptr<view_controls_host>;
 class locate_auto_complete_strategy;
 class locate_controls_host;
 struct locate_nearby_group;
@@ -41,7 +41,7 @@ bool locate_offers(const df::item_element_ptr& item);
 // and put back by taking that coordinate out again.
 bulk_change nearby_places_change(const std::vector<location_suggestion>& groups);
 
-class locate_view final : public map_view, public std::enable_shared_from_this<locate_view>
+class locate_view final : public map_view
 {
 	std::string _title;
 	std::string _status;
@@ -50,9 +50,9 @@ class locate_view final : public map_view, public std::enable_shared_from_this<l
 	// Monotonic request id used to discard stale reverse-geocode results when the
 	// user pans the map quickly and multiple background requests are in flight.
 	uint64_t _geocode_request_id = 0;
-	// The place search behind the panel's search box, owned by that box. An explicit choice on the
-	// map supersedes whatever it still has in flight.
-	std::weak_ptr<locate_auto_complete_strategy> _place_search;
+	// The place search behind the panel's search box, owned here before _panel so _panel goes first.
+	// An explicit choice on the map supersedes whatever it still has in flight.
+	std::unique_ptr<locate_auto_complete_strategy> _place_search;
 	// Composed by the location worker: the qualified place name already carrying its Near or
 	// Remote form, and the bearing descriptor (docs/locations.md#item-locations) for anything not `at` a place.
 	std::string _place_label;
@@ -72,7 +72,7 @@ class locate_view final : public map_view, public std::enable_shared_from_this<l
 	// Collection-wide markers are built off the UI thread, so a result that lands after the
 	// user has zoomed again describes a map that no longer exists.
 	uint32_t _marker_generation = 0;
-	core::unique_paths _thumbnail_requests;
+	df::unique_paths _thumbnail_requests;
 	bool run(detach_file_handles& detach);
 
 	// docs/locations.md#places-from-nearby-photos: the review shown in place of the selection's placement, from the
@@ -90,7 +90,7 @@ class locate_view final : public map_view, public std::enable_shared_from_this<l
 	std::vector<std::pair<core::file_path, bool>> _nearby_scope;
 	std::vector<std::shared_ptr<locate_nearby_group>> _nearby_groups;
 	// The items the review has placed. Their places are its own suggestions taken, so they lend none on.
-	core::unique_paths _nearby_placed;
+	df::unique_paths _nearby_placed;
 	// The collection was still being read when the groups were found, so more could come.
 	bool _nearby_reading = false;
 	// The groups found past the most the panel lists, which it says are not shown.
@@ -103,17 +103,19 @@ class locate_view final : public map_view, public std::enable_shared_from_this<l
 	uint64_t _nearby_generation = 0;
 	// The bulk change the review wrote, or was opened on, while Undo can put it back.
 	uint64_t _nearby_made = 0;
-	// The review's panel, its Select all, and each group's row and check box, while the panel exists.
-	std::weak_ptr<locate_controls_host> _nearby_panel;
-	std::weak_ptr<ui::check_control> _nearby_all_check;
-	std::vector<std::weak_ptr<view_element>> _nearby_rows;
-	std::vector<std::weak_ptr<ui::check_control>> _nearby_checks;
+	// The panel beside the map - the placement's, or the review's - which the view makes again as it needs
+	// (controls()); and, while it is the review's, its Select all and each group's row and check box, by id.
+	std::unique_ptr<view_controls_host> _panel;
+	ui::element_id _nearby_all_check = 0;
+	std::vector<ui::element_id> _nearby_rows;
+	std::vector<ui::element_id> _nearby_checks;
+	// What the workers and the gazetteer hand back reaches the view only while it lives.
+	platform::ui_scope _scope;
 
 public:
-	locate_view(view_state& state, view_host_ptr host) : map_view(state, std::move(host))
-	{
-		_location = std::make_shared<selected_location_t>();
-	}
+	locate_view(view_state& state, ui::element_host& host);
+
+	~locate_view() override;
 
 	// False when nothing was written, so the caller can keep the user on the item that failed.
 	bool run();
@@ -148,7 +150,8 @@ public:
 	void on_marker_hover(view_hover_element& hover, int marker_index, int count, pointi anchor) override;
 	void on_marker_clicked(const gps_coordinate& coordinate, int count) override;
 
-	view_controls_host_ptr controls(const ui::frame_ptr& owner);
+	view_controls_host& controls(ui::frame& owner);
+	view_controls_host* panel() override;
 
 	void exit() override { _state.view_mode(view_type::items); }
 
@@ -164,7 +167,7 @@ public:
 	void update_location(const location_t& loc);
 
 	// The place search behind the panel, while the panel exists.
-	std::shared_ptr<ui::complete_strategy_t> place_search_for_tests() const;
+	ui::complete_strategy_t* place_search_for_tests() const;
 
 private:
 	void rebuild_markers();
@@ -193,7 +196,7 @@ private:
 	// The items the run placed lend no place, and the groups are found again without them.
 	void nearby_written(uint64_t made);
 	std::string nearby_status() const;
-	view_controls_host_ptr nearby_controls(const ui::frame_ptr& owner);
+	view_controls_host& nearby_controls(ui::frame& owner);
 	// Asks for the panel again, once the input that changed what it shows has been handled.
 	void rebuild_panel() const;
 };

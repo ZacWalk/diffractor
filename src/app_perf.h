@@ -178,3 +178,33 @@ namespace df
 	// measurable work, so an idle run adds no log noise.
 	void log_perf_summary();
 }
+
+struct log_func
+{
+	const std::string_view context;
+	const std::string_view context2;
+
+	log_func(const std::string_view c, const std::string_view c2 = {}) : context(c), context2(c2)
+	{
+		if (!core::is_empty(context2))
+		{
+			core::log(context, std::format("start {}", context2));
+		}
+		else
+		{
+			core::log(context, "start");
+		}
+	}
+
+	~log_func()
+	{
+		if (!core::is_empty(context2))
+		{
+			core::log(context, std::format("exit {}", context2));
+		}
+		else
+		{
+			core::log(context, "exit");
+		}
+	}
+};

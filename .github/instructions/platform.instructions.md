@@ -28,7 +28,10 @@ only the window layer can implement is declared in libdesktop's
 render backends (`src/render/win`, `src/render/linux`). What stays here is the application's own: its side of
 FFmpeg's hardware decoding (`platform_win_av.cpp`); which writer writes a movie - the system's on Windows, FFmpeg's
 own on Linux - behind `df::create_movie_writer` (`av_movie_writer.h`); the screen recorder
-(`platform_win_record.cpp`); its resource script; and its Linux glue (`platform_linux_app.cpp`). `src/app.cpp` owns
+(`platform_win_record.cpp`); Diffractor's media/device shell services (portable devices/MTP/WIA import, disc
+burning, desktop wallpaper and photo-manager shell actions in `platform_media_shell.h`,
+`platform_win_media_shell.cpp`, `platform_win_portable_devices.cpp`, `platform_linux_media_shell.cpp` and
+`platform_linux_mtp*.cpp`); its resource script; and its Linux glue (`platform_linux_app.cpp`). `src/app.cpp` owns
 `main`, the same on both systems, which calls `platform::run`.
 
 Every new platform capability needs a Linux implementation or an explicit unavailable answer. libdesktop's

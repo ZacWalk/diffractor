@@ -119,17 +119,19 @@ namespace faces
 		run.status = record.status;
 		run.detection_revision = record.detection_revision;
 		run.video = record.video;
-		run.dismissed.clear();
+
+		std::vector<std::vector<std::string>> run_dismissed;
 		if (std::ranges::any_of(record.faces, [](const found_face& f) { return !f.dismissed.empty(); }))
 		{
-			run.dismissed.resize(count);
-			for (uint32_t i = 0; i < count; ++i) run.dismissed[i] = record.faces[i].dismissed;
+			run_dismissed.resize(count);
+			for (uint32_t i = 0; i < count; ++i) run_dismissed[i] = record.faces[i].dismissed;
 		}
-		run.seen.clear();
+
+		std::vector<std::vector<time_span>> run_seen;
 		if (std::ranges::any_of(record.faces, [](const found_face& f) { return !f.seen.empty(); }))
 		{
-			run.seen.resize(count);
-			for (uint32_t i = 0; i < count; ++i) run.seen[i] = record.faces[i].seen;
+			run_seen.resize(count);
+			for (uint32_t i = 0; i < count; ++i) run_seen[i] = record.faces[i].seen;
 		}
 
 		_face_count.store(first + count, std::memory_order_release);
@@ -138,11 +140,15 @@ namespace faces
 		std::optional<uint32_t> replaced;
 		{
 			core::exclusive_lock lock(_paths_rw);
+			if (!run_dismissed.empty()) _dismissed[r] = std::move(run_dismissed);
+			if (!run_seen.empty()) _seen[r] = std::move(run_seen);
 			const auto [found, inserted] = _by_path.try_emplace(path, r);
 			if (!inserted)
 			{
 				replaced = found->second;
 				found->second = r;
+				_dismissed.erase(*replaced);
+				_seen.erase(*replaced);
 			}
 		}
 
@@ -159,6 +165,8 @@ namespace faces
 			{
 				removed = found->second;
 				_by_path.erase(found);
+				_dismissed.erase(*removed);
+				_seen.erase(*removed);
 			}
 		}
 
@@ -227,6 +235,9 @@ namespace faces
 		result.video = run.video;
 		result.faces.resize(run.count);
 
+		const auto run_dismissed = dismissed(*r);
+		const auto run_seen = seen(*r);
+
 		for (uint32_t i = 0; i < run.count; ++i)
 		{
 			const auto face = run.first + i;
@@ -240,11 +251,25 @@ namespace faces
 			f.flags = e.flags;
 			f.time_ms = e.time_ms;
 			if (e.has_hash) f.hash = hash(face);
-			if (i < run.dismissed.size()) f.dismissed = run.dismissed[i];
-			if (i < run.seen.size()) f.seen = run.seen[i];
+			if (i < run_dismissed.size()) f.dismissed = run_dismissed[i];
+			if (i < run_seen.size()) f.seen = run_seen[i];
 		}
 
 		return result;
+	}
+
+	std::vector<std::vector<std::string>> face_store::dismissed(const uint32_t r) const
+	{
+		core::shared_lock lock(_paths_rw);
+		if (const auto found = _dismissed.find(r); found != _dismissed.end()) return found->second;
+		return {};
+	}
+
+	std::vector<std::vector<time_span>> face_store::seen(const uint32_t r) const
+	{
+		core::shared_lock lock(_paths_rw);
+		if (const auto found = _seen.find(r); found != _seen.end()) return found->second;
+		return {};
 	}
 
 	std::optional<uint32_t> face_store::face_at(const core::file_path path, const int position) const
@@ -1240,11 +1265,20 @@ namespace faces
 			_progress.running = false;
 		}
 
+		// Ask the worker pool threads to drop their per-thread detector/embedder/decoder scratch buffers now that
+		// the scan pass has settled; weights remain shared and workers re-allocate lazily if scanning resumes.
+		const auto workers = index_state::face_threads();
+		for (int i = 0; i < workers; ++i)
+		{
+			_async.queue_async(async_queue::faces_work, [] { face_search::trim_worker_memory(); });
+		}
+
 		queue_overview();
 		_index.invalidate_view(view_invalid::faces);
 	}
 
-	// One detector, embedder and decoder to a worker, made on its first picture and kept for the next.
+	// One detector, embedder and decoder to a worker, made on its first picture and kept while scanning,
+	// then released once the scan settles so idle worker threads do not hold tens of megabytes of scratch.
 	struct face_worker
 	{
 		libmug::face_detector detector;
@@ -1252,10 +1286,22 @@ namespace faces
 		std::unique_ptr<files> ff;
 	};
 
+	static std::optional<face_worker>& worker_slot()
+	{
+		thread_local std::optional<face_worker> w;
+		return w;
+	}
+
 	static face_worker& this_worker()
 	{
-		thread_local face_worker w;
-		return w;
+		auto& w = worker_slot();
+		if (!w) w.emplace();
+		return *w;
+	}
+
+	void face_search::trim_worker_memory()
+	{
+		worker_slot().reset();
 	}
 
 	void face_search::add_result(const core::file_path path, std::optional<face_record> record, const uint64_t session)

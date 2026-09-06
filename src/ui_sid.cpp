@@ -76,23 +76,25 @@ namespace
 	class sid_click_controller final : public view_controller
 	{
 	public:
-		sid_click_controller(view_host_ptr host, const recti bounds, std::function<void()> invoke) :
-			view_controller(std::move(host), bounds), _invoke(std::move(invoke))
+		sid_click_controller(ui::element_host& host, const recti bounds, std::function<void()> invoke) :
+			view_controller(host, bounds), _invoke(std::move(invoke))
 		{
 		}
 
 		platform::cursor cursor() const override { return platform::cursor::link; }
 
-		void on_pointer_down(const platform::pointer_event& e) override
+		bool on_event(const ui::controller_event& event) override
 		{
-			if (e.button != platform::pointer_button::left) return;
-			_pressed = true;
-		}
-
-		void on_pointer_up(const platform::pointer_event& e) override
-		{
-			if (e.button != platform::pointer_button::left) return;
-			if (std::exchange(_pressed, false) && _bounds.contains(e.loc)) _invoke();
+			return ui::dispatch(event,
+			                    [this](const ui::pointer_down_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				_pressed = true;
+			}, [this](const ui::pointer_up_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				if (std::exchange(_pressed, false) && _bounds.contains(e.loc)) _invoke();
+			});
 		}
 
 	private:
@@ -307,7 +309,7 @@ sid_monitor_layout layout_sid_monitor(const recti bounds, const double scale, co
 	const auto x0 = l.panel.left;
 	const auto x1 = l.panel.right;
 	const auto y = l.panel.top;
-	auto root = std::make_shared<view_elements>();
+	auto root = std::make_unique<view_elements>();
 	root->flex_container.direction = flex_direction::column;
 	root->flex_container.wrap = flex_wrap::no_wrap;
 	root->flex_container.align_items = flex_align::stretch;
@@ -315,14 +317,15 @@ sid_monitor_layout layout_sid_monitor(const recti bounds, const double scale, co
 	root->flex_container.gap = {flex_gap, flex_gap};
 	const auto add_panel = [&](const sizei extent)
 	{
-		auto panel = std::make_shared<music_panel_element>(extent, true, flex_item::stretch);
-		root->add(panel);
-		return panel;
+		auto panel = std::make_unique<music_panel_element>(extent, true, flex_item::stretch);
+		auto* const raw = panel.get();
+		root->add(std::move(panel));
+		return raw;
 	};
-	view_element_ptr tunes;
-	view_element_ptr output;
-	view_element_ptr filter;
-	view_element_ptr registers;
+	view_element* tunes = nullptr;
+	view_element* output = nullptr;
+	view_element* filter = nullptr;
+	view_element* registers = nullptr;
 
 	// The file's other tunes, in a panel of their own above the voices. The panel the monitor sits on names
 	// the file and the tune, so the monitor carries no heading of its own.
@@ -366,15 +369,16 @@ sid_monitor_layout layout_sid_monitor(const recti bounds, const double scale, co
 
 	const auto add_group = [&](view_elements& into, const flex_direction direction, const flex_item_layout& item)
 	{
-		auto group = std::make_shared<view_elements>(item);
+		auto group = std::make_unique<view_elements>(item);
 		group->padding(0);
 		group->margin(0);
 		group->flex_container.direction = direction;
 		group->flex_container.wrap = flex_wrap::no_wrap;
 		group->flex_container.gap = {flex_gap, flex_gap};
 		group->flex_container.align_items = flex_align::stretch;
-		into.add(group);
-		return group;
+		auto* const raw = group.get();
+		into.add(std::move(group));
+		return raw;
 	};
 
 	// The voices sit side by side when there is room, as turbo8bit's grid does, and stack when not. Upright, as a
@@ -410,9 +414,9 @@ sid_monitor_layout layout_sid_monitor(const recti bounds, const double scale, co
 	const auto meter_rows = l.compact ? 2 : 3;
 	const auto voice_h = pad * 2 + (lh + px(9)) + (px(36) + px(8)) + meter_rows * (lh + px(6)) + button_h +
 	                     (l.buttons_wrap ? button_h + px(6) : 0);
-	const auto beside_voices = l.registers_by_voice ? add_group(*root, flex_direction::row, flex_item::stretch)
-	                                                : nullptr;
-	std::shared_ptr<view_elements> voices;
+	auto* const beside_voices = l.registers_by_voice ? add_group(*root, flex_direction::row, flex_item::stretch)
+	                                                 : nullptr;
+	view_elements* voices = nullptr;
 
 	if (upright)
 	{
@@ -426,15 +430,16 @@ sid_monitor_layout layout_sid_monitor(const recti bounds, const double scale, co
 	}
 	else
 	{
-		voices = std::make_shared<view_elements>(flex_item::stretch);
-		voices->padding(0);
-		voices->margin(0);
-		voices->flex_container.gap = {flex_gap, flex_gap};
-		voices->flex_container.align_items = flex_align::stretch;
-		root->add(voices);
+		auto v = std::make_unique<view_elements>(flex_item::stretch);
+		v->padding(0);
+		v->margin(0);
+		v->flex_container.gap = {flex_gap, flex_gap};
+		v->flex_container.align_items = flex_align::stretch;
+		voices = v.get();
+		root->add(std::move(v));
 	}
 
-	std::array<view_element_ptr, 3> voice_panels;
+	std::array<view_element*, 3> voice_panels{};
 	for (auto& voice : voice_panels)
 	{
 		auto item = flex_item::stretch;
@@ -446,8 +451,9 @@ sid_monitor_layout layout_sid_monitor(const recti bounds, const double scale, co
 			item.basis = l.compact ? 150 : 190;
 		}
 
-		voice = std::make_shared<music_panel_element>(sizei{upright ? voice_w : min_voice_w, voice_h}, true, item);
-		voices->add(voice);
+		auto v = std::make_unique<music_panel_element>(sizei{upright ? voice_w : min_voice_w, voice_h}, true, item);
+		voice = v.get();
+		voices->add(std::move(v));
 	}
 
 	// The output, the filter and the register grid follow, each as wide as the column. Where the column is wide
@@ -463,20 +469,21 @@ sid_monitor_layout layout_sid_monitor(const recti bounds, const double scale, co
 	half.grow = 1;
 	half.basis = 560;
 
-	const auto row = beside_registers || paired ? add_group(*root, flex_direction::row, flex_item::stretch) : nullptr;
-	const auto stack = beside_registers ? add_group(*row, flex_direction::column, half) : nullptr;
+	auto* const row = beside_registers || paired ? add_group(*root, flex_direction::row, flex_item::stretch) : nullptr;
+	auto* const stack = beside_registers ? add_group(*row, flex_direction::column, half) : nullptr;
 
 	// A part across the column, or half of the row, or the stack's width.
-	const auto add_part = [&](const int height, const std::shared_ptr<view_elements>& into)
+	const auto add_part = [&](const int height, view_elements* const into) -> view_element*
 	{
 		if (!into) return add_panel({inner, height});
 		const auto is_half = into == row;
-		auto panel = std::make_shared<music_panel_element>(sizei{is_half ? px(560) : inner, height}, true,
+		auto panel = std::make_unique<music_panel_element>(sizei{is_half ? px(560) : inner, height}, true,
 		                                                   is_half ? half : flex_item::stretch);
-		into->add(panel);
-		return panel;
+		auto* const raw = panel.get();
+		into->add(std::move(panel));
+		return raw;
 	};
-	const auto upper = stack ? stack : row;
+	auto* const upper = stack ? stack : row;
 
 	if (detail >= 2) output = add_part(pad * 2 + lh + px(8) + px(90), upper);
 
@@ -496,9 +503,9 @@ sid_monitor_layout layout_sid_monitor(const recti bounds, const double scale, co
 		{
 			const auto grid_h = pad * 2 + lh + px(8) + register_voice_rows * cell_h +
 			                    (register_voice_rows - 1) * cell_gap;
-			auto panel = std::make_shared<music_panel_element>(sizei{grid_w, grid_h}, true, flex_item::stretch);
-			beside_voices->add(panel);
-			registers = panel;
+			auto panel = std::make_unique<music_panel_element>(sizei{grid_w, grid_h}, true, flex_item::stretch);
+			registers = panel.get();
+			beside_voices->add(std::move(panel));
 		}
 		else
 		{
@@ -510,7 +517,7 @@ sid_monitor_layout layout_sid_monitor(const recti bounds, const double scale, co
 	l.height = root->measure(mc, width).cy;
 	l.panel.bottom = l.panel.top + l.height;
 	root->layout(mc, l.panel);
-	l.panels = root;
+	l.panels = std::move(root);
 	if (tunes)
 	{
 		const auto delta = tunes->bounds.top_left() - l.tunes.top_left();
@@ -639,9 +646,9 @@ sid_monitor_control::sid_monitor_control(display_state_ptr display) :
 	margin(0);
 }
 
-void sid_monitor_control::visit_children(const std::function<void(const view_element_ptr&)>& visit) const
+void sid_monitor_control::visit_children(core::function_ref<void(view_element&)> visit) const
 {
-	if (_panels) visit(_panels);
+	if (_panels) visit(*_panels);
 }
 
 int sid_monitor_control::song_count() const
@@ -693,8 +700,10 @@ void sid_monitor_control::update_layout(render::measure_context& mc, const bool 
 	    _layout_line_height == line_height && _layout_button_width == button_text && _layout_songs == songs &&
 	    _layout_upright == _upright)
 		return;
-	_drawn = fit_sid_monitor(bounds, mc.scale_factor, songs, mc, button_text, _used_scale, _state != nullptr, _upright);
-	_panels = _drawn.panels;
+	auto built = fit_sid_monitor(bounds, mc.scale_factor, songs, mc, button_text, _used_scale, _state != nullptr,
+	                             _upright);
+	_panels = std::move(built.panels);
+	_drawn = std::move(static_cast<sid_monitor_geometry&>(built));
 	_layout_bounds = bounds;
 	_layout_scale = mc.scale_factor;
 	_layout_line_height = line_height;
@@ -725,7 +734,7 @@ void sid_monitor_control::dispatch_event(const view_element_event& event)
 	}
 }
 
-view_controller_ptr sid_monitor_control::controller_from_location(const view_host_ptr& host, const pointi loc,
+view_controller_ptr sid_monitor_control::controller_from_location(ui::element_host& host, const pointi loc,
                                                                   const pointi element_offset, hit_test_context& ctx)
 {
 	if (_other_screen) return nullptr;
@@ -742,7 +751,7 @@ view_controller_ptr sid_monitor_control::controller_from_location(const view_hos
 	};
 	const auto click = [&](const recti r, std::function<void()> f)
 	{
-		return std::make_shared<sid_click_controller>(host, r.offset(element_offset), std::move(f));
+		return std::make_unique<sid_click_controller>(host, r.offset(element_offset), std::move(f));
 	};
 
 	for (auto i = 0_z; i < l.tune_chips.size(); ++i)
@@ -766,8 +775,8 @@ view_controller_ptr sid_monitor_control::controller_from_location(const view_hos
 	{
 		// Acted on at release, and the panel can be rebuilt while the button is held - the tune ends, the
 		// folder refreshes - destroying this monitor. So the action holds nothing of the monitor: only the
-		// state, and the display it shows, weakly.
-		const auto toggle = [state = _state, weak_display = std::weak_ptr(_display), v, host](const bool solo)
+		// state, the display it shows, weakly, and the host holding the gesture, which outlives it.
+		const auto toggle = [state = _state, weak_display = std::weak_ptr(_display), v, &host](const bool solo)
 		{
 			const auto display = weak_display.lock();
 			if (!display || state->display_state() != display) return;
@@ -776,7 +785,7 @@ view_controller_ptr sid_monitor_control::controller_from_location(const view_hos
 			if (solo) mix.solo = mix.solo == v ? -1 : v;
 			else mix.muted[v] = !mix.muted[v];
 			state->mix_sid_voices(mix);
-			host->frame()->invalidate();
+			host.frame().invalidate();
 		};
 
 		if (at(l.mute[v])) return click(l.mute[v], [toggle] { toggle(false); });

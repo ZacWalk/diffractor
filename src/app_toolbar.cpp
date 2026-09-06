@@ -100,27 +100,27 @@ void app_frame::create_toolbars()
 	ui::edit_styles search_styles;
 	search_styles.rounded_corners = true;
 	search_styles.select_all_on_focus = true;
-	search_styles.capture_key_down = [this](const char32_t key_code, const platform::key_state keys)
+	search_styles.capture_key_down = [this](const platform::key key_code, const platform::key_state keys)
 	{
-		if (key_code == platform::keys::RETURN)
+		if (key_code == platform::key::enter)
 		{
 			search_enter();
 			return true;
 		}
-		if (key_code == platform::keys::ESCAPE)
+		if (key_code == platform::key::escape)
 		{
 			cancel_search_edit();
 			return true;
 		}
-		if (key_code == platform::keys::UP || key_code == platform::keys::DOWN)
+		if (key_code == platform::key::up || key_code == platform::key::down)
 		{
 			if (_search_predictions_frame)
 			{
-				_search_predictions_frame->step_selection(key_code == platform::keys::UP ? -1 : 1);
+				_search_predictions_frame->step_selection(key_code == platform::key::up ? -1 : 1);
 			}
 			return true;
 		}
-		return key_code == platform::keys::TAB && !keys.control && !keys.shift && search_accept_selected();
+		return key_code == platform::key::tab && !keys.control && !keys.shift && search_accept_selected();
 	};
 	_search_edit = ui::text_input({}, [this](const std::string_view text) { search_text_changed(text); },
 	                              search_styles);
@@ -131,7 +131,7 @@ void app_frame::create_toolbars()
 	filter_styles.rounded_corners = true;
 	filter_styles.select_all_on_focus = true;
 	filter_styles.cue = tt.filter.sv();
-	filter_styles.capture_key_down = [this](const char32_t key_code, const platform::key_state keys)
+	filter_styles.capture_key_down = [this](const platform::key key_code, const platform::key_state keys)
 	{
 		return filter_key_down(key_code, keys);
 	};
@@ -154,11 +154,11 @@ void app_frame::create_toolbars()
 
 	// Every bar a view can declare is built now, before the first layout, so switching views only
 	// shows and hides controls that already exist.
-	const std::shared_ptr<view_base> views[] = {_view_items,  _view_media, _view_edit,    _view_movie,
-	                                            _view_rename, _view_batch, _view_import,  _view_sync,
-	                                            _view_locate, _view_tags,  _view_explore, _view_faces};
+	const view_base* const views[] = {_view_items.get(),  _view_media.get(), _view_edit.get(),    _view_movie.get(),
+	                                  _view_rename.get(), _view_batch.get(), _view_import.get(),  _view_sync.get(),
+	                                  _view_locate.get(), _view_tags.get(),  _view_explore.get(), _view_faces.get()};
 
-	for (const auto& v : views)
+	for (const auto* const v : views)
 	{
 		const auto declared = v->bars();
 		if (!declared.navigation) bar(declared.top);
@@ -270,9 +270,9 @@ std::vector<bar_slot> app_frame::measure_bar(render::measure_context& mc, const 
 	return result;
 }
 
-bool app_frame::filter_key_down(const char32_t key, const platform::key_state keys)
+bool app_frame::filter_key_down(const platform::key key, const platform::key_state keys)
 {
-	if (key == platform::keys::ESCAPE)
+	if (key == platform::key::escape)
 	{
 		cancel_filter_edit();
 		return true;
@@ -280,7 +280,7 @@ bool app_frame::filter_key_down(const char32_t key, const platform::key_state ke
 
 	// The filter applies as it is typed, so Enter has nothing left to commit: it hands the keyboard back to the
 	// list it filtered. Tab moves on to the next stop, as it does from every control.
-	if (key == platform::keys::RETURN && !keys.control && !keys.alt)
+	if (key == platform::key::enter && !keys.control && !keys.alt)
 	{
 		focus_view();
 		return true;
@@ -295,26 +295,40 @@ void app_frame::filter_text_changed(const std::string_view text)
 	invalidate_view(view_invalid::group_layout | view_invalid::view_redraw);
 }
 
-void app_frame::focus_filter(const ui::control_ptr& edit, const bool has_focus)
+void app_frame::focus_filter(ui::control* const edit, const bool has_focus)
 {
-	if (has_focus && _focused_filter != edit)
+	const auto box = edit == _face_filter_edit.get() ? filter_box::faces : filter_box::items;
+
+	if (has_focus && _focused_filter != box)
 	{
-		_focused_filter = edit;
-		_filter_edit_original = edit == _face_filter_edit ? std::string(_view_faces->filter_text())
-		                                                  : _state.filter().text();
+		_focused_filter = box;
+		_filter_edit_original = box == filter_box::faces ? std::string(_view_faces->filter_text())
+		                                                 : _state.filter().text();
 	}
-	else if (!has_focus && _focused_filter == edit)
+	else if (!has_focus && _focused_filter == box)
 	{
-		_focused_filter.reset();
+		_focused_filter = filter_box::none;
 	}
+}
+
+ui::control* app_frame::focused_filter_edit() const
+{
+	switch (_focused_filter)
+	{
+	case filter_box::items: return _filter_edit.get();
+	case filter_box::faces: return _face_filter_edit.get();
+	case filter_box::none: break;
+	}
+
+	return nullptr;
 }
 
 void app_frame::focus_filter_edit()
 {
 	// A box the status bar is not showing - Fullscreen, zoom mode - cannot take the keyboard, or
 	// typing would go somewhere the user cannot see.
-	const auto& edit = _view == _view_faces ? _face_filter_edit : _filter_edit;
-	if (edit && std::ranges::find(_status_bar->_controls, edit) != _status_bar->_controls.end())
+	auto* const edit = _view == _view_faces.get() ? _face_filter_edit.get() : _filter_edit.get();
+	if (edit && std::ranges::find(status_bar()._controls, edit) != status_bar()._controls.end())
 	{
 		edit->focus();
 	}
@@ -323,7 +337,7 @@ void app_frame::focus_filter_edit()
 // Escape abandons the edit: the filter goes back to what it was when the box took focus.
 void app_frame::cancel_filter_edit()
 {
-	if (_focused_filter && _focused_filter == _face_filter_edit)
+	if (_focused_filter == filter_box::faces)
 	{
 		_view_faces->filter_people(_filter_edit_original);
 		_face_filter_edit->text(_filter_edit_original);
@@ -536,15 +550,16 @@ commands app_frame::task_view_run_command() const
 	case view_type::locate: return commands::locate_run;
 	// Opened again on a bulk change, Tags runs its Undo.
 	case view_type::tags:
-		return _view_tag_review && _view == _view_tag_review && _view_tag_review->reviews_undo() ? commands::tags_undo
-		                                                                                         : commands::tags_run;
+		return _view_tag_review && _view == _view_tag_review.get() && _view_tag_review->reviews_undo()
+		           ? commands::tags_undo
+		           : commands::tags_run;
 	default: return commands::none;
 	}
 }
 
 void app_frame::update_button_state(const bool resize)
 {
-	if (!_has_burner) _has_burner = platform::has_burner();
+	if (!_has_burner) _has_burner = df::has_burner();
 	const auto has_burner = *_has_burner;
 
 	const auto view_mode = _state.view_mode();
@@ -684,7 +699,9 @@ void app_frame::update_button_state(const bool resize)
 	// nothing from the last sibling, and the option is why.
 	const auto can_step = is_media_or_items_view && _state.has_display_items();
 	const auto at_end = [this, can_step](const bool forward)
-	{ return can_step && setting.stop_at_ends && _state.end_item(forward) == _state.focus_item(); };
+	{
+		return can_step && setting.stop_at_ends && _state.end_item(forward) == _state.focus_item();
+	};
 	_commands[commands::browse_next_folder]->enable = is_items_view && _state.has_next_path(true);
 	_commands[commands::browse_next_group]->enable = is_media_or_items_view && _state.has_display_items();
 	_commands[commands::browse_next_item]->enable = can_step && !at_end(true);
@@ -842,9 +859,10 @@ void app_frame::update_button_state(const bool resize)
 	_commands[commands::favorite_tags]->enable = is_media_or_items_view || view_mode == view_type::tags;
 	_commands[commands::pin_item]->enable = is_media_or_items_view &&
 	                                        (_state.has_pin() || _state.focus_item() != nullptr);
-	_commands[commands::play]->enable = is_media_or_items_view && (can_play_media || is_playing);
+	const auto is_av_edit_view = view_mode == view_type::edit && _view_edit && _view_edit->is_av();
+	_commands[commands::play]->enable = (is_media_or_items_view || is_av_edit_view) && (can_play_media || is_playing);
 	// docs/design.md#keyboard: , and . jump only where what is displayed can seek, and do nothing elsewhere.
-	const auto can_seek_steps = is_media_or_items_view && _state.can_seek_steps();
+	const auto can_seek_steps = (is_media_or_items_view || is_av_edit_view) && _state.can_seek_steps();
 	_commands[commands::playback_seek_back]->enable = can_seek_steps;
 	_commands[commands::playback_seek_forward]->enable = can_seek_steps;
 	_commands[commands::playback_other_screen_captions]->enable = is_media_or_items_view;
@@ -920,7 +938,7 @@ void app_frame::update_button_state(const bool resize)
 	_commands[commands::sync_run]->enable = view_mode == view_type::sync && !view_processing && _view_sync &&
 	                                        _view_sync->can_run();
 	// Tags reviewing a tag across the collection, or an undo, is shown in place of the selection's review.
-	const auto tags_review_shown = view_mode == view_type::tags && _view_tag_review && _view == _view_tag_review;
+	const auto tags_review_shown = view_mode == view_type::tags && _view_tag_review && _view == _view_tag_review.get();
 	_commands[commands::tags_run]->enable = view_mode == view_type::tags && !view_processing &&
 	                                        (tags_review_shown ? _view_tag_review->can_run()
 	                                                           : _view_tags && _view_tags->can_run());
@@ -938,9 +956,9 @@ void app_frame::update_button_state(const bool resize)
 	_commands[commands::tool_convert]->enable = is_media_or_items_view && photos_only_result.success();
 	_commands[commands::tool_copy_to_folder]->enable = can_process_local_items;
 	_commands[commands::tool_delete]->enable = can_process_local_items;
-	_commands[commands::tool_desktop_background]->visible = platform::can_set_desktop_wallpaper();
+	_commands[commands::tool_desktop_background]->visible = df::can_set_desktop_wallpaper();
 	_commands[commands::tool_desktop_background]->enable = is_media_or_items_view && selection_status.showing_image &&
-	                                                       platform::can_set_desktop_wallpaper();
+	                                                       df::can_set_desktop_wallpaper();
 	_commands[commands::tool_edit]->enable = is_media_or_items_view && _state.can_edit_media();
 	_commands[commands::tool_edit_description]->enable = can_save_metadata;
 	_commands[commands::tool_edit_metadata]->enable = can_save_metadata;
@@ -993,8 +1011,8 @@ void app_frame::update_button_state(const bool resize)
 	_commands[commands::tool_rotate_clockwise]->enable = can_save_pixels;
 	_commands[commands::tool_rotate_reset]->enable = is_edit_view;
 	_commands[commands::tool_save_current_video_frame]->enable = is_single_media_selection;
-	_commands[commands::tool_scan]->visible = platform::can_scan();
-	_commands[commands::tool_scan]->enable = is_media_or_items_view && platform::can_scan();
+	_commands[commands::tool_scan]->visible = df::can_scan();
+	_commands[commands::tool_scan]->enable = is_media_or_items_view && df::can_scan();
 	_commands[commands::tool_sync]->enable = is_media_or_items_view;
 	_commands[commands::tool_tag]->enable = can_save_metadata;
 	_commands[commands::verbose_metadata]->enable = is_media_or_items_view;
@@ -1087,7 +1105,7 @@ void app_frame::update_button_state(const bool resize)
 	// Tags refuses a run over its own results for the same reason, and has no Refresh button, so the
 	// reason is the only thing pointing at the edit that puts the view back into review.
 	_commands[commands::tags_run]->disabled_reason = view_mode == view_type::tags && _view_tags &&
-	                                                         _view == _view_tags && !view_processing &&
+	                                                         _view == _view_tags.get() && !view_processing &&
 	                                                         _view_tags->showing_results()
 	                                                     ? std::string(tt.run_needs_refresh.sv())
 	                                                     : std::string{};
@@ -1217,7 +1235,7 @@ void app_frame::update_button_state(const bool resize)
 
 	// The filter also changes from elsewhere - the list's own action that shows what it hid clears
 	// it - so the box follows the state unless the user is typing in it.
-	if (_focused_filter != _filter_edit)
+	if (_focused_filter != filter_box::items)
 	{
 		const auto filter_text = _state.filter().text();
 		if (_filter_edit->text() != filter_text) _filter_edit->text(filter_text);
@@ -1235,7 +1253,7 @@ void app_frame::update_button_state(const bool resize)
 		invalidate_view(view_invalid::app_layout);
 	}
 
-	const view_element_event e{view_element_event_type::update_command_state, _view_frame};
+	const view_element_event e{view_element_event_type::update_command_state, &body()};
 	_view->broadcast_event(e);
 }
 
@@ -1246,112 +1264,111 @@ recti app_frame::calc_search_popup_bounds() const
 	return {edit_bounds.left + 8, edit_bounds.bottom, edit_bounds.right - 8, edit_bounds.bottom + height};
 }
 
-// The `keys::` values are runtime globals filled in by the platform layer, so this is a function
-// rather than a constant table.
 std::vector<command_accelerator> default_keyboard_accelerators()
 {
-	constexpr auto control = platform::keyboard_accelerator_t::control;
+	using k = platform::key;
+	constexpr auto control = platform::keyboard_accelerator_t::primary;
 	constexpr auto shift = platform::keyboard_accelerator_t::shift;
 	constexpr auto alt = platform::keyboard_accelerator_t::alt;
 
 	return {
-		{commands::rate_none, {'0'}},
-		{commands::rate_1, {'1'}},
-		{commands::rate_2, {'2'}},
-		{commands::rate_3, {'3'}},
-		{commands::rate_4, {'4'}},
-		{commands::rate_5, {'5'}},
-		{commands::rate_rejected, {platform::keys::DEL, alt}},
-		{commands::label_select, {'6'}},
-		{commands::label_second, {'7'}},
-		{commands::label_approved, {'8'}},
-		{commands::label_review, {'9'}},
+		{commands::rate_none, {k::d0}},
+		{commands::rate_1, {k::d1}},
+		{commands::rate_2, {k::d2}},
+		{commands::rate_3, {k::d3}},
+		{commands::rate_4, {k::d4}},
+		{commands::rate_5, {k::d5}},
+		{commands::rate_rejected, {k::del, alt}},
+		{commands::label_select, {k::d6}},
+		{commands::label_second, {k::d7}},
+		{commands::label_approved, {k::d8}},
+		{commands::label_review, {k::d9}},
 
-		{commands::pin_item, {'A'}},
-		{commands::select_all, {'A', control}},
-		{commands::tool_edit_metadata, {'E', control}},
-		{commands::tool_copy_to_folder, {'C', shift | control}},
-		{commands::edit_copy, {'C', control}},
-		{commands::select_invert, {'D', control}},
-		{commands::tool_adjust_date, {'D', shift | control}},
-		{commands::tool_edit, {'E'}},
-		{commands::tool_eject, {'E', shift | control}},
-		{commands::browse_search, {'F', control}},
-		{commands::option_toggle_details, {'K'}},
-		{commands::tool_locate, {'L'}},
-		{commands::repeat_toggle, {'L', control}},
-		{commands::rate_rejected, {'M'}},
-		{commands::tool_new_folder, {'N', control}},
-		{commands::view_items, {'N', shift | control}},
-		{commands::browse_open_containingfolder, {'O', shift | control}},
-		{commands::label_to_do, {'P'}},
-		{commands::search_related, {'R'}},
-		{commands::tool_tag, {'T'}},
-		{commands::tool_save_current_video_frame, {'S', control}},
-		{commands::select_nothing, {'U', control}},
-		{commands::edit_paste, {'V', control}},
-		{commands::edit_cut, {'X', control}},
-		{commands::tool_move_to_folder, {'X', shift | control}},
-		{commands::view_zoom, {'Z'}},
-		{commands::browse_back, {platform::keys::BACK}},
-		{commands::tool_delete, {platform::keys::DEL}},
-		{commands::edit_cut, {platform::keys::DEL, shift}},
-		{commands::group_toggle, {platform::keys::DOWN, alt}},
-		{commands::group_file_type, {'K', control}},
-		{commands::group_created, {'K', control | shift}},
+		{commands::pin_item, {k::a}},
+		{commands::select_all, {k::a, control}},
+		{commands::tool_edit_metadata, {k::e, control}},
+		{commands::tool_copy_to_folder, {k::c, shift | control}},
+		{commands::edit_copy, {k::c, control}},
+		{commands::select_invert, {k::d, control}},
+		{commands::tool_adjust_date, {k::d, shift | control}},
+		{commands::tool_edit, {k::e}},
+		{commands::tool_eject, {k::e, shift | control}},
+		{commands::browse_search, {k::f, control}},
+		{commands::option_toggle_details, {k::k}},
+		{commands::tool_locate, {k::l}},
+		{commands::repeat_toggle, {k::l, control}},
+		{commands::rate_rejected, {k::m}},
+		{commands::tool_new_folder, {k::n, control}},
+		{commands::view_items, {k::n, shift | control}},
+		{commands::browse_open_containingfolder, {k::o, shift | control}},
+		{commands::label_to_do, {k::p}},
+		{commands::search_related, {k::r}},
+		{commands::tool_tag, {k::t}},
+		{commands::tool_save_current_video_frame, {k::s, control}},
+		{commands::select_nothing, {k::u, control}},
+		{commands::edit_paste, {k::v, control}},
+		{commands::edit_cut, {k::x, control}},
+		{commands::tool_move_to_folder, {k::x, shift | control}},
+		{commands::view_zoom, {k::z}},
+		{commands::browse_back, {k::backspace}},
+		{commands::tool_delete, {k::del}},
+		{commands::edit_cut, {k::del, shift}},
+		{commands::group_toggle, {k::down, alt}},
+		{commands::group_file_type, {k::k, control}},
+		{commands::group_created, {k::k, control | shift}},
 
-		{commands::view_help, {platform::keys::F1}},
-		{commands::keyboard, {platform::keys::F1, control}},
-		{commands::tool_rename, {platform::keys::F2}},
-		{commands::face_name_picture, {platform::keys::F2, control}},
-		{commands::browse_search, {platform::keys::F3}},
-		{commands::browse_search, {platform::keys::BROWSER_SEARCH}},
-		{commands::filter_items, {platform::keys::F3, control}},
-		{commands::explore, {platform::keys::F4}},
-		{commands::view_show_sidebar, {platform::keys::F4, shift}},
+		{commands::view_help, {k::f1}},
+		{commands::keyboard, {k::f1, control}},
+		{commands::tool_rename, {k::f2}},
+		{commands::face_name_picture, {k::f2, control}},
+		{commands::browse_search, {k::f3}},
+		{commands::browse_search, {k::browser_search}},
+		{commands::filter_items, {k::f3, control}},
+		{commands::explore, {k::f4}},
+		{commands::view_show_sidebar, {k::f4, shift}},
 		{commands::view_close, close_view_shortcut()},
-		{commands::view_show_sidebar, {platform::keys::BROWSER_FAVORITES}},
-		{commands::refresh, {platform::keys::F5}},
-		{commands::options, {platform::keys::F6}},
-		{commands::playback_auto_play, {platform::keys::F7, control}},
-		{commands::playback_volume_toggle, {platform::keys::F7}},
-		{commands::faces, {platform::keys::F8}},
-		{commands::tool_convert, {platform::keys::F8, control}},
-		{commands::tool_import, {platform::keys::F9}},
-		{commands::browse_recursive, {platform::keys::F9, control}},
-		{commands::tool_sync, {platform::keys::F9, shift | control}},
-		{commands::tool_share, {platform::keys::F10}},
-		{commands::option_scale_up, {platform::keys::F11, shift | control}},
-		{commands::view_fullscreen, {platform::keys::F11}},
-		{commands::view_other_screen, {platform::keys::F11, shift}},
-		{commands::view_fullscreen, {platform::keys::SPACE, shift | control}},
-		{commands::edit_copy, {platform::keys::INSERT, control}},
-		{commands::edit_paste, {platform::keys::INSERT, shift}},
-		{commands::browse_back, {platform::keys::LEFT, alt}},
-		{commands::browse_previous_folder, {platform::keys::LEFT, alt | control}},
-		{commands::browse_previous_item_extend, {platform::keys::LEFT, shift}},
-		{commands::tool_rotate_anticlockwise, {platform::keys::OEM_4}},
-		{commands::tool_rotate_clockwise, {platform::keys::OEM_6}},
-		{commands::tool_file_properties, {platform::keys::RETURN, shift | control}},
-		{commands::browse_open_in_file_browser, {platform::keys::RETURN, shift}},
-		{commands::tool_open_with, {platform::keys::RETURN, control}},
-		{commands::view_zoom_pane_flip, {platform::keys::TAB}},
-		{commands::play, {platform::keys::SPACE}},
-		{commands::playback_seek_back, {platform::keys::OEM_COMMA}},
-		{commands::playback_seek_forward, {platform::keys::OEM_PERIOD}},
-		{commands::slideshow, {platform::keys::SPACE, shift}},
-		{commands::browse_forward, {platform::keys::RIGHT, alt}},
-		{commands::browse_next_folder, {platform::keys::RIGHT, alt | control}},
-		{commands::browse_next_item_extend, {platform::keys::RIGHT, shift}},
-		{commands::browse_parent, {platform::keys::UP, alt}},
-		{commands::browse_previous_group, {platform::keys::PRIOR}},
-		{commands::browse_next_group, {platform::keys::NEXT}},
+		{commands::view_show_sidebar, {k::browser_favorites}},
+		{commands::refresh, {k::f5}},
+		{commands::options, {k::f6}},
+		{commands::playback_auto_play, {k::f7, control}},
+		{commands::playback_volume_toggle, {k::f7}},
+		{commands::faces, {k::f8}},
+		{commands::tool_convert, {k::f8, control}},
+		{commands::tool_import, {k::f9}},
+		{commands::browse_recursive, {k::f9, control}},
+		{commands::tool_sync, {k::f9, shift | control}},
+		{commands::tool_share, {k::f10}},
+		{commands::option_scale_up, {k::f11, shift | control}},
+		{commands::view_fullscreen, {k::f11}},
+		{commands::view_other_screen, {k::f11, shift}},
+		{commands::view_fullscreen, {k::space, shift | control}},
+		{commands::edit_copy, {k::insert, control}},
+		{commands::edit_paste, {k::insert, shift}},
+		{commands::browse_back, {k::left, alt}},
+		{commands::browse_previous_folder, {k::left, alt | control}},
+		{commands::browse_previous_item_extend, {k::left, shift}},
+		{commands::tool_rotate_anticlockwise, {k::left_bracket}},
+		{commands::tool_rotate_clockwise, {k::right_bracket}},
+		{commands::tool_file_properties, {k::enter, shift | control}},
+		{commands::browse_open_in_file_browser, {k::enter, shift}},
+		{commands::tool_open_with, {k::enter, control}},
+		{commands::view_zoom_pane_flip, {k::tab}},
+		{commands::play, {k::space}},
+		{commands::playback_seek_back, {k::comma}},
+		{commands::playback_seek_forward, {k::period}},
+		{commands::slideshow, {k::space, shift}},
+		{commands::browse_forward, {k::right, alt}},
+		{commands::browse_next_folder, {k::right, alt | control}},
+		{commands::browse_next_item_extend, {k::right, shift}},
+		{commands::browse_parent, {k::up, alt}},
+		{commands::browse_previous_group, {k::page_up}},
+		{commands::browse_next_group, {k::page_down}},
 
 		// Only reachable while the edit view is open, which is why these repeat Alt+Left/Alt+Right.
-		{commands::edit_item_save_and_prev, {platform::keys::LEFT, alt}},
-		{commands::edit_item_save_and_next, {platform::keys::RIGHT, alt}},
-		{commands::edit_item_save, {platform::keys::RETURN, alt}},
-		{commands::view_close, {platform::keys::ESCAPE}},
+		{commands::edit_item_save_and_prev, {k::left, alt}},
+		{commands::edit_item_save_and_next, {k::right, alt}},
+		{commands::edit_item_save, {k::enter, alt}},
+		{commands::view_close, {k::escape}},
 	};
 }
 
@@ -1436,8 +1453,8 @@ void app_frame::update_command_text()
 	            tt.command_move);
 	def_command(commands::view_show_sidebar, command_group::options, icon_index::navigation, tt.command_nav_bar,
 	            tt.tooltip_nav_bar);
-	def_command(commands::view_other_screen, command_group::options, icon_index::other_screen,
-	            tt.command_other_screen, tt.tooltip_other_screen);
+	def_command(commands::view_other_screen, command_group::options, icon_index::other_screen, tt.command_other_screen,
+	            tt.tooltip_other_screen);
 	// Its arrow turns to point at whichever side the other screen is on.
 	_commands[commands::view_other_screen]->icon_can_change = true;
 	def_command(commands::playback_other_screen_captions, command_group::media_playback, icon_index::none,
@@ -1701,14 +1718,17 @@ void app_frame::update_command_text()
 	_commands[commands::browse_next_item]->accelerator_text = tt.platform_text.keyboard_right;
 	// And so are the Faces view's F2, Delete, C, H and N, which act on what it has selected.
 	_commands[commands::face_rename_person]->accelerator_text = platform::format_keyboard_accelerator(
-		{{platform::keys::F2, 0}});
-	_commands[commands::face_name]->accelerator_text = platform::format_keyboard_accelerator({{platform::keys::F2, 0}});
+		{{platform::key::f2, 0}});
+	_commands[commands::face_name]->accelerator_text = platform::format_keyboard_accelerator({{platform::key::f2, 0}});
 	_commands[commands::face_reject]->accelerator_text = platform::format_keyboard_accelerator(
-		{{platform::keys::DEL, 0}});
-	_commands[commands::face_confirm]->accelerator_text = platform::format_keyboard_accelerator({{U'C', 0}});
-	_commands[commands::face_hide]->accelerator_text = platform::format_keyboard_accelerator({{U'H', 0}});
-	_commands[commands::face_show_again]->accelerator_text = platform::format_keyboard_accelerator({{U'H', 0}});
-	_commands[commands::face_not_a_face]->accelerator_text = platform::format_keyboard_accelerator({{U'N', 0}});
+		{{platform::key::del, 0}});
+	_commands[commands::face_confirm]->accelerator_text = platform::format_keyboard_accelerator(
+		{{platform::key::c, 0}});
+	_commands[commands::face_hide]->accelerator_text = platform::format_keyboard_accelerator({{platform::key::h, 0}});
+	_commands[commands::face_show_again]->accelerator_text = platform::format_keyboard_accelerator(
+		{{platform::key::h, 0}});
+	_commands[commands::face_not_a_face]->accelerator_text = platform::format_keyboard_accelerator(
+		{{platform::key::n, 0}});
 
 	// clang-format off
 	for (const auto id : {
@@ -1784,19 +1804,19 @@ void app_frame::tooltip(view_hover_element& hover, const commands id) const
 
 		if (!command->text.empty())
 		{
-			hover.elements->add(std::make_shared<text_element>(command->text, render::font_face::dialog,
+			hover.elements->add(std::make_unique<text_element>(command->text, render::font_face::dialog,
 			                                                   render::text_style::multiline, flex_item::line_break));
 		}
 
 		if (!command->tooltip_text.empty())
 		{
-			hover.elements->add(std::make_shared<text_element>(command->tooltip_text, render::font_face::dialog,
+			hover.elements->add(std::make_unique<text_element>(command->tooltip_text, render::font_face::dialog,
 			                                                   render::text_style::multiline, flex_item::line_break));
 		}
 
 		if (!command->enable && !command->disabled_reason.empty())
 		{
-			hover.elements->add(std::make_shared<text_element>(command->disabled_reason, render::font_face::dialog,
+			hover.elements->add(std::make_unique<text_element>(command->disabled_reason, render::font_face::dialog,
 			                                                   render::text_style::multiline,
 			                                                   flex_item::line_break | view_element_style::important));
 		}
@@ -1816,21 +1836,21 @@ void app_frame::tooltip(view_hover_element& hover, const commands id) const
 			if (is_valid(surface))
 			{
 				hover.elements->add(
-					std::make_shared<surface_element>(surface, 200, flex_item::center | flex_item::new_line));
+					std::make_unique<surface_element>(surface, 200, flex_item::center | flex_item::new_line));
 			}
 			else if (is_valid(i->thumbnail()))
 			{
 				i->stage_thumbnail_surface(_state._async, false, true);
 			}
 
-			hover.elements->add(std::make_shared<text_element>(i->name()));
+			hover.elements->add(std::make_unique<text_element>(i->name()));
 		}
 
 		keyboard_accelerator = forward ? tt.platform_text.keyboard_right : tt.platform_text.keyboard_left;
 	}
 	else if (id == commands::face_undo_placement && _view_faces && _view_faces->can_undo_placement())
 	{
-		hover.elements->add(std::make_shared<text_element>(_view_faces->undo_detail(), render::font_face::dialog,
+		hover.elements->add(std::make_unique<text_element>(_view_faces->undo_detail(), render::font_face::dialog,
 		                                                   render::text_style::multiline, flex_item::new_line));
 	}
 	else if (id == commands::menu_group_toolbar)
@@ -1840,7 +1860,7 @@ void app_frame::tooltip(view_hover_element& hover, const commands id) const
 
 		// docs/design.md#application-structure: the breakdown belongs to the totals affordance now; repeating it here
 		// would put it back where a user reaching for grouping does not want it.
-		hover.elements->add(std::make_shared<text_element>(tt.group_sort_tooltip, render::font_face::dialog,
+		hover.elements->add(std::make_unique<text_element>(tt.group_sort_tooltip, render::font_face::dialog,
 		                                                   render::text_style::multiline, flex_item::line_break));
 	}
 	else if (command && command->enable && _view_faces &&
@@ -1857,7 +1877,7 @@ void app_frame::tooltip(view_hover_element& hover, const commands id) const
 
 		if (i)
 		{
-			hover.elements->add(std::make_shared<text_element>(i->containing().text()));
+			hover.elements->add(std::make_unique<text_element>(i->containing().text()));
 		}
 	}
 	else if (id == commands::browse_next_folder || id == commands::browse_previous_folder)
@@ -1866,21 +1886,21 @@ void app_frame::tooltip(view_hover_element& hover, const commands id) const
 
 		if (!destination.empty())
 		{
-			hover.elements->add(std::make_shared<text_element>(destination));
+			hover.elements->add(std::make_unique<text_element>(destination));
 		}
 	}
 	else if (id == commands::browse_back)
 	{
 		if (_state.history.can_browse_back())
 		{
-			hover.elements->add(std::make_shared<text_element>(_state.history.back_entry().search.text()));
+			hover.elements->add(std::make_unique<text_element>(_state.history.back_entry().search.text()));
 		}
 	}
 	else if (id == commands::browse_forward)
 	{
 		if (_state.history.can_browse_forward())
 		{
-			hover.elements->add(std::make_shared<text_element>(_state.history.forward_entry().search.text()));
+			hover.elements->add(std::make_unique<text_element>(_state.history.forward_entry().search.text()));
 		}
 	}
 	else if (id == commands::browse_parent)
@@ -1889,7 +1909,7 @@ void app_frame::tooltip(view_hover_element& hover, const commands id) const
 
 		if (!parent.is_empty())
 		{
-			hover.elements->add(std::make_shared<text_element>(parent.text(), render::font_face::dialog,
+			hover.elements->add(std::make_unique<text_element>(parent.text(), render::font_face::dialog,
 			                                                   render::text_style::multiline, flex_item::new_line));
 		}
 	}
@@ -1902,10 +1922,10 @@ void app_frame::tooltip(view_hover_element& hover, const commands id) const
 			const auto is_favorite = _state.search_is_favorite();
 			const auto text = str_format((is_favorite ? tt.favorite_remove_fmt : tt.favorite_add_fmt).sv(),
 			                             search.text());
-			hover.elements->add(std::make_shared<text_element>(text, render::font_face::dialog,
+			hover.elements->add(std::make_unique<text_element>(text, render::font_face::dialog,
 			                                                   render::text_style::multiline, flex_item::new_line));
 
-			hover.elements->add(std::make_shared<text_element>(tt.favorite_info, render::font_face::dialog,
+			hover.elements->add(std::make_unique<text_element>(tt.favorite_info, render::font_face::dialog,
 			                                                   render::text_style::multiline, flex_item::new_line));
 		}
 	}
@@ -1917,10 +1937,10 @@ void app_frame::tooltip(view_hover_element& hover, const commands id) const
 		{
 			const auto is_collection_root = _state.search_is_in_collection();
 			const auto text = is_collection_root ? tt.collection_in : tt.collection_not_in;
-			hover.elements->add(std::make_shared<text_element>(text, render::font_face::dialog,
+			hover.elements->add(std::make_unique<text_element>(text, render::font_face::dialog,
 			                                                   render::text_style::multiline, flex_item::new_line));
 
-			hover.elements->add(std::make_shared<text_element>(tt.collection_info, render::font_face::dialog,
+			hover.elements->add(std::make_unique<text_element>(tt.collection_info, render::font_face::dialog,
 			                                                   render::text_style::multiline, flex_item::new_line));
 		}
 	}
@@ -1932,22 +1952,22 @@ void app_frame::tooltip(view_hover_element& hover, const commands id) const
 		if (!selected.empty())
 		{
 			hover.elements->add(
-				std::make_shared<text_element>(str_format(tt.selected_items_fmt.sv(),
+				std::make_unique<text_element>(str_format(tt.selected_items_fmt.sv(),
 			                                              format_plural_text(tt.title_item_count_fmt, selected)),
 			                                   render::font_face::dialog, render::text_style::single_line,
 			                                   flex_item::line_break));
-			hover.elements->add(std::make_shared<summary_control>(selected.summary(), flex_item::line_break));
+			hover.elements->add(std::make_unique<summary_control>(selected.summary(), flex_item::line_break));
 		}
 	}
 #ifndef DIFFRACTOR_PACKAGE_UPDATES
 	else if (id == commands::info_new_version)
 	{
-		hover.elements->add(std::make_shared<text_element>(tt.update_available, render::font_face::dialog,
+		hover.elements->add(std::make_unique<text_element>(tt.update_available, render::font_face::dialog,
 		                                                   render::text_style::multiline, flex_item::line_break));
-		hover.elements->add(std::make_shared<text_element>(
+		hover.elements->add(std::make_unique<text_element>(
 			str_format(tt.update_avail_version_fmt.sv(), df::app_version(setting.available_version).to_string())));
 		hover.elements->add(
-			std::make_shared<text_element>(str_format(tt.update_current_version_fmt.sv(), s_app_version)));
+			std::make_unique<text_element>(str_format(tt.update_current_version_fmt.sv(), s_app_version)));
 	}
 #endif
 	else if (id == commands::option_show_rotated)
@@ -1960,7 +1980,7 @@ void app_frame::tooltip(view_hover_element& hover, const commands id) const
 
 			if (md)
 			{
-				hover.elements->add(std::make_shared<text_element>(
+				hover.elements->add(std::make_unique<text_element>(
 					str_format(tt.item_oriented_tooltip_fmt.sv(), orientation_to_string(md->orientation))));
 			}
 		}
@@ -1981,21 +2001,21 @@ void app_frame::tooltip(view_hover_element& hover, const commands id) const
 // says the rest of itself when the bar had to cut it short.
 void app_frame::status_tooltip(view_hover_element& hover) const
 {
-	const auto origin = _status_bar->frame()->client_to_screen({});
+	const auto origin = status_bar().frame().client_to_screen({});
 
 	if (_status_hover == status_part::totals)
 	{
-		hover.elements->add(std::make_shared<text_element>(_totals_text, render::font_face::dialog,
+		hover.elements->add(std::make_unique<text_element>(_totals_text, render::font_face::dialog,
 		                                                   render::text_style::single_line, flex_item::line_break));
-		hover.elements->add(std::make_shared<summary_control>(_state.summary_shown(), flex_item::line_break));
+		hover.elements->add(std::make_unique<summary_control>(_state.summary_shown(), flex_item::line_break));
 		hover.active_bounds = hover.window_bounds = _totals_bounds.offset(origin);
 	}
 	else if (_status_hover == status_part::status && _view)
 	{
-		hover.elements->add(std::make_shared<text_element>(_view->status(), render::font_face::dialog,
+		hover.elements->add(std::make_unique<text_element>(_view->status(), render::font_face::dialog,
 		                                                   render::text_style::multiline, flex_item::line_break));
-		if (_view == _view_faces && !_view_faces->status_detail().empty())
-			hover.elements->add(std::make_shared<text_element>(_view_faces->status_detail(), render::font_face::dialog,
+		if (_view == _view_faces.get() && !_view_faces->status_detail().empty())
+			hover.elements->add(std::make_unique<text_element>(_view_faces->status_detail(), render::font_face::dialog,
 			                                                   render::text_style::multiline, flex_item::line_break));
 		hover.active_bounds = hover.window_bounds = _status_text_bounds.offset(origin);
 	}
@@ -2009,7 +2029,7 @@ void app_frame::update_status_hover(const pointi loc)
 	{
 		part = status_part::totals;
 	}
-	else if ((_status_text_clipped || (_view == _view_faces && !_view_faces->status_detail().empty())) &&
+	else if ((_status_text_clipped || (_view == _view_faces.get() && !_view_faces->status_detail().empty())) &&
 	         !_status_text_bounds.is_empty() && _status_text_bounds.contains(loc))
 	{
 		part = status_part::status;
@@ -2027,7 +2047,7 @@ void app_frame::update_tooltip()
 	const auto previous_bounds = _hover.window_bounds;
 	const auto previous_command = _hover.command;
 	const auto previous_delay = _hover.active_delay;
-	const auto was_empty = _hover.is_empty();
+	const auto was_empty = !_hover_has_content;
 	_hover.clear();
 	_hover.active_delay = bubble_delay::help;
 
@@ -2035,7 +2055,7 @@ void app_frame::update_tooltip()
 	{
 		if (setting.show_help_tooltips && _app_logo_hover)
 		{
-			_app_logo->tooltip(_hover, {}, _title_bar->frame()->client_to_screen({}));
+			_app_logo->tooltip(_hover, {}, title_bar().frame().client_to_screen({}));
 		}
 		else if (setting.show_help_tooltips && _status_hover != status_part::none)
 		{
@@ -2043,17 +2063,8 @@ void app_frame::update_tooltip()
 		}
 		else
 		{
-			auto c = setting.show_help_tooltips ? _view_frame->active_controller() : view_controller_ptr{};
-			std::shared_ptr<view_host> frame = _view_frame;
-
-			if (!c && setting.show_help_tooltips)
-			{
-				const auto& sidebar = _view_items->sidebar();
-				c = sidebar->active_controller();
-				frame = sidebar;
-			}
-
-			if (c)
+			// The gesture under the pointer in the view's frame, which holds those over the sidebar too.
+			if (auto* const c = setting.show_help_tooltips ? body().active_controller() : nullptr)
 			{
 				c->popup_from_location(_hover);
 
@@ -2062,8 +2073,8 @@ void app_frame::update_tooltip()
 					tooltip(_hover, *id);
 				}
 
-				_hover.window_bounds = _hover.window_bounds.offset(frame->frame()->client_to_screen({}));
-				frame->tooltip_bounds(_hover.active_bounds);
+				_hover.window_bounds = _hover.window_bounds.offset(body().frame().client_to_screen({}));
+				body().tooltip_bounds(_hover.active_bounds);
 			}
 			else if (setting.show_help_tooltips && _hover_command)
 			{
@@ -2074,10 +2085,11 @@ void app_frame::update_tooltip()
 		}
 	}
 
+	_hover_has_content = !_hover.is_empty();
 	_tooltip_content_dirty = true;
 	const auto same_timing = previous_delay == _hover.active_delay;
 	const auto target_changed = previous_bounds != _hover.window_bounds || previous_command != _hover.command;
-	if (was_empty || _hover.is_empty() || !same_timing ||
+	if (was_empty || !_hover_has_content || !same_timing ||
 	    (target_changed && !bubble_delay::follows_pointer(_hover.active_delay) &&
 	     _hover.active_delay != bubble_delay::immediate))
 	{
@@ -2094,7 +2106,7 @@ void app_frame::update_tooltip_visibility(const int64_t now_ms, const pointi scr
 		return;
 	}
 
-	if (_hover.is_empty() || ui::is_command_active() || !_state.should_show_overlays())
+	if (!_hover_has_content || ui::is_command_active() || !_state.should_show_overlays())
 	{
 		_tooltip_dwell.reset();
 		if (_bubble->is_visible()) _bubble->hide();
@@ -2119,7 +2131,12 @@ void app_frame::update_tooltip_visibility(const int64_t now_ms, const pointi scr
 
 	if (_tooltip_content_dirty || !_bubble->is_visible())
 	{
-		_bubble->show(_hover.elements, _hover.window_bounds, _hover.x_focus, _hover.preferred_size, _hover.horizontal);
+		if (!_hover.elements) update_tooltip();
+		if (_hover.elements)
+		{
+			_bubble->show(std::move(_hover.elements), _hover.window_bounds, _hover.x_focus, _hover.preferred_size,
+			              _hover.horizontal);
+		}
 		_tooltip_content_dirty = false;
 	}
 }

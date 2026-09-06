@@ -12,6 +12,7 @@
 
 #include "libdesktop/ui/app_bars.h"
 #include "libdesktop/ui/menu_bar.h"
+#include "libdesktop/ui/pane.h"
 #include "model_display.h"
 #include "model_tile_cache.h"
 #include "app_commands.h"
@@ -47,7 +48,7 @@ namespace ui
 	class agent_host;
 }
 
-using view_controls_host_ptr = std::shared_ptr<view_controls_host>;
+using view_controls_host_ptr = std::unique_ptr<view_controls_host>;
 
 constexpr std::array media_volumes = {999, 777, 555, 333, 0};
 extern icon_index volumes_icons[5];
@@ -99,65 +100,79 @@ using ui::bar_slot;
 // Enter for a button or a toolbar, Space for any control, and the arrows, Home, End, Page Up and Page Down a
 // toolbar, slider or radio group moves by. Enter on any other control still submits a task, as Enter in a dialog
 // presses its default button, and a control that takes typing has had every key it edits with already.
-bool control_takes_key(const ui::control& c, char32_t key, platform::key_state keys);
+bool control_takes_key(const ui::control& c, platform::key key, platform::key_state keys);
 
 // Defined in app.cpp so callers do not need the whole sidebar header for the logo lockup.
 view_element_ptr create_app_logo_element(view_state& s, render::font_face font, bool interactive, bool show_plasma,
                                          double logo_scale, const view_element_options& options);
 
 class view_frame;
+class bar_frame;
+class app_frame;
 
+// The panes of the window and of the view frame, each owning the host that draws in it.
+using view_pane = ui::pane_of<view_frame>;
+using bar_pane = ui::pane_of<bar_frame>;
+
+// The window held while the shell copies or moves files: the view says what is under way, and the window takes no
+// input until it is done. Kept on the stack of the operation, which the window outlives.
 class shell_file_operation_ui final : core::no_copy
 {
 	view_frame& _view;
-	ui::frame_ptr _main_frame;
+	ui::frame& _main_frame;
 
 public:
-	shell_file_operation_ui(view_frame& view, ui::frame_ptr main_frame);
-	~shell_file_operation_ui() override;
+	shell_file_operation_ui(view_frame& view, ui::frame& main_frame);
+	~shell_file_operation_ui();
 };
 
-// A region of the window that shows a view: the main view, with the panel of its controls beside it and
-// the strip of thumbnails under it where the view has them, or the strip itself. The panel is drawn here,
-// in this frame's surface; the strip is a frame of its own, which this one places.
-class view_frame final : public std::enable_shared_from_this<view_frame>, public view_host
+// A region of the window that shows a view: the main view, with the panel of its controls beside it and the strip
+// of thumbnails under it where the view has them; the strip itself; or the view on another screen. It draws in a pane
+// of whatever holds it - the window's tree, the main view's frame for the strip, the other screen's window - and the
+// pane owns it. It owns the strip's pane, which it places as an element of its own tree, and draws the panel, which
+// is the view's. The view it shows is the application's, which outlives it: it asks whoever made it which view that
+// is each time it needs it.
+class view_frame final : public view_host
 {
 public:
 	using this_type = view_frame;
 
+	// The pane it draws in, which owns it.
+	ui::pane& _pane;
+	app_frame& _app;
 	view_state& _state;
-	ui::frame_ptr _frame;
-	ui::frame_ptr _owner;
+	// The view shown, as whoever made the frame names it now.
+	std::function<view_base&()> _shown;
 
 	pointi _pan_start_loc;
 
-	std::shared_ptr<view_base> _view;
 	// Where the view is drawn: the frame, less the panel, the splitter and the strip.
 	recti _view_bounds;
 
-	// The panel of the view's controls, and whether it is the whole frame - Options has nothing beside it.
-	view_controls_host_ptr _panel;
+	// Whether the panel of the view's controls is the whole frame - Options has nothing beside it. The panel is the
+	// view's, which owns it and makes it again as it needs: the frame reaches it through the view (panel()).
 	bool _panel_fills = false;
 
-	// The strip of thumbnails under the view, composed into its surface where wanted.
-	std::shared_ptr<ui::frame_element> _strip = std::make_shared<ui::frame_element>();
+	// The pane of the strip of thumbnails under the view, this frame's own, where it has one: placed where its
+	// layout says, shown where wanted.
+	std::unique_ptr<view_pane> _strip;
 	bool _strip_wanted = false;
 
 	// Told as the keyboard comes to or leaves the view or a control of its panel.
-	std::function<void(bool, const ui::control_ptr&)> focus_listener;
+	std::function<void(bool, ui::control*)> focus_listener;
 
 	// Whether a press gives the frame the keyboard. The strip's does not: a press there picks an item and leaves
 	// the keyboard where it was, as a press on a toolbar does.
 	bool _press_takes_keyboard = true;
 
 	// The drawn part the keyboard is on, when it is on neither the view's own content nor a control of the panel:
-	// the area that holds it, which part of which element, and where it was last found. A part that has gone is
-	// followed to the part now nearest where it was, unless pressing it took it away, which leaves the keyboard on
-	// the view.
+	// the area that holds it, which part of which element - by its id, as a rebuild replaces the element, and one
+	// made where it was is another - and where it was last found. A part that has gone is followed to the part now
+	// nearest where it was, unless pressing it took it away, which leaves the keyboard on the view.
 	struct keyboard_focus
 	{
 		keyboard_area area = keyboard_area::view;
-		std::weak_ptr<view_element> element;
+		ui::element_id element = 0;
 		int index = 0;
 		recti bounds;
 		bool pressed = false;
@@ -166,6 +181,10 @@ public:
 	// Whether the keyboard has moved since the pointer last pressed, so the view's own content shows the ring too.
 	bool _keyboard_cues = false;
 
+	// The element of the view's own content the gesture last found under the pointer acts on, by id: the one element of
+	// that content the frame offers among its own (visit_elements).
+	ui::element_id _gesture_target = 0;
+
 	// The strip between the view and the panel, dragged to share the width between them. Written only by
 	// layout, so a drag can map a pointer back to the proportion stored for the view.
 	struct splitter_t
@@ -173,8 +192,12 @@ public:
 		recti bounds;
 		int width = 0;
 		int min_pane = 0;
+		int min_other = 0;
 		bool tracking = false;
 	} _splitter;
+
+	// The horizontal strip between the view and the bottom thumbnail strip, dragged to resize the strip.
+	splitter_t _strip_splitter;
 
 	bool _control_down = false;
 
@@ -191,7 +214,43 @@ public:
 	wheel_accumulator _wheel_horizontal;
 	double _wheel_pending_pinch = 0.0;
 
-	view_frame(view_state& s) : _state(s) {}
+	// How a view frame in the window looks: the view's colours, drawn by the GPU, and a press on it takes the
+	// keyboard and files dropped on it are taken.
+	static ui::frame_style view_style()
+	{
+		ui::frame_style fs;
+		fs.hardware_accelerated = true;
+		fs.colors = {ui::style::colors.view_background, ui::style::colors.view_text,
+		             ui::style::colors.view_selected_background};
+		fs.can_focus = true;
+		fs.can_drop = true;
+		return fs;
+	}
+
+	// How the view on another screen looks: black behind what it shows, as fullscreen is.
+	static ui::frame_style presentation_style()
+	{
+		ui::frame_style fs;
+		fs.hardware_accelerated = true;
+		fs.colors = {core::rgba(0, 0, 0), ui::style::colors.view_text, ui::style::colors.view_selected_background};
+		return fs;
+	}
+
+	// Made by its pane, which is given the style it is drawn in.
+	view_frame(ui::pane& pane, app_frame& app, view_state& s, std::function<view_base&()> shown) :
+		_pane(pane), _app(app), _state(s), _shown(std::move(shown))
+	{
+	}
+
+	~view_frame() override;
+
+	ui::frame& frame() const override { return _pane.frame(); }
+
+	// The view shown now: never none, since a frame with no view has nothing useful to become.
+	view_base& view() const { return _shown(); }
+
+	// The strip, which only the main view's frame has.
+	view_frame& strip() const { return _strip->host(); }
 
 	// A device reporting whole detents and one reporting fractions of them reach the view as the same
 	// thing: both remainders are carried, so a touchpad accumulates instead of being divided to
@@ -203,41 +262,14 @@ public:
 		                                  platform::accumulate_wheel_steps(pending.scroll, delta / 2.0, 1.0), keys};
 
 		if (notch.steps == 0 && notch.delta == 0) return false;
-		return _view->mouse_wheel(loc, notch);
+		return view().mouse_wheel(loc, notch);
 	}
 
-	void init(const ui::frame_ptr& owner, const bool embedded = false)
+	void tick()
 	{
-		ui::frame_style fs;
-		fs.hardware_accelerated = true;
-		fs.embedded = embedded;
-		fs.colors = {ui::style::colors.view_background, ui::style::colors.view_text,
-		             ui::style::colors.view_selected_background};
-		fs.can_focus = true;
-		fs.can_drop = true;
-		_frame = owner->create_frame(weak_from_this(), fs);
-		_owner = owner;
-	}
-
-	// A window of its own on another screen, which the application places at that monitor's bounds: black behind
-	// what it shows, as fullscreen is, and never given the keyboard.
-	void init_presentation(const ui::frame_ptr& owner)
-	{
-		ui::frame_style fs;
-		fs.hardware_accelerated = true;
-		fs.child = false;
-		fs.presentation = true;
-		fs.colors = {core::rgba(0, 0, 0), ui::style::colors.view_text, ui::style::colors.view_selected_background};
-		_frame = owner->create_frame(weak_from_this(), fs);
-		_owner = owner;
-		_press_takes_keyboard = false;
-	}
-
-	void tick() override
-	{
-		if (_active_controller)
+		if (auto* const c = active_controller())
 		{
-			_active_controller->tick();
+			c->send_event(ui::tick_event{});
 		}
 
 		sync_modifier_cursor();
@@ -249,35 +281,29 @@ public:
 	// which there is no key event at all.
 	void sync_modifier_cursor()
 	{
-		const auto control_down = platform::current_key_state().control;
+		const auto control_down = platform::current_key_state().primary();
 		if (_control_down == control_down) return;
 		_control_down = control_down;
-		if (_hover && _active_controller) update_cursor();
+		if (_hover && active_controller()) update_cursor();
 	}
 
-	// Never null after construction: most handlers below dereference _view without testing it, and a
-	// frame with no view has nothing useful to become. A null assignment keeps the previous view
-	// rather than clearing it, so view_changed's default branch cannot empty a live frame.
-	void view(std::shared_ptr<view_base> v)
-	{
-		if (v) _view = std::move(v);
-	}
-
-	bool is_occluded() const { return frame()->is_occluded(); }
+	bool is_occluded() const { return frame().is_occluded(); }
 
 	void invalidate_controller()
 	{
 		_controller_invalid = true;
-		update_controller(frame()->cursor_location());
+		update_controller(frame().cursor_location());
 	}
 
-	void on_window_destroy() override {}
-
-	// Shows a panel of the view's controls beside it, or none.
-	void panel(view_controls_host_ptr panel, bool fills);
+	// The panel of the view's controls beside it, the view's own; none for a view without one.
+	view_controls_host* panel() const { return view().panel(); }
+	// The view has made its panel again, or shows another view: what the frame keeps of the old - the gesture
+	// under the pointer, a splitter's drag - goes, and fills says whether the new is the whole frame.
+	void panel_changed(bool fills);
 	bool in_panel(pointi loc) const;
 	bool in_view(const pointi loc) const { return _view_bounds.contains(loc); }
 	void drag_splitter(pointi loc);
+	void drag_strip_splitter(pointi loc);
 
 	// The groups of drawn parts in the frame - the view's, then its panel's - and those of one area, where they are
 	// drawn now.
@@ -291,27 +317,58 @@ public:
 	// The keys of the part the keyboard is on: the arrows, Home and End move it among its group, Enter and Space
 	// press it, and Escape takes the keyboard back to the view - except from the panel, a task's dialog, where
 	// Escape keeps its meaning for the task.
-	bool keyboard_part_key_down(char32_t key, platform::key_state keys);
+	bool keyboard_part_key_down(platform::key key, platform::key_state keys);
 	void draw_keyboard_focus(render::draw_context& dc);
 
 	// A press on the view gives it the keyboard; one between the panel's controls, or on the splitter beside
 	// them, leaves the keyboard where it was, as it did when the panel was a window of its own.
 	bool takes_keyboard_at(const pointi loc) const override
 	{
-		return _press_takes_keyboard && !in_panel(loc) && !_splitter.bounds.contains(loc);
+		return _press_takes_keyboard && !in_panel(loc) && !_splitter.bounds.contains(loc) &&
+		       !_strip_splitter.bounds.contains(loc);
 	}
 
 	void on_window_layout(render::measure_context& mc, sizei extent, bool is_minimized) override;
 	void on_window_paint(render::draw_context& dc) override;
 
-	void visit_elements(const std::function<void(const view_element_ptr&, pointi)>& visit) override;
-	bool on_wheel(const platform::wheel_event& e) override;
+	// The trees the frame serves as a window serves its own - the strip, and the panel, whose controls take the pointer
+	// and the keyboard - and of the view's own content only what the gesture under the pointer acts on.
+	void visit_elements(core::function_ref<void(view_element&, pointi)> visit) override;
 
-	bool on_pinch(const pointi loc, const int delta, const bool begins) override
+	bool on_event(const ui::frame_event& event) override
+	{
+		return ui::dispatch_or(event, [this](const ui::frame_event& e) { return view_host::on_event(e); },
+		                       [this](const ui::tick_event&) { tick(); }, [this](const ui::wheel_event& e) -> bool
+		{ return on_wheel(e); }, [this](const ui::pointer_down_event& e) { on_pointer_down(e); },
+		                       [this](const ui::pointer_up_event& e) { on_pointer_up(e); },
+		                       [this](const ui::pointer_move_event& e) { on_pointer_move(e); },
+		                       [this](const ui::pointer_leave_event& e) { on_pointer_leave(e); },
+		                       [](const ui::key_event&) -> bool { return false; },
+		                       [this](const ui::gesture_event& e) -> bool
+		{
+			return std::visit(core::overloaded{
+								  [this](const ui::pinch_gesture& g) { return on_pinch(g.loc, g.delta, g.begins); },
+								  [this](const ui::pan_gesture& g)
+			{
+				if (g.phase == ui::gesture_phase::begin) pan_start(g.start);
+				else if (g.phase == ui::gesture_phase::end) pan_end(g.start, g.current);
+				else pan(g.start, g.current);
+				return true;
+			},
+								  [this](const ui::double_tap_gesture& g) { return touch_double_tap(g.loc); },
+							  },
+			                  e.detail);
+		}, [this](const ui::focus_changed_event& e)
+		{ focus_changed(e.has_focus, e.child); }, [this](const ui::drag_leave_event&) { drag_leave(); });
+	}
+
+	bool on_wheel(const platform::wheel_event& e);
+
+	bool on_pinch(const pointi loc, const int delta, const bool begins)
 	{
 		if (begins) _wheel_pending_pinch = 0.0;
 		const auto steps = platform::accumulate_wheel_steps(_wheel_pending_pinch, delta);
-		const auto handled = steps != 0 && in_view(loc) && _view->pinch(loc, steps);
+		const auto handled = steps != 0 && in_view(loc) && view().pinch(loc, steps);
 		update_controller(loc);
 		return handled;
 	}
@@ -319,94 +376,89 @@ public:
 	// The view sees a left press before the controller does, so it can release text focus the press
 	// did not land in. A rendered edit that kept focus would swallow every keyboard command. A press
 	// also takes the keyboard off any drawn part, as it takes it off the panel's controls.
-	void on_pointer_down(const platform::pointer_event& e) override
+	void on_pointer_down(const platform::pointer_event& e)
 	{
 		if (e.button == platform::pointer_button::left)
 		{
 			_keyboard_cues = false;
 			if (_keyboard.area != keyboard_area::view) keyboard_to(keyboard_area::view, nullptr);
-			if (in_view(e.loc)) _view->mouse_down(e.loc);
+			if (in_view(e.loc)) view().mouse_down(e.loc);
 		}
-		view_host::on_pointer_down(e);
+		view_host::on_event(ui::pointer_down_event{e});
 	}
 
 	// The side buttons go back and forward through the history.
-	void on_pointer_up(const platform::pointer_event& e) override
+	void on_pointer_up(const platform::pointer_event& e)
 	{
-		if (e.button == platform::pointer_button::x1) _state.browse_back(shared_from_this());
-		else if (e.button == platform::pointer_button::x2) _state.browse_forward(shared_from_this());
-		view_host::on_pointer_up(e);
+		if (e.button == platform::pointer_button::x1) _state.browse_back(this);
+		else if (e.button == platform::pointer_button::x2) _state.browse_forward(this);
+		view_host::on_event(ui::pointer_up_event{e});
 	}
 
-	void on_pointer_move(const platform::pointer_event& e) override
+	void on_pointer_move(const platform::pointer_event& e)
 	{
-		_view->pointer_moved(e.loc);
-		view_host::on_pointer_move(e);
+		view().pointer_moved(e.loc);
+		view_host::on_event(ui::pointer_move_event{e});
 	}
 
-	void on_pointer_leave(const platform::pointer_event& e) override
+	void on_pointer_leave(const platform::pointer_event& e)
 	{
-		_view->pointer_left();
-		view_host::on_pointer_leave(e);
+		view().pointer_left();
+		view_host::on_event(ui::pointer_leave_event{e});
 	}
 
-	bool key_down(const char32_t /*c*/, const platform::key_state /*keys*/) override { return false; }
+	bool is_caption_area(const pointi loc) const override { return in_view(loc) && view().is_caption_area(loc); }
 
-	bool is_caption_area(const pointi loc) const override { return in_view(loc) && _view->is_caption_area(loc); }
-
-	void pan_start(const pointi start_loc) override
+	void pan_start(const pointi start_loc)
 	{
 		_pan_start_loc = start_loc;
-		if (in_view(start_loc)) _view->pan_start(_pan_start_loc);
+		if (in_view(start_loc)) view().pan_start(_pan_start_loc);
 	}
 
-	void pan(const pointi /*start_loc*/, const pointi current_loc) override
+	void pan(const pointi /*start_loc*/, const pointi current_loc)
 	{
-		if (in_view(_pan_start_loc)) _view->pan(_pan_start_loc, current_loc);
+		if (in_view(_pan_start_loc)) view().pan(_pan_start_loc, current_loc);
 	}
 
-	void pan_end(const pointi /*start_loc*/, const pointi final_loc) override
+	void pan_end(const pointi /*start_loc*/, const pointi final_loc)
 	{
-		if (in_view(_pan_start_loc)) _view->pan_end(_pan_start_loc, final_loc);
+		if (in_view(_pan_start_loc)) view().pan_end(_pan_start_loc, final_loc);
 	}
 
-	bool touch_double_tap(const pointi location) override
-	{
-		return in_view(location) && _view->touch_double_tap(location);
-	}
+	bool touch_double_tap(const pointi location) { return in_view(location) && view().touch_double_tap(location); }
 
 	// The view has the keyboard while the frame does and none of the panel's controls holds it.
-	void focus_changed(bool has_focus, const ui::control_ptr& child) override;
+	void focus_changed(bool has_focus, ui::control* child);
 
-	const ui::frame_ptr frame() const override { return _frame ? _frame : ui::no_frame(); }
-
-	const ui::frame_ptr owner() override { return _owner; }
+	// What a dialog or a menu the view opens is owned by: the application's window.
+	ui::frame& owner() override;
 
 	void controller_changed() override { _state.invalidate_view(view_invalid::tooltip); }
 
 	// The splitter, the panel or the view, whichever holds loc; each answers within its own region.
 	view_controller_ptr controller_from_location(pointi loc, hit_test_context& ctx) override;
 
-	// bounds are this frame's; the menu opens where they are on the screen. On Windows the frame is a child
-	// window, whose window bounds are its parent's coordinates, not the screen's.
-	void track_menu(const recti bounds, const std::vector<ui::command_ptr>& commands) override
+	// at is in this frame's pixels; the menu opens where it is on the screen, a pane's client pixels being its
+	// window's moved by where the pane is in it.
+	void track_menu(const recti at, const std::vector<ui::command_ptr>& commands) override
 	{
-		const auto f = frame();
-		_state.track_menu(f, bounds.offset(f->client_to_screen({})), commands);
+		auto& f = frame();
+		_state.track_menu(f, at.offset(f.client_to_screen({})), commands);
 	}
 
-	void layout() const { frame()->layout(); }
+	// Laid out again, which the frame does with its panes.
+	void layout() const { frame().layout(); }
 
-	void invalidate_element(const view_element_ptr& /*e*/) override { frame()->invalidate(); }
+	void invalidate_element(const view_element& /*e*/) override { frame().invalidate(); }
 
 	std::string _status_title;
 	std::string _status_text;
 	int _status_padding = 8;
 
-	void update_status(std::string_view title, std::string_view text, int padding = 8);
+	void update_status(std::string_view title, std::string_view text, int spacing = 8);
 	void clear_status();
 	void draw_status(render::draw_context& dc) const;
-	void redraw_now() const { frame()->redraw_now(); }
+	void redraw_now() const { frame().redraw_now(); }
 
 	platform::drop_effect drag_over(const platform::clipboard_data& data, const platform::key_state keys,
 	                                const pointi loc) override
@@ -421,12 +473,12 @@ public:
 			if (data.has_drop_files())
 			{
 				update_status(tt.command_movie_add, data.files_description().first_name);
-				_view->drag_paths_over(loc);
+				view().drag_paths_over(loc);
 				result = platform::drop_effect::copy;
 			}
 			else
 			{
-				_view->drag_paths_over(std::nullopt);
+				view().drag_paths_over(std::nullopt);
 			}
 
 			return result;
@@ -434,7 +486,7 @@ public:
 
 		if (df::dragging_items == 0)
 		{
-			if (_view->is_over_items(loc))
+			if (view().is_over_items(loc))
 			{
 				const auto has_save_path = _state.search().is_showing_folder();
 
@@ -476,7 +528,7 @@ public:
 
 		if (_state.view_mode() == view_type::movie)
 		{
-			if (data.has_drop_files() && _view->drop_paths(data.drop_paths(), loc))
+			if (data.has_drop_files() && view().drop_paths(data.drop_paths(), loc))
 			{
 				result = platform::drop_effect::copy;
 			}
@@ -487,7 +539,7 @@ public:
 
 		if (df::dragging_items == 0)
 		{
-			if (_view->is_over_items(loc))
+			if (view().is_over_items(loc))
 			{
 				const auto has_save_path = _state.search().is_showing_folder();
 
@@ -506,7 +558,7 @@ public:
 						const auto given_is_folder = folders_among(given);
 
 						detach_file_handles detach(_state);
-						shell_file_operation_ui processing(*this, _owner);
+						shell_file_operation_ui processing(*this, owner());
 						const auto drop_result = data.drop_files(save_path, drop_action);
 
 						if (drop_result.success())
@@ -517,8 +569,7 @@ public:
 							                     given_is_folder, drop_result.created_files, !is_copy);
 							if (!drop_result.created_files.files.empty() || !drop_result.created_files.folders.empty())
 								detach.keep_display_closed();
-							_state.open(shared_from_this(), _state.search(),
-							            make_unique_paths(drop_result.created_files));
+							_state.open(this, _state.search(), make_unique_paths(drop_result.created_files));
 							result = drop_action;
 						}
 					}
@@ -531,8 +582,7 @@ public:
 						if (save_result.success())
 						{
 							result = platform::drop_effect::copy;
-							_state.open(shared_from_this(), _state.search(),
-							            make_unique_paths(save_result.created_files));
+							_state.open(this, _state.search(), make_unique_paths(save_result.created_files));
 						}
 					}
 				}
@@ -540,7 +590,7 @@ public:
 			else if (data.has_drop_files())
 			{
 				const auto path = data.first_path();
-				_state.open(shared_from_this(), path);
+				_state.open(this, path);
 				result = platform::drop_effect::link;
 			}
 		}
@@ -549,22 +599,21 @@ public:
 		return result;
 	}
 
-	void drag_leave() override
+	void drag_leave()
 	{
 		clear_status();
-		if (_view) _view->drag_paths_over(std::nullopt);
+		view().drag_paths_over(std::nullopt);
 	}
 
 	void invalidate_view(const view_invalid invalid) override { _state.invalidate_view(invalid); }
 };
 
-class app_frame;
-
-// The window's title bar along its top, or its status bar along its base: a region of the window drawn on
-// the CPU renderer apart from the view, so a bar that changes draws itself alone. The application lays it
-// out, draws it and answers its pointer in the bar's own coordinates; the address box, the filter, the item
-// size and the toolbars the views declare are its controls.
-class bar_frame final : public ui::frame_host, public std::enable_shared_from_this<bar_frame>
+// The window's title bar along its top, or its status bar along its base: it draws in a pane of the window's tree,
+// which owns it and which the application owns, on the CPU renderer apart from the view, so a bar that changes draws
+// itself alone. The application lays it out, draws it and answers its pointer in the bar's own coordinates; the
+// address box, the filter, the item size and the toolbars the views declare are its controls, which the application
+// owns too.
+class bar_frame final : public ui::frame_host
 {
 public:
 	enum class kind
@@ -573,32 +622,68 @@ public:
 		status
 	};
 
+	// The pane it draws in, which owns it.
+	ui::pane& _pane;
 	app_frame& _app;
 	const kind _kind;
-	ui::frame_ptr _frame;
 	sizei _extent;
 	// What the bar shows now, in the order Tab visits it.
-	std::vector<ui::control_ptr> _controls;
+	std::vector<ui::control*> _controls;
 	// Whether the title saw the press its next release ends.
 	bool _title_pressed = false;
 
-	bar_frame(app_frame& app, const kind k) : _app(app), _kind(k) {}
+	// Made by its pane, which is given style().
+	bar_frame(ui::pane& pane, app_frame& app, const kind k) : _pane(pane), _app(app), _kind(k) {}
 
-	void init(const ui::frame_ptr& owner);
+	ui::frame& frame() const { return _pane.frame(); }
 
-	const ui::frame_ptr frame() const { return _frame ? _frame : ui::no_frame(); }
+	// In the toolbars' colours.
+	static ui::frame_style style()
+	{
+		ui::frame_style fs;
+		fs.colors = {ui::style::colors.toolbar_background, ui::style::colors.view_text,
+		             ui::style::colors.view_selected_background};
+		return fs;
+	}
 
 	void on_window_layout(render::measure_context& mc, sizei extent, bool is_minimized) override;
 	void on_window_paint(render::draw_context& dc) override;
-	void visit_elements(const std::function<void(const view_element_ptr&, pointi)>& visit) override;
+	void visit_elements(core::function_ref<void(view_element&, pointi)> visit) override;
 	bool is_caption_area(pointi loc) const override;
-	void on_pointer_move(const platform::pointer_event& /*e*/) override;
-	void on_pointer_leave(const platform::pointer_event& /*e*/) override;
-	void on_pointer_down(const platform::pointer_event& /*e*/) override;
-	void on_pointer_up(const platform::pointer_event& /*e*/) override;
-	void focus_changed(bool has_focus, const ui::control_ptr& child) override;
-	void command_hover(const ui::command_ptr& c, recti window_bounds) override;
+	bool on_event(const ui::frame_event& e) override;
+	void on_pointer_move(const platform::pointer_event& /*e*/);
+	void on_pointer_leave(const platform::pointer_event& /*e*/);
+	void on_pointer_down(const platform::pointer_event& /*e*/);
+	void on_pointer_up(const platform::pointer_event& /*e*/);
+	void focus_changed(bool has_focus, ui::control* child);
+	void command_hover(const ui::command_ptr& c, recti window_bounds);
 	std::vector<ui::command_ptr> menu(pointi loc) override;
+};
+
+// What the window shows on another screen: a window of its own there, which the application's window makes and the
+// application owns while it shows, holding one pane over all of it, which owns the frame the presentation is shown
+// in. It owns the pane and the presentation view, which goes before the pane it draws in, and the window goes before
+// both.
+class other_screen final : public ui::frame_host
+{
+	std::unique_ptr<view_pane> _pane;
+	std::unique_ptr<presentation_view> _view;
+	ui::frame_ptr _window;
+
+public:
+	other_screen(app_frame& app, view_state& s, ui::frame& owner);
+	~other_screen() override;
+	other_screen(const other_screen&) = delete;
+	other_screen& operator=(const other_screen&) = delete;
+
+	view_frame& pane() const { return _pane->host(); }
+	presentation_view& view() const { return *_view; }
+	// The window on the other screen; ui::no_frame() where it could not be made.
+	ui::frame& window() const { return _window ? *_window : ui::no_frame(); }
+
+	void on_window_layout(render::measure_context& mc, sizei extent, bool is_minimized) override;
+	void on_window_paint(render::draw_context& /*dc*/) override {}
+	void visit_elements(core::function_ref<void(view_element&, pointi)> visit) override { visit(*_pane, {}); }
 };
 
 struct lerp_animate
@@ -624,12 +709,10 @@ struct lerp_animate
 	}
 };
 
-class app_frame final :
-	public state_strategy,
-	public async_strategy,
-	public ui::app,
-	public ui::frame_host,
-	public std::enable_shared_from_this<app_frame>
+// The application: its model, its workers, and its window, of which it is the host. It owns everything the window
+// shows - the three panes of the window's tree and the views - and they refer back to it, which outlives them.
+// frame_host, the base it is deleted through, comes first so that it starts the object (platform::deferred_deletion).
+class app_frame final : public ui::frame_host, public state_strategy, public async_strategy, public ui::app
 {
 public:
 	using this_type = app_frame;
@@ -723,7 +806,7 @@ public:
 	std::atomic_bool _faces_overview_worker_started = false;
 
 	ui::window_frame_ptr _app_frame;
-	std::shared_ptr<app_logo_element> _app_logo;
+	std::unique_ptr<app_logo_element> _app_logo;
 
 	// Shared native top-bar controls remain available independently of the primary renderer.
 	ui::toolbar_ptr _navigate1;
@@ -760,11 +843,20 @@ public:
 	std::string _totals_text;
 	// The filter as it stood when its box took focus, which Escape puts back.
 	std::string _filter_edit_original;
-	ui::control_ptr _focused_filter;
+	// Which filter box has the keyboard, where one does: the items' or the people's.
+	enum class filter_box
+	{
+		none,
+		items,
+		faces
+	};
+	filter_box _focused_filter = filter_box::none;
+	// The box that has the keyboard, which the application owns; null where neither does.
+	ui::control* focused_filter_edit() const;
 	bool _item_size_dragging = false;
 	bool _face_size_dragging = false;
 
-	std::shared_ptr<ui::complete_strategy_t> _search_completes;
+	std::unique_ptr<ui::complete_strategy_t> _search_completes;
 	ui::list_window_ptr _search_predictions_frame;
 
 	bool _search_has_focus = false;
@@ -776,42 +868,40 @@ public:
 	bool _view_has_focus = false;
 	bool _view_controls_have_focus = false;
 
-	// The window is a container of three regions, each with a surface of its own: the title bar, the
-	// view - with its panel and strip - and the status bar.
-	std::shared_ptr<bar_frame> _title_bar;
-	std::shared_ptr<view_frame> _view_frame;
-	std::shared_ptr<bar_frame> _status_bar;
-	std::shared_ptr<view_frame> _selector_frame;
-	std::shared_ptr<ui::elements> _regions;
-	std::shared_ptr<ui::frame_element> _title_region;
-	std::shared_ptr<ui::frame_element> _body_region;
-	std::shared_ptr<ui::frame_element> _status_region;
+	// The window is a container of three panes, each drawn by the host it owns: the title bar, the view's frame - with
+	// its panel and strip - and the status bar. They are the window's tree, which the application owns and places;
+	// their frames refer to the window, which goes after them. Their hosts are reached through them (title_bar(),
+	// body(), status_bar()).
+	std::unique_ptr<bar_pane> _title_pane;
+	std::unique_ptr<view_pane> _body_pane;
+	std::unique_ptr<bar_pane> _status_pane;
 
-	std::shared_ptr<rename_view> _view_rename;
-	std::shared_ptr<batch_tool_view> _view_batch;
-	std::shared_ptr<import_view> _view_import;
-	std::shared_ptr<locate_view> _view_locate;
-	std::shared_ptr<sync_view> _view_sync;
-	std::shared_ptr<tags_view> _view_tags;
+	// The views, which the application owns and shows in the panes above, each drawn in the one it was made with -
+	// which outlives it - and the one on screen.
+	std::unique_ptr<rename_view> _view_rename;
+	std::unique_ptr<batch_tool_view> _view_batch;
+	std::unique_ptr<import_view> _view_import;
+	std::unique_ptr<locate_view> _view_locate;
+	std::unique_ptr<sync_view> _view_sync;
+	std::unique_ptr<tags_view> _view_tags;
 	// docs/design.md#a-tag-everywhere: Tags reviewing a tag across the collection, or an undo, shown in its place.
-	std::shared_ptr<tag_review_view> _view_tag_review;
-	std::shared_ptr<options_view> _view_options;
-	std::shared_ptr<explore_view> _view_explore;
-	std::shared_ptr<faces_view> _view_faces;
+	std::unique_ptr<tag_review_view> _view_tag_review;
+	std::unique_ptr<options_view> _view_options;
+	std::unique_ptr<explore_view> _view_explore;
+	std::unique_ptr<faces_view> _view_faces;
 	// The grouping face search published that a listing it answers and the sidebar's counts were last brought up to.
 	std::weak_ptr<const faces::overview> _faces_listed;
 
-	std::shared_ptr<items_view> _view_items;
-	std::shared_ptr<selector_view> _view_selector;
-	std::shared_ptr<edit_view> _view_edit;
-	std::shared_ptr<movie_view> _view_movie;
-	std::shared_ptr<media_view> _view_media;
-	std::shared_ptr<view_base> _view;
+	std::unique_ptr<items_view> _view_items;
+	std::unique_ptr<selector_view> _view_selector;
+	std::unique_ptr<edit_view> _view_edit;
+	std::unique_ptr<movie_view> _view_movie;
+	std::unique_ptr<media_view> _view_media;
+	view_base* _view = nullptr;
 
 	// What the window shows on another screen while setting.show_other_screen asks for it, the window is not full
 	// screen and there is another screen: docs/design.md#another-screen.
-	std::shared_ptr<view_frame> _other_screen_frame;
-	std::shared_ptr<presentation_view> _other_screen_view;
+	std::unique_ptr<other_screen> _other_screen;
 	recti _other_screen_bounds;
 	// Whether the other screen lies left of the window's, where the toggle's arrow points.
 	bool _other_screen_left = false;
@@ -819,6 +909,7 @@ public:
 	ui::bubble_window_ptr _bubble;
 	pointer_dwell _tooltip_dwell;
 	bool _tooltip_content_dirty = false;
+	bool _hover_has_content = false;
 
 	int _frame_delay = 0;
 	// Previous frame_tick timestamp, for the elapsed time the picture's fades advance by.
@@ -837,7 +928,9 @@ public:
 	// and the item totals among the bar's controls.
 	recti _status_text_bounds;
 	recti _receipt_prefix_bounds;
-	ui::toolbar_ptr _receipt_link;
+	// The link to where a placement went, among the status bar's controls as it was last laid out: by id, as the bar
+	// is laid out again.
+	ui::element_id _receipt_link = 0;
 	recti _receipt_suffix_bounds;
 	std::string _receipt_prefix;
 	std::string _receipt_suffix;
@@ -910,7 +1003,7 @@ public:
 	// What an agent session's host asks of the window (app_mcp.h), and the host: of a session, or of a -tool: call;
 	// null for an ordinary run. The host goes first, as it holds the hooks.
 	std::unique_ptr<diffractor_agent> _agent_hooks;
-	std::shared_ptr<ui::agent_host> _mcp;
+	std::unique_ptr<ui::agent_host> _mcp;
 	// Whether the window and the index have been made: by init, or for an agent session when a tool first needs them.
 	bool _window_started = false;
 	// Held while this process has its profile open, so an agent session can tell it is not alone with it.
@@ -926,6 +1019,7 @@ public:
 	work_progress_reports _work_reports;
 
 	std::atomic<view_invalid> _invalids = view_invalid::none;
+	std::atomic<bool> _view_redraw_whole = false;
 
 	// Guards against re-entrant draining of pending UI work. complete_pending_events can be reached
 	// again while it is already running, because a UI-thread wait (ui_wait_for_signal) pumps messages
@@ -942,14 +1036,33 @@ public:
 
 	view_hover_element _hover;
 
+	// What is handed back to the application later - an animation's step, a worker's result - reaches it only while
+	// it lives.
+	platform::ui_scope _scope;
+
 	app_frame();
 	~app_frame() override;
+	app_frame(const app_frame&) = delete;
+	app_frame& operator=(const app_frame&) = delete;
+
+	// The application's window; ui::no_frame() before it is made, or where it could not be.
+	ui::window_frame& window() const { return _app_frame ? *_app_frame : ui::no_frame(); }
+	// The strip of thumbnails under the view, a pane of the view's frame.
+	bar_frame& title_bar() const { return _title_pane->host(); }
+	// The frame the view is shown in, between the bars.
+	view_frame& body() const { return _body_pane->host(); }
+	bar_frame& status_bar() const { return _status_pane->host(); }
+	view_frame& strip() const { return body().strip(); }
 
 	void free_graphics_resources(bool items_only, bool offscreen_only) override;
-	void track_menu(const ui::frame_ptr& parent, recti bounds, const std::vector<ui::command_ptr>& commands) override;
+	void track_menu(ui::frame& parent, recti bounds, const std::vector<ui::command_ptr>& commands) override;
 	void idle() override;
 	void hide_search_predictions();
-	bool key_down(char32_t key, platform::key_state keys) override;
+	bool key_down(platform::key key, platform::key_state keys) override;
+	bool handle_search_key_down(platform::key key, platform::key_state keys);
+	bool handle_zoom_pan_key_down(platform::key key, platform::key_state keys);
+	bool handle_items_navigation_key_down(platform::key key, platform::key_state keys);
+	bool handle_zoom_scale_key_down(platform::key key, platform::key_state keys);
 	bool text_input(std::string_view text) override;
 	ui::focus_mode focus_mode() const override;
 	void create_toolbars();
@@ -965,9 +1078,9 @@ public:
 	void draw_status_bar(render::draw_context& dc);
 	void status_tooltip(view_hover_element& hover) const;
 	void update_status_hover(pointi loc);
-	bool filter_key_down(char32_t key, platform::key_state keys);
+	bool filter_key_down(platform::key key, platform::key_state keys);
 	void filter_text_changed(std::string_view text);
-	void focus_filter(const ui::control_ptr& edit, bool has_focus);
+	void focus_filter(ui::control* edit, bool has_focus);
 	void focus_filter_edit();
 	void cancel_filter_edit();
 
@@ -976,7 +1089,7 @@ public:
 	// view's own content.
 	struct keyboard_stop
 	{
-		ui::control_ptr control;
+		ui::control* control = nullptr;
 		std::vector<keyboard_part> parts;
 		keyboard_area area = keyboard_area::view;
 		bool strip = false;
@@ -991,7 +1104,7 @@ public:
 	void move_keyboard(bool forward);
 	void keyboard_to(const keyboard_stop& stop);
 	// The control that has the keyboard, in whichever of the window's frames holds it.
-	ui::control_ptr keyboard_control() const;
+	ui::control* keyboard_control() const;
 	// Apps and Shift+F10: the menu a right-click on what has the keyboard opens, beside it.
 	void open_keyboard_menu();
 	void item_size_changed(int pos, bool tracking);
@@ -1008,11 +1121,10 @@ public:
 	// Points the toggle's arrow at the screen the picture shows on, or would: left of the window's screen, or right.
 	void update_other_screen_side(std::span<const platform::monitor> all);
 	bool other_screen_left() const { return _other_screen_left; }
-	bool other_screen_shown() const { return _other_screen_frame != nullptr; }
+	bool other_screen_shown() const { return _other_screen != nullptr; }
 	// How far the other screen's Close has faded in, from 0 to 1, and where its centre is, as fractions of that screen.
 	float other_screen_close_alpha() const;
 	std::optional<pointd> other_screen_close_at() const;
-	const std::shared_ptr<presentation_view>& other_screen_view() const { return _other_screen_view; }
 	// Told just before each command runs, from wherever it is run (ui::on_command_start, set while the window is up):
 	// the log says what was running should it never return.
 	static void command_starting(const ui::command& c);
@@ -1025,25 +1137,26 @@ public:
 	bool can_open_search(const df::search_t& path) override;
 	void report_scope_unavailable(const df::search_t& path) override;
 	void folder_changed(core::folder_path folder) override;
-	void dpi_changed() override;
+	void dpi_changed();
 	void on_window_layout(render::measure_context& mc, sizei extent, bool is_minimized) override;
 	void on_window_paint(render::draw_context& dc) override;
-	void visit_elements(const std::function<void(const view_element_ptr&, pointi)>& visit) override;
+	bool on_event(const ui::frame_event& e) override;
+	void visit_elements(core::function_ref<void(view_element&, pointi)> visit) override;
 
 	// The bars, each in its own coordinates.
-	void layout_title_bar(render::measure_context& mc, sizei extent, std::vector<ui::control_ptr>& shown);
-	void layout_status_bar(render::measure_context& mc, sizei extent, std::vector<ui::control_ptr>& shown);
+	void layout_title_bar(render::measure_context& mc, sizei extent, std::vector<ui::control*>& shown);
+	void layout_status_bar(render::measure_context& mc, sizei extent, std::vector<ui::control*>& shown);
 	void paint_title_bar(render::draw_context& dc);
 	void title_bar_mouse_move(pointi loc);
 	void title_bar_mouse_leave();
 	void title_bar_click(pointi loc);
 	int title_bar_height(render::measure_context& mc);
 	int status_bar_height(render::measure_context& mc, int width);
-	void activate(bool is_active) override;
+	void activate(bool is_active);
 	void fail(std::string_view message, std::string_view more_text) override;
 	void invalidate_status() const;
 	void update_overlay();
-	void tick() override;
+	void tick();
 #ifdef _DEBUG
 	void run_test_action(std::string_view action);
 #endif
@@ -1140,6 +1253,7 @@ public:
 	// tool first needs them. False, with why, where the window cannot be made.
 	bool start_window(std::string& why);
 	bool wants_gpu() const override;
+	const ui::frame_host* as_frame_host() const noexcept override { return this; }
 	void start_workers();
 	void start_index_workers();
 	bool claim_worker_start(std::atomic_bool& started);
@@ -1148,9 +1262,12 @@ public:
 	void keep(platform::worker_thread_ptr thread);
 	void stop_workers();
 	// A worker of one thread for the queue; name, a literal, is its thread's and its row's in the performance summary.
-	void serve_queue(platform::work_queue& q, std::string_view name, bool background_work = true);
+	void serve_queue(platform::work_queue& q, std::string_view name, bool background_work = true,
+	                 platform::task_priority priority = platform::task_priority::normal,
+	                 platform::thread_purpose purpose = platform::thread_purpose::worker);
 	void ensure_worker(std::atomic_bool& started, platform::work_queue& q, std::string_view name,
-	                   bool background_work = true);
+	                   bool background_work = true, platform::task_priority priority = platform::task_priority::normal,
+	                   platform::thread_purpose purpose = platform::thread_purpose::worker);
 	void update_font_size() const;
 	bool init(std::string_view command_line) override;
 	void init_search();
@@ -1161,15 +1278,9 @@ public:
 	void cancel_search_edit();
 	bool search_accept_selected();
 
-	void pan_start(const pointi /*start_loc*/) override {}
-
-	void pan(const pointi /*start_loc*/, const pointi /*current_loc*/) override {}
-
-	void pan_end(const pointi /*start_loc*/, const pointi /*final_loc*/) override {}
-
 	void focus_search(bool has_focus);
-	void focus_changed(bool has_focus, const ui::control_ptr& child) override;
-	void on_window_destroy() override;
+	void focus_changed(bool has_focus, ui::control* child);
+	void on_window_destroy();
 	void command_hover(const ui::command_ptr& c, recti window_bounds) override;
 
 	// loc is a point on the screen, as every frame's menu is asked for.
@@ -1180,8 +1291,6 @@ public:
 	// A menu a view names, built: its row of buttons, then the rest.
 	std::vector<ui::command_ptr> context_menu(const view_menu& menu) const;
 };
-
-using app_frame_ptr = std::shared_ptr<app_frame>;
 
 class pause_media
 {

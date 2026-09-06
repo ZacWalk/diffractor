@@ -114,7 +114,7 @@ static std::string quote_tag_action_literal(const std::string_view tag)
 {
 	if (!tag_action_needs_quote(tag)) return std::string(tag);
 
-	const auto quote_char = tag.find('"') == std::string::npos ? '"' : '\'';
+	const auto quote_char = !tag.contains('"') ? '"' : '\'';
 	std::string result;
 	result += quote_char;
 
@@ -307,7 +307,7 @@ void tags_view::toggle_action(const std::string_view tag, const bool positive)
 	else found->second = positive;
 
 	_tags = serialize_tag_actions(actions);
-	if (_edit) _edit->text(_tags);
+	if (auto* const edit = find_panel_part<ui::multi_line_edit_control>(_panel, _edit)) edit->text(_tags);
 	refresh();
 	refresh_words();
 }
@@ -400,8 +400,6 @@ void tags_view::run()
 {
 	if (!can_run() || progress().active) return;
 
-	record_feature_use(features::tag);
-
 	const auto& items = _state.selected_items();
 	const auto item_list = items.items();
 	const auto adds = _adds;
@@ -412,13 +410,13 @@ void tags_view::run()
 	const auto review_status = _status;
 	_status = std::string(tt.processing.sv());
 
-	const auto results = make_run_status(shared_from_this(), processing_generation, cancel_source, review_status);
+	const auto results = make_run_status(*this, processing_generation, cancel_source, review_status);
 
 	metadata_edits edits;
 	edits.add_tags = tag_set(_adds);
 	edits.remove_tags = tag_set(_removes);
 
-	_state.modify_items(results, icon_index::tag, tt.tag_add_remove, item_list, edits, _host);
+	_state.modify_items(results, icon_index::tag, tt.tag_add_remove, item_list, edits, &_host);
 	_state.recent_tags.add_items(adds);
 }
 
@@ -435,13 +433,14 @@ std::function<ui::word_completions(std::string_view, size_t)> tags_view::tag_com
 	};
 }
 
-view_controls_host_ptr tags_view::controls(const ui::frame_ptr& owner)
+view_controls_host& tags_view::controls(ui::frame& owner)
 {
-	auto result = std::make_shared<view_controls_host>(_state);
-	const auto& frame = owner;
+	_panel = std::make_unique<view_controls_host>(_state, _host);
+	auto* const result = _panel.get();
+	auto& frame = owner;
 
 	const auto& items = _state.selected_items();
-	auto selection_thumbnails = std::make_shared<ui::selection_thumbnails_control>(frame);
+	auto selection_thumbnails = std::make_unique<ui::selection_thumbnails_control>(frame);
 	selection_thumbnails->selection_async(items.thumbs(), items.size(), _state._async);
 
 	constexpr size_t recommended_tag_limit = 20;
@@ -466,19 +465,21 @@ view_controls_host_ptr tags_view::controls(const ui::frame_ptr& owner)
 	};
 
 	std::vector<view_element_ptr> controls;
-	controls.emplace_back(std::make_shared<view_info_element>(icon_index::tag, tt.tags_title, tt.tag_info));
-	controls.emplace_back(selection_thumbnails);
-	controls.emplace_back(std::make_shared<text_element>(format_plural_text(tt.tag_info_fmt, items)));
-	controls.emplace_back(std::make_shared<divider_element>());
-	controls.emplace_back(std::make_shared<text_element>(tt.tag_add_or_remove_label));
+	controls.emplace_back(std::make_unique<view_info_element>(icon_index::tag, tt.tags_title, tt.tag_info));
+	controls.emplace_back(std::move(selection_thumbnails));
+	controls.emplace_back(std::make_unique<text_element>(format_plural_text(tt.tag_info_fmt, items)));
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::make_unique<text_element>(tt.tag_add_or_remove_label));
 	// Issue #157: each tag typed is completed from the collection's tags.
-	controls.emplace_back(_edit = std::make_shared<ui::multi_line_edit_control>(frame, _tags, 6, false,
-	                                                                            [this](const std::string_view)
+	auto edit = std::make_unique<ui::multi_line_edit_control>(frame, _tags, 6, false, [this](const std::string_view)
 	{
 		refresh();
 		refresh_words();
-	}, true, tag_completion()));
-	controls.emplace_back(std::make_shared<text_element>(tt.help_tag_add_remove));
+	}, true, tag_completion());
+	_edit = edit->id();
+	auto* const edit_raw = edit.get();
+	controls.emplace_back(std::move(edit));
+	controls.emplace_back(std::make_unique<text_element>(tt.help_tag_add_remove));
 
 	// Interned, not views into setting.favorite_tags: that string is reassigned by the
 	// options and favourite-tag commands, which do not rebuild these controls. Every favourite is
@@ -492,14 +493,14 @@ view_controls_host_ptr tags_view::controls(const ui::frame_ptr& owner)
 
 	if (!_favorite_words.empty())
 	{
-		controls.emplace_back(std::make_shared<divider_element>());
-		controls.emplace_back(std::make_shared<ui::title_control>(tt.tags_favorite_label));
+		controls.emplace_back(std::make_unique<divider_element>());
+		controls.emplace_back(std::make_unique<ui::title_control>(tt.tags_favorite_label));
 		controls.emplace_back(
-			std::make_shared<ui::recommended_words_control>(frame, _favorite_words, add_tag, is_add, _word_refresh));
+			std::make_unique<ui::recommended_words_control>(frame, _favorite_words, add_tag, is_add, _word_refresh));
 	}
 
 	controls.emplace_back(
-		std::make_shared<link_element>(tt.configure_favorite_tags, _state.find_command(commands::favorite_tags)));
+		std::make_unique<link_element>(tt.configure_favorite_tags, _state.find_command(commands::favorite_tags)));
 
 	_common_counts.clear();
 
@@ -519,10 +520,10 @@ view_controls_host_ptr tags_view::controls(const ui::frame_ptr& owner)
 
 	if (!_common_words.empty())
 	{
-		controls.emplace_back(std::make_shared<divider_element>());
-		controls.emplace_back(std::make_shared<ui::title_control>(tt.tags_common_label));
+		controls.emplace_back(std::make_unique<divider_element>());
+		controls.emplace_back(std::make_unique<ui::title_control>(tt.tags_common_label));
 		controls.emplace_back(
-			std::make_shared<ui::recommended_words_control>(frame, _common_words, add_tag, is_add, _word_refresh));
+			std::make_unique<ui::recommended_words_control>(frame, _common_words, add_tag, is_add, _word_refresh));
 	}
 
 	_existing_counts = _state.selected_tags();
@@ -530,15 +531,15 @@ view_controls_host_ptr tags_view::controls(const ui::frame_ptr& owner)
 
 	if (!_existing_words.empty())
 	{
-		controls.emplace_back(std::make_shared<divider_element>());
-		controls.emplace_back(std::make_shared<ui::title_control>(tt.tags_remove_label));
-		controls.emplace_back(std::make_shared<ui::recommended_words_control>(frame, _existing_words, remove_tag,
+		controls.emplace_back(std::make_unique<divider_element>());
+		controls.emplace_back(std::make_unique<ui::title_control>(tt.tags_remove_label));
+		controls.emplace_back(std::make_unique<ui::recommended_words_control>(frame, _existing_words, remove_tag,
 		                                                                      is_remove, _word_refresh));
 	}
 
-	controls.emplace_back(std::make_shared<divider_element>());
-	controls.emplace_back(std::make_shared<text_element>(tt.help_tag1));
-	controls.emplace_back(std::make_shared<text_element>(tt.help_tag2));
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::make_unique<text_element>(tt.help_tag1));
+	controls.emplace_back(std::make_unique<text_element>(tt.help_tag2));
 
 	for (const auto& c : controls)
 	{
@@ -546,12 +547,11 @@ view_controls_host_ptr tags_view::controls(const ui::frame_ptr& owner)
 		c->margin.cy = 4;
 	}
 
-	result->_controls = controls;
-	result->_frame = frame;
+	result->_controls = std::move(controls);
 	// The view exists to have tags typed into it, so it opens ready for typing.
-	result->initial_focus = [edit = _edit]
+	result->initial_focus = [edit_raw]
 	{
-		edit->focus();
+		edit_raw->focus();
 	};
-	return result;
+	return *result;
 }

@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -14,7 +14,7 @@
 #include "model_items.h"
 #include "model_tags.h"
 
-df_assert_movable(prop::item_metadata);
+core_assert_movable(prop::item_metadata);
 
 using property_map = core::hash_map<std::string_view, prop::key_ref, core::ihash, core::ieq>;
 static property_map all_props;
@@ -28,6 +28,28 @@ int64_t prop::exp_round(const double d)
 	return n;
 }
 
+namespace
+{
+	bool scan_int(std::string_view& s, int& out) noexcept
+	{
+		while (!s.empty() && core::is_white_space(s.front())) s.remove_prefix(1);
+		if (!s.empty() && s.front() == '+') s.remove_prefix(1);
+		const auto* const begin = s.data();
+		const auto* const end = begin + s.size();
+		const auto [ptr, ec] = std::from_chars(begin, end, out);
+		if (ec != std::errc{}) return false;
+		s.remove_prefix(static_cast<size_t>(ptr - begin));
+		return true;
+	}
+
+	bool parse_int_ratio(std::string_view s, int& x, int& y) noexcept
+	{
+		if (!scan_int(s, x) || s.empty() || s.front() != '/') return false;
+		s.remove_prefix(1);
+		return scan_int(s, y);
+	}
+}
+
 core::xy32 core::xy32::null = {0, 0};
 
 core::xy32 core::xy32::parse(const std::string_view r)
@@ -37,9 +59,9 @@ core::xy32 core::xy32::parse(const std::string_view r)
 		return make(core::to_int(r), 0);
 	}
 
-	int x, y;
+	int x = 0, y = 0;
 
-	if (_snscanf_s(std::bit_cast<const char*>(r.data()), r.size(), "%d/%d", &x, &y) == 2)
+	if (parse_int_ratio(r, x, y))
 	{
 		return make(x, y);
 	}
@@ -54,9 +76,9 @@ core::xy8 core::xy8::parse(const std::string_view r)
 		return prop::number_pair(core::to_int(r), 0);
 	}
 
-	int x, y;
+	int x = 0, y = 0;
 
-	if (_snscanf_s(std::bit_cast<const char*>(r.data()), r.size(), "%d/%d", &x, &y) == 2)
+	if (parse_int_ratio(r, x, y))
 	{
 		return prop::number_pair(x, y);
 	}
@@ -1134,131 +1156,125 @@ std::string_view text_or_default(const std::string_view text, const std::string_
 std::string prop::replace_tokens(const std::string_view name_template, const item_metadata_const_ptr& md,
                                  std::string_view name, core::date_t created)
 {
-	auto substitute = [md, name, created](std::ostringstream& result, const std::string_view token_in)
+	auto substitute = [md, name, created](std::string& result, const std::string_view token_in)
 	{
 		const auto token = core::to_lower(token_in);
 
 		if (token == "name" || token == "file" || token == "filename")
 		{
-			result << name;
+			result += name;
 		}
 		else if (token == "created" || token == "created.date")
 		{
 			if (created.is_valid())
 			{
-				result << std::format("{:04}-{:02}-{:02}", created.year(), created.month(), created.day());
+				result += std::format("{:04}-{:02}-{:02}", created.year(), created.month(), created.day());
 			}
 			else
 			{
-				result << tt.unknown.sv();
+				result += tt.unknown.sv();
 			}
 		}
 		else if (token == "year" || token == "created.year")
 		{
 			if (md && md->year)
 			{
-				result << md->year;
+				result += core::to_string(md->year);
 			}
 			else if (created.is_valid())
 			{
-				const std::ios_base::fmtflags f(result.flags());
-				result << std::setfill('0') << std::setw(4) << created.year();
-				result.flags(f);
+				result += std::format("{:04}", created.year());
 			}
 			else
 			{
-				result << tt.unknown.sv();
+				result += tt.unknown.sv();
 			}
 		}
 		else if (token == "month" || token == "created.month")
 		{
 			if (created.is_valid())
 			{
-				const std::ios_base::fmtflags f(result.flags());
-				result << std::setfill('0') << std::setw(2) << created.month();
-				result.flags(f);
+				result += std::format("{:02}", created.month());
 			}
 			else
 			{
-				result << tt.unknown.sv();
+				result += tt.unknown.sv();
 			}
 		}
 		else if (token == "month.text")
 		{
 			if (created.is_valid())
 			{
-				result << month(created.month(), true);
+				result += month(created.month(), true);
 			}
 			else
 			{
-				result << tt.unknown.sv();
+				result += tt.unknown.sv();
 			}
 		}
 		else if (token == "month.short")
 		{
 			if (created.is_valid())
 			{
-				result << core::short_month(created.month(), true);
+				result += core::short_month(created.month(), true);
 			}
 			else
 			{
-				result << tt.unknown.sv();
+				result += tt.unknown.sv();
 			}
 		}
 		else if (token == "day" || token == "created.day")
 		{
 			if (created.is_valid())
 			{
-				const std::ios_base::fmtflags f(result.flags());
-				result << std::setfill('0') << std::setw(2) << created.day();
-				result.flags(f);
+				result += std::format("{:02}", created.day());
 			}
 			else
 			{
-				result << tt.unknown.sv();
+				result += tt.unknown.sv();
 			}
 		}
 		else if (md)
 		{
 			if (token == "artist")
-				result << text_or_default(md->album_artist.is_empty() ? md->artist.sv() : md->album_artist.sv(),
+				result += text_or_default(md->album_artist.is_empty() ? md->artist.sv() : md->album_artist.sv(),
 				                          tt.unknown);
-			else if (token == "album") result << text_or_default(md->album, tt.unknown);
-			else if (token == "show") result << text_or_default(md->show, tt.unknown);
+			else if (token == "album") result += text_or_default(md->album, tt.unknown);
+			else if (token == "show") result += text_or_default(md->show, tt.unknown);
 			// Two digits, as release names and media servers write them: S01E05, and E00 for a special.
 			else if (token == "season")
 			{
 				if (md->season != 0 || !prop::is_null(md->episode) || md->is_special)
-					result << std::format("{:02}", md->season);
-				else result << tt.unknown.sv();
+					result += std::format("{:02}", md->season);
+				else result += tt.unknown.sv();
 			}
 			else if (token == "episode")
 			{
-				if (!prop::is_null(md->episode)) result << std::format("{:02}", md->episode.x);
-				else if (md->is_special) result << "00";
-				else result << tt.unknown.sv();
+				if (!prop::is_null(md->episode)) result += std::format("{:02}", md->episode.x);
+				else if (md->is_special) result += "00";
+				else result += tt.unknown.sv();
 			}
-			else if (token == "country") result << text_or_default(md->location_country, tt.unknown);
+			else if (token == "country") result += text_or_default(md->location_country, tt.unknown);
 			// The stars given, and the tags in order, as a file name can carry them (#17).
 			else if (token == "rating")
 			{
-				if (md->rating > 0) result << md->rating;
-				else result << tt.unknown.sv();
+				if (md->rating > 0) result += core::to_string(md->rating);
+				else result += tt.unknown.sv();
 			}
 			else if (token == "tags")
 			{
 				const tag_set tags(md->tags.sv());
-				if (tags.is_empty()) result << tt.unknown.sv();
-				else result << tags.to_string(", ", false);
+				if (tags.is_empty()) result += tt.unknown.sv();
+				else result += tags.to_string(", ", false);
 			}
 			else
 			{
-				result << text_or_default(md->format(token), tt.unknown);
+				result += text_or_default(md->format(token), tt.unknown);
 			}
 		}
 		else
 		{
-			result << tt.unknown.sv();
+			result += tt.unknown.sv();
 		}
 	};
 

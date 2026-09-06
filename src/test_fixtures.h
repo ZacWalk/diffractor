@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -9,6 +9,7 @@
 // used across every test file. The taxonomy is documented in docs/testing.md.
 
 #pragma once
+#include <fstream>
 
 #include "model.h"
 #include "model_db.h"
@@ -16,6 +17,7 @@
 #include "model_locations.h"
 #include "files.h"
 #include "test.h"
+#include "libdesktop/platform/test_support.h"
 #include "av_player.h"
 #include "ui_controls.h"
 #include "app_command_line.h"
@@ -120,7 +122,7 @@ public:
 
 	void invalidate_view(const view_invalid /*invalid*/) override {}
 
-	void track_menu(const ui::frame_ptr& /*parent*/, const recti /*bounds*/,
+	void track_menu(ui::frame& /*parent*/, const recti /*bounds*/,
 	                const std::vector<ui::command_ptr>& /*commands*/) override
 	{
 	}
@@ -136,15 +138,17 @@ location_cache& test_locations();
 class flex_test_measure_context final : public render::measure_context
 {
 public:
+	flex_test_measure_context() { bind_measure(*this); }
+
 	sizei measure_text(std::string_view /*text*/, render::font_face /*font*/, render::text_style /*style*/, int /*cx*/,
-	                   int /*cy*/ = 0) override
+	                   int /*cy*/ = 0)
 	{
 		return {};
 	}
 
-	int text_line_height(render::font_face /*font*/) override { return 0; }
+	int text_line_height(render::font_face /*font*/) { return 0; }
 
-	render::text_layout_ptr create_text_layout(render::font_face /*font*/) override { return {}; }
+	render::text_layout_ptr create_text_layout(render::font_face /*font*/) { return {}; }
 };
 
 class flex_test_element final : public view_element
@@ -157,6 +161,47 @@ public:
 	sizei measure(render::measure_context& /*mc*/, const int width_limit) const override
 	{
 		return {std::min(_desired.cx, width_limit), _desired.cy};
+	}
+};
+
+// A host that has never been attached, or whose window has already been destroyed. Diffractor
+// 1.27.0 shipped a startup crash of exactly this shape: the sidebar borrowed the items view's
+// frame only when it was visible, but kept populating, counting and invalidating while hidden.
+class detached_test_host final : public view_host
+{
+public:
+	int controller_requests = 0;
+	int controller_changes = 0;
+	int invalidations = 0;
+	// What the pointer finds over the host, for a test of how the host reuses and replaces it. Nothing by default.
+	std::function<view_controller_ptr(ui::element_host& host, pointi loc, hit_test_context& ctx)> hit_test;
+	// What the host shows, for a test whose gestures act on it: a gesture that names the element it acts on stays only
+	// while the host shows that element. Nothing by default.
+	std::function<void(core::function_ref<void(view_element&, pointi)> visit)> shown;
+
+	// Destroyed in place, as a test makes it, it lets go of its gesture first.
+	~detached_test_host() override { reset_controller(); }
+
+	// The whole point: no window, ever.
+	ui::frame& frame() const override { return ui::no_frame(); }
+	ui::frame& owner() override { return ui::no_frame(); }
+
+	void on_window_layout(render::measure_context& /*mc*/, const sizei /*extent*/, bool /*is_minimized*/) override {}
+	void on_window_paint(render::draw_context& /*dc*/) override {}
+	void track_menu(const recti /*bounds*/, const std::vector<ui::command_ptr>& /*commands*/) override {}
+	void controller_changed() override { ++controller_changes; }
+	void invalidate_element(const view_element& /*e*/) override { ++invalidations; }
+	void invalidate_view(const view_invalid /*invalid*/) override { ++invalidations; }
+
+	view_controller_ptr controller_from_location(const pointi loc, hit_test_context& ctx) override
+	{
+		++controller_requests;
+		return hit_test ? hit_test(*this, loc, ctx) : nullptr;
+	}
+
+	void visit_elements(core::function_ref<void(view_element&, pointi)> visit) override
+	{
+		if (shown) shown(visit);
 	}
 };
 
@@ -285,151 +330,6 @@ public:
 	}
 };
 
-class temp_files
-{
-	mutable core::folder_path _folder;
-	core::file_paths _paths;
-	mutable int _folder_seq = 0;
-	mutable bool _owns_folder = false;
-
-	// Base folder for temp files. Overridable via the /test-temp:<path> command
-	// line option so round-trip tests can be run against a network drive.
-	static core::folder_path temp_base()
-	{
-		if (!command_line.test_temp_folder.empty())
-		{
-			return core::folder_path(command_line.test_temp_folder);
-		}
-
-		return platform::temp_folder();
-	}
-
-	// Resolved lazily so the /test-temp override (parsed after this global is
-	// constructed) is honoured on first use.
-	core::folder_path resolve_folder() const
-	{
-		if (_folder.is_empty())
-		{
-			const auto base = temp_base();
-			if (!platform::exists(base))
-			{
-				platform::create_folder(base);
-			}
-
-			for (auto attempt = 0; attempt < 100; ++attempt)
-			{
-				const auto candidate = base.combine(std::format("diffractor-{}-{}", core::now_ms(), attempt));
-				if (platform::exists(candidate)) continue;
-
-				const auto result = platform::create_folder(candidate);
-				if (result.success())
-				{
-					_folder = candidate;
-					_owns_folder = true;
-					break;
-				}
-			}
-
-			if (_folder.is_empty())
-			{
-				throw std::runtime_error("Failed to create an exclusive test temp folder");
-			}
-		}
-
-		return _folder;
-	}
-
-public:
-	temp_files() = default;
-
-	explicit temp_files(const core::folder_path existing_folder) : _folder(existing_folder) {}
-
-	~temp_files() { delete_temps(); }
-
-	temp_files(const temp_files& other) noexcept = delete;
-	temp_files(temp_files&& other) noexcept = delete;
-	temp_files& operator=(const temp_files& other) = delete;
-	temp_files& operator=(temp_files&& other) noexcept = delete;
-
-	std::vector<std::string> delete_temps()
-	{
-		std::vector<std::string> errors;
-		core::file_paths remaining_paths;
-
-		for (const auto& path : _paths)
-		{
-			if (!platform::exists(path)) continue;
-
-			const auto result = platform::delete_file(path);
-			if (result.failed() && platform::exists(path))
-			{
-				errors.emplace_back(result.format_error("delete temp file", path.str()));
-				remaining_paths.emplace_back(path);
-			}
-		}
-
-		_paths = std::move(remaining_paths);
-
-		if (_owns_folder && !_folder.is_empty() && platform::exists(_folder))
-		{
-			std::error_code ec;
-			std::filesystem::remove_all(platform::to_stream_path(_folder), ec);
-			if (ec)
-			{
-				errors.emplace_back(std::format("delete temp folder\n{}\n{}", _folder.text(), ec.message()));
-			}
-
-			if (!platform::exists(_folder))
-			{
-				_folder = {};
-				_owns_folder = false;
-				_folder_seq = 0;
-				_paths.clear();
-			}
-		}
-
-		return errors;
-	}
-
-	core::folder_path folder() const { return resolve_folder(); }
-
-	core::file_path next_path(const std::string_view ext = ".jpg")
-	{
-		const auto folder = resolve_folder();
-
-		auto result = platform::temp_file(ext, folder);
-		_paths.emplace_back(result);
-		return result;
-	}
-
-	// A private subfolder for tests that open a folder as a search scope. Such a test must not use
-	// folder(): that is shared by the whole run, so its cost and its result counts would depend on
-	// whatever files earlier tests happened to leave behind.
-	core::folder_path next_folder(const std::string_view name)
-	{
-		const auto result = resolve_folder().combine(std::format("{}-{}", name, ++_folder_seq));
-
-		if (!platform::exists(result))
-		{
-			platform::create_folder(result);
-		}
-
-		return result;
-	}
-
-	core::file_path next_path_in(const core::folder_path folder, const std::string_view ext = ".jpg")
-	{
-		if (!platform::exists(folder))
-		{
-			platform::create_folder(folder);
-		}
-
-		auto result = platform::temp_file(ext, folder);
-		_paths.emplace_back(result);
-		return result;
-	}
-};
-
 struct metadata_type
 {
 	static constexpr uint32_t EXIF = 1;
@@ -442,7 +342,7 @@ struct metadata_type
 // Shared mutable globals (defined in test_runner.cpp)
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-extern temp_files test_temps;
+extern platform::test::temp_files test_temps;
 extern std::atomic_int test_version;
 extern core::cancel_token test_token;
 
@@ -691,7 +591,7 @@ struct browsing_fixture
 {
 	null_state_strategy ss;
 	null_async_strategy as;
-	view_host_base_ptr view;
+	view_host_base* view = nullptr;
 	location_cache locations;
 	index_state index;
 	view_state state;

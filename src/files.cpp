@@ -48,10 +48,18 @@
 // files. Coordinates metadata extraction across different file types, with the art and the media
 // manager's .nfo kept beside music and films, and names each type's sidecars.
 
-df_assert_move_only(file_scan_result);
-df_assert_move_only(libfiles::metadata_blocks);
-df_assert_movable(metadata_kv_list);
-df_assert_movable(file_load_result);
+core_assert_move_only(file_scan_result);
+core_assert_move_only(libfiles::metadata_blocks);
+core_assert_movable(metadata_kv_list);
+core_assert_movable(file_load_result);
+
+// core::view_as<libfiles::image_view> casts pixel_format by numeric value across the decoupled library seam;
+// pin every shared discriminant at compile time.
+static_assert(std::to_underlying(core::pixel_format::bgrx8) == std::to_underlying(libfiles::pixel_format::bgrx8));
+static_assert(std::to_underlying(core::pixel_format::nv12) == std::to_underlying(libfiles::pixel_format::nv12));
+static_assert(std::to_underlying(core::pixel_format::bgra8) == std::to_underlying(libfiles::pixel_format::bgra8));
+static_assert(std::to_underlying(core::pixel_format::rgbx16) == std::to_underlying(libfiles::pixel_format::rgbx16));
+static_assert(std::to_underlying(core::pixel_format::rgba16) == std::to_underlying(libfiles::pixel_format::rgba16));
 
 std::string file_group::display_name(const bool is_plural) const
 {
@@ -82,10 +90,10 @@ bool file_tool::invoke(const core::file_path path) const
 {
 	if (exe_path.is_empty()) return false;
 
-	auto substitute = [&](std::ostringstream& result, const std::string_view token)
+	auto substitute = [&](std::string& result, const std::string_view token)
 	{
-		if (token == "item-path") result << core::quote_if_white_space(path.str());
-		else if (token == "exe-path") result << core::quote_if_white_space(exe_path.str());
+		if (token == "item-path") result += core::quote_if_white_space(path.str());
+		else if (token == "exe-path") result += core::quote_if_white_space(exe_path.str());
 	};
 
 	return platform::run(exe_path, replace_tokens(invoke_text, substitute));
@@ -698,6 +706,85 @@ namespace
 	}
 }
 
+namespace
+{
+	void parse_tool_folders(const rapidjson::Value& val, std::vector<core::folder_path>& tool_paths)
+	{
+		if (!val.IsArray()) return;
+		for (const auto& folder : val.GetArray())
+		{
+			if (folder.IsString()) tool_paths.emplace_back(core::folder_path(folder.GetString()));
+		}
+	}
+
+	void parse_tool_apps(const rapidjson::Value& val, std::vector<file_tool_ptr>& tools)
+	{
+		if (!val.IsArray()) return;
+		for (const auto& app : val.GetArray())
+		{
+			if (!app.IsObject()) continue;
+			auto tool = std::make_shared<file_tool>();
+			for (const auto& a : app.GetObject())
+			{
+				if (!a.value.IsString()) continue;
+				const auto* const key = a.name.GetString();
+				const auto* const str = a.value.GetString();
+				if (core::icmp(key, "exe") == 0) tool->exe = core::cache(str);
+				else if (core::icmp(key, "invoke") == 0) tool->invoke_text = core::cache(str);
+				else if (core::icmp(key, "text") == 0) tool->text = core::cache(str);
+				else if (core::icmp(key, "extensions") == 0) tool->extensions = core::cache(str);
+				else if (core::icmp(key, "group") == 0) tool->group = core::cache(str);
+			}
+			if (!tool->exe.is_empty() && !tool->invoke_text.is_empty()) tools.emplace_back(std::move(tool));
+		}
+	}
+
+	void parse_tool_maps(const rapidjson::Value& val, std::vector<file_map_link>& map_links)
+	{
+		if (!val.IsArray()) return;
+		for (const auto& map : val.GetArray())
+		{
+			if (!map.IsObject()) continue;
+			file_map_link link;
+			for (const auto& a : map.GetObject())
+			{
+				if (!a.value.IsString()) continue;
+				const auto* const key = a.name.GetString();
+				const auto* const str = a.value.GetString();
+				if (core::icmp(key, "text") == 0) link.text = core::cache(str);
+				else if (core::icmp(key, "url") == 0) link.url = core::cache(str);
+			}
+			if (!core::is_empty(link.text) && is_web_url(link.url.sv())) map_links.emplace_back(link);
+		}
+	}
+
+	void parse_tools_json(const core::blob& json, std::vector<core::folder_path>& tool_paths,
+	                      std::vector<file_tool_ptr>& tools, std::vector<file_map_link>& map_links)
+	{
+		if (json.empty()) return;
+		core::json::json_doc document;
+		document.Parse(std::bit_cast<const char*>(json.data()), json.size());
+		if (document.HasParseError())
+		{
+			core::log("scan_tools",
+			          std::format("diffractor-tools.json is not valid json (offset {})", document.GetErrorOffset()));
+			return;
+		}
+		if (!document.IsObject()) return;
+
+		const auto tools_member = document.FindMember("tools");
+		if (tools_member == document.MemberEnd() || !tools_member->value.IsObject()) return;
+
+		for (const auto& m : tools_member->value.GetObject())
+		{
+			const auto* const name = m.name.GetString();
+			if (core::icmp(name, "folders") == 0) parse_tool_folders(m.value, tool_paths);
+			else if (core::icmp(name, "apps") == 0) parse_tool_apps(m.value, tools);
+			else if (core::icmp(name, "maps") == 0) parse_tool_maps(m.value, map_links);
+		}
+	}
+}
+
 file_tools_result scan_tools()
 {
 	file_tools_result result;
@@ -707,106 +794,7 @@ file_tools_result scan_tools()
 	try
 	{
 		const auto json = platform::blob_from_file(platform::probe_data_file("diffractor-tools.json"));
-
-		if (!json.empty())
-		{
-			core::json::json_doc document;
-			document.Parse(std::bit_cast<const char*>(json.data()), json.size());
-
-			if (document.HasParseError())
-			{
-				core::log(__FUNCTION__, std::format("diffractor-tools.json is not valid json (offset {})",
-				                                    document.GetErrorOffset()));
-			}
-			else if (document.IsObject())
-			{
-				const auto tools_member = document.FindMember("tools");
-
-				if (tools_member != document.MemberEnd() && tools_member->value.IsObject())
-				{
-					for (const auto& m : tools_member->value.GetObject())
-					{
-						if (core::icmp(m.name.GetString(), "folders") == 0)
-						{
-							if (m.value.IsArray())
-							{
-								for (const auto& folder : m.value.GetArray())
-								{
-									if (folder.IsString())
-									{
-										tool_paths.emplace_back(core::folder_path(folder.GetString()));
-									}
-								}
-							}
-						}
-
-						if (core::icmp(m.name.GetString(), "apps") == 0)
-						{
-							if (m.value.IsArray())
-							{
-								for (const auto& app : m.value.GetArray())
-								{
-									if (app.IsObject())
-									{
-										auto tool = std::make_shared<file_tool>();
-
-										for (const auto& a : app.GetObject())
-										{
-											if (!a.value.IsString()) continue;
-
-											if (core::icmp(a.name.GetString(), "exe") == 0)
-												tool->exe = core::cache(a.value.GetString());
-											if (core::icmp(a.name.GetString(), "invoke") == 0)
-												tool->invoke_text = core::cache(a.value.GetString());
-											if (core::icmp(a.name.GetString(), "text") == 0)
-												tool->text = core::cache(a.value.GetString());
-											if (core::icmp(a.name.GetString(), "extensions") == 0)
-												tool->extensions = core::cache(a.value.GetString());
-											if (core::icmp(a.name.GetString(), "group") == 0)
-												tool->group = core::cache(a.value.GetString());
-										}
-
-										if (!tool->exe.is_empty() && !tool->invoke_text.is_empty())
-										{
-											tools.emplace_back(std::move(tool));
-										}
-									}
-								}
-							}
-						}
-
-						if (core::icmp(m.name.GetString(), "maps") == 0)
-						{
-							if (m.value.IsArray())
-							{
-								for (const auto& map : m.value.GetArray())
-								{
-									if (map.IsObject())
-									{
-										file_map_link link;
-
-										for (const auto& a : map.GetObject())
-										{
-											if (!a.value.IsString()) continue;
-
-											if (core::icmp(a.name.GetString(), "text") == 0)
-												link.text = core::cache(a.value.GetString());
-											if (core::icmp(a.name.GetString(), "url") == 0)
-												link.url = core::cache(a.value.GetString());
-										}
-
-										if (!core::is_empty(link.text) && is_web_url(link.url.sv()))
-										{
-											result.map_links.emplace_back(link);
-										}
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-		}
+		parse_tools_json(json, tool_paths, tools, result.map_links);
 	}
 	catch (std::exception& e)
 	{
@@ -2027,8 +2015,8 @@ void file_read_stream::load_buffer(const uint64_t pos, const size_t len)
 			// realloc returns null without freeing the original, so never assign
 			// the result directly - that would leak the existing buffer.
 			auto* const new_buffer = static_cast<uint8_t*>(_buffer == nullptr
-			                                                   ? _aligned_malloc(new_buffer_size, 16)
-			                                                   : _aligned_realloc(_buffer, new_buffer_size, 16));
+			                                                   ? core::aligned_alloc(new_buffer_size, 16)
+			                                                   : core::aligned_realloc(_buffer, new_buffer_size, 16));
 
 			if (!new_buffer)
 			{
@@ -2094,7 +2082,7 @@ void file_read_stream::close()
 
 	if (_buffer)
 	{
-		_aligned_free(_buffer);
+		core::aligned_free(_buffer);
 		_buffer = nullptr;
 		_buffer_size = 0;
 	}
@@ -2690,7 +2678,8 @@ file_load_result files::load(const core::file_path path, const bool can_load_pre
 									// into them.
 									if (is_valid(decoded) && intent != decode_intent::edit)
 									{
-										show_profile_as_srgb(std::span<const uint8_t>(file.data(), file.size()), *decoded);
+										show_profile_as_srgb(std::span<const uint8_t>(file.data(), file.size()),
+										                     *decoded);
 									}
 
 									result.s = std::move(decoded);

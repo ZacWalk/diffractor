@@ -301,7 +301,7 @@ struct command_accelerator
 std::vector<command_accelerator> default_keyboard_accelerators();
 inline platform::keyboard_accelerator_t close_view_shortcut()
 {
-	return {platform::keys::F4, platform::keyboard_accelerator_t::control};
+	return {platform::key::f4, platform::keyboard_accelerator_t::primary};
 }
 
 // Configured external tools accept one {item-path}; the Open menu therefore offers them only for a
@@ -321,8 +321,14 @@ void record_dropped_files(view_state& s, icon_index icon, std::string_view title
 std::vector<bool> folders_among(const std::vector<core::file_path>& paths);
 
 using destination_folder_enumerator = std::function<core::folder_paths(const core::folder_path&)>;
+// The user's own folders a destination is often one of, whether or not the collection holds them - home, Desktop,
+// Documents, Downloads, the media folders and the sync clients', with the folders in each - and what each weighs in
+// the ranking. Read on a worker.
+using destination_places_reader = std::function<df::folder_counts()>;
 
-// `dialog`, where given, is what a double-click on a folder answers.
-std::shared_ptr<ui::complete_strategy_t> make_destination_folder_auto_complete_for_test(
-	view_state& state, const std::shared_ptr<void>& picker_lifetime, std::shared_ptr<const core::folder_counts> folders,
-	destination_folder_enumerator enumerate_child_folders = {}, ui::dialog_frame_ptr dialog = {});
+// `dialog`, the id of a dialog's frame where given, is what a double-click on a folder answers; `read_places` gives
+// the user's own folders, none where it is not given.
+std::unique_ptr<ui::complete_strategy_t> make_destination_folder_auto_complete_for_test(
+	view_state& state, std::shared_ptr<const df::folder_counts> folders,
+	destination_folder_enumerator enumerate_child_folders = {}, ui::frame_id dialog = 0,
+	destination_places_reader read_places = {});

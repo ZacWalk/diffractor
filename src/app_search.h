@@ -22,6 +22,6 @@ namespace ui
 class view_state;
 
 // The address bar's completion strategy. The concrete type stays in app_search.cpp.
-std::shared_ptr<ui::complete_strategy_t> make_search_auto_complete(view_state& state,
+std::unique_ptr<ui::complete_strategy_t> make_search_auto_complete(view_state& state,
                                                                    std::function<void(std::string)> set_text,
                                                                    std::function<void()> repaint = {});

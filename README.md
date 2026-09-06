@@ -34,18 +34,16 @@ git clone https://github.com/ZacWalk/diffractor.git
 The build uses CMake and requires Visual Studio with the C++ workload, Ninja, Python 3 and PowerShell 7.4. CMake
 fetches the dependencies at the versions `cmake/dd-dependencies.json` pins, upstream [FFmpeg](https://github.com/FFmpeg/FFmpeg)
 among them.
-[dd](https://github.com/ZacWalk/dd), vendored as `dd.ps1`, finds Visual Studio, configures with the presets in
-`CMakePresets.json`, builds with Ninja in `build/<preset>` and puts the binary in `exe/`; `.\dd.ps1 doctor`
-reports what is missing.
+`dd.ps1` (Windows PowerShell 5.1 and 7+) and `./dd` (Linux/macOS POSIX `sh`) find the toolchain, configure with the
+presets in `CMakePresets.json`, build with Ninja in `build/<preset>` and put the binary in `exe/`.
 
 ```powershell
-.\dd.ps1 build debug                                     # Debug x64: exe\diffractor64-d.exe
-.\dd.ps1 build release                                   # Release x64: exe\diffractor64.exe
-.\dd.ps1 test                                            # both builds, their checks and a window smoke test
-.\dd.ps1 test --label headless                           # the same checks, no visible UI
-.\dd.ps1 test --label unit                               # the suite and the translation validator
-.\dd.ps1 run                                             # build Release, run it and wait for it to exit (dde's Run button)
-.\dd.ps1 commands                                        # Diffractor's own commands, listed
+.\dd.ps1 debug                                           # Debug x64: exe\diffractor64-d.exe
+.\dd.ps1 release                                         # Release x64: exe\diffractor64.exe
+.\dd.ps1 test                                            # both builds; includes the MCP session test
+.\dd.ps1 test-release -L unit                            # the full unit suite and translation validator
+.\dd.ps1 run                                             # build Release, run it and wait for it to exit
+.\dd.ps1 help                                            # list all build and packaging commands
 python tools/dd.py build --config Release --arch x86     # the 32-bit desktop binary
 python tools/dd.py build --winstore                      # the Store binary
 .\dd.ps1 linux                                           # build the Linux binary in WSL and run it
@@ -53,15 +51,13 @@ python tools/dd.py build --winstore                      # the Store binary
 .\dd.ps1 vs                                              # debug the Debug build in Visual Studio
 ```
 
-Diffractor's own commands - packaging and releasing (`desktop`, `store`, `deploy`, `release`), the Linux build,
-`vs`, `cpu`, the version bumps and the rest - are dd project commands that `tools/diffractor.ps1` carries out.
-`.\dd.ps1 help <command>` describes one and its options, given as `--name value`; dd asks before running one that
-changes files, and `--yes` answers for it. `pwsh -File tools/diffractor.ps1` lists them and
-`pwsh -File tools/diffractor.ps1 <command>` runs one. `tools/dd.py` builds the 32-bit, Store and Linux binaries;
+Diffractor's own commands - packaging and releasing (`desktop`, `store`, `deploy`, `publish`), the Linux build,
+`vs`, `cpu`, the version bumps and the rest - forward straight to `tools/diffractor.ps1` (`pwsh -File tools/diffractor.ps1`
+lists them). `tools/dd.py` builds the 32-bit, Store and Linux binaries;
 the x64 ones are dd's, packaging's included. Release packaging also requires NSIS, the Windows SDK and a
 code-signing certificate, and fetches the 7-Zip it packs with.
 
-[docs/testing.md](docs/testing.md) says what the tests check and how to run some of them;
+[docs/testing.md](docs/testing.md) explains the test presets, including why the default Debug gate omits the slow unit suite;
 [docs/design.md](docs/design.md) documents product behavior; [docs/implementation.md](docs/implementation.md) the
 architecture, linking the subject documents; and [AGENTS.md](AGENTS.md) contributor routing and repository rules.
 
@@ -80,7 +76,7 @@ folders: ticked on a first install, kept as it was by an update, and clearing it
 
 ### Icon artwork
 
-`python tools\generate_icon.py` makes the desktop and installer ICOs, logo PNGs and Linux artwork from the
+`python tools\generate_icon.py` makes the desktop and installer ICOs, logo PNGs, macOS `.icns` and Linux artwork from the
 interlocking square geometry of `tools\logo.html`, with a saturated palette; `--check` checks the committed bytes
 without writing, and `--output tmp\icon-128.png --size 128` makes another size.
 `python tools\generate_store_assets.py --output exe\Assets` makes the Store artwork from the same vectors, and also
@@ -97,8 +93,8 @@ fonts or Pillow.
 | `-no-indexing` | Leaves the collection unindexed |
 | `-profile:<folder>` | Keeps settings, the index and map tiles in that folder rather than your own |
 | `-collection:<folder>` | Makes one folder the whole collection; without `-profile`, its settings are kept in `<folder>-profile` |
-| `-mcp`, `-mcp-ui:`, `-mcp-allow:` | Serves Diffractor's tools to an AI agent on stdin and stdout: see [docs/agents.md](docs/agents.md) |
-| `-tool:<name> name=value ...` | Calls one of those tools once and prints its answer: see [docs/agents.md](docs/agents.md#10-a-single-call-from-the-command-line) |
+| `-mcp`, `-mcp-ui:`, `-mcp-allow:` | Serves Diffractor's tools to an AI agent on stdin and stdout: see [docs/mcp.md](docs/mcp.md) |
+| `-tool:<name> name=value ...` | Calls one of those tools once and prints its answer: see [docs/mcp.md](docs/mcp.md#10-a-single-call-from-the-command-line) |
 | `/test[:<filter>]`, `-test-temp:<folder>` | Runs the test suite, or the tests the filter names: see [docs/testing.md](docs/testing.md) |
 | `-validate-po` | Checks the translations under `exe/languages` |
 
@@ -113,7 +109,7 @@ without opening a window ([docs/movie.md](docs/movie.md#9-checking-and-rendering
 
 The `import_files` tool imports a folder - a camera's card, a phone's synced folder - as Import does, without a window,
 copying only what no import has taken before, so Task Scheduler can run it every night. It uses the profile's Import
-settings and exits with 1 when anything failed; [docs/agents.md](docs/agents.md#6-tasks) has the details:
+settings and exits with 1 when anything failed; [docs/mcp.md](docs/mcp.md#6-tasks) has the details:
 
 ```powershell
 $program = "$env:LOCALAPPDATA\Diffractor\diffractor64.exe"

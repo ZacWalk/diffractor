@@ -890,15 +890,6 @@ msgstr "Le dossier de destination « {} » ne peut pas être ouvert ou créé."
 msgid "Diffractor cannot be started. The main window could not be created."
 msgstr "Diffractor ne peut pas être démarré. La fenêtre principale n'a pas pu être créée."
 
-msgid "The destination is a writable CD-ROM, possibly unformatted."
-msgstr "La destination est un CD-ROM inscriptible, éventuellement non formaté."
-
-msgid "The destination is a read-only CD-ROM, possibly unformatted."
-msgstr "La destination est un CD-ROM en lecture seule, éventuellement non formaté."
-
-msgid "The destination is a read-only DVD, possibly unformatted."
-msgstr "La destination est un DVD en lecture seule, éventuellement non formaté."
-
 msgid "The source and destination have the same parent folder."
 msgstr "La source et la destination ont le même dossier parent."
 
@@ -973,15 +964,6 @@ msgstr "Échec de l'enregistrement de l'image."
 
 msgid "Scanner reported an error"
 msgstr "Le scanner a signalé une erreur"
-
-msgid "The source is a writable CD-ROM, possibly unformatted."
-msgstr "La source est un CD-ROM inscriptible, éventuellement non formaté."
-
-msgid "The source is a read-only CD-ROM, possibly unformatted."
-msgstr "La source est un CD-ROM en lecture seule, éventuellement non formaté."
-
-msgid "The source is a read-only DVD, possibly unformatted."
-msgstr "La source est un DVD en lecture seule, éventuellement non formaté."
 
 msgid "The source is a root directory, which cannot be moved or renamed."
 msgstr "La source est un répertoire racine qui ne peut être ni déplacé ni renommé."
@@ -3420,9 +3402,6 @@ msgstr[1] "{count} éléments sélectionnés ({size}) seront préparés pour la 
 msgid "Detect and straighten a photographed document"
 msgstr "Détecter et redresser un document photographié"
 
-msgid "Failed to Initialize Direct3d"
-msgstr "Échec de l'initialisation de Direct3D"
-
 msgid "Navigator"
 msgstr "Navigateur"
 
@@ -4994,3 +4973,13 @@ msgstr "Affiché sur l'autre écran"
 
 msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
 msgstr "Faites glisser le cadre pour déplacer ce qu'affiche l'autre écran. Zoomez-y avec la molette ou un double-clic."
+
+
+msgid "Failed to initialize graphics."
+msgstr "Échec de l'initialisation des graphismes."
+
+msgid "The destination or source is on read-only media."
+msgstr "La destination ou la source se trouve sur un support en lecture seule."
+
+msgid "cmd"
+msgstr "Cmd"

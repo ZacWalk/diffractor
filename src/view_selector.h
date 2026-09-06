@@ -14,7 +14,7 @@
 #include "ui_view.h"
 #include "libdesktop/ui/scroll_map.h"
 
-class selector_view final : public view_base, public std::enable_shared_from_this<selector_view>
+class selector_view final : public view_base
 {
 public:
 	using select_item_fn = std::function<void(const df::item_element_ptr&, platform::key_state)>;
@@ -66,7 +66,7 @@ private:
 	};
 
 	view_state& _state;
-	view_host_ptr _host;
+	ui::element_host& _host;
 	select_item_fn _select_item;
 	item_filter_fn _item_filter;
 	std::vector<selector_item> _items;
@@ -88,6 +88,8 @@ private:
 	// Where the focus was on screen when the strip's set last changed, so the next layout keeps it there however
 	// many items before it came or went: a strip that drops what a task has done with does not lose the item on.
 	std::optional<int> _focus_anchor;
+	// What a worker decodes for the strip reaches it only while it lives.
+	platform::ui_scope _scope;
 
 	void rebuild_items();
 	std::optional<int> focus_screen_left() const;
@@ -110,7 +112,7 @@ private:
 	const selector_item* key_entry() const;
 
 public:
-	selector_view(view_state& state, view_host_ptr host, select_item_fn select_item);
+	selector_view(view_state& state, ui::element_host& host, select_item_fn select_item);
 	void filter(item_filter_fn item_filter);
 	void reset_selection_anchor() { _selection_anchor.reset(); }
 	void selection_anchor(df::item_element_ptr item) { _selection_anchor = std::move(item); }
@@ -124,9 +126,9 @@ public:
 	void items_changed(bool path_changed) override;
 	void display_changed() override;
 	void layout(render::measure_context& mc, sizei extent) override;
-	void render(render::draw_context& dc, view_controller_ptr controller) override;
+	void render(render::draw_context& dc, view_controller* controller) override;
 	bool mouse_wheel(pointi loc, platform::wheel_notch notch) override;
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, hit_test_context& ctx) override;
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, hit_test_context& ctx) override;
 	void broadcast_event(const view_element_event& event) const override;
 
 	void make_visible(const df::item_element_ptr& item);
@@ -147,7 +149,7 @@ public:
 	// The keys of the strip while it has the keyboard: the arrows, Home and End move the item the keyboard is on,
 	// and Enter or Space picks it as a click does - with Ctrl to add it to or take it from the selection, with
 	// Shift to select up to it.
-	bool key_down(char32_t key, platform::key_state keys) override;
+	bool key_down(platform::key key, platform::key_state keys) override;
 
 	static rebuild_stats test_rebuild_reuse(size_t count);
 	static resource_stats test_resource_retirement(size_t count, sizei extent, int item_width, int scroll_x);

@@ -890,15 +890,6 @@ msgstr "대상 폴더 '{}'을(를) 열거나 생성할 수 없습니다."
 msgid "Diffractor cannot be started. The main window could not be created."
 msgstr "Diffractor를 시작할 수 없습니다. 메인창을 생성할 수 없습니다."
 
-msgid "The destination is a writable CD-ROM, possibly unformatted."
-msgstr "대상은 쓰기 가능한 CD-ROM이며 포맷되지 않았을 수 있습니다."
-
-msgid "The destination is a read-only CD-ROM, possibly unformatted."
-msgstr "대상은 읽기 전용 CD-ROM이며 포맷되지 않았을 수 있습니다."
-
-msgid "The destination is a read-only DVD, possibly unformatted."
-msgstr "대상은 읽기 전용 DVD이며 포맷되지 않았을 수 있습니다."
-
 msgid "The source and destination have the same parent folder."
 msgstr "원본과 대상의 상위 폴더가 동일합니다."
 
@@ -973,15 +964,6 @@ msgstr "이미지를 저장하지 못했습니다."
 
 msgid "Scanner reported an error"
 msgstr "스캐너에서 오류를 보고했습니다."
-
-msgid "The source is a writable CD-ROM, possibly unformatted."
-msgstr "소스는 쓰기 가능한 CD-ROM이며 포맷되지 않았을 수 있습니다."
-
-msgid "The source is a read-only CD-ROM, possibly unformatted."
-msgstr "소스는 읽기 전용 CD-ROM이며 포맷되지 않았을 수 있습니다."
-
-msgid "The source is a read-only DVD, possibly unformatted."
-msgstr "소스는 읽기 전용 DVD이며 포맷되지 않았을 수 있습니다."
 
 msgid "The source is a root directory, which cannot be moved or renamed."
 msgstr "소스는 이동하거나 이름을 바꿀 수 없는 루트 디렉터리입니다."
@@ -3418,9 +3400,6 @@ msgstr[1] "선택한 항목 {count}개({size})를 디스크 굽기용으로 준�
 msgid "Detect and straighten a photographed document"
 msgstr "촬영한 문서를 감지하고 똑바르게 보정"
 
-msgid "Failed to Initialize Direct3d"
-msgstr "Direct3D를 초기화하지 못했습니다"
-
 msgid "Navigator"
 msgstr "내비게이터"
 
@@ -4992,3 +4971,13 @@ msgstr "다른 화면에 표시됨"
 
 msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
 msgstr "프레임을 끌어 다른 화면에 표시되는 부분을 옮깁니다. 휠이나 두 번 클릭으로 그곳을 확대합니다."
+
+
+msgid "Failed to initialize graphics."
+msgstr "그래픽을 초기화하지 못했습니다."
+
+msgid "The destination or source is on read-only media."
+msgstr "대상 또는 원본이 읽기 전용 미디어에 있습니다."
+
+msgid "cmd"
+msgstr "Cmd"

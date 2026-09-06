@@ -1966,7 +1966,7 @@ static void should_refuse_an_over_budget_lossless_rotate()
 static void should_not_re_encode_a_rotate_refused_for_its_budget()
 {
 	const auto load_path = test_files_folder().combine_file("Lossless0.jpg");
-	const auto save_path = test_temps.next_path();
+	const auto save_path = test_temps.next_path(".jpg");
 	const auto source = platform::blob_from_file(load_path);
 
 	libfiles::jpeg_transformer transformer;
@@ -2030,7 +2030,7 @@ static void should_charge_a_progressive_jpeg_for_its_coefficients()
 
 static void should_rotate_lossless()
 {
-	const auto save_path = test_temps.next_path();
+	const auto save_path = test_temps.next_path(".jpg");
 	const auto load_path = test_files_folder().combine_file("Lossless0.jpg");
 
 	image_edits edits;
@@ -5375,10 +5375,8 @@ static void should_turn_exif_without_rewriting_it()
 		}
 
 		if (const auto it = is.find("exif.2.a002");
-		    it != is.end() &&
-		    (it->second.find("|Long x1,") != std::string::npos || it->second.find("|Short x1,") != std::string::npos))
-			assert_equal(true, it->second.find("|640|") != std::string::npos,
-			             std::format("{}: the turned width", name));
+		    it != is.end() && (it->second.contains("|Long x1,") || it->second.contains("|Short x1,")))
+			assert_equal(true, it->second.contains("|640|"), std::format("{}: the turned width", name));
 
 		if (was.contains("exif.2.927c")) ++with_maker_note;
 	}
@@ -6820,7 +6818,7 @@ static void should_show_an_animation_and_never_write_it_back_as_one_frame()
 	assert_equal(true, loaded.success && is_valid(loaded.to_surface()), "its first frame shows");
 
 	const auto turned = ff.update(path, path, {}, image_edits(8), {}, false, {});
-	assert_equal(true, turned.failed() && turned.error_message.find("animation") != std::string::npos,
+	assert_equal(true, turned.failed() && turned.error_message.contains("animation"),
 	             "a rewrite in place is refused, and says why");
 	const auto after = platform::blob_from_file(path);
 	assert_equal(true, std::ranges::equal(after, animated), "the file is as it was");
@@ -8097,9 +8095,7 @@ static void should_encode_as_diffractors_encoders_did()
 	{
 		record += what + ": " + outcome + "\n";
 		++outcomes;
-		if (outcome.find(" bytes ") != std::string::npos && !outcome.starts_with("threw") &&
-		    !outcome.starts_with("0 bytes"))
-			++encoded;
+		if (outcome.contains(" bytes ") && !outcome.starts_with("threw") && !outcome.starts_with("0 bytes")) ++encoded;
 	};
 
 	const auto camera_exif = encode_sweep::exif_segment(

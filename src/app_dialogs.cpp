@@ -10,6 +10,7 @@
 // the commands that open them; the settings themselves are the Options view's (view_options.cpp).
 
 #include "pch.h"
+#include <sstream>
 
 #include "model.h"
 #include "model_index.h"
@@ -31,7 +32,7 @@ static constexpr auto support_url = "https://github.com/ZacWalk/diffractor/issue
 static constexpr auto donate_url = "https://www.paypal.com/donate/?hosted_button_id=HX5NRS9JGKLRL";
 
 #ifndef DIFFRACTOR_PACKAGE_UPDATES
-void show_update_dialog(view_state& s, const ui::frame_ptr& parent)
+void show_update_dialog(view_state& s, ui::frame& parent)
 {
 	const auto title = tt.update_title;
 
@@ -41,17 +42,17 @@ void show_update_dialog(view_state& s, const ui::frame_ptr& parent)
 	pause_media pause(s);
 
 	// Phase 1: always check online for a newer version, showing a busy indicator.
-	controls.emplace_back(set_margin(std::make_shared<ui::title_control>(icon_index::lightbulb, title)));
-	controls.emplace_back(std::make_shared<ui::busy_control>(dlg->_frame, icon_index::lightbulb, tt.update_checking));
-	controls.emplace_back(std::make_shared<ui::close_control>(dlg->_frame, true, tt.button_close));
+	controls.emplace_back(set_margin(std::make_unique<ui::title_control>(icon_index::lightbulb, title)));
+	controls.emplace_back(std::make_unique<ui::busy_control>(dlg->frame(), icon_index::lightbulb, tt.update_checking));
+	controls.emplace_back(std::make_unique<ui::close_control>(dlg->frame(), true, tt.button_close));
 
 	auto found_version = std::make_shared<std::string>();
 	auto check_failed = std::make_shared<bool>(false);
-	// The tasks hold the dialog weakly: a dialog released last on the web thread would destroy its
-	// window there, and one closed early would linger until the request ended.
-	const std::weak_ptr weak_dlg = dlg;
+	// The tasks close the dialog only while it lives, back on the UI thread: it is this function's, and goes as the
+	// function returns, whatever the requests are still doing.
+	auto close_dialog = dlg->_scope.guard([&d = *dlg](const bool is_cancel) { d.close(is_cancel); });
 
-	s.queue_async(async_queue::web, [&s, weak_dlg, found_version, check_failed]
+	s.queue_async(async_queue::web, [&s, close_dialog, found_version, check_failed]
 	{
 		platform::web_request req;
 		req.path = "/ver";
@@ -75,15 +76,15 @@ void show_update_dialog(view_state& s, const ui::frame_ptr& parent)
 
 		const auto failed = version.empty();
 
-		s.queue_ui([weak_dlg, found_version, check_failed, version, failed]
+		s.queue_ui([close_dialog, found_version, check_failed, version, failed]() mutable
 		{
 			*found_version = version;
 			*check_failed = failed;
-			if (const auto d = weak_dlg.lock()) d->close(false);
+			close_dialog(false);
 		});
 	});
 
-	if (dlg->show_modal(controls) != ui::close_result::ok)
+	if (dlg->show_modal(std::move(controls)) != ui::close_result::ok)
 	{
 		return;
 	}
@@ -111,35 +112,35 @@ void show_update_dialog(view_state& s, const ui::frame_ptr& parent)
 	}
 
 	controls.clear();
-	controls.emplace_back(set_margin(std::make_shared<ui::title_control>(icon_index::lightbulb, title)));
-	controls.emplace_back(set_margin(std::make_shared<text_element>(
+	controls.emplace_back(set_margin(std::make_unique<ui::title_control>(icon_index::lightbulb, title)));
+	controls.emplace_back(set_margin(std::make_unique<text_element>(
 		str_format(tt.update_help_fmt.sv(), df::app_version(setting.available_version).to_string(), s_app_version))));
 
-	controls.emplace_back(std::make_shared<ui::button_control>(dlg->_frame, icon_index::import, tt.update_install_now,
-	                                                           tt.update_help, [f = dlg->_frame] { f->close(); }));
+	controls.emplace_back(std::make_unique<ui::button_control>(dlg->frame(), icon_index::import, tt.update_install_now,
+	                                                           tt.update_help, [&f = dlg->frame()] { f.close(); }));
 
-	controls.emplace_back(std::make_shared<ui::button_control>(dlg->_frame, icon_index::time, tt.update_not_now,
-	                                                           tt.update_not_now_help, [&s, f = dlg->_frame]
+	controls.emplace_back(std::make_unique<ui::button_control>(dlg->frame(), icon_index::time, tt.update_not_now,
+	                                                           tt.update_not_now_help, [&s, &f = dlg->frame()]
 	{
 		setting.min_show_update_day = core::utc_now().to_days() + 7;
 		s.invalidate_view(view_invalid::view_layout | view_invalid::app_layout);
-		f->close(true);
+		f.close(true);
 	}));
 
-	controls.emplace_back(std::make_shared<ui::button_control>(dlg->_frame, icon_index::question, tt.update_more_info,
-	                                                           tt.update_more_info_help, [f = dlg->_frame]
+	controls.emplace_back(std::make_unique<ui::button_control>(dlg->frame(), icon_index::question, tt.update_more_info,
+	                                                           tt.update_more_info_help, [&f = dlg->frame()]
 	{
 		platform::open("https://www.diffractor.com/blog");
-		f->close(true);
+		f.close(true);
 	}));
 
-	if (dlg->show_modal(controls) == ui::close_result::ok)
+	if (dlg->show_modal(std::move(controls)) == ui::close_result::ok)
 	{
 		controls.clear();
-		controls.emplace_back(set_margin(std::make_shared<ui::title_control>(icon_index::import, title)));
+		controls.emplace_back(set_margin(std::make_unique<ui::title_control>(icon_index::import, title)));
 		controls.emplace_back(
-			std::make_shared<ui::busy_control>(dlg->_frame, icon_index::lightbulb, tt.update_please_wait));
-		controls.emplace_back(std::make_shared<ui::close_control>(dlg->_frame, true, tt.button_close));
+			std::make_unique<ui::busy_control>(dlg->frame(), icon_index::lightbulb, tt.update_please_wait));
+		controls.emplace_back(std::make_unique<ui::close_control>(dlg->frame(), true, tt.button_close));
 
 		struct download_state
 		{
@@ -151,30 +152,34 @@ void show_update_dialog(view_state& s, const ui::frame_ptr& parent)
 		};
 
 		auto state = std::make_shared<download_state>();
-		auto download_complete = [&s, weak_dlg, state](const core::file_path download_path)
+		auto download_complete = [&s, close_dialog, state](const core::file_path download_path)
 		{
-			s.queue_ui([weak_dlg, state, download_path]
+			s.queue_ui([close_dialog, state, download_path]() mutable
 			{
 				if (state->active)
 				{
 					state->completed = true;
 					state->path = download_path;
-					if (const auto d = weak_dlg.lock()) d->close(state->path.is_empty());
+					close_dialog(state->path.is_empty());
 				}
 			});
 		};
 
-		s.queue_async(async_queue::web, [download_complete]
-		{ platform::download_and_verify("diffractor.com"sv, "diffractor-setup.exe"sv, download_complete); });
+		constexpr std::string_view expected_signer = "Zachariah Walker";
 
-		if (dlg->show_modal(controls) == ui::close_result::ok)
+		s.queue_async(async_queue::web, [download_complete, expected_signer] {
+			platform::download_and_verify("diffractor.com"sv, "diffractor-setup.exe"sv, expected_signer,
+			                              download_complete);
+		});
+
+		if (dlg->show_modal(std::move(controls)) == ui::close_result::ok)
 		{
 			state->active = false;
 
 			// Launch the downloaded installer. It is interactive and will close any
 			// running instance of Diffractor before installing over the current folder.
 			const auto module_folder = known_path(platform::known_folder::running_app_folder);
-			const auto install_result = platform::install(state->path, module_folder, false, false);
+			const auto install_result = platform::install(state->path, module_folder, expected_signer, false, false);
 
 			if (install_result.failed())
 			{
@@ -252,37 +257,37 @@ static std::vector<keyboard_ref_section> build_keyboard_reference(const commands
 	keyboard_ref_section basics;
 	basics.title = tt.keyboard_basics_title;
 	basics.rows.emplace_back(platform::format_keyboard_accelerator(
-								 {platform::keyboard_accelerator_t{platform::keys::RETURN}}),
+								 {platform::keyboard_accelerator_t{platform::key::enter}}),
 	                         std::string(tt.keyboard_enter_desc.sv()));
 	basics.rows.emplace_back(platform::format_keyboard_accelerator(
-								 {platform::keyboard_accelerator_t{platform::keys::SPACE}}),
+								 {platform::keyboard_accelerator_t{platform::key::space}}),
 	                         std::string(tt.keyboard_space_desc.sv()));
 	basics.rows.emplace_back(platform::format_keyboard_accelerator(
-								 {platform::keyboard_accelerator_t{platform::keys::ESCAPE}}),
+								 {platform::keyboard_accelerator_t{platform::key::escape}}),
 	                         std::string(tt.keyboard_escape_desc.sv()));
 	basics.rows.emplace_back(platform::format_keyboard_accelerator({close_view_shortcut()}),
 	                         std::string(tt.keyboard_close_desc.sv()));
 	basics.rows.emplace_back(platform::format_keyboard_accelerator(
-								 {platform::keyboard_accelerator_t{platform::keys::LEFT},
-	                              platform::keyboard_accelerator_t{platform::keys::RIGHT}}),
+								 {platform::keyboard_accelerator_t{platform::key::left},
+	                              platform::keyboard_accelerator_t{platform::key::right}}),
 	                         std::string(tt.keyboard_left_right_desc.sv()));
 	basics.rows.emplace_back(platform::format_keyboard_accelerator(
-								 {platform::keyboard_accelerator_t{platform::keys::UP},
-	                              platform::keyboard_accelerator_t{platform::keys::DOWN}}),
+								 {platform::keyboard_accelerator_t{platform::key::up},
+	                              platform::keyboard_accelerator_t{platform::key::down}}),
 	                         std::string(tt.keyboard_up_down_desc.sv()));
 	basics.rows.emplace_back(platform::format_keyboard_accelerator(
-								 {platform::keyboard_accelerator_t{platform::keys::HOME},
-	                              platform::keyboard_accelerator_t{platform::keys::END}}),
+								 {platform::keyboard_accelerator_t{platform::key::home},
+	                              platform::keyboard_accelerator_t{platform::key::end}}),
 	                         std::string(tt.keyboard_home_end_desc.sv()));
 	basics.rows.emplace_back(platform::format_keyboard_accelerator(
-								 {platform::keyboard_accelerator_t{platform::keys::OEM_PLUS},
-	                              platform::keyboard_accelerator_t{platform::keys::OEM_MINUS}}),
+								 {platform::keyboard_accelerator_t{platform::key::equal},
+	                              platform::keyboard_accelerator_t{platform::key::minus}}),
 	                         std::string(tt.keyboard_zoom_keys_desc.sv()));
 	basics.rows.emplace_back(platform::format_keyboard_accelerator(
-								 {platform::keyboard_accelerator_t{platform::keys::LEFT,
-	                                                               platform::keyboard_accelerator_t::control},
-	                              platform::keyboard_accelerator_t{platform::keys::RIGHT,
-	                                                               platform::keyboard_accelerator_t::control}}),
+								 {platform::keyboard_accelerator_t{platform::key::left,
+	                                                               platform::keyboard_accelerator_t::primary},
+	                              platform::keyboard_accelerator_t{platform::key::right,
+	                                                               platform::keyboard_accelerator_t::primary}}),
 	                         std::string(tt.keyboard_ctrl_left_right_desc.sv()));
 	sections.emplace_back(std::move(basics));
 
@@ -332,26 +337,26 @@ static std::string format_keyboard_reference(const std::vector<keyboard_ref_sect
 	return result;
 }
 
-void show_keyboard_reference(view_state& s, const ui::frame_ptr& parent, const commands_map& commands,
+void show_keyboard_reference(view_state& s, ui::frame& parent, const commands_map& commands,
                              const command_groups& groups)
 {
 	const auto dlg = make_dlg(parent);
 	const auto sections = build_keyboard_reference(commands, groups);
 
 	std::vector<view_element_ptr> controls;
-	controls.emplace_back(set_margin(std::make_shared<ui::title_control>(icon_index::keyboard, tt.keyboard_ref_title)));
-	controls.emplace_back(set_margin(std::make_shared<divider_element>()));
+	controls.emplace_back(set_margin(std::make_unique<ui::title_control>(icon_index::keyboard, tt.keyboard_ref_title)));
+	controls.emplace_back(set_margin(std::make_unique<divider_element>()));
 
 	for (const auto& section : sections)
 	{
 		// Shaded heading over indented rows, matching the grouping used for verbose metadata.
-		auto heading = std::make_shared<group_title_control>(section.title);
+		auto heading = std::make_unique<group_title_control>(section.title);
 		heading->padding(8);
 		heading->margin(4, 8);
 		heading->set_style_bit(view_element_style::background, true);
 		controls.emplace_back(std::move(heading));
 
-		const auto table = std::make_shared<ui::table_element>(flex_item::grow);
+		auto table = std::make_unique<ui::table_element>(flex_item::grow);
 		table->no_shrink_col[0] = true;
 
 		for (const auto& row : section.rows)
@@ -359,24 +364,27 @@ void show_keyboard_reference(view_state& s, const ui::frame_ptr& parent, const c
 			table->add(icon_index::bullet, row.keys, row.description);
 		}
 
-		controls.emplace_back(set_margin(table, 16, 4));
+		controls.emplace_back(set_margin(std::move(table), 16, 4));
 	}
 
-	controls.emplace_back(std::make_shared<divider_element>());
-	const auto copy_button = ui::push_button(tt.copy_to_clipboard, [&sections]
-	{ platform::set_clipboard(format_keyboard_reference(sections)); });
-	const auto close_button = ui::push_button(tt.button_close, [h = dlg->_frame] { h->close(false); },
-	                                          ui::button_role::primary);
-	controls.emplace_back(std::make_shared<ui::button_row>(std::vector<ui::control_ptr>{copy_button, close_button}));
+	controls.emplace_back(std::make_unique<divider_element>());
+	auto copy_button = ui::push_button(tt.copy_to_clipboard,
+	                                   [&sections] { platform::set_clipboard(format_keyboard_reference(sections)); });
+	auto close_button = ui::push_button(tt.button_close, [&h = dlg->frame()] { h.close(false); },
+	                                    ui::button_role::primary);
+	std::vector<ui::control_ptr> buttons;
+	buttons.emplace_back(std::move(copy_button));
+	buttons.emplace_back(std::move(close_button));
+	controls.emplace_back(std::make_unique<ui::button_row>(std::move(buttons)));
 
 	pause_media pause(s);
 	// Title above and actions below stay put; only the key list scrolls.
 	dlg->_pinned_header = 2;
 	dlg->_pinned_footer = 2;
-	dlg->show_modal(controls, {88}, {88});
+	dlg->show_modal(std::move(controls), {88}, {88});
 }
 
-void send_info(const view_state& s, const ui::frame_ptr& parent)
+void send_info(const view_state& s, ui::frame& parent)
 {
 	const auto title = tt.support;
 	const auto dlg = make_dlg(parent);
@@ -391,7 +399,8 @@ void send_info(const view_state& s, const ui::frame_ptr& parent)
 		message << i.first << " " << i.second << '\n';
 	}
 
-	const auto results = std::make_shared<command_status>(s._async, dlg, icon_index::support, title, 1);
+	command_status status(s._async, *dlg, icon_index::support, title, 1);
+	const auto results = status.results();
 
 	s.queue_async(async_queue::web, [results, info = message.str()]
 	{
@@ -462,45 +471,45 @@ void send_info(const view_state& s, const ui::frame_ptr& parent)
 	results->wait_for_complete();
 }
 
-void about_invoke(view_state& s, const ui::frame_ptr& parent, commands_map& commands, const command_groups& groups)
+void about_invoke(view_state& s, ui::frame& parent, commands_map& commands, const command_groups& groups)
 {
 	const auto dlg = make_dlg(parent);
-	auto dlg_parent = dlg->_frame;
+	auto& dlg_parent = dlg->frame();
 
 	std::vector<view_element_ptr> controls;
 	controls.emplace_back(create_app_logo_element(s, render::font_face::mega, false, false, 1.6, flex_item::center));
-	controls.emplace_back(std::make_shared<text_element>(df::format_version(false), render::font_face::dialog,
+	controls.emplace_back(std::make_unique<text_element>(df::format_version(false), render::font_face::dialog,
 	                                                     render::text_style::single_line_center, flex_item::center));
-	controls.emplace_back(std::make_shared<divider_element>());
+	controls.emplace_back(std::make_unique<divider_element>());
 
-	auto cols = std::make_shared<ui::col_control>();
+	auto cols = std::make_unique<ui::col_control>();
 
-	const auto learn = std::make_shared<ui::group_control>();
-	learn->add(std::make_shared<ui::title_control>(icon_index::question, tt.documentation));
-	learn->add(std::make_shared<text_element>(tt.about_info));
-	learn->add(std::make_shared<link_element>(tt.learn_more_diffractor_com, [] { platform::open(docs_url); }));
-	learn->add(std::make_shared<link_element>(tt.releases, [] { platform::open(releases_url); }));
-	learn->add(std::make_shared<ui::title_control>(icon_index::keyboard, tt.keyboard));
-	learn->add(std::make_shared<link_element>(tt.list_of_accelerators, [&s, dlg_parent, &c = commands, &g = groups]
+	auto learn = std::make_unique<ui::group_control>();
+	learn->add(std::make_unique<ui::title_control>(icon_index::question, tt.documentation));
+	learn->add(std::make_unique<text_element>(tt.about_info));
+	learn->add(std::make_unique<link_element>(tt.learn_more_diffractor_com, [] { platform::open(docs_url); }));
+	learn->add(std::make_unique<link_element>(tt.releases, [] { platform::open(releases_url); }));
+	learn->add(std::make_unique<ui::title_control>(icon_index::keyboard, tt.keyboard));
+	learn->add(std::make_unique<link_element>(tt.list_of_accelerators, [&s, &dlg_parent, &c = commands, &g = groups]
 	{ show_keyboard_reference(s, dlg_parent, c, g); }));
 
-	const auto support = std::make_shared<ui::group_control>();
-	support->add(std::make_shared<ui::title_control>(icon_index::buy, tt.donate));
-	support->add(std::make_shared<text_element>(tt.donate_help));
-	support->add(std::make_shared<link_element>(tt.donate_link, [] { platform::open(donate_url); }));
-	support->add(std::make_shared<ui::title_control>(icon_index::support, tt.support));
-	support->add(std::make_shared<link_element>(tt.help_more_info, [] { platform::open(support_url); }));
-	const auto send = ui::push_button(tt.help_send_info, [&s, dlg_parent] { send_info(s, dlg_parent); });
-	support->add(send);
+	auto support = std::make_unique<ui::group_control>();
+	support->add(std::make_unique<ui::title_control>(icon_index::buy, tt.donate));
+	support->add(std::make_unique<text_element>(tt.donate_help));
+	support->add(std::make_unique<link_element>(tt.donate_link, [] { platform::open(donate_url); }));
+	support->add(std::make_unique<ui::title_control>(icon_index::support, tt.support));
+	support->add(std::make_unique<link_element>(tt.help_more_info, [] { platform::open(support_url); }));
+	auto send = ui::push_button(tt.help_send_info, [&s, &dlg_parent] { send_info(s, dlg_parent); });
+	support->add(std::move(send));
 
-	cols->add(set_margin(learn, 8, 8));
-	cols->add(set_margin(support, 8, 8));
-	controls.emplace_back(cols);
-	controls.emplace_back(std::make_shared<divider_element>());
-	controls.emplace_back(std::make_shared<ui::close_control>(dlg->_frame));
+	cols->add(set_margin(std::move(learn), 8, 8));
+	cols->add(set_margin(std::move(support), 8, 8));
+	controls.emplace_back(std::move(cols));
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::make_unique<ui::close_control>(dlg->frame()));
 
 	pause_media pause(s);
-	dlg->show_modal(controls, {55});
+	dlg->show_modal(std::move(controls), {55});
 };
 
 std::string format_index_text(const view_state& s)
@@ -513,7 +522,7 @@ std::string format_index_text(const view_state& s)
 	return text;
 }
 
-class path_text_element final : public std::enable_shared_from_this<path_text_element>, public view_element
+class path_text_element final : public view_element
 {
 	std::string _text;
 	core::file_path _path;
@@ -556,19 +565,19 @@ public:
 	void tooltip(view_hover_element& result, const pointi /*loc*/, const pointi element_offset) const override
 	{
 		result.elements->add(make_icon_element(icon_index::data, flex_item::no_break));
-		result.elements->add(std::make_shared<text_element>(_text, render::font_face::title,
+		result.elements->add(std::make_unique<text_element>(_text, render::font_face::title,
 		                                                    render::text_style::multiline, flex_item::line_break));
 		result.active_bounds = result.window_bounds = bounds.offset(element_offset);
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
 };
 
-void index_maintenance_invoke(const view_state& s, const ui::frame_ptr& parent)
+void index_maintenance_invoke(const view_state& s, ui::frame& parent)
 {
 	const auto dlg = make_dlg(parent);
 	const auto title = tt.index_maintenance_title;
@@ -584,15 +593,15 @@ void index_maintenance_invoke(const view_state& s, const ui::frame_ptr& parent)
 		bool complete = false;
 	};
 
-	// The dialog crosses to the database thread only as a lifetime token. Holding it there let a late
-	// answer close whatever the dialog showed next - the confirmation, read as approval - and let that
-	// thread drop the dialog's last reference.
-	const std::weak_ptr<dialog> weak_dlg = dlg;
+	// The answer closes the dialog only while it lives, back on the UI thread: a check abandoned with Escape leaves
+	// this function, and the dialog with it, so a late answer finds nothing to close - not the confirmation the dialog
+	// would show next, which it would read as approval.
+	auto close_dialog = dlg->_scope.guard([&d = *dlg] { d.close(false); });
 
 	const auto check_result = std::make_shared<database_result>();
 	// The busy window says which operation is running; "Processing..." said nothing.
 	dlg->show_status(icon_index::star, title);
-	s._async.queue_database([&s, weak_dlg, check_result](const database& db)
+	s._async.queue_database([&s, close_dialog, check_result](const database& db)
 	{
 		auto has_errors = false;
 		std::string error;
@@ -606,12 +615,12 @@ void index_maintenance_invoke(const view_state& s, const ui::frame_ptr& parent)
 			error = core::utf8_cast(e.what());
 		}
 
-		s.queue_ui([weak_dlg, check_result, has_errors, error = std::move(error)]
+		s.queue_ui([close_dialog, check_result, has_errors, error = std::move(error)]() mutable
 		{
 			check_result->has_errors = has_errors;
 			check_result->error = error;
 			check_result->complete = true;
-			if (const auto d = weak_dlg.lock()) d->close(false);
+			close_dialog();
 		});
 	});
 	dlg->wait_for_close();
@@ -626,27 +635,26 @@ void index_maintenance_invoke(const view_state& s, const ui::frame_ptr& parent)
 		return;
 	}
 
-	std::vector<view_element_ptr> controls = {
-		set_margin(
-			std::make_shared<ui::title_control2>(dlg->_frame, icon_index::settings, title, tt.defragment_and_compact)),
-		std::make_shared<divider_element>(),
-		set_margin(std::make_shared<text_element>(format_index_text(s))),
-		set_margin(std::make_shared<path_text_element>(s.item_index.stats.database_path)),
-		set_margin(std::make_shared<text_element>(tt.index_maintenance_help)),
-		set_margin(std::make_shared<ui::check_control>(dlg->_frame, tt.reset_database, is_reset)),
-	};
+	std::vector<view_element_ptr> controls;
+	controls.emplace_back(set_margin(
+		std::make_unique<ui::title_control2>(dlg->frame(), icon_index::settings, title, tt.defragment_and_compact)));
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(set_margin(std::make_unique<text_element>(format_index_text(s))));
+	controls.emplace_back(set_margin(std::make_unique<path_text_element>(s.item_index.stats.database_path)));
+	controls.emplace_back(set_margin(std::make_unique<text_element>(tt.index_maintenance_help)));
+	controls.emplace_back(set_margin(std::make_unique<ui::check_control>(dlg->frame(), tt.reset_database, is_reset)));
 
 	if (check_result->has_errors)
 	{
 		controls.emplace_back(
-			set_margin(set_padding(std::make_shared<text_element>(tt.index_maintenance_reset_recommended,
+			set_margin(set_padding(std::make_unique<text_element>(tt.index_maintenance_reset_recommended,
 		                                                          render::text_style::multiline),
 		                           8, 8)));
 	}
-	controls.emplace_back(std::make_shared<divider_element>());
-	controls.emplace_back(std::make_shared<ui::ok_cancel_control>(dlg->_frame));
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::make_unique<ui::ok_cancel_control>(dlg->frame()));
 
-	if (dlg->show_modal(controls) == ui::close_result::ok)
+	if (dlg->show_modal(std::move(controls)) == ui::close_result::ok)
 	{
 		dlg->show_status(icon_index::star, is_reset ? tt.resetting : tt.defragmenting);
 		const auto maintenance_result = std::make_shared<database_result>();
@@ -704,10 +712,12 @@ static std::string share_sheet_title(const std::vector<core::file_path>& paths)
 
 // MAPI shows the mail client's own modal UI, so the draft is created on the UI thread despite
 // blocking it. The progress dialog stays up meanwhile, saying what it is waiting for.
-static void email_outgoing_files(view_state& s, const item_results_ptr& results,
-                                 const std::vector<core::file_path>& file_paths, const outgoing_options& outgoing)
+static void email_outgoing_files(view_state& s, command_status& status, const std::vector<core::file_path>& file_paths,
+                                 const outgoing_options& outgoing)
 {
-	s.queue_async(async_queue::work, [&s, results, file_paths, outgoing]
+	const auto results = status.results();
+	const auto total = static_cast<int64_t>(file_paths.size());
+	s.queue_async(async_queue::work, [&s, results, total, file_paths, outgoing]
 	{
 		const auto staging = outgoing_staging_folder();
 		const auto prepared = prepare_outgoing_files(file_paths, outgoing, staging, *results);
@@ -728,11 +738,11 @@ static void email_outgoing_files(view_state& s, const item_results_ptr& results,
 			attachments.emplace_back(path.name().str(), path);
 		}
 
-		results->message(tt.email_connecting_to_mapi);
+		results->message(tt.email_connecting_to_mapi, 0, total);
 
-		s.queue_ui([&s, attachments, results, staging, wrote_copies = outgoing.writes_copies()]
+		s.queue_ui([&s, attachments, results, total, staging, wrote_copies = outgoing.writes_copies()]
 		{
-			results->message(tt.email_sending);
+			results->message(tt.email_sending, 0, total);
 
 			// The second hop exists so the message above paints before MAPI blocks.
 			s.queue_ui([&s, attachments, results, staging, wrote_copies]
@@ -761,10 +771,10 @@ static void email_outgoing_files(view_state& s, const item_results_ptr& results,
 		});
 	});
 
-	results->wait_for_complete();
+	status.wait_for_complete();
 }
 
-void share_invoke(view_state& s, const ui::frame_ptr& parent, const view_host_base_ptr& view)
+void share_invoke(view_state& s, ui::frame& parent, view_host_base* view)
 {
 	// Where the system has no share sheet, the command makes an email draft instead.
 	const auto use_sheet = platform::can_share_files();
@@ -787,29 +797,30 @@ void share_invoke(view_state& s, const ui::frame_ptr& parent, const view_host_ba
 		for (;;)
 		{
 			std::vector<view_element_ptr> controls;
-			auto title_control = std::make_shared<ui::title_control2>(dlg->_frame, icon, title,
+			auto title_control = std::make_unique<ui::title_control2>(dlg->frame(), icon, title,
 			                                                          format_plural_text(use_sheet ? tt.share_info_fmt
 			                                                                                       : tt.email_info_fmt,
 			                                                                             items),
 			                                                          std::vector<core::const_surface_ptr>{},
 			                                                          items.size());
 			title_control->selection_async(items.thumbs(), items.size(), s._async);
-			controls.emplace_back(set_margin(title_control));
-			controls.emplace_back(std::make_shared<divider_element>());
+			controls.emplace_back(set_margin(std::move(title_control)));
+			controls.emplace_back(std::make_unique<divider_element>());
 			controls.emplace_back(
-				set_margin(std::make_shared<text_element>(use_sheet ? tt.share_small_help : tt.email_small_help)));
+				set_margin(std::make_unique<text_element>(use_sheet ? tt.share_small_help : tt.email_small_help)));
+			controls.emplace_back(std::make_unique<ui::check_control>(dlg->frame(),
+			                                                          use_sheet ? tt.share_zip : tt.email_zip,
+			                                                          choices.zip));
 			controls.emplace_back(
-				std::make_shared<ui::check_control>(dlg->_frame, use_sheet ? tt.share_zip : tt.email_zip, choices.zip));
-			controls.emplace_back(
-				std::make_shared<ui::check_control>(dlg->_frame, tt.email_convert_to_jpeg, choices.convert));
+				std::make_unique<ui::check_control>(dlg->frame(), tt.email_convert_to_jpeg, choices.convert));
 
-			auto limit = std::make_shared<ui::check_control>(dlg->_frame, tt.email_limit_dimensions, choices.limit);
-			limit->child(std::make_shared<ui::num_control>(dlg->_frame, std::string_view{}, choices.max_side));
-			controls.emplace_back(limit);
+			auto limit = std::make_unique<ui::check_control>(dlg->frame(), tt.email_limit_dimensions, choices.limit);
+			limit->child(std::make_unique<ui::num_control>(dlg->frame(), std::string_view{}, choices.max_side));
+			controls.emplace_back(std::move(limit));
 
 			if (!validation_error.empty())
 			{
-				auto warning = std::make_shared<text_element>(validation_error,
+				auto warning = std::make_unique<text_element>(validation_error,
 				                                              flex_item::stretch | view_element_style::important);
 				warning->margin = {10, 10};
 				warning->padding = {10, 10};
@@ -817,11 +828,11 @@ void share_invoke(view_state& s, const ui::frame_ptr& parent, const view_host_ba
 				controls.emplace_back(std::move(warning));
 			}
 
-			controls.emplace_back(std::make_shared<divider_element>());
+			controls.emplace_back(std::make_unique<divider_element>());
 			controls.emplace_back(
-				std::make_shared<ui::ok_cancel_control>(dlg->_frame, use_sheet ? tt.button_share : tt.button_send));
+				std::make_unique<ui::ok_cancel_control>(dlg->frame(), use_sheet ? tt.button_share : tt.button_send));
 
-			if (ui::close_result::ok != dlg->show_modal(controls)) return;
+			if (ui::close_result::ok != dlg->show_modal(std::move(controls))) return;
 
 			// A limit below one pixel would scale every photo to nothing. The dialog reopens with the
 			// choices intact rather than discarding them.
@@ -835,7 +846,6 @@ void share_invoke(view_state& s, const ui::frame_ptr& parent, const view_host_ba
 		}
 
 		saved_choices = choices;
-		record_feature_use(use_sheet ? features::share : features::email);
 
 		outgoing_options outgoing;
 		outgoing.zip = choices.zip;
@@ -846,10 +856,8 @@ void share_invoke(view_state& s, const ui::frame_ptr& parent, const view_host_ba
 
 		if (!use_sheet)
 		{
-			email_outgoing_files(s,
-			                     std::make_shared<command_status>(s._async, dlg, icon, title, file_paths.size(),
-			                                                      tt.email_preparing),
-			                     file_paths, outgoing);
+			command_status status(s._async, *dlg, icon, title, file_paths.size(), tt.email_preparing);
+			email_outgoing_files(s, status, file_paths, outgoing);
 			return;
 		}
 
@@ -857,8 +865,8 @@ void share_invoke(view_state& s, const ui::frame_ptr& parent, const view_host_ba
 
 		if (outgoing.writes_copies())
 		{
-			const auto results = std::make_shared<command_status>(s._async, dlg, icon, title, file_paths.size(),
-			                                                      tt.share_preparing);
+			command_status status(s._async, *dlg, icon, title, file_paths.size(), tt.share_preparing);
+			const auto results = status.results();
 
 			s.queue_async(async_queue::work, [results, file_paths, outgoing, prepared]
 			{

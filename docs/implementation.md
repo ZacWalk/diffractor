@@ -6,7 +6,7 @@ in the [ownership table](../AGENTS.md#information-ownership) own theirs. Source 
 
 ## System Shape
 
-Diffractor is a C++20 media organizer on libdesktop's platform, render and UI libraries. SQLite holds a
+Diffractor is a C++23 media organizer on libdesktop's platform, render and UI libraries. SQLite holds a
 rebuildable index and thumbnail cache; media files and sidecars stay authoritative. libfiles scans every
 file, reads and writes its metadata, and decodes and encodes most still formats. FFmpeg decodes audio,
 video and the stills libfiles is not built to decode here - GIF and TIFF among them - and copies a video's
@@ -43,12 +43,13 @@ history, playback and the active view; `app_frame` coordinates windows, commands
 invalidation. Items is the windowed browser; fullscreen reuses the persistent media renderer without
 replacing the logical browsing state.
 
-The window holds three frames and draws only the background between them: the title and status bars
-(`bar_frame`, on the CPU) and the view frame (`view_frame`, on the GPU where it can). The view frame
-composes the view, the task view's panel - whose controls are elements of its tree - and the selector
-strip into one surface, and a dialog's map widget shares its dialog's surface the same way: no native
-child window or device, but local input, focus and coordinates. Menus, tooltips and autocomplete lists
-are separate popup windows. Full screen and a zoomed picture give the view frame the whole window.
+The window composes three panes of its tree onto one surface - the title and status bars (`bar_frame`) and the
+view frame (`view_frame`) - on GPU where it can, on both Windows and Linux; `app_frame` owns them. The view frame
+draws the view the application names, the task view's panel - which the view owns, and whose controls are elements
+of its tree - and the selector strip, a pane of the view frame's own, into the same surface, and a dialog's map
+widget shares its dialog's surface the same way: no native child window or device, with local input, focus and
+coordinates. Menus, tooltips and autocomplete lists are separate popup windows. Full screen and
+a zoomed picture give the view frame the whole window.
 
 Each view declares what the title and status bars carry for it (`view_base::bars`). `app_frame` builds
 one set of toolbar controls per distinct declaration before the first layout, updates them with command
@@ -56,9 +57,13 @@ state, and lays out only the active view's, the status bar's trailing set first 
 its leading one. The status bar paints the status text and totals from in-memory state; the selection
 summary is Items' Open button's label. A view never creates, positions or updates a toolbar.
 
-Views, controls, hosts, controllers and `item_element` are UI-owned. A host may outlive its native window,
-so `view_host::frame()` answers `ui::no_frame()` when unattached. Visibility gates painting, not attachment
-or model updates.
+Views, controls, hosts, controllers and `item_element` are UI-owned, and ownership runs down the tree: `app_frame`
+owns its panes and then its views, which therefore go first; a view owns its panel; a gesture is its host's. Each
+refers up to what owns it by reference, reaches what it holds through it when needed, and keeps an id for what can
+go before it - a dialog's frame, the element the keyboard is on. A gesture acting on an element names it as its
+target, so its host lets it go before the element goes. A host may outlive its native window, so
+`view_host::frame()` answers `ui::no_frame()` when unattached. Visibility gates painting, not attachment or model
+updates.
 
 Rebuilt elements keep what the user made of them. The selection panel's file head keeps its text
 selection and document control (`ui_document`, over libdesktop's document panel); a table remade with the
@@ -87,9 +92,9 @@ recording is a side effect of testing, no region is tested but forgotten. The ho
 
 Tooltip anchors and hover regions start in the owning frame's client coordinates; the popup anchor is
 converted to screen coordinates through that frame exactly once, and the hover region stays
-client-relative. Native child-window bounds are parent-relative, not a desktop origin. A view host opens a
+client-relative. A pane's client pixels are its window's, moved by where the pane is in it. A view host opens a
 menu at its bounds converted through its frame's `client_to_screen`; a right-click, which arrives as a
-screen point, reaches the view by the view surface's screen origin.
+screen point, reaches the view by the view frame's screen origin.
 
 A bubble shows once the pointer has dwelt for its target's delay (`bubble_delay`), observed after input and queued UI
 work in monotonic milliseconds (libdesktop's `ui::pointer_dwell`). The dwell allows four logical pixels of jitter
@@ -120,13 +125,16 @@ UI execution is disjoint from file I/O, decoding, database access, indexing, has
 network work. `async_strategy` ([model.h](../src/model.h)) owns the named queues (`async_queue`) and the
 database, tile-database, location and media-preview queues, and gives a long-running loop a thread of its own
 (`start_thread`); `state_strategy` carries `view_state`'s notifications to the frame. Tests substitute null or
-deferred strategies. [app_workers.cpp](../src/app_workers.cpp) serves each queue with libdesktop's workers
-(`platform::start_worker`), several only on first use, and counts what each queue's work costs for the performance
-summary; the media player's read, decode and sound loops and the preview's are threads of their own
-(`platform::start_thread`).
+deferred strategies. [app_workers.cpp](../src/app_workers.cpp) serves each queue with libdesktop's pooled strands
+(`platform::start_strand`), keeping disk-bound and single-owner queues serialised (`max_concurrency = 1`) without
+reserving an idle OS thread per queue, and counts what each queue's work costs for the performance
+summary. The database and tile-database queues are the exception: each has a worker thread of its own
+(`platform::start_worker`), for the SQLite connections it alone uses
+([SQLite connection ownership](#sqlite-connection-ownership)). The media player's read, decode and sound loops and
+the preview's are threads of their own (`platform::start_thread`).
 
 Long work an agent starts - a Movie render, the duplicate report - runs on `agent`, a thread of its own, so
-the window's `work` queue never waits behind it ([agents](agents.md)); a running Commodore 64 is a thread of its
+the window's `work` queue never waits behind it ([mcp](mcp.md)); a running Commodore 64 is a thread of its
 own. Face search's scan reads pictures in order on `faces` and decodes, detects and embeds them on
 `faces_work` ([faces](faces.md#32-the-scan)); its overview of people and suggestions runs on
 `faces_overview`, so a pass never holds back the scan, and `faces_work` threads take pieces of a pass's
@@ -135,19 +143,21 @@ summary passes share one thread, `index_compute`; the search index is read on it
 
 Workers consume moved values or immutable snapshots and publish detached results through `queue_ui`.
 Publication checks lifetime and currency: path, scope, generation, request identity or content revision as
-appropriate. A `weak_ptr` crosses a queue only as an opaque lifetime token, not locked until execution is
-back on the UI queue, and a UI-owned object a worker might release last travels as a `ui_owned_ptr`, which
-hands the final reference back to the UI thread.
+appropriate. A UI object is reached from a queue only through a `platform::ui_scope` it owns - the callback
+wrapped in `_scope.guard(...)` does nothing once the object has gone - and a UI-owned object a worker might
+release last travels as a `ui_owned_ptr`, which hands the final reference back to the UI thread.
 
 No I/O, callback, sorting, decoding or unbounded allocation runs under an index lock. Stale work is
 cancelled or superseded, and completion releases every claim even when the result is discarded.
 
 ### SQLite Connection Ownership
 
-SQLite is built in multi-thread mode (`SQLITE_THREADSAFE=2`), so each connection has one owning queue. The
-index and the face database (`diffractor-people.db`, which the index's `database` opens) use the database
-queue; `map-tiles-cache.db` uses the tile-database queue. `database` and `tile_cache_db` assert their owning
-thread in Debug. A new connection requires its own documented execution owner. `import_history`, the import
+SQLite is built in multi-thread mode (`SQLITE_THREADSAFE=2`), its locking off, so each connection has one owning
+queue, served by a worker thread of its own that opens the connection as it starts, uses it and closes it as it
+stops. The index and the face database (`diffractor-people.db`, which the index's `database` opens first, and closes
+last, giving up writing it) use the database queue; `map-tiles-cache.db` uses the tile-database queue. `database`
+and `tile_cache_db` assert their owning thread in Debug, as they open, use and close a connection and its
+statements. A new connection requires its own documented execution owner. `import_history`, the import
 history alone on a connection of its own to the index's file, is opened, used and closed by the one thread
 that runs an import without the window: the `agent` queue in a session, the main thread in a `-tool:` call.
 
@@ -171,6 +181,9 @@ insufficient.
 - **Indexing progress** is an immutable snapshot the index worker publishes atomically, total and
   remaining read together; routing each paint through the index queue, or a UI callback per scanned file,
   would block Paint on Source work or flood invalidation.
+- **The index database's size** (`index_statistic::database_size`) is atomic: the database worker measures
+  the file as it opens and tidies it, and the UI shows it among the index's statistics. It is one value, whole
+  on its own, where handing each read to the database queue would keep a dialog waiting behind its writes.
 - **Scan admission** (`scan_io_gate`): the file and face scans share a gate for disk work that counts
   waiting file indexers as well as running ones, so face reads cannot keep the index waiting; a face read
   and its queued decode share one permit, since a decoder can fall back to reading the file
@@ -429,6 +442,32 @@ memory follows the playhead rather than the film; the UI thread only uploads and
 ([rendering](rendering.md#subtitles)). A seek drops an embedded stream's earlier events by generation; a
 sidecar's are kept. The choice of track belongs to the display, so a change of audio track keeps it.
 
+A phone or camera that a cable connects as a device rather than a drive - speaking MTP or PTP - is reached
+by the id `df::portable_devices` gives it ([platform_media_shell.h](../src/platform_media_shell.h)), never by
+a path; a mass-storage device, which is also a drive, is left to its path. `portable_device_files` walks only
+the folders named at the top of each of its storages, so listing a camera's `DCIM` does not walk the rest of
+a phone. `copy_from_portable_device` copies with the device opened once, to destinations that must not exist
+yet, stamping each with the device's times (which a device keeps in its own wall-clock time). A file the
+device will not give up, such as one kept only in the cloud, is reported and passed over; the copy stops only
+when cancelled or when what it writes cannot be written. Each call opens the device and lets it go, so any
+thread may ask. A device that will not open - a phone still locked or asking how to connect, or on Linux one
+the file manager holds or this account may not use - is listed anyway, with `unavailable` saying why in a
+sentence Import shows; it lists no files until it opens, and a copy from it fails with the same sentence.
+
+Windows reaches these devices through Windows Portable Devices
+([platform_win_portable_devices.cpp](../src/platform_win_portable_devices.cpp)). On Linux
+([platform_linux_mtp.cpp](../src/platform_linux_mtp.cpp)) a portable device is one libmtp detects, named by
+its friendly name, else its maker and model. Its id is `mtp:` with its USB vendor and product ids and its
+serial number or, where it has none, the place it is plugged in, so a phone keeps its id from one port to the
+next. libmtp shares neither a device between threads nor its interface between handles, so one call holds a
+device at a time: a second waits, giving up when its token cancels, while a listing never waits on a copy. A
+copy is written under a hidden name beside its destination, `.diffractor-stage-<pid>-<random>.tmp`, flushed,
+given the device's modified date and renamed into place only if nothing has taken the name; libmtp gives no
+creation date, so `created` is 0. The logic runs over the `mtp_backend` of
+[platform_linux_mtp_internal.h](../src/platform_linux_mtp_internal.h), which only
+[platform_linux_mtp_libmtp.cpp](../src/platform_linux_mtp_libmtp.cpp) implements with libmtp, so
+[its tests](../src/test_platform_linux_mtp.cpp) drive it through a fake device and no USB.
+
 ## Persistence And Network
 
 Settings use libdesktop's settings store. The index's SQLite data - properties, thumbnails, import
@@ -500,7 +539,7 @@ none and leaves the graphics crash guards alone. Crash report contents and symbo
   libdesktop's document views, table elements and shared column layout.
 - [app_mcp.cpp](../src/app_mcp.cpp), [app_mcp_tools.cpp](../src/app_mcp_tools.cpp),
   [app_mcp_ui.cpp](../src/app_mcp_ui.cpp) and [app_mcp_faces.cpp](../src/app_mcp_faces.cpp): what Diffractor tells
-  libdesktop's agent host, and its own tools, which [agents](agents.md) owns.
+  libdesktop's agent host, and its own tools, which [mcp](mcp.md) owns.
 - [util_crash_files_db.h](../src/util_crash_files_db.h): media crash-loop protection;
   [app_crash_report.cpp](../src/app_crash_report.cpp): the crash post, and the reports a crashed Linux run left;
   [app_settings.h](../src/app_settings.h) and [app_settings.cpp](../src/app_settings.cpp): when a start is

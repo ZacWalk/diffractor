@@ -256,7 +256,7 @@ import_batch_report run_import_batch(index_state& index, const import_batch_opti
 	                  report.source, import.dest_folder, import.dest_structure,
 	                  collision_policy_name(import.collision)));
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(report.source);
 	import_analysis_result analysis;
 	std::vector<core::folder_path> unlisted;
@@ -350,11 +350,11 @@ import_batch_report run_import_batch(index_state& index, const import_batch_opti
 	report.created = copied.created;
 	report.moved = copied.moved;
 
-	std::map<core::folder_path, size_t, core::path_iless> arrived;
+	std::map<core::folder_path, size_t, df::path_iless> arrived;
 	for (const auto& path : copied.created) ++arrived[path.folder()];
 	report.folders.assign(arrived.begin(), arrived.end());
 
-	core::unique_paths failed;
+	df::unique_paths failed;
 
 	for (const auto& [path, why] : copied.failures)
 	{
@@ -364,7 +364,7 @@ import_batch_report run_import_batch(index_state& index, const import_batch_opti
 	}
 
 	// What the copying stopped before, or a cancel kept it from, was not imported either.
-	const core::unique_paths done(copied.created.begin(), copied.created.end());
+	const df::unique_paths done(copied.created.begin(), copied.created.end());
 	const auto not_reached = !report.stopped.empty() ? report.stopped
 	                         : cancel.is_cancelled() ? "cancelled before it was imported"s
 	                                                 : "not imported"s;

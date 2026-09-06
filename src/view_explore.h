@@ -143,7 +143,7 @@ struct explore_target
 	bool operator==(const explore_target&) const = default;
 };
 
-class explore_view final : public view_base, public std::enable_shared_from_this<explore_view>
+class explore_view final : public view_base
 {
 public:
 	enum class pane : uint8_t
@@ -164,7 +164,7 @@ public:
 
 private:
 	view_state& _state;
-	view_host_ptr _host;
+	ui::element_host& _host;
 	sizei _extent;
 	double _scale_factor = 1.0;
 	std::string _title;
@@ -241,7 +241,7 @@ private:
 
 	// The timeline.
 	recti _timeline_bounds;
-	std::shared_ptr<class view_info_element> _timeline_info;
+	std::unique_ptr<class view_info_element> _timeline_info;
 	recti _timeline_content;
 	explore_timeline_layout _layout;
 	view_scroller _scroller;
@@ -408,9 +408,11 @@ private:
 	core::hash_map<core::file_path, thumbnail, core::ihash, core::ieq> _thumbnails;
 	// How many pictures off the timeline's window - its bubbles' among them - are held before they are let go.
 	static constexpr size_t max_spare_thumbnails = 64;
+	// What the workers build for the view, and its animations, reach it only while it lives.
+	platform::ui_scope _scope;
 
 public:
-	explore_view(view_state& state, view_host_ptr host);
+	explore_view(view_state& state, ui::element_host& host);
 
 	void open();
 	// Opens Explore at an item: its globe facing where the item was taken, close enough to see the place among its
@@ -462,10 +464,10 @@ public:
 	void deactivate() override;
 	void refresh() override;
 	void layout(render::measure_context& mc, sizei extent) override;
-	void render(render::draw_context& dc, view_controller_ptr controller) override;
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, hit_test_context& ctx) override;
+	void render(render::draw_context& dc, view_controller* controller) override;
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, hit_test_context& ctx) override;
 	bool mouse_wheel(pointi loc, platform::wheel_notch notch) override;
-	bool key_down(char32_t key, platform::key_state keys) override;
+	bool key_down(platform::key key, platform::key_state keys) override;
 	std::vector<keyboard_region> keyboard_regions() override;
 	recti keyboard_bounds() const override;
 	void broadcast_event(const view_element_event& event) const override;
@@ -550,7 +552,7 @@ private:
 	void open_target(const explore_target& target);
 	void open_search(const df::search_t& search);
 	void update_status();
-	bool calendar_key_down(char32_t key);
+	bool calendar_key_down(platform::key key);
 	void keyboard_to_calendar(uint32_t day);
 	void keyboard_to_timeline(uint32_t day);
 

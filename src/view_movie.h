@@ -21,6 +21,7 @@
 
 class movie_view;
 class movie_view_controls;
+class view_info_element;
 class movie_timeline_element;
 class movie_trim_control;
 class movie_song_control;
@@ -533,35 +534,34 @@ inline quadd upright_movie_destination(const recti target, const core::orientati
 	                                              : quadd(target).transform(to_simple_transform(orientation));
 }
 
+// The movie view's panel, which the view owns and keeps while it lives. Its controls are made with it and held in its
+// column while it lives, so what it keeps of them are references.
 class movie_view_controls final : public view_controls_host
 {
 public:
 	movie_view_state& _movie_state;
-	std::shared_ptr<movie_view> _view;
+	// The view that owns the panel.
+	movie_view& _view;
 
-	std::shared_ptr<class view_info_element> _info;
-	std::shared_ptr<ui::title_control> _movie_title;
-	std::shared_ptr<ui::check_control> _short_check;
-	std::shared_ptr<text_element> _output_text;
-	ui::button_ptr _shorts_button;
-	std::shared_ptr<ui::button_row> _shorts_buttons;
+	view_info_element& _info;
+	ui::title_control& _movie_title;
+	ui::check_control& _short_check;
+	text_element& _output_text;
+	ui::button_row& _shorts_buttons;
+	ui::button& _shorts_button;
 
-	std::shared_ptr<divider_element> _clip_divider;
-	std::shared_ptr<ui::title_control> _clip_title;
-	std::shared_ptr<text_element> _clip_text;
-	std::shared_ptr<movie_trim_control> _trim;
-	std::shared_ptr<movie_song_control> _song;
-	std::shared_ptr<ui::slider_row> _hold_slider;
-	std::shared_ptr<text_element> _text_label;
-	std::shared_ptr<ui::multi_line_edit_control> _text_edit;
-	std::shared_ptr<ui::check_control> _stabilize_check;
+	divider_element& _clip_divider;
+	ui::title_control& _clip_title;
+	text_element& _clip_text;
+	movie_trim_control& _trim;
+	movie_song_control& _song;
+	ui::slider_row& _hold_slider;
+	text_element& _text_label;
+	ui::multi_line_edit_control& _text_edit;
+	ui::check_control& _stabilize_check;
 
-	movie_view_controls(view_state& s, movie_view_state& ms) : view_controls_host(s), _movie_state(ms)
-	{
-		_scroller.scroll_child_controls = true;
-	}
+	movie_view_controls(view_state& s, ui::element_host& holder, movie_view_state& ms, movie_view& view);
 
-	void create_controls();
 	void layout_controls(render::measure_context& mc) override;
 	void options_changed() override;
 
@@ -586,15 +586,16 @@ public:
 	void show_item_values() const;
 };
 
-class movie_view final : public view_base, public std::enable_shared_from_this<movie_view>
+class movie_view final : public view_base
 {
 	view_state& _state;
-	view_host_ptr _host;
+	ui::element_host& _host;
 	movie_view_state& _movie_state;
 
-	std::shared_ptr<movie_view_controls> _controls;
-	std::shared_ptr<movie_timeline_element> _timeline;
-	std::shared_ptr<movie_source_cache> _sources;
+	// The panel and the strip of the timeline, each made as the view is first shown, and the frames they draw.
+	std::unique_ptr<movie_view_controls> _controls;
+	std::unique_ptr<movie_timeline_element> _timeline;
+	std::unique_ptr<movie_source_cache> _sources;
 
 	sizei _extent;
 	recti _preview_bounds;
@@ -603,6 +604,16 @@ class movie_view final : public view_base, public std::enable_shared_from_this<m
 	recti _play_bounds;
 	recti _prev_bounds;
 	recti _next_bounds;
+
+	struct strip_splitter_t
+	{
+		recti bounds;
+		int height = 0;
+		int min_strip = 0;
+		int min_above = 0;
+		int outer_bottom = 0;
+		bool tracking = false;
+	} _strip_splitter;
 
 	// Shed on device loss from the const broadcast; render rebuilds whenever they are absent, so
 	// clearing them is the whole recovery.
@@ -751,21 +762,25 @@ class movie_view final : public view_base, public std::enable_shared_from_this<m
 	size_t _probe_generation = 0;
 	core::hash_map<core::file_path, int, core::ihash, core::ieq> _probe_retries;
 	std::function<void(bool)> _project_save_complete;
+	// What the workers, the player and the dialogs hand back reaches the view only while it lives.
+	platform::ui_scope _scope;
 
 public:
-	movie_view(view_state& s, view_host_ptr host, movie_view_state& ms);
+	movie_view(view_state& s, ui::element_host& host, movie_view_state& ms);
 	~movie_view() override;
 
-	view_controls_host_ptr controls(const ui::frame_ptr& owner);
+	view_controls_host& controls(ui::frame& owner);
+	view_controls_host* panel() override;
+	void visit_elements(core::function_ref<void(view_element&, pointi)> visit) override;
 
 	void activate(sizei extent) override;
 	void deactivate() override;
 	void refresh() override;
 	void layout(render::measure_context& mc, sizei extent) override;
-	void render(render::draw_context& dc, view_controller_ptr controller) override;
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, hit_test_context& ctx) override;
+	void render(render::draw_context& dc, view_controller* controller) override;
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, hit_test_context& ctx) override;
 	bool mouse_wheel(pointi loc, platform::wheel_notch notch) override;
-	bool key_down(char32_t key, platform::key_state keys) override;
+	bool key_down(platform::key key, platform::key_state keys) override;
 	bool escape() override;
 	bool can_exit() override;
 	bool confirm_exit() override;
@@ -776,6 +791,13 @@ public:
 	progress_state progress() const override;
 	// Moves a playing movie or clip on, and repaints what it changed. True when the view was repainted.
 	bool tick();
+
+	void drag_strip_splitter(pointi loc);
+	void save_strip_splitter();
+	recti strip_splitter_bounds() const { return _strip_splitter.bounds; }
+	int strip_splitter_height() const { return _strip_splitter.height; }
+	bool strip_splitter_tracking() const { return _strip_splitter.tracking; }
+	void strip_splitter_tracking(const bool tracking) { _strip_splitter.tracking = tracking; }
 
 	// Document edits. Each one re-reads what the panel shows, so the controls cannot describe a
 	// clip that is no longer current.
@@ -881,11 +903,10 @@ public:
 
 	const movie_project& project() const { return _movie_state.project; }
 	movie_view_state& movie_state() const { return _movie_state; }
-	const std::shared_ptr<movie_source_cache>& sources() const { return _sources; }
+	movie_source_cache& sources() const { return *_sources; }
 
 	void changed(bool relayout = true);
-	// The controls panel is a separate window with its own frame, so a view invalidation does not
-	// reach it.
+	// The panel is drawn in the view's frame, beside the view, which a view repaint leaves alone.
 	void invalidate_controls() const;
 
 	void broadcast_event(const view_element_event& event) const override;

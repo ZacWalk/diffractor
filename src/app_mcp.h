@@ -11,7 +11,7 @@
 // commands and what each needs, what keeps it busy, what its window shows and offers, its dialogs and the picture
 // types it saves - and its own tools: the library's, the Movie and developer's tools, the window's navigation,
 // selection and task panels, its input acted out as a tutorial's steps, tutorials and recordings, and faces.
-// docs/agents.md owns Diffractor's part of the session.
+// docs/mcp.md owns Diffractor's part of the session.
 
 #pragma once
 
@@ -26,7 +26,7 @@ public:
 	explicit diffractor_agent(app_frame& app) : _app(app) {}
 
 	core::mcp::server_info agent_info() override;
-	ui::window_frame_ptr agent_window() override;
+	ui::window_frame& agent_window() override;
 	ui::frame_host* agent_window_host() override;
 	bool make_agent_window(std::string& why) override;
 	std::vector<std::pair<std::string, std::string>> agent_help() override;
@@ -41,7 +41,7 @@ public:
 	std::vector<std::pair<std::string, std::string>> agent_facts() override;
 	std::vector<std::pair<std::string, int64_t>> agent_counters() override;
 	void agent_targets(ui::agent_walk& walk) override;
-	bool agent_describe(const ui::element_ptr& e, ui::agent_element& description) override;
+	bool agent_describe(const ui::element& e, ui::agent_element& description) override;
 	std::vector<ui::agent_dialog> agent_dialogs() override;
 	std::vector<std::string> agent_image_types() override;
 	std::vector<uint8_t> agent_encode(const core::const_surface_ptr& image, std::string_view extension) override;

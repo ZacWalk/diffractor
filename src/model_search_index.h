@@ -135,8 +135,8 @@ namespace df
 
 		// Reads every collection folder in `folders`. Answers null when `abandon` turns true part way, so a
 		// build that indexing has overtaken stops rather than competing with it.
-		static std::shared_ptr<const search_index> build(const folder_list& folders, const location_cache& locations, uint64_t generation,
-		                                                 const std::function<bool()>& abandon);
+		static std::shared_ptr<const search_index> build(const folder_list& folders, const location_cache& locations,
+		                                                 uint64_t generation, const std::function<bool()>& abandon);
 
 		// What free-text terms compare formatted numbers in - the decimal separator and the translated words
 		// some formats use - and the time zone date keys are converted in. A snapshot read in another

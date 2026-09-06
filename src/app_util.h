@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -59,9 +59,6 @@ inline item_status apply_batch_update_result(FolderSet& written, const core::fol
 	return result.success() ? item_status::success : item_status::fail;
 }
 
-class command_status;
-
-using item_results_ptr = std::shared_ptr<command_status>;
 using item_import_set = core::hash_set<item_import, item_import_hash, item_import_eq>;
 
 class result_scope
@@ -180,7 +177,7 @@ struct import_source
 	bool selected = false;
 	df::item_set items;
 	// A phone or camera a cable connects as a device rather than a drive, whose files are staged to be analyzed.
-	platform::portable_device_t device;
+	df::portable_device_t device;
 };
 
 enum class import_action
@@ -240,7 +237,7 @@ struct import_analysis_item
 	std::vector<sidecar_move> sidecars;
 };
 
-using import_analysis_result = std::map<core::folder_path, std::vector<import_analysis_item>, core::path_iless>;
+using import_analysis_result = std::map<core::folder_path, std::vector<import_analysis_item>, df::path_iless>;
 
 // Confirms a path still holds the file the user reviewed. A query that fails counts as changed:
 // a run must never overwrite or delete a file it could not look at.
@@ -277,7 +274,7 @@ struct device_staging
 	uint64_t short_of_space = 0;
 };
 
-using device_copier = std::function<platform::portable_copy_result(const std::vector<platform::portable_copy_t>&)>;
+using device_copier = std::function<df::portable_copy_result(const std::vector<df::portable_copy_t>&)>;
 
 // Copies the files a phone or camera holds into staging, under the folders the device keeps them in, so Import can
 // analyze them as it does a card's: docs/design.md#guided-operations. A file an import already took stays on the
@@ -285,14 +282,14 @@ using device_copier = std::function<platform::portable_copy_result(const std::ve
 // the device no longer offers - imported since, or gone from it - is removed, so the folder holds what the device
 // offers now. What is still to copy must fit on staging's drive, with room to spare, or nothing is copied. The listing
 // must be whole: one a cancel cut short would take the rest away.
-device_staging stage_device_files(const std::vector<platform::portable_file_t>& files,
+device_staging stage_device_files(const std::vector<df::portable_file_t>& files,
                                   const item_import_set& previous_imported, core::folder_path staging,
                                   const device_copier& copy);
 
 // Where Import stages devices' files: a folder of the application's own in the system's temporary folder, holding a
 // folder for each running instance, named by its process, which holds one for each device it reads.
 core::folder_path device_staging_root();
-core::folder_path device_staging_folder(const platform::portable_device_t& device);
+core::folder_path device_staging_folder(const df::portable_device_t& device);
 // The lock an instance holds while it runs, so that another clears only what an instance that has ended left staged.
 std::string device_staging_lock_name(uint32_t process_id);
 // Clears what staging holds under root but for a running instance's: this instance's, which holds nothing as Import
@@ -357,7 +354,7 @@ struct sync_analysis_folder
 	std::string relative;
 };
 
-using sync_analysis_items = std::map<std::string, sync_analysis_item, core::path_key_less>;
+using sync_analysis_items = std::map<std::string, sync_analysis_item, df::path_key_less>;
 
 // Why an analysis could not be produced. Sync inputs are user supplied, so the common failures are
 // ordinary configuration mistakes and must be reported as such rather than as an internal fault.
@@ -370,7 +367,7 @@ enum class sync_invalid_reason
 	ambiguous_local_root,
 };
 
-struct sync_analysis_result : std::map<std::string, sync_analysis_items, core::path_key_less>
+struct sync_analysis_result : std::map<std::string, sync_analysis_items, df::path_key_less>
 {
 	bool valid = true;
 	sync_invalid_reason reason = sync_invalid_reason::none;
@@ -385,7 +382,7 @@ uint32_t count_sync_actions(const sync_analysis_result& analysis, sync_action ac
 
 // Plans a sync between the local roots and the remote folder. A root in without_subfolders is synced without its
 // subfolders, as the collection holds it, and the same folders on the remote side are left alone, as an exclusion's.
-sync_analysis_result sync_analysis(const core::index_roots& local_roots, core::folder_path remote_path,
+sync_analysis_result sync_analysis(const df::index_roots& local_roots, core::folder_path remote_path,
                                    bool sync_local_remote, bool sync_remote_local, bool sync_delete_local,
                                    bool sync_delete_remote, const core::cancel_token& token,
                                    const core::unique_folders& without_subfolders = {});

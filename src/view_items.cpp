@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -27,13 +27,13 @@
 #include "app_command_line.h"
 #include "libdesktop/ui/list_selection.h"
 
-static view_element_ptr find_center_scroll_element(const std::vector<view_element_ptr>& elements,
-                                                   const view_scroller& scroller)
+static view_element* find_center_scroll_element(const std::vector<view_element_ptr>& elements,
+                                                const view_scroller& scroller)
 {
 	const auto logical_bounds = scroller.client_bounds().offset(0, scroller.scroll_offset().y);
 	const auto center_y = logical_bounds.center().y;
 	auto closest_distance = INT_MAX;
-	view_element_ptr result;
+	view_element* result = nullptr;
 
 	for (const auto& element : elements)
 	{
@@ -42,7 +42,7 @@ static view_element_ptr find_center_scroll_element(const std::vector<view_elemen
 		if (distance < closest_distance)
 		{
 			closest_distance = distance;
-			result = element;
+			result = element.get();
 		}
 	}
 
@@ -64,7 +64,7 @@ protected:
 	pointi _start_logical_loc;
 	df::item_element_ptr _hover_item;
 
-	item_pointer_controller(const view_host_ptr& host, items_view& parent, view_state& s, view_scroller& scroller,
+	item_pointer_controller(ui::element_host& host, items_view& parent, view_state& s, view_scroller& scroller,
 	                        df::item_element_ptr i, const pointi loc) :
 		view_controller(host, {}), _parent(parent), _scroller(scroller), _state(s),
 		_last_logical_loc(scroller.device_to_logical(loc)), _start_logical_loc(_last_logical_loc),
@@ -72,7 +72,7 @@ protected:
 	{
 		if (_hover_item)
 		{
-			_state.hover_item(_host, _hover_item, true);
+			_state.hover_item(&_host, _hover_item, true);
 
 			// The item's own region, expanded caption and all. Keeping it inside the grid, and keeping
 			// the pin badge reachable, are the hit test's business rather than this constructor's.
@@ -80,11 +80,11 @@ protected:
 		}
 	}
 
-	~item_pointer_controller() override
+	void released() noexcept override
 	{
 		if (_hover_item)
 		{
-			_state.hover_item(_host, _hover_item, false);
+			_state.hover_item(&_host, _hover_item, false);
 		}
 	}
 
@@ -105,7 +105,7 @@ protected:
 	{
 		if (!i) return;
 
-		_state.open(_parent._host, i);
+		_state.open(&_parent._host, i);
 
 		if (i->file_type()->is_media() && !_state.is_full_screen)
 		{
@@ -117,11 +117,14 @@ protected:
 	}
 
 public:
-	bool escape() override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (!_tracking) return false;
-		_cancel = true;
-		return true;
+		return ui::dispatch(event, [this](const ui::escape_event&) -> bool
+		{
+			if (!_tracking) return false;
+			_cancel = true;
+			return true;
+		});
 	}
 };
 
@@ -131,13 +134,14 @@ class item_select_controller final : public item_pointer_controller
 	ui::edge_scroll _edge_scroll;
 
 public:
-	item_select_controller(const view_host_ptr& host, items_view& parent, view_state& s, view_scroller& scroller,
+	item_select_controller(ui::element_host& host, items_view& parent, view_state& s, view_scroller& scroller,
 	                       df::item_element_ptr i, const pointi loc) :
 		item_pointer_controller(host, parent, s, scroller, std::move(i), loc)
 	{
 	}
 
-	~item_select_controller() override
+private:
+	void released() noexcept override
 	{
 		// Ending clears the highlight bit across every group the selection rectangle touched,
 		// so there is no need to walk all items here.
@@ -145,8 +149,10 @@ public:
 		{
 			end_selecting();
 		}
+		item_pointer_controller::released();
 	}
 
+public:
 	platform::cursor cursor() const override
 	{
 		return _selecting ? platform::cursor::select : platform::cursor::normal;
@@ -172,26 +178,6 @@ public:
 				rc.draw_rect(selection, ui::marquee_fill(rc.colors.alpha));
 			}
 		}
-	}
-
-	void on_pointer_down(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		_tracking = true;
-		_cancel = false;
-		_selecting = false;
-		_edge_scroll.reset();
-		_last_loc = _start_loc = e.loc;
-		_last_logical_loc = _start_logical_loc = _scroller.device_to_logical(e.loc);
-		update_state();
-	}
-
-	void on_pointer_move(const platform::pointer_event& e) override
-	{
-		_last_loc = e.loc;
-		update_state();
-		carry();
-		update_hover_preview(e.loc);
 	}
 
 	// Once the pointer is out of the start area the press is a band until it is let go, as every list's band is:
@@ -228,12 +214,12 @@ public:
 				for (const auto& i : group->items())
 				{
 					i->set_style_bit(view_element_style::highlight, i->bounds.intersects(logical_selection_bounds),
-					                 _host, i);
+					                 _host);
 				}
 			}
 		}
 
-		_host->frame()->invalidate();
+		_host.frame().invalidate();
 	}
 
 	void invoke_select(const platform::key_state keys, const bool perform_open)
@@ -242,7 +228,7 @@ public:
 
 		if (_selecting)
 		{
-			_state.select(_parent._host, calc_logical_selection_bounds(), keys.control);
+			_state.select(&_parent._host, calc_logical_selection_bounds(), keys.primary());
 			_state.stop_slideshow();
 			return;
 		}
@@ -251,7 +237,7 @@ public:
 
 		if (i)
 		{
-			_state.select(_parent._host, i, keys.control, keys.shift, false);
+			_state.select(&_parent._host, i, keys.primary(), keys.shift, false);
 			_state.stop_slideshow();
 
 			if (perform_open)
@@ -261,39 +247,56 @@ public:
 		}
 	}
 
-	// A release selects only after a press here: the press of a click that closed a menu is the menu's, and its
-	// release alone is no click on an item.
-	void on_pointer_up(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		if (!_tracking) return;
+		return ui::dispatch_or(
+			event, [this](const ui::controller_event& ev) { return item_pointer_controller::on_event(ev); },
+			[this](const ui::pointer_down_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			_tracking = true;
+			_cancel = false;
+			_selecting = false;
+			_edge_scroll.reset();
+			_last_logical_loc = _start_logical_loc = _scroller.device_to_logical(e.loc);
+			update_state();
+		},
+			[this](const ui::pointer_move_event& e)
+		{
+			_last_loc = e.loc;
+			update_state();
+			carry();
+			update_hover_preview(e.loc);
+		},
+			// A release selects only after a press here: the press of a click that closed a menu is the menu's, and its
+			// release alone is no click on an item.
+			[this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			if (!_tracking) return;
 
-		_last_loc = e.loc;
-		update_state();
+			_last_loc = e.loc;
+			update_state();
 
-		invoke_select(e.keys, false);
+			invoke_select(e.keys, false);
 
-		end_selecting();
+			end_selecting();
+		},
+			[this](const ui::double_click_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			_last_loc = e.loc;
+			update_state();
+			invoke_select(e.keys, true);
+			end_selecting();
+		}, [this](const ui::escape_event&) -> bool
+		{
+			if (!_tracking) return false;
+			_cancel = true;
+			update_state();
+			return true;
+		}, [this](const ui::tick_event&) { carry(); });
 	}
-
-	void on_double_click(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		_last_loc = e.loc;
-		update_state();
-		invoke_select(e.keys, true);
-		end_selecting();
-	}
-
-	bool escape() override
-	{
-		if (!_tracking) return false;
-		_cancel = true;
-		update_state();
-		return true;
-	}
-
-	void tick() override { carry(); }
 
 	// A band held near the top or the bottom carries the items along, at the pace a drag carries every list.
 	void carry()
@@ -302,7 +305,7 @@ public:
 
 		const auto client_bounds = _scroller.client_bounds();
 		const auto step = _edge_scroll.step(_last_loc.y, client_bounds.top, client_bounds.bottom,
-		                                    _host->frame()->scale_factor());
+		                                    _host.frame().scale_factor());
 		if (step == 0) return;
 
 		_scroller.offset(_host, 0, step);
@@ -319,57 +322,57 @@ class item_drag_controller final : public item_pointer_controller
 	bool _drag_started = false;
 
 public:
-	item_drag_controller(const view_host_ptr& host, items_view& parent, view_state& s, view_scroller& scroller,
+	item_drag_controller(ui::element_host& host, items_view& parent, view_state& s, view_scroller& scroller,
 	                     df::item_element_ptr i, const pointi loc) :
 		item_pointer_controller(host, parent, s, scroller, std::move(i), loc)
 	{
 	}
 
-	void on_pointer_down(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		_tracking = true;
-		_cancel = false;
-		_last_loc = _start_loc = e.loc;
-		_last_logical_loc = _start_logical_loc = _scroller.device_to_logical(e.loc);
-		_drag_started = false;
-	}
-
-	void on_pointer_move(const platform::pointer_event& e) override
-	{
-		_last_loc = e.loc;
-
-		// Leaving the tile is not enough on its own: the tiles abut, so a press near an edge turned a
-		// one-pixel twitch into a drag of the whole selection. The distance every press goes before it is a
-		// drag has to be covered as well, so one surface does not hold two thresholds.
-		if (_tracking && !_cancel && !_bounds.contains(e.loc) && ui::is_drag(_start_loc, e.loc))
+		return ui::dispatch_or(event,
+		                       [this](const ui::controller_event& ev) { return item_pointer_controller::on_event(ev); },
+		                       [this](const ui::pointer_down_event& e)
 		{
-			start_drag();
-		}
-		else
+			if (e.button != platform::pointer_button::left) return;
+			_tracking = true;
+			_cancel = false;
+			_last_logical_loc = _start_logical_loc = _scroller.device_to_logical(e.loc);
+			_drag_started = false;
+		},
+		                       [this](const ui::pointer_move_event& e)
 		{
-			update_hover_preview(e.loc);
-		}
-	}
+			_last_loc = e.loc;
 
-	void on_pointer_up(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		_last_loc = e.loc;
-		const auto pressed = std::exchange(_tracking, false);
-
-		if (pressed && !_drag_started && !_cancel && _hover_item)
+			// Leaving the tile is not enough on its own: the tiles abut, so a press near an edge turned a
+			// one-pixel twitch into a drag of the whole selection. The distance every press goes before it is a
+			// drag has to be covered as well, so one surface does not hold two thresholds.
+			if (_tracking && !_cancel && !_bounds.contains(e.loc) && ui::is_drag(_start_loc, e.loc))
+			{
+				start_drag();
+			}
+			else
+			{
+				update_hover_preview(e.loc);
+			}
+		},
+		                       [this](const ui::pointer_up_event& e)
 		{
-			_state.select(_parent._host, _hover_item, e.keys.control, e.keys.shift, false);
-			_state.stop_slideshow();
-		}
-	}
+			if (e.button != platform::pointer_button::left) return;
+			_last_loc = e.loc;
+			const auto pressed = std::exchange(_tracking, false);
 
-	void on_double_click(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		_last_loc = e.loc;
-		open_item(_hover_item);
+			if (pressed && !_drag_started && !_cancel && _hover_item)
+			{
+				_state.select(&_parent._host, _hover_item, e.keys.primary(), e.keys.shift, false);
+				_state.stop_slideshow();
+			}
+		}, [this](const ui::double_click_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			_last_loc = e.loc;
+			open_item(_hover_item);
+		});
 	}
 
 	void start_drag()
@@ -387,7 +390,7 @@ public:
 		// mouse, so an agent's drag is not handed to it: it would drop wherever that mouse is.
 		if (_tracking && !_cancel && !platform::is_agent_session())
 		{
-			_host->perform_drag(_state.selected_items().file_paths(), _state.selected_items().folder_paths());
+			_host.perform_drag(_state.selected_items().file_paths(), _state.selected_items().folder_paths());
 		}
 
 		_tracking = false;
@@ -400,7 +403,7 @@ void items_view::activate(const sizei extent)
 	_client_extent = extent;
 	_visible_items_valid = false;
 	// Explore's globe may have been turned meanwhile, and the sidebar's is the same globe smaller.
-	if (_sidebar) _sidebar->follow_globe_turns();
+	_sidebar->follow_globe_turns();
 	update_media_elements();
 }
 
@@ -426,17 +429,17 @@ void items_view::release_document() const
 	if (_display && _display->_document && _display->_document->focused)
 	{
 		_display->_document->focused = false;
-		if (_host) _host->invalidate(ui::host_invalid::redraw);
+		_host.invalidate(ui::host_invalid::redraw);
 	}
 }
 
 void items_view::refresh()
 {
-	_state.open(_host, _state.search(), {});
+	_state.open(&_host, _state.search(), {});
 }
 
-items_view::items_view(view_state& s, view_host_ptr host) :
-	_state(s), _host(std::move(host)), _sidebar(std::make_shared<sidebar_host>(s))
+items_view::items_view(view_state& s, ui::element_host& host) :
+	_state(s), _host(host), _sidebar(std::make_unique<sidebar_host>(s, &host))
 {
 	_items_scroller.minimap = true;
 	_items_scroller.popup_func = [this](view_hover_element& hover, const pointi loc)
@@ -506,14 +509,16 @@ class sidebar_splitter_controller final : public view_controller
 	bool _tracking = false;
 
 public:
-	sidebar_splitter_controller(const view_host_ptr& host, items_view& view, const recti bounds) :
+	sidebar_splitter_controller(ui::element_host& host, items_view& view, const recti bounds) :
 		view_controller(host, bounds), _view(view)
 	{
 		_view._sidebar_splitter_active++;
 	}
 
-	~sidebar_splitter_controller() override { _view._sidebar_splitter_active--; }
+private:
+	void released() noexcept override { _view._sidebar_splitter_active--; }
 
+public:
 	void draw(render::draw_context& dc) override
 	{
 		_view.draw_splitter(dc, _view.sidebar_splitter_bounds(), true, _tracking);
@@ -521,36 +526,36 @@ public:
 
 	platform::cursor cursor() const override { return platform::cursor::left_right; }
 
-	void on_pointer_down(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		_tracking = true;
-		_start_width = _view._sidebar_width;
-		_view.sidebar_width(e.loc.x);
-	}
-
-	void on_pointer_move(const platform::pointer_event& e) override
-	{
-		if (_tracking) _view.sidebar_width(e.loc.x);
-	}
-
-	void on_pointer_up(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		if (_tracking) _view.sidebar_width(e.loc.x);
-		_tracking = false;
-		// The width is persisted once here rather than on every move, which would write the whole
-		// settings store to the registry for each pointer message.
-		_view._state.invalidate_view(view_invalid::options_save);
-	}
-
-	bool escape() override
-	{
-		if (!_tracking) return false;
-		_tracking = false;
-		_view.sidebar_width(_start_width);
-		_view._state.invalidate_view(view_invalid::options_save);
-		return true;
+		return ui::dispatch(event,
+		                    [this](const ui::pointer_down_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			_tracking = true;
+			_start_width = _view._sidebar_width;
+			_view.sidebar_width(e.loc.x);
+		},
+		                    [this](const ui::pointer_move_event& e)
+		{
+			if (_tracking) _view.sidebar_width(e.loc.x);
+		},
+		                    [this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			if (_tracking) _view.sidebar_width(e.loc.x);
+			_tracking = false;
+			// The width is persisted once here rather than on every move, which would write the whole
+			// settings store to the registry for each pointer message.
+			_view._state.invalidate_view(view_invalid::options_save);
+		}, [this](const ui::escape_event&) -> bool
+		{
+			if (!_tracking) return false;
+			_tracking = false;
+			_view.sidebar_width(_start_width);
+			_view._state.invalidate_view(view_invalid::options_save);
+			return true;
+		});
 	}
 };
 
@@ -586,10 +591,10 @@ view_bars items_view::bars() const
 
 namespace
 {
-	std::shared_ptr<link_element> make_chip(const std::string& text, std::function<void()> invoke,
+	std::unique_ptr<link_element> make_chip(const std::string& text, std::function<void()> invoke,
 	                                        std::function<void(view_hover_element&)> tooltip, const bool latched)
 	{
-		auto chip = std::make_shared<link_element>(text, std::move(invoke), std::move(tooltip),
+		auto chip = std::make_unique<link_element>(text, std::move(invoke), std::move(tooltip),
 		                                           render::font_face::dialog, render::text_style::multiline_center,
 		                                           flex_item::center);
 		chip->full_background(true);
@@ -603,7 +608,7 @@ namespace
 	// user cannot tell whether opening it is worth the height it will take.
 	view_element_ptr make_row_header(const std::string_view title, const uint32_t count, std::function<void()> expand)
 	{
-		auto header = std::make_shared<link_element>(std::format("{}|{}", title, core::format_count(count)),
+		auto header = std::make_unique<link_element>(std::format("{}|{}", title, core::format_count(count)),
 		                                             std::move(expand), render::font_face::dialog,
 		                                             render::text_style::single_line, flex_item::center);
 		header->padding = {6, 4};
@@ -611,16 +616,36 @@ namespace
 	}
 }
 
+namespace
+{
+	// docs/locations.md#the-places-row: the places as chips, then the one-line header the row shrinks to, which the
+	// row holds; collapsed shows the header alone, or the chips alone.
+	class places_row final : public view_elements
+	{
+	public:
+		places_row() : view_elements(flex_item::stretch) {}
+
+		void collapsed(const bool v) const
+		{
+			for (size_t i = 0; i < _children.size(); ++i) _children[i]->is_visible(i + 1 == _children.size() ? v : !v);
+		}
+	};
+}
+
 // docs/locations.md#the-places-row: the breakdown row is the only optional row, and it collapses to a one-line
 // header when it would otherwise bury the items the user came to see. It never holds a captured
 // control while it is asked to collapse.
 void items_view::apply_control_row_budget(render::measure_context& mc, const int width, const int budget)
 {
-	if (!_breakdown_row.element) return;
+	places_row* row = nullptr;
+	for (const auto& part : _listing)
+		if (_breakdown_row && part.made && part.made->id() == _breakdown_row)
+			row = dynamic_cast<places_row*>(part.made.get());
+	if (!row) return;
 
-	_breakdown_row.collapsed(false);
-	const auto natural_height = _breakdown_row.element->measure(mc, width).cy;
-	_breakdown_row.collapsed(natural_height > budget && !_breakdown_expanded);
+	row->collapsed(false);
+	const auto natural_height = row->measure(mc, width).cy;
+	row->collapsed(natural_height > budget && !_breakdown_expanded);
 }
 
 // docs/locations.md#the-places-row: the top places inside the current results. Hidden when the grouping is
@@ -639,9 +664,9 @@ view_element_ptr items_view::build_related_header_row() const
 
 	if (name.is_empty()) return {};
 
-	auto row = std::make_shared<view_elements>(flex_item::center);
+	auto row = std::make_unique<view_elements>(flex_item::center);
 
-	auto title = std::make_shared<text_element>(std::format("{} | {}", tt.command_related.sv(), name.sv()),
+	auto title = std::make_unique<text_element>(std::format("{} | {}", tt.command_related.sv(), name.sv()),
 	                                            render::font_face::dialog, render::text_style::single_line_center,
 	                                            flex_item::center);
 	title->padding = {6, 4};
@@ -654,7 +679,7 @@ view_element_ptr items_view::build_related_header_row() const
 		if (item->path() != related.path) continue;
 		if (item->presence() == item_presence::unknown) break;
 
-		auto presence = std::make_shared<text_element>(item_presence_text(item->presence(), false),
+		auto presence = std::make_unique<text_element>(item_presence_text(item->presence(), false),
 		                                               render::font_face::dialog,
 		                                               render::text_style::single_line_center, flex_item::center);
 		presence->padding = {6, 4};
@@ -667,7 +692,7 @@ view_element_ptr items_view::build_related_header_row() const
 
 view_element_ptr items_view::build_location_breakdown_row()
 {
-	_breakdown_row.reset();
+	_breakdown_row = 0;
 
 	const auto& timeline = _state.visits();
 	const auto current = _state.search();
@@ -679,7 +704,7 @@ view_element_ptr items_view::build_location_breakdown_row()
 
 	if (!want_places) return {};
 
-	auto row = std::make_shared<view_elements>(flex_item::stretch);
+	auto row = std::make_unique<places_row>();
 	auto total_count = 0u;
 
 	if (want_places)
@@ -693,30 +718,24 @@ view_element_ptr items_view::build_location_breakdown_row()
 			// be in the width it has.
 			const auto action = df::visit_place_detail(place);
 
-			_breakdown_row.content.emplace_back(make_chip(text, [this, place] {
-				_state.open(_host, df::visit_place_search(_state.search(), place), {});
-			}, [action](const view_hover_element& hover) {
-				hover.elements->add(std::make_shared<action_element>(action));
-			}, false));
+			auto chip = make_chip(text, [this, place]
+			{ _state.open(&_host, df::visit_place_search(_state.search(), place), {}); },
+			                      [action](const view_hover_element& hover)
+			{ hover.elements->add(std::make_unique<action_element>(action)); }, false);
+			row->add(std::move(chip));
 		}
 	}
 
-	if (_breakdown_row.content.empty())
-	{
-		_breakdown_row.reset();
-		return {};
-	}
+	if (row->is_empty()) return {};
 
-	_breakdown_row.header = make_row_header(tt.places_title.sv(), total_count, [this]
+	auto header = make_row_header(tt.places_title.sv(), total_count, [this]
 	{
 		_breakdown_expanded = true;
 		_state.invalidate_view(view_invalid::group_layout_complete);
 	});
-
-	row->add(_breakdown_row.content);
-	row->add(view_element_ptr(_breakdown_row.header));
-	_breakdown_row.element = row;
-	_breakdown_row.collapsed(false);
+	row->add(std::move(header));
+	_breakdown_row = row->id();
+	row->collapsed(false);
 	return row;
 }
 
@@ -901,8 +920,9 @@ search_notice_facts find_search_notice_facts(index_state& index, const df::searc
 					result.folder_has_files = std::ranges::any_of(node->files, [](const df::index_file_item& f)
 					{ return !(f.flags && df::index_item_flags::is_sidecar); });
 					const auto subfolders = node->folders_snapshot();
-					result.folder_has_subfolders = std::ranges::any_of(
-						*subfolders, [](const df::index_folder_item_ptr& f) { return !f->is_excluded; });
+					result.folder_has_subfolders = std::ranges::any_of(*subfolders,
+					                                                   [](const df::index_folder_item_ptr& f)
+					{ return !f->is_excluded; });
 				}
 			}
 
@@ -948,15 +968,16 @@ std::optional<search_notice> make_search_notice(const df::search_t& search, cons
 		    either && facts->term_counts[0] && facts->term_counts[1] && facts->either_count.value_or(0) > 0)
 		{
 			const auto& terms = search.terms();
-			return search_notice{
-				str_format(tt.search_notice_both_fmt.sv(), with_count(df::format_term(terms[0]), facts->term_counts[0]),
-			               with_count(df::format_term(terms[1]), facts->term_counts[1])),
-				with_count(tt.search_notice_show_either.sv(), facts->either_count), *either};
+			return search_notice{str_format(tt.search_notice_both_fmt.sv(),
+			                                with_count(df::format_term(terms[0]), facts->term_counts[0]),
+			                                with_count(df::format_term(terms[1]), facts->term_counts[1])),
+			                     with_count(tt.search_notice_show_either.sv(), facts->either_count), *either};
 		}
 
 		// A count of none says the subfolders hold nothing either, and the line would offer nothing.
 		if (const auto with_subfolders = subfolders_search(search); with_subfolders && facts->folder_known &&
-		    facts->folder_has_subfolders && facts->subfolders_count.value_or(1) > 0)
+		                                                            facts->folder_has_subfolders &&
+		                                                            facts->subfolders_count.value_or(1) > 0)
 		{
 			const auto& fmt = facts->folder_has_files ? tt.search_notice_not_subfolders_fmt
 			                                          : tt.search_notice_only_folders_fmt;
@@ -970,8 +991,9 @@ std::optional<search_notice> make_search_notice(const df::search_t& search, cons
 	if (const auto offer = find_occasion_offer(search, setting.language);
 	    offer && (!facts->occasion_count || *facts->occasion_count > facts->listed_count.value_or(0)))
 	{
-		return search_notice{{}, with_count(str_format(tt.search_notice_also_occasion_fmt.sv(), offer->name),
-		                                    facts->occasion_count),
+		return search_notice{{},
+		                     with_count(str_format(tt.search_notice_also_occasion_fmt.sv(), offer->name),
+		                                facts->occasion_count),
 		                     offer->search};
 	}
 
@@ -986,38 +1008,31 @@ void items_view::ask_search_notice(const notice_question& question)
 	const core::cancel_token token(search_notice_version);
 	if (!search_notice_needs_facts(question.search, question.listed_nothing)) return;
 
-	if (!_notice_answered)
+	auto answered = _scope.guard([this, request = _notice_request](const search_notice_facts& facts)
 	{
-		_notice_answered = std::make_shared<std::function<void(uint64_t, search_notice_facts)>>(
-			[this](const uint64_t request, search_notice_facts facts)
-		{
-			// The answer to a question since replaced says nothing of the one standing now.
-			if (request != _notice_request) return;
-			_notice_facts = std::move(facts);
-			_state.invalidate_view(view_invalid::group_layout_complete);
-		});
-	}
+		// The answer to a question since replaced says nothing of the one standing now.
+		if (request != _notice_request) return;
+		_notice_facts = facts;
+		_state.invalidate_view(view_invalid::group_layout_complete);
+	});
 
-	_state.queue_async(async_queue::query, [&index = _state.item_index, &async = _state._async,
-	                                        answered = std::weak_ptr(_notice_answered), request = _notice_request,
-	                                        question, language = setting.language, token]
+	_state.queue_async(async_queue::query,
+	                   [&index = _state.item_index, &async = _state._async, answered = std::move(answered), question,
+	                    language = setting.language, token]
 	{
 		if (token.is_cancelled()) return;
-		auto facts = find_search_notice_facts(index, question.search, question.listed_nothing, question.reading,
-		                                      language, token);
+		const auto facts = find_search_notice_facts(index, question.search, question.listed_nothing, question.reading,
+		                                            language, token);
 		if (token.is_cancelled()) return;
 
-		async.queue_ui([answered, request, facts = std::move(facts)]() mutable
-		{
-			if (const auto f = answered.lock()) (*f)(request, std::move(facts));
-		});
+		async.queue_ui([answered, facts]() mutable { answered(facts); });
 	});
 }
 
 // Above the results: what the line says, then its way out.
 view_element_ptr items_view::build_notice_row(const search_notice& notice) const
 {
-	auto row = std::make_shared<view_elements>(flex_item::stretch);
+	auto row = std::make_unique<view_elements>(flex_item::stretch);
 	row->flex_container.justify = flex_justify::center;
 	row->flex_container.align_items = flex_align::center;
 	row->flex_container.gap = {8, 4};
@@ -1025,7 +1040,7 @@ view_element_ptr items_view::build_notice_row(const search_notice& notice) const
 
 	if (!notice.text.empty())
 	{
-		auto text = std::make_shared<text_element>(notice.text, render::font_face::dialog,
+		auto text = std::make_unique<text_element>(notice.text, render::font_face::dialog,
 		                                           render::text_style::multiline_center, flex_item::center);
 		text->padding = {6, 4};
 		row->add(std::move(text));
@@ -1033,8 +1048,11 @@ view_element_ptr items_view::build_notice_row(const search_notice& notice) const
 
 	if (!notice.action.empty())
 	{
-		std::function<void()> open = [this, search = notice.action_search] { _state.open(_host, search, {}); };
-		auto button = std::make_shared<link_element>(notice.action, std::move(open), render::font_face::dialog,
+		std::function<void()> open = [this, search = notice.action_search]
+		{
+			_state.open(&_host, search, {});
+		};
+		auto button = std::make_unique<link_element>(notice.action, std::move(open), render::font_face::dialog,
 		                                             render::text_style::single_line_center, flex_item::center, true);
 		button->padding = {8, 6};
 		row->add(std::move(button));
@@ -1087,7 +1105,7 @@ void items_view::items_changed(const bool path_changed)
 		const auto anchor = hold_scroll                  ? df::item_element_ptr{}
 		                    : focus && is_visible(focus) ? focus
 		                                                 : _layout_center_item;
-		_pending_items_anchor = _items_scroller.capture_anchor(anchor);
+		_pending_items_anchor = _items_scroller.capture_anchor(anchor.get());
 	}
 	else
 	{
@@ -1100,8 +1118,14 @@ void items_view::items_changed(const bool path_changed)
 		_media_scroller.reset();
 	}
 
-	std::vector<view_element_ptr> elements;
-	elements.reserve(_state.groups().size() * 3 + 2);
+	std::vector<listing_part> listing;
+	auto groups = _state.groups();
+	listing.reserve(groups.size() * 2 + 8);
+	_host.reset_controller();
+	const auto push_owned = [&listing](view_element_ptr e)
+	{
+		if (e) listing.push_back({std::move(e)});
+	};
 
 	const auto has_items = _state.has_display_items();
 	const auto total_count = _state.search_items().size();
@@ -1122,13 +1146,13 @@ void items_view::items_changed(const bool path_changed)
 	{
 		if (!_reading_line)
 		{
-			_reading_line = std::make_shared<text_element>(std::string_view{}, render::font_face::dialog,
+			_reading_line = std::make_unique<text_element>(std::string_view{}, render::font_face::dialog,
 			                                               render::text_style::multiline_center, flex_item::stretch);
 			_reading_line->padding = {8, 6};
 		}
 
 		update_reading_line();
-		elements.emplace_back(_reading_line);
+		listing.push_back({.reading_line = true});
 	}
 	else
 	{
@@ -1136,24 +1160,25 @@ void items_view::items_changed(const bool path_changed)
 	}
 
 	// The line that says how the search was answered goes here, above any other row, once it is known below.
-	const auto notice_at = elements.size();
+	const auto notice_at = listing.size();
 
 	if (auto related_row = build_related_header_row())
 	{
-		elements.emplace_back(std::move(related_row));
+		push_owned(std::move(related_row));
 	}
 
 	// docs/locations.md#the-places-row: the breakdown strip sits above the timeline, so the rows read from
 	// "where within this" down to "when within this".
 	if (auto breakdown_row = build_location_breakdown_row())
 	{
-		elements.emplace_back(std::move(breakdown_row));
+		push_owned(std::move(breakdown_row));
 	}
 
-	for (const auto& g : _state.groups())
+	for (const auto& g : groups)
 	{
-		elements.emplace_back(build_group_title(_state, _host, g));
-		elements.emplace_back(g);
+		build_group_title(_state, &_host, g);
+		listing.push_back({.group = g, .title = true});
+		listing.push_back({.group = g});
 	}
 
 	// The footer is one flex column: the status lines stack and centre, and every action sits in a
@@ -1168,7 +1193,7 @@ void items_view::items_changed(const bool path_changed)
 
 	const auto add_status = [&status_elements](const std::string_view text, const render::font_face font)
 	{
-		auto element = std::make_shared<text_element>(text, font, render::text_style::multiline_center,
+		auto element = std::make_unique<text_element>(text, font, render::text_style::multiline_center,
 		                                              flex_item::center);
 		element->flex.max_size.cx = footer_message_width;
 		element->padding = {8, 2};
@@ -1177,7 +1202,7 @@ void items_view::items_changed(const bool path_changed)
 
 	const auto add_action = [&action_elements]<typename action_t>(const std::string_view text, action_t action)
 	{
-		auto link = std::make_shared<link_element>(text, std::move(action), render::font_face::dialog,
+		auto link = std::make_unique<link_element>(text, std::move(action), render::font_face::dialog,
 		                                           render::text_style::single_line_center, flex_item::center, true);
 		link->flex.max_size.cx = footer_message_width;
 		link->padding = {8, 6};
@@ -1205,7 +1230,8 @@ void items_view::items_changed(const bool path_changed)
 
 	if (notice && has_items)
 	{
-		elements.insert(elements.begin() + static_cast<std::ptrdiff_t>(notice_at), build_notice_row(*notice));
+		listing.insert(listing.begin() + static_cast<std::ptrdiff_t>(notice_at),
+		               listing_part{build_notice_row(*notice)});
 	}
 
 	if (is_searching)
@@ -1257,7 +1283,7 @@ void items_view::items_changed(const bool path_changed)
 						{
 							auto search = _state.search();
 							search.set_place_distance(wider);
-							_state.open(_host, search, {});
+							_state.open(&_host, search, {});
 						}));
 					}
 				}
@@ -1272,7 +1298,7 @@ void items_view::items_changed(const bool path_changed)
 					{
 						auto search = _state.search();
 						search.set_place_name(bare);
-						_state.open(_host, search, {});
+						_state.open(&_host, search, {});
 					}));
 				}
 
@@ -1282,7 +1308,7 @@ void items_view::items_changed(const bool path_changed)
 					auto search = _state.search();
 					search.clear_terms();
 					search.without(df::search_term_type::has_location);
-					_state.open(_host, search, {});
+					_state.open(&_host, search, {});
 				}));
 			}
 		}
@@ -1293,9 +1319,7 @@ void items_view::items_changed(const bool path_changed)
 			if (!notice->action.empty())
 			{
 				add_action(notice->action, std::function<void()>([this, search = notice->action_search]
-				{
-					_state.open(_host, search, {});
-				}));
+				{ _state.open(&_host, search, {}); }));
 			}
 		}
 
@@ -1354,20 +1378,22 @@ void items_view::items_changed(const bool path_changed)
 		if (const auto copies = df::count_copies_elsewhere(_state.search_items()); copies.here > 0)
 		{
 			const auto copies_search = df::copies_elsewhere_search(query.selectors().front().folder());
-			auto row = std::make_shared<view_elements>(flex_item::center);
+			auto row = std::make_unique<view_elements>(flex_item::center);
 			row->flex_container.justify = flex_justify::center;
 			row->flex_container.align_items = flex_align::center;
 			row->flex_container.gap = {8, 8};
-			row->add(std::make_shared<text_element>(format_plural_text(tt.copies_elsewhere_fmt, copies.here),
+			row->add(std::make_unique<text_element>(format_plural_text(tt.copies_elsewhere_fmt, copies.here),
 			                                        render::font_face::dialog, render::text_style::single_line_center,
 			                                        flex_item::center));
 
-			auto show = std::make_shared<link_element>(
-				format_plural_text(tt.show_all_copies_fmt, copies.total),
-				std::function<void()>([this, copies_search] { _state.open(_host, copies_search, {}); }),
-				std::function<void(view_hover_element&)>([copies_search](const view_hover_element& hover)
-				{ hover.elements->add(std::make_shared<text_element>(copies_search.text())); }),
-				render::font_face::dialog, render::text_style::single_line_center, flex_item::center);
+			auto show = std::make_unique<link_element>(format_plural_text(tt.show_all_copies_fmt, copies.total),
+			                                           std::function<void()>([this, copies_search]
+			{ _state.open(&_host, copies_search, {}); }),
+			                                           std::function<void(view_hover_element&)>(
+														   [copies_search](const view_hover_element& hover)
+			{ hover.elements->add(std::make_unique<text_element>(copies_search.text())); }),
+			                                           render::font_face::dialog,
+			                                           render::text_style::single_line_center, flex_item::center);
 			show->full_background(true);
 			show->padding = {8, 6};
 			row->add(std::move(show));
@@ -1379,36 +1405,54 @@ void items_view::items_changed(const bool path_changed)
 	{
 		if (has_items)
 		{
-			auto divider = std::make_shared<divider_element>();
+			auto divider = std::make_unique<divider_element>();
 			divider->margin = {0, 8};
-			elements.emplace_back(std::move(divider));
+			push_owned(std::move(divider));
 		}
 
-		auto footer = std::make_shared<view_elements>(flex_item::stretch);
+		auto footer = std::make_unique<view_elements>(flex_item::stretch);
 		footer->flex_container.direction = flex_direction::column;
 		footer->flex_container.wrap = flex_wrap::no_wrap;
 		footer->flex_container.align_items = flex_align::center;
 		footer->flex_container.gap = {0, 8};
 		footer->flex_container.padding = {8, has_items ? 8 : 32};
-		footer->add(status_elements);
+		footer->add(std::move(status_elements));
 
 		if (!action_elements.empty())
 		{
-			auto actions = std::make_shared<view_elements>(flex_item::stretch);
+			auto actions = std::make_unique<view_elements>(flex_item::stretch);
 			actions->flex_container.justify = flex_justify::center;
 			actions->flex_container.gap = {8, 8};
-			actions->add(action_elements);
+			actions->add(std::move(action_elements));
 			footer->add(std::move(actions));
 		}
 
-		elements.emplace_back(std::move(footer));
+		push_owned(std::move(footer));
 	}
 
-	elements.emplace_back(std::make_shared<padding_element>(32));
+	push_owned(std::make_unique<padding_element>(32));
 
-	std::swap(_item_elements, elements);
+	_listing = std::move(listing);
+	_listed_groups = std::move(groups);
 
 	_state.invalidate_view(view_invalid::view_layout);
+}
+
+view_element* items_view::listed(const listing_part& part) const
+{
+	if (part.made) return part.made.get();
+	if (part.reading_line) return _reading_line.get();
+	if (part.title) return part.group->_title.get();
+	return part.group.get();
+}
+
+std::vector<view_element*> items_view::item_elements() const
+{
+	std::vector<view_element*> result;
+	result.reserve(_listing.size());
+	for (const auto& part : _listing)
+		if (auto* const e = listed(part)) result.push_back(e);
+	return result;
 }
 
 void items_view::draw_splitter(render::draw_context& dc, const recti bounds, const bool active,
@@ -1425,22 +1469,28 @@ public:
 	pointi _start_loc;
 	bool _tracking = false;
 
-	media_splitter_controller(const view_host_ptr& host, items_view& view, const recti bounds) :
+	media_splitter_controller(ui::element_host& host, items_view& view, const recti bounds) :
 		view_controller(host, bounds), _view(view)
 	{
 		_view._splitter_active++;
 	}
 
-	~media_splitter_controller() override
+private:
+	bool cancel() noexcept
 	{
-		if (_tracking)
-		{
-			escape();
-		}
+		if (!_tracking) return false;
+		_tracking = false;
+		_view.splitter_pos(_start, false);
+		return true;
+	}
 
+	void released() noexcept override
+	{
+		cancel();
 		_view._splitter_active--;
 	}
 
+public:
 	void draw(render::draw_context& rc) override
 	{
 		_view.draw_splitter(rc, _view.calc_spliter_bounds(), true, _tracking);
@@ -1450,39 +1500,32 @@ public:
 
 	void update_pos(const pointi loc) const { _view.splitter_pos(loc.x, _tracking); }
 
-	void on_pointer_down(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		_tracking = true;
-		_start = _view.splitter_pos();
-		_start_loc = e.loc;
-		update_pos(e.loc);
-	}
-
-	void on_pointer_move(const platform::pointer_event& e) override
-	{
-		if (_tracking)
+		return ui::dispatch(event,
+		                    [this](const ui::pointer_down_event& e)
 		{
+			if (e.button != platform::pointer_button::left) return;
+			_tracking = true;
+			_start = _view.splitter_pos();
+			_start_loc = e.loc;
 			update_pos(e.loc);
-		}
-	}
-
-	void on_pointer_up(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		if (_tracking)
+		},
+		                    [this](const ui::pointer_move_event& e)
 		{
-			_tracking = false;
-			update_pos(e.loc);
-		}
-	}
-
-	bool escape() override
-	{
-		if (!_tracking) return false;
-		_tracking = false;
-		_view.splitter_pos(_start, false);
-		return true;
+			if (_tracking)
+			{
+				update_pos(e.loc);
+			}
+		}, [this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			if (_tracking)
+			{
+				_tracking = false;
+				update_pos(e.loc);
+			}
+		}, [this](const ui::escape_event&) -> bool { return cancel(); });
 	}
 };
 
@@ -1491,7 +1534,7 @@ public:
 // ladder view_state::escape owns, so there is one order rather than two.
 bool items_view::escape()
 {
-	if (const auto photo = std::dynamic_pointer_cast<photo_control>(_media_element); photo && photo->has_region())
+	if (auto* const photo = dynamic_cast<photo_control*>(media_element()); photo && photo->has_region())
 	{
 		photo->clear_region();
 		return true;
@@ -1500,7 +1543,7 @@ bool items_view::escape()
 	if (_display && _display->_document && _display->_document->focused && _display->_document->has_selection())
 	{
 		_display->_document->clear_selection();
-		if (_host) _host->invalidate(ui::host_invalid::redraw);
+		_host.invalidate(ui::host_invalid::redraw);
 		return true;
 	}
 
@@ -1553,7 +1596,7 @@ void items_view::update_regions()
 	if (_media_scroller.can_scroll()) _regions.media_scroll = _media_scroller.scroll_bounds();
 }
 
-view_controller_ptr items_view::media_controller_from_location(const view_host_ptr& host, const pointi loc,
+view_controller_ptr items_view::media_controller_from_location(ui::element_host& host, const pointi loc,
                                                                hit_test_context& ctx)
 {
 	const auto media_offset = -_media_scroller.scroll_offset();
@@ -1562,7 +1605,8 @@ view_controller_ptr items_view::media_controller_from_location(const view_host_p
 	{
 		// Only the primary media element was laid out in this mode; the rest of the stack holds
 		// bounds from the previous layout and must not answer hit tests.
-		return _media_element ? _media_element->controller_from_location(host, loc, media_offset, ctx) : nullptr;
+		auto* const media = media_element();
+		return media ? media->controller_from_location(host, loc, media_offset, ctx) : nullptr;
 	}
 
 	for (const auto& e : _media_elements)
@@ -1576,14 +1620,15 @@ view_controller_ptr items_view::media_controller_from_location(const view_host_p
 	return nullptr;
 }
 
-view_controller_ptr items_view::items_controller_from_location(const view_host_ptr& host, const pointi loc,
+view_controller_ptr items_view::items_controller_from_location(ui::element_host& host, const pointi loc,
                                                                hit_test_context& ctx)
 {
 	const auto items_offset = -_items_scroller.scroll_offset();
 
-	for (const auto& e : _item_elements)
+	for (const auto& part : _listing)
 	{
-		if (auto controller = e->controller_from_location(host, loc, items_offset, ctx))
+		auto* const e = listed(part);
+		if (auto controller = e ? e->controller_from_location(host, loc, items_offset, ctx) : nullptr)
 		{
 			return controller;
 		}
@@ -1596,16 +1641,16 @@ view_controller_ptr items_view::items_controller_from_location(const view_host_p
 	{
 		if (const auto badge = i->pin_badge_bounds().offset(items_offset); ctx.occluded(badge))
 		{
-			return std::make_shared<unpin_badge_controller>(host, _state, badge);
+			return std::make_unique<unpin_badge_controller>(host, _state, badge);
 		}
 	}
 
-	if (i && i->is_selected() && _state.can_process_selection(host, df::process_items_type::local_file_or_folder))
+	if (i && i->is_selected() && _state.can_process_selection(&host, df::process_items_type::local_file_or_folder))
 	{
-		return std::make_shared<item_drag_controller>(host, *this, _state, _items_scroller, i, loc);
+		return std::make_unique<item_drag_controller>(host, *this, _state, _items_scroller, i, loc);
 	}
 
-	return std::make_shared<item_select_controller>(host, *this, _state, _items_scroller, i, loc);
+	return std::make_unique<item_select_controller>(host, *this, _state, _items_scroller, i, loc);
 }
 
 // One ordered walk over the regions calculated by update_regions(). Chrome, scroll bars and
@@ -1641,7 +1686,7 @@ recti items_view::region_bounds(const view_region region) const
 	return {};
 }
 
-view_controller_ptr items_view::controller_from_location(const view_host_ptr& host, const pointi loc,
+view_controller_ptr items_view::controller_from_location(ui::element_host& host, const pointi loc,
                                                          hit_test_context& ctx)
 {
 	const auto region = region_at(loc);
@@ -1654,19 +1699,39 @@ view_controller_ptr items_view::controller_from_location(const view_host_ptr& ho
 	switch (region)
 	{
 	case view_region::sidebar_splitter:
-		return std::make_shared<sidebar_splitter_controller>(host, *this, _regions.sidebar_splitter);
+		return std::make_unique<sidebar_splitter_controller>(host, *this, _regions.sidebar_splitter);
 	case view_region::sidebar: return _sidebar->controller_from_location(loc, ctx);
-	case view_region::splitter: return std::make_shared<media_splitter_controller>(host, *this, _regions.splitter);
+	case view_region::splitter: return std::make_unique<media_splitter_controller>(host, *this, _regions.splitter);
 	case view_region::items_scroll:
-		return std::make_shared<scroll_controller>(host, _items_scroller, _regions.items_scroll);
+		return std::make_unique<scroll_controller>(host, _items_scroller, _regions.items_scroll);
 	case view_region::media_scroll:
-		return std::make_shared<scroll_controller>(host, _media_scroller, _regions.media_scroll);
+		return std::make_unique<scroll_controller>(host, _media_scroller, _regions.media_scroll);
 	case view_region::media: return media_controller_from_location(host, loc, ctx);
 	case view_region::items: return items_controller_from_location(host, loc, ctx);
 	case view_region::none: break;
 	}
 
 	return nullptr;
+}
+
+// What the view draws, where the gestures over it act: the sidebar's rows, the listing's and the media pane's.
+void items_view::visit_elements(core::function_ref<void(view_element&, pointi)> visit)
+{
+	if (sidebar_visible()) _sidebar->visit_elements(visit);
+
+	const auto items_offset = -_items_scroller.scroll_offset();
+	for (const auto& part : _listing)
+		if (auto* const e = listed(part)) visit(*e, items_offset);
+
+	const auto media_offset = -_media_scroller.scroll_offset();
+	if (_display && (_display->is_zoom_mode() || _display->comparing()))
+	{
+		if (auto* const media = media_element()) visit(*media, media_offset);
+		return;
+	}
+
+	for (const auto& e : _media_elements)
+		if (e) visit(*e, media_offset);
 }
 
 // The listing's menu. Anything with a submenu of its own appears once, at the top level.
@@ -1763,7 +1828,7 @@ view_menu items_view::context_menu(const pointi loc)
 				menu.own = {make_review_faces_command(_state, search.selectors().front().folder())};
 			return menu;
 		}
-		if (!i->is_selected()) _state.select(_host, i, false, false, false);
+		if (!i->is_selected()) _state.select(&_host, i, false, false, false);
 		if (!i->is_folder()) return s_listing_menu;
 		auto menu = s_listing_menu;
 		menu.own = {make_review_faces_command(_state, i->folder())};
@@ -1771,9 +1836,9 @@ view_menu items_view::context_menu(const pointi loc)
 	}
 
 	// A picture zoomed or compared fills the pane.
+	const auto* const media = media_element();
 	const auto on_media = _display && (_display->is_zoom_mode() || _display->comparing() ||
-	                                   (_media_element &&
-	                                    _media_element->bounds.offset(-_media_scroller.scroll_offset()).contains(loc)));
+	                                   (media && media->bounds.offset(-_media_scroller.scroll_offset()).contains(loc)));
 	return on_media ? media_view_menu() : media_details_menu();
 }
 
@@ -1786,15 +1851,19 @@ std::vector<keyboard_region> items_view::keyboard_regions()
 
 	if (sidebar_visible())
 	{
-		const auto sidebar = _sidebar;
-		regions.push_back({keyboard_area::sidebar, sidebar->_elements, -sidebar->_scroller.scroll_offset(),
+		auto& sidebar = *_sidebar;
+		regions.push_back({keyboard_area::sidebar, sidebar._elements, -sidebar._scroller.scroll_offset(),
 		                   _regions.sidebar,
-		                   [sidebar](const recti r) { scroll_into_view(sidebar->_scroller, sidebar, r); }});
+		                   [&sidebar](const recti r) { scroll_into_view(sidebar._scroller, sidebar, r); }});
 	}
 
-	regions.push_back({keyboard_area::listing, _item_elements, -_items_scroller.scroll_offset(), _regions.items,
+	regions.push_back({keyboard_area::listing, item_elements(), -_items_scroller.scroll_offset(), _regions.items,
 	                   [this](const recti r) { scroll_into_view(_items_scroller, _host, r); }});
-	regions.push_back({keyboard_area::media, _media_elements, -_media_scroller.scroll_offset(), _regions.media,
+	std::vector<view_element*> media_roots;
+	media_roots.reserve(_media_elements.size());
+	for (const auto& e : _media_elements)
+		if (e) media_roots.push_back(e.get());
+	regions.push_back({keyboard_area::media, std::move(media_roots), -_media_scroller.scroll_offset(), _regions.media,
 	                   [this](const recti r) { scroll_into_view(_media_scroller, _host, r); }});
 
 	return regions;
@@ -1822,7 +1891,7 @@ bool items_view::mouse_wheel(const pointi loc, const platform::wheel_notch notch
 	case view_region::sidebar:
 		if (_sidebar->element_wheel(loc, notch.is_horizontal() ? -notch.delta : notch.delta)) return true;
 		if (!notch.is_vertical()) return false;
-		_sidebar->_scroller.offset(_sidebar, 0, -notch.delta);
+		_sidebar->_scroller.offset(*_sidebar, 0, -notch.delta);
 		return true;
 
 	case view_region::media:
@@ -1831,7 +1900,7 @@ bool items_view::mouse_wheel(const pointi loc, const platform::wheel_notch notch
 	case view_region::items:
 	case view_region::items_scroll:
 		// Ctrl is scale, and for a grid of thumbnails scale is the size of a thumbnail.
-		if (notch.keys.control)
+		if (notch.keys.primary())
 		{
 			if (notch.steps == 0) return true;
 			setting.step_item_scale(notch.steps > 0 ? 1 : -1);
@@ -1857,7 +1926,7 @@ bool items_view::mouse_wheel(const pointi loc, const platform::wheel_notch notch
 bool items_view::media_wheel(const pointi loc, const platform::wheel_notch notch)
 {
 	const auto magnified = _display && (_display->is_temporary_zoom() || _display->is_zoom_mode());
-	if (!magnified && !notch.keys.control)
+	if (!magnified && !notch.keys.primary())
 	{
 		const auto offset = -_media_scroller.scroll_offset();
 		for (const auto& element : _media_elements)
@@ -1876,19 +1945,19 @@ bool items_view::media_wheel(const pointi loc, const platform::wheel_notch notch
 
 		// Inspect zoom is a gesture the user is already holding, so its wheel adjusts the temporary
 		// magnification whatever the modifier says; in durable zoom mode Ctrl is the ladder.
-		if (_display->is_temporary_zoom() || notch.keys.control)
+		if (_display->is_temporary_zoom() || notch.keys.primary())
 		{
 			return step_zoom(loc, notch.steps);
 		}
 
 		if (notch.delta == 0) return true;
-		_state.select_next(_host, notch.delta <= 0, false, notch.keys.shift);
+		_state.select_next(&_host, notch.delta <= 0, false, notch.keys.shift);
 		return true;
 	}
 
 	// docs/zoom.md#the-wheel: Ctrl over a fitted image is not an entry into zoom mode. It is consumed rather than
 	// left to fall through, so the cheapest possible input cannot reach a neighbouring surface's scale.
-	if (notch.keys.control) return true;
+	if (notch.keys.primary()) return true;
 	if (!notch.is_vertical()) return false;
 
 	// The pane scrolls rather than navigating while there is a column of detail to read: a wheel notch
@@ -1902,7 +1971,7 @@ bool items_view::media_wheel(const pointi loc, const platform::wheel_notch notch
 
 	if (!_display) return false;
 	if (notch.delta == 0) return true;
-	_state.select_next(_host, notch.delta <= 0, false, notch.keys.shift);
+	_state.select_next(&_host, notch.delta <= 0, false, notch.keys.shift);
 	return true;
 }
 
@@ -2112,7 +2181,7 @@ void items_view::stage_visible_thumbnails()
 	queue_stage_thumbnails(_state.item_index, items);
 }
 
-void items_view::render(render::draw_context& dc, const view_controller_ptr /*controller*/)
+void items_view::render(render::draw_context& dc, view_controller* const /*controller*/)
 {
 	const auto media_offset = -_media_scroller.scroll_offset();
 
@@ -2120,10 +2189,10 @@ void items_view::render(render::draw_context& dc, const view_controller_ptr /*co
 
 	if (_display && (_display->is_zoom_mode() || _display->comparing()))
 	{
-		if (_media_element)
+		if (const auto* const media = media_element())
 		{
 			const render::scoped_clip clip(dc, calc_media_bounds());
-			_media_element->render(dc, -media_offset);
+			media->render(dc, -media_offset);
 		}
 	}
 	else
@@ -2142,9 +2211,10 @@ void items_view::render(render::draw_context& dc, const view_controller_ptr /*co
 
 		{
 			const render::scoped_clip clip(dc, _regions.items);
-			for (const auto& e : _item_elements)
+			for (const auto& part : _listing)
 			{
-				if (e->bounds.intersects(logical_view_bounds))
+				const auto* const e = listed(part);
+				if (e && e->bounds.intersects(logical_view_bounds))
 				{
 					e->render(dc, items_offset);
 				}
@@ -2332,11 +2402,10 @@ void items_view::update_item_scroller_sections()
 	const auto top = _items_scroller.client_bounds().top;
 	// Each group's title is the element laid out just before it.
 	std::unordered_map<const df::item_group*, int> title_tops;
-	for (size_t i = 1; i < _item_elements.size(); ++i)
+	for (const auto& part : _listing)
 	{
-		const auto* const group = dynamic_cast<const df::item_group*>(_item_elements[i].get());
-		if (group && dynamic_cast<const group_title_control*>(_item_elements[i - 1].get()))
-			title_tops[group] = _item_elements[i - 1]->bounds.top;
+		if (const auto* const title = part.title ? listed(part) : nullptr)
+			title_tops[part.group.get()] = title->bounds.top;
 	}
 	std::vector<ui::scroller_run> runs;
 	runs.reserve(groups.size());
@@ -2368,7 +2437,7 @@ void items_view::paint_items_map()
 	}
 }
 
-int layout_stacked(const std::vector<view_element_ptr>& elements, const std::vector<recti>& slots,
+int layout_stacked(const std::span<const view_element_ptr> elements, const std::vector<recti>& slots,
                    render::measure_context& mc, const pointi origin)
 {
 	auto lift = 0;
@@ -2388,6 +2457,38 @@ int layout_stacked(const std::vector<view_element_ptr>& elements, const std::vec
 	return bottom;
 }
 
+int layout_stacked(const std::span<view_element* const> elements, const std::vector<recti>& slots,
+                   render::measure_context& mc, const pointi origin)
+{
+	auto lift = 0;
+	auto bottom = 0;
+
+	for (auto i = 0u; i < elements.size() && i < slots.size(); ++i)
+	{
+		const auto slot = slots[i].offset(origin.x, origin.y - lift);
+		elements[i]->layout(mc, slot);
+
+		// An element that fits itself reports what it took as its bounds.
+		const auto unused = std::max(0, slot.height() - elements[i]->bounds.height());
+		lift += unused;
+		bottom = std::max(bottom, slot.bottom - unused - origin.y);
+	}
+
+	return bottom;
+}
+
+// The pointers layout_media_column takes, made for this layout alone from the column the view owns.
+int items_view::layout_media(render::measure_context& mc, const recti bounds)
+{
+	std::vector<view_element*> all;
+	all.reserve(_media_elements.size());
+	for (const auto& e : _media_elements) all.push_back(e.get());
+	const auto priority = std::min(_media_priority_count, all.size());
+	const std::span<view_element* const> column(all);
+	const media_column_inputs inputs{column.first(priority), column.subspan(priority), column, bounds, media_element()};
+	return layout_media_column(inputs, mc);
+}
+
 int layout_media_column(const media_column_inputs& in, render::measure_context& mc)
 {
 	flex_container_layout media_column;
@@ -2397,22 +2498,22 @@ int layout_media_column(const media_column_inputs& in, render::measure_context& 
 	media_column.padding.cx = ui::panel_element::content_padding;
 	media_column.gap.cy = ui::panel_element::spacing;
 
-	if (in.priority->empty())
+	if (in.priority.empty())
 	{
 		// Nothing is held above the fold, so the whole stack is one run.
-		const auto extent = calc_flex_layout(*in.all, mc, {in.bounds.width(), -1}, media_column).extent;
+		const auto extent = calc_flex_layout(in.all, mc, {in.bounds.width(), -1}, media_column).extent;
 		if (extent.cy <= 0) return 0;
 
 		const auto top = std::max(0, in.bounds.height() - extent.cy) / 2;
 		const recti all_bounds{in.bounds.left, in.bounds.top + top, in.bounds.right, in.bounds.top + top + extent.cy};
-		layout_flex_elements(*in.all, mc, all_bounds, media_column);
+		layout_flex_elements(in.all, mc, all_bounds, media_column);
 		return top + extent.cy;
 	}
 
 	// The picture keeps half the pane. Information past that scrolls instead of being paid for by the
 	// media, which is the bound fullscreen puts on its overlay read from the other side. Without it
 	// the media was the only thing that ever gave way, down to the 64-unit floor of flex_item::media.
-	const auto media = in.media && in.media->flex.shrink > 0.0f ? in.media : nullptr;
+	auto* const media = in.media && in.media->flex.shrink > 0.0f ? in.media : nullptr;
 	const auto restore_media_min = media ? media->flex.min_size.cy : 0;
 
 	// The element is shared and outlives this call, so the floor has to come back even if measuring
@@ -2436,8 +2537,8 @@ int layout_media_column(const media_column_inputs& in, render::measure_context& 
 	// right while there is more of it than the pane can hold and reads as a picture pinned to the
 	// ceiling over an empty pane when there is not. The offset is continuous in the content height, so
 	// growing metadata slides the column to the top rather than snapping there.
-	const auto block = calc_flex_layout(*in.priority, mc, in.bounds.extent(), media_column);
-	const auto detail_extent = calc_flex_layout(*in.detail, mc, {in.bounds.width(), -1}, media_column).extent;
+	const auto block = calc_flex_layout(in.priority, mc, in.bounds.extent(), media_column);
+	const auto detail_extent = calc_flex_layout(in.detail, mc, {in.bounds.width(), -1}, media_column).extent;
 	const auto detail_gap = block.extent.cy > 0 && detail_extent.cy > 0
 	                            ? core::round(ui::panel_element::spacing * mc.scale_factor)
 	                            : 0;
@@ -2451,13 +2552,13 @@ int layout_media_column(const media_column_inputs& in, render::measure_context& 
 	// bottom of the pane and left a gap the size of the free space beneath it. A monitor can take less
 	// than its slot, giving up a part to fit, so the block is centred again on what it takes.
 	auto block_top = centre(block.extent.cy);
-	auto block_height = layout_stacked(*in.priority, block.layout_bounds, mc,
+	auto block_height = layout_stacked(in.priority, block.layout_bounds, mc,
 	                                   {in.bounds.left, in.bounds.top + block_top});
 
 	if (block_height < block.extent.cy && centre(block_height) != block_top)
 	{
 		block_top = centre(block_height);
-		block_height = layout_stacked(*in.priority, block.layout_bounds, mc,
+		block_height = layout_stacked(in.priority, block.layout_bounds, mc,
 		                              {in.bounds.left, in.bounds.top + block_top});
 	}
 
@@ -2465,7 +2566,7 @@ int layout_media_column(const media_column_inputs& in, render::measure_context& 
 	const auto detail_top = block_top + block_height + detail_gap;
 	const recti detail_bounds{in.bounds.left, in.bounds.top + detail_top, in.bounds.right,
 	                          in.bounds.top + detail_top + detail_extent.cy};
-	layout_flex_elements(*in.detail, mc, detail_bounds, media_column);
+	layout_flex_elements(in.detail, mc, detail_bounds, media_column);
 
 	return detail_top + detail_extent.cy;
 }
@@ -2475,8 +2576,8 @@ void items_view::layout(render::measure_context& mc, const sizei extent)
 	const auto focus = _state.focus_item();
 	const auto current_item_anchor = focus && is_visible(focus) ? focus : _layout_center_item;
 	auto item_anchor = _pending_items_anchor.valid ? std::exchange(_pending_items_anchor, {})
-	                                               : _items_scroller.capture_anchor(current_item_anchor);
-	const auto current_media_anchor = find_center_scroll_element(_media_elements, _media_scroller);
+	                                               : _items_scroller.capture_anchor(current_item_anchor.get());
+	const auto* const current_media_anchor = find_center_scroll_element(_media_elements, _media_scroller);
 	auto media_anchor = _pending_media_anchor.valid ? std::exchange(_pending_media_anchor, {})
 	                                                : _media_scroller.capture_anchor(current_media_anchor);
 
@@ -2494,11 +2595,6 @@ void items_view::layout(render::measure_context& mc, const sizei extent)
 	// Regions must exist before anything else in layout asks for the item or media bounds.
 	update_regions();
 
-	// Attached whether or not the sidebar is shown. The frame is this view's own, and the sidebar
-	// keeps populating, counting and scanning drives while hidden, so binding the handle to
-	// visibility would leave all of that running against a frame that does not exist.
-	_sidebar->attach_embedded(_host->frame(), _host->owner());
-
 	if (setting.show_sidebar)
 	{
 		_sidebar->layout_embedded(mc, sidebar_bounds());
@@ -2511,17 +2607,15 @@ void items_view::layout(render::measure_context& mc, const sizei extent)
 
 	if (is_zoom)
 	{
-		if (_media_element)
+		if (auto* const media = media_element())
 		{
-			_media_element->layout(mc, avail_media_bounds);
+			media->layout(mc, avail_media_bounds);
 			_media_scroller.layout({}, avail_media_bounds, {});
 		}
 	}
 	else
 	{
-		const media_column_inputs media_inputs{&_media_priority_elements, &_media_detail_elements, &_media_elements,
-		                                       avail_media_bounds, _media_element};
-		const auto media_height = layout_media_column(media_inputs, mc);
+		const auto media_height = layout_media(mc, avail_media_bounds);
 
 		const auto split_x = splitter_pos();
 		const auto control_padding = mc.scroll_width / 2;
@@ -2529,10 +2623,12 @@ void items_view::layout(render::measure_context& mc, const sizei extent)
 		                                _client_extent.cy};
 
 		_media_scroller.layout({avail_media_bounds.width(), media_height}, avail_media_bounds, media_scroll_bounds);
-		const auto media_anchor_is_current = media_anchor.element &&
-		                                     std::ranges::find(_media_elements, media_anchor.element) !=
-		                                         _media_elements.end();
-		_media_scroller.restore_anchor(_host, media_anchor, media_anchor_is_current);
+		// The element the anchor names, where the column holds it still - by id, as a rebuild makes others where the
+		// old ones were.
+		const view_element* media_current = nullptr;
+		for (const auto& p : _media_elements)
+			if (p && p->id() == media_anchor.item) media_current = p.get();
+		_media_scroller.restore_anchor(_host, media_anchor, media_current);
 
 		const auto scroll_text_width = mc.measure_text("88888", render::font_face::dialog,
 		                                               render::text_style::single_line, _client_extent.cx / 5)
@@ -2560,7 +2656,7 @@ void items_view::layout(render::measure_context& mc, const sizei extent)
 			item_column.wrap = flex_wrap::no_wrap;
 			item_column.align_items = flex_align::start;
 			item_column.padding = {0, core::round(mc.padding2 / mc.scale_factor)};
-			const auto items_height = layout_flex_elements(_item_elements, mc, avail_item_bounds, item_column).cy;
+			const auto items_height = layout_flex_elements(item_elements(), mc, avail_item_bounds, item_column).cy;
 
 			const auto item_scroll_bounds = recti{_client_extent.cx - scroll_padding, _top_chrome_height,
 			                                      _client_extent.cx, _client_extent.cy};
@@ -2577,9 +2673,10 @@ void items_view::layout(render::measure_context& mc, const sizei extent)
 		update_item_scroller_sections();
 		_selection_marks_stale = true;
 
-		const auto item_anchor_element = std::dynamic_pointer_cast<df::item_element>(item_anchor.element);
-		const auto item_anchor_is_current = item_anchor_element && _state.display_items().contains(item_anchor_element);
-		_items_scroller.restore_anchor(_host, item_anchor, item_anchor_is_current);
+		const view_element* item_current = nullptr;
+		for (const auto& i : _state.display_items()._items)
+			if (i && i->id() == item_anchor.item) item_current = i.get();
+		_items_scroller.restore_anchor(_host, item_anchor, item_current);
 	}
 	_reset_media_scroll = false;
 
@@ -2589,7 +2686,7 @@ void items_view::layout(render::measure_context& mc, const sizei extent)
 
 	update_visible_items_list();
 
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 }
 
 void items_view::broadcast_event(const view_element_event& event) const
@@ -2600,18 +2697,18 @@ void items_view::broadcast_event(const view_element_event& event) const
 		i->dispatch_event(event);
 	}
 
-	for (const auto& i : _item_elements)
+	for (const auto& part : _listing)
 	{
-		i->dispatch_event(event);
+		if (auto* const e = listed(part)) e->dispatch_event(event);
 	}
 
 	// The sidebar is a host of its own and app_frame::dpi_changed already walks it, so only the
 	// broadcasts nothing else delivers are forwarded here - a second dpi_changed would re-measure
 	// every row for nothing.
-	if (_sidebar && event.type != view_element_event_type::dpi_changed) _sidebar->broadcast_event(event);
+	if (event.type != view_element_event_type::dpi_changed) _sidebar->broadcast_event(event);
 }
 
-class copy_clip_element final : public std::enable_shared_from_this<copy_clip_element>, public view_element
+class copy_clip_element final : public view_element
 {
 	std::function<std::string()> _generate;
 
@@ -2646,18 +2743,18 @@ public:
 	void tooltip(view_hover_element& hover, const pointi /*loc*/, const pointi element_offset) const override
 	{
 		hover.elements->add(make_icon_element(icon_index::edit_copy, flex_item::no_break));
-		hover.elements->add(std::make_shared<text_element>(tt.copy_to_clipboard));
+		hover.elements->add(std::make_unique<text_element>(tt.copy_to_clipboard));
 		hover.active_bounds = hover.window_bounds = bounds.offset(element_offset);
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
 };
 
-class url_element final : public std::enable_shared_from_this<url_element>, public view_element
+class url_element final : public view_element
 {
 	std::vector<std::string> _urls;
 	mutable recti _device_bounds;
@@ -2714,13 +2811,13 @@ public:
 	void tooltip(view_hover_element& hover, const pointi /*loc*/, const pointi element_offset) const override
 	{
 		hover.elements->add(make_icon_element(icon_index::link, flex_item::no_break));
-		hover.elements->add(std::make_shared<text_element>(
+		hover.elements->add(std::make_unique<text_element>(
 			_urls.size() == 1 ? str_format(tt.open_link_fmt.sv(), _urls.front()) : std::string(tt.open_link_choose)));
 		hover.active_bounds = hover.window_bounds = bounds.offset(element_offset);
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		_device_bounds = bounds.offset(element_offset);
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
@@ -2732,15 +2829,15 @@ public:
 // between them to be told apart; as one panel each, the gap between panels is what separates them and
 // the rule is noise. Nothing inside grows: the column measures the section at its natural height, and
 // a child claiming free space would open a gap between the heading and its own content.
-static view_element_ptr make_section(const view_element_ptr& title, const view_element_ptr& content)
+static view_element_ptr make_section(view_element_ptr title, view_element_ptr content)
 {
-	auto section = std::make_shared<ui::panel_element>(flex_item::stretch);
+	auto section = std::make_unique<ui::panel_element>(flex_item::stretch);
 	section->flex_container.direction = flex_direction::column;
 	section->flex_container.wrap = flex_wrap::no_wrap;
 	section->flex_container.align_items = flex_align::stretch;
 	section->flex_container.gap = {0, 4};
-	section->add(title);
-	if (content) section->add(content);
+	section->add(std::move(title));
+	if (content) section->add(std::move(content));
 	return section;
 }
 
@@ -2762,7 +2859,7 @@ static std::string_view format_metadata_standard(const metadata_standard ms)
 	return {};
 }
 
-class cover_art_control final : public view_element, public std::enable_shared_from_this<cover_art_control>
+class cover_art_control final : public view_element
 {
 public:
 	df::item_element_ptr _item;
@@ -2770,14 +2867,14 @@ public:
 	mutable render::texture_ptr _tex;
 	mutable int _cx_surface = 0;
 
-	std::shared_ptr<ui::group_control> _controls = std::make_shared<ui::group_control>();
+	std::unique_ptr<ui::group_control> _controls = std::make_unique<ui::group_control>();
 
 	cover_art_control(df::item_element_ptr item) :
 		view_element(view_element_style::has_tooltip | view_element_style::can_invoke), _item(std::move(item))
 	{
 	}
 
-	void add(const view_element_ptr& p) const { _controls->add(p); }
+	void add(view_element_ptr p) const { _controls->add(std::move(p)); }
 
 	// Read from the item rather than held: the surface is decoded by the render worker and dropped by
 	// resource cleanup, so a copy kept here would outlive the eviction and miss the restage.
@@ -2870,10 +2967,13 @@ public:
 		_controls->render(dc, element_offset);
 	}
 
-	void visit_children(const std::function<void(const view_element_ptr&)>& visit) const override { visit(_controls); }
+	void visit_children(core::function_ref<void(view_element&)> visit) const override
+	{
+		if (_controls) visit(*_controls);
+	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return _controls->controller_from_location(host, loc, element_offset, ctx);
 	}
@@ -2881,7 +2981,7 @@ public:
 
 // A container is opened by default only while it stays small enough to read at a glance; beyond
 // that the user asks for it.
-static constexpr auto metadata_auto_expand_limit = 32;
+static constexpr auto metadata_auto_expand_limit = ui::default_property_tree_auto_expand_limit;
 
 static std::string metadata_row_key(const std::string_view prefix, const metadata_kv& row)
 {
@@ -2889,613 +2989,78 @@ static std::string metadata_row_key(const std::string_view prefix, const metadat
 	return std::format("{}/{}", prefix, id);
 }
 
-class numeric_table_control final : public view_element
+static std::vector<ui::property_tree_row> build_metadata_tree_rows(const metadata_kv_list& values,
+                                                                   const std::string_view id_prefix,
+                                                                   const std::string_view raw)
 {
-	std::vector<uint16_t> _values;
-	int _columns;
-	mutable int _cell_width = 0;
-	mutable int _line_height = 0;
-	mutable int _table_width = 0;
+	std::vector<ui::property_tree_row> rows;
+	rows.reserve(values.size() + (raw.empty() ? 0u : 1u));
 
-public:
-	numeric_table_control(std::vector<uint16_t> values, const int columns) :
-		_values(std::move(values)), _columns(std::max(1, columns))
+	for (const auto& r : values)
 	{
-	}
-
-	void render(render::draw_context& dc, const pointi element_offset) const override
-	{
-		const auto logical_bounds = bounds.offset(element_offset);
-		const auto left = logical_bounds.left + std::max(0, (logical_bounds.width() - _table_width) / 2);
-		const auto color = core::color(dc.colors.foreground, dc.colors.alpha * 0.77f);
-
-		for (auto i = 0_z; i < _values.size(); ++i)
+		auto& added = rows.emplace_back();
+		added.key = r.key;
+		added.value = r.value;
+		added.shape = r.shape;
+		if (const auto binary = std::get_if<metadata_binary_detail>(&r.detail))
 		{
-			std::array<char, 5> text{};
-			const auto [end, ec] = std::to_chars(text.data(), text.data() + text.size(), _values[i]);
-			if (ec != std::errc{}) continue;
-
-			const auto column = static_cast<int>(i % _columns);
-			const auto row = static_cast<int>(i / _columns);
-			const auto cell = recti(left + column * _cell_width, logical_bounds.top + row * _line_height,
-			                        left + (column + 1) * _cell_width, logical_bounds.top + (row + 1) * _line_height);
-			dc.draw_text(std::string_view(text.data(), end - text.data()), cell, render::font_face::code,
-			             render::text_style::single_line_far, color, {});
+			added.detail_element = std::make_unique<document_control>(binary->bytes, flex_item::center);
 		}
+		else if (const auto image = std::get_if<metadata_image_detail>(&r.detail); image && image->surface)
+		{
+			// surface_element releases its texture when the graphics device goes away.
+			added.detail_element = std::make_unique<surface_element>(image->surface, 0, flex_item::center);
+		}
+		else if (const auto numeric = std::get_if<metadata_numeric_detail>(&r.detail);
+		         numeric && !numeric->values.empty() && numeric->columns > 0)
+		{
+			added.detail_element = std::make_unique<ui::numeric_table_element>(numeric->values, numeric->columns);
+		}
+		else if (const auto text = std::get_if<metadata_text_detail>(&r.detail))
+		{
+			added.detail = text->text;
+		}
+		added.id = metadata_row_key(id_prefix, r);
+		added.depth = r.depth;
+		added.container = r.container;
+		added.open_by_default = r.open_by_default;
+		added.prose = r.prose;
 	}
 
-	sizei measure(render::measure_context& mc, const int width_limit) const override
+	if (!raw.empty())
 	{
-		const auto extent = mc.measure_text("65535"sv, render::font_face::code, render::text_style::single_line,
-		                                    width_limit);
-		_line_height = extent.cy + core::round(2.0 * mc.scale_factor);
-		_cell_width = std::min(extent.cx + core::round(8.0 * mc.scale_factor), width_limit / _columns);
-		_table_width = _cell_width * _columns;
-		const auto rows = core::round_up(static_cast<int>(_values.size()), _columns);
-		return {std::min(width_limit, _table_width), rows * _line_height};
+		auto& added = rows.emplace_back();
+		added.key = "Raw block";
+		added.value = std::format("{} bytes", raw.size());
+		added.detail = raw;
+		added.id = std::format("{}/raw", id_prefix);
+		added.is_raw = true;
 	}
-};
 
-class metadata_tree_control;
+	return rows;
+}
 
-// Nesting is carried by connector lines drawn from each parent down through its children, so the
-// listing owns its own rows, measurement, hit testing and expansion rather than composing cells.
-class metadata_tree_control final :
-	public std::enable_shared_from_this<metadata_tree_control>,
-	public view_element,
-	public keyboard_parts_source
+class metadata_tree_control final : public ui::property_tree_element, public keyboard_parts_source
 {
-	static constexpr int col_padding = 8;
-
-	struct row
-	{
-		std::string key;
-		std::string value;
-		std::string shape;
-		std::string detail;
-		std::string id;
-		int depth = 0;
-		int child_count = 0;
-		bool container = false;
-		bool expandable = false;
-		bool last_sibling = true;
-		bool default_open = false;
-		bool is_raw = false; // detail holds the original packet text rather than a hex dump
-		bool prose = false;
-		std::shared_ptr<view_element> detail_control;
-	};
-
-	struct visible_row
-	{
-		int index = 0;
-		int top = 0;
-		int height = 0;
-		int detail_height = 0;
-		int detail_width = 0;
-		uint32_t spines = 0; // bit c set while an ancestor's connector column c passes through
-		bool open = false;
-	};
-
-	// One bit of spines a connector column. A path deeper than this draws no spine beyond the last
-	// column rather than shifting past the width of the mask, which is undefined and on MSVC wraps
-	// the count to draw a spine belonging to column zero.
-	static constexpr int max_spine_columns = 32;
-
-	std::vector<row> _rows;
-	metadata_tree_state_ptr _tree_state;
-
-	mutable std::vector<visible_row> _visible;
-	mutable int _line_height = 0;
-	mutable int _indent = 0;
-	mutable int _key_width = 0;
-	mutable int _value_width = 0;
-	mutable int _shape_width = 0;
-	mutable int _detail_left = 0;
-	mutable int _total_height = 0;
-	int _hot = -1;
-
 public:
-	metadata_tree_control(const metadata_block& block, metadata_tree_state_ptr tree_state,
+	metadata_tree_control(const metadata_block& block, ui::property_tree_state_ptr tree_state,
 	                      const view_element_options& options) :
-		view_element(options), _tree_state(std::move(tree_state))
+		ui::property_tree_element(build_metadata_tree_rows(block.values,
+	                                                       std::format("{}", static_cast<int>(block.standard)),
+	                                                       block.raw),
+	                              std::move(tree_state), options, metadata_auto_expand_limit)
 	{
-		build(block.values, std::format("{}", static_cast<int>(block.standard)), block.raw);
 	}
 
 	metadata_tree_control(const metadata_kv_list& values, const std::string_view id_prefix,
-	                      metadata_tree_state_ptr tree_state, const view_element_options& options) :
-		view_element(options), _tree_state(std::move(tree_state))
+	                      ui::property_tree_state_ptr tree_state, const view_element_options& options) :
+		ui::property_tree_element(build_metadata_tree_rows(values, id_prefix, {}), std::move(tree_state), options,
+	                              metadata_auto_expand_limit)
 	{
-		build(values, id_prefix, {});
 	}
 
-	// A detail control can hold a texture - the embedded thumbnail is a surface_element - and the
-	// rows are this control's own, so the broadcast has to be carried down to them by hand. Only the
-	// broadcast: click, invoke and the rest are this control's own to interpret, and its controller
-	// already does, so forwarding them would give one gesture two readers.
-	void dispatch_event(const view_element_event& event) override
-	{
-		if (event.type != view_element_event_type::free_graphics_resources &&
-		    event.type != view_element_event_type::dpi_changed)
-			return;
-
-		for (const auto& r : _rows)
-		{
-			if (r.detail_control) r.detail_control->dispatch_event(event);
-		}
-	}
-
-	void visit_children(const std::function<void(const view_element_ptr&)>& visit) const override
-	{
-		for (const auto& r : _rows)
-		{
-			if (r.detail_control) visit(r.detail_control);
-		}
-	}
-
-	pointi children_offset() const override { return bounds.top_left(); }
-
-	void layout(render::measure_context& mc, const recti bounds_in) override
-	{
-		bounds = bounds_in;
-		for (const auto& r : _rows)
-		{
-			if (r.detail_control) r.detail_control->set_style_bit(view_element_style::visible, false);
-		}
-		for (const auto& v : _visible)
-		{
-			const auto& r = _rows[v.index];
-			if (v.detail_height <= 0 || !r.detail_control) continue;
-			const auto available = std::max(0, bounds.width() - _detail_left);
-			const auto width = v.detail_width > 0 ? std::min(v.detail_width, available) : available;
-			const auto left = _detail_left + (available - width) / 2;
-			r.detail_control->set_style_bit(view_element_style::visible, true);
-			r.detail_control->layout(mc, {left, v.top + _line_height, left + width, v.top + v.height});
-		}
-	}
-
-private:
-	void build(const metadata_kv_list& values, const std::string_view id_prefix, const std::string_view raw)
-	{
-		_rows.reserve(values.size() + 1);
-
-		for (const auto& r : values)
-		{
-			auto& added = _rows.emplace_back();
-			added.key = r.key;
-			added.value = r.value;
-			added.shape = r.shape;
-			if (const auto binary = std::get_if<metadata_binary_detail>(&r.detail))
-			{
-				added.detail_control = std::make_shared<document_control>(binary->bytes, flex_item::center);
-			}
-			else if (const auto image = std::get_if<metadata_image_detail>(&r.detail); image && image->surface)
-			{
-				// surface_element releases its texture when the graphics device goes away.
-				added.detail_control = std::make_shared<surface_element>(image->surface, 0, flex_item::center);
-			}
-			else if (const auto numeric = std::get_if<metadata_numeric_detail>(&r.detail);
-			         numeric && !numeric->values.empty() && numeric->columns > 0)
-			{
-				added.detail_control = std::make_shared<numeric_table_control>(numeric->values, numeric->columns);
-			}
-			else if (const auto text = std::get_if<metadata_text_detail>(&r.detail))
-			{
-				added.detail = text->text;
-			}
-			added.id = metadata_row_key(id_prefix, r);
-			added.depth = r.depth;
-			added.container = r.container;
-			added.default_open = r.open_by_default;
-			added.prose = r.prose;
-		}
-
-		if (!raw.empty())
-		{
-			auto& added = _rows.emplace_back();
-			added.key = "Raw block";
-			added.value = std::format("{} bytes", raw.size());
-			added.detail = raw;
-			added.id = std::format("{}/raw", id_prefix);
-			added.is_raw = true;
-		}
-
-		// A container owns every following row until the depth returns to its own level.
-		for (auto i = 0_z; i < _rows.size(); ++i)
-		{
-			if (_rows[i].container)
-			{
-				auto j = i + 1;
-				while (j < _rows.size() && _rows[j].depth > _rows[i].depth) ++j;
-				_rows[i].child_count = static_cast<int>(j - i - 1);
-			}
-
-			_rows[i].expandable = _rows[i].container || !_rows[i].detail.empty() || _rows[i].detail_control;
-		}
-
-		std::vector<bool> seen;
-
-		for (auto i = _rows.size(); i-- > 0;)
-		{
-			const auto depth = static_cast<size_t>(_rows[i].depth);
-			if (seen.size() <= depth) seen.resize(depth + 1, false);
-			_rows[i].last_sibling = !seen[depth];
-			seen[depth] = true;
-			for (auto a = depth + 1; a < seen.size(); ++a) seen[a] = false;
-		}
-	}
-
-public:
-	// Reproduces the listing as text: every row indented as drawn, hex dumps left out, and the
-	// original packet appended when the standard carries one.
-	std::string copy_text(const std::string_view title) const
-	{
-		std::string result(title);
-		result += '\n';
-
-		for (const auto& r : _rows)
-		{
-			result.append(static_cast<size_t>(std::max(0, r.depth)) * 2, ' ');
-			result += r.key;
-
-			// Prose carries its whole text in the detail, so the one-line preview would truncate it.
-			if (r.prose)
-			{
-				result += ":\n";
-				result += r.detail;
-				result += '\n';
-				continue;
-			}
-
-			if (!r.value.empty())
-			{
-				result += ": ";
-				result += r.value;
-			}
-
-			if (!r.shape.empty())
-			{
-				result += "  [";
-				result += r.shape;
-				result += ']';
-			}
-
-			result += '\n';
-
-			if (r.is_raw)
-			{
-				result += '\n';
-				result += r.detail;
-				result += '\n';
-			}
-		}
-
-		return result;
-	}
-
-	bool is_open(const row& r) const
-	{
-		const auto found = _tree_state->expanded.find(r.id);
-		if (found != _tree_state->expanded.end()) return found->second;
-		if (r.default_open) return true;
-		return r.container && r.child_count <= metadata_auto_expand_limit;
-	}
-
-	int row_from_location(const pointi loc, const pointi element_offset) const
-	{
-		const auto y = loc.y - element_offset.y - bounds.top;
-
-		for (auto i = 0_z; i < _visible.size(); ++i)
-		{
-			if (y >= _visible[i].top && y < _visible[i].top + _line_height)
-			{
-				return _rows[_visible[i].index].expandable ? static_cast<int>(i) : -1;
-			}
-		}
-
-		return -1;
-	}
-
-	int hot() const { return _hot; }
-
-	void set_hot(const int visible_index) { _hot = visible_index; }
-
-	void toggle(const int visible_index)
-	{
-		if (visible_index < 0 || visible_index >= static_cast<int>(_visible.size())) return;
-
-		const auto& r = _rows[_visible[visible_index].index];
-		if (!r.expandable) return;
-
-		_tree_state->expanded[r.id] = !is_open(r);
-		_hot = -1;
-		if (_tree_state->invalidate) _tree_state->invalidate();
-	}
-
-	// The line of each row that opens and closes, where row_from_location finds it.
-	std::vector<recti> keyboard_parts() const override
-	{
-		std::vector<recti> parts;
-
-		for (const auto& v : _visible)
-		{
-			if (_rows[v.index].expandable)
-				parts.emplace_back(bounds.left, bounds.top + v.top, bounds.right, bounds.top + v.top + _line_height);
-		}
-
-		return parts;
-	}
-
-	void render(render::draw_context& dc, const pointi element_offset) const override
-	{
-		const auto logical_bounds = bounds.offset(element_offset);
-		const auto clr = core::color(dc.colors.foreground, dc.colors.alpha);
-		const auto clr_dim = core::color(dc.colors.foreground, dc.colors.alpha * 0.55f);
-		const auto clr_line = core::color(dc.colors.foreground, dc.colors.alpha * 0.3f);
-		const auto thickness = std::max(1, core::round(dc.scale_factor));
-
-		for (auto i = 0_z; i < _visible.size(); ++i)
-		{
-			const auto& v = _visible[i];
-			const auto top = logical_bounds.top + v.top;
-			const auto& r = _rows[v.index];
-			const auto mid = top + _line_height / 2;
-
-			for (auto c = 0; c + 1 < r.depth && c < max_spine_columns; ++c)
-			{
-				if (v.spines & (1u << c))
-				{
-					const auto x = logical_bounds.left + c * _indent + _indent / 2;
-					dc.draw_rect(recti(x, top, x + thickness, top + v.height), clr_line);
-				}
-			}
-
-			if (r.depth > 0)
-			{
-				const auto x = logical_bounds.left + (r.depth - 1) * _indent + _indent / 2;
-				const auto elbow_bottom = r.last_sibling ? mid : top + v.height;
-				dc.draw_rect(recti(x, top, x + thickness, elbow_bottom), clr_line);
-				dc.draw_rect(recti(x, mid, logical_bounds.left + r.depth * _indent, mid + thickness), clr_line);
-			}
-
-			// The children of an open container hang from a spine that starts under its own row.
-			if (v.open && r.container && r.child_count > 0)
-			{
-				const auto x = logical_bounds.left + r.depth * _indent + _indent / 2;
-				dc.draw_rect(recti(x, mid, x + thickness, top + v.height), clr_line);
-			}
-
-			if (static_cast<int>(i) == _hot)
-			{
-				dc.draw_rounded_rect(recti(logical_bounds.left, top, logical_bounds.right, top + _line_height),
-				                     core::color(ui::style::colors.view_selected_background, dc.colors.alpha * 0.25f),
-				                     dc.padding1);
-			}
-
-			auto x = logical_bounds.left + r.depth * _indent;
-			const auto key_right = logical_bounds.left + _key_width - col_padding;
-
-			if (x < key_right)
-			{
-				dc.draw_text(r.key, recti(x, top, key_right, top + _line_height), render::font_face::dialog,
-				             render::text_style::single_line, r.container ? clr : clr_dim, {});
-			}
-
-			x = logical_bounds.left + _key_width;
-			// An open prose row shows its full text below, so the preview line is not repeated.
-			if (!(r.prose && v.open))
-			{
-				dc.draw_text(r.value, recti(x, top, x + _value_width - col_padding, top + _line_height),
-				             render::font_face::dialog, render::text_style::single_line, clr, {});
-			}
-
-			if (_shape_width > 0)
-			{
-				x = logical_bounds.left + _key_width + _value_width;
-				dc.draw_text(r.shape, recti(x, top, x + _shape_width - col_padding, top + _line_height),
-				             render::font_face::dialog, render::text_style::single_line_far, clr_dim, {});
-			}
-
-			if (v.detail_height > 0 && !r.detail_control)
-			{
-				const auto detail_top = top + _line_height;
-				dc.draw_text(r.detail,
-				             recti(logical_bounds.left + _detail_left, detail_top, logical_bounds.right,
-				                   detail_top + v.detail_height),
-				             r.prose ? render::font_face::dialog : render::font_face::code,
-				             render::text_style::multiline, r.prose ? clr : clr_dim, {});
-			}
-		}
-		render_children(dc, element_offset);
-	}
-
-	sizei measure(render::measure_context& mc, const int width_limit) const override
-	{
-		const auto text_height = mc.text_line_height(render::font_face::dialog);
-		_line_height = text_height + core::round(4.0 * mc.scale_factor);
-		_indent = text_height;
-		_visible.clear();
-		_visible.reserve(_rows.size());
-
-		std::vector<bool> spines;
-		auto hidden_below = -1;
-		auto key_natural = 0;
-		auto value_natural = 0;
-		auto shape_natural = 0;
-
-		for (auto i = 0_z; i < _rows.size(); ++i)
-		{
-			const auto& r = _rows[i];
-
-			if (hidden_below >= 0)
-			{
-				if (r.depth > hidden_below) continue;
-				hidden_below = -1;
-			}
-
-			const auto open = r.expandable && is_open(r);
-			if (r.container && !open) hidden_below = r.depth;
-
-			const auto depth = static_cast<size_t>(r.depth);
-			if (spines.size() < depth) spines.resize(depth, false);
-
-			uint32_t mask = 0;
-			for (auto c = 0_z; c + 1 < depth && c < static_cast<size_t>(max_spine_columns); ++c)
-			{
-				if (spines[c]) mask |= 1u << c;
-			}
-
-			if (depth > 0)
-			{
-				spines[depth - 1] = !r.last_sibling;
-			}
-
-			auto& v = _visible.emplace_back();
-			v.index = static_cast<int>(i);
-			v.spines = mask;
-			v.open = open;
-
-			const auto key_size = mc.measure_text(r.key, render::font_face::dialog, render::text_style::single_line,
-			                                      width_limit, _line_height);
-			key_natural = std::max(key_natural, r.depth * _indent + key_size.cx + col_padding);
-
-			const auto value_size = mc.measure_text(r.value, render::font_face::dialog, render::text_style::single_line,
-			                                        width_limit, _line_height);
-			value_natural = std::max(value_natural, value_size.cx + col_padding);
-
-			if (!r.shape.empty())
-			{
-				const auto shape_size = mc.measure_text(r.shape, render::font_face::dialog,
-				                                        render::text_style::single_line, width_limit, _line_height);
-				shape_natural = std::max(shape_natural, shape_size.cx + col_padding);
-			}
-		}
-
-		// A pane narrow enough to leave no room at all still has to yield ordered, non-inverted
-		// column bounds: std::clamp is undefined when its high bound falls below its low bound.
-		const auto available = std::max(0, width_limit);
-		_shape_width = std::min(shape_natural, available / 4);
-		_key_width = std::clamp(key_natural, 0, std::max(0, (available - _shape_width) / 2));
-		_value_width = std::max(0, available - _key_width - _shape_width);
-		_detail_left = std::min(_key_width, _indent * 2);
-
-		_total_height = 0;
-
-		for (auto& v : _visible)
-		{
-			const auto& r = _rows[v.index];
-			v.top = _total_height;
-			v.detail_height = 0;
-
-			if (v.open && (!r.detail.empty() || r.detail_control))
-			{
-				const auto avail_width = std::max(_indent, width_limit - _detail_left);
-
-				if (r.detail_control)
-				{
-					const auto extent = r.detail_control->measure(mc, avail_width);
-					v.detail_height = extent.cy;
-					v.detail_width = extent.cx;
-				}
-				else
-				{
-					v.detail_height = mc.measure_text(r.detail,
-					                                  r.prose ? render::font_face::dialog : render::font_face::code,
-					                                  render::text_style::multiline, avail_width)
-					                      .cy;
-				}
-			}
-
-			v.height = _line_height + v.detail_height;
-			_total_height += v.height;
-		}
-
-		return {width_limit, _total_height};
-	}
-
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
-	                                             hit_test_context& ctx) override;
+	std::vector<recti> keyboard_parts() const override { return expandable_part_bounds(); }
 };
-
-// Hovering and clicking are resolved per row, so the whole listing latches one controller and
-// resolves the row from the pointer each time rather than splitting into per-row elements.
-class metadata_tree_controller final : public view_controller
-{
-	std::shared_ptr<metadata_tree_control> _control;
-	pointi _element_offset;
-	// The row the press landed on. A release resolves its own row and the two have to agree, or a
-	// press that drifted would act on whichever row it drifted onto.
-	int _pressed_row = -1;
-
-public:
-	metadata_tree_controller(const view_host_ptr& host, std::shared_ptr<metadata_tree_control> control,
-	                         const pointi element_offset, const recti bounds) :
-		view_controller(host, bounds), _control(std::move(control)), _element_offset(element_offset)
-	{
-	}
-
-	~metadata_tree_controller() override
-	{
-		if (_control->hot() != -1)
-		{
-			_control->set_hot(-1);
-			_host->frame()->invalidate(_bounds);
-		}
-	}
-
-	void update_hot(const pointi loc)
-	{
-		_last_loc = loc;
-		const auto row = _bounds.contains(loc) ? _control->row_from_location(loc, _element_offset) : -1;
-
-		if (row != _control->hot())
-		{
-			_control->set_hot(row);
-			_host->frame()->invalidate(_bounds);
-		}
-	}
-
-	void on_pointer_move(const platform::pointer_event& e) override { update_hot(e.loc); }
-
-	void on_pointer_down(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		_last_loc = e.loc;
-		_pressed_row = _bounds.contains(e.loc) ? _control->row_from_location(e.loc, _element_offset) : -1;
-	}
-
-	void on_pointer_up(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		// The row that was pressed is the row that toggles. Reading the release alone meant a press
-		// that drifted onto a neighbour, or off the control entirely, expanded or collapsed a row
-		// the user had never pointed at.
-		const auto row = _bounds.contains(e.loc) ? _control->row_from_location(e.loc, _element_offset) : -1;
-
-		if (row >= 0 && row == _pressed_row) _control->toggle(row);
-
-		_pressed_row = -1;
-	}
-
-	platform::cursor cursor() const override
-	{
-		return _control->hot() >= 0 ? platform::cursor::link : platform::cursor::normal;
-	}
-};
-
-inline view_controller_ptr metadata_tree_control::controller_from_location(const view_host_ptr& host, const pointi loc,
-                                                                           const pointi element_offset,
-                                                                           hit_test_context& ctx)
-{
-	if (!is_visible() || !bounds.contains(loc - element_offset)) return nullptr;
-
-	if (auto child = view_element::controller_from_location(host, loc, element_offset, ctx)) return child;
-
-	auto result = std::make_shared<metadata_tree_controller>(host, shared_from_this(), element_offset,
-	                                                         bounds.offset(element_offset));
-	result->update_hot(loc);
-	return result;
-}
 
 void items_view::add_metadata_elements(std::vector<view_element_ptr>& elements, const metadata_block& block)
 {
@@ -3531,17 +3096,14 @@ void items_view::add_metadata_elements(std::vector<view_element_ptr>& elements, 
 
 	if (!summary.empty()) title = std::format("{}  ({})", title, summary);
 
-	auto tree = std::make_shared<metadata_tree_control>(block, _metadata_tree, flex_item::stretch);
+	auto tree = std::make_unique<metadata_tree_control>(block, _metadata_tree, flex_item::stretch);
+	auto* const tree_raw = tree.get();
 
-	// The copy button reproduces the tree, so it holds the tree alive itself. Built in its own
-	// statement because the section below moves `tree`: function arguments are indeterminately
-	// sequenced, MSVC evaluates them right to left, and capturing in one argument while moving in
-	// another left the lambda holding an emptied pointer. The listing still drew, because the
-	// section owns the tree either way - only pressing copy dereferenced null.
-	auto section_title = std::make_shared<group_title_control>(title,
-	                                                           std::vector<view_element_ptr>{
-																   std::make_shared<copy_clip_element>([tree, title]
-	{ return tree->copy_text(title); })});
+	// Both title and tree belong to the same section panel, so tree_raw outlives the copy button.
+	std::vector<view_element_ptr> title_buttons;
+	title_buttons.emplace_back(
+		std::make_unique<copy_clip_element>([tree_raw, title] { return tree_raw->copy_text(title); }));
+	auto section_title = std::make_unique<group_title_control>(title, std::move(title_buttons));
 
 	elements.emplace_back(make_section(std::move(section_title), std::move(tree)));
 }
@@ -3613,14 +3175,14 @@ void items_view::add_description_elements(std::vector<view_element_ptr>& element
 
 	if (auto urls = core::url_extract_all(all_text); !urls.empty())
 	{
-		buttons.emplace_back(std::make_shared<url_element>(std::move(urls)));
+		buttons.emplace_back(std::make_unique<url_element>(std::move(urls)));
 	}
 
-	buttons.emplace_back(std::make_shared<copy_clip_element>([text = std::move(copy_text)] { return text; }));
+	buttons.emplace_back(std::make_unique<copy_clip_element>([text = std::move(copy_text)] { return text; }));
 
 	if (auto edit_command = _state.find_command(commands::tool_edit_description))
 	{
-		buttons.emplace_back(std::make_shared<command_link_element>(std::move(edit_command)));
+		buttons.emplace_back(std::make_unique<command_link_element>(std::move(edit_command)));
 	}
 
 	view_element_ptr body;
@@ -3632,7 +3194,7 @@ void items_view::add_description_elements(std::vector<view_element_ptr>& element
 	// measure: 400 bytes is a paragraph in English and a sentence in Japanese.
 	if (fields.size() == 1)
 	{
-		body = std::make_shared<text_element>(fields.front().text);
+		body = std::make_unique<text_element>(fields.front().text);
 	}
 	else
 	{
@@ -3651,19 +3213,20 @@ void items_view::add_description_elements(std::vector<view_element_ptr>& element
 			row.open_by_default = rows.size() == 1;
 		}
 
-		body = std::make_shared<metadata_tree_control>(rows, "description"sv, _metadata_tree, flex_item::stretch);
+		body = std::make_unique<metadata_tree_control>(rows, "description"sv, _metadata_tree, flex_item::stretch);
 	}
 
 	view_element_ptr content = std::move(body);
 
 	if (item->has_cover_art())
 	{
-		auto cover = std::make_shared<cover_art_control>(item);
-		cover->add(content);
+		auto cover = std::make_unique<cover_art_control>(item);
+		cover->add(std::move(content));
 		content = std::move(cover);
 	}
 
-	elements.emplace_back(make_section(std::make_shared<group_title_control>(title, buttons), content));
+	elements.emplace_back(
+		make_section(std::make_unique<group_title_control>(title, std::move(buttons)), std::move(content)));
 }
 
 // Stream selection and container facts are optional detail, outside the primary media budget.
@@ -3672,7 +3235,7 @@ void items_view::add_stream_elements(std::vector<view_element_ptr>& elements, co
 {
 	core::assert_true(platform::is_ui_thread());
 
-	const auto table = std::make_shared<ui::table_element>(flex_item::stretch);
+	auto table = std::make_unique<ui::table_element>(flex_item::stretch);
 	// The short columns keep their width; the title, codec and format wrap in a narrow pane rather than squeeze
 	// one another out.
 	table->no_shrink_col[0] = true;
@@ -3684,7 +3247,7 @@ void items_view::add_stream_elements(std::vector<view_element_ptr>& elements, co
 	                 stack_heading(tt.table_codec.sv()),
 	                 stack_heading("FourCC"),
 	                 stack_heading(tt.table_format.sv())});
-	keep_table_choices(table, display, "streams");
+	keep_table_choices(table.get(), display, "streams");
 
 	auto audio_track_number = 0;
 
@@ -3742,52 +3305,53 @@ void items_view::add_stream_elements(std::vector<view_element_ptr>& elements, co
 		if (st.rotation != 0.0) append(format, std::format("rotation={}", st.rotation));
 
 		// A tag that is not four printable letters - a WAV format number, written [3][0][0][0] - names nothing.
-		const auto fourcc = st.fourcc.find('[') == std::string::npos ? st.fourcc : std::string{};
+		const auto fourcc = !st.fourcc.contains('[') ? st.fourcc : std::string{};
 
-		auto stream = std::make_shared<stream_element>(_state, item, st, audio_track_number);
+		auto stream = std::make_unique<stream_element>(_state, item, st, audio_track_number);
+		const auto stream_text = stream->text();
 
-		const std::vector<view_element_ptr> row = {
-			std::make_shared<text_element>(core::to_string(st.index)),
-			std::make_shared<text_element>(type),
-			stream,
-			std::make_shared<text_element>(codec),
-			std::make_shared<text_element>(fourcc),
-			std::make_shared<text_element>(format),
-		};
+		std::vector<view_element_ptr> row;
+		row.reserve(6);
+		row.emplace_back(std::make_unique<text_element>(core::to_string(st.index)));
+		row.emplace_back(std::make_unique<text_element>(type));
+		row.emplace_back(std::move(stream));
+		row.emplace_back(std::make_unique<text_element>(codec));
+		row.emplace_back(std::make_unique<text_element>(fourcc));
+		row.emplace_back(std::make_unique<text_element>(format));
 
 		const auto text_key = [](const std::string_view text)
 		{
 			return text.empty() ? ui::table_sort_key{} : ui::table_sort_key(text);
 		};
 
-		table->add_row(row, {ui::table_sort_key(st.index), text_key(type), text_key(stream->text()), text_key(codec),
-		                     text_key(fourcc), text_key(format)});
+		table->add_row(std::move(row), {ui::table_sort_key(st.index), text_key(type), text_key(stream_text),
+		                                text_key(codec), text_key(fourcc), text_key(format)});
 	}
 
-	elements.emplace_back(make_section(std::make_shared<group_title_control>(tt.prop_name_streams), table));
+	elements.emplace_back(make_section(std::make_unique<group_title_control>(tt.prop_name_streams), std::move(table)));
 }
 
-media_presentation make_media_presentation(view_state& state, const display_state_ptr& display,
-                                           const view_host_ptr& host, const bool fullscreen, const bool other_screen)
+media_presentation make_media_presentation(view_state& state, const display_state_ptr& display, ui::element_host& host,
+                                           const bool fullscreen, const bool other_screen)
 {
 	media_presentation result;
 	if (!display) return result;
 
 	const auto shows = [&result](view_element_ptr e)
 	{
-		result.media = e;
+		result.media = e->id();
 		result.above.emplace_back(std::move(e));
 	};
 
 	// Two files stand side by side only when they compare; any other pair is summarised, as more are.
 	if (display->is_comparison())
 	{
-		shows(std::make_shared<side_by_side_control>(state, display, host, other_screen));
+		shows(std::make_unique<side_by_side_control>(state, display, host, other_screen));
 		result.picture = true;
 	}
 	else if (display->is_multi())
 	{
-		shows(std::make_shared<images_control2>(state, display));
+		shows(std::make_unique<images_control2>(state, display));
 	}
 	else if (display->is_one())
 	{
@@ -3801,16 +3365,16 @@ media_presentation make_media_presentation(view_state& state, const display_stat
 
 		if (file_type->has_trait(file_traits::bitmap))
 		{
-			shows(std::make_shared<photo_control>(state, display, host, other_screen));
+			shows(std::make_unique<photo_control>(state, display, host, other_screen));
 			result.picture = true;
 		}
 		else if (file_type->has_trait(file_traits::sid_tune) && !media_unavailable)
 		{
-			shows(std::make_shared<sid_monitor_control>(state, display, other_screen));
+			shows(std::make_unique<sid_monitor_control>(state, display, other_screen));
 		}
 		else if (is_tracker_extension(file_type->extension) && !media_unavailable)
 		{
-			shows(std::make_shared<tracker_monitor_control>(state, display, host));
+			shows(std::make_unique<tracker_monitor_control>(state, display, host));
 
 			// The module's sample and instrument names are what it says rather than what it plays, so they
 			// stack below the panel as a file's streams do.
@@ -3821,27 +3385,27 @@ media_presentation make_media_presentation(view_state& state, const display_stat
 		}
 		else if (file_type->has_trait(file_traits::visualize_audio) && !media_unavailable)
 		{
-			shows(std::make_shared<audio_control>(state, display, host, fullscreen, other_screen));
+			shows(std::make_unique<audio_control>(state, display, host, fullscreen, other_screen));
 		}
 		else if (file_type->has_trait(file_traits::av) && !media_unavailable)
 		{
-			shows(std::make_shared<video_control>(state, display, host, other_screen));
+			shows(std::make_unique<video_control>(state, display, host, other_screen));
 			result.picture = true;
 		}
 		else if (file_type->has_trait(file_traits::archive))
 		{
 			// A listing runs on as long as the archive does: the items view scrolls it below the panel, and
 			// fullscreen, which does not scroll, fits what it can of it above.
-			const auto listing = std::make_shared<file_list_control>(display, flex_item::stretch);
+			auto listing = std::make_unique<file_list_control>(display, flex_item::stretch);
 
 			if (fullscreen)
 			{
 				listing->flex.shrink = 1.0f;
-				result.above.emplace_back(listing);
+				result.above.emplace_back(std::move(listing));
 			}
 			else
 			{
-				result.below.emplace_back(listing);
+				result.below.emplace_back(std::move(listing));
 				result.scrolls = true;
 			}
 		}
@@ -3850,13 +3414,13 @@ media_presentation make_media_presentation(view_state& state, const display_stat
 			if (display->_c64)
 			{
 				// The running machine is the item's media: a picture, as a video is.
-				shows(std::make_shared<c64_screen_control>(state, display, other_screen));
+				shows(std::make_unique<c64_screen_control>(state, display, other_screen));
 				result.picture = true;
 			}
 			else if (is_c64_cartridge(*file_type))
 			{
 				// A cartridge holds one thing to run, so it is drawn as itself with the way to start it.
-				if (has_data) result.above.emplace_back(std::make_shared<c64_cartridge_control>(state, display));
+				if (has_data) result.above.emplace_back(std::make_unique<c64_cartridge_control>(state, display));
 			}
 			else if (!fullscreen)
 			{
@@ -3868,12 +3432,12 @@ media_presentation make_media_presentation(view_state& state, const display_stat
 				if (has_data)
 				{
 					result.above.emplace_back(
-						std::make_shared<commodore_disk_control>(state, display, flex_item::center));
+						std::make_unique<commodore_disk_control>(state, display, flex_item::center));
 
 					// Single-file program containers also show a hex view of the content.
 					if (file_type->extension == "prg" || file_type->extension == "p00")
 					{
-						result.below.emplace_back(std::make_shared<document_control>(display, flex_item::center));
+						result.below.emplace_back(std::make_unique<document_control>(display, flex_item::center));
 					}
 				}
 			}
@@ -3885,16 +3449,16 @@ media_presentation make_media_presentation(view_state& state, const display_stat
 			// The head of the file, as text when it reads as text and as a hex dump when not.
 			if (has_data)
 			{
-				const auto document = std::make_shared<document_control>(display, flex_item::stretch);
+				auto document = std::make_unique<document_control>(display, flex_item::stretch);
 
 				if (item->file_size().to_int64() > core::one_meg)
 				{
-					document->add(std::make_shared<text_element>(tt.truncated_at_one_mb, render::font_face::dialog,
+					document->add(std::make_unique<text_element>(tt.truncated_at_one_mb, render::font_face::dialog,
 					                                             render::text_style::multiline_center,
 					                                             flex_item::stretch));
 				}
 
-				result.below.emplace_back(document);
+				result.below.emplace_back(std::move(document));
 			}
 		}
 	}
@@ -3910,7 +3474,7 @@ void items_view::update_media_elements()
 	// Starting a Commodore 64 or leaving it swaps the item's media for something else entirely, so the column
 	// starts again from its top. The scroll that reached a row of the listing would otherwise be kept for the
 	// machine, which could then open with its picture scrolled out of sight.
-	const auto showed_c64 = std::dynamic_pointer_cast<c64_screen_control>(_media_element) != nullptr;
+	const auto showed_c64 = dynamic_cast<const c64_screen_control*>(media_element()) != nullptr;
 	if (showed_c64 != (display && display->_c64)) reset_media_scroll();
 
 	if (!_reset_media_scroll)
@@ -3924,23 +3488,23 @@ void items_view::update_media_elements()
 	// Only some selections produce a media element. Without this the previous item's control -- and
 	// through it its display state, decoded surface and player references -- would be retained for
 	// the whole of the next selection and could still answer the zoom and comparison paths.
-	_media_element.reset();
+	_media = 0;
 
 	std::vector<view_element_ptr> elements;
-	view_element_ptr priority_end_element;
+	view_element* priority_end_element = nullptr;
 
 	if (display)
 	{
 		auto presentation = make_media_presentation(_state, display, _host, false);
-		_media_element = presentation.media;
+		_media = presentation.media;
 		elements = std::move(presentation.above);
 
 		// The preview represents the selection, so the commands that act on the selection are drawn with the
 		// panel that describes it rather than in a bar of their own. What stands above it is held on screen
 		// with it, unless it can run on for screens.
-		const auto media_control_element = _state.create_selection_controls();
-		elements.emplace_back(media_control_element);
-		if (!presentation.scrolls) priority_end_element = media_control_element;
+		auto media_control_element = _state.create_selection_controls();
+		if (!presentation.scrolls) priority_end_element = media_control_element.get();
+		elements.emplace_back(std::move(media_control_element));
 
 		if (display->is_one())
 		{
@@ -3974,7 +3538,7 @@ void items_view::update_media_elements()
 			if (has_streams || has_verbose_content)
 			{
 				elements.emplace_back(
-					std::make_shared<link_element>(setting.verbose_metadata ? tt.hide_verbose_metadata
+					std::make_unique<link_element>(setting.verbose_metadata ? tt.hide_verbose_metadata
 				                                                            : tt.show_verbose_metadata,
 				                                   _state.find_command(commands::verbose_metadata),
 				                                   render::font_face::dialog, render::text_style::multiline_center,
@@ -3989,19 +3553,13 @@ void items_view::update_media_elements()
 
 	// The preview represents the selection, so the commands that act on the selection are drawn
 	// with the panel that describes it rather than in a bar of their own.
-	const auto priority_end = std::ranges::find(elements, priority_end_element);
-	if (priority_end == elements.end())
-	{
-		_media_priority_elements.clear();
-		_media_detail_elements = elements;
-	}
-	else
-	{
-		const auto detail_begin = std::next(priority_end);
-		_media_priority_elements.assign(elements.begin(), detail_begin);
-		_media_detail_elements.assign(detail_begin, elements.end());
-	}
-	std::swap(_media_elements, elements);
+	const auto priority_end = std::ranges::find_if(elements, [priority_end_element](const view_element_ptr& e)
+	{ return e.get() == priority_end_element; });
+	_media_priority_count = priority_end == elements.end()
+	                            ? 0
+	                            : static_cast<size_t>(std::distance(elements.begin(), priority_end)) + 1;
+	_host.reset_controller();
+	_media_elements = std::move(elements);
 }
 
 void items_view::display_changed()
@@ -4022,7 +3580,7 @@ void items_view::reset_media_scroll()
 void items_view::key_to(const df::item_element_ptr& i, const bool control, const bool shift) const
 {
 	if (control && !shift) _state.move_focus(i);
-	else _state.select(_host, i, control, shift, false);
+	else _state.select(&_host, i, control, shift, false);
 }
 
 void items_view::line_up(const bool control, const bool shift) const
@@ -4050,7 +3608,7 @@ void items_view::line_up(const bool control, const bool shift) const
 	}
 
 	if (control && !shift) _state.focus_next(false);
-	else _state.select_next(_host, false, control, shift);
+	else _state.select_next(&_host, false, control, shift);
 }
 
 void items_view::line_down(const bool control, const bool shift) const
@@ -4078,7 +3636,7 @@ void items_view::line_down(const bool control, const bool shift) const
 	}
 
 	if (control && !shift) _state.focus_next(true);
-	else _state.select_next(_host, true, control, shift);
+	else _state.select_next(&_host, true, control, shift);
 }
 
 void items_view::items_scroll_popup(view_hover_element& hover, const pointi loc) const
@@ -4087,8 +3645,8 @@ void items_view::items_scroll_popup(view_hover_element& hover, const pointi loc)
 
 	if (found.group && found.item)
 	{
-		const auto elements = std::make_shared<view_elements>();
-		found.group->scroll_tooltip(found.item, elements, _state._async);
+		auto elements = std::make_unique<view_elements>();
+		found.group->scroll_tooltip(found.item, *elements, _state._async);
 
 		if (!elements->is_empty())
 		{
@@ -4097,7 +3655,7 @@ void items_view::items_scroll_popup(view_hover_element& hover, const pointi loc)
 			const auto left = scroll_bounds.left;
 			const auto right = scroll_bounds.right;
 
-			hover.elements = elements;
+			hover.elements = std::move(elements);
 			hover.window_bounds = recti(left, top, right, top + 16);
 			hover.active_bounds = recti(left, loc.y - 1, right, loc.y + 1);
 			hover.active_delay = bubble_delay::scrollbar_entry;

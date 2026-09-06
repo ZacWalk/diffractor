@@ -30,9 +30,44 @@
 
 #include "app_match.h"
 
-class search_auto_complete final :
-	public std::enable_shared_from_this<search_auto_complete>,
-	public ui::complete_strategy_t
+namespace
+{
+	// Plain data built on the auto-complete worker so no UI element is created off the UI thread and no
+	// reference to search_auto_complete crosses onto the worker.
+	struct search_candidate
+	{
+		bool is_folder = false;
+		core::folder_path folder;
+		std::string text;
+		std::string lead;
+		std::string label;
+		std::string person_name;
+		ui::match_highlights highlights;
+		int weight = 0;
+		icon_index icon = icon_index::search;
+		std::optional<uint64_t> count;
+		bool drop_when_empty = false;
+
+		std::string edit_text() const
+		{
+			if (is_folder) return core::combine2(auto_complete_lead(lead), df::quote_path_term(folder.text()));
+			return core::combine2(auto_complete_lead(lead), text);
+		}
+	};
+
+	struct search_portrait_job
+	{
+		uint32_t face = 0;
+		core::file_path path;
+		rectd area;
+		size_t row_index = 0;
+		platform::borrowed<text_match> row;
+		df::const_image_ptr thumb;
+		core::const_surface_ptr tile;
+	};
+}
+
+class search_auto_complete final : public ui::complete_strategy_t
 {
 	view_state& _state;
 	// Writes accepted text back into the native address bar.
@@ -40,11 +75,13 @@ class search_auto_complete final :
 	std::function<void()> _repaint;
 	std::weak_ptr<const faces::overview> _portrait_overview;
 	core::hash_map<uint32_t, core::const_surface_ptr> _portraits;
-	core::string_counts _known;
-	ui::auto_complete_match_ptr _selected;
-	std::atomic_uint64_t _search_generation = 0;
+	df::string_counts _known;
+	platform::borrowed<ui::auto_complete_match> _selected;
+	std::shared_ptr<std::atomic_uint64_t> _search_generation = std::make_shared<std::atomic_uint64_t>(0);
 	// Raised by each keystroke on the UI thread, which stops the counting a superseded pass is doing.
 	std::shared_ptr<std::atomic_int> _count_version = std::make_shared<std::atomic_int>(0);
+	// Declared last so callbacks from workers stop before any member is destroyed.
+	platform::ui_scope _scope;
 
 	// Long enough for the search index to count a keystroke's predictions, short enough that a
 	// collection it cannot answer never holds up the list.
@@ -53,12 +90,18 @@ class search_auto_complete final :
 public:
 	std::string no_results_message() override { return std::string(tt.type_to_search); }
 
+	~search_auto_complete() override
+	{
+		++*_search_generation;
+		++*_count_version;
+	}
+
 	void clear() override
 	{
-		++_search_generation;
+		++*_search_generation;
 		++*_count_version;
 		_known.clear();
-		_selected.reset();
+		_selected = nullptr;
 	}
 
 	search_auto_complete(view_state& s, std::function<void(std::string)> set_text, std::function<void()> repaint) :
@@ -69,9 +112,9 @@ public:
 		max_predictions = 25u;
 	}
 
-	void initialise(std::function<void(const ui::auto_complete_results&)> /*complete*/) override
+	void initialise(std::function<void(ui::auto_complete_results)> /*complete*/) override
 	{
-		_selected.reset();
+		_selected = nullptr;
 		_known.clear();
 		_state.history.count_strings(_known, 1);
 		_state.recent_folders.count_strings(_known, 1);
@@ -87,7 +130,7 @@ public:
 	}
 
 	static int calc_auto_complete_word_weight(const index_state::auto_complete_word& word,
-	                                          const core::string_counts& known)
+	                                          const df::string_counts& known)
 	{
 		auto result = 1 + std::min(word.occurrences, 10);
 		const auto found = known.find(word.text);
@@ -96,7 +139,7 @@ public:
 	}
 
 	static int calc_auto_complete_word_weight(const index_state::auto_complete_folder& path,
-	                                          const std::string_view query, const core::string_counts& known)
+	                                          const std::string_view query, const df::string_counts& known)
 	{
 		auto result = 1;
 		const auto found = known.find(path.path.text());
@@ -105,26 +148,48 @@ public:
 		return result;
 	}
 
+	static search_candidate make_text_candidate(std::string text, std::string lead, ui::match_highlights highlights,
+	                                            const int weight = 1, const icon_index icon = icon_index::search)
+	{
+		search_candidate c;
+		c.text = std::move(text);
+		c.lead = std::move(lead);
+		c.highlights = std::move(highlights);
+		c.weight = weight;
+		c.icon = icon;
+		return c;
+	}
+
+	static search_candidate make_folder_candidate(const core::folder_path folder, std::string lead = {},
+	                                              ui::match_highlights highlights = {}, const int weight = 1)
+	{
+		search_candidate c;
+		c.is_folder = true;
+		c.folder = folder;
+		c.lead = std::move(lead);
+		c.highlights = std::move(highlights);
+		c.weight = weight;
+		return c;
+	}
+
 	// A suggestion drawn from the collection's own words, tags, places and properties, offered only
 	// when it finds something.
-	std::shared_ptr<text_match> vocabulary_match(std::string text, std::string lead, ui::match_highlights highlights,
-	                                             const int weight, const icon_index icon)
+	static search_candidate vocabulary_match(std::string text, std::string lead, ui::match_highlights highlights,
+	                                         const int weight, const icon_index icon)
 	{
-		auto result = std::make_shared<text_match>(*this, std::move(text), std::move(lead), std::move(highlights),
-		                                           weight, icon);
-		result->drop_when_empty = true;
+		auto result = make_text_candidate(std::move(text), std::move(lead), std::move(highlights), weight, icon);
+		result.drop_when_empty = true;
 		return result;
 	}
 
 	// What choosing a prediction searches for. Read without asking the file system, because a path
 	// on a share that has gone away would hold the list until the network gave up.
-	static std::optional<df::search_t> prediction_search(const ui::auto_complete_match& match)
+	static std::optional<df::search_t> prediction_search(const search_candidate& match)
 	{
-		if (const auto* const folder = dynamic_cast<const folder_match*>(&match);
-		    folder && core::is_empty(folder->lead))
+		if (match.is_folder && core::is_empty(match.lead))
 		{
 			df::search_t result;
-			result.add_selector(core::item_selector(folder->folder));
+			result.add_selector(core::item_selector(match.folder));
 			return result;
 		}
 
@@ -143,40 +208,41 @@ public:
 	// finds fewer, and one drawn from the collection's vocabulary that finds nothing is left out. Only
 	// the search index is asked, within a budget, and a newer keystroke stops the pass, so a prediction
 	// left uncounted keeps its place rather than waiting on a scan. Answers false for a superseded pass.
-	bool count_predictions(ui::auto_complete_results& found, const uint64_t search_generation, const bool rank,
-	                       const core::cancel_token& token, search_counter& counter)
+	static bool count_predictions(std::vector<search_candidate>& found, const std::atomic_uint64_t& current_generation,
+	                              const uint64_t search_generation, const bool rank, const core::cancel_token& token,
+	                              search_counter& counter)
 	{
 		// Likeliest first, so the budget is spent where it decides the most, and each text counted once.
-		std::ranges::stable_sort(found, [](const auto& a, const auto& b) { return a->weight > b->weight; });
+		std::ranges::stable_sort(found, [](const auto& a, const auto& b) { return a.weight > b.weight; });
 
 		core::hash_set<std::string, core::ihash, core::ieq> seen;
-		std::erase_if(found, [&seen](const auto& candidate) { return !seen.emplace(candidate->edit_text()).second; });
+		std::erase_if(found, [&seen](const auto& candidate) { return !seen.emplace(candidate.edit_text()).second; });
 
 		const auto deadline = core::now_us() + prediction_count_budget_us;
 
-		for (const auto& match : found)
+		for (auto& match : found)
 		{
-			if (_search_generation != search_generation || token.is_cancelled()) return false;
+			if (current_generation != search_generation || token.is_cancelled()) return false;
 			if (core::now_us() > deadline) break;
 
-			if (const auto search = prediction_search(*match))
+			if (const auto search = prediction_search(match))
 			{
-				match->count = counter.try_count_items(*search, token);
+				match.count = counter.try_count_items(*search, token);
 			}
 		}
 
-		if (_search_generation != search_generation || token.is_cancelled()) return false;
+		if (current_generation != search_generation || token.is_cancelled()) return false;
 
-		std::erase_if(found, [](const auto& match) { return match->drop_when_empty && match->count == 0u; });
+		std::erase_if(found, [](const auto& match) { return match.drop_when_empty && match.count == 0u; });
 
 		if (rank)
 		{
-			for (const auto& match : found)
+			for (auto& match : found)
 			{
-				if (match->count) match->weight += count_rank(*match->count);
+				if (match.count) match.weight += count_rank(*match.count);
 			}
 
-			std::ranges::stable_sort(found, [](const auto& a, const auto& b) { return a->weight > b->weight; });
+			std::ranges::stable_sort(found, [](const auto& a, const auto& b) { return a.weight > b.weight; });
 		}
 
 		return true;
@@ -188,30 +254,30 @@ public:
 	// true if it produced scope-specific suggestions (which are ranked above generic matches).
 	static constexpr int scope_weight = 20;
 
-	void add_person_completions(const df::search_scope_completion& scope, ui::auto_complete_results& found,
-	                            const size_t limit)
+	static void add_person_completions(const index_state& index, const df::search_scope_completion& scope,
+	                                   std::vector<search_candidate>& found, const size_t limit)
 	{
-		for (const auto& person : _state.item_index.auto_complete_people(scope.value, limit))
+		for (const auto& person : index.auto_complete_people(scope.value, limit))
 		{
 			const auto text = scope.format(person.text);
 			constexpr auto offset = "person:\""sv.size();
 			auto highlights = person.highlights;
 			for (auto& h : highlights) h.offset += static_cast<uint32_t>(offset);
 			// The face book can know a name before the next overview is ready to count its pictures.
-			auto row = std::make_shared<text_match>(*this, text, scope.lead, highlights,
-			                                        scope_weight + std::min(person.occurrences, 20), icon_index::person);
-			row->person_name = person.text;
-			if (!found.empty() && core::icmp(found.front()->edit_text(), row->edit_text()) == 0)
+			auto row = make_text_candidate(text, scope.lead, std::move(highlights),
+			                               scope_weight + std::min(person.occurrences, 20), icon_index::person);
+			row.person_name = person.text;
+			if (!found.empty() && core::icmp(found.front().edit_text(), row.edit_text()) == 0)
 			{
-				if (const auto literal = std::dynamic_pointer_cast<text_match>(found.front()))
-					literal->person_name = person.text;
+				if (!found.front().is_folder) found.front().person_name = person.text;
 			}
 			found.emplace_back(std::move(row));
 		}
 	}
 	static constexpr int literal_query_weight = 1000;
 
-	bool add_scope_completions(const df::search_scope_completion& scope, ui::auto_complete_results& found)
+	static bool add_scope_completions(index_state& index, const df::search_scope_completion& scope,
+	                                  std::vector<search_candidate>& found, const size_t max_results)
 	{
 		if (scope.kind == df::search_scope_kind::none) return false;
 		if (scope.kind == df::search_scope_kind::tag && !scope.lead.empty())
@@ -222,8 +288,7 @@ public:
 				if (part.size() > 1 && part.front() == '#') context_tags.emplace_back(part.substr(1));
 			}
 
-			for (const auto& word :
-			     _state.item_index.auto_complete_tag_companions(context_tags, scope.value, max_predictions))
+			for (const auto& word : index.auto_complete_tag_companions(context_tags, scope.value, max_results))
 			{
 				found.emplace_back(vocabulary_match(word.text, scope.lead, word.highlights,
 				                                    scope_weight + std::min(word.occurrences, 20), icon_index::tag));
@@ -235,7 +300,7 @@ public:
 			// with: / without: -> property scope names
 			for (const auto& ks : prop::key_scopes())
 			{
-				if (found.size() >= max_predictions) break;
+				if (found.size() >= max_results) break;
 				if (scope.value.empty() || core::starts(ks.scope, scope.value))
 				{
 					found.emplace_back(vocabulary_match(scope.format(ks.scope), scope.lead, ui::match_highlights{},
@@ -247,9 +312,9 @@ public:
 		{
 			// docs/locations.md#location-search: a location scope completes from the gazetteer, and the candidate
 			// is already the canonical term so committing it runs the search it displays.
-			for (const auto& loc : _state.item_index.auto_complete_locations(scope.value, max_predictions, scope.level))
+			for (const auto& loc : index.auto_complete_locations(scope.value, max_results, scope.level))
 			{
-				if (found.size() >= max_predictions) break;
+				if (found.size() >= max_results) break;
 				found.emplace_back(vocabulary_match(scope.format(loc.text), scope.lead, loc.highlights,
 				                                    scope_weight + std::min(loc.occurrences, 20),
 				                                    icon_index::location));
@@ -259,14 +324,14 @@ public:
 		{
 			// docs/faces.md#8-searching: the names the collection holds, most pictures first. The highlights are
 			// moved past the scope the committed text leads with.
-			add_person_completions(scope, found, found.size() < max_predictions ? max_predictions - found.size() : 0);
+			add_person_completions(index, scope, found, found.size() < max_results ? max_results - found.size() : 0);
 		}
 		else
 		{
 			// tag: / # -> tag names ("#tag"); @ -> media groups ("@group")
-			for (const auto& w : _state.item_index.auto_complete_words(scope.vocab_query(), max_predictions))
+			for (const auto& w : index.auto_complete_words(scope.vocab_query(), max_results))
 			{
-				if (found.size() >= max_predictions) break;
+				if (found.size() >= max_results) break;
 				found.emplace_back(vocabulary_match(scope.format(w.text), scope.lead, w.highlights, scope_weight,
 				                                    scope.kind == df::search_scope_kind::tag
 				                                        ? icon_index::tag
@@ -299,9 +364,9 @@ public:
 	// with what is being typed - a plain word of two letters or more, or the value after a date scope - each offered
 	// as a date term saying what it covers and how many years hold items taken then. Answers true when a date scope's
 	// value was completed, which nothing else is offered in place of.
-	bool add_occasion_completions(const std::string& query, const std::string& lead, const std::string& language,
-	                              ui::auto_complete_results& found, search_counter& counter,
-	                              const core::cancel_token& token)
+	static bool add_occasion_completions(const std::string& query, const std::string& lead, const std::string& language,
+	                                     std::vector<search_candidate>& found, search_counter& counter,
+	                                     const core::cancel_token& token)
 	{
 		const auto active = std::string_view(query).substr(std::min(lead.size(), query.size()));
 		auto scope = tt.query_original.sv();
@@ -354,7 +419,7 @@ public:
 			                            occasion_weight, icon_index::time);
 			auto label = std::format("{} \u00b7 {}", occasion.name, occasion_days(occasion.occasion));
 
-			if (const auto search = df::search_t::parse_without_probing(row->edit_text()); !search.is_empty())
+			if (const auto search = df::search_t::parse_without_probing(row.edit_text()); !search.is_empty())
 			{
 				if (const auto years = counter.try_count_years(search, token); years && *years > 0)
 				{
@@ -362,49 +427,40 @@ public:
 				}
 			}
 
-			row->label = row_lead.empty() ? std::move(label) : auto_complete_lead(row_lead) + label;
+			row.label = row_lead.empty() ? std::move(label) : auto_complete_lead(row_lead) + label;
 			found.emplace_back(std::move(row));
 		}
 
 		return date_scoped && !occasions.empty();
 	}
 
-	struct portrait_job
-	{
-		uint32_t face;
-		core::file_path path;
-		rectd area;
-		std::weak_ptr<text_match> row;
-		df::const_image_ptr thumb;
-		core::const_surface_ptr tile;
-	};
-
 	// Resolve the representative on the completion worker. The popup is published before any SQLite
 	// or decode work, and a missing cached thumbnail never triggers a read of the original picture.
-	static std::vector<portrait_job> portrait_jobs(const faces::overview_ptr& overview,
-	                                              const ui::auto_complete_results& found)
+	static std::vector<search_portrait_job> portrait_jobs(const faces::overview_ptr& overview,
+	                                                      const std::vector<search_candidate>& found)
 	{
-		std::vector<portrait_job> jobs;
+		std::vector<search_portrait_job> jobs;
 		if (!overview || !overview->store) return jobs;
-		for (const auto& match : found)
+		for (size_t i = 0; i < found.size(); ++i)
 		{
-			const auto row = std::dynamic_pointer_cast<text_match>(match);
-			if (!row || row->person_name.empty()) continue;
-			const auto* person = overview->find_person(row->person_name);
+			const auto& row = found[i];
+			if (row.is_folder || row.person_name.empty()) continue;
+			const auto* person = overview->find_person(row.person_name);
 			if (!person || person->samples.empty()) continue;
 			// Cut from a picture's cached thumbnail, which a face found in a video is not on.
 			const auto sample = std::ranges::find_if(person->samples, [&overview](const uint32_t f)
 			{ return !overview->store->run_of_face(f).video; });
 			if (sample == person->samples.end()) continue;
 			const auto face = *sample;
-			jobs.push_back({face, overview->store->run_of_face(face).path, overview->store->entry(face).bounds(), row,
-			                {}, {}});
+			jobs.push_back(
+				{face, overview->store->run_of_face(face).path, overview->store->entry(face).bounds(), i, {}, {}, {}});
 			if (jobs.size() == 5) break;
 		}
 		return jobs;
 	}
 
-	void load_portraits(const faces::overview_ptr& overview, std::vector<portrait_job> jobs, const uint64_t generation)
+	void load_portraits(const faces::overview_ptr& overview, std::vector<search_portrait_job> jobs,
+	                    const uint64_t generation)
 	{
 		if (overview != _state.item_index.faces().current_overview()) return;
 		if (_portrait_overview.lock() != overview)
@@ -416,23 +472,43 @@ public:
 		{
 			const auto cached = _portraits.find(j.face);
 			if (cached == _portraits.end()) return false;
-			if (const auto row = j.row.lock()) row->portrait = cached->second;
+			if (auto* const row = j.row.get()) row->portrait = cached->second;
 			return true;
 		});
 		if (jobs.empty()) return;
 
 		auto& async = _state._async;
-		async.queue_database([&async, weak = weak_from_this(), version = _count_version,
-		                      token = core::cancel_token::current(*_count_version), generation,
-		                      jobs = std::move(jobs)](const database& db) mutable
+		auto apply_portraits = _scope.guard([this, generation](const std::vector<search_portrait_job>& decoded)
+		{
+			if (_search_generation->load() != generation ||
+			    _portrait_overview.lock() != _state.item_index.faces().current_overview())
+				return;
+			bool changed = false;
+			for (const auto& j : decoded)
+			{
+				if (!j.tile) continue;
+				if (_portraits.size() >= 32) _portraits.erase(_portraits.begin());
+				_portraits[j.face] = j.tile;
+				if (auto* const row = j.row.get())
+				{
+					row->portrait = j.tile;
+					changed = true;
+				}
+			}
+			if (changed && _repaint) _repaint();
+		});
+
+		async.queue_database(
+			[&async, apply_portraits = std::move(apply_portraits), version = _count_version,
+		     token = core::cancel_token::current(*_count_version), jobs = std::move(jobs)](const database& db) mutable
 		{
 			for (auto& j : jobs)
 			{
 				if (token.is_cancelled()) return;
 				j.thumb = db.load_thumbnail(j.path).thumb;
 			}
-			async.queue_async(async_queue::thumbnail_decode,
-			                  [&async, weak, version, token, generation, jobs = std::move(jobs)]() mutable
+			async.queue_async(async_queue::thumbnail_decode, [&async, apply_portraits = std::move(apply_portraits),
+			                                                  version, token, jobs = std::move(jobs)]() mutable
 			{
 				files ff;
 				for (auto& j : jobs)
@@ -440,35 +516,20 @@ public:
 					if (token.is_cancelled()) return;
 					if (is_valid(j.thumb))
 						j.tile = faces::cut_tile(ff.image_to_surface(j.thumb, {256, 256}, false, token,
-						                                            decode_intent::thumbnail), j.area, 40);
+						                                             decode_intent::thumbnail),
+						                         j.area, 40);
 				}
-				async.queue_ui([weak, generation, jobs = std::move(jobs)]
-				{
-					const auto self = weak.lock();
-					if (!self || self->_search_generation != generation ||
-					    self->_portrait_overview.lock() != self->_state.item_index.faces().current_overview()) return;
-					bool changed = false;
-					for (const auto& j : jobs)
-					{
-						if (!j.tile) continue;
-						if (self->_portraits.size() >= 32) self->_portraits.erase(self->_portraits.begin());
-						self->_portraits[j.face] = j.tile;
-						if (const auto row = j.row.lock())
-						{
-							row->portrait = j.tile;
-							changed = true;
-						}
-					}
-					if (changed && self->_repaint) self->_repaint();
-				});
+				async.queue_ui([apply_portraits = std::move(apply_portraits), jobs = std::move(jobs)]
+				{ apply_portraits(jobs); });
 			});
 		});
 	}
 
-	void search(const std::string& query, std::function<void(const ui::auto_complete_results&)> complete) override
+	void search(const std::string& query, std::function<void(ui::auto_complete_results)> complete) override
 	{
-		const auto search_generation = ++_search_generation;
-		const auto known = std::make_shared<const core::string_counts>(_known);
+		const auto search_generation = ++*_search_generation;
+		const auto generation_counter = _search_generation;
+		const auto known = std::make_shared<const df::string_counts>(_known);
 		// Taken here, on the UI thread, so this keystroke stops any counting the last one is still doing.
 		const core::cancel_token count_token(*_count_version);
 
@@ -480,14 +541,58 @@ public:
 		const auto recents = std::make_shared<const std::vector<std::string>>(std::move(recents_snapshot));
 		// The language occasions are offered in, read where it is changed.
 		const auto language = setting.language;
+		const auto max_results = max_predictions;
+		auto complete_ui = ui_owned(_state._async, std::make_shared<std::function<void(ui::auto_complete_results)>>(
+													   std::move(complete)));
+		auto deliver = _scope.guard(
+			[this, complete_ui = std::move(complete_ui), search_generation](std::vector<search_candidate> found,
+		                                                                    const faces::overview_ptr& overview,
+		                                                                    std::vector<search_portrait_job> jobs)
+		{
+			if (_search_generation->load() != search_generation) return;
+
+			ui::auto_complete_results results;
+			results.reserve(found.size());
+			for (auto& c : found)
+			{
+				if (c.is_folder)
+				{
+					auto row = std::make_unique<folder_match>(*this, c.folder, std::move(c.lead),
+					                                          std::move(c.highlights), c.weight);
+					row->count = c.count;
+					row->drop_when_empty = c.drop_when_empty;
+					results.emplace_back(std::move(row));
+				}
+				else
+				{
+					auto row = std::make_unique<text_match>(*this, std::move(c.text), std::move(c.lead),
+					                                        std::move(c.highlights), c.weight, c.icon);
+					row->count = c.count;
+					row->drop_when_empty = c.drop_when_empty;
+					row->person_name = std::move(c.person_name);
+					row->label = std::move(c.label);
+					results.emplace_back(std::move(row));
+				}
+			}
+
+			// Borrow each portrait target on the UI thread before handing ownership to the list.
+			for (auto& j : jobs)
+			{
+				if (j.row_index < results.size()) j.row = dynamic_cast<text_match*>(results[j.row_index].get());
+			}
+
+			(*complete_ui)(std::move(results));
+			if (_search_generation->load() == search_generation)
+				load_portraits(overview, std::move(jobs), search_generation);
+		});
 
 		_state._async.queue_async(async_queue::auto_complete,
-		                          [this, keep_alive = shared_from_this(), known, recents, current_search_text, query,
-		                           complete, search_generation, count_token, language]
+		                          [&state = _state, deliver = std::move(deliver), generation_counter, known, recents,
+		                           current_search_text, query, search_generation, count_token, language, max_results]
 		{
-			if (_search_generation != search_generation || count_token.is_cancelled()) return;
-			ui::auto_complete_results found;
-			search_counter counter(_state.item_index);
+			if (*generation_counter != search_generation || count_token.is_cancelled()) return;
+			std::vector<search_candidate> found;
+			search_counter counter(state.item_index);
 
 			const auto query_parts = core::split(query, true);
 			const auto trimmed_query = core::trim(query);
@@ -495,8 +600,8 @@ public:
 
 			if (!query.empty())
 			{
-				found.emplace_back(std::make_shared<text_match>(*this, query, std::string{}, ui::match_highlights{},
-				                                                literal_query_weight, search_icon(query)));
+				found.emplace_back(make_text_candidate(query, std::string{}, ui::match_highlights{},
+				                                       literal_query_weight, search_icon(query)));
 			}
 
 			if (query_parts.empty() || core::icmp(query, current_search_text) == 0)
@@ -514,20 +619,19 @@ public:
 
 					if (folder_is_offered)
 					{
-						found.emplace_back(std::make_shared<folder_match>(*this, core::folder_path(recent)));
+						found.emplace_back(make_folder_candidate(core::folder_path(recent)));
 					}
 					else
 					{
-						found.emplace_back(std::make_shared<text_match>(*this, recent, std::string{},
-						                                                ui::match_highlights{}, 1,
-						                                                search_icon(recent)));
+						found.emplace_back(
+							make_text_candidate(recent, std::string{}, ui::match_highlights{}, 1, search_icon(recent)));
 					}
 				}
 			}
 			else
 			{
 				const auto scope = df::classify_search_scope(query);
-				scoped = add_scope_completions(scope, found);
+				scoped = add_scope_completions(state.item_index, scope, found, max_results);
 				if (!scoped)
 				{
 					scoped = add_occasion_completions(query, scope.lead, language, found, counter, count_token);
@@ -535,8 +639,8 @@ public:
 				if (!core::trim(scope.lead).empty() && !core::is_path(trimmed_query))
 				{
 					const auto base = df::search_t::parse_without_probing(scope.lead);
-					for (const auto& word : counter.refinements(base, std::string_view(query).substr(scope.lead.size()),
-					                                            count_token))
+					for (const auto& word :
+					     counter.refinements(base, std::string_view(query).substr(scope.lead.size()), count_token))
 						found.emplace_back(vocabulary_match(word.text, scope.lead, {}, 40, search_icon(word.text)));
 					const auto fragment = std::string_view(query).substr(scope.lead.size());
 					if (!scoped && !fragment.empty() && !core::is_white_space(fragment.front()) &&
@@ -545,11 +649,11 @@ public:
 						auto person = scope;
 						person.kind = df::search_scope_kind::person;
 						person.value = fragment;
-						add_person_completions(person, found, 4);
+						add_person_completions(state.item_index, person, found, 4);
 					}
 				}
 
-				if (found.size() < max_predictions && core::is_path(core::trim(query)))
+				if (found.size() < max_results && core::is_path(core::trim(query)))
 				{
 					core::folder_path folder(query);
 
@@ -567,27 +671,26 @@ public:
 
 						if (find_auto_complete(query_parts, path.text(), true, m))
 						{
-							found.emplace_back(std::make_shared<folder_match>(*this, path, m, 10));
+							found.emplace_back(make_folder_candidate(path, {}, std::move(m), 10));
 						}
 					}
 				}
 
-				if (!scoped && found.size() < max_predictions)
+				if (!scoped && found.size() < max_results)
 				{
-					const auto found_folders = _state.item_index.auto_complete_folders(query, 6);
+					const auto found_folders = state.item_index.auto_complete_folders(query, 6);
 
 					for (const auto& path : found_folders)
 					{
-						found.emplace_back(
-							std::make_shared<folder_match>(*this, path.path, path.highlights,
-						                                   calc_auto_complete_word_weight(path, query, *known)));
+						found.emplace_back(make_folder_candidate(path.path, {}, path.highlights,
+						                                         calc_auto_complete_word_weight(path, query, *known)));
 					}
 				}
 
-				if (!scoped && found.size() < max_predictions)
+				if (!scoped && found.size() < max_results)
 				{
 					// More than are shown: counting ranks them, and drops those that lead nowhere.
-					const auto found_words = _state.item_index.auto_complete_words(query, 12);
+					const auto found_words = state.item_index.auto_complete_words(query, 12);
 
 					for (const auto& word : found_words)
 					{
@@ -600,7 +703,7 @@ public:
 				if (!scoped && query_parts.size() == 1 && !trimmed_query.empty() && trimmed_query.front() != '#' &&
 				    trimmed_query.front() != '@')
 				{
-					for (const auto& word : _state.item_index.auto_complete_words(std::format("#{}", trimmed_query), 8))
+					for (const auto& word : state.item_index.auto_complete_words(std::format("#{}", trimmed_query), 8))
 					{
 						found.emplace_back(vocabulary_match(word.text, std::string{}, word.highlights,
 						                                    15 + std::min(word.occurrences, 10), icon_index::tag));
@@ -611,7 +714,7 @@ public:
 					if (trimmed_query.size() >= 2)
 					{
 						for (const auto& word :
-						     _state.item_index.auto_complete_words(std::format("@{}", trimmed_query), 4))
+						     state.item_index.auto_complete_words(std::format("@{}", trimmed_query), 4))
 						{
 							if (!core::starts(word.text, "@")) continue;
 							found.emplace_back(vocabulary_match(word.text, std::string{}, word.highlights,
@@ -632,9 +735,9 @@ public:
 					df::search_scope_completion person;
 					person.kind = df::search_scope_kind::person;
 					person.value = trimmed_query;
-					add_person_completions(person, found, 5);
+					add_person_completions(state.item_index, person, found, 5);
 
-					for (const auto& location : _state.item_index.auto_complete_locations(trimmed_query, 5))
+					for (const auto& location : state.item_index.auto_complete_locations(trimmed_query, 5))
 					{
 						found.emplace_back(vocabulary_match(location.text, std::string{}, location.highlights,
 						                                    12 + std::min(location.occurrences, 10),
@@ -643,11 +746,11 @@ public:
 				}
 			}
 
-			if (!scoped && found.size() < max_predictions && query_parts.size() > 1)
+			if (!scoped && found.size() < max_results && query_parts.size() > 1)
 			{
 				const auto query_back = query_parts.back();
 				const auto lead_text = query.substr(0, query.rfind(query_back));
-				const auto found_words = _state.item_index.auto_complete_words(query_back, max_predictions);
+				const auto found_words = state.item_index.auto_complete_words(query_back, max_results);
 
 				// Counted with the terms before them, so a word that finds nothing alongside them
 				// is not offered whatever it finds alone.
@@ -658,20 +761,19 @@ public:
 					                                    icon_index::search));
 				}
 
-				if (found.size() < max_predictions)
+				if (found.size() < max_results)
 				{
-					const auto found_folders = _state.item_index.auto_complete_folders(query_back, max_predictions);
+					const auto found_folders = state.item_index.auto_complete_folders(query_back, max_results);
 
 					for (const auto& path : found_folders)
 					{
-						found.emplace_back(
-							std::make_shared<folder_match>(*this, path.path, lead_text, path.highlights,
-						                                   calc_auto_complete_word_weight(path, query, *known)));
+						found.emplace_back(make_folder_candidate(path.path, lead_text, path.highlights,
+						                                         calc_auto_complete_word_weight(path, query, *known)));
 					}
 				}
 			}
 
-			if (found.size() < max_predictions && !query.empty() && core::is_white_space(query.back()))
+			if (found.size() < max_results && !query.empty() && core::is_white_space(query.back()))
 			{
 				std::vector<std::string> context_tags;
 				for (const auto part : query_parts)
@@ -679,24 +781,24 @@ public:
 					if (part.size() > 1 && part.front() == '#') context_tags.emplace_back(part.substr(1));
 				}
 
-				for (const auto& word : _state.item_index.auto_complete_tag_companions(context_tags, {}, 8))
+				for (const auto& word : state.item_index.auto_complete_tag_companions(context_tags, {}, 8))
 				{
 					found.emplace_back(vocabulary_match(word.text, query, word.highlights,
 					                                    30 + std::min(word.occurrences, 20), icon_index::tag));
 				}
 
-				if (found.size() < max_predictions)
+				if (found.size() < max_results)
 				{
 					for (const auto& word : *known)
 					{
-						found.emplace_back(std::make_shared<text_match>(*this, std::string(word.first), query,
-						                                                ui::match_highlights{}, word.second));
+						found.emplace_back(
+							make_text_candidate(std::string(word.first), query, ui::match_highlights{}, word.second));
 					}
 				}
 
-				if (found.size() < max_predictions)
+				if (found.size() < max_results)
 				{
-					const auto found_groups = _state.item_index.auto_complete_words("@", max_predictions);
+					const auto found_groups = state.item_index.auto_complete_words("@", max_results);
 
 					for (const auto& word : found_groups)
 					{
@@ -706,9 +808,9 @@ public:
 					}
 				}
 
-				if (found.size() < max_predictions)
+				if (found.size() < max_results)
 				{
-					const auto found_tags = _state.item_index.auto_complete_words("#", max_predictions);
+					const auto found_tags = state.item_index.auto_complete_words("#", max_results);
 
 					for (const auto& word : found_tags)
 					{
@@ -719,13 +821,13 @@ public:
 				}
 			}
 
-			if (found.size() < max_predictions)
+			if (found.size() < max_results)
 			{
 				for (const auto& k : *known)
 				{
-					if (core::starts(k.first, trimmed_query) && found.size() < max_predictions)
+					if (core::starts(k.first, trimmed_query) && found.size() < max_results)
 					{
-						found.emplace_back(std::make_shared<text_match>(*this, std::string(k.first), std::string{}));
+						found.emplace_back(make_text_candidate(std::string(k.first), std::string{}, {}));
 					}
 				}
 			}
@@ -735,31 +837,28 @@ public:
 			// Recent searches keep their order: how recent a search is, is why it is offered.
 			const auto showing_recents = query_parts.empty() || core::icmp(query, current_search_text) == 0;
 
-			if (!count_predictions(found, search_generation, !showing_recents, count_token, counter))
+			if (!count_predictions(found, *generation_counter, search_generation, !showing_recents, count_token,
+			                       counter))
 			{
 				return;
 			}
 
-			if (found.size() > max_predictions) found.resize(max_predictions);
-			const auto overview = _state.item_index.faces().current_overview();
+			if (found.size() > max_results) found.resize(max_results);
+			const auto overview = state.item_index.faces().current_overview();
 			auto jobs = portrait_jobs(overview, found);
-			_state.queue_ui([keep_alive, complete, found, search_generation, overview, jobs = std::move(jobs)]() mutable
-			{
-				if (keep_alive->_search_generation != search_generation) return;
-				complete(found);
-				if (keep_alive->_search_generation == search_generation)
-					keep_alive->load_portraits(overview, std::move(jobs), search_generation);
-			});
+			state.queue_ui(
+				[deliver = std::move(deliver), found = std::move(found), overview, jobs = std::move(jobs)]() mutable
+			{ deliver(std::move(found), overview, std::move(jobs)); });
 		});
 	}
 
-	void selected(const ui::auto_complete_match_ptr& i, const select_type st) override
+	void selected(ui::auto_complete_match* const i, const select_type st) override
 	{
 		// Clearing must be honoured: otherwise a stale suggestion survives the next keystroke and
 		// Enter would run it instead of what the user typed.
 		if (!i)
 		{
-			_selected.reset();
+			_selected = nullptr;
 			return;
 		}
 
@@ -779,14 +878,14 @@ public:
 		_selected = i;
 	}
 
-	ui::auto_complete_match_ptr selected() const override { return _selected; }
+	ui::auto_complete_match* selected() const override { return _selected.get(); }
 };
 
-std::shared_ptr<ui::complete_strategy_t> make_search_auto_complete(view_state& state,
+std::unique_ptr<ui::complete_strategy_t> make_search_auto_complete(view_state& state,
                                                                    std::function<void(std::string)> set_text,
                                                                    std::function<void()> repaint)
 {
-	return std::make_shared<search_auto_complete>(state, std::move(set_text), std::move(repaint));
+	return std::make_unique<search_auto_complete>(state, std::move(set_text), std::move(repaint));
 }
 
 void app_frame::hide_search_predictions()
@@ -794,7 +893,7 @@ void app_frame::hide_search_predictions()
 	if (_search_completes && _search_predictions_frame)
 	{
 		_search_completes->clear();
-		_search_predictions_frame->frame()->show(false);
+		_search_predictions_frame->frame().show(false);
 	}
 }
 
@@ -807,23 +906,22 @@ void app_frame::focus_search(const bool has_focus)
 		if (!_search_predictions_frame)
 		{
 			ui::frame_style style;
-			style.child = false;
 			style.no_focus = true;
 			style.colors = {ui::style::colors.toolbar_background, ui::style::colors.view_text,
 			                ui::style::colors.view_selected_background};
 
-			_search_predictions_frame = std::make_shared<ui::list_frame>();
-			_search_predictions_frame->init(_app_frame, _search_completes, style);
+			_search_predictions_frame = std::make_unique<ui::list_frame>();
+			_search_predictions_frame->init(window(), *_search_completes, style);
 		}
 
 		if (_search_has_focus)
 		{
 			_search_session.begin(_search_edit->text());
-			_search_completes->initialise([&p = _search_predictions_frame](const ui::auto_complete_results& results)
-			{ p->show_results(results); });
+			_search_completes->initialise([&p = _search_predictions_frame](ui::auto_complete_results results)
+			{ p->show_results(std::move(results)); });
 			_search_predictions_frame->selected(nullptr, ui::complete_strategy_t::select_type::init);
 			_search_predictions_frame->search({});
-			_search_predictions_frame->frame()->window_bounds(calc_search_popup_bounds(), true);
+			_search_predictions_frame->frame().window_bounds(calc_search_popup_bounds(), true);
 		}
 		else
 		{
@@ -836,10 +934,10 @@ void app_frame::focus_search(const bool has_focus)
 
 void app_frame::search_enter()
 {
-	const auto selected = _search_completes ? _search_completes->selected() : nullptr;
+	const auto* const selected = _search_completes ? _search_completes->selected() : nullptr;
 	const auto text = _search_session.commit(selected != nullptr, selected ? selected->edit_text() : std::string_view{},
 	                                         _search_edit->text());
-	_state.open(_view_frame, text);
+	_state.open(&body(), text);
 	focus_view();
 }
 
@@ -852,7 +950,7 @@ void app_frame::cancel_search_edit()
 	if (outcome.select_first_completion && _search_predictions_frame)
 	{
 		const auto& results = _search_predictions_frame->results();
-		_search_predictions_frame->selected(results.empty() ? nullptr : results.front(),
+		_search_predictions_frame->selected(results.empty() ? nullptr : results.front().get(),
 		                                    ui::complete_strategy_t::select_type::init);
 	}
 
@@ -887,7 +985,9 @@ void app_frame::preview_search_prediction(const std::string& text)
 
 void app_frame::init_search()
 {
-	_search_completes = make_search_auto_complete(_state,
-		[this](const std::string& text) { preview_search_prediction(text); },
-		[this] { if (_search_predictions_frame) _search_predictions_frame->frame()->invalidate(); });
+	_search_completes = make_search_auto_complete(_state, [this](const std::string& text)
+	{ preview_search_prediction(text); }, [this]
+	{
+		if (_search_predictions_frame) _search_predictions_frame->frame().invalidate();
+	});
 }

@@ -13,7 +13,7 @@
 #include "view_list.h"
 #include "app_util.h"
 
-class sync_view final : public review_list, public std::enable_shared_from_this<sync_view>
+class sync_view final : public review_list
 {
 	bool _select_other_folder = false;
 	std::string _title;
@@ -26,7 +26,7 @@ class sync_view final : public review_list, public std::enable_shared_from_this<
 	void invalidate_analysis();
 
 public:
-	sync_view(view_state& state, view_host_ptr host) : review_list(state, std::move(host)) { col_count = 4; }
+	sync_view(view_state& state, ui::element_host& host) : review_list(state, host) { col_count = 4; }
 
 	std::array<text_t, max_col_count> col_titles() override
 	{
@@ -60,7 +60,7 @@ public:
 		_analysis_valid = false;
 	}
 
-	view_controls_host_ptr controls(const ui::frame_ptr& owner);
+	view_controls_host& controls(ui::frame& owner);
 
 	std::string_view operation_name() const override { return tt.command_sync; }
 

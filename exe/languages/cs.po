@@ -926,15 +926,6 @@ msgstr "Cílovou složku '{}' nelze otevřít ani vytvořit."
 msgid "Diffractor cannot be started. The main window could not be created."
 msgstr "Diffractor nelze spustit. Hlavní okno se nepodařilo vytvořit."
 
-msgid "The destination is a writable CD-ROM, possibly unformatted."
-msgstr "Cíl je zapisovatelný disk CD-ROM, případně neformátovaný."
-
-msgid "The destination is a read-only CD-ROM, possibly unformatted."
-msgstr "Cíl je CD-ROM pouze pro čtení, případně neformátovaný."
-
-msgid "The destination is a read-only DVD, possibly unformatted."
-msgstr "Cíl je DVD pouze pro čtení, případně neformátované."
-
 msgid "The source and destination have the same parent folder."
 msgstr "Zdroj a cíl mají stejnou nadřazenou složku."
 
@@ -1025,15 +1016,6 @@ msgstr "Obrázek se nepodařilo uložit."
 
 msgid "Scanner reported an error"
 msgstr "Skener ohlásil chybu"
-
-msgid "The source is a writable CD-ROM, possibly unformatted."
-msgstr "Zdrojem je zapisovatelný CD-ROM, případně nezformátovaný."
-
-msgid "The source is a read-only CD-ROM, possibly unformatted."
-msgstr "Zdrojem je CD-ROM pouze pro čtení, možná neformátovaný."
-
-msgid "The source is a read-only DVD, possibly unformatted."
-msgstr "Zdrojem je DVD pouze pro čtení, případně nezformátované."
 
 msgid "The source is a root directory, which cannot be moved or renamed."
 msgstr "Zdrojem je kořenový adresář, který nelze přesunout ani přejmenovat."
@@ -3575,9 +3557,6 @@ msgstr[2] "Vybrané položky ({count}, {size}) budou připraveny k vypálení na
 msgid "Detect and straighten a photographed document"
 msgstr "Rozpoznat a narovnat fotografovaný dokument"
 
-msgid "Failed to Initialize Direct3d"
-msgstr "Inicializace Direct3D se nezdařila"
-
 msgid "Navigator"
 msgstr "Navigátor"
 
@@ -5181,3 +5160,13 @@ msgstr "Zobrazeno na druhé obrazovce"
 
 msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
 msgstr "Přetažením rámečku posunete, co druhá obrazovka zobrazuje. Přiblížíte ho kolečkem nebo poklepáním."
+
+
+msgid "Failed to initialize graphics."
+msgstr "Nepodařilo se inicializovat grafiku."
+
+msgid "The destination or source is on read-only media."
+msgstr "Cíl nebo zdroj je na médiu jen pro čtení."
+
+msgid "cmd"
+msgstr "cmd"

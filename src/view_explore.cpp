@@ -234,83 +234,86 @@ namespace
 
 	// Routes the pointer in one half of the view to the view, which keeps every bit of state. It stands for
 	// its whole half, so it lives as long as the pointer stays there, and says when what it is over changes.
+	// The view outlives the gesture: the app that owns it lets go of the gestures of the frame drawing it first.
 	class explore_controller final : public view_controller
 	{
-		std::shared_ptr<explore_view> _view;
+		explore_view& _view;
 		explore_view::pane _pane;
 		bool _pressed = false;
 		bool _moved = false;
 
 	public:
-		explore_controller(const view_host_ptr& host, std::shared_ptr<explore_view> view, const explore_view::pane p,
-		                   const recti bounds) : view_controller(host, bounds), _view(std::move(view)), _pane(p)
+		explore_controller(ui::element_host& host, explore_view& view, const explore_view::pane p, const recti bounds) :
+			view_controller(host, bounds), _view(view), _pane(p)
 		{
 		}
 
-		~explore_controller() override
+	private:
+		void released() noexcept override
 		{
-			if (_pressed) _view->cancel(_pane);
-			_view->leave(_pane);
+			if (_pressed) _view.cancel(_pane);
+			_view.leave(_pane);
 		}
 
+	public:
 		platform::cursor cursor() const override
 		{
 			if (_pane == explore_view::pane::globe && _pressed) return platform::cursor::hand_up;
-			if (!_view->hovered().is_none()) return platform::cursor::link;
+			if (!_view.hovered().is_none()) return platform::cursor::link;
 			return _pane == explore_view::pane::globe ? platform::cursor::hand_down : platform::cursor::normal;
 		}
 
-		void on_pointer_down(const platform::pointer_event& e) override
+		bool on_event(const ui::controller_event& event) override
 		{
-			if (e.button != platform::pointer_button::left) return;
-			view_controller::on_pointer_down(e);
-			_pressed = true;
-			_moved = false;
-			_view->press(_pane, e.loc);
-			_host->invalidate(ui::host_invalid::tooltip);
-		}
-
-		void on_pointer_move(const platform::pointer_event& e) override
-		{
-			_last_loc = e.loc;
-
-			if (_pressed)
+			return ui::dispatch(
+				event,
+				[this](const ui::pointer_down_event& e)
 			{
-				_moved |= ui::is_drag(_start_loc, e.loc);
-				_view->drag(_pane, _start_loc, e.loc, _moved);
-				return;
-			}
+				if (e.button != platform::pointer_button::left) return;
+				_pressed = true;
+				_moved = false;
+				_view.press(_pane, e.loc);
+				_host.invalidate(ui::host_invalid::tooltip);
+			},
+				[this](const ui::pointer_move_event& e)
+			{
+				_last_loc = e.loc;
 
-			_view->hover(_pane, e.loc);
-			if (_pane == explore_view::pane::timeline) _view->tick_hover_turn(e.loc, core::now_ms());
-		}
+				if (_pressed)
+				{
+					_moved |= ui::is_drag(_start_loc, e.loc);
+					_view.drag(_pane, _start_loc, e.loc, _moved);
+					return;
+				}
 
-		// A release counts only after its own press: the one after a press that closed a menu never had one.
-		void on_pointer_up(const platform::pointer_event& e) override
-		{
-			if (e.button != platform::pointer_button::left) return;
-			_last_loc = e.loc;
-			if (!std::exchange(_pressed, false)) return;
-			_view->release(_pane, e.loc, _moved);
-			_host->invalidate(ui::host_invalid::tooltip);
-		}
-
-		bool escape() override
-		{
-			if (!_pressed) return false;
-			_pressed = false;
-			_host->invalidate(ui::host_invalid::tooltip);
-			return _view->cancel(_pane);
-		}
-
-		void tick() override
-		{
-			if (!_pressed && _pane == explore_view::pane::timeline) _view->tick_hover_turn(_last_loc, core::now_ms());
+				_view.hover(_pane, e.loc);
+				if (_pane == explore_view::pane::timeline) _view.tick_hover_turn(e.loc, core::now_ms());
+			},
+				// A release counts only after its own press: the one after a press that closed a menu never had one.
+				[this](const ui::pointer_up_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				_last_loc = e.loc;
+				if (!std::exchange(_pressed, false)) return;
+				_view.release(_pane, e.loc, _moved);
+				_host.invalidate(ui::host_invalid::tooltip);
+			},
+				[this](const ui::escape_event&) -> bool
+			{
+				if (!_pressed) return false;
+				_pressed = false;
+				_host.invalidate(ui::host_invalid::tooltip);
+				return _view.cancel(_pane);
+			}, [this](const ui::tick_event&)
+			{
+				if (!_pressed && _pane == explore_view::pane::timeline)
+					_view.tick_hover_turn(_last_loc, core::now_ms());
+			});
 		}
 
 		void popup_from_location(view_hover_element& hover) override
 		{
-			if (!_pressed) _view->bubble(_pane, hover);
+			if (!_pressed) _view.bubble(_pane, hover);
 		}
 	};
 
@@ -318,16 +321,13 @@ namespace
 	// bubble opens, and pressing one does what clicking it does.
 	class explore_links final : public view_element, public keyboard_parts_source
 	{
-		std::weak_ptr<explore_view> _view;
+		// The view that owns this.
+		explore_view& _view;
 
-		std::vector<std::pair<explore_target, recti>> links() const
-		{
-			const auto view = _view.lock();
-			return view ? view->keyboard_links() : std::vector<std::pair<explore_target, recti>>{};
-		}
+		std::vector<std::pair<explore_target, recti>> links() const { return _view.keyboard_links(); }
 
 	public:
-		explicit explore_links(std::weak_ptr<explore_view> view) : _view(std::move(view)) {}
+		explicit explore_links(explore_view& view) : _view(view) {}
 
 		std::vector<recti> keyboard_parts() const override
 		{
@@ -336,23 +336,19 @@ namespace
 			return parts;
 		}
 
-		bool press_keyboard_part(const int index, const view_host_ptr& /*host*/) override
+		bool press_keyboard_part(const int index, ui::element_host& /*host*/) override
 		{
 			const auto all = links();
-			const auto view = _view.lock();
-			if (view && index >= 0 && index < static_cast<int>(all.size())) view->press_link(all[index].first);
+			if (index >= 0 && index < static_cast<int>(all.size())) _view.press_link(all[index].first);
 			return true;
 		}
 
 		void tooltip(view_hover_element& hover, const pointi loc, const pointi element_offset) const override
 		{
-			const auto view = _view.lock();
-			if (!view) return;
-
 			for (const auto& [target, where] : links())
 			{
 				if (!where.offset(element_offset).contains(loc)) continue;
-				hover.elements->add(std::make_shared<text_element>(view->link_name(target)));
+				hover.elements->add(std::make_unique<text_element>(_view.link_name(target)));
 				hover.window_bounds = hover.active_bounds = where.offset(element_offset);
 				return;
 			}
@@ -614,11 +610,11 @@ explore_timeline_layout layout_explore_timeline(const df::explore_model& model, 
 // The view
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-explore_view::explore_view(view_state& state, view_host_ptr host) :
-	_state(state), _host(std::move(host)), _tiles(state._async, [this]
+explore_view::explore_view(view_state& state, ui::element_host& host) :
+	_state(state), _host(host), _tiles(state._async, [this]
 {
 	++_tile_revision;
-	_host->frame()->invalidate(_globe_bounds);
+	_host.frame().invalidate(_globe_bounds);
 }, explore_tile_capacity)
 {
 	_show_render_window = true;
@@ -809,7 +805,7 @@ void explore_view::tick_model()
 	if (_tiles_waiting && core::now_ms() - _globe_rendered_ms >= 100)
 	{
 		_tiles_waiting = false;
-		_host->frame()->invalidate(_globe_bounds);
+		_host.frame().invalidate(_globe_bounds);
 	}
 
 	if (!_model_due || _building || core::now_ms() - _model_requested_ms < 1000) return;
@@ -914,22 +910,22 @@ void explore_view::request_model()
 
 	// The index is read on the query queue and the gazetteer on the location worker; the view is reached
 	// again only back on the UI thread.
-	_state.queue_async(async_queue::query, [&state = _state, weak = weak_from_this(), request, generation]() mutable
+	auto built = _scope.guard([this, generation](df::explore_model_ptr model)
+	{ model_built(std::move(model), generation); });
+
+	_state.queue_async(async_queue::query, [&state = _state, built = std::move(built), request]() mutable
 	{
 		request.samples = state.item_index.explore_samples();
 		// A person's years: what their searches list, and what is gathered from their items.
 		if (!request.person.empty()) state.item_index.scope_explore_request(request, {});
 
-		state.queue_location([&state, weak, request = std::move(request), generation](location_cache& locations) mutable
+		state.queue_location([&state, built, request = std::move(request)](location_cache& locations) mutable
 		{
 			auto model = std::make_shared<const df::explore_model>(
 				df::build_explore_model(std::move(request), &locations));
 
 			// NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks): a shared_ptr owns it; MSVC's count is opaque
-			state.queue_ui([weak, model = std::move(model), generation]() mutable
-			{
-				if (const auto self = weak.lock()) self->model_built(std::move(model), generation);
-			});
+			state.queue_ui([built, model = std::move(model)]() mutable { built(std::move(model)); });
 		});
 	});
 }
@@ -1004,8 +1000,21 @@ void explore_view::request_face_tiles()
 	const auto generation = ++_face_tile_generation;
 	if (!_model || _model->faces.empty()) return;
 
-	_state.queue_async(async_queue::thumbnail_decode, [&state = _state, weak = weak_from_this(), model = _model,
-	                                                   generation, function = __FUNCTION__]
+	auto cut = _scope.guard([this, model = _model, generation](std::vector<core::const_surface_ptr> tiles)
+	{
+		if (generation != _face_tile_generation || model != _model) return;
+
+		for (size_t i = 0; i < tiles.size() && i < _face_tiles.size(); ++i)
+		{
+			_face_tiles[i].surface = std::move(tiles[i]);
+			_face_tiles[i].cut = true;
+		}
+
+		_host.frame().invalidate(_globe_bounds);
+	});
+
+	_state.queue_async(async_queue::thumbnail_decode,
+	                   [&state = _state, cut = std::move(cut), model = _model, function = __FUNCTION__]
 	{
 		constexpr auto edge = 128;
 		std::vector<core::const_surface_ptr> tiles(model->faces.size());
@@ -1035,19 +1044,7 @@ void explore_view::request_face_tiles()
 			}
 		}
 
-		state.queue_ui([weak, model, generation, tiles = std::move(tiles)]() mutable
-		{
-			const auto self = weak.lock();
-			if (!self || generation != self->_face_tile_generation || model != self->_model) return;
-
-			for (size_t i = 0; i < tiles.size() && i < self->_face_tiles.size(); ++i)
-			{
-				self->_face_tiles[i].surface = std::move(tiles[i]);
-				self->_face_tiles[i].cut = true;
-			}
-
-			self->_host->frame()->invalidate(self->_globe_bounds);
-		});
+		state.queue_ui([cut, tiles = std::move(tiles)]() mutable { cut(std::move(tiles)); });
 	});
 }
 
@@ -1142,7 +1139,7 @@ void explore_view::broadcast_event(const view_element_event& event) const
 void explore_view::open_search(const df::search_t& search)
 {
 	// Explore changes the query only: grouping, sorting and filters stay the user's, as from the sidebar.
-	if (_state.open(_host, search, {})) _state.view_mode(view_type::items);
+	if (_state.open(&_host, search, {})) _state.view_mode(view_type::items);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1206,19 +1203,15 @@ void explore_view::show_marked_places()
 	{
 		_view = target;
 		_globe_invalid = true;
-		_host->frame()->invalidate(_globe_bounds);
+		_host.frame().invalidate(_globe_bounds);
 		return;
 	}
 
 	_turn_from = _view;
 	_turn_to = target;
 	_turn_start_ms = core::now_ms();
-	ui::animate(this, [weak = weak_from_this()]
-	{
-		const auto self = weak.lock();
-		return self && self->step_turn();
-	});
-	_host->invalidate(ui::host_invalid::animations);
+	ui::animate(this, _scope.guard([this] { return step_turn(); }));
+	_host.invalidate(ui::host_invalid::animations);
 }
 
 // Along the great circle between where the globe faced and where it turns to, easing in and out.
@@ -1246,7 +1239,7 @@ bool explore_view::step_turn()
 	_view = gps_coordinate(gps_coordinate::rad2deg(std::asin(std::clamp(along[1], -1.0, 1.0))),
 	                       globe_safe_longitude(gps_coordinate::rad2deg(std::atan2(along[0], along[2]))));
 	_globe_invalid = true;
-	_host->frame()->invalidate(_globe_bounds);
+	_host.frame().invalidate(_globe_bounds);
 
 	if (t < 1.0) return true;
 	_turn_to = {};
@@ -1293,7 +1286,7 @@ void explore_view::zoom_globe(const double factor, const std::optional<pointi> a
 	_view_is_user_set = true;
 	_globe_invalid = true;
 	request_clusters();
-	_host->frame()->invalidate(_globe_bounds);
+	_host.frame().invalidate(_globe_bounds);
 }
 
 void explore_view::request_clusters()
@@ -1307,28 +1300,28 @@ void explore_view::request_clusters()
 
 	const auto generation = ++_cluster_generation;
 
-	_state.queue_async(async_queue::query, [&state = _state, weak = weak_from_this(), model = _model, level, generation]
+	auto clustered = _scope.guard(
+		[this, model = _model, generation](std::shared_ptr<const df::explore_clusters> clusters)
+	{
+		if (generation != _cluster_generation || model != _model) return;
+
+		_clusters = std::move(clusters);
+		_clusters_of = model;
+		_cluster_vectors.clear();
+		_cluster_vectors.reserve(_clusters->clusters.size());
+		for (const auto& c : _clusters->clusters) _cluster_vectors.push_back(globe_world_vector(c.centre));
+		_cluster_areas.clear();
+		_cluster_areas_asked.clear();
+		_hover = {};
+		clear_marks();
+		_host.frame().invalidate();
+		_state.invalidate_view(view_invalid::tooltip);
+	});
+
+	_state.queue_async(async_queue::query, [&state = _state, clustered = std::move(clustered), model = _model, level]
 	{
 		auto clusters = std::make_shared<const df::explore_clusters>(df::cluster_explore_model(*model, level));
-
-		state.queue_ui([weak, model, clusters = std::move(clusters), generation]() mutable
-		{
-			const auto self = weak.lock();
-			if (!self || generation != self->_cluster_generation || model != self->_model) return;
-
-			self->_clusters = std::move(clusters);
-			self->_clusters_of = model;
-			self->_cluster_vectors.clear();
-			self->_cluster_vectors.reserve(self->_clusters->clusters.size());
-			for (const auto& c : self->_clusters->clusters)
-				self->_cluster_vectors.push_back(globe_world_vector(c.centre));
-			self->_cluster_areas.clear();
-			self->_cluster_areas_asked.clear();
-			self->_hover = {};
-			self->clear_marks();
-			self->_host->frame()->invalidate();
-			self->_state.invalidate_view(view_invalid::tooltip);
-		});
+		state.queue_ui([clustered, clusters = std::move(clusters)]() mutable { clustered(std::move(clusters)); });
 	});
 }
 
@@ -1354,8 +1347,16 @@ void explore_view::resolve_cluster(const uint32_t cluster)
 	if (!_clusters || cluster >= _clusters->clusters.size()) return;
 	if (!_cluster_areas_asked.insert(cluster).second) return;
 
-	_state.queue_location([&state = _state, weak = weak_from_this(), clusters = _clusters, cluster,
-	                       request = cluster_area(cluster)](const location_cache& locations)
+	auto named = _scope.guard([this, clusters = _clusters, cluster](map_location_area resolved)
+	{
+		if (clusters != _clusters) return;
+
+		_cluster_areas[cluster] = std::move(resolved);
+		_state.invalidate_view(view_invalid::tooltip);
+	});
+
+	_state.queue_location(
+		[&state = _state, named = std::move(named), request = cluster_area(cluster)](const location_cache& locations)
 	{
 		const auto selected = name_map_area(locations, request);
 
@@ -1366,14 +1367,7 @@ void explore_view::resolve_cluster(const uint32_t cluster)
 		resolved.population = selected.population;
 		resolved.place_position = selected.id == 0 ? gps_coordinate{} : selected.position;
 
-		state.queue_ui([weak, clusters, cluster, resolved = std::move(resolved)]() mutable
-		{
-			const auto self = weak.lock();
-			if (!self || clusters != self->_clusters) return;
-
-			self->_cluster_areas[cluster] = std::move(resolved);
-			self->_state.invalidate_view(view_invalid::tooltip);
-		});
+		state.queue_ui([named, resolved = std::move(resolved)]() mutable { named(std::move(resolved)); });
 	});
 }
 
@@ -1543,14 +1537,14 @@ void explore_view::bubble_cluster(view_hover_element& hover, const uint32_t clus
 
 	hover.elements->add(make_icon_element(icon_index::location, flex_item::no_break));
 	hover.elements->add(
-		std::make_shared<text_element>(named ? area.name : format_plural_text(tt.map_items_here_fmt, c.count),
+		std::make_unique<text_element>(named ? area.name : format_plural_text(tt.map_items_here_fmt, c.count),
 	                                   render::font_face::title, render::text_style::multiline, flex_item::line_break));
 
 	add_bubble_thumbnail(hover, c.representative.path);
 
 	if (named)
 	{
-		hover.elements->add(std::make_shared<text_element>(str_format(tt.click_items_from_fmt.sv(), c.count, area.name),
+		hover.elements->add(std::make_unique<text_element>(str_format(tt.click_items_from_fmt.sv(), c.count, area.name),
 		                                                   render::font_face::dialog, render::text_style::multiline,
 		                                                   flex_item::new_line));
 	}
@@ -1561,13 +1555,13 @@ void explore_view::bubble_cluster(view_hover_element& hover, const uint32_t clus
 		const auto last = df::explore_date(_marked_span.second).year;
 		const auto taken = first == last ? str_format(tt.explore_taken_in_fmt.sv(), first)
 		                                 : str_format(tt.explore_taken_fmt.sv(), first, last);
-		hover.elements->add(std::make_shared<text_element>(taken, render::font_face::dialog,
+		hover.elements->add(std::make_unique<text_element>(taken, render::font_face::dialog,
 		                                                   render::text_style::multiline, flex_item::new_line));
 	}
 
 	// The action names the search a click runs - a place and a radius, or where nothing names the place, its
 	// coordinate and one - as the sidebar globe's does, so the count after the click is never a surprise.
-	hover.elements->add(std::make_shared<action_element>(str_format(tt.search_within_fmt.sv(),
+	hover.elements->add(std::make_unique<action_element>(str_format(tt.search_within_fmt.sv(),
 	                                                                format_distance_km(area.search_radius_km()),
 	                                                                named ? area.name : area.position.str())));
 
@@ -1606,7 +1600,7 @@ void explore_view::layout(render::measure_context& mc, const sizei extent)
 	_timeline_bounds = recti(extent.cx - timeline_width, 0, extent.cx, extent.cy);
 	_globe_bounds = recti(0, 0, _timeline_bounds.left, extent.cy);
 
-	if (!_links) _links = std::make_shared<explore_links>(weak_from_this());
+	if (!_links) _links = std::make_unique<explore_links>(*this);
 	layout_timeline(mc);
 
 	// A person's years show them in the left half, in place of the globe or the calendar.
@@ -1655,7 +1649,7 @@ void explore_view::layout_timeline(render::measure_context& mc)
 	_timeline_content.right -= _rail_width;
 	const auto width = _timeline_content.width();
 	if (!_timeline_info)
-		_timeline_info = std::make_shared<view_info_element>(icon_index::time, tt.timeline_title,
+		_timeline_info = std::make_unique<view_info_element>(icon_index::time, tt.timeline_title,
 		                                                     tt.explore_timeline_hint);
 	const auto info_width = std::max(1, width - 2 * _pad);
 	const auto info_height = _timeline_info->measure(mc, info_width).cy;
@@ -1689,9 +1683,8 @@ void explore_view::layout_timeline(render::measure_context& mc)
 		const auto chevron_left = _bars_left - core::round(4 * scale);
 		_tail_toggle = recti(chevron_left, tail->top, chevron_left + _line_height + core::round(8 * scale),
 		                     tail->bottom);
-		const auto words = mc.measure_text(tail_label(*_model), render::font_face::dialog,
-		                                   render::text_style::single_line, width)
-		                       .cx;
+		const auto words =
+			mc.measure_text(tail_label(*_model), render::font_face::dialog, render::text_style::single_line, width).cx;
 		_tail_text = recti(_tail_toggle.right, tail->top,
 		                   std::min(width - _pad, _tail_toggle.right + words + core::round(8 * scale)), tail->bottom);
 	}
@@ -1724,8 +1717,8 @@ void explore_view::layout_timeline(render::measure_context& mc)
 				                     render::text_style::single_line, width)
 				         .cx;
 				x += chip_pad;
-				x += mc.measure_text(year_count_text(*year), render::font_face::dialog,
-				                     render::text_style::single_line, width)
+				x += mc.measure_text(year_count_text(*year), render::font_face::dialog, render::text_style::single_line,
+				                     width)
 				         .cx;
 				x += chip_pad * 2;
 			}
@@ -1806,7 +1799,8 @@ void explore_view::layout_timeline(render::measure_context& mc)
 		const auto is_tail = r.kind == explore_timeline_layout::row_kind::tail;
 		if (r.kind != explore_timeline_layout::row_kind::year && !is_tail) continue;
 		if (!sections.empty()) sections.back().y = r.top;
-		sections.push_back({is_tail ? format_years(r.year, r.oldest_year) : core::to_string(r.year), {}, _layout.height});
+		sections.push_back(
+			{is_tail ? format_years(r.year, r.oldest_year) : core::to_string(r.year), {}, _layout.height});
 	}
 	_scroller.sections(std::move(sections));
 	paint_timeline_map();
@@ -1823,7 +1817,7 @@ void explore_view::prepare_thumbnails()
 
 	const auto view_top = _scroller.scroll_offset().y - _timeline_content.height();
 	const auto view_bottom = _scroller.scroll_offset().y + _timeline_content.height() * 2;
-	core::unique_paths wanted;
+	df::unique_paths wanted;
 
 	const auto want = [this, &wanted](const core::file_path& path)
 	{
@@ -2202,8 +2196,9 @@ void explore_view::render_days(render::draw_context& dc, const explore_timeline_
 
 		if (suggested > 0)
 		{
-			const auto reach = std::max(
-				width + 2, core::round(_bars_width * std::log1p(static_cast<double>(total + suggested)) / scale));
+			const auto reach = std::max(width + 2,
+			                            core::round(_bars_width * std::log1p(static_cast<double>(total + suggested)) /
+			                                        scale));
 			dc.draw_rect(recti(x + width, y, x + reach, y + bar_height), marked ? suggested_marked : suggested_faint);
 		}
 
@@ -2228,8 +2223,9 @@ void explore_view::render_trips(render::draw_context& dc, const pointi offset, c
 	const auto hovered_trip = on_trip ? static_cast<int64_t>(_hover.index) : -1;
 	const auto measure = [&dc](const std::string_view s)
 	{
-		return dc.measure_text(s, render::font_face::dialog, render::text_style::single_line,
-		                       std::numeric_limits<int>::max() / 4)
+		return dc
+		    .measure_text(s, render::font_face::dialog, render::text_style::single_line,
+		                  std::numeric_limits<int>::max() / 4)
 		    .cx;
 	};
 
@@ -2680,7 +2676,7 @@ void explore_view::set_hover(const explore_target& target)
 		}
 	}
 
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 	_state.invalidate_view(view_invalid::tooltip);
 }
 
@@ -2701,9 +2697,7 @@ void explore_view::open_target(const explore_target& target)
 	case explore_target_kind::year_place:
 		open_search(scoped(df::explore_year_place_search(_model->year_places[target.index])));
 		break;
-	case explore_target_kind::month:
-		open_search(scoped(df::explore_month_search(_model->months[target.index])));
-		break;
+	case explore_target_kind::month: open_search(scoped(df::explore_month_search(_model->months[target.index]))); break;
 	case explore_target_kind::week:
 		open_search(scoped(
 			df::explore_days_search(_model->weeks[target.index].first_day, _model->weeks[target.index].last_day)));
@@ -2739,27 +2733,25 @@ void explore_view::open_target(const explore_target& target)
 // Input
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-view_controller_ptr explore_view::controller_from_location(const view_host_ptr& host, const pointi loc,
+view_controller_ptr explore_view::controller_from_location(ui::element_host& host, const pointi loc,
                                                            hit_test_context& ctx)
 {
 	if (_scroller.can_scroll() && ctx.occluded(_scroller.scroll_bounds()))
 	{
-		return std::make_shared<ui::scroll_controller>(host, _scroller, _scroller.scroll_bounds());
+		return std::make_unique<ui::scroll_controller>(host, _scroller, _scroller.scroll_bounds());
 	}
 
 	if (_globe_bounds.contains(loc))
 	{
 		ctx.confine(_globe_bounds);
-		const auto p = !_person.empty()          ? pane::person
-		               : _lens == lens::calendar ? pane::calendar
-		                                         : pane::globe;
-		return std::make_shared<explore_controller>(host, shared_from_this(), p, _globe_bounds);
+		const auto p = !_person.empty() ? pane::person : _lens == lens::calendar ? pane::calendar : pane::globe;
+		return std::make_unique<explore_controller>(host, *this, p, _globe_bounds);
 	}
 
 	if (_timeline_content.contains(loc))
 	{
 		ctx.confine(_timeline_content);
-		return std::make_shared<explore_controller>(host, shared_from_this(), pane::timeline, _timeline_content);
+		return std::make_unique<explore_controller>(host, *this, pane::timeline, _timeline_content);
 	}
 
 	return nullptr;
@@ -2855,7 +2847,7 @@ void explore_view::drag(const pane p, const pointi start, const pointi loc, cons
 			_view = *turned;
 			_view_is_user_set = true;
 			_globe_invalid = true;
-			_host->frame()->invalidate(_globe_bounds);
+			_host.frame().invalidate(_globe_bounds);
 		}
 
 		return;
@@ -2961,7 +2953,7 @@ bool explore_view::cancel(const pane p)
 		_view_is_user_set = _drag_start_view_is_user_set;
 		_grabbed = {};
 		_globe_invalid = true;
-		_host->frame()->invalidate(_globe_bounds);
+		_host.frame().invalidate(_globe_bounds);
 		return true;
 	}
 
@@ -3004,19 +2996,19 @@ bool explore_view::mouse_wheel(const pointi loc, const platform::wheel_notch not
 // either end, and Enter or Space opens the week it is on. Plus and minus zoom the globe. While the calendar shows, Left
 // takes the keyboard to it - Left or Right before the keyboard is on a week - and Right past a year's last day there
 // brings it back.
-bool explore_view::key_down(const char32_t key, const platform::key_state keys)
+bool explore_view::key_down(const platform::key key, const platform::key_state keys)
 {
 	if (keys.control || keys.alt) return false;
 
 	const auto globe_shown = _lens == lens::places && _person.empty();
 
-	if (globe_shown && (key == platform::keys::OEM_PLUS || key == platform::keys::ADD))
+	if (globe_shown && (key == platform::key::equal || key == platform::key::numpad_add))
 	{
 		step_globe_zoom(1);
 		return true;
 	}
 
-	if (globe_shown && (key == platform::keys::OEM_MINUS || key == platform::keys::SUBTRACT))
+	if (globe_shown && (key == platform::key::minus || key == platform::key::numpad_subtract))
 	{
 		step_globe_zoom(-1);
 		return true;
@@ -3027,14 +3019,13 @@ bool explore_view::key_down(const char32_t key, const platform::key_state keys)
 	const auto calendar_shown = _person.empty() && _lens == lens::calendar && !_calendar.grid.is_empty();
 	if (calendar_shown && _keyboard_used && _keyboard_pane == pane::calendar) return calendar_key_down(key);
 
-	if (calendar_shown && (key == platform::keys::LEFT || (!_keyboard_used && key == platform::keys::RIGHT)))
+	if (calendar_shown && (key == platform::key::left || (!_keyboard_used && key == platform::key::right)))
 	{
 		// The day the timeline stands at: the keyboard's week, or the day at the top of what shows.
 		auto day = _model->today;
 		if (_keyboard_used && _keyboard_week < _layout.weeks.size())
 			day = _model->weeks[_layout.weeks[_keyboard_week].index].last_day;
-		else if (const auto top = _layout.day_near(_scroller.scroll_offset().y + _layout.year_height))
-			day = *top;
+		else if (const auto top = _layout.day_near(_scroller.scroll_offset().y + _layout.year_height)) day = *top;
 
 		keyboard_to_calendar(day);
 		return true;
@@ -3045,7 +3036,7 @@ bool explore_view::key_down(const char32_t key, const platform::key_state keys)
 	const auto last = static_cast<int>(_layout.weeks.size()) - 1;
 	const auto page = std::max(1, _timeline_content.height() / std::max(1, _layout.day_height * 7) - 2);
 
-	if (key == platform::keys::RETURN || key == platform::keys::SPACE)
+	if (key == platform::key::enter || key == platform::key::space)
 	{
 		if (!_keyboard_used) return false;
 		open_target(
@@ -3054,11 +3045,11 @@ bool explore_view::key_down(const char32_t key, const platform::key_state keys)
 	}
 
 	auto step = 0;
-	if (key == platform::keys::UP) step = -1;
-	else if (key == platform::keys::DOWN) step = 1;
-	else if (key == platform::keys::PRIOR) step = -page;
-	else if (key == platform::keys::NEXT) step = page;
-	else if (key != platform::keys::HOME && key != platform::keys::END) return false;
+	if (key == platform::key::up) step = -1;
+	else if (key == platform::key::down) step = 1;
+	else if (key == platform::key::page_up) step = -page;
+	else if (key == platform::key::page_down) step = page;
+	else if (key != platform::key::home && key != platform::key::end) return false;
 
 	// The first press lands on the first week in sight, below the year header held at the top, so it never
 	// carries the timeline away from what was being read.
@@ -3072,14 +3063,14 @@ bool explore_view::key_down(const char32_t key, const platform::key_state keys)
 		week = in_sight == _layout.weeks.end() ? last : static_cast<int>(in_sight - _layout.weeks.begin());
 	}
 
-	if (key == platform::keys::HOME) week = 0;
-	else if (key == platform::keys::END) week = last;
+	if (key == platform::key::home) week = 0;
+	else if (key == platform::key::end) week = last;
 
 	_keyboard_week = static_cast<uint32_t>(std::clamp(week, 0, last));
 	_keyboard_used = true;
 	_keyboard_pane = pane::timeline;
 	scroll_to_week(_layout.weeks[_keyboard_week].index);
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 	return true;
 }
 
@@ -3121,7 +3112,7 @@ void explore_view::add_bubble_thumbnail(view_hover_element& hover, const core::f
 
 	if (is_valid(surface))
 	{
-		hover.elements->add(std::make_shared<surface_element>(surface, core::round(160 * _scale_factor),
+		hover.elements->add(std::make_unique<surface_element>(surface, core::round(160 * _scale_factor),
 		                                                      flex_item::center | flex_item::new_line));
 	}
 	else if (is_valid(t.item->thumbnail()))
@@ -3222,18 +3213,18 @@ void explore_view::bubble_time(view_hover_element& hover, const explore_target& 
 	};
 	const auto add_line = [&hover](const std::string_view line)
 	{
-		hover.elements->add(std::make_shared<text_element>(line, render::font_face::dialog,
+		hover.elements->add(std::make_unique<text_element>(line, render::font_face::dialog,
 		                                                   render::text_style::multiline, flex_item::new_line));
 	};
 
 	if (target.kind == explore_target_kind::tail_toggle)
 	{
-		hover.elements->add(make_icon_element(_tail_unfolded ? icon_index::small_down : icon_index::small_right,
-		                                      flex_item::no_break));
-		hover.elements->add(std::make_shared<text_element>(_tail_unfolded ? tt.explore_fold_years
-		                                                                  : tt.explore_show_years,
-		                                                   render::font_face::title, render::text_style::multiline,
-		                                                   flex_item::line_break));
+		hover.elements->add(
+			make_icon_element(_tail_unfolded ? icon_index::small_down : icon_index::small_right, flex_item::no_break));
+		hover.elements->add(
+			std::make_unique<text_element>(_tail_unfolded ? tt.explore_fold_years : tt.explore_show_years,
+		                                   render::font_face::title, render::text_style::multiline,
+		                                   flex_item::line_break));
 		add_line(tail_label(*_model));
 		finish();
 		return;
@@ -3247,7 +3238,7 @@ void explore_view::bubble_time(view_hover_element& hover, const explore_target& 
 		if (target.index >= _columns.size()) return;
 		const auto& c = _columns[target.index];
 		hover.elements->add(make_icon_element(icon_index::today, flex_item::no_break));
-		hover.elements->add(std::make_shared<text_element>(format_date(column), render::font_face::title,
+		hover.elements->add(std::make_unique<text_element>(format_date(column), render::font_face::title,
 		                                                   render::text_style::multiline, flex_item::line_break));
 
 		df::explore_representative picture;
@@ -3264,7 +3255,7 @@ void explore_view::bubble_time(view_hover_element& hover, const explore_target& 
 		if (const auto occasion = occasion_of(column); !occasion.empty()) add_line(occasion);
 		add_line(format_years_of(c));
 		add_line(format_plural_text(tt.title_item_count_fmt, c.items));
-		if (c.items > 0) hover.elements->add(std::make_shared<action_element>(tt.explore_click_date));
+		if (c.items > 0) hover.elements->add(std::make_unique<action_element>(tt.explore_click_date));
 		finish();
 		return;
 	}
@@ -3275,11 +3266,11 @@ void explore_view::bubble_time(view_hover_element& hover, const explore_target& 
 		if (target.index >= _model->companions.size()) return;
 		const auto& companion = _model->companions[target.index];
 		hover.elements->add(make_icon_element(icon_index::person, flex_item::no_break));
-		hover.elements->add(std::make_shared<text_element>(companion.name, render::font_face::title,
+		hover.elements->add(std::make_unique<text_element>(companion.name, render::font_face::title,
 		                                                   render::text_style::multiline, flex_item::line_break));
 		add_line(format_plural_text(tt.title_item_count_fmt, companion.items));
 		if (!companion.days.empty()) add_line(format_days(companion.days.front(), companion.days.back()));
-		hover.elements->add(std::make_shared<action_element>(tt.faces_click_to_search));
+		hover.elements->add(std::make_unique<action_element>(tt.faces_click_to_search));
 		finish();
 		return;
 	}
@@ -3428,12 +3419,12 @@ void explore_view::bubble_time(view_hover_element& hover, const explore_target& 
 	}
 
 	hover.elements->add(make_icon_element(place ? icon_index::location : icon_index::time, flex_item::no_break));
-	hover.elements->add(std::make_shared<text_element>(title, render::font_face::title, render::text_style::multiline,
+	hover.elements->add(std::make_unique<text_element>(title, render::font_face::title, render::text_style::multiline,
 	                                                   flex_item::line_break));
 
 	if (place && first_day != 0)
 	{
-		hover.elements->add(std::make_shared<text_element>(format_days(first_day, last_day), render::font_face::dialog,
+		hover.elements->add(std::make_unique<text_element>(format_days(first_day, last_day), render::font_face::dialog,
 		                                                   render::text_style::multiline, flex_item::new_line));
 	}
 
@@ -3441,7 +3432,7 @@ void explore_view::bubble_time(view_hover_element& hover, const explore_target& 
 
 	if (place)
 	{
-		hover.elements->add(std::make_shared<text_element>(format_plural_text(tt.explore_items_there_fmt, place->name,
+		hover.elements->add(std::make_unique<text_element>(format_plural_text(tt.explore_items_there_fmt, place->name,
 		                                                                      place_count, {}, 0),
 		                                                   render::font_face::dialog, render::text_style::multiline,
 		                                                   flex_item::new_line));
@@ -3449,13 +3440,13 @@ void explore_view::bubble_time(view_hover_element& hover, const explore_target& 
 	else
 	{
 		// Counted as the sidebar's pie counts them, by the names it gives each kind.
-		const auto table = std::make_shared<ui::table_element>(flex_item::center | flex_item::new_line);
+		auto table = std::make_unique<ui::table_element>(flex_item::center | flex_item::new_line);
 		const auto add = [&table](const file_group& group, const uint32_t n)
 		{
 			if (n == 0) return;
-			table->add(std::make_shared<text_element>(platform::format_number(core::to_string(n)),
+			table->add(std::make_unique<text_element>(platform::format_number(core::to_string(n)),
 			                                          render::text_style::single_line_far),
-			           std::make_shared<text_element>(group.display_name(n != 1)));
+			           std::make_unique<text_element>(group.display_name(n != 1)));
 		};
 
 		add(file_group::photo, counts.photos);
@@ -3468,12 +3459,12 @@ void explore_view::bubble_time(view_hover_element& hover, const explore_target& 
 
 		if (counts.total() == 0 && suggested == 0)
 		{
-			hover.elements->add(std::make_shared<text_element>(tt.explore_none_taken, render::font_face::dialog,
+			hover.elements->add(std::make_unique<text_element>(tt.explore_none_taken, render::font_face::dialog,
 			                                                   render::text_style::multiline, flex_item::new_line));
 		}
 		else if (counts.total() > 0)
 		{
-			hover.elements->add(table);
+			hover.elements->add(std::move(table));
 		}
 
 		if (suggested > 0) add_line(format_plural_text(tt.faces_suggested_count_fmt, suggested));
@@ -3490,7 +3481,7 @@ void explore_view::bubble_time(view_hover_element& hover, const explore_target& 
 		if (!places.empty())
 		{
 			hover.elements->add(make_icon_element(icon_index::location, flex_item::new_line | flex_item::no_break));
-			hover.elements->add(std::make_shared<text_element>(core::combine(places, ", ", false),
+			hover.elements->add(std::make_unique<text_element>(core::combine(places, ", ", false),
 			                                                   render::font_face::dialog, render::text_style::multiline,
 			                                                   flex_item::line_break));
 		}
@@ -3504,7 +3495,7 @@ void explore_view::bubble_time(view_hover_element& hover, const explore_target& 
 		if (column < static_cast<int>(_columns.size())) add_line(format_column(column, _columns[column]));
 	}
 
-	if (counts.total() > 0 || place_count > 0) hover.elements->add(std::make_shared<action_element>(action));
+	if (counts.total() > 0 || place_count > 0) hover.elements->add(std::make_unique<action_element>(action));
 	finish();
 }
 
@@ -3541,7 +3532,7 @@ void explore_view::tick_hover_turn(const pointi loc, const int64_t now)
 // Drawing
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-void explore_view::render(render::draw_context& dc, view_controller_ptr /*controller*/)
+void explore_view::render(render::draw_context& dc, view_controller* /*controller*/)
 {
 	if (!_person.empty()) render_person(dc);
 	else if (_lens == lens::calendar) render_calendar(dc);
@@ -3668,7 +3659,8 @@ void explore_view::layout_calendar(render::measure_context& mc)
 	{
 		const auto top = _calendar.marks.bottom + core::round(6 * scale);
 		_calendar.fold = recti(area.left, top, area.right, top + fold_height);
-		_calendar.fold_toggle = recti(area.left, top, area.left + _line_height + core::round(8 * scale), top + fold_height);
+		_calendar.fold_toggle = recti(area.left, top, area.left + _line_height + core::round(8 * scale),
+		                              top + fold_height);
 	}
 
 	// The dates that come back are named greedily, those that come back most often first, each under its column on the
@@ -3691,15 +3683,15 @@ void explore_view::layout_calendar(render::measure_context& mc)
 		const auto occasion = occasion_of(column);
 		auto text = std::format("{} \xC2\xB7 {}", occasion.empty() ? format_date(column) : std::string(occasion),
 		                        format_years_of(_columns[column]));
-		const auto width = mc.measure_text(text, render::font_face::dialog, render::text_style::single_line,
-		                                   area.width())
-		                       .cx;
+		const auto width =
+			mc.measure_text(text, render::font_face::dialog, render::text_style::single_line, area.width()).cx;
 		const auto centre = (calendar_column_left(column) + calendar_column_left(column + 1)) / 2;
 		const auto x = std::clamp(centre - width / 2, area.left, std::max(area.left, area.right - width));
 
 		for (size_t line = 0; line < lines.size(); ++line)
 		{
-			const auto top = _calendar.marks.top + tick + core::round(4 * scale) + static_cast<int>(line) * _line_height;
+			const auto top = _calendar.marks.top + tick + core::round(4 * scale) +
+			                 static_cast<int>(line) * _line_height;
 			const recti bounds(x, top, x + width, top + _line_height);
 			if (std::ranges::any_of(lines[line], [&](const recti r) { return r.inflate(apart, 0).intersects(bounds); }))
 				continue;
@@ -3888,8 +3880,7 @@ void explore_view::render_calendar(render::draw_context& dc)
 
 	// The dates that come back: a tick under each, and down the columns of those named, a faint line to its name.
 	const auto tick = core::round(6 * _scale_factor);
-	for (auto column = 0; column < df::explore_calendar_columns && column < static_cast<int>(_columns.size());
-	     ++column)
+	for (auto column = 0; column < df::explore_calendar_columns && column < static_cast<int>(_columns.size()); ++column)
 	{
 		if (!_columns[column].comes_back()) continue;
 		const auto x = (calendar_column_left(column) + calendar_column_left(column + 1)) / 2;
@@ -4007,7 +3998,7 @@ void explore_view::keyboard_to_calendar(const uint32_t day)
 	_keyboard_used = true;
 	_hover_pane = pane::calendar;
 	set_hover({explore_target_kind::calendar_day, _keyboard_day});
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 }
 
 // The keyboard comes back to the timeline at the week holding a day, or the nearest older one drawn.
@@ -4028,13 +4019,13 @@ void explore_view::keyboard_to_timeline(const uint32_t day)
 	                                                                    : found - _layout.weeks.begin());
 	_keyboard_used = true;
 	scroll_to_week(_layout.weeks[_keyboard_week].index);
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 }
 
 // On the calendar, Left and Right step through a year's days, Up and Down go to the same date in the next year shown
 // that has it, newer or older, and Home and End to the year's first and last days; Enter or Space opens the day, and
 // Right past the year's last day takes the keyboard back to the timeline.
-bool explore_view::calendar_key_down(const char32_t key)
+bool explore_view::calendar_key_down(const platform::key key)
 {
 	const auto taken = df::explore_date(_keyboard_day);
 	const auto column = df::explore_column_of(taken.month, taken.day);
@@ -4060,10 +4051,10 @@ bool explore_view::calendar_key_down(const char32_t key)
 
 	switch (key)
 	{
-	case platform::keys::RETURN:
-	case platform::keys::SPACE: open_target({explore_target_kind::calendar_day, _keyboard_day}); return true;
-	case platform::keys::LEFT: to = first_from(taken.year, column - 1, -1); break;
-	case platform::keys::RIGHT:
+	case platform::key::enter:
+	case platform::key::space: open_target({explore_target_kind::calendar_day, _keyboard_day}); return true;
+	case platform::key::left: to = first_from(taken.year, column - 1, -1); break;
+	case platform::key::right:
 		to = first_from(taken.year, column + 1, 1);
 		if (!to)
 		{
@@ -4071,12 +4062,12 @@ bool explore_view::calendar_key_down(const char32_t key)
 			return true;
 		}
 		break;
-	case platform::keys::HOME: to = first_from(taken.year, 0, 1); break;
-	case platform::keys::END: to = first_from(taken.year, df::explore_calendar_columns - 1, -1); break;
-	case platform::keys::UP:
-	case platform::keys::DOWN:
+	case platform::key::home: to = first_from(taken.year, 0, 1); break;
+	case platform::key::end: to = first_from(taken.year, df::explore_calendar_columns - 1, -1); break;
+	case platform::key::up:
+	case platform::key::down:
 	{
-		const auto step = key == platform::keys::UP ? 1 : -1;
+		const auto step = key == platform::key::up ? 1 : -1;
 		for (auto year = taken.year + step; !to && year >= _calendar.first_year && year <= _calendar.last_year;
 		     year += step)
 		{
@@ -4097,7 +4088,11 @@ std::vector<keyboard_region> explore_view::keyboard_regions()
 {
 	if (!_links || keyboard_links().empty()) return {};
 
-	return {{keyboard_area::listing, {_links}, {}, recti(_extent), [this](const recti r)
+	return {{keyboard_area::listing,
+	         {_links.get()},
+	         {},
+	         recti(_extent),
+	         [this](const recti r)
 	{
 		// A link of the timeline is brought into view, clear of the year's header held at the top.
 		if (r.left >= _timeline_bounds.left)
@@ -4246,8 +4241,8 @@ void explore_view::layout_person(render::measure_context& mc)
 		if (newest != 0) facts += std::format(" \xC2\xB7 {}", format_years(newest, oldest));
 		if (!_model->trips.empty())
 		{
-			facts += std::format(" \xC2\xB7 {}", format_plural_text(tt.explore_trips_fmt,
-			                                                        static_cast<int64_t>(_model->trips.size())));
+			facts += std::format(" \xC2\xB7 {}",
+			                     format_plural_text(tt.explore_trips_fmt, static_cast<int64_t>(_model->trips.size())));
 		}
 
 		_person_pane.facts_text = std::move(facts);
@@ -4336,9 +4331,8 @@ void explore_view::layout_person(render::measure_context& mc)
 
 			const auto text = std::format("{} \xC2\xB7 {}", companion.name,
 			                              platform::format_number(core::to_string(companion.items)));
-			const auto width = mc.measure_text(text, render::font_face::dialog, render::text_style::single_line,
-			                                   area.width())
-			                       .cx;
+			const auto width =
+				mc.measure_text(text, render::font_face::dialog, render::text_style::single_line, area.width()).cx;
 			_person_pane.companions.emplace_back(area.left, y, std::min(area.right, area.left + width),
 			                                     y + _line_height);
 			y += line;
@@ -4481,9 +4475,9 @@ void explore_view::render_person(render::draw_context& dc) const
 		const auto& companion = _model->companions[i];
 		const auto& where = _person_pane.companions[i];
 		const auto hovered = _hover.kind == explore_target_kind::companion && _hover.index == i;
-		const auto name_width =
-			dc.measure_text(companion.name, render::font_face::dialog, render::text_style::single_line, where.width())
-				.cx;
+		const auto name_width = dc.measure_text(companion.name, render::font_face::dialog,
+		                                        render::text_style::single_line, where.width())
+		                            .cx;
 
 		dc.draw_text(companion.name, where, render::font_face::dialog, render::text_style::single_line,
 		             hovered ? link : text, {});

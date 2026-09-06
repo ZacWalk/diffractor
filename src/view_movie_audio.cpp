@@ -291,7 +291,7 @@ bool movie_audio_frames_impl::open()
 
 		_display = std::make_shared<display_state_t>(_async, _common);
 		_display->_sid = _sid;
-		_monitor = std::make_shared<sid_monitor_control>(_display);
+		_monitor = std::make_unique<sid_monitor_control>(_display);
 		break;
 	}
 	case kind::tracker:
@@ -307,7 +307,7 @@ bool movie_audio_frames_impl::open()
 
 		_display = std::make_shared<display_state_t>(_async, _common);
 		_display->_tracker = _tracker;
-		_monitor = std::make_shared<tracker_monitor_control>(_display);
+		_monitor = std::make_unique<tracker_monitor_control>(_display);
 		break;
 	}
 	case kind::other:

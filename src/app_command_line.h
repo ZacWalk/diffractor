@@ -28,7 +28,7 @@ struct command_line_t
 
 	// -mcp: serve tools to an agent on stdin and stdout, -mcp-ui: where its window is, -mcp-allow: what beyond reading
 	// it may do, and -tool:<name> key=value...: one tool, called once without a session, its result printed as JSON.
-	// docs/agents.md owns the session.
+	// docs/mcp.md owns the session.
 	ui::agent_command_line agent;
 
 	// Keeps settings, the index and the map's tiles in this folder instead of the user's (-profile:<folder>).

@@ -9,12 +9,22 @@ Owning documents: [design](../../docs/design.md) for what the user sees,
 [selection controls](../../docs/selection-controls.md) for the selection panel,
 [implementation](../../docs/implementation.md#view-invalidation) for the invalidation contract.
 
-## UI thread
+## UI thread and ownership
 
 Views, controls, hosts, controllers and `view_element` instances are UI-thread-owned: their mutable state is read
 and written only on the UI thread. No filesystem, database, decoding, indexing, hashing, querying, thumbnail, map or
 network work happens here - request it. Paint never accesses SQLite or scans files, directly or through a helper: a
 paint path lacking data asks for Source work and draws what it has.
+
+Ownership runs down the tree. `view_element_ptr`, `ui::control_ptr` and `view_controller_ptr` are `std::unique_ptr`
+(single ownership); `app_frame` owns its panes and views as members, and a view owns its panel. A child refers up to
+its owner by reference; what an owner holds is reached through it when needed - typed members and accessors, layout
+spans (`std::span<view_element* const>`), `visit_children` and `keyboard_regions` - and not kept for later; what can
+outlive what it names keeps an id (`ui::frame_id`, `ui::element_id`). No `shared_ptr`, `weak_ptr` or
+`enable_shared_from_this` for a UI object. A callback queued for later or handed to a worker goes through a
+`platform::ui_scope` its object owns (`_scope.guard(...)`, the scope declared last), and does nothing once the object
+has gone. A gesture acting on an element names it as its target, so its host lets it go first. An event handler may
+delete what it runs in - its own subtree, its dialog - which goes once the event returns.
 
 ## Hit testing
 

@@ -128,7 +128,7 @@ namespace
 			}
 		}
 
-		~statement() override
+		~statement()
 		{
 			if (_handle) sqlite3_finalize(_handle);
 		}
@@ -231,19 +231,23 @@ bool face_database::open(const core::file_path path, const access mode)
 	if (!_read_only && !platform::exists(path.folder())) platform::create_folder(path.folder());
 
 	const auto flags = _read_only ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
-	if (sqlite3_open_v2(path.str().c_str(), &_db, flags, nullptr) != SQLITE_OK)
+	sqlite3* opened = nullptr;
+	const auto rc = sqlite3_open_v2(path.str().c_str(), &opened, flags, nullptr);
+	// Held even where the open failed: what failed is still a connection to close.
+	_db.reset(opened);
+
+	if (rc != SQLITE_OK)
 	{
 		core::log(__FUNCTION__, std::format("The face database could not be opened: {}", path));
-		if (_db) sqlite3_close(_db);
-		_db = nullptr;
+		_db.reset();
 		return false;
 	}
 
-	sqlite3_busy_timeout(_db, 1000);
+	sqlite3_busy_timeout(_db.get(), 1000);
 
 	auto stored = 0;
 	{
-		const statement version(_db, "PRAGMA user_version");
+		const statement version(_db.get(), "PRAGMA user_version");
 		if (!version.read([&](const statement& row) { stored = static_cast<int>(row.integer(0)); }))
 		{
 			close();
@@ -258,7 +262,7 @@ bool face_database::open(const core::file_path path, const access mode)
 	if (supported)
 	{
 		// Version zero also describes unrelated, populated SQLite files. Initialize an empty schema only.
-		const statement existing(_db,
+		const statement existing(_db.get(),
 		                         "SELECT sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' AND type != 'index'");
 		if (!existing.read([&](const statement& row)
 		{
@@ -285,32 +289,33 @@ bool face_database::open(const core::file_path path, const access mode)
 		close();
 		return false;
 	}
-	if (!exec(_db, "PRAGMA foreign_keys = ON"))
+	if (!exec(_db.get(), "PRAGMA foreign_keys = ON"))
 	{
 		close();
 		return false;
 	}
 	// docs/faces.md#11-privacy-and-recovery: what the user forgets is overwritten, not left in free pages.
-	if (!_read_only && !exec(_db, "PRAGMA secure_delete = ON"))
+	if (!_read_only && !exec(_db.get(), "PRAGMA secure_delete = ON"))
 	{
 		close();
 		return false;
 	}
 	if (stored != schema_version)
 	{
-		bool ok = exec(_db, "BEGIN IMMEDIATE");
+		bool ok = exec(_db.get(), "BEGIN IMMEDIATE");
 		if (!stored)
 		{
-			for (const auto table : tables) ok = ok && exec(_db, table);
-			ok = ok &&
-			     exec(_db, "CREATE INDEX face_marks_exact ON face_marks(folder,name); "
-			               "CREATE INDEX face_marks_place ON face_marks(folder COLLATE NOCASE,name COLLATE NOCASE)");
+			for (const auto table : tables) ok = ok && exec(_db.get(), table);
+			ok = ok && exec(_db.get(),
+			                "CREATE INDEX face_marks_exact ON face_marks(folder,name); "
+			                "CREATE INDEX face_marks_place ON face_marks(folder COLLATE NOCASE,name COLLATE NOCASE)");
 		}
-		if (stored < 3) ok = ok && exec(_db, alias_table);
+		if (stored < 3) ok = ok && exec(_db.get(), alias_table);
 		if (stored < 4)
-			for (const auto table : signature_tables) ok = ok && exec(_db, table);
-		if (stored) ok = ok && allow_not_a_face(_db);
-		if (!ok || !exec(_db, std::format("PRAGMA user_version = {}", schema_version)) || !exec(_db, "COMMIT"))
+			for (const auto table : signature_tables) ok = ok && exec(_db.get(), table);
+		if (stored) ok = ok && allow_not_a_face(_db.get());
+		if (!ok || !exec(_db.get(), std::format("PRAGMA user_version = {}", schema_version)) ||
+		    !exec(_db.get(), "COMMIT"))
 		{
 			close(); // An uncommitted initialization or migration rolls back.
 			return false;
@@ -319,13 +324,14 @@ bool face_database::open(const core::file_path path, const access mode)
 	return true;
 }
 
+void face_database::connection_close::operator()(sqlite3* const db) const noexcept
+{
+	sqlite3_close_v2(db);
+}
+
 void face_database::close()
 {
-	if (_db)
-	{
-		sqlite3_close_v2(_db);
-		_db = nullptr;
-	}
+	_db.reset();
 	_data_version = -1;
 }
 
@@ -334,7 +340,7 @@ int64_t face_database::data_version() const
 	int64_t version = -1;
 	if (_db)
 	{
-		const statement read(_db, "PRAGMA data_version");
+		const statement read(_db.get(), "PRAGMA data_version");
 		if (!read.read([&](const statement& row) { version = row.integer(0); })) version = -1;
 	}
 	return version;
@@ -357,21 +363,21 @@ bool face_database::load(faces::face_book& book) const
 	faces::signature_marks signatures;
 
 	{
-		const statement rows(_db, "SELECT id, name FROM face_people ORDER BY id");
+		const statement rows(_db.get(), "SELECT id, name FROM face_people ORDER BY id");
 		if (!rows.read([&](const statement& row)
 		{ people.people.push_back({static_cast<uint32_t>(row.integer(0)), std::string(row.text(1))}); }))
 			return false;
 	}
 
 	{
-		const statement rows(_db, "SELECT name, person FROM face_aliases");
+		const statement rows(_db.get(), "SELECT name, person FROM face_aliases");
 		if (!rows.read([&](const statement& row)
 		{ people.aliases.emplace(row.text(0), static_cast<uint32_t>(row.integer(1))); }))
 			return false;
 	}
 
 	{
-		const statement rows(_db,
+		const statement rows(_db.get(),
 		                     "SELECT s.key, s.person, s.hidden, r.person FROM face_signatures s "
 		                     "LEFT JOIN face_signature_rejections r ON r.signature = s.id ORDER BY s.id, r.person");
 		bool valid = true;
@@ -394,12 +400,12 @@ bool face_database::load(faces::face_book& book) const
 	}
 
 	{
-		const statement rows(_db, "SELECT m.id, m.folder, m.name, m.x, m.y, m.w, m.h, m.position, m.person, "
-		                          "m.hidden, r.person, b.signature, s.key FROM face_marks m "
-		                          "LEFT JOIN face_rejections r ON r.mark = m.id "
-		                          "LEFT JOIN face_mark_signatures b ON b.mark = m.id "
-		                          "LEFT JOIN face_signatures s ON s.id = b.signature "
-		                          "ORDER BY m.id, r.person");
+		const statement rows(_db.get(), "SELECT m.id, m.folder, m.name, m.x, m.y, m.w, m.h, m.position, m.person, "
+		                                "m.hidden, r.person, b.signature, s.key FROM face_marks m "
+		                                "LEFT JOIN face_rejections r ON r.mark = m.id "
+		                                "LEFT JOIN face_mark_signatures b ON b.mark = m.id "
+		                                "LEFT JOIN face_signatures s ON s.id = b.signature "
+		                                "ORDER BY m.id, r.person");
 		int64_t last = 0;
 		bool valid = true;
 		faces::face_mark* mark = nullptr;
@@ -435,21 +441,22 @@ bool face_database::load(faces::face_book& book) const
 bool face_database::write(const faces::book_write& write) const
 {
 	if (!_db || _read_only || write.empty()) return false;
-	if (!exec(_db, "BEGIN IMMEDIATE;")) return false;
+	if (!exec(_db.get(), "BEGIN IMMEDIATE;")) return false;
 
 	// A busy COMMIT leaves the transaction open. Do not let a failed write poison the connection.
-	const core::scope_exit rollback([db = _db]
+	const core::scope_exit rollback([db = _db.get()]
 	{
 		if (!sqlite3_get_autocommit(db)) sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
 	});
 
-	if (write.clear && !exec(_db, "DELETE FROM face_marks; DELETE FROM face_signatures; DELETE FROM face_people;"))
+	if (write.clear &&
+	    !exec(_db.get(), "DELETE FROM face_marks; DELETE FROM face_signatures; DELETE FROM face_people;"))
 		return false;
 
 	if (!write.people.empty())
 	{
-		const statement put(_db, "INSERT INTO face_people (id, name) VALUES (?, ?) "
-		                         "ON CONFLICT (id) DO UPDATE SET name = excluded.name");
+		const statement put(_db.get(), "INSERT INTO face_people (id, name) VALUES (?, ?) "
+		                               "ON CONFLICT (id) DO UPDATE SET name = excluded.name");
 		for (const auto& p : write.people)
 		{
 			if (!put.run(static_cast<int64_t>(p.id), std::string_view(p.name))) return false;
@@ -458,13 +465,14 @@ bool face_database::write(const faces::book_write& write) const
 
 	if (!write.signatures.empty())
 	{
-		const statement put(_db, "INSERT INTO face_signatures (key, person, hidden) VALUES (?, NULLIF(?, 0), ?) "
-		                         "ON CONFLICT (key) DO UPDATE SET person = excluded.person, hidden = excluded.hidden");
-		const statement remove(_db, "DELETE FROM face_signatures WHERE key = ?");
-		const statement reset(_db, "DELETE FROM face_signature_rejections WHERE signature = "
-		                           "(SELECT id FROM face_signatures WHERE key = ?)");
-		const statement reject(_db, "INSERT INTO face_signature_rejections (signature, person) "
-		                            "VALUES ((SELECT id FROM face_signatures WHERE key = ?), ?)");
+		const statement put(_db.get(),
+		                    "INSERT INTO face_signatures (key, person, hidden) VALUES (?, NULLIF(?, 0), ?) "
+		                    "ON CONFLICT (key) DO UPDATE SET person = excluded.person, hidden = excluded.hidden");
+		const statement remove(_db.get(), "DELETE FROM face_signatures WHERE key = ?");
+		const statement reset(_db.get(), "DELETE FROM face_signature_rejections WHERE signature = "
+		                                 "(SELECT id FROM face_signatures WHERE key = ?)");
+		const statement reject(_db.get(), "INSERT INTO face_signature_rejections (signature, person) "
+		                                  "VALUES ((SELECT id FROM face_signatures WHERE key = ?), ?)");
 		for (const auto& [key, mark] : write.signatures)
 		{
 			if (!key.valid()) return false;
@@ -487,12 +495,12 @@ bool face_database::write(const faces::book_write& write) const
 		const auto remove_sql =
 			std::format("DELETE FROM face_marks WHERE folder = ? COLLATE {} AND name = ? COLLATE {}", path_collation,
 		                path_collation);
-		const statement remove(_db, remove_sql);
-		const statement put(_db, "INSERT INTO face_marks (folder, name, x, y, w, h, position, person, hidden) "
-		                         "VALUES (?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?)");
-		const statement reject(_db, "INSERT INTO face_rejections (mark, person) VALUES (?, ?)");
-		const statement link(_db, "INSERT INTO face_mark_signatures (mark, signature) "
-		                          "VALUES (?, (SELECT id FROM face_signatures WHERE key = ?))");
+		const statement remove(_db.get(), remove_sql);
+		const statement put(_db.get(), "INSERT INTO face_marks (folder, name, x, y, w, h, position, person, hidden) "
+		                               "VALUES (?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?)");
+		const statement reject(_db.get(), "INSERT INTO face_rejections (mark, person) VALUES (?, ?)");
+		const statement link(_db.get(), "INSERT INTO face_mark_signatures (mark, signature) "
+		                                "VALUES (?, (SELECT id FROM face_signatures WHERE key = ?))");
 
 		for (const auto& [path, marks] : write.pictures)
 		{
@@ -506,7 +514,7 @@ bool face_database::write(const faces::book_write& write) const
 				             static_cast<int64_t>(m.position), static_cast<int64_t>(m.person),
 				             static_cast<int64_t>(m.visibility)))
 					return false;
-				const auto id = static_cast<int64_t>(sqlite3_last_insert_rowid(_db));
+				const auto id = static_cast<int64_t>(sqlite3_last_insert_rowid(_db.get()));
 				if (m.signature && !link.run(id, pack_key(*m.signature))) return false;
 				for (const auto person : m.rejected)
 					if (!reject.run(id, static_cast<int64_t>(person))) return false;
@@ -516,9 +524,9 @@ bool face_database::write(const faces::book_write& write) const
 
 	if (!write.aliases.empty())
 	{
-		const statement put(_db, "INSERT INTO face_aliases (name, person) VALUES (?, ?) "
-		                         "ON CONFLICT (name) DO UPDATE SET person = excluded.person");
-		const statement remove(_db, "DELETE FROM face_aliases WHERE name = ?");
+		const statement put(_db.get(), "INSERT INTO face_aliases (name, person) VALUES (?, ?) "
+		                               "ON CONFLICT (name) DO UPDATE SET person = excluded.person");
+		const statement remove(_db.get(), "DELETE FROM face_aliases WHERE name = ?");
 		for (const auto& [name, id] : write.aliases)
 			if (!(id ? put.run(std::string_view(name), static_cast<int64_t>(id)) : remove.run(std::string_view(name))))
 				return false;
@@ -527,14 +535,15 @@ bool face_database::write(const faces::book_write& write) const
 	// Remove retired people only after their marks, rejections and former names have moved.
 	if (!write.people_removed.empty())
 	{
-		const statement remove(_db, "DELETE FROM face_people WHERE id = ?");
+		const statement remove(_db.get(), "DELETE FROM face_people WHERE id = ?");
 		for (const auto id : write.people_removed)
 			if (!remove.run(static_cast<int64_t>(id))) return false;
 	}
-	if (!exec(_db, "COMMIT;")) return false;
+	if (!exec(_db.get(), "COMMIT;")) return false;
 
 	// Forgotten: secure_delete has overwritten what was deleted, and compacting gives the freed pages back, so the
 	// file is as small as an empty book's. A reader holding the file open only postpones this to the next forget.
-	if (write.clear && write.people.empty() && write.pictures.empty() && write.signatures.empty()) exec(_db, "VACUUM;");
+	if (write.clear && write.people.empty() && write.pictures.empty() && write.signatures.empty())
+		exec(_db.get(), "VACUUM;");
 	return true;
 }

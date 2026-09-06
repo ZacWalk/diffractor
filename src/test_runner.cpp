@@ -17,7 +17,7 @@
 // Shared global definitions
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-temp_files test_temps;
+platform::test::temp_files test_temps;
 std::atomic_int test_version = 0;
 core::cancel_token test_token(test_version);
 
@@ -48,6 +48,12 @@ struct console_test_registry final : test_registry
 
 int run_console_tests(const std::string_view test_filter)
 {
+	// /test-temp:<path> runs the round-trip tests against another volume, a network drive among them.
+	if (!command_line.test_temp_folder.empty())
+	{
+		platform::test::temp_files::use_base(core::folder_path(command_line.test_temp_folder));
+	}
+
 	load_file_types();
 
 	null_state_strategy ss;

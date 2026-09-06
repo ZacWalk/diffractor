@@ -70,7 +70,7 @@ std::string describe_edits(const metadata_edits& edits, const std::string_view t
 
 void view_state::modify_items(const df::results_ptr& results, const icon_index icon, const std::string_view title,
                               const df::item_elements& items_to_modify, const metadata_edits& edits,
-                              const view_host_base_ptr& view)
+                              view_host_base* view)
 {
 	batch_edit_spec spec;
 	spec.make_edits = [edits](core::file_path)
@@ -89,7 +89,7 @@ void view_state::modify_items(const df::results_ptr& results, const icon_index i
 }
 
 void view_state::modify_items(const df::results_ptr& results, const df::item_elements& items_to_modify,
-                              const batch_edit_spec& spec, const view_host_base_ptr& view)
+                              const batch_edit_spec& spec, view_host_base* view)
 {
 	clear_error_items(view);
 	const auto can_process = df::item_set(items_to_modify).can_process(spec.process_type, true, view);
@@ -424,7 +424,7 @@ std::vector<rename_item> calc_item_renames(const std::vector<rename_source>& sou
 
 	// Every path this plan moves away from. A destination held by one of them is free by the time
 	// the run reaches it, so renaming a set onto the names it is vacating is not a collision.
-	std::set<std::string, core::path_key_less> vacated;
+	std::set<std::string, df::path_key_less> vacated;
 	auto seq = start;
 
 	const auto assign_sidecars = [](rename_item& rename, const rename_source& i, const core::file_path primary)
@@ -559,7 +559,7 @@ std::vector<rename_item> calc_item_renames(const std::vector<rename_source>& sou
 	{
 		// Skip resolves a collision by leaving the source where it is, so it no longer frees that
 		// path for whatever row was cleared to take it, and settling that can cascade.
-		std::map<std::string, size_t, core::path_key_less> wanted;
+		std::map<std::string, size_t, df::path_key_less> wanted;
 
 		for (auto index = 0_z; index < results.size(); ++index)
 		{
@@ -598,7 +598,7 @@ std::vector<rename_item> calc_item_renames(const std::vector<rename_source>& sou
 
 	// Two rows targeting the same new name is a collision the policy cannot resolve
 	// safely without reordering, so it always blocks.
-	std::map<std::string, int, core::path_key_less> destination_counts;
+	std::map<std::string, int, df::path_key_less> destination_counts;
 
 	for (const auto& rename : results)
 	{
@@ -733,9 +733,9 @@ import_analysis_result import_analysis(const std::vector<folder_scan_item>& src_
 	// same destination (the same file name in different source folders), which the file system
 	// cannot report because nothing has been written yet. Without this, Replace would silently
 	// discard one source and Auto-rename would hand both the same free name.
-	core::unique_paths planned_destinations;
+	df::unique_paths planned_destinations;
 
-	core::unique_paths attached_sidecars;
+	df::unique_paths attached_sidecars;
 	for (const auto& item : src_items)
 	{
 		if (token.is_cancelled()) return result;
@@ -1348,7 +1348,7 @@ std::vector<import_source> calc_import_sources(std::optional<import_source> sele
 		result.emplace_back(describe_import_drive(d), core::folder_path(d.name));
 	}
 
-	for (auto& device : platform::portable_devices())
+	for (auto& device : df::portable_devices())
 	{
 		import_source source;
 		source.text = device.name.empty() ? std::string(tt.import_device.sv())
@@ -1370,7 +1370,7 @@ static std::string usable_name(const std::string_view name)
 	for (const auto c : name)
 	{
 		constexpr std::string_view reserved = "<>:\"/\\|?*";
-		const auto is_reserved = static_cast<unsigned char>(c) < 0x20 || reserved.find(c) != std::string_view::npos;
+		const auto is_reserved = static_cast<unsigned char>(c) < 0x20 || reserved.contains(c);
 		result += is_reserved ? '_' : c;
 	}
 
@@ -1385,7 +1385,7 @@ core::folder_path device_staging_root()
 	return platform::temp_folder().combine(usable_name(std::format("{} import", core::app_name())));
 }
 
-core::folder_path device_staging_folder(const platform::portable_device_t& device)
+core::folder_path device_staging_folder(const df::portable_device_t& device)
 {
 	// The device's id tells two of one model apart, which their names do not.
 	const auto name = device.name.empty() ? std::string(tt.import_device.sv()) : device.name;
@@ -1422,7 +1422,7 @@ void clear_abandoned_device_staging(const core::folder_path root)
 }
 
 // Removes what staging holds that is not wanted now: imported since it was staged, or gone from the device.
-static void remove_unwanted_staged(const core::folder_path folder, const core::unique_paths& wanted)
+static void remove_unwanted_staged(const core::folder_path folder, const df::unique_paths& wanted)
 {
 	const auto contents = platform::iterate_file_items(folder, true);
 
@@ -1436,13 +1436,13 @@ static void remove_unwanted_staged(const core::folder_path folder, const core::u
 		remove_unwanted_staged(folder.combine(sub_folder.name.sv()), wanted);
 }
 
-device_staging stage_device_files(const std::vector<platform::portable_file_t>& files,
+device_staging stage_device_files(const std::vector<df::portable_file_t>& files,
                                   const item_import_set& previous_imported, const core::folder_path staging,
                                   const device_copier& copy)
 {
 	device_staging result;
-	std::vector<platform::portable_copy_t> copies;
-	core::unique_paths wanted;
+	std::vector<df::portable_copy_t> copies;
+	df::unique_paths wanted;
 	uint64_t needed = 0;
 
 	for (const auto& file : files)
@@ -1627,7 +1627,7 @@ std::string sync_invalid_message(const sync_analysis_result& analysis)
 	return std::string(tt.platform_text.error_cannot_continue.sv());
 }
 
-sync_analysis_result sync_analysis(const core::index_roots& local_roots, const core::folder_path remote_path,
+sync_analysis_result sync_analysis(const df::index_roots& local_roots, const core::folder_path remote_path,
                                    const bool sync_local_remote, const bool sync_remote_local,
                                    const bool sync_delete_local, const bool sync_delete_remote,
                                    const core::cancel_token& token, const core::unique_folders& without_subfolders)
@@ -1653,14 +1653,14 @@ sync_analysis_result sync_analysis(const core::index_roots& local_roots, const c
 
 	// Which local root owns each relative folder, and the relative folders claimed by more than one
 	// root. A relative folder claimed twice cannot name a local destination for a remote-only file.
-	std::map<std::string, core::folder_path, core::path_key_less> local_roots_by_relative;
-	std::set<std::string, core::path_key_less> ambiguous_relatives;
+	std::map<std::string, core::folder_path, df::path_key_less> local_roots_by_relative;
+	std::set<std::string, df::path_key_less> ambiguous_relatives;
 	struct relative_root_claim
 	{
 		core::unique_folders roots;
 		core::unique_folders excluded_roots;
 	};
-	std::map<std::string, relative_root_claim, core::path_key_less> local_root_claims_by_relative;
+	std::map<std::string, relative_root_claim, df::path_key_less> local_root_claims_by_relative;
 
 	for (const auto& root : local_roots.folders)
 	{
@@ -1726,9 +1726,9 @@ sync_analysis_result sync_analysis(const core::index_roots& local_roots, const c
 			// A root the collection takes without its subfolders is synced so too. Its subfolders are claimed as
 			// an excluded folder is, so the same folders on the remote side are left alone rather than copied
 			// into the collection or deleted as missing from it.
-			const auto leaves_out_subfolders =
-				folder.path == folder.root && without_subfolders.contains(folder.path) &&
-				!collection_takes_subfolders(local_roots, without_subfolders, folder.path);
+			const auto leaves_out_subfolders = folder.path == folder.root && without_subfolders.contains(folder.path) &&
+			                                   !collection_takes_subfolders(local_roots, without_subfolders,
+			                                                                folder.path);
 
 			for (const auto& sub_folder : contents.folders)
 			{
@@ -2120,7 +2120,7 @@ std::vector<std::string> check_overwrite(const core::folder_path write_folder, c
 	const auto contents = platform::iterate_file_items(write_folder, true);
 	if (!contents.success) return {};
 
-	std::set<std::string, core::path_key_less> existing;
+	std::set<std::string, df::path_key_less> existing;
 	for (const auto& f : contents.files) existing.emplace(f.name.str());
 	for (const auto& f : contents.folders) existing.emplace(f.name.str());
 
@@ -2128,7 +2128,7 @@ std::vector<std::string> check_overwrite(const core::folder_path write_folder, c
 
 	for (const auto f : items.folder_paths())
 	{
-		if (existing.contains(std::string(f.name()))) result.emplace_back(f.name());
+		if (existing.contains(f.name())) result.emplace_back(f.name());
 	}
 
 	for (const auto f : items.file_paths())
@@ -2136,7 +2136,7 @@ std::vector<std::string> check_overwrite(const core::folder_path write_folder, c
 		const auto dest = write_folder.combine_file(f.name()).extension(new_extension.empty() ? f.extension()
 		                                                                                      : new_extension);
 
-		if (existing.contains(std::string(dest.name()))) result.emplace_back(dest.name());
+		if (existing.contains(dest.name())) result.emplace_back(dest.name());
 	}
 
 	return result;
@@ -2476,7 +2476,7 @@ icon_index drive_icon(const platform::drive_type d)
 	return icon_index::hard_drive;
 }
 
-bool core::is_excluded(const index_roots& roots, const folder_path path)
+bool df::is_excluded(const index_roots& roots, const folder_path path)
 {
 	if (std::ranges::any_of(roots.excludes, [&roots, path](const folder_path exclude)
 	{

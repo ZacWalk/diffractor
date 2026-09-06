@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -15,7 +15,7 @@
 #include "ui_elements.h"
 #include "libdesktop/ui/views/document_panel.h"
 
-class document_content final : public std::enable_shared_from_this<document_content>, public view_element
+class document_content final : public view_element
 {
 public:
 	// The display's document, decoded when its bytes were read.
@@ -26,8 +26,8 @@ public:
 	sizei measure(render::measure_context& mc, int width_limit) const override;
 	void render(render::draw_context& dc, pointi element_offset) const override;
 	void layout(render::measure_context& mc, recti bounds_in) override;
-	void visit_children(const std::function<void(const view_element_ptr&)>& visit) const override;
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+	void visit_children(core::function_ref<void(view_element&)> visit) const override;
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 	                                             hit_test_context& ctx) override;
 
 	document_state& document() const { return *_document; }
@@ -63,19 +63,20 @@ private:
 
 class document_control final : public ui::document_panel
 {
-	std::shared_ptr<document_content> _content;
-	document_control(std::shared_ptr<document_content> content, const view_element_options& options);
+	// The panel's content, which the panel holds for as long as it lives.
+	document_content& _content;
+	document_control(std::unique_ptr<document_content> content, const view_element_options& options);
 
 public:
 	document_control(display_state_ptr display, const view_element_options& options);
 	document_control(std::vector<uint8_t> bytes, const view_element_options& options);
 
-	document_state& document() const { return _content->document(); }
-	const display_state_ptr& display() const { return _content->display(); }
-	core::cspan bytes() const { return _content->bytes(); }
-	recti content_bounds() const { return _content->bounds; }
+	document_state& document() const { return _content.document(); }
+	const display_state_ptr& display() const { return _content.display(); }
+	core::cspan bytes() const { return _content.bytes(); }
+	recti content_bounds() const { return _content.bounds; }
 	document_position position_from_point(pointi loc, pointi element_offset, bool character = false) const
 	{
-		return _content->position_from_point(loc, element_offset, character);
+		return _content.position_from_point(loc, element_offset, character);
 	}
 };

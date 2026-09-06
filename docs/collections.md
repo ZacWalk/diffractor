@@ -140,7 +140,7 @@ The collection is a cache over storage the user can change behind Diffractor's b
 | Collection subject | Source |
 |---|---|
 | The declared folders, whether each takes its subfolders, and what each holds | [app_settings.h](../src/app_settings.h)'s `settings_t::index_t` and [app_settings.cpp](../src/app_settings.cpp); [view_options.cpp](../src/view_options.cpp) edits them |
-| Roots, excludes and labels read from the declaration | [app_workers.cpp](../src/app_workers.cpp)'s `index_folders`, [app.cpp](../src/app.cpp)'s `parse_more_folders`, [app_util.cpp](../src/app_util.cpp)'s `core::is_excluded` |
+| Roots, excludes and labels read from the declaration | [app_workers.cpp](../src/app_workers.cpp)'s `index_folders`, [app.cpp](../src/app.cpp)'s `parse_more_folders`, [app_util.cpp](../src/app_util.cpp)'s `df::is_excluded` |
 | The walk, membership and the collection edge | [model_index.cpp](../src/model_index.cpp), [model_index.h](../src/model_index.h) - `index_state`, and `collection_includes_folder` and `collection_takes_subfolders`, the rule read from the declaration alone |
 | Sync's collection side | [app_util.cpp](../src/app_util.cpp)'s `sync_analysis` |
 | The indexed record a member earns | [model_items.h](../src/model_items.h) - `df::index_file_item`, `df::index_folder_item` |

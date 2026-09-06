@@ -68,8 +68,13 @@ set(_ff_openmpt "")
 
 if (TARGET diffractor_openmpt)
     set(_ff_openmpt --enable-libopenmpt)
+    if (APPLE)
+        set(_ff_cxx_lib "-lc++ -lm")
+    else ()
+        set(_ff_cxx_lib "-lstdc++ -lm")
+    endif ()
     _ff_describe_vendored(libopenmpt diffractor_openmpt 0.8.10
-            "${openmpt_SOURCE_DIR}" "-lstdc++ -lm")
+            "${openmpt_SOURCE_DIR}" "${_ff_cxx_lib}")
 endif ()
 
 # libfiles' zlib-ng: its generated headers and the fetched tree, as -I for each.
@@ -85,7 +90,7 @@ set(_ff_dav1d "")
 
 if (TARGET libfiles-dav1d)
     set(_ff_dav1d --enable-libdav1d)
-    _ff_describe_vendored(dav1d libfiles-dav1d 1.5.4
+    _ff_describe_vendored(dav1d libfiles-dav1d 1.5.5
             "$<JOIN:$<TARGET_PROPERTY:libfiles-dav1d,INTERFACE_INCLUDE_DIRECTORIES>, -I>" "-lpthread -lm")
 endif ()
 
@@ -93,7 +98,7 @@ endif ()
 # libfiles already builds for AVIF, and AAC by FFmpeg's own encoder, which needs nothing external. Only the
 # encoder is wanted of libaom: libfiles builds it without its decoder, so FFmpeg's libaom decoder - which would
 # be configured with the library, and reference a decoder interface the archive does not have - is turned
-# off, and libdav1d stays the software AV1 decoder. The 3.15.1 is libfiles' pin; configure asks for 2.0.0.
+# off, and libdav1d stays the software AV1 decoder. The 3.15.3 is libfiles' pin; configure asks for 2.0.0.
 set(_ff_encoders "")
 
 if (TARGET libfiles-aom)
@@ -101,7 +106,7 @@ if (TARGET libfiles-aom)
             --enable-libaom
             --enable-encoder=aac,libaom_av1
             --disable-decoder=libaom_av1)
-    _ff_describe_vendored(aom libfiles-aom 3.15.1
+    _ff_describe_vendored(aom libfiles-aom 3.15.3
             "$<JOIN:$<TARGET_PROPERTY:libfiles-aom,INTERFACE_INCLUDE_DIRECTORIES>, -I>" "-lpthread -lm")
 endif ()
 

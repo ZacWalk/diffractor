@@ -30,7 +30,7 @@ jobs:
         os: [ ubuntu-24.04, ubuntu-24.04-arm ]
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         lfs: true
 
@@ -38,7 +38,7 @@ jobs:
     # toolchain rather than the dependencies. FFmpeg is driven by its own configure and make.
     # libdesktop-render's window layer sets text with Pango and drives X11 and Wayland through SDL3,
     # which it builds from its pin, so it needs their development packages. libdesktop-platform's
-    # web client is the system's libcurl and its JPEG decoder the system's libjpeg-turbo; SDL3 builds
+    # web client is the system's libcurl and its JPEG decoder shares libfiles' static libjpeg-turbo; SDL3 builds
     # its PulseAudio, ALSA and PipeWire audio backends only where their development packages are
     # installed; and a phone or camera is reached over MTP through libmtp, which speaks USB through libusb.
     - name: Install toolchain
@@ -49,7 +49,7 @@ jobs:
           libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
           libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libgl-dev libgles-dev libdrm-dev \
           libgbm-dev libdecor-0-dev libdbus-1-dev libudev-dev \
-          libcurl4-openssl-dev libjpeg-dev libpulse-dev libasound2-dev libpipewire-0.3-dev libmtp-dev \
+          libcurl4-openssl-dev libpulse-dev libasound2-dev libpipewire-0.3-dev libmtp-dev \
           libusb-1.0-0-dev
 
     # FFmpeg and the 25 vendored CMake modules are most of the build time and change rarely.
@@ -57,7 +57,7 @@ jobs:
     # so caching the older path would silently cache nothing. An ARM64 leg's key names its
     # architecture, so neither architecture restores the other's objects.
     - name: Cache compiler output
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.cache/ccache
         key: ccache-${{ runner.os }}${{ runner.arch == 'ARM64' && '-ARM64' || '' }}-${{ matrix.config }}-${{ github.sha }}

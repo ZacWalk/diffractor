@@ -98,7 +98,7 @@ uint32_t df::explore_model::span_suggested(const uint32_t first, const uint32_t 
 }
 
 std::vector<df::explore_companion> df::explore_companions(const std::span<const explore_held_people> items,
-                                                         const std::string_view person, const size_t most)
+                                                          const std::string_view person, const size_t most)
 {
 	std::vector<explore_companion> result;
 	core::hash_map<std::string_view, size_t, core::ihash, core::ieq> index;
@@ -305,8 +305,14 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 
 	// A person's years show their items and those they are suggested in, from the oldest of either; the trips and the
 	// homes they are worked out from stay the whole collection's.
-	const auto shown = [](const explore_sample& s) { return s.scope != explore_scope::other; };
-	const auto theirs = [](const explore_sample& s) { return s.scope == explore_scope::theirs; };
+	const auto shown = [](const explore_sample& s)
+	{
+		return s.scope != explore_scope::other;
+	};
+	const auto theirs = [](const explore_sample& s)
+	{
+		return s.scope == explore_scope::theirs;
+	};
 
 	auto today = request.today;
 	if (!samples.empty()) today = std::max(today, samples.back().day);
@@ -351,8 +357,8 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 
 	// Undated items sort first, so the oldest dated one is the first that is not.
 	auto first_year = busy_first_year;
-	if (const auto oldest = std::ranges::find_if(samples, [&shown](const explore_sample& s)
-	{ return s.day != 0 && shown(s); });
+	if (const auto oldest = std::ranges::find_if(samples,
+	                                             [&shown](const explore_sample& s) { return s.day != 0 && shown(s); });
 	    oldest != samples.end())
 	{
 		first_year = std::min(first_year, explore_date(oldest->day).year);
@@ -416,8 +422,13 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 			const auto index = static_cast<uint32_t>(model.months.size());
 
 			for (auto day = month_first; day <= month_last; ++day) month_of_day[day - model.first_day] = index;
-			model.months.push_back({year, month, month_first, month_last, model.span_counts(month_first, month_last),
-			                        {}, model.span_suggested(month_first, month_last)});
+			model.months.push_back({year,
+			                        month,
+			                        month_first,
+			                        month_last,
+			                        model.span_counts(month_first, month_last),
+			                        {},
+			                        model.span_suggested(month_first, month_last)});
 		}
 
 		// Day numbers count from a Monday, so a week starts at a multiple of seven.
@@ -427,7 +438,10 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 			const auto index = static_cast<uint32_t>(model.weeks.size());
 
 			for (auto day = week_first; day <= week_last; ++day) week_of_day[day - model.first_day] = index;
-			model.weeks.push_back({week_first, week_last, model.span_counts(week_first, week_last), {},
+			model.weeks.push_back({week_first,
+			                       week_last,
+			                       model.span_counts(week_first, week_last),
+			                       {},
 			                       model.span_suggested(week_first, week_last)});
 
 			if (week_first == 0) break;
@@ -743,7 +757,7 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 				}
 			}
 
-			if (!whole.path.is_empty()) model.faces.push_back(std::move(whole));
+			if (!whole.path.is_empty()) model.faces.push_back(whole);
 		}
 	}
 

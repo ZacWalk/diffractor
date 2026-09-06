@@ -890,15 +890,6 @@ msgstr "无法打开或创建目标文件夹“{}”。"
 msgid "Diffractor cannot be started. The main window could not be created."
 msgstr "Diffractor无法启动。无法创建主窗口。"
 
-msgid "The destination is a writable CD-ROM, possibly unformatted."
-msgstr "目标是可写 CD-ROM，可能未格式化。"
-
-msgid "The destination is a read-only CD-ROM, possibly unformatted."
-msgstr "目标是只读 CD-ROM，可能未格式化。"
-
-msgid "The destination is a read-only DVD, possibly unformatted."
-msgstr "目标是只读 DVD，可能未格式化。"
-
 msgid "The source and destination have the same parent folder."
 msgstr "源和目标具有相同的父文件夹。"
 
@@ -973,15 +964,6 @@ msgstr "保存图像失败。"
 
 msgid "Scanner reported an error"
 msgstr "扫描仪报告错误"
-
-msgid "The source is a writable CD-ROM, possibly unformatted."
-msgstr "源是可写 CD-ROM，可能未格式化。"
-
-msgid "The source is a read-only CD-ROM, possibly unformatted."
-msgstr "源是只读 CD-ROM，可能未格式化。"
-
-msgid "The source is a read-only DVD, possibly unformatted."
-msgstr "源是只读 DVD，可能未格式化。"
 
 msgid "The source is a root directory, which cannot be moved or renamed."
 msgstr "源是根目录，无法移动或重命名。"
@@ -3418,9 +3400,6 @@ msgstr[1] "将准备刻录选中的 {count} 个项目（{size}）。"
 msgid "Detect and straighten a photographed document"
 msgstr "检测并校正拍摄的文档"
 
-msgid "Failed to Initialize Direct3d"
-msgstr "无法初始化 Direct3D"
-
 msgid "Navigator"
 msgstr "导航器"
 
@@ -4992,3 +4971,13 @@ msgstr "已在另一个屏幕上显示"
 
 msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
 msgstr "拖动框可移动另一个屏幕显示的内容。用滚轮或双击在那里缩放。"
+
+
+msgid "Failed to initialize graphics."
+msgstr "初始化图形失败。"
+
+msgid "The destination or source is on read-only media."
+msgstr "目标或源位于只读介质上。"
+
+msgid "cmd"
+msgstr "Cmd"

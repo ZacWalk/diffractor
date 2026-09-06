@@ -23,7 +23,7 @@ inline constexpr int screen_recording_frame_rate = 30;
 struct screen_recording_request
 {
 	// The window whose client area is recorded, as its frame's handle() gives it.
-	std::any window;
+	platform::native_window_handle window;
 	core::file_path path;
 	int frame_rate = screen_recording_frame_rate;
 	// Stops by itself once this long has been written; zero records until stop().

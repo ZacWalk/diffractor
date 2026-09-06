@@ -54,63 +54,65 @@ namespace
 	// work - the count of jobs running, which lights the logo. A worker that is not background work - the agent's, or
 	// face search's, whose progress is shown by its own report - leaves that count alone. Set up before the worker's
 	// threads start, and only read by them after.
-	class queue_counters_observer final : public platform::work_observer
+	std::shared_ptr<platform::work_observer> make_queue_counters_observer(const std::vector<served_queue>& queues,
+	                                                                      const bool background_work, const bool pool)
 	{
-	public:
-		queue_counters_observer(const std::vector<served_queue>& queues, const bool background_work, const bool pool) :
-			_background_work(background_work), _pool(pool)
+		struct row
 		{
-			for (const auto& q : queues) _rows.push_back({q.queue->name(), df::register_queue(q.perf_name)});
-		}
+			std::string name;
+			df::queue_counters* counters;
+		};
+		struct state
+		{
+			std::vector<row> rows;
+			bool background_work;
+			bool pool;
 
-		void batch_begins(const std::string_view queue, const size_t count) override
+			df::queue_counters* counters(const std::string_view queue) const
+			{
+				for (const auto& r : rows)
+				{
+					if (r.name == queue) return r.counters;
+				}
+				return rows.front().counters;
+			}
+		};
+
+		auto data = std::make_shared<state>();
+		data->background_work = background_work;
+		data->pool = pool;
+		for (const auto& q : queues) data->rows.push_back({q.queue->name(), df::register_queue(q.perf_name)});
+
+		return std::make_shared<platform::work_observer>(platform::work_observer{
+			.batch_begins =
+				[data](const std::string_view queue, const size_t count)
 		{
-			if (_background_work) ++df::jobs_running;
-			auto* const perf = counters(queue);
+			if (data->background_work) ++df::jobs_running;
+			auto* const perf = data->counters(queue);
 			core::bump(perf->batches);
 			core::bump(perf->tasks, count);
 			// A pool's threads take a piece each, so its batches say nothing of how much was waiting.
-			if (!_pool) core::record_peak(perf->batch_peak, static_cast<uint32_t>(count));
-		}
-
-		void ran(const std::string_view queue, const std::chrono::microseconds waited,
-		         const std::chrono::microseconds ran) override
+			if (!data->pool) core::record_peak(perf->batch_peak, static_cast<uint32_t>(count));
+		},
+			.ran =
+				[data](const std::string_view queue, const std::chrono::microseconds waited,
+		               const std::chrono::microseconds ran)
 		{
-			auto* const perf = counters(queue);
+			auto* const perf = data->counters(queue);
 			const auto wait_us = static_cast<uint64_t>(waited.count());
 			const auto busy_us = static_cast<uint64_t>(ran.count());
 			core::bump(perf->wait_us, wait_us);
 			core::record_peak(perf->wait_max_us, static_cast<uint32_t>(std::min<uint64_t>(wait_us, UINT32_MAX)));
 			core::bump(perf->busy_us, busy_us);
 			core::record_peak(perf->task_max_us, static_cast<uint32_t>(std::min<uint64_t>(busy_us, UINT32_MAX)));
-		}
-
-		void batch_ends(const std::string_view /*queue*/) override
+		},
+			.batch_ends =
+				[data](const std::string_view /*queue*/)
 		{
-			if (_background_work) --df::jobs_running;
-		}
-
-	private:
-		struct row
-		{
-			std::string name;
-			df::queue_counters* counters;
-		};
-
-		df::queue_counters* counters(const std::string_view queue) const
-		{
-			for (const auto& r : _rows)
-			{
-				if (r.name == queue) return r.counters;
-			}
-
-			return _rows.front().counters;
-		}
-
-		std::vector<row> _rows;
-		const bool _background_work;
-		const bool _pool;
-	};
+			if (data->background_work) --df::jobs_running;
+		},
+		});
+	}
 
 	// A worker for the queues, in the order given - the first that has work due is served first - with threads that
 	// take a piece each where there are several, ready for the shell as every worker of Diffractor's is, and counted
@@ -123,17 +125,27 @@ namespace
 		options.name = thread_name;
 		options.threads = threads;
 		options.purpose = platform::thread_purpose::shell;
-		options.observer = std::make_shared<queue_counters_observer>(queues, background_work, threads > 1);
+		options.observer = make_queue_counters_observer(queues, background_work, threads > 1);
 		return options;
 	}
 
-	platform::worker_ptr start_queue_worker(const std::vector<served_queue>& queues, const std::string_view thread_name,
-	                                        const int threads = 1, const bool background_work = true)
+	platform::worker_ptr start_queue_strand(const std::vector<served_queue>& queues, const std::string_view strand_name,
+	                                        const int max_concurrency = 1, const bool background_work = true,
+	                                        const platform::task_priority priority = platform::task_priority::normal,
+	                                        const platform::thread_purpose purpose = platform::thread_purpose::worker,
+	                                        std::function<void()> after_batch = {})
 	{
 		std::vector<platform::work_queue*> served;
+		served.reserve(queues.size());
 		for (const auto& q : queues) served.push_back(q.queue);
-		return platform::start_worker(std::move(served),
-		                              worker_options_for(queues, thread_name, threads, background_work));
+		platform::strand_options options;
+		options.name = strand_name;
+		options.priority = priority;
+		options.purpose = purpose;
+		options.max_concurrency = max_concurrency;
+		options.after_batch = std::move(after_batch);
+		options.observer = make_queue_counters_observer(queues, background_work, max_concurrency > 1);
+		return platform::start_strand(served, std::move(options));
 	}
 }
 
@@ -149,9 +161,9 @@ static std::atomic_bool media_preview_superseded = false;
 
 // The collection roots the settings name. Taken as a value rather than read from the global: the
 // callers copy the settings on the thread that owns them and hand the copy to a worker.
-core::index_roots index_folders(const settings_t::index_t& collection)
+df::index_roots index_folders(const settings_t::index_t& collection)
 {
-	core::index_roots result;
+	df::index_roots result;
 	const auto local_folders = platform::local_folders();
 
 	if (collection.pictures && !local_folders.pictures.is_empty()) result.folders.emplace(local_folders.pictures);
@@ -241,10 +253,16 @@ void app_frame::start_index_workers()
 			});
 		}
 
-		serve_queue(crc_task_queue, "crc");
-		serve_queue(scan_folder_task_queue, "scan_folder");
-		serve_queue(scan_modified_items_task_queue, "scan_modified_items");
-		serve_queue(scan_displayed_items_task_queue, "scan_displayed_items");
+		// One prioritized serial strand for background disk reads (visible thumbnails first, then modified, folder,
+		// and CRC): strictly serializes spinning-disk access to avoid seek thrashing while holding zero idle threads.
+		keep(start_queue_strand(
+			{
+				{&scan_displayed_items_task_queue, "scan_displayed_items"},
+				{&scan_modified_items_task_queue, "scan_modified_items"},
+				{&scan_folder_task_queue, "scan_folder"},
+				{&crc_task_queue, "crc"},
+			},
+			"disk_scan", 1, true, platform::task_priority::background, platform::thread_purpose::shell));
 	}
 
 	invalidate_view(view_invalid::sidebar | view_invalid::item_scan | view_invalid::refresh_items |
@@ -374,6 +392,8 @@ static platform::worker_ptr start_database(database& db, platform::work_queue& d
 		try
 		{
 			if (db.is_open()) db.close();
+			// The face book's file too, on the thread that wrote it, before another window may take it over.
+			db.close_faces();
 		}
 		catch (const std::exception& e)
 		{
@@ -489,15 +509,17 @@ void app_frame::stop_workers()
 	for (const auto& t : threads) t->stop();
 }
 
-void app_frame::serve_queue(platform::work_queue& q, const std::string_view name, const bool background_work)
+void app_frame::serve_queue(platform::work_queue& q, const std::string_view name, const bool background_work,
+                            const platform::task_priority priority, const platform::thread_purpose purpose)
 {
-	keep(start_queue_worker({{&q, name}}, name, 1, background_work));
+	keep(start_queue_strand({{&q, name}}, name, 1, background_work, priority, purpose));
 }
 
 void app_frame::ensure_worker(std::atomic_bool& started, platform::work_queue& q, const std::string_view name,
-                              const bool background_work)
+                              const bool background_work, const platform::task_priority priority,
+                              const platform::thread_purpose purpose)
 {
-	if (claim_worker_start(started)) serve_queue(q, name, background_work);
+	if (claim_worker_start(started)) serve_queue(q, name, background_work, priority, purpose);
 }
 
 void app_frame::queue_async(const async_queue q, std::function<void()> f)
@@ -508,7 +530,7 @@ void app_frame::queue_async(const async_queue q, std::function<void()> f)
 	case async_queue::scan_folder: scan_folder_task_queue.post(std::move(f)); break;
 	case async_queue::scan_modified_items: scan_modified_items_task_queue.post(std::move(f)); break;
 	case async_queue::scan_displayed_items:
-		// The thumbnailing thread, which reads every source the visible plan asks for. Its only task is the visible
+		// The thumbnailing pump, which reads every source the visible plan asks for. Its only task is the visible
 		// plan's pump, which the plan marks as queued until it stops - so a pump discarded here, by
 		// replace, would leave the plan waiting on one that never runs.
 		scan_displayed_items_task_queue.post(std::move(f));
@@ -516,16 +538,18 @@ void app_frame::queue_async(const async_queue q, std::function<void()> f)
 	case async_queue::thumbnail_decode:
 		if (claim_worker_start(_thumbnail_decode_workers_started))
 		{
-			keep(start_queue_worker({{&thumbnail_decode_task_queue, "thumbnail_decode"}}, "thumbnail decode",
-			                        index_state::thumbnail_decode_threads()));
+			keep(start_queue_strand({{&thumbnail_decode_task_queue, "thumbnail_decode"}}, "thumbnail decode",
+			                        index_state::thumbnail_decode_threads(), true, platform::task_priority::normal,
+			                        platform::thread_purpose::worker));
 		}
 		thumbnail_decode_task_queue.post(std::move(f));
 		break;
 	case async_queue::thumbnail_stage:
 		if (claim_worker_start(_thumbnail_stage_workers_started))
 		{
-			keep(start_queue_worker({{&thumbnail_stage_task_queue, "thumbnail_stage"}}, "thumbnail stage",
-			                        index_state::thumbnail_decode_threads()));
+			keep(start_queue_strand({{&thumbnail_stage_task_queue, "thumbnail_stage"}}, "thumbnail stage",
+			                        index_state::thumbnail_decode_threads(), true, platform::task_priority::normal,
+			                        platform::thread_purpose::shell));
 		}
 		thumbnail_stage_task_queue.post(std::move(f));
 		break;
@@ -544,49 +568,57 @@ void app_frame::queue_async(const async_queue q, std::function<void()> f)
 	case async_queue::index_summary_single: summary_task_queue.replace(std::move(f)); break;
 	case async_queue::index_presence_single: presence_task_queue.replace(std::move(f)); break;
 	case async_queue::index_search_single:
-		ensure_worker(_search_index_worker_started, search_index_task_queue, "search_index");
+		ensure_worker(_search_index_worker_started, search_index_task_queue, "search_index", true,
+		              platform::task_priority::interactive);
 		search_index_task_queue.replace(std::move(f));
 		break;
 	case async_queue::auto_complete:
-		ensure_worker(_auto_complete_worker_started, auto_complete_task_queue, "auto_complete");
+		ensure_worker(_auto_complete_worker_started, auto_complete_task_queue, "auto_complete", true,
+		              platform::task_priority::interactive);
 		auto_complete_task_queue.replace(std::move(f));
 		break;
 	case async_queue::cloud:
-		ensure_worker(_cloud_worker_started, cloud_task_queue, "cloud");
+		ensure_worker(_cloud_worker_started, cloud_task_queue, "cloud", true, platform::task_priority::background);
 		cloud_task_queue.post(std::move(f));
 		break;
 	case async_queue::index: index_task_queue.post(std::move(f)); break;
 	case async_queue::sidebar: sidebar_task_queue.post(std::move(f)); break;
 	case async_queue::web:
-		ensure_worker(_web_worker_started, web_task_queue, "web");
+		ensure_worker(_web_worker_started, web_task_queue, "web", true, platform::task_priority::background);
 		web_task_queue.post(std::move(f));
 		break;
 	case async_queue::agent:
-		ensure_worker(_agent_worker_started, agent_task_queue, "agent", false);
+		ensure_worker(_agent_worker_started, agent_task_queue, "agent", false, platform::task_priority::normal);
 		agent_task_queue.post(std::move(f));
 		break;
 	case async_queue::faces:
 		// Not background work: a scan runs for hours, and the activity it would show is the progress face search
 		// reports itself.
-		ensure_worker(_faces_worker_started, faces_task_queue, "faces", false);
+		ensure_worker(_faces_worker_started, faces_task_queue, "faces", false, platform::task_priority::bulk);
 		faces_task_queue.post(std::move(f));
 		break;
 	case async_queue::faces_work:
 		if (claim_worker_start(_faces_work_workers_started))
 		{
-			keep(start_queue_worker({{&faces_work_task_queue, "faces_work"}}, "faces work", index_state::face_threads(),
-			                        false));
+			keep(start_queue_strand({{&faces_work_task_queue, "faces_work"}}, "faces work", index_state::face_threads(),
+			                        false, platform::task_priority::bulk, platform::thread_purpose::worker, [this]
+			{
+				if (!_item_index.faces().is_scanning() && faces_work_task_queue.size() == 0)
+					faces::face_search::trim_worker_memory();
+			}));
 		}
 		faces_work_task_queue.post(std::move(f));
 		break;
 	case async_queue::faces_overview:
-		ensure_worker(_faces_overview_worker_started, faces_overview_task_queue, "faces overview", false);
+		ensure_worker(_faces_overview_worker_started, faces_overview_task_queue, "faces overview", false,
+		              platform::task_priority::background);
 		faces_overview_task_queue.post(std::move(f));
 		break;
 	case async_queue::map_tile:
 		if (claim_worker_start(_map_tile_workers_started))
 		{
-			keep(start_queue_worker({{&map_tile_task_queue, "map_tile"}}, "map", map_tile_workers));
+			keep(start_queue_strand({{&map_tile_task_queue, "map_tile"}}, "map", map_tile_workers, true,
+			                        platform::task_priority::normal, platform::thread_purpose::worker));
 		}
 		map_tile_task_queue.post(std::move(f));
 		break;
@@ -756,26 +788,29 @@ void app_frame::start_workers()
 
 	keep(start_database(_db, database_task_queue, async, *this, index_loaded_func));
 
-	serve_queue(load_task_queue, "load");
-	serve_queue(load_raw_task_queue, "load_raw");
-	serve_queue(render_task_queue, "render");
-	serve_queue(render_display_task_queue, "render_display");
-	serve_queue(query_task_queue, "query");
-	serve_queue(location_task_queue, "locations");
-	serve_queue(index_task_queue, "index");
+	serve_queue(load_task_queue, "load", true, platform::task_priority::interactive, platform::thread_purpose::shell);
+	serve_queue(load_raw_task_queue, "load_raw", true, platform::task_priority::interactive,
+	            platform::thread_purpose::shell);
+	serve_queue(render_task_queue, "render", true, platform::task_priority::interactive,
+	            platform::thread_purpose::shell);
+	serve_queue(render_display_task_queue, "render_display", true, platform::task_priority::interactive,
+	            platform::thread_purpose::shell);
+	serve_queue(query_task_queue, "query", true, platform::task_priority::interactive,
+	            platform::thread_purpose::worker);
+	serve_queue(location_task_queue, "locations", true, platform::task_priority::background,
+	            platform::thread_purpose::worker);
+	serve_queue(index_task_queue, "index", true, platform::task_priority::background, platform::thread_purpose::shell);
 
-	// One thread for the four passes that read the index and publish to the sidebar. None of them holds
-	// the thread while idle any more - the debounce lives in the queue - so sharing costs only the
-	// serialisation of work that totals a couple of seconds across a whole session. Ordered by how
-	// directly each feeds something on screen.
-	keep(start_queue_worker(
+	// One pooled strand for the four passes that read the index and publish to the sidebar: serialized in priority
+	// order with zero idle threads.
+	keep(start_queue_strand(
 		{
 			{&presence_task_queue, "presence"},
 			{&sidebar_task_queue, "sidebar"},
 			{&predictions_task_queue, "predictions"},
 			{&summary_task_queue, "summary"},
 		},
-		"index_compute"));
+		"index_compute", 1, true, platform::task_priority::normal, platform::thread_purpose::worker));
 
 	// auto_complete, web, cloud, map_tile, tile_db and media_preview are not started here. Each is
 	// created by the entry point that first queues to it, so a session that never searches, never

@@ -98,8 +98,8 @@ static std::string auto_complete_lead(std::string lead)
 
 // Shape one line: measuring the lead separately can discard its trailing space.
 static void draw_prediction_text(render::draw_context& dc, recti bounds, const std::string& lead,
-                                 std::string_view value, const ui::match_highlights& match,
-                                 core::color highlight, core::color foreground)
+                                 std::string_view value, const ui::match_highlights& match, core::color highlight,
+                                 core::color foreground)
 {
 	auto line = auto_complete_lead(lead);
 	const auto highlights = make_highlights(match, highlight, line.size());
@@ -169,7 +169,7 @@ inline icon_index search_icon(const std::string_view text)
 	return icon_index::search;
 }
 
-class folder_match final : public ui::auto_complete_match, public std::enable_shared_from_this<folder_match>
+class folder_match final : public ui::auto_complete_match
 {
 public:
 	ui::complete_strategy_t& _parent;
@@ -234,22 +234,22 @@ public:
 	{
 		if (event.type == view_element_event_type::click)
 		{
-			_parent.selected(shared_from_this(), ui::complete_strategy_t::select_type::click);
+			_parent.selected(this, ui::complete_strategy_t::select_type::click);
 		}
 		else if (event.type == view_element_event_type::double_click)
 		{
-			_parent.selected(shared_from_this(), ui::complete_strategy_t::select_type::double_click);
+			_parent.selected(this, ui::complete_strategy_t::select_type::double_click);
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
 };
 
-class text_match final : public ui::auto_complete_match, public std::enable_shared_from_this<text_match>
+class text_match final : public ui::auto_complete_match
 {
 public:
 	ui::complete_strategy_t& _parent;
@@ -300,8 +300,8 @@ public:
 		}
 		if (portrait_texture)
 		{
-			const auto square = recti(icon_bounds.left, icon_bounds.center().y - icon_width / 2,
-			                          icon_bounds.right, icon_bounds.center().y - icon_width / 2 + icon_width);
+			const auto square = recti(icon_bounds.left, icon_bounds.center().y - icon_width / 2, icon_bounds.right,
+			                          icon_bounds.center().y - icon_width / 2 + icon_width);
 			dc.draw_texture(portrait_texture, square, recti(portrait->dimensions()), dc.colors.alpha,
 			                render::texture_sampler::bilinear, static_cast<float>(icon_width) / 2);
 		}
@@ -317,16 +317,16 @@ public:
 	{
 		if (event.type == view_element_event_type::click)
 		{
-			_parent.selected(shared_from_this(), ui::complete_strategy_t::select_type::click);
+			_parent.selected(this, ui::complete_strategy_t::select_type::click);
 		}
 		else if (event.type == view_element_event_type::double_click)
 		{
-			_parent.selected(shared_from_this(), ui::complete_strategy_t::select_type::double_click);
+			_parent.selected(this, ui::complete_strategy_t::select_type::double_click);
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}

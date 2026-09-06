@@ -20,7 +20,7 @@ struct rendered_audio_format
 template <typename Sample> class pcm_audio_render : public core::no_copy
 {
 public:
-	~pcm_audio_render() override = default;
+	virtual ~pcm_audio_render() = default;
 	virtual bool load() = 0;
 	virtual rendered_audio_format format() const = 0;
 	virtual uint64_t sample_count() const = 0;

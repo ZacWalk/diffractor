@@ -3,10 +3,10 @@
     Diffractor's own commands: packaging, releasing, the Linux build and the developer conveniences dd does not have.
 
 .DESCRIPTION
-    dd (dd.ps1 at the repository root, vendored unmodified) builds, tests, runs and cleans Diffractor. This
-    script is everything else, and dd.psd1 declares each of its commands as a dd project command, which
-    tools/dd-project.ps1 runs through it: `.\dd.ps1 desktop` runs `desktop` here. It also runs directly, as
-    `pwsh -File tools/diffractor.ps1 <command>`.
+    dd.ps1 at the repository root builds, tests, runs and cleans Diffractor and forwards Diffractor's
+    own commands straight to this script: `.\dd.ps1 desktop` runs `desktop` here (`.\dd.ps1 publish`
+    runs `release` here so `.\dd.ps1 release` stays a Release build). This script also runs directly,
+    as `pwsh -File tools/diffractor.ps1 <command>`.
 
 .PARAMETER Command
     The command to execute:
@@ -297,12 +297,12 @@ function Show-Usage {
     Write-Host "  linux        Build the Linux application and run it - from Windows in WSL, shown through WSLg"
     Write-Host "  deb          Build the Linux Release and package it as a .deb in the repository root - from Windows in WSL"
     Write-Host ""
-    Write-Host "dd builds, tests, runs and cleans: .\dd.ps1 build debug, .\dd.ps1 test, .\dd.ps1 run, .\dd.ps1 clean."
+    Write-Host "dd builds, tests, runs and cleans: .\dd.ps1 debug, .\dd.ps1 release, .\dd.ps1 test, .\dd.ps1 run, .\dd.ps1 clean."
     Write-Host ""
     Write-Host "Examples:"
     Write-Host "  .\dd.ps1 desktop      Build desktop release (auto-increments build)"
     Write-Host "  .\dd.ps1 deploy       Upload installers to GCS"
-    Write-Host "  .\dd.ps1 release      Create GitHub release and tag code"
+    Write-Host "  .\dd.ps1 publish      Create GitHub release and tag code"
     Write-Host "  .\dd.ps1 store        Build Windows Store package (run bump-ver first)"
     Write-Host "  .\dd.ps1 bump-ver     Increment version before a major release"
     Write-Host "  .\dd.ps1 run32        Run diffractor32.exe"
@@ -362,7 +362,7 @@ function Invoke-CMakeBuild {
     Write-Host "Building $Configuration | $Arch$(if ($WinStore) { ' | Store' })..." -ForegroundColor Yellow
 
     if ($Arch -eq "x64" -and -not $WinStore -and -not $IsLinuxHost) {
-        & pwsh -NoProfile -File (Join-Path $RepoRoot "dd.ps1") build $Configuration.ToLowerInvariant() --non-interactive | Out-Host
+        & pwsh -NoProfile -File (Join-Path $RepoRoot "dd.ps1") $Configuration.ToLowerInvariant() | Out-Host
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         return
     }
@@ -462,13 +462,13 @@ function Get-PinnedFile {
 # the release's extra archive, whose x86 7za.exe and its two DLLs are what tools/ once carried.
 function Get-SevenZip {
     $dir = Join-Path $RepoRoot "tmp\tools\7zip"
-    $extra = Get-PinnedFile -Name "7zip-extra" -Destination (Join-Path $dir "7z-extra.7z")
+    $extra = Get-PinnedFile -Name "sevenzip-extra" -Destination (Join-Path $dir "7z-extra.7z")
     $unpacked = Join-Path $dir "extra"
     $stamp = Join-Path $unpacked "pinned.sha256"
     $hash = (Get-FileHash $extra -Algorithm SHA256).Hash
 
     if (-not (Test-Path $stamp) -or (Get-Content $stamp -Raw).Trim() -ne $hash) {
-        $sevenZr = Get-PinnedFile -Name "7zr" -Destination (Join-Path $dir "7zr.exe")
+        $sevenZr = Get-PinnedFile -Name "sevenzr" -Destination (Join-Path $dir "7zr.exe")
         if (Test-Path $unpacked) { Remove-Item $unpacked -Recurse -Force }
         & $sevenZr x -y "-o$unpacked" $extra | Out-Null
 
@@ -1102,7 +1102,7 @@ function Invoke-Tests {
     & $python $checkScript | Out-Host
     $transResult = $LASTEXITCODE
 
-    # An agent session driven end to end over its pipes, as an MCP client drives one (docs/agents.md).
+    # An agent session driven end to end over its pipes, as an MCP client drives one (docs/mcp.md).
     Write-Host ""
     Write-Host "Driving an agent session (test_mcp_session.py)..." -ForegroundColor Yellow
     Write-Host ""
@@ -1402,7 +1402,7 @@ function Open-VisualStudio {
 
     if ($dryRun) {
         Write-Host "Configuration: $configuration$(if (-not $build) { ' (no build)' })"
-        Write-Host "Build:         $(if ($build) { ".\dd.ps1 build $($configuration.ToLowerInvariant())" } else { 'skipped' })"
+        Write-Host "Build:         $(if ($build) { ".\dd.ps1 $($configuration.ToLowerInvariant())" } else { 'skipped' })"
         Write-Host "Executable:    $exe$(if (-not (Test-Path $exe)) { ' (not built yet)' })"
         Write-Host "Command:       `"$devenv`" $($devenvArguments -join ' ')"
         return

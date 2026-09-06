@@ -70,7 +70,7 @@ void md5::update(const core::cspan data)
 	{
 		// ie. we have enough to fill the buffer
 		// fill the rest of the buffer and transform
-		memcpy_s(buffer + buffer_index, sizeof(buffer) - buffer_index, data.data, buffer_space);
+		std::memcpy(buffer + buffer_index, data.data, buffer_space);
 		Transform(buffer);
 
 		// now, transform each 64-byte piece of the input, bypassing the buffer
@@ -84,7 +84,7 @@ void md5::update(const core::cspan data)
 	}
 
 	// and here we do the buffering:
-	memcpy_s(buffer + buffer_index, sizeof(buffer) - buffer_index, data.data + input_index, size - input_index);
+	if (size > input_index) std::memcpy(buffer + buffer_index, data.data + input_index, size - input_index);
 }
 
 // MD5 finalization. Ends an MD5 message-digest operation, writing the

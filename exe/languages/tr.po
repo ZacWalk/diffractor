@@ -890,15 +890,6 @@ msgstr "'{}' hedef klasörü açılamıyor veya oluşturulamıyor."
 msgid "Diffractor cannot be started. The main window could not be created."
 msgstr "Diffractor başlatılamıyor. Ana pencere oluşturulamadı."
 
-msgid "The destination is a writable CD-ROM, possibly unformatted."
-msgstr "Hedef, muhtemelen biçimlendirilmemiş, yazılabilir bir CD-ROM'dir."
-
-msgid "The destination is a read-only CD-ROM, possibly unformatted."
-msgstr "Hedef salt okunur bir CD-ROM, muhtemelen biçimlendirilmemiş."
-
-msgid "The destination is a read-only DVD, possibly unformatted."
-msgstr "Hedef salt okunur bir DVD, muhtemelen biçimlendirilmemiş."
-
 msgid "The source and destination have the same parent folder."
 msgstr "Kaynak ve hedef aynı ana klasöre sahiptir."
 
@@ -973,15 +964,6 @@ msgstr "Resim kaydedilemedi."
 
 msgid "Scanner reported an error"
 msgstr "Tarayıcı bir hata bildirdi"
-
-msgid "The source is a writable CD-ROM, possibly unformatted."
-msgstr "Kaynak, muhtemelen biçimlendirilmemiş, yazılabilir bir CD-ROM'dir."
-
-msgid "The source is a read-only CD-ROM, possibly unformatted."
-msgstr "Kaynak salt okunur bir CD-ROM, muhtemelen biçimlendirilmemiş."
-
-msgid "The source is a read-only DVD, possibly unformatted."
-msgstr "Kaynak salt okunur bir DVD, muhtemelen biçimlendirilmemiş."
 
 msgid "The source is a root directory, which cannot be moved or renamed."
 msgstr "Kaynak, taşınamayan veya yeniden adlandırılamayan bir kök dizindir."
@@ -3420,9 +3402,6 @@ msgstr[1] "Seçili {count} öğe ({size}) diske yazmak üzere hazırlanacak."
 msgid "Detect and straighten a photographed document"
 msgstr "Fotoğrafı çekilmiş bir belgeyi algıla ve düzelt"
 
-msgid "Failed to Initialize Direct3d"
-msgstr "Direct3D başlatılamadı"
-
 msgid "Navigator"
 msgstr "Gezgin"
 
@@ -4994,3 +4973,13 @@ msgstr "Diğer ekranda gösteriliyor"
 
 msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
 msgstr "Diğer ekranın gösterdiğini taşımak için çerçeveyi sürükleyin. Orada tekerlekle veya çift tıklayarak yakınlaştırın."
+
+
+msgid "Failed to initialize graphics."
+msgstr "Grafikler başlatılamadı."
+
+msgid "The destination or source is on read-only media."
+msgstr "Hedef veya kaynak salt okunur bir medyada bulunuyor."
+
+msgid "cmd"
+msgstr "Cmd"

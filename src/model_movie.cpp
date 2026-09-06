@@ -680,7 +680,7 @@ static std::optional<double> parse_dfv_time(const std::string_view text)
 
 		const auto value = parse_dfv_decimal(part);
 		if (!value) return {};
-		if (!last && part.find('.') != std::string_view::npos) return {};
+		if (!last && part.contains('.')) return {};
 		if (parts > 1 && *value >= 60) return {};
 
 		total = total * 60 + *value;
@@ -996,7 +996,7 @@ static std::string quote_dfv_path(const std::string_view text)
 	                   std::ranges::none_of(text,
 	                                        [](const char c) { return is_dfv_space(c) || c == '\n' || c == '\r'; });
 	if (plain) return std::string(text);
-	if (text.find('"') == std::string_view::npos && text.find('\n') == std::string_view::npos)
+	if (!text.contains('"') && !text.contains('\n'))
 	{
 		return std::format("\"{}\"", text);
 	}

@@ -11,7 +11,7 @@
 
 #pragma once
 
-#include "libdesktop/core/kdtree.h"
+#include "util_kdtree.h"
 #include "model_location.h"
 
 class database;
@@ -283,7 +283,7 @@ class location_cache final : public core::no_copy
 
 public:
 	location_cache();
-	~location_cache() override = default;
+	~location_cache() = default;
 
 	void load_index();
 
@@ -299,8 +299,7 @@ public:
 
 	uint64_t search_names_version() const
 	{
-		return static_cast<uint64_t>(_load_generation.load()) << 32 |
-		       static_cast<uint32_t>(display_language_bit() + 1);
+		return static_cast<uint64_t>(_load_generation.load()) << 32 | static_cast<uint32_t>(display_language_bit() + 1);
 	}
 
 	country_loc find_country(double x, double y) const;
@@ -316,7 +315,8 @@ public:
 
 	// A map cluster needs a recognizable landmark rather than the nearest small feature.
 	// Returns the highest-population place whose normal `At` radius contains the coordinate.
-	location_t find_largest_attributed(double x, double y, double max_km = location_attribution_radius_km(1000000.0)) const;
+	location_t find_largest_attributed(double x, double y,
+	                                   double max_km = location_attribution_radius_km(1000000.0)) const;
 
 	location_t find_largest_attributed(const gps_coordinate coord) const
 	{

@@ -21,26 +21,23 @@ the pass, fail and total counts. On Linux a leading `/` starts a path, so the sw
 `.\dd.ps1 test` is the complete gate. It builds Debug and Release, and runs, through CTest, the checks
 [CMakeLists.txt](../CMakeLists.txt) registers, failing if any part fails: `tools/lint_repo.ps1`;
 [test_release_tools.ps1](../tools/test_release_tools.ps1) (SymStore discovery and publishing failures,
-against temporary fixtures, never a real store); [test_headless_cli.ps1](../tools/test_headless_cli.ps1) (the
-project commands: `dd.psd1` declares each command `tools/diffractor.ps1` takes, and `tools/dd-project.ps1` passes
-each parameter on and answers dd with one JSON response); [test_dd_headless.py](../tools/test_dd_headless.py)
+against temporary fixtures, never a real store); [test_headless_cli.ps1](../tools/test_headless_cli.ps1) (verifies
+that `dd.ps1` parses cleanly, dispatches every command in `tools/diffractor.ps1`, and runs `info` end to end); [test_dd_headless.py](../tools/test_dd_headless.py)
 (`tools/dd.py`'s test label); [test_check_windows7_imports.py](../tools/test_check_windows7_imports.py) (the
 [Windows 7 import check](#windows-7-imports), on canned listings); `/test`; `/validate-po`;
 [test_check_translations.py](../tools/test_check_translations.py) and `check_translations.py`; and the
 agent session [test_mcp_session.py](../tools/test_mcp_session.py) drives
-([agents](agents.md#9-testing-and-diagnostics)), which runs alone given the program's path. Release runs them all.
-Debug runs all but `/test`, which takes a quarter of an hour there, longer than the ten minutes dd gives a CTest
-run: dd tests Debug with the `debug-checks` preset, and `ctest --preset debug` runs everything, `/test` included,
-in an existing Debug build. dd then starts each build's window and closes it. The packaging commands run the same
-checks in `tools/diffractor.ps1`'s own sequence, against the binary they ship, and `.\dd.ps1 bean` runs that
-sequence with the temporary files on the developer's network share.
+([mcp](mcp.md#9-testing-and-diagnostics)), which runs alone given the program's path. Release runs them all.
+Debug runs all but `/test`, which takes a quarter of an hour there: `dd.ps1 test` tests Debug with the `debug-checks`
+preset, and `ctest --preset debug` runs everything, `/test` included, in an existing Debug build. The packaging
+commands run the same checks in `tools/diffractor.ps1`'s own sequence, against the binary they ship, and
+`.\dd.ps1 bean` runs that sequence with the temporary files on the developer's network share.
 
-Every check is labelled `diffractor`, the label `dd.psd1` gives the application, and `headless`, the
-workspace-wide name for a run with no visible UI: `.\dd.ps1 test --label headless` is the same gate without the
-window. `/test` and `/validate-po` are also `unit`, so `.\dd.ps1 test --label unit` runs the application's own
+Every check is labelled `diffractor` and `headless`, the workspace-wide name for a run with no visible UI.
+`/test` and `/validate-po` are also `unit`, so `.\dd.ps1 test -L unit` runs the application's own
 checks alone, and `ctest --preset debug -L unit` runs them in an existing Debug build without building it.
-`--label` is a CTest regex, and one selecting no test fails. On Linux `python3 tools/dd.py test` runs the
-embedded suite alone.
+`-L` is a CTest regex, and one selecting no test fails (`noTestsAction: error`). On Linux `./dd test` or
+`python3 tools/dd.py test` runs the embedded suite.
 
 The decoder robustness sweeps and the closest-location lookup register only under `#ifndef _DEBUG`, so a
 Windows Debug run leaves them out; [Linux](linux.md#current-support) runs them in both configurations.
@@ -75,6 +72,7 @@ One file per subject, matching the `src/` prefixes in [implementation](implement
 | [test_app.cpp](../src/test_app.cpp) | `register_app_tests` | `app*`: selection and command enablement, Tab order and the keys a focused control keeps, settings and the Options view, rename, import, sync and convert planning, an import without the window, external tools, history, the safe start and crash records, the dialogs an agent session waits out; the screen recorder's script - where its pointer glides, the ring a click spreads, the moments it names and the markers file; the Faces commands, status text and sidebar button, face marks an import moves, and face-book names predicted in the address bar |
 | [test_platform_win.cpp](../src/test_platform_win.cpp) | `register_platform_tests` | `platform_win*`: extended paths, DXGI device loss, adapter classification and texture budgets, the decode device's adapter, texture recycling, the GPU recovery session, the font stack, the shell data object, the window chrome, the software renderer's window-sized buffer and the Recycle Bin's words. The only test file that may include Windows headers |
 | [test_platform_linux.cpp](../src/test_platform_linux.cpp) | `register_platform_linux_tests`, called by `register_platform_tests` in [platform_linux_app.cpp](../src/platform_linux_app.cpp) | What Diffractor says, offers and builds on Linux alone, the counterpart of `test_platform_win.cpp`: the Trash's words where Delete goes to the Trash, no command whose service is a stand-in - Eject, Print, Scan and the like - a folder's drive found by its mount point and a medium Import lists once, an executable that exports none of its static libraries' symbols; the file operations and INI settings saves libdesktop makes on Linux - collisions, symlinks, permissions, raced names and failed writes, some staged through its Linux test seams (`libdesktop/platform/linux.h`); and, since only Linux builds FFmpeg's encoders, the movie writer - AV1 and AAC in an MP4, read back through the application's own media reader and FFmpeg's, a movie abandoned, held through a hole in its times, a render cancelled - and the recorder of a window's own pixels, run over frames the test draws, with the test as the UI thread |
+| [test_platform_linux_mtp.cpp](../src/test_platform_linux_mtp.cpp) | `register_platform_linux_mtp_tests`, called by `register_platform_tests` in [platform_linux_app.cpp](../src/platform_linux_app.cpp) | `platform_linux_mtp*`: phones and cameras over MTP, driven through a fake device with no USB - listing and naming, ids that outlast the port, the camera folders walked, copies staged beside their destination and renamed into place with the device's dates, a file that fails among several, a device that goes, a walk or copy cancelled, a device another program holds and one device's access serialised - and, with no device attached, the real libmtp's answer |
 
 [test.h](../src/test.h) holds the assertion helpers, [test_fixtures.h](../src/test_fixtures.h) and
 [test_fixtures.cpp](../src/test_fixtures.cpp) the shared fixtures, and [test_runner.cpp](../src/test_runner.cpp)
@@ -115,8 +113,9 @@ test fails, then restore it. Record a non-obvious discriminating case beside the
 (excluded by path) and `excluded2` (by the wildcard `exclud*2`) hold fixtures loaded by path. Beside it,
 outside the count, `exe/test-formats` is the format corpus the record tests scan and `exe/test-generated`
 keeps files an encoder wrote once, since it writes other bytes on other platforms. Temporary files come from
-`test_temps`, deleted at the end of the run; `/test-temp:<path>` moves them, to exercise the write path on a
-network share.
+`test_temps`, libdesktop's `platform::test::temp_files`: a folder of the run's own, deleted at the end of the run,
+and by the next run a day later where a run was killed before it could; `/test-temp:<path>` moves it, to exercise
+the write path on a network share.
 
 The face detection tests' photographs of people are libfacedetection's own samples, read from the archive
 libmug fetched (`DIFFRACTOR_FACEDETECTION_SOURCE_DIR`), so the repository keeps none; the agent session's
@@ -168,7 +167,9 @@ Without `launch`, what would open another program, folder or web page is skipped
 the window - the desktop background, printing, the clipboard, the network, an import into the Pictures folder -
 and the sidebar's drive rows, which browse outside the fixture collection, are not pressed. Putting the window back
 restores what it shows, not the Back and Forward history, so a menu row an earlier press disabled - Forward, once
-something new has opened - is skipped and listed. It ends with `coverage`: what ran, what was used, and what never
+something new has opened - is skipped and listed. Before running a command, the sweep checks that the current view
+still offers it; for example, the Explore calendar does not offer the map's zoom commands.
+It ends with `coverage`: what ran, what was used, and what never
 was, with why.
 
 ```powershell

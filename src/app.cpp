@@ -12,6 +12,7 @@
 // live in app_commands.cpp, app_toolbar.cpp, app_workers.cpp and app_search.cpp.
 
 #include "pch.h"
+#include <sstream>
 
 #include "app_text.h"
 #include "util_zip.h"
@@ -24,9 +25,10 @@
 #include "model.h"
 #include "model_bulk_change.h"
 #include "ui_dialog.h"
+#include "libdesktop/ui/input_manager.h"
 #include "util_crash_files_db.h"
 #include "app_crash_report.h"
-#include "libdesktop/core/log.h"
+
 #include "files.h"
 #include "av_format.h"
 #include "av_movie_writer.h"
@@ -68,15 +70,15 @@ std::atomic_int df::dragging_items = 0;
 std::atomic_int df::handling_crash = 0;
 std::atomic<core::file_path> df::last_loaded_path;
 std::atomic_bool df::network_allowed = true;
-const std::string_view s_app_version = "1.27.5";
-const std::string_view g_app_build = "1317";
+const std::string_view s_app_version = "1.27.6";
+const std::string_view g_app_build = "1318";
 
 extern const unsigned char diffractor_resource_icon_font[];
-extern const unsigned long diffractor_resource_icon_font_size;
+extern const std::size_t diffractor_resource_icon_font_size;
 
 void register_diffractor_icon_font()
 {
-	render::set_icon_font({diffractor_resource_icon_font, static_cast<size_t>(diffractor_resource_icon_font_size)});
+	render::set_icon_font({diffractor_resource_icon_font, diffractor_resource_icon_font_size});
 }
 static constexpr auto s_search = "search";
 
@@ -132,7 +134,7 @@ struct app_updates_and_location_params
 	std::string version;
 	std::string test_version = setting.available_test_version;
 
-	void apply(const app_frame_ptr& app, const view_state& s) const
+	void apply(app_frame& app, const view_state& s) const
 	{
 		core::assert_true(platform::is_ui_thread());
 
@@ -145,7 +147,7 @@ struct app_updates_and_location_params
 
 		s.invalidate_view(view_invalid::app_layout);
 
-		app->save_options(true);
+		app.save_options(true);
 	}
 };
 
@@ -171,7 +173,7 @@ static gps_coordinate parse_coordinates(const std::string_view text, const gps_c
 // Runs on a shared worker thread (which already owns its own name and COM
 // initialisation) and only queues the actual network request, so it must not
 // rename the thread or re-initialise it.
-static void check_for_updates_and_location([[maybe_unused]] const app_frame_ptr& app, view_state& s)
+static void check_for_updates_and_location([[maybe_unused]] app_frame& app, view_state& s)
 {
 	log_func lf(__FUNCTION__);
 
@@ -189,26 +191,16 @@ static void check_for_updates_and_location([[maybe_unused]] const app_frame_ptr&
 #ifndef DIFFRACTOR_PACKAGE_UPDATES
 		if (setting.first_run_today && setting.check_for_updates)
 		{
-			s.queue_async(async_queue::web, [app, &s]
+			s.queue_async(async_queue::web, [&app, &s]
 			{
-				const auto reported_features = features_used_since_last_report();
-
 				platform::web_request req;
 				req.path = "/ver";
 				req.query = platform::web_params{
 					{"v"s, std::string(s_app_version)},
 					{"b"s, std::string(g_app_build)},
 					{"f"s, setting.first_run_ever ? "1"s : "0"s},
-					{"ft"s, core::to_hex(reported_features)},
-					{"i"s, core::to_hex(setting.instantiations)},
 					{"os"s, platform::OS()},
-					// The packed platform identity. It ships alongside `os` for one release rather
-					// than replacing it on the same commit, so the ingest can change without a gap
-					// in the daily series. It is its own parameter and never merged into `ft`: a
-					// feature bit means "at least once since the last report" and is cleared once
-					// sent, a system value means "right now" and is recomputed every time, and
-					// OR-accumulating an architecture would make anyone who once ran the 32-bit
-					// build look like a permanent 32-bit user.
+					// The packed platform identity, recomputed on every check rather than persisted.
 					{"s"s, core::to_hex(platform::pack_environment(platform::environment()))},
 				};
 
@@ -225,9 +217,7 @@ static void check_for_updates_and_location([[maybe_unused]] const app_frame_ptr&
 					params.test_version = core::json::safe_string(json, "test_version");
 					params.gps = parse_coordinates(core::json::safe_string(json, "latlon"), params.gps);
 
-					clear_reported_feature_use(reported_features);
-
-					s.queue_ui([params, app, &s] { params.apply(app, s); });
+					s.queue_ui([params, &app, &s] { params.apply(app, s); });
 				}
 			});
 		}
@@ -241,11 +231,11 @@ std::vector<std::pair<std::string_view, std::string>> calc_app_info(const index_
 	std::vector<std::pair<std::string_view, std::string>> result;
 	// The pointer's width, not a compiler's macro: one test named only MSVC's x64 and called every other build 32-bit.
 	const auto arch = sizeof(void*) == 8 ? "64-bit" : "32-bit";
-	auto config = "release";
-
 #ifdef _DEBUG
-	config = "debug";
-#endif //_DEBUG
+	constexpr auto config = "debug";
+#else
+	constexpr auto config = "release";
+#endif
 
 	const auto seconds_running = core::utc_now().to_seconds() - ui::session_start().to_seconds();
 
@@ -306,26 +296,26 @@ std::vector<std::pair<std::string_view, std::string>> calc_app_info(const index_
 
 void app_logo_element::tooltip(view_hover_element& hover, const pointi /*loc*/, const pointi element_offset) const
 {
-	hover.elements->add(std::make_shared<text_element>(_text, render::font_face::title, render::text_style::single_line,
+	hover.elements->add(std::make_unique<text_element>(_text, render::font_face::title, render::text_style::single_line,
 	                                                   flex_item::line_break));
-	hover.elements->add(std::make_shared<text_element>(df::format_version(false), render::font_face::dialog,
+	hover.elements->add(std::make_unique<text_element>(df::format_version(false), render::font_face::dialog,
 	                                                   render::text_style::single_line, flex_item::line_break));
 
 	if (setting.show_debug_info)
 	{
-		const auto table = std::make_shared<ui::table_element>(flex_item::center);
+		auto table = std::make_unique<ui::table_element>(flex_item::center);
 
 		for (const auto& i : calc_app_info(_state.item_index, true))
 		{
 			table->add(i.first, i.second);
 		}
 
-		hover.elements->add(table);
+		hover.elements->add(std::move(table));
 	}
 
 	if (_interactive)
 	{
-		hover.elements->add(std::make_shared<text_element>(tt.help_more_info));
+		hover.elements->add(std::make_unique<text_element>(tt.help_more_info));
 		add_shortcut_hint(hover, _state.find_command(commands::view_help));
 	}
 	hover.active_bounds = hover.window_bounds = bounds.offset(element_offset);
@@ -335,7 +325,7 @@ view_element_ptr create_app_logo_element(view_state& s, const render::font_face 
                                          const bool show_plasma, const double logo_scale,
                                          const view_element_options& options)
 {
-	return std::make_shared<app_logo_element>(s, font, interactive, show_plasma, logo_scale, options);
+	return std::make_unique<app_logo_element>(s, font, interactive, show_plasma, logo_scale, options);
 }
 
 void app_frame::fail(const std::string_view message, const std::string_view more_text)
@@ -355,24 +345,21 @@ void app_frame::fail(const std::string_view message, const std::string_view more
 		return;
 	}
 
-	queue_ui([message_s, more_text_s, parent = _app_frame]
+	queue_ui([this, message_s, more_text_s]
 	{
+		auto& parent = window();
 		const auto dlg = make_dlg(parent);
 
 		std::vector<view_element_ptr> controls;
 		controls.emplace_back(
-			set_margin(std::make_shared<ui::title_control>(icon_index::error, tt.platform_text.title_error)));
-		controls.emplace_back(set_margin(std::make_shared<text_element>(tt.platform_text.error_cannot_continue)));
-		if (!message_s.empty()) controls.emplace_back(set_margin(std::make_shared<text_element>(message_s)));
-		if (!more_text_s.empty()) controls.emplace_back(set_margin(std::make_shared<text_element>(more_text_s)));
-		controls.emplace_back(std::make_shared<ui::close_control>(dlg->_frame));
+			set_margin(std::make_unique<ui::title_control>(icon_index::error, tt.platform_text.title_error)));
+		controls.emplace_back(set_margin(std::make_unique<text_element>(tt.platform_text.error_cannot_continue)));
+		if (!message_s.empty()) controls.emplace_back(set_margin(std::make_unique<text_element>(message_s)));
+		if (!more_text_s.empty()) controls.emplace_back(set_margin(std::make_unique<text_element>(more_text_s)));
+		controls.emplace_back(std::make_unique<ui::close_control>(dlg->frame()));
 
-		dlg->show_modal(controls);
-
-		if (parent)
-		{
-			parent->close();
-		}
+		dlg->show_modal(std::move(controls));
+		parent.close();
 	});
 }
 
@@ -384,27 +371,38 @@ void media_view::update_media_elements()
 
 	// The same presentation the items view shows. A picture has the screen, with the panel floating over
 	// it; anything else is the items view's stack of panels, with the compact panel and its description.
+	// What it replaces goes once the event under way has returned, and the gesture on it with it.
 	auto presentation = make_media_presentation(_state, display, _host, true);
-	_media_element = presentation.media;
+	_host.reset_controller();
+	_media_owner.reset();
+	_controls_element.reset();
+	_description_element.reset();
+	_stack.clear();
+	_media = 0;
 	_is_stack = display && !presentation.picture;
 	_controls_element = _state.create_selection_controls(true);
 	_description_element = _state.create_selection_description();
-	_stack.clear();
 
 	if (_is_stack)
 	{
+		_media = presentation.media;
 		_stack = std::move(presentation.above);
-		if (_controls_element && !_controls_element->is_empty()) _stack.emplace_back(_controls_element);
+		if (_controls_element && !_controls_element->is_empty()) _stack.emplace_back(std::move(_controls_element));
 
 		if (_description_element)
 		{
 			// Prose can run on, and the stack does not scroll: the panel clips what does not fit.
 			_description_element->flex.max_size.cy = stack_description_max_height;
-			_stack.emplace_back(_description_element);
+			_stack.emplace_back(std::move(_description_element));
 		}
 	}
 	else
 	{
+		if (!presentation.above.empty())
+		{
+			_media_owner = std::move(presentation.above.front());
+			_media = _media_owner->id();
+		}
 		if (_controls_element)
 		{
 			_controls_element->set_style_bit(view_element_style::dark_background, true);
@@ -423,14 +421,37 @@ void presentation_view::update_media_elements()
 
 	// Fullscreen's presentation without its panel: the window beside it shows the panel.
 	auto presentation = make_media_presentation(_state, _display, _host, true, true);
-	_media_element = presentation.media;
+	_host.reset_controller();
+	_media_owner.reset();
+	_stack.clear();
+	_media = 0;
 	_is_stack = _display && !presentation.picture;
-	_stack = _is_stack ? std::move(presentation.above) : std::vector<view_element_ptr>{};
+
+	if (_is_stack)
+	{
+		_media = presentation.media;
+		_stack = std::move(presentation.above);
+	}
+	else if (!presentation.above.empty())
+	{
+		_media_owner = std::move(presentation.above.front());
+		_media = _media_owner->id();
+	}
+
+	if (!_media_owner && _stack.empty())
+	{
+		_is_stack = false;
+		auto icon = std::make_unique<app_logo_element>(_state, render::font_face::title, false, false, 4.0);
+		icon->text({});
+		_media_owner = std::move(icon);
+		_media = _media_owner->id();
+	}
 
 	// docs/design.md#another-screen: a photo or a video alone there has its line, where Options or the playback menu
 	// asks for one.
-	const auto picture = std::dynamic_pointer_cast<photo_control>(_media_element) ||
-	                     std::dynamic_pointer_cast<video_control>(_media_element);
+	const auto* const media = media_element();
+	const auto picture = dynamic_cast<const photo_control*>(media) != nullptr ||
+	                     dynamic_cast<const video_control*>(media) != nullptr;
 	_caption = setting.other_screen_captions && picture ? _state.other_screen_caption() : std::string{};
 }
 
@@ -451,11 +472,9 @@ void app_frame::update_other_screen(const std::span<const platform::monitor> all
 
 	if (!monitor)
 	{
-		if (_other_screen_frame)
+		if (_other_screen)
 		{
-			_other_screen_frame->frame()->destroy();
-			_other_screen_frame.reset();
-			_other_screen_view.reset();
+			_other_screen.reset();
 			_other_screen_bounds = {};
 
 			// The picture need no longer be decoded for the other screen's size, nor its bars kept up to date, nor
@@ -473,20 +492,17 @@ void app_frame::update_other_screen(const std::span<const platform::monitor> all
 		return;
 	}
 
-	if (!_other_screen_frame)
+	if (!_other_screen)
 	{
-		_other_screen_frame = std::make_shared<view_frame>(_state);
-		_other_screen_view = std::make_shared<presentation_view>(_state, _other_screen_frame);
-		_other_screen_frame->view(_other_screen_view);
-		_other_screen_frame->init_presentation(_app_frame);
-		_other_screen_view->update_media_elements();
+		_other_screen = std::make_unique<other_screen>(*this, _state, *_app_frame);
+		_other_screen->view().update_media_elements();
 	}
 
 	if (_other_screen_bounds != monitor->bounds)
 	{
 		_other_screen_bounds = monitor->bounds;
-		_other_screen_frame->frame()->window_bounds(monitor->bounds, true);
-		_other_screen_frame->layout();
+		_other_screen->window().window_bounds(monitor->bounds, true);
+		_other_screen->window().layout();
 	}
 }
 
@@ -503,17 +519,48 @@ void app_frame::update_other_screen_side(const std::span<const platform::monitor
 
 float app_frame::other_screen_close_alpha() const
 {
-	return _other_screen_view ? _other_screen_view->close_alpha() : 0.0f;
+	return _other_screen ? _other_screen->view().close_alpha() : 0.0f;
 }
 
 std::optional<pointd> app_frame::other_screen_close_at() const
 {
-	if (!_other_screen_frame || !_other_screen_view) return std::nullopt;
-	const auto extent = _other_screen_frame->frame()->client_extent();
-	const auto close = _other_screen_view->close_bounds();
+	if (!_other_screen) return std::nullopt;
+	const auto extent = _other_screen->pane().frame().client_extent();
+	const auto close = _other_screen->view().close_bounds();
 	if (extent.cx < 1 || extent.cy < 1 || close.is_empty()) return std::nullopt;
 	const auto centre = close.center();
 	return pointd(centre.x / static_cast<double>(extent.cx), centre.y / static_cast<double>(extent.cy));
+}
+
+other_screen::other_screen(app_frame& app, view_state& s, ui::frame& owner)
+{
+	_pane = std::make_unique<view_pane>(view_frame::presentation_style(), app, s,
+	                                    [this]() -> view_base& { return *_view; });
+	// Never given the keyboard, as the window it is in never is.
+	pane()._press_takes_keyboard = false;
+	_view = std::make_unique<presentation_view>(s, pane());
+
+	// A window of its own on another screen, which the application places at that monitor's bounds, holding the pane
+	// over all of it.
+	auto style = view_frame::presentation_style();
+	style.presentation = true;
+	style.container = true;
+	_window = owner.create_frame(*this, style);
+}
+
+other_screen::~other_screen()
+{
+	// The window goes first, while what it holds still answers it, and the gesture on the view before the view.
+	if (_window) _window->destroy();
+	_window.reset();
+	pane().reset_controller();
+}
+
+void other_screen::on_window_layout(render::measure_context& /*mc*/, const sizei extent, const bool is_minimized)
+{
+	if (is_minimized) return;
+	_pane->bounds = recti(extent);
+	_pane->is_visible(true);
 }
 
 // Case-insensitive exact match for a switch name.
@@ -628,13 +675,13 @@ bool command_line_t::can_forward_file() const
 	       !agent.wanted() && profile_folder.empty() && collection_folder.empty();
 }
 
-void view_frame::update_status(const std::string_view title, const std::string_view text, const int padding)
+void view_frame::update_status(const std::string_view title, const std::string_view text, const int spacing)
 {
-	if (_status_title != title || _status_text != text || _status_padding != padding)
+	if (_status_title != title || _status_text != text || _status_padding != spacing)
 	{
 		_status_title = title;
 		_status_text = text;
-		_status_padding = padding;
+		_status_padding = spacing;
 		_state.invalidate_view(view_invalid::view_redraw);
 	}
 }
@@ -663,30 +710,30 @@ void view_frame::draw_status(render::draw_context& dc) const
 
 		const auto extent = sizei(std::max(title_extent.cx, text_extent.cx),
 		                          title_extent.cy + text_extent.cy + text_spacing);
-		const auto bounds = center_rect(extent, _view_bounds);
+		const auto shown = center_rect(extent, _view_bounds);
 
-		auto title_bounds = bounds;
+		auto title_bounds = shown;
 		title_bounds.bottom = title_bounds.top + title_extent.cy;
-		auto text_bounds = bounds;
+		auto text_bounds = shown;
 		text_bounds.top = text_bounds.bottom - text_extent.cy;
 
-		dc.draw_rect(bounds.inflate(_status_padding), bg_color);
+		dc.draw_rect(shown.inflate(_status_padding), bg_color);
 		dc.draw_text(_status_title, title_bounds, title_font, render::text_style::multiline_center, text_color, {});
 		dc.draw_text(_status_text, text_bounds, text_font, render::text_style::multiline_center, text_color, {});
 	}
 }
 
-shell_file_operation_ui::shell_file_operation_ui(view_frame& view, ui::frame_ptr main_frame) :
-	_view(view), _main_frame(std::move(main_frame))
+shell_file_operation_ui::shell_file_operation_ui(view_frame& view, ui::frame& main_frame) :
+	_view(view), _main_frame(main_frame)
 {
 	_view.update_status(tt.processing_files, {}, 20);
 	_view.redraw_now();
-	_main_frame->enable(false);
+	_main_frame.enable(false);
 }
 
 shell_file_operation_ui::~shell_file_operation_ui()
 {
-	_main_frame->enable(true);
+	_main_frame.enable(true);
 	_view.clear_status();
 }
 
@@ -697,6 +744,13 @@ static int clamp_pane_width(const int width, const int available, const int min_
 	return std::clamp(width, lo, std::max(lo, available - min_pane));
 }
 
+static int clamp_strip_height(const int height, const int available, const int min_strip, const int min_view)
+{
+	const auto lo = std::min(min_strip, available / 3);
+	const auto hi = std::max(lo, std::min(core::mul_div(available, 3, 5), available - min_view));
+	return std::clamp(height, lo, hi);
+}
+
 // The strip between a view and its panel: dragged, it shares the width between them, and the width the
 // panel took is kept for the view. Internal to this file: the Items view has a splitter_controller of its own,
 // and two classes of one name in two files are one class to the linker, which keeps one vtable for both.
@@ -704,66 +758,125 @@ namespace
 {
 	class panel_splitter_controller final : public view_controller
 	{
-		std::shared_ptr<view_frame> _view;
+		view_frame& _view;
 
 	public:
-		explicit panel_splitter_controller(const std::shared_ptr<view_frame>& view) :
-			view_controller(view, view->_splitter.bounds), _view(view)
+		explicit panel_splitter_controller(view_frame& view) : view_controller(view, view._splitter.bounds), _view(view)
 		{
 		}
 
-		~panel_splitter_controller() override
+	private:
+		void released() noexcept override
 		{
-			_view->_splitter.tracking = false;
-			_view->frame()->invalidate(_view->_splitter.bounds);
+			_view._splitter.tracking = false;
+			_view.frame().invalidate(_view._splitter.bounds);
 		}
 
+	public:
 		platform::cursor cursor() const override { return platform::cursor::left_right; }
 
 		void draw(render::draw_context& dc) override
 		{
-			const auto& s = _view->_splitter;
+			const auto& s = _view._splitter;
 			draw_splitter_handle(dc, s.bounds, s.width, true, s.tracking);
 		}
 
-		void on_pointer_down(const platform::pointer_event& e) override
+		bool on_event(const ui::controller_event& event) override
 		{
-			if (e.button != platform::pointer_button::left) return;
-			_view->_splitter.tracking = true;
-			_view->drag_splitter(e.loc);
+			return ui::dispatch(event,
+			                    [this](const ui::pointer_down_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				_view._splitter.tracking = true;
+				_view.drag_splitter(e.loc);
+			},
+			                    [this](const ui::pointer_move_event& e)
+			{
+				if (_view._splitter.tracking) _view.drag_splitter(e.loc);
+			}, [this](const ui::pointer_up_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				if (!_view._splitter.tracking) return;
+
+				_view.drag_splitter(e.loc);
+				_view._splitter.tracking = false;
+				_view.frame().invalidate(_view._splitter.bounds);
+				_view.invalidate_view(view_invalid::options_save);
+			});
+		}
+	};
+
+	class strip_splitter_controller final : public view_controller
+	{
+		view_frame& _view;
+
+	public:
+		explicit strip_splitter_controller(view_frame& view) :
+			view_controller(view, view._strip_splitter.bounds), _view(view)
+		{
 		}
 
-		void on_pointer_move(const platform::pointer_event& e) override
+	private:
+		void released() noexcept override
 		{
-			if (_view->_splitter.tracking) _view->drag_splitter(e.loc);
+			_view._strip_splitter.tracking = false;
+			_view.frame().invalidate(_view._strip_splitter.bounds);
 		}
 
-		void on_pointer_up(const platform::pointer_event& e) override
-		{
-			if (e.button != platform::pointer_button::left) return;
-			if (!_view->_splitter.tracking) return;
+	public:
+		platform::cursor cursor() const override { return platform::cursor::up_down; }
 
-			_view->drag_splitter(e.loc);
-			_view->_splitter.tracking = false;
-			_view->frame()->invalidate(_view->_splitter.bounds);
-			_view->invalidate_view(view_invalid::options_save);
+		void draw(render::draw_context& dc) override
+		{
+			const auto& s = _view._strip_splitter;
+			draw_splitter_handle(dc, s.bounds, s.width, true, s.tracking, true);
+		}
+
+		bool on_event(const ui::controller_event& event) override
+		{
+			return ui::dispatch(event,
+			                    [this](const ui::pointer_down_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				_view._strip_splitter.tracking = true;
+				_view.drag_strip_splitter(e.loc);
+			},
+			                    [this](const ui::pointer_move_event& e)
+			{
+				if (_view._strip_splitter.tracking) _view.drag_strip_splitter(e.loc);
+			}, [this](const ui::pointer_up_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				if (!_view._strip_splitter.tracking) return;
+
+				_view.drag_strip_splitter(e.loc);
+				_view._strip_splitter.tracking = false;
+				_view.frame().invalidate(_view._strip_splitter.bounds);
+				_view.invalidate_view(view_invalid::options_save);
+			});
 		}
 	};
 }
 
-void view_frame::panel(view_controls_host_ptr panel, const bool fills)
-{
-	if (_panel == panel && _panel_fills == fills) return;
+view_frame::~view_frame() = default;
 
-	_panel = std::move(panel);
+ui::frame& view_frame::owner()
+{
+	return _app.window();
+}
+
+void view_frame::panel_changed(const bool fills)
+{
+	reset_controller();
 	_panel_fills = fills;
-	if (_panel) _panel->_frame = frame();
 	_splitter.tracking = false;
+	_strip_splitter.tracking = false;
 }
 
 bool view_frame::in_panel(const pointi loc) const
 {
-	return _panel && _panel->_bounds.contains(loc);
+	const auto* const p = panel();
+	return p && p->_bounds.contains(loc);
 }
 
 void view_frame::drag_splitter(const pointi loc)
@@ -781,8 +894,25 @@ void view_frame::drag_splitter(const pointi loc)
 		// Direct pointer input, so lay out and repaint inside this message. Deferring to idle would
 		// paint the strip at its new position while the panes are still at the old one. The setting
 		// is written once the drag ends rather than on every move.
-		frame()->layout();
-		frame()->redraw_now();
+		frame().layout();
+		frame().redraw_now();
+	}
+}
+
+void view_frame::drag_strip_splitter(const pointi loc)
+{
+	const auto& s = _strip_splitter;
+	const auto available = std::max(0, _extent.cy - s.width);
+	if (available <= 0) return;
+
+	const auto strip_height = clamp_strip_height(_extent.cy - loc.y - s.width / 2, available, s.min_pane, s.min_other);
+	const auto pos = std::max(1, core::mul_div(strip_height, settings_t::view_splitter_max, available));
+
+	if (setting.strip_splitter_pos != pos)
+	{
+		setting.strip_splitter_pos = pos;
+		frame().layout();
+		frame().redraw_now();
 	}
 }
 
@@ -794,7 +924,8 @@ void view_frame::on_window_layout(render::measure_context& mc, const sizei exten
 	_extent = extent;
 
 	const auto scale_factor = mc.scale_factor;
-	const auto has_panel = _panel != nullptr;
+	auto* const panel = this->panel();
+	const auto has_panel = panel != nullptr;
 	const auto fills = has_panel && _panel_fills;
 	const auto splitter_width = has_panel && !fills ? core::mul_div(mc.scroll_width, 3, 5) : 0;
 	const auto min_pane = core::round(200 * scale_factor);
@@ -808,19 +939,38 @@ void view_frame::on_window_layout(render::measure_context& mc, const sizei exten
 	const auto preferred = stored > 0 ? core::mul_div(available, stored, settings_t::view_splitter_max) : default_width;
 	const auto panel_width = fills ? extent.cx : has_panel ? clamp_pane_width(preferred, available, min_pane) : 0;
 	const auto content_right = std::max(0, extent.cx - panel_width - splitter_width);
-	const auto strip_height = _strip_wanted ? std::min(core::round(150 * scale_factor), extent.cy / 3) : 0;
+	const auto has_strip = _strip_wanted && content_right > 0;
+	const auto strip_splitter_height = has_strip ? core::mul_div(mc.scroll_width, 3, 5) : 0;
+	const auto available_y = std::max(0, extent.cy - strip_splitter_height);
+	const auto min_strip = core::round(96 * scale_factor);
+	const auto min_view_y = core::round(160 * scale_factor);
+	const auto default_strip = std::min(core::round(150 * scale_factor), available_y / 3);
+	const auto preferred_strip = setting.strip_splitter_pos > 0 ? core::mul_div(available_y, setting.strip_splitter_pos,
+	                                                                            settings_t::view_splitter_max)
+	                                                            : default_strip;
+	const auto strip_height = has_strip ? clamp_strip_height(preferred_strip, available_y, min_strip, min_view_y) : 0;
+	const auto view_bottom = std::max(0, extent.cy - strip_height - (strip_height > 0 ? strip_splitter_height : 0));
 
-	_view_bounds = recti(0, 0, content_right, extent.cy - strip_height);
-	_strip->bounds = recti(0, extent.cy - strip_height, content_right, extent.cy);
-	_strip->is_visible(strip_height > 0 && content_right > 0);
+	_view_bounds = recti(0, 0, content_right, view_bottom);
+	_strip_splitter.bounds = strip_height > 0 && strip_splitter_height > 0
+	                             ? recti(0, view_bottom, content_right, view_bottom + strip_splitter_height)
+	                             : recti{};
+	_strip_splitter.width = strip_splitter_height;
+	_strip_splitter.min_pane = min_strip;
+	_strip_splitter.min_other = min_view_y;
+	if (_strip)
+	{
+		_strip->bounds = recti(0, extent.cy - strip_height, content_right, extent.cy);
+		_strip->is_visible(strip_height > 0 && content_right > 0);
+	}
 	_splitter.bounds = splitter_width > 0 ? recti(content_right, 0, content_right + splitter_width, extent.cy)
 	                                      : recti{};
 	_splitter.width = splitter_width;
 	_splitter.min_pane = min_pane;
 
-	_view->layout(mc, _view_bounds.extent());
-	if (_panel) _panel->layout_panel(mc, recti(content_right + splitter_width, 0, extent.cx, extent.cy));
-	if (resized && _state.view_mode() == view_type::faces && _active_controller)
+	view().layout(mc, _view_bounds.extent());
+	if (panel) panel->layout_panel(mc, recti(content_right + splitter_width, 0, extent.cx, extent.cy));
+	if (resized && _state.view_mode() == view_type::faces && active_controller())
 		_state.invalidate_view(view_invalid::controller | view_invalid::tooltip);
 }
 
@@ -833,10 +983,10 @@ void view_frame::on_window_paint(render::draw_context& dc)
 	if (!_view_bounds.is_empty())
 	{
 		render::scoped_clip clip(dc, _view_bounds);
-		_view->render(dc, _active_controller);
+		view().render(dc, active_controller());
 	}
 
-	if (_panel) _panel->render_panel(dc);
+	if (const auto* const panel = this->panel()) panel->render_panel(dc);
 
 	if (!_splitter.bounds.is_empty())
 	{
@@ -844,15 +994,25 @@ void view_frame::on_window_paint(render::draw_context& dc)
 		dc.draw_rect(_splitter.bounds, core::color(ui::style::colors.dialog_background, dc.colors.alpha));
 	}
 
-	if (_active_controller)
+	if (!_strip_splitter.bounds.is_empty())
 	{
-		_active_controller->draw(dc);
+		dc.draw_rect(_strip_splitter.bounds, core::color(ui::style::colors.dialog_background, dc.colors.alpha));
+		if (!_strip_splitter.tracking &&
+		    (!active_controller() || active_controller()->bounds() != _strip_splitter.bounds))
+		{
+			draw_splitter_handle(dc, _strip_splitter.bounds, _strip_splitter.width, false, false, true);
+		}
+	}
+
+	if (auto* const c = active_controller())
+	{
+		c->draw(dc);
 	}
 
 	draw_keyboard_focus(dc);
 	draw_status(dc);
 
-	if (setting.show_debug_info && _active_controller)
+	if (setting.show_debug_info && active_controller())
 	{
 		const auto c = core::color(1.0f, 0.0f, 0.0f, 1.0f);
 		const auto pad = core::round(2 * dc.scale_factor);
@@ -860,20 +1020,57 @@ void view_frame::on_window_paint(render::draw_context& dc)
 	}
 }
 
-void view_frame::visit_elements(const std::function<void(const view_element_ptr&, pointi)>& visit)
+namespace
 {
-	visit(_strip, {});
-	if (_panel) _panel->visit_elements(visit);
+	struct drawn_element
+	{
+		view_element* element = nullptr;
+		// Where the element's own coordinates are drawn in the frame.
+		pointi offset;
+	};
+
+	drawn_element find_drawn(view_element& e, const pointi offset, const ui::element_id id)
+	{
+		if (e.id() == id) return {&e, offset};
+		drawn_element found;
+		const auto below = offset + e.children_offset();
+		e.visit_children([&](view_element& child)
+		{
+			if (!found.element) found = find_drawn(child, below, id);
+		});
+		return found;
+	}
+}
+
+// The view draws its own content and works it through the gestures it hands the frame, so none of that content is
+// served as a window serves its tree - nothing in it takes the pointer or the keyboard of itself, the selection panel's
+// document among it - but the element the gesture under the pointer acts on is offered, for as long as the view shows
+// it: the gesture stays while it is there, and goes once it is not.
+void view_frame::visit_elements(core::function_ref<void(view_element&, pointi)> visit)
+{
+	if (_strip) visit(*_strip, {});
+	if (auto* const panel = this->panel()) panel->visit_elements(visit);
+	if (_gesture_target == 0) return;
+
+	drawn_element target;
+	view().visit_elements([&](view_element& root, const pointi offset)
+	{
+		if (!target.element) target = find_drawn(root, offset, _gesture_target);
+	});
+	if (target.element) visit(*target.element, target.offset);
 }
 
 std::vector<keyboard_region> view_frame::keyboard_regions() const
 {
-	auto regions = _view->keyboard_regions();
+	auto regions = view().keyboard_regions();
 
-	if (_panel && !_panel->_bounds.is_empty())
+	if (auto* const panel = this->panel(); panel && !panel->_bounds.is_empty())
 	{
-		const auto panel = _panel;
-		regions.push_back({keyboard_area::panel, panel->_controls, panel->elements_offset(), panel->_bounds,
+		std::vector<view_element*> roots;
+		roots.reserve(panel->_controls.size());
+		for (const auto& c : panel->_controls)
+			if (c) roots.push_back(c.get());
+		regions.push_back({keyboard_area::panel, std::move(roots), panel->elements_offset(), panel->_bounds,
 		                   [panel](const recti r) { panel->scroll_into_view(r.offset(-panel->elements_offset())); }});
 	}
 
@@ -901,9 +1098,9 @@ std::optional<keyboard_part> view_frame::focused_part()
 	if (_keyboard.area == keyboard_area::view) return {};
 
 	const auto parts = keyboard_parts(_keyboard.area);
-	const auto element = _keyboard.element.lock();
+	const auto element = _keyboard.element;
 	const auto found = std::ranges::find_if(parts, [&](const keyboard_part& part)
-	{ return part.element == element && part.index == _keyboard.index; });
+	{ return part.element->id() == element && part.index == _keyboard.index; });
 
 	if (found != parts.end())
 	{
@@ -925,7 +1122,7 @@ std::optional<keyboard_part> view_frame::focused_part()
 		return std::abs(at.x - was.x) + std::abs(at.y - was.y);
 	});
 
-	_keyboard.element = nearest->element;
+	_keyboard.element = nearest->element->id();
 	_keyboard.index = nearest->index;
 	_keyboard.bounds = nearest->bounds;
 	return *nearest;
@@ -937,7 +1134,7 @@ void view_frame::keyboard_to(const keyboard_area area, const keyboard_part* part
 
 	if (part && area != keyboard_area::view)
 	{
-		_keyboard = {area, part->element, part->index, part->bounds, false};
+		_keyboard = {area, part->element->id(), part->index, part->bounds, false};
 		if (const auto region = keyboard_region_of(area); region && region->reveal) region->reveal(part->bounds);
 	}
 	else
@@ -945,17 +1142,17 @@ void view_frame::keyboard_to(const keyboard_area area, const keyboard_part* part
 		_keyboard = {};
 	}
 
-	frame()->invalidate();
+	frame().invalidate();
 
 	// The view's own content has just taken the keyboard, or let it go to a part.
 	if (was_on_view != (_keyboard.area == keyboard_area::view))
 	{
-		const auto f = frame();
-		focus_changed(f->has_focus(), f->focused_control());
+		const auto& f = frame();
+		focus_changed(f.has_focus(), f.focused_control());
 	}
 }
 
-bool view_frame::keyboard_part_key_down(const char32_t key, const platform::key_state keys)
+bool view_frame::keyboard_part_key_down(const platform::key key, const platform::key_state keys)
 {
 	if (_keyboard.area == keyboard_area::view || keys.alt) return false;
 
@@ -967,20 +1164,20 @@ bool view_frame::keyboard_part_key_down(const char32_t key, const platform::key_
 		return false;
 	}
 
-	if (key == platform::keys::ESCAPE && _keyboard.area != keyboard_area::panel)
+	if (key == platform::key::escape && _keyboard.area != keyboard_area::panel)
 	{
 		keyboard_to(keyboard_area::view, nullptr);
 		return true;
 	}
 
-	if (key == platform::keys::RETURN || key == platform::keys::SPACE)
+	if (key == platform::key::enter || key == platform::key::space)
 	{
 		_keyboard.pressed = true;
-		press_keyboard_part(shared_from_this(), *part);
+		press_keyboard_part(*this, *part);
 		return true;
 	}
 
-	if (keys.control) return false;
+	if (keys.has_command_modifier()) return false;
 
 	// Each link of the panel is a stop of its own, as each of its controls is; elsewhere an area's parts are one.
 	auto group = keyboard_parts(_keyboard.area);
@@ -1001,8 +1198,8 @@ bool view_frame::keyboard_part_key_down(const char32_t key, const platform::key_
 // once the keyboard has moved there.
 void view_frame::draw_keyboard_focus(render::draw_context& dc)
 {
-	const auto f = frame();
-	if (!f->has_focus() || f->focused_control()) return;
+	const auto& f = frame();
+	if (!f.has_focus() || f.focused_control()) return;
 
 	if (const auto part = focused_part())
 	{
@@ -1012,9 +1209,9 @@ void view_frame::draw_keyboard_focus(render::draw_context& dc)
 	}
 	else if (_keyboard_cues && _keyboard.area == keyboard_area::view && !_view_bounds.is_empty())
 	{
-		const auto bounds = _view->keyboard_bounds();
+		const auto ring = view().keyboard_bounds();
 		const render::scoped_clip clip(dc, _view_bounds);
-		draw_keyboard_ring(dc, bounds.is_empty() ? _view_bounds : bounds, bounds.is_empty());
+		draw_keyboard_ring(dc, ring.is_empty() ? _view_bounds : ring, ring.is_empty());
 	}
 }
 
@@ -1023,48 +1220,53 @@ bool view_frame::on_wheel(const platform::wheel_event& e)
 {
 	const auto vertical = e.axis == platform::wheel_axis::vertical;
 	auto handled = false;
-	if (vertical && in_panel(e.loc)) handled = _panel->on_wheel(e);
+	if (vertical && in_panel(e.loc)) handled = panel()->on_wheel(e);
 	else if (in_view(e.loc))
 		handled = dispatch_wheel(e.loc, e.delta, e.keys, e.axis, vertical ? _wheel_vertical : _wheel_horizontal);
 	update_controller(e.loc);
 	return handled;
 }
 
-void view_frame::focus_changed(const bool has_focus, const ui::control_ptr& child)
+void view_frame::focus_changed(const bool has_focus, ui::control* const child)
 {
 	core::trace(std::format("render_window::focus {}", has_focus));
 	// A control that takes the keyboard takes it off any drawn part, as a press does.
 	if (has_focus && child) _keyboard = {};
-	_view->focus(has_focus && !child && _keyboard.area == keyboard_area::view);
-	if (child && _panel) _panel->focus_changed(has_focus, child);
+	view().focus(has_focus && !child && _keyboard.area == keyboard_area::view);
+	if (auto* const panel = this->panel(); child && panel) panel->focus_changed(has_focus, child);
 	if (focus_listener) focus_listener(has_focus, child);
-	frame()->invalidate();
+	frame().invalidate();
 }
 
 view_controller_ptr view_frame::controller_from_location(const pointi loc, hit_test_context& ctx)
 {
-	if (ctx.occluded(_splitter.bounds))
+	auto gesture = [&]() -> view_controller_ptr
 	{
-		return std::make_shared<panel_splitter_controller>(shared_from_this());
-	}
+		if (ctx.occluded(_splitter.bounds))
+		{
+			return std::make_unique<panel_splitter_controller>(*this);
+		}
 
-	if (in_panel(loc))
-	{
-		ctx.confine(_panel->_bounds);
-		return _panel->controller_from_location(loc, ctx);
-	}
+		if (ctx.occluded(_strip_splitter.bounds))
+		{
+			return std::make_unique<strip_splitter_controller>(*this);
+		}
 
-	if (!in_view(loc)) return nullptr;
-	ctx.confine(_view_bounds);
-	return _view->controller_from_location(shared_from_this(), loc, ctx);
-}
+		if (in_panel(loc))
+		{
+			auto* const panel = this->panel();
+			ctx.confine(panel->_bounds);
+			return panel->controller_from_location(loc, ctx);
+		}
 
-void bar_frame::init(const ui::frame_ptr& owner)
-{
-	ui::frame_style fs;
-	fs.colors = {ui::style::colors.toolbar_background, ui::style::colors.view_text,
-	             ui::style::colors.view_selected_background};
-	_frame = owner->create_frame(weak_from_this(), fs);
+		if (!in_view(loc)) return nullptr;
+		ctx.confine(_view_bounds);
+		return view().controller_from_location(*this, loc, ctx);
+	}();
+
+	// What it acts on is offered among the frame's elements while the view shows it (visit_elements).
+	_gesture_target = gesture ? gesture->target() : 0;
+	return gesture;
 }
 
 void bar_frame::on_window_layout(render::measure_context& mc, const sizei extent, const bool is_minimized)
@@ -1072,11 +1274,11 @@ void bar_frame::on_window_layout(render::measure_context& mc, const sizei extent
 	if (is_minimized) return;
 	_extent = extent;
 
-	std::vector<ui::control_ptr> shown;
+	std::vector<ui::control*> shown;
 	if (_kind == kind::title) _app.layout_title_bar(mc, extent, shown);
 	else _app.layout_status_bar(mc, extent, shown);
 	_controls = std::move(shown);
-	frame()->invalidate();
+	frame().invalidate();
 }
 
 void bar_frame::on_window_paint(render::draw_context& dc)
@@ -1084,20 +1286,21 @@ void bar_frame::on_window_paint(render::draw_context& dc)
 	if (_kind == kind::title) _app.paint_title_bar(dc);
 	else _app.draw_status_bar(dc);
 
-	for (const auto& c : _controls)
+	for (auto* const c : _controls)
 	{
-		if (!c->is_visible()) continue;
+		if (!c || !c->is_visible()) continue;
 		const auto foreground = dc.colors.foreground;
-		if (_kind == kind::status && c == _app._receipt_link) dc.colors.foreground = core::rgba(104, 183, 255);
+		if (_kind == kind::status && c->id() == _app._receipt_link) dc.colors.foreground = core::rgba(104, 183, 255);
 		c->render(dc, {});
 		dc.colors.foreground = foreground;
 	}
 }
 
-void bar_frame::visit_elements(const std::function<void(const view_element_ptr&, pointi)>& visit)
+void bar_frame::visit_elements(core::function_ref<void(view_element&, pointi)> visit)
 {
 	const auto controls = _controls;
-	for (const auto& c : controls) visit(c, {});
+	for (auto* const c : controls)
+		if (c) visit(*c, {});
 }
 
 // The title bar moves the window by any part of it that is neither the title nor a control.
@@ -1131,7 +1334,7 @@ void bar_frame::on_pointer_up(const platform::pointer_event& e)
 	if (std::exchange(_title_pressed, false)) _app.title_bar_click(e.loc);
 }
 
-void bar_frame::focus_changed(const bool has_focus, const ui::control_ptr& child)
+void bar_frame::focus_changed(const bool has_focus, ui::control* const child)
 {
 	_app.focus_changed(has_focus, child);
 }
@@ -1139,6 +1342,16 @@ void bar_frame::focus_changed(const bool has_focus, const ui::control_ptr& child
 void bar_frame::command_hover(const ui::command_ptr& c, const recti window_bounds)
 {
 	_app.command_hover(c, window_bounds);
+}
+
+bool bar_frame::on_event(const ui::frame_event& event)
+{
+	return ui::dispatch(event, [this](const ui::pointer_move_event& e) { on_pointer_move(e); },
+	                    [this](const ui::pointer_leave_event& e) { on_pointer_leave(e); },
+	                    [this](const ui::pointer_down_event& e) { on_pointer_down(e); },
+	                    [this](const ui::pointer_up_event& e) { on_pointer_up(e); },
+	                    [this](const ui::focus_changed_event& e) { focus_changed(e.has_focus, e.child); },
+	                    [this](const ui::command_hover_event& e) { command_hover(e.command, e.window_bounds); });
 }
 
 // The frame's own menu: the title and status bars offer it, and so does anywhere the view under the pointer
@@ -1172,45 +1385,44 @@ app_frame::app_frame() :
 { index.save_media_position(path, position); })),
 	_state(*this, *this, _item_index, _player), _edit_view_state(_state), _db(_state.item_index)
 {
-	_title_bar = std::make_shared<bar_frame>(*this, bar_frame::kind::title);
-	_view_frame = std::make_shared<view_frame>(_state);
-	_status_bar = std::make_shared<bar_frame>(*this, bar_frame::kind::status);
-	_title_region = std::make_shared<ui::frame_element>();
-	_body_region = std::make_shared<ui::frame_element>();
-	_status_region = std::make_shared<ui::frame_element>();
-	_regions = std::make_shared<ui::elements>(
-		std::vector<view_element_ptr>{_title_region, _body_region, _status_region});
-	_app_logo = std::make_shared<app_logo_element>(_state);
-	_selector_frame = std::make_shared<view_frame>(_state);
-	_view_sync = std::make_shared<sync_view>(_state, _view_frame);
-	_view_tags = std::make_shared<tags_view>(_state, _view_frame);
-	_view_tag_review = std::make_shared<tag_review_view>(_state, _view_frame);
-	_view_options = std::make_shared<options_view>(_state, _view_frame,
+	// The window's three panes, and the strip under the main view, a pane of the main view's frame, which owns it.
+	// Each shows the view the application names now: the views are made below, each with the pane it is drawn in.
+	_title_pane = std::make_unique<bar_pane>(bar_frame::style(), *this, bar_frame::kind::title);
+	_body_pane = std::make_unique<view_pane>(view_frame::view_style(), *this, _state,
+	                                         [this]() -> view_base& { return *_view; });
+	_status_pane = std::make_unique<bar_pane>(bar_frame::style(), *this, bar_frame::kind::status);
+	body()._strip = std::make_unique<view_pane>(view_frame::view_style(), *this, _state,
+	                                            [this]() -> view_base& { return *_view_selector; });
+	// A press on the strip picks an item and leaves the keyboard where it was.
+	strip()._press_takes_keyboard = false;
+	_app_logo = std::make_unique<app_logo_element>(_state);
+
+	auto& body = this->body();
+	_view_sync = std::make_unique<sync_view>(_state, body);
+	_view_tags = std::make_unique<tags_view>(_state, body);
+	_view_tag_review = std::make_unique<tag_review_view>(_state, body);
+	_view_options = std::make_unique<options_view>(_state, body,
 	                                               options_view_actions{[this](const std::string_view code)
-	{ select_language(code); }, [this] { index_maintenance_invoke(_state, _app_frame); }, [this] {
+	{ select_language(code); }, [this] { index_maintenance_invoke(_state, window()); }, [this] {
 		return std::static_pointer_cast<void>(std::make_shared<pause_media>(_state));
-	}, [this] { return ask_to_save_options(_app_frame); }});
-	_view_import = std::make_shared<import_view>(_state, _view_frame);
-	_view_locate = std::make_shared<locate_view>(_state, _view_frame);
-	_view_explore = std::make_shared<explore_view>(_state, _view_frame);
-	_view_faces = std::make_shared<faces_view>(_state, _view_frame);
-	_view_rename = std::make_shared<rename_view>(_state, _view_frame);
-	_view_batch = std::make_shared<batch_tool_view>(_state, _view_frame);
-	_view_items = std::make_shared<items_view>(_state, _view_frame);
-	_view_selector = std::make_shared<selector_view>(_state, _selector_frame,
+	}, [this] { return ask_to_save_options(window()); }});
+	_view_import = std::make_unique<import_view>(_state, body);
+	_view_locate = std::make_unique<locate_view>(_state, body);
+	_view_explore = std::make_unique<explore_view>(_state, body);
+	_view_faces = std::make_unique<faces_view>(_state, body);
+	_view_rename = std::make_unique<rename_view>(_state, body);
+	_view_batch = std::make_unique<batch_tool_view>(_state, body);
+	_view_items = std::make_unique<items_view>(_state, body);
+	_view_selector = std::make_unique<selector_view>(_state, strip(),
 	                                                 [this](const df::item_element_ptr& item,
 	                                                        const platform::key_state keys)
 	{ select_from_selector(item, keys); });
-	_view_edit = std::make_shared<edit_view>(_state, _view_frame, _edit_view_state);
-	_view_movie = std::make_shared<movie_view>(_state, _view_frame, _movie_view_state);
-	_selector_frame->view(_view_selector);
-	_view_media = std::make_shared<media_view>(_state, _view_frame);
+	_view_edit = std::make_unique<edit_view>(_state, body, _edit_view_state);
+	_view_movie = std::make_unique<movie_view>(_state, body, _movie_view_state);
+	_view_media = std::make_unique<media_view>(_state, body);
 
-	// Both frames carry a view from construction. init() creates their windows before the first
-	// view_changed assigns one, and only some of view_frame's handlers test _view, so a paint or
-	// pointer message arriving in that window would otherwise dereference null. Items is what
-	// view_mode(view_type::items) selects moments later, and view_changed replaces it either way.
-	_view_frame->view(_view_items);
+	// The main frame shows a view from construction: Items, which view_mode(view_type::items) selects moments later.
+	_view = _view_items.get();
 }
 
 app_frame::~app_frame()
@@ -1223,6 +1435,12 @@ app_frame::~app_frame()
 	(void)_ui_queue.take_all();
 	_state.close();
 
+	// The views go before the panes they are drawn in, and a pane's gesture, or its panel's, can be on what a view
+	// made, so the panes let go of their gestures first.
+	body().reset_controller();
+	strip().reset_controller();
+	if (_other_screen) _other_screen->pane().reset_controller();
+
 	core::log(__FUNCTION__, "destruct");
 }
 
@@ -1231,10 +1449,10 @@ void app_frame::frame_tick()
 	core::assert_true(platform::is_ui_thread());
 	core::bump(render::ui_perf.frame_prepares);
 
-	const auto vf = _view_frame;
+	auto& vf = body();
 
 	// _view is only assigned by view_changed, which init() reaches after the frame exists.
-	if (!platform::is_closing() && vf && _view)
+	if (!platform::is_closing() && _view)
 	{
 		const auto time_now = core::now();
 		const auto display_frequency = platform::display_frequency();
@@ -1273,15 +1491,16 @@ void app_frame::frame_tick()
 			{
 				if (prepare_result == render_valid::invalid) core::bump(render::ui_perf.prepares_display_invalid);
 				invalidate_status();
-				vf->frame()->invalidate();
-				if (_other_screen_frame) _other_screen_frame->frame()->invalidate();
+				const auto dirty = is_animating || setting.show_debug_info ? recti{} : display->invalid_bounds();
+				vf.frame().invalidate(dirty);
+				if (_other_screen) _other_screen->pane().frame().invalidate();
 			}
 			else if (prepare_result == render_valid::present)
 			{
 				// Only what changed in place is shown again: the software renderer replays that region alone.
-				vf->frame()->redraw(display->present_bounds());
+				vf.frame().redraw(display->present_bounds());
 				// Another screen shows the same picture, all of it.
-				if (_other_screen_frame) _other_screen_frame->frame()->redraw();
+				if (_other_screen) _other_screen->pane().frame().redraw();
 			}
 
 			if (is_animating || display->is_playing_media() || display->is_running_c64())
@@ -1294,12 +1513,13 @@ void app_frame::frame_tick()
 
 		if (_app_logo && _show_bars && !_title_bounds.is_empty())
 		{
-			// Only the logo changed, so only the logo is invalidated - the title bar repaints that
-			// rectangle and nothing else does. Faded, it drifts on the idle timer's ticks, and only where
-			// animation is wanted and the window can be seen.
-			if (_app_logo->step_plasma(time_now, render::animations_enabled() && !vf->is_occluded()))
+			// Only the logo's texture changed, so redraw that rectangle in place without rebuilding the scene
+			// when the texture is already live; fall back to invalidate before the first paint.
+			if (_app_logo->step_plasma(time_now, render::animations_enabled() && !vf.is_occluded()))
 			{
-				_title_bar->frame()->invalidate(_app_logo->invalidate_bounds());
+				const auto logo_rect = _app_logo->invalidate_bounds();
+				if (_app_logo->can_redraw_plasma() && !logo_rect.is_empty()) title_bar().frame().redraw(logo_rect);
+				else title_bar().frame().invalidate(logo_rect);
 			}
 		}
 
@@ -1330,7 +1550,7 @@ void app_frame::frame_tick()
 			frame_delay = std::min(frame_delay, animation_delay_ms);
 		}
 
-		if (vf->is_occluded() && !(_other_screen_frame && !_other_screen_frame->is_occluded()))
+		if (vf.is_occluded() && !(_other_screen && !_other_screen->pane().is_occluded()))
 		{
 			frame_delay = 200;
 		}
@@ -1342,39 +1562,38 @@ void app_frame::frame_tick()
 
 void app_frame::invalidate_status() const
 {
-	if (setting.show_debug_info && _view_frame)
+	if (setting.show_debug_info)
 	{
-		_view_frame->frame()->invalidate();
+		body().frame().invalidate();
 	}
 }
 
 void app_frame::update_overlay()
 {
-	if (_view_frame)
 	{
 		const bool show_overlays = _state.should_show_overlays();
 
-		if (show_overlays != _view_frame->show_cursor())
+		if (show_overlays != body().show_cursor())
 		{
-			_view_frame->show_cursor(show_overlays);
+			body().show_cursor(show_overlays);
 			_view_media->overlay_alpha_target = show_overlays ? 1.0f : 0.0f;
 			const auto display = _state.display_state();
 			const auto overlay_target = show_overlays ? 1.0f : 0.0f;
 
-			ui::animate(this, [v = _view_media, fv = _view_frame, display, overlay_target]
+			ui::animate(this, [this, display, overlay_target]
 			{
 				// Gated and timed as animate_alpha is: under the CPU renderer the overlay takes its
 				// new state at once, and elsewhere the fade lasts as long at any refresh rate.
-				const auto approach = [&fv](float& value, const float target)
+				const auto approach = [this](float& value, const float target)
 				{
 					const auto dd = target - value;
 					if (fabs(dd) <= 0.001f) return false;
 					value = render::animations_enabled() ? value + dd * ui::animation_step() : target;
-					fv->invalidate_view(view_invalid::view_redraw);
+					body().invalidate_view(view_invalid::view_redraw);
 					return true;
 				};
 
-				auto invalidate = approach(v->overlay_alpha, v->overlay_alpha_target);
+				auto invalidate = approach(_view_media->overlay_alpha, _view_media->overlay_alpha_target);
 				if (display && approach(display->_zoom_overlay_alpha, overlay_target)) invalidate = true;
 				return invalidate;
 			});
@@ -1411,18 +1630,18 @@ void app_frame::tick()
 	{
 		const auto time_now = core::now();
 
-		_state.tick(_view_frame, time_now);
+		_state.tick(&body(), time_now);
 		_view_items->retry_visible_thumbnails(time_now);
 		_view_items->follow_first_read(time_now);
 		// The window can move to the screen the other one is on, and screens come and go: listed once for both.
 		const auto monitors = platform::monitors();
 		if (setting.show_other_screen) update_other_screen(monitors);
-		if (_other_screen_view) _other_screen_view->tick(time_now);
+		if (_other_screen) _other_screen->view().tick(time_now);
 		update_other_screen_side(monitors);
 		// The sidebar is embedded in the items view and shares its frame, so nothing else ticks it.
-		if (_view_items->sidebar_visible()) _view_items->sidebar()->tick();
-		_view_frame->tick();
-		_selector_frame->tick();
+		if (_view_items->sidebar_visible()) _view_items->sidebar().tick();
+		body().tick();
+		strip().tick();
 
 		if (_state.view_mode() == view_type::movie) _view_movie->tick();
 		if (_state.view_mode() == view_type::explore) _view_explore->tick_model();
@@ -1432,12 +1651,12 @@ void app_frame::tick()
 
 		if (repaint.status_bar && _show_bars)
 		{
-			_status_bar->frame()->invalidate();
+			status_bar().frame().invalidate();
 		}
 
-		if (repaint.view && _view_frame)
+		if (repaint.view)
 		{
-			_view_frame->frame()->invalidate();
+			body().frame().invalidate();
 		}
 
 		_search_color_lerp.target = _state.item_index.searching > 0 ? 255 : 0;
@@ -1461,7 +1680,7 @@ void app_frame::tick()
 		{
 			_last_texture_eviction_bounds = logical_bounds;
 			free_graphics_resources(true, true);
-			df::trim_thumbnail_blobs(_state.search_items().items(), logical_bounds, core::max_thumbnail_bytes);
+			df::trim_thumbnail_blobs(_state.search_items().items(), logical_bounds, df::max_thumbnail_bytes);
 		}
 
 		update_overlay();
@@ -1469,7 +1688,7 @@ void app_frame::tick()
 
 	if (_search_predictions_frame)
 	{
-		if (!_search_has_focus && _search_predictions_frame->frame()->is_visible())
+		if (!_search_has_focus && _search_predictions_frame->frame().is_visible())
 		{
 			hide_search_predictions();
 		}
@@ -1565,13 +1784,14 @@ std::string app_frame::start_recording(const screen_recording_request& request)
 	// pointer is over it: the frame is asked, on the UI thread, as each frame of the movie is captured. One that
 	// records the desktop asks it instead, and does not look at these.
 	auto launch = request;
-	const std::weak_ptr<ui::frame> window = _app_frame;
+	// By id: the recording can outlast the window.
+	const auto window = this->window().id();
 
 	if (!launch.client_origin)
 	{
 		launch.client_origin = [window]
 		{
-			const auto frame = window.lock();
+			const auto* const frame = ui::find_frame(window);
 			return frame ? frame->client_to_screen({}) : pointi{};
 		};
 	}
@@ -1580,7 +1800,7 @@ std::string app_frame::start_recording(const screen_recording_request& request)
 	{
 		launch.window_pointer = [window]() -> std::optional<pointi>
 		{
-			const auto frame = window.lock();
+			auto* const frame = ui::find_frame(window);
 			if (!frame) return {};
 			return frame->cursor_location();
 		};
@@ -1749,9 +1969,9 @@ void app_frame::search_complete(const df::search_t& search, const bool path_chan
 	_view->items_changed(path_changed);
 	_view_selector->items_changed(path_changed);
 
-	const auto& sidebar = _view_items->sidebar();
-	sidebar->update_current_search();
-	sidebar->invalidate();
+	auto& sidebar = _view_items->sidebar();
+	sidebar.update_current_search();
+	sidebar.invalidate();
 
 	// No group_layout here. view_state::append_items has just rebuilt the groups, re-selected and
 	// raised group_layout_complete in the same UI task, so asking for group_layout as well made the
@@ -1795,7 +2015,7 @@ int app_frame::status_bar_height(render::measure_context& mc, const int width)
 	const auto line_height = mc.text_line_height(render::font_face::dialog);
 	const auto height = ui::status_bar_height(mc, bars_toolbar_height(mc, _bars, _extent.cx));
 	_status_text_row_height = 0;
-	if (!_view || _view != _view_faces) return height;
+	if (!_view || _view != _view_faces.get()) return height;
 
 	// Leave the commands where they fit; on a narrow bar the text gets the full width below them.
 	const auto declared = _view->bars();
@@ -1839,38 +2059,42 @@ void app_frame::layout(render::measure_context& mc)
 	const auto body_bottom = _show_bars ? std::max(body_top, client.bottom - status_bar_height(mc, client.width()))
 	                                    : client.bottom;
 
-	_title_region->bounds = recti(client.left, client.top, client.right, body_top);
-	_body_region->bounds = recti(client.left, body_top, client.right, body_bottom);
-	_status_region->bounds = recti(client.left, body_bottom, client.right, client.bottom);
-	_title_region->is_visible(_show_bars);
-	_status_region->is_visible(_show_bars);
+	_title_pane->bounds = recti(client.left, client.top, client.right, body_top);
+	_body_pane->bounds = recti(client.left, body_top, client.right, body_bottom);
+	_status_pane->bounds = recti(client.left, body_bottom, client.right, client.bottom);
+	_title_pane->is_visible(_show_bars);
+	_body_pane->is_visible(true);
+	_status_pane->is_visible(_show_bars);
 
 	// A running task's panel and strip take no input: what the run works on stays what they showed when it began.
 	const auto task_running = _view->progress().active;
-	if (const auto& panel = _view_frame->_panel) panel->enable(!task_running);
+	if (auto* const panel = body().panel()) panel->enable(!task_running);
 	_view_selector->enable(!task_running);
-	_view_frame->_strip_wanted = selector_strip_for_view(_state.view_mode()) != selector_strip::none;
+	body()._strip_wanted = selector_strip_for_view(_state.view_mode()) != selector_strip::none;
 
 	// Placing a region lays it out only when its size changes, and what it shows may have changed anyway.
-	_title_bar->frame()->layout();
-	_view_frame->frame()->layout();
-	_status_bar->frame()->layout();
+	title_bar().frame().layout();
+	body().frame().layout();
+	status_bar().frame().layout();
 
-	if (_search_predictions_frame && _search_predictions_frame->frame()->is_visible())
+	if (_search_predictions_frame && _search_predictions_frame->frame().is_visible())
 	{
-		_search_predictions_frame->frame()->window_bounds(calc_search_popup_bounds(), true);
+		_search_predictions_frame->frame().window_bounds(calc_search_popup_bounds(), true);
 	}
 }
 
-void app_frame::visit_elements(const std::function<void(const view_element_ptr&, pointi)>& visit)
+// The window's tree is its three panes.
+void app_frame::visit_elements(core::function_ref<void(view_element&, pointi)> visit)
 {
-	visit(_regions, {});
+	visit(*_title_pane, {});
+	visit(*_body_pane, {});
+	visit(*_status_pane, {});
 }
 
 // The title bar, in its own coordinates: the logo and title at the left; the address box between the history
 // and folder buttons, centred in the window, where the view navigates; or the view's own commands, placed
 // before the title so a long title yields to Close; and the window's buttons at the right.
-void app_frame::layout_title_bar(render::measure_context& mc, const sizei extent, std::vector<ui::control_ptr>& shown)
+void app_frame::layout_title_bar(render::measure_context& mc, const sizei extent, std::vector<ui::control*>& shown)
 {
 	if (!_view || !_navigate1) return;
 
@@ -1893,47 +2117,48 @@ void app_frame::layout_title_bar(render::measure_context& mc, const sizei extent
 	// The address box and the toolbars round it are placed by the rules ImageWalker and Potato share; short of room the
 	// main menu keeps the destinations whose buttons no longer fit, and Back the history.
 	ui::title_bar_parts parts;
-	parts.leading = _navigate1;
-	parts.leading_compact = bar({commands::browse_back}).front().toolbar;
-	parts.trailing = _navigate2;
-	parts.trailing_compact = bar({commands::menu_main}).front().toolbar;
-	parts.caption = _navigate3;
+	parts.leading = _navigate1.get();
+	parts.leading_compact = bar({commands::browse_back}).front().toolbar.get();
+	parts.trailing = _navigate2.get();
+	parts.trailing_compact = bar({commands::menu_main}).front().toolbar.get();
+	parts.caption = _navigate3.get();
+	if (_app_frame) parts.native_insets = _app_frame->native_titlebar_insets();
 	const auto placed = ui::arrange_title_bar(mc, area, parts);
 
 	_app_logo->text(declared.navigation ? core::app_name() : _view->title());
-	const auto bar_left = area.left + mc.padding2;
-	const auto top_arrangement = arrange_bar(recti(bar_left, area.top, area.right - mc.padding2, area.bottom),
-	                                         top_slots, mc.padding1);
+	const auto bar_left = area.left + std::max(0, parts.native_insets.left) + mc.padding2;
+	const auto bar_right = area.right - std::max(0, parts.native_insets.right) - mc.padding2;
+	const auto top_arrangement = arrange_bar(recti(bar_left, area.top, bar_right, area.bottom), top_slots, mc.padding1);
 	const auto title_limit = declared.navigation ? placed.title.right : top_arrangement.remainder.right;
 	const auto title_extent = _app_logo->measure(mc, std::max(0, title_limit - bar_left));
 	const auto title_top = center_y(title_extent.cy);
 	_title_bounds = recti(bar_left, title_top, bar_left + title_extent.cx, title_top + title_extent.cy);
 	_app_logo->bounds = _title_bounds;
 
-	const auto place = [&mc, &shown](const ui::control_ptr& c, const recti bounds, const bool visible)
+	const auto place = [&mc, &shown](ui::control* const c, const recti bounds, const bool visible)
 	{
-		if (!visible) return;
+		if (!c || !visible) return;
 		c->is_visible(true);
 		c->layout(mc, bounds);
 		shown.emplace_back(c);
 	};
 
-	if (placed.leading) place(placed.leading, placed.leading_bounds, show_navigation);
-	place(_search_edit, placed.address, show_navigation && !placed.address.is_empty());
-	if (placed.trailing) place(placed.trailing, placed.trailing_bounds, show_navigation);
+	place(placed.leading.get(), placed.leading_bounds, show_navigation);
+	place(_search_edit.get(), placed.address, show_navigation && !placed.address.is_empty());
+	place(placed.trailing.get(), placed.trailing_bounds, show_navigation);
 
 	for (auto i = 0u; i < top_bar.size(); ++i)
 	{
 		if (top_bar[i].toolbar)
-			place(top_bar[i].toolbar, top_arrangement.slots[i], !top_arrangement.slots[i].is_empty());
+			place(top_bar[i].toolbar.get(), top_arrangement.slots[i], !top_arrangement.slots[i].is_empty());
 	}
 
 	// A task view's own bar carries its window buttons, beside its Close.
-	place(_navigate3, placed.caption, show_navigation);
+	place(_navigate3.get(), placed.caption, show_navigation && !placed.caption.is_empty());
 
 	// Focus left in a box the bar no longer shows would route every key somewhere the user cannot see,
 	// so the keyboard goes back to the view.
-	if (_search_has_focus && std::ranges::find(shown, _search_edit) == shown.end())
+	if (_search_has_focus && std::ranges::find(shown, _search_edit.get()) == shown.end())
 	{
 		queue_ui([this] { focus_view(); });
 	}
@@ -1944,7 +2169,7 @@ void app_frame::layout_title_bar(render::measure_context& mc, const sizei extent
 // view's status takes the room between them. The trailing controls are placed first, so a short bar gives up
 // the leading ones before them, and a run of the view's own commands short of room gives way from its leading
 // end into a More menu, so the command that ends it - a task's Run, Save or Render - stays.
-void app_frame::layout_status_bar(render::measure_context& mc, const sizei extent, std::vector<ui::control_ptr>& shown)
+void app_frame::layout_status_bar(render::measure_context& mc, const sizei extent, std::vector<ui::control*>& shown)
 {
 	if (!_view || !_filter_edit) return;
 
@@ -1967,7 +2192,7 @@ void app_frame::layout_status_bar(render::measure_context& mc, const sizei exten
 	const recti inner(mc.padding2, 0, extent.cx - mc.padding1 - mc.handle_cxy,
 	                  std::max(0, extent.cy - _status_text_row_height));
 	auto commands_area = inner;
-	if (_view == _view_faces && !bottom_slots.empty())
+	if (_view == _view_faces.get() && !bottom_slots.empty())
 	{
 		// In Faces, make room for the filter and slider before putting the rest of the commands into More.
 		auto controls_width = 0;
@@ -1985,10 +2210,10 @@ void app_frame::layout_status_bar(render::measure_context& mc, const sizei exten
 
 	// A run given less than its width shows the most of its last commands that fit after the More button, which
 	// lists the rest.
-	const auto fitted_run = [this, &mc, &extent](const frame_bar_part& part, recti& bounds)
+	const auto fitted_run = [this, &mc, &extent](const frame_bar_part& part, recti& bounds) -> ui::toolbar*
 	{
-		if (!part.toolbar || part.run.size() < 2) return part.toolbar;
-		if (bounds.width() >= part.toolbar->measure_toolbar(mc, extent.cx).cx) return part.toolbar;
+		if (!part.toolbar || part.run.size() < 2) return part.toolbar.get();
+		if (bounds.width() >= part.toolbar->measure_toolbar(mc, extent.cx).cx) return part.toolbar.get();
 
 		for (auto keep = part.run.size() - 1; keep > 0; --keep)
 		{
@@ -2003,10 +2228,10 @@ void app_frame::layout_status_bar(render::measure_context& mc, const sizei exten
 			}
 
 			bounds.left = std::max(bounds.left, bounds.right - width);
-			return trimmed;
+			return trimmed.get();
 		}
 
-		return part.toolbar;
+		return part.toolbar.get();
 	};
 
 	const auto place =
@@ -2017,10 +2242,10 @@ void app_frame::layout_status_bar(render::measure_context& mc, const sizei exten
 			auto bounds = a.slots[i];
 			if (bounds.is_empty()) continue;
 
-			ui::control_ptr c;
+			ui::control* c = nullptr;
 			if (b[i].toolbar)
 			{
-				c = trims ? fitted_run(b[i], bounds) : b[i].toolbar;
+				c = trims ? fitted_run(b[i], bounds) : b[i].toolbar.get();
 				if (!trims && b[i].toolbar->measure_toolbar(mc, extent.cx).cx > bounds.width())
 				{
 					// A clipped leading toolbar used to leave half an icon against the filter box.
@@ -2029,12 +2254,12 @@ void app_frame::layout_status_bar(render::measure_context& mc, const sizei exten
 					{
 						entries.resize(keep);
 						entries.emplace_back(commands::menu_bar_more);
-						const auto compact = bar(entries).front().toolbar;
+						auto* const compact = bar(entries).front().toolbar.get();
 						const auto width = compact->measure_toolbar(mc, extent.cx).cx;
 						if (width > bounds.width() && keep != 0) continue;
 						for (size_t k = keep; k < b[i].run.size(); ++k)
 							if (auto cmd = find_command(b[i].run[k]); cmd && cmd->visible) _bar_overflow.push_back(cmd);
-						if (width > bounds.width()) c.reset();
+						if (width > bounds.width()) c = nullptr;
 						else
 						{
 							c = compact;
@@ -2044,10 +2269,10 @@ void app_frame::layout_status_bar(render::measure_context& mc, const sizei exten
 					}
 				}
 			}
-			else if (b[i].control == bar_control::item_filter) c = _filter_edit;
-			else if (b[i].control == bar_control::item_size) c = _item_size;
-			else if (b[i].control == bar_control::face_filter) c = _face_filter_edit;
-			else if (b[i].control == bar_control::face_size) c = _face_size;
+			else if (b[i].control == bar_control::item_filter) c = _filter_edit.get();
+			else if (b[i].control == bar_control::item_size) c = _item_size.get();
+			else if (b[i].control == bar_control::face_filter) c = _face_filter_edit.get();
+			else if (b[i].control == bar_control::face_size) c = _face_size.get();
 			else _totals_bounds = bounds;
 
 			if (c)
@@ -2063,9 +2288,9 @@ void app_frame::layout_status_bar(render::measure_context& mc, const sizei exten
 	place(bottom_bar, bottom_arrangement, true);
 
 	_receipt_prefix_bounds = {};
-	_receipt_link.reset();
+	_receipt_link = 0;
 	_receipt_suffix_bounds = {};
-	if (_view == _view_faces && !_status_text_bounds.is_empty())
+	if (_view == _view_faces.get() && !_status_text_bounds.is_empty())
 	{
 		const auto dest = _view_faces->can_undo_placement() ? _view_faces->placement_destination() : std::string{};
 		const auto status = _view_faces->status();
@@ -2082,9 +2307,9 @@ void app_frame::layout_status_bar(render::measure_context& mc, const sizei exten
 			_receipt_suffix = at == line.npos ? "" : std::string(line.substr(at + dest.size()));
 			constexpr auto font = render::font_face::dialog;
 			constexpr auto style = render::text_style::single_line;
-			auto link = at != line.npos ? bar({commands::face_follow_placement}).front().toolbar : nullptr;
-			_receipt_link = link;
-			auto revert = undo != commands::none ? bar({undo}).front().toolbar : nullptr;
+			auto* const link = at != line.npos ? bar({commands::face_follow_placement}).front().toolbar.get() : nullptr;
+			_receipt_link = link ? link->id() : 0;
+			auto* const revert = undo != commands::none ? bar({undo}).front().toolbar.get() : nullptr;
 			const int undo_width = revert ? std::min(row.width(), revert->measure_toolbar(mc, extent.cx).cx) : 0;
 			const int link_width = link ? std::min((row.width() - undo_width) * 2 / 3,
 			                                       link->measure_toolbar(mc, extent.cx).cx)
@@ -2094,7 +2319,7 @@ void app_frame::layout_status_bar(render::measure_context& mc, const sizei exten
 			                                      mc.padding1);
 			_receipt_prefix_bounds = {row.left, row.top, row.left + prefix_width, row.bottom};
 			row.left += prefix_width;
-			const auto add_action = [&](const ui::toolbar_ptr& button, const int w)
+			const auto add_action = [&](ui::toolbar* const button, const int w)
 			{
 				if (!button || w <= 0) return;
 				button->is_visible(true);
@@ -2108,7 +2333,7 @@ void app_frame::layout_status_bar(render::measure_context& mc, const sizei exten
 		}
 	}
 
-	if (_focused_filter && std::ranges::find(shown, _focused_filter) == shown.end())
+	if (auto* const edit = focused_filter_edit(); edit && std::ranges::find(shown, edit) == shown.end())
 	{
 		queue_ui([this] { focus_view(); });
 	}
@@ -2122,7 +2347,7 @@ void app_frame::paint_title_bar(render::draw_context& dc)
 	}
 }
 
-void parse_more_folders(core::index_roots& result, const std::string_view more_folders, const platform::drives& drives)
+void parse_more_folders(df::index_roots& result, const std::string_view more_folders, const platform::drives& drives)
 {
 	core::hash_set<std::string, core::ihash, core::ieq> drive_label_includes;
 
@@ -2197,7 +2422,7 @@ void parse_more_folders(core::index_roots& result, const std::string_view more_f
 	}
 }
 
-void parse_more_folders(core::index_roots& result, const std::string_view more_folders)
+void parse_more_folders(df::index_roots& result, const std::string_view more_folders)
 {
 	parse_more_folders(result, more_folders, platform::scan_drives());
 }
@@ -2276,7 +2501,7 @@ void app_frame::complete_pending_events()
 				// a DPI change, so reuse the DPI-change reset here to drop the stale layouts. The
 				// sidebar/view relayout queued by the same options invalidation then rebuilds them
 				// at the new size.
-				_view_items->sidebar()->dpi_changed();
+				_view_items->sidebar().dpi_changed();
 				const view_element_event font_changed_event{view_element_event_type::dpi_changed, nullptr};
 				element_broadcast(font_changed_event);
 			}
@@ -2287,10 +2512,10 @@ void app_frame::complete_pending_events()
 				// also says it across the empty list.
 				if (_show_bars)
 				{
-					if (_view == _view_faces) _status_bar->frame()->layout();
-					_status_bar->frame()->invalidate();
+					if (_view == _view_faces.get()) status_bar().frame().layout();
+					status_bar().frame().invalidate();
 				}
-				_view_frame->frame()->invalidate();
+				body().frame().invalidate();
 
 				// The task view on screen reports under one key, so switching to a view that is not
 				// running ends what the previous one showed.
@@ -2312,8 +2537,8 @@ void app_frame::complete_pending_events()
 				invalidate_view(view_invalid::command_state);
 				save_options();
 
-				_view_frame->frame()->options_changed();
-				_selector_frame->frame()->options_changed();
+				body().frame().options_changed();
+				strip().frame().options_changed();
 				_view_edit->options_changed();
 				_view_movie->options_changed();
 				_navigate1->options_changed();
@@ -2337,7 +2562,7 @@ void app_frame::complete_pending_events()
 
 				if (_search_predictions_frame)
 				{
-					_search_predictions_frame->frame()->options_changed();
+					_search_predictions_frame->frame().options_changed();
 				}
 			}
 
@@ -2377,10 +2602,10 @@ void app_frame::complete_pending_events()
 
 				// The strip marks the selection on its scroll bar, an item scrolled out of its sight included, so it
 				// is drawn again whichever view changed the selection.
-				if (selection_changed) _selector_frame->frame()->invalidate();
+				if (selection_changed) strip().frame().invalidate();
 
 				// Tags reviewing a tag across the collection, or an undo, has a target of its own.
-				if (selection_changed && _state.view_mode() == view_type::tags && _view == _view_tags)
+				if (selection_changed && _state.view_mode() == view_type::tags && _view == _view_tags.get())
 				{
 					_view_tags->refresh();
 					view_changed(view_type::tags);
@@ -2407,9 +2632,9 @@ void app_frame::complete_pending_events()
 
 			if (pop_invalid_flag(_invalids, view_invalid::sidebar))
 			{
-				const auto& sidebar = _view_items->sidebar();
-				sidebar->populate();
-				sidebar->layout();
+				auto& sidebar = _view_items->sidebar();
+				sidebar.populate();
+				sidebar.layout();
 				_view_explore->collection_changed();
 				auto search = _state.search();
 				// Finding an area can take items away from what is listed - one searched without - and so waits for
@@ -2418,26 +2643,26 @@ void app_frame::complete_pending_events()
 				    (view_gives_way() || view_state::finding_areas_only_adds(_state.search())))
 				{
 					_state.history.replace_current_search(_state.search(), search);
-					_state.open(_view_frame, search, {});
+					_state.open(&body(), search, {});
 				}
 			}
 
 			if (pop_invalid_flag(_invalids, view_invalid::sidebar_file_types_and_dates))
 			{
-				const auto& sidebar = _view_items->sidebar();
-				sidebar->populate_file_types_and_dates();
-				sidebar->layout();
+				auto& sidebar = _view_items->sidebar();
+				sidebar.populate_file_types_and_dates();
+				sidebar.layout();
 				_view_explore->collection_changed();
 			}
 
 			if (pop_invalid_flag(_invalids, view_invalid::sidebar_drives))
 			{
-				_view_items->sidebar()->populate_drives();
+				_view_items->sidebar().populate_drives();
 			}
 
 			if (pop_invalid_flag(_invalids, view_invalid::sidebar_counts))
 			{
-				_view_items->sidebar()->queue_update_predictions();
+				_view_items->sidebar().queue_update_predictions();
 			}
 
 			if (pop_invalid_flag(_invalids, view_invalid::index_summary))
@@ -2461,7 +2686,7 @@ void app_frame::complete_pending_events()
 			if (pop_invalid_flag(_invalids, view_invalid::faces))
 			{
 				_view_faces->faces_changed();
-				_view_items->sidebar()->faces_changed();
+				_view_items->sidebar().faces_changed();
 
 				// docs/design.md#system-states-and-consistency: what person:, face: and @face list, and the sidebar's
 				// counts of people, follow each grouping face search publishes - once a minute while it scans, and
@@ -2481,7 +2706,7 @@ void app_frame::complete_pending_events()
 			if (pop_invalid_flag(_invalids, view_invalid::media_elements))
 			{
 				_view->update_media_elements();
-				if (_other_screen_view) _other_screen_view->update_media_elements();
+				if (_other_screen) _other_screen->view().update_media_elements();
 				invalidate_view(view_invalid::view_layout | view_invalid::view_redraw | view_invalid::controller);
 			}
 
@@ -2543,13 +2768,11 @@ void app_frame::complete_pending_events()
 
 			if (pop_invalid_flag(_invalids, view_invalid::view_layout))
 			{
-				if (_view_frame)
-				{
-					_view_frame->layout();
-					_selector_frame->layout();
-				}
+				body().layout();
+				strip().layout();
 
-				if (_other_screen_frame) _other_screen_frame->layout();
+				// Rebuilt content needs layout even when the containing window and its pane did not resize.
+				if (_other_screen) _other_screen->pane().frame().layout();
 
 				// Every change of thumbnail size relays the view out, whichever control made it.
 				update_item_size_slider();
@@ -2574,19 +2797,25 @@ void app_frame::complete_pending_events()
 
 			if (pop_invalid_flag(_invalids, view_invalid::view_redraw))
 			{
-				_view_frame->frame()->invalidate();
-				if (_other_screen_frame) _other_screen_frame->frame()->invalidate();
+				const auto whole_redraw = _view_redraw_whole.exchange(false, std::memory_order_acquire);
+				const auto scrubber_redraw = pop_invalid_flag(_invalids, view_invalid::scrubber);
+				const auto d = _state.display_state();
+				const auto dirty = !whole_redraw && scrubber_redraw && !setting.show_debug_info && d && !d->is_multi()
+				                       ? d->_scrubber_bounds
+				                       : recti{};
+				body().frame().invalidate(dirty);
+				if (_other_screen) _other_screen->pane().frame().invalidate();
 			}
 
 			if (pop_invalid_flag(_invalids, view_invalid::controller))
 			{
 				// needs to be last to allow layout
-				_view_frame->invalidate_controller();
+				body().invalidate_controller();
 
 				// The strip scrolls and rebuilds independently, so its controller goes stale on the same
 				// events; without this a click after a scroll still targets the item that was under the
 				// pointer before it.
-				_selector_frame->invalidate_controller();
+				strip().invalidate_controller();
 			}
 
 			if (pop_invalid_flag(_invalids, view_invalid::tooltip))
@@ -2649,16 +2878,16 @@ void app_frame::report_safe_start()
 {
 	// On the next turn, so the idle pass that detected it finishes first.
 	queue_ui([this]
-	{ make_dlg(_app_frame)->show_message(icon_index::error, tt.safe_start_title, tt.safe_start_message); });
+	{ make_dlg(window())->show_message(icon_index::error, tt.safe_start_title, tt.safe_start_message); });
 }
 
-bool control_takes_key(const ui::control& c, const char32_t key, const platform::key_state keys)
+bool control_takes_key(const ui::control& c, const platform::key key, const platform::key_state keys)
 {
-	if (c.traits.typing || keys.control || keys.alt) return false;
-	if (key == platform::keys::RETURN) return c.traits.push_button || dynamic_cast<const ui::toolbar*>(&c) != nullptr;
-	return key == platform::keys::SPACE || key == platform::keys::LEFT || key == platform::keys::RIGHT ||
-	       key == platform::keys::UP || key == platform::keys::DOWN || key == platform::keys::HOME ||
-	       key == platform::keys::END || key == platform::keys::PRIOR || key == platform::keys::NEXT;
+	if (c.traits.typing || keys.has_command_modifier() || keys.alt) return false;
+	if (key == platform::key::enter) return c.traits.push_button || c.traits.kind == ui::control_kind::toolbar;
+	return key == platform::key::space || key == platform::key::left || key == platform::key::right ||
+	       key == platform::key::up || key == platform::key::down || key == platform::key::home ||
+	       key == platform::key::end || key == platform::key::page_up || key == platform::key::page_down;
 }
 
 commands app_frame::close_shortcut_target() const
@@ -2670,321 +2899,290 @@ commands app_frame::close_shortcut_target() const
 	return commands::exit;
 }
 
-bool app_frame::key_down(const char32_t key, const platform::key_state keys)
+bool app_frame::handle_search_key_down(const platform::key key, const platform::key_state keys)
+{
+	if (key == platform::key::enter)
+	{
+		search_enter();
+		return true;
+	}
+	if (key == platform::key::escape)
+	{
+		cancel_search_edit();
+		return true;
+	}
+	if (key == platform::key::up || key == platform::key::down)
+	{
+		if (_search_predictions_frame)
+			_search_predictions_frame->step_selection(key == platform::key::up ? -1 : 1);
+		return true;
+	}
+	// Tab takes a completion the arrows have previewed into the draft; with none previewed it moves on, as
+	// from any field, rather than putting whichever completion the list starts on into the box.
+	if (key == platform::key::tab && !keys.primary() && !keys.shift && _search_session.is_previewing() &&
+	    search_accept_selected())
+		return true;
+	return false;
+}
+
+bool app_frame::handle_zoom_pan_key_down(const platform::key key, const platform::key_state keys)
+{
+	const auto display = _state.display_state();
+	if (!_view_has_focus || !display || !display->is_zoom_mode() || keys.has_command_modifier() || keys.shift)
+		return false;
+
+	constexpr double arrow_step = 48.0;
+	switch (key)
+	{
+	case platform::key::left: display->pan_zoom_by({-arrow_step, 0.0}); return true;
+	case platform::key::right: display->pan_zoom_by({arrow_step, 0.0}); return true;
+	case platform::key::up: display->pan_zoom_by({0.0, -arrow_step}); return true;
+	case platform::key::down: display->pan_zoom_by({0.0, arrow_step}); return true;
+	case platform::key::page_up: _state.select_next_media(&body(), false); return true;
+	case platform::key::page_down: _state.select_next_media(&body(), true); return true;
+	case platform::key::home: display->pan_zoom_to_horizontal_edge(false); return true;
+	case platform::key::end: display->pan_zoom_to_horizontal_edge(true); return true;
+	default: return false;
+	}
+}
+
+bool app_frame::handle_items_navigation_key_down(const platform::key key, const platform::key_state keys)
+{
+	if (key == platform::key::space && body().key_down_controller(key, keys)) return true;
+	if (handle_zoom_pan_key_down(key, keys)) return true;
+
+	switch (key)
+	{
+	case platform::key::browser_back: _state.browse_back(&body()); return true;
+	case platform::key::browser_forward: _state.browse_forward(&body()); return true;
+	case platform::key::browser_refresh: reload(); return true;
+	case platform::key::browser_home: invoke(commands::view_fullscreen); return true;
+	case platform::key::browser_stop:
+	case platform::key::media_stop:
+		if (const auto current_display = _state.display_state(); current_display && current_display->is_playing_media())
+			_state.pause();
+		return true;
+	case platform::key::media_play_pause: _state.play(&body()); return true;
+	case platform::key::media_prev_track: _state.select_next(&body(), false, keys.primary(), keys.shift); return true;
+	case platform::key::media_next_track: _state.select_next(&body(), true, keys.primary(), keys.shift); return true;
+	case platform::key::enter:
+		if (!keys.primary() && !keys.shift && _state.enter(&body())) return true;
+		break;
+	default: break;
+	}
+
+	if (!_view_has_focus || keys.alt) return false;
+
+	// In Items the keys move through the items as through any list: alone they select what they
+	// reach, Shift extends from the anchor and Ctrl with Shift adds the run, Ctrl alone moves the
+	// focus, and Ctrl+Space puts the focused item in the selection or takes it out. The media view,
+	// which shows no list, steps through the items with Ctrl putting each one reached in or out.
+	const auto in_items = _state.view_mode() == view_type::items;
+	const auto focus_only = in_items && keys.primary() && !keys.shift;
+
+	if (key == platform::key::left)
+	{
+		if (focus_only) _state.focus_next(false);
+		else _state.select_next(&body(), false, keys.primary(), keys.shift);
+		return true;
+	}
+	if (key == platform::key::right)
+	{
+		if (focus_only) _state.focus_next(true);
+		else _state.select_next(&body(), true, keys.primary(), keys.shift);
+		return true;
+	}
+	if (key == platform::key::home)
+	{
+		if (focus_only) _state.focus_end(false);
+		else _state.select_end(&body(), false, keys.primary(), keys.shift);
+		return true;
+	}
+	if (key == platform::key::end)
+	{
+		if (focus_only) _state.focus_end(true);
+		else _state.select_end(&body(), true, keys.primary(), keys.shift);
+		return true;
+	}
+
+	if (!in_items) return false;
+	if (key == platform::key::space && keys.primary() && !keys.shift)
+	{
+		_state.toggle_focus(&body());
+		return true;
+	}
+	if (key == platform::key::up)
+	{
+		_state.stop_slideshow();
+		_view_items->line_up(keys.primary(), keys.shift);
+		_state.make_visible(_state.focus_item());
+		return true;
+	}
+	if (key == platform::key::down)
+	{
+		_state.stop_slideshow();
+		_view_items->line_down(keys.primary(), keys.shift);
+		_state.make_visible(_state.focus_item());
+		return true;
+	}
+	return false;
+}
+
+bool app_frame::handle_zoom_scale_key_down(const platform::key key, const platform::key_state keys)
+{
+	const auto normalized_key = platform::normalize_numpad(key);
+	const auto display = _state.display_state();
+	// As for the bars: a task view opened over a zoomed photo keeps its own shortcuts.
+	const auto zoom_mode = _state.is_items_or_media_view() && display && display->is_zoom_mode();
+
+	if (zoom_mode && !keys.has_command_modifier())
+	{
+		if (!keys.shift && normalized_key == platform::key::d0)
+		{
+			display->toggle_zoom_fit();
+			return true;
+		}
+		if (normalized_key == platform::key::equal)
+		{
+			display->adjust_zoom_scale(1);
+			return true;
+		}
+		if (!keys.shift && normalized_key == platform::key::minus)
+		{
+			display->adjust_zoom_scale(-1);
+			return true;
+		}
+	}
+
+	// A zoomed picture keeps the keys but for those of its own commands and the grades.
+	const auto may_run = [this, zoom_mode](const ui::command& c)
+	{
+		if (!zoom_mode) return true;
+		const auto id = command_from_name(c.id);
+		return id && runs_in_zoom_mode(*id);
+	};
+
+	if (_command_set.key(key, keys, may_run)) return true;
+	return zoom_mode;
+}
+
+bool app_frame::key_down(const platform::key key, const platform::key_state keys)
 {
 	// Ctrl is itself a key press, so this is where the modifier that arms drawing a region first
 	// becomes known - and the pointer may not move again before the user acts on it.
-	_view_frame->sync_modifier_cursor();
+	body().sync_modifier_cursor();
 
-	if (!ui::is_command_active())
+	if (ui::is_command_active()) return false;
+
+	// The filter box is an edit, so it reaches here first only for the keys an edit hands up; the
+	// rest it handles itself.
+	if (_focused_filter != filter_box::none && filter_key_down(key, keys)) return true;
+	if (_search_has_focus && handle_search_key_down(key, keys)) return true;
+
+	// Apps and Shift+F10 open the menu a right-click on what has the keyboard opens.
+	if ((key == platform::key::menu || (key == platform::key::f10 && keys.shift)) && !keys.has_command_modifier())
 	{
-		// The filter box is an edit, so it reaches here first only for the keys an edit hands up; the
-		// rest it handles itself.
-		if (_focused_filter && filter_key_down(key, keys)) return true;
-
-		// Step the prediction list without committing. The address bar is drawn by the items view,
-		// so the arrow and tab keys have to be claimed before the view sees them as text input.
-		const auto step_predictions = [this](const int delta)
-		{
-			if (_search_predictions_frame)
-			{
-				_search_predictions_frame->step_selection(delta);
-			}
-
-			return true;
-		};
-
-		if (_search_has_focus)
-		{
-			if (key == platform::keys::RETURN)
-			{
-				search_enter();
-				return true;
-			}
-			if (key == platform::keys::ESCAPE)
-			{
-				cancel_search_edit();
-				return true;
-			}
-			if (key == platform::keys::UP) return step_predictions(-1);
-			if (key == platform::keys::DOWN) return step_predictions(1);
-			// Tab takes a completion the arrows have previewed into the draft; with none previewed it moves on, as
-			// from any field, rather than putting whichever completion the list starts on into the box.
-			if (key == platform::keys::TAB && !keys.control && !keys.shift && _search_session.is_previewing() &&
-			    search_accept_selected())
-				return true;
-		}
-
-		// Apps and Shift+F10 open the menu a right-click on what has the keyboard opens.
-		if ((key == platform::keys::APPS || (key == platform::keys::F10 && keys.shift)) && !keys.control && !keys.alt)
-		{
-			open_keyboard_menu();
-			return true;
-		}
-
-		if (const auto control = keyboard_control())
-		{
-			if (control_takes_key(*control, key, keys)) return false;
-
-			// Escape takes the keyboard back to the view from the title and status bars. In a task's panel it keeps
-			// its meaning for the task.
-			if (key == platform::keys::ESCAPE && !keys.alt && !_view_controls_have_focus)
-			{
-				focus_view();
-				return true;
-			}
-		}
-
-		// The drawn part the keyboard is on, or the strip, has its keys before the view does.
-		if (_view_frame->frame()->has_focus() && _view_frame->keyboard_part_key_down(key, keys)) return true;
-
-		if (_selector_frame->frame()->has_focus())
-		{
-			if (key == platform::keys::ESCAPE && !keys.alt)
-			{
-				focus_view();
-				return true;
-			}
-
-			if (_view_selector->key_down(key, keys)) return true;
-		}
-
-		// Enter submits the task view the user is in, so a task can be completed without leaving the
-		// keyboard. Routed through the run command so a run the toolbar refuses stays refused, and
-		// so a single-line entry field does not just beep.
-		if (key == platform::keys::RETURN && !keys.control && !keys.shift && !keys.alt)
-		{
-			const auto run_command = task_view_run_command();
-
-			if (run_command != commands::none)
-			{
-				const auto found = _commands.find(run_command);
-				if (found != _commands.end() && found->second->enable)
-				{
-					invoke(run_command);
-				}
-
-				return true;
-			}
-		}
-
-		// Text being edited in the view has every key, but for a Tab it does not use, which moves on as it does from
-		// any field.
-		const auto close_shortcut = key == close_view_shortcut().key && keys.control && !keys.shift && !keys.alt;
-		if (!close_shortcut && _view_has_focus && _view->focus_mode() == ui::focus_mode::text_edit)
-		{
-			const auto taken = _view->key_down(key, keys);
-			if (taken || key != platform::keys::TAB) return taken;
-		}
-
-		// A running Commodore 64 has the keyboard while the view does: the arrows and Space are its joystick,
-		// and Escape leaves it before Escape's other meanings are reached.
-		if (_view_has_focus && _state.c64_key_down(key, keys)) return true;
-
-		if (close_shortcut && _state.is_items_or_media_view())
-		{
-			const auto target = close_shortcut_target();
-			if (target == commands::none) _state.escape(_view_frame);
-			else if (target == commands::exit && _mcp)
-				core::log("key_down", _mcp->command_refusal(agent_command_of(*this, target)));
-			else invoke(target);
-			return true;
-		}
-
-		// Tab moves the keyboard on round the window, through every frame of it, and Shift+Tab back.
-		if (key == platform::keys::TAB && !keys.control && !keys.alt)
-		{
-			move_keyboard(!keys.shift);
-			return true;
-		}
-
-		if (key == platform::keys::ESCAPE)
-		{
-			if (_selector_frame->escape_controller()) return true;
-			if (_view_frame->escape_controller()) return true;
-
-			// view_state::escape owns the unwind ladder (slideshow, zoom, full screen, ...)
-			// so there is one order rather than two competing ones.
-			if (_view->escape()) return true;
-
-			const auto view_mode = _state.view_mode();
-			if (view_mode != view_type::items && view_mode != view_type::media)
-			{
-				_view->exit();
-				return true;
-			}
-
-			if (_state.escape(_view_frame)) return true;
-		}
-
-		if (_view_has_focus && _view->key_down(key, keys)) return true;
-
-		if (!_view_controls_have_focus && _state.is_items_or_media_view())
-		{
-			if (key == platform::keys::SPACE && _view_frame->key_down_controller(key, keys)) return true;
-
-			const auto display = _state.display_state();
-			if (_view_has_focus && display && display->is_zoom_mode() && !keys.control && !keys.shift && !keys.alt)
-			{
-				constexpr double arrow_step = 48.0;
-				if (key == platform::keys::LEFT) display->pan_zoom_by({-arrow_step, 0.0});
-				else if (key == platform::keys::RIGHT) display->pan_zoom_by({arrow_step, 0.0});
-				else if (key == platform::keys::UP) display->pan_zoom_by({0.0, -arrow_step});
-				else if (key == platform::keys::DOWN) display->pan_zoom_by({0.0, arrow_step});
-				else if (key == platform::keys::PRIOR) _state.select_next_media(_view_frame, false);
-				else if (key == platform::keys::NEXT) _state.select_next_media(_view_frame, true);
-				else if (key == platform::keys::HOME) display->pan_zoom_to_horizontal_edge(false);
-				else if (key == platform::keys::END) display->pan_zoom_to_horizontal_edge(true);
-				else goto no_zoom_pan_key;
-				return true;
-			}
-
-		no_zoom_pan_key:
-			if (key == platform::keys::BROWSER_BACK)
-			{
-				_state.browse_back(_view_frame);
-				return true;
-			}
-			if (key == platform::keys::BROWSER_FORWARD)
-			{
-				_state.browse_forward(_view_frame);
-				return true;
-			}
-			if (key == platform::keys::BROWSER_REFRESH)
-			{
-				reload();
-				return true;
-			}
-			if (key == platform::keys::BROWSER_HOME)
-			{
-				invoke(commands::view_fullscreen);
-				return true;
-			}
-			if (key == platform::keys::BROWSER_STOP || key == platform::keys::MEDIA_STOP)
-			{
-				const auto current_display = _state.display_state();
-				if (current_display && current_display->is_playing_media()) _state.pause();
-				return true;
-			}
-			if (key == platform::keys::MEDIA_PLAY_PAUSE)
-			{
-				_state.play(_view_frame);
-				return true;
-			}
-			if (key == platform::keys::MEDIA_PREV_TRACK)
-			{
-				_state.select_next(_view_frame, false, keys.control, keys.shift);
-				return true;
-			}
-			if (key == platform::keys::MEDIA_NEXT_TRACK)
-			{
-				_state.select_next(_view_frame, true, keys.control, keys.shift);
-				return true;
-			}
-			if (key == platform::keys::RETURN && !keys.control && !keys.shift)
-			{
-				if (_state.enter(_view_frame)) return true;
-			}
-
-			if (_view_has_focus)
-			{
-				if (!keys.alt)
-				{
-					// In Items the keys move through the items as through any list: alone they select what they
-					// reach, Shift extends from the anchor and Ctrl with Shift adds the run, Ctrl alone moves the
-					// focus, and Ctrl+Space puts the focused item in the selection or takes it out. The media view,
-					// which shows no list, steps through the items with Ctrl putting each one reached in or out.
-					const auto in_items = _state.view_mode() == view_type::items;
-					const auto focus_only = in_items && keys.control && !keys.shift;
-
-					if (key == platform::keys::LEFT)
-					{
-						if (focus_only) _state.focus_next(false);
-						else _state.select_next(_view_frame, false, keys.control, keys.shift);
-						return true;
-					}
-					if (key == platform::keys::RIGHT)
-					{
-						if (focus_only) _state.focus_next(true);
-						else _state.select_next(_view_frame, true, keys.control, keys.shift);
-						return true;
-					}
-					if (key == platform::keys::HOME)
-					{
-						if (focus_only) _state.focus_end(false);
-						else _state.select_end(_view_frame, false, keys.control, keys.shift);
-						return true;
-					}
-					if (key == platform::keys::END)
-					{
-						if (focus_only) _state.focus_end(true);
-						else _state.select_end(_view_frame, true, keys.control, keys.shift);
-						return true;
-					}
-
-					if (in_items)
-					{
-						if (key == platform::keys::SPACE && keys.control && !keys.shift)
-						{
-							_state.toggle_focus(_view_frame);
-							return true;
-						}
-						if (key == platform::keys::UP)
-						{
-							_state.stop_slideshow();
-							_view_items->line_up(keys.control, keys.shift);
-							_state.make_visible(_state.focus_item());
-							return true;
-						}
-						if (key == platform::keys::DOWN)
-						{
-							_state.stop_slideshow();
-							_view_items->line_down(keys.control, keys.shift);
-							_state.make_visible(_state.focus_item());
-							return true;
-						}
-					}
-				}
-			}
-		}
-
-		const auto normalized_key = platform::keys::normalize_numpad(key);
-		const auto display = _state.display_state();
-		// As for the bars: a task view opened over a zoomed photo keeps its own shortcuts.
-		const auto zoom_mode = _state.is_items_or_media_view() && display && display->is_zoom_mode();
-
-		if (zoom_mode && !keys.control && !keys.alt)
-		{
-			if (!keys.shift && normalized_key == '0')
-			{
-				display->toggle_zoom_fit();
-				return true;
-			}
-			if (normalized_key == platform::keys::OEM_PLUS)
-			{
-				display->adjust_zoom_scale(1);
-				return true;
-			}
-			if (!keys.shift && normalized_key == platform::keys::OEM_MINUS)
-			{
-				display->adjust_zoom_scale(-1);
-				return true;
-			}
-		}
-
-		// A zoomed picture keeps the keys but for those of its own commands and the grades.
-		const auto may_run = [this, zoom_mode](const ui::command& c)
-		{
-			if (!zoom_mode) return true;
-			const auto id = command_from_name(c.id);
-			return id && runs_in_zoom_mode(*id);
-		};
-
-		if (_command_set.key(key, keys, may_run)) return true;
-		if (zoom_mode) return true;
+		open_keyboard_menu();
+		return true;
 	}
 
-	return false;
+	if (const auto control = keyboard_control())
+	{
+		if (control_takes_key(*control, key, keys)) return false;
+
+		// Escape takes the keyboard back to the view from the title and status bars. In a task's panel it keeps
+		// its meaning for the task.
+		if (key == platform::key::escape && !keys.alt && !_view_controls_have_focus)
+		{
+			focus_view();
+			return true;
+		}
+	}
+
+	// The drawn part the keyboard is on, or the strip, has its keys before the view does.
+	if (body().frame().has_focus() && body().keyboard_part_key_down(key, keys)) return true;
+
+	if (strip().frame().has_focus())
+	{
+		if (key == platform::key::escape && !keys.alt)
+		{
+			focus_view();
+			return true;
+		}
+		if (_view_selector->key_down(key, keys)) return true;
+	}
+
+	// Enter submits the task view the user is in, so a task can be completed without leaving the
+	// keyboard. Routed through the run command so a run the toolbar refuses stays refused, and
+	// so a single-line entry field does not just beep.
+	if (key == platform::key::enter && !keys.has_command_modifier() && !keys.shift)
+	{
+		const auto run_command = task_view_run_command();
+		if (run_command != commands::none)
+		{
+			const auto found = _commands.find(run_command);
+			if (found != _commands.end() && found->second->enable) invoke(run_command);
+			return true;
+		}
+	}
+
+	// Text being edited in the view has every key, but for a Tab it does not use, which moves on as it does from
+	// any field.
+	const auto close_shortcut = key == close_view_shortcut().key && keys.primary() && !keys.shift && !keys.alt;
+	if (!close_shortcut && _view_has_focus && _view->focus_mode() == ui::focus_mode::text_edit)
+	{
+		const auto taken = _view->key_down(key, keys);
+		if (taken || key != platform::key::tab) return taken;
+	}
+
+	// A running Commodore 64 has the keyboard while the view does: the arrows and Space are its joystick,
+	// and Escape leaves it before Escape's other meanings are reached.
+	if (_view_has_focus && _state.c64_key_down(key, keys)) return true;
+
+	if (close_shortcut && _state.is_items_or_media_view())
+	{
+		const auto target = close_shortcut_target();
+		if (target == commands::none) _state.escape(&body());
+		else if (target == commands::exit && _mcp)
+			core::log("key_down", _mcp->command_refusal(agent_command_of(*this, target)));
+		else invoke(target);
+		return true;
+	}
+
+	// Tab moves the keyboard on round the window, through every frame of it, and Shift+Tab back.
+	if (key == platform::key::tab && !keys.has_command_modifier())
+	{
+		move_keyboard(!keys.shift);
+		return true;
+	}
+
+	if (key == platform::key::escape)
+	{
+		if (strip().escape_controller()) return true;
+		if (body().escape_controller()) return true;
+		if (_view->escape()) return true;
+
+		const auto view_mode = _state.view_mode();
+		if (view_mode != view_type::items && view_mode != view_type::media)
+		{
+			_view->exit();
+			return true;
+		}
+		if (_state.escape(&body())) return true;
+	}
+
+	if (_view_has_focus && _view->key_down(key, keys)) return true;
+	// Clicking a button or checkbox on a task view's panel leaves focus on the panel; still let
+	// Ctrl+Z reach the view's own undo (e.g. Video Edit or Movie) when no text field took it.
+	if (!_view_has_focus && _view_controls_have_focus && key == platform::key::z && keys.primary() && !keys.alt &&
+	    !keys.shift && (_state.view_mode() == view_type::edit || _state.view_mode() == view_type::movie) &&
+	    _view->key_down(key, keys))
+		return true;
+
+	if (!_view_controls_have_focus && _state.is_items_or_media_view() && handle_items_navigation_key_down(key, keys))
+		return true;
+
+	return handle_zoom_scale_key_down(key, keys);
 }
 
 bool app_frame::text_input(const std::string_view text)
@@ -2994,7 +3192,7 @@ bool app_frame::text_input(const std::string_view text)
 
 ui::focus_mode app_frame::focus_mode() const
 {
-	if (_search_has_focus || _focused_filter) return ui::focus_mode::text_edit;
+	if (_search_has_focus || _focused_filter != filter_box::none) return ui::focus_mode::text_edit;
 	if (_view_has_focus && _view) return _view->focus_mode();
 	return ui::focus_mode::none;
 }
@@ -3009,12 +3207,12 @@ void app_frame::toggle_full_screen()
 		{
 			// Media view needs something to show. Remember what full screen had to pick so it is
 			// not left behind afterwards as a target the user never chose.
-			_state.select_next(_view_frame, true, false, false);
+			_state.select_next(&body(), true, false, false);
 			_full_screen_auto_selected = _state.focus_item();
 		}
 
 		_state.view_mode(view_type::media);
-		_view_frame->tick();
+		body().tick();
 	}
 	else
 	{
@@ -3028,7 +3226,7 @@ void app_frame::toggle_full_screen()
 
 			if (was_media && selected.size() == 1 && selected.items().front() == _full_screen_auto_selected)
 			{
-				_state.select_nothing(_view_frame);
+				_state.select_nothing(&body());
 			}
 
 			_full_screen_auto_selected.reset();
@@ -3041,7 +3239,7 @@ void app_frame::toggle_full_screen()
 	}
 
 	// Full screen swaps to the media view and hides both bars, so release text focus first.
-	if (_search_has_focus || _focused_filter)
+	if (_search_has_focus || _focused_filter != filter_box::none)
 	{
 		focus_view();
 	}
@@ -3065,15 +3263,15 @@ void app_frame::open_default_folder()
 
 	if (!command_line.selection.is_empty())
 	{
-		success = _state.open_external_file(_view_frame, command_line.selection);
+		success = _state.open_external_file(&body(), command_line.selection);
 	}
 	else if (!command_line.folder_path.is_empty())
 	{
 		// An empty entry is not "no selection": append_items reads a non-empty set as an explicit
 		// list of paths to select, so a folder-only command line must pass an empty set.
-		core::unique_paths selection;
+		df::unique_paths selection;
 		if (!command_line.selection.is_empty()) selection.emplace(command_line.selection);
-		success = _state.open(_view_frame, df::search_t().add_selector(command_line.folder_path), selection);
+		success = _state.open(&body(), df::search_t().add_selector(command_line.folder_path), selection);
 	}
 
 	if (!success)
@@ -3087,12 +3285,12 @@ void app_frame::open_default_folder()
 				if (search.has_related())
 				{
 					// Opening related needs loading of related fields
-					_state.open(_view_frame, search.related().path);
+					_state.open(&body(), search.related().path);
 					success = true;
 				}
 				else
 				{
-					success = _state.open(_view_frame, search, {});
+					success = _state.open(&body(), search, {});
 				}
 			}
 		}
@@ -3100,7 +3298,7 @@ void app_frame::open_default_folder()
 
 	if (!success)
 	{
-		_state.open(_view_frame,
+		_state.open(&body(),
 		            df::search_t().add_selector(core::item_selector(known_path(platform::known_folder::pictures))), {});
 	}
 }
@@ -3117,7 +3315,7 @@ void app_frame::element_broadcast(const view_element_event& event)
 	_view_edit->broadcast_event(event);
 	_view_movie->broadcast_event(event);
 	_view_media->broadcast_event(event);
-	if (_other_screen_view) _other_screen_view->broadcast_event(event);
+	if (_other_screen) _other_screen->view().broadcast_event(event);
 	_view_rename->broadcast_event(event);
 	_view_sync->broadcast_event(event);
 	_view_import->broadcast_event(event);
@@ -3128,23 +3326,22 @@ void app_frame::element_broadcast(const view_element_event& event)
 	_view_faces->broadcast_event(event);
 }
 
-void app_frame::focus_changed(const bool has_focus, const ui::control_ptr& child)
+void app_frame::focus_changed(const bool has_focus, ui::control* const child)
 {
 	core::trace(std::format("app_frame::focus {}", has_focus));
 
-	if (child == _search_edit)
+	if (child == _search_edit.get())
 	{
 		focus_search(has_focus);
 	}
-	else if (child && (child == _filter_edit || child == _face_filter_edit))
+	else if (child && (child == _filter_edit.get() || child == _face_filter_edit.get()))
 	{
 		focus_filter(child, has_focus);
 	}
 
 	// The view frame holds the keyboard for the view, for a drawn part around it and for its panel's controls alike.
-	const auto panel_focus = _view_frame->frame()->focused_control();
-	_view_has_focus = _view_frame->frame()->has_focus() && !panel_focus &&
-	                  _view_frame->_keyboard.area == keyboard_area::view;
+	const auto panel_focus = body().frame().focused_control();
+	_view_has_focus = body().frame().has_focus() && !panel_focus && body()._keyboard.area == keyboard_area::view;
 	_view_controls_have_focus = panel_focus != nullptr;
 
 	invalidate_view(view_invalid::view_redraw | view_invalid::command_state);
@@ -3206,19 +3403,19 @@ void app_frame::select_from_selector(const df::item_element_ptr& item, const pla
 		{
 			// The range is measured across the strip, so Shift can never reach an item the strip
 			// filtered out and add it to what the task will write.
-			_state.select(_selector_frame, _view_selector->selection_range(item), keys.control);
+			_state.select(&strip(), _view_selector->selection_range(item), keys.primary());
 		}
 		else
 		{
 			_view_selector->selection_anchor(item);
 
-			if (keys.control && item->is_selected())
+			if (keys.primary() && item->is_selected())
 			{
-				_state.unselect(_selector_frame, item);
+				_state.unselect(&strip(), item);
 			}
 			else
 			{
-				_state.select(_selector_frame, item, keys.control, false, false);
+				_state.select(&strip(), item, keys.primary(), false, false);
 			}
 		}
 		break;
@@ -3285,13 +3482,13 @@ void app_frame::view_changed(const view_type m)
 	{
 	case selector_strip::edit:
 		_view_selector->filter(can_edit_in_edit_view);
-		_view_selector->activate(_selector_frame->extent());
+		_view_selector->activate(strip().extent());
 		break;
 
 	case selector_strip::metadata:
 		if (m == view_type::locate) _view_selector->filter(locate_offers);
 		else _view_selector->filter(can_edit_metadata_of);
-		_view_selector->activate(_selector_frame->extent());
+		_view_selector->activate(strip().extent());
 		break;
 
 	case selector_strip::none:
@@ -3302,74 +3499,47 @@ void app_frame::view_changed(const view_type m)
 		break;
 	}
 
-	auto v = _view;
-	view_controls_host_ptr vc;
+	// The view to show, and the panel of its controls, which the view owns and makes again here: a panel is also made
+	// again without the view changing - a new selection in Tags or Batch, or a language change. The gesture under the
+	// pointer can be on the panel being made again, so it goes first.
+	auto* const old_panel = body().panel();
+	view_controls_host* new_panel = nullptr;
+	const auto with_panel = [this, &new_panel](auto& view) -> view_base*
+	{
+		body().reset_controller();
+		new_panel = &view.controls(body().frame());
+		return &view;
+	};
+
+	auto* v = _view;
 
 	switch (m)
 	{
-	case view_type::items: v = _view_items; break;
-	case view_type::media: v = _view_media; break;
-	case view_type::edit:
-		v = _view_edit;
-		vc = _view_edit->controls(_view_frame->frame());
-		break;
-	case view_type::movie:
-		v = _view_movie;
-		vc = _view_movie->controls(_view_frame->frame());
-		break;
-	case view_type::rename:
-		v = _view_rename;
-		vc = _view_rename->controls(_view_frame->frame());
-		break;
-	case view_type::batch:
-		v = _view_batch;
-		vc = _view_batch->controls(_view_frame->frame());
-		break;
-	case view_type::import:
-		v = _view_import;
-		vc = _view_import->controls(_view_frame->frame());
-		break;
-	case view_type::sync:
-		v = _view_sync;
-		vc = _view_sync->controls(_view_frame->frame());
-		break;
-	case view_type::locate:
-		v = _view_locate;
-		vc = _view_locate->controls(_view_frame->frame());
-		break;
+	case view_type::items: v = _view_items.get(); break;
+	case view_type::media: v = _view_media.get(); break;
+	case view_type::edit: v = with_panel(*_view_edit); break;
+	case view_type::movie: v = with_panel(*_view_movie); break;
+	case view_type::rename: v = with_panel(*_view_rename); break;
+	case view_type::batch: v = with_panel(*_view_batch); break;
+	case view_type::import: v = with_panel(*_view_import); break;
+	case view_type::sync: v = with_panel(*_view_sync); break;
+	case view_type::locate: v = with_panel(*_view_locate); break;
 	case view_type::tags:
 		// Tags reviewing a tag across the collection, or an undo, shows that review in place of the selection's.
-		if (_view_tag_review->is_open())
-		{
-			v = _view_tag_review;
-			vc = _view_tag_review->controls(_view_frame->frame());
-		}
-		else
-		{
-			v = _view_tags;
-			vc = _view_tags->controls(_view_frame->frame());
-		}
+		v = _view_tag_review->is_open() ? with_panel(*_view_tag_review) : with_panel(*_view_tags);
 		break;
-	case view_type::explore: v = _view_explore; break;
-	case view_type::faces:
-		v = _view_faces;
-		vc = _view_faces->controls(_view_frame->frame());
-		break;
-	case view_type::options:
-		v = _view_options;
-		vc = _view_options->controls(_view_frame->frame());
-		break;
+	case view_type::explore: v = _view_explore.get(); break;
+	case view_type::faces: v = with_panel(*_view_faces); break;
+	case view_type::options: v = with_panel(*_view_options); break;
 	default: break;
 	}
 
-	if (vc != _view_frame->_panel)
+	if (new_panel || old_panel)
 	{
-		// The panel is drawn in the view's frame, which the app layout lays out again with it. Asked for
-		// here rather than with the view change below, because a panel is also rebuilt without the view
-		// changing: a new selection in Tags or Batch, or a language change. A part of the panel it replaces
-		// can have the keyboard no longer.
-		if (_view_frame->_keyboard.area == keyboard_area::panel) _view_frame->keyboard_to(keyboard_area::view, nullptr);
-		_view_frame->panel(vc, m == view_type::options);
+		// The panel is drawn in the view's frame, which the app layout lays out again with it. A part of the panel it
+		// replaces can have the keyboard no longer.
+		if (body()._keyboard.area == keyboard_area::panel) body().keyboard_to(keyboard_area::view, nullptr);
+		body().panel_changed(m == view_type::options);
 		invalidate_view(view_invalid::app_layout);
 	}
 
@@ -3381,8 +3551,8 @@ void app_frame::view_changed(const view_type m)
 		}
 
 		_view = v;
-		_view_frame->view(v);
-		_view->activate(_view_frame->_view_bounds.extent());
+		body().reset_controller();
+		_view->activate(body()._view_bounds.extent());
 		// Offscreen only. The items the user was just looking at are the ones the media view is about to
 		// step through, and their thumbnail surfaces are what stands in for each image while it loads.
 		free_graphics_resources(true, true);
@@ -3448,15 +3618,12 @@ bool app_frame::runs_in_zoom_mode(const commands id) const
 	       id == commands::view_fullscreen;
 }
 
-void app_frame::track_menu(const ui::frame_ptr& parent, const recti bounds,
-                           const std::vector<ui::command_ptr>& commands)
+void app_frame::track_menu(ui::frame& parent, const recti bounds, const std::vector<ui::command_ptr>& commands)
 {
-	if (!parent) return;
-
 	// What is playing goes on under a menu, which only holds the sequence where it is (view_state::tick). A
 	// command chosen from it pauses, or lets go of, the playing file as it needs to.
 	complete_pending_events(); // process any menu updates
-	parent->track_menu(bounds, commands);
+	parent.track_menu(bounds, commands);
 }
 
 void app_frame::invoke(const commands id)
@@ -3469,7 +3636,7 @@ void app_frame::report_scope_unavailable(const df::search_t& path)
 	// Shown on the next UI turn so the failed open() call can unwind first.
 	queue_ui([this, path]
 	{
-		const auto dlg = make_dlg(_app_frame);
+		const auto dlg = make_dlg(window());
 
 		// Whatever was playing belongs to the scope that just failed, so it stops while the
 		// question is on screen, like every other modal.
@@ -3486,39 +3653,40 @@ void app_frame::report_scope_unavailable(const df::search_t& path)
 		// The parent of the scope that failed, not of the scope still on screen.
 		const auto parent = find_parent_search(path);
 
-		std::vector<view_element_ptr> controls = {
-			set_margin(std::make_shared<ui::title_control2>(dlg->_frame, icon_index::error, tt.scope_unavailable_title,
-		                                                    str_format(tt.scope_unavailable_fmt.sv(), path.text()))),
-			std::make_shared<divider_element>(),
-			set_margin(std::make_shared<link_element>(tt.scope_unavailable_retry,
-		                                              [dlg, selected]
+		std::vector<view_element_ptr> controls;
+		controls.emplace_back(
+			set_margin(std::make_unique<ui::title_control2>(dlg->frame(), icon_index::error, tt.scope_unavailable_title,
+		                                                    str_format(tt.scope_unavailable_fmt.sv(), path.text()))));
+		controls.emplace_back(std::make_unique<divider_element>());
+		controls.emplace_back(
+			set_margin(std::make_unique<link_element>(tt.scope_unavailable_retry, [&d = *dlg, selected]
 		{
 			*selected = choice::retry;
-			dlg->close(false);
-		})),
-		};
+			d.close(false);
+		})));
 
 		if (!parent.parent.is_empty())
 		{
-			controls.emplace_back(set_margin(std::make_shared<link_element>(tt.scope_unavailable_parent, [dlg, selected]
+			controls.emplace_back(
+				set_margin(std::make_unique<link_element>(tt.scope_unavailable_parent, [&d = *dlg, selected]
 			{
 				*selected = choice::parent;
-				dlg->close(false);
+				d.close(false);
 			})));
 		}
 
-		controls.emplace_back(std::make_shared<divider_element>());
-		controls.emplace_back(std::make_shared<ui::close_control>(dlg->_frame));
+		controls.emplace_back(std::make_unique<divider_element>());
+		controls.emplace_back(std::make_unique<ui::close_control>(dlg->frame()));
 
-		dlg->show_modal(controls, {44}, {44});
+		dlg->show_modal(std::move(controls), {44}, {44});
 
 		if (*selected == choice::retry)
 		{
-			_state.open(_view_frame, path, {});
+			_state.open(&body(), path, {});
 		}
 		else if (*selected == choice::parent)
 		{
-			_state.open(_view_frame, parent.parent, make_unique_paths(parent.selection));
+			_state.open(&body(), parent.parent, make_unique_paths(parent.selection));
 		}
 	});
 }
@@ -3532,8 +3700,8 @@ bool app_frame::can_open_search(const df::search_t& /*link*/)
 
 	if (!name.empty())
 	{
-		make_dlg(_app_frame)
-			->show_message(icon_index::question, tt.cancel_operation_title, str_format(tt.scope_busy_fmt.sv(), name));
+		make_dlg(window())->show_message(icon_index::question, tt.cancel_operation_title,
+		                                 str_format(tt.scope_busy_fmt.sv(), name));
 	}
 
 	return false;
@@ -3557,7 +3725,7 @@ void app_frame::folder_changed(const core::folder_path folder)
 
 void app_frame::dpi_changed()
 {
-	_view_items->sidebar()->dpi_changed();
+	_view_items->sidebar().dpi_changed();
 
 	const view_element_event e{view_element_event_type::dpi_changed, nullptr};
 	element_broadcast(e);
@@ -3606,7 +3774,7 @@ void app_frame::draw_status_bar(render::draw_context& dc)
 
 	auto text_bounds = _status_text_bounds;
 
-	if (_view == _view_faces && !_receipt_prefix_bounds.is_empty())
+	if (_view == _view_faces.get() && !_receipt_prefix_bounds.is_empty())
 	{
 		dc.draw_text(_receipt_prefix, _receipt_prefix_bounds, font, render::text_style::single_line, text_color, {});
 		dc.draw_text(_receipt_suffix, _receipt_suffix_bounds, font, render::text_style::single_line, text_color, {});
@@ -3665,19 +3833,20 @@ void app_frame::title_bar_mouse_move(const pointi loc)
 	{
 		if (render::animations_enabled())
 		{
-			ui::animate(_app_logo.get(), [logo = _app_logo, frame = _title_bar->frame()]
+			ui::animate(_app_logo.get(), _scope.guard([this]
 			{
-				const auto animating = logo->step_background();
-				if (animating) frame->invalidate(logo->invalidate_bounds());
+				if (!_app_logo) return false;
+				const auto animating = _app_logo->step_background();
+				if (animating) title_bar().frame().invalidate(_app_logo->invalidate_bounds());
 				return animating;
-			});
+			}));
 			invalidate_view(view_invalid::animations);
 		}
 		else
 		{
 			if (_app_logo->step_background_if_animations_disabled())
 			{
-				_title_bar->frame()->invalidate(_app_logo->invalidate_bounds());
+				title_bar().frame().invalidate(_app_logo->invalidate_bounds());
 			}
 		}
 	}
@@ -3699,19 +3868,20 @@ void app_frame::title_bar_mouse_leave()
 	{
 		if (render::animations_enabled())
 		{
-			ui::animate(_app_logo.get(), [logo = _app_logo, frame = _title_bar->frame()]
+			ui::animate(_app_logo.get(), _scope.guard([this]
 			{
-				const auto animating = logo->step_background();
-				if (animating) frame->invalidate(logo->invalidate_bounds());
+				if (!_app_logo) return false;
+				const auto animating = _app_logo->step_background();
+				if (animating) title_bar().frame().invalidate(_app_logo->invalidate_bounds());
 				return animating;
-			});
+			}));
 			invalidate_view(view_invalid::animations);
 		}
 		else
 		{
 			if (_app_logo->step_background_if_animations_disabled())
 			{
-				_title_bar->frame()->invalidate(_app_logo->invalidate_bounds());
+				title_bar().frame().invalidate(_app_logo->invalidate_bounds());
 			}
 		}
 	}
@@ -3732,7 +3902,7 @@ void app_frame::activate(const bool is_active)
 	if (_is_active != is_active)
 	{
 		_is_active = is_active;
-		_view_items->sidebar()->_is_active = is_active;
+		_view_items->sidebar()._is_active = is_active;
 	}
 
 	invalidate_view(view_invalid::view_redraw);
@@ -3818,10 +3988,10 @@ void app_frame::open_bulk_change()
 void app_frame::delete_items(const df::item_set& items)
 {
 	const auto title = tt.command_delete;
-	auto dlg = make_dlg(_app_frame);
+	auto dlg = make_dlg(window());
 	// Held to the set it was given. A per-item Delete names one item that need not be selected, and
 	// validating the selection instead answered about files the command was never going to touch.
-	const auto can_process = _state.can_process_items_and_mark_errors(_view_frame, items,
+	const auto can_process = _state.can_process_items_and_mark_errors(&body(), items,
 	                                                                  df::process_items_type::local_file_or_folder);
 
 	pause_media pause(_state);
@@ -3841,15 +4011,15 @@ void app_frame::delete_items(const df::item_set& items)
 		                                    : tt.delete_info_permanent_fmt;
 
 		std::vector<view_element_ptr> controls;
-		auto title_control = std::make_shared<ui::title_control2>(dlg->_frame, icon_index::cancel, title,
+		auto title_control = std::make_unique<ui::title_control2>(dlg->frame(), icon_index::cancel, title,
 		                                                          format_plural_text(info_fmt, items),
 		                                                          std::vector<core::const_surface_ptr>{}, items.size());
 		title_control->selection_async(items.thumbs(), items.size(), _state._async);
-		controls.emplace_back(set_margin(title_control));
+		controls.emplace_back(set_margin(std::move(title_control)));
 
 		const auto add_warning = [&controls](const std::string_view text)
 		{
-			auto warning = std::make_shared<text_element>(text, flex_item::stretch | view_element_style::important);
+			auto warning = std::make_unique<text_element>(text, flex_item::stretch | view_element_style::important);
 			warning->margin = {10, 10};
 			warning->padding = {10, 10};
 			warning->update_background_color();
@@ -3866,15 +4036,15 @@ void app_frame::delete_items(const df::item_set& items)
 			add_warning(wastebasket_text(tt.delete_no_recycle_warning, tt.delete_no_trash_warning));
 		}
 
-		controls.emplace_back(std::make_shared<divider_element>());
-		controls.emplace_back(std::make_shared<ui::ok_cancel_control>(dlg->_frame, tt.button_delete));
+		controls.emplace_back(std::make_unique<divider_element>());
+		controls.emplace_back(std::make_unique<ui::ok_cancel_control>(dlg->frame(), tt.button_delete));
 
 		// Skipping the application confirmation is a convenience for deletions that should recycle. Windows
 		// still asks for its own consent if a requested recycle would become permanent; Linux asks nothing,
 		// and leaves what it cannot trash where it is.
 		const auto needs_confirmation = setting.confirm_deletions || !will_recycle;
 
-		if (!needs_confirmation || dlg->show_modal(controls) == ui::close_result::ok)
+		if (!needs_confirmation || dlg->show_modal(std::move(controls)) == ui::close_result::ok)
 		{
 			// Navigation follows the selection, so it only applies when the selection is what is
 			// leaving. Deleting one item from its own row must not move the cursor off a selection
@@ -3894,7 +4064,7 @@ void app_frame::delete_items(const df::item_set& items)
 
 			{
 				detach_file_handles detach(_state);
-				shell_file_operation_ui processing(*_view_frame, _app_frame);
+				shell_file_operation_ui processing(body(), window());
 
 				// Where the platform cannot recycle everything, the dialog above said so and was agreed to: it
 				// recycles what it can and is not asked to confirm the rest again (Windows would otherwise ask a
@@ -3918,7 +4088,7 @@ void app_frame::delete_items(const df::item_set& items)
 				                       view_invalid::command_state | view_invalid::app_layout);
 			}
 
-			if (deleted) _state.remove_items(_view_frame, items, next);
+			if (deleted) _state.remove_items(&body(), items, next);
 			_state.item_index.queue_validate_changed_folders(touched);
 		}
 	}
@@ -3926,56 +4096,53 @@ void app_frame::delete_items(const df::item_set& items)
 
 void app_frame::focus_view()
 {
-	if (_view_frame)
-	{
-		_view_frame->keyboard_to(keyboard_area::view, nullptr);
-		_view_frame->frame()->focus();
-	}
+	body().keyboard_to(keyboard_area::view, nullptr);
+	body().frame().focus();
 }
 
 std::vector<app_frame::keyboard_stop> app_frame::keyboard_stops() const
 {
 	std::vector<keyboard_stop> stops;
 
-	const auto add_controls = [&stops](const std::vector<ui::control_ptr>& controls)
+	const auto add_controls = [&stops](const std::vector<ui::control*>& controls)
 	{
-		for (const auto& c : controls)
+		for (auto* const c : controls)
 		{
-			if (ui::is_tab_stop(*c, controls)) stops.push_back({c});
+			if (c && ui::is_tab_stop(*c, controls)) stops.push_back({c});
 		}
 	};
 
 	const auto add_parts = [this, &stops](const keyboard_area area)
 	{
-		if (auto parts = _view_frame->keyboard_parts(area); !parts.empty())
+		if (auto parts = body().keyboard_parts(area); !parts.empty())
 			stops.push_back({nullptr, std::move(parts), area});
 	};
 
-	if (_show_bars) add_controls(_title_bar->_controls);
+	if (_show_bars) add_controls(title_bar()._controls);
 
 	add_parts(keyboard_area::sidebar);
-	if (!_view_frame->_view_bounds.is_empty()) stops.emplace_back();
+	if (!body()._view_bounds.is_empty()) stops.emplace_back();
 	add_parts(keyboard_area::listing);
 	add_parts(keyboard_area::media);
-	if (_view_frame->_strip->is_visible() && _view_selector->is_enabled() && _view_selector->has_items())
+	if (body()._strip->is_visible() && _view_selector->is_enabled() && _view_selector->has_items())
 		stops.push_back({.strip = true});
 
 	// The panel's controls and links in its order; the parts of one element - the stars of a rating - are one stop.
-	if (const auto panel = _view_frame->keyboard_region_of(keyboard_area::panel))
+	if (const auto panel = body().keyboard_region_of(keyboard_area::panel))
 	{
 		const auto targets = find_keyboard_targets(panel->roots, panel->offset);
-		std::vector<ui::control_ptr> controls;
+		std::vector<ui::control*> controls;
 
 		for (const auto& target : targets)
 		{
-			if (const auto* const c = std::get_if<ui::control_ptr>(&target)) controls.push_back(*c);
+			if (auto* const* const c = std::get_if<ui::control*>(&target)) controls.push_back(*c);
 		}
 
 		for (const auto& target : targets)
 		{
-			if (const auto* const c = std::get_if<ui::control_ptr>(&target))
+			if (auto* const* const c = std::get_if<ui::control*>(&target))
 			{
-				if (ui::is_tab_stop(**c, controls)) stops.push_back({*c});
+				if (*c && ui::is_tab_stop(**c, controls)) stops.push_back({*c});
 			}
 			else if (const auto& part = std::get<keyboard_part>(target);
 			         !stops.empty() && !stops.back().parts.empty() &&
@@ -3990,7 +4157,7 @@ std::vector<app_frame::keyboard_stop> app_frame::keyboard_stops() const
 		}
 	}
 
-	if (_show_bars) add_controls(_status_bar->_controls);
+	if (_show_bars) add_controls(status_bar()._controls);
 	return stops;
 }
 
@@ -4002,18 +4169,18 @@ int app_frame::current_keyboard_stop(const std::vector<keyboard_stop>& stops)
 		return found == stops.end() ? -1 : static_cast<int>(found - stops.begin());
 	};
 
-	if (const auto control = keyboard_control())
+	if (auto* const control = keyboard_control())
 	{
 		const auto group = control->traits.radio_group;
-		return index_of([&control, group](const keyboard_stop& stop) {
+		return index_of([control, group](const keyboard_stop& stop) {
 			return stop.control == control || (group >= 0 && stop.control && stop.control->traits.radio_group == group);
 		});
 	}
 
-	if (_selector_frame->frame()->has_focus()) return index_of([](const keyboard_stop& stop) { return stop.strip; });
-	if (!_view_frame->frame()->has_focus()) return -1;
+	if (strip().frame().has_focus()) return index_of([](const keyboard_stop& stop) { return stop.strip; });
+	if (!body().frame().has_focus()) return -1;
 
-	if (const auto part = _view_frame->focused_part())
+	if (const auto part = body().focused_part())
 	{
 		return index_of([&part](const keyboard_stop& stop)
 		{ return std::ranges::any_of(stop.parts, [&part](const keyboard_part& p) { return p.is(*part); }); });
@@ -4035,17 +4202,17 @@ void app_frame::move_keyboard(const bool forward)
 
 void app_frame::keyboard_to(const keyboard_stop& stop)
 {
-	_view_frame->_keyboard_cues = true;
+	body()._keyboard_cues = true;
 
 	if (stop.control)
 	{
 		stop.control->focus();
 		// As Tab within one frame enters it: an edit with its text selected, so typing replaces it.
-		if (const auto edit = std::dynamic_pointer_cast<ui::edit>(stop.control)) edit->select_all();
+		if (stop.control->traits.kind == ui::control_kind::edit) static_cast<ui::edit*>(stop.control)->select_all();
 	}
 	else if (stop.strip)
 	{
-		_selector_frame->frame()->focus();
+		strip().frame().focus();
 	}
 	else
 	{
@@ -4056,16 +4223,16 @@ void app_frame::keyboard_to(const keyboard_stop& stop)
 			// A group is entered at its checked part - the sidebar's row for what the listing shows - or else its first.
 			const auto checked = std::ranges::find_if(stop.parts, [](const keyboard_part& part)
 			{ return part.element->is_style_bit_set(view_element_style::checked); });
-			_view_frame->keyboard_to(stop.area, &*(checked != stop.parts.end() ? checked : stop.parts.begin()));
+			body().keyboard_to(stop.area, &*(checked != stop.parts.end() ? checked : stop.parts.begin()));
 		}
 	}
 }
 
-ui::control_ptr app_frame::keyboard_control() const
+ui::control* app_frame::keyboard_control() const
 {
-	for (const auto& frame : {_title_bar->frame(), _view_frame->frame(), _status_bar->frame()})
+	for (const auto* const frame : {&title_bar().frame(), &body().frame(), &status_bar().frame()})
 	{
-		if (auto control = frame->focused_control()) return control;
+		if (auto* const control = frame->focused_control()) return control;
 	}
 
 	return nullptr;
@@ -4081,19 +4248,19 @@ void app_frame::open_keyboard_menu()
 	{
 		bounds = control->window_bounds();
 	}
-	else if (_view_frame->frame()->has_focus())
+	else if (body().frame().has_focus())
 	{
-		const auto part = _view_frame->focused_part();
+		const auto part = body().focused_part();
 		auto local = part ? part->bounds : _view->keyboard_bounds();
-		if (local.is_empty()) local = recti(_view_frame->_view_bounds.center(), sizei{});
-		bounds = local.offset(_view_frame->frame()->client_to_screen({}));
+		if (local.is_empty()) local = recti(body()._view_bounds.center(), sizei{});
+		bounds = local.offset(body().frame().client_to_screen({}));
 	}
 	else
 	{
 		return;
 	}
 
-	if (const auto commands = menu(bounds.center()); !commands.empty()) track_menu(_app_frame, bounds, commands);
+	if (const auto commands = menu(bounds.center()); !commands.empty()) track_menu(window(), bounds, commands);
 }
 
 bool app_frame::can_exit()
@@ -4101,7 +4268,7 @@ bool app_frame::can_exit()
 	// Closing the application while a task is running is a decision for the user to make,
 	// not something to silently refuse.
 	if (!_view->confirm_exit()) return false;
-	return !_view_movie || _view == _view_movie || _view_movie->confirm_exit();
+	return !_view_movie || _view == _view_movie.get() || _view_movie->confirm_exit();
 }
 
 bool app_frame::edit_has_changes() const
@@ -4174,7 +4341,10 @@ bool app_frame::parse_command_line(const std::string_view command_line_text)
 		command_line.profile_folder = folder + "-profile";
 	}
 
-	if (!command_line.profile_folder.empty()) use_profile_folder(core::folder_path(command_line.profile_folder));
+	// A profile named relative to where the program was started is the folder there
+	if (const auto& profile = command_line.profile_folder; !profile.empty())
+		use_profile_folder(core::is_path(profile) ? core::folder_path(profile)
+		                                          : platform::current_directory().combine(profile));
 
 	// A tool called once, or an agent session: each answers from the same tools (app_mcp.h).
 	if (command_line.agent.wanted())
@@ -4182,7 +4352,7 @@ bool app_frame::parse_command_line(const std::string_view command_line_text)
 		const auto options = command_line.agent.options();
 		df::network_allowed = options.allow.network;
 		_agent_hooks = std::make_unique<diffractor_agent>(*this);
-		_mcp = std::make_shared<ui::agent_host>(*_agent_hooks, options, !command_line.agent.tool.empty());
+		_mcp = std::make_unique<ui::agent_host>(*_agent_hooks, options, !command_line.agent.tool.empty());
 		add_diffractor_tools(*_mcp, *this);
 	}
 
@@ -4291,7 +4461,6 @@ bool app_frame::start_window(std::string& why)
 
 	const auto& store = _settings;
 	load_options(store);
-	setting.instantiations++;
 
 	// load_options re-runs setting.read(), which puts the persisted values back, so the safe
 	// start decided in load_settings has to be re-applied over them. reset_presentation is
@@ -4315,15 +4484,15 @@ bool app_frame::start_window(std::string& why)
 
 	initialise_commands();
 
-	// The window draws nothing of its own: its regions do, each with a surface of its own, and the line of
-	// its background they leave round the edge is its border.
+	// The window holds the title bar, the view and the status bar, each a pane drawn on the window's one surface.
 	ui::frame_style window_style;
 	window_style.container = true;
+	window_style.hardware_accelerated = true;
 	window_style.colors = {ui::style::colors.view_background, ui::style::colors.view_text,
 	                       ui::style::colors.view_selected_background};
 	// An agent session's window paints where nobody sees it, unless the session was started to show it.
 	window_style.offscreen = _mcp && _mcp->options().presence != ui::agent_presence::visible;
-	_app_frame = ui::create_app_frame(shared_from_this(), store, shared_from_this(), window_style);
+	_app_frame = ui::create_app_frame(*this, store, *this, window_style);
 
 	if (!_app_frame)
 	{
@@ -4337,20 +4506,19 @@ bool app_frame::start_window(std::string& why)
 	ui::on_command_start([](const ui::command& c) { command_starting(c); });
 	ui::on_command_run([this](const ui::command& c) { command_ran(c); });
 
-	_title_bar->init(_app_frame);
-	_view_frame->init(_app_frame);
-	_status_bar->init(_app_frame);
-	_selector_frame->init(_view_frame->frame(), true);
-	_selector_frame->_press_takes_keyboard = false;
-	_title_region->child = _title_bar->frame();
-	_body_region->child = _view_frame->frame();
-	_status_region->child = _status_bar->frame();
-	_view_frame->_strip->child = _selector_frame->frame();
-	_view_frame->focus_listener = [this](const bool has_focus, const ui::control_ptr& child)
+	body().focus_listener = [this](const bool has_focus, ui::control* const child)
 	{
 		focus_changed(has_focus, child);
 	};
 	create_toolbars();
+	if (platform::has_global_menu_bar())
+	{
+		if (const auto menu = find_command(commands::menu_main))
+		{
+			const std::array<ui::command_ptr, 1> menus{menu};
+			ui::publish_app_menu_bar(menus);
+		}
+	}
 
 	init_search();
 
@@ -4360,15 +4528,16 @@ bool app_frame::start_window(std::string& why)
 	{
 		_state.filter().add_group(group);
 	}
-	serve_queue(work_task_queue, "work");
+	serve_queue(work_task_queue, "work", true, platform::task_priority::normal, platform::thread_purpose::shell);
 
 	open_default_folder();
 	invalidate_view(view_invalid::address | view_invalid::sidebar_drives);
 
-	work_task_queue.post([this, app = shared_from_this()]
+	// The application stops its workers before it goes, so they may refer to it.
+	work_task_queue.post([this]
 	{
 		start_workers();
-		check_for_updates_and_location(app, _state);
+		check_for_updates_and_location(*this, _state);
 
 		// Scanning the tool folders is file i/o; the result is published to the file type and
 		// group tables on the UI thread, which owns them.
@@ -4414,9 +4583,11 @@ void app_frame::on_window_destroy()
 	if (_app_logo) _app_logo->free_graphics_resources();
 	_bubble.reset();
 	_search_predictions_frame.reset();
-	_view_frame.reset();
-	_title_bar.reset();
-	_status_bar.reset();
+	_other_screen.reset();
+	// The panes stay until the application goes, with the views drawn in them; the gestures they hold go with the
+	// window.
+	body().reset_controller();
+	strip().reset_controller();
 	_item_index.reset();
 	_state.reset();
 	save_options();
@@ -4439,6 +4610,16 @@ void app_frame::command_hover(const ui::command_ptr& c, const recti window_bound
 		_hover_command_bounds = window_bounds;
 		invalidate_view(view_invalid::tooltip);
 	}
+}
+
+bool app_frame::on_event(const ui::frame_event& event)
+{
+	return ui::dispatch(event, [this](const ui::dpi_changed_event&) { dpi_changed(); },
+	                    [this](const ui::activate_event& e) { activate(e.is_active); }, [this](const ui::tick_event&)
+	{ tick(); }, [this](const ui::focus_changed_event& e) { focus_changed(e.has_focus, e.child); },
+	                    [this](const ui::destroy_event&) { on_window_destroy(); },
+	                    [this](const ui::command_hover_event& e) { command_hover(e.command, e.window_bounds); },
+	                    [this](const ui::key_event& e) -> bool { return key_down(e.key, e.keys); });
 }
 
 // A view names its menu's commands, as it does its bars', and the frame builds them: the row of buttons
@@ -4476,9 +4657,9 @@ std::vector<ui::command_ptr> app_frame::context_menu(const view_menu& menu) cons
 // screen's, so the point reaches the view through the surface's own place on the screen.
 view_menu app_frame::menu_at(const pointi screen)
 {
-	const auto loc = screen - _view_frame->frame()->client_to_screen({});
-	if (!recti(_view_frame->extent()).contains(loc)) return s_frame_menu;
-	if (!_view_frame->in_view(loc)) return {};
+	const auto loc = screen - body().frame().client_to_screen({});
+	if (!recti(body().extent()).contains(loc)) return s_frame_menu;
+	if (!body().in_view(loc)) return {};
 	auto menu = _view->context_menu(loc);
 	return menu.empty() ? s_frame_menu : menu;
 }
@@ -4596,11 +4777,11 @@ int main(int argc, char** argv)
 	// Diffractor puts data - programs, devices, tracks, spelling suggestions - into its menus as it is, so only a marker
 	// that starts a word is a mnemonic.
 	ui::set_mnemonic_rule(ui::mnemonic_rule::word_start);
-	auto app = std::make_shared<app_frame>();
+	app_frame app;
 	return platform::run(app, argc, argv);
 }
 
-void app_frame::crash(const core::file_path dump_file_path)
+void app_frame::crash([[maybe_unused]] const core::file_path dump_file_path)
 {
 	// Claimed atomically: a test-then-increment let a second thread faulting inside this handler
 	// start its own report and post a duplicate.
@@ -4673,10 +4854,6 @@ void app_frame::crash(const core::file_path dump_file_path)
 			df::post_crash_report(submission);
 		}
 #endif
-
-		// Whether or not it was sent, and whether or not reporting is enabled: a repeating crash would
-		// otherwise leave a fresh multi-megabyte dump in the temp folder on every launch.
-		if (!dump_file_path.is_empty()) platform::delete_file(dump_file_path);
 	}
 }
 
@@ -4833,8 +5010,8 @@ bool app_frame::accept_instance_files(std::vector<core::file_path> files)
 bool app_frame::view_gives_way() const
 {
 	if (_view->progress().active) return false;
-	if (_view == _view_edit) return !_view_edit->has_changes();
-	if (_view == _view_options) return !_view_options->has_changes();
+	if (_view == _view_edit.get()) return !_view_edit->has_changes();
+	if (_view == _view_options.get()) return !_view_options->has_changes();
 	return true;
 }
 
@@ -4848,7 +5025,7 @@ void app_frame::open_pending_instance_file()
 		if (!_instance_ready || platform::is_closing() || _pending_instance_file.is_empty()) return;
 		const auto file = std::exchange(_pending_instance_file, {});
 		_app_frame->sys_command(platform::sys_command_type::activate);
-		if (_state.open_external_file(_view_frame, file)) focus_view();
+		if (_state.open_external_file(&body(), file)) focus_view();
 	});
 }
 
@@ -4867,6 +5044,11 @@ void app_frame::save_recovery_state()
 
 void app_frame::invalidate_view(const view_invalid invalid)
 {
+	if ((invalid && view_invalid::view_redraw) && !(invalid && view_invalid::scrubber))
+	{
+		_view_redraw_whole.store(true, std::memory_order_release);
+	}
+
 	auto expected = _invalids.load();
 	auto updated = expected | invalid;
 
@@ -4895,6 +5077,7 @@ void app_frame::free_graphics_resources(const bool items_only, const bool offscr
 			// So do the SID monitor's, which it makes again when it next draws.
 			d->_sid_motion.reset();
 			d->_other_sid_motion.reset();
+			d->_tracker_motion.reset();
 
 			if (d->_session)
 			{
@@ -4931,7 +5114,7 @@ void app_frame::free_graphics_resources(const bool items_only, const bool offscr
 		}
 	}
 
-	if (!offscreen_only && _view == _view_items)
+	if (!offscreen_only && _view == _view_items.get())
 	{
 		_view_items->stage_visible_thumbnails();
 	}

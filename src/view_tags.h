@@ -13,7 +13,7 @@
 
 #include "view_list.h"
 
-using view_controls_host_ptr = std::shared_ptr<view_controls_host>;
+using view_controls_host_ptr = std::unique_ptr<view_controls_host>;
 
 // One entry of the tag action field: the tag and whether it is being added (true) or removed.
 using tag_action = std::pair<std::string, bool>;
@@ -41,7 +41,7 @@ std::vector<std::string> tags_completing(std::string_view typed, const tag_vocab
 // they hold a space.
 ui::word_completions complete_tag_at(std::string_view text, size_t caret, const tag_vocabulary& known);
 
-class tags_view final : public review_list, public std::enable_shared_from_this<tags_view>
+class tags_view final : public review_list
 {
 	// The action field: what to add or remove, not a view of current state (issue #228).
 	std::string _tags;
@@ -53,16 +53,17 @@ class tags_view final : public review_list, public std::enable_shared_from_this<
 	std::vector<std::string_view> _favorite_words;
 	std::vector<std::string_view> _common_words;
 	std::vector<std::string_view> _existing_words;
-	core::string_counts _common_counts;
-	core::string_counts _existing_counts;
+	df::string_counts _common_counts;
+	df::string_counts _existing_counts;
 
-	std::shared_ptr<ui::multi_line_edit_control> _edit;
+	// The tags box in the panel, by id.
+	ui::element_id _edit = 0;
 	ui::recommended_words_control::refresh_group _word_refresh;
 
 	std::string _title;
 
 public:
-	tags_view(view_state& state, view_host_ptr host) : review_list(state, std::move(host)) { col_count = 3; }
+	tags_view(view_state& state, ui::element_host& host) : review_list(state, host) { col_count = 3; }
 
 	std::array<text_t, max_col_count> col_titles() override
 	{
@@ -110,7 +111,7 @@ public:
 
 	view_bars bars() const override;
 
-	view_controls_host_ptr controls(const ui::frame_ptr& owner);
+	view_controls_host& controls(ui::frame& owner);
 
 private:
 	void parse_tags();

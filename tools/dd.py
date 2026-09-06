@@ -80,13 +80,12 @@ APT_WINDOW_LAYER = [
 ]
 
 # libdesktop-platform's services on Linux, which the default build cannot do without either: the web client is the
-# system's libcurl, pictures are decoded through libjpeg-turbo besides SDL3, SDL3 builds its PulseAudio, ALSA and
-# PipeWire audio backends only where these development packages are installed, and a phone or camera is reached over
-# MTP through libmtp, which speaks USB through libusb. .github/workflows/linux.yml installs them after the window
-# layer's.
+# system's libcurl, SDL3 builds its PulseAudio, ALSA and PipeWire audio backends only where these development packages
+# are installed, and a phone or camera is reached over MTP through libmtp, which speaks USB through libusb. JPEG
+# decoding shares libfiles' static libjpeg-turbo, so no system libjpeg-dev is needed. .github/workflows/linux.yml
+# installs them after the window layer's.
 APT_PLATFORM_SERVICES = [
     "libcurl4-openssl-dev",  # the web client; the build fails without it
-    "libjpeg-dev",  # JPEG decoding; virtual, resolving to libjpeg-turbo on Debian and Ubuntu
     "libpulse-dev",  # SDL3's PulseAudio backend
     "libasound2-dev",  # SDL3's ALSA backend
     "libpipewire-0.3-dev",  # SDL3's PipeWire backend
@@ -508,12 +507,12 @@ def cmd_info(args: argparse.Namespace) -> None:
 DEB_PACKAGE = "diffractor"
 
 # Libraries the binary loads while it runs rather than links, named by the stem of their soname. SDL3, built static
-# from libdesktop's pin, loads its video and audio backends this way, and libdesktop loads libjpeg and the X screen
-# saver extension; dpkg-shlibdeps sees only what is linked, so these are stated here. What a window and JPEG decoding
-# need on X11 or Wayland is a dependency, the rest a recommendation. A library the binary does not name is skipped,
-# so a backend SDL stops loading drops out by itself; KMSDRM, Vulkan, the tray and the rest SDL could load are
-# neither, as Diffractor never asks for them.
-DEB_RUNTIME_DEPENDS = ("libjpeg", "libX11", "libXext", "libXcursor", "libXi", "libXrandr", "libXfixes", "libXss",
+# from libdesktop's pin, loads its video and audio backends this way, and libdesktop loads the X screen saver extension;
+# dpkg-shlibdeps sees only what is linked, so these are stated here. JPEG decoding shares libfiles' static
+# libjpeg-turbo, so no system libjpeg is loaded or depended on. What a window needs on X11 or Wayland is a dependency,
+# the rest a recommendation. A library the binary does not name is skipped, so a backend SDL stops loading drops out
+# by itself; KMSDRM, Vulkan, the tray and the rest SDL could load are neither, as Diffractor never asks for them.
+DEB_RUNTIME_DEPENDS = ("libX11", "libXext", "libXcursor", "libXi", "libXrandr", "libXfixes", "libXss",
                        "libxkbcommon", "libwayland-client", "libwayland-cursor", "libwayland-egl", "libEGL",
                        "libGLESv2", "libGL", "libasound")
 DEB_RUNTIME_RECOMMENDS = ("libpulse", "libpipewire-0.3", "libdecor-0", "libdbus-1", "libXtst")

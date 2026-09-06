@@ -15,7 +15,7 @@
 #include "libdesktop/core/base64.h"
 #include "crypto_sha.h"
 #include "libdesktop/core/json.h"
-#include "libdesktop/core/kdtree.h"
+#include "util_kdtree.h"
 #include "libdesktop/core/simd.h"
 #include "util_top.h"
 #include "test_fixtures.h"
@@ -316,7 +316,7 @@ static void should_group_elements_by_folder()
 	// spellings are two places and a member of the first group where they are one.
 	constexpr auto expected_groups = core::case_insensitive_path_identity ? 3 : 4;
 
-	core::folder_groups groups;
+	df::folder_groups groups;
 	groups.build(elements, [](const element& e) { return e.folder; }, [](const element& e) { return !e.skip; });
 
 	assert_equal(expected_groups, static_cast<int>(groups.groups().size()), "one group per distinct folder");
@@ -980,7 +980,7 @@ static void should_parse_command_line()
 	command_line_t independent;
 	independent.parse(core::windows_path_semantics ? "/new-window" : "-new-window");
 	assert_equal(true, independent.new_window, "new-window accepts the Explorer switch spelling");
-	assert_equal(true, independent.format_restart_cmd_line().find("-new-window") != std::string::npos,
+	assert_equal(true, independent.format_restart_cmd_line().contains("-new-window"),
 	             "an independent restart stays independent");
 
 	command_line_t cl2;
@@ -1015,7 +1015,7 @@ static void should_parse_command_line()
 
 	// The subject is that quotes hold a spaced path together as one part, so the folder is made
 	// here rather than borrowed from whatever the platform happens to install.
-	temp_files temps;
+	platform::test::temp_files temps;
 	const auto spaced = temps.next_folder("program files");
 
 	command_line_t cl4;
@@ -1467,61 +1467,6 @@ static void should_map_files()
 	assert_equal(true, platform::map_file(empty_path) == nullptr, "an empty file does not map");
 }
 
-static void should_clean_temporary_fixtures()
-{
-	temp_files temps;
-	const auto scratch = temps.next_folder("cleanup");
-	const auto fixed = scratch.combine_file("fixed.txt");
-	write_test_file(fixed, "fixed");
-
-	const auto nested = scratch.combine("nested");
-	platform::create_folder(nested);
-	write_test_file(nested.combine_file("derived.xmp"), "derived");
-
-	const auto tracked = temps.next_path(".jpg");
-	write_test_file(tracked, "tracked");
-	write_test_file(tracked.extension(".xmp"), "sidecar");
-
-	const auto locked = temps.next_path(".bin");
-	write_test_file(locked, "locked");
-	auto locked_handle = platform::open_file(locked, platform::file_open_mode::read);
-	assert_equal(true, locked_handle != nullptr, "locked temp file opened");
-
-#ifdef _WIN32
-	const auto blocked = temps.delete_temps();
-	assert_equal(true, !blocked.empty(), "cleanup reports denied deletion");
-	assert_equal(true, platform::exists(locked), "denied file remains owned for retry");
-
-	locked_handle.reset();
-	const auto cleaned = temps.delete_temps();
-	assert_equal(0, static_cast<int>(cleaned.size()), "cleanup retry succeeds");
-#else
-	const auto cleaned = temps.delete_temps();
-	assert_equal(0, static_cast<int>(cleaned.size()), "POSIX cleanup can unlink an open file");
-	locked_handle.reset();
-#endif
-	assert_equal(false, platform::exists(scratch), "owned subfolder is removed");
-	assert_equal(false, platform::exists(tracked), "tracked file is removed");
-	assert_equal(false, platform::exists(tracked.extension(".xmp")), "derived sidecar is removed");
-
-	const auto preexisting = test_temps.next_folder("cleanup-preexisting");
-	const auto unrelated = preexisting.combine_file("unrelated.txt");
-	write_test_file(unrelated, "unrelated");
-	const auto unrelated_child = preexisting.combine("unrelated-child");
-	platform::create_folder(unrelated_child);
-	write_test_file(unrelated_child.combine_file("unrelated.txt"), "unrelated child");
-
-	temp_files unowned(preexisting);
-	const auto registered = unowned.next_path(".tmp");
-	write_test_file(registered, "registered");
-
-	const auto unowned_cleanup = unowned.delete_temps();
-	assert_equal(0, static_cast<int>(unowned_cleanup.size()), "unowned cleanup reports registered-file success");
-	assert_equal(false, platform::exists(registered), "registered file in pre-existing folder is removed");
-	assert_equal(true, platform::exists(unrelated), "pre-existing folder file is preserved");
-	assert_equal(true, platform::exists(unrelated_child), "pre-existing child folder is preserved");
-}
-
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 // Issue #203 - Search broken with Russian letter "Х" (U+0425)
 // Cyrillic characters must be properly case-folded for case-insensitive comparison.
@@ -1865,7 +1810,7 @@ static void should_round_trip_base64()
 // off-by-one limit is directly visible to the user.
 static void should_rank_the_most_common_values()
 {
-	core::string_counts counts;
+	df::string_counts counts;
 	counts["alpha"] = 3;
 	counts["bravo"] = 11;
 	counts["charlie"] = 7;
@@ -1887,7 +1832,7 @@ static void should_rank_the_most_common_values()
 	assert_equal(0, static_cast<int>(top_map(counts, -1).size()), "a negative limit returns nothing");
 	assert_equal(0, static_cast<int>(top_map({}, 5).size()), "no counts returns nothing");
 
-	core::string_counts tied;
+	df::string_counts tied;
 	std::vector<std::string> tied_names;
 	tied_names.reserve(203);
 	for (auto i = 0; i < 200; ++i)
@@ -1950,7 +1895,6 @@ void register_util_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should parse root child paths"s, should_parse_files_directly_under_the_root);
 	tests.add("Should report file presence"s, should_report_file_presence);
 	tests.add("Should map files"s, should_map_files);
-	tests.add("Should clean temporary fixtures"s, should_clean_temporary_fixtures);
 	tests.add("Should save a blob without truncating the destination"s,
 	          should_save_a_blob_without_truncating_the_destination);
 	tests.add("Should replace bytes in files"s, should_replace_bytes_in_files);

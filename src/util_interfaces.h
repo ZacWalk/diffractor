@@ -129,7 +129,7 @@ namespace ui
 }
 
 using view_elements = ui::elements;
-using view_elements_ptr = std::shared_ptr<view_elements>;
+using view_elements_ptr = std::unique_ptr<view_elements>;
 
 enum class view_type
 {

@@ -18,6 +18,7 @@
 #include "view_list.h"
 
 class log_slider_control;
+class view_info_element;
 class edit_view;
 class edit_histogram_control;
 class edit_compare_controller;
@@ -161,66 +162,65 @@ struct edit_request_coalescing_decision
 edit_request_coalescing_decision decide_edit_request_coalescing(bool request_in_flight);
 bool should_start_edit_follow_up_request(bool has_latest_request);
 
+// The edit view's panel, which the view owns and keeps while it lives. Its controls are made with it and held in its
+// column while it lives, so what it keeps of them are references.
 class edit_view_controls final : public view_controls_host
 {
 public:
 	edit_view_state& _edit_state;
-	std::shared_ptr<edit_view> _view;
+	// The view that owns the panel.
+	edit_view& _view;
 
-	std::shared_ptr<class view_info_element> _info;
-	std::shared_ptr<ui::title_control> _straighten_title;
-	std::shared_ptr<log_slider_control> _straighten_slider;
-	std::shared_ptr<log_slider_control> _perspective_horizontal_slider;
-	std::shared_ptr<log_slider_control> _perspective_vertical_slider;
-	std::shared_ptr<task_toolbar_control> _rotate_toolbar;
-	std::shared_ptr<divider_element> _color_divider;
-	std::shared_ptr<ui::title_control> _color_title;
-	std::shared_ptr<edit_histogram_control> _histogram;
-	std::shared_ptr<log_slider_control> _vibrance_slider;
-	std::shared_ptr<log_slider_control> _darks_slider;
-	std::shared_ptr<log_slider_control> _midtones_slider;
-	std::shared_ptr<log_slider_control> _lights_slider;
-	std::shared_ptr<log_slider_control> _contrast_slider;
-	std::shared_ptr<log_slider_control> _brightness_slider;
-	std::shared_ptr<log_slider_control> _saturation_slider;
-	std::shared_ptr<log_slider_control> _temperature_slider;
-	std::shared_ptr<log_slider_control> _tint_slider;
-	std::shared_ptr<task_toolbar_control> _color_toolbar;
+	view_info_element& _info;
+	ui::title_control& _straighten_title;
+	log_slider_control& _straighten_slider;
+	log_slider_control& _perspective_horizontal_slider;
+	log_slider_control& _perspective_vertical_slider;
+	task_toolbar_control& _rotate_toolbar;
+	divider_element& _color_divider;
+	ui::title_control& _color_title;
+	edit_histogram_control& _histogram;
+	log_slider_control& _vibrance_slider;
+	log_slider_control& _darks_slider;
+	log_slider_control& _midtones_slider;
+	log_slider_control& _lights_slider;
+	log_slider_control& _contrast_slider;
+	log_slider_control& _brightness_slider;
+	log_slider_control& _saturation_slider;
+	log_slider_control& _temperature_slider;
+	log_slider_control& _tint_slider;
+	task_toolbar_control& _color_toolbar;
 	// A video's or a sound file's controls, shown in place of a photo's.
-	std::shared_ptr<ui::title_control> _trim_title;
-	std::shared_ptr<text_element> _trim_hint;
-	view_element_ptr _trim_buttons;
-	ui::button_ptr _trim_reset;
-	std::shared_ptr<ui::check_control> _remove_sound_check;
-	std::shared_ptr<ui::title_control> _turn_title;
-	view_element_ptr _turn_buttons;
-	ui::button_ptr _turn_left;
-	ui::button_ptr _turn_right;
-	ui::button_ptr _turn_reset;
-	std::shared_ptr<text_element> _note;
+	ui::title_control& _trim_title;
+	text_element& _trim_hint;
+	ui::button_row& _trim_buttons;
+	ui::button& _trim_reset;
+	ui::check_control& _remove_sound_check;
+	ui::title_control& _turn_title;
+	ui::button_row& _turn_buttons;
+	ui::button& _turn_left;
+	ui::button& _turn_right;
+	ui::button& _turn_reset;
+	text_element& _note;
 	// What _note says, so a change that leaves it as it was lays nothing out again.
 	std::string _note_text;
-	std::shared_ptr<divider_element> _save_divider;
-	std::shared_ptr<ui::title_control> _save_title;
-	std::shared_ptr<ui::check_control> _backup_check;
+	divider_element& _save_divider;
+	ui::title_control& _save_title;
+	ui::check_control& _backup_check;
 	// How a copy of a video or a sound file is written.
-	std::shared_ptr<ui::check_control> _index_first_check;
-	std::shared_ptr<ui::check_control> _repair_check;
-	std::shared_ptr<ui::slider_row> _jpeg_quality_slider;
-	std::shared_ptr<ui::slider_row> _webp_quality_slider;
-	std::shared_ptr<ui::check_control> _webp_lossless_check;
-	std::shared_ptr<ui::slider_row> _jxl_quality_slider;
-	std::shared_ptr<ui::check_control> _jxl_lossless_check;
-	std::shared_ptr<ui::slider_row> _avif_quality_slider;
-	std::shared_ptr<ui::check_control> _avif_lossless_check;
+	ui::check_control& _index_first_check;
+	ui::check_control& _repair_check;
+	ui::slider_row& _jpeg_quality_slider;
+	ui::slider_row& _webp_quality_slider;
+	ui::check_control& _webp_lossless_check;
+	ui::slider_row& _jxl_quality_slider;
+	ui::check_control& _jxl_lossless_check;
+	ui::slider_row& _avif_quality_slider;
+	ui::check_control& _avif_lossless_check;
 
-	edit_view_controls(view_state& s, edit_view_state& es) : view_controls_host(s), _edit_state(es)
-	{
-		_scroller.scroll_child_controls = true;
-	}
+	edit_view_controls(view_state& s, ui::element_host& holder, edit_view_state& es, edit_view& view);
 
 	void layout_controls(render::measure_context& mc) override;
-	void create_controls();
 	bool is_tracking() const;
 	// What the panel says of the draft: of a video's or a sound file's, what a copy in this format does differently or
 	// cannot keep, and which resets have anything to undo; of a photo's, what its edit keeps of its depth and range.
@@ -230,7 +230,7 @@ public:
 	void options_changed() override;
 };
 
-class edit_view final : public view_base, public std::enable_shared_from_this<edit_view>
+class edit_view final : public view_base
 {
 	using this_type = edit_view;
 
@@ -250,10 +250,11 @@ class edit_view final : public view_base, public std::enable_shared_from_this<ed
 	};
 
 	view_state& _state;
-	view_host_ptr _host;
+	ui::element_host& _host;
 
 	edit_view_state& _edit_state;
-	std::shared_ptr<edit_view_controls> _edit_controls;
+	// The panel, made as the view is first shown.
+	std::unique_ptr<edit_view_controls> _edit_controls;
 
 	sizei _extent;
 	affined _image_transform;
@@ -304,6 +305,19 @@ class edit_view final : public view_base, public std::enable_shared_from_this<ed
 	bool _av_plan_pending = false;
 	// The status bar's account of a video's or a sound file's draft: the changes a save would make.
 	std::string _status;
+	struct av_draft_snapshot
+	{
+		double trim_start = 0.0;
+		double trim_end = 0.0;
+		bool remove_sound = false;
+		int quarter_turns = 0;
+		bool operator==(const av_draft_snapshot&) const = default;
+	};
+	std::vector<av_draft_snapshot> _av_undo;
+	std::optional<av_draft_snapshot> _av_drag_undo;
+	av_draft_snapshot current_av_snapshot() const;
+	void push_av_undo(const av_draft_snapshot& before);
+	void clear_av_undo();
 	// The histogram the panel draws: a sample of the preview's pixels, counted again for each change of colour.
 	std::vector<std::array<float, 3>> _histogram_samples;
 	edit_histogram _histogram_counts;
@@ -316,16 +330,26 @@ class edit_view final : public view_base, public std::enable_shared_from_this<ed
 	bool _comparing = false;
 	recti _compare_track;
 	recti _compare_handle;
+	// The dialogs saying a save is under way, each the view's until its save has finished.
+	std::vector<dialog_ptr> _saving;
+	// What the workers and the dialogs hand back reaches the view only while it lives.
+	platform::ui_scope _scope;
+
+	// A dialog over owner to say a save is under way, the view's until finish_saving lets it go.
+	dialog& start_saving(ui::frame& owner);
+	void finish_saving(const dialog& saving);
 
 	friend class selection_move_controller<this_type>;
 	friend class handle_move_controller<this_type>;
 	friend class edit_compare_controller;
 
 public:
-	edit_view(view_state& s, view_host_ptr host, edit_view_state& evs);
+	edit_view(view_state& s, ui::element_host& host, edit_view_state& evs);
+	~edit_view() override;
 	recti calc_media_bounds() const { return {0, 0, _extent.cx, _extent.cy}; }
 
-	view_controls_host_ptr controls(const ui::frame_ptr& owner);
+	view_controls_host& controls(ui::frame& owner);
+	view_controls_host* panel() override { return _edit_controls.get(); }
 	static core::const_surface_ptr build_preview_surface(const core::const_surface_ptr& source, sizei loaded_dimensions,
 	                                                     const image_edits& edits);
 	core::const_surface_ptr preview_surface() const;
@@ -354,9 +378,18 @@ public:
 	void queue_av_plan();
 	// Where Edit's trim starts and ends: the handles on the scrubber, and I and O at the frame shown.
 	void trim(double start, double end);
+	void trim_drag(bool active);
 	void trim_start_here();
 	void trim_end_here();
 	void trim_clear();
+	void remove_sound_changed(bool new_value);
+	void set_av_plan_for_tests(const av_edit_plan& plan)
+	{
+		_av_plan = plan;
+		_is_av = plan.can_edit;
+	}
+	bool can_undo_av() const { return edits_av() && !_av_undo.empty(); }
+	bool undo_av();
 	// Every change to a video's or a sound file's draft: the preview, the panel, the status bar and the commands.
 	// A trim alone changes nothing the view or the panel lays out; one not set by dragging its handle moves the handles
 	// out from under a pointer standing still, so what is under the pointer is found again.
@@ -383,18 +416,19 @@ public:
 	void exit() override;
 	bool escape() override;
 	void save_current();
-	void save(core::file_path src_path, core::file_path dst_path, std::string_view xmp_name, const ui::frame_ptr& owner,
+	// Saves on a worker, a dialog saying so meanwhile; complete hears whether it saved, while the view lives.
+	void save(core::file_path src_path, core::file_path dst_path, std::string_view xmp_name, ui::frame& owner,
 	          std::function<void(bool)> complete);
-	void save_av(core::file_path src_path, core::file_path dst_path, std::string_view xmp_name,
-	             const ui::frame_ptr& owner, std::function<void(bool)> complete);
+	void save_av(core::file_path src_path, core::file_path dst_path, std::string_view xmp_name, ui::frame& owner,
+	             std::function<void(bool)> complete);
 	// What the save dialogs show of the draft: a photo's preview, and nothing for a video or sound.
 	std::vector<core::const_surface_ptr> dialog_previews() const;
 	bool has_changes() const;
 	void select_item(const df::item_element_ptr& item);
-	void render(render::draw_context& dc, view_controller_ptr controller) override;
+	void render(render::draw_context& dc, view_controller* controller) override;
 	bool can_exit() override;
 	void display_changed() override;
-	bool key_down(char32_t key, platform::key_state keys) override;
+	bool key_down(platform::key key, platform::key_state keys) override;
 	std::string_view status() override { return _status; }
 
 	void broadcast_event(const view_element_event& event) const override
@@ -407,7 +441,7 @@ public:
 
 	static void draw_handle(render::draw_context& dc, recti handle_bounds2, float alpha);
 
-	bool check_path(core::file_path& path, const ui::frame_ptr& owner) const;
+	bool check_path(core::file_path& path, ui::frame& owner) const;
 	// Where a copy is saved, chosen in the save dialog: a video or a sound file in the formats Save As offers it, and a
 	// photo in those Diffractor writes.
 	bool select_path(core::file_path& path) const;
@@ -446,7 +480,8 @@ public:
 	// The line and its labels over `shown` - the pictures on either side of it - and the handle on it.
 	void draw_compare(render::draw_context& dc, recti shown, int line_x, bool engaged, float alpha);
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, hit_test_context& ctx) override;
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, hit_test_context& ctx) override;
+	void visit_elements(core::function_ref<void(view_element&, pointi)> visit) override;
 
 	void device_selection2(const rectd& sel_bounds_in, const int active_point)
 	{

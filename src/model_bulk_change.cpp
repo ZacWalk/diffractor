@@ -206,7 +206,7 @@ void view_state::keep_bulk_change(bulk_change_ptr change)
 }
 
 uint64_t view_state::run_bulk_change(const df::results_ptr& results, bulk_change change, const df::item_elements& items,
-                                     const view_host_base_ptr& view)
+                                     view_host_base* view)
 {
 	// UI thread only, as every bulk change is made there.
 	static uint64_t made = 0;
@@ -223,7 +223,7 @@ uint64_t view_state::run_bulk_change(const df::results_ptr& results, bulk_change
 	return id;
 }
 
-void view_state::undo_bulk_change(const df::results_ptr& results, const view_host_base_ptr& view)
+void view_state::undo_bulk_change(const df::results_ptr& results, view_host_base* view)
 {
 	const auto change = _bulk_change;
 

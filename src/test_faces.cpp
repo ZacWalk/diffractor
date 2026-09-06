@@ -1058,7 +1058,7 @@ static void should_put_away_the_faces_of_pictures_the_index_no_longer_holds()
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(folder);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -1114,7 +1114,7 @@ static void should_scan_for_a_kind_turned_on_while_a_pass_waits_to_run()
 	waiting_scans as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(folder);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -1221,7 +1221,7 @@ static void should_read_a_videos_faces_from_its_key_frames()
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(folder);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -1344,7 +1344,7 @@ static void should_tell_the_window_of_face_scan_progress_a_few_times_a_second()
 	pooled_async_strategy as(index_state::face_threads());
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(folder);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -1466,10 +1466,10 @@ static void should_round_trip_the_face_book_as_csv()
 	size_t omitted = 0;
 	const auto csv = book.to_csv(&omitted);
 	assert_equal(true,
-	             omitted == 1 && csv.find("private.jpg") == std::string::npos &&
-	                 csv.find("one, two.jpg") == std::string::npos && csv.find("file,") == std::string::npos,
+	             omitted == 1 && !csv.contains("private.jpg") && !csv.contains("one, two.jpg") &&
+	                 !csv.contains("file,"),
 	             "no file locators in the backup; the unportable decision is counted and still held locally"sv);
-	assert_equal(true, csv.find("\"Ann, \"\"Annie\"\"\r\nDoe \xc3\xa9\"") != std::string::npos,
+	assert_equal(true, csv.contains("\"Ann, \"\"Annie\"\"\r\nDoe \xc3\xa9\""),
 	             "quoted multiline UTF-8 name, even with no marked faces"sv);
 
 	faces::face_book restored;
@@ -1555,7 +1555,7 @@ static void should_refuse_invalid_face_csv_without_changing_the_book()
 		auto unsupported = header;
 		unsupported[unsupported.find(',') + 1] = version;
 		const auto result = book.import_csv(unsupported);
-		assert_equal(true, !result.ok && result.error.find("version") != std::string::npos,
+		assert_equal(true, !result.ok && result.error.contains("version"),
 		             "older and newer formats explicitly refused"sv);
 	}
 	const auto v4 = faces::face_book{}.to_csv() + "person,10,Alice,,,,,,\r\n";
@@ -2522,8 +2522,8 @@ static void should_leave_faces_marked_not_a_face_out_of_every_count_of_faces()
 	const auto csv = book.to_csv();
 	faces::face_book restored;
 	assert_equal(true,
-	             csv.starts_with("Diffractor faces,5") && csv.find(",2,\r\n") != std::string::npos &&
-	                 restored.import_csv(csv).ok && restored.signature_mark(key) &&
+	             csv.starts_with("Diffractor faces,5") && csv.contains(",2,\r\n") && restored.import_csv(csv).ok &&
+	                 restored.signature_mark(key) &&
 	                 restored.signature_mark(key)->visibility == faces::face_visibility::not_a_face,
 	             "the CSV keeps not a face as a 2, and reads it back"sv);
 	auto older = csv;
@@ -2606,7 +2606,8 @@ static void should_group_similar_unknown_faces_for_selection()
 	location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const auto view = std::make_shared<faces_view>(state, nullptr);
+	detached_test_host view_host;
+	const auto view = std::make_unique<faces_view>(state, view_host);
 	auto model = std::make_shared<faces_view_model>();
 	model->store = fixture.store;
 	model->overview = overview;
@@ -2741,7 +2742,8 @@ static void should_name_or_hide_a_whole_unknown_group_from_its_heading()
 	const auto saved = setting.faces.groups_width;
 	const core::scope_exit restore([&] { setting.faces.groups_width = saved; });
 	setting.faces.groups_width = 200;
-	const auto view = std::make_shared<faces_view>(state, nullptr);
+	detached_test_host view_host;
+	const auto view = std::make_unique<faces_view>(state, view_host);
 	auto model = std::make_shared<faces_view_model>();
 	model->store = f.store;
 	model->overview = overview;
@@ -2812,7 +2814,8 @@ namespace
 		location_cache locations;
 		index_state index{async, locations};
 		view_state state;
-		std::shared_ptr<faces_view> view;
+		detached_test_host view_host;
+		std::unique_ptr<faces_view> view;
 		ui::test::fake_measure_context mc;
 
 		faces_view_fixture(null_state_strategy& e, recognition_fixture& f, const faces::regions_of& read = no_regions) :
@@ -2820,7 +2823,7 @@ namespace
 		{
 			const auto overview = f.compare(read);
 			index.faces().book().load(*f.book.people(), f.marks);
-			view = std::make_shared<faces_view>(state, nullptr);
+			view = std::make_unique<faces_view>(state, view_host);
 			auto model = std::make_shared<faces_view_model>();
 			model->store = f.store;
 			model->overview = overview;
@@ -2905,8 +2908,8 @@ static void should_list_hidden_faces_and_not_faces_apart_and_mark_not_faces_with
 	                 *std::next(hide_at) == commands::face_not_a_face && view->can_mark_not_a_face(),
 	             "a face's menu offers Not a face, right after Hide"sv);
 	assert_equal(true,
-	             view->key_down(U'n', {}) && visibility("unknown.jpg") == faces::face_visibility::not_a_face &&
-	                 view->can_undo_placement(),
+	             view->key_down(platform::key::n, {}) &&
+	                 visibility("unknown.jpg") == faces::face_visibility::not_a_face && view->can_undo_placement(),
 	             "which N does, with an Undo"sv);
 	view->follow_placement();
 	assert_equal(true,
@@ -3052,7 +3055,7 @@ static void should_delete_the_pictures_of_the_selected_faces_through_the_delete_
 	assert_equal(format_plural_text(tt.faces_delete_items_fmt, 2), std::string(view->delete_text()),
 	             "both are pictures and videos"sv);
 
-	assert_equal(true, view->key_down(platform::keys::DEL, {}) && deleted().empty(),
+	assert_equal(true, view->key_down(platform::key::del, {}) && deleted().empty(),
 	             "the Delete key deletes no picture in Faces"sv);
 }
 
@@ -3107,11 +3110,11 @@ static void should_list_unknown_faces_like_one_marked_not_a_face_apart_as_probab
 	if (shortcuts.empty()) return;
 	const auto at = shortcuts.front().bounds.center();
 	hit_test_context ctx(at, recti(0, 0, 1000, 600));
-	auto press = view->controller_from_location({}, at, ctx);
+	auto press = view->controller_from_location(v.view_host, at, ctx);
 	assert_equal(true, press != nullptr, "which can be pressed"sv);
 	if (!press) return;
-	press->on_pointer_down({.loc = at});
-	press->on_pointer_up({.loc = at});
+	press->send_event(ui::pointer_down_event{{.loc = at}});
+	press->send_event(ui::pointer_up_event{{.loc = at}});
 	press.reset();
 	assert_equal(true,
 	             book.marks(f.path("statue-2.jpg")).size() == 1 &&
@@ -3179,7 +3182,8 @@ static void should_limit_unknown_faces_to_a_folder_and_show_all_of_them_again()
 	location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const auto view = std::make_shared<faces_view>(state, nullptr);
+	detached_test_host view_host;
+	const auto view = std::make_unique<faces_view>(state, view_host);
 	const auto folder = core::folder_path(anna);
 	const auto where = str_format(tt.faces_in_folder_fmt, folder.text().sv());
 	const auto count = [](const int64_t n)
@@ -3307,7 +3311,8 @@ static void should_offer_a_folders_name_for_the_one_group_of_faces_that_fills_it
 		assert_equal(true, offered(f, anna) == std::vector{a1, a2, a3},
 		             "a group in three of the four pictures with faces found is offered the folder's name"sv);
 
-		const auto view = std::make_shared<faces_view>(state, nullptr);
+		detached_test_host view_host;
+		const auto view = std::make_unique<faces_view>(state, view_host);
 		view->review_folder(core::folder_path(anna));
 		auto model = std::make_shared<faces_view_model>();
 		model->store = f.store;
@@ -3371,11 +3376,11 @@ static void should_offer_a_folders_name_for_the_one_group_of_faces_that_fills_it
 		if (found.size() > limit) found.resize(limit);
 		return found;
 	};
-	const auto dialog = std::make_shared<answered_test_frame>();
-	const auto list = [](const std::shared_ptr<ui::complete_strategy_t>& picker, const std::string_view query)
+	answered_test_frame dialog;
+	const auto list = [](const std::unique_ptr<ui::complete_strategy_t>& picker, const std::string_view query)
 	{
 		ui::auto_complete_results rows;
-		picker->search(std::string(query), [&rows](const ui::auto_complete_results& r) { rows = r; });
+		picker->search(std::string(query), [&rows](ui::auto_complete_results r) { rows = std::move(r); });
 		return rows;
 	};
 	const auto named = [](const ui::auto_complete_results& rows)
@@ -3386,7 +3391,7 @@ static void should_offer_a_folders_name_for_the_one_group_of_faces_that_fills_it
 	};
 	auto picker = make_person_picker_for_test(state, dialog, {}, {}, {}, true, people, "Anna");
 	auto rows = list(picker, {});
-	const auto first = rows.empty() ? nullptr : std::dynamic_pointer_cast<text_match>(rows.front());
+	const auto* const first = rows.empty() ? nullptr : dynamic_cast<const text_match*>(rows.front().get());
 	assert_equal(true,
 	             first && first->edit_text() == "Anna" && first->label == str_format(tt.faces_new_person_fmt, "Anna") &&
 	                 named(rows) == std::vector<std::string>{"Anna", "Tom", "Sam"} && !picker->auto_select_first,
@@ -3672,13 +3677,13 @@ static void should_list_whom_to_name_a_face_most_likely_first()
 		return found;
 	};
 	using names = std::vector<std::string>;
-	const auto dialog = std::make_shared<answered_test_frame>();
+	answered_test_frame dialog;
 	const auto picker = make_person_picker_for_test(state, dialog, {"Sam", "Sara"}, {"Ella"}, {"Grandma"}, true,
 	                                                people);
 	const auto list = [&picker](const std::string_view query)
 	{
 		ui::auto_complete_results rows;
-		picker->search(std::string(query), [&rows](const ui::auto_complete_results& r) { rows = r; });
+		picker->search(std::string(query), [&rows](ui::auto_complete_results r) { rows = std::move(r); });
 		return rows;
 	};
 	const auto named = [](const ui::auto_complete_results& rows)
@@ -3692,7 +3697,7 @@ static void should_list_whom_to_name_a_face_most_likely_first()
 	assert_equal(true, named(rows) == names{"Sam", "Sara", "Ella", "Tom"} && picker->auto_select_first,
 	             "the most likely first, and chosen, then the name given lately, then the most photographed"sv);
 	rows = list("sa");
-	const auto added = rows.empty() ? nullptr : std::dynamic_pointer_cast<text_match>(rows.back());
+	const auto* const added = rows.empty() ? nullptr : dynamic_cast<const text_match*>(rows.back().get());
 	assert_equal(true,
 	             named(rows) == names{"Sam", "Sara", "sa"} && added &&
 	                 added->label == str_format(tt.faces_new_person_fmt, "sa") && picker->auto_select_first,
@@ -3704,14 +3709,14 @@ static void should_list_whom_to_name_a_face_most_likely_first()
 
 	const auto renaming = make_person_picker_for_test(state, dialog, {"Sam"}, {}, {}, false, people);
 	ui::auto_complete_results first;
-	renaming->search({}, [&first](const ui::auto_complete_results& r) { first = r; });
+	renaming->search({}, [&first](ui::auto_complete_results r) { first = std::move(r); });
 	assert_equal(true, !first.empty() && !renaming->auto_select_first, "a rename starts with nobody chosen"sv);
 
 	rows = list({});
-	picker->selected(rows.front(), ui::complete_strategy_t::select_type::click);
-	assert_equal(false, dialog->cancelled.has_value(), "a click chooses a row"sv);
-	picker->selected(rows.front(), ui::complete_strategy_t::select_type::double_click);
-	assert_equal(true, dialog->cancelled == false && picker->selected() == rows.front(),
+	picker->selected(rows.front().get(), ui::complete_strategy_t::select_type::click);
+	assert_equal(false, dialog.cancelled.has_value(), "a click chooses a row"sv);
+	picker->selected(rows.front().get(), ui::complete_strategy_t::select_type::double_click);
+	assert_equal(true, dialog.cancelled == false && picker->selected() == rows.front().get(),
 	             "a double-click answers the popup with it"sv);
 }
 
@@ -3769,7 +3774,8 @@ static void should_collapse_surnames_independently()
 	location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const auto view = std::make_shared<faces_view>(state, nullptr);
+	detached_test_host view_host;
+	const auto view = std::make_unique<faces_view>(state, view_host);
 	auto model = std::make_shared<faces_view_model>();
 	for (const auto* name : {"Jane Smith", "Barry Lane", "Ben Smith", "Vera Lane"})
 		model->people.emplace_back().name = name;
@@ -3792,9 +3798,9 @@ static void should_collapse_surnames_independently()
 	assert_equal(true,
 	             view->groups_scroller().mark_centres() == std::vector{view->rows()[at("Smith")].bounds.center().y},
 	             "a selected person folded away is marked at their own heading");
-	view->key_down(platform::keys::RIGHT, {});
+	view->key_down(platform::key::right, {});
 	assert_equal(false, view->row_bounds(at("Ben Smith")).is_empty(), "Right expands the focused family");
-	view->key_down(platform::keys::LEFT, {});
+	view->key_down(platform::key::left, {});
 	view->toggle_surname(at("Lane"));
 	view->filter_people("bEn");
 	assert_equal(true, at("Smith") >= 0 && at("Lane") < 0 && !view->row_bounds(at("Ben Smith")).is_empty(),
@@ -3822,7 +3828,8 @@ static void should_head_only_families_of_two_or_more()
 	location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const auto view = std::make_shared<faces_view>(state, nullptr);
+	detached_test_host view_host;
+	const auto view = std::make_unique<faces_view>(state, view_host);
 	auto model = std::make_shared<faces_view_model>();
 	for (const auto* name : {"Jane Smith", "Ben Smith", "Martin King Jr.", "Coretta King", "Ann Lee",
 	                         "\u5c71\u7530 \u592a\u90ce", "\u5c71\u7530 \u82b1\u5b50", "\u738b\u5c0f\u660e", "Cher"})
@@ -3861,7 +3868,8 @@ static void should_review_name_and_undo_selected_faces()
 	location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const auto view = std::make_shared<faces_view>(state, nullptr);
+	detached_test_host view_host;
+	const auto view = std::make_unique<faces_view>(state, view_host);
 	auto& book = index.faces().book();
 	const auto ann = book.create("Ann Lane");
 	const rectd box{0.1, 0.1, 0.3, 0.3};
@@ -3935,14 +3943,14 @@ static void should_review_name_and_undo_selected_faces()
 		const auto i = cell(3);
 		const auto at = view->suggestion_button_bounds(i, corner).center();
 		hit_test_context ctx(at, recti(0, 0, 1200, 900));
-		auto action = view->controller_from_location({}, at, ctx);
+		auto action = view->controller_from_location(view_host, at, ctx);
 		assert_equal(true, action != nullptr, "suggestion corner has a hit target");
 		if (!action) return;
-		action->on_pointer_down({.loc = at});
-		action->on_pointer_up({.loc = view->cell_bounds(i).center()});
+		action->send_event(ui::pointer_down_event{{.loc = at}});
+		action->send_event(ui::pointer_up_event{{.loc = view->cell_bounds(i).center()}});
 		assert_equal(true, book.marks(store->run_of_face(3).path).empty(), "releasing outside cancels the edit");
-		action->on_pointer_down({.loc = at});
-		action->on_pointer_up({.loc = at});
+		action->send_event(ui::pointer_down_event{{.loc = at}});
+		action->send_event(ui::pointer_up_event{{.loc = at}});
 		action.reset();
 		const auto marks = book.marks(store->run_of_face(3).path);
 		assert_equal(true,
@@ -3951,11 +3959,11 @@ static void should_review_name_and_undo_selected_faces()
 		             "the corner applies the indicated decision");
 		assert_equal(true, view->selected_cells() == std::vector{0} && view->can_undo_placement(),
 		             "unrelated selection survives hover review");
-		assert_equal(true, view->status().find('\n') == std::string_view::npos, "only the receipt is shown");
+		assert_equal(true, !view->status().contains('\n'), "only the receipt is shown");
 		assert_equal(true,
 		             view->undo_detail().find(confirm ? "Confirm Ann Lane" : "Not Ann Lane") !=
 		                     std::string_view::npos &&
-		                 view->undo_detail().find("portrait-3.jpg") != std::string_view::npos,
+		                 view->undo_detail().contains("portrait-3.jpg"),
 		             "Undo identifies the exact edit and photo");
 		view->undo_placement();
 		assert_equal(true, book.marks(store->run_of_face(3).path).empty(), "the hover edit is reversible");
@@ -3971,29 +3979,29 @@ static void should_review_name_and_undo_selected_faces()
 		                 name == name.intersection(view->cell_bounds(i)),
 		             "naming as someone else has a corner of the face's own");
 		hit_test_context ctx(name.center(), recti(0, 0, 1200, 900));
-		auto action = view->controller_from_location({}, name.center(), ctx);
+		auto action = view->controller_from_location(view_host, name.center(), ctx);
 		assert_equal(true, action != nullptr, "and a hit target");
 		if (!action) return;
 		view_hover_element bubble;
 		bubble.clear();
 		action->popup_from_location(bubble);
 		std::vector<std::string> lines;
-		bubble.elements->visit_children([&lines](const view_element_ptr& e)
+		bubble.elements->visit_children([&lines](view_element& e)
 		{
-			if (const auto* t = dynamic_cast<const ui::text_element_base*>(e.get())) lines.emplace_back(t->text());
+			if (const auto* t = dynamic_cast<const ui::text_element_base*>(&e)) lines.emplace_back(t->text());
 		});
 		assert_equal(true,
 		             lines.size() == 2 && lines[0] == tt.faces_name_someone_else.sv() &&
 		                 lines[1] == tt.faces_name_someone_else_hint.sv(),
 		             "its bubble says what it does");
-		action->on_pointer_down({.loc = name.center()});
-		action->on_pointer_up({.loc = name.center()});
+		action->send_event(ui::pointer_down_event{{.loc = name.center()}});
+		action->send_event(ui::pointer_up_event{{.loc = name.center()}});
 		action.reset();
 		assert_equal(true, book.marks(store->run_of_face(3).path).empty() && view->selected_cells() == std::vector{0},
 		             "with no window to ask the name in, it changes nothing");
 	}
 	view->click_cell(2, {.control = true});
-	view->key_down(platform::keys::RIGHT, {.control = true, .shift = true});
+	view->key_down(platform::key::right, {.control = true, .shift = true});
 	assert_equal(true, view->selected_cells() == std::vector{0, 2, 3}, "Ctrl+Shift adds the range from the anchor");
 	view->model_arrived_for_tests(model);
 	view->layout(mc, {1200, 900});
@@ -4011,7 +4019,7 @@ static void should_review_name_and_undo_selected_faces()
 	view->select_cells({cell(3)});
 	assert_equal(true, view->confirm_text() == "Confirm Ann Lane" && view->remove_text() == "Not Ann Lane",
 	             "both review decisions name the actual person");
-	view->key_down(platform::keys::DEL, {});
+	view->key_down(platform::key::del, {});
 	const auto rejected = book.marks(store->run_of_face(3).path);
 	assert_equal(true,
 	             rejected.size() == 1 && rejected.front().rejected == std::vector{ann} && !rejected.front().is_hidden(),
@@ -4068,8 +4076,8 @@ static void should_keep_faces_scrolled_at_suggested_after_review()
 	location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const auto host = std::make_shared<view_controls_host>(state);
-	const auto view = std::make_shared<faces_view>(state, host);
+	detached_test_host host;
+	const auto view = std::make_unique<faces_view>(state, host);
 	auto& book = index.faces().book();
 	const auto ann = book.create("Ann");
 	const auto saved = setting.faces.tile_size;
@@ -4152,8 +4160,8 @@ static void should_keep_unknown_in_place_as_its_faces_are_named()
 	location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const auto host = std::make_shared<view_controls_host>(state);
-	const auto view = std::make_shared<faces_view>(state, host);
+	detached_test_host host;
+	const auto view = std::make_unique<faces_view>(state, host);
 	auto& book = index.faces().book();
 	const auto saved_tile = setting.faces.tile_size;
 	const auto saved_width = setting.faces.groups_width;
@@ -4268,8 +4276,8 @@ static void should_scroll_resize_and_mark_the_people_list()
 	location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const auto host = std::make_shared<view_controls_host>(state);
-	const auto view = std::make_shared<faces_view>(state, host);
+	detached_test_host host;
+	const auto view = std::make_unique<faces_view>(state, host);
 	const auto saved = setting.faces.groups_width;
 	const core::scope_exit restore([&] { setting.faces.groups_width = saved; });
 	setting.faces.groups_width = 200;
@@ -4321,9 +4329,9 @@ static void should_scroll_resize_and_mark_the_people_list()
 	const auto grab = list.thumb_bounds().center();
 	const auto scroll = hit(grab);
 	assert_equal(true, scroll && scroll->cursor() == platform::cursor::up_down, "lower half scrolls");
-	scroll->on_pointer_down({.loc = grab});
-	scroll->on_pointer_move({.loc = {grab.x + 40, grab.y + 60}});
-	scroll->on_pointer_up({.loc = {grab.x + 40, grab.y + 60}});
+	scroll->send_event(ui::pointer_down_event{{.loc = grab}});
+	scroll->send_event(ui::pointer_move_event{{.loc = {grab.x + 40, grab.y + 60}}});
+	scroll->send_event(ui::pointer_up_event{{.loc = {grab.x + 40, grab.y + 60}}});
 	const auto y = list.scroll_offset().y;
 	assert_equal(true,
 	             y > 0 && view->row_bounds(0).is_empty() && list.mark_centres() == centres &&
@@ -4335,17 +4343,17 @@ static void should_scroll_resize_and_mark_the_people_list()
 	             "the wheel over the divider belongs to People");
 
 	const pointi wider{upper.x + 50, upper.y + 80};
-	resize->on_pointer_down({.loc = upper});
-	resize->on_pointer_move({.loc = wider});
+	resize->send_event(ui::pointer_down_event{{.loc = upper}});
+	resize->send_event(ui::pointer_move_event{{.loc = wider}});
 	layout();
 	assert_equal(250, list.scroll_bounds().right, "horizontal drag keeps its grab point across both halves");
 	assert_equal(y + 20, list.scroll_offset().y, "resizing does not scroll");
-	assert_equal(true, resize->escape(), "Escape cancels a resize");
-	resize->on_pointer_up({.loc = wider});
+	assert_equal(true, resize->send_event(ui::escape_event{}), "Escape cancels a resize");
+	resize->send_event(ui::pointer_up_event{{.loc = wider}});
 	layout();
 	assert_equal(200, list.scroll_bounds().right, "cancel and release restore the width");
-	resize->on_pointer_down({.loc = upper});
-	resize->on_pointer_up({.loc = wider});
+	resize->send_event(ui::pointer_down_event{{.loc = upper}});
+	resize->send_event(ui::pointer_up_event{{.loc = wider}});
 	layout();
 	assert_equal(250, setting.faces.groups_width, "release remembers the new width");
 
@@ -4372,8 +4380,8 @@ static void should_end_a_name_too_long_for_the_people_list_in_an_ellipsis()
 	location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const auto host = std::make_shared<view_controls_host>(state);
-	const auto view = std::make_shared<faces_view>(state, host);
+	detached_test_host host;
+	const auto view = std::make_unique<faces_view>(state, host);
 	const auto saved = setting.faces.groups_width;
 	const core::scope_exit restore([&] { setting.faces.groups_width = saved; });
 	setting.faces.groups_width = 200;
@@ -4424,14 +4432,15 @@ static void should_say_when_and_where_a_faces_picture_was_taken()
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(folder);
 	index.index_roots(roots);
 	index.index_folders(test_token);
 	load_item(index, path, false);
 
 	view_state state(ss, as, index, make_test_player());
-	const auto view = std::make_shared<faces_view>(state, nullptr);
+	detached_test_host view_host;
+	const auto view = std::make_unique<faces_view>(state, view_host);
 	view->model_arrived_for_tests(make_faces_view_model(index, nullptr, nullptr, [] { return false; }));
 
 	const auto& rows = view->rows();
@@ -4447,9 +4456,9 @@ static void should_say_when_and_where_a_faces_picture_was_taken()
 	view->layout(mc, {1800, 720});
 	view->bubble_cell(0, bubble);
 	std::vector<std::string> lines;
-	bubble.elements->visit_children([&lines](const view_element_ptr& e)
+	bubble.elements->visit_children([&lines](view_element& e)
 	{
-		if (const auto* t = dynamic_cast<const ui::text_element_base*>(e.get())) lines.emplace_back(t->text());
+		if (const auto* t = dynamic_cast<const ui::text_element_base*>(&e)) lines.emplace_back(t->text());
 	});
 	const auto says = [&lines](const std::string_view text)
 	{
@@ -4463,10 +4472,10 @@ static void should_say_when_and_where_a_faces_picture_was_taken()
 	                              platform::format_date(core::date_t(2012, 9, 14, 19, 21, 14)))),
 	             "date and place share a caption"sv);
 
-	view_element_ptr picture;
-	bubble.elements->visit_children([&](const view_element_ptr& e)
+	view_element* picture = nullptr;
+	bubble.elements->visit_children([&](view_element& e)
 	{
-		if (dynamic_cast<surface_element*>(e.get())) picture = e;
+		if (dynamic_cast<surface_element*>(&e)) picture = &e;
 	});
 	assert_equal(true, picture != nullptr, "hovering loads the whole photo via the crop worker"sv);
 	if (picture)
@@ -4480,8 +4489,8 @@ static void should_say_when_and_where_a_faces_picture_was_taken()
 		             !photo.is_empty() && photo.height() < 180 && photo.width() < size.cx &&
 		                 std::abs(photo.width() * size.cy - photo.height() * size.cx) <= size.cx,
 		             "the image shrinks proportionally to make room for captions on a short screen"sv);
-		bubble.elements->visit_children([&](const view_element_ptr& e)
-		{ assert_equal(true, e->bounds.top >= 0 && e->bounds.bottom <= 180, "each caption and the photo fit"); });
+		bubble.elements->visit_children([&](view_element& e)
+		{ assert_equal(true, e.bounds.top >= 0 && e.bounds.bottom <= 180, "each caption and the photo fit"); });
 	}
 }
 
@@ -4492,10 +4501,21 @@ static void should_outline_the_hovered_face_on_an_upright_preview()
 	public:
 		recti outline;
 		core::color color;
-		void draw_border(const recti, const recti outer, const core::color c, const core::color) override
+
+		preview_context() { set_command_observer(this, &preview_context::observe); }
+
+	private:
+		static void observe(void* state, const render::draw_list& list, const size_t index)
 		{
-			outline = outer;
-			color = c;
+			auto& self = *static_cast<preview_context*>(state);
+			const auto& cmd = list.cmds[index];
+			if (cmd.op == render::draw_op::border)
+			{
+				self.outline = cmd.p.border.outside;
+				self.color = cmd.p.border.c_inside;
+				return;
+			}
+			self.record_texture_command(list, index);
 		}
 	};
 	const auto stored = std::make_shared<core::surface>();
@@ -4534,13 +4554,14 @@ static void should_say_while_the_face_suggestions_are_made_again()
 	location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const auto view = std::make_shared<faces_view>(state, nullptr);
+	detached_test_host view_host;
+	const auto view = std::make_unique<faces_view>(state, view_host);
 	index.faces().configure(true, true, false);
 
 	const auto says_updating = [&view]
 	{
 		view->faces_changed();
-		return view->status().find(tt.faces_updating.sv()) != std::string_view::npos;
+		return view->status().contains(tt.faces_updating.sv());
 	};
 
 	assert_equal(false, says_updating(), "nothing being made"sv);
@@ -4563,7 +4584,7 @@ static void should_preview_face_search_targets_and_open_the_picture_in_its_folde
 	null_async_strategy as;
 	location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(folder);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -4584,7 +4605,8 @@ static void should_preview_face_search_targets_and_open_the_picture_in_its_folde
 	book.place(std::span(&assign_ann, 1), faces::face_action::assign, book.generation());
 
 	view_state state(ss, as, index, make_test_player());
-	const auto view = std::make_shared<faces_view>(state, nullptr);
+	detached_test_host view_host;
+	const auto view = std::make_unique<faces_view>(state, view_host);
 	auto model = std::make_shared<faces_view_model>();
 	model->store = store;
 	model->overview = faces::make_overview(store, no_regions, book, [] { return false; });
@@ -4607,11 +4629,11 @@ static void should_preview_face_search_targets_and_open_the_picture_in_its_folde
 		view->search_tooltip(bubble, id);
 		auto has_text = false;
 		auto has_crop = false;
-		bubble.elements->visit_children([&](const view_element_ptr& element)
+		bubble.elements->visit_children([&](view_element& element)
 		{
-			if (const auto* t = dynamic_cast<const ui::text_element_base*>(element.get()))
-				has_text |= t->text().find(text) != std::string::npos;
-			has_crop |= dynamic_cast<const surface_element*>(element.get()) != nullptr;
+			if (const auto* t = dynamic_cast<const ui::text_element_base*>(&element))
+				has_text |= t->text().contains(text);
+			has_crop |= dynamic_cast<const surface_element*>(&element) != nullptr;
 		});
 		assert_equal(true, has_text, "the bubble identifies the search target"sv);
 		assert_equal(show_crop, has_crop, "face searches show the target crop"sv);
@@ -4674,7 +4696,8 @@ static void should_lead_a_named_persons_page_to_their_years()
 	const faces::placement_batch assign_ann{ann, {}, {faces::face_ref{path, box, 0}}};
 	book.place(std::span(&assign_ann, 1), faces::face_action::assign, book.generation());
 
-	const auto view = std::make_shared<faces_view>(state, nullptr);
+	detached_test_host view_host;
+	const auto view = std::make_unique<faces_view>(state, view_host);
 	auto model = std::make_shared<faces_view_model>();
 	model->store = store;
 	model->overview = faces::make_overview(store, no_regions, book, [] { return false; });
@@ -4687,9 +4710,9 @@ static void should_lead_a_named_persons_page_to_their_years()
 		auto found = false;
 		for (const auto& region : view->keyboard_regions())
 		{
-			for (const auto& root : region.roots)
+			for (auto* const root : region.roots)
 			{
-				const auto* link = dynamic_cast<const ui::text_element_base*>(root.get());
+				const auto* link = dynamic_cast<const ui::text_element_base*>(root);
 				found |= link && link->is_visible() && link->text() == tt.command_face_person_years.sv();
 			}
 		}
@@ -4721,7 +4744,8 @@ static void should_open_a_newly_named_picture_face_on_its_person_page()
 	location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const auto view = std::make_shared<faces_view>(state, nullptr);
+	detached_test_host view_host;
+	const auto view = std::make_unique<faces_view>(state, view_host);
 	auto& book = index.faces().book();
 	const core::file_path path(core::folder_path("C:\\pictures"), "portrait.jpg");
 	const rectd box{0.1, 0.1, 0.2, 0.2};
@@ -4777,7 +4801,7 @@ static void should_list_each_person_a_picture_names()
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(folder);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -4806,6 +4830,73 @@ static void should_list_each_person_a_picture_names()
 	assert_equal(true, combined->people.size() == 1 && ann && ann->pictures == 1 && ann->named.size() == 2,
 	             "one person keeps both regions without counting the same picture twice");
 	assert_equal(true, before == platform::blob_from_file(path), "combining never edits the source picture");
+}
+
+// Issue #258 - a photo with an XMP face region the detector did not match still appears under Confirmed with
+// shown.face empty; rejecting, hiding, marking not a face or renaming it must work in the face book without
+// touching the photo file, and contradict the file name in the overview.
+static void should_reject_hide_and_reassign_unmatched_file_metadata_face_region()
+{
+	const auto folder = test_temps.next_folder("faces-unmatched-file-region");
+	const auto path = test_temps.next_path_in(folder, ".jpg");
+	platform::copy_file(test_files_folder().combine_file("Test.jpg"), path, false, false);
+
+	const rectd region_box{0.15, 0.2, 0.25, 0.25};
+	metadata_edits edits;
+	edits.faces = face_name_edits{{{face_name_edit::kind::name, region_box, "Alice", {}}},
+	                              {},
+	                              core::orientation::top_left};
+	files ff;
+	assert_equal(true, ff.update(path, edits, {}, {}, false, {}).success(), "the file region is written"sv);
+
+	const auto original_bytes = platform::blob_from_file(path);
+	null_state_strategy events;
+	recognition_fixture f;
+	faces_view_fixture v(events, f);
+	df::index_roots roots;
+	roots.folders.emplace(folder);
+	v.index.index_roots(roots);
+	v.index.index_folders(test_token);
+	load_item(v.index, path, false);
+
+	const auto& view = v.view;
+	auto model = make_faces_view_model(v.index, nullptr, nullptr, [] { return false; });
+	view->model_arrived_for_tests(model);
+	v.select_row(faces_view::row::kind::file_person);
+	assert_equal(1, static_cast<int>(view->cells().size()), "Alice shows her unmatched file region"sv);
+	assert_equal(false, view->cells().front().shown.face.has_value(), "it has no detected store face"sv);
+	assert_equal(true, view->cells().front().shown.has_area(), "it carries the file region box"sv);
+
+	view->select_cells({0});
+	assert_equal(true, view->can_reject() && view->can_hide() && view->can_mark_not_a_face() && view->can_name_faces(),
+	             "unmatched file region enables reject, hide, not a face, and name"sv);
+
+	view->reject();
+	const auto after_reject = make_faces_view_model(v.index, nullptr, nullptr, [] { return false; });
+	assert_equal(true, after_reject->find_person("Alice") == nullptr, "rejecting removes it from Alice"sv);
+
+	const auto overview = faces::make_overview(f.store, [&](const core::file_path p) -> faces::picture_evidence
+	{
+		if (p == path) return {{{"Alice", region_box}}, 2024, core::cache("Alice")};
+		return {{}, 0};
+	}, v.index.faces().book(), [] { return false; });
+	assert_equal(true, overview && overview->file_name_contradicted(path, "Alice"),
+	             "overview contradicts the rejected unmatched file region"sv);
+
+	assert_equal(true, view->can_undo_placement(), "rejecting can be undone"sv);
+	view->undo_placement();
+	const auto after_undo = make_faces_view_model(v.index, nullptr, nullptr, [] { return false; });
+	assert_equal(true, after_undo->find_person("Alice") != nullptr, "undo restores the region under Alice"sv);
+
+	view->model_arrived_for_tests(after_undo);
+	v.select_row(faces_view::row::kind::file_person);
+	view->select_cells({0});
+	view->mark_not_a_face();
+	const auto after_not_face = make_faces_view_model(v.index, nullptr, nullptr, [] { return false; });
+	assert_equal(true, after_not_face->find_person("Alice") == nullptr,
+	             "marking not a face removes the unmatched file region from Alice"sv);
+	assert_equal(true, original_bytes == platform::blob_from_file(path),
+	             "face book decisions never modify the photo file on disk"sv);
 }
 
 static void should_search_for_faces_by_face_terms()
@@ -4962,9 +5053,11 @@ void register_faces_tests(view_state& /*state*/, test_registry& tests)
 	          should_mark_where_a_video_shows_the_faces_a_search_found);
 	tests.add("Should distinguish a named face from an offer and a contradicted name"s,
 	          should_distinguish_a_named_face_from_an_offer_and_a_contradicted_name);
-	// Issue #258 - not a face
+	// Issue #258 - not a face and unmatched file regions
 	tests.add("Should leave faces marked not a face out of every count of faces"s,
 	          should_leave_faces_marked_not_a_face_out_of_every_count_of_faces);
+	tests.add("Should reject hide and reassign an unmatched file metadata face region"s,
+	          should_reject_hide_and_reassign_unmatched_file_metadata_face_region);
 	tests.add("Should offer only clear face matches using positive and negative evidence"s,
 	          should_offer_only_clear_face_matches_using_positive_and_negative_evidence);
 	tests.add("Should compare and show different looks without training on suggested faces"s,

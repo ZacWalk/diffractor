@@ -14,9 +14,9 @@
 
 // Generated from src/Res by CMake; see the resource block in CMakeLists.txt.
 extern const unsigned char diffractor_resource_sql[];
-extern const unsigned long diffractor_resource_sql_size;
+extern const std::size_t diffractor_resource_sql_size;
 extern const unsigned char diffractor_resource_map_png[];
-extern const unsigned long diffractor_resource_map_png_size;
+extern const std::size_t diffractor_resource_map_png_size;
 
 core::blob load_app_resource(const app_resource r)
 {

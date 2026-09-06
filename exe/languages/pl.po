@@ -890,15 +890,6 @@ msgstr "Nie można otworzyć ani utworzyć folderu docelowego „{}”."
 msgid "Diffractor cannot be started. The main window could not be created."
 msgstr "Nie można uruchomić programu Diffractor. Nie można utworzyć okna głównego."
 
-msgid "The destination is a writable CD-ROM, possibly unformatted."
-msgstr "Miejscem docelowym jest zapisywalna płyta CD-ROM, prawdopodobnie niesformatowana."
-
-msgid "The destination is a read-only CD-ROM, possibly unformatted."
-msgstr "Miejscem docelowym jest płyta CD-ROM przeznaczona tylko do odczytu, prawdopodobnie niesformatowana."
-
-msgid "The destination is a read-only DVD, possibly unformatted."
-msgstr "Miejscem docelowym jest płyta DVD tylko do odczytu, prawdopodobnie niesformatowana."
-
 msgid "The source and destination have the same parent folder."
 msgstr "Źródło i miejsce docelowe mają ten sam folder nadrzędny."
 
@@ -973,15 +964,6 @@ msgstr "Nie udało się zapisać obrazu."
 
 msgid "Scanner reported an error"
 msgstr "Skaner zgłosił błąd"
-
-msgid "The source is a writable CD-ROM, possibly unformatted."
-msgstr "Źródłem jest zapisywalna płyta CD-ROM, prawdopodobnie niesformatowana."
-
-msgid "The source is a read-only CD-ROM, possibly unformatted."
-msgstr "Źródłem jest płyta CD-ROM przeznaczona tylko do odczytu, prawdopodobnie niesformatowana."
-
-msgid "The source is a read-only DVD, possibly unformatted."
-msgstr "Źródłem jest płyta DVD tylko do odczytu, prawdopodobnie niesformatowana."
 
 msgid "The source is a root directory, which cannot be moved or renamed."
 msgstr "Źródłem jest katalog główny, którego nie można przenieść ani zmienić jego nazwy."
@@ -3463,9 +3445,6 @@ msgstr[2] "Wybrane elementy ({count}, {size}) zostaną przygotowane do nagrania 
 msgid "Detect and straighten a photographed document"
 msgstr "Wykryj i wyprostuj sfotografowany dokument"
 
-msgid "Failed to Initialize Direct3d"
-msgstr "Nie udało się zainicjować Direct3D"
-
 msgid "Navigator"
 msgstr "Nawigator"
 
@@ -5069,3 +5048,13 @@ msgstr "Wyświetlane na drugim ekranie"
 
 msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
 msgstr "Przeciągnij ramkę, aby przesunąć to, co pokazuje drugi ekran. Powiększ tam kółkiem lub dwukrotnym kliknięciem."
+
+
+msgid "Failed to initialize graphics."
+msgstr "Nie udało się zainicjować grafiki."
+
+msgid "The destination or source is on read-only media."
+msgstr "Miejsce docelowe lub źródło znajduje się na nośniku tylko do odczytu."
+
+msgid "cmd"
+msgstr "cmd"

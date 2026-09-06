@@ -24,16 +24,14 @@ class map_pan_controller final : public view_controller
 	int _hover_marker = -1;
 
 public:
-	map_pan_controller(map_view& view, const view_host_ptr& host, recti bounds);
+	map_pan_controller(map_view& view, ui::element_host& host, recti bounds);
 
 	platform::cursor cursor() const override
 	{
 		return _tracking ? platform::cursor::hand_up : platform::cursor::hand_down;
 	}
 
-	void on_pointer_down(const platform::pointer_event& /*e*/) override;
-	void on_pointer_move(const platform::pointer_event& /*e*/) override;
-	void on_pointer_up(const platform::pointer_event& /*e*/) override;
+	bool on_event(const ui::controller_event& event) override;
 	void popup_from_location(view_hover_element& hover) override;
 };
 
@@ -41,15 +39,15 @@ class map_view : public view_base
 {
 protected:
 	view_state& _state;
-	view_host_ptr _host;
+	ui::element_host& _host;
 	sizei _extent;
 	map_engine _engine;
 
 	friend class map_pan_controller;
 
 public:
-	map_view(view_state& state, view_host_ptr host) :
-		_state(state), _host(std::move(host)), _engine(state._async, [this] { _host->frame()->invalidate(); })
+	map_view(view_state& state, ui::element_host& host) :
+		_state(state), _host(host), _engine(state._async, [this] { _host.frame().invalidate(); })
 	{
 	}
 
@@ -68,7 +66,7 @@ public:
 
 	void layout(render::measure_context& /*mc*/, const sizei extent) override { _extent = extent; }
 
-	void render(render::draw_context& dc, view_controller_ptr /*controller*/) override { _engine.render(dc, _extent); }
+	void render(render::draw_context& dc, view_controller* /*controller*/) override { _engine.render(dc, _extent); }
 
 	void broadcast_event(const view_element_event& event) const override
 	{
@@ -99,10 +97,10 @@ public:
 		on_map_panned(gps);
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi /*loc*/,
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi /*loc*/,
 	                                             hit_test_context& /*ctx*/) override
 	{
-		return std::make_shared<map_pan_controller>(*this, host, recti(_extent));
+		return std::make_unique<map_pan_controller>(*this, host, recti(_extent));
 	}
 
 	// Called after pan completes with the new center GPS. Override to handle reverse geocoding etc.
@@ -125,51 +123,74 @@ public:
 
 // --- map_pan_controller inline implementations (after map_view is complete) ---
 
-inline map_pan_controller::map_pan_controller(map_view& view, const view_host_ptr& host, const recti bounds) :
+inline map_pan_controller::map_pan_controller(map_view& view, ui::element_host& host, const recti bounds) :
 	view_controller(host, bounds), _view(view)
 {
 }
 
-inline void map_pan_controller::on_pointer_down(const platform::pointer_event& e)
+inline bool map_pan_controller::on_event(const ui::controller_event& event)
 {
-	if (e.button != platform::pointer_button::left) return;
-	view_controller::on_pointer_down(e);
-	_tracking = true;
-	_panned = false;
-	_view.pan_start(e.loc);
-	_host->invalidate(ui::host_invalid::tooltip);
-}
-
-inline void map_pan_controller::on_pointer_move(const platform::pointer_event& e)
-{
-	_last_loc = e.loc;
-
-	if (_tracking)
+	return ui::dispatch(event,
+	                    [this](const ui::pointer_down_event& e)
 	{
-		const auto drag = e.loc - _start_loc;
-		if (std::abs(drag.x) > 2 || std::abs(drag.y) > 2) _panned = true;
-		_view.pan(_start_loc, e.loc);
-		return;
-	}
-
-	// Track which marker cluster is under the cursor. When it changes we must
-	// re-evaluate the hover bubble: the map controller persists across mouse moves
-	// (its bounds cover the whole view), so unlike a transient controller it never
-	// re-fires controller_changed(). Invalidating the tooltip re-runs
-	// app_frame::update_tooltip -> popup_from_location so the bubble shows/hides.
-	pointi anchor;
-	int count = 0;
-	const int marker = _view._engine.hit_test_marker(e.loc, _view._extent, anchor, count);
-
-	if (marker != _hover_marker)
+		if (e.button != platform::pointer_button::left) return;
+		_tracking = true;
+		_panned = false;
+		_view.pan_start(e.loc);
+		_host.invalidate(ui::host_invalid::tooltip);
+	},
+	                    [this](const ui::pointer_move_event& e)
 	{
-		_hover_marker = marker;
+		_last_loc = e.loc;
 
-		if (_host)
+		if (_tracking)
 		{
-			_host->invalidate(ui::host_invalid::tooltip | ui::host_invalid::redraw);
+			const auto drag = e.loc - _start_loc;
+			if (std::abs(drag.x) > 2 || std::abs(drag.y) > 2) _panned = true;
+			_view.pan(_start_loc, e.loc);
+			return;
 		}
-	}
+
+		// Track which marker cluster is under the cursor. When it changes we must
+		// re-evaluate the hover bubble: the map controller persists across mouse moves
+		// (its bounds cover the whole view), so unlike a transient controller it never
+		// re-fires controller_changed(). Invalidating the tooltip re-runs
+		// app_frame::update_tooltip -> popup_from_location so the bubble shows/hides.
+		pointi anchor;
+		int count = 0;
+		const int marker = _view._engine.hit_test_marker(e.loc, _view._extent, anchor, count);
+
+		if (marker != _hover_marker)
+		{
+			_hover_marker = marker;
+			_host.invalidate(ui::host_invalid::tooltip | ui::host_invalid::redraw);
+		}
+	}, [this](const ui::pointer_up_event& e)
+	{
+		if (e.button != platform::pointer_button::left) return;
+		if (_tracking)
+		{
+			_tracking = false;
+
+			// Resolved before pan_end, which moves the map and invalidates the cluster anchors.
+			pointi anchor;
+			int count = 0;
+			const auto on_marker = !_panned && _view._engine.hit_test_marker(e.loc, _view._extent, anchor, count) >= 0;
+			const auto marker_gps = on_marker ? _view._engine.gps_at_screen(anchor, _view._extent) : gps_coordinate{};
+
+			_view.pan_end(_start_loc, e.loc);
+			_last_loc = e.loc;
+			_host.invalidate(ui::host_invalid::tooltip);
+
+			if (on_marker && marker_gps.is_valid())
+			{
+				_hover_marker = -1;
+				_view.on_marker_clicked(marker_gps, count);
+			}
+
+			_panned = false;
+		}
+	});
 }
 
 inline void map_pan_controller::popup_from_location(view_hover_element& hover)
@@ -184,32 +205,5 @@ inline void map_pan_controller::popup_from_location(view_hover_element& hover)
 	{
 		hover.active_delay = bubble_delay::immediate;
 		_view.on_marker_hover(hover, marker, count, anchor);
-	}
-}
-
-inline void map_pan_controller::on_pointer_up(const platform::pointer_event& e)
-{
-	if (e.button != platform::pointer_button::left) return;
-	if (_tracking)
-	{
-		_tracking = false;
-
-		// Resolved before pan_end, which moves the map and invalidates the cluster anchors.
-		pointi anchor;
-		int count = 0;
-		const auto on_marker = !_panned && _view._engine.hit_test_marker(e.loc, _view._extent, anchor, count) >= 0;
-		const auto marker_gps = on_marker ? _view._engine.gps_at_screen(anchor, _view._extent) : gps_coordinate{};
-
-		_view.pan_end(_start_loc, e.loc);
-		_last_loc = e.loc;
-		_host->invalidate(ui::host_invalid::tooltip);
-
-		if (on_marker && marker_gps.is_valid())
-		{
-			_hover_marker = -1;
-			_view.on_marker_clicked(marker_gps, count);
-		}
-
-		_panned = false;
 	}
 }

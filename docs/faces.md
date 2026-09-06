@@ -4,7 +4,7 @@ This document owns faces: the people a collection's files name, finding faces in
 comparing them, the face book that keeps what the user tells Diffractor about them, the Faces view, and
 saving names to files. [Design](design.md#user-mental-model) owns the targeting and review rules every view
 keeps, [file I/O](file-io.md) how a name reaches a file, [implementation](implementation.md#index-search-and-database)
-the index, [agents](agents.md#5-the-tools) the agent tools over faces, and [third-party](third-party.md#faces)
+the index, [mcp](mcp.md#5-the-tools) the agent tools over faces, and [third-party](third-party.md#faces)
 libmug, which owns the networks and their pins.
 
 ## 1. What faces are for
@@ -817,7 +817,7 @@ These are decisions rather than omissions:
 | Naming a face: the people offered, the popup and Ctrl+F2 | `likely_people` in [model_faces_groups.cpp](../src/model_faces_groups.cpp); `person_picker`, `ask_face_name`, `name_picture_face`, `only_face_on_picture` and `faces_view::name_cells` in [view_faces_actions.cpp](../src/view_faces_actions.cpp); `face_name_picture` in [app_commands.cpp](../src/app_commands.cpp) and [app_toolbar.cpp](../src/app_toolbar.cpp) |
 | A folder's faces: Review faces here, Unknown limited to the folder, its header and the folder's name offered | `faces_scope`, `faces_view_model::limit_to`, `faces_view::review_folder`, `show_all_unknown` and `build_cells` in [view_faces.h](../src/view_faces.h) and [view_faces.cpp](../src/view_faces.cpp); `review_faces_in`, `make_review_faces_command` and `faces_view::folder_name_offered` in [view_faces_actions.cpp](../src/view_faces_actions.cpp); the menus offering it, `row_commands` in [app_sidebar.h](../src/app_sidebar.h) and `items_view::context_menu` in [view_items.cpp](../src/view_items.cpp); the Faces command taking `_pending_faces_folder` ([model.h](../src/model.h)) in [app_commands.cpp](../src/app_commands.cpp) |
 | Writing names: the edits and the regions written | `face_name_edits` in [files.h](../src/files.h); `apply_face_names` in [metadata.cpp](../src/metadata.cpp) |
-| The agent tools over faces | [app_mcp_faces.cpp](../src/app_mcp_faces.cpp); [agents](agents.md#5-the-tools) |
+| The agent tools over faces | [app_mcp_faces.cpp](../src/app_mcp_faces.cpp); [mcp](mcp.md#5-the-tools) |
 
 Tests ([testing](testing.md#taxonomy)): [test_faces.cpp](../src/test_faces.cpp) covers most of the above;
 [test_av.cpp](../src/test_av.cpp) reading and decoding key frames alone; [test_app.cpp](../src/test_app.cpp) the

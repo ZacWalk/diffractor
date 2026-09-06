@@ -891,15 +891,6 @@ msgstr "Папку назначения «{}» невозможно открыт
 msgid "Diffractor cannot be started. The main window could not be created."
 msgstr "Невозможно запустить Diffractor. Не удалось создать главное окно."
 
-msgid "The destination is a writable CD-ROM, possibly unformatted."
-msgstr "Местом назначения является записываемый компакт-диск, возможно, неформатированный."
-
-msgid "The destination is a read-only CD-ROM, possibly unformatted."
-msgstr "Местом назначения является компакт-диск только для чтения, возможно, неформатированный."
-
-msgid "The destination is a read-only DVD, possibly unformatted."
-msgstr "Местом назначения является DVD-диск, доступный только для чтения, возможно, неформатированный."
-
 msgid "The source and destination have the same parent folder."
 msgstr "Источник и место назначения имеют одну и ту же родительскую папку."
 
@@ -974,15 +965,6 @@ msgstr "Не удалось сохранить изображение."
 
 msgid "Scanner reported an error"
 msgstr "Сканер сообщил об ошибке"
-
-msgid "The source is a writable CD-ROM, possibly unformatted."
-msgstr "Источником является записываемый компакт-диск, возможно, неформатированный."
-
-msgid "The source is a read-only CD-ROM, possibly unformatted."
-msgstr "Источником является компакт-диск, доступный только для чтения, возможно, неформатированный."
-
-msgid "The source is a read-only DVD, possibly unformatted."
-msgstr "Источником является DVD, доступный только для чтения, возможно, неформатированный."
 
 msgid "The source is a root directory, which cannot be moved or renamed."
 msgstr "Источником является корневой каталог, который нельзя переместить или переименовать."
@@ -3464,9 +3446,6 @@ msgstr[2] "{count} выбранных элементов ({size}) будут п�
 msgid "Detect and straighten a photographed document"
 msgstr "Распознать и выровнять сфотографированный документ"
 
-msgid "Failed to Initialize Direct3d"
-msgstr "Не удалось инициализировать Direct3D"
-
 msgid "Navigator"
 msgstr "Навигатор"
 
@@ -5070,3 +5049,13 @@ msgstr "Показано на другом экране"
 
 msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
 msgstr "Перетащите рамку, чтобы сдвинуть то, что показывает другой экран. Масштабируйте там колесиком или двойным щелчком."
+
+
+msgid "Failed to initialize graphics."
+msgstr "Не удалось инициализировать графику."
+
+msgid "The destination or source is on read-only media."
+msgstr "Назначение или источник находится на носителе только для чтения."
+
+msgid "cmd"
+msgstr "Cmd"

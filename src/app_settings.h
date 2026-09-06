@@ -6,7 +6,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: Application settings and configuration. Defines all persistent user preferences
-// including display options, collection folders, import/sync settings, and feature flags.
+// including display options, collection folders, and import/sync settings.
 
 #pragma once
 
@@ -60,102 +60,6 @@ constexpr bool is_valid_subtitle_mode(const uint32_t value) noexcept
 {
 	return value <= static_cast<uint32_t>(subtitle_mode::foreign);
 }
-
-namespace features
-{
-	constexpr uint64_t show_photo = 1ull << 0;
-	constexpr uint64_t show_video = 1ull << 1;
-	constexpr uint64_t show_audio = 1ull << 3;
-	constexpr uint64_t show_raw = 1ull << 5;
-
-	constexpr uint64_t search_folder = 1ull << 8;
-	constexpr uint64_t search_text = 1ull << 9;
-	constexpr uint64_t search_property = 1ull << 10;
-	constexpr uint64_t search_type = 1ull << 11;
-	constexpr uint64_t search_flatten = 1ull << 12;
-	constexpr uint64_t search_related = 1ull << 13;
-	constexpr uint64_t search_duplicates = 1ull << 14;
-
-	constexpr uint64_t edit_photo_metadata = 1ull << 16;
-	constexpr uint64_t edit_photo_bitmap = 1ull << 17;
-	constexpr uint64_t edit_video_metadata = 1ull << 18;
-	constexpr uint64_t edit_audio_metadata = 1ull << 19;
-
-	constexpr uint64_t tag = 1ull << 32;
-	constexpr uint64_t batch_edit = 1ull << 33;
-	constexpr uint64_t slideshow = 1ull << 34;
-	constexpr uint64_t resize = 1ull << 35;
-	constexpr uint64_t convert = 1ull << 36;
-	constexpr uint64_t rotate = 1ull << 37;
-	constexpr uint64_t locate = 1ull << 38;
-	constexpr uint64_t email = 1ull << 39;
-	constexpr uint64_t adjust_date = 1ull << 40;
-	constexpr uint64_t burn_to_disk = 1ull << 41;
-	constexpr uint64_t print = 1ull << 42;
-	constexpr uint64_t scan = 1ull << 43;
-	constexpr uint64_t import = 1ull << 44;
-	// bit 45 is retired (was an unimplemented pdf tool that never recorded)
-	// bit 46 is retired (was the shell Remove Metadata tool, withdrawn for rework)
-	constexpr uint64_t sync = 1ull << 47;
-
-	// One bit per view. The tool bits above only record a completed run, so they cannot
-	// distinguish a view that is opened and abandoned from one that is never opened at all.
-	constexpr uint64_t view_items = 1ull << 48;
-	constexpr uint64_t view_media = 1ull << 49;
-	constexpr uint64_t view_edit = 1ull << 50;
-	constexpr uint64_t view_rename = 1ull << 51;
-	constexpr uint64_t view_batch = 1ull << 52;
-	constexpr uint64_t view_import = 1ull << 53;
-	constexpr uint64_t view_sync = 1ull << 54;
-	constexpr uint64_t view_locate = 1ull << 55;
-	constexpr uint64_t view_tags = 1ull << 56;
-	constexpr uint64_t view_movie = 1ull << 57;
-
-	// The tool bits above ran out at the view bits, so later tools continue here. Email keeps its bit
-	// for the draft that Share falls back to where the system has no share sheet.
-	constexpr uint64_t share = 1ull << 58;
-	constexpr uint64_t view_options = 1ull << 59;
-	constexpr uint64_t view_explore = 1ull << 60;
-	// A lossless trim, sound removal or turn saved from Edit, of a video and of a sound file.
-	constexpr uint64_t edit_video = 1ull << 61;
-	constexpr uint64_t edit_audio = 1ull << 62;
-
-	constexpr uint64_t view_bit(const view_type v)
-	{
-		switch (v)
-		{
-		case view_type::items: return view_items;
-		case view_type::media: return view_media;
-		case view_type::edit: return view_edit;
-		case view_type::movie: return view_movie;
-		case view_type::rename: return view_rename;
-		case view_type::batch: return view_batch;
-		case view_type::import: return view_import;
-		case view_type::sync: return view_sync;
-		case view_type::locate: return view_locate;
-		case view_type::tags: return view_tags;
-		case view_type::explore: return view_explore;
-		case view_type::options: return view_options;
-		// docs/faces.md#11-privacy-and-recovery: face search counts nothing it is used for.
-		case view_type::faces:
-		case view_type::none: break;
-		}
-		return 0;
-	}
-}
-
-// Feature use accumulates from several threads: the UI thread (views, display, slideshow),
-// the query worker (search terms) and file workers (burn), while the web worker reads and
-// clears it after a successful report. It is therefore a single process-wide atomic rather
-// than a settings_t member - settings_t is value-copied by the Options view, which would
-// otherwise silently roll the mask back to whatever it was when the view opened.
-void record_feature_use(uint64_t f);
-uint64_t features_used_since_last_report();
-void load_feature_use(uint64_t f);
-
-// Clears only the bits that were actually reported so features recorded while the report
-// was in flight survive to the next one.
-void clear_reported_feature_use(uint64_t reported);
 
 // Issue #227: the default sidebar (favorite) tags must be seeded only on the very first
 // run, never again. `favorite_tags` is persisted as a single string, so an empty saved
@@ -259,6 +163,10 @@ public:
 	int view_splitter(view_type view) const;
 	bool set_view_splitter(view_type view, int pos);
 
+	// Height of a bottom filmstrip/selector, as a share of the frame height in view_splitter_max
+	// units; zero keeps each view's default height until the user drags its splitter.
+	int strip_splitter_pos = 0;
+
 	// A zero delay would advance the slideshow every tick and divide by zero when drawing progress.
 	static constexpr int min_slideshow_delay = 1;
 	static constexpr int max_slideshow_delay = 30;
@@ -282,7 +190,6 @@ public:
 	bool jxl_lossless = false;
 	int avif_quality = 0;
 	bool avif_lossless = false;
-	uint32_t instantiations = 0;
 
 	std::string write_folder;
 	std::string available_version;
@@ -580,7 +487,7 @@ df::on_this_day_exclusions on_this_day_exclusions_of(const settings_t& s);
 
 // The collection roots the settings name, includes and excludes alike. Defined with the index
 // workers that start from it; the Movie command line reads the same roots to search the collection.
-core::index_roots index_folders(const settings_t::index_t& collection);
+df::index_roots index_folders(const settings_t::index_t& collection);
 
 // The collection folders taken without their subfolders, from the text that stores them, and that text.
 core::unique_folders parse_folders_without_subfolders(std::string_view text);

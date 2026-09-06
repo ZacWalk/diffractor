@@ -11,6 +11,7 @@
 // item takes from a block is libfiles' one table, which apply_properties maps onto the item.
 
 #include "pch.h"
+#include <fstream>
 
 #include "metadata.h"
 #include "files.h"
@@ -35,8 +36,8 @@
 // EXIF written with a re-encoded or turned image. What an item takes from a block is libfiles' table,
 // which apply_properties maps onto the item.
 
-df_assert_pod(metadata_exif::urational32_t);
-df_assert_pod(metadata_exif::srational32_t);
+core_assert_pod(metadata_exif::urational32_t);
+core_assert_pod(metadata_exif::srational32_t);
 
 static bool is_junk(const uint8_t* p, const uint32_t s)
 {
@@ -70,7 +71,7 @@ static std::string_view vendor_blob_name(const uint8_t* p, const uint32_t len)
 {
 	if (!p) return {};
 	const std::string_view sv{std::bit_cast<const char*>(p), len};
-	if (sv.find("JKJK") != std::string_view::npos) return "Samsung camera debug data";
+	if (sv.contains("JKJK")) return "Samsung camera debug data";
 	return {};
 }
 
@@ -2044,7 +2045,7 @@ metadata_kv_list metadata_xmp::to_info(const std::span<const uint8_t> xmp, bool&
 		// A packet cut off part way parses without complaint and can come back empty, which is
 		// indistinguishable from a complete packet that holds nothing - except that only the
 		// complete one closes its RDF.
-		const auto is_complete_packet = text.find("</rdf:RDF>") != std::string_view::npos;
+		const auto is_complete_packet = text.contains("</rdf:RDF>");
 
 		libfiles::xmp::meta meta;
 		parse_packet(meta, text);

@@ -14,7 +14,9 @@
 // Diffractor writes libdesktop's core vocabulary - geometry, strings, paths, dates, pixels - unqualified.
 using namespace core;
 
+#include "util_map.h"
 #include "util_interfaces.h"
+#include "platform_media_shell.h"
 #include "app_version.h"
 #include "app_perf.h"
 #include "crypto.h"

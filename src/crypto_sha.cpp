@@ -107,7 +107,7 @@ void sha1::final(uint8_t* digest_result)
 		i = core::byteswap32(i);
 	}
 
-	memcpy_s(digest_result, DIGEST_SIZE, digest, DIGEST_SIZE);
+	std::memcpy(digest_result, digest, DIGEST_SIZE);
 
 	// Reset for next run
 	reset();

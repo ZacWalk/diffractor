@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include "libdesktop/ui/property_tree.h"
 #include "libdesktop/ui/scroll_map.h"
 
 #include "ui_view.h"
@@ -27,29 +28,18 @@ class sidebar_host;
 class items_view;
 struct metadata_block;
 
-// Shared by the view and every metadata listing it builds. A listing can outlive the rebuild that
-// replaced it -- a latched controller still holds one -- so the posture map is refcounted and the
-// view drops the hook as it goes, leaving a stranded listing inert rather than dangling.
-struct metadata_tree_state
-{
-	std::map<std::string, bool, std::less<>> expanded;
-	std::function<void()> invalidate;
-};
-
-using metadata_tree_state_ptr = std::shared_ptr<metadata_tree_state>;
-
 // The items preview media column: the media and its primary properties, then the detail that the
 // file's own metadata blocks fill in later. Free of the view so its arrangement is testable without a
 // window.
 struct media_column_inputs
 {
-	const std::vector<view_element_ptr>* priority = nullptr;
-	const std::vector<view_element_ptr>* detail = nullptr;
-	const std::vector<view_element_ptr>* all = nullptr;
+	std::span<view_element* const> priority;
+	std::span<view_element* const> detail;
+	std::span<view_element* const> all;
 	recti bounds;
 	// The picture in the block, if there is one. The column budgets how far it may be reduced, so
 	// naming it is what lets the arrangement bound the information instead of the media.
-	view_element_ptr media;
+	view_element* media = nullptr;
 };
 
 // Returns the scrollable content height.
@@ -58,7 +48,9 @@ int layout_media_column(const media_column_inputs& in, render::measure_context& 
 // Lays elements out one under another in the slots calc_flex_layout gave them from origin, closing up behind any
 // that took less height than its slot - a monitor that gave up a part to fit - so it leaves no gap under it.
 // Returns the height they took from origin, gaps included.
-int layout_stacked(const std::vector<view_element_ptr>& elements, const std::vector<recti>& slots,
+int layout_stacked(std::span<const view_element_ptr> elements, const std::vector<recti>& slots,
+                   render::measure_context& mc, pointi origin);
+int layout_stacked(std::span<view_element* const> elements, const std::vector<recti>& slots,
                    render::measure_context& mc, pointi origin);
 
 // What one selection is shown as, built once for the items view's media column and for fullscreen, so the two
@@ -66,9 +58,9 @@ int layout_stacked(const std::vector<view_element_ptr>& elements, const std::vec
 // is made of, above the selection panel; and the content the items view stacks below it.
 struct media_presentation
 {
-	// What play, zoom, comparison and the column's half-pane floor address; null when what stands above the
-	// panel is a listing, or nothing does.
-	view_element_ptr media;
+	// What play, zoom, comparison and the column's half-pane floor address: the id of the element of `above` it is, or
+	// none when what stands above the panel is a listing, or nothing does.
+	ui::element_id media = 0;
 	// Above the selection panel, in order.
 	std::vector<view_element_ptr> above;
 	// Below the selection panel and the description: a tracker's sample bank, a program's dump, a document,
@@ -79,12 +71,20 @@ struct media_presentation
 	bool picture = false;
 	// Content that can run on for screens: nothing is held above the fold, and the column scrolls as one.
 	bool scrolls = false;
+
+	// The element of `above` that media names, found for this use alone; null where there is none.
+	view_element* media_element() const
+	{
+		for (const auto& e : above)
+			if (media && e->id() == media) return e.get();
+		return nullptr;
+	}
 };
 
 // other_screen builds what the window shows on another screen: its pictures laid out at that screen's size, leaving the
 // window's layout of them as it is.
-media_presentation make_media_presentation(view_state& state, const display_state_ptr& display,
-                                           const view_host_ptr& host, bool fullscreen, bool other_screen = false);
+media_presentation make_media_presentation(view_state& state, const display_state_ptr& display, ui::element_host& host,
+                                           bool fullscreen, bool other_screen = false);
 
 // docs/design.md#navigation-and-search: what a background pass finds out for the line that says how a search was
 // answered. Each count is left out where only walking folders could give it, or while the collection is read.
@@ -138,18 +138,38 @@ public:
 	using this_type = items_view;
 
 	view_state& _state;
-	view_host_ptr _host;
+	ui::element_host& _host;
 
-	std::vector<view_element_ptr> _item_elements;
+	// The listing can be hidden while the model replaces its groups. Keep the groups it actually laid out.
+	df::item_groups _listed_groups;
+
+	// One part of the listing, in the order it is laid out: an element the view made for it, the line that says the
+	// collection is read, which the view keeps apart, a group of items, or the group's title, which the group holds.
+	struct listing_part
+	{
+		view_element_ptr made;
+		df::item_group_ptr group;
+		bool title = false;
+		bool reading_line = false;
+	};
+
+	std::vector<listing_part> _listing;
+
+	// The element a part of the listing is, found for this use alone: null for a line or a title since let go.
+	view_element* listed(const listing_part& part) const;
+	// The listing's elements in order, for this use alone.
+	std::vector<view_element*> item_elements() const;
+	// The media column, in order: the first _media_priority_count are held above the fold with the media, and the rest
+	// are the detail below them.
 	std::vector<view_element_ptr> _media_elements;
-	std::vector<view_element_ptr> _media_priority_elements;
-	std::vector<view_element_ptr> _media_detail_elements;
+	size_t _media_priority_count = 0;
 
 	// Which metadata rows the user has opened or closed. Keyed by block and stable row id so the
 	// posture survives the element rebuild that every selection change performs.
-	metadata_tree_state_ptr _metadata_tree = std::make_shared<metadata_tree_state>();
+	ui::property_tree_state_ptr _metadata_tree = std::make_shared<ui::property_tree_state>();
 
-	view_element_ptr _media_element;
+	// What play, zoom and comparison address among _media_elements, by id: none where the selection has no media.
+	ui::element_id _media = 0;
 	df::item_element_ptr _layout_center_item;
 	df::zoom_view_state _touch_pan_start_zoom;
 	bool _touch_pan_zoom_active = false;
@@ -176,29 +196,31 @@ public:
 	int _sidebar_splitter_width = 0;
 	double _scale_factor = 1.0;
 
-	// docs/locations.md#the-places-row: an optional control row that can shrink to a one-line header when the
-	// control area would otherwise bury the items the user came to see.
-	struct control_row
+	// docs/locations.md#the-places-row: the optional row of places in the listing, by id, which can shrink to a one-line
+	// header when the control area would otherwise bury the items the user came to see.
+	ui::element_id _breakdown_row = 0;
+
+	// The element _media names, found for this use alone; null where the selection has no media.
+	view_element* media_element() const
 	{
-		std::shared_ptr<view_elements> element;
-		view_element_ptr header;
-		std::vector<view_element_ptr> content;
+		if (!_media) return nullptr;
+		for (const auto& e : _media_elements)
+			if (e->id() == _media) return e.get();
+		return nullptr;
+	}
 
-		void reset()
-		{
-			element.reset();
-			header.reset();
-			content.clear();
-		}
+	std::span<const view_element_ptr> media_priority_elements() const
+	{
+		return std::span(_media_elements).first(std::min(_media_priority_count, _media_elements.size()));
+	}
 
-		void collapsed(const bool v) const
-		{
-			if (header) header->is_visible(v);
-			for (const auto& c : content) c->is_visible(!v);
-		}
-	};
+	std::span<const view_element_ptr> media_detail_elements() const
+	{
+		return std::span(_media_elements).subspan(std::min(_media_priority_count, _media_elements.size()));
+	}
 
-	control_row _breakdown_row;
+	// Lays the media column out in bounds, as layout_media_column arranges it; returns the height of its content.
+	int layout_media(render::measure_context& mc, recti bounds);
 
 	// An explicit expansion outranks the budget's guess and lasts the session.
 	bool _breakdown_expanded = false;
@@ -224,11 +246,9 @@ public:
 	std::optional<notice_question> _notice_asked;
 	std::optional<search_notice_facts> _notice_facts;
 	uint64_t _notice_request = 0;
-	// The pass's way back, on the UI thread. Held only here, so a pass that outlives the view finds nobody to tell.
-	std::shared_ptr<std::function<void(uint64_t, search_notice_facts)>> _notice_answered;
 	// While a new collection is read the first time, the line above the listing that says so, and when the frame's
 	// tick next looks at whether it should come or go, or count on.
-	std::shared_ptr<text_element> _reading_line;
+	std::unique_ptr<text_element> _reading_line;
 	double _next_first_read_check = 0.0;
 
 	void ask_search_notice(const notice_question& question);
@@ -269,7 +289,8 @@ public:
 
 	view_regions _regions;
 
-	std::shared_ptr<sidebar_host> _sidebar;
+	// The sidebar beside the listing, drawn in the view's host and the view's own.
+	std::unique_ptr<sidebar_host> _sidebar;
 
 	friend class media_splitter_controller;
 	friend class sidebar_splitter_controller;
@@ -283,16 +304,18 @@ public:
 	// Down until the user says otherwise, since that is the way a listing is read.
 	int _visible_items_top = 0;
 	int _thumbnail_scroll_direction = 1;
+	// What the view's background passes answer comes back to it only while it lives.
+	platform::ui_scope _scope;
 
-	items_view(view_state& s, view_host_ptr host);
+	items_view(view_state& s, ui::element_host& host);
 	~items_view() override;
-	const std::shared_ptr<sidebar_host>& sidebar() const { return _sidebar; }
+	sidebar_host& sidebar() const { return *_sidebar; }
 
 	void activate(sizei extent) override;
 	void deactivate() override;
 	void refresh() override;
 
-	void render(render::draw_context& dc, view_controller_ptr controller) override;
+	void render(render::draw_context& dc, view_controller* controller) override;
 
 	view_menu context_menu(pointi loc) override;
 	// The sidebar before the listing, and the links among the listing and the media pane after it.
@@ -399,9 +422,10 @@ public:
 	recti calc_spliter_bounds() const { return _regions.splitter; }
 	void update_regions();
 	recti region_bounds(view_region region) const;
-	view_controller_ptr media_controller_from_location(const view_host_ptr& host, pointi loc, hit_test_context& ctx);
-	view_controller_ptr items_controller_from_location(const view_host_ptr& host, pointi loc, hit_test_context& ctx);
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, hit_test_context& ctx) override;
+	view_controller_ptr media_controller_from_location(ui::element_host& host, pointi loc, hit_test_context& ctx);
+	view_controller_ptr items_controller_from_location(ui::element_host& host, pointi loc, hit_test_context& ctx);
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, hit_test_context& ctx) override;
+	void visit_elements(core::function_ref<void(view_element&, pointi)> visit) override;
 
 	void broadcast_event(const view_element_event& event) const override;
 

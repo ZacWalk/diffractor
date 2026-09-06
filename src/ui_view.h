@@ -18,6 +18,7 @@
 
 class view_host;
 class view_state;
+class view_controls_host;
 enum class render_valid;
 
 // The element tree is libdesktop's UI element tree (libdesktop/ui/elements.h); these are the names it has here.
@@ -31,8 +32,6 @@ using view_element_event = ui::element_event;
 using view_controller = ui::controller;
 using view_controller_ptr = ui::controller_ptr;
 using view_host_base = ui::element_host_base;
-using view_host_base_ptr = ui::element_host_base_ptr;
-using view_host_ptr = ui::element_host_ptr;
 using view_hover_element = ui::hover_bubble;
 
 namespace bubble_delay
@@ -81,6 +80,15 @@ using ui::link_foreground_color;
 using ui::draw_splitter_handle;
 using ui::draw_keyboard_ring;
 
+// Adds part to parent's children, which hold it from then on, and returns it: an element that makes a part with itself
+// and never clears its children refers to the part by this reference, which lasts as long as the element.
+template <class T> T& add_child(ui::elements& parent, std::unique_ptr<T> part)
+{
+	auto& added = *part;
+	parent.add(std::move(part));
+	return added;
+}
+
 inline core::color view_handle_color(const bool selected, const bool hover, const bool tracking,
                                      const bool view_has_focus, const bool text_over,
                                      const core::color bg_clr = core::color(ui::style::colors.group_background))
@@ -100,7 +108,7 @@ constexpr int radio_group_scope = 1;
 constexpr int radio_group_format = 2;
 constexpr int radio_group_collision = 3;
 
-enum class view_invalid
+enum class view_invalid : uint32_t
 {
 	none = 0,
 
@@ -144,6 +152,9 @@ enum class view_invalid
 	sidebar_drives = 1 << 29,
 	// A listed item's count of copies changed, which can move it into or out of a search for copies.
 	duplicate_counts = 1 << 30,
+	// Paired with view_redraw when only the media scrubber's time/position moved, so the window can
+	// repaint just the scrubber band when nothing else also asked for a full view redraw.
+	scrubber = 1u << 31,
 
 	// No sidebar flag: these change how the sidebar is drawn, not what it says. font_size already
 	// re-measures it, and a recount here would query the index once per row for an unchanged answer.
@@ -197,15 +208,35 @@ public:
 
 	void invalidate(ui::host_invalid what) final { invalidate_view(to_view_invalid(what)); }
 
-	using ui::element_host::active_controller;
 	using ui::element_host::extent;
 	using ui::element_host::tooltip_bounds;
 
-	// What a test sets and reads of a host it drives without a window: its size, the controller the pointer is over,
-	// and where a tooltip shown stays.
+	// What a test sets and reads of a host it drives without a window: its size, and where a tooltip shown stays.
 	void extent(const sizei e) { _extent = e; }
-	void active_controller(view_controller_ptr c) { _active_controller = std::move(c); }
 	recti tooltip_bounds() const { return _tooltip_bounds; }
+};
+
+// A host carried across a hop to a worker and back, by the id of the frame it draws in: what is reached again is the
+// host drawing that frame then, or none once the frame has gone, so the work coming back never reaches a host that
+// went meanwhile. A host that draws in no frame - a test's, a model's - is none.
+class view_host_ref
+{
+	ui::frame_id _frame = 0;
+
+public:
+	view_host_ref() = default;
+
+	explicit view_host_ref(view_host_base* const host)
+	{
+		if (const auto* const h = host ? host->as_element_host() : nullptr) _frame = h->frame().id();
+	}
+
+	view_host_base* get() const
+	{
+		auto* const f = ui::find_frame(_frame);
+		auto* const host = f ? f->listener() : nullptr;
+		return host ? host->as_element_host() : nullptr;
+	}
 };
 
 // The controls a bar can carry that are not toolbar buttons. The frame owns one of each.
@@ -278,7 +309,7 @@ public:
 
 	// Presses part index as a click on it does, for an element that finds what a click is on from what it drew
 	// rather than from a rectangle. False to have the part clicked at its centre.
-	virtual bool press_keyboard_part(const int /*index*/, const view_host_ptr& /*host*/) { return false; }
+	virtual bool press_keyboard_part(const int /*index*/, ui::element_host& /*host*/) { return false; }
 };
 
 // What the keyboard passes over: an element only pointed into - a picture, a slider, a chart - where what a click
@@ -292,7 +323,7 @@ public:
 // One part the keyboard can be on: which part of which element, and where it is drawn in its frame.
 struct keyboard_part
 {
-	view_element_ptr element;
+	view_element* element = nullptr;
 	int index = 0;
 	recti bounds;
 
@@ -302,20 +333,20 @@ struct keyboard_part
 // What the keyboard can be on in what roots hold, drawn with their content coordinates moved by offset, in the
 // order they are drawn: each control, which takes the focus itself, and each part of everything else that acts.
 // Anything hidden or disabled is passed over with all it holds.
-using keyboard_target = std::variant<ui::control_ptr, keyboard_part>;
-std::vector<keyboard_target> find_keyboard_targets(const std::vector<view_element_ptr>& roots, pointi offset);
+using keyboard_target = std::variant<ui::control*, keyboard_part>;
+std::vector<keyboard_target> find_keyboard_targets(std::span<view_element* const> roots, pointi offset);
 // The parts alone.
-std::vector<keyboard_part> find_keyboard_parts(const std::vector<view_element_ptr>& roots, pointi offset);
+std::vector<keyboard_part> find_keyboard_parts(std::span<view_element* const> roots, pointi offset);
 
 // The part an arrow key moves the keyboard to from parts[from]: Left and Right to the part before or after it, Up
 // and Down to the nearest part above or below it, Home and End to the first and the last. -1 for any other key.
-int step_keyboard_part(const std::vector<keyboard_part>& parts, int from, char32_t key);
+int step_keyboard_part(const std::vector<keyboard_part>& parts, int from, platform::key key);
 
 // Presses a part as a click at its centre does, through the controller host offers there.
-void press_keyboard_part(const view_host_ptr& host, const keyboard_part& part);
+void press_keyboard_part(ui::element_host& host, const keyboard_part& part);
 
 // Scrolls what scroller shows so bounds, where it is drawn now, is in view.
-void scroll_into_view(view_scroller& scroller, const view_host_ptr& host, recti bounds);
+void scroll_into_view(view_scroller& scroller, ui::element_host& host, recti bounds);
 
 // Where in a view's frame the keyboard can be besides a control, in the order Tab visits them: the view's own
 // content, and the groups of drawn parts around it.
@@ -332,7 +363,7 @@ enum class keyboard_area
 struct keyboard_region
 {
 	keyboard_area area = keyboard_area::view;
-	std::vector<view_element_ptr> roots;
+	std::vector<view_element*> roots;
 	pointi offset;                     // where the roots' content coordinates are drawn in the frame
 	recti clip;                        // where the region is drawn; the ring is kept within it
 	std::function<void(recti)> reveal; // scrolls the region so a part, where it is drawn now, is in view
@@ -352,7 +383,7 @@ public:
 	bool _show_render_window = true;
 
 	view_base() = default;
-	~view_base() override = default;
+	virtual ~view_base() = default;
 
 	virtual void activate(sizei extent) = 0;
 	virtual void deactivate() = 0;
@@ -364,11 +395,20 @@ public:
 
 	virtual void update_media_elements() {}
 
-	virtual view_controller_ptr controller_from_location(const view_host_ptr& /*host*/, const pointi /*loc*/,
+	virtual view_controller_ptr controller_from_location(ui::element_host& /*host*/, const pointi /*loc*/,
 	                                                     hit_test_context& /*ctx*/)
 	{
 		return nullptr;
 	}
+
+	// The elements the view draws that the frame showing it hit tests into, with where their content coordinates sit
+	// in the frame: the frame finds the element a gesture acts on among them, which it offers while the view shows it,
+	// and lets the gesture go once it does not. None by default.
+	virtual void visit_elements(core::function_ref<void(view_element&, pointi)> /*visit*/) {}
+
+	// The panel of the view's controls beside it, which the view owns and makes again as it needs; none for a view
+	// that has none.
+	virtual view_controls_host* panel() { return nullptr; }
 
 	virtual bool can_exit() { return true; }
 
@@ -390,8 +430,7 @@ public:
 
 	virtual bool escape() { return false; }
 
-	// NOLINTNEXTLINE(performance-unnecessary-value-param): the overrides share this signature
-	virtual void render(render::draw_context& /*rc*/, view_controller_ptr /*controller*/) {}
+	virtual void render(render::draw_context& /*rc*/, view_controller* /*controller*/) {}
 
 	// Events
 	virtual void layout(render::measure_context& /*mc*/, const sizei /*extent*/) {}
@@ -414,7 +453,7 @@ public:
 	virtual void pointer_moved(const pointi /*loc*/) {}
 	virtual void pointer_left() {}
 
-	virtual bool key_down(char32_t /*key*/, platform::key_state /*keys*/) { return false; }
+	virtual bool key_down(platform::key /*key*/, platform::key_state /*keys*/) { return false; }
 
 	// The groups of drawn parts the view shows around its own content, each a stop of the keyboard's own: Items'
 	// sidebar, the links of its listing and its media pane. None by default.

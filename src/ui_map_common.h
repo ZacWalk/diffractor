@@ -11,10 +11,11 @@
 // panning, zooming, marker clustering, picked-marker highlight, and crosshair rendering.
 
 #pragma once
+#include <sstream>
 
 #include "model_tile_cache.h"
 #include "libdesktop/ui.h"
-#include "libdesktop/core/kdtree.h"
+#include "util_kdtree.h"
 
 // For M_PI on some compilers, otherwise define it manually.
 #ifndef M_PI
@@ -259,25 +260,22 @@ private:
 	using download_queue_ptr = std::shared_ptr<download_queue>;
 
 	async_strategy& _async;
+	// What a tile arriving calls, on the UI thread - the thread every publish lands on - while the cache lives.
 	std::function<void()> _invalidate;
 	size_t _capacity;
 
-	// Set false in the destructor, which runs on the UI thread, the thread every publish lands on.
-	std::shared_ptr<std::atomic_bool> _alive = std::make_shared<std::atomic_bool>(true);
 	download_queue_ptr _downloads = std::make_shared<download_queue>();
 	std::map<map_tile_id, entry_ptr> _entries;
+	platform::ui_scope _scope;
 
 public:
 	map_tile_cache(async_strategy& async, std::function<void()> invalidate, const size_t capacity = 1000) :
-		_async(async), _invalidate(std::move(invalidate)), _capacity(capacity)
+		_async(async), _capacity(capacity)
 	{
+		_invalidate = _scope.guard(std::move(invalidate));
 	}
 
-	~map_tile_cache()
-	{
-		_alive->store(false);
-		clear();
-	}
+	~map_tile_cache() { clear(); }
 
 	map_tile_cache(const map_tile_cache&) = delete;
 	map_tile_cache& operator=(const map_tile_cache&) = delete;
@@ -403,7 +401,7 @@ private:
 	// Decodes and hands the result to the UI, releasing the request claim. Every fetch ends here, in
 	// still_wanted or in failed exactly once, so a tile can always be asked for again.
 	static void publish(async_strategy& async, const entry_ptr& e, const std::function<void()>& invalidate,
-	                    const std::shared_ptr<std::atomic_bool>& alive, const core::blob& data)
+	                    const core::blob& data)
 	{
 		// Not decoded for a view that has moved on: the store keeps it for one that comes back.
 		if (!still_wanted(*e)) return;
@@ -431,13 +429,7 @@ private:
 
 		if (published)
 		{
-			async.queue_ui([invalidate, alive]
-			{
-				if (alive->load())
-				{
-					invalidate();
-				}
-			});
+			async.queue_ui([invalidate] { invalidate(); });
 		}
 	}
 
@@ -466,8 +458,7 @@ private:
 	}
 
 	static void queue_download(async_strategy& async, const download_queue_ptr& downloads, const map_tile_id coord,
-	                           entry_ptr e, const std::function<void()>& invalidate,
-	                           const std::shared_ptr<std::atomic_bool>& alive)
+	                           entry_ptr e, const std::function<void()>& invalidate)
 	{
 		bool start = false;
 		{
@@ -483,16 +474,15 @@ private:
 
 		if (start)
 		{
-			async.queue_async(async_queue::map_tile, [&async, downloads, invalidate, alive]
-			{ download_waiting(async, downloads, invalidate, alive); });
+			async.queue_async(async_queue::map_tile,
+			                  [&async, downloads, invalidate] { download_waiting(async, downloads, invalidate); });
 		}
 	}
 
 	// A downloading worker: the most wanted tile still shown, then the next, until none waits. Whatever the
 	// view moved away from is let go here, before anything is spent on it.
 	static void download_waiting(async_strategy& async, const download_queue_ptr& downloads,
-	                             const std::function<void()>& invalidate,
-	                             const std::shared_ptr<std::atomic_bool>& alive)
+	                             const std::function<void()>& invalidate)
 	{
 		for (;;)
 		{
@@ -531,14 +521,14 @@ private:
 			async.queue_tile_db([key = map_tile_db_key(coord.z, coord.x, coord.y), data](tile_cache_db& db)
 			{ db.store(key, core::cspan(data->data(), data->size())); });
 
-			publish(async, e, invalidate, alive, *data);
+			publish(async, e, invalidate, *data);
 		}
 	}
 
 	void fetch(const entry_ptr& e, const map_tile_id& coord)
 	{
-		_async.queue_tile_db([&async = _async, coord, e, downloads = _downloads, invalidate = _invalidate,
-		                      alive = _alive](tile_cache_db& db)
+		_async.queue_tile_db(
+			[&async = _async, coord, e, downloads = _downloads, invalidate = _invalidate](tile_cache_db& db)
 		{
 			if (!still_wanted(*e)) return;
 
@@ -548,8 +538,8 @@ private:
 
 			if (!data->empty())
 			{
-				async.queue_async(async_queue::map_tile, [&async, e, invalidate, alive, data]
-				{ publish(async, e, invalidate, alive, *data); });
+				async.queue_async(async_queue::map_tile,
+				                  [&async, e, invalidate, data] { publish(async, e, invalidate, *data); });
 			}
 			else if (!df::network_allowed)
 			{
@@ -559,7 +549,7 @@ private:
 			}
 			else
 			{
-				queue_download(async, downloads, coord, e, invalidate, alive);
+				queue_download(async, downloads, coord, e, invalidate);
 			}
 		});
 	}

@@ -289,7 +289,8 @@ private:
 	std::array<std::unique_ptr<movie_audio_frames>, slot_count> _audio;
 };
 
-class movie_source_cache final : public std::enable_shared_from_this<movie_source_cache>
+// The frames and sound levels the strip, the trim control and the preview draw, decoded on workers. The view owns it.
+class movie_source_cache final
 {
 public:
 	explicit movie_source_cache(view_state& s) : _state(s), _decoders(std::make_shared<movie_slot_decoders>()) {}
@@ -551,23 +552,19 @@ private:
 	{
 		_in_flight = true;
 
-		const auto weak = weak_from_this();
 		const auto generation = _generation;
 		const auto decoders = _decoders;
+		auto decoded = _scope.guard([this, req, generation](core::const_surface_ptr surface)
+		{ publish(req, std::move(surface), generation); });
 
-		_state.queue_async(async_queue::render, [weak, req, decoders, generation, &s = _state]
+		_state.queue_async(async_queue::render, [decoded = std::move(decoded), req, decoders, &s = _state]
 		{
 			auto surface = req.slot == no_slot
 			                   ? decode(req.key, req.is_photo)
 			                   : decoders->frame(req.slot, req.key.path, req.key.song, req.key.time_ms / 1000.0,
 			                                     req.key.max_dim, req.tolerance, req.key.upright);
 
-			s.queue_ui([weak, req, generation, surface = std::move(surface)]() mutable
-			{
-				// The weak pointer is a lifetime token only; it is not locked until the work is
-				// back on the thread that owns the cache.
-				if (const auto self = weak.lock()) self->publish(req, std::move(surface), generation);
-			});
+			s.queue_ui([decoded, surface = std::move(surface)]() mutable { decoded(std::move(surface)); });
 		});
 	}
 
@@ -582,14 +579,16 @@ private:
 	{
 		cancel_peaks();
 
-		const auto weak = weak_from_this();
 		const auto generation = _generation;
 		const auto cancelled = std::make_shared<std::atomic_bool>(false);
+		auto measured = _scope.guard(
+			[this, source, generation, cancelled](std::vector<uint8_t> peaks, const bool completed)
+		{ publish_peaks(source, std::move(peaks), generation, cancelled, completed); });
 
 		_peaks_source = source;
 		_peaks_cancel = cancelled;
 
-		_state.queue_async(async_queue::work, [weak, source, generation, cancelled, &s = _state]
+		_state.queue_async(async_queue::work, [measured = std::move(measured), source, cancelled, &s = _state]
 		{
 			std::vector<uint8_t> peaks;
 			const core::cancel_token token(*cancelled);
@@ -603,13 +602,8 @@ private:
 
 			const auto completed = !token.is_cancelled();
 
-			s.queue_ui([weak, source, generation, cancelled, completed, peaks = std::move(peaks)]() mutable
-			{
-				if (const auto self = weak.lock())
-				{
-					self->publish_peaks(source, std::move(peaks), generation, cancelled, completed);
-				}
-			});
+			s.queue_ui([measured, completed, peaks = std::move(peaks)]() mutable
+			{ measured(std::move(peaks), completed); });
 		});
 	}
 
@@ -690,6 +684,8 @@ private:
 	size_t _bytes = 0;
 	uint64_t _generation = 0;
 	bool _in_flight = false;
+	// What the workers decode reaches the cache only while it lives.
+	platform::ui_scope _scope;
 };
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -699,10 +695,10 @@ private:
 // twice, and removing a tile removes it from the movie. That is why it is not the selector strip.
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-class movie_timeline_element final : public view_element, public std::enable_shared_from_this<movie_timeline_element>
+class movie_timeline_element final : public view_element
 {
 public:
-	movie_timeline_element(view_state& s, movie_view* view) :
+	movie_timeline_element(view_state& s, movie_view& view) :
 		view_element(view_element_style::can_invoke), _state(s), _view(view)
 	{
 		padding = {4, 4};
@@ -722,8 +718,10 @@ public:
 
 		// Hit testing has to use the device metrics the tiles were laid out with. Recomputing them
 		// from a nominal scale of 1 put every hit one tile out on any display above 100%.
-		_tile_cx = core::round(timeline_tile_cx * mc.scale_factor);
-		_tile_cy = core::round(timeline_tile_cy * mc.scale_factor);
+		const auto chrome_cy = mc.padding2 * 3 + mc.text_line_height(render::font_face::dialog) + scrollbar_row_cy(mc);
+		const auto min_tile_cy = core::round(40 * mc.scale_factor);
+		_tile_cy = std::max(min_tile_cy, bounds_in.height() - chrome_cy);
+		_tile_cx = core::mul_div(_tile_cy, timeline_tile_cx, timeline_tile_cy);
 		_pad = mc.padding2;
 		_scale = mc.scale_factor;
 		_scrollbar_cy = scrollbar_row_cy(mc);
@@ -740,7 +738,7 @@ public:
 
 	void render(render::draw_context& dc, const pointi element_offset) const override
 	{
-		const auto& project = _view->project();
+		const auto& project = _view.project();
 		const auto r = bounds.offset(element_offset);
 
 		dc.draw_rect(r, core::color(ui::style::colors.group_background, dc.colors.alpha));
@@ -859,13 +857,13 @@ public:
 		if (offset < 0) return -1;
 
 		const auto index = offset / std::max(1, _tile_cx + _pad);
-		return index < static_cast<int>(_view->project().size()) ? index : -1;
+		return index < static_cast<int>(_view.project().size()) ? index : -1;
 	}
 
 	// The current clip's tile as much of it as the strip shows; empty when none of it is.
 	recti current_tile_bounds() const
 	{
-		const auto& project = _view->project();
+		const auto& project = _view.project();
 		if (project.size() == 0) return {};
 
 		const auto tile = tile_bounds(project.current(), bounds);
@@ -884,7 +882,7 @@ public:
 	{
 		const auto step = std::max(1, _tile_cx + _pad);
 		const auto offset = loc.x - (bounds.left + _pad) + _scroll;
-		const auto count = static_cast<int>(_view->project().size());
+		const auto count = static_cast<int>(_view.project().size());
 		const auto bottom = tiles_bottom();
 
 		if (offset < 0) return {bounds.left, bounds.top, bounds.left + _pad, bottom};
@@ -907,7 +905,7 @@ public:
 	{
 		const auto step = std::max(1, _tile_cx + _pad);
 		const auto offset = loc.x - (bounds.left + _pad) + _scroll;
-		return std::clamp((offset + step / 2) / step, 0, static_cast<int>(_view->project().size()));
+		return std::clamp((offset + step / 2) / step, 0, static_cast<int>(_view.project().size()));
 	}
 
 	void scroll_by(const int dx) { set_scroll(_scroll + dx); }
@@ -1043,7 +1041,7 @@ private:
 	}
 
 	// Every tile and the gap after it, plus the gap before the first.
-	int content_width() const { return static_cast<int>(_view->project().size()) * (_tile_cx + _pad) + _pad; }
+	int content_width() const { return static_cast<int>(_view.project().size()) * (_tile_cx + _pad) + _pad; }
 
 	int max_scroll() const { return std::max(0, content_width() - bounds.width()); }
 
@@ -1067,13 +1065,13 @@ private:
 
 	int clip_at_playhead() const
 	{
-		const auto& project = _view->project();
+		const auto& project = _view.project();
 		if (project.is_empty()) return -1;
 
 		// The clip playing from its own start. During a crossfade that is the incoming one: the clip
 		// Previous and Next count from, and the one a click on its tile parks the playhead at the start
 		// of. The outgoing clip marked it before, so a click on a tile put the bar under its neighbour.
-		return static_cast<int>(movie_step_origin(project.timing().starts, 0, true, _view->movie_state().playhead));
+		return static_cast<int>(movie_step_origin(project.timing().starts, 0, true, _view.movie_state().playhead));
 	}
 
 	void draw_thumbnail(render::draw_context& dc, const movie_clip& clip, const size_t /*index*/,
@@ -1107,8 +1105,11 @@ private:
 			return;
 		}
 
-		const auto max_dim = std::max(target.width(), target.height());
-		const auto surface = _view->sources()->fetch(clip.path, clip.song, clip.is_photo, clip.start, max_dim);
+		// Bucket the decode size so dragging the timeline splitter does not churn the frame cache
+		// on every intermediate pixel while still sharpening tiles when dragged taller.
+		const auto raw_dim = std::max(target.width(), target.height());
+		const auto max_dim = std::clamp(((raw_dim + 63) / 64) * 64, 128, 320);
+		const auto surface = _view.sources().fetch(clip.path, clip.song, clip.is_photo, clip.start, max_dim);
 
 		if (!is_valid(surface))
 		{
@@ -1148,7 +1149,8 @@ private:
 	}
 
 	view_state& _state;
-	movie_view* _view;
+	// The view that owns the strip.
+	movie_view& _view;
 	int _scroll = 0;
 	int _tile_cx = timeline_tile_cx;
 	int _tile_cy = timeline_tile_cy;
@@ -1172,10 +1174,10 @@ private:
 // actually aimed at.
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-class movie_trim_control final : public view_element, public std::enable_shared_from_this<movie_trim_control>
+class movie_trim_control final : public view_element
 {
 public:
-	movie_trim_control(movie_view* view) : view_element(view_element_style::can_invoke), _view(view)
+	explicit movie_trim_control(movie_view& view) : view_element(view_element_style::can_invoke), _view(view)
 	{
 		padding = {2, 6};
 	}
@@ -1230,9 +1232,9 @@ public:
 		draw_levels(dc, track);
 
 		// Where the clip player has reached, on the same track the trim is set on.
-		if (_view->clip_position())
+		if (_view.clip_position())
 		{
-			const auto x = to_x(track, *_view->clip_position());
+			const auto x = to_x(track, *_view.clip_position());
 			dc.draw_rect({x, track.top, x + 2, track.bottom},
 			             core::color(ui::style::colors.important_background, dc.colors.alpha));
 		}
@@ -1246,13 +1248,13 @@ public:
 
 		if (can_play())
 		{
-			xdraw_icon(dc, _view->clip_position() ? icon_index::pause : icon_index::play, play_bounds(r), clr, {});
+			xdraw_icon(dc, _view.clip_position() ? icon_index::pause : icon_index::play, play_bounds(r), clr, {});
 		}
 
 		if (can_reset()) xdraw_icon(dc, icon_index::undo, reset_bounds(r), clr, {});
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 	                                             hit_test_context& ctx) override;
 
 	void dispatch_event(const view_element_event& event) override
@@ -1267,20 +1269,20 @@ public:
 	// The trim is only worth resetting once it has been moved off the whole source.
 	bool can_reset() const
 	{
-		const auto* const clip = _view->project().current_clip();
+		const auto* const clip = _view.project().current_clip();
 		return clip && !clip->is_photo && !clip->is_text && !clip->is_missing && clip->is_trimmed();
 	}
 
 	bool can_play() const
 	{
-		const auto* const clip = _view->project().current_clip();
+		const auto* const clip = _view.project().current_clip();
 		return clip && !clip->is_photo && !clip->is_text && !clip->is_missing && clip->duration() > 0;
 	}
 
 	// A photo has nothing to trim, and neither has a text screen, whose panel hides this control.
 	bool is_photo() const
 	{
-		const auto* const clip = _view->project().current_clip();
+		const auto* const clip = _view.project().current_clip();
 		return clip && (clip->is_photo || clip->is_text);
 	}
 
@@ -1372,7 +1374,7 @@ private:
 	// nobody was asking: while a handle moves, the only frame that matters is that handle's.
 	void draw_handle_frame(render::draw_context& dc, const recti target) const
 	{
-		const auto* const clip = _view->project().current_clip();
+		const auto* const clip = _view.project().current_clip();
 
 		dc.draw_rect(target, core::color(ui::style::colors.group_background, dc.colors.alpha));
 
@@ -1384,21 +1386,21 @@ private:
 		// uses rather than from a slot decoder, and it needs no handle to choose it.
 		if (clip->is_photo)
 		{
-			const auto surface = _view->sources()->fetch(clip->path, 0, true, 0, max_dim, true);
+			const auto surface = _view.sources().fetch(clip->path, 0, true, 0, max_dim, true);
 			if (is_valid(surface)) draw_fitted(dc, target, surface, _in);
 			return;
 		}
 
 		if (_limit <= 0) return;
 
-		const auto playing = _view->clip_position();
+		const auto playing = _view.clip_position();
 
 		// While the clip player runs the picture comes from its session, which reads ahead and is
 		// timed by the audio device. The decoded frame below is for a handle being dragged - and for an
 		// audio file, whose session has no picture to give but its cover, at the player's position.
 		if (playing && !clip->is_audio && clip->extent.cx > 0 && clip->extent.cy > 0)
 		{
-			if (const auto tex = _view->clip_texture(dc))
+			if (const auto tex = _view.clip_texture(dc))
 			{
 				const auto fitted = core::scale_dimensions(clip->extent, target.extent(), false);
 				const auto destination = recti(fitted).offset(target.center() - recti(fitted).center());
@@ -1416,8 +1418,8 @@ private:
 		const auto slot = at_end ? slot_trim_out : slot_trim_in;
 		auto& held = at_end ? _out : _in;
 
-		const auto surface = _view->sources()->slot_frame(slot, clip->path, clip->song, false, time, max_dim,
-		                                                  movie_frame_period(*clip));
+		const auto surface = _view.sources().slot_frame(slot, clip->path, clip->song, false, time, max_dim,
+		                                                movie_frame_period(*clip));
 		if (is_valid(surface)) draw_fitted(dc, target, surface, held);
 	}
 
@@ -1442,10 +1444,10 @@ private:
 	// end of someone talking, and that is invisible in a picture.
 	void draw_levels(render::draw_context& dc, const recti track) const
 	{
-		const auto* const clip = _view->project().current_clip();
+		const auto* const clip = _view.project().current_clip();
 		if (!clip || clip->is_photo || clip->is_text || clip->is_missing) return;
 
-		const auto& peaks = _view->sources()->audio_peaks(clip->path, clip->song);
+		const auto& peaks = _view.sources().audio_peaks(clip->path, clip->song);
 		const auto cx = track.width();
 		if (peaks.empty() || cx <= 0) return;
 
@@ -1474,7 +1476,8 @@ private:
 		}
 	}
 
-	movie_view* _view;
+	// The view that owns the panel the control is in.
+	movie_view& _view;
 	int _pad = 3;
 	int _frame_cy = trim_frame_cy;
 	mutable held_frame _in;
@@ -1493,23 +1496,25 @@ namespace
 	class movie_click_controller final : public view_controller
 	{
 	public:
-		movie_click_controller(view_host_ptr host, const recti bounds, std::function<void()> invoke) :
-			view_controller(std::move(host), bounds), _invoke(std::move(invoke))
+		movie_click_controller(ui::element_host& host, const recti bounds, std::function<void()> invoke) :
+			view_controller(host, bounds), _invoke(std::move(invoke))
 		{
 		}
 
 		platform::cursor cursor() const override { return platform::cursor::link; }
 
-		void on_pointer_down(const platform::pointer_event& e) override
+		bool on_event(const ui::controller_event& event) override
 		{
-			if (e.button != platform::pointer_button::left) return;
-			_pressed = true;
-		}
-
-		void on_pointer_up(const platform::pointer_event& e) override
-		{
-			if (e.button != platform::pointer_button::left) return;
-			if (std::exchange(_pressed, false) && _bounds.contains(e.loc)) _invoke();
+			return ui::dispatch(event,
+			                    [this](const ui::pointer_down_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				_pressed = true;
+			}, [this](const ui::pointer_up_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				if (std::exchange(_pressed, false) && _bounds.contains(e.loc)) _invoke();
+			});
 		}
 
 	private:
@@ -1517,96 +1522,100 @@ namespace
 		bool _pressed = false;
 	};
 
+	// A press, a click or a drag on the strip's tiles: the strip is its target, so it goes before the strip does.
 	class timeline_controller final : public view_controller
 	{
 	public:
-		timeline_controller(view_host_ptr host, const recti bounds, movie_view* view,
-		                    std::shared_ptr<movie_timeline_element> strip, const int index) :
-			view_controller(std::move(host), bounds), _view(view), _strip(std::move(strip)), _index(index)
+		timeline_controller(ui::element_host& host, const recti bounds, movie_view& view, movie_timeline_element& strip,
+		                    const int index) :
+			view_controller(host, strip, bounds), _view(view), _strip(strip), _index(index)
 		{
-		}
-
-		~timeline_controller() override { _strip->end_drag(); }
-
-		platform::cursor cursor() const override { return platform::cursor::link; }
-
-		void on_pointer_down(const platform::pointer_event& e) override
-		{
-			if (e.button != platform::pointer_button::left) return;
-			view_controller::on_pointer_down(e);
-			_held = true;
-			if (_index < 0) return;
-
-			// Picking a clip is moving on to it, so whatever was playing stops rather than running on
-			// underneath the panel that now describes something else.
-			_view->stop_playback();
-
-			const auto index = static_cast<size_t>(_index);
-
-			// A press inside an existing multi-selection must not collapse it, or dragging a block
-			// would be impossible: the press that starts the drag would have unselected the rest.
-			// The collapse happens on release instead, if no drag followed.
-			if (!e.keys.control && !e.keys.shift && _view->project().is_selected(index) &&
-			    _view->project().selected().size() > 1)
-			{
-				_collapse_on_release = true;
-				_view->set_focus(index);
-			}
-			else
-			{
-				_view->select_clip(index, e.keys.shift, e.keys.control);
-			}
-		}
-
-		void on_pointer_move(const platform::pointer_event& e) override
-		{
-			// A controller is made on hover, so without this the strip reorders itself under a pointer
-			// that is only passing over it. A render works from the timeline as it stood when it began, so
-			// nothing moves under it.
-			if (!_held || _index < 0 || _view->progress().active) return;
-
-			// The distance every press goes before it is a drag, measured along the strip, the only way a block moves.
-			if (_strip->_drag_from < 0 && !ui::is_drag(_start_loc, {e.loc.x, _start_loc.y})) return;
-
-			_collapse_on_release = false;
-			_strip->_drag_from = _index;
-			_strip->drag_over(e.loc);
-			_host->frame()->invalidate();
-		}
-
-		void on_pointer_up(const platform::pointer_event& e) override
-		{
-			if (e.button != platform::pointer_button::left) return;
-			if (_strip->is_dragging())
-			{
-				_view->move_selection(static_cast<size_t>(_strip->_drag_to));
-			}
-			else if (_collapse_on_release && _index >= 0)
-			{
-				_view->select_clip(static_cast<size_t>(_index), false, false);
-			}
-
-			_strip->end_drag();
-			_collapse_on_release = false;
-			_held = false;
-		}
-
-		// Escape drops the block where it was, and lets go of the press too: still held, the next twitch
-		// of the pointer passed the drag threshold again, restarted the drag, and the release moved the
-		// block after all.
-		bool escape() override
-		{
-			if (_strip->_drag_from < 0) return false;
-			_strip->end_drag();
-			_held = false;
-			_collapse_on_release = false;
-			_host->frame()->invalidate();
-			return true;
 		}
 
 	private:
-		movie_view* _view;
-		std::shared_ptr<movie_timeline_element> _strip;
+		void released() noexcept override { _strip.end_drag(); }
+
+	public:
+		platform::cursor cursor() const override { return platform::cursor::link; }
+
+		bool on_event(const ui::controller_event& event) override
+		{
+			return ui::dispatch(
+				event,
+				[this](const ui::pointer_down_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				_held = true;
+				if (_index < 0) return;
+
+				// Picking a clip is moving on to it, so whatever was playing stops rather than running on
+				// underneath the panel that now describes something else.
+				_view.stop_playback();
+
+				const auto index = static_cast<size_t>(_index);
+
+				// A press inside an existing multi-selection must not collapse it, or dragging a block
+				// would be impossible: the press that starts the drag would have unselected the rest.
+				// The collapse happens on release instead, if no drag followed.
+				if (!e.keys.primary() && !e.keys.shift && _view.project().is_selected(index) &&
+				    _view.project().selected().size() > 1)
+				{
+					_collapse_on_release = true;
+					_view.set_focus(index);
+				}
+				else
+				{
+					_view.select_clip(index, e.keys.shift, e.keys.primary());
+				}
+			},
+				[this](const ui::pointer_move_event& e)
+			{
+				// A controller is made on hover, so without this the strip reorders itself under a pointer
+				// that is only passing over it. A render works from the timeline as it stood when it began, so
+				// nothing moves under it.
+				if (!_held || _index < 0 || _view.progress().active) return;
+
+				// The distance every press goes before it is a drag, measured along the strip, the only way a block moves.
+				if (_strip._drag_from < 0 && !ui::is_drag(_start_loc, {e.loc.x, _start_loc.y})) return;
+
+				_collapse_on_release = false;
+				_strip._drag_from = _index;
+				_strip.drag_over(e.loc);
+				_host.frame().invalidate();
+			},
+				[this](const ui::pointer_up_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				if (_strip.is_dragging())
+				{
+					_view.move_selection(static_cast<size_t>(_strip._drag_to));
+				}
+				else if (_collapse_on_release && _index >= 0)
+				{
+					_view.select_clip(static_cast<size_t>(_index), false, false);
+				}
+
+				_strip.end_drag();
+				_collapse_on_release = false;
+				_held = false;
+			},
+				// Escape drops the block where it was, and lets go of the press too: still held, the next twitch
+				// of the pointer passed the drag threshold again, restarted the drag, and the release moved the
+				// block after all.
+				[this](const ui::escape_event&) -> bool
+			{
+				if (_strip._drag_from < 0) return false;
+				_strip.end_drag();
+				_held = false;
+				_collapse_on_release = false;
+				_host.frame().invalidate();
+				return true;
+			});
+		}
+
+	private:
+		movie_view& _view;
+		movie_timeline_element& _strip;
 		int _index;
 		bool _collapse_on_release = false;
 		bool _held = false;
@@ -1618,101 +1627,154 @@ namespace
 	class timeline_scroll_controller final : public view_controller
 	{
 	public:
-		timeline_scroll_controller(view_host_ptr host, const recti bounds, view_state& state,
-		                           std::shared_ptr<movie_timeline_element> strip) :
-			view_controller(std::move(host), bounds), _state(state), _strip(std::move(strip))
+		timeline_scroll_controller(ui::element_host& host, const recti bounds, view_state& state,
+		                           movie_timeline_element& strip) :
+			view_controller(host, strip, bounds), _state(state), _strip(strip)
 		{
 		}
 
 		platform::cursor cursor() const override { return platform::cursor::left_right; }
 
-		void on_pointer_down(const platform::pointer_event& e) override
+		bool on_event(const ui::controller_event& event) override
 		{
-			if (e.button != platform::pointer_button::left) return;
-			view_controller::on_pointer_down(e);
-			_tracking = true;
+			return ui::dispatch(event,
+			                    [this](const ui::pointer_down_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				_tracking = true;
 
-			// The whole row is the control, so a press over the thumb grabs it at any height in the
-			// row; testing the painted thumb's height read a press in the row's margin as a press
-			// on the track, and the thumb jumped to centre on it.
-			const auto thumb = _strip->scrollbar_thumb_bounds();
-			_grab_offset = e.loc.x >= thumb.left && e.loc.x <= thumb.right ? e.loc.x - thumb.left : thumb.width() / 2;
-			scroll_to(e.loc);
-		}
-
-		void on_pointer_move(const platform::pointer_event& e) override
-		{
-			if (_tracking) scroll_to(e.loc);
-		}
-
-		void on_pointer_up(const platform::pointer_event& e) override
-		{
-			if (e.button != platform::pointer_button::left) return;
-			if (_tracking) scroll_to(e.loc);
-			_tracking = false;
-		}
-
-		bool escape() override
-		{
-			if (!_tracking) return false;
-			_tracking = false;
-			return true;
+				// The whole row is the control, so a press over the thumb grabs it at any height in the
+				// row; testing the painted thumb's height read a press in the row's margin as a press
+				// on the track, and the thumb jumped to centre on it.
+				const auto thumb = _strip.scrollbar_thumb_bounds();
+				_grab_offset = e.loc.x >= thumb.left && e.loc.x <= thumb.right ? e.loc.x - thumb.left
+				                                                               : thumb.width() / 2;
+				scroll_to(e.loc);
+			},
+			                    [this](const ui::pointer_move_event& e)
+			{
+				if (_tracking) scroll_to(e.loc);
+			},
+			                    [this](const ui::pointer_up_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				if (_tracking) scroll_to(e.loc);
+				_tracking = false;
+			}, [this](const ui::escape_event&) -> bool
+			{
+				if (!_tracking) return false;
+				_tracking = false;
+				return true;
+			});
 		}
 
 	private:
 		void scroll_to(const pointi loc) const
 		{
-			_strip->scrollbar_to(loc.x - _grab_offset);
+			_strip.scrollbar_to(loc.x - _grab_offset);
 			_state.invalidate_view(view_invalid::view_redraw);
 		}
 
 		view_state& _state;
-		std::shared_ptr<movie_timeline_element> _strip;
+		movie_timeline_element& _strip;
 		int _grab_offset = 0;
 		bool _tracking = false;
+	};
+
+	// The gestures below act on the view, which outlives them: the app that owns it lets go of the gestures of the
+	// frame drawing it first.
+	class movie_strip_splitter_controller final : public view_controller
+	{
+	public:
+		movie_strip_splitter_controller(ui::element_host& host, const recti bounds, movie_view& view) :
+			view_controller(host, bounds), _view(view)
+		{
+		}
+
+	private:
+		void released() noexcept override
+		{
+			_view.strip_splitter_tracking(false);
+			_host.frame().invalidate(_view.strip_splitter_bounds());
+		}
+
+	public:
+		platform::cursor cursor() const override { return platform::cursor::up_down; }
+
+		void draw(render::draw_context& dc) override
+		{
+			draw_splitter_handle(dc, _view.strip_splitter_bounds(), _view.strip_splitter_height(), true,
+			                     _view.strip_splitter_tracking(), true);
+		}
+
+		bool on_event(const ui::controller_event& event) override
+		{
+			return ui::dispatch(event,
+			                    [this](const ui::pointer_down_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				_view.strip_splitter_tracking(true);
+				_view.drag_strip_splitter(e.loc);
+			},
+			                    [this](const ui::pointer_move_event& e)
+			{
+				if (_view.strip_splitter_tracking()) _view.drag_strip_splitter(e.loc);
+			}, [this](const ui::pointer_up_event& e)
+			{
+				if (e.button != platform::pointer_button::left || !_view.strip_splitter_tracking()) return;
+				_view.drag_strip_splitter(e.loc);
+				_view.strip_splitter_tracking(false);
+				_host.frame().invalidate(_view.strip_splitter_bounds());
+				_view.save_strip_splitter();
+			});
+		}
+
+	private:
+		movie_view& _view;
 	};
 
 	class scrubber_controller final : public view_controller
 	{
 	public:
-		scrubber_controller(view_host_ptr host, const recti bounds, movie_view* view) :
-			view_controller(std::move(host), bounds), _view(view)
+		scrubber_controller(ui::element_host& host, const recti bounds, movie_view& view) :
+			view_controller(host, bounds), _view(view)
 		{
 		}
 
 		platform::cursor cursor() const override { return platform::cursor::left_right; }
 
-		void on_pointer_down(const platform::pointer_event& e) override
+		bool on_event(const ui::controller_event& event) override
 		{
-			if (e.button != platform::pointer_button::left) return;
-			view_controller::on_pointer_down(e);
-			_held = true;
-			_press_playhead = _view->movie_state().playhead;
-			seek(e.loc);
-		}
+			return ui::dispatch(
+				event,
+				[this](const ui::pointer_down_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				_held = true;
+				_press_playhead = _view.movie_state().playhead;
+				seek(e.loc);
+			},
+				// A controller is made on hover, so a scrubber that acted on every move would seek the movie
+				// under a pointer that was only crossing it on its way somewhere else.
+				[this](const ui::pointer_move_event& e)
+			{
+				if (_held) seek(e.loc);
+			},
+				[this](const ui::pointer_up_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				_held = false;
+			},
+				// Escape puts the playhead back where the press found it. Unanswered here, it went on to leave
+				// Movie with the button still down.
+				[this](const ui::escape_event&) -> bool
+			{
+				if (!_held) return false;
 
-		// A controller is made on hover, so a scrubber that acted on every move would seek the movie
-		// under a pointer that was only crossing it on its way somewhere else.
-		void on_pointer_move(const platform::pointer_event& e) override
-		{
-			if (_held) seek(e.loc);
-		}
-
-		void on_pointer_up(const platform::pointer_event& e) override
-		{
-			if (e.button != platform::pointer_button::left) return;
-			_held = false;
-		}
-
-		// Escape puts the playhead back where the press found it. Unanswered here, it went on to leave
-		// Movie with the button still down.
-		bool escape() override
-		{
-			if (!_held) return false;
-
-			_held = false;
-			_view->seek(_press_playhead);
-			return true;
+				_held = false;
+				_view.seek(_press_playhead);
+				return true;
+			});
 		}
 
 	private:
@@ -1720,130 +1782,134 @@ namespace
 		{
 			if (_bounds.width() <= 0) return;
 			const auto fraction = std::clamp(static_cast<double>(loc.x - _bounds.left) / _bounds.width(), 0.0, 1.0);
-			_view->seek(fraction * _view->duration());
+			_view.seek(fraction * _view.duration());
 		}
 
-		movie_view* _view;
+		movie_view& _view;
 		double _press_playhead = 0;
 		bool _held = false;
 	};
 
+	// A trim handle held and dragged: the trim control is its target, so it goes before the control does.
 	class trim_controller final : public view_controller
 	{
 	public:
-		trim_controller(view_host_ptr host, const recti bounds, movie_view* view,
-		                std::shared_ptr<movie_trim_control> trim, const int handle) :
-			view_controller(std::move(host), bounds), _view(view), _trim(std::move(trim)), _handle(handle)
+		trim_controller(ui::element_host& host, const recti bounds, movie_view& view, movie_trim_control& trim,
+		                const int handle) :
+			view_controller(host, trim, bounds), _view(view), _trim(trim), _handle(handle)
 		{
 		}
 
-		~trim_controller() override
+	private:
+		void released() noexcept override
 		{
-			_trim->_tracking = -1;
-			_view->end_preview_override();
+			_trim._tracking = -1;
+			_view.end_preview_override();
 		}
 
+	public:
 		platform::cursor cursor() const override { return platform::cursor::left_right; }
 
-		void on_pointer_down(const platform::pointer_event& e) override
+		bool on_event(const ui::controller_event& event) override
 		{
-			if (e.button != platform::pointer_button::left) return;
-			view_controller::on_pointer_down(e);
+			return ui::dispatch(
+				event,
+				[this](const ui::pointer_down_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
 
-			const auto* const clip = _view->project().current_clip();
-			if (!clip) return;
+				const auto* const clip = _view.project().current_clip();
+				if (!clip) return;
 
-			// The press decides which clip is trimmed. Keys still reach the view while the button is
-			// down, and a release that trimmed whichever clip focus had moved to by then changed a clip
-			// the user never touched.
-			_clip_index = _view->project().current();
-			_clip_path = clip->path;
+				// The press decides which clip is trimmed. Keys still reach the view while the button is
+				// down, and a release that trimmed whichever clip focus had moved to by then changed a clip
+				// the user never touched.
+				_clip_index = _view.project().current();
+				_clip_path = clip->path;
 
-			// A handle shows the frame it is on, and a movie playing on beneath would move the picture
-			// away from it, so pressing one stops playback as picking a clip does.
-			_view->stop_playback();
+				// A handle shows the frame it is on, and a movie playing on beneath would move the picture
+				// away from it, so pressing one stops playback as picking a clip does.
+				_view.stop_playback();
 
-			// Capture begins on the press, not on the hover that made this controller: until then the
-			// preview belongs to the playhead and the handle belongs to the document.
-			_trim->_tracking = _handle;
-			_held = true;
+				// Capture begins on the press, not on the hover that made this controller: until then the
+				// preview belongs to the playhead and the handle belongs to the document.
+				_trim._tracking = _handle;
+				_held = true;
 
-			// The handle travels as far as the pointer does from the press, and nowhere until then.
-			// Placed at the pointer instead, a press moved it by up to half a grab box, and any wobble
-			// rounded a trim stored to the millisecond onto the time of a pixel.
-			_press_x = e.loc.x;
-			_press_time = _handle == 0 ? _trim->_start : _trim->_end;
-			show_handle_frame();
-		}
+				// The handle travels as far as the pointer does from the press, and nowhere until then.
+				// Placed at the pointer instead, a press moved it by up to half a grab box, and any wobble
+				// rounded a trim stored to the millisecond onto the time of a pixel.
+				_press_x = e.loc.x;
+				_press_time = _handle == 0 ? _trim._start : _trim._end;
+				show_handle_frame();
+			},
+				[this](const ui::pointer_move_event& e)
+			{
+				if (_held) move(e.loc);
+			},
+				[this](const ui::pointer_up_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				if (!_held) return;
 
-		void on_pointer_move(const platform::pointer_event& e) override
-		{
-			if (_held) move(e.loc);
-		}
+				_held = false;
+				_trim._tracking = -1;
 
-		void on_pointer_up(const platform::pointer_event& e) override
-		{
-			if (e.button != platform::pointer_button::left) return;
-			if (!_held) return;
+				if (is_pressed_clip_current()) _view.trim_current(_trim._start, _trim._end);
+				else let_go();
+			},
+				// Escape lets go of the handle, and the trim stays as the document has it. Unanswered here, it
+				// went on to leave Movie with the handle still held, and the release then trimmed a timeline
+				// leaving had already settled.
+				[this](const ui::escape_event&) -> bool
+			{
+				if (!_held) return false;
 
-			_held = false;
-			_trim->_tracking = -1;
-
-			if (is_pressed_clip_current()) _view->trim_current(_trim->_start, _trim->_end);
-			else let_go();
-		}
-
-		// Escape lets go of the handle, and the trim stays as the document has it. Unanswered here, it
-		// went on to leave Movie with the handle still held, and the release then trimmed a timeline
-		// leaving had already settled.
-		bool escape() override
-		{
-			if (!_held) return false;
-
-			_held = false;
-			_trim->_tracking = -1;
-			let_go();
-			return true;
+				_held = false;
+				_trim._tracking = -1;
+				let_go();
+				return true;
+			});
 		}
 
 	private:
 		bool is_pressed_clip_current() const
 		{
-			const auto* const clip = _view->project().current_clip();
-			return clip && _view->project().current() == _clip_index && clip->path == _clip_path;
+			const auto* const clip = _view.project().current_clip();
+			return clip && _view.project().current() == _clip_index && clip->path == _clip_path;
 		}
 
 		// Back to what the document holds: the handles re-read it once nothing is tracked.
 		void let_go() const
 		{
-			_view->end_preview_override();
-			_view->changed(false);
+			_view.end_preview_override();
+			_view.changed(false);
 		}
 
 		void move(const pointi loc) const
 		{
-			const auto time = _trim->time_moved(_press_time, loc.x - _press_x);
+			const auto time = _trim.time_moved(_press_time, loc.x - _press_x);
 
 			// The handles cannot cross, and a clip cannot be trimmed to nothing.
-			if (_handle == 0) _trim->_start = std::min(time, _trim->_end - 0.1);
-			else _trim->_end = std::max(time, _trim->_start + 0.1);
+			if (_handle == 0) _trim._start = std::min(time, _trim._end - 0.1);
+			else _trim._end = std::max(time, _trim._start + 0.1);
 
 			show_handle_frame();
 		}
 
 		void show_handle_frame() const
 		{
-			const auto* const clip = _view->project().current_clip();
+			const auto* const clip = _view.project().current_clip();
 			if (!clip) return;
 
-			const auto preview_time = _handle == 0 ? _trim->_start
-			                                       : movie_last_kept_frame_time(*clip, _trim->_start, _trim->_end);
-			_view->seek_preview_only(preview_time);
-			_host->frame()->invalidate();
+			const auto preview_time = _handle == 0 ? _trim._start
+			                                       : movie_last_kept_frame_time(*clip, _trim._start, _trim._end);
+			_view.seek_preview_only(preview_time);
+			_host.frame().invalidate();
 		}
 
-		movie_view* _view;
-		std::shared_ptr<movie_trim_control> _trim;
+		movie_view& _view;
+		movie_trim_control& _trim;
 		int _handle;
 		size_t _clip_index = 0;
 		core::file_path _clip_path;
@@ -1853,21 +1919,21 @@ namespace
 	};
 }
 
-view_controller_ptr movie_trim_control::controller_from_location(const view_host_ptr& host, const pointi loc,
+view_controller_ptr movie_trim_control::controller_from_location(ui::element_host& host, const pointi loc,
                                                                  const pointi element_offset, hit_test_context& /*ctx*/)
 {
 	const auto local = loc - element_offset;
 
 	if (can_play() && play_bounds(bounds).contains(local))
 	{
-		return std::make_shared<movie_click_controller>(host, play_bounds(bounds).offset(element_offset),
-		                                                [view = _view] { view->toggle_play_clip(); });
+		return std::make_unique<movie_click_controller>(host, play_bounds(bounds).offset(element_offset),
+		                                                [&view = _view] { view.toggle_play_clip(); });
 	}
 
 	if (can_reset() && reset_bounds(bounds).contains(local))
 	{
-		return std::make_shared<movie_click_controller>(host, reset_bounds(bounds).offset(element_offset),
-		                                                [view = _view] { view->reset_trim(); });
+		return std::make_unique<movie_click_controller>(host, reset_bounds(bounds).offset(element_offset),
+		                                                [&view = _view] { view.reset_trim(); });
 	}
 
 	const auto handle = hit_handle(local);
@@ -1875,8 +1941,7 @@ view_controller_ptr movie_trim_control::controller_from_location(const view_host
 
 	_last_handle = handle;
 
-	return std::make_shared<trim_controller>(host, handle_bounds(handle).offset(element_offset), _view,
-	                                         shared_from_this(), handle);
+	return std::make_unique<trim_controller>(host, handle_bounds(handle).offset(element_offset), _view, *this, handle);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1890,7 +1955,7 @@ view_controller_ptr movie_trim_control::controller_from_location(const view_host
 class movie_song_control final : public view_element
 {
 public:
-	explicit movie_song_control(movie_view* view) : _view(view) { padding = {2, 6}; }
+	explicit movie_song_control(movie_view& view) : _view(view) { padding = {2, 6}; }
 
 	sizei measure(render::measure_context& mc, const int cx) const override
 	{
@@ -1905,7 +1970,7 @@ public:
 
 	void render(render::draw_context& dc, const pointi element_offset) const override
 	{
-		const auto* const clip = _view->project().current_clip();
+		const auto* const clip = _view.project().current_clip();
 		if (!clip) return;
 
 		const auto text = core::color(dc.colors.foreground, dc.colors.alpha);
@@ -1939,17 +2004,17 @@ public:
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& /*ctx*/) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& /*ctx*/) override
 	{
-		const auto* const clip = _view->project().current_clip();
+		const auto* const clip = _view.project().current_clip();
 		if (!clip) return nullptr;
 
 		const auto local = loc - element_offset;
 		const auto choose = [&](const recti r, const int song)
 		{
-			return std::make_shared<movie_click_controller>(host, r.offset(element_offset),
-			                                                [view = _view, song] { view->choose_song(song); });
+			return std::make_unique<movie_click_controller>(host, r.offset(element_offset),
+			                                                [&view = _view, song] { view.choose_song(song); });
 		};
 
 		for (auto i = 0_z; i < _parts.chips.size(); ++i)
@@ -1977,7 +2042,7 @@ private:
 	parts arrange(render::measure_context& mc, const recti r) const
 	{
 		parts p;
-		const auto* const clip = _view->project().current_clip();
+		const auto* const clip = _view.project().current_clip();
 		const auto songs = clip ? clip->songs : 1;
 		const auto px = [&mc](const int v)
 		{
@@ -2020,7 +2085,8 @@ private:
 		return p;
 	}
 
-	movie_view* _view;
+	// The view that owns the panel the control is in.
+	movie_view& _view;
 	parts _parts;
 };
 
@@ -2056,62 +2122,47 @@ static std::string panel_text(std::string text)
 // The controls panel
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-void movie_view_controls::create_controls()
-{
-	auto settled = [this]
-	{
-		_view->end_edit_group();
-	};
-
-	_info = std::make_shared<view_info_element>(icon_index::video, tt.movie_title, tt.movie_info);
-	_movie_title = std::make_shared<ui::title_control>(icon_index::video, tt.movie_settings_title);
-	_short_check = std::make_shared<ui::check_control>(_frame, tt.movie_short, _movie_state.youtube_short, false, false,
-	                                                   [this](bool) { _view->short_changed(); });
-	_output_text = std::make_shared<text_element>(std::string_view{}, render::text_style::multiline);
-	_shorts_button = ui::push_button(icon_index::video, tt.movie_render_shorts, [this] { _view->render_shorts(); });
-	_shorts_buttons = std::make_shared<ui::button_row>(std::vector<ui::control_ptr>{_shorts_button},
-	                                                   ui::button_row_fit::wrap);
-
-	_clip_divider = std::make_shared<divider_element>();
-	_clip_title = std::make_shared<ui::title_control>(icon_index::edit, tt.movie_clip_title);
-	_clip_text = std::make_shared<text_element>(std::string_view{}, render::text_style::multiline);
-	_trim = std::make_shared<movie_trim_control>(_view.get());
-	_song = std::make_shared<movie_song_control>(_view.get());
+movie_view_controls::movie_view_controls(view_state& s, ui::element_host& holder, movie_view_state& ms,
+                                         movie_view& view) :
+	view_controls_host(s, holder), _movie_state(ms), _view(view),
+	_info(add(std::make_unique<view_info_element>(icon_index::video, tt.movie_title, tt.movie_info))),
+	_movie_title(add(std::make_unique<ui::title_control>(icon_index::video, tt.movie_settings_title))),
+	_short_check(add(std::make_unique<ui::check_control>(frame(), tt.movie_short, _movie_state.youtube_short, false,
+                                                         false, [this](bool) { _view.short_changed(); }))),
+	_output_text(add(std::make_unique<text_element>(std::string_view{}, render::text_style::multiline))),
+	_shorts_buttons(add(ui::wrapping_button_row(
+		ui::push_button(icon_index::video, tt.movie_render_shorts, [this] { _view.render_shorts(); })))),
+	_shorts_button(_shorts_buttons.button_at(0)), _clip_divider(add(std::make_unique<divider_element>())),
+	_clip_title(add(std::make_unique<ui::title_control>(icon_index::edit, tt.movie_clip_title))),
+	_clip_text(add(std::make_unique<text_element>(std::string_view{}, render::text_style::multiline))),
+	_trim(add(std::make_unique<movie_trim_control>(_view))), _song(add(std::make_unique<movie_song_control>(_view))),
 	// The document's bounds, a tenth of a second to a minute, so any length it holds can be shown and typed, in seconds.
-	_hold_slider = std::make_shared<ui::slider_row>(_frame, tt.movie_text_length, _movie_state.hold_tenths, 1, 600,
-	                                                [this] { _view->hold_changed(movie_edit_group::hold); }, settled,
-	                                                ui::slider_units::tenths);
-	_text_label = std::make_shared<text_element>(tt.movie_caption_title);
+	_hold_slider(add(std::make_unique<ui::slider_row>(tt.movie_text_length, _movie_state.hold_tenths, 1, 600, [this]
+{ _view.hold_changed(movie_edit_group::hold); }, [this] { _view.end_edit_group(); }, ui::slider_units::tenths))),
+	_text_label(add(std::make_unique<text_element>(tt.movie_caption_title))),
 	// Return starts a new line, as a screen's lines and a caption's are their own.
-	_text_edit = std::make_shared<ui::multi_line_edit_control>(_frame, _movie_state.item_text, 3, true,
-	                                                           [this](std::string_view) { _view->text_changed(); });
-	_stabilize_check = std::make_shared<ui::check_control>(_frame, tt.movie_stabilize, _movie_state.stabilize, false,
-	                                                       false, [this](bool) { _view->stabilize_changed(); });
-
-	_controls = {
-		_info,      _movie_title, _short_check, _output_text, _shorts_buttons, _clip_divider, _clip_title,
-		_clip_text, _trim,        _song,        _hold_slider, _text_label,     _text_edit,    _stabilize_check,
-	};
-
-	_clr = core::color(ui::style::colors.dialog_text);
+	_text_edit(add(std::make_unique<ui::multi_line_edit_control>(frame(), _movie_state.item_text, 3, true,
+                                                                 [this](std::string_view) { _view.text_changed(); }))),
+	_stabilize_check(add(std::make_unique<ui::check_control>(frame(), tt.movie_stabilize, _movie_state.stabilize, false,
+                                                             false, [this](bool) { _view.stabilize_changed(); })))
+{
+	_scroller.scroll_child_controls = true;
 	update_for_document();
 }
 
 bool movie_view_controls::update_for_document()
 {
-	if (_controls.empty()) return false;
-
 	std::vector<bool> visible_before;
 	visible_before.reserve(_controls.size());
 	for (const auto& c : _controls) visible_before.emplace_back(c->is_visible());
 
 	// Text that gains or loses lines changes the panel's height as surely as a control appearing does.
 	auto text_changed = false;
-	const auto show_text = [&text_changed](const auto& element, std::string& shown, const std::string& text)
+	const auto show_text = [&text_changed](auto& element, std::string& shown, const std::string& text)
 	{
 		if (shown != text) text_changed = true;
 		shown = text;
-		element->text(text);
+		element.text(text);
 	};
 
 	const auto& project = _movie_state.project;
@@ -2181,25 +2232,25 @@ bool movie_view_controls::update_for_document()
 		text_changed = true;
 	}
 
-	_clip_title->text(is_text ? tt.movie_screen_title : tt.movie_clip_title);
-	_text_label->text(is_text ? tt.movie_screen_text : tt.movie_caption_title);
+	_clip_title.text(is_text ? tt.movie_screen_title : tt.movie_clip_title);
+	_text_label.text(is_text ? tt.movie_screen_text : tt.movie_caption_title);
 
-	_clip_divider->is_visible(has_clip);
-	_clip_title->is_visible(has_clip);
-	_clip_text->is_visible(has_clip);
+	_clip_divider.is_visible(has_clip);
+	_clip_title.is_visible(has_clip);
+	_clip_text.is_visible(has_clip);
 	// One Short per item only means something for a Short of more than one.
-	_shorts_buttons->is_visible(
+	_shorts_buttons.is_visible(
 		is_short && std::ranges::count_if(project.clips(), [](const movie_clip& c) { return !c.is_text; }) > 1);
-	_shorts_button->enable(_view->can_render_shorts());
+	_shorts_button.enable(_view.can_render_shorts());
 	// Shown for a photo too, where it is only the frame: the panel and the preview must never
 	// disagree about whether there is a picture to see. A text screen's picture is the preview.
-	_trim->is_visible(has_clip && !is_text);
-	_song->is_visible(has_clip && clip->is_audio && clip->songs > 1);
-	_hold_slider->is_visible(is_photo || is_text);
-	_text_label->is_visible(has_clip);
-	_text_edit->is_visible(has_clip);
+	_trim.is_visible(has_clip && !is_text);
+	_song.is_visible(has_clip && clip->is_audio && clip->songs > 1);
+	_hold_slider.is_visible(is_photo || is_text);
+	_text_label.is_visible(has_clip);
+	_text_edit.is_visible(has_clip);
 	// Only a video can shake; a photo, an audio file's pictures and a text screen are drawn still.
-	_stabilize_check->is_visible(is_video);
+	_stabilize_check.is_visible(is_video);
 
 	// Another file's tunes may take another number of rows.
 	if (const auto songs = has_clip ? clip->songs : 0; songs != _shown_songs)
@@ -2231,13 +2282,13 @@ bool movie_view_controls::update_for_document()
 
 		// A handle the user is holding owns its value: writing the document back over it while the
 		// pointer is down would drag the trim out from under them on every refresh.
-		if (_trim->_tracking < 0)
+		if (_trim._tracking < 0)
 		{
-			_trim->_start = clip->start;
-			_trim->_end = clip->end;
+			_trim._start = clip->start;
+			_trim._end = clip->end;
 			// A photo has no track, so it has no range: a limit would put grabbable handles under a
 			// control that draws none.
-			_trim->_limit = is_photo || is_text ? 0.0 : (clip->source_duration > 0 ? clip->source_duration : clip->end);
+			_trim._limit = is_photo || is_text ? 0.0 : (clip->source_duration > 0 ? clip->source_duration : clip->end);
 		}
 	}
 
@@ -2251,46 +2302,38 @@ bool movie_view_controls::update_for_document()
 
 void movie_view_controls::layout_controls(render::measure_context& mc)
 {
-	if (!_controls.empty())
-	{
-		update_for_document();
-		view_controls_host::layout_controls(mc);
-	}
+	update_for_document();
+	view_controls_host::layout_controls(mc);
 }
 
 void movie_view_controls::show_item_values() const
 {
-	if (_controls.empty()) return;
-
-	_hold_slider->show_bound_value();
+	_hold_slider.show_bound_value();
 	// The text box is not written here. Populating the panel, which follows every read of the document,
 	// puts the item's words in only where they differ, so a probe landing while someone types leaves the
 	// caret where it is.
-	_stabilize_check->show_bound_value();
-	_short_check->show_bound_value();
+	_stabilize_check.show_bound_value();
+	_short_check.show_bound_value();
 }
 
 void movie_view_controls::options_changed()
 {
 	view_controls_host::options_changed();
 
-	if (!_controls.empty())
-	{
-		_info->text(tt.movie_info);
-		_movie_title->text(tt.movie_settings_title);
-		_hold_slider->label(tt.movie_text_length);
-		update_for_document();
-	}
+	_info.text(tt.movie_info);
+	_movie_title.text(tt.movie_settings_title);
+	_hold_slider.label(tt.movie_text_length);
+	update_for_document();
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 // The view
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-movie_view::movie_view(view_state& s, view_host_ptr host, movie_view_state& ms) :
-	_state(s), _host(std::move(host)), _movie_state(ms)
+movie_view::movie_view(view_state& s, ui::element_host& host, movie_view_state& ms) :
+	_state(s), _host(host), _movie_state(ms)
 {
-	_sources = std::make_shared<movie_source_cache>(s);
+	_sources = std::make_unique<movie_source_cache>(s);
 
 	// The cache is a member, so it cannot outlive the view, and this runs on the UI thread.
 	_sources->on_answered = [this]
@@ -2306,16 +2349,22 @@ movie_view::~movie_view()
 	stop_preview_audio();
 }
 
-view_controls_host_ptr movie_view::controls(const ui::frame_ptr& owner)
+// Made once and kept: the panel follows the document, filled again as it changes.
+view_controls_host& movie_view::controls(ui::frame& /*owner*/)
 {
-	if (!_controls)
-	{
-		_controls = std::make_shared<movie_view_controls>(_state, _movie_state);
-		_controls->_view = shared_from_this();
-		_controls->_frame = owner;
-	}
+	if (!_controls) _controls = std::make_unique<movie_view_controls>(_state, _host, _movie_state, *this);
+	return *_controls;
+}
 
-	return _controls;
+view_controls_host* movie_view::panel()
+{
+	return _controls.get();
+}
+
+// The strip of the timeline, whose gestures act on it.
+void movie_view::visit_elements(core::function_ref<void(view_element&, pointi)> visit)
+{
+	if (_timeline) visit(*_timeline, {});
 }
 
 void movie_view::activate(const sizei extent)
@@ -2324,12 +2373,7 @@ void movie_view::activate(const sizei extent)
 
 	if (!_timeline)
 	{
-		_timeline = std::make_shared<movie_timeline_element>(_state, this);
-	}
-
-	if (_controls->_controls.empty())
-	{
-		_controls->create_controls();
+		_timeline = std::make_unique<movie_timeline_element>(_state, *this);
 	}
 
 	_state.stop();
@@ -2422,7 +2466,7 @@ void movie_view::deactivate()
 
 void movie_view::refresh()
 {
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 }
 
 void movie_view::broadcast_event(const view_element_event& event) const
@@ -2440,7 +2484,7 @@ void movie_view::broadcast_event(const view_element_event& event) const
 	}
 
 	if (_timeline) _timeline->dispatch_event(event);
-	if (_controls && _controls->_trim) _controls->_trim->dispatch_event(event);
+	if (_controls) _controls->_trim.dispatch_event(event);
 }
 
 std::string_view movie_view::title()
@@ -2469,19 +2513,62 @@ bool movie_view::can_render() const
 	return _movie_state.project.is_ready_to_render() && !_progress.active;
 }
 
+void movie_view::drag_strip_splitter(const pointi loc)
+{
+	const auto& s = _strip_splitter;
+	const auto available = std::max(0, _extent.cy - s.height);
+	if (available <= 0) return;
+
+	const auto lo = std::min(s.min_strip, available / 3);
+	const auto hi = std::max(lo, std::min(core::mul_div(available, 3, 5), available - s.min_above));
+	const auto strip_cy = std::clamp(s.outer_bottom - loc.y - s.height / 2, lo, hi);
+	const auto pos = std::max(1, core::mul_div(strip_cy, settings_t::view_splitter_max, available));
+
+	if (setting.strip_splitter_pos != pos)
+	{
+		setting.strip_splitter_pos = pos;
+		_host.frame().layout();
+		_host.frame().redraw_now();
+	}
+}
+
+void movie_view::save_strip_splitter()
+{
+	_state.invalidate_view(view_invalid::options_save);
+}
+
 void movie_view::layout(render::measure_context& mc, const sizei extent)
 {
 	_extent = extent;
 
 	const auto outer = recti(extent).inflate(-mc.padding2);
-	const auto strip_cy = _timeline ? _timeline->measure(mc, outer.width()).cy : 0;
+	const auto default_strip_cy = _timeline ? _timeline->measure(mc, outer.width()).cy : 0;
 	const auto transport_cy = mc.text_line_height(render::font_face::dialog) + mc.padding2 * 2;
+	const auto splitter_cy = _timeline ? core::mul_div(mc.scroll_width, 3, 5) : 0;
+	const auto available = std::max(0, extent.cy - splitter_cy);
+	const auto min_strip = core::round(96 * mc.scale_factor);
+	const auto min_above = core::round(120 * mc.scale_factor) + transport_cy + mc.padding2 * 3;
+	const auto lo = std::min(min_strip, available / 3);
+	const auto hi = std::max(lo, std::min(core::mul_div(available, 3, 5), available - min_above));
+	const auto preferred = setting.strip_splitter_pos > 0
+	                           ? core::mul_div(available, setting.strip_splitter_pos, settings_t::view_splitter_max)
+	                           : default_strip_cy;
+	const auto strip_cy = _timeline ? std::clamp(preferred, lo, hi) : 0;
 
 	const auto strip_top = std::max(outer.top, outer.bottom - strip_cy);
 	const recti strip{outer.left, strip_top, outer.right, outer.bottom};
 
-	const auto transport_top = std::max(outer.top, strip.top - mc.padding2 - transport_cy);
-	_transport_bounds = {outer.left, transport_top, outer.right, strip.top - mc.padding2};
+	const auto splitter_top = std::max(outer.top, strip.top - splitter_cy);
+	_strip_splitter.bounds = _timeline && splitter_cy > 0 ? recti{outer.left, splitter_top, outer.right, strip.top}
+	                                                      : recti{};
+	_strip_splitter.height = splitter_cy;
+	_strip_splitter.min_strip = min_strip;
+	_strip_splitter.min_above = min_above;
+	_strip_splitter.outer_bottom = outer.bottom;
+
+	const auto transport_bottom = std::max(outer.top, splitter_top - mc.padding1);
+	const auto transport_top = std::max(outer.top, transport_bottom - transport_cy);
+	_transport_bounds = {outer.left, transport_top, outer.right, transport_bottom};
 
 	const auto play_cx = mc.icon_cxy * 2;
 	_prev_bounds = {_transport_bounds.left, _transport_bounds.top, _transport_bounds.left + play_cx,
@@ -2650,7 +2737,7 @@ bool movie_view::draw_preview_backdrop(render::draw_context& dc, const size_t wh
 	return true;
 }
 
-void movie_view::render(render::draw_context& dc, view_controller_ptr /*controller*/)
+void movie_view::render(render::draw_context& dc, view_controller* controller)
 {
 	const auto& project = _movie_state.project;
 
@@ -2852,42 +2939,53 @@ void movie_view::render(render::draw_context& dc, view_controller_ptr /*controll
 	dc.draw_text(std::format("{} / {}", format_clock(_movie_state.playhead), format_clock(total)), clock,
 	             render::font_face::dialog, render::text_style::single_line_center, clr, {});
 
+	if (!_strip_splitter.bounds.is_empty() && !_strip_splitter.tracking &&
+	    (!controller || controller->bounds() != _strip_splitter.bounds))
+	{
+		draw_splitter_handle(dc, _strip_splitter.bounds, _strip_splitter.height, false, false, true);
+	}
+
 	if (_timeline) _timeline->render(dc, {});
 }
 
-view_controller_ptr movie_view::controller_from_location(const view_host_ptr& host, const pointi loc,
+view_controller_ptr movie_view::controller_from_location(ui::element_host& host, const pointi loc,
                                                          hit_test_context& ctx)
 {
+	if (!_strip_splitter.bounds.is_empty() && ctx.occluded(_strip_splitter.bounds))
+	{
+		return std::make_unique<movie_strip_splitter_controller>(host, _strip_splitter.bounds, *this);
+	}
+
 	if (ctx.occluded(_play_bounds))
 	{
-		return std::make_shared<movie_click_controller>(host, _play_bounds, [this] { toggle_play(); });
+		return std::make_unique<movie_click_controller>(host, _play_bounds, [this] { toggle_play(); });
 	}
 
 	if (ctx.occluded(_prev_bounds))
 	{
-		return std::make_shared<movie_click_controller>(host, _prev_bounds, [this] { step_clip(false); });
+		return std::make_unique<movie_click_controller>(host, _prev_bounds, [this] { step_clip(false); });
 	}
 
 	if (ctx.occluded(_next_bounds))
 	{
-		return std::make_shared<movie_click_controller>(host, _next_bounds, [this] { step_clip(true); });
+		return std::make_unique<movie_click_controller>(host, _next_bounds, [this] { step_clip(true); });
 	}
 
 	if (ctx.occluded(_scrubber_bounds) && duration() > 0)
 	{
-		return std::make_shared<scrubber_controller>(host, _scrubber_bounds, this);
+		return std::make_unique<scrubber_controller>(host, _scrubber_bounds, *this);
 	}
 
 	// The scrollbar's row is tested before the tiles above it, so a press on it never picks a clip.
 	if (_timeline && _timeline->can_scroll() && ctx.occluded(_timeline->scrollbar_row()))
 	{
-		return std::make_shared<timeline_scroll_controller>(host, _timeline->scrollbar_row(), _state, _timeline);
+		return std::make_unique<timeline_scroll_controller>(host, _timeline->scrollbar_row(), _state, *_timeline);
 	}
 
 	if (_timeline && ctx.occluded(_timeline->bounds))
 	{
 		const auto index = _timeline->hit(loc);
-		return std::make_shared<timeline_controller>(host, _timeline->hit_bounds(loc), this, _timeline, index);
+		return std::make_unique<timeline_controller>(host, _timeline->hit_bounds(loc), *this, *_timeline, index);
 	}
 
 	return nullptr;
@@ -2905,19 +3003,18 @@ bool movie_view::mouse_wheel(const pointi loc, const platform::wheel_notch notch
 	return true;
 }
 
-bool movie_view::key_down(const char32_t key, const platform::key_state keys)
+bool movie_view::key_down(const platform::key key, const platform::key_state keys)
 {
 	const auto& project = _movie_state.project;
 
 	// Ctrl+Space puts the focused clip in the selection or takes it out, as it does an entry of any list.
-	if (key == platform::keys::SPACE && keys.control && !keys.shift)
+	if (key == platform::key::space && keys.primary() && !keys.shift)
 	{
 		if (!project.is_empty()) select_clip(project.current(), false, true);
 		return true;
 	}
 
-	// The key constants are runtime values, so this cannot be a switch.
-	if (key == ' ')
+	if (key == platform::key::space)
 	{
 		toggle_play();
 		return true;
@@ -2926,16 +3023,16 @@ bool movie_view::key_down(const char32_t key, const platform::key_state keys)
 	// A render works from the timeline as it stood when it began, so nothing changes the timeline under it.
 	const auto editable = !_progress.active;
 
-	if (key == platform::keys::DEL)
+	if (key == platform::key::del)
 	{
 		if (editable) remove_current();
 		return true;
 	}
 
 	// A plain Left or Right steps a clip, and while the movie plays is the transport's skip.
-	if ((key == platform::keys::LEFT || key == platform::keys::RIGHT) && !keys.control && !keys.shift)
+	if ((key == platform::key::left || key == platform::key::right) && !keys.has_command_modifier() && !keys.shift)
 	{
-		step_clip(key == platform::keys::RIGHT);
+		step_clip(key == platform::key::right);
 		return true;
 	}
 
@@ -2950,13 +3047,13 @@ bool movie_view::key_down(const char32_t key, const platform::key_state keys)
 
 		if (to >= 0)
 		{
-			if (keys.control && !keys.shift) set_focus(static_cast<size_t>(to));
-			else select_clip(static_cast<size_t>(to), keys.shift, keys.control);
+			if (keys.primary() && !keys.shift) set_focus(static_cast<size_t>(to));
+			else select_clip(static_cast<size_t>(to), keys.shift, keys.primary());
 			return true;
 		}
 	}
 
-	if (key == 'Z' && keys.control)
+	if (key == platform::key::z && keys.primary())
 	{
 		if (editable) undo();
 		return true;
@@ -2990,16 +3087,12 @@ void movie_view::exit()
 	if (!confirm_render_cancel()) return;
 
 	const auto had_unsaved = has_unsaved_changes();
-	const auto weak = weak_from_this();
 
 	// Save leaves once the project is written. A cancelled or failed save stays, with the timeline
 	// as it was: it never counts as permission to discard.
-	if (!confirm_save_or_discard([weak]
+	if (!confirm_save_or_discard([this]
 	{
-		if (const auto self = weak.lock(); self && self->_state.view_mode() == view_type::movie)
-		{
-			self->_state.view_mode(view_type::items);
-		}
+		if (_state.view_mode() == view_type::movie) _state.view_mode(view_type::items);
 	}))
 	{
 		return;
@@ -3175,25 +3268,21 @@ void movie_view::open_clip_session(const movie_clip& clip, const double at)
 	if (file_type->has_trait(file_traits::sid_tune))
 	{
 		auto render = std::make_shared<lib64::host::sid_tune_render>(path, clip.song,
-		                                                clip.source_duration > 0 ? clip.source_duration
-		                                                                         : lib64::host::sid_tune_seconds);
+		                                                             clip.source_duration > 0
+		                                                                 ? clip.source_duration
+		                                                                 : lib64::host::sid_tune_seconds);
 		file = open_rendered_audio_stream(render);
 		_state.queue_async(async_queue::work,
 		                   [render = std::weak_ptr(render)] { lib64::host::find_sid_tune_end(render); });
 	}
 
-	const auto weak = weak_from_this();
 	const auto request = ++_clip_session_request;
 
-	_state._player->open_detached(path, file_type, at, true, [weak, path, request](std::shared_ptr<av_session> ses)
-	{
-		// Back on the UI thread before the view is touched: the weak
-		// pointer is a lifetime token, not a licence to work here.
-		if (const auto self = weak.lock())
-		{
-			self->clip_session_opened(path, request, std::move(ses));
-		}
-	}, std::move(file));
+	// Answered on the UI thread, and only while the view lives.
+	_state._player->open_detached(path, file_type, at, true,
+	                              _scope.guard([this, path, request](std::shared_ptr<av_session> ses)
+	{ clip_session_opened(path, request, std::move(ses)); }),
+	                              std::move(file));
 }
 
 void movie_view::clip_session_opened(const core::file_path path, const uint64_t request,
@@ -3321,19 +3410,12 @@ bool movie_view::ensure_preview_source(const size_t slot, const int clip_index, 
 	preview.opening = true;
 	preview.sought = source_time;
 
-	const auto weak = weak_from_this();
 	const auto path = clip.path;
 
+	// Answered on the UI thread, and only while the view lives.
 	_state._player->open_frames(slot, path, file_type, source_time,
-	                            [weak, slot, clip_index, path](std::shared_ptr<av_session> ses)
-	{
-		// Back on the UI thread before the view is touched: the weak
-		// pointer is a lifetime token, not a licence to work here.
-		if (const auto self = weak.lock())
-		{
-			self->preview_source_opened(slot, clip_index, path, std::move(ses));
-		}
-	});
+	                            _scope.guard([this, slot, clip_index, path](std::shared_ptr<av_session> ses)
+	{ preview_source_opened(slot, clip_index, path, std::move(ses)); }));
 
 	return false;
 }
@@ -3685,7 +3767,6 @@ std::shared_ptr<const std::vector<int16_t>> movie_view::preview_pcm(const movie_
 	oldest->sample_rate = _preview_audio_rate;
 	oldest->wanted = stamp;
 
-	const auto weak = weak_from_this();
 	const auto path = sound.path;
 	const auto song = sound.song;
 	const auto start = window.start;
@@ -3693,10 +3774,12 @@ std::shared_ptr<const std::vector<int16_t>> movie_view::preview_pcm(const movie_
 	const auto rate = _preview_audio_rate;
 	const auto source_generation = _preview_audio_source_generation;
 	oldest->source_generation = source_generation;
+	auto loaded = _scope.guard([this, path, song, start, end, rate, source_generation](std::vector<int16_t> pcm)
+	{ preview_pcm_loaded(path, song, start, end, rate, source_generation, std::move(pcm)); });
 
 	// Not the render queue: the preview's pictures must not wait behind sound the playhead has not
 	// reached yet.
-	_state.queue_async(async_queue::load, [weak, path, song, start, end, rate, source_generation, &s = _state]
+	_state.queue_async(async_queue::load, [loaded = std::move(loaded), path, song, start, end, rate, &s = _state]
 	{
 		std::vector<int16_t> pcm;
 		av_format_decoder decoder;
@@ -3707,15 +3790,7 @@ std::shared_ptr<const std::vector<int16_t>> movie_view::preview_pcm(const movie_
 			pcm = decoder.extract_audio_pcm_range(rate, start, end - start);
 		}
 
-		s.queue_ui([weak, path, song, start, end, rate, source_generation, pcm = std::move(pcm)]() mutable
-		{
-			// The weak pointer is a lifetime token only; it is locked here, back on the thread
-			// that owns the view.
-			if (const auto self = weak.lock())
-			{
-				self->preview_pcm_loaded(path, song, start, end, rate, source_generation, std::move(pcm));
-			}
-		});
+		s.queue_ui([loaded, pcm = std::move(pcm)]() mutable { loaded(std::move(pcm)); });
 	});
 
 	return {};
@@ -3962,7 +4037,7 @@ void movie_view::changed(const bool relayout)
 		// Moving focus between a photo and a video swaps the clip controls. The panel is a window of
 		// its own that no view relayout reaches, so a control shown or hidden here is positioned now,
 		// or a hidden checkbox stays drawn over the trim control that replaced it.
-		if (_controls->update_for_document()) _controls->frame()->layout();
+		if (_controls->update_for_document()) _controls->frame().layout();
 		_controls->populate();
 	}
 
@@ -3977,7 +4052,7 @@ void movie_view::changed(const bool relayout)
 // Without this the clip frame only caught up when a pointer happened to wander over the panel.
 void movie_view::invalidate_controls() const
 {
-	if (_controls) _controls->frame()->invalidate();
+	if (_controls) _controls->frame().invalidate();
 }
 
 // What is typed is the document's at once, so the preview and the strip show it as it is typed. The item
@@ -4172,7 +4247,7 @@ void movie_view::add_text_screen()
 
 	// Its words are what a screen is for, so the box takes them straight away. It starts empty: a word
 	// put there for the user to replace is a word that ends up in a movie when they do not.
-	if (_controls && _controls->_text_edit) _controls->_text_edit->focus();
+	if (_controls) _controls->_text_edit.focus();
 }
 
 void movie_view::undo()
@@ -4282,13 +4357,23 @@ void movie_view::probe_clips()
 
 	if (wanted.empty() && sounds.empty()) return;
 
-	const auto weak = weak_from_this();
 	const auto generation = ++_probe_generation;
 	// What the user did, not what was measured: a clip's sound heard during playback changes the document
 	// too, and must not throw a probe's answers away again and again while the movie plays.
 	const auto revision = _movie_state.project.edit_revision();
+	auto probed = _scope.guard([this, generation, revision](const std::vector<movie_probe_result>& results,
+	                                                        const std::vector<movie_sound_probe>& heard)
+	{
+		if (generation != _probe_generation) return;
+		if (revision != _movie_state.project.edit_revision())
+		{
+			probe_clips();
+			return;
+		}
+		apply_probe(results, heard);
+	});
 
-	_state.queue_async(async_queue::load, [weak, wanted, sounds, generation, revision, &s = _state]
+	_state.queue_async(async_queue::load, [probed = std::move(probed), wanted, sounds, &s = _state]
 	{
 		std::vector<movie_probe_result> results;
 		results.reserve(wanted.size());
@@ -4302,17 +4387,8 @@ void movie_view::probe_clips()
 		heard.reserve(sounds.size());
 		for (const auto& path : sounds) heard.emplace_back(probe_movie_sound(path));
 
-		s.queue_ui([weak, generation, revision, results = std::move(results), heard = std::move(heard)]
-		{
-			const auto self = weak.lock();
-			if (!self || generation != self->_probe_generation) return;
-			if (revision != self->_movie_state.project.edit_revision())
-			{
-				self->probe_clips();
-				return;
-			}
-			self->apply_probe(results, heard);
-		});
+		s.queue_ui([probed, results = std::move(results), heard = std::move(heard)]() mutable
+		{ probed(results, heard); });
 	});
 }
 
@@ -4414,19 +4490,57 @@ void movie_view::load_project(const core::file_path path)
 {
 	if (_project_io_active) return;
 
-	const auto weak = weak_from_this();
-	if (!confirm_save_or_discard([weak, path]
-	{
-		if (const auto self = weak.lock()) self->load_project(path);
-	}))
-		return;
+	if (!confirm_save_or_discard([this, path] { load_project(path); })) return;
 
 	_project_io_active = true;
 	const auto generation = ++_project_io_generation;
 	const auto revision = _movie_state.project.edit_revision();
 	_state.invalidate_view(view_invalid::command_state);
 
-	_state.queue_async(async_queue::load, [weak, path, generation, revision, &s = _state, function = __FUNCTION__]
+	auto read = _scope.guard([this, path, generation, revision](movie_load_result loaded)
+	{
+		if (generation != _project_io_generation) return;
+
+		_project_io_active = false;
+		_state.invalidate_view(view_invalid::command_state);
+
+		if (!loaded)
+		{
+			make_dlg(_host.owner())
+				->show_message(icon_index::error, tt.movie_title,
+			                   str_format(tt.movie_open_failed_fmt.sv(), path.name().sv()));
+			return;
+		}
+
+		auto result = std::make_shared<movie_load_result>(std::move(loaded));
+		const auto apply = [this, path, result]
+		{
+			if (should_retire_movie_sources_after_project_change(true))
+			{
+				stop_playback();
+				retire_source_state();
+			}
+			_movie_state.project.reset(std::move(result->clips), path, result->kind);
+			_movie_state.load_problems = static_cast<int>(result->problems.size());
+			_probe_retries.clear();
+			read_document();
+			probe_clips();
+			if (_timeline) _timeline->reveal(0);
+			if (should_rewind_movie_clip_after_document_focus_change(true)) rewind_clip_player();
+			seek(0);
+			changed();
+		};
+
+		if (revision != _movie_state.project.edit_revision())
+		{
+			if (confirm_save_or_discard(apply)) apply();
+			return;
+		}
+
+		apply();
+	});
+
+	_state.queue_async(async_queue::load, [read = std::move(read), path, &s = _state, function = __FUNCTION__]
 	{
 		movie_load_result loaded;
 
@@ -4444,52 +4558,7 @@ void movie_view::load_project(const core::file_path path)
 			core::log(function, "project read failed");
 		}
 
-		s.queue_ui([weak, path, generation, revision, loaded = std::move(loaded)]() mutable
-		{
-			const auto self = weak.lock();
-			if (!self || generation != self->_project_io_generation) return;
-
-			self->_project_io_active = false;
-			self->_state.invalidate_view(view_invalid::command_state);
-
-			if (!loaded)
-			{
-				make_dlg(self->_host->owner())
-					->show_message(icon_index::error, tt.movie_title,
-				                   str_format(tt.movie_open_failed_fmt.sv(), path.name().sv()));
-				return;
-			}
-
-			auto result = std::make_shared<movie_load_result>(std::move(loaded));
-			const auto apply = [weak, path, result]
-			{
-				const auto current = weak.lock();
-				if (!current) return;
-
-				if (should_retire_movie_sources_after_project_change(true))
-				{
-					current->stop_playback();
-					current->retire_source_state();
-				}
-				current->_movie_state.project.reset(std::move(result->clips), path, result->kind);
-				current->_movie_state.load_problems = static_cast<int>(result->problems.size());
-				current->_probe_retries.clear();
-				current->read_document();
-				current->probe_clips();
-				if (current->_timeline) current->_timeline->reveal(0);
-				if (should_rewind_movie_clip_after_document_focus_change(true)) current->rewind_clip_player();
-				current->seek(0);
-				current->changed();
-			};
-
-			if (revision != self->_movie_state.project.edit_revision())
-			{
-				if (self->confirm_save_or_discard(apply)) apply();
-				return;
-			}
-
-			apply();
-		});
+		s.queue_ui([read, loaded = std::move(loaded)]() mutable { read(std::move(loaded)); });
 	});
 }
 
@@ -4531,15 +4600,42 @@ void movie_view::save_project(std::function<void(bool)> complete)
 	const auto revision = _movie_state.project.edit_revision();
 	auto text = write_dfv(_movie_state.project.clips(), path.folder(), _movie_state.project.kind());
 	const auto generation = ++_project_io_generation;
-	const auto weak = weak_from_this();
 	_project_save_complete = std::move(complete);
 	_project_io_active = true;
 	_state.invalidate_view(view_invalid::command_state);
 
+	auto written = _scope.guard([this, path, revision, generation](const std::string& error)
+	{
+		if (generation != _project_io_generation) return;
+
+		_project_io_active = false;
+		_state.invalidate_view(view_invalid::command_state);
+		const auto saved = error.empty();
+		auto document_clean = false;
+
+		if (saved)
+		{
+			_movie_state.project.mark_saved(path, revision);
+			// Saved is the whole of what the file now holds: a line the open skipped is gone.
+			_movie_state.load_problems = 0;
+			document_clean = !_movie_state.project.is_modified();
+			changed(false);
+		}
+		else
+		{
+			make_dlg(_host.owner())
+				->show_message(icon_index::error, tt.movie_title,
+			                   str_format(tt.movie_save_failed_fmt.sv(), path.name().sv()));
+		}
+
+		auto complete = std::move(_project_save_complete);
+		if (complete) complete(saved && document_clean);
+	});
+
 	// Not the work queue: a render holds that one thread for its whole length, and a save queued
 	// behind it would leave Save, Open and leaving Movie disabled until the render ended.
 	_state.queue_async(async_queue::load,
-	                   [weak, path, revision, generation, text = std::move(text), &s = _state]() mutable
+	                   [written = std::move(written), path, text = std::move(text), &s = _state]() mutable
 	{
 		std::string error;
 
@@ -4556,34 +4652,7 @@ void movie_view::save_project(std::function<void(bool)> complete)
 			error = "project write failed";
 		}
 
-		s.queue_ui([weak, path, revision, generation, error = std::move(error)]() mutable
-		{
-			const auto self = weak.lock();
-			if (!self || generation != self->_project_io_generation) return;
-
-			self->_project_io_active = false;
-			self->_state.invalidate_view(view_invalid::command_state);
-			const auto saved = error.empty();
-			auto document_clean = false;
-
-			if (saved)
-			{
-				self->_movie_state.project.mark_saved(path, revision);
-				// Saved is the whole of what the file now holds: a line the open skipped is gone.
-				self->_movie_state.load_problems = 0;
-				document_clean = !self->_movie_state.project.is_modified();
-				self->changed(false);
-			}
-			else
-			{
-				make_dlg(self->_host->owner())
-					->show_message(icon_index::error, tt.movie_title,
-				                   str_format(tt.movie_save_failed_fmt.sv(), path.name().sv()));
-			}
-
-			auto complete = std::move(self->_project_save_complete);
-			if (complete) complete(saved && document_clean);
-		});
+		s.queue_ui([written, error = std::move(error)]() mutable { written(error); });
 	});
 }
 
@@ -4632,11 +4701,56 @@ void movie_view::relink_missing()
 
 	_project_io_active = true;
 	const auto generation = ++_project_io_generation;
-	const auto weak = weak_from_this();
 	_state.invalidate_view(view_invalid::command_state);
 
-	_state.queue_async(async_queue::load, [weak, generation, candidates = std::move(candidates), &s = _state,
-	                                       function = __FUNCTION__]() mutable
+	auto relinked = _scope.guard([this, generation](const bool failed, const std::vector<relink_candidate>& found)
+	{
+		if (generation != _project_io_generation) return;
+
+		_project_io_active = false;
+		_state.invalidate_view(view_invalid::command_state);
+		if (failed)
+		{
+			make_dlg(_host.owner())->show_message(icon_index::error, tt.movie_title, tt.platform_text.error_unknown);
+			return;
+		}
+
+		auto& project = _movie_state.project;
+		std::vector<std::pair<size_t, movie_clip>> replacements;
+
+		for (const auto& candidate : found)
+		{
+			if (candidate.index >= project.size()) continue;
+			const auto& clip = project.clips()[candidate.index];
+			if (!clip.is_lost() || clip.path != candidate.original) continue;
+
+			auto updated = clip;
+			updated.path = candidate.candidate;
+			updated.is_probed = false;
+			replacements.emplace_back(candidate.index, std::move(updated));
+		}
+
+		if (replacements.empty())
+		{
+			make_dlg(_host.owner())->show_message(icon_index::error, tt.movie_title, tt.movie_relink_none);
+			return;
+		}
+
+		project.replace_many(replacements);
+		if (should_retire_movie_sources_after_project_change(true))
+		{
+			stop_playback();
+			retire_source_state();
+		}
+		_probe_retries.clear();
+		probe_clips();
+		read_document();
+		if (should_rewind_movie_clip_after_document_focus_change(true)) rewind_clip_player();
+		changed();
+	});
+
+	_state.queue_async(async_queue::load, [relinked = std::move(relinked), candidates = std::move(candidates),
+	                                       &s = _state, function = __FUNCTION__]() mutable
 	{
 		auto failed = false;
 
@@ -4656,53 +4770,7 @@ void movie_view::relink_missing()
 			failed = true;
 		}
 
-		s.queue_ui([weak, generation, failed, candidates = std::move(candidates)]() mutable
-		{
-			const auto self = weak.lock();
-			if (!self || generation != self->_project_io_generation) return;
-
-			self->_project_io_active = false;
-			self->_state.invalidate_view(view_invalid::command_state);
-			if (failed)
-			{
-				make_dlg(self->_host->owner())
-					->show_message(icon_index::error, tt.movie_title, tt.platform_text.error_unknown);
-				return;
-			}
-
-			auto& project = self->_movie_state.project;
-			std::vector<std::pair<size_t, movie_clip>> replacements;
-
-			for (const auto& candidate : candidates)
-			{
-				if (candidate.index >= project.size()) continue;
-				const auto& clip = project.clips()[candidate.index];
-				if (!clip.is_lost() || clip.path != candidate.original) continue;
-
-				auto updated = clip;
-				updated.path = candidate.candidate;
-				updated.is_probed = false;
-				replacements.emplace_back(candidate.index, std::move(updated));
-			}
-
-			if (replacements.empty())
-			{
-				make_dlg(self->_host->owner())->show_message(icon_index::error, tt.movie_title, tt.movie_relink_none);
-				return;
-			}
-
-			project.replace_many(replacements);
-			if (should_retire_movie_sources_after_project_change(true))
-			{
-				self->stop_playback();
-				self->retire_source_state();
-			}
-			self->_probe_retries.clear();
-			self->probe_clips();
-			self->read_document();
-			if (should_rewind_movie_clip_after_document_focus_change(true)) self->rewind_clip_player();
-			self->changed();
-		});
+		s.queue_ui([relinked, failed, candidates = std::move(candidates)]() mutable { relinked(failed, candidates); });
 	});
 }
 
@@ -5444,8 +5512,7 @@ std::string movie_short_name(const movie_clip& clip)
 	// Only what any file system takes: a character it refuses becomes a space, and a name ends on neither.
 	for (auto& c : name)
 	{
-		if (std::string_view("\\/:*?\"<>|").find(c) != std::string_view::npos || static_cast<unsigned char>(c) < 0x20)
-			c = ' ';
+		if (std::string_view("\\/:*?\"<>|").contains(c) || static_cast<unsigned char>(c) < 0x20) c = ' ';
 	}
 
 	while (!name.empty() && (name.back() == ' ' || name.back() == '.')) name.pop_back();
@@ -5804,14 +5871,16 @@ void movie_view::render_movie()
 	_status = std::string(tt.movie_rendering.sv());
 
 	const auto generation = _render_generation;
-	const auto weak = weak_from_this();
 	const auto control = _render_control;
 	const auto token = core::cancel_token(control->cancelled);
+	auto progressed = _scope.guard([this, generation](const int percent) { render_progress(generation, percent); });
+	auto finished = _scope.guard([this, generation, name = request.path.name()](const movie_render_result& result)
+	{ render_finished(generation, result.ok, result.cancelled, result.reason, result.message, name); });
 
 	_state.invalidate_view(view_invalid::status | view_invalid::command_state | view_invalid::app_layout);
 
-	_state.queue_async(async_queue::work,
-	                   [weak, request, token, control, generation, &s = _state, function = __FUNCTION__]
+	_state.queue_async(async_queue::work, [progressed = std::move(progressed), finished = std::move(finished), request,
+	                                       token, control, &s = _state, function = __FUNCTION__]
 	{
 		// Coalesced to whole percent: a queued UI message per frame is tens a second of work the UI
 		// thread has no use for.
@@ -5823,12 +5892,7 @@ void movie_view::render_movie()
 			if (percent == last_percent) return;
 			last_percent = percent;
 
-			s.queue_ui([weak, generation, percent]
-			{
-				// The weak pointer is a lifetime token only; it is locked here, on the thread that
-				// owns the view, and nowhere else.
-				if (const auto self = weak.lock()) self->render_progress(generation, percent);
-			});
+			s.queue_ui([progressed, percent]() mutable { progressed(percent); });
 		};
 
 		movie_render_result result;
@@ -5845,15 +5909,11 @@ void movie_view::render_movie()
 			result.reason = movie_render_error::undecodable;
 		}
 
-		s.queue_ui([&s, weak, generation, result, path = request.path, name = request.path.name()]
+		s.queue_ui([&s, finished, result, path = request.path]() mutable
 		{
 			// The movie was made whatever became of the view that asked for it.
 			if (result.ok) s.record_change(icon_index::video, tt.command_movie.sv(), {path});
-
-			if (const auto self = weak.lock())
-			{
-				self->render_finished(generation, result.ok, result.cancelled, result.reason, result.message, name);
-			}
+			finished(result);
 		});
 	});
 }
@@ -5929,14 +5989,20 @@ void movie_view::render_shorts()
 	if (_controls) _controls->update_for_document();
 
 	const auto generation = _render_generation;
-	const auto weak = weak_from_this();
 	const auto control = _render_control;
 	const auto token = core::cancel_token(control->cancelled);
+	auto progressed = _scope.guard([this, generation](const size_t index, const size_t count, const int percent)
+	{ render_shorts_progress(generation, index, count, percent); });
+	auto finished = _scope.guard([this, generation](const movie_shorts_result& result)
+	{
+		render_shorts_finished(generation, result.made.size(), result.last.cancelled, result.last.reason,
+		                       result.last.message, result.failed_name);
+	});
 
 	_state.invalidate_view(view_invalid::status | view_invalid::command_state | view_invalid::app_layout);
 
-	_state.queue_async(async_queue::work,
-	                   [weak, items, folder, token, control, generation, &s = _state, function = __FUNCTION__]
+	_state.queue_async(async_queue::work, [progressed = std::move(progressed), finished = std::move(finished), items,
+	                                       folder, token, control, &s = _state, function = __FUNCTION__]
 	{
 		auto last_percent = -1;
 
@@ -5948,10 +6014,7 @@ void movie_view::render_shorts()
 			if (percent == last_percent) return;
 			last_percent = percent;
 
-			s.queue_ui([weak, generation, percent, index, count]
-			{
-				if (const auto self = weak.lock()) self->render_shorts_progress(generation, index, count, percent);
-			});
+			s.queue_ui([progressed, percent, index, count]() mutable { progressed(index, count, percent); });
 		};
 
 		movie_shorts_result result;
@@ -5967,15 +6030,10 @@ void movie_view::render_shorts()
 			result.last.reason = movie_render_error::undecodable;
 		}
 
-		s.queue_ui([&s, weak, generation, result]
+		s.queue_ui([&s, finished, result]() mutable
 		{
 			if (!result.made.empty()) s.record_change(icon_index::video, tt.command_movie.sv(), result.made);
-
-			if (const auto self = weak.lock())
-			{
-				self->render_shorts_finished(generation, result.made.size(), result.last.cancelled, result.last.reason,
-				                             result.last.message, result.failed_name);
-			}
+			finished(result);
 		});
 	});
 }
@@ -6106,13 +6164,10 @@ bool movie_view::confirm_exit()
 {
 	if (!confirm_render_cancel()) return false;
 
-	const auto weak = weak_from_this();
-	return confirm_save_or_discard([weak]
+	return confirm_save_or_discard([this]
 	{
 		// The view's owner is the application's window, which closing goes on to quit.
-		const auto self = weak.lock();
-		const auto window = self ? std::dynamic_pointer_cast<ui::window_frame>(self->_host->owner()) : nullptr;
-		if (window) window->close();
+		if (auto* const window = _host.owner().as_window_frame()) window->close();
 	});
 }
 
@@ -6122,16 +6177,19 @@ bool movie_view::confirm_render_cancel()
 {
 	if (!_progress.active) return true;
 
-	const auto busy = make_dlg(_host->owner());
+	const auto busy = make_dlg(_host.owner());
 
-	const std::vector<view_element_ptr> controls = {
-		set_margin(std::make_shared<ui::title_control2>(busy->_frame, icon_index::question, tt.cancel_operation_title,
-	                                                    str_format(tt.cancel_operation_fmt.sv(), operation_name()))),
-		std::make_shared<divider_element>(),
-		std::make_shared<ui::ok_cancel_control>(busy->_frame, tt.button_cancel_operation, tt.button_keep_running),
-	};
-
-	if (busy->show_modal(controls, {44}, {33}) != ui::close_result::ok) return false;
+	if (busy->show_modal(
+			{
+				set_margin(
+					std::make_unique<ui::title_control2>(busy->frame(), icon_index::question, tt.cancel_operation_title,
+	                                                     str_format(tt.cancel_operation_fmt.sv(), operation_name()))),
+				std::make_unique<divider_element>(),
+				std::make_unique<ui::ok_cancel_control>(busy->frame(), tt.button_cancel_operation,
+	                                                    tt.button_keep_running),
+			},
+			{44}, {33}) != ui::close_result::ok)
+		return false;
 
 	cancel_operation();
 	return true;
@@ -6158,29 +6216,30 @@ bool movie_view::confirm_save_or_discard(std::function<void()> after_save)
 		discard,
 	};
 
-	auto answer = std::make_shared<exit_choice>(exit_choice::cancel);
-	const auto dlg = make_dlg(_host->owner());
-	const auto frame = dlg->_frame;
+	auto answer = exit_choice::cancel;
+	const auto dlg = make_dlg(_host.owner());
+	auto& frame = dlg->frame();
 
-	const std::vector<view_element_ptr> controls = {
-		set_margin(
-			std::make_shared<ui::title_control2>(frame, icon_index::video, tt.movie_title, tt.movie_unsaved_prompt)),
-		std::make_shared<divider_element>(),
-		ui::save_discard_cancel(
-			[answer, frame]
+	if (dlg->show_modal(
+			{
+				set_margin(std::make_unique<ui::title_control2>(frame, icon_index::video, tt.movie_title,
+	                                                            tt.movie_unsaved_prompt)),
+				std::make_unique<divider_element>(),
+				ui::save_discard_cancel(
+					[&answer, &frame]
 	{
-		*answer = exit_choice::save;
-		frame->close(false);
+		answer = exit_choice::save;
+		frame.close(false);
 	},
-			[answer, frame]
+					[&answer, &frame]
 	{
-		*answer = exit_choice::discard;
-		frame->close(false);
-	}, [frame] { frame->close(true); }),
-	};
-
-	if (dlg->show_modal(controls, {44}, {44}) != ui::close_result::ok) return false;
-	if (*answer == exit_choice::save)
+		answer = exit_choice::discard;
+		frame.close(false);
+	}, [&frame] { frame.close(true); }),
+			},
+			{44}, {44}) != ui::close_result::ok)
+		return false;
+	if (answer == exit_choice::save)
 	{
 		save_project([after_save = std::move(after_save)](const bool saved)
 		{
@@ -6189,5 +6248,5 @@ bool movie_view::confirm_save_or_discard(std::function<void()> after_save)
 		return false;
 	}
 
-	return *answer == exit_choice::discard;
+	return answer == exit_choice::discard;
 }

@@ -62,6 +62,7 @@ MOVIE_WRITER = frozenset({
     "CONFIG_LIBAOM",
     "CONFIG_LIBAOM_AV1_ENCODER",
     "CONFIG_LPC",
+    "CONFIG_QPFILE",
 })
 
 # What a format is: a switch for a decoder, demuxer, encoder or muxer. One of these on a single platform

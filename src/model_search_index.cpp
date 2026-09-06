@@ -214,7 +214,8 @@ std::string df::search_index::current_format_signature()
 	                   platform::utc_to_local(date_t(2024, 7, 15, 12)).to_int64());
 }
 
-std::shared_ptr<const df::search_index> df::search_index::build(const folder_list& folders, const location_cache& locations,
+std::shared_ptr<const df::search_index> df::search_index::build(const folder_list& folders,
+                                                                const location_cache& locations,
                                                                 const uint64_t generation,
                                                                 const std::function<bool()>& abandon)
 {
@@ -525,8 +526,7 @@ bool df::search_index::is_indexed_term(const search_term& term, const bool forma
 
 	// A tag: term compares equality, which no ordering modifier changes the meaning of.
 	return term.type == search_term_type::value && (term.key == prop::tag || term.key == prop::person) &&
-	       !term.modifiers.greater_than &&
-	       !term.modifiers.less_than;
+	       !term.modifiers.greater_than && !term.modifiers.less_than;
 }
 
 // compare_val reads a rating or label term's own property and nothing else, so every document holding a

@@ -636,8 +636,7 @@ namespace
 	public:
 		explicit win_screen_recording(screen_recording_request request) : _request(std::move(request))
 		{
-			const auto* const window = std::any_cast<HWND>(&_request.window);
-			_window = window ? *window : nullptr;
+			_window = _request.window.as<HWND>(platform::native_window_kind::win32);
 			if (_request.present_window) _presented = std::make_unique<presented_window>(_window);
 			_thread = std::thread([this] { run(); });
 		}
