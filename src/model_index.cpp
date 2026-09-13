@@ -290,34 +290,28 @@ static const df::search_t& resolve_related(const df::search_t& search, const ind
 	return storage;
 }
 
-// docs/design.md#navigation-and-search: the copy sets a duplicates: term's folder holds a member of and that have a
-// member outside it too - a set's count is its size across the collection, so more of it than the folder holds is a
-// copy elsewhere - handed to the matcher, which cannot ask the index itself.
+// docs/design.md#navigation-and-search: the copy sets a duplicates: term's folder, or a folder below it, holds a member
+// of - a set holding more than one item, its members wherever they are - handed to the matcher, which cannot ask the
+// index itself.
 static void resolve_copy_groups(df::search_matcher& matcher, const df::search_t& search, const index_items& index)
 {
 	for (const auto& term : search.terms())
 	{
 		if (term.type != df::search_term_type::duplicate || term.text.empty()) continue;
 
-		core::hash_map<uint32_t, std::pair<uint32_t, uint32_t>> here;
+		const auto root = core::folder_path(term.text);
 		core::hash_set<uint32_t> groups;
 
-		if (const auto folder = index.find(core::folder_path(term.text)); folder && folder->is_in_collection)
+		for (const auto& [path, folder] : index.all_folders())
 		{
+			if (!folder || !folder->is_in_collection || !core::folder_contains(root.text().sv(), path.text().sv()))
+				continue;
+
 			for (const auto& file : folder->files)
 			{
 				const auto duplicates = file.duplicates.load();
-				if (duplicates.group == 0 || duplicates.count < 2) continue;
-
-				auto& [members, size] = here[duplicates.group];
-				++members;
-				size = duplicates.count;
+				if (duplicates.group != 0 && duplicates.count > 1) groups.emplace(duplicates.group);
 			}
-		}
-
-		for (const auto& [group, counts] : here)
-		{
-			if (counts.second > counts.first) groups.emplace(group);
 		}
 
 		matcher.copy_groups(term.text, std::move(groups));
@@ -3305,13 +3299,17 @@ void index_state::save_phash(const core::file_path id, const index_file_revision
 	save_phashes(std::move(one));
 }
 
-void index_state::save_phashes(std::vector<phash_result> hashes, const bool continue_predictions)
+void index_state::save_phashes(std::vector<phash_result> hashes, const bool continue_predictions, const bool ends_batch)
 {
-	if (hashes.empty() && !continue_predictions) return;
+	if (hashes.empty() && !continue_predictions)
+	{
+		if (ends_batch) --_phash_batches;
+		return;
+	}
 
 	// Verified and published on one hop, and the database row written only for what survived: a
 	// write enqueued ahead of the check would persist a hash the index had already refused.
-	_async.queue_async(async_queue::work, [this, hashes = std::move(hashes), continue_predictions]
+	_async.queue_async(async_queue::work, [this, hashes = std::move(hashes), continue_predictions, ends_batch]
 	{
 		std::vector<item_db_write> writes;
 		writes.reserve(hashes.size());
@@ -3350,6 +3348,10 @@ void index_state::save_phashes(std::vector<phash_result> hashes, const bool cont
 		{
 			queue_update_predictions();
 		}
+
+		// Counted out only once the pass reading these hashes is asked for, so the copies are never thought all found
+		// between the two.
+		if (ends_batch) --_phash_batches;
 	});
 }
 
@@ -5846,6 +5848,7 @@ void index_state::queue_update_predictions()
 
 		update_predictions();
 		if (generation != _predictions_generation.load()) return;
+		_predictions_made = generation;
 
 		// Predictions feed the sidebar, and listed items through the presence update_predictions asks
 		// for; asking for refresh_items here closed a cycle that never reached a steady state. Counts
@@ -5855,6 +5858,14 @@ void index_state::queue_update_predictions()
 		// Hashes saved since the last pass changed folders the search index read; it decides on its own
 		// queue whether that is worth reading the collection again.
 		queue_update_search_index();
+
+		// docs/collections.md#74-what-redundancy-reporting-will-not-do: a search of the collection's copies lists what a
+		// pass found as it is found - presence reaches only the items already listed, and an empty listing has none -
+		// and stops saying they are being looked for once the last pass is made.
+		const auto changed = _duplicates_changed.exchange(false);
+		const auto settled = !finding_duplicates();
+		const auto was_settled = _duplicates_settled.exchange(settled);
+		if (changed || (settled && !was_settled)) _async.invalidate_view(view_invalid::duplicate_counts);
 	});
 }
 

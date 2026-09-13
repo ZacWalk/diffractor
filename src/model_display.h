@@ -14,6 +14,7 @@
 
 #include "model.h"
 #include "lib64/host/session.h"
+#include "libdesktop/ui/selectable_text.h"
 #include "av_format.h"
 #include "av_player.h"
 #include "av_sid.h"
@@ -43,6 +44,9 @@ public:
 	// The panel's document of a file with no viewer: _selected_item_data decoded as text, or a dump of
 	// it. Set with the bytes, and keeps its selection while the panel is rebuilt.
 	std::shared_ptr<document_state> _document;
+	// The one selection the panel's texts share - the title, the description and its fields, the metadata's prose -
+	// which a press on one gives the keyboard, as _document's does, and which outlasts the panel being rebuilt.
+	ui::selectable_texts_ptr _texts = std::make_shared<ui::selectable_texts>();
 	std::vector<archive_item> _archive_items;
 	// What the user made of each table the stack shows - the widths dragged and the column sorted by - by the
 	// table's name, so the table a rebuilt stack makes for the same selection carries on from them. UI thread only.
@@ -58,6 +62,12 @@ public:
 	// Reading the whole file finishes hydrating a cloud-only placeholder, so this is the point at
 	// which a previously offline item can be safely re-indexed to pick up its real metadata.
 	bool _full_metadata_loaded = false;
+	// A still's _player_media_info is read from its file as of this modified time. Once the item reports a newer one
+	// (a write here, or an edit made in Explorer), the file is read again, so Windows' own fields and the metadata
+	// blocks match the item's. UI thread only.
+	bool _media_info_scanned = false;
+	core::date_t _media_info_version;
+	uint32_t _media_info_generation = 0;
 
 	// The decoder could not make sense of this file, so there is nothing to play or show. The panel
 	// falls back to a hex dump of the bytes, which at least says what the file really is.
@@ -1182,5 +1192,9 @@ public:
 	bool publish_av_session(const std::shared_ptr<av_session>& ses, uint32_t generation);
 	// A player session only reads the container, so a sidecar packet is fetched separately.
 	void load_xmp_sidecar();
+	// Reads a still's media info - its metadata blocks and Windows' own fields - off the UI thread.
+	void scan_media_info();
+	// Reads it again if the file has changed since it was last read.
+	void refresh_media_info();
 	void calc_pixel_difference();
 };

@@ -3241,11 +3241,8 @@ msgstr[0] "У {count} элемента здесь есть копии в дру�
 msgstr[1] "У {count} элементов здесь есть копии в других папках"
 msgstr[2] "У {count} элементов здесь есть копии в других папках"
 
-msgid "Show all {count}"
-msgid_plural "Show all {count}"
-msgstr[0] "Показать {count}"
-msgstr[1] "Показать все {count}"
-msgstr[2] "Показать все {count}"
+msgid "Show all"
+msgstr "Показать все"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3428,8 +3425,8 @@ msgstr "Создание черновика письма отменено."
 msgid "Maximum dimension must be at least 1 pixel."
 msgstr "Максимальный размер должен быть не менее 1 пикселя."
 
-msgid "Select at least one metadata field to update. Checked empty fields clear existing values; unchecked fields are unchanged."
-msgstr "Выберите хотя бы одно поле метаданных для обновления. Отмеченные пустые поля удаляют существующие значения; неотмеченные поля остаются без изменений."
+msgid "A field you change is ticked and written to every selected item; untick it to leave it as it is. A field the items differ on stays empty until you type in it, and clearing a field removes its value."
+msgstr "Изменённое поле отмечается и записывается во все выбранные элементы; снимите отметку, чтобы оставить его без изменений. Поле, в котором элементы различаются, остаётся пустым, пока вы не введёте в него текст, а очистка поля удаляет его значение."
 
 msgid "{first-name} was canceled."
 msgid_plural "{count} items were canceled."
@@ -3555,8 +3552,8 @@ msgstr "Выберите папку назначения."
 msgid "Enter a maximum dimension in pixels."
 msgstr "Укажите максимальный размер в пикселях."
 
-msgid "Check one or more fields to change."
-msgstr "Отметьте одно или несколько полей для изменения."
+msgid "Change a field to update it."
+msgstr "Измените поле, чтобы обновить его."
 
 msgid "Select items before using this tool"
 msgstr "Сначала выберите элементы"
@@ -3711,8 +3708,8 @@ msgstr "Выкл.: фото и видео меньше окна показыва
 msgid "Convert the selected photos to another format and optionally limit their size. The originals are kept and new files are written to the destination folder."
 msgstr "Преобразует выбранные фотографии в другой формат и при необходимости ограничивает их размер. Оригиналы сохраняются, а новые файлы записываются в папку назначения."
 
-msgid "Write the same metadata values to every selected item. Only the fields you check are changed; image and video data is untouched."
-msgstr "Записывает одинаковые значения метаданных во все выбранные элементы. Изменяются только отмеченные поля; данные изображения и видео остаются нетронутыми."
+msgid "Change what the selected items hold. Each field shows their current value, only the fields you change are written, and image and video data is untouched."
+msgstr "Измените то, что содержат выбранные элементы. Каждое поле показывает их текущее значение, записываются только изменённые поля, а данные изображения и видео остаются нетронутыми."
 
 msgid "Shift the dates of the selected items so the earliest item starts at a new date and time. Only metadata is changed; image and video data is untouched."
 msgstr "Сдвигает даты выбранных элементов так, чтобы самый ранний начинался с новой даты и времени. Изменяются только метаданные; данные изображения и видео остаются нетронутыми."
@@ -5059,3 +5056,30 @@ msgstr "Назначение или источник находится на н�
 
 msgid "cmd"
 msgstr "Cmd"
+
+msgid "Columns"
+msgstr "Столбцы"
+
+msgid "The selected items differ"
+msgstr "Выбранные элементы различаются"
+
+msgid "Diffractor is still comparing your collection. Copies appear here as they are found."
+msgstr "Diffractor всё ещё сравнивает вашу коллекцию. Копии появляются здесь по мере их обнаружения."
+
+msgid "Windows title"
+msgstr "Заголовок в Windows"
+
+msgid "Windows subject"
+msgstr "Тема в Windows"
+
+msgid "Windows comment"
+msgstr "Комментарий в Windows"
+
+msgid "Open link"
+msgstr "Открыть ссылку"
+
+msgid "Copy link address"
+msgstr "Копировать адрес ссылки"
+
+msgid "Copy title"
+msgstr "Копировать заголовок"

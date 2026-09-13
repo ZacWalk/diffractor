@@ -199,14 +199,16 @@ def language_session(exe, root, check, failures):
 
 
 def face_samples():
-    """libfacedetection's sample photographs, from the archive a build fetched: this repository keeps none of people."""
+    """libfacedetection's sample photographs, from the archive a build fetched: this repository keeps none of people.
+    dd.ps1 builds under build, tools/dd.py under tmp."""
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     assets = os.path.join("_deps", "facedetection-src", "mobile", "Android", "FaceDetection", "app", "src", "main",
                           "assets")
-    for found in sorted(glob.glob(os.path.join(repo, "tmp", "*", assets))):
-        portrait, crowd = os.path.join(found, "test.jpg"), os.path.join(found, "test2.jpg")
-        if os.path.isfile(portrait) and os.path.isfile(crowd):
-            return portrait, crowd
+    for tree in ("build", "tmp"):
+        for found in sorted(glob.glob(os.path.join(repo, tree, "*", assets))):
+            portrait, crowd = os.path.join(found, "test.jpg"), os.path.join(found, "test2.jpg")
+            if os.path.isfile(portrait) and os.path.isfile(crowd):
+                return portrait, crowd
     return None
 
 
@@ -214,7 +216,7 @@ def faces_session(exe, root, check, failures):
     """Name individual faces, review suggestions, hide/unhide, and transfer the book to a fresh profile."""
     samples = face_samples()
     if not samples:
-        print("  SKIP  faces: libfacedetection's sample photographs are in no build tree under tmp")
+        print("  SKIP  faces: libfacedetection's sample photographs are in no build tree under build or tmp")
         return []
 
     collection = os.path.join(root, "faces")
@@ -772,11 +774,12 @@ def main(exe):
             session.call("command_run", {"command": "view_close"})
             session.call("select", {"names": ["beach.png"]})
             session.call("command_run", {"command": "tool_edit_metadata"})
-            titled = session.call("task_set", {"checks": {"Title": True}, "fields": {"Title": "Hiking"}})
-            titles = [f.get("text") for f in titled.get("structuredContent", {}).get("panel", {}).get("fields", [])
-                      if f.get("label") == "Title"]
-            check(not titled.get("isError") and titles == ["Hiking"],
-                  f"and a field the check box it sets shows ({titles or text_of(titled)})")
+            titled = session.call("task_set", {"fields": {"Title": "Hiking"}})
+            panel = titled.get("structuredContent", {}).get("panel", {})
+            titles = [f.get("text") for f in panel.get("fields", []) if f.get("label") == "Title"]
+            ticked = [c.get("text") for c in panel.get("checks", []) if c.get("checked")]
+            check(not titled.get("isError") and titles == ["Hiking"] and ticked == ["Title"],
+                  f"Edit metadata shows its fields unticked, and typing into one ticks it ({titles}, {ticked})")
 
             session.call("command_run", {"command": "view_close"})
             suggested = session.call("location_suggest", {"query": "without:location"}).get("structuredContent", {})

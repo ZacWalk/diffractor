@@ -3225,10 +3225,8 @@ msgid_plural "{count} items here have copies in other folders"
 msgstr[0] "{count} item aqui tem cópias em outras pastas"
 msgstr[1] "{count} itens aqui têm cópias em outras pastas"
 
-msgid "Show all {count}"
-msgid_plural "Show all {count}"
-msgstr[0] "Mostrar {count}"
-msgstr[1] "Mostrar todos os {count}"
+msgid "Show all"
+msgstr "Mostrar tudo"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3385,8 +3383,8 @@ msgstr "O rascunho de e-mail foi cancelado."
 msgid "Maximum dimension must be at least 1 pixel."
 msgstr "A dimensão máxima deve ser de pelo menos 1 pixel."
 
-msgid "Select at least one metadata field to update. Checked empty fields clear existing values; unchecked fields are unchanged."
-msgstr "Selecione pelo menos um campo de metadados para atualizar. Os campos vazios marcados apagam os valores existentes; os campos desmarcados permanecem inalterados."
+msgid "A field you change is ticked and written to every selected item; untick it to leave it as it is. A field the items differ on stays empty until you type in it, and clearing a field removes its value."
+msgstr "Um campo que você altera é marcado e gravado em cada item selecionado; desmarque-o para deixá-lo como está. Um campo em que os itens diferem fica vazio até que você digite nele, e limpar um campo remove o seu valor."
 
 msgid "{first-name} was canceled."
 msgid_plural "{count} items were canceled."
@@ -3510,8 +3508,8 @@ msgstr "Escolha uma pasta de destino."
 msgid "Enter a maximum dimension in pixels."
 msgstr "Informe uma dimensão máxima em pixels."
 
-msgid "Check one or more fields to change."
-msgstr "Marque um ou mais campos para alterar."
+msgid "Change a field to update it."
+msgstr "Altere um campo para atualizá-lo."
 
 msgid "Select items before using this tool"
 msgstr "Selecione itens antes de usar esta ferramenta"
@@ -3666,8 +3664,8 @@ msgstr "Desativado: fotos e vídeos menores que a janela são exibidos em seu ta
 msgid "Convert the selected photos to another format and optionally limit their size. The originals are kept and new files are written to the destination folder."
 msgstr "Converte as fotos selecionadas para outro formato e, opcionalmente, limita o tamanho delas. Os originais são mantidos e os novos arquivos são gravados na pasta de destino."
 
-msgid "Write the same metadata values to every selected item. Only the fields you check are changed; image and video data is untouched."
-msgstr "Grava os mesmos valores de metadados em cada item selecionado. Somente os campos marcados são alterados; os dados de imagem e vídeo permanecem intactos."
+msgid "Change what the selected items hold. Each field shows their current value, only the fields you change are written, and image and video data is untouched."
+msgstr "Altere o que os itens selecionados contêm. Cada campo mostra o valor atual, somente os campos que você alterar são gravados e os dados de imagem e vídeo permanecem intactos."
 
 msgid "Shift the dates of the selected items so the earliest item starts at a new date and time. Only metadata is changed; image and video data is untouched."
 msgstr "Desloca as datas dos itens selecionados para que o mais antigo comece em uma nova data e hora. Somente os metadados são alterados; os dados de imagem e vídeo permanecem intactos."
@@ -4982,3 +4980,30 @@ msgstr "O destino ou a origem está em uma mídia somente leitura."
 
 msgid "cmd"
 msgstr "cmd"
+
+msgid "Columns"
+msgstr "Colunas"
+
+msgid "The selected items differ"
+msgstr "Os itens selecionados diferem"
+
+msgid "Diffractor is still comparing your collection. Copies appear here as they are found."
+msgstr "O Diffractor ainda está comparando sua coleção. As cópias aparecem aqui à medida que são encontradas."
+
+msgid "Windows title"
+msgstr "Título do Windows"
+
+msgid "Windows subject"
+msgstr "Assunto do Windows"
+
+msgid "Windows comment"
+msgstr "Comentário do Windows"
+
+msgid "Open link"
+msgstr "Abrir link"
+
+msgid "Copy link address"
+msgstr "Copiar endereço do link"
+
+msgid "Copy title"
+msgstr "Copiar título"

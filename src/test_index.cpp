@@ -3295,8 +3295,9 @@ static void should_list_duplicates_wherever_the_collection_is()
 	assert_equal(true, other_copy_listed, "and the search the badge opens lists the other copy as a duplicate");
 }
 
-// Issue #265 - copies in other folders are found from the folder holding them and listed whole, beside the copies
-// elsewhere; a folder's copies of each other alone are not, and the count its listing gives is what the search lists.
+// Issue #265 and #276 - a folder's copies are found from it, or from any folder above it, and listed whole: the copies
+// in other folders beside them, and the folder's copies of each other too. The line its listing gives still counts the
+// items with copies in other folders alone.
 static void should_list_a_folders_copies_whole()
 {
 	const auto root = test_temps.next_folder("folder-copies");
@@ -3340,8 +3341,69 @@ static void should_list_a_folders_copies_whole()
 	const auto copies = df::count_copies_elsewhere(df::item_set(listed));
 	assert_equal(1u, copies.here, "one item here has a copy in another folder");
 	assert_equal(2u, copies.total, "and its set holds two");
-	assert_equal(static_cast<int>(copies.total), count_search_results(index, df::copies_elsewhere_search(here)),
-	             "which is what the search lists");
+	assert_equal(4, count_search_results(index, df::copies_elsewhere_search(here)),
+	             "the folder's copies list that set whole, and its own copies of each other");
+	assert_equal(2, count_search_results(index, df::copies_elsewhere_search(there)),
+	             "the other folder's, the one set it holds a member of");
+	assert_equal(4, count_search_results(index, df::copies_elsewhere_search(root)),
+	             "and the folder above both, holding no item itself, the copies its subfolders hold");
+}
+
+// Issue #276 - a search of the collection's copies is not told there are none while they are still being worked out:
+// until a duplicate pass is made to its end, and the hashing it asks for, the index says it is still finding them, and
+// the pass that finds them all asks a listing of copies to look again.
+static void should_say_copies_are_still_being_found_until_a_pass_is_made()
+{
+	struct recording_async_strategy final : null_async_strategy
+	{
+		view_invalid invalids = view_invalid::none;
+
+		void invalidate_view(const view_invalid invalid) override { invalids |= invalid; }
+	};
+
+	const auto root = test_temps.next_folder("finding-copies");
+	assert_equal(true,
+	             platform::copy_file(test_files_folder().combine_file("Test.jpg"), root.combine_file("first.jpg"),
+	                                 false, false)
+	                 .success(),
+	             "the first copy is made");
+	assert_equal(true,
+	             platform::copy_file(test_files_folder().combine_file("Test.jpg"), root.combine_file("second.jpg"),
+	                                 false, false)
+	                 .success(),
+	             "and the second");
+
+	recording_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	df::index_roots roots;
+	roots.folders.emplace(root);
+	index.index_roots(roots);
+	index.index_folders(test_token);
+	index.scan_uncached(test_token);
+	assert_equal(true, index.finding_duplicates(), "before a pass is made the copies are still being found");
+
+	as.invalids = view_invalid::none;
+	index.queue_update_predictions();
+	assert_equal(false, index.finding_duplicates(), "a pass made to its end has found them");
+	assert_equal(true, (as.invalids & view_invalid::duplicate_counts) != view_invalid::none,
+	             "and asks a listing of copies to look again");
+	assert_equal(2, count_search_results(index, "@duplicates"), "which then lists the pair");
+
+	// Another pass that changes no set has nothing to tell a listing already told - but one that listed none, and so
+	// said the copies were still being found while the pass was waiting to run, is asked to look again. Run inline, the
+	// pass the hashing asks for runs before the hashing is counted out and so still finds it running: one more pass
+	// stands for the one that, run later, finds the copies all found.
+	index.queue_update_predictions();
+	as.invalids = view_invalid::none;
+	index.queue_update_predictions();
+	assert_equal(true, (as.invalids & view_invalid::duplicate_counts) == view_invalid::none,
+	             "a pass that changes nothing asks nothing of a listing already told");
+	index.duplicates_listed_empty();
+	as.invalids = view_invalid::none;
+	index.queue_update_predictions();
+	assert_equal(true, (as.invalids & view_invalid::duplicate_counts) != view_invalid::none,
+	             "but asks one that said they were still being found to look again");
 }
 
 // Deleting one copy of a pair re-queried the listing but never asked for duplicates or the summary
@@ -6313,6 +6375,46 @@ static void should_trigger_rescan_only_after_full_metadata_load()
 	             "trigger remains one-shot after completing");
 }
 
+// #275: the panel sets Windows' own fields beside the item's own, so both must describe the file as it is. Once a
+// write - Diffractor's or Explorer's - gives the displayed still a new modified time, it is read again: left as
+// first read, the description just written showed beside Windows' subject from before the write.
+static void should_read_a_displayed_still_again_once_its_file_changes()
+{
+	const auto temp_folder = test_temps.next_folder("display-info");
+	const auto file_path = test_temps.next_path_in(temp_folder, ".jpg");
+	platform::copy_file(test_files_folder().combine_file("Test.jpg"), file_path, false, false);
+
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	common_display_state_t common;
+
+	const auto item = load_item(index, file_path, false);
+	const auto d = std::make_shared<display_state_t>(as, common);
+	d->_item1 = item;
+	d->scan_media_info(); // synchronous under null_async_strategy
+
+	metadata_edits edits;
+	edits.description = "Written while it was shown";
+	const auto request = index_state::make_scan_request(item, false, false);
+	const auto xmp = detect_xmp_sidecar(file_path);
+	files ff;
+	const auto result = ff.update(file_path, edits, {}, {}, false, xmp,
+	                              index_state::make_rescan_spec(request, xmp, false, false));
+	assert_equal(true, result.success(), "the description is written"sv);
+	index.apply_write_scan(request, result, true);
+	df::item_set written;
+	written.add(item);
+	index.scan_items(written, false, true, false, false, test_token, false);
+
+	const auto shown_before = d->_player_media_info.windows.subject;
+	d->refresh_media_info();
+
+	assert_equal(false, shown_before == *edits.description, "the display read the file before the write"sv);
+	assert_equal_strict(*edits.description, d->_player_media_info.windows.subject,
+	                    "and reads Windows' subject again once the item has the write's modified time"sv);
+}
+
 // A load claims _photo_loaded before it runs. If the load then fails and the claim stands, the
 // texture is retained under its path and reused when the user navigates back onto it -- and both the
 // paths that would load it (display_state_t::populate and texture_state::refresh) skip a texture that
@@ -7205,6 +7307,8 @@ void register_index_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should list duplicates wherever the collection is"s, should_list_duplicates_wherever_the_collection_is);
 	// Issue #265 - copies side by side, wherever they are
 	tests.add("Should list a folder's copies whole"s, should_list_a_folders_copies_whole);
+	tests.add("Issue #276: Should say copies are still being found until a pass is made"s,
+	          should_say_copies_are_still_being_found_until_a_pass_is_made);
 	// Index review #56 - a deleted copy left its partner a duplicate until an unrelated pass.
 	tests.add("Should recount duplicates when a copy is deleted"s, should_recount_duplicates_when_a_copy_is_deleted);
 	// Index review #60 - set ids were renumbered every pass, emptying the copies tooltip.
@@ -7321,6 +7425,8 @@ void register_index_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should refresh same item metadata after hydration"s, should_refresh_same_item_metadata_after_hydration);
 	tests.add("Should trigger rescan only after full metadata load"s,
 	          should_trigger_rescan_only_after_full_metadata_load);
+	tests.add("Should read a displayed still again once its file changes"s,
+	          should_read_a_displayed_still_again_once_its_file_changes);
 	tests.add("Should retry after failed load"s, should_retry_after_failed_load);
 	// Initial-load failures exhausted their retries without reaching the viewer's error state.
 	tests.add("Should report exhausted image loads"s, should_report_exhausted_image_loads);

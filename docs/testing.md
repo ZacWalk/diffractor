@@ -21,7 +21,8 @@ the pass, fail and total counts. On Linux a leading `/` starts a path, so the sw
 `.\dd.ps1 test` is the complete gate. It builds Debug and Release, and runs, through CTest, the checks
 [CMakeLists.txt](../CMakeLists.txt) registers, failing if any part fails: `tools/lint_repo.ps1`;
 [test_release_tools.ps1](../tools/test_release_tools.ps1) (SymStore discovery and publishing failures,
-against temporary fixtures, never a real store); [test_headless_cli.ps1](../tools/test_headless_cli.ps1) (verifies
+against temporary fixtures, never a real store, and that each build's installer and zip are named as
+`installer/diff.nsi` makes them); [test_headless_cli.ps1](../tools/test_headless_cli.ps1) (verifies
 that `dd.ps1` parses cleanly, dispatches every command in `tools/diffractor.ps1`, and runs `info` end to end); [test_dd_headless.py](../tools/test_dd_headless.py)
 (`tools/dd.py`'s test label); [test_check_windows7_imports.py](../tools/test_check_windows7_imports.py) (the
 [Windows 7 import check](#windows-7-imports), on canned listings); `/test`; `/validate-po`;
@@ -47,8 +48,9 @@ header the build passes with `--platform-text-header`, or else from the sibling 
 fetched under `build` or `tmp` - `platform/messages.h`, or `platform/services.h` in a libdesktop from before that
 header was split; its tests prove that omitted, duplicated, unknown and wrongly typed shared
 messages fail. Outside the gate, `python tools\test_generate_icon.py` holds the logo to `tools/logo.html`,
-desktop and Store artwork to the same vectors, tile margins, and placement that keeps alpha; the
-[README](../README.md#icon-artwork) regenerates and `--check`s the artwork.
+desktop and Store artwork to the same vectors, tile margins, placement that keeps alpha, and the installer's
+pictures to their generator and `installer/diff.nsi`; the [README](../README.md#icon-artwork) regenerates and
+`--check`s the artwork.
 
 ## Taxonomy
 
@@ -61,7 +63,7 @@ One file per subject, matching the `src/` prefixes in [implementation](implement
 | [test_render.cpp](../src/test_render.cpp) | `register_render_tests` | `render*`, `util_simd`: software blends, YUV conversion, area downscaling, colour adjustment, surface transforms, alpha animation, decode budgets, the globe and panorama rasterisers and the map tiles the globe drapes |
 | [test_files.cpp](../src/test_files.cpp) | `register_files_tests` | `files*`: codecs, format detection, container parsing, folder art and `.nfo` files, the write path (staging, replacement, originals, collisions, rollback), decoder robustness |
 | [test_metadata.cpp](../src/test_metadata.cpp) | `register_metadata_tests` | `metadata*`, `model_property`, `model_dates`, `model_tags`: EXIF, IPTC, XMP, ICC, per-format metadata scanning, the date pack and its authority table, the panorama declaration, sidecars, tag sets, property presentation, face names written into their regions |
-| [test_media_edit.cpp](../src/test_media_edit.cpp) | `register_media_edit_tests` | The metadata write path and the image editing model: in-place and staged edits, Windows shell tags, orientation, crop, perspective, temperature, a wide-gamut photo's colours, and the metadata a lossless video or sound edit keeps; `model_bulk_change`: a bulk change and its undo, an item changed since skipped, and the write gate a bulk write passes - a tag renamed in bulk and undone, places from nearby photos written in bulk and taken out again, read back from each format, a read-only file and a format with no metadata left as they were - which `/test-temp:` runs on other storage |
+| [test_media_edit.cpp](../src/test_media_edit.cpp) | `register_media_edit_tests` | The metadata write path and the image editing model: in-place and staged edits, Windows shell tags and properties - what Explorer's own property store shows of a photo Diffractor writes, and what Diffractor shows of one Explorer wrote - orientation, crop, perspective, temperature, a wide-gamut photo's colours, and the metadata a lossless video or sound edit keeps; `model_bulk_change`: a bulk change and its undo, an item changed since skipped, and the write gate a bulk write passes - a tag renamed in bulk and undone, places from nearby photos written in bulk and taken out again, read back from each format, a read-only file and a format with no metadata left as they were - which `/test-temp:` runs on other storage |
 | [test_faces.cpp](../src/test_faces.cpp) | `register_faces_tests` | `model_faces*`, `model_db_faces`, `view_faces*`: face regions files name; pictures handed to libmug in every orientation, packed or planar, reduced, with nobody in them, or in formats libmug cannot read (libmug's own suite holds its networks); a video's faces read from its key frames; face hashes, records and the store; the scan, its passes and its share of the disk; face terms; the face book, its database and CSV - a later release's database, two windows, a failed write, marks following their pictures; suggestions and the overview; the Faces view's pages, and a named person's leading to their years. See [faces](faces.md) |
 | [test_av.cpp](../src/test_av.cpp) | `register_av_tests` | `av*`: probing, seeking, read-ahead bounds, hover preview, audio buffers, the visualizer, SID tunes and where they end, tracker modules, the Commodore 64 the media pane runs and its keyboard, subtitles, session lifetime, a picture's matrix, chroma siting and fields, Edit's lossless copy, a video's key frames read and decoded alone for face search, and an MP4's index moved before its media |
 | [test_index.cpp](../src/test_index.cpp) | `register_index_tests` | `model_index`, `model_db`, `model_postings`, `model_search_index`: indexing, the inverted and trigram indexes, the search index and its agreement with a scan, the database, the thumbnail pipeline, duplicates and presence, stale-result discarding, hydration; face records restamped across a metadata write and none written once face search was turned off since, regrouping only on change, an import's face suggestions, the upgrade to people named in pictures, face-book names found through the search index, and what a person's years gather from their searches |

@@ -238,11 +238,6 @@ public:
 	bool set_track = false;
 	bool set_disk = false;
 
-	// Edit description's selection: the description alone. Every other field the metadata task last had
-	// ticked is cleared, or a run meant for the description would also write those - a capture date of
-	// today, a rating of none.
-	void select_only_description();
-
 	bool show_hidden = false;
 	bool reuse_existing_window = true;
 	bool show_debug_info = false;
@@ -313,6 +308,9 @@ public:
 	// bit rule cannot drift between the command, the group and the settings store.
 	bool is_detail_display(group_key_type type) const;
 	void set_detail_display(group_key_type type, bool detail);
+	// The columns every details list hides, by name - "size dimensions" - as their headings' menu hides and shows
+	// them; df::is_detail_column_hidden reads it.
+	std::string hidden_detail_columns;
 	bool show_shadow = true;
 	bool last_played_pos = true;
 	bool show_help_tooltips = true;

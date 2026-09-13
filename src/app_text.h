@@ -243,6 +243,8 @@ struct app_text_t
 	text_t audio_track_fmt = "Audio track {}";
 	text_t audio_tracks_title = "Audio tracks";
 	text_t audio_output_title = "Audio output";
+	// docs/design.md#application-structure: the menu a details list's headings open, showing or hiding its columns.
+	text_t detail_columns_title = "Columns";
 	text_t audio_role_commentary = "commentary";
 	text_t audio_role_description = "audio description";
 	text_t subtitles_title = "Subtitles";
@@ -497,6 +499,10 @@ struct app_text_t
 	text_t prop_name_place = "Place";
 	text_t prop_name_comment = "Comment";
 	text_t prop_name_description = "Description";
+	// A photo's title, subject or comment as Windows' Explorer shows it, where Diffractor shows another.
+	text_t windows_title = "Windows title";
+	text_t windows_subject = "Windows subject";
+	text_t windows_comment = "Windows comment";
 	text_t prop_name_composer = "Composer";
 	text_t prop_name_copyrightcredit = "Copyright credit";
 	text_t prop_name_copyrightsource = "Copyright source";
@@ -608,6 +614,10 @@ struct app_text_t
 	text_t nothing_found1 = "Nothing found.";
 	text_t nothing_found2 = "Search only covers folders in your collection.";
 	text_t nothing_found_add_folders = "Add folders to your collection (F6)";
+	// docs/collections.md#74-what-redundancy-reporting-will-not-do: a search of the copies while they are worked out.
+	text_t finding_copies = "Diffractor is still comparing your collection. Copies appear here as they are found.";
+	// docs/design.md#application-structure: opens a folder's copy sets, those of its subfolders included.
+	text_t show_all_copies = "Show all";
 	text_t empty_folder = "Empty Folder";
 	// The line above Items' results that says how a search was answered, each with a count in brackets after it:
 	// "No item has both #ski (38) and #beach (89)."
@@ -754,7 +764,8 @@ struct app_text_t
 	text_t delete_error = "Failed to Delete Selected File.";
 	text_t button_update = "&Update";
 	text_t metadata_select_field =
-		"Select at least one metadata field to update. Checked empty fields clear existing values; unchecked fields are unchanged.";
+		"A field you change is ticked and written to every selected item; untick it to leave it as it is. A field the items differ on stays empty until you type in it, and clearing a field removes its value.";
+	text_t metadata_items_differ = "The selected items differ";
 	text_t genre_separator_help = "Use a semicolon to list more than one genre. For example: Rock; Blues";
 	text_t copyright_notice = "Notice";
 	text_t copyright_creator = "Creator";
@@ -800,7 +811,7 @@ struct app_text_t
 	text_t adjust_date_required = "Choose a valid new starting date and time.";
 	text_t convert_folder_required = "Choose a destination folder.";
 	text_t convert_dimension_required = "Enter a maximum dimension in pixels.";
-	text_t metadata_fields_required = "Check one or more fields to change.";
+	text_t metadata_fields_required = "Change a field to update it.";
 	text_t selected_date_range_label = "Selected items are in the date range:";
 	text_t starting_fmt = "Starting {}";
 	text_t ending_fmt = "Ending {}";
@@ -1440,7 +1451,7 @@ struct app_text_t
 	text_t convert_gain_map_left_out = "HDR photos stay HDR, but gain maps are left out.";
 	text_t convert_keeps_hdr = "HDR photos stay HDR, and gain maps are kept.";
 	text_t edit_metadata_info =
-		"Write the same metadata values to every selected item. Only the fields you check are changed; image and video data is untouched.";
+		"Change what the selected items hold. Each field shows their current value, only the fields you change are written, and image and video data is untouched.";
 	text_t adjust_date_info =
 		"Shift the dates of the selected items so the earliest item starts at a new date and time. Only metadata is changed; image and video data is untouched.";
 	text_t tag_info = "Add or remove tags across the selected items. Tags you do not mention are left in place.";
@@ -1451,6 +1462,9 @@ struct app_text_t
 	text_t copy_to_clipboard = "Copy to clipboard";
 	text_t open_link_fmt = "Open link {}";
 	text_t open_link_choose = "Choose a link to open";
+	text_t open_link = "Open link";
+	text_t copy_link_address = "Copy link address";
+	text_t copy_title = "Copy title";
 	text_t duplicate_text = "Duplicate";
 	text_t xmp_metadata_title = "XMP";
 	text_t icc_metadata_title = "ICC";
@@ -1825,7 +1839,6 @@ struct app_text_t
 	// docs/design.md#application-structure: a folder's items with copies in other folders, and the copy sets whole.
 	plural_text copies_elsewhere_fmt = {"{count} item here has copies in other folders",
 	                                    "{count} items here have copies in other folders"};
-	plural_text show_all_copies_fmt = {"Show all {count}", "Show all {count}"};
 	plural_text sidecar_count_fmt = {"1 sidecar item", "{count} sidecar items"};
 	plural_text processed_x_of_x_fmt = {"{count} of 1 item was processed.", "{count} of {total} items were processed."};
 	plural_text processed_fmt = {"1 item was processed.", "{count} items were processed."};

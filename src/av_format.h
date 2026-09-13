@@ -635,6 +635,9 @@ class av_media_info
 public:
 	std::vector<av_stream_info> streams;
 	std::vector<metadata_block> metadata;
+	// What Windows' Explorer shows first of a photo's text, which the panel sets beside the item's own where they
+	// differ.
+	prop::windows_text windows;
 	df::image_ptr cover_art;
 
 	core::cached pixel_format = {};

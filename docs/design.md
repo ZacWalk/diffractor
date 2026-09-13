@@ -221,14 +221,16 @@ result refresh is in flight.
 Name sorts from A to Z and size largest first unless Show names from Z to A or Show smallest items first
 is ticked, in the grouping menu or Options: each sort keeps its own direction, as dates keep theirs in
 Show newest items first. A direction orders the items within each group, the groups keeping their order,
-and a related search and a shuffle keep their own. The end of the listing offers the other direction of
-the sort chosen, and the date direction where the groups are dates or years. Grouping by Year, Artist or
-Genre, beside Album/Show, reads what each file states - its Year, its artist or else its album's artist,
-its genre - and items stating none fall under Unspecified; within a group an album plays through in disc
-and track order. A title naming several artists or genres links to each, and Year's groups follow the
-date direction. A collection folder some of whose items have copies in other folders ends its listing
-saying how many, with Show all and the number it lists, which opens those copy sets whole; the line
-waits until the collection has been read.
+and a related search and a shuffle keep their own. Size groups, and the items in them, follow the size
+direction, as date and year groups follow the date direction. The end of the listing offers the other
+direction of the sort chosen, the date direction where the groups are dates or years, and the size
+direction where they are sizes. Grouping by Year, Artist or Genre, beside Album/Show, reads what each file
+states - its Year, its artist or else its album's artist, its genre - and items stating none fall under
+Unspecified; within a group an album plays through in disc and track order. A title naming several
+artists or genres links to each, and Year's groups follow the date direction. A collection folder some of
+whose items have copies in other folders ends its listing saying how many, with Show all, which opens the
+copy sets of the folder and the folders within it whole; the line waits until the collection has been
+read.
 
 Thumbnail rows share a height and preserve each image's aspect; a short trailing row stays short rather
 than cropping images to fill the width. Relayout preserves the focused visible item, or the content
@@ -332,10 +334,11 @@ combination without opening it, so another term can follow.
 declared a panorama or not) and `@slowmo` (100 frames a second or more) ask how a picture or video was
 made, a shape being the picture as shown, turned by its orientation; `@panorama` asks for the panoramas
 files declare, and `@duplicates` for items the collection holds more than once. `duplicates:` and a
-folder's path lists the copy sets with an item in that folder and one in another folder, whole. An `@`
-word naming none of these is searched for as typed, so a mistyped one never widens the search to
-everything, and a word typed alone is also offered as the `@` words it begins that find something. A
-Commodore disk or tape is found by the name it gives itself and by the names of the files it lists.
+folder's path lists, whole, the copy sets with an item in that folder or a folder within it, copies side
+by side in one folder among them. An `@` word naming none of these is searched for as typed, so a
+mistyped one never widens the search to everything, and a word typed alone is also offered as the `@`
+words it begins that find something. A Commodore disk or tape is found by the name it gives itself and by
+the names of the files it lists.
 
 A year and a month find that month, the month named or, after a dash, numbered: `2022-may`, `2022-05` and
 `2022-5` list the same items, while `2022-05-01` is a day and `2022-13`, which numbers no month, is looked for
@@ -374,16 +377,21 @@ Items' listing says so - "Reading your collection - 41,200 items so far. Folders
 search, duplicates and the map fill in as it reads." - counting the items it has read, and goes once it
 has read them all; a profile that has read its collection once is not told again. Only a search of the
 collection meets the collection's edge, so only its empty listing says that search covers the
-collection's folders and offers to add more.
+collection's folders and offers to add more. A search for copies that lists nothing while the collection
+is still being compared - its checksums and picture likenesses still being worked out - says copies are
+still being looked for, and lists them as they are found; one of a folder the collection holds never
+offers to add folders.
 
 History entries keep query and selection. Back and Forward restore them, and move only once the target
 navigation is accepted, so a refused or unavailable target leaves the history as it was; navigating
-after Back drops the forward branch. Explore and Faces are steps too: opening one adds it after the
-listing beneath, Back from what it opened returns to it as left, and Back from it returns to that
-listing; Back leads their top-right toolbar, which has no Forward, and closing either leaves the history
-on the listing Items shows. A task view is no step, so Back and Forward - toolbar, key or mouse button -
-do nothing there. Parent broadens one narrowing at a time; the sibling folder commands stay at the same
-level and are unavailable at either end of it.
+after Back drops the forward branch. Where the items selected have gone - deleted, or out of the results
+once their copy went - Back selects the nearest that remains, the first after them or else the last
+before them. Explore and Faces are steps too: opening one adds it after the listing beneath, Back from
+what it opened returns to it as left, and Back from it returns to that listing; Back leads their
+top-right toolbar, which has no Forward, and closing either leaves the history on the listing Items
+shows. A task view is no step, so Back and Forward - toolbar, key or mouse button - do nothing there.
+Parent broadens one narrowing at a time; the sibling folder commands stay at the same level and are
+unavailable at either end of it.
 
 Navigation from a map, chart, breakdown, summary, or group header changes the query only. Grouping,
 sorting, and filters remain user-owned. Filtering removes hidden items from selection; removing the
@@ -527,10 +535,11 @@ once the pointer has moved the same few pixels; a band stays one until let go, a
 near either end of a list carries it along at one pace, faster the nearer the end. Right-clicking an
 unselected item selects it before opening a batch-oriented menu. The click that closes a menu is the
 menu's: its release selects nothing. Select All targets visible items, except while the read-only
-document a non-media file shows in the selection panel has the keyboard - from a press on it until a
-press anywhere else - when Select All selects its text, Copy copies the text selected in it, and Cut
-does nothing rather than cut the file being read; with no text selected, Copy and Cut keep their item
-targets ([selection controls](selection-controls.md#other-singular-files)).
+document a non-media file shows in the selection panel, or a text the panel shows - a description, a
+metadata row's prose - has the keyboard, from a press on it until a press anywhere else: then Select All
+selects its text, Copy copies the text selected in it, and Cut does nothing rather than cut the file being
+read; with no text selected, Copy and Cut keep their item targets ([selection
+controls](selection-controls.md#other-singular-files), [text to read](selection-controls.md#text-to-read)).
 
 One selected media item previews, two compatible files compare, and other selections summarize; opening
 media keeps the selection. Selection, focus, pin, hover and errors stay visually distinct, and every
@@ -793,17 +802,25 @@ cannot be read to its end unless repairing, or whose timing starts again part wa
 joined end to end - saying where. A repaired copy that left part of the file out replaces it only behind
 a backup, and otherwise says to use Save As or turn the backup on ([File I/O](file-io.md#writing)).
 
-Metadata and Tags operate on the complete visibly selected set. Optional metadata fields change only
-when selected for the run. Date adjustment applies one shift while preserving relative offsets;
-items without a known date receive the chosen start. Rotation changes selected originals and is
-always reviewed for multiple items. Convert/Resize creates output and retains sources; its size limit
-reduces what is larger than the limit and never enlarges what is not, as its review shows. The size
-limit and conflict policy precede the save options, which show only the selected format's settings,
-and switching formats keeps each one's settings. Share hands the complete visibly selected set to an app
-chosen in the system share sheet, or to an email draft where the system has none. Files its options
-leave unchanged go as themselves; converted, resized or zipped copies are staged in a temporary folder
-and kept until the next share, since the receiving app may read them later, and a photo resized in a
-format Diffractor does not write goes as a JPEG. Sources are never changed.
+Metadata and Tags operate on the complete visibly selected set. Edit metadata shows every field holding
+what the selected items hold - a single item's own, or the value every item selected agrees on - and
+follows the selection as it changes, keeping whatever was typed into a field. A field is written only
+while it holds something other than what it opened with, which ticks its box, so the editor opens with
+nothing ticked and a field typed back unticks; clearing a field removes its value, and a box ticked by
+hand writes the field as it stands. A field the items disagree on opens empty and says they differ, and
+is left alone unless it is changed. Edit description opens the same editor with the keyboard in
+Description. A photo's title, description and comment go to Windows' own tags as well as the packet, so
+Explorer shows what Diffractor does, and where Windows' own tags hold other text the item's description
+lists it beside the item's own ([Metadata](metadata.md#windows-own-tags)). Date adjustment applies one shift
+while preserving relative offsets; items without a known date receive the chosen start. Rotation changes
+selected originals and is always reviewed for multiple items. Convert/Resize creates output and retains
+sources; its size limit reduces what is larger than the limit and never enlarges what is not, as its
+review shows. The size limit and conflict policy precede the save options, which show only the selected
+format's settings, and switching formats keeps each one's settings. Share hands the complete visibly
+selected set to an app chosen in the system share sheet, or to an email draft where the system has none.
+Files its options leave unchanged go as themselves; converted, resized or zipped copies are staged in a
+temporary folder and kept until the next share, since the receiving app may read them later, and a photo
+resized in a format Diffractor does not write goes as a JPEG. Sources are never changed.
 
 Tags completes the tag being typed at the end of its field - one being taken off, after its `-`, too -
 from the collection's tags with a word starting with what is typed, the most used first, then the
@@ -923,8 +940,10 @@ toolbar's order, and a third click gives it back; the listing stays where it is 
 following the selection, and choosing a sort from the toolbar sets the groups' heading sorts aside. The
 name column takes up the room: the divider before a column after the name, or after a column before it,
 resizes that column, and a double-click fits it again. A group keeps its sort and sizes, by what it
-groups, until Diffractor closes. Grouped by duplicates, each set of copies is shaded as a whole, tiles or
-rows, rather than every other row.
+groups, until Diffractor closes. A right-click on the headings lists the group's columns, each ticked
+while it is shown: one cleared there is hidden from every details list until it is ticked again, which
+Diffractor remembers. Grouped by duplicates, each set of copies is shaded as a whole, tiles or rows,
+rather than every other row.
 
 Changing scope, target, options, destination, or relevant files invalidates the analysis. Cancellation
 stops future work and reports partial completion without claiming rollback. Import history is not

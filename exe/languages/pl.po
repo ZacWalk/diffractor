@@ -3240,11 +3240,8 @@ msgstr[0] "{count} element tutaj ma kopie w innych folderach"
 msgstr[1] "{count} elementy tutaj mają kopie w innych folderach"
 msgstr[2] "{count} elementów tutaj ma kopie w innych folderach"
 
-msgid "Show all {count}"
-msgid_plural "Show all {count}"
-msgstr[0] "Pokaż {count}"
-msgstr[1] "Pokaż wszystkie {count}"
-msgstr[2] "Pokaż wszystkie {count}"
+msgid "Show all"
+msgstr "Pokaż wszystko"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3427,8 +3424,8 @@ msgstr "Anulowano wersję roboczą wiadomości e-mail."
 msgid "Maximum dimension must be at least 1 pixel."
 msgstr "Maksymalny wymiar musi wynosić co najmniej 1 piksel."
 
-msgid "Select at least one metadata field to update. Checked empty fields clear existing values; unchecked fields are unchanged."
-msgstr "Wybierz co najmniej jedno pole metadanych do zaktualizowania. Zaznaczone puste pola usuwają istniejące wartości; niezaznaczone pola pozostają bez zmian."
+msgid "A field you change is ticked and written to every selected item; untick it to leave it as it is. A field the items differ on stays empty until you type in it, and clearing a field removes its value."
+msgstr "Zmienione pole zostaje zaznaczone i zapisane w każdym zaznaczonym elemencie; odznacz je, aby pozostawić je bez zmian. Pole, w którym elementy się różnią, pozostaje puste, dopóki czegoś w nim nie wpiszesz, a wyczyszczenie pola usuwa jego wartość."
 
 msgid "{first-name} was canceled."
 msgid_plural "{count} items were canceled."
@@ -3554,8 +3551,8 @@ msgstr "Wybierz folder docelowy."
 msgid "Enter a maximum dimension in pixels."
 msgstr "Podaj maksymalny wymiar w pikselach."
 
-msgid "Check one or more fields to change."
-msgstr "Zaznacz co najmniej jedno pole do zmiany."
+msgid "Change a field to update it."
+msgstr "Zmień pole, aby je zaktualizować."
 
 msgid "Select items before using this tool"
 msgstr "Najpierw zaznacz elementy"
@@ -3710,8 +3707,8 @@ msgstr "Wyłączone: zdjęcia i wideo mniejsze niż okno są wyświetlane w rzec
 msgid "Convert the selected photos to another format and optionally limit their size. The originals are kept and new files are written to the destination folder."
 msgstr "Konwertuje wybrane zdjęcia do innego formatu i opcjonalnie ogranicza ich rozmiar. Oryginały są zachowywane, a nowe pliki są zapisywane w folderze docelowym."
 
-msgid "Write the same metadata values to every selected item. Only the fields you check are changed; image and video data is untouched."
-msgstr "Zapisuje te same wartości metadanych w każdym zaznaczonym elemencie. Zmieniane są tylko zaznaczone pola; dane obrazu i wideo pozostają nienaruszone."
+msgid "Change what the selected items hold. Each field shows their current value, only the fields you change are written, and image and video data is untouched."
+msgstr "Zmień zawartość zaznaczonych elementów. Każde pole pokazuje ich bieżącą wartość, zapisywane są tylko zmienione pola, a dane obrazu i wideo pozostają nienaruszone."
 
 msgid "Shift the dates of the selected items so the earliest item starts at a new date and time. Only metadata is changed; image and video data is untouched."
 msgstr "Przesuwa daty zaznaczonych elementów tak, aby najstarszy zaczynał się od nowej daty i godziny. Zmieniane są tylko metadane; dane obrazu i wideo pozostają nienaruszone."
@@ -5058,3 +5055,30 @@ msgstr "Miejsce docelowe lub źródło znajduje się na nośniku tylko do odczyt
 
 msgid "cmd"
 msgstr "cmd"
+
+msgid "Columns"
+msgstr "Kolumny"
+
+msgid "The selected items differ"
+msgstr "Zaznaczone elementy się różnią"
+
+msgid "Diffractor is still comparing your collection. Copies appear here as they are found."
+msgstr "Diffractor nadal porównuje Twoją kolekcję. Kopie pojawiają się tutaj w miarę ich znajdowania."
+
+msgid "Windows title"
+msgstr "Tytuł w systemie Windows"
+
+msgid "Windows subject"
+msgstr "Temat w systemie Windows"
+
+msgid "Windows comment"
+msgstr "Komentarz w systemie Windows"
+
+msgid "Open link"
+msgstr "Otwórz link"
+
+msgid "Copy link address"
+msgstr "Kopiuj adres linku"
+
+msgid "Copy title"
+msgstr "Kopiuj tytuł"

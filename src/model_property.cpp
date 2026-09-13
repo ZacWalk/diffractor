@@ -711,6 +711,44 @@ std::vector<prop::text_field> prop::descriptive_fields(const item_metadata& md)
 	return result;
 }
 
+// Windows breaks a line with a carriage return as well, and neither that nor the space around a text makes it another.
+static bool same_windows_text(std::string_view a, std::string_view b)
+{
+	a = core::trim(a);
+	b = core::trim(b);
+	auto i = a.begin();
+	auto j = b.begin();
+
+	while (true)
+	{
+		while (i != a.end() && *i == '\r') ++i;
+		while (j != b.end() && *j == '\r') ++j;
+		if (i == a.end() || j == b.end()) return i == a.end() && j == b.end();
+		if (*i != *j) return false;
+		++i;
+		++j;
+	}
+}
+
+std::vector<prop::windows_difference> prop::windows_differences(const item_metadata& md, const windows_text& windows)
+{
+	const std::tuple<std::string_view, std::string_view, std::string_view, std::string_view> candidates[] = {
+		{"windows_title", tt.windows_title, windows.title, md.title.sv()},
+		{"windows_subject", tt.windows_subject, windows.subject, md.description.sv()},
+		{"windows_comment", tt.windows_comment, windows.comment, md.comment.sv()},
+	};
+
+	std::vector<windows_difference> result;
+
+	for (const auto& [id, name, text, shown] : candidates)
+	{
+		if (!core::trim(text).empty() && !same_windows_text(text, shown))
+			result.push_back({id, name, std::string(text)});
+	}
+
+	return result;
+}
+
 prop::key_ref prop::from_id(const uint16_t id)
 {
 	const auto found = properties_by_id.find(id);

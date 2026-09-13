@@ -20,6 +20,7 @@
 #include "test_runner.h"
 #include "util_crash_files_db.h"
 #include "util_zip.h"
+#include "zlib.h"
 #include "app_command_line.h"
 #include "app_crash_report.h"
 #include "app_dup_report.h"
@@ -2914,35 +2915,6 @@ static void should_encode_commands_with_the_save_settings()
 	assert_equal(true, params.avif_lossless, "AVIF lossless");
 }
 
-// Edit description opens the metadata task with the description alone ticked. A field the task last had
-// ticked - a capture date, a rating - would otherwise be written by the same run: the date as today, the
-// rating as none.
-static void should_select_only_the_description_for_edit_description()
-{
-	settings_t s;
-	s.set_title = s.set_comment = s.set_synopsis = s.set_rating = s.set_year = true;
-	s.set_original = s.set_created = true;
-	s.set_episode = s.set_season = s.set_track = s.set_disk = true;
-	s.set_artist = s.set_album = s.set_album_artist = s.set_genre = s.set_tv_show = true;
-	s.set_copyright_notice = s.set_copyright_creator = s.set_copyright_source = s.set_copyright_credit =
-		s.set_copyright_url = true;
-	s.set_caption = false;
-
-	s.select_only_description();
-
-	const bool others[] = {
-		// clang-format off
-		s.set_title, s.set_comment, s.set_synopsis, s.set_rating, s.set_year, s.set_original, s.set_created,
-		s.set_episode, s.set_season, s.set_track, s.set_disk, s.set_artist, s.set_album, s.set_album_artist,
-		s.set_genre, s.set_tv_show, s.set_copyright_notice, s.set_copyright_creator, s.set_copyright_source,
-		s.set_copyright_credit, s.set_copyright_url,
-		// clang-format on
-	};
-
-	assert_equal(true, s.set_caption, "the description is ticked");
-	assert_equal(0, static_cast<int>(std::ranges::count(others, true)), "no other field is");
-}
-
 static void should_start_safe_only_after_repeated_failures()
 {
 	assert_equal(false, should_start_safe(0), "a clean history starts normally");
@@ -3841,7 +3813,7 @@ static void should_record_crashes()
 
 			const auto id = test_crash_files.add_open(path, core::utf8_cast(__FUNCTION__));
 			test_crash_files.remove_open(id);
-			test_crash_files.flush_open_files();
+			test_crash_files.flush_open_files(core::current_thread_id());
 		}
 
 		{
@@ -3850,7 +3822,7 @@ static void should_record_crashes()
 			assert_equal(test_crash_files.is_known_crash_file(path), false, "is_known_crash_file");
 
 			test_crash_files.add_open(path, core::utf8_cast(__FUNCTION__));
-			test_crash_files.flush_open_files();
+			test_crash_files.flush_open_files(core::current_thread_id());
 		}
 
 		{
@@ -3870,7 +3842,7 @@ static void should_record_crashes()
 		crash_files_db test_crash_files(db_path, build);
 
 		for (auto path : paths) test_crash_files.add_open(path, core::utf8_cast(__FUNCTION__));
-		test_crash_files.flush_open_files();
+		test_crash_files.flush_open_files(core::current_thread_id());
 	}
 
 	{
@@ -3911,7 +3883,7 @@ static void should_record_crashes()
 			const auto second = test_crash_files.add_open(overlap_path, "second");
 
 			test_crash_files.remove_open(remove_first ? first : second);
-			test_crash_files.flush_open_files();
+			test_crash_files.flush_open_files(core::current_thread_id());
 		}
 
 		{
@@ -3934,14 +3906,7 @@ static core::file_path planted_crash_report_path()
 	    .combine_file(std::format("{}-crash-20260101-000000-{}.txt", core::app_file_stem(), ++next));
 }
 
-#ifdef _WIN32
-// Windows reports in process and keeps no report for libdesktop to remove: a file a test plants there stays.
-static constexpr bool crash_reports_are_removed = false;
-#else
-static constexpr bool crash_reports_are_removed = true;
-#endif
-
-// What a run that was ended by a fatal signal leaves, as libdesktop reads it, for the next start to deal with.
+// What a run that crashed leaves, as libdesktop reads it, for the next start to deal with.
 static platform::crash_report crash_report_of_a_run(const std::string_view release, const bool reports = true)
 {
 	const auto now = core::utc_now();
@@ -3986,10 +3951,11 @@ namespace
 		std::string path;
 		std::string file_name;
 		std::vector<std::string> entries;
+		std::vector<archive_item> items;
 
 		crash_server()
 		{
-			df::test_crash_post = [this](const platform::web_request& request)
+			platform::test_crash_post = [this](const platform::web_request& request)
 			{
 				++posts;
 				path = request.path;
@@ -4004,14 +3970,15 @@ namespace
 				}
 
 				entries.clear();
-				if (!request.file_path.is_empty())
-					for (const auto& entry : df::zip_file::list(request.file_path)) entries.push_back(entry.filename);
+				items = request.file_path.is_empty() ? std::vector<archive_item>{}
+				                                     : df::zip_file::list(request.file_path);
+				for (const auto& item : items) entries.push_back(item.filename);
 
 				return platform::web_response{.status_code = status};
 			};
 		}
 
-		~crash_server() { df::test_crash_post = nullptr; }
+		~crash_server() { platform::test_crash_post = nullptr; }
 		crash_server(const crash_server&) = delete;
 		crash_server& operator=(const crash_server&) = delete;
 	};
@@ -4040,7 +4007,7 @@ static void should_record_the_files_a_crash_report_names()
 		crash_files_db files(db_path, build);
 
 		// The thread that faulted had the first open, another thread the second: what the faulting thread had is the
-		// cause, as it is when a crash is recorded in process.
+		// cause, as it is when the crash handler records it.
 		assert_equal(1_z, files.record_reported({{first, 7}, {second, 8}}, 7), "what the faulting thread had open");
 		assert_equal(true, files.is_known_crash_file(first), "is skipped at once, by the run that reads the report");
 		assert_equal(false, files.is_known_crash_file(second), "and what another thread had open is not");
@@ -4099,21 +4066,24 @@ static void should_record_the_crash_files_of_this_release_line_only()
 static void should_say_what_a_crash_report_may_tell_of_the_run()
 {
 	const auto saved_profile = command_line.profile_folder;
+	const auto saved_console_test = command_line.console_test;
 	const auto saved_agent = command_line.agent;
 	const auto saved_network = df::network_allowed.load();
 	const core::scope_exit restore([&]
 	{
 		command_line.profile_folder = saved_profile;
+		command_line.console_test = saved_console_test;
 		command_line.agent = saved_agent;
 		df::network_allowed = saved_network;
 	});
 
 	command_line.profile_folder.clear();
+	command_line.console_test = false;
 	command_line.agent.session = false;
 	df::network_allowed = true;
 	assert_equal(true, df::run_reports_to_diffractor(), "a run of the user's reports");
 
-	const auto run = df::read_crashed_run(df::crash_report_text());
+	const auto run = platform::read_crashed_run(df::crash_report_text());
 	assert_equal(std::string(s_app_version), run.release, "the report names the release");
 	assert_equal(std::string(g_app_build), run.build, "and the build");
 	assert_equal(true, run.reports, "and that the run reports");
@@ -4121,53 +4091,18 @@ static void should_say_what_a_crash_report_may_tell_of_the_run()
 
 	command_line.profile_folder = "a profile of its own";
 	assert_equal(false, df::run_reports_to_diffractor(), "a run with a profile of its own reports nothing");
-	assert_equal(false, df::read_crashed_run(df::crash_report_text()).reports, "and says so in its report");
+	assert_equal(false, platform::read_crashed_run(df::crash_report_text()).reports, "and says so in its report");
 	command_line.profile_folder.clear();
+
+	command_line.console_test = true;
+	assert_equal(false, df::run_reports_to_diffractor(), "nor does the self-test, whose crashes are the developer's");
+	command_line.console_test = false;
 
 	command_line.agent.session = true;
 	df::network_allowed = false;
 	assert_equal(false, df::run_reports_to_diffractor(), "nor does an agent session without the network");
 	df::network_allowed = true;
 	assert_equal(true, df::run_reports_to_diffractor(), "while one that was given it reports as any run does");
-
-	const auto none = df::read_crashed_run("");
-	assert_equal(true, none.release.empty() && none.build.empty() && none.reports,
-	             "no text names no run, and is not a report that was declined");
-	assert_equal(false, df::read_crashed_run("Reports: no\nRelease: 1.0").reports, "though it can say none is sent");
-}
-
-static void should_decide_what_becomes_of_a_crash_report()
-{
-	using df::crash_report_fate;
-	const df::crashed_run reporting{.release = "127.4", .build = "1316", .reports = true};
-	const df::crashed_run silent{.release = "127.4", .build = "1316", .reports = false};
-	const df::crash_report_policy ready{.run_may_report = true, .user_allows = true, .online = true};
-
-	assert_equal(true, df::decide_crash_report_fate(reporting, ready) == crash_report_fate::send, "it is sent");
-	assert_equal(true, df::decide_crash_report_fate(silent, ready) == crash_report_fate::remove,
-	             "unless the run that crashed reported nothing, which Windows would not have either");
-
-	auto declined = ready;
-	declined.user_allows = false;
-	assert_equal(true, df::decide_crash_report_fate(reporting, declined) == crash_report_fate::remove,
-	             "or the user has turned crash reports off, which drops it");
-
-	auto offline = ready;
-	offline.online = false;
-	assert_equal(true, df::decide_crash_report_fate(reporting, offline) == crash_report_fate::keep,
-	             "or there is no network, which keeps it for a start that has");
-
-	// A run with a profile of its own, or an agent session with no network, has settings of its own that say nothing of
-	// what the user wants: the report waits for a run that is theirs, whatever those settings say.
-	auto borrowed = ready;
-	borrowed.run_may_report = false;
-	assert_equal(true, df::decide_crash_report_fate(reporting, borrowed) == crash_report_fate::keep,
-	             "a run that may not report keeps it for one that may");
-	borrowed.user_allows = false;
-	assert_equal(true, df::decide_crash_report_fate(reporting, borrowed) == crash_report_fate::keep,
-	             "whatever its own setting says");
-	assert_equal(true, df::decide_crash_report_fate(silent, borrowed) == crash_report_fate::remove,
-	             "though a report no run could send is dropped by any");
 }
 
 static void should_send_a_crash_report_once_and_remove_it()
@@ -4190,26 +4125,12 @@ static void should_send_a_crash_report_once_and_remove_it()
 	assert_equal("crash.zip", server.file_name, "as the zip a crash is");
 	assert_equal(std::string(s_app_version), server.version, "naming the release that crashed");
 	assert_equal("1316", server.build, "and its build");
-	assert_equal(!crash_reports_are_removed, platform::exists(report.path), "and the report is gone once it is sent");
+	assert_equal(false, platform::exists(report.path), "and the report is gone once it is sent");
 
 	assert_equal(0_z, df::send_collected_crash_reports(), "a second start of the flow sends nothing");
 	assert_equal(1, server.posts, "to nobody");
-
 	assert_equal(true, server.message.contains("Release: ") && server.message.contains("Id: 0badf00d"),
 	             "the message carries what the run said of itself");
-	assert_equal(true, server.message.contains("Crash: SIGSEGV (SEGV_MAPERR) at 0x0"), "and what the signal was");
-	assert_equal(true, server.message.contains("Thread: thumbnail_decode"), "on which thread");
-	assert_equal(true, server.message.contains("Running: 85 seconds"), "after how long");
-	assert_equal(true, server.message.contains("Build id: 8c7d00112233445566778899aabbccddeeff0011"),
-	             "of which binary, so its symbols can be found");
-	assert_equal(true, server.message.contains("Open file .jpg in decode thumbnail source (faulting thread)"),
-	             "and the type of the file the faulting thread had open, and the stage");
-	assert_equal(true, server.message.contains("Open file .jpg in queue_calc_perceptual_hashes\n"),
-	             "and of the files the others had");
-	assert_equal(true,
-	             !server.message.contains("Test.jpg") &&
-	                 !server.message.contains(std::string(test_files_folder().text())),
-	             "but never a file's name, for the report is uploaded");
 
 	// The log of the crashed run is not there to send once this run has rotated it away, and nothing stands in for it.
 	assert_equal(static_cast<size_t>(1), server.entries.size(), "the zip holds the report alone");
@@ -4217,95 +4138,10 @@ static void should_send_a_crash_report_once_and_remove_it()
 	assert_equal(std::format("Diffractor-{}-1316-{:04}{:02}{:02}-{:02}{:02}{:02}.crash.txt", s_app_version, date.year,
 	                         date.month, date.day, date.hour, date.minute, date.second),
 	             server.entries.empty() ? std::string{} : server.entries.front(),
-	             "named as a crash's minidump is, for the release, build and time that crashed");
+	             "named for Diffractor's release, build and the time that crashed");
 }
 
-static void should_send_the_log_of_the_crashed_run_with_its_report()
-{
-	const auto saved_previous = platform::previous_log_path;
-	const core::scope_exit restore([&] { platform::previous_log_path = saved_previous; });
-
-	const auto report = crash_report_of_a_run(s_app_version);
-	const auto log = test_temps.next_path(".log");
-	write_test_file(log, "the log the restart rotated to diffractor.previous.log");
-	platform::previous_log_path = log;
-	const auto logged = [&](const uint64_t when)
-	{
-		platform::set_file_attributes(log, when);
-		crash_server server;
-		auto copy = report;
-		copy.path = test_temps.next_path(".txt");
-		write_test_file(copy.path, "a report");
-		df::send_crash_reports({copy}, {.run_may_report = true, .user_allows = true, .online = true});
-		return server.entries;
-	};
-
-	const auto during = logged(report.time._i - 3 * core::date_t::intervals_per_second);
-	assert_equal(static_cast<size_t>(2), during.size(), "a log last written while the run lived goes too");
-	assert_equal(true, std::ranges::find(during, "diffractor.log") != during.end(),
-	             "as the log of the crash, which is what the run before the restart's was called");
-
-	assert_equal(static_cast<size_t>(1), logged(report.time._i + 600 * core::date_t::intervals_per_second).size(),
-	             "one that was written after it died is a later run's, and is not sent as its");
-	assert_equal(static_cast<size_t>(1), logged(report.started._i - 600 * core::date_t::intervals_per_second).size(),
-	             "nor is one that was last written before it began");
-}
-
-static void should_drop_keep_and_retry_crash_reports_as_the_run_decides()
-{
-	const df::crash_report_policy ready{.run_may_report = true, .user_allows = true, .online = true};
-
-	// What the server says decides whether it is tried again: not a transfer that failed, nor a server that could not.
-	for (const auto& [status, sent, kept] : std::vector<std::tuple<int, size_t, bool>>{{200, 1, false},
-	                                                                                   {204, 1, false},
-	                                                                                   {0, 0, true},
-	                                                                                   {500, 0, true},
-	                                                                                   {503, 0, true},
-	                                                                                   {400, 0, false},
-	                                                                                   {404, 0, false}})
-	{
-		crash_server server;
-		server.status = status;
-		const auto report = crash_report_of_a_run(s_app_version);
-		assert_equal(sent, df::send_crash_reports({report}, ready), std::format("status {} is sent or not", status));
-		assert_equal(1, server.posts, "the server was asked", std::to_string(status));
-		assert_equal(kept || !crash_reports_are_removed, platform::exists(report.path),
-		             std::format("status {} keeps the report or not", status));
-		platform::delete_file(report.path);
-	}
-
-	auto declined = ready;
-	declined.user_allows = false;
-	auto offline = ready;
-	offline.online = false;
-	auto borrowed = ready;
-	borrowed.run_may_report = false;
-
-	struct how
-	{
-		std::string_view what;
-		df::crash_report_policy policy;
-		bool reports;
-		bool kept;
-	};
-
-	for (const auto& [what, policy, reports, kept] : {how{"the user turned crash reports off", declined, true, false},
-	                                                  how{"the run that crashed reported nothing", ready, false, false},
-	                                                  how{"there is no network", offline, true, true},
-	                                                  how{"this run is not one that reports", borrowed, true, true}})
-	{
-		crash_server server;
-		const auto report = crash_report_of_a_run(s_app_version, reports);
-		assert_equal(static_cast<size_t>(0), df::send_crash_reports({report}, policy), "nothing is sent", what);
-		assert_equal(0, server.posts, "the network is not asked", what);
-		assert_equal(kept || !crash_reports_are_removed, platform::exists(report.path),
-		             "and the report is kept or dropped as it should be", what);
-		platform::delete_file(report.path);
-	}
-}
-
-#ifndef _WIN32
-static void should_read_the_report_a_linux_run_left_and_send_it()
+static void should_read_the_report_a_run_left_and_send_it_with_its_minidump()
 {
 	const no_previous_log no_log;
 	const auto epoch_offset = static_cast<int64_t>(core::date_t::offset_1970 / core::date_t::intervals_per_second);
@@ -4323,8 +4159,12 @@ static void should_read_the_report_a_linux_run_left_and_send_it()
 		"-- backtrace\n./diffractor(+0x1234)[0x55d0c0001234]\n-- end\n",
 		now - 60, now, text.size(), text, work.size(), work, other_work.size(), other_work);
 
+	// The minidump Windows writes beside its report, under the report's name: a minidump is mostly zeros and repeats.
 	const auto path = planted_crash_report_path();
 	write_test_file(path, planted);
+	const auto dump = path.extension(".dmp");
+	write_test_file(dump, "MDMP" + std::string(64 * 1024, '\0'));
+
 	const auto report = platform::read_crash_report(path);
 	assert_equal(true, report.has_value(), "a report libdesktop wrote is read");
 	if (!report) return;
@@ -4332,6 +4172,7 @@ static void should_read_the_report_a_linux_run_left_and_send_it()
 	assert_equal(true, report->complete, "whole");
 	assert_equal(4243, static_cast<int>(report->thread), "it names the thread that faulted");
 	assert_equal(static_cast<size_t>(2), report->work.size(), "and the work in flight");
+	assert_equal(true, report->dump == dump, "and finds the minidump beside it");
 
 	const auto db_path = test_temps.next_path(".jpg");
 	crash_files_db files(db_path, crash_files_db::release_tag(s_app_version));
@@ -4345,9 +4186,42 @@ static void should_read_the_report_a_linux_run_left_and_send_it()
 	assert_equal(1, server.posts, "once");
 	assert_equal(std::string(s_app_version), server.version, "for the release the report names");
 	assert_equal(true, server.message.contains("Crash: SIGSEGV (SEGV_MAPERR) at 0x8"), "and says what happened");
+
+	const auto date = report->time.date();
+	const auto entry = std::format("Diffractor-{}-1316-{:04}{:02}{:02}-{:02}{:02}{:02}", s_app_version, date.year,
+	                               date.month, date.day, date.hour, date.minute, date.second);
+	assert_equal(static_cast<size_t>(2), server.entries.size(), "the zip holds the report and its minidump");
+	const auto sent_dump = std::ranges::find(server.items, entry + ".dmp", &archive_item::filename);
+	assert_equal(true, sent_dump != server.items.end(),
+	             "the minidump named as the report is, for the release, build and time that crashed");
+	assert_equal(true,
+	             sent_dump != server.items.end() && sent_dump->uncompressed_size.to_int64() == 4u + 64u * 1024u &&
+	                 sent_dump->compressed_size < sent_dump->uncompressed_size,
+	             "compressed, as a zip reader reads it");
 	assert_equal(false, platform::exists(path), "and the report is removed, since it is the run's to remove");
+	assert_equal(false, platform::exists(dump), "with its minidump");
 }
-#endif
+
+static void should_deflate_as_zlib_inflates()
+{
+	const std::string text = "a minidump is mostly zeros " + std::string(4096, '\0') + " and repeats";
+	const std::span bytes(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+	const auto deflated = df::deflate_raw(bytes);
+	assert_equal(true, deflated && deflated->size() < text.size(), "the bytes are compressed");
+	if (!deflated) return;
+
+	std::string inflated(text.size(), '\0');
+	auto input = *deflated;
+	z_stream stream{};
+	assert_equal(Z_OK, inflateInit2(&stream, -MAX_WBITS), "as raw deflate");
+	stream.next_in = input.data();
+	stream.avail_in = static_cast<uInt>(input.size());
+	stream.next_out = reinterpret_cast<Bytef*>(inflated.data());
+	stream.avail_out = static_cast<uInt>(inflated.size());
+	assert_equal(Z_STREAM_END, inflate(&stream, Z_FINISH), "which zlib reads to its end");
+	inflateEnd(&stream);
+	assert_equal(true, stream.total_out == text.size() && inflated == text, "as the bytes they were");
+}
 #endif
 
 static duplicate_report_test_photo duplicate_report_photo(const std::string_view name, const uint64_t created_key,
@@ -5716,14 +5590,16 @@ static void should_write_metadata_and_dates_in_a_batch()
 		setting.caption = saved_caption;
 	});
 	const std::string caption = "A walk by the sea";
-	setting.set_caption = true;
-	setting.caption = caption;
 
 	detached_test_host metadata_host;
 
 	const auto metadata = std::make_unique<batch_tool_view>(f.state, metadata_host);
 	metadata->mode(batch_tool_mode::metadata);
 	metadata->activate({100, 100});
+	// The editor opens holding what the photo holds, so the caption is typed once it is open, which ticks it.
+	setting.caption = caption;
+	setting.set_caption = true;
+	metadata->refresh();
 	assert_equal(true, metadata->can_run(), "a caption can be written");
 	metadata->run();
 	assert_equal(caption, extract_properties(photo)->description, "the caption is written");
@@ -5742,6 +5618,84 @@ static void should_write_metadata_and_dates_in_a_batch()
 	assert_equal(true, extract_properties(photo)->created() == moved_to, "the date is moved");
 	assert_equal(std::string(tt.command_adjust_date.sv()), f.state.session_changes().front().what, "as another change");
 	assert_equal(true, f.state.session_changes().front().paths == std::vector{photo}, "of the photo");
+}
+
+// docs/design.md#metadata-editing-and-files: Edit metadata opens each field holding what the selected items hold - a
+// single item's own - and empty where they differ, saying so, with no field ticked; a field is ticked, to be written,
+// while it holds something other than what it opened with, keeps what was typed as the selection changes, and one run
+// as it opened leaves the file as it was (#275).
+static void should_open_edit_metadata_with_what_the_selection_holds()
+{
+	const auto root = test_temps.next_folder("batch-metadata-seed");
+	const auto first = root.combine_file("first.jpg");
+	const auto second = root.combine_file("second.jpg");
+
+	{
+		files ff;
+		metadata_edits edits;
+		edits.comment = "Seen in 2022";
+		edits.title = "Interstellar";
+		platform::copy_file(core::file_path(test_files_folder(), "Test.jpg"), first, false, false);
+		ff.update(first, edits, {}, file_encode_params{}, false, {});
+		edits.title = "Gravity";
+		platform::copy_file(core::file_path(test_files_folder(), "Test.jpg"), second, false, false);
+		ff.update(second, edits, {}, file_encode_params{}, false, {});
+	}
+
+	browsing_fixture f(root);
+	f.state.item_index.scan_items(f.state.search_items(), false, false, false, false, test_token);
+	f.state.update_item_groups();
+	f.state.select(f.view, "first.jpg", false);
+	f.state.update_selection();
+
+	const auto saved_set_title = setting.set_title;
+	const core::scope_exit restore([saved_set_title] { setting.set_title = saved_set_title; });
+	// Ticked when the editor last closed, which no longer puts Title in the next run.
+	setting.set_title = true;
+
+	detached_test_host host;
+	const auto editor = std::make_unique<batch_tool_view>(f.state, host);
+	editor->mode(batch_tool_mode::metadata);
+	editor->activate({100, 100});
+
+	auto shown = editor->metadata_fields_for_tests();
+	assert_equal("Interstellar"s, shown.title, "a single item's title opens in Title");
+	assert_equal("Seen in 2022"s, shown.comment, "and its comment in Comment");
+	assert_equal(false, shown.title_mixed, "as the selection's own");
+	assert_equal(false, setting.set_title, "with no field ticked");
+
+	f.state.select(f.view, "second.jpg", true);
+	f.state.update_selection();
+	editor->refresh();
+	shown = editor->metadata_fields_for_tests();
+	assert_equal(std::string{}, shown.title, "two titles leave Title empty");
+	assert_equal(true, shown.title_mixed, "saying the selected items differ");
+	assert_equal("Seen in 2022"s, shown.comment, "while a comment both hold stays");
+
+	editor->type_title_for_tests("Space films");
+	assert_equal(true, setting.set_title, "typing into Title ticks it");
+	editor->type_title_for_tests("");
+	assert_equal(false, setting.set_title,
+	             "and typing back what it opened with clears it, leaving each title as it is");
+
+	editor->type_title_for_tests("Space films");
+	f.state.select(f.view, "second.jpg", true);
+	f.state.update_selection();
+	editor->refresh();
+	assert_equal("Space films"s, editor->metadata_fields_for_tests().title,
+	             "a title typed in stays as the selection changes");
+	assert_equal(true, setting.set_title, "ticked");
+
+	editor->deactivate();
+	editor->activate({100, 100});
+	assert_equal("Interstellar"s, editor->metadata_fields_for_tests().title, "opening again fills Title afresh");
+	assert_equal(false, setting.set_title, "unticked");
+
+	setting.set_title = true;
+	editor->refresh();
+	assert_equal(true, editor->can_run(), "Title can be run as it opened");
+	editor->run();
+	assert_equal("Interstellar"s, std::string(extract_properties(first)->title.sv()), "and leaves the title as it was");
 }
 
 static void should_refuse_convert_destination_claimed_during_staged_publication()
@@ -6300,6 +6254,50 @@ static void should_keep_what_a_superseded_open_asked_for()
 
 	assert_equal(1_z, s.selected_count(), "the refresh selects what the superseded open named");
 	assert_equal(true, s.selected_items().items().front()->path() == landing, "which is the item it named");
+}
+
+// Issue #265 - Back to a listing whose selected item has gone since - deleted, or gone from the results with its last
+// copy - lands on what followed it, as deleting does, rather than at the top.
+static void should_land_back_on_what_followed_a_selection_that_has_gone()
+{
+	const auto root = test_temps.next_folder("back-after-delete");
+	const auto elsewhere = test_temps.next_folder("back-elsewhere");
+	for (const auto& name : {"a.jpg"s, "b.jpg"s, "c.jpg"s, "d.jpg"s})
+		platform::copy_file(core::file_path(test_files_folder(), "Test.jpg"), root.combine_file(name), false, false);
+	platform::copy_file(core::file_path(test_files_folder(), "Test.jpg"), elsewhere.combine_file("e.jpg"), false,
+	                    false);
+
+	null_state_strategy ss;
+	deferred_async_strategy as;
+	view_host_base* const view = nullptr;
+	location_cache locations;
+	index_state index(as, locations);
+	view_state s(ss, as, index, make_test_player());
+	s.view_mode(view_type::items);
+
+	s.open(view, df::search_t().add_selector(root), {});
+	drain_query_work(as);
+	assert_equal(true, s.select(view, "b.jpg", false), "the second item is selected");
+	s.update_selection();
+
+	s.open(view, df::search_t().add_selector(elsewhere), {});
+	drain_query_work(as);
+	assert_equal(true, platform::delete_items({root.combine_file("b.jpg")}, {}, false).success(),
+	             "and deleted from another listing");
+
+	s.browse_back(view);
+	drain_query_work(as);
+	assert_equal(false, s.find_displayed_item_by_name("b.jpg") != nullptr, "Back lists the folder without it");
+	assert_equal(1_z, s.selected_count(), "and lands on one item");
+	assert_equal(true, s.selected_items().items().front()->path() == root.combine_file("c.jpg"),
+	             "the one that followed it");
+
+	s.browse_forward(view);
+	drain_query_work(as);
+	s.browse_back(view);
+	drain_query_work(as);
+	assert_equal(true, s.selected_items().items().front()->path() == root.combine_file("c.jpg"),
+	             "and Back again keeps what it landed on");
 }
 
 // design.md: "Only photos, video, and audio take part, so a folder, document, or archive is stepped
@@ -7892,6 +7890,19 @@ static void should_save_only_what_the_options_view_edits()
 	assert_equal("newer", current.available_version, "nor what the app learnt while the page was open");
 	assert_equal("newer", current.copyright_notice, "nor what a metadata task remembers");
 }
+
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
+// An update fetches the installer for the Windows it runs on, each build having one of its own that installs on its own
+// Windows alone: ARM64 Windows, which runs the 64-bit build, takes the 64-bit one.
+static void should_fetch_the_installer_for_the_windows_it_runs_on()
+{
+	assert_equal_strict("diffractor-setup.exe"sv, update_installer_name(platform::machine_arch::x64), "64-bit Windows");
+	assert_equal_strict("diffractor-setup.exe"sv, update_installer_name(platform::machine_arch::arm64),
+	                    "ARM64 Windows");
+	assert_equal_strict("diffractor-setup-x86.exe"sv, update_installer_name(platform::machine_arch::x86),
+	                    "32-bit Windows");
+}
+#endif
 
 // Options keeps how far , and . jump, in range, and the screen Show on another screen uses - by its id, with the name
 // it had when chosen - and whether a line there names the picture.
@@ -10441,6 +10452,8 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	          should_not_convert_over_a_destination_changed_since_review);
 	tests.add("Should convert to AVIF with its settings"s, should_convert_to_avif_with_its_settings);
 	tests.add("Should write metadata and dates in a batch"s, should_write_metadata_and_dates_in_a_batch);
+	tests.add("Issue #275: Should open Edit metadata with what the selection holds"s,
+	          should_open_edit_metadata_with_what_the_selection_holds);
 	tests.add("Should refuse Convert destination claimed during staged publication"s,
 	          should_refuse_convert_destination_claimed_during_staged_publication);
 	tests.add("Should refuse Convert replacement changed during staged publication"s,
@@ -10580,8 +10593,6 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should only seed favorite tags on first run"s, should_only_seed_favorite_tags_on_first_run);
 
 	tests.add("Should start safe only after repeated failures"s, should_start_safe_only_after_repeated_failures);
-	tests.add("Should select only the description for Edit description"s,
-	          should_select_only_the_description_for_edit_description);
 	tests.add("Should stop the thumbnail size at either end unless cycling"s, []
 	{
 		settings_t s;
@@ -10650,6 +10661,10 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should save only what the options view edits"s, should_save_only_what_the_options_view_edits);
 	tests.add("Should save the jump and the other screen Options edits"s,
 	          should_save_the_jump_and_the_other_screen_options_edits);
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
+	tests.add("Should fetch the installer for the Windows it runs on"s,
+	          should_fetch_the_installer_for_the_windows_it_runs_on);
+#endif
 	tests.add("Should name the screens Options offers"s, should_name_the_screens_options_offers);
 	// Issue #267 - closing another window must not undo the current launch-routing preference.
 	tests.add("Should preserve newer window reuse preferences"s, should_preserve_newer_window_reuse_preferences);
@@ -10730,6 +10745,8 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	// Issue #265 - deleting a copy jumped the listing to the top, and could leave the deleted file listed until F5
 	tests.add("Should remove deleted items in place"s, should_remove_deleted_items_in_place);
 	tests.add("Should keep what a superseded open asked for"s, should_keep_what_a_superseded_open_asked_for);
+	tests.add("Issue #265: Should land Back on what followed a selection that has gone"s,
+	          should_land_back_on_what_followed_a_selection_that_has_gone);
 	tests.add("Should offer a slideshow only when something can play"s,
 	          should_offer_a_slideshow_only_when_something_can_play);
 	tests.add("Should move between sibling folders"s, should_move_between_sibling_folders);
@@ -10755,22 +10772,16 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should keep collection folders across a restart"s, should_keep_collection_folders_across_a_restart);
 	tests.add("Should record crashes"s, should_record_crashes);
 #ifndef WINSTORE
-	// A run that was ended by a fatal signal (Linux) leaves a report, which the next start deals with.
+	// A run that crashed leaves a report, which the next start deals with.
 	tests.add("Should record the files a crash report names"s, should_record_the_files_a_crash_report_names);
 	tests.add("Should record the crash files of this release line only"s,
 	          should_record_the_crash_files_of_this_release_line_only);
 	tests.add("Should say what a crash report may tell of the run"s,
 	          should_say_what_a_crash_report_may_tell_of_the_run);
-	tests.add("Should decide what becomes of a crash report"s, should_decide_what_becomes_of_a_crash_report);
 	tests.add("Should send a crash report once and remove it"s, should_send_a_crash_report_once_and_remove_it);
-	tests.add("Should send the log of the crashed run with its report"s,
-	          should_send_the_log_of_the_crashed_run_with_its_report);
-	tests.add("Should drop, keep and retry crash reports as the run decides"s,
-	          should_drop_keep_and_retry_crash_reports_as_the_run_decides);
-#ifndef _WIN32
-	tests.add("Should read the report a Linux run left and send it"s,
-	          should_read_the_report_a_linux_run_left_and_send_it);
-#endif
+	tests.add("Should read the report a run left and send it with its minidump"s,
+	          should_read_the_report_a_run_left_and_send_it_with_its_minidump);
+	tests.add("Should deflate as zlib inflates"s, should_deflate_as_zlib_inflates);
 #endif
 	// APP-013 - bucket size is not an unset global photo index.
 	tests.add("Should anchor duplicate report sets"s, should_anchor_duplicate_report_sets);

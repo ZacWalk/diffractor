@@ -17,6 +17,9 @@ class view_state;
 
 #ifndef DIFFRACTOR_PACKAGE_UPDATES
 void show_update_dialog(view_state& s, ui::frame& parent);
+// The installer an update fetches from diffractor.com: the 32-bit build's on 32-bit Windows, the 64-bit build's on any
+// other. Each installs on its own Windows alone (installer/diff.nsi), and tools/diffractor.ps1 publishes both.
+std::string_view update_installer_name(platform::machine_arch machine);
 #endif
 // The keys of the commands that have them, each under its group.
 void show_keyboard_reference(view_state& s, ui::frame& parent, const commands_map& commands,

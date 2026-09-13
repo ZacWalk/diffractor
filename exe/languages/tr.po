@@ -3226,10 +3226,8 @@ msgid_plural "{count} items here have copies in other folders"
 msgstr[0] "Buradaki {count} öğenin başka klasörlerde kopyaları var"
 msgstr[1] "Buradaki {count} öğenin başka klasörlerde kopyaları var"
 
-msgid "Show all {count}"
-msgid_plural "Show all {count}"
-msgstr[0] "{count} öğeyi göster"
-msgstr[1] "{count} öğenin tümünü göster"
+msgid "Show all"
+msgstr "Tümünü göster"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3386,8 +3384,8 @@ msgstr "E-posta taslağı iptal edildi."
 msgid "Maximum dimension must be at least 1 pixel."
 msgstr "En büyük boyut en az 1 piksel olmalıdır."
 
-msgid "Select at least one metadata field to update. Checked empty fields clear existing values; unchecked fields are unchanged."
-msgstr "Güncellenecek en az bir meta veri alanı seçin. İşaretli boş alanlar mevcut değerleri siler; işaretlenmemiş alanlar değişmeden kalır."
+msgid "A field you change is ticked and written to every selected item; untick it to leave it as it is. A field the items differ on stays empty until you type in it, and clearing a field removes its value."
+msgstr "Değiştirdiğiniz alan işaretlenir ve seçili her öğeye yazılır; olduğu gibi bırakmak için işareti kaldırın. Öğelerin farklı olduğu bir alan siz yazana kadar boş kalır ve bir alanı temizlemek değerini kaldırır."
 
 msgid "{first-name} was canceled."
 msgid_plural "{count} items were canceled."
@@ -3511,8 +3509,8 @@ msgstr "Bir hedef klasör seçin."
 msgid "Enter a maximum dimension in pixels."
 msgstr "Piksel cinsinden en büyük boyutu girin."
 
-msgid "Check one or more fields to change."
-msgstr "Değiştirilecek bir veya daha fazla alan işaretleyin."
+msgid "Change a field to update it."
+msgstr "Güncellemek için bir alanı değiştirin."
 
 msgid "Select items before using this tool"
 msgstr "Bu aracı kullanmadan önce öğe seçin"
@@ -3667,8 +3665,8 @@ msgstr "Kapalı: pencereden küçük fotoğraflar ve videolar gerçek boyutunda 
 msgid "Convert the selected photos to another format and optionally limit their size. The originals are kept and new files are written to the destination folder."
 msgstr "Seçili fotoğrafları başka bir biçime dönüştürür ve isteğe bağlı olarak boyutlarını sınırlar. Orijinaller korunur ve yeni dosyalar hedef klasöre yazılır."
 
-msgid "Write the same metadata values to every selected item. Only the fields you check are changed; image and video data is untouched."
-msgstr "Seçili her öğeye aynı meta veri değerlerini yazar. Yalnızca işaretlediğiniz alanlar değişir; görüntü ve video verileri olduğu gibi kalır."
+msgid "Change what the selected items hold. Each field shows their current value, only the fields you change are written, and image and video data is untouched."
+msgstr "Seçili öğelerin içeriğini değiştirin. Her alan geçerli değerini gösterir, yalnızca değiştirdiğiniz alanlar yazılır ve görüntü ve video verileri olduğu gibi kalır."
 
 msgid "Shift the dates of the selected items so the earliest item starts at a new date and time. Only metadata is changed; image and video data is untouched."
 msgstr "Seçili öğelerin tarihlerini, en eski öğe yeni bir tarih ve saatte başlayacak şekilde kaydırır. Yalnızca meta veriler değişir; görüntü ve video verileri olduğu gibi kalır."
@@ -4983,3 +4981,30 @@ msgstr "Hedef veya kaynak salt okunur bir medyada bulunuyor."
 
 msgid "cmd"
 msgstr "Cmd"
+
+msgid "Columns"
+msgstr "Sütunlar"
+
+msgid "The selected items differ"
+msgstr "Seçili öğeler farklı"
+
+msgid "Diffractor is still comparing your collection. Copies appear here as they are found."
+msgstr "Diffractor koleksiyonunuzu hâlâ karşılaştırıyor. Kopyalar bulundukça burada görünür."
+
+msgid "Windows title"
+msgstr "Windows başlığı"
+
+msgid "Windows subject"
+msgstr "Windows konusu"
+
+msgid "Windows comment"
+msgstr "Windows yorumu"
+
+msgid "Open link"
+msgstr "Bağlantıyı aç"
+
+msgid "Copy link address"
+msgstr "Bağlantı adresini kopyala"
+
+msgid "Copy title"
+msgstr "Başlığı kopyala"

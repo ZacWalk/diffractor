@@ -122,7 +122,10 @@ and ICC profiles are parsed with the image and invalidated when their source cha
 An edit starts from the file's existing packet and writes only the fields it sets - into the packet and
 wherever else the format keeps them ([Containers](#containers)) - so tags Diffractor does not display
 are never rewritten, and a native field the edit does not set is left as it is. IPTC is created only
-when a field it holds is written, and is written as UTF-8. libfiles'
+when a field it holds is written, and is written as UTF-8. A photo's title, description and comment are
+written to Windows' XPTitle, XPSubject and XPComment as well, and a comment to a UserComment the EXIF
+already holds, as Explorer and other programs read those before the packet
+([Windows' own tags](#windows-own-tags)). libfiles'
 [How it writes](https://github.com/ZacWalk/libfiles/blob/main/docs/design.md#how-it-writes) gives each
 format's fields and where they go. A tag edit on a packet without `dc:subject` starts from the tags the
 item shows, legacy keywords included. A coordinate taken out - as undoing a place written takes it out -
@@ -132,6 +135,20 @@ without a sidecar, the packet its scan finds - and fills what the packet lacks f
 since the new format may have no place for the source's IPTC.
 A packet libfiles rejects whole, or one in which it cannot read or make what the edit touches, is never
 written ([File I/O](file-io.md#failure-and-recovery)).
+
+## Windows' Own Tags
+
+Explorer shows a JPEG's or TIFF's Title, Subject and Comments from Windows' own EXIF tags before the
+packet: the title from XPTitle, the subject from XPSubject, else ImageDescription, and the comments from
+XPComment, else UserComment. Diffractor's description is Explorer's subject. An edit in Diffractor writes
+every copy, so the two agree after it. An edit in Explorer writes its own tags - a title to the packet's
+title and description too, over what they held - so after one a comment or subject can differ from the
+packet's. Where Windows' title, subject or comment differs from the item's own, the item's description
+section lists it after the item's fields as Windows title, Windows subject or Windows comment, until an edit
+writes them alike again; ticking a field in Edit metadata writes it as it stands, so the item's own text can
+be written over Windows' without retyping it. The photo on show is read again whenever its file changes, by
+an edit here or one in Explorer, so what the section lists is what the file holds. The EXIF block of the
+verbose metadata shows each tag as stored.
 
 ## Audio And Video Metadata
 
@@ -261,9 +278,11 @@ instead ([design](design.md#navigation-and-search)).
   audio or video file as libfiles' media scan reads it, in Diffractor's own terms; and
   `file_scan_result::parse_metadata_ffmpeg_kv`: the tags FFmpeg reads of a file libfiles cannot describe
   whole, which [av_format.cpp](../src/av_format.cpp) describes.
-- [model_property.cpp](../src/model_property.cpp): shared property identity and formatting, and
+- [model_property.cpp](../src/model_property.cpp): shared property identity and formatting,
   `prop::item_metadata::read_colour`, a picture's colour profile and HDR, from the profile name
-  [files.cpp](../src/files.cpp)'s `icc_profile_of` reads and the coded colour description.
+  [files.cpp](../src/files.cpp)'s `icc_profile_of` reads and the coded colour description, and
+  `prop::windows_differences`, Windows' own texts that differ from the item's, which
+  `file_scan_result::to_info` reads with the rest of what the panel shows.
 - [files.cpp](../src/files.cpp)'s `files::scan_c64_media`: a Commodore image's listing as its properties.
 - [model_index.cpp](../src/model_index.cpp): films, episodes and shows read from file and folder names
   (`scan_info_from_title`, `derive_name_values`), and what each collection folder holds

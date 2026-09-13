@@ -3224,10 +3224,8 @@ msgid_plural "{count} items here have copies in other folders"
 msgstr[0] "此处有 {count} 个项目在其他文件夹中有副本"
 msgstr[1] "此处有 {count} 个项目在其他文件夹中有副本"
 
-msgid "Show all {count}"
-msgid_plural "Show all {count}"
-msgstr[0] "显示 {count} 个"
-msgstr[1] "显示全部 {count} 个"
+msgid "Show all"
+msgstr "显示全部"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3384,8 +3382,8 @@ msgstr "已取消电子邮件草稿。"
 msgid "Maximum dimension must be at least 1 pixel."
 msgstr "最大尺寸必须至少为 1 像素。"
 
-msgid "Select at least one metadata field to update. Checked empty fields clear existing values; unchecked fields are unchanged."
-msgstr "请至少选择一个要更新的元数据字段。选中的空字段会清除现有值；未选中的字段保持不变。"
+msgid "A field you change is ticked and written to every selected item; untick it to leave it as it is. A field the items differ on stays empty until you type in it, and clearing a field removes its value."
+msgstr "您更改的字段会被勾选并写入每个选定项目；取消勾选可保持原样。各项目值不同的字段在您输入之前保持为空，清空字段会删除其值。"
 
 msgid "{first-name} was canceled."
 msgid_plural "{count} items were canceled."
@@ -3509,8 +3507,8 @@ msgstr "请选择目标文件夹。"
 msgid "Enter a maximum dimension in pixels."
 msgstr "请输入以像素为单位的最大尺寸。"
 
-msgid "Check one or more fields to change."
-msgstr "请勾选一个或多个要更改的字段。"
+msgid "Change a field to update it."
+msgstr "更改字段以进行更新。"
 
 msgid "Select items before using this tool"
 msgstr "使用此工具前请先选择项目"
@@ -3665,8 +3663,8 @@ msgstr "关闭：小于窗口的照片和视频按实际大小显示。开启：
 msgid "Convert the selected photos to another format and optionally limit their size. The originals are kept and new files are written to the destination folder."
 msgstr "将所选照片转换为其他格式，并可选择限制其尺寸。原始文件将保留，新文件将写入目标文件夹。"
 
-msgid "Write the same metadata values to every selected item. Only the fields you check are changed; image and video data is untouched."
-msgstr "将相同的元数据值写入每个选定项目。仅更改勾选的字段，图像和视频数据保持不变。"
+msgid "Change what the selected items hold. Each field shows their current value, only the fields you change are written, and image and video data is untouched."
+msgstr "更改所选项目的内容。每个字段都显示其当前值，只写入您更改的字段，图像和视频数据保持不变。"
 
 msgid "Shift the dates of the selected items so the earliest item starts at a new date and time. Only metadata is changed; image and video data is untouched."
 msgstr "移动选定项目的日期，使最早的项目从新的日期和时间开始。仅更改元数据，图像和视频数据保持不变。"
@@ -4981,3 +4979,30 @@ msgstr "目标或源位于只读介质上。"
 
 msgid "cmd"
 msgstr "Cmd"
+
+msgid "Columns"
+msgstr "列"
+
+msgid "The selected items differ"
+msgstr "所选项目各不相同"
+
+msgid "Diffractor is still comparing your collection. Copies appear here as they are found."
+msgstr "Diffractor 仍在比较您的集合。找到副本后会显示在这里。"
+
+msgid "Windows title"
+msgstr "Windows 标题"
+
+msgid "Windows subject"
+msgstr "Windows 主题"
+
+msgid "Windows comment"
+msgstr "Windows 评论"
+
+msgid "Open link"
+msgstr "打开链接"
+
+msgid "Copy link address"
+msgstr "复制链接地址"
+
+msgid "Copy title"
+msgstr "复制标题"

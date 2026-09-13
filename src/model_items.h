@@ -213,6 +213,11 @@ namespace df
 
 	constexpr int detail_column_count = static_cast<int>(detail_column::modified) + 1;
 
+	// docs/design.md#application-structure: whether every details list hides a column, as its headings' menu hides
+	// and shows it. The name and the icon cannot be hidden.
+	bool is_detail_column_hidden(detail_column c);
+	void hide_detail_column(detail_column c, bool hidden);
+
 	// What the user has made of one detail group's headings for the session: the column its rows are sorted by,
 	// none for the order the toolbar chooses, and the widths dragged, in logical units, zero where a column fits
 	// what it holds.
@@ -2396,6 +2401,9 @@ namespace df
 		// The divider after a heading, between it and the next one drawn, as a drag on it resizes a column: the one
 		// on the far side of it from the name, which takes up or gives the room.
 		std::vector<std::pair<detail_column, recti>> heading_dividers() const;
+		// The menu the headings open: each column the group has values for, ticked where it is shown, which choosing
+		// hides or shows in every details list.
+		std::vector<ui::command_ptr> column_commands() const;
 
 		void items(item_elements items)
 		{

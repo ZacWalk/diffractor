@@ -41,8 +41,31 @@ its bubble can report related files and collection presence without adding those
 Tags are bounded to six visible values plus a remainder count.
 
 Description, synopsis, and comment form one descriptive section. A single value is shown directly; several use
-labeled rows, suppress repeated text, and share open, copy, and edit actions. Comparison keeps the fields separate
-so differences remain aligned.
+labeled rows, suppress repeated text, and share open, copy, and edit actions. A photo's title, subject or comment
+that Windows' Explorer shows otherwise follows as a row of its own - Windows title, Windows subject, Windows
+comment - until an edit writes them alike ([Metadata](metadata.md#windows-own-tags)). Comparison keeps the fields
+separate so differences remain aligned.
+
+## Text to Read
+
+The descriptive fields and the prose of metadata rows are read rather than edited, so they are selected and copied
+as text is. A drag selects, a double click selects a word, and Shift extends the selection; the panel's texts share
+one selection, so selecting in one clears the others. A press on a text gives it the keyboard - Copy then copies
+what is selected, Select all selects the whole text, and Cut does nothing - until a press lands anywhere else, which
+leaves the selection shown, dimmed. Escape clears it while the text has the keyboard. The selection outlasts the
+panel being rebuilt as the item's details load.
+
+Web and mail addresses in them - http, https and mailto - are links: a click opens one, a drag that starts on one
+selects, and the keyboard reaches each, Enter opening it. A right-click on an address offers Open link and Copy link
+address, and on the text Select all, above the pane's menu; Shift+F10 opens that menu on the text holding the
+selection. A right-click anywhere else - on the picture, say - is about what it lands on, so it takes the keyboard
+from the text first and Copy copies that again. The link and copy buttons beside the description stay. A screen
+reader reads each text and reaches its links.
+
+The title stays the way to what is related: a click on it runs that search, but on an address in it opens the
+address, and a right-click on it offers Copy title, and the address opened or copied. A title cut short to fit
+draws no links; its menu still opens them. An agent reads the text and lists each link, which needs the launch tier
+([MCP](mcp.md)).
 
 ## Grading Controls
 
@@ -186,6 +209,10 @@ must not change the chosen form or command target.
   listing and the cartridge; `audio_control` and `images_control2` in
   [ui_controls.h](../src/ui_controls.h): the visualizer and the collage.
 - [model_property.cpp](../src/model_property.cpp): descriptive-field ordering and de-duplication.
+- libdesktop's [ui/selectable_text.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/ui/selectable_text.h):
+  text to read, its selection and its links; `display_state_t::_texts` holds the one selection the panel's texts
+  share, `title_link_element` in [model.cpp](../src/model.cpp) the title's addresses, and `items_view::context_menu`
+  in [view_items.cpp](../src/view_items.cpp) what a right-click on them offers.
 - libdesktop's [ui/elements.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/ui/elements.h)
   and [flex.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/ui/flex.cpp): the element
   tree the panel is built from and its responsive layout; [ui_controls.h](../src/ui_controls.h): the

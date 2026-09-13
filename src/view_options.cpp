@@ -82,6 +82,7 @@ namespace
 			if (core::icmp(path.extension(), ".po") == 0) result.emplace_back(path.file_name_without_extension());
 		}
 
+		std::ranges::sort(result.begin() + 1, result.end());
 		return result;
 	}
 

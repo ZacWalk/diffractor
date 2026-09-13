@@ -4551,6 +4551,17 @@ av_media_info file_scan_result::to_info() const
 		result.metadata.emplace_back(metadata_standard::exif, std::move(kv), metadata.exif.size(), parsed);
 	}
 
+	// Explorer reads Windows' own tags first, then the EXIF ones they stand in for, from the block to_props reads.
+	auto exif = tiff_metadata;
+	if (!exif && !metadata.exif.empty()) exif = libfiles::read_exif(metadata.exif);
+
+	if (exif)
+	{
+		result.windows.title = exif->title;
+		result.windows.comment = exif->windows_comment.empty() ? exif->comment : exif->windows_comment;
+		result.windows.subject = exif->windows_subject.empty() ? exif->description : exif->windows_subject;
+	}
+
 	if (!metadata.iptc.empty())
 	{
 		auto kv = metadata_iptc::to_info(metadata.iptc);

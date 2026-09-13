@@ -476,6 +476,9 @@ public:
 		df::search_t search;
 		core::paths selected;
 		view_type view = view_type::items;
+		// docs/design.md#navigation-and-search: the items after the selection, nearest first, then those before it, as
+		// the listing showed them: where Back lands when what was selected has gone from the listing since.
+		std::vector<core::file_path> around;
 
 		bool is_view() const { return view != view_type::items; }
 	};
@@ -564,11 +567,12 @@ public:
 		return true;
 	}
 
-	void commit_history_pos(const int n, core::paths selected)
+	void commit_history_pos(const int n, core::paths selected, std::vector<core::file_path> around = {})
 	{
 		const auto i = _pos + n;
 		core::assert_true(i >= 0 && i < static_cast<int>(_history.size()));
 		_history[_pos].selected = std::move(selected);
+		_history[_pos].around = std::move(around);
 		_pos = i;
 	}
 
@@ -581,15 +585,16 @@ public:
 		}
 	}
 
-	void history_add(const df::search_t& link, core::paths selected)
+	void history_add(const df::search_t& link, core::paths selected, std::vector<core::file_path> around = {})
 	{
-		push({link, {}, view_type::items}, std::move(selected));
+		push({link, {}, view_type::items}, std::move(selected), std::move(around));
 	}
 
 	// A view a search is opened from, opened over the current entry: it is no new entry where it is the current one.
-	void history_add_view(const view_type v, core::paths selected, df::search_t scope = {})
+	void history_add_view(const view_type v, core::paths selected, df::search_t scope = {},
+	                      std::vector<core::file_path> around = {})
 	{
-		push({std::move(scope), {}, v}, std::move(selected));
+		push({std::move(scope), {}, v}, std::move(selected), std::move(around));
 	}
 
 	// What the current entry shows: Items' listing, or a view over it.
@@ -601,7 +606,7 @@ public:
 	// The current entry is a view's, and Items shows again with `search`, as a view's Close or a search the view
 	// opens without changing what Items lists leaves it: the entry for that listing beside the view's becomes the
 	// current one - the one after it, where Back came into the view from it, else the one before - or is added.
-	void return_to_items(const df::search_t& search, core::paths selected)
+	void return_to_items(const df::search_t& search, core::paths selected, std::vector<core::file_path> around = {})
 	{
 		if (current_view() == view_type::items) return;
 
@@ -616,11 +621,11 @@ public:
 			}
 		}
 
-		history_add(search, std::move(selected));
+		history_add(search, std::move(selected), std::move(around));
 	}
 
 private:
-	void push(history_entry entry, core::paths selected)
+	void push(history_entry entry, core::paths selected, std::vector<core::file_path> around)
 	{
 		if (_pos != -1)
 		{
@@ -630,7 +635,11 @@ private:
 				return;
 			}
 
-			if (!current.is_view()) _history[_pos].selected = std::move(selected);
+			if (!current.is_view())
+			{
+				_history[_pos].selected = std::move(selected);
+				_history[_pos].around = std::move(around);
+			}
 			_history.resize(_pos + 1);
 		}
 
@@ -1333,9 +1342,25 @@ private:
 		df::search_t search;
 		int direction = 0;
 		core::paths selected;
+		std::vector<core::file_path> around;
 	};
 
 	std::optional<pending_history_move_t> _pending_history_move;
+
+	// A step Back or Forward to a listing: where it lands if nothing the entry had selected is listed once its search
+	// completes - the entry's selection deleted, or gone from the results with its last copy.
+	struct history_landing_t
+	{
+		df::search_t search;
+		std::vector<core::file_path> around;
+	};
+
+	std::optional<history_landing_t> _history_landing;
+
+	// docs/design.md#navigation-and-search: the items the cursor would settle on were the selection to go - those after
+	// it, nearest first, then those before it - which a history entry keeps beside the selection.
+	std::vector<core::file_path> selection_surroundings() const;
+	void land_after_history(view_host_base* view, const df::search_t& search);
 
 	view_state(const view_state& other) = delete;
 	const view_state& operator=(const view_state& other) = delete;

@@ -1,10 +1,11 @@
-"""Headless checks for the HTML logo translation and shared Store/desktop artwork."""
+"""Headless checks for the HTML logo translation and shared Store, desktop and installer artwork."""
 
+import struct
 import sys
 import unittest
 
 sys.dont_write_bytecode = True
-from generate_icon import draw
+from generate_icon import HEADER_PATH, ROOT, WELCOME_PATH, draw, installer_header, installer_welcome
 from generate_store_assets import DiffractorLogoGenerator
 from iconlib import Canvas
 
@@ -74,6 +75,21 @@ class LogoTests(unittest.TestCase):
         for row in range(60):
             offset = (row * 120 + 30) * 4
             self.assertEqual(logo[row * 60 * 4:(row + 1) * 60 * 4], pixels[offset:offset + 60 * 4])
+
+    def test_installer_shows_the_current_pictures(self) -> None:
+        for path, make, size in ((HEADER_PATH, installer_header, (150, 57)),
+                                 (WELCOME_PATH, installer_welcome, (164, 314))):
+            data = path.read_bytes()
+            with self.subTest(picture=path.name):
+                self.assertEqual(make(), data, "run python tools\\generate_icon.py")
+                # The sizes NSIS's Modern UI lays its pages out for, in a bitmap every Windows reads.
+                self.assertEqual(size, struct.unpack_from("<ii", data, 18))
+                self.assertEqual(24, struct.unpack_from("<H", data, 28)[0])
+        script = (ROOT / "installer/diff.nsi").read_text(encoding="utf-8")
+        for define in ('MUI_HEADERIMAGE_BITMAP "installer-header.bmp"',
+                       'MUI_WELCOMEFINISHPAGE_BITMAP "installer-welcome.bmp"',
+                       'MUI_UNWELCOMEFINISHPAGE_BITMAP "installer-welcome.bmp"'):
+            self.assertIn(define, script)
 
 
 if __name__ == "__main__":

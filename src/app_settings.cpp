@@ -114,6 +114,7 @@ static constexpr auto s_other_screen = "other_screen";
 static constexpr auto s_other_screen_name = "other_screen_name";
 static constexpr auto s_other_screen_captions = "other_screen_captions";
 static constexpr auto g_detail_items = "detail_items";
+static constexpr auto s_hidden_detail_columns = "hidden_detail_columns";
 static constexpr auto s_large_font = "large_font";
 static constexpr auto s_use_gpu = "use_gpu";
 static constexpr auto s_use_d3d11_va = "use_d3d11va";
@@ -282,17 +283,6 @@ int settings_t::item_scale_slider_position() const
 {
 	return item_scale_position < 0 ? item_scale_snap_position(item_scale)
 	                               : std::clamp(item_scale_position, 0, item_scale_position_max);
-}
-
-void settings_t::select_only_description()
-{
-	set_title = set_comment = set_synopsis = set_rating = set_year = false;
-	set_original = set_created = false;
-	set_episode = set_season = set_track = set_disk = false;
-	set_artist = set_album = set_album_artist = set_genre = set_tv_show = false;
-	set_copyright_notice = set_copyright_creator = set_copyright_source = set_copyright_credit = set_copyright_url =
-		false;
-	set_caption = true;
 }
 
 int settings_t::item_scale_dimension() const
@@ -576,6 +566,7 @@ void settings_t::reset_presentation()
 	view_splitter_positions = defaults.view_splitter_positions;
 	strip_splitter_pos = defaults.strip_splitter_pos;
 	detail_items = defaults.detail_items;
+	hidden_detail_columns = defaults.hidden_detail_columns;
 
 	// Not the defaults: a crash before the first frame is most often the graphics path, and the
 	// user cannot turn it off from a window that never appears. use_yuv is left alone: it is a
@@ -666,6 +657,7 @@ void settings_t::read()
 	store->read({}, s_other_screen_name, other_screen_name);
 	store->read({}, s_other_screen_captions, other_screen_captions);
 	store->read({}, g_detail_items, detail_items);
+	store->read({}, s_hidden_detail_columns, hidden_detail_columns);
 	store->read({}, s_volume, media_volume);
 	store->read({}, s_quality, jpeg_save_quality);
 	store->read({}, s_webp_quality, webp_quality);
@@ -939,6 +931,7 @@ void settings_t::write() const
 	store->write({}, s_other_screen_name, other_screen_name);
 	store->write({}, s_other_screen_captions, other_screen_captions);
 	store->write({}, g_detail_items, detail_items);
+	store->write({}, s_hidden_detail_columns, hidden_detail_columns);
 	store->write({}, s_volume, media_volume);
 	store->write({}, s_quality, jpeg_save_quality);
 	store->write({}, s_webp_quality, webp_quality);

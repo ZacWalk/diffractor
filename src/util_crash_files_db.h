@@ -34,8 +34,8 @@ class crash_files_db
 
 	core::file_path _crash_files_path;
 	std::string _release_tag;
-	// Whether the files open are also kept where a crash report reads them, for a process whose crash is reported
-	// by the next start rather than in process: only the process's own list does, which is not a test's.
+	// Whether the files open are also kept where a crash report reads them, for the next start to skip: only the
+	// process's own list does, which is not a test's.
 	bool _publish_open_files = false;
 
 	path_set _crash_files;
@@ -142,7 +142,7 @@ public:
 	// add_open/remove_open, and iterating without it is undefined - a concurrent insert rehashes the
 	// map and invalidates the iterator, which turns one crash into two and loses the protection this
 	// list exists to provide. A refused lock costs one unrecorded crash, which is bounded and stated.
-	void flush_open_files() const
+	void flush_open_files(const uint32_t crashed_thread) const
 	{
 		if (is_full()) return;
 
@@ -156,12 +156,11 @@ public:
 
 		if (_open_files.empty()) return;
 
-		// Several workers decode at once, so most open files are bystanders. Only the thread running
-		// this handler faulted, so record what it had open and leave the rest scannable. The recovery
-		// callback runs on its own thread and matches nothing, which falls back to recording them all.
-		const auto faulting_thread = core::current_thread_id();
-		const auto attributed = std::ranges::any_of(_open_files, [faulting_thread](const auto& i)
-		{ return i.second.thread_id == faulting_thread; });
+		// Several workers decode at once, so most open files are bystanders. Only the thread that crashed is the
+		// likely cause, so record what it had open and leave the rest scannable. The recovery callback does not know
+		// which thread that was, and matches nothing, which falls back to recording them all.
+		const auto attributed = std::ranges::any_of(_open_files, [crashed_thread](const auto& i)
+		{ return i.second.thread_id == crashed_thread; });
 
 		auto room = max_entries - _lines_on_disk;
 		std::string appended;
@@ -171,7 +170,7 @@ public:
 		for (const auto& [id, open] : _open_files)
 		{
 			if (room == 0) break;
-			if (attributed && open.thread_id != faulting_thread) continue;
+			if (attributed && open.thread_id != crashed_thread) continue;
 			if (_crash_files.contains(open.path) || appended_paths.contains(open.path)) continue;
 
 			core::log(__FUNCTION__, std::format("Add file type to crash list {}", open.path.extension()));
@@ -192,7 +191,7 @@ public:
 		if (!file) core::log(__FUNCTION__, std::format("could not write {}", _crash_files_path.str()));
 	}
 
-	void log_open_files() const
+	void log_open_files(const uint32_t crashed_thread) const
 	{
 		core::try_exclusive_lock lock(_mtx);
 
@@ -202,15 +201,13 @@ public:
 			return;
 		}
 
-		const auto faulting_thread = core::current_thread_id();
-
 		for (const auto& [id, open] : _open_files)
 		{
 			// The report is uploaded, so the file is identified by what diagnoses the fault - its type
 			// and the stage that had it open - rather than by name. The full path is recorded locally
 			// in the crash-files list, which stays on the machine.
 			core::log(__FUNCTION__, std::format("Open file {} in {}{}", open.path.extension(), open.context,
-			                                    open.thread_id == faulting_thread ? " (faulting thread)" : ""));
+			                                    open.thread_id == crashed_thread ? " (faulting thread)" : ""));
 		}
 	}
 
@@ -278,6 +275,6 @@ struct record_open_path
 // a file, and before main a throw there would end the process with no log and no message box.
 crash_files_db& crash_files();
 
-// Called from the crash handler and the shutdown path.
-void flush_open_files_to_crash_files_list();
-void log_open_files_to_crash_files_list();
+// Called from the crash handler, with the thread that crashed, and the recovery path, with none.
+void flush_open_files_to_crash_files_list(uint32_t crashed_thread);
+void log_open_files_to_crash_files_list(uint32_t crashed_thread);

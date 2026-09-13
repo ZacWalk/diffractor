@@ -6,8 +6,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: Media metadata write tests and the image editing model. Verifies metadata, rating, label,
-// tag and location updates across containers and sidecars, Windows shell tag interop, bulk changes and their undo -
-// the write gate a bulk write passes, each format read back - the edit
+// tag and location updates across containers and sidecars, Windows shell tag and property interop, bulk changes and
+// their undo - the write gate a bulk write passes, each format read back - the edit
 // operations (perspective, document detection, crop, temperature, preview, ICC/XMP round-trip), a JPEG
 // repacked as a JPEG XL that keeps giving it back, converted or turned, and the metadata a lossless audio
 // or video edit carries through the staged write.
@@ -2318,6 +2318,182 @@ static void should_roundtrip_windows_shell_tags(const std::string_view name)
 	const auto sr = ff_scan_file(ff, save_path);
 	assert_equal(true, sr.success, std::format("scan ok {}", name));
 }
+
+static core::file_path copy_of_test_file(const std::string_view name)
+{
+	const auto path = test_temps.next_path(name.substr(core::find_ext(name)));
+	platform::copy_file(test_files_folder().combine_file(name), path, false, false);
+	return path;
+}
+
+// Every text the panel shows of a scanned photo: its title, its prose fields, and Windows' own where they differ.
+static std::vector<std::string> texts_shown(const file_scan_result& scanned)
+{
+	const auto md = scanned.to_props();
+	std::vector<std::string> texts{std::string(md->title.sv())};
+	for (const auto& f : prop::descriptive_fields(*md)) texts.emplace_back(f.text.sv());
+	for (const auto& d : prop::windows_differences(*md, scanned.to_info().windows)) texts.emplace_back(d.text);
+	return texts;
+}
+
+static size_t windows_differences_of(const file_scan_result& scanned)
+{
+	return prop::windows_differences(*scanned.to_props(), scanned.to_info().windows).size();
+}
+
+// docs/metadata.md#photo-metadata: what an edit writes to a photo is what Windows shows of it. Read through the property
+// store Explorer reads, whose photo handler reads EXIF, IPTC and XMP by its own policies - a title and comment from
+// Windows' own tags before the packet, the authors from EXIF's Artist, which a creator is written to. (#275)
+static void should_show_windows_the_metadata_written_to_a_photo(const std::string_view name)
+{
+	const auto path = copy_of_test_file(name);
+
+	metadata_edits edits;
+	edits.title = "Interstellar (2014) – IMAX";
+	edits.comment = "https://www.youtube.com/watch?v=zSWdZVtXT7E";
+	edits.description = "A poster of the film";
+	edits.copyright_creator = "Christopher Nolan";
+	edits.copyright_notice = "© 2014 Paramount Pictures";
+	edits.add_tags = tag_set("Space Film");
+	edits.rating = 4;
+	edits.date_original = core::date_t(1980, 6, 1, 9, 30, 0);
+
+	files ff;
+	const auto written = ff.update(path, edits, {}, {}, false, {}, ff_inspect_rescan(path));
+	assert_equal(true, written.success(), std::format("{} written ({})", name, written.format_error()));
+	const auto scanned = ff_scan_file(ff, path);
+	const auto shown = scanned.to_props();
+
+	const auto shell = df::read_shell_metadata(path);
+	assert_equal_strict(*edits.title, shell.title.value_or(""), "Windows shows the title", name);
+	assert_equal_strict(*edits.comment, shell.comment.value_or(""), "and the comment", name);
+	assert_equal_strict(*edits.copyright_creator, core::combine(shell.authors, ";", false), "the creator as its author",
+	                    name);
+	assert_equal_strict(*edits.copyright_notice, shell.copyright.value_or(""), "the copyright", name);
+	assert_equal_strict(tag_set(shown->tags).to_string(" ", false),
+	                    tag_set(core::combine(shell.tags, " ", true)).to_string(" ", false),
+	                    "the tags Diffractor shows", name);
+	assert_equal(75, shell.rating.value_or(0), "four stars, as its 75", name);
+	assert_equal(*edits.date_original, shell.date_taken.value_or(core::date_t{}), "the date taken", name);
+	assert_equal_strict(*edits.description, shell.subject.value_or(""), "the description as its subject", name);
+	assert_equal(size_t{0}, windows_differences_of(scanned), "and Windows' own tags hold the same texts", name);
+}
+
+// What Explorer's Details writes to a photo Diffractor reads: Windows keeps a title in its own tag and the packet, a
+// comment and subject in its own tags alone - shown beside the item's own where the packet says otherwise - and
+// authors, copyright, tags, rating and the date taken across EXIF, IPTC and XMP.
+static void should_read_the_metadata_windows_writes_to_a_photo(const std::string_view name)
+{
+	const auto path = copy_of_test_file(name);
+
+	df::metadata_result windows;
+	windows.title = "Interstellar (2014) – IMAX";
+	windows.comment = "Seen in 2022";
+	windows.subject = "A poster of the film";
+	windows.authors = {"Christopher Nolan"};
+	windows.copyright = "© 2014 Paramount Pictures";
+	windows.tags = {"Space", "Film"};
+	windows.rating = 75;
+	windows.date_taken = core::date_t(1980, 6, 1, 9, 30, 0);
+	const auto written = df::write_shell_metadata(path, windows);
+	assert_equal(true, written.success(), std::format("Windows wrote {} ({})", name, written.format_error()));
+
+	files ff;
+	const auto scanned = ff_scan_file(ff, path);
+	const auto read = scanned.to_props();
+	assert_equal(true, read != nullptr, "Diffractor reads it", name);
+	if (!read) return;
+
+	assert_equal_strict(*windows.title, read->title.sv(), "the title", name);
+	assert_equal_strict(*windows.comment, read->comment.sv(), "the comment", name);
+	assert_equal_strict(core::combine(windows.authors), read->copyright_creator.sv(), "the authors as its creators",
+	                    name);
+	assert_equal_strict(*windows.copyright, read->copyright_notice.sv(), "the copyright", name);
+	assert_equal_strict(tag_set("Film Space").to_string(" ", false), tag_set(read->tags).to_string(" ", false),
+	                    "the tags, in place of the file's own", name);
+	assert_equal(4, static_cast<int>(read->rating), "75 as four stars", name);
+	assert_equal(*windows.date_taken, read->dates.original(), "the date taken as when it was taken", name);
+	assert_equal(true, std::ranges::contains(texts_shown(scanned), *windows.subject), "and the subject Windows shows",
+	             name);
+}
+
+// #275: a photo Windows titled with a link and commented, its link moved from the title to the comment in Diffractor,
+// shows Windows no title and the link as its comment - Windows reads its own tags before the packet, so they are
+// written too.
+static void should_show_windows_the_metadata_of_a_title_moved_to_the_comment()
+{
+	const auto path = copy_of_test_file("Test.jpg");
+	const auto link = "https://www.youtube.com/watch?v=zSWdZVtXT7E"s;
+
+	df::metadata_result windows;
+	windows.title = link;
+	windows.comment = "Seen in 2022";
+	const auto titled = df::write_shell_metadata(path, windows);
+	assert_equal(true, titled.success(), std::format("Windows wrote the title ({})", titled.format_error()));
+
+	files ff;
+	const auto before = ff_scan_file(ff, path).to_props();
+	assert_equal_strict(link, before->title.sv(), "Diffractor reads the title Windows wrote");
+	assert_equal_strict("Seen in 2022"sv, before->comment.sv(), "and its comment");
+
+	metadata_edits edits;
+	edits.title = std::string{};
+	edits.comment = link;
+	auto written = ff.update(path, edits, {}, {}, false, {}, ff_inspect_rescan(path));
+	assert_equal(true, written.success(), std::format("the link moved ({})", written.format_error()));
+
+	const auto shell = df::read_shell_metadata(path);
+	assert_equal_strict(std::string{}, shell.title.value_or(""), "Windows shows no title");
+	assert_equal_strict(link, shell.comment.value_or(""), "and the link as the comment");
+
+	const auto after = ff_scan_after_update(ff, written, path).to_props();
+	assert_equal_strict(std::string{}, after->title.sv(), "as Diffractor does");
+	assert_equal_strict(link, after->comment.sv(), "link and all");
+	assert_equal(size_t{0}, windows_differences_of(ff_scan_file(ff, path)), "with nothing of Windows' own beside it");
+}
+
+// A photo edited in turn in Diffractor and in Explorer: Diffractor shows each text Explorer shows - as its own, or as
+// Windows' beside its own where the packet says otherwise - and its next edit writes them alike again.
+static void should_agree_with_windows_as_each_edits_a_photo()
+{
+	const auto path = copy_of_test_file("Test.jpg");
+
+	files ff;
+	const auto diffractor_writes = [&ff, &path](metadata_edits edits)
+	{
+		const auto written = ff.update(path, edits, {}, {}, false, {}, ff_inspect_rescan(path));
+		assert_equal(true, written.success(), std::format("Diffractor wrote ({})", written.format_error()));
+	};
+
+	metadata_edits first;
+	first.title = "Diffractor title";
+	first.comment = "Diffractor comment";
+	first.description = "Diffractor description";
+	diffractor_writes(first);
+
+	df::metadata_result windows;
+	windows.title = "Windows title";
+	windows.comment = "Windows comment";
+	windows.subject = "Windows subject";
+	const auto written = df::write_shell_metadata(path, windows);
+	assert_equal(true, written.success(), std::format("Windows wrote ({})", written.format_error()));
+
+	const auto shown = texts_shown(ff_scan_file(ff, path));
+	for (const auto& text : {*windows.title, *windows.comment, *windows.subject})
+		assert_equal(true, std::ranges::contains(shown, text), std::format("Diffractor shows '{}'", text));
+
+	metadata_edits second;
+	second.title = "Second title";
+	second.comment = "Second comment";
+	second.description = "Second description";
+	diffractor_writes(second);
+
+	const auto shell = df::read_shell_metadata(path);
+	assert_equal_strict(*second.title, shell.title.value_or(""), "Windows shows Diffractor's title");
+	assert_equal_strict(*second.comment, shell.comment.value_or(""), "its comment");
+	assert_equal_strict(*second.description, shell.subject.value_or(""), "and its description as the subject");
+	assert_equal(size_t{0}, windows_differences_of(ff_scan_file(ff, path)), "and nothing differs");
+}
 #endif
 
 // Containers Windows cannot tag (no property handler — AVI, MPEG program stream):
@@ -3942,6 +4118,19 @@ void register_media_edit_tests(view_state& /*state*/, test_registry& tests)
 		tests.add(std::format("Should round-trip windows shell tags {}", name),
 		          [name] { should_roundtrip_windows_shell_tags(name); });
 	}
+
+	// What Explorer shows of a photo Diffractor writes, and what Diffractor reads of one Explorer wrote (#275)
+	for (const auto name : {"Test.jpg"sv, "Small.tif"sv})
+	{
+		tests.add(std::format("Should show Windows the metadata written to a photo {}", name),
+		          [name] { should_show_windows_the_metadata_written_to_a_photo(name); });
+		tests.add(std::format("Should read the metadata Windows writes to a photo {}", name),
+		          [name] { should_read_the_metadata_windows_writes_to_a_photo(name); });
+	}
+	tests.add("Should show Windows the metadata of a title moved to the comment"s,
+	          should_show_windows_the_metadata_of_a_title_moved_to_the_comment);
+	tests.add("Should agree with Windows on the metadata as each edits a photo"s,
+	          should_agree_with_windows_as_each_edits_a_photo);
 #endif
 
 	// Unlike the above, this one asserts that the write is refused, which is true everywhere.

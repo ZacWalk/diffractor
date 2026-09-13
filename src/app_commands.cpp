@@ -39,6 +39,7 @@
 #include "view_explore.h"
 #include "view_faces.h"
 #include "app_dialogs.h"
+#include "app_crash_report.h"
 
 extern bool toggle_details_state;
 
@@ -939,6 +940,23 @@ static bool copy_document_selection(const view_state& s)
 	// whatever the user had put on the clipboard - which they cannot get back.
 	const auto text = document->selected_text(s.display_state()->_selected_item_data);
 	if (!text.empty()) platform::set_clipboard(text);
+	return true;
+}
+
+// The panel's other texts - the description, the metadata's prose - have the keyboard as its document does, and Copy,
+// Cut and Select all act on what is selected in them alike.
+static ui::selectable_texts_ptr texts_with_keyboard(const view_state& s)
+{
+	const auto display = s.display_state();
+	if (!display || !display->_texts || !display->_texts->focused) return nullptr;
+	return display->_texts;
+}
+
+static bool copy_text_selection(const view_state& s)
+{
+	const auto texts = texts_with_keyboard(s);
+	if (!texts || !texts->has_selection()) return false;
+	platform::set_clipboard(texts->selected_text());
 	return true;
 }
 
@@ -2234,12 +2252,36 @@ void app_frame::run_test_action(const std::string_view action)
 	}
 	else if (action == "send-crash-report")
 	{
-		// crash() deletes the dump it sends, so it is handed a copy of the fixture rather than the fixture itself.
-		const auto dump = platform::temp_file();
-		platform::copy_file(known_path(platform::known_folder::test_files_folder).combine_file("Test.jpg"), dump, false,
-		                    false);
-		crash(dump);
-		window().show(true);
+#ifndef WINSTORE
+		// What the start after a crash sends, sent now: a report of this run, with the fixture standing in for its
+		// minidump, written to the temporary folder and removed with it once it is sent.
+		const auto now = static_cast<int64_t>(core::utc_now().to_seconds()) -
+		                 static_cast<int64_t>(core::date_t::offset_1970 / core::date_t::intervals_per_second);
+		const auto text = df::crash_report_text();
+		const auto report_text = std::format("libdesktop crash report 1\napplication: {}\nexecutable: {}\nstarted: {}\n"
+		                                     "time: {}\nsignal: 0 TEST\nthread: {}\n-- text {}\n{}\n-- end\n",
+		                                     core::app_name(), platform::running_app_path().str(), now - 60, now,
+		                                     core::current_thread_id(), text.size(), text);
+
+		const auto name = std::format("{}-crash-test-{}", core::app_file_stem(), now);
+		const auto report_path = platform::temp_folder().combine_file(name + ".txt");
+		platform::blob_save_to_file({reinterpret_cast<const uint8_t*>(report_text.data()), report_text.size()},
+		                            report_path);
+		platform::copy_file(known_path(platform::known_folder::test_files_folder).combine_file("Test.jpg"),
+		                    report_path.extension(".dmp"), false, false);
+
+		if (auto report = platform::read_crash_report(report_path))
+		{
+			// As the run's own settings say, as a real report is.
+			platform::crash_report_policy policy{.run_may_report = df::run_reports_to_diffractor(),
+			                                     .user_allows = setting.send_crash_dumps};
+			_state.queue_async(async_queue::web, [report = std::move(*report), policy]() mutable
+			{
+				policy.online = platform::is_online();
+				platform::send_crash_reports({report}, policy, df::crash_report_destination());
+			});
+		}
+#endif
 	}
 	else if (action == "new-version")
 	{
@@ -2300,14 +2342,9 @@ void app_frame::initialise_commands()
 	});
 	add_command_invoke(commands::tool_edit_description, [this]
 	{
-		setting.select_only_description();
-		setting.caption.clear();
-		const auto display = _state.display_state();
-		if (_state.selected_items().size() == 1 && display && display->is_one())
-		{
-			const auto md = display->_item1->metadata();
-			if (md && !is_empty(md->description)) setting.caption = md->description.sv();
-		}
+		// Edit metadata, opened with the keyboard in Description, which shows what the selection holds as every
+		// field does.
+		_view_batch->focus_description_on_opening();
 		_view_batch->mode(batch_tool_mode::metadata);
 		reset_selector_selection_anchor();
 		update_toolbar_text(commands::tool_run, std::string(_view_batch->run_text().sv()));
@@ -2442,13 +2479,16 @@ void app_frame::initialise_commands()
 	add_command_invoke(commands::tool_movie_render, [this] { _view_movie->render_movie(); });
 	add_command_invoke(commands::edit_copy, [this]
 	{
-		if (!copy_document_selection(_state)) cut_copy_invoke(_state, window(), &body(), false);
+		if (!copy_document_selection(_state) && !copy_text_selection(_state))
+			cut_copy_invoke(_state, window(), &body(), false);
 	});
 	add_command_invoke(commands::edit_copy_item_path, [this] { copy_item_path_invoke(_state); });
 	add_command_invoke(commands::edit_cut, [this]
 	{
 		const auto document = document_with_keyboard(_state);
-		if (!document || !document->has_selection()) cut_copy_invoke(_state, window(), &body(), true);
+		const auto texts = texts_with_keyboard(_state);
+		if ((!document || !document->has_selection()) && (!texts || !texts->has_selection()))
+			cut_copy_invoke(_state, window(), &body(), true);
 	});
 	add_command_invoke(commands::edit_paste, [this] { edit_paste_invoke(_state, window(), body()); });
 	add_command_invoke(commands::tool_eject, [this]
@@ -2461,6 +2501,11 @@ void app_frame::initialise_commands()
 		if (const auto document = document_with_keyboard(_state))
 		{
 			document->select_all(_state.display_state()->_selected_item_data);
+			invalidate_view(view_invalid::view_redraw);
+		}
+		else if (const auto texts = texts_with_keyboard(_state))
+		{
+			texts->select_all();
 			invalidate_view(view_invalid::view_redraw);
 		}
 		else if (_state.view_mode() == view_type::faces)
@@ -2923,25 +2968,28 @@ void app_frame::initialise_commands()
 		result.emplace_back(find_command(commands::english));
 		result.emplace_back(nullptr);
 
+		std::vector<std::string> lang_codes;
 		for (const auto& f : folder_contents.files)
 		{
 			const auto lang_path = lang_folder.combine_file(f.name);
-			const auto extension = lang_path.extension();
-
-			if (core::icmp(extension, ".po") == 0)
+			if (core::icmp(lang_path.extension(), ".po") == 0)
 			{
-				const auto lang_code = lang_path.file_name_without_extension();
-
-				auto command = std::make_shared<ui::command>();
-				command->text = language_name(lang_code);
-				command->checked = setting.language == lang_code;
-				command->invoke = [this, lang_code = std::string(lang_code)]
-				{
-					select_language(lang_code);
-				};
-
-				result.emplace_back(command);
+				lang_codes.emplace_back(lang_path.file_name_without_extension());
 			}
+		}
+		std::ranges::sort(lang_codes);
+
+		for (const auto& lang_code : lang_codes)
+		{
+			auto command = std::make_shared<ui::command>();
+			command->text = language_name(lang_code);
+			command->checked = setting.language == lang_code;
+			command->invoke = [this, lang_code]
+			{
+				select_language(lang_code);
+			};
+
+			result.emplace_back(command);
 		}
 		return result;
 	};

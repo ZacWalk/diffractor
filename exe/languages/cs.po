@@ -3334,11 +3334,8 @@ msgstr[0] "{count} položka zde má kopie v jiných složkách"
 msgstr[1] "{count} položky zde mají kopie v jiných složkách"
 msgstr[2] "{count} položek zde má kopie v jiných složkách"
 
-msgid "Show all {count}"
-msgid_plural "Show all {count}"
-msgstr[0] "Zobrazit {count}"
-msgstr[1] "Zobrazit všechny {count}"
-msgstr[2] "Zobrazit všech {count}"
+msgid "Show all"
+msgstr "Zobrazit vše"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3539,8 +3536,8 @@ msgstr "Koncept e-mailu byl zrušen."
 msgid "Maximum dimension must be at least 1 pixel."
 msgstr "Maximální rozměr musí být alespoň 1 pixel."
 
-msgid "Select at least one metadata field to update. Checked empty fields clear existing values; unchecked fields are unchanged."
-msgstr "Vyberte alespoň jedno pole metadat, které chcete aktualizovat. Zaškrtnutá prázdná pole vymažou stávající hodnoty; nezaškrtnutá pole zůstanou beze změny."
+msgid "A field you change is ticked and written to every selected item; untick it to leave it as it is. A field the items differ on stays empty until you type in it, and clearing a field removes its value."
+msgstr "Pole, které změníte, se zaškrtne a zapíše do každé vybrané položky; zrušením zaškrtnutí ho ponecháte beze změny. Pole, ve kterém se položky liší, zůstane prázdné, dokud do něj nezačnete psát, a vymazáním pole odstraníte jeho hodnotu."
 
 msgid "{first-name} was canceled."
 msgid_plural "{count} items were canceled."
@@ -3666,8 +3663,8 @@ msgstr "Vyberte cílovou složku."
 msgid "Enter a maximum dimension in pixels."
 msgstr "Zadejte maximální rozměr v pixelech."
 
-msgid "Check one or more fields to change."
-msgstr "Zaškrtněte jedno nebo více polí ke změně."
+msgid "Change a field to update it."
+msgstr "Změňte pole, které chcete aktualizovat."
 
 msgid "Select items before using this tool"
 msgstr "Nejprve vyberte položky"
@@ -3822,8 +3819,8 @@ msgstr "Vypnuto: fotografie a videa menší než okno se zobrazují ve skutečn�
 msgid "Convert the selected photos to another format and optionally limit their size. The originals are kept and new files are written to the destination folder."
 msgstr "Převede vybrané fotografie do jiného formátu a volitelně omezí jejich velikost. Originály zůstanou zachovány a nové soubory se zapíší do cílové složky."
 
-msgid "Write the same metadata values to every selected item. Only the fields you check are changed; image and video data is untouched."
-msgstr "Zapíše stejné hodnoty metadat do každé vybrané položky. Změní se pouze zaškrtnutá pole; obrazová a video data zůstanou nedotčena."
+msgid "Change what the selected items hold. Each field shows their current value, only the fields you change are written, and image and video data is untouched."
+msgstr "Změňte, co vybrané položky obsahují. Každé pole zobrazuje jejich aktuální hodnotu, zapíší se pouze pole, která změníte, a obrazová a video data zůstanou nedotčena."
 
 msgid "Shift the dates of the selected items so the earliest item starts at a new date and time. Only metadata is changed; image and video data is untouched."
 msgstr "Posune data vybraných položek tak, aby nejstarší položka začínala novým datem a časem. Změní se pouze metadata; obrazová a video data zůstanou nedotčena."
@@ -5170,3 +5167,30 @@ msgstr "Cíl nebo zdroj je na médiu jen pro čtení."
 
 msgid "cmd"
 msgstr "cmd"
+
+msgid "Columns"
+msgstr "Sloupce"
+
+msgid "The selected items differ"
+msgstr "Vybrané položky se liší"
+
+msgid "Diffractor is still comparing your collection. Copies appear here as they are found."
+msgstr "Diffractor stále porovnává vaši sbírku. Kopie se zde zobrazí, jakmile budou nalezeny."
+
+msgid "Windows title"
+msgstr "Název ve Windows"
+
+msgid "Windows subject"
+msgstr "Předmět ve Windows"
+
+msgid "Windows comment"
+msgstr "Komentář ve Windows"
+
+msgid "Open link"
+msgstr "Otevřít odkaz"
+
+msgid "Copy link address"
+msgstr "Kopírovat adresu odkazu"
+
+msgid "Copy title"
+msgstr "Kopírovat název"
