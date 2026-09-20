@@ -9,113 +9,82 @@
 // using the same selector, preview, run and results steps as the other task views, completing each tag typed from
 // the tags the collection holds.
 
-#pragma once
+#ifndef DF_VIEW_TAGS_H
+#define DF_VIEW_TAGS_H
 
+#include "model_tags.h"
+#include "ui_view.h"
 #include "view_list.h"
 
-using view_controls_host_ptr = std::unique_ptr<view_controls_host>;
-
-// One entry of the tag action field: the tag and whether it is being added (true) or removed.
-using tag_action = std::pair<std::string, bool>;
-
-// The action field is a list of terms, each optionally prefixed with '-' to remove. Parsing
-// keeps the last modifier seen for a tag and matches tags case-insensitively; serializing is
-// the exact inverse, quoting any tag that contains white space (issue #228).
-std::vector<tag_action> parse_tag_actions(std::string_view text);
-std::string serialize_tag_actions(const std::vector<tag_action>& actions);
-
-// The tags known to the collection, and how many items hold each, as completion ranks them.
-using tag_vocabulary = std::vector<std::pair<std::string, uint64_t>>;
-
-// The tags completion offers: the collection's, by how many items hold each, then the favourite and recent ones,
-// leaving out `leave_out` - a tag being renamed, which offering would change nothing.
-std::shared_ptr<const tag_vocabulary> collection_tag_vocabulary(const view_state& state,
-                                                                std::string_view leave_out = {});
-
-// The known tags a typed word completes: those it begins, then those with a later word it begins, each the most held
-// first, twenty at most. A tag spelt exactly as typed is left out, as choosing it would change nothing.
-std::vector<std::string> tags_completing(std::string_view typed, const tag_vocabulary& known);
-
-// Issue #157: what completes the tag being typed at the caret of a field of tags - after a leading '-' or '#', inside
-// quotes or not, at the end of what is typed - from the tags known, written as the field needs them, quoted where
-// they hold a space.
-ui::word_completions complete_tag_at(std::string_view text, size_t caret, const tag_vocabulary& known);
-
-class tags_view final : public review_list
+#ifdef __cplusplus
+extern "C"
 {
-	// The action field: what to add or remove, not a view of current state (issue #228).
-	std::string _tags;
+#endif
 
-	std::vector<std::string> _adds;
-	std::vector<std::string> _removes;
+struct df_view_state;
 
-	// Backing storage for the string_views handed to the recommended-word toolbars.
-	std::vector<std::string_view> _favorite_words;
-	std::vector<std::string_view> _common_words;
-	std::vector<std::string_view> _existing_words;
-	df::string_counts _common_counts;
-	df::string_counts _existing_counts;
+extern const df_view_ops df_view_tags_ops;
 
-	// The tags box in the panel, by id.
-	ui::element_id _edit = 0;
-	ui::recommended_words_control::refresh_group _word_refresh;
+/* One entry of the tag action field: the tag (interned) and whether it is being added (true) or removed. */
+typedef struct df_tag_action
+{
+	dd_string tag; /* interned */
+	bool positive;
+} df_tag_action;
 
-	std::string _title;
+typedef struct df_tag_action_view
+{
+	const df_tag_action* p;
+	size_t len;
+} df_tag_action_view;
 
-public:
-	tags_view(view_state& state, ui::element_host& host) : review_list(state, host) { col_count = 3; }
+/* Parses text into df_tag_action records appended to out_actions (initialized df_array of df_tag_action).
+   Keeps the last modifier seen for a tag and matches tags case-insensitively. Any thread. */
+dd_status df_parse_tag_actions(dd_string text, df_array* out_actions);
 
-	std::array<text_t, max_col_count> col_titles() override
-	{
-		return std::array<text_t, max_col_count>{tt.tags_column_item, text_t{}, tt.tags_column_result, text_t{}};
-	}
+/* Serializes actions into out, quoting any tag that contains white space or delimiter characters.
+   Returns a view of out. Any thread. */
+dd_string df_serialize_tag_actions(df_tag_action_view actions, dd_slice_u8 out);
 
-	text_t empty_message() override { return tt.tags_view_empty_message; }
+/* The tags known to the collection, and how many items hold each, as completion ranks them. */
+typedef struct df_tag_vocab_entry
+{
+	dd_string tag; /* interned */
+	uint64_t count;
+} df_tag_vocab_entry;
 
-	std::string_view operation_name() const override { return tt.tag_add_remove; }
+typedef struct df_tag_vocab_view
+{
+	const df_tag_vocab_entry* p;
+	size_t len;
+} df_tag_vocab_view;
 
-	void exit() override
-	{
-		if (!confirm_exit_while_processing(operation_name())) return;
-		_state.view_mode(view_type::items);
-	}
+/* Fills out_vocab (initialized df_array of df_tag_vocab_entry) with the collection's tags, then favourite and recent
+   ones, leaving out leave_out (e.g. a tag being renamed). UI thread. */
+dd_status df_collection_tag_vocabulary(const struct df_view_state* state, dd_string leave_out, df_array* out_vocab);
 
-	void run();
-	void refresh() override;
-	bool can_run() const;
+/* Appends up to 20 completing tags (dd_string, interned) to out_offers (initialized df_array of dd_string).
+   Any thread. */
+dd_status df_tags_completing(dd_string typed, df_tag_vocab_view known, df_array* out_offers);
 
-	// Issue #157: what the tags field completes the tag being typed from - the collection's tags as they are when the
-	// panel is made.
-	std::function<ui::word_completions(std::string_view, size_t)> tag_completion() const;
+/* Completes the tag being typed at caret in text, writing the replacement start byte offset to *out_start and
+   appending quoted completion strings (dd_string, interned) to out_offers. Any thread. */
+dd_status df_complete_tag_at(dd_string text, size_t caret, df_tag_vocab_view known, size_t* out_start,
+                             df_array* out_offers);
 
-	void activate(const sizei extent) override
-	{
-		review_list::activate(extent);
-		refresh();
-	}
+/* Whether Tags has a valid selection and at least one add/remove action ready to run. UI thread. */
+bool df_tags_can_run(void);
 
-	void deactivate() override
-	{
-		abandon_processing();
-		_rows.clear();
-		_adds.clear();
-		_removes.clear();
-		_status.clear();
-	}
+/* Runs the tag add/remove operation across the selected items. UI thread. */
+void df_tags_run(struct df_view_state* s);
 
-	std::string_view title() override
-	{
-		_title = std::format("{}: {}", core::app_name(), tt.tag_add_remove);
-		return _title;
-	}
+bool df_tags_showing_results(void);
 
-	view_bars bars() const override;
+/* Resets module state (for tests). UI thread. */
+void df_tags_reset(void);
 
-	view_controls_host& controls(ui::frame& owner);
+#ifdef __cplusplus
+}
+#endif
 
-private:
-	void parse_tags();
-	void toggle_action(std::string_view tag, bool positive);
-	bool contains_action(std::string_view tag, bool positive) const;
-	void refresh_words() const;
-};
+#endif

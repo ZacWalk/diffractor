@@ -5,205 +5,87 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Map view base class. Delegates tile rendering, pan, zoom, and
-// crosshair logic to a map_engine. Subclasses add domain logic.
+// Purpose: Map view base state and canvas controller. Delegates tile rendering, pan, zoom, marker
+// hit-testing, and crosshair logic to df_map_engine. Views that embed a map (such as Locate)
+// forward canvas events here and supply domain callbacks.
 
-#pragma once
+#ifndef DF_VIEW_MAP_H
+#define DF_VIEW_MAP_H
 
+#include "libdesktop/ui/controls.h"
+#include "libdesktop/ui/def.h"
+#include "libdesktop/ui/event.h"
 #include "model.h"
-#include "ui_view.h"
 #include "ui_map_common.h"
 
-class map_view;
-
-class map_pan_controller final : public view_controller
+#ifdef __cplusplus
+extern "C"
 {
-	map_view& _view;
-	bool _tracking = false;
-	bool _panned = false;
-	int _hover_marker = -1;
+#endif
 
-public:
-	map_pan_controller(map_view& view, ui::element_host& host, recti bounds);
-
-	platform::cursor cursor() const override
-	{
-		return _tracking ? platform::cursor::hand_up : platform::cursor::hand_down;
-	}
-
-	bool on_event(const ui::controller_event& event) override;
-	void popup_from_location(view_hover_element& hover) override;
-};
-
-class map_view : public view_base
+/* Domain callbacks invoked by df_map_view on the UI thread. Any member may be NULL. */
+typedef struct df_map_view_callbacks
 {
-protected:
-	view_state& _state;
-	ui::element_host& _host;
-	sizei _extent;
-	map_engine _engine;
+	void* ctx;
+	void (*on_map_panned)(void* ctx, df_gps new_center);
+	void (*on_map_zoomed)(void* ctx, int32_t zoom);
+	/* Populates a UI_Q_TOOLTIP reply when hovering an aggregated marker cluster.
+	   Return UI_ANSWERED if reply was populated, UI_DEFAULT otherwise. */
+	uint32_t (*on_marker_tooltip)(void* ctx, int32_t marker_index, int32_t count, ld_point anchor, ui_reply* reply);
+	void (*on_marker_clicked)(void* ctx, df_gps coordinate, int32_t count);
+} df_map_view_callbacks;
 
-	friend class map_pan_controller;
-
-public:
-	map_view(view_state& state, ui::element_host& host) :
-		_state(state), _host(host), _engine(state._async, [this] { _host.frame().invalidate(); })
-	{
-	}
-
-	void set_map_location(const gps_coordinate loc) { _engine.set_location(loc, recti(_extent)); }
-
-	// --- view_base overrides ---
-
-	void activate(const sizei extent) override
-	{
-		_extent = extent;
-		_state.stop();
-		_engine.fetch_tiles_for_bounds(recti(_extent));
-	}
-
-	void deactivate() override { _engine.clear_caches(); }
-
-	void layout(render::measure_context& /*mc*/, const sizei extent) override { _extent = extent; }
-
-	void render(render::draw_context& dc, view_controller* /*controller*/) override { _engine.render(dc, _extent); }
-
-	void broadcast_event(const view_element_event& event) const override
-	{
-		if (event.type == view_element_event_type::free_graphics_resources)
-		{
-			_engine.free_graphics_resources();
-		}
-	}
-
-	// The map's primary axis and its scale are the same thing, so the modifier changes nothing here.
-	bool mouse_wheel(const pointi /*loc*/, const platform::wheel_notch notch) override
-	{
-		if (!notch.is_vertical()) return false;
-		if (_engine.zoom(notch.delta, recti(_extent))) on_map_zoomed(_engine.zoom_level());
-		return true;
-	}
-
-	void pan_start(const pointi /*start_loc*/) override { _engine.pan_start(); }
-
-	void pan(const pointi start_loc, const pointi current_loc) override
-	{
-		_engine.pan(start_loc, current_loc, recti(_extent));
-	}
-
-	void pan_end(const pointi start_loc, const pointi final_loc) override
-	{
-		const auto gps = _engine.pan_end(start_loc, final_loc, recti(_extent));
-		on_map_panned(gps);
-	}
-
-	view_controller_ptr controller_from_location(ui::element_host& host, const pointi /*loc*/,
-	                                             hit_test_context& /*ctx*/) override
-	{
-		return std::make_unique<map_pan_controller>(*this, host, recti(_extent));
-	}
-
-	// Called after pan completes with the new center GPS. Override to handle reverse geocoding etc.
-	virtual void on_map_panned(const gps_coordinate& /*new_center*/) {}
-
-	virtual void on_map_zoomed(int /*zoom*/) {}
-
-	// Called when the cursor hovers an aggregated marker cluster. `marker_index` is
-	// the representative marker index (as passed to map_engine::set_markers), `count`
-	// the number of aggregated items, and `anchor` the cluster's screen position.
-	// Override to populate the hover bubble (e.g. with a thumbnail). Default: no popup.
-	virtual void on_marker_hover(view_hover_element& /*hover*/, int /*marker_index*/, int /*count*/, pointi /*anchor*/)
-	{
-	}
-
-	// Called when a click (not a drag) lands on a marker cluster, with the cluster's coordinate
-	// and aggregated count. Override where the centre is the answer. Default: no action.
-	virtual void on_marker_clicked(const gps_coordinate& /*coordinate*/, int /*count*/) {}
-};
-
-// --- map_pan_controller inline implementations (after map_view is complete) ---
-
-inline map_pan_controller::map_pan_controller(map_view& view, ui::element_host& host, const recti bounds) :
-	view_controller(host, bounds), _view(view)
+typedef struct df_map_view
 {
+	df_view_state* state;
+	ui_view* host_view;
+	uint32_t canvas_id;
+	ld_size extent; /* in dips */
+	df_map_engine engine;
+	df_map_view_callbacks callbacks;
+
+	bool tracking;
+	bool panned;
+	ld_point start_loc;
+	ld_point last_loc;
+	int32_t hover_marker;
+} df_map_view;
+
+/* Initializes self over state, host_view, canvas_id, and optional callbacks (copied). UI thread. */
+void df_map_view_init(df_map_view* self, df_view_state* state, ui_view* host_view, uint32_t canvas_id,
+                      const df_map_view_callbacks* callbacks);
+
+/* Frees self->engine and its GPU textures. UI thread. */
+void df_map_view_free(df_map_view* self);
+
+/* Recentres the map on loc and requests visible tiles. UI thread. */
+void df_map_view_set_location(df_map_view* self, df_gps loc);
+
+/* Activates the map at extent (dips), stops media playback, and fetches visible tiles. UI thread. */
+void df_map_view_activate(df_map_view* self, ld_size extent);
+
+/* Deactivates the map, clears tile/texture caches, and resets pointer tracking. UI thread. */
+void df_map_view_deactivate(df_map_view* self);
+
+/* Updates the map extent (dips). UI thread. */
+void df_map_view_resize(df_map_view* self, ld_size extent);
+
+/* Paints the map into p->rec. UI thread (UI_EV_PAINT). */
+void df_map_view_paint(df_map_view* self, const ui_paint_event* p);
+
+/* Handles UI_EV_POINTER for the map canvas: panning, zooming, marker clicks, hover tracking, and cursor.
+   Returns UI_DONE or UI_DEFAULT. UI thread. */
+uint32_t df_map_view_pointer(df_map_view* self, ui_canvas_state* canvas, const ui_input* in);
+
+/* Handles UI_Q_TOOLTIP for the map canvas when hovering a marker cluster.
+   Returns UI_ANSWERED or UI_DEFAULT. UI thread. */
+uint32_t df_map_view_tooltip(const df_map_view* self, ui_reply* reply);
+
+/* Releases GPU textures held by the map engine (keeping decoded tiles in memory). UI thread. */
+void df_map_view_free_graphics_resources(df_map_view* self);
+
+#ifdef __cplusplus
 }
+#endif
 
-inline bool map_pan_controller::on_event(const ui::controller_event& event)
-{
-	return ui::dispatch(event,
-	                    [this](const ui::pointer_down_event& e)
-	{
-		if (e.button != platform::pointer_button::left) return;
-		_tracking = true;
-		_panned = false;
-		_view.pan_start(e.loc);
-		_host.invalidate(ui::host_invalid::tooltip);
-	},
-	                    [this](const ui::pointer_move_event& e)
-	{
-		_last_loc = e.loc;
-
-		if (_tracking)
-		{
-			const auto drag = e.loc - _start_loc;
-			if (std::abs(drag.x) > 2 || std::abs(drag.y) > 2) _panned = true;
-			_view.pan(_start_loc, e.loc);
-			return;
-		}
-
-		// Track which marker cluster is under the cursor. When it changes we must
-		// re-evaluate the hover bubble: the map controller persists across mouse moves
-		// (its bounds cover the whole view), so unlike a transient controller it never
-		// re-fires controller_changed(). Invalidating the tooltip re-runs
-		// app_frame::update_tooltip -> popup_from_location so the bubble shows/hides.
-		pointi anchor;
-		int count = 0;
-		const int marker = _view._engine.hit_test_marker(e.loc, _view._extent, anchor, count);
-
-		if (marker != _hover_marker)
-		{
-			_hover_marker = marker;
-			_host.invalidate(ui::host_invalid::tooltip | ui::host_invalid::redraw);
-		}
-	}, [this](const ui::pointer_up_event& e)
-	{
-		if (e.button != platform::pointer_button::left) return;
-		if (_tracking)
-		{
-			_tracking = false;
-
-			// Resolved before pan_end, which moves the map and invalidates the cluster anchors.
-			pointi anchor;
-			int count = 0;
-			const auto on_marker = !_panned && _view._engine.hit_test_marker(e.loc, _view._extent, anchor, count) >= 0;
-			const auto marker_gps = on_marker ? _view._engine.gps_at_screen(anchor, _view._extent) : gps_coordinate{};
-
-			_view.pan_end(_start_loc, e.loc);
-			_last_loc = e.loc;
-			_host.invalidate(ui::host_invalid::tooltip);
-
-			if (on_marker && marker_gps.is_valid())
-			{
-				_hover_marker = -1;
-				_view.on_marker_clicked(marker_gps, count);
-			}
-
-			_panned = false;
-		}
-	});
-}
-
-inline void map_pan_controller::popup_from_location(view_hover_element& hover)
-{
-	if (_tracking) return;
-
-	pointi anchor;
-	int count = 0;
-	const int marker = _view._engine.hit_test_marker(_last_loc, _view._extent, anchor, count);
-
-	if (marker >= 0)
-	{
-		hover.active_delay = bubble_delay::immediate;
-		_view.on_marker_hover(hover, marker, count, anchor);
-	}
-}
+#endif

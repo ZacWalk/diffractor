@@ -1,79 +1,47 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Batch rename workflow. Implements rename templates with
-// metadata substitution, preview, and sequential numbering.
+// Purpose: Batch rename workflow. Implements rename templates with metadata substitution,
+// preview, sequential numbering, collision handling, and grouped sidecar recovery.
 
-#pragma once
+#ifndef DF_VIEW_RENAME_H
+#define DF_VIEW_RENAME_H
 
-#include "view_list.h"
 #include "app_util.h"
+#include "df_base.h"
+#include "ui_view.h"
+#include "view_list.h"
 
-using view_controls_host_ptr = std::unique_ptr<view_controls_host>;
-
-class rename_view final : public review_list
+#ifdef __cplusplus
+extern "C"
 {
-	std::vector<rename_item> _renames;
-	std::string _title;
-	uint64_t _analysis_generation = 0;
-	bool _analysis_valid = false;
-	// The renames are worked out on a worker, and the run clears _analysis_valid too.
-	bool _reviewing = false;
+#endif
 
-public:
-	rename_view(view_state& state, ui::element_host& host) : review_list(state, host) { col_count = 3; }
+/* View operations table for the Rename task view (DF_VIEW_TYPE_RENAME). */
+extern const df_view_ops df_view_rename_ops;
 
-	std::array<text_t, max_col_count> col_titles() override
-	{
-		return std::array<text_t, max_col_count>{tt.old_name, text_t{}, tt.new_name, text_t{}};
-	};
+/* Executes the reviewed rename plan on DF_QUEUE_WORK if df_view_rename_can_run() is true. UI thread. */
+void df_view_rename_run(void);
 
-	text_t empty_message() override { return tt.no_items_selected_message; }
+/* Returns true when an analysis is current and df_can_rename_items passes. UI thread. */
+bool df_view_rename_can_run(void);
 
-	std::string_view operation_name() const override { return tt.command_rename; }
+/* Formats why Run is currently disabled into out (empty if Run is available or not applicable).
+   Returned view points into out. UI thread. */
+dd_string df_view_rename_run_blocked_reason(dd_slice_u8 out);
 
-	bool reviewing() const override { return _reviewing; }
+/* Test hook called after each file/folder move during rename execution. NULL clears it. UI thread. */
+void df_view_rename_set_after_move_for_test(void (*fn)(dd_string source, dd_string destination));
 
-	void exit() override
-	{
-		if (!confirm_exit_while_processing(operation_name())) return;
-		_state.view_mode(view_type::items);
-	}
+df_view_list* df_view_rename_list_for_test(void);
+ui_table_state* df_view_rename_table_for_test(void);
 
-	void run();
-	void refresh() override;
-	bool can_run() const { return _analysis_valid && can_rename_items(_renames); }
-	// What would make a dimmed Run work again, empty when nothing is wrong.
-	std::string run_blocked_reason() const;
+#ifdef __cplusplus
+}
+#endif
 
-	void activate(const sizei extent) override
-	{
-		review_list::activate(extent);
-		refresh();
-	}
-
-	void deactivate() override
-	{
-		abandon_processing();
-		_rows.clear();
-		_renames.clear();
-		_status.clear();
-		_analysis_valid = false;
-		_reviewing = false;
-		++_analysis_generation;
-	}
-
-	std::string_view title() override
-	{
-		_title = std::format("{}: {}", core::app_name(), tt.command_rename);
-		return _title;
-	}
-
-	view_bars bars() const override;
-
-	view_controls_host& controls(ui::frame& owner);
-};
+#endif

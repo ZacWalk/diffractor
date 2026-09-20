@@ -7,57 +7,83 @@
 
 // Purpose: The face database - the face book's own SQLite file, kept apart from the index's cache because what it
 // holds is the user's and nothing rebuilds it: resetting the index or deleting what face search found leaves it alone.
-// Used on the database's thread. Owned by docs/faces.md#64-the-face-database.
+// Used on the database queue's thread (DF_QUEUE_DATABASE, df_async.h). Owned by docs/faces.md#64-the-face-database.
 
-#pragma once
+#ifndef DF_MODEL_DB_FACES_H
+#define DF_MODEL_DB_FACES_H
 
+#include "df_base.h"
 #include "model_faces_book.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
 
 struct sqlite3;
 
-class face_database final : core::no_copy
+static const dd_string DF_FACE_DATABASE_FILE_NAME = DD_STR("diffractor-people.db");
+
+/* Only one Diffractor process writes the file: docs/faces.md#64-the-face-database. Another reads it. */
+typedef enum df_face_db_access
 {
-	// The connection to the file, closed as it goes.
-	struct connection_close
-	{
-		void operator()(sqlite3* db) const noexcept;
-	};
+	DF_FACE_DB_WRITE = 0,
+	DF_FACE_DB_READ = 1
+} df_face_db_access;
 
-	std::unique_ptr<sqlite3, connection_close> _db;
-	core::file_path _path;
-	bool _read_only = false;
-	// What PRAGMA data_version answered when this connection last read the file, which moves when another connection
-	// commits a change.
-	mutable int64_t _data_version = -1;
+typedef struct df_face_database
+{
+	struct sqlite3* db;
+	dd_string path; /* interned */
+	bool read_only;
+	/* What PRAGMA data_version answered when this connection last read the file, which moves when another connection
+	   commits a change. */
+	int64_t data_version;
+} df_face_database;
 
-	int64_t data_version() const;
+/* Initializes an unopened face database struct. Any thread. */
+void df_face_database_init(df_face_database* self);
 
-public:
-	static constexpr std::string_view file_name = "diffractor-people.db";
+/* Initialize an empty file, or open a supported schema. Refuse incompatible files without modifying them. Read
+   alone, an empty or older file is not initialized or brought up to date, and refused.
+   Runs on DF_QUEUE_DATABASE. */
+bool df_face_database_open(df_face_database* self, dd_string path, df_face_db_access mode);
 
-	// Only one Diffractor process writes the file: docs/faces.md#64-the-face-database. Another reads it.
-	enum class access
-	{
-		write,
-		read,
-	};
+/* Closes the SQLite connection if open and resets state. Runs on DF_QUEUE_DATABASE. */
+void df_face_database_close(df_face_database* self);
 
-	face_database() = default;
-	~face_database();
+static inline bool df_face_database_is_open(const df_face_database* self)
+{
+	return self->db != NULL;
+}
 
-	// Initialize an empty file, or open a supported schema. Refuse incompatible files without modifying them. Read
-	// alone, an empty or older file is not initialized or brought up to date, and refused.
-	bool open(core::file_path path, access mode = access::write);
-	void close();
-	bool is_open() const { return _db != nullptr; }
-	bool is_read_only() const { return _read_only; }
-	core::file_path path() const { return _path; }
+static inline bool df_face_database_is_read_only(const df_face_database* self)
+{
+	return self->read_only;
+}
 
-	// Everything the file holds, into the book.
-	bool load(faces::face_book& book) const;
-	// Whether another connection has committed a change since this one last loaded the file.
-	bool changed_elsewhere() const;
-	// One change, in one transaction. What a change deletes is overwritten, and a change that leaves the book empty -
-	// the user asking to forget it - is followed by compacting the file, so nothing forgotten stays readable in it.
-	bool write(const faces::book_write& write) const;
-};
+static inline dd_string df_face_database_path(const df_face_database* self)
+{
+	return self->path;
+}
+
+/* Everything the file holds, into book. Updates self->data_version. Runs on DF_QUEUE_DATABASE. */
+bool df_face_database_load(df_face_database* self, df_face_book* book);
+
+/* Whether another connection has committed a change since this one last loaded the file.
+   Runs on DF_QUEUE_DATABASE. */
+bool df_face_database_changed_elsewhere(const df_face_database* self);
+
+/* One change, in one transaction. What a change deletes is overwritten, and a change that leaves the book empty -
+   the user asking to forget it - is followed by compacting the file, so nothing forgotten stays readable in it.
+   Runs on DF_QUEUE_DATABASE. */
+bool df_face_database_write(const df_face_database* self, const df_book_write* write);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

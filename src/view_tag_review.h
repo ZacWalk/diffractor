@@ -6,122 +6,86 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: Tags reviewing a tag renamed or removed across the collection, and the undo of the last bulk change, shown in
-// place of the selection's review: docs/design.md#a-tag-everywhere and docs/design.md#undoing-a-bulk-change. It lists
-// every item holding the tag with what the change leaves it, writes through view_state's bulk change so the result
+// place of the selection's review: docs/product.md#a-tag-everywhere and docs/product.md#undoing-a-bulk-change. It lists
+// every item holding the tag with what the change leaves it, writes through df_view_state's bulk change so the result
 // offers Undo, and completes a new name from the tags the collection holds.
 
-#pragma once
+#ifndef DF_VIEW_TAG_REVIEW_H
+#define DF_VIEW_TAG_REVIEW_H
 
+#include "files.h"
 #include "view_list.h"
 #include "view_tags.h"
 
-// Issue #157, for a field holding one tag: the known tags that complete what is typed, as tags_completing ranks them,
-// from its first letter after any leading spaces and only with the caret at its end.
-ui::word_completions complete_tag_name(std::string_view text, size_t caret, const tag_vocabulary& known);
-
-// What renaming a tag, or taking it off, does to one item: the edit written, the edit that puts the item back, and its
-// tags after. Nothing for an item that does not hold the tag, or that the change would leave as it is. The item's own
-// spellings of the tag are what is taken off and put back; a new name the item holds already joins it, keeping its
-// spelling, so putting the item back takes nothing of it away; an empty new name takes the tag off.
-struct tag_review_edit
+#ifdef __cplusplus
+extern "C"
 {
-	metadata_edits written;
-	metadata_edits undo;
-	std::string after;
-};
+#endif
 
-std::optional<tag_review_edit> plan_tag_review(std::string_view item_tags, std::string_view tag,
-                                               std::string_view new_name);
+struct df_view_state;
 
-class tag_review_view final : public review_list
+/* Issue #157, for a field holding one tag: the known tags that complete what is typed, as df_tags_completing ranks
+   them, from its first letter after any leading spaces and only with the caret at its end. Any thread. */
+dd_status df_complete_tag_name(dd_string text, size_t caret, df_tag_vocab_view known, size_t* out_start,
+                               df_array* out_offers);
+
+/* What renaming a tag, or taking it off, does to one item: the edit written, the edit that puts the item back, and
+   its tags after. */
+typedef struct df_tag_review_edit
 {
-	enum class subject
-	{
-		none,
-		// A tag renamed or taken off.
-		change,
-		// What Undo puts back of the last bulk change.
-		undo,
-	};
+	df_metadata_edits written;
+	df_metadata_edits undo;
+	char after[DF_TAGS_TEXT_CAP];
+} df_tag_review_edit;
 
-	subject _subject = subject::none;
-	// The tag, as the sidebar names it, whether it is renamed, and the name typed for it.
-	std::string _tag;
-	bool _rename = false;
-	std::string _new_name;
-	// The collection's items holding the tag, fixed as the review opened; null until they are found.
-	std::shared_ptr<const df::item_elements> _holders;
-	uint64_t _generation = 0;
-	// What the change does to each item it changes, in the order the run writes them.
-	std::vector<std::pair<df::item_element_ptr, tag_review_edit>> _plan;
-	// The bulk change this review made, while it is the one Undo puts back.
-	uint64_t _made = 0;
+void df_tag_review_edit_init(df_tag_review_edit* e);
+void df_tag_review_edit_free(df_tag_review_edit* e);
 
-	// The parts of the panel that follow the review, in the view's own panel and made again with it, by id.
-	ui::element_id _info = 0;
-	ui::element_id _count = 0;
-	std::string _title;
+/* Plans a tag rename/remove for item_tags. Returns true if the item is changed and populates *out (caller initializes
+ *out with df_tag_review_edit_init and frees with df_tag_review_edit_free). Any thread. */
+bool df_plan_tag_review(dd_string item_tags, dd_string tag, dd_string new_name, df_tag_review_edit* out);
 
-public:
-	tag_review_view(view_state& state, ui::element_host& host) : review_list(state, host) { col_count = 3; }
+/* Returns the tag review's ui_view and callback for delegation from view_tags. UI thread. */
+ui_view* df_tag_review_view(void);
+uint32_t df_tag_review_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply);
 
-	std::array<text_t, max_col_count> col_titles() override
-	{
-		return std::array<text_t, max_col_count>{tt.tags_column_item, text_t{}, tt.tags_column_result, text_t{}};
-	}
+/* Whether tag review is currently open. UI thread. */
+bool df_tag_review_is_open(void);
 
-	text_t empty_message() override { return reviewing() ? tt.searching_text : text_t{}; }
+/* Opens on a tag renamed or removed across the collection. UI thread. */
+void df_tag_review_tag(struct df_view_state* s, dd_string tag, bool rename);
 
-	std::string_view operation_name() const override { return tt.tag_add_remove; }
+/* Opens on the last bulk change, listing what Undo puts back. UI thread. */
+void df_tag_review_undo(struct df_view_state* s);
 
-	void exit() override
-	{
-		if (!confirm_exit_while_processing(operation_name())) return;
-		_state.view_mode(view_type::items);
-	}
+/* Whether the rows show what Undo will put back, waiting for it to be pressed. UI thread. */
+bool df_tag_review_reviews_undo(void);
 
-	// Whether the view has something to review: until it is left, Tags shows it in place of the selection's review.
-	bool is_open() const { return _subject != subject::none; }
+bool df_tag_review_can_run(void);
+void df_tag_review_run(struct df_view_state* s);
+bool df_tag_review_can_undo(const struct df_view_state* s);
+void df_tag_review_do_undo(struct df_view_state* s);
 
-	// Opens on a tag renamed, or taken off, across the collection: the items holding it are found off the UI thread,
-	// then listed with what the change leaves them.
-	void review_tag(std::string tag, bool rename);
-	// Opens on the last bulk change, listing what Undo puts back.
-	void review_undo();
-	// Whether the rows show what Undo will put back, waiting for it to be pressed.
-	bool reviews_undo() const { return _subject == subject::undo && !showing_results(); }
+void df_tag_review_activate(struct df_view_state* s, ld_size extent);
+void df_tag_review_deactivate(struct df_view_state* s);
+void df_tag_review_refresh(struct df_view_state* s);
+bool df_tag_review_reviewing(void);
+bool df_tag_review_can_exit(void);
+bool df_tag_review_confirm_exit(void);
+void df_tag_review_exit(struct df_view_state* s);
+void df_tag_review_cancel_operation(void);
+dd_string df_tag_review_operation_name(void);
+dd_string df_tag_review_title(void);
+dd_string df_tag_review_status(void);
+df_view_progress df_tag_review_progress(void);
+const df_view_bars* df_tag_review_bars(struct df_view_state* s);
 
-	bool can_run() const;
-	void run();
-	bool can_undo() const;
-	void undo();
+/* Resets module state (for tests). UI thread. */
+void df_tag_review_reset(void);
+size_t df_tag_review_row_count_for_test(void);
 
-	void refresh() override;
+#ifdef __cplusplus
+}
+#endif
 
-	// The items holding the tag are still being found.
-	bool reviewing() const override { return _subject == subject::change && !_holders; }
-
-	void activate(const sizei extent) override
-	{
-		review_list::activate(extent);
-		refresh();
-	}
-
-	void deactivate() override;
-
-	std::string_view title() override
-	{
-		_title = std::format("{}: {}", core::app_name(), tt.tags_title);
-		return _title;
-	}
-
-	view_bars bars() const override;
-
-	view_controls_host& controls(ui::frame& owner);
-
-private:
-	std::vector<row_element_ptr> change_rows();
-	std::vector<row_element_ptr> undo_rows();
-	// What the panel says of the review as it changes: what it does, and to how many items.
-	void show_target();
-};
+#endif

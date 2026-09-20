@@ -1,224 +1,261 @@
-# Linux Port
+# Linux
 
-This document owns Diffractor's Linux support: what runs, the platform boundary, what is unavailable,
-and how it builds and installs. [Implementation](implementation.md) owns architecture and
-[Design](design.md) user behavior; libdesktop's
-[Linux backend](https://github.com/ZacWalk/libdesktop/blob/main/docs/platform.md#the-backends-linux-builds)
-owns the platform services beneath it.
+This document owns Diffractor on Linux: what runs, the platform boundary, what is unavailable, and how it builds and
+installs. [Design](design.md#the-parts) owns the architecture and [product](product.md) the behaviour; libdesktop's
+[platform](../../libdesktop/docs/platform.md) owns the services beneath both.
 
-## Current Support
+## Current support
 
-Linux runs the whole application apart from what [Unavailable On Linux](#unavailable-on-linux) lists.
-It builds with CMake and GCC and runs on libdesktop's Linux window layer: SDL3 windows on Wayland or X11,
-drawn by the software renderer into one buffer the size of the window and presented once a frame, with
-Pango setting the text. The title bar, view and status bar are regions of that one window rather than
-windows of their own. Frames, controls, menus, dialogs and the file and folder pickers are the ones
-Windows shows, since libdesktop draws them itself on both platforms, and the picture keeps the software
-renderer's contract ([rendering](rendering.md#backends)). Indexing, search, metadata, image and media
-decode, face search, collections, locations and file operations share Windows' model and tests.
+Linux runs the whole application apart from what [Unavailable on Linux](#unavailable-on-linux) lists. It builds with
+CMake and GCC and runs on libdesktop's SDL3 backend, on Wayland or X11, with Pango setting the text. Diffractor draws
+its own title bar there as on Windows: the window has no frame of the system's, and SDL's hit test hands a drag or a
+resize at its edges to the window system. Controls, menus and dialogs are libdesktop's views, and their icons the Fluent
+UI System Icons font embedded in the binary ([third-party](third-party.md)), the same on both. The file and folder
+pickers are the desktop's, which SDL shows through its portal or zenity; libdesktop offers them where `zenity --version`
+answers, and elsewhere a picker does not open. Indexing, search, metadata, decoding, faces, collections, locations and
+file operations share Windows' code and tests.
+
+The software renderer draws every frame: the picture Windows shows with GPU use off
+([rendering](rendering.md#backends)). On a hardware GPU, SDL_GPU presents what changed through Vulkan; a software
+device - llvmpipe, lavapipe or SwiftShader - is refused, and SDL presents the frame without one.
 
 What the desktop provides, Diffractor uses:
 
 - **Sound** plays through SDL3's audio: PipeWire, PulseAudio or ALSA.
-- **Movies** - Movie Render, and the recording of the window for an agent or a tutorial - are MP4 files
-  of AV1 (libaom, in real-time mode) and AAC, written by Diffractor's own FFmpeg build
-  ([av_movie_writer.cpp](../src/av_movie_writer.cpp)), since the system has no encoder to ask.
-- **The network** is libcurl's: map tiles, spelling dictionaries, and crash and Support reports.
-- **Delete** moves items to the desktop's Trash; where a drive has none, Diffractor says so and deletes
-  permanently only once the user agrees ([design](design.md#metadata-editing-and-files)).
-- **The clipboard** carries files, pictures and text in the forms the file managers use - Nautilus, Dolphin,
-  Nemo, Caja and Thunar's. Files dropped on the window arrive as on Windows.
+- **Movies** - Movie Render, and the recording of the window for an agent or a tutorial - are MP4 files of AV1 (libaom,
+  in real-time mode) and AAC, written by Diffractor's own FFmpeg build ([av_movie_writer.c](../src/av_movie_writer.c)).
+  A recording is made from the window's own pixels.
+- **The network** is libcurl's: map tiles, crash reports and the Support report.
+- **Delete** moves items to the desktop's Trash; where a drive has none, Diffractor says so and deletes permanently only
+  once the user agrees ([product](product.md#metadata-editing-and-files)).
+- **The clipboard** carries files in the forms the file managers use (`x-special/gnome-copied-files`,
+  `x-special/mate-copied-files`, `text/uri-list` and `application/x-kde-cutselection`), text as UTF-8, and pictures as
+  PNG and BMP. Files dropped on the window arrive through SDL.
 - **Import** lists mounted drives and cards, and phones and cameras connected over MTP (libmtp).
-- **Links, files and folders** open in the desktop's handler (`xdg-open`); Open in file browser opens
-  the item's folder, with nothing selected.
+- **Links, files and folders** open in the desktop's handler, through `xdg-open`. Show in file browser opens the item's
+  folder, with nothing selected.
 - **A second launch** hands its files to the running window, as on Windows.
+- **Switches** take `-` or `--`: a leading `/` starts a path.
 
-The embedded suite runs headless in Debug and Release; `_DEBUG` is an MSVC definition, so Linux runs the
-Release-only tests (`#ifndef _DEBUG`) in both. A Linux Debug build defines `_GLIBCXX_ASSERTIONS`, so the
-suite checks the standard library's preconditions - an index past the end, a clamp whose bounds have
-crossed - as MSVC's Debug library does, and as the Flatpak, built with the SDK's flags, checks them where
-a slip ends the process. An agent session's window, and its menus and dialogs, are
-never shown on a display, yet are laid out, drawn and hit as a shown window is, and the agent-session
-checks in [testing](testing.md) run on Linux as on Windows. Without a display - or under SDL's offscreen
-video driver - a session gets SDL's offscreen windows, which have no popups: its menus do not open.
+**Tests.** `diffractor.unit` runs the embedded suite under SDL's offscreen driver, in Debug and Release.
+`diffractor.agent` runs an agent session, as on every platform, and `diffractor.agent-session` runs
+[test_mcp_session.py](../tools/test_mcp_session.py) on X11 under `xvfb-run`; CMake registers it where xvfb-run, xauth
+and Python 3 are installed, and warns where they are not. A test that only a Release build runs skips in Debug through
+`df_debug_build()`. Without a display, an agent session starts on SDL's offscreen driver: its windows are laid out,
+drawn and hit as shown ones are, and a menu or popup is a window of its own. [Testing](testing.md#taxonomy) owns the
+suite.
 
 ### Desktop icon
 
-On X11 the window carries the embedded `app-icon.bmp`. Wayland and X11 desktops find the launcher and
-icon through the application ID, `com.diffractor.Diffractor`, which [app.cpp](../src/app.cpp) sets with
-`core::set_app_id` and which names the `.desktop` file; X11's `WM_CLASS` class carries it too. CMake
-writes a `com.diffractor.Diffractor.desktop` launcher into the build directory, naming that build's
-binary and `src/Res/app.png` by path. Copy it to
-`$XDG_DATA_HOME/applications/com.diffractor.Diffractor.desktop` (normally `~/.local/share/applications/`),
-keeping its file name and the checkout's paths. It is a launcher for a local build; a package installs its
-own ([Install](#install)).
+The window carries the embedded `app-icon.bmp`, which SDL sets with `_NET_WM_ICON` on X11, and with
+`xdg_toplevel_icon_v1` on a Wayland compositor that has it. Desktops find the launcher, and its icon, by the application
+ID `com.diffractor.Diffractor`, which `df_app_config` in [app.c](../src/app.c) gives SDL and which names the `.desktop`
+file.
+
+CMake writes a launcher for the build, `com.diffractor.Diffractor.desktop` in the build directory, naming that build's
+binary and `src/Res/app.png` by path. Copy it to `$XDG_DATA_HOME/applications/` (normally
+`~/.local/share/applications/`), keeping its name, for the desktop to list the build. A package installs its own
+([Install](#install)).
 
 ### Crashes
 
-A fatal signal ends the run as the system's default would, once libdesktop's handler has written a report; the
-next start skips the files the faulting thread had open and sends the report, as it sends a Windows run's.
-[crash.md](crash.md#8-linux-reports) owns the report and how to resolve one - against the Debian package's `.debug`
-file ([Debian package](#debian-package)) or the Flatpak's `.Debug` extension
-([packaging](../packaging/flatpak/README.md)). `debug_action`'s deliberate crashes are Windows' alone
-([crash](crash.md#7-attribution)): signal the process instead.
+A fatal signal writes a report into the data folder, then ends the process as the system's default would. The next start
+deals with the report as it deals with a Windows run's, and skips the files the crash had open
+([design](design.md#crash-loop-protection)). [crash.md](crash.md#8-linux-reports) owns the report and how to resolve
+one: against the Debian package's `.debug` file ([Debian package](#debian-package)), or the Flatpak's `.Debug` extension
+([packaging](../packaging/flatpak/README.md)). A Debug build's `debug_action` tool crashes on purpose, and
+`kill -SEGV <pid>` signals any build ([attribution](crash.md#7-attribution)).
 
-## Platform Boundary
+## Platform boundary
 
-Portable code depends on libdesktop's
-[platform.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/platform.h) for
-operating-system services, and on its
-[render.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/render.h) and
-[ui.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/ui.h) for the window layer.
-Operating-system headers, handles and system calls stay in libdesktop and Diffractor's own `platform*`
-files; the entry point, `main` in [app.cpp](../src/app.cpp), is the same on both and calls
-`platform::run`. Repository lint enforces what source text shows of this boundary and allows OS headers in
-any `platform*` file; only `platform_win_av.cpp`, the screen recorder `platform_win_record.cpp` and the
-Windows platform tests use them. [platform_linux_app.cpp](../src/platform_linux_app.cpp) is built in their
-place: it answers that there is no hardware video decode, makes the movie writer, records the window from
-its own pixels, and registers the Linux platform tests,
-[test_platform_linux.cpp](../src/test_platform_linux.cpp).
+Portable code reaches the operating system through libdesktop -
+[platform.h](../../libdesktop/include/libdesktop/platform.h) for its services,
+[draw.h](../../libdesktop/include/libdesktop/draw.h) and [ui.h](../../libdesktop/include/libdesktop/ui.h) for the window
+layer - and through Diffractor's own `platform_*` files. The entry point is the same on both: `main` in
+[main.c](../src/main.c) calls `df_app_config` in [app.c](../src/app.c), then `pf_run`. Portable code expresses the
+operation it intends rather than the shape of a Win32 call.
 
-Portable code expresses the intended operation rather than mirroring a Win32 API shape. A Linux stand-in
-may support headless tests, but never reports success for a user-visible operation it did not perform.
+- **Lint keeps the boundary.** `platform-containment` in [lint_repo.ps1](../tools/lint_repo.ps1) rejects a Windows
+  header, or `HWND`, `LRESULT`, `WPARAM` or `LPARAM`, outside `platform.h`, the `platform_*` files, the platform tests
+  and the Windows test runner. Only `platform_win_av.c`, `platform_win_media_shell.c`, `platform_win_movie_writer.c`,
+  `platform_win_portable_devices.c`, `platform_win_record.c`, `test_platform_win.c` and `test_runner_win.c` use one.
+- **Linux builds its own files in their place.** [platform_linux_app.c](../src/platform_linux_app.c) answers that there
+  is no hardware video decode, makes the movie writer and records the window;
+  [platform_linux_media_shell.c](../src/platform_linux_media_shell.c) stands in for the Windows shell's services; and
+  [platform_linux_mtp.c](../src/platform_linux_mtp.c), with
+  [platform_linux_mtp_libmtp.c](../src/platform_linux_mtp_libmtp.c), reaches phones and cameras.
+  [test_runner_linux.c](../tests/test_runner_linux.c) registers the Linux platform tests,
+  [test_platform_linux.c](../tests/test_platform_linux.c) and
+  [test_platform_linux_mtp.c](../tests/test_platform_linux_mtp.c).
+- **A stand-in never reports success** for a user-visible operation it did not perform: it answers that the service is
+  unavailable, and the command that needs it stays out of the interface.
 
-Path identity follows the filesystem: case-insensitive on Windows, case-sensitive on Linux. Case-folded
-comparison suits media types, tags and other vocabulary, not path-keyed containers; a Linux drive is named
-by its mount point, so the drive a folder is on is the one whose path holds it. Property ratios, search
-terms, dates and photo metadata numbers all parse through standard C++ / libdesktop / libfiles parsers
-by one rule on every platform.
+## Unavailable on Linux
 
-## Unavailable On Linux
+A service libdesktop's Linux backend does not offer answers as unavailable, and a capability that answers false keeps
+its command out of the interface; libdesktop's [platform](../../libdesktop/docs/platform.md) lists its own. In
+Diffractor, Linux has no:
 
-A service libdesktop's Linux backend does not implement answers as unavailable, and a capability query
-that answers false keeps its command out of the interface; libdesktop's
-[list](https://github.com/ZacWalk/libdesktop/blob/main/docs/platform.md#the-backends-linux-builds) is the complete
-one. In Diffractor that means no:
-
-- GPU backend or hardware video decode;
-- dragging items out to another program - SDL cannot start a drag;
-- Print, Desktop background, Properties, Scan, Share or Email, Burn or Eject - each is absent from the
-  interface;
-- opening an item with a program of the user's choosing: Open with lists Diffractor's own tools;
-- Windows Shell features such as associations, Explorer thumbnails and taskbar progress;
-- update check or installer, which every Linux build compiles out
-  ([implementation](implementation.md#persistence-and-network)).
+- Print, Burn, Desktop background, Share, Email, Eject, Properties or Scan, each of which
+  [app_commands.c](../src/app_commands.c) leaves out of the interface;
+- choice of program to open an item with: Open with lists Diffractor's own tools;
+- shell properties or thumbnails, which on Windows describe a file whose content is offline, such as a cloud drive's
+  placeholder;
+- hardware video decode;
+- dragging items out to another program: SDL starts no drag;
+- spell checking;
+- update check or installer: a Linux build compiles [app_build_package.c](../src/app_build_package.c), and the package
+  manager updates it ([design](design.md#settings-and-the-network)).
 
 ## Build
 
-CMake is the only build description. Linux builds the same fetched dependencies, upstream FFmpeg through
-its own configure and make - with libfiles' libaom and FFmpeg's AAC encoder for the movie writer - and
-libfiles, libdesktop, lib64 and libmug at their pins, or sibling `../libfiles`, `../libdesktop`,
-`../lib64` and `../libmug` checkouts. The system supplies the window layer's libraries, libcurl,
-the audio backends' development packages and libmtp; libdesktop's Linux JPEG loader shares libfiles'
-static libjpeg-turbo (`LIBDESKTOP_JPEG_TARGET=libfiles::jpeg`). The binary stays in the build directory, with the runtime
-fixtures, catalogs, dictionaries and location data linked beside it.
+CMake is the only build description ([One build description](#one-build-description)). On Linux it builds with GCC, and
+the system supplies the window layer's libraries, Pango, libcurl, the audio backends' development packages and libmtp:
+[linux.yml](../.github/workflows/linux.yml) names the packages, and `python3 tools/dd.py setup` installs the same list.
+Everything else is as on Windows: the pinned dependencies, and libdesktop, libfiles, lib64 and libmug at their pins or
+from sibling checkouts ([dependencies](../../dd/docs/build.md#dependencies)).
 
-The executable exports none of its static libraries' symbols. It links libpng, zlib, bzip2 and Brotli, and
-the FreeType, libcurl and GLib it loads name the same functions, so GNU ld would export Diffractor's copies
-for them to bind to - and libdecor's GTK plugin, which brings GTK's libpng, is refused while `png_free` is
-defined twice. The link passes `--exclude-libs,ALL`, and a Linux platform test reads the binary's own
-dynamic symbol table to keep it so.
+`./dd` builds the `linux-debug` and `linux-release` presets of [CMakePresets.json](../CMakePresets.json) into
+`build/<preset>`, as `.\dd.ps1` builds Windows ([the wrappers](../../dd/docs/build.md#the-wrappers)): `./dd build`,
+`./dd test`, `./dd asan`, which builds and tests the `linux-asan` preset, and `./dd run`, which builds Release and
+starts it. `./dd setup`, `./dd info` and `./dd deb` run [tools/dd.py](../tools/dd.py), which also builds on its own:
 
 ```bash
-python3 tools/dd.py setup    # install the packages the build needs; uses sudo
+python3 tools/dd.py setup    # install the packages the build needs, with sudo; --check only reports
 python3 tools/dd.py build    # Debug; --config Release for the other
-python3 tools/dd.py test     # the embedded suite, as CI runs it
-python3 tools/dd.py run
-python3 tools/dd.py deb      # a Debian package of the Release build (Install, below)
+python3 tools/dd.py test     # the build's diffractor.* tests, as CI runs them; with names, the tests they match
+python3 tools/dd.py run      # start the build
+python3 tools/dd.py linux    # build Release and start it
+python3 tools/dd.py deb      # a Debian package of the Release build (Debian package, below)
+python3 tools/dd.py info     # the build directory, the binary and the tools found
 ```
 
-dd does not build Linux: its one target, the application, is a Windows GUI, and dd runs on x64 hosts
-alone, so [tools/dd.py](../tools/dd.py) is the Linux build on both architectures. The build goes to
-`tmp/linux-build/`, or - for a checkout on a Windows drive, where a tree is slow and FetchContent cannot
-rename the directories it extracts - to `~/.cache/diffractor/<checkout path>/linux-build`
-(`$XDG_CACHE_HOME` where set); `python3 tools/dd.py info` names it. The `linux-debug` and `linux-release`
-presets in `CMakePresets.json` build in `build/` instead, for CMake run by hand. A leading `/` starts a
-path on Linux, so switches take `-` or `--` there. [linux.yml](../.github/workflows/linux.yml) is
-authoritative for the compiler and packages, and `python3 tools/dd.py setup` installs the same list.
+tools/dd.py builds into `tmp/linux-build/`, or - for a checkout on a Windows drive under WSL, where a tree is slow and
+FetchContent cannot rename the folders it extracts - into `~/.cache/diffractor/<checkout path>/linux-build`
+(`$XDG_CACHE_HOME` where set). CI's [linux.yml](../.github/workflows/linux.yml) builds and tests Debug and Release with
+it on Ubuntu 24.04, x64 and Arm, and compares the two FFmpeg configurations with
+[compare_ffmpeg_config.py](../tools/compare_ffmpeg_config.py).
 
-From Windows, `.\dd.ps1 linux` builds Release in WSL and starts it on WSLg's display (`--config Debug`
-builds the other, and `--open <path>` hands Diffractor a file or folder). It stops first if a package
-the build needs is missing - `python3 tools/dd.py setup` inside WSL installs them - or if there is no
-display. FFmpeg arrives as an upstream archive, so a Windows checkout's CRLF line endings never reach
-its `configure`.
+From Windows, `.\dd.ps1 linux` builds Release in WSL and starts it on WSLg's display; `--config Debug` builds the other,
+and the remaining arguments pass to Diffractor. It stops first if a package the build needs is missing -
+`python3 tools/dd.py setup` inside WSL installs them - or if there is no display. `.\dd.ps1 deb` builds the Debian
+package in WSL.
+
+- **FFmpeg** builds from its upstream archive through its own configure and make
+  ([FFmpeg.cmake](../../libfiles/cmake/media/FFmpeg.cmake)), with libfiles' libaom and FFmpeg's AAC encoder for the movie writer;
+  Windows compiles it from the configuration kept in [ffmpeg-windows](../../libfiles/cmake/media/ffmpeg-windows).
+- **JPEG**: libdesktop's Linux JPEG loader uses libfiles' static libjpeg-turbo (`LIBDESKTOP_JPEG_TARGET` is
+  `libfiles::jpeg` in [DiffractorLibdesktop.cmake](../cmake/DiffractorLibdesktop.cmake)), so no system libjpeg is
+  linked.
+- **The executable exports none of its static libraries' symbols.** It links libpng, zlib, bzip2 and Brotli, and the
+  FreeType, libcurl and GLib it loads name the same functions, so GNU ld would export Diffractor's copies for them to
+  bind to - and libdecor's GTK plugin, which brings GTK's libpng, is refused while `png_free` is defined twice. The link
+  passes `--exclude-libs,ALL` ([DiffractorCompilerPolicy.cmake](../cmake/DiffractorCompilerPolicy.cmake)), and a Linux
+  platform test reads the binary's own dynamic symbol table to keep it so.
+- **The runtime files**: the binary stays in the build directory, with the test fixtures, the language catalogs and the
+  location data linked beside it ([CMakeLists.txt](../CMakeLists.txt)).
 
 ### One build description
 
-Repository lint rejects tracked `.sln`, `.vcxproj` and `.vcxproj.filters` files, so no second build
-description can drift from CMake. A fetched dependency's own build system never builds the application;
-Diffractor's CMake modules decide how each joins the build, FFmpeg's configure and make on Linux among
-them.
+Repository lint rejects tracked `.sln`, `.vcxproj` and `.vcxproj.filters` files, so no second build description can
+drift from CMake. A fetched dependency's own build system never builds the application; Diffractor's CMake modules
+decide how each joins the build, FFmpeg's configure and make on Linux among them.
 
 ## Install
 
-`cmake --install` (Linux only) lays out `lib/diffractor/` - the binary, `languages/`, `dictionaries/` and
-`location-*.txt`, which Diffractor reads from the folder of the running binary - `bin/diffractor` (a
-relative link to it), `share/applications/com.diffractor.Diffractor.desktop`,
-`share/metainfo/com.diffractor.Diffractor.metainfo.xml`,
-`share/icons/hicolor/{64,128,256,512}/apps/com.diffractor.Diffractor.png` and
-`share/licenses/com.diffractor.Diffractor/`.
+`cmake --install`, on Linux alone ([DiffractorLinuxInstall.cmake](../cmake/DiffractorLinuxInstall.cmake)), lays out:
+
+| Path | Holds |
+|---|---|
+| `lib/diffractor/` | The binary, `languages/`, `dictionaries/` and `location-{countries,places,states}.txt` |
+| `bin/diffractor` | A relative link to the binary |
+| `share/applications/com.diffractor.Diffractor.desktop` | The launcher |
+| `share/metainfo/com.diffractor.Diffractor.metainfo.xml` | The AppStream description a software centre shows |
+| `share/icons/hicolor/<n>x<n>/apps/com.diffractor.Diffractor.png` | The icon at 64, 128, 256 and 512 pixels |
+| `share/licenses/com.diffractor.Diffractor/` | Eight licence texts: Diffractor's, and those of what it is built from |
+
+The licence texts are Diffractor's, the LGPL and GPL texts of the libraries it links, and libaom's, libfacedetection's
+and SFace's ([third-party](third-party.md)). Diffractor finds its language catalogs and location data in the folder of
+the running binary, which it reads from `/proc/self/exe`; the kernel answers that with the link's target, so
+`bin/diffractor` leads it to `lib/diffractor/`. The location data may also be in the data folder.
+[generate_icon.py](../tools/generate_icon.py) draws the 64-, 128- and 256-pixel icons, and its `--check` keeps them
+current; the 512-pixel one is `src/Res/app.png`.
 
 ### Debian package
 
-`python3 tools/dd.py deb` - `.\dd.ps1 deb` from Windows, which builds in WSL - builds Release and packages what
-`cmake --install --prefix /usr` lays out as a single `diffractor_<version>_<architecture>.deb` in the repository
-root, with the version the application reports. Built on Ubuntu 24.04, the floor CI builds on, that one package
-serves Ubuntu 24.04+, Linux Mint 22+, Debian 13 (Trixie) and LMDE 7, since they share the `t64` library package
-names and Debian 13 satisfies Ubuntu 24.04's `libstdc++6` floor; older pre-`t64` Debian/Ubuntu releases and
-non-Debian distributions use the [Flatpak](#flatpak). `sudo apt install ./diffractor_<version>_amd64.deb` installs
-it, with what it depends on, and `sudo apt remove diffractor` removes it.
+`python3 tools/dd.py deb` - `./dd deb`, or `.\dd.ps1 deb` from Windows, which builds in WSL - builds Release and
+packages what `cmake --install --prefix /usr` lays out as one `diffractor_<version>_<arch>.deb` in the repository root.
+Its version is the one the application reports, the release and build in [app_version.c](../src/app_version.c). It needs
+dpkg-dev, which build-essential installs. The package is built where CI builds, on Ubuntu 24.04; a distribution without
+apt uses the [Flatpak](#flatpak). `sudo apt install ./diffractor_<version>_<arch>.deb` installs it with what it depends
+on, and `sudo apt remove diffractor` removes it.
 
-- Its dependencies are the libraries dpkg-shlibdeps finds the binary linked against, and those it loads
-  while it runs, which [tools/dd.py](../tools/dd.py) names: SDL's X11, Wayland, EGL and ALSA backends
-  are dependencies, its PulseAudio, PipeWire, libdecor, D-Bus and XTest ones recommendations. JPEG decoding
-  uses libfiles' static libjpeg-turbo, so the package neither links nor depends on a system libjpeg package.
-- The packaged binary keeps its symbol table but none of the debug information vendored libraries are built
-  with: that goes to `diffractor_<version>_<architecture>.debug` beside the package, which shares the
-  binary's build id and resolves a tester's crash report to source lines.
+- **Dependencies** are the libraries dpkg-shlibdeps finds the binary linked against, and those it loads while it runs,
+  which [tools/dd.py](../tools/dd.py) names: SDL's X11, Wayland, EGL, OpenGL and ALSA backends and the X screen saver
+  extension are dependencies, and its PulseAudio, PipeWire, libdecor, D-Bus and XTest ones recommendations, each only
+  where the binary names it. JPEG decoding uses libfiles' static libjpeg-turbo, so the package depends on no system
+  libjpeg.
+- **Debug information**: the packaged binary keeps its symbol table but not the debug information the vendored libraries
+  are built with, which goes to `diffractor_<version>_<arch>.debug` beside the package; the binary's debug link names it
+  ([crash](crash.md#8-linux-reports)).
 
 ### Flatpak
 
-[packaging/flatpak](../packaging/flatpak) builds `com.diffractor.Diffractor` on
-`org.freedesktop.Platform//26.08` from the sibling checkouts, with libmtp as its only module - libusb is the
-runtime's; its README has the commands. Its permissions:
+[packaging/flatpak](../packaging/flatpak/README.md) builds `com.diffractor.Diffractor` on `org.freedesktop.Platform`
+26.08 from the sibling checkouts - libdesktop, libfiles, lib64 and libmug - with libmtp its one other module, on the
+runtime's libusb; its README has the commands. Its permissions:
 
 - `--share=ipc`, `--socket=wayland` and `--socket=fallback-x11`: the window;
 - `--socket=pulseaudio`: sound;
-- `--share=network`: map tiles, spelling dictionaries and crash and Support reports;
-- `--filesystem=host`: the user's whole collection, removable drives included, and the host Trash that
-  Delete uses;
+- `--share=network`: map tiles, and crash and Support reports;
+- `--filesystem=host`: the user's whole collection, removable drives included, and the host Trash Delete uses;
 - `--device=all`: phones and cameras over USB (MTP).
 
-Settings, the log (`diffractor.log`, and the run before as `diffractor.previous.log`), crash reports and the
-people database are in `~/.var/app/com.diffractor.Diffractor/data/diffractor/`, and the index and map tiles
-in `~/.var/app/com.diffractor.Diffractor/cache/diffractor/`; the instance lock files are in
-`$XDG_RUNTIME_DIR/app/com.diffractor.Diffractor/`. Outside a Flatpak the same files are in
-`$XDG_DATA_HOME/diffractor` and `$XDG_CACHE_HOME/diffractor`, except that a binary in a folder it can write -
-a build directory - keeps its log beside itself.
+Settings, the log (`diffractor.log`, and the run before as `diffractor.previous.log`), crash reports, the index, the
+people database and the map tiles are in `~/.var/app/com.diffractor.Diffractor/data/diffractor/`. Outside a Flatpak they
+are in `$XDG_DATA_HOME/diffractor` (`~/.local/share/diffractor` by default) or the `-profile:` folder, except that a
+binary in a folder it can write - a build directory - keeps its log beside itself. The instance lock, and the socket a
+second launch hands its files through, are in `$XDG_RUNTIME_DIR`.
 
 ## Where this lives
 
-- libdesktop's [platform.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/platform.h)
-  and [render.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/render.h): the
-  abstraction required from each platform.
-- libdesktop's [SDL](https://github.com/ZacWalk/libdesktop/tree/main/src/platform/sdl),
-  [POSIX](https://github.com/ZacWalk/libdesktop/tree/main/src/platform/posix) and
-  [Linux](https://github.com/ZacWalk/libdesktop/tree/main/src/platform/linux) backends, its
-  [SDL window layer](https://github.com/ZacWalk/libdesktop/blob/main/src/render/sdl/window_device.cpp)
-  and [Pango text](https://github.com/ZacWalk/libdesktop/blob/main/src/render/pango/text.cpp), and
-  [platform_linux_app.cpp](../src/platform_linux_app.cpp): the Linux implementation.
-- [av_movie_writer.cpp](../src/av_movie_writer.cpp): movies written with FFmpeg's own encoders.
-- [app_crash_report.cpp](../src/app_crash_report.cpp) and libdesktop's
-  [posix/crash.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/posix/crash.cpp) and
-  [linux/crash.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/linux/crash.cpp): the Linux
-  crash report.
-- [test_platform_linux.cpp](../src/test_platform_linux.cpp): the Linux platform tests.
-- libdesktop's [dialect.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/core/dialect.h):
-  minimal cross-platform compiler and POSIX compatibility helpers.
-- [CMakeLists.txt](../CMakeLists.txt) and the `cmake/` modules: the build description, the Linux sources,
-  the runtime links, the `.desktop` launcher and the install rules
-  ([DiffractorLinuxInstall.cmake](../cmake/DiffractorLinuxInstall.cmake)).
-- [packaging/](../packaging): the launcher template, metadata, icons and the Flatpak manifest.
-- [tools/dd.py](../tools/dd.py), and [tools/diffractor.ps1](../tools/diffractor.ps1), whose `linux` and `deb`
-  commands run it in WSL from Windows: the Linux build - `setup`, `linux`, `deb` and the build directory.
-- [linux.yml](../.github/workflows/linux.yml): the Debug and Release builds and suites CI runs.
+- [platform_linux_app.c](../src/platform_linux_app.c),
+  [platform_linux_media_shell.c](../src/platform_linux_media_shell.c),
+  [platform_linux_mtp.c](../src/platform_linux_mtp.c) and
+  [platform_linux_mtp_libmtp.c](../src/platform_linux_mtp_libmtp.c): Diffractor's Linux files.
+- [av_movie_writer.c](../src/av_movie_writer.c): movies written with FFmpeg's own encoders.
+- [app_commands.c](../src/app_commands.c): the commands a platform shows.
+- [test_runner_linux.c](../tests/test_runner_linux.c), [test_platform_linux.c](../tests/test_platform_linux.c) and
+  [test_platform_linux_mtp.c](../tests/test_platform_linux_mtp.c): the Linux platform tests.
+- libdesktop's [platform.h](../../libdesktop/include/libdesktop/platform.h),
+  [draw.h](../../libdesktop/include/libdesktop/draw.h) and [ui.h](../../libdesktop/include/libdesktop/ui.h): what
+  portable code calls.
+- libdesktop's [sdl_core.c](../../libdesktop/src/platform/sdl/sdl_core.c) and
+  [sdl_window.c](../../libdesktop/src/platform/sdl/sdl_window.c): the start, the headless driver, windows, popups and
+  the icon; [sdl_gpu.c](../../libdesktop/src/platform/sdl/sdl_gpu.c) and
+  [sdl_present.c](../../libdesktop/src/platform/sdl/sdl_present.c): presentation;
+  [dialogs_sdl.c](../../libdesktop/src/platform/sdl/dialogs_sdl.c),
+  [clipboard_sdl.c](../../libdesktop/src/platform/sdl/clipboard_sdl.c) and
+  [drag_sdl.c](../../libdesktop/src/platform/sdl/drag_sdl.c): the pickers, the clipboard and drops;
+  [os_linux.c](../../libdesktop/src/platform/linux/os_linux.c): what the SDL backend asks of Linux, spelling's absence
+  among it; [text_pango.c](../../libdesktop/src/draw/pango/text_pango.c): text.
+- libdesktop's [trash_linux.c](../../libdesktop/src/sys/linux/trash_linux.c),
+  [volume_linux.c](../../libdesktop/src/sys/linux/volume_linux.c) and
+  [seams_linux.c](../../libdesktop/src/sys/linux/seams_linux.c): the Trash, drives and the running binary's path;
+  [launch_posix.c](../../libdesktop/src/sys/app/posix/launch_posix.c),
+  [seams_linux.c](../../libdesktop/src/sys/app/linux/seams_linux.c),
+  [instance_posix.c](../../libdesktop/src/sys/app/posix/instance_posix.c) and
+  [crash_posix.c](../../libdesktop/src/sys/app/posix/crash_posix.c): opening, revealing, a second launch and crash
+  reports; [web_libcurl.c](../../libdesktop/src/web/web_libcurl.c): the network.
+- [CMakeLists.txt](../CMakeLists.txt) and [DiffractorCompilerPolicy.cmake](../cmake/DiffractorCompilerPolicy.cmake): the
+  Linux sources, the runtime links and the export rule;
+  [DiffractorLinuxInstall.cmake](../cmake/DiffractorLinuxInstall.cmake): the launcher and the install rules;
+  [FFmpeg.cmake](../../libfiles/cmake/media/FFmpeg.cmake) and [compare_ffmpeg_config.py](../tools/compare_ffmpeg_config.py):
+  FFmpeg's configure, and its check against Windows'.
+- [packaging/linux](../packaging/linux/com.diffractor.Diffractor.desktop.in): the launcher template, the AppStream
+  metadata and the icons; [com.diffractor.Diffractor.yml](../packaging/flatpak/com.diffractor.Diffractor.yml): the
+  Flatpak manifest.
+- [tools/dd.py](../tools/dd.py), run by [dd](../dd), and from Windows by [diffractor.ps1](../tools/diffractor.ps1): the
+  Linux build, `setup`, `linux`, `test`, `deb` and the build directory.
+- [linux.yml](../.github/workflows/linux.yml): the builds and suites CI runs; `platform-containment` and
+  `one-build-description` in [lint_repo.ps1](../tools/lint_repo.ps1): the boundary's lint.

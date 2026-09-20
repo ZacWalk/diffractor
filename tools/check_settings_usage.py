@@ -1,9 +1,9 @@
-r"""Report settings_t data members that may be unused.
+r"""Report df_settings data members that may be unused.
 
-This is a lexical audit rather than a C++ parser. It strips comments and string
-literals, extracts ordinary data-member declarations from ``settings_t``, and
+This is a lexical audit rather than a C parser. It strips comments and string
+literals, extracts ordinary data-member declarations from ``df_settings``, and
 counts matching identifiers in the source tree outside the declaration and the
-settings constructor/read/write storage plumbing. Treat zero-reference results
+settings reset/read/write storage plumbing. Treat zero-reference results
 as storage-only or unused candidates; common member names can produce false
 negatives.
 
@@ -74,10 +74,10 @@ def strip_comments_and_strings(text: str) -> str:
     return "".join(result)
 
 
-def class_body(text: str, class_name: str) -> tuple[str, int]:
-    match = re.search(rf"\bclass\s+{re.escape(class_name)}\s*\{{", text)
+def struct_body(text: str, struct_name: str) -> tuple[str, int]:
+    match = re.search(rf"\b(?:typedef\s+)?struct\s+{re.escape(struct_name)}\s*\{{", text)
     if not match:
-        raise ValueError(f"class {class_name!r} was not found")
+        raise ValueError(f"struct {struct_name!r} was not found")
 
     body_start = match.end()
     depth = 1
@@ -89,13 +89,13 @@ def class_body(text: str, class_name: str) -> tuple[str, int]:
             depth -= 1
         index += 1
     if depth:
-        raise ValueError(f"class {class_name!r} has no closing brace")
+        raise ValueError(f"struct {struct_name!r} has no closing brace")
     return text[body_start:index - 1], body_start
 
 
 def find_members(header_text: str) -> list[Member]:
     code = strip_comments_and_strings(header_text)
-    body, body_offset = class_body(code, "settings_t")
+    body, body_offset = struct_body(code, "df_settings")
     members: list[Member] = []
     for match in MEMBER_RE.finditer(body):
         declaration = match.group(0)
@@ -114,11 +114,11 @@ def source_files(source_root: Path) -> list[Path]:
 
 
 def strip_settings_storage(code: str) -> str:
-    """Blank settings_t constructor/read/write bodies, preserving offsets."""
+    """Blank df_settings reset/read/write bodies, preserving offsets."""
     patterns = (
-        r"\bsettings_t::settings_t\s*\(\s*\)",
-        r"\bvoid\s+settings_t::read\s*\(\s*\)",
-        r"\bvoid\s+settings_t::write\s*\(\s*\)\s*const",
+        r"\bvoid\s+df_settings_reset\s*\(\s*(?:void)?\s*\)",
+        r"\bvoid\s+df_settings_read\s*\(\s*(?:void)?\s*\)",
+        r"\bvoid\s+df_settings_write\s*\(\s*(?:void)?\s*\)",
     )
     result = list(code)
     for pattern in patterns:
@@ -150,7 +150,7 @@ def audit(header: Path, source_root: Path, show_all: bool) -> int:
         path: strip_comments_and_strings(path.read_text(encoding="utf-8", errors="replace"))
         for path in files
     }
-    implementation = header.with_suffix(".cpp").resolve()
+    implementation = header.with_suffix(".c").resolve()
     code_by_file = {
         path: strip_settings_storage(code) if path.resolve() == implementation else code
         for path, code in code_by_file.items()

@@ -1,105 +1,43 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Spell checking integration. Wraps Hunspell library for
-// spell checking user input in metadata fields.
+// Purpose: Spell checking integration over libdesktop's system spell checker (pf_spell_*).
 
-#pragma once
+#ifndef DF_UTIL_SPELL_H
+#define DF_UTIL_SPELL_H
 
-class Hunspell;
+#include "df_base.h"
 
-enum class custom_dictionary_add_status
-{
-	ignored,
-	persisted,
-	session_only,
-	failed,
-	stale,
-};
+/* Opens the system spell checker for language (a BCP 47 tag like "en-US", or empty for the user's own).
+   UI thread. */
+dd_status df_spell_open(dd_string language);
 
-struct custom_dictionary_add_result
-{
-	custom_dictionary_add_status status = custom_dictionary_add_status::ignored;
-	std::string message;
+/* Ensures the default user-language checker has been opened if the platform supports PF_CAP_SPELLING.
+   UI thread. */
+void df_spell_lazy_load(void);
 
-	bool persisted() const { return status == custom_dictionary_add_status::persisted; }
-};
+/* Whether a system spell checker handle is open and ready. */
+bool df_spell_is_ready(void);
 
-class spell_check
-{
-	mutable core::mutex _rw;
+/* The language tag passed to df_spell_open (or empty for user default). */
+dd_string df_spell_language(void);
 
-	struct pending_custom_word
-	{
-		uint64_t id = 0;
-		std::string word;
-		core::file_path path;
-		core::folder_path user_folder;
-		std::function<custom_dictionary_add_result(const core::file_path&, std::string_view)> writer;
-	};
+/* Whether word is valid according to the open checker. Where no system checker exists, every word passes.
+   UI thread. */
+bool df_spell_check(dd_string word);
 
-	_Guarded_by_(_rw) std::unique_ptr<Hunspell> _hunspell;
-	_Guarded_by_(_rw) uint64_t _generation = 0;
-	_Guarded_by_(_rw) bool _loading = false;
-	_Guarded_by_(_rw) mutable uint64_t _next_custom_word_id = 0;
-	_Guarded_by_(_rw) mutable std::vector<pending_custom_word> _pending_custom_words;
-	_Guarded_by_(_rw) df::async_i* _async = nullptr;
-	_Guarded_by_(_rw) std::function<void()> _load_gate;
-	_Guarded_by_(_rw)
-		std::function<custom_dictionary_add_result(const core::file_path&, std::string_view)> _custom_dictionary_writer;
+/* Up to PF_SPELL_SUGGESTIONS suggestions for word, written into storage and returned as views in out.
+   UI thread. */
+dd_status df_spell_suggest(dd_string word, dd_slice_u8 storage, dd_slice_string out, size_t* count);
 
-	core::file_path _custom_dic_path;
+/* Adds word to the user's system dictionary. UI thread. */
+dd_status df_spell_add(dd_string word);
 
-	// Dictionaries ship beside the executable, but that folder is read-only in a Store install and
-	// in any per-machine install, so reads come from either folder and every write goes to the
-	// per-user one.
-	core::folder_path _shipped_folder;
-	core::folder_path _user_folder;
+/* Resets module state (for tests). */
+void df_spell_reset(void);
 
-	core::file_path find_dictionary(std::string_view name, std::string_view ext) const;
-	bool ensure_user_folder() const;
-	void set_default_paths();
-
-public:
-	spell_check();
-	~spell_check();
-
-	// Delete copy constructor and assignment operator for safety
-	spell_check(const spell_check&) = delete;
-	spell_check& operator=(const spell_check&) = delete;
-
-	void lazy_download(df::async_i& async);
-	void lazy_load();
-	void queue_load();
-	void queue_load(df::async_i& async);
-	void dictionary_downloaded(df::async_i& async);
-	void configure_async(df::async_i* async);
-	bool is_word_valid(std::string_view word) const;
-	std::vector<std::string> suggest(std::string_view word) const;
-	void add_word(std::string_view word, std::function<void(custom_dictionary_add_result)> complete = {}) const;
-	void flush_pending_custom_words() const;
-	bool is_ready() const;
-
-	// The file "Add to dictionary" appends to. Exposed so a test can prove it is somewhere the user
-	// can write, without writing there.
-	core::file_path custom_dictionary_path() const { return _custom_dic_path; }
-	void configure_paths_for_tests(core::folder_path shipped_folder, core::folder_path user_folder);
-	void reset_paths_for_tests();
-	void set_load_gate_for_tests(std::function<void()> gate);
-	void set_custom_dictionary_writer_for_tests(
-		std::function<custom_dictionary_add_result(const core::file_path&, std::string_view)> writer);
-	void clear_test_hooks();
-};
-
-// Its constructor resolves known folders, probes the file system and may create the dictionaries
-// directory. As a global that would run before main, where a throw ends the process with nothing
-// logged and no message box; constructed on first use instead, inside the app's error handling.
-spell_check& spell();
-
-// spell() as the edit controls see it: they check words against it, and a word added through one is
-// logged here if writing it fails.
-ui::spelling_dictionary& spell_dictionary();
+#endif

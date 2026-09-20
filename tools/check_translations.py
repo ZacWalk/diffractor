@@ -2,11 +2,12 @@
 
 This runs two phases:
 
-  * **Phase 1 - app_text registration** (formerly ``check_app_text.py``): every
-    ``text_t`` / ``plural_text`` member declared in ``src/app_text.h``, including
-    its ``platform_text`` messages and ``words`` from libdesktop, must be
-    registered exactly once, in the correct vector, in ``src/app_text.cpp``. A
-    broken registration is always fatal.
+  * **Phase 1 - app_text table integrity**: every ``DF_T_*`` / ``DF_P_*``
+    id declared in ``src/app_text_ids.h`` must have a matching, unique,
+    non-empty entry in ``df_text_english`` / ``df_text_names`` (or
+    ``df_plural_english`` / ``df_plural_names``) in ``src/app_text_english.c``,
+    with contiguous ids matching ``DF_TEXT_COUNT`` / ``DF_PLURAL_COUNT`` and no
+    cross-table name collisions. A broken table is always fatal.
   * **Phase 2 - translation (.po) consistency**: read all of
     ``exe/languages/*.po`` and build a per-string view across every language so
     the translations can be reviewed for consistency. It is meant to give a
@@ -75,30 +76,41 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_LANG_DIR = REPO_ROOT / "exe" / "languages"
 DEFAULT_REPORT = REPO_ROOT / "tmp" / "translation_report.md"
 
-# Source files for the app_text registration check (phase 1).
-APP_TEXT_HEADER = REPO_ROOT / "src" / "app_text.h"
-APP_TEXT_IMPL = REPO_ROOT / "src" / "app_text.cpp"
+# Source files for the app_text table check (phase 1).
+APP_TEXT_IDS_HEADER = REPO_ROOT / "src" / "app_text_ids.h"
+APP_TEXT_ENGLISH = REPO_ROOT / "src" / "app_text_english.c"
 
 # Runtime placeholders look like {count}, {first-name}, {total}, {} ...
 TOKEN_RE = re.compile(r"\{[^{}]*\}")
 
-# Mirrors language_name() in src/app_text.cpp.
+# Mirrors df_language_name() in src/app_text.c.
 LANGUAGE_NAMES = {
+    "ar": "Arabic",
     "br": "Breton",
     "cs": "Czech",
+    "da": "Danish",
     "de": "German",
+    "el": "Greek",
     "en": "English",
     "es": "Spanish",
+    "fi": "Finnish",
     "fr": "French",
+    "he": "Hebrew",
+    "hi": "Hindi",
+    "hu": "Hungarian",
     "it": "Italian",
     "ja": "Japanese",
     "ko": "Korean",
     "lv": "Latvian",
+    "nb": "Norwegian",
     "nl": "Dutch",
+    "no": "Norwegian",
     "pl": "Polish",
     "pt": "Portuguese",
+    "ro": "Romanian",
     "ru": "Russian",
     "sr": "Serbian",
+    "sv": "Swedish",
     "tr": "Turkish",
     "uk": "Ukrainian",
     "zh": "Chinese",
@@ -276,21 +288,33 @@ def display(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\n", "\\n").strip()
 
 
+_UNESCAPE_MAP = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\"}
+
+
 def un_escape(line: str) -> str:
     """Extract and un-escape the quoted value from a .po line.
 
-    Mirrors ``un_escape`` in src/app_text.cpp: take the text between the first
-    and last double quote, then resolve ``\\n``, ``\\"`` and ``\\\\``. This is
-    deliberately lenient about anything outside the quotes (e.g. a stray
-    trailing ``;``).
+    Mirrors ``un_escape_into`` in src/app_text.c: take the text between the first
+    and last double quote, then resolve ``\\n``, ``\\t``, ``\\r``, ``\\"`` and
+    ``\\\\`` in one pass. This is deliberately lenient about anything outside
+    the quotes (e.g. a stray trailing ``;``).
     """
     start = line.find('"')
     end = line.rfind('"')
     if start == -1 or end == -1 or start >= end:
         return ""
-    result = line[start + 1:end]
-    result = result.replace("\\n", "\n").replace('\\"', '"').replace("\\\\", "\\")
-    return result
+    body = line[start + 1:end]
+    out: list[str] = []
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if ch == "\\" and i + 1 < len(body) and body[i + 1] in _UNESCAPE_MAP:
+            out.append(_UNESCAPE_MAP[body[i + 1]])
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
 
 
 def _new_entry() -> dict:
@@ -523,7 +547,7 @@ def write_report(report_path, languages, source, stats, problems):
         "for example `Country//genre`. Everything **before** `//` is the text "
         "shown to the user (`Country`); everything **after** `//` is "
         "disambiguation context for translators (`genre`) and is **stripped at "
-        "runtime** by `tt_prep` in `src/app_text.cpp`. This lets two identical "
+        "runtime** by `df_tt_prep` in `src/app_text.c`. This lets two identical "
         "display strings (e.g. the *Country* location field vs. the *Country* "
         "music genre) exist as distinct msgids with separate translations. When "
         "translating, translate only the part before `//` and keep the `//...` "
@@ -614,137 +638,146 @@ def print_full(languages, source):
 
 
 # ---------------------------------------------------------------------------
-# Phase 1: app_text registration integrity (formerly check_app_text.py)
+# Phase 1: app_text table integrity
 #
-# Verify that every ``text_t`` / ``plural_text`` member declared in app_text.h
-# is registered exactly once, in the correct vector, in app_text.cpp. A broken
-# registration is a hard build/runtime bug, so these are always fatal.
+# Verify that every ``DF_T_*`` / ``DF_P_*`` id in src/app_text_ids.h has a
+# matching, unique, non-empty entry in src/app_text_english.c. A broken table
+# is a hard build/runtime bug, so these are always fatal.
 # ---------------------------------------------------------------------------
 
-_DECLARATION_RE = re.compile(
-    r"^\s*(?:core::)?(text_t|plural_text)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|\{)",
-    re.MULTILINE,
-)
 
+def _parse_enum(ids_source: str, enum_name: str, empty_sym: str, prefix: str, count_name: str) -> tuple[list[tuple[str, int]], int]:
+    enum_match = re.search(rf"typedef\s+enum\s+{re.escape(enum_name)}\s*\{{(?P<body>.*?)\}}\s*{re.escape(enum_name)}\s*;", ids_source, re.DOTALL)
+    if enum_match is None:
+        raise ValueError(f"Could not find enum {enum_name} in {APP_TEXT_IDS_HEADER}")
 
-def _app_text_declarations(source: str) -> dict:
-    result = {"text_t": set(), "plural_text": set()}
-    for type_name, member_name in _DECLARATION_RE.findall(source):
-        result[type_name].add(member_name)
-    return result
+    count_match = re.search(rf"{re.escape(count_name)}\s*=\s*(\d+)", ids_source)
+    if count_match is None:
+        raise ValueError(f"Could not find {count_name} in {APP_TEXT_IDS_HEADER}")
+    declared_count = int(count_match.group(1))
 
-
-def _app_text_registrations(source: str, vector_name: str) -> list:
-    vector_re = re.compile(
-        rf"{re.escape(vector_name)}\s*=\s*"
-        r"std::vector<std::reference_wrapper<(?:text_t|plural_text)>>\s*"
-        r"\{(?P<body>.*?)^\s*\};",
-        re.MULTILINE | re.DOTALL,
-    )
-    match = vector_re.search(source)
-    if match is None:
-        raise ValueError(f"Could not find the {vector_name} initializer")
-
-    names: list = []
-    for raw_line in match.group("body").splitlines():
-        line = raw_line.split("//", 1)[0].strip().rstrip(",")
+    entries: list[tuple[str, int]] = []
+    for raw_line in enum_match.group("body").splitlines():
+        line = re.sub(r"/\*.*?\*/", "", raw_line).split("//", 1)[0].strip().rstrip(",")
         if not line:
             continue
-        if not re.fullmatch(r"(?:(?:platform_text|words)\.)?[A-Za-z_][A-Za-z0-9_]*", line):
-            raise ValueError(f"Unexpected entry in {vector_name}: {raw_line.strip()}")
-        names.append(line)
-    return names
+        m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\d+)", line)
+        if m is None:
+            raise ValueError(f"Unexpected entry in {enum_name}: {raw_line.strip()}")
+        sym, val = m.group(1), int(m.group(2))
+        if val == 0:
+            if sym != empty_sym:
+                raise ValueError(f"Index 0 in {enum_name} must be {empty_sym}, got {sym}")
+        elif not sym.startswith(prefix):
+            raise ValueError(f"Unexpected symbol {sym} in {enum_name} (expected {prefix}*)")
+        entries.append((sym, val))
+
+    return entries, declared_count
 
 
-def _first_duplicates(names: list) -> set:
-    seen: set = set()
+def _parse_c_array(eng_source: str, array_name: str, is_plural: bool) -> list[str | tuple[str, str]]:
+    match = re.search(rf"{re.escape(array_name)}\s*\[[^\]]+\]\s*=\s*\{{(?P<body>.*?)^\s*\}}\s*;", eng_source, re.MULTILINE | re.DOTALL)
+    if match is None:
+        raise ValueError(f"Could not find {array_name} in {APP_TEXT_ENGLISH}")
+
+    items: list[str | tuple[str, str]] = []
+    for raw_line in match.group("body").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("//"):
+            continue
+        if line.startswith("{0}") or line.startswith("{{0}, {0}}"):
+            items.append(("" , "") if is_plural else "")
+            continue
+        if is_plural:
+            m = re.fullmatch(r'\{\s*DD_STR\("((?:[^"\\]|\\.)*)"\)\s*,\s*DD_STR\("((?:[^"\\]|\\.)*)"\)\s*\}\s*,?', line)
+            if m is None:
+                raise ValueError(f"Unexpected entry in {array_name}: {line}")
+            items.append((un_escape(f'"{m.group(1)}"'), un_escape(f'"{m.group(2)}"')))
+        else:
+            m = re.fullmatch(r'DD_STR\("((?:[^"\\]|\\.)*)"\)\s*,?', line)
+            if m is None:
+                raise ValueError(f"Unexpected entry in {array_name}: {line}")
+            items.append(un_escape(f'"{m.group(1)}"'))
+    return items
+
+
+def _first_duplicates(names: list[str]) -> set[str]:
+    seen: set[str] = set()
     return {name for name in names if name in seen or seen.add(name)}
 
 
-def _words_header(platform_header: Path) -> Path:
-    # libdesktop keeps the shared words in core and the platform messages in platform.
-    return platform_header.parent.parent / "core" / "strings.h"
-
-
-# libdesktop declares platform::messages in platform/messages.h. A libdesktop from before it split
-# platform/services.h into topic headers - an older pin - declares them there.
-_PLATFORM_TEXT_HEADERS = ("messages.h", "services.h")
-
-
-def _platform_text_in(platform_dir: Path) -> Path | None:
-    for name in _PLATFORM_TEXT_HEADERS:
-        candidate = platform_dir / name
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def _platform_text_header() -> Path:
-    sibling = _platform_text_in(REPO_ROOT.parent / "libdesktop" / "include" / "libdesktop" / "platform")
-    if sibling is not None:
-        return sibling
-    # dd's preset trees are under build/, tools/dd.py's under tmp/.
-    fetched = sorted(
-        header
-        for tree in ("build", "tmp")
-        for header in map(_platform_text_in,
-                          REPO_ROOT.glob(f"{tree}/*/_deps/libdesktop-src/include/libdesktop/platform"))
-        if header is not None
-    )
-    signatures = {
-        (path.read_bytes(), _words_header(path).read_bytes())
-        for path in fetched
-    }
-    if fetched and len(signatures) == 1:
-        return fetched[0]
-    raise ValueError(
-        "Cannot identify the libdesktop header that declares platform::messages. Configure the build first or "
-        "pass --platform-text-header with the header used by this build."
-    )
-
-
-def check_app_text_registration(platform_header: Path | None = None) -> list:
+def check_app_text_registration() -> list[str]:
     """Return a list of human-readable error lines; empty means everything is OK."""
-    header = APP_TEXT_HEADER.read_text(encoding="utf-8")
-    declared = _app_text_declarations(header)
-    implementation = APP_TEXT_IMPL.read_text(encoding="utf-8")
-
     try:
-        for declaration, member, is_words in (
-            (r"platform::messages", "platform_text", False),
-            (r"(?:core::)?words", "words", True),
-        ):
-            if re.search(rf"^\s*{declaration}\s+{member}\s*;", header, re.MULTILINE):
-                shared = platform_header if platform_header is not None else _platform_text_header()
-                if is_words:
-                    shared = _words_header(shared)
-                messages = _app_text_declarations(shared.read_text(encoding="utf-8"))
-                if not messages["text_t"]:
-                    raise ValueError(f"No platform messages found in {shared}")
-                for kind, names in messages.items():
-                    declared[kind].update(f"{member}.{name}" for name in names)
-        text_entries = _app_text_registrations(implementation, "_all_texts")
-        plural_entries = _app_text_registrations(implementation, "_all_plurals")
+        ids_source = APP_TEXT_IDS_HEADER.read_text(encoding="utf-8")
+        eng_source = APP_TEXT_ENGLISH.read_text(encoding="utf-8")
+
+        text_ids, text_count = _parse_enum(ids_source, "df_text_id", "DF_TEXT_EMPTY", "DF_T_", "DF_TEXT_COUNT")
+        plural_ids, plural_count = _parse_enum(ids_source, "df_plural_id", "DF_PLURAL_EMPTY", "DF_P_", "DF_PLURAL_COUNT")
+
+        text_english = _parse_c_array(eng_source, "df_text_english", is_plural=False)
+        text_names = _parse_c_array(eng_source, "df_text_names", is_plural=False)
+        plural_english = _parse_c_array(eng_source, "df_plural_english", is_plural=True)
+        plural_names = _parse_c_array(eng_source, "df_plural_names", is_plural=False)
     except (OSError, ValueError) as error:
         return [f"ERROR: {error}"]
 
-    registered_texts = set(text_entries)
-    registered_plurals = set(plural_entries)
+    problems: list[str] = []
 
-    problems: list = []
+    def check_enum(label: str, entries: list[tuple[str, int]], declared_count: int) -> None:
+        if len(entries) != declared_count:
+            problems.append(f"{label} count mismatch: {len(entries)} entries, {declared_count} declared")
+        syms = [sym for sym, _ in entries]
+        dups = _first_duplicates(syms)
+        if dups:
+            problems.append(f"Duplicate enum symbols in {label} ({len(dups)}): " + ", ".join(sorted(dups)))
+        for expected_idx, (sym, val) in enumerate(entries):
+            if val != expected_idx:
+                problems.append(f"Non-contiguous enum value in {label}: {sym} = {val} (expected {expected_idx})")
+                break
 
-    def add(label: str, names: set) -> None:
-        if names:
-            problems.append(f"{label} ({len(names)}): " + ", ".join(sorted(names)))
+    check_enum("df_text_id", text_ids, text_count)
+    check_enum("df_plural_id", plural_ids, plural_count)
 
-    add("Missing from _all_texts", declared["text_t"] - registered_texts)
-    add("Missing from _all_plurals", declared["plural_text"] - registered_plurals)
-    add("Unknown entries in _all_texts", registered_texts - declared["text_t"])
-    add("Unknown entries in _all_plurals", registered_plurals - declared["plural_text"])
-    add("text_t members registered as plurals", declared["text_t"] & registered_plurals)
-    add("plural_text members registered as singulars", declared["plural_text"] & registered_texts)
-    add("Duplicate entries in _all_texts", _first_duplicates(text_entries))
-    add("Duplicate entries in _all_plurals", _first_duplicates(plural_entries))
+    for arr_name, arr, expected_count in (
+        ("df_text_english", text_english, text_count),
+        ("df_text_names", text_names, text_count),
+        ("df_plural_english", plural_english, plural_count),
+        ("df_plural_names", plural_names, plural_count),
+    ):
+        if len(arr) != expected_count:
+            problems.append(f"{arr_name} length mismatch: {len(arr)} entries, expected {expected_count}")
+
+    if problems:
+        return problems
+
+    for i in range(1, text_count):
+        sym = text_ids[i][0]
+        expected_name = sym[5:].lower()
+        if not text_english[i]:
+            problems.append(f"Empty English string in df_text_english at {sym} ({i})")
+        if text_names[i] != expected_name:
+            problems.append(f"Name mismatch at {sym} ({i}): df_text_names has {text_names[i]!r}, expected {expected_name!r}")
+
+    for i in range(1, plural_count):
+        sym = plural_ids[i][0]
+        expected_name = sym[5:].lower()
+        one, other = plural_english[i]
+        if not one or not other:
+            problems.append(f"Empty English plural string in df_plural_english at {sym} ({i})")
+        if plural_names[i] != expected_name:
+            problems.append(f"Name mismatch at {sym} ({i}): df_plural_names has {plural_names[i]!r}, expected {expected_name!r}")
+
+    dup_text_names = _first_duplicates(text_names[1:])
+    if dup_text_names:
+        problems.append(f"Duplicate entries in df_text_names ({len(dup_text_names)}): " + ", ".join(sorted(dup_text_names)))
+    dup_plural_names = _first_duplicates(plural_names[1:])
+    if dup_plural_names:
+        problems.append(f"Duplicate entries in df_plural_names ({len(dup_plural_names)}): " + ", ".join(sorted(dup_plural_names)))
+
+    cross = set(text_names[1:]) & set(plural_names[1:])
+    if cross:
+        problems.append(f"Names registered in both text and plural tables ({len(cross)}): " + ", ".join(sorted(cross)))
 
     return problems
 
@@ -753,12 +786,6 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    parser.add_argument(
-        "--platform-text-header", type=Path,
-        help="the libdesktop header used by the build that declares platform::messages - "
-             "platform/messages.h, or platform/services.h before libdesktop split it; otherwise "
-             "use the sibling checkout or an unambiguous fetched copy",
     )
     parser.add_argument(
         "--lang-dir", type=Path, default=DEFAULT_LANG_DIR,
@@ -781,7 +808,7 @@ def main(argv=None) -> int:
 
     # Phase 1: app_text registration integrity (always fatal on error).
     print("== Phase 1: app_text registration ==")
-    app_text_errors = check_app_text_registration(args.platform_text_header)
+    app_text_errors = check_app_text_registration()
     for line in app_text_errors:
         print(f"  {line}", file=sys.stderr)
     if not app_text_errors:

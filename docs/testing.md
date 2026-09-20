@@ -1,214 +1,570 @@
-# Diffractor Testing
+# Testing
 
-This document owns the test taxonomy: which subject file owns which test, what the runner enforces,
-fixtures, and what is tested without a window. Build commands are the [README](../README.md#building)'s.
+Diffractor's checks, its test program, and where each test belongs. The rules every repository shares are dd's
+[testing](../../dd/docs/testing.md): the tally each test runs on, what a test may touch, how an application is tested,
+and how a test proves it can fail. This document holds what is Diffractor's own: the checks CTest runs and the presets
+that run them, the test program and its options, the taxonomy, the parity sweeps, the fixtures, testing without a
+window, and the checks run by hand. What a change must pass before it is done is dd's
+[checking a change](../../dd/docs/build.md#checking-a-change).
 
 ## The suite
 
-The tests are compiled into the application and run from its command line; there is no separate test
-binary or framework.
+`dd test` builds, then runs CTest over the checks registered at the end of `CMakeLists.txt`. Each is named
+`diffractor.<check>` and runs from the source root. Each is labelled `diffractor` and `headless`, since none shows a
+window, and `dd-h`, `alloc-sites`, `unit` and `validate-po` are labelled `unit` as well. Diffractor builds on Windows
+and Linux; "both" below means both of them.
 
-```powershell
-& .\exe\diffractor64-d.exe /test 2>&1 | Out-Host             # x64 Debug, everything
-& .\exe\diffractor64-d.exe /test:*search* 2>&1 | Out-Host    # one subject
-& .\exe\diffractor64-d.exe "/test:Should rename file case" 2>&1 | Out-Host
+| Check | Platform | Timeout | What it checks |
+| --- | --- | --- | --- |
+| `dd-h` | both | 60 s | `include/dd.h` and `tests/dd_test.h` are the sibling `dd` checkout's |
+| `alloc-sites` | both | 60 s | no C file in `src`, `include` or `tests` allocates outside the base |
+| `agent` | both | 300 s | libdesktop's agent test, on a profile and a collection in the build tree |
+| `unit` | both | 900 s | the test program, every test: 2400 s in Debug, 7200 s sanitized |
+| `agent-session` | both | 300 s | `tools/test_mcp_session.py`, an agent session driven end to end: 900 s on Linux |
+| `validate-po` | Windows | 120 s | `diffractor /validate-po`: the application checks its translation catalogs |
+| `lint` | Windows | 300 s | `tools/lint_repo.ps1`, the repository's lint |
+| `release-tools` | Windows | 120 s | `tools/test_release_tools.ps1`: finding SymStore, and publishing symbols |
+| `headless-cli` | Windows | 120 s | `tools/test_headless_cli.ps1`: `dd.ps1`, and every verb of `tools/diffractor.ps1` |
+| `translation-checker` | Windows | 120 s | `tools/test_check_translations.py`, the translation check's proof |
+| `build-backend` | Windows | 120 s | `tools/test_dd_headless.py`: what `tools/dd.py test` runs |
+| `windows7-imports` | Windows | 120 s | `tools/test_check_windows7_imports.py`, the import check's own proof |
+| `translations` | Windows | 120 s | `tools/check_translations.py`: the text tables, then the `.po` catalogs |
+
+A check whose tools are missing is not registered, and CMake warns: without `pwsh`, the three PowerShell checks;
+without Python 3, the four Python checks and `agent-session`. The `agent` check needs Python 3.9, or CMake reports that
+there is no agent test. On Linux, `unit` runs with SDL's offscreen driver, and `agent-session` needs `xvfb-run`,
+`xauth` and Python 3: it runs under an X server of its own, so that even a native popup stays out of sight. A sanitized
+Linux build reads `tools/lsan-linux.supp`, which suppresses fontconfig's leaks.
+
+`dd-h` compares the vendored headers with those of the `dd` checkout beside this one, ignoring line endings; with no
+checkout there, it checks only that each copy is present and carries its guard. `alloc-sites` allows the C runtime's
+allocator in the base (`src/df_base.c`) and `tests/dd_test.h` alone, and in two files that give back what a library
+allocated with it: libmtp's strings (`src/platform_linux_mtp_libmtp.c`) and the buffer libjpeg's `jpeg_mem_dest` grows
+(`tests/test_files.c`).
+
+`agent-session` drives an `-mcp` session over its pipes, as an MCP client does ([mcp.md](mcp.md)): the handshake, the
+tools and what the session withholds; a Movie project checked without a window, and the window made out of sight by the
+first tool that needs one; search, the controls, a menu opened, read and cancelled, a screenshot and the paint
+diagnostics; the task panels filled in and reviewed; Locate proposing a place from the photo taken nearest in time; an
+argument refused; and the end of input ending the session. A second session, allowed to write, types a search into the
+address box, waits while a large photo is decoded, reads Convert's output back, imports a folder twice, taking nothing
+the second time, and on Windows meets the prompt Windows shows when Delete finds a file held open. Face sessions run on
+libfacedetection's sample photographs, and an import in a French profile on the French catalog; each is skipped,
+saying so, where what it needs is missing, as is the second screen's check on a machine with one screen.
+
+### Presets and commands
+
+| Command | Windows (`dd.ps1`) | Linux (`./dd`) |
+| --- | --- | --- |
+| `test` | `debug-checks`, then `release` | `linux-debug`, then `linux-release` |
+| `test-debug` | `debug-checks` | `linux-debug` |
+| `test-release` | `release` | `linux-release` |
+| `asan` | `asan` | `linux-asan` |
+
+Each command builds its configuration first, and passes what follows it to `ctest`: `.\dd.ps1 test-release -R agent`
+runs the two agent checks, and `-L unit` the four labelled `unit`. Every test preset prints a failed check's output and
+fails when it selects no check.
+
+**For unattended tests on a live desktop, use strict isolation.** `.\dd.ps1 test-debug -R
+'^diffractor\.(dd-h|alloc-sites|lint)$'` selects checks that do not start Diffractor. For a unit case, use
+`-test-isolated:` as described below. The `headless` label and a private profile do not isolate native clipboard
+or system settings, so run the normal suite and agent sessions only in an environment that does.
+
+**The Debug gate leaves out the suite on Windows.** The suite takes a quarter of an hour in Debug, so `debug-checks`
+excludes `diffractor.unit`, and `dd test` runs the suite once, in Release. `ctest --preset debug` runs it in Debug.
+Linux's `linux-debug` has no such filter, so `./dd test-debug` runs it, and the sanitizer presets run it everywhere.
+
+The macOS presets exist, but a macOS configure stops: Diffractor builds on Windows and Linux. `tools/dd.py test`
+([linux.md](linux.md)) runs the `diffractor.*` checks in its own build tree; given arguments, it runs the test program
+instead, with `/test` (`--test` outside Windows) before them. Its `--label` takes only a pattern that matches
+`headless`, which every check carries.
+
+### Checks run by hand
+
+| Check | What it proves |
+| --- | --- |
+| `pwsh -File tools/lint_repo_selftest.ps1` | each lint rule can fail: it breaks a file, then restores it |
+| `python tools/sweep_mcp.py <program>` | every button presses without a fault ([the sweep](#the-sweep)) |
+| `python tools/check_windows7_imports.py <program>` | the [Windows 7 import check](#the-windows-7-import-check) |
+| `python tools/test_generate_icon.py` | the logo's translation, and the Store, desktop and installer artwork |
+| `python tools/check_settings_usage.py` | which members of `df_settings` may be unused, read lexically |
+| `tools/scan_unsafe_memory.py`, `tools/find_dead_and_duplicate_code.py` | lexical scans: unsafe memory, dead code |
+| `tools/compare_ffmpeg_config.py` | Windows' and Linux's FFmpeg configurations, compared |
+
+The lint's proof edits the repository's files, `docs/testing.md` among them, and restores each byte for byte. Static
+analysis is dd's ([analysis](../../dd/docs/build.md#analysis)): `.csa.psd1` names `src`, less `src/app_icons.h`, in
+`tools/dd.py`'s build tree.
+
+## The test program
+
+The tests are a program of their own, built from the application's code (the object library `diffractor_code`) and the
+test sources, which `CMakeLists.txt` lists by name. It reads the fixtures and catalogs from beside itself, as the
+application does, and is never packaged.
+
+| Build | Windows, in `exe/` | Linux, in the build directory |
+| --- | --- | --- |
+| Release | `diffractor64-tests.exe` | `diffractor-tests` |
+| Debug | `diffractor64-tests-d.exe` | `diffractor-tests` |
+| Sanitized Debug | `diffractor64-tests-asan-d.exe` | `diffractor-tests` |
+
+On Windows the stem follows the architecture - `diffractor32`, `diffractor-arm64` - and is `diffractor` in a Store
+build. On Linux the build links `exe/test`, `exe/test-formats`, `exe/test-generated`, `exe/languages` and the location
+lists beside the program rather than copying them: `exe/test` alone is around 100 MB.
+
+**On Windows it is not a console program**, as the application is not, so PowerShell waits for it only when its output
+is piped: run `exe\diffractor64-tests-d.exe /test:*layout* | Out-Host`, then read `$LASTEXITCODE`.
+
+The test executable starts with a fresh temporary data folder for its log and settings, and removes it after shutdown.
+Unless `/test-temp:` names another base, it also keeps its test fixtures there. To run a case without starting the
+desktop platform at all, pass `"-test-isolated:Should parse command line"` as the only argument. This accepts
+exact names from the audited allowlist in `tests/test_runner.c`. It does not start any clipboard or settings service.
+`Should validate frame view definitions on first show` mounts the application's detached frame blocks on a
+synthetic window, exercising the same definition checks as first show without running the views' callbacks.
+The isolated search-index cases use synthetic folders and snapshots instead of building an index with the live
+date-format settings. They check a recreated folder against a retained snapshot and a full scan when the evaluator's
+folder list cannot be allocated.
+
+Pass `"-test-tracker-fixture:C:\path\to\song.mod"` as the only argument to run the requested tracker case before
+desktop startup. It reads that one module in place, checks native PCM and pattern seeks, then opens it through Items
+with in-memory settings and pumps the player's commands and audio decoding without an audio device or saved history.
+
+Given an agent's switch (`-mcp`, `-tool:`) and not `/test`, the test program serves the session as the application
+does, with a fault's stack on stderr ([mcp.md](mcp.md)); otherwise it runs its tests. The application refuses `/test`,
+saying that the tests are a program of their own, and exits 2.
+
+### Options
+
+| Option | What it does |
+| --- | --- |
+| none, or `/test` | runs every test |
+| `/test:<filter>` | runs the tests the [filter](#filters) names; the last one given wins |
+| `/test-temp:<folder>` | puts test fixtures in `<folder>`, made if missing, rather than in the private data folder |
+| `-mcp`, `-tool:` | serves an agent's session instead, unless `/test` is given too ([mcp.md](mcp.md)) |
+| `/profile:<folder>`, `/collection:<folder>` | a session's profile and collection; a profile not formed exits 2 |
+
+A switch begins with `-`, `--` or, on Windows, `/`, and its name is matched without regard to case; a switch the
+program does not know is ignored. Outside Windows `/` begins a path, so write `--test:`, and quote the filter from the
+shell: `--test:'*layout*'`. A filter holding spaces is one argument: `"/test:Should parse search"`.
+
+`/test-temp:` puts test fixtures on the file system it names: run the suite with it on a network share, a
+mapped drive or a synced folder, and the same tests hold the write path there ([file-io.md](file-io.md)).
+
+### Filters
+
+The filter is one pattern, matched without regard to case against each test's name and against `<suite>.<name>`, the
+suite being the test file's name without `test_` and `.c`: `search`, `app_2`, `platform_win`. `*` matches any run of
+characters and `?` any one, and the pattern must match the whole name.
+
+| Filter | Runs |
+| --- | --- |
+| `/test:*layout*` | every test whose name holds "layout" |
+| `/test:search.*` | every test in `test_search.c` |
+| `"/test:Should parse search"` | that test alone, and not "Should parse search input" |
+| `/test:*movie*` | every test whose name holds "movie" |
+
+**A filter that matches nothing fails**: the run prints `FAIL  no test matched the filter '<filter>'` and exits 1, so a
+mistyped filter cannot pass by running nothing.
+
+### Output and exit codes
+
+```text
+Running 3 tests...
+
+  RUN   <name>
+  PASS  <name> (12ms)
+  RUN   <name>
+  FAIL  <name> (40ms)
+        <file>:<line>: <the first check that failed>
+  RUN   <name>
+  SKIP  <name> (0ms)
+        <why it cannot run here>
+
+========================================
+Results: 1 passed, 1 failed, 2 total (1 skipped)
+========================================
 ```
 
-`/test:` takes a wildcard matched case-insensitively against the test name. Piping makes PowerShell wait
-for this GUI-subsystem executable; read `$LASTEXITCODE` straight after. The console lists every case and
-the pass, fail and total counts. On Linux a leading `/` starts a path, so the switch is `--test`.
+Each test is named as it starts, so a run that a crash ends names the test it was in. A test prints its time rather than
+its count of checks, and a failure or a skip prints its message under it: a failure names its first failed check alone.
+The total counts what passed and failed, not what skipped. A path in the run's folder that cannot be removed prints
+`FAIL  temporary fixture cleanup` and counts as a failure.
 
-`.\dd.ps1 test` is the complete gate. It builds Debug and Release, and runs, through CTest, the checks
-[CMakeLists.txt](../CMakeLists.txt) registers, failing if any part fails: `tools/lint_repo.ps1`;
-[test_release_tools.ps1](../tools/test_release_tools.ps1) (SymStore discovery and publishing failures,
-against temporary fixtures, never a real store, and that each build's installer and zip are named as
-`installer/diff.nsi` makes them); [test_headless_cli.ps1](../tools/test_headless_cli.ps1) (verifies
-that `dd.ps1` parses cleanly, dispatches every command in `tools/diffractor.ps1`, and runs `info` end to end); [test_dd_headless.py](../tools/test_dd_headless.py)
-(`tools/dd.py`'s test label); [test_check_windows7_imports.py](../tools/test_check_windows7_imports.py) (the
-[Windows 7 import check](#windows-7-imports), on canned listings); `/test`; `/validate-po`;
-[test_check_translations.py](../tools/test_check_translations.py) and `check_translations.py`; and the
-agent session [test_mcp_session.py](../tools/test_mcp_session.py) drives
-([mcp](mcp.md#9-testing-and-diagnostics)), which runs alone given the program's path. Release runs them all.
-Debug runs all but `/test`, which takes a quarter of an hour there: `dd.ps1 test` tests Debug with the `debug-checks`
-preset, and `ctest --preset debug` runs everything, `/test` included, in an existing Debug build. The packaging
-commands run the same checks in `tools/diffractor.ps1`'s own sequence, against the binary they ship, and
-`.\dd.ps1 bean` runs that sequence with the temporary files on the developer's network share.
+| Code | When |
+| --- | --- |
+| 0 | every test selected passed or skipped, and the run removed its folder |
+| 1 | a test failed, the filter matched nothing, two tests selected share a name, or a path could not be removed |
+| 2 | the profile folder named with `/profile:` cannot be formed |
+| 3 | an abort, or on Windows a failed check of the C runtime, after its report |
+| other | a fault, after its report: on Windows the exception's code, `0xc0000005` for an access violation; on Linux the signal's, 139 in a shell |
 
-Every check is labelled `diffractor` and `headless`, the workspace-wide name for a run with no visible UI.
-`/test` and `/validate-po` are also `unit`, so `.\dd.ps1 test -L unit` runs the application's own
-checks alone, and `ctest --preset debug -L unit` runs them in an existing Debug build without building it.
-`-L` is a CTest regex, and one selecting no test fails (`noTestsAction: error`). On Linux `./dd test` or
-`python3 tools/dd.py test` runs the embedded suite.
+No failure waits at a dialog. A fault or an abort prints a report on stderr, in a test run and in an agent's session
+alike: what happened, the test it happened in, and the stack, named on Windows from the PDB, where a minidump is also
+written beside the program as `<program>-crash-<pid>.dmp` ([dd's testing.md](../../dd/docs/testing.md#crashes)).
 
-The decoder robustness sweeps and the closest-location lookup register only under `#ifndef _DEBUG`, so a
-Windows Debug run leaves them out; [Linux](linux.md#current-support) runs them in both configurations.
+### Environment
 
-`check_translations.py` also checks that `app_text` registers libdesktop's shared messages, read from the
-header the build passes with `--platform-text-header`, or else from the sibling `..\libdesktop` or the one copy
-fetched under `build` or `tmp` - `platform/messages.h`, or `platform/services.h` in a libdesktop from before that
-header was split; its tests prove that omitted, duplicated, unknown and wrongly typed shared
-messages fail. Outside the gate, `python tools\test_generate_icon.py` holds the logo to `tools/logo.html`,
-desktop and Store artwork to the same vectors, tile margins, placement that keeps alpha, and the installer's
-pictures to their generator and `installer/diff.nsi`; the [README](../README.md#icon-artwork) regenerates and
-`--check`s the artwork.
+| Variable | Read by | What it does |
+| --- | --- | --- |
+| `DF_TEST_LEAKS` | the runner | prints the allocations each leaking test left, with their stacks |
+| `DIFFRACTOR_SCAN_PARITY_CORPUS` | `test_files_2.c` | folders, separated by `;`, read beyond the record |
+| `DIFFRACTOR_SWEEP_DUMP` | `test_files_2.c` | a file: a line per outcome, its label and CRC-32C |
+| `DIFFRACTOR_SWEEP_DUMP_TEXT` | `test_files_2.c` | with the dump, each outcome's bytes under its line |
+| `DIFFRACTOR_SWEEP_DUMP_FULL` | `test_files_2.c` | with the dump, JPEG's and PNG's outcomes whole, not their shapes |
+| `DIFFRACTOR_EXIF_RECORD` | `test_files_2.c` | a file: the EXIF read sweep's record |
+| `DIFFRACTOR_XMP_CORPUS` | `test_metadata.c` | folders, separated by `;`, the XMP sweeps read too |
+| `DIFFRACTOR_PROPERTY_RECORD` | `test_metadata.c` | a file: the property sweep's record |
+
+Seven of the [parity sweeps](#the-parity-sweeps) read the extra folders, and ten dump, all but the PSD and EXIF-writing
+sweeps adding the bytes. Each writes the dump whole, so dump one sweep at a time; two runs' dumps, compared, show which
+outcome changed.
+
+With `DF_TEST_LEAKS` set, a tracer in front of each test's tally keeps every live allocation's stack, and a test that
+leaks prints to stderr, for each of up to eight distinct stacks, `leak: N allocation(s), B bytes, allocated` and up to
+twelve frames, each as a crash report prints it ([dd's testing.md](../../dd/docs/testing.md#crashes)).
 
 ## Taxonomy
 
-One file per subject, matching the `src/` prefixes in [implementation](implementation.md#source-organization). A test lives with the code it constrains, never with the reason it was written.
+Each test file owns a subject, and its tests are one suite, named for the file ([filters](#filters)). The suites run
+in this table's order, the platform's last. A subject too large for one file continues in numbered files, each with a
+row of its own. The lint's `test-taxonomy` rule fails a `tests/test_*.c` file that this table does not name, and the
+lint's proof renames the `test_search.c` row to watch the rule fail.
 
-| File | Registration | Owns |
-|---|---|---|
-| [test_util.cpp](../src/test_util.cpp) | `register_util_tests` | `util*`, `crypto*`: strings, wildcards, versions, natural compare, interning, path identity and paths moved with their folders, cancellation tokens, result scopes, hashes and perceptual hashes, base64, JSON, kd-trees, top-N ranking, memory-mapped files |
-| [test_text.cpp](../src/test_text.cpp) | `register_text_tests` | `app_text`, `util_spell`: catalogs, plural forms, translated month names, spell checking |
-| [test_render.cpp](../src/test_render.cpp) | `register_render_tests` | `render*`, `util_simd`: software blends, YUV conversion, area downscaling, colour adjustment, surface transforms, alpha animation, decode budgets, the globe and panorama rasterisers and the map tiles the globe drapes |
-| [test_files.cpp](../src/test_files.cpp) | `register_files_tests` | `files*`: codecs, format detection, container parsing, folder art and `.nfo` files, the write path (staging, replacement, originals, collisions, rollback), decoder robustness |
-| [test_metadata.cpp](../src/test_metadata.cpp) | `register_metadata_tests` | `metadata*`, `model_property`, `model_dates`, `model_tags`: EXIF, IPTC, XMP, ICC, per-format metadata scanning, the date pack and its authority table, the panorama declaration, sidecars, tag sets, property presentation, face names written into their regions |
-| [test_media_edit.cpp](../src/test_media_edit.cpp) | `register_media_edit_tests` | The metadata write path and the image editing model: in-place and staged edits, Windows shell tags and properties - what Explorer's own property store shows of a photo Diffractor writes, and what Diffractor shows of one Explorer wrote - orientation, crop, perspective, temperature, a wide-gamut photo's colours, and the metadata a lossless video or sound edit keeps; `model_bulk_change`: a bulk change and its undo, an item changed since skipped, and the write gate a bulk write passes - a tag renamed in bulk and undone, places from nearby photos written in bulk and taken out again, read back from each format, a read-only file and a format with no metadata left as they were - which `/test-temp:` runs on other storage |
-| [test_faces.cpp](../src/test_faces.cpp) | `register_faces_tests` | `model_faces*`, `model_db_faces`, `view_faces*`: face regions files name; pictures handed to libmug in every orientation, packed or planar, reduced, with nobody in them, or in formats libmug cannot read (libmug's own suite holds its networks); a video's faces read from its key frames; face hashes, records and the store; the scan, its passes and its share of the disk; face terms; the face book, its database and CSV - a later release's database, two windows, a failed write, marks following their pictures; suggestions and the overview; the Faces view's pages, and a named person's leading to their years. See [faces](faces.md) |
-| [test_av.cpp](../src/test_av.cpp) | `register_av_tests` | `av*`: probing, seeking, read-ahead bounds, hover preview, audio buffers, the visualizer, SID tunes and where they end, tracker modules, the Commodore 64 the media pane runs and its keyboard, subtitles, session lifetime, a picture's matrix, chroma siting and fields, Edit's lossless copy, a video's key frames read and decoded alone for face search, and an MP4's index moved before its media |
-| [test_index.cpp](../src/test_index.cpp) | `register_index_tests` | `model_index`, `model_db`, `model_postings`, `model_search_index`: indexing, the inverted and trigram indexes, the search index and its agreement with a scan, the database, the thumbnail pipeline, duplicates and presence, stale-result discarding, hydration; face records restamped across a metadata write and none written once face search was turned off since, regrouping only on change, an import's face suggestions, the upgrade to people named in pictures, face-book names found through the search index, and what a person's years gather from their searches |
-| [test_search.cpp](../src/test_search.cpp) | `register_search_tests` | `model_search`, `model_related`, `app_match`: query parsing, term matching, person terms, scopes, negation, exclusion, related items, prediction |
-| [test_locations.cpp](../src/test_locations.cpp) | `register_location_tests` | `model_locations`, `model_visits`, `model_explore`, `ui_map*`, `ui_globe`, `model_tile_cache`: the gazetteer, place naming, map areas and geometry, the globe's projection, framing and zoom, visits, the timeline, Explore's counts, older years, calendar dates, trips and clusters, a person's years and the people most often with them, the groups Places from nearby photos offers, the map tile cache. See [locations](locations.md) |
-| [test_movie.cpp](../src/test_movie.cpp) | `register_movie_tests` | `model_movie`: the Movie document - output geometry and YouTube Shorts, crossfade and duration arithmetic, when captions show and how loud each sound plays, timeline edits and undo, entering Movie with a timeline, the `.dfv` project file. See [movie](movie.md) |
-| [test_view.cpp](../src/test_view.cpp) | `register_view_tests` | `view*`, `ui*`, `model_zoom`: the zoom model, the panorama camera and its field-of-view ladder, the item selector, the scroller, flex layout, tile geometry, detail rows, the task list's run highlight and scrolling keys, Explore's timeline, rail and calendar and a person's years in it, keyboard reach and hit testing among drawn elements, the media stack, the SID and tracker monitors and Movie's audio-clip frames, the Commodore 64 listing, cartridge and screen, a picture's people and the face actions on it, the Faces toolbar, text editing, a tag renamed or removed everywhere - what it does to each item, its review and its undo - and a tag completed as it is typed, in Tags and as a new name. Its scroller, flex and hit-test tests repeat libdesktop's `ui` suite through the application's element tree |
-| [test_app.cpp](../src/test_app.cpp) | `register_app_tests` | `app*`: selection and command enablement, Tab order and the keys a focused control keeps, settings and the Options view, rename, import, sync and convert planning, an import without the window, external tools, history, the safe start and crash records, the dialogs an agent session waits out; the screen recorder's script - where its pointer glides, the ring a click spreads, the moments it names and the markers file; the Faces commands, status text and sidebar button, face marks an import moves, and face-book names predicted in the address bar |
-| [test_platform_win.cpp](../src/test_platform_win.cpp) | `register_platform_tests` | `platform_win*`: extended paths, DXGI device loss, adapter classification and texture budgets, the decode device's adapter, texture recycling, the GPU recovery session, the font stack, the shell data object, the window chrome, the software renderer's window-sized buffer and the Recycle Bin's words. The only test file that may include Windows headers |
-| [test_platform_linux.cpp](../src/test_platform_linux.cpp) | `register_platform_linux_tests`, called by `register_platform_tests` in [platform_linux_app.cpp](../src/platform_linux_app.cpp) | What Diffractor says, offers and builds on Linux alone, the counterpart of `test_platform_win.cpp`: the Trash's words where Delete goes to the Trash, no command whose service is a stand-in - Eject, Print, Scan and the like - a folder's drive found by its mount point and a medium Import lists once, an executable that exports none of its static libraries' symbols; the file operations and INI settings saves libdesktop makes on Linux - collisions, symlinks, permissions, raced names and failed writes, some staged through its Linux test seams (`libdesktop/platform/linux.h`); and, since only Linux builds FFmpeg's encoders, the movie writer - AV1 and AAC in an MP4, read back through the application's own media reader and FFmpeg's, a movie abandoned, held through a hole in its times, a render cancelled - and the recorder of a window's own pixels, run over frames the test draws, with the test as the UI thread |
-| [test_platform_linux_mtp.cpp](../src/test_platform_linux_mtp.cpp) | `register_platform_linux_mtp_tests`, called by `register_platform_tests` in [platform_linux_app.cpp](../src/platform_linux_app.cpp) | `platform_linux_mtp*`: phones and cameras over MTP, driven through a fake device with no USB - listing and naming, ids that outlast the port, the camera folders walked, copies staged beside their destination and renamed into place with the device's dates, a file that fails among several, a device that goes, a walk or copy cancelled, a device another program holds and one device's access serialised - and, with no device attached, the real libmtp's answer |
+| File | Owns |
+| --- | --- |
+| `test_util.c` | strings, wildcards, versions, natural order, interning, cancelling, hashes, JSON, mapped files |
+| `test_text.c` | dates in other languages, plural forms, the `.po` catalogs, platform messages, spelling |
+| `test_render.c` | rasterising, YUV, the HDR cube, decode budgets, fades, charts, adjustments, the globe, panoramas |
+| `test_files.c` | detecting formats, decoding and encoding, listing containers, `.nfo` files, the write path |
+| `test_files_2.c` | the [parity sweeps](#the-parity-sweeps), codecs' metadata, Commodore media, raws, animation |
+| `test_metadata.c` | EXIF, IPTC, XMP and ICC; editing tags, sidecars, presentation blocks, tokens in file names |
+| `test_media_edit.c` | metadata writes, shell interop, bulk changes and undo, the write gate, edits, JPEG to JXL |
+| `test_faces.c` | face regions, the handoff to libmug, the face record and store, the face book |
+| `test_faces_2.c` | finding people, the order Unknown is reviewed in, naming, the Faces view |
+| `test_av.c` | resuming, audio output, visualizers, probing, seeking, playback, hardware decode, HDR, hover preview |
+| `test_av_2.c` | decoding, tracker and SID tunes, C64 emulation, subtitles, lossless remuxing and editing |
+| `test_index.c` | the cache's schema, cached properties, roots and exclusions, thumbnails, duplicates, presence |
+| `test_index_2.c` | the search index, thumbnails kept and trimmed, stale results, retries, sidecars, cloud files |
+| `test_search.c` | parsing, matching terms and dates, selectors, selecting files, related results, prediction |
+| `test_locations.c` | the gazetteer, naming places, distance, map queries, visits, the timeline, Places' groups |
+| `test_movie.c` | geometry, crossfades and duration, captions and loudness, timeline edits and undo, `.dfv` files |
+| `test_view.c` | the zoom model, the panorama's camera, the selector and scroller, gestures, Edit's drafts, Movie |
+| `test_view_2.c` | views, controls, layout, documents, the search notice, the selector, review, dialogs |
+| `test_view_3.c` | item geometry, sorting and grouping, tags, each kind of media shown, another screen, Explore |
+| `test_app.c` | commands, bars, input, settings and Options, Movie batches, planning imports, renames, converts |
+| `test_app_2.c` | sessions, collections, crash reports, duplicates, the sidebar, tooltips, context menus, Tab order |
+| `test_app_3.c` | keyboard routing, the address box and completions, favourites, Movie renders, recording, tutorials |
+| `test_platform_win.c` | Windows: the manifest, the D3D11VA device, a copied image, the Recycle Bin's wording |
+| `test_platform_linux.c` | Linux: the Trash's wording, drives, symbols, file operations, the movie writer, recording |
+| `test_platform_linux_mtp.c` | Linux: portable devices over a fake device, and libmtp with no device |
+| `test_main.c` | no tests: the program's entry |
+| `test_runner.c` | no tests: the runner |
+| `test_runner_win.c`, `test_runner_linux.c` | no tests: each platform's suites, stacks and directory links |
+| `test_fixtures.c` | no tests: the [fixtures](#fixtures) |
+| `test_leaks.c` | no tests: the `DF_TEST_LEAKS` tracer |
 
-[test.h](../src/test.h) holds the assertion helpers, [test_fixtures.h](../src/test_fixtures.h) and
-[test_fixtures.cpp](../src/test_fixtures.cpp) the shared fixtures, and [test_runner.cpp](../src/test_runner.cpp)
-the console runner; none contains a test.
+Four headers serve them all. `test.h` holds the typed checks over `dd_test.h`'s - `df_expect_i32_eq`,
+`df_expect_text_ieq`, `df_expect_image_eq` and their kin - each keeping the first failure's message. `test_fixtures.h`
+declares the [fixtures](#fixtures), and `test_runner.h` each file's suite. `dd_test.h` is dd's, vendored, and the
+`dd-h` check holds it to the `dd` checkout's.
 
 ### Placing a test
 
-Ask what the test constrains, not what prompted it.
-
-- A regression goes in the file that owns the behavior, with the issue as a comment above its registration. There is no regressions file.
-- A test that needs two subjects belongs to the one whose contract it would falsify: a metadata value read through the AV probe is a metadata test; the probe's byte budget is an AV test.
-- A helper used in one file stays `static` there; one used from two files moves to `test_fixtures.h` as `inline`.
+- **By subject.** A test goes in the file whose row names what it tests.
+- **A name is a sentence.** It begins "Should" and says what should happen: "Should keep shared Import sidecars after
+  Auto-rename". No two names are the same without regard to case: the runner fails a run that selects both.
+- **An issue is named.** A test written for a reported fault names the issue in a comment above it,
+  `// Issue #265 - <what went wrong>`, or in its name: "Issue #276: Should say copies are still being found until a
+  pass is made".
+- **A new file goes in three lists**: `DIFFRACTOR_TEST_SOURCES` in `CMakeLists.txt`, or
+  `DIFFRACTOR_TEST_PLATFORM_SOURCES` for one platform's; its suite's declaration in `test_runner.h`, and its place in
+  `portable_suites` in `test_runner.c` or in `df_test_platform_suites` in `test_runner_win.c` or `test_runner_linux.c`;
+  and a row in this table.
+- **A test is seen to fail before it passes**, as dd's
+  [a test that can fail](../../dd/docs/testing.md#a-test-that-can-fail) asks.
 
 ## What the runner enforces
 
-- **A test that asserts nothing fails.** Assertions are counted per test, so a test disabled by an early return or an `#if` cannot report PASS forever.
-- **A duplicate test name fails**, compared case-insensitively: two registrations under one name make `/test:<name>` ambiguous and a failure unattributable.
-- **A filter matching no test fails**, so a filter that misses cannot pass in silence.
-- **A temporary file that cannot be deleted at the end fails the run.**
-- **Animations a test leaves are cleared after it.** Nothing steps them without a window, so one left running would carry what it animates into every later test.
-- Failures name the source file and line of the failing assertion.
+dd's [runner](../../dd/docs/testing.md#the-runner) and [allocation](../../dd/docs/testing.md#allocation) rules hold.
+Diffractor's runner, `df_test_run` in `tests/test_runner.c`, adds these.
+
+- **The tally is the application's allocator.** `df_alloc_use` makes each test's tally what `df_alloc` answers on
+  every thread, behind a lock, so what a worker allocates while the test runs counts against the test. What lives as
+  long as the process - the interned strings, the process-wide caches - comes from `df_alloc_process` and never counts,
+  and the gazetteer and the shared index are made once a run, outside any tally ([fixtures](#fixtures)). A test that
+  failed a check is reported by that check alone, not by its tally too.
+- **Each test starts deferred.** The runner sets `DF_ASYNC_DEFERRED` before the first test and after each, which
+  clears every refusal and makes the runner's thread the UI thread ([async modes](#async-modes)).
+- **The tally is read before the drain.** After a test returns the runner checks its tally, then runs up to 1024 tasks
+  still waiting, outside any tally. A block a waiting task holds counts as the test's leak, so a test drains what it
+  posts.
+- **Lent items are withdrawn.** Items a test lends as live (`df_items_set_live_for_test`,
+  `df_items_set_live_set_for_test`) are withdrawn when it returns, so no later completion reaches its frame.
+- **Names are unique.** Two selected tests whose names are the same without regard to case print
+  `FAIL  duplicate test name '<name>'`; the run goes on, and exits 1.
+- **The run cleans up.** After the last test the runner puts back the mode it found, frees the shared index and the
+  gazetteer, and removes its folder; a path it cannot remove fails the run ([output](#output-and-exit-codes)).
+- **Leaks can be traced.** With `DF_TEST_LEAKS` set, a tracer stands in front of each tally
+  ([environment](#environment)).
 
 ## What a test must not do
 
-- **Persist user state.** A test that appends to a real dictionary, settings key or collection passes once, then fails, and edits a file the user owns. Write to `test_temps` instead.
-- **Depend on another test.** One `shared_test_context` carries the loaded index, and one gazetteer is loaded per run, because loading either per test is not affordable; nothing else carries between tests.
-- **Depend on ordering, wall-clock timing, or the machine's fonts and DPI.** Layout tests measure through stub measure contexts for this reason. Ordering includes the order a folder lists in: NTFS lists names sorted and ext4 does not, and a Linux build of a checkout under WSL's `/mnt/c` reaches `exe/` through links that list as NTFS does, so only CI shows the dependency; the record tests sort what they collect (`scan_parity::add_folder` in [test_files.cpp](../src/test_files.cpp)). The processor matters where a codec picks its kernels at run time - dav1d decodes a damaged stream differently with each set, so the HEIF sweep pins its SSE4.1 kernels on x86 - and where GCC fuses a multiply and an add into one instruction, rounding once, which it does wherever the processor has one, as aarch64 does and x86-64's baseline does not. The records were taken on x86, in builds that fuse none: elsewhere the HEIF and raw sweeps, whose outcomes those change, check what their records were taken over and log the record. On aarch64 the JPEG and WebP sweeps differ in pixels alone - libjpeg-turbo's NEON kernels treat the coefficients a corrupted byte makes their own way, and libwebp's NEON rescaler rounds its own way - so every 64-bit build holds each outcome's shape, whether it decoded and its size, format, orientation and colour, and the JPEG sweep every whole file's pixels, while x86 holds the records whole. The other records hold on aarch64, as they do for an x86-64 build with fused multiply-adds and an unsigned `char`, as aarch64's is.
-- **Add files to `exe/test`.** That folder is indexed recursively and its file count is asserted by `expected_cached_item_count` and every search-count test. Fixtures loaded by path go in `exe/test/excluded1`, which indexing skips.
+dd's [what a test may touch](../../dd/docs/testing.md#what-a-test-may-touch) holds, and in Diffractor:
 
-## Proving a test is worth having
+- **Change no fixture.** Tests read the fixture folders in place. A test that writes, renames or deletes copies what it
+  needs into the run's folder first, at a path from `df_test_temps_next_path` or `df_test_temps_next_folder`.
+- **Add nothing to `exe/test`.** Indexed, it holds 49 items, which `df_build_index` asserts and the search tests count,
+  and the [parity sweeps](#the-parity-sweeps) read every file below it and `exe/test-formats`, asserting their counts
+  and checksums. A fixture a test loads by path goes in `exe/test/excluded1`, which indexing skips; the sweeps still
+  read it, so a file there of a format they decode changes their counts and checksums, and the same change updates
+  them.
+- **Share nothing else.** Beyond the gazetteer and the index over `exe/test` that `df_test_shared_context_get` makes
+  once a run, a test makes its own state: an index, a view state, a player.
+- **Keep no photograph of a person.** The face tests and sessions read libfacedetection's sample photographs from its
+  fetched source, so this repository holds none.
 
-A test must be able to fail for the defect it claims to cover. Break the targeted behavior, confirm the
-test fails, then restore it. Record a non-obvious discriminating case beside the test.
+## The parity sweeps
+
+Thirteen tests in `test_files_2.c` hold a reader or a writer to a record. Each runs over a fixed set of inputs, folds
+every outcome into a CRC-32C, and asserts the count of outcomes and the checksum as constants: a change that alters
+one outcome fails the sweep, and a [dump](#environment) taken before and after shows which. The name says whose
+outcomes the record holds: "Should decode PNGs as load_png did". "The fixtures" below are every file below `exe/test`
+and `exe/test-formats`.
+
+| Sweep | What it reads | Cut, corrupted |
+| --- | --- | --- |
+| Should decode PSDs as load_psd did | `exe/test`, and 29 PSDs it makes: 14 modes, raw and RLE, one over budget | yes |
+| Should decode JPEGs as jpeg_decoder_x did | the fixtures | yes |
+| Should read EXIF as Diffractor's parser did | the fixtures | yes |
+| Should write EXIF as libexif did | 6001 sets of metadata, made from a fixed seed | no |
+| Should list EXIF as libexif did | the fixtures' EXIF blocks | yes |
+| Should list Commodore media as recorded | the fixtures, and programs, disks, tapes and cartridges it makes | yes |
+| Should decode PNGs as load_png did | the fixtures, and 24 bytes of each IDAT corrupted, its CRC put right | yes |
+| Should decode WebPs as load_webp did | the fixtures, and stills, animations and bare headers it makes | yes |
+| Should decode HEIFs as load_heif did | the fixtures, and files it makes | yes |
+| Should decode JXLs as load_jxl did | the fixtures, and `exe/test-generated`, its pixel rows hashed exactly | yes |
+| Should load raws as load_raw did | the fixtures' two raws | yes |
+| Should scan raws as scan_raw did | the fixtures' two raws | yes |
+| Should encode as Diffractor's encoders did | surfaces it makes, in orientations 0-8, with 25 kinds of metadata | no |
+
+A sweep that cuts and corrupts reads each input cut short at many lengths (`scan_parity_cut_points`), and with single
+bytes corrupted (`scan_parity_corruption_position`). What a sweep makes, it makes the same way every run.
+
+**The record holds on every platform, but where pixels differ.** The JPEG sweep checks every outcome's shape
+everywhere, and the pixels of incomplete files on x64 alone, since x86 and ARM can reconstruct different pixels from
+them. The WebP, HEIF and raw-loading sweeps assert their whole checksum on x64 and x86 alone
+(`scan_parity_as_recorded`), and there the HEIF sweep holds dav1d to its SSE kernels.
+
+**More files can be swept.** `DIFFRACTOR_SCAN_PARITY_CORPUS` adds folders to seven of them - the PSD, JPEG,
+EXIF-reading, Commodore, PNG, WebP and HEIF sweeps. Their files are read as the fixtures are but kept out of the
+record: they can find a crash, and never change a checksum.
+
+`test_metadata.c` holds three more sweeps over the fixtures. "Should read photo properties as Diffractor's readers
+did" reads every EXIF, IPTC and XMP block into properties, against a record of its own, which
+`DIFFRACTOR_PROPERTY_RECORD` writes out. "Should parse every xmp packet whole and cut short" holds each packet to
+parse or be refused with libfiles' own error, and "Should read back every xmp packet libfiles writes" holds what
+libfiles writes to read back as the same tree; `DIFFRACTOR_XMP_CORPUS` adds folders to both.
 
 ## Fixtures
 
-`exe/test` is the indexed collection every index and search test resolves against. Its `excluded1`
-(excluded by path) and `excluded2` (by the wildcard `exclud*2`) hold fixtures loaded by path. Beside it,
-outside the count, `exe/test-formats` is the format corpus the record tests scan and `exe/test-generated`
-keeps files an encoder wrote once, since it writes other bytes on other platforms. Temporary files come from
-`test_temps`, libdesktop's `platform::test::temp_files`: a folder of the run's own, deleted at the end of the run,
-and by the next run a day later where a run was killed before it could; `/test-temp:<path>` moves it, to exercise
-the write path on a network share.
+The fixtures are folders of files beside the test program, and the helpers `tests/test_fixtures.h` declares.
 
-The face detection tests' photographs of people are libfacedetection's own samples, read from the archive
-libmug fetched (`DIFFRACTOR_FACEDETECTION_SOURCE_DIR`), so the repository keeps none; the agent session's
-faces sessions find the same samples in a build tree under `tmp` and are skipped where none has them.
-Pictures with nobody in them are ordinary fixtures.
+| Folder | Holds |
+| --- | --- |
+| `exe/test` | 51 files - photos, video, audio, a PSD, a raw, sidecars, a ZIP - and four folders; 49 items indexed |
+| `exe/test/excluded1` | 18 files tests load by path: deep, HDR and 10-bit pictures, AV1, HEVC, rotated media |
+| `exe/test/excluded2` | two JPEGs, which the index leaves out by the wildcard `exclud*2` |
+| `exe/test/raw` | a Canon raw and its sidecar |
+| `exe/test/retro` | a Commodore 64 disk and a tracker module |
+| `exe/test-formats` | BMP, PCX, PGM, PPM, SGI and TGA pictures, which `tools/make_test_images.py` writes |
+| `exe/test-generated/jxl` | 22 JPEG XL files, which the JXL sweep alone reads |
 
-Passing a tracker module's path with `/test:*requested*tracker*fixture*` adds a read-only playback check of
-that file: loading, seeking, PCM, pattern snapshots and media information. The suite itself uses generated
-tracker and SID fixtures.
+`exe/test-formats` holds formats Diffractor decodes but cannot encode, beside `exe/test` rather than in it, since the
+count of what `exe/test` holds is asserted. The face tests read libfacedetection's sample photographs from the archive
+the build fetches, at the path `df_test_facedetection_folder` gives.
 
-## Testing behavior without a window
+| Helper | What it gives |
+| --- | --- |
+| `df_test_files_folder` and its kin | the paths of `exe/test`, `exe/test-formats`, `exe/test-generated`, the samples |
+| `df_test_temps_next_path` | a new path in the run's folder, `f<N><ext>` |
+| `df_test_temps_next_folder` | a new folder in the run's folder, `d<N>-<name>` |
+| `df_test_write_file`, `df_test_read_file` | a file written whole, or read whole, up to 256 MiB |
+| `df_build_index` | an index over `exe/test`, less `excluded1` and `exclud*2`, its 49 items asserted |
+| `df_test_shared_context_get` | that index, made once a run, an empty index, and the gazetteer |
+| `df_test_locations` | the run's one gazetteer |
+| `df_test_fixture_create` | a view state, an index and a player, with no window ([below](#testing-without-a-window)) |
+| `df_test_cancel`, `df_null_status_sink` | a cancel token no test sets; a sink that counts aborts and completions |
+| `df_ff_scan_file` and its kin | a file scanned as Inspect scans it, with its thumbnail, after an edit, or turned |
+| `df_expected_test_jpg`, `df_expect_metadata` | the metadata `exe/test/Test.jpg` holds, and a check against it |
+| `df_extract_properties`, `df_count_search_results` | a file's properties; how many items a search finds |
+| `df_make_test_sid_tune` and its kin | a tracker module, a SID tune, a C64 program or disk, made in memory |
+| `df_srgb_profile`, `df_display_p3_profile`, `df_matrix_icc_profile` | ICC profiles made in memory |
+| `df_mean_channel_difference` | how far apart two pictures are |
+| `df_test_create_directory_symlink` | a link to a folder, made by each platform's runner |
 
-`view_state` runs headless: construct it with `null_state_strategy`, `null_async_strategy`, an `index_state`
-and a player (`make_test_player`, or none), open a search over the fixture collection with a **null**
-`view_host_base_ptr`, and drive the entry points the commands do.
-`browsing_fixture` in [test_fixtures.h](../src/test_fixtures.h) does this; selection, filtering, grouping,
-sibling navigation and the browsing sequence are covered through it.
+The run's folder is `diffractor-test-<pid>-<ms>`, under the private data folder or the base `/test-temp:` names.
+A run creates and removes only its own fixture folder. After an interrupted run, remove its verified inactive folder
+manually; later runs leave it alone.
 
-Where a decision is trapped inside a method that also performs it, extract the decision rather than building
-a window. These are pure functions for that reason:
+## Testing without a window
 
-| Function | Owns |
-|---|---|
-| `should_resume_at` / `position_to_save` ([av_player.h](../src/av_player.h)) | the resume window and what a close saves |
-| `calc_playback_advance` ([util_interfaces.h](../src/util_interfaces.h)) | slideshow, repeat and continue-with-next, and how they interact |
-| libdesktop's `ui::completion_session`, which [app_search.cpp](../src/app_search.cpp) drives | the address box editing session: draft, preview, two-stage Escape, Tab, Enter |
-| `make_search_auto_complete` ([app_search.h](../src/app_search.h)) | the address bar's completion results: content, counts, ranking, de-duplication, the cap, latest-wins |
-| `make_search_notice` ([view_items.h](../src/view_items.h)) | the line that says how a search was answered: which case it is, its words and counts, and the search its button opens |
-| `default_keyboard_accelerators` ([app_commands.h](../src/app_commands.h)) | the shipped key bindings, so a collision can be seen |
+dd's [applications](../../dd/docs/testing.md#applications) tests views through their events and decisions as pure
+functions. Diffractor's means for both run with no window.
 
-A test that drives the completion strategy runs the pass on a real worker thread, as the shipped code does:
-`index_state::auto_complete_words` asserts it is not on the UI thread. `run_completion_worker` in
-[test_app.cpp](../src/test_app.cpp) models the hop with a `deferred_async_strategy`, which also lets the
-latest-wins test publish two passes out of order; running the pass inline trips the assertion.
+- **A view state.** `df_test_fixture_create(t, mode)` sets the [async mode](#async-modes) and makes an empty index
+  on the run's gazetteer, a player and a view state, which becomes the one `df_view_state_instance` answers
+  (`df_view_state_set_test_instance`). `df_test_fixture_browse` opens a folder, `exe/test` unless another is named, in
+  the items view, runs what that posts, and brings the groups and the selection up to date. `df_test_fixture_destroy`
+  runs what still waits, frees it all, empties the thumbnail cache and puts the mode back.
+- **A player.** `df_make_test_player` and `df_make_test_session` make a player and a session on a null host, whose
+  invalidation does nothing and whose posts to the UI thread run at once.
+- **Textures.** `df_ui_textures` answers NULL with no window, and a texture's owner then forgets its reference.
+- **Repaints, counted.** `df_test_invalidate_count_begin(flags)` and `df_test_invalidate_count_end` count the calls to
+  `df_frame_invalidate_view` that match the flags between them, so a test proves what a change repaints.
+- **Completion.** `df_search_auto_complete_run_sync` runs the address box's completion and counting pass at once, for a
+  test with no window.
+
+### Async modes
+
+`src/df_async.h` runs the application's work in one of three modes, and a test chooses its own.
+
+| Mode | What `df_async_post` and `df_ui_post` do |
+| --- | --- |
+| `DF_ASYNC_THREADS` | the application's: strands of libdesktop's scheduler, a thread each for the databases |
+| `DF_ASYNC_INLINE` | run the task at once, on the caller |
+| `DF_ASYNC_DEFERRED` | hold the task until a drain runs it, in the order posted |
+
+In `DF_ASYNC_INLINE` and `DF_ASYNC_DEFERRED` the thread that set the mode is the UI thread, as `df_is_ui_thread`
+answers, and the database's and tile database's tasks are dropped unless the test names its databases
+(`df_async_set_test_database`, `df_async_set_test_tile_db`); a named tile database's tasks run at once, even in
+`DF_ASYNC_DEFERRED`. Setting a mode clears every refusal, and any mode but `DF_ASYNC_DEFERRED` drops what waits
+deferred, giving back the blocks its tasks owned. `test_app.c`, `test_app_3.c` and `test_faces.c` use
+`DF_ASYNC_THREADS` where a real worker matters. The pool-stop case holds a real serial strand with events and
+checks that stopping it discards accepted work without running it, including in the pre-platform isolated runner.
+
+| Seam | What it does |
+| --- | --- |
+| `df_async_drain(max)` | runs what waits, and what that posts, until none is left or max have run |
+| `df_async_drain_ui(max)` | runs the UI posts alone |
+| `df_async_run_next(queue)` | in `DF_ASYNC_DEFERRED`, runs the next task waiting on one queue, or answers false |
+| `df_async_pending_ui_count` | in `DF_ASYNC_DEFERRED`, counts the UI posts waiting |
+| `df_async_defer_queue_for_tests` | in `DF_ASYNC_INLINE`, holds one queue's posts until a drain |
+| `df_async_refuse_queue_for_tests` | fails one queue's posts with `DD_LIMIT`, as a full ring does |
+| `df_async_refuse_ui_for_tests` | fails posts to the UI thread, as a full mailbox does |
+
+Both drains then deliver the parcels parked when the mailbox refused them (`df_ui_post_parcel`); in `DF_ASYNC_THREADS`,
+on the UI thread, they run the UI posts waiting and those parcels. A test that proves work runs off the UI thread calls
+`df_async_run_next` on a thread of its own and joins it, as `test_app_3.c`'s completion workers do.
+
+### Decisions as functions
+
+| Function | Decides | Tested in |
+| --- | --- | --- |
+| `df_should_resume_at` | resume only media over 10 s, more than 2 s from its start and 5 s from its end | `test_av.c` |
+| `df_position_to_save` | what closing saves: the last frame's time, or a synchronizing seek's target | `test_av.c` |
+| `df_calc_playback_advance` | whether playing moves to the next item, holds or stops | `test_app_3.c` |
+| `df_make_search_notice` | the notice over search results, from facts a background pass gathers | `test_view_2.c` |
+
+The notice's facts come from `df_find_search_notice_facts`, which counts searches and reads the index's folders, and
+so never runs on the UI thread; the notice is built without them while they are not yet answered.
 
 ## The sweep
 
-The unit suite and the session test check what is written down; [sweep_mcp.py](../tools/sweep_mcp.py) presses
-every button. It starts a session out of sight, allowed to write, on a collection and profile it makes and
-throws away. Where a build has fetched libfacedetection's sample portrait, the collection holds it and face search
-is turned on for it, so Faces is swept with a face in it rather than empty. In each state it reaches - Items with
-nothing, one photo and everything selected; a photo, a tune and a document full screen; Explore; Faces; each task -
-it runs each command the state does not hide, presses each row of each command's menu and each control, link and
-part `ui_controls` lists, and puts the window back between presses, checking each time that the process lives, the
-window settles and still draws, the log shows no new error, and a dialog or menu that opened is described, then
-cancelled.
+`tools/sweep_mcp.py` presses every button Diffractor offers and says what it found. It is run by hand, given the
+program's path, a Release or a Debug build:
 
-Without `launch`, what would open another program, folder or web page is skipped and listed; what acts outside
-the window - the desktop background, printing, the clipboard, the network, an import into the Pictures folder -
-and the sidebar's drive rows, which browse outside the fixture collection, are not pressed. Putting the window back
-restores what it shows, not the Back and Forward history, so a menu row an earlier press disabled - Forward, once
-something new has opened - is skipped and listed. Before running a command, the sweep checks that the current view
-still offers it; for example, the Explore calendar does not offer the map's zoom commands.
-It ends with `coverage`: what ran, what was used, and what never
-was, with why.
-
-```powershell
+```
 python tools\sweep_mcp.py exe\diffractor64.exe
 ```
 
-## Windows 7 imports
+| Option | What it does |
+| --- | --- |
+| `--state <text>` | sweeps only the states whose name holds the text; repeatable |
+| `--quick` | runs the commands and menus, but works no other control |
+| `--all-parts` | works every part of an element that shows many, each of a calendar's months, not a sample |
+| `--report <path>` | writes the report as JSON |
+| `--keep` | keeps the collection, the profile and the session's error output |
+| `--verbose` | names each action as it is done |
 
-On Windows 7 SP1 one import the system lacks stops a program before it starts, as `CreateFile2` stopped 126.0
-([#169](https://github.com/ZacWalk/diffractor/issues/169)). The installer edition's Release binaries import seven
-functions Windows 7 lacks: `CreateFile2`, `GetSystemTimePreciseAsFileTime`, `WaitOnAddress` and `WakeByAddressAll`
-from the C++ library Visual Studio 2026 links in, and `RoGetActivationFactory`, `RoOriginateLanguageException` and
-`RoFailFastWithErrorContext` from libdesktop's share sheet. CI does not check this; when someone reports Windows 7
-trouble, [check_windows7_imports.py](../tools/check_windows7_imports.py) says what stands in the way: `dumpbin`
-lists the imports of a binary, and of any DLL beside it, delay-loaded and by-number ones included, and each one
-[windows7-exports.txt](../tools/windows7-exports.txt) does not list fails. That list is what Windows 7 SP1 exports
-as far as the binaries import it, each function checked against the minimum supported client Microsoft documents
-for it: one Windows 7 SP1 has is added to the list; one it lacks is reached through `GetProcAddress` instead, or
-kept out of the installer edition. The gate's [test_check_windows7_imports.py](../tools/test_check_windows7_imports.py)
-shows, on listings in `dumpbin`'s layout, that `CreateFile2` fails and `CreateFileW` passes. The Store build needs
-Windows 10, and passing is no certification: what `GetProcAddress` finds, and how each function behaves on
-Windows 7, are not seen.
+**The session.** The sweep drives an agent session ([mcp.md](mcp.md)) out of sight: `-mcp -mcp-ui:offscreen
+-mcp-allow:write,capture`, with a `-profile:` and a `-collection:` it makes in a temporary folder, `df-sweep-*`, and
+removes, its window 1280x800. The collection holds five pictures, three dated by XMP and one of those placed, two of
+them in a folder; a tune; a Markdown document; and a CSV file. Where a build tree holds libfacedetection's sample
+portrait, the collection holds it too and face search is turned on, so the Faces view is swept with a face in it;
+otherwise the sweep notes that the Faces view is swept empty.
 
-```powershell
-python tools\check_windows7_imports.py exe\diffractor64.exe          # --list prints every import
+**The states.** Nineteen: Items with nothing, one picture and all selected; the picture, the tune and the document
+shown; the Explore and Faces views; and each task with the picture selected - `tool_sync`, `tool_import`,
+`tool_locate`, `tool_tag`, `tool_rename`, `tool_convert`, `tool_edit_metadata`, `tool_adjust_date`, `tool_edit`,
+`tool_movie` and `options`. In each, the sweep runs every command not run in an earlier state, chooses every row of
+every menu and context menu, and works every control `ui_controls` lists: it types into an edit, drags a slider, and
+presses, wheels, right-clicks and double-clicks a content area. Of the parts an element shows many of, it works the
+first, the middle and the last. A command that toggles is run twice. After each action it puts the window back as the
+state left it, with its options and its filter box, and leaves a view holding unsaved work without saving.
+
+**The checks.** After each action the process lives, its answer is no error, the window settles within 30 s, the log
+holds no new error, and a dialog or menu that opened is described, then cancelled. As each state begins and ends, the
+window draws: a screenshot shows more than two colours. Each failure is a finding; a process that ends or stops
+answering is one too, and the session restarts and enters the state again.
+
+**What is not pressed.** What acts outside the window - on the clipboard, the Recycle Bin or Trash, the user's Pictures
+folder, the desktop background, a drive, a printer or a scanner, the system's file browser, properties or share sheet,
+a web browser, another program or the network - and exit, which ends the session. Nor a command the session refuses or
+that needs launch or the network, a disabled row, the sidebar's drives, or the language menu, whose rows change every
+label. An Open menu's rows that open another program are chosen only where the session opens none, and the sweep
+reports how many programs the session refused to open, and which. Minimize, maximize and restore are run once, at the
+end.
+
+**The end.** The sweep reads `coverage`, closes the session's input, which must end it with 0, and prints its actions,
+seconds, restarts and findings; the commands exercised of all, and the controls used of all listed; the commands not
+run; and what it left unpressed, and why. It exits 1 on any finding.
+
+## The Windows 7 import check
+
+The installer edition - the Release `diffractor32.exe` and `diffractor64.exe`, and the DLLs shipped beside them - runs
+on Windows 7 SP1, where one missing import stops the program before it starts. A new call, a library or the compiler's
+runtime can bring one in, and no build or test notices. `tools/check_windows7_imports.py` lists each binary's imports
+with dumpbin, delay-loaded and by ordinal too, and fails on any that `tools/windows7-exports.txt` does not list as one
+Windows 7 SP1 exports:
+
 ```
+python tools/check_windows7_imports.py exe/diffractor64.exe
+python tools/check_windows7_imports.py --list exe/diffractor32.exe
+```
+
+It checks each binary named and every DLL in its folder, and `--list` prints every import too. dumpbin comes from the
+path, or else from the Visual Studio the build uses, which `tools/dd.py` finds.
+
+| Exit | Means |
+| --- | --- |
+| 0 | every import is one Windows 7 SP1 exports |
+| 1 | an import the list lacks, a binary dumpbin lists no imports for, or no dumpbin |
+| 2 | a binary not found, or dumpbin unable to read one |
+
+An import the list lacks is looked at before it ships: one Windows 7 SP1 has, whose documentation names Windows 7 or
+earlier as the minimum client, is added to the list; one it lacks is reached through `GetProcAddress` instead, or kept
+out of the installer edition. The Store build, which needs Windows 10, is not checked, and passing is not
+certification: a function found through `GetProcAddress`, and how each behaves on Windows 7, are not seen. The CTest
+check `windows7-imports` proves the script on canned dumpbin listings.
 
 ## Where this lives
 
-The taxonomy table above routes tests. The runner and its supporting pieces:
-
-| Piece | Source |
-|---|---|
-| Assertion helpers and the failure type | [test.h](../src/test.h) |
-| Shared fixtures, index building, the shared gazetteer, the null AV host, `browsing_fixture` | [test_fixtures.h](../src/test_fixtures.h), [test_fixtures.cpp](../src/test_fixtures.cpp) |
-| Registration and the console runner | [test_runner.h](../src/test_runner.h), [test_runner.cpp](../src/test_runner.cpp) |
-| The `/test`, `/test-temp:` and `/validate-po` switches | [app_command_line.h](../src/app_command_line.h), read by `command_line_t::parse` and run by `app_frame::run_console_mode` in [app.cpp](../src/app.cpp); [app_validate_po.cpp](../src/app_validate_po.cpp) |
-| The gate and its labels | The tests at the end of [CMakeLists.txt](../CMakeLists.txt); `Invoke-Tests`, the packaging commands' sequence, in [tools/diffractor.ps1](../tools/diffractor.ps1); `cmd_test` in [tools/dd.py](../tools/dd.py) |
-| Translation checks | [check_translations.py](../tools/check_translations.py), [test_check_translations.py](../tools/test_check_translations.py) |
-| The Windows 7 import check | [check_windows7_imports.py](../tools/check_windows7_imports.py), [windows7-exports.txt](../tools/windows7-exports.txt), [test_check_windows7_imports.py](../tools/test_check_windows7_imports.py) |
+| Part | Where |
+| --- | --- |
+| The checks, and the test program's sources | `CMakeLists.txt` |
+| The presets and commands | `CMakePresets.json`, `dd.ps1`, `dd`, `tools/dd.py` |
+| The vendored headers' and allocation checks | `cmake/dd-h.cmake`, `cmake/alloc-sites.cmake` |
+| The entry, the options and the runner | `tests/test_main.c`, `tests/test_runner.h`, `tests/test_runner.c` |
+| Each platform's suites and stacks | `tests/test_runner_win.c`, `tests/test_runner_linux.c` |
+| The checks a test makes | `tests/dd_test.h`, `tests/test.h` |
+| The leak tracer | `tests/test_leaks.c` |
+| The fixtures and the headless view state | `tests/test_fixtures.h`, `tests/test_fixtures.c` |
+| The fixture folders | `exe/test`, `exe/test-formats`, `exe/test-generated` |
+| The parity sweeps | `tests/test_files_2.c`, `tests/test_metadata.c` |
+| The async modes and their seams | `src/df_async.h` |
+| The test's view state, and lent items | `src/model.h`, `src/model_items.h` |
+| Decisions tested as functions | `src/av_player.h`, `src/util_interfaces.h`, `src/view_items.h`, `src/app_search.h` |
+| The lint and its proof | `tools/lint_repo.ps1`, `tools/lint_repo_selftest.ps1` |
+| The agent session check and the sweep | `tools/test_mcp_session.py`, `tools/sweep_mcp.py` |
+| The Windows 7 import check | `tools/check_windows7_imports.py`, `tools/windows7-exports.txt` |
+| The format fixtures' writer | `tools/make_test_images.py` |
+| What static analysis reads | `.csa.psd1` |

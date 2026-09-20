@@ -11,6 +11,7 @@ Commands:
   build         Configure and build Debug and Release
   debug         Configure and build Debug
   release       Configure and build Release
+  asan          Configure, build and run sanitizer CTest (including unit suite)
   test          Build and run CTest for Debug and Release
   test-debug    Build and run CTest for Debug
   test-release  Build and run CTest for Release
@@ -23,7 +24,8 @@ Commands:
   cpu           Build and run x64 with software renderer
   bean          Run release gate with temp files on bean NAS
   code          Open VS Code in an MSVC developer environment
-  vs            Build and open in the Visual Studio debugger
+  vs            Open this folder in Visual Studio
+  vs-debug      Build and open in the Visual Studio debugger
   loc           Regenerate GeoNames location files in exe/
   bump-build    Increment build number in version files
   bump-ver      Increment patch version and build number
@@ -78,7 +80,8 @@ if ($cmd -eq 'env') {
 }
 
 function Invoke-Checked([string]$Exe, [string[]]$Arguments) {
-    & $Exe @Arguments
+    if ($Arguments -like '-tool:*') { & $Exe @Arguments | Write-Output }
+    else { & $Exe @Arguments }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
@@ -99,12 +102,23 @@ try {
         'build'        { Build-Config 'debug' $rest; Build-Config 'release' $rest }
         'debug'        { Build-Config 'debug' $rest }
         'release'      { Build-Config 'release' $rest }
+        'asan'         { Test-Config 'asan' 'asan' $rest }
         'test'         { Test-Config 'debug' 'debug-checks' $rest; Test-Config 'release' 'release' $rest }
         'test-debug'   { Test-Config 'debug' 'debug-checks' $rest }
         'test-release' { Test-Config 'release' 'release' $rest }
-        'run'          { Build-Config 'release' @(); Invoke-Checked (Join-Path $PSScriptRoot 'exe\diffractor64.exe') $rest }
+        'run'          { Build-Config 'release' @('--target', 'diffractor'); Invoke-Checked (Join-Path $PSScriptRoot 'exe\diffractor64.exe') $rest }
         'publish'      { Invoke-Checked pwsh (@('-NoProfile', '-File', (Join-Path $PSScriptRoot 'tools\diffractor.ps1'), 'release') + $rest) }
-        { $_ -in @('desktop', 'store', 'deploy', 'run32', 'cpu', 'bean', 'code', 'vs', 'loc', 'bump-build', 'bump-ver', 'clear-cache', 'setup', 'info', 'linux', 'deb') } {
+        'vs'           {
+            if ($rest.Count -gt 0) { throw 'vs does not accept arguments.' }
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            if (-not (Test-Path -LiteralPath $vswhere)) { throw 'Visual Studio installer (vswhere.exe) not found.' }
+            $devenv = & $vswhere -latest -find 'Common7\IDE\devenv.exe'
+            if ($LASTEXITCODE -ne 0) { throw "vswhere failed with exit code $LASTEXITCODE." }
+            if (-not $devenv) { throw 'Visual Studio IDE not found. Build Tools alone cannot open a folder.' }
+            Start-Process -FilePath $devenv -ArgumentList ('"{0}"' -f $PSScriptRoot) -WorkingDirectory $PSScriptRoot
+        }
+        'vs-debug'     { Invoke-Checked pwsh (@('-NoProfile', '-File', (Join-Path $PSScriptRoot 'tools\diffractor.ps1'), 'vs') + $rest) }
+        { $_ -in @('desktop', 'store', 'deploy', 'run32', 'cpu', 'bean', 'code', 'loc', 'bump-build', 'bump-ver', 'clear-cache', 'setup', 'info', 'linux', 'deb') } {
             Invoke-Checked pwsh (@('-NoProfile', '-File', (Join-Path $PSScriptRoot 'tools\diffractor.ps1'), $cmd) + $rest)
         }
         'clean'        { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue build\debug, build\release }

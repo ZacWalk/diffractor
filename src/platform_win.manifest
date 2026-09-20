@@ -3,7 +3,7 @@
   <assemblyIdentity
       type="win32"
       name="diffractor.exe"
-      version="1.27.6.1318"
+      version="1.28.0.1319"
       processorArchitecture="*"
     />
   <asmv3:application>

@@ -1,82 +1,47 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Folder synchronization view. Compares folders and manages
-// file synchronization with conflict resolution.
+// Purpose: Folder synchronization view. Compares local folders against a remote folder, reviews
+// every copy and delete, and runs the reviewed plan.
 
-#pragma once
+#ifndef DF_VIEW_SYNC_H
+#define DF_VIEW_SYNC_H
 
-#include "view_list.h"
 #include "app_util.h"
+#include "ui_view.h"
+#include "view_list.h"
 
-class sync_view final : public review_list
+#ifdef __cplusplus
+extern "C"
 {
-	bool _select_other_folder = false;
-	std::string _title;
-	sync_analysis_result _analysis;
-	bool _analysis_valid = false;
-	// The processing generation a Run began. Refresh re-plans, and a Run still under way is executing
-	// the plan already reviewed, so it is left alone rather than cancelled partway.
-	size_t _run_generation = 0;
+#endif
 
-	void invalidate_analysis();
+extern const df_view_ops df_view_sync_ops;
 
-public:
-	sync_view(view_state& state, ui::element_host& host) : review_list(state, host) { col_count = 4; }
+/* Whether Analyze has both a local source and a remote path. UI thread. */
+bool df_sync_can_analyze(const df_view_state* s);
 
-	std::array<text_t, max_col_count> col_titles() override
-	{
-		return std::array<text_t, max_col_count>{
-			tt.action,
-			tt.local,
-			{},
-			tt.remote,
-		};
-	};
+/* Whether a valid plan with at least one action is ready to run. UI thread. */
+bool df_sync_can_run(void);
 
-	text_t empty_message() override { return tt.view_empty_message; }
+/* Starts an async comparison of the local and remote trees. UI thread. */
+void df_sync_analyze(df_view_state* s);
 
-	void run();
-	void analyze();
-	void refresh() override;
-	void reload() override;
+/* Runs the reviewed sync plan (confirming permanent deletions first). UI thread. */
+void df_sync_run(df_view_state* s);
 
-	// Analyze needs both sides of the comparison. Without them it can only repeat the failure the
-	// dimmed button already states.
-	bool can_analyze() const;
+/* Populates the review table from analysis_result and marks the plan valid. UI thread. */
+void df_sync_update_rows(df_view_state* s, const df_sync_analysis_result* analysis_result);
 
-	bool can_run() const { return _analysis_valid && count_sync_actions(_analysis) > 0; }
+/* Resets module state (for tests). UI thread. */
+void df_sync_reset(void);
 
-	void deactivate() override
-	{
-		abandon_processing();
-		_rows.clear();
-		_status.clear();
-		_analysis.clear();
-		_analysis_valid = false;
-	}
+#ifdef __cplusplus
+}
+#endif
 
-	view_controls_host& controls(ui::frame& owner);
-
-	std::string_view operation_name() const override { return tt.command_sync; }
-
-	void exit() override
-	{
-		if (!confirm_exit_while_processing(operation_name())) return;
-		_state.view_mode(view_type::items);
-	}
-
-	std::string_view title() override
-	{
-		_title = std::format("{}: {}", core::app_name(), tt.command_sync);
-		return _title;
-	}
-
-	view_bars bars() const override;
-
-	void update_rows(const sync_analysis_result& analysis_result);
-};
+#endif

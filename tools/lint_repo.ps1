@@ -112,184 +112,47 @@ function Get-BlankedFile {
     return $script:blankedSources[$Path]
 }
 
-function Find-ClassDefinitions {
+function Find-TypeDefinitions {
     <#
-        The classes a file defines at namespace scope outside any anonymous namespace, each as its
-        qualified name and where it is defined. Forward declarations, enum classes and the
-        specializations of another namespace's template (struct std::hash<...>) define no class of
-        the file's own and are passed over; classes nested in classes or functions cannot collide
-        across files and are not counted.
+        The struct, union, and enum types a header defines at file scope, each as its name and
+        where it is defined. Forward declarations (without a body) are passed over.
     #>
     param([string]$Path)
 
     $text = Get-BlankedFile $Path
     if (-not $text) { return }
 
-    $token = [regex]('\bnamespace(?:\s+([A-Za-z_][\w:]*))?\s*\{' +
-        '|(?<!\benum\s+)\b(?:class|struct)\s+([A-Za-z_]\w*)(?!\s*::)\s*(?:final\s*)?(?::(?!:)[^{;()]*)?\{' +
-        '|[{}]')
-    $scopes = [System.Collections.Generic.List[string]]::new()
+    $token = [regex]'(?:typedef\s+)?\b(?:struct|union|enum)\s+([A-Za-z_]\w*)\s*\{|[{}]'
+    $depth = 0
     $line = 1
     $counted = 0
 
     foreach ($m in $token.Matches($text)) {
         if ($m.Value -eq '}') {
-            if ($scopes.Count -gt 0) { $scopes.RemoveAt($scopes.Count - 1) }
+            if ($depth -gt 0) { $depth-- }
         }
         elseif ($m.Value -eq '{') {
-            $scopes.Add('{')
-        }
-        elseif ($m.Value.StartsWith('namespace')) {
-            $scopes.Add($(if ($m.Groups[1].Success) { "ns:$($m.Groups[1].Value)" } else { 'ns:' }))
+            $depth++
         }
         else {
-            # Only a class whose every enclosing scope is a named namespace has a name the linker shares.
-            $shared = $true
-            foreach ($s in $scopes) { if ($s -notlike 'ns:?*') { $shared = $false; break } }
-
-            if ($shared) {
+            if ($depth -eq 0) {
                 $line += $text.Substring($counted, $m.Index - $counted).Split("`n").Count - 1
                 $counted = $m.Index
-                $qualified = (@($scopes | ForEach-Object { $_.Substring(3) }) + $m.Groups[2].Value) -join '::'
-                [pscustomobject]@{ Name = $qualified; At = "src/$(Split-Path $Path -Leaf):$line" }
+                [pscustomobject]@{ Name = $m.Groups[1].Value; At = "src/$(Split-Path $Path -Leaf):$line" }
             }
-
-            $scopes.Add('class')
-        }
-    }
-}
-
-function Find-CaptureAndMove {
-    <#
-        One call that both captures a variable by copy, for a lambda, and std::move-s that same
-        variable into another argument. See the no-capture-and-move rule below for why that is a
-        defect and what is deliberately not reported.
-    #>
-    param([string]$Path)
-
-    $text = Get-BlankedFile $Path
-    if (-not $text) { return }
-    $n = $text.Length
-
-    # Requiring a body after the bracket keeps attributes and array subscripts out.
-    $lambda = [regex]'\[([^\[\]]*)\](?:\s*\([^()]*\))?(?:\s*mutable)?(?:\s*noexcept)?(?:\s*->[^{;]+)?\s*\{'
-
-    $found = @()
-    foreach ($m in $lambda.Matches($text)) {
-        $copied = @()
-        $declared = @()
-
-        foreach ($part in $m.Groups[1].Value.Split(',')) {
-            $p = $part.Trim()
-            if (-not $p -or $p -eq 'this' -or $p -eq '*this' -or $p -eq '=' -or $p -eq '&') { continue }
-
-            if ($p -match '^&?\s*([A-Za-z_]\w*)') { $declared += $matches[1] }
-
-            # Only a plain by-copy capture of an outer variable can observe a move elsewhere in the
-            # call: '&' does not copy, and an init-capture introduces a binding of its own.
-            if ($p -notmatch '=' -and -not $p.StartsWith('&') -and $p -match '^([A-Za-z_]\w*)$') {
-                $copied += $matches[1]
-            }
-
-            # Except an init-capture that copies an outer variable ([t = tree]): it reads the
-            # variable when the lambda is built, so it observes a move in the same call exactly as
-            # a plain capture does. Only the moving form, [t = std::move(tree)], is exempt.
-            if ($p -match '^[A-Za-z_]\w*\s*=\s*([A-Za-z_]\w*)$') {
-                $copied += $matches[1]
-            }
-        }
-
-        $found += [pscustomobject]@{
-            CaptureStart = $m.Groups[1].Index
-            BraceAt      = $m.Index + $m.Length - 1
-            Copied       = $copied
-            Declared     = $declared
-            BodyEnd      = -1
-        }
-    }
-
-    if (-not $found.Count) { return }
-
-    # One scan collects parenthesis pairs, brace pairs, and the open parentheses at each lambda.
-    $parens = [System.Collections.Generic.List[int]]::new()
-    $braces = [System.Collections.Generic.List[int]]::new()
-    $parenEnd = @{}
-    $braceEnd = @{}
-    $enclosingParens = @{}
-    $lambdaAt = @{}
-    foreach ($f in $found) { $lambdaAt[$f.CaptureStart] = $f }
-
-    for ($i = 0; $i -lt $n; $i++) {
-        $ch = $text[$i]
-
-        if ($lambdaAt.ContainsKey($i)) { $enclosingParens[$i] = @($parens.ToArray()) }
-
-        if ($ch -eq '(') { $parens.Add($i) }
-        elseif ($ch -eq ')') {
-            if ($parens.Count) { $o = $parens[$parens.Count - 1]; $parens.RemoveAt($parens.Count - 1); $parenEnd[$o] = $i }
-        }
-        elseif ($ch -eq '{') { $braces.Add($i) }
-        elseif ($ch -eq '}') {
-            if ($braces.Count) { $o = $braces[$braces.Count - 1]; $braces.RemoveAt($braces.Count - 1); $braceEnd[$o] = $i }
-        }
-    }
-
-    foreach ($f in $found) {
-        $f.BodyEnd = if ($braceEnd.ContainsKey($f.BraceAt)) { $braceEnd[$f.BraceAt] } else { $f.BraceAt }
-    }
-
-    foreach ($f in $found) {
-        if (-not $f.Copied.Count) { continue }
-
-        $opens = $enclosingParens[$f.CaptureStart]
-        if (-not $opens) { continue }
-
-        # A lambda nested inside another sees the enclosing lambda's capture, not the function's
-        # variable, so a move naming it further out is about a different entity.
-        $shadowed = @()
-        foreach ($other in $found) {
-            if ($other.CaptureStart -lt $f.CaptureStart -and $other.BodyEnd -gt $f.CaptureStart) {
-                $shadowed += $other.Declared
-            }
-        }
-
-        foreach ($name in ($f.Copied | Select-Object -Unique)) {
-            if ($shadowed -contains $name) { continue }
-
-            $move = [regex]"std::move\(\s*$([regex]::Escape($name))\s*\)"
-
-            foreach ($open in $opens) {
-                if (-not $parenEnd.ContainsKey($open)) { continue }
-                $close = $parenEnd[$open]
-
-                # The lambda's own extent is excluded: moving the captured copy inside the body is
-                # ordinary, and an init-capture is the correct way to move a value into a lambda.
-                $lamStart = [Math]::Max($open, $f.CaptureStart - 1)
-                $lamEnd = [Math]::Min($f.BodyEnd + 1, $close)
-
-                $region = $text.Substring($open, $close - $open)
-                $cutAt = $lamStart - $open
-                $cutLen = [Math]::Max(0, $lamEnd - $lamStart)
-                if ($cutAt -ge 0 -and $cutAt + $cutLen -le $region.Length) {
-                    $region = $region.Remove($cutAt, $cutLen).Insert($cutAt, ' ' * $cutLen)
-                }
-
-                $hit = $move.Match($region)
-                if ($hit.Success) {
-                    $at = $open + $hit.Index
-                    $line = ($text.Substring(0, $at) -split "`n").Count
-                    "src/$(Split-Path $Path -Leaf):${line}: '$name' is captured by copy and moved in one call -- sequence the capture first"
-                    break
-                }
-            }
+            $depth++
         }
     }
 }
 
 try {
     # secrets.h is generated locally and git-ignored; it is not part of the source contract.
-    $sourceFiles = Get-ChildItem src -File -Include *.cpp, *.h -Recurse |
+    # dd_test.h is vendored from dd.
+    $srcFiles = Get-ChildItem src -File -Include *.c, *.h -Recurse |
         Where-Object { $_.Name -ne 'secrets.h' }
+    $testFiles = Get-ChildItem tests -File -Include *.c, *.h -Recurse |
+        Where-Object { $_.Name -ne 'dd_test.h' }
+    $sourceFiles = @($srcFiles) + @($testFiles)
 
     # The documentation set is what the repository publishes, so it is what git tracks. A private
     # working note left in docs/ -- ignored, excluded, or simply not added yet -- owns nothing and
@@ -300,103 +163,69 @@ try {
 
     $publishedDocs = { Get-ChildItem docs -Filter *.md | Where-Object { $trackedDocs.Contains($_.Name) } }
 
-    # Instruction and prompt files carry the same routing as the docs and rot the same way.
-    $docFiles = @(& $publishedDocs) +
-        @(Get-ChildItem .github/instructions -Filter *.md -ErrorAction SilentlyContinue) +
-        @(Get-ChildItem .github/prompts -Filter *.md -ErrorAction SilentlyContinue) +
-        @(Get-Item AGENTS.md) + @(Get-Item README.md)
+    # What an agent is told to read: the published documents, AGENTS.md and the README.
+    $docFiles = @(& $publishedDocs) + @(Get-Item AGENTS.md) + @(Get-Item README.md)
 
     $rules = [ordered]@{}
 
     # ---------------------------------------------------------------- code boundaries
 
     $rules['purpose-comment'] = @{
-        Why   = 'AGENTS.md "Working rules": every src file states what it is for.'
+        Why   = 'AGENTS.md "Rules": every src and test file states what it is for.'
         Check = {
             $sourceFiles | Where-Object {
                 ((Get-Content $_.FullName -TotalCount 25) -join "`n") -notmatch '//\s*Purpose:'
-            } | ForEach-Object { "src/$($_.Name): no '// Purpose:' in the first 25 lines" }
+            } | ForEach-Object {
+                $rel = Resolve-Path -Relative $_.FullName
+                "$($rel -replace '^\.[\\/]', '' -replace '\\', '/'): no '// Purpose:' in the first 25 lines"
+            }
         }
     }
 
     $rules['no-app-threads'] = @{
-        Why   = 'AGENTS.md "Strict code anti-patterns": use async_strategy, an existing queue or platform::start_thread, never a raw thread.'
+        Why   = 'AGENTS.md "Rules": work is posted to a queue, or a real-time loop runs on sys_thread_start, never a raw OS or C thread.'
         Check = {
             $sourceFiles |
                 Where-Object { $_.Name -notmatch '^(platform_|test_)' } |
-                Select-String -Pattern '\bstd::(thread|jthread)\s+[A-Za-z_]' |
-                ForEach-Object { "src/$($_.Filename):$($_.LineNumber): $($_.Line.Trim())" }
+                Select-String -Pattern '\b(?:CreateThread|_beginthread|_beginthreadex|pthread_create|thrd_create|SDL_CreateThread)\s*\(' |
+                ForEach-Object { "$($_.Filename):$($_.LineNumber): $($_.Line.Trim())" }
         }
     }
 
     $rules['platform-containment'] = @{
-        Why   = 'AGENTS.md "Working rules": platform-specific code exists only in platform* files.'
+        Why   = 'AGENTS.md "Rules": system calls belong in platform* files.'
         Check = {
             $sourceFiles |
-                Where-Object { $_.Name -notmatch '^(platform_|platform\.h$|test_platform_)' } |
+                Where-Object { $_.Name -notmatch '^(platform_|platform\.h$|test_platform_|test_runner_win\.c$)' } |
                 Select-String -Pattern '#include\s*[<"](?:[Ww]indows\.h|d3d11|dxgi|dwrite|shlobj|shellapi|wincodec)|\b(?:HWND|LRESULT|WPARAM|LPARAM)\b' |
-                ForEach-Object { "src/$($_.Filename):$($_.LineNumber): $($_.Line.Trim())" }
+                ForEach-Object { "$($_.Filename):$($_.LineNumber): $($_.Line.Trim())" }
         }
     }
 
     $rules['sqlite-containment'] = @{
-        Why   = 'docs/implementation.md "SQLite connection ownership": database access belongs to its owning module.'
+        Why   = 'docs/design.md "The database": SQLite belongs to the database modules.'
         Check = {
             $sourceFiles |
                 Where-Object { $_.Name -notmatch '^(model_db|model_tile_cache|test_)' } |
                 Select-String -Pattern '\bsqlite3_' |
-                ForEach-Object { "src/$($_.Filename):$($_.LineNumber): $($_.Line.Trim())" }
-        }
-    }
-
-    $rules['no-const-pointer-cast'] = @{
-        Why   = 'AGENTS.md "Thread ownership": never cast away const to publish a worker result.'
-        Check = {
-            $sourceFiles |
-                Select-String -Pattern '\bconst_pointer_cast\b' |
-                ForEach-Object { "src/$($_.Filename):$($_.LineNumber): $($_.Line.Trim())" }
-        }
-    }
-
-    $rules['no-capture-and-move'] = @{
-        # A by-copy capture is reported, plain ([tree]) or through an init-capture ([t = tree]). A
-        # '[=]' default capture would need to know which names it binds, and guessing there would
-        # report the safe cases too.
-        Why   = 'AGENTS.md "Argument order": a variable captured by copy and moved in one call is read in unspecified order.'
-        Check = {
-            $sourceFiles | ForEach-Object { Find-CaptureAndMove $_.FullName }
+                ForEach-Object { "$($_.Filename):$($_.LineNumber): $($_.Line.Trim())" }
         }
     }
 
     $rules['one-definition'] = @{
-        Why   = 'AGENTS.md "One definition": two files defining a class of one name define one class to the linker, whose objects then run each other''s code.'
+        Why   = 'AGENTS.md "Rules": two headers defining a struct, union, or enum of the same name collide when both are included.'
         Check = {
-            $sourceFiles | ForEach-Object { Find-ClassDefinitions $_.FullName } |
+            $sourceFiles | Where-Object { $_.Extension -eq '.h' } | ForEach-Object { Find-TypeDefinitions $_.FullName } |
                 Group-Object Name |
                 Where-Object { @($_.Group | ForEach-Object { ($_.At -split ':')[0] } | Select-Object -Unique).Count -gt 1 } |
                 ForEach-Object {
-                    "$($_.Name) is defined in $(@($_.Group | ForEach-Object { $_.At }) -join ' and ') -- rename one, or put it in an anonymous namespace"
+                    "$($_.Name) is defined in $(@($_.Group | ForEach-Object { $_.At }) -join ' and ') -- rename one, or keep it internal to its .c file"
                 }
         }
     }
 
-    $rules['frame-accessor'] = @{
-        # ui_dialog.h is excluded because it declares two members named _frame in different classes: a
-        # dialog's ui::dialog_frame_ptr, never null since the dialog stands ui::no_frame() in when its window
-        # could not be made, and a control's ui::frame_ptr, which can be unset. Only the second is covered by
-        # the rule, and a file's text alone cannot tell their uses apart.
-        Why   = 'AGENTS.md "Absent handles": a ui::frame_ptr member is reached only through its no_frame() accessor.'
-        Check = {
-            $sourceFiles |
-                Where-Object { $_.Name -ne 'ui_dialog.h' } |
-                Where-Object { (Get-Content $_.FullName -Raw) -match '(?m)^\s*(?:ui::)?frame_ptr\s+_frame\s*;' } |
-                Select-String -Pattern '(?<![A-Za-z0-9_])_frame->' |
-                ForEach-Object { "src/$($_.Filename):$($_.LineNumber): $($_.Line.Trim()) -- use frame() instead" }
-        }
-    }
-
     $rules['one-build-description'] = @{
-        Why   = 'docs/linux.md "One build description": CMake is the only description of the tree, and two descriptions drift.'
+        Why   = 'CMake is the only description of the build; a second one drifts from it.'
         Check = {
             $tracked = @(git ls-files '*.sln' '*.vcxproj' '*.vcxproj.filters' 2>$null) |
                 Where-Object { $_ }
@@ -411,14 +240,21 @@ try {
     $rules['doc-links'] = @{
         Why   = 'A broken link in a doc an agent is told to consult sends it to the wrong place.'
         Check = {
+            $workspace = Split-Path -Parent $repo
             foreach ($d in $docFiles) {
                 $text = Get-Content $d.FullName -Raw
                 foreach ($m in [regex]::Matches($text, '\]\(([^)#:]+?)(?:#[^)]*)?\)')) {
                     $target = $m.Groups[1].Value.Trim()
                     if ($target -match '^(https?:|mailto:)') { continue }
-                    if (-not (Test-Path (Join-Path $d.DirectoryName $target))) {
-                        "$($d.Name): broken link -> $target"
+                    $full = [System.IO.Path]::GetFullPath((Join-Path $d.DirectoryName $target))
+                    if (Test-Path $full) { continue }
+                    # A link into a sibling repository is checked where the sibling is checked out beside
+                    # this one, as in the workspace; a lone clone, as in CI, cannot check it.
+                    if (-not $full.StartsWith($repo + [System.IO.Path]::DirectorySeparatorChar, 'OrdinalIgnoreCase')) {
+                        $sibling = ($full.Substring($workspace.Length).TrimStart('\', '/') -split '[\\/]')[0]
+                        if (-not $sibling -or -not (Test-Path (Join-Path $workspace $sibling))) { continue }
                     }
+                    "$($d.Name): broken link -> $target"
                 }
             }
         }
@@ -469,7 +305,7 @@ try {
                 $text = Get-Content $d.FullName -Raw
                 # Longest extension first, and a boundary after it: bare 'h' would otherwise claim
                 # the '.h' of a '.hlsl' shader and report the truncation as a missing file.
-                foreach ($m in [regex]::Matches($text, '(?<![\w./-])(?:\.\./)*(src/[A-Za-z0-9_./-]+\.(?:hlsli|hlsl|cpp|h))(?![\w])')) {
+                foreach ($m in [regex]::Matches($text, '(?<![\w./-])(?:\.\./)*(src/[A-Za-z0-9_./-]+\.(?:hlsli|hlsl|cpp|c|h))(?![\w])')) {
                     $p = $m.Groups[1].Value
                     if (-not (Test-Path $p)) { "$($d.Name): references missing $p" }
                 }
@@ -478,21 +314,21 @@ try {
     }
 
     $rules['doc-ownership'] = @{
-        Why   = 'AGENTS.md "Information ownership": every doc has exactly one owner, and the table is that claim.'
+        Why   = 'AGENTS.md "Where to look": every document is routed from AGENTS.md, or an agent never finds it.'
         Check = {
             $agents = Get-Content AGENTS.md -Raw
-            # v-*.md are archived release notes; only the current one is named in the table.
+            # v-*.md are release records; only the current one is named in AGENTS.md.
             & $publishedDocs |
                 Where-Object { $_.Name -notmatch '^v-\d' } |
                 Where-Object { $agents -notmatch [regex]::Escape("docs/$($_.Name)") } |
-                ForEach-Object { "AGENTS.md: docs/$($_.Name) has no owner row in the ownership table" }
+                ForEach-Object { "AGENTS.md: docs/$($_.Name) is not named in 'Where to look'" }
         }
     }
 
     $rules['doc-where-this-lives'] = @{
         # v-*.md are version records -- release notes and post-release context -- not subject
         # documents, and own no code.
-        Why   = 'AGENTS.md: each subject document names the source that implements it, so a reader can route without searching.'
+        Why   = 'Each subject document names the source that implements it, so a reader can route without searching.'
         Check = {
             & $publishedDocs |
                 Where-Object { $_.Name -notmatch '^v-' } |
@@ -505,9 +341,9 @@ try {
         Why   = 'docs/testing.md "Taxonomy": a test file with no row is a subject nobody has claimed.'
         Check = {
             $testing = Get-Content docs\testing.md -Raw
-            Get-ChildItem src -Filter 'test_*.cpp' |
+            Get-ChildItem tests -Filter 'test_*.c' |
                 Where-Object { $testing -notmatch [regex]::Escape($_.Name) } |
-                ForEach-Object { "docs/testing.md: no row for src/$($_.Name)" }
+                ForEach-Object { "docs/testing.md: no row for tests/$($_.Name)" }
         }
     }
 

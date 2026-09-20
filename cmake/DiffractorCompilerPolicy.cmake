@@ -92,6 +92,7 @@ if (MSVC)
                     CMAKE_${_diffractor_lang}_FLAGS_RELWITHDEBINFO
                     "${CMAKE_${_diffractor_lang}_FLAGS_RELWITHDEBINFO}")
         endif ()
+
     endforeach ()
 
     # GenerateDebugInformation is true in both configurations: a release build without symbols
@@ -129,37 +130,51 @@ else ()
     add_compile_definitions($<$<CONFIG:Debug>:_GLIBCXX_ASSERTIONS>)
 endif ()
 
-# Diffractor's own code. Warnings are on, and the precompiled header is applied where it works.
-function(diffractor_apply_app_policy target)
+# ExternalProject builds (notably FFmpeg) have independent compiler flags; these options instrument
+# CMake targets and sibling libraries, not those external builds.
+if (DIFFRACTOR_SANITIZE)
     if (MSVC)
-        # WarningLevel Level4 and SDLCheck. Both judge source we own and can fix, so neither is
-        # applied globally: /sdl promotes the deprecated-CRT warning to an error, which no vendored
-        # C library written before those functions were deprecated would survive. Diffractor's own
-        # code builds without a warning at /W4 in both configurations.
-        target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/W4> $<$<COMPILE_LANGUAGE:C,CXX>:/sdl>)
+        foreach (_lang IN ITEMS C CXX)
+            string(REGEX REPLACE "/RTC[1csu]+" "" CMAKE_${_lang}_FLAGS_DEBUG "${CMAKE_${_lang}_FLAGS_DEBUG}")
+        endforeach ()
+        add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/fsanitize=address>)
+        add_link_options(/INCREMENTAL:NO)
+    elseif (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        # Libraries report undefined behaviour and carry on: the corrupt-input sweeps reach undefined behaviour in
+        # fetched code (LibRaw, libjxl), which is recorded, not fatal. diffractor_apply_app_policy makes the
+        # application's own code fatal again, since its flags come after these.
+        add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=address,undefined>
+                $<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize-recover=undefined>
+                $<$<COMPILE_LANGUAGE:C,CXX>:-fno-omit-frame-pointer>)
+        add_link_options(-fsanitize=address,undefined)
+    elseif (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=address>
+                $<$<COMPILE_LANGUAGE:C,CXX>:-fno-omit-frame-pointer>)
+        add_link_options(-fsanitize=address)
+    else ()
+        message(FATAL_ERROR "DIFFRACTOR_SANITIZE requires MSVC, GCC or Clang")
+    endif ()
+endif ()
 
-        # CharacterSet Unicode. This is what makes RegCreateKeyEx and its like resolve to the wide
-        # entry points the code passes wchar_t strings to.
-        #
-        # Two defines in the project are deliberately not carried: STRICT and
-        # _WINSOCK_DEPRECATED_NO_WARNINGS appear only in the Win32 configurations, and WIN32 itself
-        # appears everywhere except Win32 Release. That is drift between configurations of one
-        # product, not a 32-bit requirement. What is stated here is what the shipped x64 binary is
-        # built with, uniformly, which is the point of having one description.
+# Diffractor's own code. Its warnings are dd's, set by dd_c_target (cmake/dd-c.cmake); what a build is for - the
+# Store, a package that updates itself, Debug - is chosen by the app_build_*.c files CMakeLists.txt compiles.
+function(diffractor_apply_app_policy target)
+    # Application reports are fatal: a sanitizer run stops at the first undefined behaviour in Diffractor's own code.
+    if (DIFFRACTOR_SANITIZE AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-fno-sanitize-recover=undefined>)
+    endif ()
+
+    if (MSVC)
+        # A call with no prototype in sight, the wrong number of arguments or an incompatible pointer is an error
+        # whatever DD_WERROR says, as other C17 compilers make it: MSVC's C only warns, and a pointer returned
+        # through an undeclared function is cut to an int.
+        target_compile_options(${target} PRIVATE
+            $<$<COMPILE_LANGUAGE:C>:/we4013 /we4020 /we4024 /we4029 /we4047 /we4115 /we4133>)
+
+        # CharacterSet Unicode: the Windows files call the wide entry points.
         target_compile_definitions(${target} PRIVATE UNICODE _UNICODE)
 
-        # The Store configuration was Release plus this one define, and it disables the
-        # application-owned update path because the Store performs updates itself.
-        if (DIFFRACTOR_WINSTORE)
-            target_compile_definitions(${target} PRIVATE WINSTORE)
-        endif ()
-
-        # PrecompiledHeader Use, pch.h. Not applied elsewhere: CMake's forced include reaches the
-        # same header by a different path, which defeats #pragma once on a case-preserving
-        # case-insensitive filesystem and reports every declaration in it as a redefinition.
-        target_precompile_headers(${target} PRIVATE "${CMAKE_SOURCE_DIR}/src/pch.h")
-
-        # SubSystem Windows. The entry point is Diffractor's main in src/app.cpp, as it is on Linux; the explicit CRT
+        # SubSystem Windows. The entry point is Diffractor's main in src/main.c, as it is on Linux; the explicit CRT
         # startup option keeps a Windows-subsystem program from looking for WinMain.
         set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE ON)
         target_link_options(${target} PRIVATE /ENTRY:mainCRTStartup)
@@ -176,13 +191,6 @@ function(diffractor_apply_app_policy target)
     # symbol up in the executable, so no archive exports one.
     if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_options(${target} PRIVATE LINKER:--exclude-libs,ALL)
-    endif ()
-
-    # The Store and a Flatpak are updated by their package manager, and a Linux build from source by its checkout -
-    # the published installer is a Windows program - so none of them offers an update of its own: no check, offer or
-    # installer, and no setting for them. WINSTORE also takes out crash reports, which Linux keeps.
-    if (DIFFRACTOR_WINSTORE OR NOT WIN32)
-        target_compile_definitions(${target} PRIVATE DIFFRACTOR_PACKAGE_UPDATES)
     endif ()
 endfunction()
 

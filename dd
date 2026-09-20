@@ -16,6 +16,7 @@ Commands:
   build         Configure and build Debug and Release
   debug         Configure and build Debug
   release       Configure and build Release
+  asan          Configure, build and run sanitizer CTest
   test          Build and run CTest for Debug and Release
   test-debug    Build and run CTest for Debug
   test-release  Build and run CTest for Release
@@ -52,6 +53,7 @@ case "$cmd" in
     build)        build_cfg debug "$@" && build_cfg release "$@" ;;
     debug)        build_cfg debug "$@" ;;
     release)      build_cfg release "$@" ;;
+    asan)         test_cfg asan "$@" ;;
     test)         test_cfg debug "$@" && test_cfg release "$@" ;;
     test-debug)   test_cfg debug "$@" ;;
     test-release) test_cfg release "$@" ;;

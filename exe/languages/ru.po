@@ -170,7 +170,6 @@ msgstr "Diffractor можно использовать бесплатно. Ес�
 msgid "Donate online."
 msgstr "Пожертвуйте онлайн."
 
-
 msgid "Changes"
 msgstr "Изменения"
 
@@ -873,12 +872,6 @@ msgstr "Пустой"
 msgid "Ending {}"
 msgstr "Окончание {}"
 
-msgid "Security options denied access to the source."
-msgstr "Параметры безопасности запретили доступ к источнику."
-
-msgid "Diffractor has a serious problem and cannot continue."
-msgstr "У Diffractor серьезная проблема, и он не может продолжать работу."
-
 msgid "Could not connect to scanner"
 msgstr "Не удалось подключиться к сканеру"
 
@@ -891,35 +884,8 @@ msgstr "Папку назначения «{}» невозможно открыт
 msgid "Diffractor cannot be started. The main window could not be created."
 msgstr "Невозможно запустить Diffractor. Не удалось создать главное окно."
 
-msgid "The source and destination have the same parent folder."
-msgstr "Источник и место назначения имеют одну и ту же родительскую папку."
-
-msgid "The destination is a subtree of the source."
-msgstr "Назначением является поддерево источника."
-
-msgid "Rename operation was specified but the destination path is a different directory. Use the move operation instead."
-msgstr "Была указана операция переименования, но путь назначения — это другой каталог. Вместо этого используйте операцию перемещения."
-
-msgid "Destination is a root directory and cannot be renamed."
-msgstr "Назначением является корневой каталог, и его нельзя переименовать."
-
-msgid "The destination path is an existing folder."
-msgstr "Путь назначения — это существующая папка."
-
-msgid "The file involved in the operation is too large for the destination media or file system."
-msgstr "Файл, участвующий в операции, слишком велик для целевого носителя или файловой системы."
-
-msgid "The name of the file exceeds MAX_PATH."
-msgstr "Имя файла превышает MAX_PATH."
-
-msgid "The destination path is an existing file."
-msgstr "Путь назначения — это существующий файл."
-
 msgid "Index database failed."
 msgstr "База данных индекса не удалась."
-
-msgid "The path in the source or destination or both was invalid."
-msgstr "Путь в источнике или месте назначения (или в обоих) недействителен."
 
 msgid "The file name you have chosen '{}' is invalid."
 msgstr "Выбранное вами имя файла «{}» неверно."
@@ -927,59 +893,20 @@ msgstr "Выбранное вами имя файла «{}» неверно."
 msgid "File names cannot contain the following characters:"
 msgstr "Имена файлов не могут содержать следующие символы:"
 
-msgid "The operation involved multiple destination paths, which can fail in the case of a move operation."
-msgstr "В операции задействовано несколько путей назначения, что может привести к сбою в случае операции перемещения."
-
-msgid "Multiple file paths were specified in the source buffer, but only one destination file path."
-msgstr "В исходном буфере было указано несколько путей к файлам, но только один путь к целевому файлу."
-
-msgid "MAX_PATH was exceeded during the operation."
-msgstr "Во время операции было превышено значение MAX_PATH."
-
-msgid "OleInitialize Failed"
-msgstr "Ошибка OleInitialize"
-
-msgid "An unspecified error occurred on the destination."
-msgstr "В месте назначения произошла неизвестная ошибка."
-
-msgid "The operation was canceled."
-msgstr "Операция отменена."
-
 msgid "The analysis was canceled."
 msgstr "Анализ отменён."
 
 msgid "Cancel"
 msgstr "Отмена"
 
-msgid "The source or destination path exceeded or would exceed MAX_PATH."
-msgstr "Путь источника или назначения превысил или может превысить MAX_PATH."
-
 msgid "Failed to rename."
 msgstr "Не удалось переименовать."
-
-msgid "The source and destination files are the same file."
-msgstr "Исходный и целевой файлы — это один и тот же файл."
 
 msgid "Failed to save image."
 msgstr "Не удалось сохранить изображение."
 
 msgid "Scanner reported an error"
 msgstr "Сканер сообщил об ошибке"
-
-msgid "The source is a root directory, which cannot be moved or renamed."
-msgstr "Источником является корневой каталог, который нельзя переместить или переименовать."
-
-msgid "Diffractor requires a processor with sse2."
-msgstr "Для Diffractor требуется процессор с поддержкой sse2."
-
-msgid "An unknown error occurred."
-msgstr "Произошла неизвестная ошибка."
-
-msgid "Diffractor requires Windows 7 or newer."
-msgstr "Для работы Diffractor требуется Windows 7 или более поздняя версия."
-
-msgid "Failed to initialize Winsock"
-msgstr "Не удалось инициализировать Winsock"
 
 msgid "EXIF"
 msgstr "EXIF"
@@ -1824,35 +1751,11 @@ msgstr "нажимать"
 msgid "alt"
 msgstr "Alt"
 
-msgid "back"
-msgstr "назад"
-
 msgid "backspace"
 msgstr "Backspace"
 
 msgid "Basics"
 msgstr "Основы"
-
-msgid "browser-back"
-msgstr "возврат браузера"
-
-msgid "browser-favorites"
-msgstr "избранное браузера"
-
-msgid "browser-forward"
-msgstr "вперёд в браузере"
-
-msgid "browser-home"
-msgstr "главная страница браузера"
-
-msgid "browser-refresh"
-msgstr "обновление браузера"
-
-msgid "browser-search"
-msgstr "поиск в браузере"
-
-msgid "browser-stop"
-msgstr "остановка браузера"
 
 msgid "ctrl"
 msgstr "Ctrl"
@@ -1932,18 +1835,6 @@ msgstr "Влево"
 msgid "Move to the next or previous item."
 msgstr "Переход к следующему или предыдущему элементу."
 
-msgid "media-next-track"
-msgstr "медиа-следующий трек"
-
-msgid "media-play-pause"
-msgstr "медиа-воспроизведение-пауза"
-
-msgid "media-prev-track"
-msgstr "медиа-предыдущий-трек"
-
-msgid "media-stop"
-msgstr "медиа-стоп"
-
 msgid "Navigation"
 msgstr "Навигация"
 
@@ -1961,9 +1852,6 @@ msgstr "+"
 
 msgid "Options"
 msgstr "Параметры"
-
-msgid "OR"
-msgstr "ИЛИ"
 
 msgid "Media playback"
 msgstr "Воспроизведение мультимедиа"
@@ -1988,15 +1876,6 @@ msgstr "Tab"
 
 msgid "up"
 msgstr "Вверх"
-
-msgid "volume-down"
-msgstr "уменьшение громкости"
-
-msgid "volume-mute"
-msgstr "отключение звука"
-
-msgid "volume-up"
-msgstr "увеличение громкости"
 
 msgid "km from"
 msgstr "км от"
@@ -2033,9 +1912,6 @@ msgstr "Развернуть изображение"
 
 msgid "Media"
 msgstr "Медиа"
-
-msgid "Add '{}'"
-msgstr "Добавить '{}'"
 
 msgid "Move"
 msgstr "Переместить"
@@ -2740,9 +2616,6 @@ msgstr "Последние 7 дней"
 msgid "Searching..."
 msgstr "Идет поиск..."
 
-msgid "Select Folder..."
-msgstr "Выбрать папку..."
-
 msgid "Select a location"
 msgstr "Выберите местоположение"
 
@@ -2851,8 +2724,8 @@ msgstr "Автоматически улучшить экспозицию и цв
 msgid "Automatically straighten horizontal and vertical lines"
 msgstr "Автоматически выровнять горизонтальные и вертикальные линии"
 
-msgid "Show the final cropped image"
-msgstr "Показать итоговое обрезанное изображение"
+msgid "Show the original and edited image side by side"
+msgstr "Показать рядом исходное и отредактированное изображения"
 
 msgid "Drag across the photo to compare the edit with the original."
 msgstr "Проведите по фотографии, чтобы сравнить правку с оригиналом."
@@ -2958,9 +2831,6 @@ msgstr "ложь"
 
 msgid "true"
 msgstr "истина"
-
-msgid "Diffractor ERROR"
-msgstr "ОШИБКА Diffractor"
 
 msgid "folder:{}"
 msgstr "папка:{}"
@@ -3457,7 +3327,6 @@ msgstr "Выключено"
 
 msgid "Slideshow"
 msgstr "Слайд-шоу"
-
 
 msgid "Altitude"
 msgstr "Высота"
@@ -3966,7 +3835,6 @@ msgstr[0] "1 клип не может найти свой исходный фа�
 msgstr[1] "{count} клипа не могут найти свои исходные файлы."
 msgstr[2] "{count} клипов не могут найти свои исходные файлы."
 
-
 msgid "Rendered 1 Short."
 msgid_plural "Rendered {count} Shorts."
 msgstr[0] "Отрисован 1 Short."
@@ -4075,6 +3943,9 @@ msgstr "Общие"
 msgid "The language Diffractor is shown in, its help, and how it runs."
 msgstr "Язык интерфейса Diffractor, его справка и то, как он работает."
 
+msgid "Save && close"
+msgstr "Сохранить и закрыть"
+
 msgid "Save options and close"
 msgstr "Сохранить параметры и закрыть"
 
@@ -4095,6 +3966,12 @@ msgstr "Выберите выше папки коллекции, чтобы ук
 
 msgid "Include subfolders of {0}"
 msgstr "Включить подпапки {0}"
+
+msgid "Include subfolders"
+msgstr "Включить подпапки"
+
+msgid "Read .nfo metadata"
+msgstr "Читать метаданные .nfo"
 
 msgid "Read titles, plots, seasons, episodes and dates from the .nfo files Kodi, Jellyfin and Emby keep beside videos. The collection is read again when this changes."
 msgstr "Читать названия, сюжеты, сезоны, эпизоды и даты из файлов .nfo, которые Kodi, Jellyfin и Emby хранят рядом с видео. При изменении этого параметра коллекция будет прочитана заново."
@@ -4939,96 +4816,6 @@ msgstr "Записи о лицах обновляются. Дождитесь з
 msgid "{} cannot be read right now. {}"
 msgstr "Сейчас невозможно прочитать {}. {}"
 
-msgid "All files"
-msgstr "Все файлы"
-
-msgid "&Open"
-msgstr "&Открыть"
-
-msgid "&Replace"
-msgstr "&Заменить"
-
-msgid "Select &Folder"
-msgstr "Выбрать &папку"
-
-msgid "&Up"
-msgstr "&Вверх"
-
-msgid "Cannot read '{}'"
-msgstr "Не удалось прочитать «{}»"
-
-msgid "Choose a file to open"
-msgstr "Выберите файл для открытия"
-
-msgid "{} folders, {} files"
-msgstr "Папок: {}, файлов: {}"
-
-msgid "This folder is empty"
-msgstr "Эта папка пуста"
-
-msgid "That is not a name a file can have"
-msgstr "Файл не может иметь такое имя"
-
-msgid "Name:"
-msgstr "Имя:"
-
-msgid "No folders in here"
-msgstr "Здесь нет папок"
-
-msgid "Nothing matches"
-msgstr "Совпадений нет"
-
-msgid "'{}' was not found"
-msgstr "«{}» не найдено"
-
-msgid "Open File"
-msgstr "Открыть файл"
-
-msgid "Open Files"
-msgstr "Открыть файлы"
-
-msgid "Desktop"
-msgstr "Рабочий стол"
-
-msgid "Documents"
-msgstr "Документы"
-
-msgid "Downloads"
-msgstr "Загрузки"
-
-msgid "Home"
-msgstr "Домашняя папка"
-
-msgid "Pictures"
-msgstr "Изображения"
-
-msgid "Videos"
-msgstr "Видео"
-
-msgid "'{}' already exists. Do you want to replace it?"
-msgstr "«{}» уже существует. Вы хотите заменить его?"
-
-msgid "Replace File"
-msgstr "Заменить файл"
-
-msgid "Save As"
-msgstr "Сохранить как"
-
-msgid "Type a name to save as"
-msgstr "Введите имя для сохранения"
-
-msgid "OK"
-msgstr "ОК"
-
-msgid "&Yes"
-msgstr "&Да"
-
-msgid "&No"
-msgstr "&Нет"
-
-msgid "&Retry"
-msgstr "&Повторить"
-
 msgid "Show on another screen"
 msgstr "Показать на другом экране"
 
@@ -5046,13 +4833,6 @@ msgstr "Показано на другом экране"
 
 msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
 msgstr "Перетащите рамку, чтобы сдвинуть то, что показывает другой экран. Масштабируйте там колесиком или двойным щелчком."
-
-
-msgid "Failed to initialize graphics."
-msgstr "Не удалось инициализировать графику."
-
-msgid "The destination or source is on read-only media."
-msgstr "Назначение или источник находится на носителе только для чтения."
 
 msgid "cmd"
 msgstr "Cmd"
@@ -5083,3 +4863,21 @@ msgstr "Копировать адрес ссылки"
 
 msgid "Copy title"
 msgstr "Копировать заголовок"
+
+msgid "Recent"
+msgstr "Недавно"
+
+msgid "No matching folders. Type a full path, or browse for one."
+msgstr "Нет подходящих папок. Введите полный путь или выберите папку в окне обзора."
+
+msgid "Another copy or move is still running."
+msgstr "Другое копирование или перемещение ещё выполняется."
+
+msgid "Browse for a folder"
+msgstr "Обзор папок"
+
+msgid "No matching apps or tools."
+msgstr "Нет подходящих приложений или инструментов."
+
+msgid "The copy or move was canceled."
+msgstr "Копирование или перемещение отменено."

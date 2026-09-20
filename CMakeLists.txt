@@ -1,9 +1,9 @@
 # This file is part of the Diffractor photo and video organizer
 # Copyright 2026  Zac Walker
 #
-# Purpose: The build of Diffractor, for every platform, and the only description of it. df.sln and
-# the .vcxproj files it named are deleted; the Visual Studio projects that remain useful for
-# debugging and profiling are generated from here on demand.
+# Purpose: The build of Diffractor, for every platform, and the only description of it. Diffractor is C17
+# (dd's docs/c.md) on libdesktop's C API; the Visual Studio projects that remain useful for debugging and profiling
+# are generated from here on demand.
 #
 # The source list is deliberately explicit rather than a glob, so that what is built is reviewable
 # and a file cannot join the build by being dropped in a folder.
@@ -22,7 +22,8 @@ cmake_minimum_required(VERSION 3.22)
 # Selecting the MSVC runtime by property rather than by editing flag strings needs this policy.
 cmake_policy(SET CMP0091 NEW)
 
-project(diffractor CXX C)
+# C17 is Diffractor's language; C++ is enabled for the codecs libfiles and the vendored libraries build.
+project(diffractor C CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -54,16 +55,19 @@ endif ()
 # Release except one define, so it is an option over Release here rather than a configuration type
 # that would have to restate all of them. WINSTORE disables application-owned updates.
 option(DIFFRACTOR_WINSTORE "Build the Microsoft Store variant" OFF)
+option(DIFFRACTOR_SANITIZE "Instrument C and C++ with AddressSanitizer (and UBSan on GCC, fatal in Diffractor's own code)" OFF)
 option(DD_SIBLINGS "Build a dependency from the sibling checkout its declaration names, where one exists" ON)
 
 if (NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug)
 endif ()
 
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
+list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dependencies.cmake")
 include(DiffractorCompilerPolicy)
 include(DiffractorDependency)
+# dd's C settings for Diffractor's own code: C17, UTF-8, and its warnings, as errors unless DD_WERROR is off.
+include(dd-c)
 
 # FFmpeg's Windows build assembles its x86 SIMD with nasm, and libfiles' libjpeg-turbo, dav1d and libaom
 # take the assembler enabled here. enable_language() only takes effect at directory scope, and the
@@ -116,6 +120,7 @@ endif ()
 
 find_program(CCACHE_PROGRAM ccache)
 if (CCACHE_PROGRAM AND NOT MSVC)
+    set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
     set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
 endif ()
 
@@ -155,33 +160,18 @@ add_library(diffractor::skcms ALIAS libfiles-skcms)
 add_library(diffractor::raw ALIAS libfiles-raw)
 add_library(diffractor::dng ALIAS libfiles-dng)
 
-# Libraries fetched at their pinned releases (cmake/dd-dependencies.json) whose sources other recipes
-# name, so fetched before any recipe runs.
-include(DiffractorFetch)
-diffractor_fetch(lzma)
-diffractor_fetch(openmpt)
-
 # Every module below was imported from a .vcxproj, so each began life carrying only that project's
 # Windows configuration. All of them now build under GCC too; what that took per library lives in
 # cmake/vendored/<name>.local.cmake.
 diffractor_dependency(sqlite PKG_CONFIG sqlite3 VENDORED_MODULE vendored/sqlite OPTIONAL)
 diffractor_dependency(archive PKG_CONFIG libarchive VENDORED_MODULE vendored/archive OPTIONAL)
 
-# Compression and support libraries. Nothing in src/ includes these directly: they are here because
-# the codecs above and below link them.
-diffractor_dependency(bzip2 VENDORED_MODULE vendored/bzip2 OPTIONAL)
-diffractor_dependency(lzma VENDORED_MODULE vendored/lzma OPTIONAL)
-
-# Tracked music. Declared before FFmpeg because its configure enables the libopenmpt demuxer only
-# when it can already see the library, and a dependency can only be stated on a target that already
-# exists.
-diffractor_dependency(openmpt VENDORED_MODULE vendored/openmpt)
-
-# FFmpeg, built as docs/third-party.md configures it. Never resolvable from the system: a
-# distribution's copy is configured otherwise. Not OPTIONAL: media is not a feature Diffractor is
-# valid without, so a configuration that cannot build it fails here rather than producing an
-# application that reports every media file as absent.
-diffractor_dependency(ffmpeg NO_SYSTEM VENDORED_MODULE vendored/FFmpeg)
+# The media libraries are libfiles' optional shared targets, also used by ImageWalker 3.0.
+foreach(dependency IN ITEMS ffmpeg openmpt bzip2 lzma)
+    if(NOT TARGET libfiles::${dependency})
+        message(FATAL_ERROR "libfiles must provide its shared media targets (LIBFILES_MEDIA=ON): ${dependency}")
+    endif()
+endforeach()
 
 # The foundation, OS services and desktop UI Diffractor is written in, fetched from libdesktop: see
 # cmake/DiffractorLibdesktop.cmake.
@@ -198,270 +188,310 @@ include(DiffractorLib64)
 # registered with libheif before the first decode (files_heif.cpp). diffractor::heif is libfiles'
 # libheif, and diffractor::heif_ffmpeg that plugin.
 include(DiffractorHeif)
-diffractor_dependency(hunspell VENDORED_MODULE vendored/hunspell OPTIONAL)
 diffractor_dependency(minizip VENDORED_MODULE vendored/minizip OPTIONAL)
 
-# Face search: libmug finds faces and makes each a vector, both networks' weights compiled in, on the Highway
-# libfiles builds: see cmake/DiffractorLibmug.cmake. Not OPTIONAL: it needs nothing else, so every configuration
-# can find faces.
+# Face search: libmug finds faces and makes each a vector, both networks' weights compiled in, in C on its own kernels:
+# see cmake/DiffractorLibmug.cmake. Not OPTIONAL: it needs nothing else, so every configuration can find faces.
 include(DiffractorLibmug)
 
 diffractor_report_dependencies()
-
 # ---------------------------------------------------------------------------------------------
 # Sources
 # ---------------------------------------------------------------------------------------------
 
-# Translation units proved to compile under GCC. Add to this list as each one is ported; the
-# roadmap for what is still missing is in docs/linux.md.
-set(DIFFRACTOR_PORTABLE_SOURCES
-        src/util_text.cpp
-        src/crypto.cpp
-        src/crypto_md5.cpp
-        src/crypto_sha.cpp
-        src/app_text.cpp
-        src/app_settings.cpp
-        src/app_util.cpp
-        src/app_perf.cpp
-        src/app_resources.cpp
-        src/model_property.cpp
-        src/model_tags.cpp
-        src/model_bulk_change.cpp
-        src/model_visits.cpp
-        src/model_locations.cpp
-        src/metadata.cpp
-        src/files.cpp
-        src/media_edit.cpp
-        src/model.cpp
-        src/model_db.cpp
-        src/model_db_faces.cpp
-        src/model_document.cpp
-        src/model_explore.cpp
-        src/model_faces.cpp
-        src/model_faces_book.cpp
-        src/model_faces_groups.cpp
-        src/model_faces_search.cpp
-        src/model_index.cpp
-        src/model_index_duplicates.cpp
-        src/model_index_summary.cpp
-        src/model_items.cpp
-        src/model_movie.cpp
-        src/model_search.cpp
-        src/model_search_index.cpp
-        src/model_tile_cache.cpp
-        src/render_globe.cpp
-        src/render_panorama.cpp
-        src/ui_elements.cpp
-        src/ui_controls.cpp
-        src/ui_document.cpp
-        src/app_commands.cpp
-        src/app_crash_report.cpp
-        src/app_dialogs.cpp
-        src/app.cpp
-        src/app_dup_report.cpp
-        src/app_import_batch.cpp
-        src/app_mcp.cpp
-        src/app_mcp_faces.cpp
-        src/app_mcp_tools.cpp
-        src/app_mcp_ui.cpp
-        src/app_movie_batch.cpp
-        src/app_record.cpp
-        src/app_search.cpp
-        src/app_toolbar.cpp
-        src/app_tutorial.cpp
-        src/app_workers.cpp
-        src/view_batch.cpp
-        src/view_edit.cpp
-        src/view_explore.cpp
-        src/view_faces.cpp
-        src/view_faces_actions.cpp
-        src/view_import.cpp
-        src/view_items.cpp
-        src/view_locate.cpp
-        src/view_movie.cpp
-        src/view_movie_audio.cpp
-        src/view_options.cpp
-        src/view_rename.cpp
-        src/view_selector.cpp
-        src/view_sync.cpp
-        src/view_tags.cpp
-        src/view_tag_review.cpp
+# Diffractor's own C, the same on every system. Code that is one system's alone sits in the fenced
+# platform_<system>_*.c files below; nothing else has an #if.
+set(DIFFRACTOR_SOURCES
+        src/app.c
+        src/app_command_line.c
+        src/app_command_status.c
+        src/app_commands.c
+        src/app_crash_report.c
+        src/app_dialogs.c
+        src/app_dup_report.c
+        src/app_gen_docs.c
+        src/app_import_batch.c
+        src/app_match.c
+        src/app_mcp.c
+        src/app_mcp_faces.c
+        src/app_mcp_tools.c
+        src/app_mcp_ui.c
+        src/app_movie_batch.c
+        src/app_perf.c
+        src/app_record.c
+        src/app_resources.c
+        src/app_search.c
+        src/app_settings.c
+        src/app_sidebar.c
+        src/app_text.c
+        src/app_text_english.c
+        src/app_toolbar.c
+        src/app_tutorial.c
+        src/app_util.c
+        src/app_validate_po.c
+        src/app_version.c
+        src/app_workers.c
+        src/av_deinterlace.c
+        src/av_format.c
+        src/av_format_convert.c
+        src/av_movie_writer.c
+        src/av_pcm.c
+        src/av_player.c
+        src/av_sid.c
+        src/av_subtitle.c
+        src/av_tracker.c
+        src/av_visualizer.c
+        src/crypto.c
+        src/crypto_md5.c
+        src/crypto_sha.c
+        src/df_base.c
+        src/files.c
+        src/files_heif.c
+        src/files_jxl.c
+        src/files_raw.c
+        src/files_update.c
+        src/media_edit.c
+        src/metadata.c
+        src/model.c
+        src/model_bulk_change.c
+        src/model_dates.c
+        src/model_db.c
+        src/model_db_faces.c
+        src/model_db_pack.c
+        src/model_display.c
+        src/model_document.c
+        src/model_explore.c
+        src/model_faces.c
+        src/model_faces_book.c
+        src/model_faces_groups.c
+        src/model_faces_search.c
+        src/model_index.c
+        src/model_index_duplicates.c
+        src/model_index_scan.c
+        src/model_index_summary.c
+        src/model_items.c
+        src/model_location.c
+        src/model_locations.c
+        src/model_movie.c
+        src/model_postings.c
+        src/model_property.c
+        src/model_related.c
+        src/model_search.c
+        src/model_search_index.c
+        src/model_selection.c
+        src/model_tags.c
+        src/model_tile_cache.c
+        src/model_tokenizer.c
+        src/model_visits.c
+        src/model_zoom.c
+        src/render_globe.c
+        src/ui_c64.c
+        src/ui_controllers.c
+        src/ui_controls.c
+        src/ui_dialog.c
+        src/ui_document.c
+        src/ui_elements.c
+        src/ui_globe.c
+        src/ui_map_common.c
+        src/ui_music.c
+        src/ui_panorama.c
+        src/ui_plasma.c
+        src/ui_sid.c
+        src/ui_tracker.c
+        src/ui_view.c
+        src/util_crash_files_db.c
+        src/util_interfaces.c
+        src/util_kdtree.c
+        src/util_spell.c
+        src/util_text.c
+        src/util_top.c
+        src/util_zip.c
+        src/view_batch.c
+        src/view_edit.c
+        src/view_explore.c
+        src/view_faces.c
+        src/view_faces_actions.c
+        src/view_import.c
+        src/view_items.c
+        src/view_list.c
+        src/view_locate.c
+        src/view_map.c
+        src/view_media.c
+        src/view_movie.c
+        src/view_movie_audio.c
+        src/view_options.c
+        src/view_rename.c
+        src/view_selector.c
+        src/view_sync.c
+        src/view_tag_review.c
+        src/view_tags.c
 )
 
-# Unconditional: FFmpeg, libfiles and lib64 are required dependencies, so configuration has already
-# failed above if any is absent.
-list(APPEND DIFFRACTOR_PORTABLE_SOURCES
-        src/av_deinterlace.cpp
-        src/av_format.cpp
-        src/av_movie_writer.cpp
-        src/av_pcm.cpp
-        src/av_sid.cpp
-        src/av_tracker.cpp
-        src/av_subtitle.cpp
-        src/ui_c64.cpp
-        src/ui_sid.cpp
-        src/ui_music.cpp
-        src/ui_tracker.cpp
-)
-
-# Tools rather than tests: neither has a library dependency, so neither is conditional.
-list(APPEND DIFFRACTOR_PORTABLE_SOURCES
-        src/app_gen_docs.cpp
-        src/app_validate_po.cpp
-)
-
-# Codec and utility translation units, each gated on the library it needs. There is no stand-in
-# file behind these: a configuration that dropped one is missing the translation unit and its
-# symbols rather than getting a failing stub.
-if (TARGET diffractor::heif)
-    list(APPEND DIFFRACTOR_PORTABLE_SOURCES src/files_heif.cpp)
-endif ()
-
-if (TARGET diffractor::jxl)
-    list(APPEND DIFFRACTOR_PORTABLE_SOURCES src/files_jxl.cpp)
-endif ()
-
-if (TARGET diffractor::raw)
-    list(APPEND DIFFRACTOR_PORTABLE_SOURCES src/files_raw.cpp)
-endif ()
-
-if (TARGET diffractor::hunspell)
-    list(APPEND DIFFRACTOR_PORTABLE_SOURCES src/util_spell.cpp)
-endif ()
-
-if (TARGET diffractor::minizip)
-    list(APPEND DIFFRACTOR_PORTABLE_SOURCES src/util_zip.cpp)
-endif ()
-
-# The suite itself. run_console_tests builds a view_state and registers every subject file, so this
-# is all or nothing.
+# The test program's own code: the suite, its fixtures and its runner, in tests/ (docs/testing.md). None of it is
+# part of the application, which the test program links whole.
 set(DIFFRACTOR_TEST_SOURCES
-        src/test_app.cpp
-        src/test_av.cpp
-        src/test_faces.cpp
-        src/test_files.cpp
-        src/test_fixtures.cpp
-        src/test_index.cpp
-        src/test_locations.cpp
-        src/test_media_edit.cpp
-        src/test_metadata.cpp
-        src/test_movie.cpp
-        src/test_render.cpp
-        src/test_runner.cpp
-        src/test_search.cpp
-        src/test_text.cpp
-        src/test_util.cpp
-        src/test_view.cpp
+        tests/test_app.c
+        tests/test_app_2.c
+        tests/test_app_3.c
+        tests/test_av.c
+        tests/test_av_2.c
+        tests/test_faces.c
+        tests/test_faces_2.c
+        tests/test_files.c
+        tests/test_files_2.c
+        tests/test_fixtures.c
+        tests/test_index.c
+        tests/test_index_2.c
+        tests/test_leaks.c
+        tests/test_locations.c
+        tests/test_main.c
+        tests/test_media_edit.c
+        tests/test_metadata.c
+        tests/test_movie.c
+        tests/test_render.c
+        tests/test_runner.c
+        tests/test_search.c
+        tests/test_text.c
+        tests/test_util.c
+        tests/test_view.c
+        tests/test_view_2.c
+        tests/test_view_3.c
 )
 
-# The face tests run the detector over libfacedetection's own sample photographs, read from the
-# archive libmug fetched, so that this repository keeps no photograph of a person.
-FetchContent_GetProperties(facedetection SOURCE_DIR _facedetection_source_dir)
-set_property(SOURCE src/test_faces.cpp APPEND PROPERTY COMPILE_DEFINITIONS
-        "DIFFRACTOR_FACEDETECTION_SOURCE_DIR=\"${_facedetection_source_dir}\"")
-
-# The application's own assets - the index's schema, world map and icon font - are compiled into a
-# generated translation unit through libdesktop's shared embed script so the executable stays
-# self-contained without custom configure-time hex encoding.
-set(_diffractor_resource_inputs
-        "${CMAKE_SOURCE_DIR}/src/Res/create_tables.sql"
-        "${CMAKE_SOURCE_DIR}/src/Res/map-hires.png"
-        "${CMAKE_SOURCE_DIR}/src/Res/FluentSystemIcons-Resizable.ttf")
-set(_diffractor_resource_symbols
-        diffractor_resource_sql
-        diffractor_resource_map_png
-        diffractor_resource_icon_font)
-file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated")
-set(_generated_resources "${CMAKE_BINARY_DIR}/generated/platform_resources.cpp")
-add_custom_command(
-        OUTPUT "${_generated_resources}"
-        COMMAND "${CMAKE_COMMAND}"
-                "-DOUTPUT=${_generated_resources}"
-                "-DINPUTS=${_diffractor_resource_inputs}"
-                "-DSYMBOLS=${_diffractor_resource_symbols}"
-                -P "${LIBDESKTOP_CMAKE_DIR}/embed_binary_resources.cmake"
-        DEPENDS ${_diffractor_resource_inputs} "${LIBDESKTOP_CMAKE_DIR}/embed_binary_resources.cmake"
-        COMMENT "Embedding Diffractor resources"
-        VERBATIM)
-# A table of bytes needs none of the application's headers.
-set_source_files_properties("${_generated_resources}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+# What a build is for is chosen by the files it compiles rather than by defines (app_version.h): the Store and the
+# packages that update themselves - a Linux build, a Flatpak - leave out the application's own updates, and a Debug
+# build its debug-only commands.
+if (DIFFRACTOR_WINSTORE)
+    set(_diffractor_build_kind src/app_build_store.c)
+elseif (NOT WIN32)
+    set(_diffractor_build_kind src/app_build_package.c)
+else ()
+    set(_diffractor_build_kind src/app_build_desktop.c)
+endif ()
+list(APPEND DIFFRACTOR_SOURCES
+        ${_diffractor_build_kind}
+        "$<IF:$<CONFIG:Debug>,${PROJECT_SOURCE_DIR}/src/app_build_debug.c,${PROJECT_SOURCE_DIR}/src/app_build_release.c>")
 
 if (WIN32)
-    list(APPEND DIFFRACTOR_TEST_SOURCES src/test_platform_win.cpp)
-
     set(DIFFRACTOR_PLATFORM_SOURCES
-            src/platform_win_av.cpp
-            src/platform_win_media_shell.cpp
-            src/platform_win_portable_devices.cpp
-            src/platform_win_record.cpp
-            src/platform_win_res.rc
-            "${_generated_resources}"
+            src/platform_win_av.c
+            src/platform_win_media_shell.c
+            src/platform_win_movie_writer.c
+            src/platform_win_portable_devices.c
+            src/platform_win_record.c
+    )
+    set(DIFFRACTOR_TEST_PLATFORM_SOURCES
+            tests/test_platform_win.c
+            tests/test_runner_win.c
     )
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    list(APPEND DIFFRACTOR_TEST_SOURCES src/test_platform_linux.cpp src/test_platform_linux_mtp.cpp)
-
     set(DIFFRACTOR_PLATFORM_SOURCES
-            src/platform_linux_app.cpp
-            src/platform_linux_media_shell.cpp
-            src/platform_linux_mtp.cpp
-            src/platform_linux_mtp_libmtp.cpp
-            "${_generated_resources}"
+            src/platform_linux_app.c
+            src/platform_linux_media_shell.c
+            src/platform_linux_mtp.c
+            src/platform_linux_mtp_libmtp.c
+    )
+    set(DIFFRACTOR_TEST_PLATFORM_SOURCES
+            tests/test_platform_linux.c
+            tests/test_platform_linux_mtp.c
+            tests/test_runner_linux.c
     )
 else ()
-    set(DIFFRACTOR_PLATFORM_SOURCES
-            src/platform_linux_app.cpp
-            src/platform_linux_media_shell.cpp
-            "${_generated_resources}"
-    )
+    message(FATAL_ERROR "Diffractor builds on Windows and Linux.")
 endif ()
 
-add_executable(diffractor
-        ${DIFFRACTOR_PORTABLE_SOURCES}
+# The application's own assets are registered with libdesktop before main runs and read by name.
+set(_diffractor_embed_inputs
+        "${PROJECT_SOURCE_DIR}/src/Res/create_tables.sql"
+        "${PROJECT_SOURCE_DIR}/src/Res/map-hires.png"
+        "${PROJECT_SOURCE_DIR}/src/Res/FluentSystemIcons-Resizable.ttf"
+        "${PROJECT_SOURCE_DIR}/src/Res/app-icon.bmp")
+set(_diffractor_embed_names sql map_png icon_font app-icon.bmp)
+file(MAKE_DIRECTORY "${PROJECT_BINARY_DIR}/generated")
+set(_diffractor_embedded "${PROJECT_BINARY_DIR}/generated/diffractor_resources.c")
+add_custom_command(
+        OUTPUT "${_diffractor_embedded}"
+        COMMAND "${CMAKE_COMMAND}"
+                "-DOUTPUT=${_diffractor_embedded}"
+                "-DINPUTS=${_diffractor_embed_inputs}"
+                "-DNAMES=${_diffractor_embed_names}"
+                -P "${LIBDESKTOP_CMAKE_DIR}/embed_resources.cmake"
+        DEPENDS ${_diffractor_embed_inputs} "${LIBDESKTOP_CMAKE_DIR}/embed_resources.cmake"
+        COMMENT "Embedding Diffractor resources"
+        VERBATIM)
+
+# The face tests run the detector over libfacedetection's own sample photographs, read from the archive libmug
+# fetched, so that this repository keeps no photograph of a person. Where that archive is, is written into a
+# generated file rather than a define.
+FetchContent_GetProperties(facedetection SOURCE_DIR _facedetection_source_dir)
+set(_diffractor_test_paths "${PROJECT_BINARY_DIR}/generated/test_paths.c")
+file(CONFIGURE OUTPUT "${_diffractor_test_paths}" CONTENT [=[
+// Generated by CMakeLists.txt. Do not edit.
+
+#include "test_fixtures.h"
+
+dd_string df_test_facedetection_folder(dd_slice_u8 out)
+{
+	static const char folder[] = "@_facedetection_source_dir@";
+	const size_t len = sizeof folder - 1;
+	if (out.len < len)
+	{
+		return dd_string_make(NULL, 0);
+	}
+	memcpy(out.p, folder, len);
+	return dd_string_make(out.p, len);
+}
+]=] @ONLY)
+
+# The application's code, compiled once for the two programs linked from it: Diffractor, whose entry point is
+# src/main.c, and its test program, whose entry point and suite are tests/'s. The embedded resources and the
+# resource script are each program's own.
+add_library(diffractor_code OBJECT ${DIFFRACTOR_SOURCES} ${DIFFRACTOR_PLATFORM_SOURCES})
+add_executable(diffractor src/main.c "${_diffractor_embedded}")
+add_executable(diffractor_tests
         ${DIFFRACTOR_TEST_SOURCES}
-        ${DIFFRACTOR_PLATFORM_SOURCES}
+        ${DIFFRACTOR_TEST_PLATFORM_SOURCES}
+        "${_diffractor_embedded}"
+        "${_diffractor_test_paths}"
 )
+set(_diffractor_targets diffractor_code diffractor diffractor_tests)
+set(_diffractor_programs diffractor diffractor_tests)
 
-if (NOT WIN32)
-    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        find_package(PkgConfig REQUIRED)
-        pkg_check_modules(LIBMTP REQUIRED IMPORTED_TARGET GLOBAL libmtp)
-        target_link_libraries(diffractor PRIVATE PkgConfig::LIBMTP)
-    endif ()
+foreach (_target IN LISTS _diffractor_targets)
+    dd_c_target(${_target})
+    target_include_directories(${_target} PRIVATE src include)
+endforeach ()
+target_include_directories(diffractor_tests PRIVATE tests)
+target_link_libraries(diffractor PRIVATE diffractor_code)
+target_link_libraries(diffractor_tests PRIVATE diffractor_code)
 
-    set(_app_icon_source "${CMAKE_CURRENT_SOURCE_DIR}/src/Res/app-icon.bmp")
-    set(_app_icon_cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/app_icon.cpp")
-    add_custom_command(OUTPUT "${_app_icon_cpp}"
-            COMMAND "${CMAKE_COMMAND}" "-DOUTPUT=${_app_icon_cpp}" "-DINPUTS=${_app_icon_source}"
-                    "-DNAMES=app-icon.bmp" "-DREGISTRY_NAMESPACE=platform"
-                    -P "${LIBDESKTOP_CMAKE_DIR}/embed_resources.cmake"
-            DEPENDS "${_app_icon_source}" "${LIBDESKTOP_CMAKE_DIR}/embed_resources.cmake"
-            VERBATIM)
-    target_sources(diffractor PRIVATE "${_app_icon_cpp}")
-    set_source_files_properties("${_app_icon_cpp}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        include(DiffractorLinuxInstall)
-    endif ()
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set_property(SOURCE src/platform_linux_media_shell.c tests/test_platform_linux.c tests/test_runner_linux.c
+            APPEND PROPERTY COMPILE_DEFINITIONS _POSIX_C_SOURCE=200809L)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(LIBMTP REQUIRED IMPORTED_TARGET GLOBAL libmtp)
+    foreach (_target IN LISTS _diffractor_targets)
+        target_link_libraries(${_target} PRIVATE PkgConfig::LIBMTP)
+    endforeach ()
+    include(DiffractorLinuxInstall)
 endif ()
 
-target_include_directories(diffractor PRIVATE
-        src
-)
-
-# The resource script carries Diffractor's icon, manifest and version. Libdesktop's
-# platform and render assets are embedded in their respective libraries.
+# The resource script carries Diffractor's icon, manifest and version. Libdesktop's assets are embedded in its
+# libraries.
 if (WIN32)
     # The .rc embeds these by name, and the generator only tracks the .rc itself: editing one of them
-    # otherwise leaves the compiled resource stale and the binary silently running the old copy. That
-    # failure is invisible - it builds clean and the application shows last week's icon.
-    # CONFIGURE_DEPENDS re-globs on every build, so adding or deleting a resource cannot leave an
-    # existing build tree depending on a file that is no longer there.
+    # otherwise leaves the compiled resource stale and the binary silently running the old copy.
     file(GLOB _rc_embedded_resources CONFIGURE_DEPENDS
-            "${CMAKE_SOURCE_DIR}/src/Res/*.png"
-            "${CMAKE_SOURCE_DIR}/src/Res/*.ico"
-            "${CMAKE_SOURCE_DIR}/src/Res/models/*")
+            "${PROJECT_SOURCE_DIR}/src/Res/*.ico"
+            "${PROJECT_SOURCE_DIR}/src/platform_win.manifest")
 
-    set_source_files_properties("${CMAKE_SOURCE_DIR}/src/platform_win_res.rc"
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/src/platform_win_res.rc"
             PROPERTIES OBJECT_DEPENDS "${_rc_embedded_resources}")
+
+    # The test program runs under the same manifest - its code page, its DPI awareness - as the application.
+    foreach (_target IN LISTS _diffractor_programs)
+        target_sources(${_target} PRIVATE src/platform_win_res.rc)
+    endforeach ()
 endif ()
 
 # Every resolved dependency is named here rather than relying on one library to pull in another.
@@ -470,49 +500,62 @@ endif ()
 set(DIFFRACTOR_LINK_DEPENDENCIES "")
 
 foreach (dep IN ITEMS
-        zlib png jpeg sqlite webp archive ffmpeg
-        heif heif_ffmpeg jxl raw hunspell minizip
-        de265 dav1d aom dng openmpt
-        bzip2 lzma brotli highway skcms)
+        zlib png jpeg sqlite webp archive
+        heif heif_ffmpeg jxl raw minizip
+        de265 dav1d aom dng
+        brotli highway skcms)
     if (TARGET diffractor::${dep})
         list(APPEND DIFFRACTOR_LINK_DEPENDENCIES diffractor::${dep})
     endif ()
 endforeach ()
 
-# Archives that belong on the line but have no CMake target: FFmpeg is built by its own make, and
-# naming them here is what puts them inside the rescan group below.
-get_property(_grouped_archives GLOBAL PROPERTY DIFFRACTOR_GROUPED_ARCHIVES)
-list(APPEND DIFFRACTOR_LINK_DEPENDENCIES ${_grouped_archives})
-list(APPEND DIFFRACTOR_LINK_DEPENDENCIES libfiles::libfiles libfiles::png libdesktop::ui libdesktop::render
-        libdesktop::platform libdesktop::core lib64::host lib64::lib64 libmug::libmug)
+list(APPEND DIFFRACTOR_LINK_DEPENDENCIES libfiles::libfiles libfiles::png
+        libfiles::ffmpeg libfiles::openmpt libfiles::bzip2 libfiles::lzma
+        libdesktop::ui libdesktop::web libdesktop::platform libdesktop::draw libdesktop::draw_native
+        libdesktop::text libdesktop::sys libdesktop::base
+        lib64::host lib64::sid lib64::roms lib64::lib64 libmug::libmug)
+
+# The system's own libraries Diffractor's Windows files call: Media Foundation writes movies
+# (platform_win_movie_writer.c), Direct3D 11 and DXGI make the video decoder's device on the GPU that draws
+# (platform_win_av.c), and the Portable Devices API reads cameras and phones (platform_win_portable_devices.c).
+if (WIN32)
+    list(APPEND DIFFRACTOR_LINK_DEPENDENCIES mfplat mfreadwrite mfuuid d3d11 dxgi PortableDeviceGuids)
+endif ()
 
 if (MSVC OR APPLE)
     # MSVC's link.exe and Apple's ld64 resolve circular archive references without --start-group/--end-group.
-    target_link_libraries(diffractor PRIVATE ${DIFFRACTOR_LINK_DEPENDENCIES})
+    foreach (_target IN LISTS _diffractor_targets)
+        target_link_libraries(${_target} PRIVATE ${DIFFRACTOR_LINK_DEPENDENCIES})
+    endforeach ()
 else ()
+    # The application's code takes only the libraries' headers and definitions from these; the programs link them.
+    target_link_libraries(diffractor_code PRIVATE ${DIFFRACTOR_LINK_DEPENDENCIES})
+
     # These archives genuinely reference each other in both directions -- dng calls into jxl, raw
     # into dng and jpeg, heif into jpeg, de265, dav1d and aom -- and GNU ld reads each archive once, in
     # order, so a reference that points backwards along the line goes unresolved. MSVC's linker
     # does not care about order, which is why one flat list was ever enough.
+    # FFmpeg's Unix interface supplies its own archive rescan group.
+    set(_after_group "")
+    if (TARGET libfiles::ffmpeg)
+        list(REMOVE_ITEM DIFFRACTOR_LINK_DEPENDENCIES libfiles::ffmpeg)
+        set(_after_group libfiles::ffmpeg)
+    endif ()
     list(JOIN DIFFRACTOR_LINK_DEPENDENCIES "," _link_group)
-    target_link_libraries(diffractor PRIVATE "$<LINK_GROUP:RESCAN,${_link_group}>")
+    foreach (_target IN LISTS _diffractor_programs)
+        target_link_libraries(${_target} PRIVATE "$<LINK_GROUP:RESCAN,${_link_group}>" ${_after_group})
+    endforeach ()
 endif ()
-
-diffractor_apply_app_policy(diffractor)
 
 find_package(Threads REQUIRED)
-target_link_libraries(diffractor PRIVATE Threads::Threads)
 
-# A dependency built as an external project is not on the target's link line as a CMake target, so
-# the ordering has to be stated.
-get_property(DIFFRACTOR_EXTERNAL_TARGETS GLOBAL PROPERTY DIFFRACTOR_EXTERNAL_TARGETS)
-if (DIFFRACTOR_EXTERNAL_TARGETS)
-    add_dependencies(diffractor ${DIFFRACTOR_EXTERNAL_TARGETS})
-endif ()
+foreach (_target IN LISTS _diffractor_targets)
+    diffractor_apply_app_policy(${_target})
+    target_link_libraries(${_target} PRIVATE Threads::Threads)
+endforeach ()
 
-# Fixtures, catalogs and dictionaries are read from the folder holding the running binary
-# (platform::known_folder::running_app_folder), which is the install layout on both platforms and
-# exe/ in this tree.
+# Fixtures and catalogs are read from the folder holding the running binary, which is the install
+# layout on both platforms and exe/ in this tree.
 #
 # On Windows the binary goes there, under the name the rest of the toolchain expects: dd.ps1,
 # tools/diffractor.ps1, installer/diff.nsi, the MSIX staging and the symbol store all name
@@ -538,18 +581,35 @@ if (WIN32)
             OUTPUT_NAME_DEBUG "${_diffractor_stem}-d"
             PDB_NAME "${_diffractor_stem}"
             PDB_NAME_DEBUG "${_diffractor_stem}-d")
+    # The test program sits beside the application, reading the same fixtures, and is never packaged: the installer,
+    # the zip and the Store package name the application's binary alone.
+    set_target_properties(diffractor_tests PROPERTIES
+            OUTPUT_NAME "${_diffractor_stem}-tests"
+            OUTPUT_NAME_DEBUG "${_diffractor_stem}-tests-d"
+            PDB_NAME "${_diffractor_stem}-tests"
+            PDB_NAME_DEBUG "${_diffractor_stem}-tests-d")
+    if (DIFFRACTOR_SANITIZE)
+        # Windows fixtures live beside exe/; give this build unique names without overwriting Debug.
+        set_target_properties(diffractor PROPERTIES
+                OUTPUT_NAME_DEBUG "${_diffractor_stem}-asan-d"
+                PDB_NAME_DEBUG "${_diffractor_stem}-asan-d")
+        set_target_properties(diffractor_tests PROPERTIES
+                OUTPUT_NAME_DEBUG "${_diffractor_stem}-tests-asan-d"
+                PDB_NAME_DEBUG "${_diffractor_stem}-tests-asan-d")
+    endif ()
 
     # Stated per configuration as well as once, or a multi-config generator appends Debug/ or
     # Release/ to the directory and nothing downstream finds the binary.
     foreach (_dir_property RUNTIME_OUTPUT_DIRECTORY PDB_OUTPUT_DIRECTORY)
-        set_target_properties(diffractor PROPERTIES
-                ${_dir_property} "${CMAKE_SOURCE_DIR}/exe"
-                ${_dir_property}_DEBUG "${CMAKE_SOURCE_DIR}/exe"
-                ${_dir_property}_RELEASE "${CMAKE_SOURCE_DIR}/exe"
-                ${_dir_property}_RELWITHDEBINFO "${CMAKE_SOURCE_DIR}/exe"
-                ${_dir_property}_MINSIZEREL "${CMAKE_SOURCE_DIR}/exe")
+        set_target_properties(${_diffractor_programs} PROPERTIES
+                ${_dir_property} "${PROJECT_SOURCE_DIR}/exe"
+                ${_dir_property}_DEBUG "${PROJECT_SOURCE_DIR}/exe"
+                ${_dir_property}_RELEASE "${PROJECT_SOURCE_DIR}/exe"
+                ${_dir_property}_RELWITHDEBINFO "${PROJECT_SOURCE_DIR}/exe"
+                ${_dir_property}_MINSIZEREL "${PROJECT_SOURCE_DIR}/exe")
     endforeach ()
 else ()
+    set_target_properties(diffractor_tests PROPERTIES OUTPUT_NAME diffractor-tests)
     # Linked rather than copied: exe/test alone is around 100 MB, and a copy would go stale the
     # moment a fixture changed. Without this every fixture test fails on a missing file rather than
     # on its subject.
@@ -558,7 +618,6 @@ else ()
             test-formats
             test-generated
             languages
-            dictionaries
             location-countries.txt
             location-places.txt
             location-states.txt)
@@ -579,8 +638,8 @@ endif ()
 # Tests
 #
 # What `dd test` runs, through CTest (docs/testing.md). Every check is labelled diffractor
-# and headless, since none shows a window; the application's own suite and translation validator
-# are unit as well. On Linux only the suite is registered: the scripts around it run on Windows.
+# and headless, since none shows a window; the test program's suite and the translation validator
+# are unit as well. The Linux agent check uses an isolated X server so even native popups stay offscreen.
 # ---------------------------------------------------------------------------------------------
 
 include(CTest)
@@ -590,21 +649,68 @@ function(diffractor_add_check NAME LABELS TIMEOUT)
     set_tests_properties(diffractor.${NAME} PROPERTIES
             LABELS "${LABELS}"
             TIMEOUT ${TIMEOUT}
-            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endfunction()
 
 # The suite takes a quarter of an hour in Debug, which is why dd's Debug test preset leaves it out.
-if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+if (DIFFRACTOR_SANITIZE)
+    set(_suite_timeout 7200)
+elseif (CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(_suite_timeout 2400)
 else ()
     set(_suite_timeout 900)
 endif ()
 
+if (BUILD_TESTING)
+    # The vendored dd.h and dd_test.h are dd's own (cmake/dd-h.cmake).
+    add_test(NAME diffractor.dd-h COMMAND "${CMAKE_COMMAND}" "-DROOT=${PROJECT_SOURCE_DIR}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/dd-h.cmake")
+    set_tests_properties(diffractor.dd-h PROPERTIES LABELS "diffractor;headless;unit" TIMEOUT 60)
+
+    # dd's allocation-site test: only the base (df_base.c) and dd_test.h call the C runtime's allocator - and two files
+    # that give back what a library allocated with it, as its contract says: libmtp's strings
+    # (platform_linux_mtp_libmtp.c) and the buffer libjpeg's jpeg_mem_dest grows (tests/test_files.c).
+    add_test(NAME diffractor.alloc-sites COMMAND "${CMAKE_COMMAND}" "-DROOT=${PROJECT_SOURCE_DIR}"
+            "-DDIRS=src;include;tests"
+            "-DALLOWED=src/df_base.c;tests/dd_test.h;src/platform_linux_mtp_libmtp.c;tests/test_files.c"
+            -P "${PROJECT_SOURCE_DIR}/cmake/alloc-sites.cmake")
+    set_tests_properties(diffractor.alloc-sites PROPERTIES LABELS "diffractor;headless;unit" TIMEOUT 60
+            PASS_REGULAR_EXPRESSION "alloc-sites: [1-9][0-9]* C files checked, none allocates outside the base")
+
+    # libdesktop's check of the session any of its applications serves: started with -mcp, its tools, windows and
+    # views listed, a snapshot read and a screenshot decoded, without indexing the user's media.
+    set(_agent_collection "${CMAKE_CURRENT_BINARY_DIR}/agent-collection")
+    file(MAKE_DIRECTORY "${_agent_collection}")
+    libdesktop_add_agent_test(diffractor NAME diffractor.agent
+            ARGS "-profile:${CMAKE_CURRENT_BINARY_DIR}/agent-profile" "-collection:${_agent_collection}"
+            LABELS diffractor headless TIMEOUT 300)
+endif ()
+
 if (BUILD_TESTING AND NOT WIN32)
-    # A leading '/' starts a path outside Windows, so the switch begins with '--' there.
-    diffractor_add_check(unit "diffractor;headless;unit" ${_suite_timeout} "$<TARGET_FILE:diffractor>" --test)
+    diffractor_add_check(unit "diffractor;headless;unit" ${_suite_timeout} "$<TARGET_FILE:diffractor_tests>")
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set_tests_properties(diffractor.unit PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=offscreen")
+        find_program(DIFFRACTOR_XVFB_RUN NAMES xvfb-run)
+        find_program(DIFFRACTOR_XAUTH NAMES xauth)
+        find_package(Python3 COMPONENTS Interpreter)
+        set(_linux_checks diffractor.unit)
+        if (DIFFRACTOR_XVFB_RUN AND DIFFRACTOR_XAUTH AND Python3_Interpreter_FOUND)
+            diffractor_add_check(agent-session "diffractor;headless" 900
+                    "${DIFFRACTOR_XVFB_RUN}" -a "${Python3_EXECUTABLE}" -B
+                    "${PROJECT_SOURCE_DIR}/tools/test_mcp_session.py" "$<TARGET_FILE:diffractor>"
+                    "${libdesktop_SOURCE_DIR}/tools")
+            set_tests_properties(diffractor.agent-session PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=x11")
+            list(APPEND _linux_checks diffractor.agent-session)
+        else ()
+            message(WARNING "The Linux agent-session check needs xvfb-run, xauth and Python 3; it is not registered")
+        endif ()
+        if (DIFFRACTOR_SANITIZE)
+            set_tests_properties(${_linux_checks} PROPERTIES ENVIRONMENT_MODIFICATION
+                    "LSAN_OPTIONS=string_append::suppressions=${PROJECT_SOURCE_DIR}/tools/lsan-linux.supp")
+        endif ()
+    endif ()
 elseif (BUILD_TESTING)
-    diffractor_add_check(unit "diffractor;headless;unit" ${_suite_timeout} "$<TARGET_FILE:diffractor>" /test)
+    diffractor_add_check(unit "diffractor;headless;unit" ${_suite_timeout} "$<TARGET_FILE:diffractor_tests>")
     diffractor_add_check(validate-po "diffractor;headless;unit" 120 "$<TARGET_FILE:diffractor>" /validate-po)
 
     # The repository lint, the release tools' symbol-store handling and the project commands' wiring:
@@ -613,20 +719,13 @@ elseif (BUILD_TESTING)
 
     if (DIFFRACTOR_PWSH)
         set(_pwsh "${DIFFRACTOR_PWSH}" -NoProfile -NonInteractive -File)
-        diffractor_add_check(lint "diffractor;headless" 300 ${_pwsh} "${CMAKE_SOURCE_DIR}/tools/lint_repo.ps1")
+        diffractor_add_check(lint "diffractor;headless" 300 ${_pwsh} "${PROJECT_SOURCE_DIR}/tools/lint_repo.ps1")
         diffractor_add_check(release-tools "diffractor;headless" 120
-                ${_pwsh} "${CMAKE_SOURCE_DIR}/tools/test_release_tools.ps1")
+                ${_pwsh} "${PROJECT_SOURCE_DIR}/tools/test_release_tools.ps1")
         diffractor_add_check(headless-cli "diffractor;headless" 120
-                ${_pwsh} "${CMAKE_SOURCE_DIR}/tools/test_headless_cli.ps1")
+                ${_pwsh} "${PROJECT_SOURCE_DIR}/tools/test_headless_cli.ps1")
     else ()
         message(WARNING "pwsh was not found, so the lint and the script checks are not registered as tests")
-    endif ()
-
-    # The translation checks read the libdesktop header this build compiles, sibling checkout or pin.
-    set(_platform_text "${libdesktop_SOURCE_DIR}/include/libdesktop/platform/messages.h")
-
-    if (NOT EXISTS "${_platform_text}")
-        set(_platform_text "${libdesktop_SOURCE_DIR}/include/libdesktop/platform/services.h")
     endif ()
 
     find_package(Python3 COMPONENTS Interpreter)
@@ -634,17 +733,18 @@ elseif (BUILD_TESTING)
     if (Python3_Interpreter_FOUND)
         set(_python "${Python3_EXECUTABLE}" -B)
         diffractor_add_check(translation-checker "diffractor;headless" 120
-                ${_python} -m unittest discover -s "${CMAKE_SOURCE_DIR}/tools" -p test_check_translations.py)
+                ${_python} -m unittest discover -s "${PROJECT_SOURCE_DIR}/tools" -p test_check_translations.py)
         diffractor_add_check(build-backend "diffractor;headless" 120
-                ${_python} -m unittest discover -s "${CMAKE_SOURCE_DIR}/tools" -p test_dd_headless.py)
+                ${_python} -m unittest discover -s "${PROJECT_SOURCE_DIR}/tools" -p test_dd_headless.py)
         # The Windows 7 import check's own proof, on canned dumpbin listings; the check itself is run by hand.
         diffractor_add_check(windows7-imports "diffractor;headless" 120
-                ${_python} -m unittest discover -s "${CMAKE_SOURCE_DIR}/tools" -p test_check_windows7_imports.py)
+                ${_python} -m unittest discover -s "${PROJECT_SOURCE_DIR}/tools" -p test_check_windows7_imports.py)
         diffractor_add_check(translations "diffractor;headless" 120
-                ${_python} "${CMAKE_SOURCE_DIR}/tools/check_translations.py" --platform-text-header "${_platform_text}")
+                ${_python} "${PROJECT_SOURCE_DIR}/tools/check_translations.py")
         # An agent session driven end to end over its pipes, as an MCP client drives one (docs/mcp.md).
         diffractor_add_check(agent-session "diffractor;headless" 300
-                ${_python} "${CMAKE_SOURCE_DIR}/tools/test_mcp_session.py" "$<TARGET_FILE:diffractor>")
+                ${_python} "${PROJECT_SOURCE_DIR}/tools/test_mcp_session.py" "$<TARGET_FILE:diffractor>"
+                "${libdesktop_SOURCE_DIR}/tools")
     else ()
         message(WARNING "Python 3 was not found, so the translation and agent-session checks are not registered as tests")
     endif ()

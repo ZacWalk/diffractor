@@ -169,7 +169,6 @@ msgstr "Diffractor можна використовувати безкоштов�
 msgid "Donate online."
 msgstr "Пожертвуйте онлайн."
 
-
 msgid "Changes"
 msgstr "Зміни"
 
@@ -872,12 +871,6 @@ msgstr "Порожньо"
 msgid "Ending {}"
 msgstr "Закінчення {}"
 
-msgid "Security options denied access to the source."
-msgstr "Параметри безпеки заборонили доступ до джерела."
-
-msgid "Diffractor has a serious problem and cannot continue."
-msgstr "Diffractor має серйозну проблему і не може продовжувати."
-
 msgid "Could not connect to scanner"
 msgstr "Не вдалося підключитися до сканера"
 
@@ -890,35 +883,8 @@ msgstr "Неможливо відкрити або створити папку �
 msgid "Diffractor cannot be started. The main window could not be created."
 msgstr "Diffractor не можна запустити. Не вдалося створити головне вікно."
 
-msgid "The source and destination have the same parent folder."
-msgstr "Джерело та призначення мають однакову батьківську папку."
-
-msgid "The destination is a subtree of the source."
-msgstr "Пунктом призначення є піддерево джерела."
-
-msgid "Rename operation was specified but the destination path is a different directory. Use the move operation instead."
-msgstr "Операцію перейменування було вказано, але цільовим шляхом є інший каталог. Натомість використовуйте операцію переміщення."
-
-msgid "Destination is a root directory and cannot be renamed."
-msgstr "Місцем призначення є кореневий каталог, який не можна перейменувати."
-
-msgid "The destination path is an existing folder."
-msgstr "Шляхом призначення є наявна папка."
-
-msgid "The file involved in the operation is too large for the destination media or file system."
-msgstr "Файл, залучений до операції, завеликий для цільового носія або файлової системи."
-
-msgid "The name of the file exceeds MAX_PATH."
-msgstr "Назва файлу перевищує MAX_PATH."
-
-msgid "The destination path is an existing file."
-msgstr "Шляхом призначення є наявний файл."
-
 msgid "Index database failed."
 msgstr "Помилка бази даних індексу."
-
-msgid "The path in the source or destination or both was invalid."
-msgstr "Шлях у джерелі чи призначенні або в обох недійсний."
 
 msgid "The file name you have chosen '{}' is invalid."
 msgstr "Вибране вами ім'я файлу «{}» недійсне."
@@ -926,59 +892,20 @@ msgstr "Вибране вами ім'я файлу «{}» недійсне."
 msgid "File names cannot contain the following characters:"
 msgstr "Імена файлів не можуть містити такі символи:"
 
-msgid "The operation involved multiple destination paths, which can fail in the case of a move operation."
-msgstr "Операція включала кілька шляхів призначення, які можуть бути невдалими у випадку операції переміщення."
-
-msgid "Multiple file paths were specified in the source buffer, but only one destination file path."
-msgstr "У вихідному буфері було вказано кілька шляхів до файлів, але лише один шлях до файлу призначення."
-
-msgid "MAX_PATH was exceeded during the operation."
-msgstr "Під час операції було перевищено MAX_PATH."
-
-msgid "OleInitialize Failed"
-msgstr "Помилка OleInitialize"
-
-msgid "An unspecified error occurred on the destination."
-msgstr "На місці призначення сталася невідома помилка."
-
-msgid "The operation was canceled."
-msgstr "Операцію скасовано."
-
 msgid "The analysis was canceled."
 msgstr "Аналіз скасовано."
 
 msgid "Cancel"
 msgstr "Скасувати"
 
-msgid "The source or destination path exceeded or would exceed MAX_PATH."
-msgstr "Шлях джерела або призначення перевищив або перевищить MAX_PATH."
-
 msgid "Failed to rename."
 msgstr "Не вдалося перейменувати."
-
-msgid "The source and destination files are the same file."
-msgstr "Вихідний і кінцевий файли є одним і тим же файлом."
 
 msgid "Failed to save image."
 msgstr "Не вдалося зберегти зображення."
 
 msgid "Scanner reported an error"
 msgstr "Сканер повідомив про помилку"
-
-msgid "The source is a root directory, which cannot be moved or renamed."
-msgstr "Джерелом є кореневий каталог, який не можна перемістити або перейменувати."
-
-msgid "Diffractor requires a processor with sse2."
-msgstr "Для Diffractor потрібен процесор із sse2."
-
-msgid "An unknown error occurred."
-msgstr "Сталася невідома помилка."
-
-msgid "Diffractor requires Windows 7 or newer."
-msgstr "Diffractor вимагає Windows 7 або новішої версії."
-
-msgid "Failed to initialize Winsock"
-msgstr "Не вдалося ініціалізувати Winsock"
 
 msgid "EXIF"
 msgstr "EXIF"
@@ -1823,35 +1750,11 @@ msgstr "натисніть"
 msgid "alt"
 msgstr "Alt"
 
-msgid "back"
-msgstr "назад"
-
 msgid "backspace"
 msgstr "Backspace"
 
 msgid "Basics"
 msgstr "Основи"
-
-msgid "browser-back"
-msgstr "браузер назад"
-
-msgid "browser-favorites"
-msgstr "браузер-вибране"
-
-msgid "browser-forward"
-msgstr "браузер вперед"
-
-msgid "browser-home"
-msgstr "домашня сторінка браузера"
-
-msgid "browser-refresh"
-msgstr "оновлення браузера"
-
-msgid "browser-search"
-msgstr "браузерний пошук"
-
-msgid "browser-stop"
-msgstr "зупинка браузера"
 
 msgid "ctrl"
 msgstr "Ctrl"
@@ -1931,18 +1834,6 @@ msgstr "ліворуч"
 msgid "Move to the next or previous item."
 msgstr "Перехід до наступного або попереднього елемента."
 
-msgid "media-next-track"
-msgstr "media-next-track"
-
-msgid "media-play-pause"
-msgstr "медіа-відтворення-пауза"
-
-msgid "media-prev-track"
-msgstr "media-prev-track"
-
-msgid "media-stop"
-msgstr "медіа-стоп"
-
 msgid "Navigation"
 msgstr "Навігація"
 
@@ -1960,9 +1851,6 @@ msgstr "+"
 
 msgid "Options"
 msgstr "Опції"
-
-msgid "OR"
-msgstr "АБО"
 
 msgid "Media playback"
 msgstr "Відтворення медіа"
@@ -1987,15 +1875,6 @@ msgstr "Tab"
 
 msgid "up"
 msgstr "вгору"
-
-msgid "volume-down"
-msgstr "зменшення гучності"
-
-msgid "volume-mute"
-msgstr "відключення звуку"
-
-msgid "volume-up"
-msgstr "збільшення гучності"
 
 msgid "km from"
 msgstr "км від"
@@ -2032,9 +1911,6 @@ msgstr "Розгорнути зображення"
 
 msgid "Media"
 msgstr "Медіа"
-
-msgid "Add '{}'"
-msgstr "Додати '{}'"
 
 msgid "Move"
 msgstr "Перемістити"
@@ -2735,9 +2611,6 @@ msgstr "Останні 7 днів"
 msgid "Searching..."
 msgstr "Пошук..."
 
-msgid "Select Folder..."
-msgstr "Виберіть папку..."
-
 msgid "Select a location"
 msgstr "Виберіть розташування"
 
@@ -2846,8 +2719,8 @@ msgstr "Автоматично покращити експозицію та ба
 msgid "Automatically straighten horizontal and vertical lines"
 msgstr "Автоматично вирівняти горизонтальні та вертикальні лінії"
 
-msgid "Show the final cropped image"
-msgstr "Показати остаточне обрізане зображення"
+msgid "Show the original and edited image side by side"
+msgstr "Показати поруч оригінал і відредаговане зображення"
 
 msgid "Drag across the photo to compare the edit with the original."
 msgstr "Проведіть по фотографії, щоб порівняти редагування з оригіналом."
@@ -2953,9 +2826,6 @@ msgstr "хиба"
 
 msgid "true"
 msgstr "істина"
-
-msgid "Diffractor ERROR"
-msgstr "Diffractor ПОМИЛКА"
 
 msgid "folder:{}"
 msgstr "папка: {}"
@@ -3485,7 +3355,6 @@ msgstr "Вимкнено"
 msgid "Slideshow"
 msgstr "Слайд-шоу"
 
-
 msgid "Altitude"
 msgstr "Висота"
 
@@ -3993,7 +3862,6 @@ msgstr[0] "1 кліп не може знайти свій вихідний фа�
 msgstr[1] "{count} кліпи не можуть знайти свої вихідні файли."
 msgstr[2] "{count} кліпів не можуть знайти свої вихідні файли."
 
-
 msgid "Rendered 1 Short."
 msgid_plural "Rendered {count} Shorts."
 msgstr[0] "Візуалізовано 1 Short."
@@ -4104,6 +3972,9 @@ msgstr "Загальні"
 msgid "The language Diffractor is shown in, its help, and how it runs."
 msgstr "Мова інтерфейсу Diffractor, його довідка та те, як він працює."
 
+msgid "Save && close"
+msgstr "Зберегти й закрити"
+
 msgid "Save options and close"
 msgstr "Зберегти параметри й закрити"
 
@@ -4124,6 +3995,12 @@ msgstr "Виберіть вище папки колекції, щоб указа
 
 msgid "Include subfolders of {0}"
 msgstr "Включити вкладені папки {0}"
+
+msgid "Include subfolders"
+msgstr "Включити вкладені папки"
+
+msgid "Read .nfo metadata"
+msgstr "Читати метадані .nfo"
 
 msgid "Read titles, plots, seasons, episodes and dates from the .nfo files Kodi, Jellyfin and Emby keep beside videos. The collection is read again when this changes."
 msgstr "Читати назви, сюжети, сезони, епізоди й дати з файлів .nfo, які Kodi, Jellyfin і Emby зберігають поруч із відео. Після зміни цього параметра колекцію буде прочитано знову."
@@ -4988,96 +4865,6 @@ msgstr "Записи про обличчя оновлюються. Дочека�
 msgid "{} cannot be read right now. {}"
 msgstr "Наразі не вдається прочитати {}. {}"
 
-msgid "All files"
-msgstr "Всі файли"
-
-msgid "&Open"
-msgstr "&Відкрити"
-
-msgid "&Replace"
-msgstr "&Замінити"
-
-msgid "Select &Folder"
-msgstr "Вибрати &папку"
-
-msgid "&Up"
-msgstr "&Вгору"
-
-msgid "Cannot read '{}'"
-msgstr "Не вдалося прочитати «{}»"
-
-msgid "Choose a file to open"
-msgstr "Виберіть файл для відкриття"
-
-msgid "{} folders, {} files"
-msgstr "Папок: {}, файлів: {}"
-
-msgid "This folder is empty"
-msgstr "Ця папка порожня"
-
-msgid "That is not a name a file can have"
-msgstr "Файл не може мати таку назву"
-
-msgid "Name:"
-msgstr "Назва:"
-
-msgid "No folders in here"
-msgstr "Тут немає папок"
-
-msgid "Nothing matches"
-msgstr "Збігів немає"
-
-msgid "'{}' was not found"
-msgstr "«{}» не знайдено"
-
-msgid "Open File"
-msgstr "Відкрити файл"
-
-msgid "Open Files"
-msgstr "Відкрити файли"
-
-msgid "Desktop"
-msgstr "Стільниця"
-
-msgid "Documents"
-msgstr "Документи"
-
-msgid "Downloads"
-msgstr "Завантаження"
-
-msgid "Home"
-msgstr "Домівка"
-
-msgid "Pictures"
-msgstr "Зображення"
-
-msgid "Videos"
-msgstr "Відео"
-
-msgid "'{}' already exists. Do you want to replace it?"
-msgstr "«{}» уже існує. Замінити його?"
-
-msgid "Replace File"
-msgstr "Замінити файл"
-
-msgid "Save As"
-msgstr "Зберегти як"
-
-msgid "Type a name to save as"
-msgstr "Введіть назву для збереження"
-
-msgid "OK"
-msgstr "OK"
-
-msgid "&Yes"
-msgstr "&Так"
-
-msgid "&No"
-msgstr "&Ні"
-
-msgid "&Retry"
-msgstr "&Повторити"
-
 msgid "Show on another screen"
 msgstr "Показати на іншому екрані"
 
@@ -5095,13 +4882,6 @@ msgstr "Показано на іншому екрані"
 
 msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
 msgstr "Перетягніть рамку, щоб зсунути те, що показує інший екран. Масштабуйте там коліщатком або подвійним клацанням."
-
-
-msgid "Failed to initialize graphics."
-msgstr "Не вдалося ініціалізувати графіку."
-
-msgid "The destination or source is on read-only media."
-msgstr "Призначення або джерело розташоване на носії лише для читання."
 
 msgid "cmd"
 msgstr "Cmd"
@@ -5132,3 +4912,21 @@ msgstr "Копіювати адресу посилання"
 
 msgid "Copy title"
 msgstr "Копіювати назву"
+
+msgid "Recent"
+msgstr "Нещодавно"
+
+msgid "No matching folders. Type a full path, or browse for one."
+msgstr "Немає відповідних папок. Введіть повний шлях або виберіть папку у вікні огляду."
+
+msgid "Another copy or move is still running."
+msgstr "Інше копіювання або переміщення ще виконується."
+
+msgid "Browse for a folder"
+msgstr "Огляд папок"
+
+msgid "No matching apps or tools."
+msgstr "Немає відповідних програм або інструментів."
+
+msgid "The copy or move was canceled."
+msgstr "Копіювання або переміщення скасовано."

@@ -18,6 +18,15 @@ permissions:
   contents: read
 
 jobs:
+  sanitizer:
+    runs-on: windows-2025-vs2026
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        lfs: true
+    - name: Build and test with AddressSanitizer
+      run: .\dd.ps1 asan
+
   build:
     runs-on: windows-2025-vs2026
 
@@ -53,15 +62,16 @@ jobs:
       id: binary
       run: |
         $stem = if ('${{ matrix.arch }}' -eq 'x64') { 'diffractor64' } else { 'diffractor32' }
-        if ('${{ matrix.config }}' -eq 'Debug') { $stem = "$stem-d" }
-        "name=$stem" >> $env:GITHUB_OUTPUT
+        $suffix = if ('${{ matrix.config }}' -eq 'Debug') { '-d' } else { '' }
+        "name=$stem$suffix" >> $env:GITHUB_OUTPUT
+        "test-name=$stem-tests$suffix" >> $env:GITHUB_OUTPUT
 
-    # diffractor is a GUI-subsystem app; PowerShell does not connect its stdout, so run it via
+    # The test program has a GUI subsystem; PowerShell does not connect its stdout, so run it via
     # cmd.exe, which does, and which waits and propagates the exit code when stdout is redirected.
     - name: Run tests
       working-directory: ${{ github.workspace }}\exe
       run: |
-        cmd /c ".\${{ steps.binary.outputs.name }}.exe /test > test.log 2>&1"
+        cmd /c ".\${{ steps.binary.outputs.test-name }}.exe /test > test.log 2>&1"
         $code = $LASTEXITCODE
         Get-Content test.log
         if ($code -ne 0) { exit $code }
@@ -93,7 +103,7 @@ jobs:
     - name: Run tests
       working-directory: ${{ github.workspace }}\exe
       run: |
-        cmd /c ".\diffractor.exe /test > test.log 2>&1"
+        cmd /c ".\diffractor-tests.exe /test > test.log 2>&1"
         $code = $LASTEXITCODE
         Get-Content test.log
         if ($code -ne 0) { exit $code }

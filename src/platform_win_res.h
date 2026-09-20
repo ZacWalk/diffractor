@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -7,6 +7,9 @@
 
 // Purpose: Diffractor's own Windows resource identifiers. Libdesktop's platform and render assets are
 // linked into their libraries and are not part of this executable resource script.
+
+#ifndef DF_PLATFORM_WIN_RES_H
+#define DF_PLATFORM_WIN_RES_H
 
 // clang-format off
 #define IDI_APP_ICON   1
@@ -26,4 +29,6 @@
 // clang-format on
 #define _APS_NEXT_SYMED_VALUE 120
 #endif
+#endif
+
 #endif

@@ -8,10 +8,10 @@
 
 include_guard(GLOBAL)
 include(FetchContent)
-include("${CMAKE_SOURCE_DIR}/cmake/dependencies.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/dependencies.cmake")
 
 function(diffractor_fetch NAME)
-    dd_dependency_arguments("${CMAKE_SOURCE_DIR}/cmake/dd-dependencies.json" "${NAME}" _fetch_args)
+    dd_dependency_arguments("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dd-dependencies.json" "${NAME}" _fetch_args)
 
     # The recipes build the archive's sources themselves; upstream's own CMakeLists, where there is
     # one, is never configured.

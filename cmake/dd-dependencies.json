@@ -1,16 +1,6 @@
 {
   "schema": 1,
   "dependencies": {
-    "bzip2": {
-      "url": "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz",
-      "sha256": "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
-      "method": "application"
-    },
-    "lzma": {
-      "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz",
-      "sha256": "7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789",
-      "method": "application"
-    },
     "sqlite": {
       "url": "https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip",
       "sha256": "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9",
@@ -24,21 +14,6 @@
     "libarchive": {
       "url": "https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.gz",
       "sha256": "900fe9fc7237c2b04f090f3c3648de8fe597525771f5035016537ce2d667d12b",
-      "method": "application"
-    },
-    "hunspell": {
-      "url": "https://github.com/hunspell/hunspell/releases/download/v1.7.6/hunspell-1.7.6.tar.gz",
-      "sha256": "9c650ace31d4d8cc1da925a9507c3de1d50f1a54857af2f72429f517d5d53467",
-      "method": "application"
-    },
-    "openmpt": {
-      "url": "https://lib.openmpt.org/files/libopenmpt/src/libopenmpt-0.8.10+release.autotools.tar.gz",
-      "sha256": "976d259288c40cd285771f77d09eff3d02514511d5677ecfcfb53be5013317e2",
-      "method": "application"
-    },
-    "ffmpeg": {
-      "url": "https://github.com/FFmpeg/FFmpeg/archive/48f73e9288ad2883b385ba10d1473cc4ab02d67e.tar.gz",
-      "sha256": "ae075fec82761724fb4a7c0128b6398de26dcdcb4827c137653410ce61e19a0f",
       "method": "application"
     },
     "nasm": {
@@ -58,25 +33,25 @@
     },
     "libdesktop": {
       "url": "https://github.com/ZacWalk/libdesktop.git",
-      "commit": "82a584241c3b817e4151fc4e879e2dfd3308b94c",
+      "commit": "eff75e0d5e27cfdbfc025a94543ebe5dd5c8f1ed",
       "method": "application",
       "sibling": "../libdesktop"
     },
     "libfiles": {
       "url": "https://github.com/ZacWalk/libfiles.git",
-      "commit": "514f4e6a2cd47c1149a0e3c9308aed10906bf6f8",
+      "commit": "8791b88304c093bdbcfe9e575b0b43e4d93ce8ff",
       "method": "application",
       "sibling": "../libfiles"
     },
     "lib64": {
       "url": "https://github.com/ZacWalk/lib64.git",
-      "commit": "8c2dd9600f79364363a5419be3d391895eec6987",
+      "commit": "8a8a6521ed67864b397bc83a07db648848f2c7b5",
       "method": "application",
       "sibling": "../lib64"
     },
     "libmug": {
       "url": "https://github.com/ZacWalk/libmug.git",
-      "commit": "daa302fa71beb0c1854b7526d6d226b193642436",
+      "commit": "2a2c53c902593cae7c70fe775e2d87783b378426",
       "method": "application",
       "sibling": "../libmug"
     }

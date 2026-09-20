@@ -50,7 +50,7 @@ jobs:
           libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libgl-dev libgles-dev libdrm-dev \
           libgbm-dev libdecor-0-dev libdbus-1-dev libudev-dev \
           libcurl4-openssl-dev libpulse-dev libasound2-dev libpipewire-0.3-dev libmtp-dev \
-          libusb-1.0-0-dev
+          libusb-1.0-0-dev xvfb xauth
 
     # FFmpeg and the 25 vendored CMake modules are most of the build time and change rarely.
     # CCACHE_DIR is set rather than assumed: ccache 4.x defaults to ~/.cache/ccache, not ~/.ccache,

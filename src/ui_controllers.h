@@ -1,189 +1,182 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: UI input controllers for moving a selection and dragging its handles. A clickable
-// element's controller is libdesktop UI's.
+// Purpose: Canvas pointer gesture helpers (drags, rubber bands, selection move, handle move,
+// hover dwell, and edge scrolling) called from a canvas view's UI_EV_POINTER / UI_EV_KEY /
+// UI_EV_STEP handlers. Splitters, scroll bars, collection rubber bands, and standard button
+// controllers are handled natively by libdesktop's UI kinds.
 
-#pragma once
+#ifndef DF_UI_CONTROLLERS_H
+#define DF_UI_CONTROLLERS_H
 
-#include "libdesktop/ui.h"
-#include "ui_view.h"
+#include "df_base.h"
+#include "libdesktop/ui/event.h"
+#include "libdesktop/ui/types.h"
 
-template <class TParent> class selection_move_controller final : public view_controller
+#ifdef __cplusplus
+extern "C"
 {
-public:
-	TParent& _parent;
-	rectd _device_start;
-	quadd _existing_selection;
-	bool _tracking = false;
+#endif
 
-	selection_move_controller(ui::element_host& host, TParent& parent, const recti bounds_in) :
-		view_controller(host, bounds_in), _parent(parent)
-	{
-		_tracking = false;
-	}
-
-private:
-	void released() noexcept override
-	{
-		if (_tracking)
-		{
-			_tracking = false;
-			_parent.selection(_existing_selection);
-		}
-	}
-
-public:
-	platform::cursor cursor() const override
-	{
-		return _tracking ? platform::cursor::hand_up : platform::cursor::hand_down;
-	}
-
-	void update(bool /*tracking*/) const
-	{
-		const auto offset = _start_loc - _last_loc;
-		auto rr = _device_start.offset(-offset.x, -offset.y);
-		_parent.device_selection(rr, false, true);
-	}
-
-	bool on_event(const ui::controller_event& event) override
-	{
-		return ui::dispatch(event,
-		                    [this](const ui::pointer_down_event& e)
-		{
-			if (e.button != platform::pointer_button::left) return;
-			if (!_tracking)
-			{
-				_tracking = true;
-				_device_start = _parent.device_selection();
-				_existing_selection = _parent.selection();
-			}
-		},
-		                    [this](const ui::pointer_move_event& e)
-		{
-			if (_tracking)
-			{
-				_last_loc = e.loc;
-				update(true);
-			}
-		},
-		                    [this](const ui::pointer_up_event& e)
-		{
-			if (e.button != platform::pointer_button::left) return;
-			if (_tracking)
-			{
-				_tracking = false;
-				_last_loc = e.loc;
-				_parent._state.invalidate_view(view_invalid::controller);
-				update(false);
-			}
-		}, [this](const ui::escape_event&) -> bool
-		{
-			if (!_tracking) return false;
-			_tracking = false;
-			_parent.selection(_existing_selection);
-			return true;
-		});
-	}
-};
-
-template <class TParent> class handle_move_controller final : public view_controller
+typedef enum df_gesture_phase
 {
-public:
-	TParent& _parent;
-	rectd _device_start;
-	quadd _existing_selection;
-	bool _tracking;
+	DF_GESTURE_NONE = 0,
+	DF_GESTURE_BEGAN,
+	DF_GESTURE_MOVED,
+	DF_GESTURE_ENDED,
+	DF_GESTURE_CANCELLED
+} df_gesture_phase;
 
-	bool _left = false;
-	bool _top = false;
-	bool _right = false;
-	bool _bottom = false;
+/* ---- General canvas drag gesture ----------------------------------------------------------------------------- */
 
-	handle_move_controller(ui::element_host& host, TParent& parent, const rectd& start, const bool l, const bool t,
-	                       const bool r, const bool b) : view_controller(host, start.round()), _parent(parent)
-	{
-		_left = l;
-		_top = t;
-		_right = r;
-		_bottom = b;
+typedef struct df_drag_gesture
+{
+	uint16_t button; /* ui_pointer_button */
+	bool pressed;
+	bool active;
+	float threshold;
+	ld_pointf start;
+	ld_pointf last;
+} df_drag_gesture;
 
-		_tracking = false;
-	}
+/* Initializes a drag gesture for button (e.g. UI_POINTER_LEFT) and movement threshold in dips (0 for immediate).
+   Writes g. UI thread. */
+void df_drag_gesture_init(df_drag_gesture* g, uint16_t button, float threshold);
 
-private:
-	void released() noexcept override
-	{
-		if (_tracking)
-		{
-			_tracking = false;
-			_parent.selection(_existing_selection);
-		}
-	}
+/* Feeds a UI_EV_POINTER input to g. Returns the resulting df_gesture_phase. Reads in, writes g. UI thread. */
+df_gesture_phase df_drag_gesture_pointer(df_drag_gesture* g, const ui_input* in);
 
-public:
-	platform::cursor cursor() const override { return platform::cursor::move; }
+/* Feeds a UI_EV_KEY input to g; Escape cancels an active drag and returns DF_GESTURE_CANCELLED. Reads in, writes g.
+   UI thread. */
+df_gesture_phase df_drag_gesture_key(df_drag_gesture* g, const ui_input* in);
 
-	void update(bool /*tracking*/) const
-	{
-		const auto offset = _start_loc - _last_loc;
-		auto rr = _device_start.round();
+/* Cancels any active or pending drag. Writes g. UI thread. */
+void df_drag_gesture_cancel(df_drag_gesture* g);
 
-		if (_left) rr.left = std::min(rr.left - offset.x, rr.right - 1);
-		if (_top) rr.top = std::min(rr.top - offset.y, rr.bottom - 1);
-		if (_right) rr.right = std::max(rr.right - offset.x, rr.left + 1);
-		if (_bottom) rr.bottom = std::max(rr.bottom - offset.y, rr.top + 1);
+/* Returns the total offset (last - start) in dips. Reads g. UI thread. */
+ld_pointf df_drag_gesture_delta(const df_drag_gesture* g);
 
-		// 0 2
-		// 3 2
-		int active_point = 0;
-		if (_top && _right) active_point = 1;
-		if (_bottom && _right) active_point = 2;
-		if (_bottom && _left) active_point = 3;
+/* ---- Canvas rubber-band selection ---------------------------------------------------------------------------- */
 
-		_parent.device_selection2(rr, active_point);
-	}
+typedef struct df_rubber_band
+{
+	df_drag_gesture drag;
+	float min_extent; /* minimum width/height in dips for a completed band (default 8.0f) */
+} df_rubber_band;
 
-	bool on_event(const ui::controller_event& event) override
-	{
-		return ui::dispatch(event,
-		                    [this](const ui::pointer_down_event& e)
-		{
-			if (e.button != platform::pointer_button::left) return;
-			if (!_tracking)
-			{
-				_device_start = _parent.device_selection();
-				_existing_selection = _parent.selection();
-				_tracking = true;
-			}
-		},
-		                    [this](const ui::pointer_move_event& e)
-		{
-			if (_tracking)
-			{
-				_last_loc = e.loc;
-				update(true);
-			}
-		},
-		                    [this](const ui::pointer_up_event& e)
-		{
-			if (e.button != platform::pointer_button::left) return;
-			if (_tracking)
-			{
-				_tracking = false;
-				_last_loc = e.loc;
-				update(false);
-			}
-		}, [this](const ui::escape_event&) -> bool
-		{
-			if (!_tracking) return false;
-			_tracking = false;
-			_parent.selection(_existing_selection);
-			return true;
-		});
-	}
-};
+/* Initializes a rubber-band gesture with min_extent in dips (0 uses 8.0f). Writes rb. UI thread. */
+void df_rubber_band_init(df_rubber_band* rb, float min_extent);
+
+/* Feeds a UI_EV_POINTER input to rb. On DF_GESTURE_ENDED, *out_valid is true if the rectangle meets min_extent.
+   Writes rb, out_rect (may be NULL), out_valid (may be NULL). UI thread. */
+df_gesture_phase df_rubber_band_pointer(df_rubber_band* rb, const ui_input* in, ld_rectf* out_rect, bool* out_valid);
+
+/* Feeds a UI_EV_KEY input to rb (Escape cancels). Writes rb. UI thread. */
+df_gesture_phase df_rubber_band_key(df_rubber_band* rb, const ui_input* in);
+
+/* ---- Selection move and handle move controllers (for Edit canvas) -------------------------------------------- */
+
+typedef struct df_rect_d
+{
+	double left;
+	double top;
+	double right;
+	double bottom;
+} df_rect_d;
+
+typedef struct df_quad_d
+{
+	double x[4];
+	double y[4];
+} df_quad_d;
+
+typedef struct df_selection_move_controller
+{
+	df_drag_gesture drag;
+	df_rect_d device_start;
+	df_quad_d existing_selection;
+	bool tracking;
+} df_selection_move_controller;
+
+/* Initializes a selection-move controller. Writes c. UI thread. */
+void df_selection_move_init(df_selection_move_controller* c);
+
+/* Returns the cursor for the selection-move controller (UI_CURSOR_GRABBING while tracking, UI_CURSOR_GRAB otherwise).
+   Reads c. UI thread. */
+ui_cursor df_selection_move_cursor(const df_selection_move_controller* c);
+
+/* Handles pointer input for moving a selection. On DF_GESTURE_BEGAN, caller should populate c->device_start and
+   c->existing_selection. On DF_GESTURE_MOVED or DF_GESTURE_ENDED, *out_rect receives the updated device selection.
+   On DF_GESTURE_CANCELLED, caller restores c->existing_selection. Writes c, out_rect. UI thread. */
+df_gesture_phase df_selection_move_pointer(df_selection_move_controller* c, const ui_input* in, df_rect_d* out_rect);
+
+/* Handles key input (Escape cancels and returns DF_GESTURE_CANCELLED). Writes c. UI thread. */
+df_gesture_phase df_selection_move_key(df_selection_move_controller* c, const ui_input* in);
+
+typedef struct df_handle_move_controller
+{
+	df_drag_gesture drag;
+	df_rect_d device_start;
+	df_quad_d existing_selection;
+	bool tracking;
+	bool left;
+	bool top;
+	bool right;
+	bool bottom;
+} df_handle_move_controller;
+
+/* Initializes a handle-move controller for the specified edges/corners. Writes c. UI thread. */
+void df_handle_move_init(df_handle_move_controller* c, bool left, bool top, bool right, bool bottom);
+
+/* Returns UI_CURSOR_MOVE. */
+ui_cursor df_handle_move_cursor(void);
+
+/* Handles pointer input for dragging a selection handle. On DF_GESTURE_BEGAN, caller populates c->device_start and
+   c->existing_selection. On DF_GESTURE_MOVED or DF_GESTURE_ENDED, *out_rect receives the clamped integer-rounded
+   device rect and *out_active_point (may be NULL) receives 0..3 (TL, TR, BR, BL). Writes c, out_rect,
+   out_active_point. UI thread. */
+df_gesture_phase df_handle_move_pointer(df_handle_move_controller* c, const ui_input* in, df_rect_d* out_rect,
+                                        int32_t* out_active_point);
+
+/* Handles key input (Escape cancels and returns DF_GESTURE_CANCELLED). Writes c. UI thread. */
+df_gesture_phase df_handle_move_key(df_handle_move_controller* c, const ui_input* in);
+
+/* ---- Hover dwell and edge scrolling (for canvases) ----------------------------------------------------------- */
+
+typedef struct df_hover_dwell
+{
+	ld_pointf anchor;
+	double entered_at;
+	double delay_seconds;
+	float tolerance;
+	bool inside;
+	bool fired;
+} df_hover_dwell;
+
+/* Initializes a hover dwell tracker with delay_seconds (e.g. 0.4) and move tolerance in dips (e.g. 4.0f). Writes d.
+   UI thread. */
+void df_hover_dwell_init(df_hover_dwell* d, double delay_seconds, float tolerance);
+
+/* Updates hover dwell from a pointer input (move/leave). Resets timer if pointer moved beyond tolerance. Writes d.
+   UI thread. */
+void df_hover_dwell_pointer(df_hover_dwell* d, const ui_input* in, double now);
+
+/* Returns true once when the pointer has remained inside within tolerance for delay_seconds. Writes d. UI thread. */
+bool df_hover_dwell_ready(df_hover_dwell* d, double now);
+
+/* Resets hover dwell state. Writes d. UI thread. */
+void df_hover_dwell_reset(df_hover_dwell* d);
+
+/* Computes scroll delta in dips for edge scrolling during a canvas drag when pointer is within margin of viewport
+   edges. Returns {0, 0} when pointer is inside the inner region or dt <= 0. UI thread. */
+ld_pointf df_edge_scroll_step(ld_rectf viewport, ld_pointf pointer, float margin, float max_speed, double dt);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

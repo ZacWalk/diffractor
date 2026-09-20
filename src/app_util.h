@@ -8,479 +8,526 @@
 // Purpose: Utility functions for file operations. Includes rename templating, import/sync
 // analysis, collection management, preparation of files to share, and file operation helpers.
 
-#pragma once
+#ifndef DF_APP_UTIL_H
+#define DF_APP_UTIL_H
 
+#include "app_icons.h"
+#include "app_settings.h"
+#include "df_base.h"
+#include "files.h"
 #include "model_db.h"
+#include "model_index.h"
+#include "model_items.h"
+#include "platform_media_shell.h"
+#include "util_interfaces.h"
 
-#include <optional>
+#include "libdesktop/sys/file.h"
+#include "libdesktop/sys/volume.h"
 
-struct folder_scan_item;
-
-static constexpr auto doc_template_url = "https://www.diffractor.com/docs/template";
-
-// The encoding a command that rewrites pixels uses: the user's save settings, as the editor uses them.
-inline file_encode_params make_file_encode_params()
+#ifdef __cplusplus
+extern "C"
 {
-	file_encode_params result;
-	result.jpeg_save_quality = setting.jpeg_save_quality;
-	result.webp_quality = setting.webp_quality;
-	result.webp_lossless = setting.webp_lossless;
-	result.jxl_quality = setting.jxl_quality;
-	result.jxl_lossless = setting.jxl_lossless;
-	result.avif_quality = setting.avif_quality;
-	result.avif_lossless = setting.avif_lossless;
+#endif
+
+struct df_index_state;
+struct df_view_state;
+
+static const dd_string DF_DOC_TEMPLATE_URL = DD_STR("https://www.diffractor.com/docs/template");
+
+/* ---- Encode & update helpers --------------------------------------------------------------------------------- */
+
+/* The encoding a command that rewrites pixels uses: the user's save settings, as the editor uses them. */
+static inline df_file_encode_params df_make_file_encode_params(void)
+{
+	const df_settings* s = df_setting();
+	df_file_encode_params result = df_file_encode_params_default();
+	result.jpeg_save_quality = s->jpeg_save_quality;
+	result.webp_quality = s->webp_quality;
+	result.webp_lossless = s->webp_lossless;
+	result.jxl_quality = s->jxl_quality;
+	result.jxl_lossless = s->jxl_lossless;
+	result.avif_quality = s->avif_quality;
+	result.avif_lossless = s->avif_lossless;
 	return result;
 }
 
-inline bool failed_write_needs_forced_rescan(const file_update_result& result)
+static inline bool df_failed_write_needs_forced_rescan(const df_file_update_result* result)
 {
-	return result.failed() && result.live_file_maybe_changed;
+	return df_file_op_result_failed(&result->op) && result->live_file_maybe_changed;
 }
 
-// What a metadata write does, as the session's recent changes name it: "Tag: +beach -winter", or the title given.
-std::string describe_edits(const metadata_edits& edits, std::string_view title);
-
-inline bool update_result_revalidates_folder(const file_update_result& result)
+static inline bool df_update_result_revalidates_folder(const df_file_update_result* result)
 {
-	return result.success() || result.live_file_maybe_changed;
+	return df_file_op_result_success(&result->op) || result->live_file_maybe_changed;
 }
 
-inline void preserve_failed_update_error(std::string& first_error, const file_update_result& result)
+/* What a metadata write does, as the session's recent changes name it: "Tag: +beach -winter", or the title given.
+   Writes into out and returns a view of it. */
+dd_string df_describe_edits(const df_metadata_edits* edits, dd_string title, dd_slice_u8 out);
+
+/* ---- Rename planning ----------------------------------------------------------------------------------------- */
+
+typedef struct df_rename_sidecar
 {
-	if (!result.success() && first_error.empty()) first_error = result.format_error();
-}
+	dd_string source;      /* interned */
+	dd_string destination; /* interned */
+	bool destination_exists;
+	sys_file_info source_attributes;
+	sys_file_info destination_attributes;
+} df_rename_sidecar;
 
-template <typename FolderSet>
-inline item_status apply_batch_update_result(FolderSet& written, const core::folder_path folder,
-                                             std::string& first_error, const file_update_result& result)
+typedef struct df_rename_item
 {
-	if (update_result_revalidates_folder(result)) written.emplace(folder);
-	preserve_failed_update_error(first_error, result);
-	return result.success() ? item_status::success : item_status::fail;
-}
+	dd_string source;      /* interned */
+	dd_string destination; /* interned */
+	bool is_folder;
+	bool destination_exists;
+	df_array sidecars; /* df_rename_sidecar */
+	sys_file_info source_attributes;
+	sys_file_info destination_attributes;
+	df_collision_policy policy;
+	dd_string original_name; /* interned */
+	dd_string new_name;      /* interned */
+	bool valid;
+	bool noop;
+	/* True when the requested name already exists or duplicates another row in this plan. */
+	bool collides;
+	/* True when the collision policy resolved this row by leaving it alone. */
+	bool skipped;
+	/* True when the collision policy resolved this row by choosing a different name. */
+	bool renamed_to_avoid_collision;
+} df_rename_item;
 
-using item_import_set = core::hash_set<item_import, item_import_hash, item_import_eq>;
-
-class result_scope
+typedef struct df_rename_item_view
 {
-	const df::results_ptr _r;
-	const int _uncaught_exceptions = std::uncaught_exceptions();
-	bool _completed = false;
+	const df_rename_item* p;
+	size_t len;
+} df_rename_item_view;
 
-public:
-	explicit result_scope(df::results_ptr r) : _r(std::move(r)) {}
-
-	~result_scope()
-	{
-		if (!_completed)
-		{
-			if (std::uncaught_exceptions() > _uncaught_exceptions)
-			{
-				_r->abort(tt.platform_text.error_cannot_continue);
-			}
-			else
-			{
-				_r->complete();
-			}
-		}
-	}
-
-	void complete(const std::string_view message = {})
-	{
-		_r->complete(message);
-		_completed = true;
-	}
-};
-
-struct rename_item
+typedef struct df_rename_source
 {
-	core::file_path source;
-	core::file_path destination;
-	bool is_folder = false;
-	bool destination_exists = false;
-	std::vector<std::pair<core::file_path, core::file_path>> sidecars;
-	std::vector<bool> sidecar_destinations_exist;
-	// The file identity the review was made against. The run moves the source and, under Replace,
-	// writes over the destination, so both have to still be the files the user saw - existence alone
-	// cannot tell a file that was replaced in between from the one that was reviewed. Folders carry
-	// none of this: a folder's contents change without the folder becoming a different folder.
-	platform::file_attributes_t source_attributes;
-	platform::file_attributes_t destination_attributes;
-	std::vector<platform::file_attributes_t> sidecar_source_attributes;
-	std::vector<platform::file_attributes_t> sidecar_destination_attributes;
-	collision_policy policy = collision_policy::block_run;
-	std::string original_name;
-	std::string new_name;
-	bool valid = false;
-	bool noop = false;
-	// True when the requested name already exists or duplicates another row in this plan.
-	bool collides = false;
-	// True when the collision policy resolved this row by leaving it alone.
-	bool skipped = false;
-	// True when the collision policy resolved this row by choosing a different name.
-	bool renamed_to_avoid_collision = false;
-};
+	dd_string source;        /* interned */
+	dd_string original_name; /* interned */
+	df_item_metadata metadata;
+	bool has_metadata;
+	int64_t media_created;
+	bool is_folder;
+	df_array sidecars; /* dd_string (interned) */
+} df_rename_source;
 
-struct rename_source
+typedef struct df_rename_source_view
 {
-	core::file_path source;
-	std::string original_name;
-	prop::item_metadata_const_ptr metadata;
-	core::date_t media_created;
-	bool is_folder = false;
-	std::vector<core::file_path> sidecars;
-};
+	const df_rename_source* p;
+	size_t len;
+} df_rename_source_view;
 
-// A folder item's path carries an empty name and platform::exists(file_path) reports false for
-// a directory, so existence for a rename row has to be tested against the right kind of path.
-bool rename_path_exists(core::file_path path, bool is_folder);
+/* A folder item's path carries an empty name and sys_path_info reports for a directory, so existence for a rename
+   row has to be tested against the right kind of path. */
+bool df_rename_path_exists(dd_string path, bool is_folder);
 
-// A folder source and a folder destination only compare as the same place once both are reduced to
-// this form, because a folder path packs with a trailing separator and an empty name.
-std::string rename_path_key(core::file_path path, bool is_folder);
+/* Identity key for a rename path (folder or file), allocated in arena. */
+dd_string df_rename_path_key(dd_string path, bool is_folder, dd_arena* arena);
 
-// Applies the named collision policy from docs/design.md. Block Run leaves colliding rows
-// invalid so can_rename_items() refuses; Skip marks them noop; Replace allows the overwrite;
-// Auto-rename picks the next free " (n)" suffix. A destination held by a file the same plan renames
-// away is free by the time the run reaches it, so it is not a collision.
-std::vector<rename_item> calc_item_renames(const df::item_set& items, std::string_view template_name, int start,
-                                           collision_policy policy);
-std::vector<rename_source> snapshot_rename_sources(const df::item_set& items);
-std::vector<rename_item> calc_item_renames(const std::vector<rename_source>& items, std::string_view template_name,
-                                           int start, collision_policy policy);
-bool can_rename_items(const std::vector<rename_item>& renames);
-// Number of rows the policy had to resolve, for the Review statement.
-int count_rename_collisions(const std::vector<rename_item>& renames, collision_policy policy);
+/* Snapshots items into out_sources (initialized df_array of df_rename_source). UI thread. */
+dd_status df_snapshot_rename_sources(const df_item_set* items, df_array* out_sources);
+void df_rename_sources_free(df_array* sources);
 
-std::string format_sequence(std::string_view original_name, std::string_view template_name, int seq);
+/* Applies the named collision policy. Block Run leaves colliding rows invalid so df_can_rename_items refuses;
+   Skip marks them noop; Replace allows overwrite; Auto-rename picks the next free " (n)" suffix.
+   out_renames must be an initialized df_array of df_rename_item. */
+dd_status df_calc_item_renames(const df_item_set* items, dd_string template_name, int32_t start,
+                               df_collision_policy policy, df_array* out_renames);
+dd_status df_calc_item_renames_from_sources(df_rename_source_view sources, dd_string template_name, int32_t start,
+                                            df_collision_policy policy, df_array* out_renames);
+void df_rename_items_free(df_array* renames);
 
-struct import_options
+bool df_can_rename_items(df_rename_item_view renames);
+int32_t df_count_rename_collisions(df_rename_item_view renames, df_collision_policy policy);
+
+dd_string df_format_sequence(dd_string original_name, dd_string template_name, int32_t seq, dd_slice_u8 out);
+
+/* ---- Import planning and execution --------------------------------------------------------------------------- */
+
+typedef struct df_folder_scan_item_view
 {
-	core::folder_path dest_folder;
-	std::string source_filter;
-	std::string dest_structure;
+	const df_folder_scan_item* p;
+	size_t len;
+} df_folder_scan_item_view;
 
-	bool is_move = false;
-	bool set_created_date = false;
-	bool rename_different_attributes = false;
-	collision_policy collision = collision_policy::skip;
-};
-
-// The options Import plans with, from its settings as they stand: its view's, and an import without the window's
-// (app_import_batch.h) where the call does not give its own.
-import_options make_import_options();
-
-struct import_source
+typedef struct df_portable_file_view
 {
-	std::string text;
-	core::folder_path path;
-	bool selected = false;
-	df::item_set items;
-	// A phone or camera a cable connects as a device rather than a drive, whose files are staged to be analyzed.
-	df::portable_device_t device;
-};
+	const df_portable_file* p;
+	size_t len;
+} df_portable_file_view;
 
-enum class import_action
+typedef df_portable_copy_result df_device_copier_fn(void* ctx, df_portable_copy_view copies);
+
+typedef struct df_import_options
 {
-	import,
-	already_exists,
-	already_imported
-};
+	dd_string dest_folder;    /* interned or caller-owned */
+	dd_string source_filter;  /* interned or caller-owned */
+	dd_string dest_structure; /* interned or caller-owned */
 
-struct import_result
+	bool is_move;
+	bool set_created_date;
+	bool rename_different_attributes;
+	df_collision_policy collision;
+} df_import_options;
+
+df_import_options df_make_import_options(dd_slice_u8 dest_structure_buf);
+
+typedef struct df_import_source
 {
-	core::folder_path folder;
-	item_import_set imports;
-	// Where each imported file now is.
-	std::vector<core::file_path> created;
-	// What a move took, from where to where, so a change made to it earlier in the session follows it.
-	std::vector<std::pair<core::file_path, core::file_path>> moved;
-	// Rows whose files no longer matched the review. They wrote nothing and need a fresh analysis.
-	uint32_t refused = 0;
-	// Rows that arrived but whose requested created date the filesystem refused. The file is there,
-	// so this is not a failed import, but the user asked for the date and did not get it.
-	uint32_t dates_unset = 0;
-	// Each row that wrote nothing, by its source, with the system's words for why - none for a row refused because its
-	// files no longer matched the review.
-	std::vector<std::pair<core::file_path, std::string>> failures;
-};
+	char text[DF_LINE_CAP];
+	dd_string path; /* interned */
+	bool selected;
+	df_item_set items;
+	df_portable_device device;
+} df_import_source;
 
-struct import_analysis_item
+typedef enum df_import_action
 {
-	core::file_path source;
-	core::file_path destination;
-	import_action action;
-	core::date_t created_date;
-	item_import import_rec;
-	bool already_exists = false;
-	std::string sub_folder;
-	// The source and destination as they stood at analysis, read through the same query the run uses
-	// so the two are directly comparable. destination_fi is only filled for Replace, the one policy
-	// that writes over a file instead of proving the name is free.
-	platform::file_attributes_t source_fi;
-	platform::file_attributes_t destination_fi;
+	DF_IMPORT_ACTION_IMPORT = 0,
+	DF_IMPORT_ACTION_ALREADY_EXISTS,
+	DF_IMPORT_ACTION_ALREADY_IMPORTED
+} df_import_action;
 
-	// Sidecars travel with the file they describe rather than standing as rows of their own, so a
-	// partial import can never leave metadata at one end and its file at the other. Each carries the
-	// same pair of stamps the primary does: the run writes the group that was reviewed or none of
-	// it, and a sidecar destination that appeared since the review is not a reviewed replacement.
-	// Shared companions remain dependencies of every primary, including ignored rows; Move removes
-	// the source only after all dependent primaries have moved successfully.
-	struct sidecar_move
-	{
-		core::file_path source;
-		core::file_path destination;
-		platform::file_attributes_t source_fi;
-		platform::file_attributes_t destination_fi;
-	};
-
-	std::vector<sidecar_move> sidecars;
-};
-
-using import_analysis_result = std::map<core::folder_path, std::vector<import_analysis_item>, df::path_iless>;
-
-// Confirms a path still holds the file the user reviewed. A query that fails counts as changed:
-// a run must never overwrite or delete a file it could not look at.
-bool unchanged_since_analysis(core::file_path path, uint64_t modified, uint64_t size);
-
-import_analysis_result import_analysis(const std::vector<folder_scan_item>& src_items, const import_options& options,
-                                       const item_import_set& previous_imported, const core::cancel_token& token);
-
-import_result import_copy(index_state& index, const df::results_ptr& results, const import_analysis_result& src_items,
-                          const import_options& options, core::cancel_token token);
-
-extern std::function<void(core::file_path path)> test_before_import_rollback_cleanup;
-extern std::function<std::optional<platform::file_op_result>(core::file_path destination)>
-	test_import_sidecar_write_override;
-
-std::optional<import_source> calc_import_selected_source(const view_state& s);
-std::vector<import_source> calc_import_sources(std::optional<import_source> selected_source);
-
-// The folders at the top of a phone's or camera's storage that hold what it took.
-inline const std::vector<std::string_view> device_media_folders = {"DCIM", "Pictures", "Movies"};
-
-// What staging a device's files left in the staging folder, ready to analyze as any folder's are.
-struct device_staging
+typedef struct df_import_failure
 {
-	// Copied now, or by an earlier Analyze and unchanged on the device since.
-	size_t staged = 0;
-	// Left on the device, because an import already took them.
-	size_t previously_imported = 0;
-	// The names of the files the device would not give up; the rest are staged regardless.
-	std::vector<std::string> unreadable;
-	// Why staging stopped short, when it did: cancelled, or a copy that could not be written.
-	platform::file_op_result stopped{platform::file_op_result_code::ok};
-	// How much more room the drive staging is on needed for what was still to copy, which stopped it before it began.
-	uint64_t short_of_space = 0;
-};
+	dd_string source;  /* interned */
+	dd_string message; /* interned */
+} df_import_failure;
 
-using device_copier = std::function<df::portable_copy_result(const std::vector<df::portable_copy_t>&)>;
-
-// Copies the files a phone or camera holds into staging, under the folders the device keeps them in, so Import can
-// analyze them as it does a card's: docs/design.md#guided-operations. A file an import already took stays on the
-// device; one an earlier Analyze staged, its size and time unchanged, is not copied again; and what staging holds that
-// the device no longer offers - imported since, or gone from it - is removed, so the folder holds what the device
-// offers now. What is still to copy must fit on staging's drive, with room to spare, or nothing is copied. The listing
-// must be whole: one a cancel cut short would take the rest away.
-device_staging stage_device_files(const std::vector<df::portable_file_t>& files,
-                                  const item_import_set& previous_imported, core::folder_path staging,
-                                  const device_copier& copy);
-
-// Where Import stages devices' files: a folder of the application's own in the system's temporary folder, holding a
-// folder for each running instance, named by its process, which holds one for each device it reads.
-core::folder_path device_staging_root();
-core::folder_path device_staging_folder(const df::portable_device_t& device);
-// The lock an instance holds while it runs, so that another clears only what an instance that has ended left staged.
-std::string device_staging_lock_name(uint32_t process_id);
-// Clears what staging holds under root but for a running instance's: this instance's, which holds nothing as Import
-// opens, an ended one's, and anything else there.
-void clear_abandoned_device_staging(core::folder_path root);
-
-// The removable drives Import offers as sources: those holding media, in drive order, at most max. The
-// limit applies after the filter, so fixed drives and empty card-reader slots cannot use it up.
-platform::drives import_source_drives(const platform::drives& drives, size_t max);
-
-// A removable drive as Import lists it: its name, its label, and how much it holds - the label left out where the name
-// already ends with it, as a Linux medium's folder name does.
-std::string describe_import_drive(const platform::drive_t& d);
-
-size_t count_imports(const std::vector<import_analysis_item>& items);
-size_t count_imports(const import_analysis_result& items);
-
-// Every row whose destination already exists that the plan would write but for its collision policy - not one an
-// earlier import took, which nothing writes. This is what Block Run refuses on, so it must keep counting rows the
-// policy already resolved away.
-size_t count_import_collisions(const import_analysis_result& items);
-
-// The subset of those the plan will actually write over. A row Skip or Block Run resolved away destroys nothing, so
-// only this number belongs in a message about overwriting.
-size_t count_import_colliding_writes(const import_analysis_result& items);
-
-enum class sync_action
+typedef struct df_import_path_move
 {
-	none,
-	copy_local,
-	copy_remote,
-	delete_local,
-	delete_remote,
-};
+	dd_string from; /* interned */
+	dd_string to;   /* interned */
+} df_import_path_move;
 
-sync_action calc_sync_action(bool local_exists, bool remote_exists, uint64_t local_modified, uint64_t remote_modified,
-                             uint64_t local_size, uint64_t remote_size, bool sync_local_remote, bool sync_remote_local,
-                             bool sync_delete_local, bool sync_delete_remote);
-
-struct sync_analysis_item
+typedef struct df_import_result
 {
-	core::file_path local_path;
-	core::file_path remote_path;
+	dd_string folder; /* interned */
+	df_item_import_set imports;
+	df_array created; /* dd_string (interned) */
+	df_array moved;   /* df_import_path_move */
+	uint32_t refused;
+	uint32_t dates_unset;
+	df_array failures; /* df_import_failure */
+} df_import_result;
 
-	platform::file_info local_fi;
-	platform::file_info remote_fi;
+void df_import_result_init(df_import_result* r);
+void df_import_result_free(df_import_result* r);
 
-	core::folder_path local_root;
-	core::folder_path remote_root;
-
-	sync_action action = sync_action::none;
-	// Unset when the analysis could not read the file it planned to delete. Two failed reads both
-	// answering zero would otherwise compare equal and prove the content unchanged, which is how a
-	// file nobody could read got deleted.
-	std::optional<uint32_t> delete_crc;
-};
-
-struct sync_analysis_folder
+typedef struct df_import_sidecar_move
 {
-	core::folder_path path;
-	core::folder_path root;
-	std::string relative;
-};
+	dd_string source;      /* interned */
+	dd_string destination; /* interned */
+	sys_file_info source_fi;
+	sys_file_info destination_fi;
+	bool source_exists;
+	bool destination_exists;
+} df_import_sidecar_move;
 
-using sync_analysis_items = std::map<std::string, sync_analysis_item, df::path_key_less>;
-
-// Why an analysis could not be produced. Sync inputs are user supplied, so the common failures are
-// ordinary configuration mistakes and must be reported as such rather than as an internal fault.
-enum class sync_invalid_reason
+typedef struct df_import_analysis_item
 {
-	none,
-	empty_paths,
-	overlapping_paths,
-	folder_unreadable,
-	ambiguous_local_root,
-};
+	dd_string source;      /* interned */
+	dd_string destination; /* interned */
+	df_import_action action;
+	int64_t created_date;
+	df_item_import import_rec;
+	bool already_exists;
+	dd_string sub_folder; /* interned */
+	sys_file_info source_fi;
+	sys_file_info destination_fi;
+	bool source_exists;
+	bool destination_exists;
+	df_array sidecars; /* df_import_sidecar_move */
+} df_import_analysis_item;
 
-struct sync_analysis_result : std::map<std::string, sync_analysis_items, df::path_key_less>
+typedef struct df_import_analysis_group
 {
-	bool valid = true;
-	sync_invalid_reason reason = sync_invalid_reason::none;
-	core::folder_path invalid_folder;
-};
+	dd_string folder; /* interned */
+	df_array items;   /* df_import_analysis_item */
+} df_import_analysis_group;
 
-// Message describing why sync_analysis returned an invalid result. Empty when the result is valid.
-std::string sync_invalid_message(const sync_analysis_result& analysis);
+typedef struct df_import_analysis_result
+{
+	df_array groups; /* df_import_analysis_group */
+} df_import_analysis_result;
 
-uint32_t count_sync_actions(const sync_analysis_result& analysis);
-uint32_t count_sync_actions(const sync_analysis_result& analysis, sync_action action);
+void df_import_analysis_result_init(df_import_analysis_result* r);
+void df_import_analysis_result_free(df_import_analysis_result* r);
 
-// Plans a sync between the local roots and the remote folder. A root in without_subfolders is synced without its
-// subfolders, as the collection holds it, and the same folders on the remote side are left alone, as an exclusion's.
-sync_analysis_result sync_analysis(const df::index_roots& local_roots, core::folder_path remote_path,
+/* Confirms a path still holds the file the user reviewed. A query that fails counts as changed. */
+bool df_unchanged_since_analysis(dd_string path, int64_t modified, uint64_t size);
+
+dd_status df_import_analysis(df_folder_scan_item_view src_items, const df_import_options* options,
+                             const df_item_import_set* previous_imported, const df_cancel* cancel, uint32_t cancel_gen,
+                             df_import_analysis_result* out);
+
+dd_status df_import_copy(struct df_index_state* index, const df_status_sink* results,
+                         const df_import_analysis_result* src_items, const df_import_options* options,
+                         const df_cancel* cancel, uint32_t cancel_gen, df_import_result* out);
+
+bool df_calc_import_selected_source(const struct df_view_state* s, df_import_source* out);
+dd_status df_calc_import_sources(const df_import_source* selected_source, df_array* out_sources);
+
+typedef struct df_device_staging
+{
+	size_t staged;
+	size_t previously_imported;
+	df_array unreadable; /* dd_string (interned) */
+	dd_status stopped;
+	uint64_t short_of_space;
+} df_device_staging;
+
+void df_device_staging_init(df_device_staging* s);
+void df_device_staging_free(df_device_staging* s);
+
+df_device_staging df_stage_device_files(df_portable_file_view files, const df_item_import_set* previous_imported,
+                                        dd_string staging, df_device_copier_fn* copy, void* copy_ctx);
+
+dd_string df_device_staging_root(dd_slice_u8 out);
+dd_string df_device_staging_folder(const df_portable_device* device, dd_slice_u8 out);
+dd_string df_device_staging_lock_name(uint32_t process_id, dd_slice_u8 out);
+void df_clear_abandoned_device_staging(dd_string root);
+
+/* Filters drives_block (from sys_drives_scan) to at most max removable drives with valid capacity.
+   out_drives is an initialized df_array of sys_drive. */
+dd_status df_import_source_drives(const dd_block* drives_block, size_t max, df_array* out_drives);
+dd_string df_describe_import_drive(const sys_drive* d, const dd_block* drives_block, dd_slice_u8 out);
+
+size_t df_count_imports_in_group(const df_array* items);
+
+/* Returns true when path's stem ends with ".original" (case-insensitive). */
+bool df_path_is_original(dd_string path);
+
+size_t df_count_imports(const df_import_analysis_result* items);
+size_t df_count_import_collisions(const df_import_analysis_result* items);
+size_t df_count_import_colliding_writes(const df_import_analysis_result* items);
+
+/* ---- Sync planning and execution ----------------------------------------------------------------------------- */
+
+typedef enum df_sync_action
+{
+	DF_SYNC_NONE = 0,
+	DF_SYNC_COPY_LOCAL,
+	DF_SYNC_COPY_REMOTE,
+	DF_SYNC_DELETE_LOCAL,
+	DF_SYNC_DELETE_REMOTE
+} df_sync_action;
+
+df_sync_action df_calc_sync_action(bool local_exists, bool remote_exists, int64_t local_modified,
+                                   int64_t remote_modified, uint64_t local_size, uint64_t remote_size,
                                    bool sync_local_remote, bool sync_remote_local, bool sync_delete_local,
-                                   bool sync_delete_remote, const core::cancel_token& token,
-                                   const core::unique_folders& without_subfolders = {});
+                                   bool sync_delete_remote);
 
-// Performs the reviewed sync plan. Returns the local folders it changed so the index can be
-// brought back into agreement with what is now on disk.
-struct sync_run_result
+typedef struct df_sync_analysis_item
 {
-	core::unique_folders folders_changed;
-	// Rows whose files no longer matched the review. They wrote nothing and need a fresh analysis.
-	uint32_t refused = 0;
-};
+	dd_string name;        /* interned */
+	dd_string local_path;  /* interned */
+	dd_string remote_path; /* interned */
+	sys_file_info local_fi;
+	sys_file_info remote_fi;
+	bool local_exists;
+	bool remote_exists;
+	dd_string local_root;  /* interned */
+	dd_string remote_root; /* interned */
+	df_sync_action action;
+	bool has_delete_crc;
+	uint32_t delete_crc;
+} df_sync_analysis_item;
 
-sync_run_result sync_copy(const df::results_ptr& status, const sync_analysis_result& analysis_result,
-                          const core::cancel_token& token);
-
-void toggle_collection_entry(settings_t::index_t& collection_settings, core::folder_path folder, bool is_remove);
-
-std::vector<std::string> check_overwrite(core::folder_path write_folder, const df::item_set& items,
-                                         std::string_view new_extension);
-
-// UI-thread snapshot of one conversion source. Planning probes the filesystem, so it runs on a
-// worker and must never reach through a df::item_element to do it.
-struct convert_source
+typedef struct df_sync_analysis_group
 {
-	core::file_path path;
-	sizei dimensions;
-	core::cached xmp;
-};
+	dd_string relative; /* interned */
+	df_array items;     /* df_sync_analysis_item */
+} df_sync_analysis_group;
 
-std::vector<convert_source> snapshot_convert_sources(const df::item_set& items);
-
-struct convert_item_plan
+typedef enum df_sync_invalid_reason
 {
-	convert_source source;
-	core::file_path destination;
-	// True when the destination existed before the policy was applied.
-	bool collides = false;
-	// What stood at a colliding destination when it was reviewed. A row that replaces it is held to
-	// this, as every other operation that writes over a reviewed file is.
-	platform::file_attributes_t destination_fi;
-	// Resolved outcome of the collision policy for this row.
-	bool skipped = false;
-	bool renamed_to_avoid_collision = false;
-};
+	DF_SYNC_INVALID_NONE = 0,
+	DF_SYNC_INVALID_EMPTY_PATHS,
+	DF_SYNC_INVALID_OVERLAPPING_PATHS,
+	DF_SYNC_INVALID_FOLDER_UNREADABLE,
+	DF_SYNC_INVALID_AMBIGUOUS_LOCAL_ROOT
+} df_sync_invalid_reason;
 
-std::vector<convert_item_plan> plan_convert_outputs(core::folder_path write_folder,
-                                                    const std::vector<convert_source>& sources,
-                                                    std::string_view new_extension, collision_policy policy);
-
-// Shared by every destination-writing operation: returns the first free " (n)" variant.
-core::file_path next_free_destination(core::file_path destination);
-
-// A whole file written as a copy beside it that then takes its place, so a write that fails leaves what was there:
-// a project saved, the face book exported. Empty when it was written, otherwise why not; where it must not replace a
-// file, one already there is refused.
-std::string save_file_replacing(core::file_path path, core::cspan bytes, bool fail_if_exists = false);
-// A document read whole as text: empty where it cannot be read whole, is empty, or holds more than max_bytes - a
-// refusal is better than reading a gigabyte of something that is not one.
-std::string read_text_file(core::file_path path, uint64_t max_bytes);
-
-// One vocabulary for every operation that writes to a destination.
-
-// Review statement for a plan: names the policy and the number of rows it resolved.
-std::string format_collision_summary(collision_policy policy, int count);
-
-// What leaves the app when files are shared or emailed. A file the options leave alone goes as
-// itself; one that is resized, converted or zipped goes as a copy in the staging folder, named as
-// the recipient will see it.
-struct outgoing_options
+typedef struct df_sync_analysis_result
 {
-	bool zip = false;
-	bool convert_to_jpeg = false;
-	// The longest side a photo may keep. Zero leaves dimensions alone.
-	int max_side = 0;
+	df_array groups; /* df_sync_analysis_group */
+	bool valid;
+	df_sync_invalid_reason reason;
+	dd_string invalid_folder; /* interned */
+} df_sync_analysis_result;
 
-	bool writes_copies() const { return zip || convert_to_jpeg || max_side > 0; }
-};
+void df_sync_analysis_result_init(df_sync_analysis_result* r);
+void df_sync_analysis_result_free(df_sync_analysis_result* r);
 
-struct outgoing_files
+dd_string df_sync_invalid_message(const df_sync_analysis_result* analysis, dd_slice_u8 out);
+uint32_t df_count_sync_actions(const df_sync_analysis_result* analysis);
+uint32_t df_count_sync_actions_of(const df_sync_analysis_result* analysis, df_sync_action action);
+
+dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_path, bool sync_local_remote,
+                           bool sync_remote_local, bool sync_delete_local, bool sync_delete_remote,
+                           const df_cancel* cancel, uint32_t cancel_gen, dd_view_string without_subfolders,
+                           df_sync_analysis_result* out);
+
+typedef struct df_sync_run_result
 {
-	std::vector<core::file_path> paths;
-	bool success = false;
-	// Empty when the failure has no more specific description than the caller's own.
-	std::string error;
-};
+	df_array folders_changed; /* dd_string (interned) */
+	uint32_t refused;
+} df_sync_run_result;
 
-// One share's copies at a time. The recipient reads them after the share returns, so they are
-// cleared when the next share starts rather than when this one ends.
-core::folder_path outgoing_staging_folder();
-void clear_outgoing_staging(core::folder_path staging);
+void df_sync_run_result_init(df_sync_run_result* r);
+void df_sync_run_result_free(df_sync_run_result* r);
 
-// Worker only: decodes, encodes and writes. Stops at the first failure or cancel, and never
-// modifies a source.
-outgoing_files prepare_outgoing_files(const std::vector<core::file_path>& sources, const outgoing_options& options,
-                                      core::folder_path staging, df::status_i& status);
+dd_status df_sync_copy(const df_status_sink* status, const df_sync_analysis_result* analysis_result,
+                       const df_cancel* cancel, uint32_t cancel_gen, df_sync_run_result* out);
 
-core::date_t adjusted_item_date(core::date_t created, core::date_t new_start, core::date_t original_start);
-std::string_view adjust_date_source_name(const prop::item_metadata_const_ptr& md);
+/* ---- Collection, conversion, sharing, and file helpers ------------------------------------------------------- */
 
-icon_index drive_icon(platform::drive_type d);
+void df_toggle_collection_entry(df_settings_index* collection_settings, dd_string folder, bool is_remove);
+
+/* out_names is an initialized df_array of dd_string (interned). */
+dd_status df_check_overwrite(dd_string write_folder, const df_item_set* items, dd_string new_extension,
+                             df_array* out_names);
+
+typedef struct df_convert_source
+{
+	dd_string path; /* interned */
+	ld_size dimensions;
+	dd_string xmp; /* interned */
+} df_convert_source;
+
+typedef struct df_convert_source_view
+{
+	const df_convert_source* p;
+	size_t len;
+} df_convert_source_view;
+
+/* out_sources is an initialized df_array of df_convert_source. UI thread. */
+dd_status df_snapshot_convert_sources(const df_item_set* items, df_array* out_sources);
+
+typedef struct df_convert_item_plan
+{
+	df_convert_source source;
+	dd_string destination; /* interned */
+	bool collides;
+	sys_file_info destination_fi;
+	bool skipped;
+	bool renamed_to_avoid_collision;
+} df_convert_item_plan;
+
+/* out_plans is an initialized df_array of df_convert_item_plan. */
+dd_status df_plan_convert_outputs(dd_string write_folder, df_convert_source_view sources, dd_string new_extension,
+                                  df_collision_policy policy, df_array* out_plans);
+
+dd_string df_next_free_destination(dd_string destination, dd_slice_u8 out);
+
+/* Writes bytes atomically beside path and replaces/moves onto path. Returns empty string on success,
+   or error message in err_out on failure. */
+dd_string df_save_file_replacing(dd_string path, dd_view_u8 bytes, bool fail_if_exists, dd_slice_u8 err_out);
+
+/* Reads a document whole as uint8_t bytes into out_bytes (initialized df_array of uint8_t). */
+dd_status df_read_text_file(dd_string path, uint64_t max_bytes, df_array* out_bytes);
+
+dd_string df_format_collision_summary(df_collision_policy policy, int32_t count, dd_slice_u8 out);
+
+typedef struct df_outgoing_options
+{
+	bool zip;
+	bool convert_to_jpeg;
+	int32_t max_side;
+} df_outgoing_options;
+
+static inline bool df_outgoing_options_writes_copies(const df_outgoing_options* o)
+{
+	return o->zip || o->convert_to_jpeg || o->max_side > 0;
+}
+
+typedef struct df_outgoing_files
+{
+	df_array paths; /* dd_string (interned) */
+	bool success;
+	char error[DF_MESSAGE_CAP];
+} df_outgoing_files;
+
+void df_outgoing_files_init(df_outgoing_files* f);
+void df_outgoing_files_free(df_outgoing_files* f);
+
+dd_string df_outgoing_staging_folder(dd_slice_u8 out);
+void df_clear_outgoing_staging(dd_string staging);
+
+void df_prepare_outgoing_files(dd_view_string sources, const df_outgoing_options* options, dd_string staging,
+                               const df_status_sink* status, df_outgoing_files* out);
+
+int64_t df_adjusted_item_date(int64_t created, int64_t new_start, int64_t original_start);
+dd_string df_adjust_date_source_name(const df_item_metadata* md);
+
+df_icon df_drive_icon(sys_drive_type d);
+
+bool df_is_excluded(const df_index_roots* roots, dd_string path);
+
+typedef struct df_move_or_copy_result
+{
+	df_file_op_result op;
+	df_array created_files;   /* dd_string (interned) */
+	df_array created_folders; /* dd_string (interned) */
+} df_move_or_copy_result;
+
+/* Moves or copies files and folders into target, auto-renaming on collision unless replace_existing is true. An item
+   moved into the folder it is in stays as it is, and one copied there takes the next free name; a folder that replaces
+   another is merged into it. Caller frees result with df_move_or_copy_result_free. */
+df_move_or_copy_result df_move_or_copy(dd_view_string files, dd_view_string folders, dd_string target, bool is_move,
+                                       bool replace_existing);
+
+/* Frees arrays owned by r. */
+void df_move_or_copy_result_free(df_move_or_copy_result* r);
+
+/* How many of files and folders would land on an existing item in target, not counting one that is already there
+   itself; *out_first, when given, is set to the first such name (interned) or empty. It reads the disk, so a worker
+   calls it, or the UI thread just before a transfer the user asked for. Any thread. */
+size_t df_transfer_collisions(dd_string target, dd_view_string files, dd_view_string folders, dd_string* out_first);
+
+/* Scalar baseline area-average downscale for SIMD parity testing. */
+dd_status df_area_downscale_baseline(dd_image_view src, dd_arena* scratch, dd_image_slice dst);
+
+/* Records folder in written_folders if result revalidates it, preserves the first error message, and returns
+   DF_ITEM_SUCCESS or DF_ITEM_FAIL. */
+df_item_status df_apply_batch_update_result(df_array* written_folders, dd_string folder, dd_slice_u8 first_error,
+                                            const df_file_update_result* result);
+
+/* Test hook: overrides sidecar destination writes during df_import_copy. Pass NULL to clear. */
+void df_test_import_sidecar_write_override(bool (*fn)(void* ctx, dd_string path, df_file_op_result* out_res),
+                                           void* ctx);
+
+/* Test hook: invoked right before df_import_copy rolls back a destination sidecar. Pass NULL to clear. */
+void df_test_before_import_rollback_cleanup(void (*fn)(void* ctx, dd_string path), void* ctx);
+
+typedef struct df_folder_group_entry
+{
+	dd_string folder;
+	uint32_t first;
+	uint32_t count;
+} df_folder_group_entry;
+
+typedef struct df_folder_groups
+{
+	df_array groups;   /* df_folder_group_entry */
+	df_array order;    /* uint32_t */
+	df_array group_of; /* uint32_t */
+	df_hash table;
+} df_folder_groups;
+
+void df_folder_groups_init(df_folder_groups* fg);
+void df_folder_groups_free(df_folder_groups* fg);
+void df_folder_groups_clear(df_folder_groups* fg);
+void df_folder_groups_build(df_folder_groups* fg, size_t count, dd_string (*folder_of)(const void* ctx, size_t index),
+                            bool (*include)(const void* ctx, size_t index), const void* ctx);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

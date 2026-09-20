@@ -9,52 +9,91 @@
 // collection is - kept as Undo needs it: exactly the items it wrote, each with the edit it was given and the edit that
 // puts it back. Each item is read again just before either is written, and one that no longer holds what the other
 // edit leaves - changed since - is skipped and listed rather than written over. The record lasts until the next bulk
-// change replaces it or Diffractor closes. Owned by docs/design.md#undoing-a-bulk-change.
+// change replaces it or Diffractor closes. Owned by docs/product.md#undoing-a-bulk-change.
 
-#pragma once
+#ifndef DF_MODEL_BULK_CHANGE_H
+#define DF_MODEL_BULK_CHANGE_H
 
+#include "df_base.h"
+#include "files.h"
 #include "model.h"
 
-// One item of a bulk change: where it is, what was written to it, and what puts it back. The edits are shared, as
-// most of a change's items are given the same ones.
-struct bulk_change_item
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C"
 {
-	core::file_path path;
-	std::shared_ptr<const metadata_edits> written;
-	std::shared_ptr<const metadata_edits> undo;
-};
+#endif
 
-// A bulk change: what it did, as the session's recent changes name it, the view whose result shows it, and its items in
-// the order it writes them.
-struct bulk_change
+/* Immutable refcounted metadata_edits shared across bulk_change_items. */
+typedef struct df_shared_metadata_edits
 {
-	// Which change this is among those made this session; a copy cut or moved keeps it.
-	uint64_t id = 0;
-	icon_index icon = icon_index::none;
-	std::string what;
-	view_type view = view_type::tags;
-	std::vector<bulk_change_item> items;
-};
+	df_shared shared; /* kind DF_SHARED_METADATA_EDITS */
+	df_metadata_edits edits;
+} df_shared_metadata_edits;
 
-// Whether an item's metadata holds what an edit leaves: every tag it adds and none it takes off - a tag it takes off
-// and adds again, a change of case, counting as added - and the rating, label and place it sets, or no coordinate where
-// it takes one out. An edit of anything else cannot be told from a change made since, so it answers false, and its item
-// is skipped rather than written over unseen. Tags are compared as same_tag compares them.
-bool holds_written(const metadata_edits& edits, const prop::item_metadata& md);
+/* Allocates a df_shared_metadata_edits copying edits (refs 1). Returns NULL on allocation failure. Any thread. */
+df_shared_metadata_edits* df_shared_metadata_edits_make(const df_metadata_edits* edits);
+const df_shared_metadata_edits* df_shared_metadata_edits_retain(const df_shared_metadata_edits* e);
+void df_shared_metadata_edits_release(const df_shared_metadata_edits* e);
 
-// What an item holds now, read from its file and sidecar rather than the index, which a change made outside
-// Diffractor can leave behind. Null where it cannot be read, as for a file gone since.
-prop::item_metadata_ptr read_current_metadata(files& ff, core::file_path path, std::string_view xmp_name);
+/* One item of a bulk change: where it is, what was written to it, and what puts it back. */
+typedef struct df_bulk_change_item
+{
+	dd_string path;                          /* interned */
+	const df_shared_metadata_edits* written; /* retained */
+	const df_shared_metadata_edits* undo;    /* retained */
+} df_bulk_change_item;
 
-// The batch write of a bulk change, or of its undo: each item is given its edit only where, read again just before,
-// it still holds what the other edit leaves - what was reviewed, or what the change wrote - and is skipped otherwise.
-batch_edit_spec bulk_change_write(const bulk_change_ptr& change, bool undo);
+/* A bulk change: what it did, as the session's recent changes name it, the view whose result shows it, and its items in
+   the order it writes them. Immutable once shared. */
+typedef struct df_bulk_change
+{
+	df_shared shared; /* kind DF_SHARED_BULK_CHANGE */
+	uint64_t id;
+	df_icon icon;
+	char what[DF_LINE_CAP];
+	df_view_type view;
+	df_array items; /* df_bulk_change_item */
+} df_bulk_change;
 
-// The change cut to the items in `kept`, in its own order; null where none is left.
-bulk_change_ptr bulk_change_of(const bulk_change& change, const std::vector<core::file_path>& kept);
+/* Allocates an empty df_bulk_change (refs 1). Returns NULL on allocation failure. UI thread. */
+df_bulk_change* df_bulk_change_make(df_icon icon, dd_string what, df_view_type view);
+const df_bulk_change* df_bulk_change_retain(const df_bulk_change* change);
+void df_bulk_change_release(const df_bulk_change* change);
 
-// Where items renamed or moved went, by where they were.
-using moved_paths = core::hash_map<core::file_path, core::file_path, core::ihash, core::ieq>;
+/* Appends one item to change before it is shared, retaining written and undo. */
+dd_status df_bulk_change_add_item(df_bulk_change* change, dd_string path, const df_shared_metadata_edits* written,
+                                  const df_shared_metadata_edits* undo);
 
-// The change with its items renamed or moved since following them.
-bulk_change_ptr bulk_change_moved(const bulk_change& change, const moved_paths& moved_to);
+/* Whether an item's metadata holds what an edit leaves: every tag it adds and none it takes off - a tag it takes off
+   and adds again, a change of case, counting as added - and the rating, label and place it sets, or no coordinate where
+   it takes one out. An edit of anything else cannot be told from a change made since, so it answers false, and its item
+   is skipped rather than written over unseen. Tags are compared as df_same_tag compares them. */
+bool df_holds_written(const df_metadata_edits* edits, const df_item_metadata* md);
+
+/* What an item holds now, read from its file and sidecar rather than the index, which a change made outside
+   Diffractor can leave behind. Returns false where it cannot be read, as for a file gone since. */
+bool df_read_current_metadata(df_files* ff, dd_string path, dd_string xmp_name, df_item_metadata* out_md);
+
+/* The batch write of a bulk change, or of its undo: each item is given its edit only where, read again just before,
+   it still holds what the other edit leaves - what was reviewed, or what the change wrote - and is skipped otherwise.
+   Caller must call df_bulk_change_write_free(&spec) once the batch write completes (or is discarded). */
+df_batch_edit_spec df_bulk_change_write(const df_bulk_change* change, bool undo);
+void df_bulk_change_write_free(df_batch_edit_spec* spec);
+
+/* The change cut to the items in kept, in its own order; returns NULL where none is left or on failure.
+   Caller releases with df_bulk_change_release. */
+const df_bulk_change* df_bulk_change_of(const df_bulk_change* change, dd_view_string kept);
+
+/* The change with its items renamed or moved since following them. Caller releases with df_bulk_change_release. */
+const df_bulk_change* df_bulk_change_moved(const df_bulk_change* change, dd_view_string from_paths,
+                                           dd_view_string to_paths);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

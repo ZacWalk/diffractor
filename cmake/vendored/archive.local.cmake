@@ -39,3 +39,6 @@ else ()
     target_include_directories(diffractor_archive PRIVATE
             "${CMAKE_CURRENT_LIST_DIR}/archive-windows")
 endif ()
+
+# Built static: whatever includes archive.h takes its functions from this library, not a DLL's import table.
+target_compile_definitions(diffractor_archive INTERFACE LIBARCHIVE_STATIC)

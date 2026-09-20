@@ -9,449 +9,149 @@
 // document (item) ids as delta + variable-byte (VByte) bytes; the trigram index built on top of it
 // narrows a substring to the few values that could contain it, for prediction in the address box and
 // for the search index's free-text terms (model_search_index.h); the boolean set operations and the
-// term inverted index above them are implemented and tested
+// term inverted index above them are implemented and tested.
 
-#pragma once
+#ifndef DF_MODEL_POSTINGS_H
+#define DF_MODEL_POSTINGS_H
 
-namespace df
+#include "df_base.h"
+
+#ifdef __cplusplus
+extern "C"
 {
-	// Append `v` to `out` using unsigned LEB128 / variable-byte encoding (7 data bits per
-	// byte, high bit signals continuation). Small values take one byte.
-	inline void append_varint(std::vector<uint8_t>& out, uint32_t v)
-	{
-		while (v >= 0x80)
-		{
-			out.push_back(static_cast<uint8_t>(v) | 0x80);
-			v >>= 7;
-		}
-
-		out.push_back(static_cast<uint8_t>(v));
-	}
-
-	// Read one varint starting at `pos`, advancing `pos` past it. Well-formed input is at most
-	// five bytes; a longer run is corrupt, so stop rather than shift past the width of the result.
-	inline uint32_t read_varint(const std::vector<uint8_t>& bytes, size_t& pos)
-	{
-		uint32_t v = 0;
-		int shift = 0;
-
-		while (pos < bytes.size())
-		{
-			const uint8_t b = bytes[pos++];
-			v |= static_cast<uint32_t>(b & 0x7f) << shift;
-			if ((b & 0x80) == 0) break;
-			shift += 7;
-			if (shift >= 32) break;
-		}
-
-		return v;
-	}
-
-	// A compressed posting list: the sorted, de-duplicated set of item ids that contain a
-	// given term, stored as delta-encoded varints. Building expects ids in increasing order.
-	class posting_list
-	{
-		std::vector<uint8_t> _bytes;
-		uint32_t _last = 0; // last id appended (deltas are relative to this)
-		uint32_t _count = 0;
-		bool _has_last = false;
-
-	public:
-		posting_list() = default;
-
-		// Append the next id. Ids must be strictly increasing; duplicates are ignored so a
-		// term seen twice for the same item does not add a second posting.
-		void add(const uint32_t id)
-		{
-			if (_has_last)
-			{
-				if (id <= _last) return; // ignore out-of-order / duplicate
-				append_varint(_bytes, id - _last);
-			}
-			else
-			{
-				append_varint(_bytes, id); // first delta is the absolute id
-			}
-
-			_last = id;
-			_has_last = true;
-			_count += 1;
-		}
-
-		uint32_t count() const { return _count; }
-		bool empty() const { return _count == 0; }
-		size_t byte_size() const { return _bytes.size(); }
-		const std::vector<uint8_t>& bytes() const { return _bytes; }
-
-		// Materialise the ids into a sorted vector.
-		std::vector<uint32_t> to_vector() const
-		{
-			std::vector<uint32_t> result;
-			result.reserve(_count);
-
-			size_t pos = 0;
-			uint32_t prev = 0;
-			bool first = true;
-
-			while (pos < _bytes.size())
-			{
-				const auto delta = read_varint(_bytes, pos);
-				prev = first ? delta : prev + delta;
-				first = false;
-				result.push_back(prev);
-			}
-
-			return result;
-		}
-
-		// Invoke `fn(id)` for each posting in ascending order without materialising a vector.
-		template <typename Fn> void for_each(Fn&& fn) const
-		{
-			size_t pos = 0;
-			uint32_t prev = 0;
-			bool first = true;
-
-			while (pos < _bytes.size())
-			{
-				const auto delta = read_varint(_bytes, pos);
-				prev = first ? delta : prev + delta;
-				first = false;
-				fn(prev);
-			}
-		}
-
-		static posting_list from_sorted(const std::vector<uint32_t>& sorted_ids)
-		{
-			posting_list result;
-			for (const auto id : sorted_ids) result.add(id);
-			return result;
-		}
-	};
-
-	// Boolean composition over sorted id lists: AND of terms (intersect), OR / "with:" (union), and
-	// negation / "without:" (difference). Inputs must be sorted ascending; outputs are sorted ascending.
-	//
-	// `postings_intersect` is used by the trigram index's substring candidates. Live search combines
-	// whole sets of items as bitsets instead (df::doc_set, model_search_index.h), which suits sets that
-	// cover much of the collection; these are kept, tested, for the term inverted index below.
-	inline std::vector<uint32_t> postings_intersect(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b)
-	{
-		std::vector<uint32_t> result;
-		result.reserve(std::min(a.size(), b.size()));
-		std::ranges::set_intersection(a, b, std::back_inserter(result));
-		return result;
-	}
-
-	inline std::vector<uint32_t> postings_union(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b)
-	{
-		std::vector<uint32_t> result;
-		result.reserve(a.size() + b.size());
-		std::ranges::set_union(a, b, std::back_inserter(result));
-		return result;
-	}
-
-	inline std::vector<uint32_t> postings_difference(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b)
-	{
-		std::vector<uint32_t> result;
-		result.reserve(a.size());
-		std::ranges::set_difference(a, b, std::back_inserter(result));
-		return result;
-	}
-
-	// A minimal in-memory inverted index: term -> compressed posting list of the item ids that
-	// contain that term. Documents must be added in ascending id order so each term's postings
-	// stay sorted. Term lookup is case-insensitive (matching search semantics).
-	//
-	// Not what live search uses: an exact-token index cannot answer the free-text matcher, which looks
-	// for a term inside any of many fields (see compare_text). The search index answers that by asking
-	// each distinct field value once and mapping the values that match to their items. This class is
-	// kept, tested (see should_query_inverted_index), as the building block for whole-word terms.
-	class inverted_index
-	{
-		core::hash_map<std::string, posting_list, core::ihash, core::ieq> _terms;
-		uint32_t _doc_count = 0;
-
-	public:
-		// Add all terms of one document. `id` must be >= any previously added id.
-		void add_document(const uint32_t id, const std::vector<std::string_view>& terms)
-		{
-			for (const auto& t : terms)
-			{
-				if (const auto found = _terms.find(t); found != _terms.end())
-				{
-					found->second.add(id);
-				}
-				else
-				{
-					_terms.emplace(std::string(t), posting_list{}).first->second.add(id);
-				}
-			}
-
-			_doc_count = std::max(_doc_count, id == UINT32_MAX ? id : id + 1);
-		}
-
-		size_t term_count() const { return _terms.size(); }
-
-		// The sorted item ids that contain `term` (empty if the term is unknown).
-		std::vector<uint32_t> find(const std::string_view term) const
-		{
-			const auto found = _terms.find(term);
-			return found == _terms.end() ? std::vector<uint32_t>{} : found->second.to_vector();
-		}
-
-		// Total compressed posting bytes across all terms (for sizing / diagnostics).
-		size_t byte_size() const
-		{
-			size_t total = 0;
-			for (const auto& kv : _terms) total += kv.second.byte_size();
-			return total;
-		}
-	};
-
-	// Invoke `fn(key)` for each case-folded trigram (3 code points) of `text`. Each key packs
-	// three folded code points (21 bits each). Because indexing and querying fold identically,
-	// if `q` is a (case-insensitive) substring of `text` then every trigram of `q` is also a
-	// trigram of `text` - the property that lets the trigram index generate substring-match
-	// candidates with no false negatives.
-	template <typename Fn> void for_each_trigram(const std::string_view text, Fn&& fn)
-	{
-		char32_t a = 0;
-		char32_t b = 0;
-		int filled = 0;
-		auto p = text.begin();
-		const auto end = text.end();
-
-		while (p < end)
-		{
-			const auto c = static_cast<char32_t>(
-				core::normalize_for_compare(static_cast<int>(core::pop_utf8_char(p, end))));
-
-			if (filled >= 2)
-			{
-				fn((static_cast<uint64_t>(a) << 42) | (static_cast<uint64_t>(b) << 21) | static_cast<uint64_t>(c));
-			}
-			else
-			{
-				++filled;
-			}
-
-			a = b;
-			b = c;
-		}
-	}
-
-	// A substring-search accelerator: maps each case-folded trigram to the posting list of item
-	// ids whose text contains it. `candidates(q)` intersects the posting lists of q's trigrams
-	// to produce a superset of the true substring matches; the caller then verifies each
-	// candidate with core::contains, so results are identical to a full scan - only faster.
-	// Queries shorter than three code points cannot be indexed and return nullopt (scan).
-	//
-	// Two phases: add() every document, then freeze() once. Freezing collapses the whole index
-	// into a sorted gram table plus one contiguous posting blob, so the built index costs two
-	// allocations rather than a map node and a posting buffer per distinct trigram, and a lookup
-	// is a binary search over contiguous memory. Querying before freeze() returns nullopt, which
-	// the caller already handles by scanning.
-	class trigram_index
-	{
-		struct gram_entry
-		{
-			uint64_t gram;
-			uint32_t offset; // start of this gram's postings within _postings
-			uint32_t count;  // ids encoded there
-		};
-
-#pragma pack(push, 4)
-		// One (gram, document) pair as added. Packed because the build holds one per trigram
-		// occurrence in the whole vocabulary, and the natural layout would waste a third of that.
-		struct pending_t
-		{
-			uint64_t gram;
-			uint32_t id;
-		};
-#pragma pack(pop)
-
-		std::vector<pending_t> _pending;
-		std::vector<gram_entry> _grams;
-		std::vector<uint8_t> _postings;
-		uint32_t _doc_count = 0;
-
-		// freeze() must see (gram, id) lexicographic order, and this is the whole build's dominant
-		// cost, so it is a stable LSD radix on the gram alone: add() takes ids in ascending order, so
-		// the input is already ordered by id and a stable pass by gram completes the key. Every byte
-		// histogram is built in one read pass, and a pass whose byte never varies - the high halves of
-		// each code point, for anything Latin - is skipped rather than run. Unlike a comparison sort
-		// this is not in place: it costs one scratch buffer the size of the input, freed on return.
-		static void sort_by_gram(std::vector<pending_t>& v)
-		{
-			constexpr size_t passes = sizeof(uint64_t);
-			const auto n = v.size();
-			if (n < 2) return;
-
-			std::array<std::array<size_t, 256>, passes> counts{};
-
-			for (const auto& e : v)
-			{
-				for (size_t p = 0; p < passes; ++p)
-				{
-					++counts[p][static_cast<uint8_t>(e.gram >> (p * 8))];
-				}
-			}
-
-			std::vector<pending_t> scratch;
-
-			for (size_t p = 0; p < passes; ++p)
-			{
-				// Counts are order-independent, so any present byte answers "do all elements share it".
-				if (counts[p][static_cast<uint8_t>(v.front().gram >> (p * 8))] == n) continue;
-
-				if (scratch.size() != n) scratch.resize(n);
-
-				std::array<size_t, 256> at{};
-				size_t offset = 0;
-
-				for (size_t b = 0; b < 256; ++b)
-				{
-					at[b] = offset;
-					offset += counts[p][b];
-				}
-
-				for (const auto& e : v)
-				{
-					scratch[at[static_cast<uint8_t>(e.gram >> (p * 8))]++] = e;
-				}
-
-				v.swap(scratch);
-			}
-		}
-
-		template <typename Fn> void for_each_posting(const gram_entry& entry, Fn&& fn) const
-		{
-			size_t pos = entry.offset;
-			uint32_t prev = 0;
-
-			for (uint32_t i = 0; i < entry.count; ++i)
-			{
-				const auto delta = read_varint(_postings, pos);
-				prev = i == 0 ? delta : prev + delta;
-				fn(prev);
-			}
-		}
-
-		std::vector<uint32_t> to_vector(const gram_entry& entry) const
-		{
-			std::vector<uint32_t> result;
-			result.reserve(entry.count);
-			for_each_posting(entry, [&result](const uint32_t id) { result.emplace_back(id); });
-			return result;
-		}
-
-	public:
-		// Index document `id` (ids must be added in ascending order so postings stay sorted).
-		void add(const uint32_t id, const std::string_view text)
-		{
-			// repeated trigrams need no dedup here - freeze() drops an id it has just emitted
-			for_each_trigram(text, [this, id](const uint64_t key) { _pending.emplace_back(key, id); });
-			_doc_count = std::max(_doc_count, id == UINT32_MAX ? id : id + 1);
-		}
-
-		// What the index holds, for sizing and diagnostics.
-		size_t byte_size() const
-		{
-			return _pending.capacity() * sizeof(pending_t) + _grams.capacity() * sizeof(gram_entry) +
-			       _postings.capacity();
-		}
-
-		// Collapse everything added so far into the queryable form. Call once, after the last add().
-		void freeze()
-		{
-			sort_by_gram(_pending);
-
-			_grams.clear();
-			_postings.clear();
-			_postings.reserve(_pending.size()); // at least one byte per posting
-
-			for (size_t i = 0; i < _pending.size();)
-			{
-				const auto gram = _pending[i].gram;
-				const auto offset = static_cast<uint32_t>(_postings.size());
-				uint32_t count = 0;
-				uint32_t last = 0;
-
-				while (i < _pending.size() && _pending[i].gram == gram)
-				{
-					const auto id = _pending[i].id;
-					++i;
-
-					if (count != 0 && id <= last) continue; // same gram repeated within one document
-
-					append_varint(_postings, count == 0 ? id : id - last);
-					last = id;
-					++count;
-				}
-
-				_grams.emplace_back(gram, offset, count);
-			}
-
-			_pending.clear();
-			_pending.shrink_to_fit();
-			_grams.shrink_to_fit();
-			_postings.shrink_to_fit();
-		}
-
-		// Candidate ids that MAY contain `query` (a superset of true substring matches), or
-		// nullopt when the query is shorter than a trigram and a full scan is required.
-		std::optional<std::vector<uint32_t>> candidates(const std::string_view query) const
-		{
-			// Not frozen, so there is nothing to intersect: ask the caller to scan rather than
-			// claim an empty candidate set, which would silently lose matches.
-			if (!_pending.empty()) return std::nullopt;
-
-			std::vector<uint64_t> qgrams;
-			for_each_trigram(query, [&qgrams](const uint64_t key) { qgrams.push_back(key); });
-			std::ranges::sort(qgrams);
-			qgrams.erase(std::ranges::unique(qgrams).begin(), qgrams.end());
-
-			if (qgrams.empty()) return std::nullopt;
-
-			std::vector<const gram_entry*> lists;
-			lists.reserve(qgrams.size());
-
-			for (const auto key : qgrams)
-			{
-				const auto found = std::ranges::lower_bound(_grams, key, {}, &gram_entry::gram);
-				if (found == _grams.end() || found->gram != key) return std::vector<uint32_t>{};
-				// trigram absent -> no matches
-				lists.emplace_back(&*found);
-			}
-
-			// Intersect rarest first so the candidate set shrinks fastest, and stream every list
-			// but the smallest instead of materialising it. This runs per keystroke.
-			std::ranges::sort(lists, {}, [](const gram_entry* l) { return l->count; });
-
-			auto result = to_vector(*lists.front());
-
-			for (size_t i = 1; i < lists.size() && !result.empty(); ++i)
-			{
-				std::vector<uint32_t> next;
-				next.reserve(std::min(result.size(), static_cast<size_t>(lists[i]->count)));
-
-				size_t r = 0;
-
-				for_each_posting(*lists[i], [&result, &next, &r](const uint32_t id)
-				{
-					while (r < result.size() && result[r] < id) ++r;
-
-					if (r < result.size() && result[r] == id)
-					{
-						next.emplace_back(id);
-						++r;
-					}
-				});
-
-				result = std::move(next);
-			}
-
-			return result;
-		}
-	};
+#endif
+
+/* Appends v to out (stride 1) using unsigned LEB128 / variable-byte encoding. */
+dd_status df_append_varint(df_array* out, uint32_t v);
+
+/* Reads one varint starting at *pos in bytes, advancing *pos past it. */
+uint32_t df_read_varint(dd_view_u8 bytes, size_t* pos);
+
+/* A compressed posting list: the sorted, de-duplicated set of item ids that contain a
+   given term, stored as delta-encoded varints. Building expects ids in increasing order. */
+typedef struct df_posting_list
+{
+	df_array bytes; /* uint8_t */
+	uint32_t last;
+	uint32_t count;
+	bool has_last;
+} df_posting_list;
+
+typedef void df_posting_fn(void* ctx, uint32_t id);
+
+void df_posting_list_init(df_posting_list* self);
+void df_posting_list_free(df_posting_list* self);
+void df_posting_list_clear(df_posting_list* self);
+
+/* Appends the next id. Ids must be strictly increasing; duplicates/out-of-order are ignored. */
+dd_status df_posting_list_add(df_posting_list* self, uint32_t id);
+
+static inline uint32_t df_posting_list_count(const df_posting_list* self)
+{
+	return self->count;
 }
+
+static inline bool df_posting_list_empty(const df_posting_list* self)
+{
+	return self->count == 0;
+}
+
+static inline size_t df_posting_list_byte_size(const df_posting_list* self)
+{
+	return self->bytes.count;
+}
+
+static inline dd_view_u8 df_posting_list_bytes(const df_posting_list* self)
+{
+	return df_array_bytes(&self->bytes);
+}
+
+/* Materialises the ids into out (df_array of uint32_t, cleared first). */
+dd_status df_posting_list_to_array(const df_posting_list* self, df_array* out);
+
+/* Invokes fn(ctx, id) for each posting in ascending order without materialising an array. */
+void df_posting_list_for_each(const df_posting_list* self, df_posting_fn* fn, void* ctx);
+
+/* Builds self from sorted_ids. */
+dd_status df_posting_list_from_sorted(df_posting_list* self, dd_view_u32 sorted_ids);
+
+/* Boolean composition over sorted id views into out (df_array of uint32_t, cleared first). */
+dd_status df_postings_intersect(dd_view_u32 a, dd_view_u32 b, df_array* out);
+dd_status df_postings_union(dd_view_u32 a, dd_view_u32 b, df_array* out);
+dd_status df_postings_difference(dd_view_u32 a, dd_view_u32 b, df_array* out);
+
+/* Minimal in-memory inverted index: term -> compressed posting list. */
+typedef struct df_inverted_term
+{
+	dd_string term; /* interned */
+	df_posting_list postings;
+} df_inverted_term;
+
+typedef struct df_inverted_index
+{
+	df_array terms; /* df_inverted_term */
+	df_hash by_key; /* nocase hash -> index in terms */
+	uint32_t doc_count;
+} df_inverted_index;
+
+void df_inverted_index_init(df_inverted_index* self);
+void df_inverted_index_free(df_inverted_index* self);
+dd_status df_inverted_index_add_document(df_inverted_index* self, uint32_t id, dd_view_string terms);
+
+static inline size_t df_inverted_index_term_count(const df_inverted_index* self)
+{
+	return self->terms.count;
+}
+
+/* Materialises sorted item ids containing term into out (df_array of uint32_t, cleared first). */
+dd_status df_inverted_index_find(const df_inverted_index* self, dd_string term, df_array* out);
+size_t df_inverted_index_byte_size(const df_inverted_index* self);
+
+typedef void df_trigram_fn(void* ctx, uint64_t key);
+
+/* Invokes fn(ctx, key) for each case-folded trigram (3 code points, 21 bits each) of text. */
+void df_for_each_trigram(dd_string text, df_trigram_fn* fn, void* ctx);
+
+/* Substring-search accelerator: maps each case-folded trigram to the posting list of item ids. */
+typedef struct df_trigram_entry
+{
+	uint64_t gram;
+	uint32_t offset;
+	uint32_t count;
+} df_trigram_entry;
+
+typedef struct df_trigram_pending
+{
+	uint64_t gram;
+	uint32_t id;
+} df_trigram_pending;
+
+typedef struct df_trigram_index
+{
+	df_array pending;  /* df_trigram_pending */
+	df_array grams;    /* df_trigram_entry */
+	df_array postings; /* uint8_t */
+	uint32_t doc_count;
+} df_trigram_index;
+
+void df_trigram_index_init(df_trigram_index* self);
+void df_trigram_index_free(df_trigram_index* self);
+
+/* Indexes document id (ids must be added in ascending order). */
+dd_status df_trigram_index_add(df_trigram_index* self, uint32_t id, dd_string text);
+size_t df_trigram_index_byte_size(const df_trigram_index* self);
+
+/* Collapses pending entries into the frozen queryable form. Call once after the last add. */
+dd_status df_trigram_index_freeze(df_trigram_index* self);
+
+/* Writes candidate ids that may contain query into out_ids (df_array of uint32_t, cleared first),
+   and sets *out_has_candidates to true. Sets *out_has_candidates to false when not frozen or when
+   query is shorter than a trigram and a full scan is required. */
+dd_status df_trigram_index_candidates(const df_trigram_index* self, dd_string query, bool* out_has_candidates,
+                                      df_array* out_ids);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

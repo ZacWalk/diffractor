@@ -1,5 +1,6 @@
-"""Registration checks must cover messages moved into libdesktop, not ignore them, and a translated
-mnemonic must mark a letter."""
+"""Registration checks must cover the C text/plural tables in app_text_ids.h and
+app_text_english.c, un-escaping must match app_text.c, and a translated mnemonic
+must mark a letter."""
 
 from pathlib import Path
 import tempfile
@@ -14,126 +15,92 @@ class RegistrationTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.header = self.root / "app_text.h"
-        self.impl = self.root / "app_text.cpp"
-        self.platform = self.root / "include" / "libdesktop" / "platform" / "messages.h"
-        self.platform.parent.mkdir(parents=True)
-        self.words = self.root / "include" / "libdesktop" / "core" / "strings.h"
-        self.words.parent.mkdir(parents=True)
-        self.header.write_text(
-            'text_t local = "Local";\n'
-            'plural_text count = {"One", "Many"};\n'
-            'platform::messages platform_text;\n',
-            encoding="utf-8",
-        )
-        self.platform.write_text('core::text_t shared = "Shared";\n', encoding="utf-8")
-        self.paths = patch.multiple(checker, APP_TEXT_HEADER=self.header, APP_TEXT_IMPL=self.impl)
+        self.ids = self.root / "app_text_ids.h"
+        self.eng = self.root / "app_text_english.c"
+        self.paths = patch.multiple(checker, APP_TEXT_IDS_HEADER=self.ids, APP_TEXT_ENGLISH=self.eng)
         self.paths.start()
         self.addCleanup(self.paths.stop)
 
-    def registrations(self, texts="local,\nplatform_text.shared,", plurals="count,"):
-        self.impl.write_text(
-            "_all_texts = std::vector<std::reference_wrapper<text_t>>\n{\n"
-            f"{texts}\n"
-            "};\n"
-            "_all_plurals = std::vector<std::reference_wrapper<plural_text>>\n{\n"
-            f"{plurals}\n"
-            "};\n",
+    def write_tables(
+        self,
+        text_ids=("DF_TEXT_EMPTY = 0", "DF_T_LOCAL = 1"),
+        text_count=2,
+        plural_ids=("DF_PLURAL_EMPTY = 0", "DF_P_COUNT = 1"),
+        plural_count=2,
+        text_english=("{0}", 'DD_STR("Local")'),
+        text_names=("{0}", 'DD_STR("local")'),
+        plural_english=("{0}", '{DD_STR("One"), DD_STR("Many")}'),
+        plural_names=("{0}", 'DD_STR("count")'),
+    ):
+        self.ids.write_text(
+            "typedef enum df_text_id {\n\t" + ",\n\t".join(text_ids) + ",\n} df_text_id;\n"
+            f"enum {{ DF_TEXT_COUNT = {text_count} }};\n"
+            "typedef enum df_plural_id {\n\t" + ",\n\t".join(plural_ids) + ",\n} df_plural_id;\n"
+            f"enum {{ DF_PLURAL_COUNT = {plural_count} }};\n",
             encoding="utf-8",
         )
-        return checker.check_app_text_registration(self.platform)
-
-    def test_shared_and_local_members_are_registered(self):
-        self.assertEqual([], self.registrations())
-
-    def test_omitted_shared_member_fails(self):
-        self.assertIn("Missing from _all_texts (1): platform_text.shared", self.registrations("local,"))
-
-    def test_unknown_shared_member_fails(self):
-        self.assertIn(
-            "Unknown entries in _all_texts (1): platform_text.typo",
-            self.registrations("local,\nplatform_text.shared,\nplatform_text.typo,"),
+        self.eng.write_text(
+            "const dd_string df_text_english[DF_TEXT_COUNT] = {\n\t" + ",\n\t".join(text_english) + ",\n};\n"
+            "const dd_string df_text_names[DF_TEXT_COUNT] = {\n\t" + ",\n\t".join(text_names) + ",\n};\n"
+            "const df_plural_text df_plural_english[DF_PLURAL_COUNT] = {\n\t" + ",\n\t".join(plural_english) + ",\n};\n"
+            "const dd_string df_plural_names[DF_PLURAL_COUNT] = {\n\t" + ",\n\t".join(plural_names) + ",\n};\n",
+            encoding="utf-8",
         )
+        return checker.check_app_text_registration()
 
-    def test_duplicate_shared_member_fails(self):
-        self.assertIn(
-            "Duplicate entries in _all_texts (1): platform_text.shared",
-            self.registrations("local,\nplatform_text.shared,\nplatform_text.shared,"),
+    def test_valid_tables_pass(self):
+        self.assertEqual([], self.write_tables())
+
+    def test_omitted_english_entry_fails(self):
+        issues = self.write_tables(text_english=("{0}",))
+        self.assertEqual(1, len(issues))
+        self.assertIn("df_text_english length mismatch", issues[0])
+
+    def test_count_mismatch_fails(self):
+        issues = self.write_tables(text_count=3)
+        self.assertTrue(any("df_text_id count mismatch" in i for i in issues))
+
+    def test_non_contiguous_enum_fails(self):
+        issues = self.write_tables(text_ids=("DF_TEXT_EMPTY = 0", "DF_T_LOCAL = 2"))
+        self.assertTrue(any("Non-contiguous enum value" in i for i in issues))
+
+    def test_duplicate_enum_symbol_fails(self):
+        issues = self.write_tables(
+            text_ids=("DF_TEXT_EMPTY = 0", "DF_T_LOCAL = 1", "DF_T_LOCAL = 2"),
+            text_count=3,
+            text_english=("{0}", 'DD_STR("A")', 'DD_STR("B")'),
+            text_names=("{0}", 'DD_STR("local")', 'DD_STR("local")'),
         )
+        self.assertTrue(any("Duplicate enum symbols" in i for i in issues))
 
-    def test_shared_member_in_wrong_vector_fails(self):
-        self.assertIn(
-            "text_t members registered as plurals (1): platform_text.shared",
-            self.registrations("local,", "count,\nplatform_text.shared,"),
+    def test_wrong_name_fails(self):
+        issues = self.write_tables(text_names=("{0}", 'DD_STR("typo")'))
+        self.assertTrue(any("Name mismatch at DF_T_LOCAL" in i for i in issues))
+
+    def test_cross_table_name_collision_fails(self):
+        issues = self.write_tables(
+            text_ids=("DF_TEXT_EMPTY = 0", "DF_T_SAME = 1"),
+            text_names=("{0}", 'DD_STR("same")'),
+            plural_ids=("DF_PLURAL_EMPTY = 0", "DF_P_SAME = 1"),
+            plural_names=("{0}", 'DD_STR("same")'),
         )
+        self.assertTrue(any("Names registered in both text and plural tables" in i for i in issues))
 
-    def test_expressions_and_unknown_owners_are_not_registrations(self):
-        for expression in ("platform_text.shared()", "other.shared", "platform_text.shared + local"):
-            with self.subTest(expression=expression):
-                self.assertIn("Unexpected entry", self.registrations(expression)[0])
+    def test_empty_english_string_fails(self):
+        issues = self.write_tables(text_english=("{0}", 'DD_STR("")'))
+        self.assertTrue(any("Empty English string" in i for i in issues))
 
-    def test_missing_or_empty_shared_header_fails(self):
-        self.registrations()
-        missing = checker.check_app_text_registration(self.root / "absent.h")
-        self.assertIn("ERROR:", missing[0])
-        self.platform.write_text("", encoding="utf-8")
-        self.assertIn("No platform messages found", checker.check_app_text_registration(self.platform)[0])
+    def test_missing_file_returns_error(self):
+        self.ids.unlink(missing_ok=True)
+        issues = checker.check_app_text_registration()
+        self.assertIn("ERROR:", issues[0])
 
-    def test_source_without_composed_messages_needs_no_library_header(self):
-        self.header.write_text('text_t local = "Local";\nplural_text count = {"One", "Many"};\n', encoding="utf-8")
-        self.assertEqual([], self.registrations("local,"))
 
-    def test_words_are_checked_against_their_shared_header(self):
-        with self.header.open("a", encoding="utf-8") as header:
-            header.write("words words;\n")
-        self.words.write_text('text_t month = "Month";\n', encoding="utf-8")
-        self.assertEqual([], self.registrations("local,\nplatform_text.shared,\nwords.month,"))
-        self.assertIn("Missing from _all_texts (1): words.month", self.registrations())
-        self.assertIn(
-            "Duplicate entries in _all_texts (1): words.month",
-            self.registrations("local,\nplatform_text.shared,\nwords.month,\nwords.month,"),
-        )
-        self.assertIn(
-            "Unknown entries in _all_texts (1): words.typo",
-            self.registrations("local,\nplatform_text.shared,\nwords.month,\nwords.typo,"),
-        )
-
-    def test_fetched_header_discovery_rejects_ambiguous_builds(self):
-        repo = self.root / "app"
-        first = repo / "tmp" / "win-build-x64" / "_deps" / "libdesktop-src" / "include" / "libdesktop" / "platform" / "messages.h"
-        first.parent.mkdir(parents=True)
-        first.write_text('text_t shared = "Shared";\n', encoding="utf-8")
-        (first.parent.parent / "core").mkdir()
-        checker._words_header(first).write_text('text_t month = "Month";\n', encoding="utf-8")
-        with patch.object(checker, "REPO_ROOT", repo):
-            self.assertEqual(first, checker._platform_text_header())
-            second = repo / "tmp" / "win-build-x86" / "_deps" / "libdesktop-src" / "include" / "libdesktop" / "platform" / "messages.h"
-            second.parent.mkdir(parents=True)
-            second.write_text(first.read_text(encoding="utf-8"), encoding="utf-8")
-            (second.parent.parent / "core").mkdir()
-            checker._words_header(second).write_text('text_t different = "Different";\n', encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "Cannot identify"):
-                checker._platform_text_header()
-
-    def test_fetched_header_discovery_reads_dd_preset_trees(self):
-        repo = self.root / "app"
-        preset = repo / "build" / "debug" / "_deps" / "libdesktop-src" / "include" / "libdesktop" / "platform" / "messages.h"
-        preset.parent.mkdir(parents=True)
-        preset.write_text('text_t shared = "Shared";\n', encoding="utf-8")
-        (preset.parent.parent / "core").mkdir()
-        checker._words_header(preset).write_text('text_t month = "Month";\n', encoding="utf-8")
-        with patch.object(checker, "REPO_ROOT", repo):
-            self.assertEqual(preset, checker._platform_text_header())
-
-    def test_libdesktop_before_the_split_declares_the_messages_in_services(self):
-        repo = self.root / "app"
-        older = repo / "tmp" / "win-build-x64" / "_deps" / "libdesktop-src" / "include" / "libdesktop" / "platform" / "services.h"
-        older.parent.mkdir(parents=True)
-        older.write_text('text_t shared = "Shared";\n', encoding="utf-8")
-        (older.parent.parent / "core").mkdir()
-        checker._words_header(older).write_text('text_t month = "Month";\n', encoding="utf-8")
-        with patch.object(checker, "REPO_ROOT", repo):
-            self.assertEqual(older, checker._platform_text_header())
+class UnescapeTests(unittest.TestCase):
+    def test_unescape_matches_c_po_loader(self):
+        self.assertEqual("a\nb\tc\rd\"e\\f", checker.un_escape(r'"a\nb\tc\rd\"e\\f"'))
+        self.assertEqual(r"\n", checker.un_escape(r'"\\n"'))
+        self.assertEqual("ok", checker.un_escape('msgstr "ok";'))
 
 
 class AcceleratorTests(unittest.TestCase):

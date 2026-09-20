@@ -1,225 +1,253 @@
 # Selection Controls
 
-This document owns the selection panel - its forms, content and order, density and responsive behavior - and the
-stack of panels it heads in Items and Fullscreen. [Design](design.md) owns selection and command targeting; source
-owns exact APIs and control inventories.
+This document owns the selection panel - its forms, their content and order, and how they fit the pane - and the
+stack of panels it heads in Items and Fullscreen. [Product design](product.md) owns selection and command targeting;
+the source owns exact APIs.
 
 ## Forms
 
-The selected set determines one form:
+The selected set decides one form:
 
-| Form | Condition | Purpose |
+| Form | Selection | Purpose |
 | --- | --- | --- |
-| Singular media | One selected media file | Identify, view, grade, edit, and inspect the item |
-| Singular file | One selected non-media file | Identify the file, show its contents read only, and offer applicable file actions |
-| Comparison | Two comparable files | Align per-item actions and facts for comparison |
-| Selection summary | Every other non-empty selection | Summarize the complete selected set and its batch actions |
+| Singular media | One picture, video or sound | Identify, view, grade, edit and inspect the item |
+| Singular file | One other file | Identify the file and offer its file actions |
+| Comparison | Two files that compare | Set the two side by side, fact by fact |
+| Selection summary | Any other selection that is not empty | Describe the set and offer its batch actions |
 
-Comparison requires compatible file traits, not cardinality alone. Image pairs and previewable
-video pairs are comparable; mixed types, folders, and unsupported pairs use the selection summary.
-An empty selection creates no panel.
+Media is a file with the picture trait or the audio and video trait, SID tunes and tracker modules among the sounds;
+a media file that cannot be opened keeps the media form, without Play. Other files are archives, documents, and
+Commodore 64 disks, tapes, programs and cartridges. A folder, even alone, gives the summary, as do two files that do
+not compare and any three items or more. An empty selection shows no panel.
 
-In Items the comparison and the multi-item summary name their form above the details. A single
-file leads with its own identity instead; Fullscreen does not repeat these headings over the media.
+Comparison is like with like, decided from stable traits alone. Both files are pictures, both are videos Diffractor
+previews, or both are sounds; any two sounds compare.
+
+In Items the panel is headed by its form: Comparing two files, Selection summary, or one item's name - a media file's
+metadata title, else its file name without the extension, and another file's file name. A single photo or video
+uses the same heading in Fullscreen.
 
 ## Singular Media
 
-The regular panel presents applicable groups in this order:
+In Items the panel holds, from the top:
 
-1. Playback transport for playable audio or video, including SID tunes and tracker modules.
-2. Identity: authored title or filename, plus sidecar and copy badges.
-3. Viewing controls such as slideshow, pin, orientation, scale, and fullscreen.
-4. Item actions such as label, rating, rotate, edit, open, and tools.
-5. File facts: the containing folder, as a link that opens it, when it is not a folder the view
-   shows; then filename, dates, and size.
-6. Media facts: dimensions, codecs, camera, album, artist, and other populated properties.
-7. Who the picture names, each a link to the pictures naming them; where it was taken, ending with
-   Show in Explore where the item has a position; tags; and descriptive fields.
+1. The transport, where the item plays. Two videos compared show it too, without Play and its menu button.
+2. The title row: the item's name, with the viewing buttons at its trailing edge, wrapping below it in a narrow pane.
+   They are Play and Playback where the item plays, Slideshow, Pin, showing items rotated where an orientation other
+   than upright is recorded, scaling items up, and Fullscreen.
+3. The [grading](#grading-controls), then Rotate anticlockwise, Rotate clockwise, Edit, Open and Tools.
+4. A rule, where there are both buttons and facts.
+5. The facts.
 
-Missing or inapplicable groups consume no space. Presence remains distinct from duplicate identity: the badge and
-its bubble can report related files and collection presence without adding those files to the command target.
-Tags are bounded to six visible values plus a remainder count.
+The description panel and the Metadata panel follow it. The other forms use the same panel without what they lack; a
+comparison adds its actions and its table.
 
-Description, synopsis, and comment form one descriptive section. A single value is shown directly; several use
-labeled rows, suppress repeated text, and share open, copy, and edit actions. A photo's title, subject or comment
-that Windows' Explorer shows otherwise follows as a row of its own - Windows title, Windows subject, Windows
-comment - until an edit writes them alike ([Metadata](metadata.md#windows-own-tags)). Comparison keeps the fields
-separate so differences remain aligned.
+A hidden command has no button, and an unavailable one is disabled. Buttons show their icons alone, but for Open and
+Tools; Open, Tools, Playback and Rate or Label open their menus at the button.
+
+The facts come in groups, each led by its icon:
+
+- the file name, the date, On this day and the size;
+- the picture: its pixels, with a video's resolution name or a still's megapixels above 0.9, then the video codec,
+  pixel format, bitrate, frame rate, HDR kind and colour profile;
+- the sound: sample rate, sample type, channels and audio codec;
+- the camera: model, exposure, f-number, ISO, focal length and lens;
+- the album: album, show, year and genre;
+- the artist: artist and album artist;
+- the retro game: system and game;
+- the copyright: notice, creator, credit, source and URL;
+- the people;
+- the location: Add location, the place, state and country, and Show in Explore;
+- the tags;
+- Description, muted, where the item has none.
+
+Missing or inapplicable groups consume no space. A group joins the line before it where it fits there whole, and
+wraps within itself, indented past its icon. A fact shows its value, and an empty one its label, muted. A fact that
+is a link is drawn in the link colour and runs its search on a click; Add location and Show in Explore run their
+commands. Other facts do nothing on a click.
+
+In Items search results, the containing folder's name is a link below the selected item's facts, including when
+the search is limited to one folder. Click it or focus it and press Enter to browse that folder in Items with the
+item still selected. A plain folder listing does not show the link.
+
+The date is the created date where the active search matches it, else the modified date where the search matches
+that, else the original date. It is the system's short date - ISO where the system has none - without the time or a
+change of time zone, and links to a search for its day; an invalid date shows no row. On this day follows it, with
+the number of years, the item's own among them, as [product design](product.md#selection-and-viewing) describes; in
+Items it is a link.
+
+The location links the place, the state and the country, each to a search at its own level. An item with a position
+and no place shows Loading... until its place is found, then that place, linked at the place's or the country's
+level. Show in Explore follows wherever the item has a position. Tags are bounded to six visible values plus a
+remainder count. Each tag is a link to its search; so is each person, six at most, with a count of the rest.
+
+For one photo or video, Fullscreen puts viewing buttons beside the heading: Zoom presets for photos, Slideshow and
+Fullscreen (exit). Video also keeps its playback controls. Compact facts use the same inline styling as in Items:
+the date, On this day, music and retro game details where present, people and Location. Grading, editing and file
+tools stay in Items.
+
+For one item the description panel follows. Its title row holds the title, the link button, hidden where there are
+no links, Copy, and an edit button, which opens the metadata editor with the keyboard in Description
+([product design](product.md#metadata-editing-and-files)). Its fields are the description, the synopsis and the
+comment, then the Windows title, Windows subject and Windows comment where Explorer shows text of its own
+([Metadata](metadata.md#windows-own-tags)). One field is shown open, its name the title. Several are titled
+Description, each a toggle summarised as its name and text on one line, or its name and Duplicate where the text
+repeats; the first opens for a new item, and the fields left open stay open while the item is the same. Copy takes
+every field, named where there are several and a blank line apart, repeats included. The link button lists the
+addresses in every field, closed ones included. Fullscreen shows the first field's text alone.
 
 ## Text to Read
 
-The descriptive fields and the prose of metadata rows are read rather than edited, so they are selected and copied
-as text is. A drag selects, a double click selects a word, and Shift extends the selection; the panel's texts share
-one selection, so selecting in one clears the others. A press on a text gives it the keyboard - Copy then copies
-what is selected, Select all selects the whole text, and Cut does nothing - until a press lands anywhere else, which
-leaves the selection shown, dimmed. Escape clears it while the text has the keyboard. The selection outlasts the
-panel being rebuilt as the item's details load.
+In Items the description's texts and the Metadata panel's detail text are text to read. A press on one gives it the
+keyboard and the caret; a drag selects, Shift extends the selection, and a double-click selects the whole text.
+While it has the keyboard, Ctrl+C copies what is selected and Ctrl+A selects all of it; the menus' Select All, Copy
+and Cut keep their item targets ([product design](product.md#selection-and-viewing)). Over the text the pointer is a
+text cursor, and over a link a link cursor.
 
-Web and mail addresses in them - http, https and mailto - are links: a click opens one, a drag that starts on one
-selects, and the keyboard reaches each, Enter opening it. A right-click on an address offers Open link and Copy link
-address, and on the text Select all, above the pane's menu; Shift+F10 opens that menu on the text holding the
-selection. A right-click anywhere else - on the picture, say - is about what it lands on, so it takes the keyboard
-from the text first and Copy copies that again. The link and copy buttons beside the description stay. A screen
-reader reads each text and reaches its links.
-
-The title stays the way to what is related: a click on it runs that search, but on an address in it opens the
-address, and a right-click on it offers Copy title, and the address opened or copied. A title cut short to fit
-draws no links; its menu still opens them. An agent reads the text and lists each link, which needs the launch tier
-([MCP](mcp.md)).
+Web and mail addresses in the description - http, https and mailto - are links, underlined under the pointer. A
+press and release on the same address opens it; a drag that starts on one selects nothing. An agent sees each as a
+link that opens only with the launch tier ([MCP](mcp.md)).
 
 ## Grading Controls
 
-Rating, color label, reject, and to-do state are item grading controls. They show the current value, stay attached
-to the item they target, and appear only where that target is unambiguous, so a comparison gives each item its
-own; selected-set commands do not imply one shared grade.
+One item's grading leads its actions in Items. Rate or Label opens its menu: one to five stars, Remove rating and
+Reject, then the labels Select, Second, Approved, Review and To Do, and No Label. Its icon is a cancel mark for a
+rejected item and a tag otherwise. For a file Diffractor can edit, five star buttons follow, solid up to the rating.
+The comparison shows each file's rating and label as facts; select one file to grade it. Fullscreen shows no
+grading.
 
 ## Verbose Metadata Blocks
 
-Items may show stream details and raw metadata below the primary panel, behind a toggle the user opens or closes;
-it starts closed, and a saved preference is respected. Rows are grouped by their source and omitted when empty,
-and late scan results append below the stable primary block rather than changing its command order. Streams never
-claim space in the primary media budget, landscape panes included.
+For one item with streams or blocks to show, Show verbose metadata - Hide verbose metadata once shown - sits below
+the panels, and the choice is saved. The Metadata panel scrolls below the primary block and takes nothing from the
+media's share. It is titled Metadata, with Copy, and holds the tree over the selected row's detail.
 
-The detail says what Diffractor does with the picture as well as what the file states. A video stream's format
-names the matrix its colour is converted by - marked assumed where the stream states none - and full range where
-it is, and whether it is interlaced, with the field shown first where the stream says. An ICC profile's summary
-ends with how its colours are shown: mapped to sRGB, as sRGB, without the profile where it cannot be applied, or by
-an HDR picture's own description instead ([Rendering](rendering.md#colour-profiles)). A still's structure block
-names its coded colour - an HDR photo's PQ or HLG transfer among it - its light levels, and a gain map with its
-kind, size and headroom, as libfiles lists them: a HEIF's or AVIF's, a JPEG XL's, a PNG's, and a JPEG's gain map
-image, Apple's, Ultra HDR's or ISO 21496-1's.
+The streams come first, open: each as #N, its type and its title - an audio stream's name, else its language - over
+its codec, with a video's profile, its FourCC where that is four characters long, its format and its own metadata. A
+video's format names its pixel format, bit depth, colour matrix - marked assumed where the stream states none - full
+range where it is, HDR transfer, and interlacing with the field shown first; a sound's names its sample rate,
+channels and sample type; and a turned stream's adds its rotation.
+
+Each block - EXIF, IPTC, XMP, RAW, ICC, Structure, Media, or Metadata for any other - is an open row with its size
+where it has bytes, its count of values, and "not understood" where it did not parse; it shows where it has values
+or raw data, or did not parse. Values open where their block says, and XMP's top-level containers open. XMP carried
+in an EXIF XMLPacket opens as property groups; a packet with no properties stays bytes, as Raw data. Numeric values
+expand into rows of numbers. The detail is the selected row's image, else its bytes in hex, else its text. Copy
+takes every row, indented by depth: its label and text, or its title where it has no label.
+
+The ICC profile's summary ends with how its colours are shown: mapped to sRGB, as sRGB, without the profile where
+it cannot be applied, or by an HDR picture's own description ([Rendering](rendering.md#colour-profiles)). A still's
+Structure block, as libfiles lists it, names its coded colour and its content light level where the format records
+them, and a HEIF's, AVIF's or JPEG's gain map.
 
 ## Other Singular Files
 
-A non-media file shows name, containing folder (a link, when the view is not showing it), size, created and
-modified dates, label/reject, Pin, Open, and Tools where applicable. It does not claim media navigation, playback,
-rotation, rating, tags, or editable media metadata.
+Another file's panel is headed by its file name, with Pin beside it, and Rate or Label, Open and Tools under it. Its
+facts are the folder, where the view does not show it; a retro game's title and system, as links, and up to eight
+links to what the file holds, then a count of the rest; and the size, the original date and the modified date.
+These dates, and the comparison's, are YYYY-MM-DD with the time unless it is midnight. Fullscreen lists the same
+facts.
 
-Below them the panel shows the file's first MiB, read only, with a note when the file is longer. Text, Markdown,
-CSV and dumps use the same inset document panel and scroll with the pane:
-
-- Bytes that read as text are shown as text: UTF-8 or UTF-16 with a byte order mark, UTF-8 without one where the
-  bytes are valid as such, and Windows-1252 otherwise. A NUL without a byte order mark, or control characters past
-  one byte in a hundred, leave the file a hex dump. Lines wrap at word boundaries to the pane's width in the code
-  font; tabs reach stops of four, and a control character shows as a dot.
-- C and C++, Rust, Python and PowerShell are coloured by their extension, with libdesktop's highlighters. Plain
-  text is not coloured.
-- Markdown uses libdesktop's document view for headings, links and pipe tables; CSV uses its aligned table view,
-  including quoted commas and escaped quotes. Their header dividers use the
-  [common column gestures](design.md#guided-operations); column sizes and selection survive the panel being
-  rebuilt around the document. Web and mail links open on a click, not a selection drag.
-- Anything else is the hex dump: offset, hex and ASCII columns, as many bytes a row, in fours up to 32, as fit. A
-  Commodore program's dump follows the panel, under the listing above it, and a raw metadata block's detail is a
-  dump of the block.
-
-A drag selects text, a double click selects a word, and Shift extends the selection; while the document has the
-keyboard, Escape clears it. Copy takes the text as written, with Windows line breaks, or a dump's rows as drawn;
-[design](design.md#selection-and-viewing) owns when Copy, Cut and Select all target the document rather than the
-items. Nothing is written to the file, and nothing about it is indexed.
-
-An archive's contents are listed under headings - name, modified date, size, and the packed size where the
-archive's reader knows it - and a file's streams under number, type, title, codec, FourCC and format: a FourCC only
-where the tag is four printable letters, and a turned stream's rotation among its format. In a narrow pane the
-title, codec and format wrap rather than squeeze one another out. The headings sort the rows and size the columns
-as [display tables](design.md#guided-operations) do. A file-group summary keeps its icons, colours and numeric
-alignment unheaded, so it draws no dividers on its first row.
-
-A Commodore 64 disk's, tape's or program file's listing stands above the panel, where media does, and its rows run
-what they name in an emulated Commodore 64 that then stands there instead. A cartridge is drawn there as one, its
-title on its label, with Start under it ([design](design.md#selection-and-viewing)).
+In Items a Commodore 64 disk's, tape's or program file's listing stands above the panel, where media does, and a
+cartridge is drawn there as one, its title on its label, with Start under it
+([product design](product.md#selection-and-viewing)).
 
 ## Comparison
 
-The two names head the comparison's columns, and under each name are that item's own label/reject, rating, Pin,
-Delete, and Unselect controls, so what keeps, grades or discards a file is read with its name. Shared commands
-whose target would be ambiguous are omitted. Rows align sizes, dates, media facts, location, tags, and descriptive
-fields, with the equality result above the table. The folder row appears, as links, only when one of the two is
-away from the folders the view shows. Rows with no value on either side are omitted.
+The table has a title column, then A and B. Its rows are the name, the rating and label, the folder, the size, the
+original and modified dates, the pixels and the duration; then the video and audio codecs, pixel format, place,
+state, country, description, comment and synopsis; the sample rate, channels and sample type; and the camera, album,
+artist, retro game, copyright and tags, each group's values joined with " / ". The folder row, the full path,
+appears only when one of the files is away from the folders the view shows, and never in Fullscreen. A row empty on
+both sides is left out. A value the same in both shows `=` in B, so what differs stands out; the name, size, dates,
+pixels and duration always show both. The descriptive fields stay separate, a row each.
 
-A fact the same in both is stated once: the second column shows `=`, so what differs between the two stands out.
-Sizes, dates and dimensions always show both values. Copy counts stay attached to each title. Rank color may
-distinguish larger dimensions or size and later dates, but does not claim that larger or later is better.
+Above the table stand Pin A and Pin B, which pin or unpin that file; Unselect A and Unselect B, which unpin it where
+it is pinned and unselect it; and Delete A and Delete B, which delete it as Delete does. Then comes whether the two
+are the same: Files are identical where their sizes and checksums match, else Pixels are identical but files are
+different, or Files are different, once the pixels have been compared.
+
+Items shows two pictures or two videos side by side above the panel. Fullscreen shows them in picture mode, without
+the panel; two sounds it shows as the stack with the panel, each fact as A | B, with - for a side that has none.
 
 ## Selection Summary
 
-The summary shows folder and file counts, a file-type and size breakdown, the folders the selected items are in
-when they are not folders the view shows (as links, three at most and a count of the rest), applicable
-selected-set commands, and the pinned item when one exists. Three or more files add a thumbnail collage, a panel
-above the summary bounded to 24 cells with an overflow count; a failed thumbnail joins the remainder rather than
-leaving a blank cell.
+The summary names the folders - folder:NAME, or N folders - and the files - one file's group and name, or N items;
+the folders the items are in that the view does not show, three at most as links, then a count of the rest; Rotate
+anticlockwise, Rotate clockwise, Edit, Tag, Open and Tools; and the pinned item's name, led by the pin.
 
-The summary describes the selected set; it is not a degraded comparison and does not infer common metadata that
-the model has not computed.
+Three or more files and no folder show a collage above the panel: as many cells as the area holds at 96 by 96 or
+more each, from 6 to 24, each picture cut to fill its cell. The pinned item leads, with the pin's badge on its cell.
+The last cell counts what does not fit, as +N, or names the selection, as N items, while no picture is shown. A
+file with no picture to show joins the remainder rather than leaving a blank cell. A selection of files and folders
+gets no collage.
+
+The summary describes the selected set; it is not a degraded comparison and does not infer common metadata that the
+model has not computed.
 
 ## Presentation
 
-Items and Fullscreen present a selection as one stack of panels, built once for both: what the selection is shown
-as stands above the selection panel, the description follows it, and in Items the content that can run on for
-screens stacks below.
+Items and Fullscreen present a selection as a stack of panels: what the selection is shown as, the selection panel,
+and the description.
 
-| Selection | Above the panel | Below it, in Items |
+| Selection | Items, above the panel | Fullscreen |
 | --- | --- | --- |
-| Photo, video, running Commodore 64 | The picture | Description |
-| Two comparable files | The two side by side | - (the comparison's rows hold their descriptions) |
-| Two files that do not compare | - | - |
-| SID tune | The monitor's panels: tunes, voices, output, filter, registers | Description |
-| Tracker module | The monitor's pattern panel | Description, sample and instrument bank |
-| Other audio | The visualizer panel: cover art, if any, over the bars | Description |
-| Cartridge | The cartridge, with Start | Description |
-| Disk, tape, program file | The listing | Description, the program's dump |
-| Archive | In Fullscreen, its listing, fitted | Description, the listing |
-| Document, other file | - | Description, the document |
-| Several files | The thumbnail collage | - |
-| Folders | - | - |
+| Photo, video | The picture | Picture mode |
+| Two pictures or two videos | The two side by side | Picture mode, without the panel |
+| Two sounds | - | The stack: the panel, A beside B |
+| Three or more files, no folder | The collage | The stack: the collage |
+| SID tune | The SID monitor | The stack: the SID monitor |
+| Tracker module | The tracker monitor | The stack: the tracker monitor |
+| Other audio | The visualizer | The stack: the visualizer |
+| Cartridge | The cartridge, with Start | The stack: the cartridge |
+| Disk, tape, program file | The listing | The stack: Diffractor's mark |
+| Archive | - | The stack: the panel alone |
+| Document, other file | - | The stack: Diffractor's mark |
+| A selection with a folder, two files that do not compare | - | The stack: Diffractor's mark |
 
-Every part of the stack is a panel in libdesktop's common background and inner inset, as wide as the column, with
-one uniform gap between panels and no spacer elements or panel-specific outside margins; a monitor draws its own
-parts in that same background. A truncation note stays inside its document panel.
+In Items an audio or video file that cannot be opened shows nothing above the panel, and zoom mode shows only the
+zoom viewer. Items centres the primary block while it fits, and scrolls from the top when it overflows. Media keeps
+at least half of the pane where possible, so metadata cannot reduce it to a strip.
 
-Items centers the primary block - what stands above the panel, and the panel - while it fits; when it overflows,
-the column starts at the top and scrolls. Media keeps at least half of the pane where possible, so metadata cannot
-reduce it to a strip. A listing or document that can run on for screens holds nothing above the fold, and the
-column scrolls as one. Late detail is appended below the primary block.
+Fullscreen docks the transport at the bottom and does not scroll. In picture mode the picture fills the space above
+a row of the previous arrow, the compact panel, the description - hidden when empty - and the next arrow; the row is
+hidden in zoom mode and for a comparison. The stack is centred between the arrows, no wider than 1120, its panels 8
+apart: what the selection is shown as, but for an archive or a comparison, then the panel, then the description,
+hidden when empty. The transport shows for two videos compared, in the stack only for other audio, and in picture
+mode where the row shows and the file plays.
 
-Fullscreen gives a picture - a photo, a video, a running Commodore 64, a comparison - the screen, with the compact
-panel floating over it and, for one item, its description beside it. The overlay height is bounded; overlay
-controls stay visible for paused media and may fade while playback or image viewing is active. Everything else is
-the stack, centred and no wider than a line is comfortably read across, with the compact panel and its
-description, never fading. Fullscreen does not scroll: a disk's listing and a document are left to Items, and what
-stands above the panel is fitted to the screen.
+In Fullscreen, the SID monitor, tracker monitor and visualizer ask for 480 dips. On shorter screens they take
+two thirds of the view's height, down to 160 dips, so there is room for the other panels. Other stack content
+keeps its usual size.
 
-A monitor or the visualizer fits the space the stack gives it rather than pushing the panels below it away. The
-SID monitor is drawn smaller, then gives up its register grid, filter, output and ADSR row in turn; the tracker's
-pattern shows fewer rows; the visualizer gives up cover art before its bars. A panel that takes less than its slot
-leaves no gap: the stack closes up behind it.
-
-Compact uses fewer facts: it keeps identity and subject facts - when, who and where - and removes most container
-facts, with the same command targets as the regular form. Layout uses natural-height regions, cohesive wrapping
-command groups, and equal comparison value columns. Width changes may wrap groups or stack comparison values but
-must not change the chosen form or command target.
+A monitor fits the space the stack gives it. The SID monitor is drawn smaller, down to three quarters, then gives
+up its register grid, filter and output in turn, and then goes compact; the tracker's pattern shows the rows that
+fit, five at least; the visualizer draws 32 bars in a band 96 to 300 high, 420 in Fullscreen. Each part is a panel
+in libdesktop's common background and inset, one gap from the next.
 
 ## Where this lives
 
-- [model.cpp](../src/model.cpp): `view_state::create_selection_controls` and form construction.
-- [view_items.cpp](../src/view_items.cpp): `make_media_presentation`, which builds the stack for both
-  views, the Items presentation and `layout_media_column`.
-- [view_media.h](../src/view_media.h): fullscreen's picture overlay and `layout_media_stack`.
-- [ui_sid.cpp](../src/ui_sid.cpp), [ui_tracker.cpp](../src/ui_tracker.cpp) and
-  [ui_music.h](../src/ui_music.h): the monitors' panels; [ui_c64.cpp](../src/ui_c64.cpp): the
-  listing and the cartridge; `audio_control` and `images_control2` in
-  [ui_controls.h](../src/ui_controls.h): the visualizer and the collage.
-- [model_property.cpp](../src/model_property.cpp): descriptive-field ordering and de-duplication.
-- libdesktop's [ui/selectable_text.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/ui/selectable_text.h):
-  text to read, its selection and its links; `display_state_t::_texts` holds the one selection the panel's texts
-  share, `title_link_element` in [model.cpp](../src/model.cpp) the title's addresses, and `items_view::context_menu`
-  in [view_items.cpp](../src/view_items.cpp) what a right-click on them offers.
-- libdesktop's [ui/elements.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/ui/elements.h)
-  and [flex.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/ui/flex.cpp): the element
-  tree the panel is built from and its responsive layout; [ui_controls.h](../src/ui_controls.h): the
-  panel's own elements, and `draw_stack_panel` in [ui_elements.h](../src/ui_elements.h): the common
-  panel's background for an element that draws its own.
-- [model_document.h](../src/model_document.h): a file's head decoded as text or kept as a dump, its
-  rows, selection and copy; [ui_document.h](../src/ui_document.h): drawing it and selecting with the
-  mouse, and adapting formatted documents to libdesktop's views and common document panel;
-  `display_state_t::load_selected_item_data` in [model.cpp](../src/model.cpp) reads and
-  decodes it off the UI thread.
+- [model.h](../src/model.h) and [model_selection.c](../src/model_selection.c): the forms' rows -
+  `df_view_state_create_selection_controls`, `df_view_state_populate_single_media_controls`,
+  `df_view_state_populate_single_file_controls`, `df_view_state_populate_comparison_controls` and
+  `df_view_state_populate_multi_selection_controls` - and `df_view_state_create_selection_description`.
+- [view_items.h](../src/view_items.h) and [view_items.c](../src/view_items.c): `df_classify_media_presentation`
+  and `df_view_items_paint_collage`; the panel, the description and the Metadata panel in
+  `sync_selection_properties`, `sync_description`, `sync_verbose_rows` and `copy_verbose_metadata`; what stands
+  above the panel in `sync_media_pane` and `sync_viewer_state`.
+- [view_media.h](../src/view_media.h) and [view_media.c](../src/view_media.c): Fullscreen's picture mode and stack -
+  `sync_media_view`, `paint_monitor_canvas`, `DF_MEDIA_STACK_MAX_WIDTH` and `DF_STACK_DESCRIPTION_MAX_HEIGHT`.
+- [model_property.h](../src/model_property.h): `df_descriptive_fields`, `df_windows_differences` and
+  `df_format_date`.
+- [model_display.h](../src/model_display.h): the display a selection is shown as, and `DF_DISPLAY_MAX_SURFACES`.
+- [files.h](../src/files.h): `df_file_type_is_media` and `df_can_compare_file_types`.
+- [av_format.h](../src/av_format.h): `df_av_colour_text` and `df_av_scan_text`; [app_text.h](../src/app_text.h):
+  `df_format_audio_stream_name`; [metadata.c](../src/metadata.c): XMP in an EXIF XMLPacket.
+- The monitors: [ui_sid.h](../src/ui_sid.h) `df_sid_fit_monitor`, [ui_tracker.h](../src/ui_tracker.h)
+  `df_tracker_fit_grid`, [ui_music.h](../src/ui_music.h) `df_music_visualizer_band_height` and
+  `df_monitor_draw_panel`, and [ui_c64.h](../src/ui_c64.h) `df_c64_disk_paint`, `df_c64_cartridge_paint` and
+  `df_c64_cartridge_title`.
+- [ui_elements.h](../src/ui_elements.h): `df_layout_collage`.
+- libdesktop's [ui.md](../../libdesktop/docs/ui.md); its [plain.c](../../libdesktop/src/ui/controls/plain.c)
+  (`label_input`): text to read; [list.c](../../libdesktop/src/ui/controls/list.c): the inline properties; and
+  [layout.c](../../libdesktop/src/ui/core/layout.c): how `UI_SCROLL_FIT` gives the media its share.

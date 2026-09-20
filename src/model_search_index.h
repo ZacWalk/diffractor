@@ -12,341 +12,441 @@
 // the same steps the matcher applies to one item, so an answer from here is the answer a scan of every item
 // gives. index_state builds and publishes it and scans the folders that changed since it was read.
 
-#pragma once
+#ifndef DF_MODEL_SEARCH_INDEX_H
+#define DF_MODEL_SEARCH_INDEX_H
 
+#include "df_base.h"
 #include "model_items.h"
 #include "model_postings.h"
 #include "model_search.h"
 
-namespace df
+#ifdef __cplusplus
+extern "C"
 {
-	// A set of search index documents, one bit per document.
-	class doc_set
-	{
-		std::vector<uint64_t> _words;
-		uint32_t _size = 0;
+#endif
 
-	public:
-		doc_set() noexcept = default;
+struct df_location_cache;
+struct df_faces_overview;
 
-		explicit doc_set(const uint32_t size, const bool fill = false) :
-			_words((static_cast<size_t>(size) + 63) / 64, fill ? ~uint64_t{0} : uint64_t{0}), _size(size)
-		{
-			if (fill) clear_tail();
-		}
+enum
+{
+	DF_SEARCH_INDEX_FORMAT_SIG_CAP = 256
+};
 
-		uint32_t size() const { return _size; }
+/* ---- Document bitset ----------------------------------------------------------------------------------------- */
 
-		void set(const uint32_t doc) { _words[doc >> 6] |= uint64_t{1} << (doc & 63); }
+/* A set of search index documents, one bit per document. Single-owner unless copied. */
+typedef struct df_doc_set
+{
+	df_array words; /* uint64_t */
+	uint32_t size;
+} df_doc_set;
 
-		void reset(const uint32_t doc) { _words[doc >> 6] &= ~(uint64_t{1} << (doc & 63)); }
+/* Initializes an empty doc_set (allocates nothing). Writes self. */
+void df_doc_set_init(df_doc_set* self);
 
-		bool test(const uint32_t doc) const { return (_words[doc >> 6] >> (doc & 63) & 1) != 0; }
+/* Allocates words for size documents, all zeroed unless fill is true. Writes self. */
+dd_status df_doc_set_create(df_doc_set* self, uint32_t size, bool fill);
 
-		void set_range(uint32_t first, uint32_t count);
-		void reset_range(uint32_t first, uint32_t count);
-		void intersect(const doc_set& other);
-		void unite(const doc_set& other);
-		void invert();
-		bool any() const;
-		uint64_t count() const;
-		// The documents in both, counted without building the intersection.
-		uint64_t count_and(const doc_set& other) const;
+/* Frees self's words and resets it to empty. Writes self. */
+void df_doc_set_free(df_doc_set* self);
 
-		template <typename Fn> void for_each(Fn&& fn, uint32_t limit = UINT32_MAX) const
-		{
-			if (limit == 0) return;
-			for (size_t w = 0; w < _words.size(); ++w)
-			{
-				auto bits = _words[w];
+/* Makes dst a copy of src (dst must be initialized). Returns DD_NO_MEMORY on failure, leaving dst unchanged. */
+dd_status df_doc_set_copy(df_doc_set* dst, const df_doc_set* src);
 
-				while (bits != 0)
-				{
-					fn(static_cast<uint32_t>(w * 64 + std::countr_zero(bits)));
-					if (--limit == 0) return;
-					bits &= bits - 1;
-				}
-			}
-		}
-
-		size_t byte_size() const { return _words.capacity() * sizeof(uint64_t); }
-
-	private:
-		void clear_tail()
-		{
-			if (const auto bits = _size % 64; bits != 0) _words.back() &= (uint64_t{1} << bits) - 1;
-		}
-	};
-
-	// Each value's documents, ascending, held contiguously.
-	class value_docs
-	{
-		std::vector<uint32_t> _offsets;
-		std::vector<uint32_t> _docs;
-
-	public:
-		value_docs() noexcept = default;
-
-		value_docs(std::vector<uint32_t> offsets, std::vector<uint32_t> docs) noexcept :
-			_offsets(std::move(offsets)), _docs(std::move(docs))
-		{
-		}
-
-		std::span<const uint32_t> docs(const uint32_t value) const
-		{
-			return {_docs.data() + _offsets[value], _docs.data() + _offsets[value + 1]};
-		}
-
-		void add_to(doc_set& set, const uint32_t value) const
-		{
-			for (const auto doc : docs(value)) set.set(doc);
-		}
-
-		size_t byte_size() const { return (_offsets.capacity() + _docs.capacity()) * sizeof(uint32_t); }
-	};
-
-	// Collects (value, document) pairs in document order and lays them out as value_docs, each value's
-	// documents ascending and each document once.
-	class value_docs_builder
-	{
-		std::vector<std::pair<uint32_t, uint32_t>> _pairs;
-
-	public:
-		void add(const uint32_t value, const uint32_t doc) { _pairs.emplace_back(value, doc); }
-
-		value_docs freeze(uint32_t value_count);
-	};
-
-	class search_index final
-	{
-	public:
-		using folder_list = std::vector<std::pair<core::folder_path, index_folder_item_ptr>>;
-
-		struct folder_entry
-		{
-			core::folder_path path;
-			// Holds the node alive, so every document's record stays valid as long as the snapshot is.
-			index_folder_item_ptr node;
-			// The node's search revision when it was read: what it held then holds while this does.
-			uint64_t revision = 0;
-			uint32_t first_doc = 0;
-			uint32_t doc_count = 0;
-		};
-
-		// Reads every collection folder in `folders`. Answers null when `abandon` turns true part way, so a
-		// build that indexing has overtaken stops rather than competing with it.
-		static std::shared_ptr<const search_index> build(const folder_list& folders, const location_cache& locations,
-		                                                 uint64_t generation, const std::function<bool()>& abandon);
-
-		// What free-text terms compare formatted numbers in - the decimal separator and the translated words
-		// some formats use - and the time zone date keys are converted in. A snapshot read in another
-		// answers those terms by asking each document.
-		static std::string current_format_signature();
-
-		uint32_t doc_count() const { return static_cast<uint32_t>(_files.size()); }
-
-		uint64_t generation() const { return _generation; }
-		uint64_t location_version() const { return _location_version; }
-
-		size_t byte_size() const { return _bytes; }
-
-		const std::string& format_signature() const { return _format_signature; }
-
-		std::span<const folder_entry> folders() const { return _folders; }
-
-		// Every document but sidecars, which a search lists only beside a related item.
-		const doc_set& listed_docs() const { return _listed_docs; }
-
-		std::optional<uint32_t> folder_of(const index_folder_item* node) const;
-		std::optional<uint32_t> find_folder(core::folder_path path) const;
-		// The document holding this file, when its folder is one the snapshot read.
-		std::optional<uint32_t> find_doc(uint32_t folder, core::cached name) const;
-
-		uint32_t doc_folder(const uint32_t doc) const { return _doc_folder[doc]; }
-
-		const index_file_item& file(const uint32_t doc) const { return *_files[doc]; }
-
-		const prop::item_metadata* metadata(const uint32_t doc) const { return _metadata[doc].get(); }
-
-		core::file_path path(const uint32_t doc) const
-		{
-			return _folders[_doc_folder[doc]].path.combine_file(_files[doc]->name);
-		}
-
-		// A term answered from the value tables rather than by asking each document. Date terms are
-		// answered so only while `dates_current`: on the day the snapshot was read, in its time zone.
-		bool is_indexed_term(const search_term& term, bool formats_current, bool dates_current) const;
-
-		// One term's documents, as search_matcher::match_term answers each. Documents outside `within`
-		// are only answered when the term is indexed; otherwise they are left out.
-		doc_set evaluate_term(const search_matcher& matcher, const search_term& term, const doc_set& within,
-		                      bool formats_current, bool dates_current, const core::cancel_token& token) const;
-
-		// The day the snapshot was read on.
-		uint32_t date_day() const { return _date_day; }
-
-	private:
-		void add_people(doc_set& result, const search_matcher& matcher, const search_term& term,
-		                const core::cancel_token& token) const;
-		doc_set evaluate_text(const search_matcher& matcher, const search_term& term,
-		                      const core::cancel_token& token) const;
-		doc_set evaluate_tag(const search_term& term) const;
-		doc_set evaluate_folder(const search_term& term) const;
-		doc_set evaluate_each(const search_matcher& matcher, const search_term& term, const doc_set& within,
-		                      const core::cancel_token& token) const;
-
-		std::vector<folder_entry> _folders;
-		core::hash_map<const index_folder_item*, uint32_t> _folder_by_node;
-		core::hash_map<core::folder_path, uint32_t, core::ihash, core::ieq> _folder_by_path;
-		std::vector<const index_file_item*> _files;
-		std::vector<uint32_t> _doc_folder;
-		// Read once, as the folder's revision was read; while the revision holds, so does every pointer.
-		std::vector<prop::item_metadata_ptr> _metadata;
-		doc_set _listed_docs;
-
-		// The distinct names and text fields a free-text term searches inside, with a trigram index over
-		// them so a term is checked against the few values that could contain it.
-		std::vector<core::cached> _text_values;
-		value_docs _text_docs;
-		trigram_index _text_trigrams;
-
-		// The sizes and numbers a free-text term matches whole, as displayed, keyed by search_fold_key.
-		core::hash_map<std::string, uint32_t> _formatted_ids;
-		value_docs _formatted_docs;
-		std::string _format_signature;
-
-		// The entries of tags and artists a free-text term matches one of, keyed by search_fold_key.
-		core::hash_map<std::string, uint32_t> _split_ids;
-		value_docs _split_docs;
-
-		// docs/faces.md#8-searching: the names of the people documents name, which a free-text term finds by the start
-		// of any of their words, so it asks each distinct name once.
-		std::vector<std::string> _person_names;
-		value_docs _person_docs;
-
-		// Tags as a tag: term compares them, trimmed, keyed by search_fold_key.
-		core::hash_map<std::string, uint32_t> _tag_ids;
-		value_docs _tag_docs;
-
-		// Documents grouped by the value of a property its value terms read nothing else of an item for,
-		// so a term is asked of one document holding each value and that answer stands for the rest.
-		struct property_groups
-		{
-			value_docs docs;
-			std::vector<uint32_t> representatives;
-		};
-
-		property_groups _ratings;
-		property_groups _labels;
-
-		// Each document's original, created and modified date keys, three to a document, as the day each
-		// falls on: an index into _date_values, which holds one date of that day. A date term compares
-		// only the day, so each day is asked once rather than each document converting its stamps.
-		std::vector<uint32_t> _date_keys;
-		std::vector<core::date_t> _date_values;
-		// Which keys date_term_keys_of chooses, and what is a valid date, depend on the day it is.
-		uint32_t _date_day = 0;
-
-		const property_groups* groups_of(const search_term& term) const;
-		doc_set evaluate_groups(const property_groups& groups, const search_matcher& matcher,
-		                        const search_term& term) const;
-		doc_set evaluate_dates(const search_matcher& matcher, const search_term& term) const;
-
-		uint64_t _generation = 0;
-		uint64_t _location_version = 0;
-		size_t _bytes = 0;
-	};
-
-	// Which of a snapshot's folders still hold exactly what it read, against one listing of the index.
-	class search_index_view
-	{
-		std::vector<uint8_t> _clean;
-		doc_set _clean_docs;
-		uint64_t _clean_doc_count = 0;
-		uint64_t _collection_doc_count = 0;
-		// Positions, in the folder list the view was taken from, of the collection folders the snapshot
-		// does not answer for: changed since it was read, or never read by it.
-		std::vector<uint32_t> _unclean_folders;
-
-	public:
-		search_index_view(const search_index& index, const search_index::folder_list& folders);
-
-		bool is_clean(const search_index& index, const index_folder_item* node) const;
-
-		bool is_clean_entry(const uint32_t folder) const { return _clean[folder] != 0; }
-
-		const std::vector<uint32_t>& unclean_folders() const { return _unclean_folders; }
-
-		const doc_set& clean_docs() const { return _clean_docs; }
-
-		uint64_t clean_doc_count() const { return _clean_doc_count; }
-
-		// Every document the collection holds now, answered by the snapshot or not.
-		uint64_t collection_doc_count() const { return _collection_doc_count; }
-
-		// Read by the snapshot but changed since, plus held now but never read by it.
-		uint64_t stale_doc_count(const search_index& index) const
-		{
-			return index.doc_count() - _clean_doc_count + (_collection_doc_count - _clean_doc_count);
-		}
-
-		// Most of the collection is as the snapshot read it. Past that, scanning the changed folders on top
-		// would cost more than the scan the snapshot exists to replace.
-		bool is_useful() const { return _clean_doc_count * 2 >= _collection_doc_count; }
-	};
-
-	// Answers searches against one snapshot and one view of it. A term repeated across the searches one
-	// evaluator is asked - a sidebar's rows, a keystroke's predictions - is answered once.
-	class search_index_evaluator
-	{
-		std::shared_ptr<const search_index> _index;
-		search_index_view _view;
-		bool _formats_current = false;
-		bool _dates_current = false;
-		// Documents in clean folders that are not sidecars: every search starts from these.
-		doc_set _base;
-
-		struct cached_leaf
-		{
-			search_term term;
-			uint32_t required_presence = 0;
-			bool can_match_folder = false;
-			doc_set docs;
-		};
-
-		std::vector<cached_leaf> _leaves;
-		std::shared_ptr<const faces::overview> _leaf_people;
-
-		// The documents through each presence prefilter asked of this evaluator. Most of the searches one
-		// evaluator is asked share a requirement - every tag row requires tags - and reading each
-		// document's presence is the one step whose cost grows with the collection.
-		struct cached_eligible
-		{
-			uint32_t required_presence = 0;
-			bool can_match_folder = false;
-			doc_set docs;
-		};
-
-		std::vector<cached_eligible> _eligible;
-
-	public:
-		search_index_evaluator(std::shared_ptr<const search_index> index, const search_index::folder_list& folders);
-
-		const search_index& index() const { return *_index; }
-
-		const search_index_view& view() const { return _view; }
-
-		// Answers only while its view is useful.
-		bool is_useful() const { return _view.is_useful(); }
-
-		// The snapshot documents a related-free, selector-free search matches: in a clean folder, not a
-		// sidecar, through the presence prefilter, and matched by its terms combined as the matcher
-		// combines them.
-		doc_set evaluate(const search_matcher& matcher, const core::cancel_token& token);
-
-	private:
-		doc_set eligible_docs(const search_matcher& matcher);
-		doc_set leaf_docs(const search_matcher& matcher, const search_term& term, const doc_set& within,
-		                  bool within_is_eligible, const core::cancel_token& token);
-	};
+static inline uint32_t df_doc_set_size(const df_doc_set* self)
+{
+	return self->size;
 }
+
+static inline void df_doc_set_set(df_doc_set* self, uint32_t doc)
+{
+	uint64_t* w = (uint64_t*)self->words.p;
+	w[doc >> 6] |= UINT64_C(1) << (doc & 63u);
+}
+
+static inline void df_doc_set_reset(df_doc_set* self, uint32_t doc)
+{
+	uint64_t* w = (uint64_t*)self->words.p;
+	w[doc >> 6] &= ~(UINT64_C(1) << (doc & 63u));
+}
+
+static inline bool df_doc_set_test(const df_doc_set* self, uint32_t doc)
+{
+	const uint64_t* w = (const uint64_t*)self->words.p;
+	return ((w[doc >> 6] >> (doc & 63u)) & 1u) != 0;
+}
+
+/* Sets [first, first + count) in self. Writes self. */
+void df_doc_set_set_range(df_doc_set* self, uint32_t first, uint32_t count);
+
+/* Resets [first, first + count) in self. Writes self. */
+void df_doc_set_reset_range(df_doc_set* self, uint32_t first, uint32_t count);
+
+/* Intersects self with other in place (self->size must equal other->size). Reads other, writes self. */
+void df_doc_set_intersect(df_doc_set* self, const df_doc_set* other);
+
+/* Unites self with other in place (self->size must equal other->size). Reads other, writes self. */
+void df_doc_set_unite(df_doc_set* self, const df_doc_set* other);
+
+/* Inverts all bits in [0, size). Writes self. */
+void df_doc_set_invert(df_doc_set* self);
+
+/* Whether any bit is set. Reads self. */
+bool df_doc_set_any(const df_doc_set* self);
+
+/* Population count of set bits. Reads self. */
+uint64_t df_doc_set_count(const df_doc_set* self);
+
+/* The documents in both self and other, counted without building the intersection. Reads self and other. */
+uint64_t df_doc_set_count_and(const df_doc_set* self, const df_doc_set* other);
+
+typedef void df_doc_set_fn(void* ctx, uint32_t doc);
+
+/* Invokes fn(ctx, doc) for each set bit in ascending order, up to limit calls (UINT32_MAX for all). Reads self. */
+void df_doc_set_for_each(const df_doc_set* self, df_doc_set_fn* fn, void* ctx, uint32_t limit);
+
+/* Capacity in bytes held by self's word buffer. Reads self. */
+size_t df_doc_set_byte_size(const df_doc_set* self);
+
+/* ---- Value-to-document postings ------------------------------------------------------------------------------ */
+
+/* Each value's documents, ascending, held contiguously. */
+typedef struct df_value_docs
+{
+	df_array offsets; /* uint32_t: value_count + 1 */
+	df_array docs;    /* uint32_t */
+} df_value_docs;
+
+void df_value_docs_init(df_value_docs* self);
+void df_value_docs_free(df_value_docs* self);
+
+/* View over value's sorted document ids. Valid while self is alive. */
+dd_view_u32 df_value_docs_docs(const df_value_docs* self, uint32_t value);
+
+/* Sets all documents for value in set. Reads self, writes set. */
+void df_value_docs_add_to(const df_value_docs* self, df_doc_set* set, uint32_t value);
+
+/* Allocated byte size of self's arrays. Reads self. */
+size_t df_value_docs_byte_size(const df_value_docs* self);
+
+typedef struct df_value_doc_pair
+{
+	uint32_t value;
+	uint32_t doc;
+} df_value_doc_pair;
+
+/* Collects (value, document) pairs in document order and lays them out as df_value_docs, each value's
+   documents ascending and each document once. */
+typedef struct df_value_docs_builder
+{
+	df_array pairs; /* df_value_doc_pair */
+} df_value_docs_builder;
+
+void df_value_docs_builder_init(df_value_docs_builder* self);
+void df_value_docs_builder_free(df_value_docs_builder* self);
+dd_status df_value_docs_builder_add(df_value_docs_builder* self, uint32_t value, uint32_t doc);
+dd_status df_value_docs_builder_freeze(df_value_docs_builder* self, uint32_t value_count, df_value_docs* out);
+
+/* ---- Collision-safe folded-key map --------------------------------------------------------------------------- */
+
+typedef struct df_search_key_entry
+{
+	dd_view_u8 key; /* bytes in key_arena */
+	uint32_t id;
+	uint32_t next; /* index in entries, or UINT32_MAX */
+} df_search_key_entry;
+
+typedef struct df_search_key_map
+{
+	df_hash buckets;  /* df_hash_bytes(key) -> head index in entries */
+	df_array entries; /* df_search_key_entry */
+} df_search_key_map;
+
+/* ---- Search index snapshot ----------------------------------------------------------------------------------- */
+
+typedef struct df_search_index_folder_item
+{
+	dd_string path;              /* interned */
+	const df_index_folder* node; /* retained by caller */
+} df_search_index_folder_item;
+
+typedef struct df_search_index_folder_list
+{
+	const df_search_index_folder_item* p;
+	size_t len;
+} df_search_index_folder_list;
+
+typedef struct df_search_index_folder_entry
+{
+	dd_string path;              /* interned */
+	const df_index_folder* node; /* retained by the snapshot */
+	uint64_t revision;
+	uint32_t first_doc;
+	uint32_t doc_count;
+} df_search_index_folder_entry;
+
+typedef struct df_search_index_folder_entry_view
+{
+	const df_search_index_folder_entry* p;
+	size_t len;
+} df_search_index_folder_entry_view;
+
+typedef struct df_search_index_property_groups
+{
+	df_value_docs docs;
+	df_array representatives; /* uint32_t */
+} df_search_index_property_groups;
+
+/* Immutable snapshot of the collection. Built on DF_QUEUE_INDEX_SEARCH_SINGLE with no index lock held,
+   published and retained under summary_rw, then evaluated without it. */
+typedef struct df_search_index
+{
+	df_shared shared; /* kind DF_SHARED_SEARCH_INDEX */
+
+	df_array folders;       /* df_search_index_folder_entry */
+	df_hash folder_by_node; /* (uintptr_t)node -> folder index */
+	df_hash folder_by_path; /* df_hash_string_nocase(path) -> folder index */
+	df_array files;         /* const df_index_file* into retained folder blocks */
+	df_array doc_folder;    /* uint32_t */
+	df_doc_set listed_docs;
+
+	dd_arena key_arena;
+
+	df_array text_values; /* dd_string (interned) */
+	df_value_docs text_docs;
+	df_trigram_index text_trigrams;
+
+	df_search_key_map formatted_ids;
+	df_value_docs formatted_docs;
+	char format_signature[DF_SEARCH_INDEX_FORMAT_SIG_CAP];
+	size_t format_signature_len;
+
+	df_search_key_map split_ids;
+	df_value_docs split_docs;
+
+	df_array person_names; /* dd_string in key_arena */
+	df_value_docs person_docs;
+
+	df_search_key_map tag_ids;
+	df_value_docs tag_docs;
+
+	df_search_index_property_groups ratings;
+	df_search_index_property_groups labels;
+
+	df_array date_keys;   /* uint32_t, 3 per document (original, created, modified) */
+	df_array date_values; /* int64_t wall-clock instant */
+	uint32_t date_day;
+
+	uint64_t generation;
+	uint64_t location_version;
+	size_t bytes;
+} df_search_index;
+
+typedef bool df_search_index_abandon_fn(void* ctx);
+
+/* Retains/releases an immutable search_index snapshot. Any thread. */
+const df_search_index* df_search_index_retain(const df_search_index* index);
+void df_search_index_release(const df_search_index* index);
+
+/* Reads every collection folder in folders and builds an immutable snapshot in *out (refs 1).
+   If abandon(abandon_ctx) returns true, stops early and sets *out = NULL with DD_OK.
+   Runs on DF_QUEUE_INDEX_SEARCH_SINGLE with no index lock held. */
+dd_status df_search_index_build(df_search_index_folder_list folders, struct df_location_cache* locations,
+                                uint64_t generation, df_search_index_abandon_fn* abandon, void* abandon_ctx,
+                                const df_search_index** out);
+
+/* Writes the current locale/format/timezone signature into out and returns a view of it. Any thread. */
+dd_string df_search_index_current_format_signature(dd_slice_u8 out);
+
+static inline uint32_t df_search_index_doc_count(const df_search_index* self)
+{
+	return (uint32_t)self->files.count;
+}
+
+static inline uint64_t df_search_index_generation(const df_search_index* self)
+{
+	return self->generation;
+}
+
+static inline uint64_t df_search_index_location_version(const df_search_index* self)
+{
+	return self->location_version;
+}
+
+static inline size_t df_search_index_byte_size(const df_search_index* self)
+{
+	return self->bytes;
+}
+
+static inline dd_string df_search_index_format_signature(const df_search_index* self)
+{
+	return dd_string_make((const uint8_t*)self->format_signature, self->format_signature_len);
+}
+
+static inline df_search_index_folder_entry_view df_search_index_folders(const df_search_index* self)
+{
+	df_search_index_folder_entry_view v = {(const df_search_index_folder_entry*)self->folders.p, self->folders.count};
+	return v;
+}
+
+static inline const df_doc_set* df_search_index_listed_docs(const df_search_index* self)
+{
+	return &self->listed_docs;
+}
+
+static inline uint32_t df_search_index_date_day(const df_search_index* self)
+{
+	return self->date_day;
+}
+
+bool df_search_index_folder_of(const df_search_index* self, const df_index_folder* node, uint32_t* out_folder);
+bool df_search_index_find_folder(const df_search_index* self, dd_string path, uint32_t* out_folder);
+bool df_search_index_find_doc(const df_search_index* self, uint32_t folder, dd_string name, uint32_t* out_doc);
+
+static inline uint32_t df_search_index_doc_folder(const df_search_index* self, uint32_t doc)
+{
+	return ((const uint32_t*)self->doc_folder.p)[doc];
+}
+
+static inline const df_index_file* df_search_index_file(const df_search_index* self, uint32_t doc)
+{
+	return ((const df_index_file* const*)self->files.p)[doc];
+}
+
+static inline const df_item_metadata* df_search_index_metadata(const df_search_index* self, uint32_t doc)
+{
+	const df_index_file* f = df_search_index_file(self, doc);
+	return f->has_metadata ? &f->metadata : NULL;
+}
+
+/* Writes doc's full path into out and returns a view of it. Reads self. */
+dd_string df_search_index_path(const df_search_index* self, uint32_t doc, dd_slice_u8 out);
+
+/* Whether term is answered from the snapshot's value tables rather than per-document matching. Reads self and term. */
+bool df_search_index_is_indexed_term(const df_search_index* self, const df_search_term* term, bool formats_current,
+                                     bool dates_current);
+
+/* Evaluates one term into *out_docs (initialized by caller; created/filled by this call). Any thread. */
+dd_status df_search_index_evaluate_term(const df_search_index* self, df_search_matcher* matcher,
+                                        const df_search_term* term, const df_doc_set* within, bool formats_current,
+                                        bool dates_current, const df_cancel* cancel, uint32_t cancel_gen,
+                                        df_doc_set* out_docs);
+
+/* ---- Search index view --------------------------------------------------------------------------------------- */
+
+/* Which of a snapshot's folders still hold exactly what it read, against one listing of the index. */
+typedef struct df_search_index_view
+{
+	df_array clean; /* uint8_t */
+	df_doc_set clean_docs;
+	uint64_t clean_doc_count;
+	uint64_t collection_doc_count;
+	df_array unclean_folders; /* uint32_t: positions in folders */
+	df_array live_nodes;      /* const df_index_folder*: retained per index folder */
+} df_search_index_view;
+
+dd_status df_search_index_view_init(df_search_index_view* self, const df_search_index* index,
+                                    df_search_index_folder_list folders);
+void df_search_index_view_free(df_search_index_view* self);
+
+bool df_search_index_view_is_clean(const df_search_index_view* self, const df_search_index* index,
+                                   const df_index_folder* node);
+
+static inline bool df_search_index_view_is_clean_entry(const df_search_index_view* self, uint32_t folder)
+{
+	return ((const uint8_t*)self->clean.p)[folder] != 0;
+}
+
+static inline dd_view_u32 df_search_index_view_unclean_folders(const df_search_index_view* self)
+{
+	dd_view_u32 v = {(const uint32_t*)self->unclean_folders.p, self->unclean_folders.count};
+	return v;
+}
+
+static inline const df_doc_set* df_search_index_view_clean_docs(const df_search_index_view* self)
+{
+	return &self->clean_docs;
+}
+
+static inline uint64_t df_search_index_view_clean_doc_count(const df_search_index_view* self)
+{
+	return self->clean_doc_count;
+}
+
+static inline uint64_t df_search_index_view_collection_doc_count(const df_search_index_view* self)
+{
+	return self->collection_doc_count;
+}
+
+static inline uint64_t df_search_index_view_stale_doc_count(const df_search_index_view* self,
+                                                            const df_search_index* index)
+{
+	return (uint64_t)df_search_index_doc_count(index) - self->clean_doc_count +
+	       (self->collection_doc_count - self->clean_doc_count);
+}
+
+static inline bool df_search_index_view_is_useful(const df_search_index_view* self)
+{
+	return self->clean_doc_count * 2 >= self->collection_doc_count;
+}
+
+/* ---- Search index evaluator ---------------------------------------------------------------------------------- */
+
+typedef struct df_search_index_cached_leaf
+{
+	df_search_term term;
+	df_search_presence_mask required_presence;
+	bool can_match_folder;
+	df_doc_set docs;
+} df_search_index_cached_leaf;
+
+typedef struct df_search_index_cached_eligible
+{
+	df_search_presence_mask required_presence;
+	bool can_match_folder;
+	df_doc_set docs;
+} df_search_index_cached_eligible;
+
+/* Answers searches against one snapshot and one view of it, caching repeated terms and presence filters. */
+typedef struct df_search_index_evaluator
+{
+	const df_search_index* index; /* retained */
+	df_search_index_view view;
+	bool formats_current;
+	bool dates_current;
+	df_doc_set base;
+	df_array leaves;                             /* df_search_index_cached_leaf */
+	const struct df_faces_overview* leaf_people; /* retained */
+	df_array eligible;                           /* df_search_index_cached_eligible */
+} df_search_index_evaluator;
+
+dd_status df_search_index_evaluator_init(df_search_index_evaluator* self, const df_search_index* index,
+                                         df_search_index_folder_list folders);
+void df_search_index_evaluator_free(df_search_index_evaluator* self);
+
+static inline const df_search_index* df_search_index_evaluator_index(const df_search_index_evaluator* self)
+{
+	return self->index;
+}
+
+static inline const df_search_index_view* df_search_index_evaluator_view(const df_search_index_evaluator* self)
+{
+	return &self->view;
+}
+
+static inline bool df_search_index_evaluator_is_useful(const df_search_index_evaluator* self)
+{
+	return df_search_index_view_is_useful(&self->view);
+}
+
+/* Evaluates matcher's search against the snapshot into *out_docs (initialized by caller). Single-threaded per
+   evaluator instance. */
+dd_status df_search_index_evaluator_evaluate(df_search_index_evaluator* self, df_search_matcher* matcher,
+                                             const df_cancel* cancel, uint32_t cancel_gen, df_doc_set* out_docs);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

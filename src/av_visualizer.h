@@ -1,56 +1,80 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Adapts libdesktop's ui::audio_spectrum to Diffractor's audio_buffer stream.
+// Purpose: Audio spectrum data and its FFT/bar computation for the audio visualiser.
+// Drawing is handled by libdesktop's UI_CHART spectrum style or a UI canvas.
 
-#pragma once
+#ifndef DF_AV_VISUALIZER_H
+#define DF_AV_VISUALIZER_H
 
-#include "libdesktop/ui/audio_spectrum.h"
+#include "df_base.h"
 
-constexpr uint32_t FFT_BUFFER_SIZE_LOG = ui::audio_spectrum::fft_size_log;
-constexpr uint32_t FFT_BUFFER_SIZE = ui::audio_spectrum::fft_size;
-
-class av_visualizer
+#ifdef __cplusplus
+extern "C"
 {
-	ui::audio_spectrum _spectrum;
+#endif
 
-public:
-	static constexpr int bar_count = ui::audio_spectrum::bar_count;
-	using frame = ui::audio_spectrum::frame;
-
-	av_visualizer() = default;
-
-	void update(audio_buffer& buffer_in)
-	{
-		const auto* const data = std::bit_cast<const int16_t*>(buffer_in.data + buffer_in.start_pos);
-		const auto used = _spectrum.update(data, buffer_in.used_bytes() / 4,
-		                                   static_cast<int>(buffer_in.format.sample_rate), buffer_in.time);
-		buffer_in.remove(static_cast<uint32_t>(used * 4));
-	}
-
-	size_t update(const int16_t* stereo, const size_t frames, const int sample_rate, const double time)
-	{
-		return _spectrum.update(stereo, frames, sample_rate, time);
-	}
-
-	static constexpr uint32_t min_sample_bytes() { return ui::audio_spectrum::min_sample_bytes; }
-
-	bool step(const double time) { return _spectrum.step(time); }
-	void clear() { _spectrum.clear(); }
-
-	void render(const render::vertices_ptr& verts, const recti rect, const pointi offset, const float alpha,
-	            const double /*time*/) const
-	{
-		_spectrum.render(verts, rect, offset, alpha);
-	}
-
-	static const std::array<int, bar_count + 1>& frequency_scale() { return ui::audio_spectrum::frequency_scale(); }
-	static std::atomic<int>& frequency_scale_init_count() { return ui::audio_spectrum::frequency_scale_init_count(); }
-
-	void test_push_frame(const frame& f) { _spectrum.test_push_frame(f); }
-	frame test_current_frame() const { return _spectrum.test_current_frame(); }
+enum
+{
+	DF_AV_FFT_BUFFER_SIZE_LOG = 10,
+	DF_AV_FFT_BUFFER_SIZE = 1024,
+	DF_AV_VISUALIZER_BAR_COUNT = 32,
+	DF_AV_VISUALIZER_QUEUE_CAP = 64,
+	DF_AV_VISUALIZER_MIN_SAMPLE_BYTES = DF_AV_FFT_BUFFER_SIZE * 4
 };
+
+/* One spectrum snapshot at a presentation time: stereo bar levels in [0, 1000]. */
+typedef struct df_av_visualizer_frame
+{
+	double time;
+	int32_t data[2][DF_AV_VISUALIZER_BAR_COUNT];
+} df_av_visualizer_frame;
+
+/* Spectrum analyser state. Zero-initialized or initialized with df_av_visualizer_init.
+   Not thread-safe; call from the owning player/UI context. */
+typedef struct df_av_visualizer
+{
+	df_av_visualizer_frame queue[DF_AV_VISUALIZER_QUEUE_CAP];
+	size_t head;
+	size_t count;
+	df_av_visualizer_frame current;
+	double last_step_time;
+	bool has_stepped;
+} df_av_visualizer;
+
+/* Resets the visualizer state to empty. */
+void df_av_visualizer_init(df_av_visualizer* self);
+
+/* Clears all queued frames and resets the current bars to zero. */
+void df_av_visualizer_clear(df_av_visualizer* self);
+
+/* Analyses interleaved 16-bit stereo PCM samples (2 samples per frame) at sample_rate and queues spectrum frames
+   timestamped from time. Returns the number of stereo sample frames consumed. */
+size_t df_av_visualizer_update(df_av_visualizer* self, dd_view_i16 stereo, int32_t sample_rate, double time);
+
+/* Advances the smoothed bar levels toward the queued frames up to time.
+   Returns true if the current frame is non-zero or updated. */
+bool df_av_visualizer_step(df_av_visualizer* self, double time);
+
+/* Returns the immutable logarithmic frequency bin edge table of length DF_AV_VISUALIZER_BAR_COUNT + 1.
+   Initialized once on first call, thread-safe. */
+const int32_t* df_av_visualizer_frequency_scale(void);
+
+/* Returns how many times the frequency scale table has been initialized (at most 1). */
+uint32_t df_av_visualizer_frequency_scale_init_count(void);
+
+/* Pushes a synthetic frame into the queue for testing. */
+void df_av_visualizer_test_push_frame(df_av_visualizer* self, const df_av_visualizer_frame* frame);
+
+/* Returns the current smoothed frame. */
+df_av_visualizer_frame df_av_visualizer_test_current_frame(const df_av_visualizer* self);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

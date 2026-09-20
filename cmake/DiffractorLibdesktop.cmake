@@ -14,7 +14,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dependencies.cmake")
 
 # RapidJSON comes with libdesktop, which pins its archive. Trees configured while a copy of it was
 # vendored here still name that copy, which is gone.
-if (FETCHCONTENT_SOURCE_DIR_RAPIDJSON STREQUAL "${CMAKE_SOURCE_DIR}/third-party/rapidjson")
+if (FETCHCONTENT_SOURCE_DIR_RAPIDJSON STREQUAL "${PROJECT_SOURCE_DIR}/third-party/rapidjson")
     unset(FETCHCONTENT_SOURCE_DIR_RAPIDJSON CACHE)
 endif ()
 

@@ -86,7 +86,7 @@ CONSOLE_OUTPUT_INTERVAL = 10000
 # Each language's index in this list is its STABLE bit position in a place record's
 # language bitmap (the langmask column). For every place we emit one localized name per
 # set bit, ordered by bit index, immediately after the default name column. The C++ loader
-# (src/model_locations.cpp, location_language_codes) mirrors this list exactly and MUST stay
+# (src/model_locations.c, location_language_codes) mirrors this list exactly and MUST stay
 # in sync. NEVER reorder or remove entries - bit positions are baked into location-places.txt.
 # Codes are geonames isolanguage values (ISO-639-1) and match Diffractor's .po language codes
 # for the shipped UI languages. Room is left for future UI languages (32-bit budget).
@@ -125,7 +125,7 @@ LANG_ISO3 = {
 #
 # The flags column is fixed width and is written immediately BEFORE the name column,
 # because the name column is followed by a variable-length run of localized names. The
-# C++ loader (src/model_locations.cpp, Cols::flags) mirrors this layout.
+# C loader (src/model_locations.c, DF_COL_FLAGS) mirrors this layout.
 #
 #   bits 0-1  qualification level: the smallest name form that uniquely identifies the
 #             place to a user. 0 = name, 1 = name + country, 2 = name + region + country.

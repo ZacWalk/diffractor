@@ -34,16 +34,18 @@ player and editing tools for folders as they are, without indexing.
 git clone https://github.com/ZacWalk/diffractor.git
 ```
 
-The build uses CMake and requires Visual Studio with the C++ workload, Ninja, Python 3 and PowerShell 7. CMake
+The build uses CMake and requires Visual Studio with the C/C++ workload, Ninja, Python 3 and PowerShell 7. CMake
 fetches the dependencies at the versions `cmake/dd-dependencies.json` pins, upstream [FFmpeg](https://github.com/FFmpeg/FFmpeg)
 among them.
 `dd.ps1` (Windows PowerShell 5.1 and 7+) and `./dd` (Linux/macOS POSIX `sh`) find the toolchain, configure with the
-presets in `CMakePresets.json`, build with Ninja in `build/<preset>` and, on Windows, put the binary in `exe/`.
+presets in `CMakePresets.json`, build with Ninja in `build/<preset>` and, on Windows, put the binaries in `exe/`
+(`diffractor64.exe` and the unpackaged test program `diffractor64-tests.exe`).
 
 ```powershell
 .\dd.ps1 debug                                           # Debug x64: exe\diffractor64-d.exe
 .\dd.ps1 release                                         # Release x64: exe\diffractor64.exe
 .\dd.ps1 test                                            # both builds; includes the MCP session test
+.\dd.ps1 asan                                           # isolated Debug ASan CTest, including the unit suite
 .\dd.ps1 test-release -L unit                            # the full unit suite and translation validator
 .\dd.ps1 run                                             # build Release and launch it
 .\dd.ps1 help                                            # list all build and packaging commands
@@ -51,7 +53,7 @@ python tools/dd.py build --config Release --arch x86     # the 32-bit desktop bi
 python tools/dd.py build --winstore                      # the Store binary
 .\dd.ps1 linux                                           # build the Linux binary in WSL and run it
 .\dd.ps1 deb                                             # package the Linux Release as a .deb, in WSL
-.\dd.ps1 vs                                              # debug the Debug build in Visual Studio
+.\dd.ps1 vs                                              # open the folder in Visual Studio
 ```
 
 Diffractor's own commands - packaging and releasing (`desktop`, `store`, `deploy`, `publish`), the Linux build,
@@ -61,8 +63,19 @@ the x64 ones are dd's, packaging's included. Release packaging also requires NSI
 code-signing certificate, and fetches the 7-Zip it packs with.
 
 [docs/testing.md](docs/testing.md) explains the test presets, including why the default Debug gate omits the slow unit suite;
-[docs/design.md](docs/design.md) documents product behavior; [docs/implementation.md](docs/implementation.md) the
+[docs/product.md](docs/product.md) documents product behavior; [docs/design.md](docs/design.md) the
 architecture, linking the subject documents; and [AGENTS.md](AGENTS.md) contributor routing and repository rules.
+
+The sanitizer preset writes its intermediates to `build/asan`; its full unit suite can take
+longer than ordinary Debug and has a two-hour timeout. Windows names its
+binary `exe/diffractor64-asan-d.exe` so it can find the fixtures beside `exe/`
+without overwriting the regular Debug program. `./dd asan` uses `build/linux-asan`
+or `build/macos-asan`. GCC additionally enables UBSan: fatal in Diffractor's own code,
+and reporting without stopping in the libraries it builds, whose fetched code can
+reach undefined behaviour on corrupt input. macOS Clang uses ASan alone. Separately
+configured external projects (including FFmpeg) are not instrumented by the CMake target
+flags, though under the sanitizers FFmpeg's configure links the sanitizer runtime so its
+probes of the instrumented libraries link; system libraries are not instrumented.
 
 ### The installer
 
@@ -94,7 +107,7 @@ fonts or Pillow.
 
 | Switch | Effect |
 |--------|--------|
-| `<file or folder>` | Opens it; a folder ending in `**` opens with its subfolders. A file goes to the running window unless [Options](docs/design.md#options) turns that off |
+| `<file or folder>` | Opens it; a folder ending in `**` opens with its subfolders. A file goes to the running window unless [Options](docs/product.md#options) turns that off |
 | `-new-window` | Opens a window of its own rather than reusing the running one |
 | `-no-gpu` | Draws with the software renderer |
 | `-no-indexing` | Leaves the collection unindexed |
@@ -102,7 +115,7 @@ fonts or Pillow.
 | `-collection:<folder>` | Makes one folder the whole collection; without `-profile`, its settings are kept in `<folder>-profile` |
 | `-mcp`, `-mcp-ui:`, `-mcp-allow:` | Serves Diffractor's tools to an AI agent on stdin and stdout: see [docs/mcp.md](docs/mcp.md) |
 | `-tool:<name> name=value ...` | Calls one of those tools once and prints its answer: see [docs/mcp.md](docs/mcp.md#10-a-single-call-from-the-command-line) |
-| `/test[:<filter>]`, `-test-temp:<folder>` | Runs the test suite, or the tests the filter names: see [docs/testing.md](docs/testing.md) |
+| `/test[:<filter>]`, `-test-temp:<folder>` | Runs the test suite in `diffractor64-tests` (`diffractor-tests` on Linux), or the cases the filter names: see [docs/testing.md](docs/testing.md) |
 | `-validate-po` | Checks the translations under `exe/languages` |
 
 Paths are full paths; quote a switch or a `name=value` pair whose path has a space. A Movie project is a

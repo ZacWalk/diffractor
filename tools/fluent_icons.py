@@ -7,7 +7,7 @@
 #
 # Segoe MDL2 Assets cannot ship off Windows -- it is a Windows system font and its licence does not
 # permit redistribution -- so the icon set becomes a bundled one, the same on every platform. See
-# docs/linux.md and docs/design.md.
+# docs/linux.md and docs/product.md.
 #
 # The mapping below is the reviewable artifact: it says which Fluent icon means what, in names. The
 # code points are generated, because they are assigned sequentially by the font build and change

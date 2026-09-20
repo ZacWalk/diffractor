@@ -4,7 +4,7 @@
 #
 # Purpose: Compare the two FFmpeg configurations against each other. FFmpeg is configured twice and
 # nothing keeps the two answers in step: Windows compiles from config-x64.h, kept in
-# cmake/vendored/ffmpeg-windows because configure needs a shell, while Linux runs FFmpeg's own
+# libfiles' cmake/media/ffmpeg-windows because configure needs a shell, while Linux runs FFmpeg's own
 # configure. A format can therefore be supported on one platform and silently absent on the other,
 # and no build failure, test or diff reveals it.
 #
@@ -38,7 +38,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # decoder, demuxer, encoder and muxer, which is what this comparison is for -- is in the second.
 # Windows' headers, one per architecture plus a shared component list, are checked in; Linux generates
 # both into the build's staging directory.
-WINDOWS_DIR = REPO_ROOT / "cmake" / "vendored" / "ffmpeg-windows"
+LIBFILES_DIR = REPO_ROOT.parent / "libfiles"
+LINUX_CACHE = linux_build_dir() / "CMakeCache.txt"
+if LINUX_CACHE.is_file():
+    for line in LINUX_CACHE.read_text(encoding="utf-8").splitlines():
+        if line.startswith("libfiles_SOURCE_DIR:STATIC="):
+            LIBFILES_DIR = Path(line.split("=", 1)[1])
+            break
+WINDOWS_DIR = LIBFILES_DIR / "cmake" / "media" / "ffmpeg-windows"
 WINDOWS_HEADERS = ("config-x64.h", "config_components.h")
 
 LINUX_DIR = linux_build_dir() / "third-party" / "ffmpeg" / "src"
@@ -53,7 +60,7 @@ DEFINE = re.compile(r"^#define\s+(CONFIG_[A-Z0-9_]+)\s+(\S+)")
 # encoder, does not: the two encoders, libaom, and the parts of libavcodec an encoder is made of (the
 # audio frame queue and LPC the AAC encoder selects, and the encoder machinery and its frame threading
 # that any encoder brings). docs/movie.md owns why, and docs/third-party.md the configure line, in
-# cmake/vendored/FFmpeg.cmake.
+# libfiles' cmake/media/FFmpeg.cmake.
 MOVIE_WRITER = frozenset({
     "CONFIG_AAC_ENCODER",
     "CONFIG_AUDIO_FRAME_QUEUE",

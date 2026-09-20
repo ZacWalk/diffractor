@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -6,261 +6,120 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: Audio output interface and buffer management. Defines audio format structures,
-// sample buffering, and abstract audio device interface for playback.
+// sample buffering, and audio device format conversion over libdesktop's platform/audio.h.
 
-#pragma once
+#ifndef DF_AV_SOUND_H
+#define DF_AV_SOUND_H
+
+#include "df_base.h"
+#include "libdesktop/platform/audio.h"
 #include "model_property.h"
-#include "libdesktop/render.h"
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
 
 struct AVChannelLayout;
-using channel_layout_ptr = std::shared_ptr<AVChannelLayout>;
 
-channel_layout_ptr av_get_def_channel_layout(int num_channels);
-// An endpoint's layout: channels per frame, placed by its speaker mask where the two agree.
-channel_layout_ptr av_get_channel_layout(uint64_t mask, int channels);
+/* Refcounted wrapper around FFmpeg's AVChannelLayout so audio format records can be copied by value
+   without exposing FFmpeg's layout header. */
+typedef struct df_channel_layout df_channel_layout;
 
-struct audio_info_t
+const df_channel_layout* df_channel_layout_retain(const df_channel_layout* layout);
+void df_channel_layout_release(const df_channel_layout* layout);
+
+/* Returns the underlying FFmpeg AVChannelLayout* (valid while layout is retained), or NULL. */
+const struct AVChannelLayout* df_channel_layout_handle(const df_channel_layout* layout);
+
+/* Default channel layout for num_channels. Caller holds 1 reference; release with df_channel_layout_release. */
+const df_channel_layout* df_av_get_def_channel_layout(int32_t num_channels);
+
+/* An endpoint's layout: channels per frame, placed by its speaker mask where the two agree.
+   Caller holds 1 reference; release with df_channel_layout_release. */
+const df_channel_layout* df_av_get_channel_layout(uint64_t mask, int32_t channels);
+
+/* Audio stream / endpoint format. channel_layout is retained when non-NULL. */
+typedef struct df_audio_info
 {
-	uint32_t sample_rate = 0;
-	prop::audio_sample_t sample_fmt = prop::audio_sample_t::none;
-	channel_layout_ptr channel_layout;
+	uint32_t sample_rate;
+	df_audio_sample_t sample_fmt;
+	const df_channel_layout* channel_layout;
+} df_audio_info;
 
-	friend bool operator==(const audio_info_t& lhs, const audio_info_t& rhs);
+void df_audio_info_init(df_audio_info* info);
+void df_audio_info_free(df_audio_info* info);
+df_audio_info df_audio_info_copy(const df_audio_info* src);
+bool df_audio_info_eq(const df_audio_info* lhs, const df_audio_info* rhs);
+uint32_t df_audio_info_bytes_per_second(const df_audio_info* info);
+uint32_t df_audio_info_channel_count(const df_audio_info* info);
+uint32_t df_audio_info_bytes_per_sample(const df_audio_info* info);
 
-	friend bool operator!=(const audio_info_t& lhs, const audio_info_t& rhs) { return !(lhs == rhs); }
+/* An endpoint's mix format as the buffers and the mixer take it. Caller must free with df_audio_info_free. */
+df_audio_info df_av_audio_info(pf_audio_format format);
 
-	uint32_t bytes_per_second() const;
-	uint32_t channel_count() const;
-	uint32_t bytes_per_sample() const;
+enum
+{
+	DF_AUDIO_BUFFER_ALIGNMENT = 16,
+	DF_AUDIO_BUFFER_PADDING = 64
 };
 
-// An endpoint's mix format as the buffers and the mixer take it.
-audio_info_t av_audio_info(const platform::audio_output_format& format);
-
-class audio_buffer final : core::no_copy
+/* Ring-like linear PCM buffer used between the resampler and pf_audio_output. Single-owner; not thread-safe. */
+typedef struct df_audio_buffer
 {
-	int gen = -1;
+	int32_t gen;
+	uint8_t* raw_data;
+	size_t raw_size;
+	const dd_allocator* alloc;
+	uint8_t* data;
+	uint32_t size;
+	uint32_t start_pos;
+	uint32_t end_pos;
+	double time;
+	df_audio_info format;
+} df_audio_buffer;
 
-	uint8_t* data = nullptr;
-	uint32_t size = 0;
-	uint32_t start_pos = 0;
-	uint32_t end_pos = 0;
+/* Initializes an empty buffer (zeroed, gen = -1). */
+void df_audio_buffer_init_empty(df_audio_buffer* self);
 
-	double time = 0.0;
-	static constexpr uint32_t data_alignment = 16u;
-	static constexpr uint32_t data_padding = 64u;
+/* Allocates or resizes the buffer for format_in (4 seconds of audio). Refused, holds nothing and plays silence. */
+void df_audio_buffer_init(df_audio_buffer* self, const df_audio_info* format_in);
 
-	audio_info_t format;
+/* Releases the buffer's memory and format. */
+void df_audio_buffer_free(df_audio_buffer* self);
 
-public:
-	void init(const audio_info_t& format_in)
-	{
-		format = format_in;
-		const auto wanted = 4 * format.bytes_per_second();
+bool df_audio_buffer_is_empty(const df_audio_buffer* self);
+bool df_audio_buffer_should_fill(const df_audio_buffer* self);
+uint32_t df_audio_buffer_used_bytes(const df_audio_buffer* self);
+dd_view_u8 df_audio_buffer_cdata(const df_audio_buffer* self);
 
-		// A failed realloc answers null and leaves the old block where it was. Assigning the result
-		// unexamined leaked that block and kept a size describing memory that was not there, which
-		// the next append then wrote into. Refused, the buffer holds nothing and plays silence.
-		auto* const resized = static_cast<uint8_t*>(core::aligned_realloc(
-			data, static_cast<size_t>(wanted) + static_cast<size_t>(data_padding), data_alignment));
+/* Hands the endpoint as many of the samples as it has room for; what it takes leaves the buffer. */
+void df_audio_buffer_write_to(df_audio_buffer* self, pf_audio_output* device);
 
-		if (resized)
-		{
-			data = resized;
-			size = wanted;
-		}
-		else
-		{
-			size = 0;
-		}
+uint32_t df_audio_buffer_avail_bytes(const df_audio_buffer* self);
+uint32_t df_audio_buffer_bytes_per_sample(const df_audio_buffer* self);
+uint32_t df_audio_buffer_bytes_per_second(const df_audio_buffer* self);
+int32_t df_audio_buffer_generation(const df_audio_buffer* self);
 
-		start_pos = 0;
-		end_pos = 0;
-	}
+void df_audio_buffer_clear(df_audio_buffer* self);
+void df_audio_buffer_remove(df_audio_buffer* self, uint32_t bytes_to_remove);
+void df_audio_buffer_append(df_audio_buffer* self, dd_view_u8 data_in, double time_in, int32_t generation_in);
+void df_audio_buffer_append_blank_second(df_audio_buffer* self);
 
-	~audio_buffer() { core::aligned_free(data); }
+/* Linearly ramps the last seconds of buffered audio down to silence so a clip that ends on a non-zero
+   sample does not produce an audible click when the following silence (or stop) begins. */
+void df_audio_buffer_apply_fade_out(df_audio_buffer* self, double seconds);
 
-	bool is_empty() const { return start_pos == end_pos; }
+/* The same ramp at the head of the buffer: a device started on a non-zero sample steps the output away
+   from silence, which the speaker reproduces as a pop. */
+void df_audio_buffer_apply_fade_in(df_audio_buffer* self, double seconds);
 
-	bool should_fill() const { return used_bytes() <= format.bytes_per_second(); }
+double df_audio_buffer_end_time(const df_audio_buffer* self);
+double df_audio_buffer_start_time(const df_audio_buffer* self);
+double df_audio_buffer_seconds(const df_audio_buffer* self);
 
-	uint32_t used_bytes() const { return end_pos - start_pos; }
+#ifdef __cplusplus
+}
+#endif
 
-	core::cspan cdata() const { return {data ? data + start_pos : nullptr, used_bytes()}; }
-
-	// Hands the endpoint as many of the samples as it has room for; what it takes leaves the buffer.
-	void write_to(platform::audio_output& device) { remove(static_cast<uint32_t>(device.write(cdata()))); }
-
-	uint32_t avail_bytes() const { return size - end_pos; }
-
-	uint32_t bytes_per_sample() const { return format.bytes_per_sample(); }
-
-	uint32_t bytes_per_second() const { return format.bytes_per_second(); }
-
-	int generation() const { return gen; }
-
-	void clear()
-	{
-		start_pos = 0;
-		end_pos = 0;
-		time = 0.0;
-		if (data) memset(data, 0, size);
-	}
-
-	void remove(const uint32_t bytes_to_remove)
-	{
-		core::assert_true(bytes_to_remove <= used_bytes());
-		start_pos += bytes_to_remove;
-		const auto bps = format.bytes_per_second();
-		if (bps > 0) time += bytes_to_remove / static_cast<double>(bps);
-
-		if (start_pos == end_pos)
-		{
-			start_pos = 0;
-			end_pos = 0;
-		}
-	}
-
-	void append(const uint8_t* data_in, const uint32_t bytes_in, const double time_in, const int generation_in)
-	{
-		if (generation_in != gen)
-		{
-			if (bytes_in <= size)
-			{
-				if (bytes_in > 0) std::memcpy(data, data_in, bytes_in);
-				start_pos = 0;
-				end_pos = bytes_in;
-				time = time_in;
-				gen = generation_in;
-			}
-		}
-		else
-		{
-			const auto original_used_bytes = used_bytes();
-
-			if (bytes_in > avail_bytes() && start_pos > 0)
-			{
-				if (original_used_bytes > 0) std::memmove(data, data + start_pos, original_used_bytes);
-				start_pos = 0;
-				end_pos = original_used_bytes;
-			}
-
-			if (bytes_in <= avail_bytes())
-			{
-				if (bytes_in > 0) std::memcpy(data + end_pos, data_in, bytes_in);
-				end_pos += bytes_in;
-
-				const auto bps = format.bytes_per_second();
-				time = bps > 0 ? time_in - original_used_bytes / static_cast<double>(bps) : time_in;
-			}
-		}
-	}
-
-	void append_blank_second()
-	{
-		const auto blank_bytes = format.bytes_per_second();
-
-		if (blank_bytes > avail_bytes() && start_pos > 0)
-		{
-			const auto bytes = used_bytes();
-			if (bytes > 0) std::memmove(data, data + start_pos, bytes);
-			start_pos = 0;
-			end_pos = bytes;
-		}
-
-		if (blank_bytes <= avail_bytes())
-		{
-			memset(data + end_pos, 0, blank_bytes);
-			end_pos += blank_bytes;
-		}
-	}
-
-	// Linearly ramps the last `seconds` of buffered audio down to silence so a clip
-	// that ends on a non-zero sample does not produce an audible click when the
-	// following silence (or stop) begins.
-	void apply_fade_out(const double seconds)
-	{
-		const auto frames = ramp_frames(seconds);
-
-		if (frames > 0)
-		{
-			apply_ramp(data + end_pos - frames * frame_bytes(), frames, 1.0f, 0.0f);
-		}
-	}
-
-	// The same ramp at the head of the buffer: a device started on a non-zero sample
-	// steps the output away from silence, which the speaker reproduces as a pop.
-	void apply_fade_in(const double seconds)
-	{
-		const auto frames = ramp_frames(seconds);
-
-		if (frames > 0)
-		{
-			apply_ramp(data + start_pos, frames, 0.0f, 1.0f);
-		}
-	}
-
-	double end_time() const
-	{
-		const auto bps = format.bytes_per_second();
-		return bps > 0 ? time + used_bytes() / static_cast<double>(bps) : time;
-	}
-
-	double start_time() const { return time; }
-
-	double seconds() const
-	{
-		const auto bps = format.bytes_per_second();
-		return bps > 0 ? static_cast<double>(used_bytes()) / bps : 0.0;
-	}
-
-private:
-	uint32_t frame_bytes() const { return format.channel_count() * format.bytes_per_sample(); }
-
-	// Whole frames a `seconds` ramp covers, limited to what is buffered.
-	uint32_t ramp_frames(const double seconds) const
-	{
-		const auto bps = format.bytes_per_second();
-		const auto fb = frame_bytes();
-
-		if (bps == 0 || fb == 0 || seconds <= 0.0 || is_empty())
-		{
-			return 0;
-		}
-
-		return std::min(used_bytes(), static_cast<uint32_t>(seconds * bps)) / fb;
-	}
-
-	void apply_ramp(uint8_t* p, const uint32_t frames, const float from, const float to)
-	{
-		const auto channels = format.channel_count();
-		const auto fb = frame_bytes();
-		const auto step = (to - from) / static_cast<float>(frames);
-
-		for (uint32_t f = 0; f < frames; ++f)
-		{
-			const auto gain = from + step * static_cast<float>(f + 1);
-
-			for (uint32_t ch = 0; ch < channels; ++ch)
-			{
-				switch (format.sample_fmt)
-				{
-				case prop::audio_sample_t::signed_float: reinterpret_cast<float*>(p)[ch] *= gain; break;
-				case prop::audio_sample_t::signed_16bit:
-					reinterpret_cast<int16_t*>(p)[ch] = static_cast<int16_t>(reinterpret_cast<int16_t*>(p)[ch] * gain);
-					break;
-				case prop::audio_sample_t::signed_32bit:
-					reinterpret_cast<int32_t*>(p)[ch] = static_cast<int32_t>(reinterpret_cast<int32_t*>(p)[ch] * gain);
-					break;
-				default: break;
-				}
-			}
-
-			p += fb;
-		}
-	}
-
-	friend class av_visualizer;
-	friend class audio_resampler;
-	friend struct audio_ramp_probe;
-};
+#endif

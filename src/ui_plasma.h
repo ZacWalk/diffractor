@@ -9,188 +9,97 @@
 // application mark, fading between colour and the sidebar tone as background work starts or stops,
 // and drifting slowly once faded.
 
-#pragma once
+#ifndef DF_UI_PLASMA_H
+#define DF_UI_PLASMA_H
 
-#include "libdesktop/ui.h"
+#include "df_base.h"
+#include "libdesktop/draw/list.h"
+#include "libdesktop/draw/textures.h"
 
-struct plasma
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C"
 {
-	uint32_t _palette[256];
-	std::unique_ptr<uint8_t, core::free_delete> _pixels = nullptr;
+#endif
 
-	double _fade = 0.0;
-	int _stride = 0;
-	bool _show_color = false;
-	bool _hover = false;
-	int _cosinus[256];
-
-	// Animation phase in seconds. Per-instance so a second plasma cannot advance this one's frame,
-	// and continuous so the frame rate sets smoothness rather than speed.
-	double _phase = 0.0;
-	double _last_step_time = 0.0;
-
-	constexpr static int fade_max = 40;
-	constexpr static int _width = 96;
-	constexpr static int _height = 96;
-
-	// The field is redrawn at this rate and no faster. Both phase terms below are truncated to an
-	// integer cosine index, so a frame that does not advance that index regenerates an identical
-	// image - which is what made a display-rate plasma cost full-rate repaints for nothing.
-	constexpr static int frames_per_second = 20;
-
-	// The faster t3/t4 term still advances one cosine index per frame, so the field changes every
-	// frame at 20 fps, while the t1/t2 sweep behind it moves at half that for a gentler drift.
-	// phase_period is the interval over which both terms wrap the 256-entry table together
-	// (256 / t1_per_second), which keeps the pattern seamless across the fmod.
-	constexpr static double fade_seconds = 8.0;
-	constexpr static double t1_per_second = frames_per_second / 2.0;
-	constexpr static double t3_per_second = frames_per_second;
-	constexpr static double phase_period = 256.0 / t1_per_second;
-	constexpr static double max_step_seconds = 0.25;
-
-	// Faded, the field keeps drifting at this fraction of its busy speed, and is redrawn only when that
-	// moves the faster term a cosine index: two or three times a second, on ticks that come anyway.
-	constexpr static double idle_speed = 1.0 / 8.0;
-
-	plasma()
-	{
-		for (auto i = 0; i < 256; ++i)
-		{
-			_cosinus[i] = static_cast<int>(127.0 * cos(i * M_PI / 64.0) + 128.0);
-		}
-
-		_stride = calc_stride(_width, 32);
-		_pixels = core::unique_alloc<uint8_t>(_height * _stride);
-
-		init_plasma();
-		step_plasma();
-	}
-
-	~plasma() { _pixels.reset(); }
-
-	void step_plasma()
-	{
-		const auto phase_to_u8 = [](const double v)
-		{
-			return static_cast<uint8_t>(static_cast<int32_t>(v) & 0xff);
-		};
-
-		uint8_t t1 = phase_to_u8(_phase * t1_per_second);
-		uint8_t t2 = phase_to_u8(-_phase * t1_per_second);
-		const uint8_t t3_start = phase_to_u8(_phase * t3_per_second);
-		const uint8_t t4_start = phase_to_u8(-_phase * t3_per_second);
-
-		for (auto y = 0; y < _height; ++y)
-		{
-			uint8_t t3 = t3_start;
-			uint8_t t4 = t4_start;
-
-			const auto t = _cosinus[t1] + _cosinus[t2];
-			auto d = std::bit_cast<uint32_t*>(_pixels.get() + y * _stride);
-
-			for (auto x = 0; x < _width; ++x)
-			{
-				*d++ = _palette[(t + _cosinus[t3++] + _cosinus[t4]) >> 2 & 0x000000ff];
-				t4 += 2;
-			}
-
-			t1 += 2;
-			t2 += 1;
-		}
-	}
-
-	void init_plasma()
-	{
-		const auto fc = fade_max - _fade;
-
-		// Optimize using XMScalarSinCosEst?
-
-		// Palette entries are stored blue first because they upload as pixel_format::bgrx8, which
-		// maps to DXGI_FORMAT_B8G8R8X8. Tone the faded colour to be blue like the app.
-		const auto fb = _fade * 0x24;
-		const auto fg = _fade * 0x22;
-		const auto fr = _fade * 0x20;
-		constexpr auto cd = static_cast<double>(fade_max) * 3 * 0x24;
-
-		for (int i = 0; i < 256; ++i)
-		{
-			const auto b = _cosinus[i];
-			const auto g = _cosinus[(i + 32) & 0x0ff];
-			const auto r = _cosinus[(i + 64) & 0x0ff];
-
-			const auto c = b + g + r;
-			const auto bb = core::round(b * fc / fade_max + c * fb / cd);
-			const auto gg = core::round(g * fc / fade_max + c * fg / cd);
-			const auto rr = core::round(r * fc / fade_max + c * fr / cd);
-
-			_palette[i] = core::average(ui::style::colors.sidebar_background, core::rgb(bb, gg, rr));
-		}
-	}
-
-	// time_now is monotonic seconds. Elapsed time, not call count, drives the animation, so a dropped
-	// frame costs smoothness rather than speed. Busy shows the colour; faded, the field drifts only where
-	// drift is wanted. Returns whether the field changed, which is the caller's cue to invalidate: a call
-	// too soon, or an idle one that moves no cosine index, changes nothing.
-	bool step(const double time_now, const bool busy, const bool drift)
-	{
-		constexpr auto step_interval = 1.0 / frames_per_second;
-
-		if (_last_step_time > 0.0 && (time_now - _last_step_time) < step_interval)
-		{
-			return false;
-		}
-
-		const auto elapsed = _last_step_time > 0.0 ? std::clamp(time_now - _last_step_time, 0.0, max_step_seconds)
-		                                           : 0.0;
-		_last_step_time = time_now;
-
-		const auto was_active = is_active();
-		_show_color = busy || _hover;
-
-		const auto fade_delta = elapsed * (fade_max / fade_seconds);
-		const auto fade = std::clamp(_show_color ? _fade - fade_delta : _fade + fade_delta, 0.0,
-		                             static_cast<double>(fade_max));
-
-		if (fade != _fade)
-		{
-			_fade = fade;
-			init_plasma();
-		}
-
-		if (!was_active && !is_active())
-		{
-			if (!drift) return false;
-			const auto index = [this]
-			{
-				return static_cast<int32_t>(_phase * t3_per_second);
-			};
-			const auto before = index();
-			_phase = fmod(_phase + elapsed * idle_speed, phase_period);
-			if (index() == before) return false;
-		}
-		else
-		{
-			_phase = fmod(_phase + elapsed, phase_period);
-		}
-
-		step_plasma();
-		return true;
-	}
-
-	void render(const render::texture_ptr& tex, [[maybe_unused]] const sizei dims) const
-	{
-		core::assert_true(dims.cx <= _width);
-		core::assert_true(dims.cy <= _height);
-
-		tex->update({_height, _width}, core::pixel_format::bgrx8, core::orientation::top_left, _pixels.get(), _stride,
-		            _height * _stride);
-	}
-
-	bool is_active() const { return _show_color || _fade < fade_max; }
-
-	static int calc_stride(const int width, const int bpp) noexcept
-	{
-		const int bpp_width = width * bpp;
-		return ((bpp_width + (bpp_width % 8 ? 8 : 0)) / 8 + 3) & ~3;
-	}
+enum
+{
+	DF_PLASMA_FADE_MAX = 40,
+	DF_PLASMA_WIDTH = 96,
+	DF_PLASMA_HEIGHT = 96,
+	/* The field is redrawn at this rate and no faster. Both phase terms below are truncated to an
+	   integer cosine index, so a frame that does not advance that index regenerates an identical
+	   image - which is what made a display-rate plasma cost full-rate repaints for nothing. */
+	DF_PLASMA_FPS = 20,
+	DF_PLASMA_STRIDE = DF_PLASMA_WIDTH * 4
 };
+
+static const double DF_PLASMA_FADE_SECONDS = 8.0;
+static const double DF_PLASMA_T1_PER_SECOND = (double)DF_PLASMA_FPS / 2.0;
+static const double DF_PLASMA_T3_PER_SECOND = (double)DF_PLASMA_FPS;
+static const double DF_PLASMA_PHASE_PERIOD = 256.0 / ((double)DF_PLASMA_FPS / 2.0);
+static const double DF_PLASMA_MAX_STEP_SECONDS = 0.25;
+/* Faded, the field keeps drifting at this fraction of its busy speed, and is redrawn only when that
+   moves the faster term a cosine index: two or three times a second, on ticks that come anyway. */
+static const double DF_PLASMA_IDLE_SPEED = 1.0 / 8.0;
+
+typedef struct df_plasma
+{
+	uint32_t palette[256];
+	uint8_t pixels[DF_PLASMA_HEIGHT * DF_PLASMA_STRIDE];
+	uint32_t sidebar_background_bgrx;
+	double fade;
+	bool show_color;
+	bool hover;
+	int32_t cosinus[256];
+	/* Animation phase in seconds. Per-instance so a second plasma cannot advance this one's frame,
+	   and continuous so the frame rate sets smoothness rather than speed. */
+	double phase;
+	double last_step_time;
+} df_plasma;
+
+/* Converts a packed 0xAABBGGRR ui_color (red in the low byte) to BGRX8 (blue in the low byte). */
+static inline uint32_t df_plasma_bgrx_from_ui_color(uint32_t aabbggrr)
+{
+	const uint32_t r = aabbggrr & 0xFFu;
+	const uint32_t g = (aabbggrr >> 8) & 0xFFu;
+	const uint32_t b = (aabbggrr >> 16) & 0xFFu;
+	return b | (g << 8) | (r << 16) | UINT32_C(0xFF000000);
+}
+
+/* Initializes self with sidebar_background_bgrx (0xFFRRGGBB, blue in low byte), builds the cosine
+   table and initial palette, and renders the initial frame. */
+void df_plasma_init(df_plasma* self, uint32_t sidebar_background_bgrx);
+
+/* time_now is monotonic seconds. Elapsed time, not call count, drives the animation, so a dropped
+   frame costs smoothness rather than speed. Busy shows the colour; faded, the field drifts only where
+   drift is wanted. Returns whether the field changed, which is the caller's cue to invalidate. */
+bool df_plasma_step(df_plasma* self, double time_now, bool busy, bool drift);
+
+/* Whether the plasma is currently showing colour or still fading toward sidebar_background_bgrx. */
+static inline bool df_plasma_is_active(const df_plasma* self)
+{
+	return self->show_color || self->fade < (double)DF_PLASMA_FADE_MAX;
+}
+
+static inline void df_plasma_set_hover(df_plasma* self, bool hover)
+{
+	self->hover = hover;
+}
+
+/* Returns a read-only view of self's 96x96 BGRX8 pixels, valid as long as self is alive. */
+dd_image_view df_plasma_pixels(const df_plasma* self);
+
+/* Uploads self's pixels into tex in textures. */
+dd_status df_plasma_render_to(const df_plasma* self, draw_textures* textures, draw_texture_ref tex);
+
+/* Records a draw command for tex into dst at alpha through rec. */
+void df_plasma_draw(draw_recorder* rec, draw_texture_ref tex, ld_rect dst, float alpha);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

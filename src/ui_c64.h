@@ -7,183 +7,207 @@
 
 // Purpose: The Commodore 64 in the media pane: the listing of a disk, a tape or a program file, whose rows run
 // what they name; a cartridge, drawn as one with its title on its label; and the machine running either, with
-// the way back. The machine itself is lib64's lib64::host::session (lib64/host/session.h).
+// the way back. The machine itself is lib64's c64_session (lib64/host/session.h).
 
-#pragma once
+#ifndef DF_UI_C64_H
+#define DF_UI_C64_H
 
-#include "ui_elements.h"
-#include "model_display.h"
+#include "df_base.h"
+#include "files.h"
+#include "lib64/host/session.h"
 #include "lib64/listing.h"
+#include "libdesktop/draw/textures.h"
+#include "libdesktop/ui/controls.h"
+#include "libdesktop/ui/event.h"
 
-// The size the machine's picture is drawn at in space of avail: as large as fits, keeping its shape, and at a
-// whole multiple of its pixels when that gives up at most a fifth of the size, so they stay square and sharp.
-// whole says which, so the picture is point sampled at a whole multiple and filtered otherwise.
-sizei fit_c64_picture(sizei avail, bool& whole);
-
-// Whether a Commodore 64 file is a cartridge, which holds one thing to run and is shown as itself.
-bool is_c64_cartridge(const file_type& type);
-
-// The title a cartridge's label carries: the name its header gives it, or the file's when that is blank.
-std::string c64_cartridge_title(const lib64::media_listing& listing, std::string_view file_name);
-
-// Draws Commodore's own cartridge for the C64 and VIC-20 into r, standing as it goes into the machine and in its
-// shell's proportions, with the depth the sidebar's calendar gives its blocks: a black shell whose grip ridges cross
-// its top third and wrap down its side, a silver label carrying title in Commodore's blue beside its rainbow in the
-// recess below them, and the board's gold contacts under it. shadow keeps the soft shadow it stands in between
-// draws, made again when the cartridge changes size.
-void draw_c64_cartridge(render::draw_context& dc, recti r, std::string_view title, bool hot,
-                        render::texture_ptr& shadow);
-
-// The listing as the C64 lists a disk, in its own blue. A row naming something the machine can start is drawn
-// reversed under the pointer and runs it when clicked; a file holding just one such thing - a program file, a
-// tape of one program - has a Start button under it as well.
-class commodore_disk_control final : public view_element, public keyboard_parts_source
+#ifdef __cplusplus
+extern "C"
 {
-public:
-	commodore_disk_control(view_state& state, display_state_ptr display, const view_element_options& style_in);
+#endif
 
-	sizei measure(render::measure_context& mc, int width_limit) const override;
-	void layout(render::measure_context& mc, recti bounds_in) override;
-	void render(render::draw_context& dc, pointi element_offset) const override;
-	void hover(interaction_context& ic) override;
-	void tooltip(view_hover_element& hover, pointi loc, pointi element_offset) const override;
-	void dispatch_event(const view_element_event& event) override;
-	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
-	                                             hit_test_context& ctx) override;
-	// Each row that runs, then Start.
-	std::vector<recti> keyboard_parts() const override;
+struct df_display_state;
 
-	// What a point in the element's coordinates is on: the number of a row that runs, Start, or nothing. And
-	// where a part is, in the same coordinates. As the last layout placed them.
-	static constexpr int no_part = -1;
-	static constexpr int start_part = -2;
-	int part_at(pointi loc) const;
-	recti part_bounds(int part) const;
-	// The row Start runs; -1 when there is no Start button.
-	int start_row() const { return _start_row; }
-
-private:
-	double fit_scale(int inner_width, double scale_factor) const;
-
-	view_state& _state;
-	display_state_ptr _display;
-
-	lib64::media_listing _listing;
-	int _cols = 0;
-	int _rows = 0;
-	// Whether each row names something the machine can start.
-	std::vector<bool> _runs;
-	int _start_row = -1;
-
-	// Where the listing's characters and Start were placed, and the listing's scale.
-	recti _listing_bounds;
-	recti _start_bounds;
-	double _scale = 1.0;
-
-	// The part under the pointer, whether it is held down, and the part a press began on.
-	int _hot = no_part;
-	bool _pressed = false;
-	int _tracked = no_part;
-
-	mutable render::texture_ptr _texture;
-	// The listing again in reverse video, light blue on blue as the C64 shows a reversed character, for the
-	// row under the pointer.
-	mutable render::texture_ptr _reversed;
-	mutable sizei _tex_extent;
+enum
+{
+	DF_C64_DISK_NO_PART = -1,
+	DF_C64_DISK_START_PART = -2,
+	DF_C64_CARTRIDGE_TITLE_CAP = 128
 };
 
-// A cartridge file in the media pane: the cartridge drawn as one, in a panel of the stack, with Start under it.
-// A click on the cartridge or on Start runs it, as Start under a program's listing does.
-class c64_cartridge_control final : public view_element, public keyboard_parts_source
+/* Computes the size the C64's picture is drawn at in avail: as large as fits, keeping its aspect, and at a whole
+   multiple of its pixels when that gives up at most a fifth of the size. Writes whether a whole multiple was chosen
+   to *out_whole (may be NULL). */
+ld_size df_fit_c64_picture(ld_size avail, bool* out_whole);
+
+/* Returns true if type is a Commodore 64 cartridge (.crt). */
+bool df_is_c64_cartridge(const df_file_type* type);
+
+/* Extracts the cartridge label title into out (uppercase ASCII, falling back to file_name). Returns view of out. */
+dd_string df_c64_cartridge_title(const c64_listing* listing, dd_string file_name, dd_slice_u8 out);
+
+/* Draws Commodore's own cartridge for the C64 and VIC-20 into r. UI thread (paint). */
+void df_draw_c64_cartridge(const ui_paint_event* p, ld_rect r, dd_string title, bool hot);
+
+/* ---- Disk / Tape / PRG listing canvas ------------------------------------------------------------------------ */
+
+typedef struct df_c64_disk_state
 {
-public:
-	c64_cartridge_control(view_state& state, display_state_ptr display);
+	ui_canvas_state canvas;
+	struct df_display_state* display; /* borrowed from media view */
 
-	sizei measure(render::measure_context& mc, int width_limit) const override;
-	void layout(render::measure_context& mc, recti bounds_in) override;
-	void render(render::draw_context& dc, pointi element_offset) const override;
-	void hover(interaction_context& ic) override;
-	void tooltip(view_hover_element& hover, pointi loc, pointi element_offset) const override;
-	void dispatch_event(const view_element_event& event) override;
-	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
-	                                             hit_test_context& ctx) override;
-	// Start, which the cartridge itself does too.
-	std::vector<recti> keyboard_parts() const override;
+	const c64_listing* listing;
+	bool listing_allocated;
+	int32_t cols;
+	int32_t rows;
+	uint8_t runs[C64_LISTING_MAX_ROWS];
+	int32_t start_row;
 
-	enum class part
-	{
-		none,
-		cartridge,
-		start,
-	};
+	ld_rect bounds;
+	ld_rect listing_bounds;
+	ld_rect start_bounds;
+	double scale;
+	float layout_scale;
 
-	// As the last layout placed them, in the element's coordinates.
-	part part_at(pointi loc) const;
-	recti part_bounds(part p) const;
-	const std::string& title() const { return _title; }
-	// Whether the cartridge holds something the machine can start.
-	bool runs() const { return _row >= 0; }
+	int32_t hot;
+	int32_t tracked;
+	bool pressed;
 
-private:
-	view_state& _state;
-	display_state_ptr _display;
+	draw_textures* textures; /* optional external table; if NULL, created on demand */
+	bool owns_textures;
+	draw_texture_ref texture;
+	draw_texture_ref reversed;
+	ld_size tex_extent;
+} df_c64_disk_state;
 
-	std::string _title;
-	int _row = -1;
+/* Initializes *s for display and optional shared texture table (may be NULL). UI thread. */
+void df_c64_disk_init(df_c64_disk_state* s, struct df_display_state* display, draw_textures* textures);
 
-	recti _cartridge;
-	recti _start;
+/* Frees listing block, textures (if owned), and resets *s. UI thread. */
+void df_c64_disk_free(df_c64_disk_state* s);
 
-	part _hot = part::none;
-	bool _pressed = false;
-	part _tracked = part::none;
+/* Releases cached GPU/draw textures while keeping listing data. UI thread. */
+void df_c64_disk_free_resources(df_c64_disk_state* s);
 
-	mutable render::texture_ptr _shadow;
-};
+/* Reloads the listing from display->selected_item_data. UI thread. */
+void df_c64_disk_reload(df_c64_disk_state* s, ui_view* view);
 
-// The running machine: its picture, fitted to the pane, and under it Back, the port its joystick is in and the
-// keys it takes. The keys reach it through view_state::c64_key_down while the view has the focus.
-class c64_screen_control final : public view_element, public keyboard_parts_source
+/* Measures the listing height in pixels for width_limit and scale. UI thread. */
+int32_t df_c64_disk_measure_height(const df_c64_disk_state* s, draw_text_cache* text, float scale, int32_t width_limit);
+
+/* Paints the C64 listing and optional Start button into p. UI thread (paint). */
+void df_c64_disk_paint(df_c64_disk_state* s, const ui_paint_event* p);
+
+/* Handles UI_EV_POINTER (hover, click on runnable row or Start). UI thread. */
+uint32_t df_c64_disk_pointer(df_c64_disk_state* s, ui_view* view, const ui_input* in);
+
+/* Answers UI_Q_TOOLTIP for runnable rows and Start. UI thread. */
+uint32_t df_c64_disk_tooltip(const df_c64_disk_state* s, float scale, ld_pointf at, ui_reply* reply);
+
+/* Answers UI_Q_SNAPSHOT for runnable rows and Start. UI thread. */
+uint32_t df_c64_disk_snapshot(const df_c64_disk_state* s, ui_reply* reply);
+
+/* ---- Cartridge canvas ---------------------------------------------------------------------------------------- */
+
+typedef enum df_c64_cartridge_part
 {
-public:
-	// other_screen draws the picture alone, for what the window shows on another screen; the window's own draws its
-	// controls and tells the display where its picture is.
-	c64_screen_control(view_state& state, display_state_ptr display, bool other_screen = false);
+	DF_C64_CART_PART_NONE = 0,
+	DF_C64_CART_PART_CARTRIDGE,
+	DF_C64_CART_PART_START
+} df_c64_cartridge_part;
 
-	sizei measure(render::measure_context& mc, int width_limit) const override;
-	void layout(render::measure_context& mc, recti bounds_in) override;
-	void render(render::draw_context& dc, pointi element_offset) const override;
-	void hover(interaction_context& ic) override;
-	void dispatch_event(const view_element_event& event) override;
-	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
-	                                             hit_test_context& ctx) override;
-	// Back, then the joystick's port while the machine runs. The picture is the machine's, which has the keys.
-	std::vector<recti> keyboard_parts() const override;
+typedef struct df_c64_cartridge_state
+{
+	ui_canvas_state canvas;
+	struct df_display_state* display; /* borrowed from media view */
 
-	enum class part
-	{
-		none,
-		back,
-		port,
-	};
+	char title[DF_C64_CARTRIDGE_TITLE_CAP];
+	int32_t row;
 
-	// As the last layout placed them, in the element's coordinates.
-	part part_at(pointi loc) const;
-	recti part_bounds(part p) const;
-	recti picture_bounds() const { return _picture; }
+	ld_rect bounds;
+	ld_rect cartridge;
+	ld_rect start;
+	float layout_scale;
 
-private:
-	view_state& _state;
-	display_state_ptr _display;
-	bool _other_screen = false;
+	df_c64_cartridge_part hot;
+	df_c64_cartridge_part tracked;
+	bool pressed;
+} df_c64_cartridge_state;
 
-	recti _picture;
-	bool _whole_scale = true;
-	recti _back;
-	recti _port;
-	recti _hint;
+/* Initializes *s for display. UI thread. */
+void df_c64_cartridge_init(df_c64_cartridge_state* s, struct df_display_state* display);
 
-	part _hot = part::none;
-	bool _pressed = false;
-	part _tracked = part::none;
-};
+/* Reloads cartridge title and runnable state from display->selected_item_data. UI thread. */
+void df_c64_cartridge_reload(df_c64_cartridge_state* s, ui_view* view);
+
+/* Measures the cartridge panel height in pixels for width_limit and scale. UI thread. */
+int32_t df_c64_cartridge_measure_height(const df_c64_cartridge_state* s, draw_text_cache* text, float scale,
+                                        int32_t width_limit);
+
+/* Paints the cartridge and Start button into p. UI thread (paint). */
+void df_c64_cartridge_paint(df_c64_cartridge_state* s, const ui_paint_event* p);
+
+/* Handles UI_EV_POINTER (hover and click to start cartridge). UI thread. */
+uint32_t df_c64_cartridge_pointer(df_c64_cartridge_state* s, ui_view* view, const ui_input* in);
+
+/* Answers UI_Q_TOOLTIP for cartridge and Start. UI thread. */
+uint32_t df_c64_cartridge_tooltip(const df_c64_cartridge_state* s, float scale, ld_pointf at, ui_reply* reply);
+
+/* Answers UI_Q_SNAPSHOT for cartridge and Start. UI thread. */
+uint32_t df_c64_cartridge_snapshot(const df_c64_cartridge_state* s, ui_reply* reply);
+
+/* ---- Running C64 screen (framebuffer + controls canvas) ------------------------------------------------------ */
+
+typedef enum df_c64_screen_part
+{
+	DF_C64_SCREEN_PART_NONE = 0,
+	DF_C64_SCREEN_PART_BACK,
+	DF_C64_SCREEN_PART_PORT
+} df_c64_screen_part;
+
+typedef struct df_c64_screen_state
+{
+	ui_canvas_state controls;
+	struct df_display_state* display; /* borrowed from media view */
+	bool other_screen;
+
+	ld_rect controls_bounds;
+	ld_rect back;
+	ld_rect port;
+	ld_rect hint;
+	float layout_scale;
+
+	df_c64_screen_part hot;
+	df_c64_screen_part tracked;
+	bool pressed;
+} df_c64_screen_state;
+
+/* One per main view, with a stable address while its framebuffer borrows the pixels. */
+typedef struct df_c64_picture_state
+{
+	uint32_t pixels[C64_FRAME_WIDTH * C64_FRAME_HEIGHT];
+	uint64_t session_generation;
+	uint64_t frame_number;
+	c64_session_status status;
+} df_c64_picture_state;
+
+/* Initializes *s for display. Does not allocate. UI thread. */
+void df_c64_screen_init(df_c64_screen_state* s, struct df_display_state* display, bool other_screen);
+
+void df_c64_picture_clear(df_c64_picture_state* s, ui_view* view, uint32_t fb_id);
+/* Copies the latest published frame. Returns true if the controls' status changed. UI thread. */
+bool df_c64_picture_sync(df_c64_picture_state* s, ui_view* view, uint32_t fb_id, struct df_display_state* display);
+
+/* Paints the Back, Joystick Port, and Keys Help bar (or failure message) into p. UI thread (paint). */
+void df_c64_screen_paint_controls(df_c64_screen_state* s, const ui_paint_event* p);
+
+/* Handles UI_EV_POINTER on the controls bar. UI thread. */
+uint32_t df_c64_screen_pointer(df_c64_screen_state* s, ui_view* view, const ui_input* in);
+
+/* Answers UI_Q_SNAPSHOT for the C64 screen and controls. UI thread. */
+uint32_t df_c64_screen_snapshot(const df_c64_screen_state* s, ui_reply* reply);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

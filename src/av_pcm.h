@@ -5,34 +5,84 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Native music renderers presented to the existing player as short, seekable PCM reads.
+// Purpose: Native music renderers presented to the existing player as short, seekable PCM WAV reads.
 
-#pragma once
+#ifndef DF_AV_PCM_H
+#define DF_AV_PCM_H
 
-class av_media_info;
+#include "df_base.h"
 
-struct rendered_audio_format
+#ifdef __cplusplus
+extern "C"
 {
-	int sample_rate = 44100;
-	int channels = 1;
+#endif
+
+struct df_av_media_info;
+
+enum
+{
+	DF_RENDERED_AUDIO_PACKET_BYTES = 1024,
+	DF_RENDERED_AUDIO_WAV_HEADER_BYTES = 44,
+	DF_RENDERED_AUDIO_MAX_READ_BYTES = 8192
 };
 
-template <typename Sample> class pcm_audio_render : public core::no_copy
+typedef struct df_rendered_audio_format
 {
-public:
-	virtual ~pcm_audio_render() = default;
-	virtual bool load() = 0;
-	virtual rendered_audio_format format() const = 0;
-	virtual uint64_t sample_count() const = 0;
-	// Counts are sample frames; stereo output is interleaved.
-	virtual size_t read(uint64_t first, Sample* out, size_t count) = 0;
-	virtual core::file_path path() const = 0;
-	virtual void describe(av_media_info& info) const = 0;
-};
+	int32_t sample_rate;
+	int32_t channels;
+} df_rendered_audio_format;
 
-platform::file_ptr open_rendered_audio_stream(std::shared_ptr<pcm_audio_render<int16_t>> render);
-platform::file_ptr open_rendered_audio_stream(std::shared_ptr<pcm_audio_render<float>> render);
-bool is_rendered_audio_stream(const platform::file_ptr& file);
-void describe_rendered_audio_stream(const platform::file_ptr& file, av_media_info& info);
+typedef enum df_pcm_sample_type
+{
+	DF_PCM_SAMPLE_I16 = 0,
+	DF_PCM_SAMPLE_F32 = 1
+} df_pcm_sample_type;
 
-constexpr int rendered_audio_packet_bytes = 1024;
+/* Operations for a native music renderer (SID or tracker). Counts are sample frames; stereo output is interleaved. */
+typedef struct df_pcm_render_ops
+{
+	bool (*load)(void* ctx);
+	df_rendered_audio_format (*format)(const void* ctx);
+	uint64_t (*sample_count)(void* ctx);
+	size_t (*read)(void* ctx, uint64_t first, dd_slice_u8 out);
+	dd_string (*path)(const void* ctx);
+	void (*describe)(void* ctx, struct df_av_media_info* info);
+	void (*release)(void* ctx);
+} df_pcm_render_ops;
+
+typedef struct df_rendered_audio_stream df_rendered_audio_stream;
+
+/* Creates a WAV-framed stream over ops and ctx. Returns NULL on allocation failure or invalid arguments.
+   Caller owns the returned stream and must free it with df_rendered_audio_stream_destroy. */
+df_rendered_audio_stream* df_rendered_audio_stream_create(const df_pcm_render_ops* ops, void* ctx,
+                                                          df_pcm_sample_type sample_type);
+
+/* Destroys the stream, calling ops->release(ctx) if non-NULL. NULL is ignored. */
+void df_rendered_audio_stream_destroy(df_rendered_audio_stream* stream);
+
+/* Returns a dd_file_reader whose ctx is stream (valid until stream is destroyed). */
+dd_file_reader df_rendered_audio_stream_reader(df_rendered_audio_stream* stream);
+
+/* Total byte size of the WAV stream (44-byte header + PCM data), or 0 if loading fails. */
+uint64_t df_rendered_audio_stream_size(df_rendered_audio_stream* stream);
+
+/* Reads up to out.len bytes starting at byte offset into out. Returns bytes read. */
+size_t df_rendered_audio_stream_read_at(df_rendered_audio_stream* stream, uint64_t offset, dd_slice_u8 out);
+
+/* Returns the underlying file path from the renderer. */
+dd_string df_rendered_audio_stream_path(const df_rendered_audio_stream* stream);
+
+/* Populates info with the renderer's native metadata and codec description. */
+void df_rendered_audio_stream_describe(const df_rendered_audio_stream* stream, struct df_av_media_info* info);
+
+/* Returns true if reader_ctx is an active df_rendered_audio_stream. Thread-safe. */
+bool df_is_rendered_audio_stream(const void* reader_ctx);
+
+/* Calls describe on reader_ctx if it is an active df_rendered_audio_stream. Thread-safe. */
+void df_describe_rendered_audio_stream(const void* reader_ctx, struct df_av_media_info* info);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
