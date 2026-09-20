@@ -58,8 +58,8 @@ msgstr "Diffractor porządkuje zdjęcia, filmy i muzykę tam, gdzie już się zn
 msgid "Diagnostics information was sent to Diffractor HQ."
 msgstr "Informacje diagnostyczne zostały wysłane do Diffractor HQ."
 
-msgid "Releases - Diffractor"
-msgstr "Wydania - Diffractor"
+msgid "Release notes"
+msgstr "Informacje o wydaniu"
 
 msgid "Workflow Tags"
 msgstr "Tagi przepływu pracy"
@@ -163,8 +163,8 @@ msgstr "&Aktualizuj"
 msgid "Donate"
 msgstr "Przekaż darowiznę"
 
-msgid "Diffractor can be used for free. If you find it useful, please help the project by donating."
-msgstr "Z programu Diffractor można korzystać bezpłatnie. Jeśli uznasz to za przydatne, pomóż projektowi, przekazując darowiznę."
+msgid "Diffractor is free. Donations help fund development."
+msgstr "Diffractor jest bezpłatny. Darowizny pomagają finansować rozwój."
 
 msgid "Donate online."
 msgstr "Przekaż darowiznę online."
@@ -397,7 +397,7 @@ msgstr "Zaznacz duże elementy na żółto"
 msgid "Import"
 msgstr "Importuj"
 
-msgid "Keyboard reference"
+msgid "Keyboard shortcuts"
 msgstr "Skróty klawiaturowe"
 
 msgid "Approved"
@@ -1657,11 +1657,11 @@ msgstr "{} ma modyfikacje"
 msgid "Separate each artist with a comma ',' or slash '/'"
 msgstr "Oddziel każdego artystę przecinkiem „,” lub ukośnikiem „/”"
 
-msgid "Help or more information"
-msgstr "Pomoc lub więcej informacji"
+msgid "Help and support"
+msgstr "Pomoc i wsparcie"
 
-msgid "Send anonymous log information to Diffractor HQ."
-msgstr "Wyślij anonimowe informacje z dziennika do siedziby firmy Diffractor."
+msgid "Share diagnostic logs with Diffractor HQ."
+msgstr "Udostępnij dzienniki diagnostyczne zespołowi Diffractor."
 
 msgid "Tags can be removed by prefixing with a minus: -remove"
 msgstr "Tagi można usunąć poprzedzając je znakiem minus: -remove"
@@ -3074,11 +3074,11 @@ msgstr[0] "1 element tutaj"
 msgstr[1] "{count} elementy tutaj"
 msgstr[2] "{count} elementów tutaj"
 
-msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgstr[0] "Wczytywanie kolekcji – na razie 1 element. Foldery już się otwierają i odtwarzają; wyszukiwanie, duplikaty i mapa uzupełniają się w trakcie wczytywania."
-msgstr[1] "Wczytywanie kolekcji – na razie {count} elementy. Foldery już się otwierają i odtwarzają; wyszukiwanie, duplikaty i mapa uzupełniają się w trakcie wczytywania."
-msgstr[2] "Wczytywanie kolekcji – na razie {count} elementów. Foldery już się otwierają i odtwarzają; wyszukiwanie, duplikaty i mapa uzupełniają się w trakcie wczytywania."
+msgid "Reading your collection - 1 item so far. You can keep browsing."
+msgid_plural "Reading your collection - {count} items so far. You can keep browsing."
+msgstr[0] "Wczytywanie kolekcji – na razie 1 element. Możesz dalej przeglądać pliki."
+msgstr[1] "Wczytywanie kolekcji – na razie {count} elementy. Możesz dalej przeglądać pliki."
+msgstr[2] "Wczytywanie kolekcji – na razie {count} elementów. Możesz dalej przeglądać pliki."
 
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
@@ -4925,3 +4925,36 @@ msgstr "Nie można bezpiecznie cofnąć kopii pliku towarzyszącego. Sprawdź '{
 
 msgid "File moved. Could not remove the original sidecar '{}'."
 msgstr "Plik przeniesiono. Nie można usunąć oryginalnego pliku towarzyszącego '{}'."
+
+msgid "Search all shortcuts by action or key"
+msgstr "Szukaj skrótów według czynności lub klawisza"
+
+msgid "Search results"
+msgstr "Wyniki wyszukiwania"
+
+msgid "No matching shortcuts"
+msgstr "Brak pasujących skrótów"
+
+msgid "Copy all shortcuts"
+msgstr "Kopiuj wszystkie skróty"
+
+msgid "About"
+msgstr "O programie"
+
+msgid "Version {}  ·  Build {}"
+msgstr "Wersja {}  ·  Kompilacja {}"
+
+msgid "Diagnostics"
+msgstr "Diagnostyka"
+
+msgid "Send logs"
+msgstr "Wyślij dzienniki"
+
+msgid "Support Diffractor"
+msgstr "Wesprzyj Diffractor"
+
+msgid "{count} shortcut"
+msgid_plural "{count} shortcuts"
+msgstr[0] "{count} skrót"
+msgstr[1] "{count} skróty"
+msgstr[2] "{count} skrótów"

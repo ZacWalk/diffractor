@@ -58,8 +58,8 @@ msgstr "Diffractor は写真、動画、音楽を今ある場所のまま整理�
 msgid "Diagnostics information was sent to Diffractor HQ."
 msgstr "診断情報がDiffractor HQに送信されました。"
 
-msgid "Releases - Diffractor"
-msgstr "リリース - Diffractor"
+msgid "Release notes"
+msgstr "リリース ノート"
 
 msgid "Workflow Tags"
 msgstr "ワークフロータグ"
@@ -163,8 +163,8 @@ msgstr "更新(&U)"
 msgid "Donate"
 msgstr "寄付"
 
-msgid "Diffractor can be used for free. If you find it useful, please help the project by donating."
-msgstr "Diffractorは無料でお使いいただけます。もし便利だと感じられましたら、寄付によるプロジェクトへのご支援をお願いいたします。"
+msgid "Diffractor is free. Donations help fund development."
+msgstr "Diffractor は無料です。寄付は開発資金に充てられます。"
 
 msgid "Donate online."
 msgstr "オンラインで寄付する。"
@@ -397,8 +397,8 @@ msgstr "サイズの大きいアイテムを黄色で強調表示"
 msgid "Import"
 msgstr "インポート"
 
-msgid "Keyboard reference"
-msgstr "キーボードリファレンス"
+msgid "Keyboard shortcuts"
+msgstr "キーボード ショートカット"
 
 msgid "Approved"
 msgstr "承認"
@@ -1657,11 +1657,11 @@ msgstr "{} は変更されています"
 msgid "Separate each artist with a comma ',' or slash '/'"
 msgstr "各アーティストをコンマ「,」またはスラッシュ「/」で区切ります"
 
-msgid "Help or more information"
-msgstr "ヘルプと詳細情報"
+msgid "Help and support"
+msgstr "ヘルプとサポート"
 
-msgid "Send anonymous log information to Diffractor HQ."
-msgstr "匿名のログ情報をDiffractor HQに送信します。"
+msgid "Share diagnostic logs with Diffractor HQ."
+msgstr "診断ログを Diffractor 開発チームと共有します。"
 
 msgid "Tags can be removed by prefixing with a minus: -remove"
 msgstr "タグはマイナス記号を前に付けると削除できます: -remove"
@@ -3066,10 +3066,10 @@ msgid_plural "{count} items here"
 msgstr[0] "ここに1個のアイテム"
 msgstr[1] "ここに{count}個のアイテム"
 
-msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgstr[0] "コレクションを読み込んでいます - これまでに 1 アイテム。フォルダーはすでに開いて再生できます。検索、重複、地図は読み込みに合わせて追加されます。"
-msgstr[1] "コレクションを読み込んでいます - これまでに {count} アイテム。フォルダーはすでに開いて再生できます。検索、重複、地図は読み込みに合わせて追加されます。"
+msgid "Reading your collection - 1 item so far. You can keep browsing."
+msgid_plural "Reading your collection - {count} items so far. You can keep browsing."
+msgstr[0] "コレクションを読み込んでいます - これまでに 1 アイテム。引き続き閲覧できます。"
+msgstr[1] "コレクションを読み込んでいます - これまでに {count} アイテム。引き続き閲覧できます。"
 
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
@@ -4850,3 +4850,35 @@ msgstr "サイドカーのコピーを安全に元に戻せませんでした。
 
 msgid "File moved. Could not remove the original sidecar '{}'."
 msgstr "ファイルを移動しました。元のサイドカー '{}' を削除できませんでした。"
+
+msgid "Search all shortcuts by action or key"
+msgstr "操作またはキーですべてのショートカットを検索"
+
+msgid "Search results"
+msgstr "検索結果"
+
+msgid "No matching shortcuts"
+msgstr "一致するショートカットはありません"
+
+msgid "Copy all shortcuts"
+msgstr "すべてのショートカットをコピー"
+
+msgid "About"
+msgstr "このアプリについて"
+
+msgid "Version {}  ·  Build {}"
+msgstr "バージョン {}  ·  ビルド {}"
+
+msgid "Diagnostics"
+msgstr "診断"
+
+msgid "Send logs"
+msgstr "ログを送信"
+
+msgid "Support Diffractor"
+msgstr "Diffractor を支援"
+
+msgid "{count} shortcut"
+msgid_plural "{count} shortcuts"
+msgstr[0] "ショートカット {count} 件"
+msgstr[1] "ショートカット {count} 件"

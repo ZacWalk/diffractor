@@ -57,10 +57,11 @@ void df_view_presentation_tick(df_view_state* state, double time_now);
 void df_view_media_forget_model(const df_view_state* s);
 void df_view_media_unbind_listing(const df_view_state* s);
 void df_view_media_video_frame_changed(const struct df_display_state* display, bool fullscreen, bool presentation);
+void df_view_media_update_playback(df_view_state* state);
 void df_view_media_c64_frame_changed(const df_view_state* state);
 bool df_view_presentation_close_at(df_pointd* out_at);
 void df_media_view_stack_bounds_for_tests(ld_rectf* out_monitor, ld_rectf* out_props);
-ld_rect df_media_view_sid_bounds_for_tests(void);
+ld_rect df_media_view_monitor_bounds_for_tests(void);
 /* Fullscreen's photo viewer and the info row under it, in dips. */
 void df_media_view_picture_bounds_for_tests(ld_rectf* out_viewer, ld_rectf* out_row);
 /* The other screen's picture viewer, in dips. */

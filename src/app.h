@@ -280,6 +280,8 @@ typedef struct df_photo_edit_test_layout
 	bool split_layout;
 	bool narrow_save;
 	bool strip_restored;
+	bool quality_row;
+	bool quality_wrapped;
 } df_photo_edit_test_layout;
 
 df_photo_edit_test_layout df_frame_test_photo_edit_layout(void);

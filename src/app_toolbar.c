@@ -30,6 +30,8 @@
 #include "ui_elements.h"
 #include "ui_view.h"
 #include "util_interfaces.h"
+#include "view_faces.h"
+#include "view_items.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -902,6 +904,11 @@ void df_toolbar_sync(df_view_state* s)
 		const dd_string ft = df_filter_text(&s->filter);
 		df_text_copy(dd_slice_of((uint8_t*)status_state.item_filter_text, sizeof status_state.item_filter_text), ft);
 	}
+	if (s->view_mode == DF_VIEW_TYPE_FACES && status_state.focused_filter != 2)
+	{
+		df_text_copy(dd_slice_of(status_state.face_filter_text, sizeof status_state.face_filter_text),
+		             df_view_faces_filter_text());
+	}
 
 	if (ui_view_shown(&status_state.view))
 	{
@@ -1134,18 +1141,18 @@ uint32_t df_toolbar_status_fn(void* app, ui_view* view, const ui_event* e, ui_re
 		{
 			status_state.item_size_dragging = true;
 			df_settings_set_item_scale_position(df_setting(), (int32_t)e->in.number);
-			df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_LAYOUT);
+			df_view_items_sync_thumbnail_size();
+			return UI_DONE;
+		}
+		if (e->id == DF_STATUS_FACE_FILTER)
+		{
+			df_view_faces_filter_people(s, e->in.text);
 			return UI_DONE;
 		}
 		if (e->id == DF_STATUS_FACE_SIZE)
 		{
 			status_state.face_size_dragging = true;
-			const int32_t sz = (int32_t)e->in.number;
-			if (df_setting()->faces.tile_size != sz)
-			{
-				df_setting()->faces.tile_size = sz;
-				df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_LAYOUT);
-			}
+			df_view_faces_set_tile_size(s, (int32_t)e->in.number);
 			return UI_DONE;
 		}
 		break;
@@ -1161,15 +1168,14 @@ uint32_t df_toolbar_status_fn(void* app, ui_view* view, const ui_event* e, ui_re
 		{
 			status_state.item_size_dragging = false;
 			df_settings_set_item_scale_position(df_setting(), (int32_t)e->in.number);
-			df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_LAYOUT);
+			df_view_items_sync_thumbnail_size();
 			df_frame_focus_view();
 			return UI_DONE;
 		}
 		if (e->id == DF_STATUS_FACE_SIZE)
 		{
 			status_state.face_size_dragging = false;
-			df_setting()->faces.tile_size = (int32_t)e->in.number;
-			df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_LAYOUT);
+			df_view_faces_set_tile_size(s, (int32_t)e->in.number);
 			df_frame_focus_view();
 			return UI_DONE;
 		}
@@ -1194,6 +1200,7 @@ uint32_t df_toolbar_status_fn(void* app, ui_view* view, const ui_event* e, ui_re
 			const dd_string orig = dd_string_cstr(status_state.filter_original);
 			df_text_copy(dd_slice_of((uint8_t*)status_state.face_filter_text, sizeof status_state.face_filter_text),
 			             orig);
+			df_view_faces_filter_people(s, orig);
 			ui_update(&status_state.view, DF_STATUS_FACE_FILTER);
 			df_frame_focus_view();
 			return UI_DONE;

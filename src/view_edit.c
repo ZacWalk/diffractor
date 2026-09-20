@@ -18,6 +18,7 @@
 #include "media_edit.h"
 #include "model_display.h"
 #include "model_index.h"
+#include "ui_controls.h"
 #include "ui_dialog.h"
 #include "ui_elements.h"
 
@@ -52,7 +53,8 @@ enum
 	DF_EDIT_HISTOGRAM_PLOT_H = 56,
 	DF_EDIT_HISTOGRAM_TRACK_H = 16,
 	DF_EDIT_HISTOGRAM_PAD = 4,
-	DF_EDIT_SCRUBBER_HEIGHT = 32,
+	DF_EDIT_SCRUBBER_HEIGHT = 56,
+	DF_EDIT_TRACK_PAD = 16,
 	DF_EDIT_MAX_AUTO_PREVIEW = 192,
 	DF_EDIT_SAVE_POST_TOKEN = 0x44464553,
 	DF_EDIT_ANIM_TIMER_ID = 1,
@@ -125,11 +127,15 @@ enum
 	ID_EDIT_REPAIR_CHECK,
 	ID_EDIT_QUALITY_GROUP,
 	ID_EDIT_JPEG_QUALITY,
+	ID_EDIT_JPEG_QUALITY_NUMBER,
 	ID_EDIT_WEBP_QUALITY,
+	ID_EDIT_WEBP_QUALITY_NUMBER,
 	ID_EDIT_WEBP_LOSSLESS,
 	ID_EDIT_JXL_QUALITY,
+	ID_EDIT_JXL_QUALITY_NUMBER,
 	ID_EDIT_JXL_LOSSLESS,
 	ID_EDIT_AVIF_QUALITY,
+	ID_EDIT_AVIF_QUALITY_NUMBER,
 	ID_EDIT_AVIF_LOSSLESS,
 	ID_EDIT_INFO_ICON
 };
@@ -1398,7 +1404,7 @@ bool df_analyze_auto_color(const df_image* picture, df_auto_color_settings* out)
 	double pct[5] = {1.0, 1.0, 1.0, 1.0, 1.0};
 	for (int32_t k = 0; k < 5; ++k)
 	{
-		const size_t target = (size_t)((double)sample_count * fracs[k]);
+		const size_t target = df_max_size(1, (size_t)ceil((double)sample_count * fracs[k]));
 		size_t acc = 0;
 		for (size_t i = 0; i < 256; ++i)
 		{
@@ -1419,12 +1425,15 @@ bool df_analyze_auto_color(const df_image* picture, df_auto_color_settings* out)
 	const double range = fmax(0.05, high - low);
 
 	memset(out, 0, sizeof *out);
-	out->brightness = df_clamp_f64((0.48 - median) * 2.0, -0.45, 0.45);
-	out->contrast = df_clamp_f64((0.82 / range - 1.0) * 0.75, -0.35, 0.35);
-	out->darks = df_clamp_f64((0.08 - p20) * 2.5, -0.3, 0.3);
-	out->lights = df_clamp_f64((0.82 - p80) * 2.5, -0.3, 0.3);
-	out->midtones = df_clamp_f64((0.5 - median) * 1.5, -0.25, 0.25);
-	out->vibrance = (chroma_sum / (double)sample_count) < 0.18 ? 0.08 : 0.0;
+	if (high - low >= 0.02)
+	{
+		out->brightness = df_clamp_f64((0.48 - median) * 4.0, -0.65, 0.65);
+		out->contrast = df_clamp_f64((0.82 / range - 1.0) * 0.75, -0.35, 0.35);
+		out->darks = df_clamp_f64((0.08 - p20) * 2.5, -0.3, 0.3);
+		out->lights = df_clamp_f64((0.82 - p80) * 2.5, -0.3, 0.3);
+		out->midtones = df_clamp_f64((0.5 - median) * 1.2, -0.25, 0.25);
+		out->vibrance = (chroma_sum / (double)sample_count) < 0.18 ? 0.08 : 0.0;
+	}
 
 	if (neutral_count > sample_count / 50)
 	{
@@ -2116,11 +2125,15 @@ typedef struct df_edit_view_block
 	ui_check_state repair_check;
 	ui_box_state quality_group;
 	ui_slider_state jpeg_quality_slider;
+	ui_number_state jpeg_quality_number;
 	ui_slider_state webp_quality_slider;
+	ui_number_state webp_quality_number;
 	ui_check_state webp_lossless_check;
 	ui_slider_state jxl_quality_slider;
+	ui_number_state jxl_quality_number;
 	ui_check_state jxl_lossless_check;
 	ui_slider_state avif_quality_slider;
+	ui_number_state avif_quality_number;
 	ui_check_state avif_lossless_check;
 } df_edit_view_block;
 
@@ -2210,6 +2223,9 @@ typedef struct df_edit_view_module
 
 	/* Scrubber trim drag */
 	int32_t scrubber_drag; /* 0: none, 1: start handle, 2: end handle, 3: seek */
+	float scrubber_grab;
+	double scrubber_position;
+	double scrubber_origin;
 
 	/* Pending save/confirm flow */
 	df_edit_save_action pending_action;
@@ -2468,6 +2484,7 @@ static void edit_push_av_undo(df_av_draft_snapshot before)
 
 static void edit_clear_av_undo(void)
 {
+	g_edit.scrubber_drag = 0;
 	g_edit.av_undo_count = 0;
 	g_edit.has_av_drag_undo = false;
 }
@@ -2745,17 +2762,48 @@ static void edit_populate_controls(void)
 	b->index_first_check.value = st->media_index_first ? UI_CHECK_ON : UI_CHECK_OFF;
 	b->repair_check.value = st->media_repair ? UI_CHECK_ON : UI_CHECK_OFF;
 	b->jpeg_quality_slider.value = (double)st->jpeg_save_quality;
+	b->jpeg_quality_number.value = (double)st->jpeg_save_quality;
 	b->webp_quality_slider.value = (double)st->webp_quality;
+	b->webp_quality_number.value = (double)st->webp_quality;
 	b->webp_lossless_check.value = st->webp_lossless ? UI_CHECK_ON : UI_CHECK_OFF;
 	b->jxl_quality_slider.value = (double)st->jxl_quality;
+	b->jxl_quality_number.value = (double)st->jxl_quality;
 	b->jxl_lossless_check.value = st->jxl_lossless ? UI_CHECK_ON : UI_CHECK_OFF;
 	b->avif_quality_slider.value = (double)st->avif_quality;
+	b->avif_quality_number.value = (double)st->avif_quality;
 	b->avif_lossless_check.value = st->avif_lossless ? UI_CHECK_ON : UI_CHECK_OFF;
 
 	edit_update_panel_visibility();
 	if (ui_view_shown(&b->view))
 	{
+		ui_enable(&b->view, ID_EDIT_WEBP_QUALITY, !st->webp_lossless);
+		ui_enable(&b->view, ID_EDIT_WEBP_QUALITY_NUMBER, !st->webp_lossless);
+		ui_enable(&b->view, ID_EDIT_JXL_QUALITY, !st->jxl_lossless);
+		ui_enable(&b->view, ID_EDIT_JXL_QUALITY_NUMBER, !st->jxl_lossless);
+		ui_enable(&b->view, ID_EDIT_AVIF_QUALITY, !st->avif_lossless);
+		ui_enable(&b->view, ID_EDIT_AVIF_QUALITY_NUMBER, !st->avif_lossless);
 		ui_update_view(&b->view);
+	}
+}
+
+static void edit_sync_quality(int32_t slider_id, int32_t number_id, ui_slider_state* slider, ui_number_state* number,
+                              int32_t value)
+{
+	slider->value = (double)value;
+	number->value = (double)value;
+	ui_update(&g_edit.block.view, (uint32_t)slider_id);
+	ui_update(&g_edit.block.view, (uint32_t)number_id);
+}
+
+void df_edit_view_media_changed(bool frame)
+{
+	if (g_edit.is_av && ui_view_shown(&g_edit.picture.view))
+	{
+		ui_update(&g_edit.picture.view, ID_EDIT_SCRUBBER_CANVAS);
+		if (frame)
+		{
+			ui_update(&g_edit.picture.view, ID_EDIT_MEDIA_CANVAS);
+		}
 	}
 }
 
@@ -2790,11 +2838,7 @@ static void edit_av_changed(df_av_change change)
 			edit_update_panel_visibility();
 		}
 	}
-	if (ui_view_shown(&g_edit.picture.view))
-	{
-		ui_update(&g_edit.picture.view, ID_EDIT_SCRUBBER_CANVAS);
-		ui_update(&g_edit.picture.view, ID_EDIT_MEDIA_CANVAS);
-	}
+	df_edit_view_media_changed(true);
 
 	df_frame_invalidate_view(DF_VIEW_INVALID_COMMAND_STATE | DF_VIEW_INVALID_VIEW_REDRAW |
 	                         (change == DF_AV_CHANGE_LAYOUT ? DF_VIEW_INVALID_VIEW_LAYOUT : DF_VIEW_INVALID_NONE));
@@ -3632,8 +3676,10 @@ static void analyze_auto_straighten_task(df_edit_auto_task* task, const df_image
 	const double inlier_angle = 12.0 * DF_EDIT_PI / 180.0;
 	double h_angle = 0.0;
 	double h_weight = 0.0;
+	double h_total = 0.0;
 	double v_angle = 0.0;
 	double v_weight = 0.0;
+	double v_total = 0.0;
 
 	for (int32_t pass = 0; pass < 2; ++pass)
 	{
@@ -3665,11 +3711,13 @@ static void analyze_auto_straighten_task(df_edit_auto_task* task, const df_image
 			{
 				h_angle = w_sum > 0.0 ? a_sum / w_sum : 0.0;
 				h_weight = w_sum;
+				h_total = init_w;
 			}
 			else
 			{
 				v_angle = w_sum > 0.0 ? a_sum / w_sum : 0.0;
 				v_weight = w_sum;
+				v_total = init_w;
 			}
 		}
 	}
@@ -3680,7 +3728,16 @@ static void analyze_auto_straighten_task(df_edit_auto_task* task, const df_image
 		return;
 	}
 
-	const double detected_angle = h_weight >= v_weight ? h_angle : v_angle;
+	const bool use_horizontal = h_weight >= v_weight;
+	const double winning_weight = use_horizontal ? h_weight : v_weight;
+	const double available_weight = use_horizontal ? h_total : v_total;
+	if (available_weight <= 0.0 || winning_weight / available_weight < 0.65)
+	{
+		dd_arena_free(&scratch);
+		return;
+	}
+
+	const double detected_angle = use_horizontal ? h_angle : v_angle;
 	const double straighten_corr = df_clamp_f64(detected_angle * 180.0 / DF_EDIT_PI, -15.0, 15.0);
 	const double detected_straighten = df_clamp_f64(straighten_corr, -45.0, 45.0);
 
@@ -3762,7 +3819,7 @@ static void edit_auto_adjust_ui(void* block)
 			{
 			case DF_AUTO_ADJUST_COLOR: title = df_tt(DF_T_COMMAND_AUTO_COLOR); break;
 			case DF_AUTO_ADJUST_STRAIGHTEN: title = df_tt(DF_T_COMMAND_AUTO_STRAIGHTEN); break;
-			case DF_AUTO_ADJUST_DOCUMENT: title = df_tt(DF_T_COMMAND_EDIT_METADATA); break;
+			case DF_AUTO_ADJUST_DOCUMENT: title = df_tt(DF_T_COMMAND_AUTO_DOCUMENT); break;
 			}
 			df_dialog_message(DF_ICON_QUESTION, title, df_tt(DF_T_NOTHING_FOUND1), NULL, NULL);
 		}
@@ -4948,11 +5005,11 @@ static void edit_draw_graded_photo(draw_recorder* rec, const draw_quad* quad, co
 	const ld_rect src = {0};
 	if (draw_transform_has_changes(grade))
 	{
-		draw_list_image_graded(rec, g_edit.texture, quad, src, 1.0f, DRAW_SAMPLER_BILINEAR, grade);
+		draw_list_image_graded(rec, g_edit.texture, quad, src, 1.0f, DRAW_SAMPLER_BICUBIC, grade);
 	}
 	else
 	{
-		draw_list_image_quad(rec, g_edit.texture, quad, src, 1.0f, DRAW_SAMPLER_BILINEAR);
+		draw_list_image_quad(rec, g_edit.texture, quad, src, 1.0f, DRAW_SAMPLER_BICUBIC);
 	}
 }
 
@@ -4976,7 +5033,8 @@ static void edit_paint_canvas(const ui_paint_event* p)
 		const df_edit_view_state* es = edit_es();
 		const df_quadd sel_bounds = df_image_edits_effective_crop_bounds(&es->edits, image_extent);
 		const double sel_angle = -df_quadd_angle(sel_bounds);
-		const df_quadd preview_bounds = es->preview_mode ? sel_bounds : image_bounds;
+		const bool show_saved_result = es->preview_mode || g_edit.comparing;
+		const df_quadd preview_bounds = show_saved_result ? sel_bounds : image_bounds;
 		const df_rectd sel_rot = df_quadd_bounding_rect(
 			affined_quad(affined_rotate(affined_identity(), sel_angle), preview_bounds));
 		const double vw = (double)extent.width;
@@ -4996,7 +5054,7 @@ static void edit_paint_canvas(const ui_paint_event* p)
 		tf = affined_rotate(tf, sel_angle);
 		tf = affined_scale(tf, view_scale);
 		tf = affined_translate(tf, view_center.x, view_center.y);
-		if (es->preview_mode)
+		if (show_saved_result)
 		{
 			const df_rectd tc = df_quadd_bounding_rect(affined_quad(tf, sel_bounds));
 			const df_pointd tcc = rectd_center(tc);
@@ -5057,7 +5115,7 @@ static void edit_paint_canvas(const ui_paint_event* p)
 			const df_quadd original = edit_original_quad(image_bounds, img_center, original_scale,
 			                                             (df_pointd){split * 0.5, view_center.y});
 			const draw_quad original_draw = quadd_to_draw_quad(original, scale);
-			draw_list_image_quad(p->rec, g_edit.texture, &original_draw, src_empty, 1.0f, DRAW_SAMPLER_BILINEAR);
+			draw_list_image_quad(p->rec, g_edit.texture, &original_draw, src_empty, 1.0f, DRAW_SAMPLER_BICUBIC);
 
 			const df_rectd crop = df_quadd_bounding_rect(affined_quad(tf, sel_bounds));
 			const ld_rect clip = {round_f64_i32(crop.x * (double)scale), round_f64_i32(crop.y * (double)scale),
@@ -5090,11 +5148,17 @@ static void edit_paint_canvas(const ui_paint_event* p)
 
 			const ld_rect left_clip = {0, 0, line_px, p->pixels.bottom};
 			draw_list_clip_push(p->rec, left_clip);
-			draw_list_image_quad(p->rec, g_edit.texture, &orig_dq, src_empty, 1.0f, DRAW_SAMPLER_BILINEAR);
+			draw_list_image_quad(p->rec, g_edit.texture, &orig_dq, src_empty, 1.0f, DRAW_SAMPLER_BICUBIC);
 			draw_list_clip_pop(p->rec);
 
 			const ld_rect right_clip = {line_px, 0, p->pixels.right, p->pixels.bottom};
-			draw_list_clip_push(p->rec, right_clip);
+			const df_rectd result = df_quadd_bounding_rect(affined_quad(tf, sel_bounds));
+			const ld_rect result_clip = {round_f64_i32(result.x * (double)scale),
+			                             round_f64_i32(result.y * (double)scale),
+			                             round_f64_i32((result.x + result.width) * (double)scale),
+			                             round_f64_i32((result.y + result.height) * (double)scale)};
+			const ld_rect after_clip = recti_intersect(right_clip, result_clip);
+			draw_list_clip_push(p->rec, after_clip);
 			edit_draw_graded_photo(p->rec, &dq, &tex_tf);
 			draw_list_clip_pop(p->rec);
 
@@ -5174,49 +5238,141 @@ static void edit_paint_canvas(const ui_paint_event* p)
 				const int32_t dy = (int32_t)((float)((extent.height - dims.height) / 2) * scale);
 				const ld_rect dst = {dx, dy, dx + (int32_t)((float)dims.width * scale),
 				                     dy + (int32_t)((float)dims.height * scale)};
-				draw_list_image(p->rec, g_edit.texture, dst, (ld_rect){0, 0, 0, 0}, 0, 1.0f, DRAW_SAMPLER_BILINEAR);
+				draw_list_image(p->rec, g_edit.texture, dst, (ld_rect){0, 0, 0, 0}, 0, 1.0f, DRAW_SAMPLER_BICUBIC);
 			}
 		}
 	}
 }
 
+static void edit_paint_media(const ui_paint_event* p)
+{
+	const df_display_state* display = edit_vs()->display;
+	const df_texture_state* texture = display != NULL ? display->selected_texture1 : NULL;
+	const ld_rect b = p->pixels;
+	draw_list_fill_rect(p->rec, b, draw_color_rgba8(0, 0, 0, 255));
+	if (texture == NULL)
+	{
+		return;
+	}
+	const draw_texture_ref frame = texture->vid_tex.generation != 0 ? texture->vid_tex : texture->tex;
+	ld_size size = texture->display_dimensions;
+	if (frame.generation == 0 || size.width <= 0 || size.height <= 0)
+	{
+		return;
+	}
+	const int32_t turns = texture->preview_quarter_turns;
+	if (dd_orientation_swaps_axes(texture->display_orientation) != (turns % 2 != 0))
+	{
+		size = (ld_size){size.height, size.width};
+	}
+	const ld_size extent = {b.right - b.left, b.bottom - b.top};
+	const ld_size fit = draw_scale_dimensions_to_size(size, extent, true);
+	const int32_t x = b.left + (extent.width - fit.width) / 2;
+	const int32_t y = b.top + (extent.height - fit.height) / 2;
+	draw_quad q = df_oriented_quad((ld_rect){x, y, x + fit.width, y + fit.height}, texture->display_orientation);
+	for (int32_t i = 0; i < turns; ++i)
+	{
+		q = (draw_quad){q.b, q.c, q.d, q.a};
+	}
+	draw_list_image_quad(p->rec, frame, &q, (ld_rect){0}, 1.0f, DRAW_SAMPLER_BILINEAR);
+}
+
 static void edit_paint_scrubber(const ui_paint_event* p)
 {
+	const double dur = g_edit.av_plan.duration;
+	const int32_t pad = round_f64_i32(DF_EDIT_TRACK_PAD * (double)p->scale);
+	const int32_t left = p->pixels.left + pad;
+	const int32_t right = p->pixels.right - pad;
+	if (!df_edit_view_edits_av() || dur <= 0.0 || right <= left)
+	{
+		return;
+	}
 	ui_theme theme;
 	ui_theme_defaults(true, &theme);
-	const float scale = p->scale;
-	const ld_rectf b = g_edit.picture.scrubber_canvas.control.bounds;
-	const int32_t tx = p->pixels.left + (int32_t)(8.0f * scale);
-	const int32_t ty = p->pixels.top + (int32_t)((b.height * 0.5f - 3.0f) * scale);
-	const int32_t tw = df_max_i32(1, (int32_t)((b.width - 16.0f) * scale));
-	const int32_t th = df_max_i32(2, (int32_t)(6.0f * scale));
-	const ld_rect track = {tx, ty, tx + tw, ty + th};
-	draw_list_fill_rounded_rect(p->rec, track, (int32_t)(3.0f * scale), ui_color_draw(theme.track));
-
-	if (df_edit_view_edits_av() && g_edit.av_plan.duration > 0.0)
+	const draw_color accent = ui_color_draw(theme.accent);
+	const draw_color text = ui_color_draw(theme.text);
+	const int32_t top = p->pixels.top;
+	const int32_t unit = df_max_i32(1, pad / 8);
+	const int32_t y = top + pad;
+	const double width = (double)(right - left);
+	double start, end;
+	df_scrubber_kept_range(edit_es()->trim_start, edit_es()->trim_end, 0.0, dur, &start, &end);
+	const int32_t sx = left + round_f64_i32(start / dur * width);
+	const int32_t ex = left + round_f64_i32(end / dur * width);
+	double pos = g_edit.scrubber_position;
+	if (g_edit.scrubber_drag == 0 && !edit_trim_position(&pos))
 	{
-		const df_edit_view_state* es = edit_es();
-		const double dur = g_edit.av_plan.duration;
-		const double start_f = df_clamp_f64(es->trim_start / dur, 0.0, 1.0);
-		const double end_f = es->trim_end > 0.0 ? df_clamp_f64(es->trim_end / dur, 0.0, 1.0) : 1.0;
-		const int32_t sx = tx + (int32_t)(start_f * (double)tw);
-		const int32_t ex = tx + (int32_t)(end_f * (double)tw);
-		if (ex > sx)
+		pos = 0.0;
+	}
+	pos = df_clamp_f64(pos, 0.0, dur);
+	const int32_t now = left + round_f64_i32(pos / dur * width);
+
+	// Keep the source scale fixed above the clip, including the old boundaries during a drag.
+	draw_list_fill_rect(p->rec, (ld_rect){left, top + 3 * unit, right, top + 5 * unit}, ui_color_draw(theme.thumb));
+	if (g_edit.has_av_drag_undo)
+	{
+		df_scrubber_kept_range(g_edit.av_drag_undo.trim_start, g_edit.av_drag_undo.trim_end, 0.0, dur, &start, &end);
+		draw_list_fill_rect(p->rec,
+		                    (ld_rect){left + round_f64_i32(start / dur * width), top + 3 * unit,
+		                              left + round_f64_i32(end / dur * width), top + 5 * unit},
+		                    accent);
+	}
+	draw_list_fill_rect(p->rec, (ld_rect){left, y, right, y + 4 * unit}, ui_color_draw(theme.track));
+	draw_list_fill_rect(p->rec, (ld_rect){sx, y, ex, y + 4 * unit}, accent);
+	draw_list_fill_rect(p->rec, (ld_rect){sx - pad / 2, y - 3 * unit, sx, y + 7 * unit}, accent);
+	draw_list_fill_rect(p->rec, (ld_rect){ex, y - 3 * unit, ex + pad / 2, y + 7 * unit}, accent);
+	draw_list_fill_rect(p->rec, (ld_rect){now - unit / 2, top + unit, now + (unit + 1) / 2, y + pad}, text);
+
+	if (p->text != NULL && p->scratch != NULL)
+	{
+		char current[48], total[48], line[104];
+		df_format_trim_time(pos, dd_slice_of(current, sizeof current));
+		df_format_trim_time(dur, dd_slice_of(total, sizeof total));
+		snprintf(line, sizeof line, "%s / %s", current, total);
+		draw_font font = 0;
+		const draw_font_desc fd = {.family = DD_STR("Segoe UI"), .size = 13.0f * p->scale};
+		const draw_text_layout* layout = NULL;
+		if (draw_font_make(p->text, &fd, &font) == DD_OK &&
+		    draw_text_layout_build(p->text, p->scratch, font, DRAW_TEXT_SINGLE_LINE_CENTRE, df_cs(line), right - left,
+		                           p->pixels.bottom - y - pad, &layout) == DD_OK &&
+		    layout != NULL)
 		{
-			draw_list_fill_rect(p->rec, (ld_rect){sx, ty, ex, ty + th}, ui_color_draw(theme.accent));
+			draw_list_text(p->rec, layout, (ld_point){left, y + pad}, text, (draw_highlight_view){NULL, 0});
 		}
-		const int32_t hw = df_max_i32(4, (int32_t)(6.0f * scale));
-		const int32_t hh = df_max_i32(8, (int32_t)(16.0f * scale));
-		draw_list_fill_rect(p->rec,
-		                    (ld_rect){sx - hw / 2, ty - (hh - th) / 2, sx - hw / 2 + hw, ty - (hh - th) / 2 + hh},
-		                    ui_color_draw(theme.thumb));
-		draw_list_fill_rect(p->rec,
-		                    (ld_rect){ex - hw / 2, ty - (hh - th) / 2, ex - hw / 2 + hw, ty - (hh - th) / 2 + hh},
-		                    ui_color_draw(theme.thumb));
 	}
 }
 
 /* ---- View Lifecycle & Callback ------------------------------------------------------------------------------- */
+
+static void edit_seek(double elapsed, bool dragging)
+{
+	df_view_state* vs = edit_vs();
+	df_display_state* d = vs->display;
+	if (d != NULL && d->session != NULL)
+	{
+		df_av_player_seek(vs->player, d->session, df_display_state_media_start(d) + elapsed, dragging);
+	}
+}
+
+static void edit_finish_scrub(bool cancel)
+{
+	const int32_t drag = g_edit.scrubber_drag;
+	if (drag == 0)
+	{
+		return;
+	}
+	g_edit.scrubber_drag = 0;
+	if (drag != 3)
+	{
+		if (cancel)
+		{
+			df_edit_view_trim(g_edit.av_drag_undo.trim_start, g_edit.av_drag_undo.trim_end);
+		}
+		df_edit_view_trim_drag(false);
+	}
+	edit_seek(!cancel && drag == 3 ? g_edit.scrubber_position : g_edit.scrubber_origin, false);
+	df_edit_view_media_changed(false);
+}
 
 static void edit_activate(df_view_state* s, ld_size extent)
 {
@@ -5231,6 +5387,7 @@ static void edit_activate(df_view_state* s, ld_size extent)
 
 static void edit_deactivate(df_view_state* s)
 {
+	edit_finish_scrub(true);
 	df_cancel_begin(&g_edit_load_cancel);
 	df_cancel_begin(&g_edit_save_cancel);
 	g_edit.picker_token = 0;
@@ -5392,6 +5549,11 @@ static bool edit_can_exit(df_view_state* s)
 static bool edit_escape(df_view_state* s)
 {
 	(void)s;
+	if (g_edit.scrubber_drag != 0)
+	{
+		edit_finish_scrub(true);
+		return true;
+	}
 	if (!edit_es()->preview_mode)
 	{
 		return false;
@@ -5559,6 +5721,11 @@ static uint32_t edit_view_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 		break;
 
 	case UI_EV_PAINT:
+		if (e->id == ID_EDIT_MEDIA_CANVAS)
+		{
+			edit_paint_media(&e->in.paint);
+			return UI_DONE;
+		}
 		if (e->id == ID_EDIT_CANVAS)
 		{
 			edit_paint_canvas(&e->in.paint);
@@ -5774,46 +5941,65 @@ static uint32_t edit_view_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 		if (e->id == ID_EDIT_SCRUBBER_CANVAS && df_edit_view_edits_av() && g_edit.av_plan.duration > 0.0)
 		{
 			const float bw = g_edit.picture.scrubber_canvas.control.bounds.width;
-			const double track_w = fmax(1.0, (double)bw - 16.0);
+			const float track_w = fmaxf(1.0f, bw - 2 * DF_EDIT_TRACK_PAD);
 			const double dur = g_edit.av_plan.duration;
-			const double pos = df_clamp_f64(((double)px - 8.0) / track_w, 0.0, 1.0) * dur;
-			df_edit_view_state* es = edit_es();
-
-			if (in->kind == UI_IN_POINTER_DOWN && in->button == UI_POINTER_LEFT)
+			const df_edit_view_state* es = edit_es();
+			const bool down = in->kind == UI_IN_POINTER_DOWN && in->button == UI_POINTER_LEFT;
+			if (down)
 			{
-				const double sx = 8.0 + (es->trim_start / dur) * track_w;
+				const double sx = DF_EDIT_TRACK_PAD + es->trim_start / dur * (double)track_w;
 				const double end_t = es->trim_end > 0.0 ? es->trim_end : dur;
-				const double ex = 8.0 + (end_t / dur) * track_w;
-				if (fabs((double)px - sx) <= 10.0)
+				const double ex = DF_EDIT_TRACK_PAD + end_t / dur * (double)track_w;
+				const double x = (double)in->at.x;
+				const bool left = x >= sx - 10.0 && x <= fmin(sx + 3.0, (sx + ex) / 2.0);
+				const bool right = x >= ex - 3.0 && x <= ex + 10.0;
+				g_edit.scrubber_drag = left ? 1 : right ? 2 : 3;
+				g_edit.scrubber_grab = in->at.x;
+				if (!edit_trim_position(&g_edit.scrubber_origin))
 				{
-					g_edit.scrubber_drag = 1;
+					g_edit.scrubber_origin = 0.0;
+				}
+				if (g_edit.scrubber_drag != 3)
+				{
 					df_edit_view_trim_drag(true);
 				}
-				else if (fabs((double)px - ex) <= 10.0)
-				{
-					g_edit.scrubber_drag = 2;
-					df_edit_view_trim_drag(true);
-				}
-				return UI_DONE;
 			}
-			if (in->kind == UI_IN_POINTER_MOVE && g_edit.scrubber_drag != 0)
+			if ((down || in->kind == UI_IN_POINTER_MOVE) && g_edit.scrubber_drag != 0)
 			{
+				const float dx = in->at.x - g_edit.scrubber_grab;
+				const df_av_draft_snapshot before = g_edit.av_drag_undo;
+				const double end = before.trim_end > 0.0 ? before.trim_end : dur;
 				if (g_edit.scrubber_drag == 1)
 				{
-					const double end_t = es->trim_end > 0.0 ? es->trim_end : dur;
-					df_edit_view_trim(fmin(pos, end_t - 0.1), es->trim_end);
+					const double pos = df_scrubber_time_moved(before.trim_start, dx, track_w, 0.0, dur);
+					g_edit.scrubber_position = fmin(pos, fmax(before.trim_start, end - 0.01));
+					if (es->trim_start != g_edit.scrubber_position)
+					{
+						df_edit_view_trim(g_edit.scrubber_position, before.trim_end);
+					}
 				}
 				else if (g_edit.scrubber_drag == 2)
 				{
-					const double new_end = pos >= dur - 0.05 ? 0.0 : fmax(pos, es->trim_start + 0.1);
-					df_edit_view_trim(es->trim_start, new_end);
+					const double pos = df_scrubber_time_moved(end, dx, track_w, 0.0, dur);
+					g_edit.scrubber_position = fmax(pos, fmin(end, before.trim_start + 0.01));
+					const double out = g_edit.scrubber_position >= dur ? 0.0 : g_edit.scrubber_position;
+					if (es->trim_end != out)
+					{
+						df_edit_view_trim(before.trim_start, out);
+					}
 				}
+				else
+				{
+					g_edit.scrubber_position = df_scrubber_time_moved(0.0, in->at.x - DF_EDIT_TRACK_PAD, track_w, 0.0,
+					                                                  dur);
+				}
+				edit_seek(g_edit.scrubber_position, true);
+				df_edit_view_media_changed(false);
 				return UI_DONE;
 			}
-			if (in->kind == UI_IN_POINTER_UP && g_edit.scrubber_drag != 0)
+			if ((in->kind == UI_IN_POINTER_UP || in->kind == UI_IN_CAPTURE_LOST) && g_edit.scrubber_drag != 0)
 			{
-				g_edit.scrubber_drag = 0;
-				df_edit_view_trim_drag(false);
+				edit_finish_scrub(in->kind == UI_IN_CAPTURE_LOST);
 				return UI_DONE;
 			}
 		}
@@ -5873,24 +6059,32 @@ static uint32_t edit_view_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 		}
 
 		df_settings* st = df_setting();
-		if (e->id == ID_EDIT_JPEG_QUALITY)
+		if (e->id == ID_EDIT_JPEG_QUALITY || e->id == ID_EDIT_JPEG_QUALITY_NUMBER)
 		{
 			st->jpeg_save_quality = (int32_t)e->in.number;
+			edit_sync_quality(ID_EDIT_JPEG_QUALITY, ID_EDIT_JPEG_QUALITY_NUMBER, &g_edit.block.jpeg_quality_slider,
+			                  &g_edit.block.jpeg_quality_number, st->jpeg_save_quality);
 			return UI_DONE;
 		}
-		if (e->id == ID_EDIT_WEBP_QUALITY)
+		if (e->id == ID_EDIT_WEBP_QUALITY || e->id == ID_EDIT_WEBP_QUALITY_NUMBER)
 		{
 			st->webp_quality = (int32_t)e->in.number;
+			edit_sync_quality(ID_EDIT_WEBP_QUALITY, ID_EDIT_WEBP_QUALITY_NUMBER, &g_edit.block.webp_quality_slider,
+			                  &g_edit.block.webp_quality_number, st->webp_quality);
 			return UI_DONE;
 		}
-		if (e->id == ID_EDIT_JXL_QUALITY)
+		if (e->id == ID_EDIT_JXL_QUALITY || e->id == ID_EDIT_JXL_QUALITY_NUMBER)
 		{
 			st->jxl_quality = (int32_t)e->in.number;
+			edit_sync_quality(ID_EDIT_JXL_QUALITY, ID_EDIT_JXL_QUALITY_NUMBER, &g_edit.block.jxl_quality_slider,
+			                  &g_edit.block.jxl_quality_number, st->jxl_quality);
 			return UI_DONE;
 		}
-		if (e->id == ID_EDIT_AVIF_QUALITY)
+		if (e->id == ID_EDIT_AVIF_QUALITY || e->id == ID_EDIT_AVIF_QUALITY_NUMBER)
 		{
 			st->avif_quality = (int32_t)e->in.number;
+			edit_sync_quality(ID_EDIT_AVIF_QUALITY, ID_EDIT_AVIF_QUALITY_NUMBER, &g_edit.block.avif_quality_slider,
+			                  &g_edit.block.avif_quality_number, st->avif_quality);
 			return UI_DONE;
 		}
 		break;
@@ -5930,16 +6124,22 @@ static uint32_t edit_view_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 		if (e->id == ID_EDIT_WEBP_LOSSLESS)
 		{
 			st->webp_lossless = (e->in.value != 0);
+			ui_enable(view, ID_EDIT_WEBP_QUALITY, !st->webp_lossless);
+			ui_enable(view, ID_EDIT_WEBP_QUALITY_NUMBER, !st->webp_lossless);
 			return UI_DONE;
 		}
 		if (e->id == ID_EDIT_JXL_LOSSLESS)
 		{
 			st->jxl_lossless = (e->in.value != 0);
+			ui_enable(view, ID_EDIT_JXL_QUALITY, !st->jxl_lossless);
+			ui_enable(view, ID_EDIT_JXL_QUALITY_NUMBER, !st->jxl_lossless);
 			return UI_DONE;
 		}
 		if (e->id == ID_EDIT_AVIF_LOSSLESS)
 		{
 			st->avif_lossless = (e->in.value != 0);
+			ui_enable(view, ID_EDIT_AVIF_QUALITY, !st->avif_lossless);
+			ui_enable(view, ID_EDIT_AVIF_QUALITY_NUMBER, !st->avif_lossless);
 			return UI_DONE;
 		}
 		break;
@@ -6033,7 +6233,7 @@ static const ui_def edit_picture_def[] = {
      .grow = 1,
      .state = offsetof(df_edit_canvas_block, canvas),
      .flags = UI_FOCUSABLE},
-	{.kind = UI_COLUMN, .children = 2, .grow = 1, .pad = 8, .gap = 8},
+	{.kind = UI_COLUMN, .children = 2, .grow = 1, .pad = 8, .gap = DF_GAP_CONTROL},
 	{.kind = UI_CANVAS,
      .id = ID_EDIT_MEDIA_CANVAS,
      .grow = 1,
@@ -6058,11 +6258,11 @@ static const ui_def edit_panel_def[] = {
      .children = 1,
      .state = offsetof(df_edit_view_block, panel_scroll),
      .style = UI_SCROLL_VERTICAL},
-	{.kind = UI_COLUMN, .children = 10, .pad = 8, .gap = 6},
+	{.kind = UI_COLUMN, .children = 10, .pad = 8, .gap = DF_GAP_CONTROL},
 	{.kind = UI_COLUMN,
      .children = 2,
      .pad = 8,
-     .gap = 4,
+     .gap = DF_GAP_CONTROL,
      .flags = UI_PANEL,
      .state = offsetof(df_edit_view_block, header)},
 	{.kind = UI_ROW, .children = 2, .gap = 8},
@@ -6086,7 +6286,7 @@ static const ui_def edit_panel_def[] = {
 	{.kind = UI_COLUMN,
      .id = ID_EDIT_GEO_GROUP,
      .children = 7,
-     .gap = 4,
+     .gap = DF_GAP_COMPACT,
      .state = offsetof(df_edit_view_block, geo_group)},
 	{.kind = UI_LABEL, .label = DF_T_STRAIGHTEN, .state = (uint32_t)offsetof(df_edit_view_block, lbl[0])},
 	{.kind = UI_ROW, .children = 2, .gap = 6},
@@ -6165,17 +6365,22 @@ static const ui_def edit_panel_def[] = {
 	{.kind = UI_COLUMN,
      .id = ID_EDIT_COLOR_GROUP,
      .children = 12,
-     .gap = 4,
+     .gap = DF_GAP_COMPACT,
      .state = offsetof(df_edit_view_block, color_group)},
-	{.kind = UI_LABEL, .label = DF_T_COLOR, .state = (uint32_t)offsetof(df_edit_view_block, lbl[3])},
+	{.kind = UI_LABEL,
+     .label = DF_T_COLOR,
+     .style = UI_TEXT_HEADING,
+     .state = (uint32_t)offsetof(df_edit_view_block, lbl[3])},
 	{.kind = UI_CANVAS,
      .id = ID_EDIT_HISTOGRAM,
      .height = DF_EDIT_HISTOGRAM_PAD + DF_EDIT_HISTOGRAM_PLOT_H + DF_EDIT_HISTOGRAM_TRACK_H,
      .state = offsetof(df_edit_view_block, histogram_canvas)},
-	{.kind = UI_ROW, .children = 3, .gap = 6},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
 	{.kind = UI_LABEL, .width = 88, .label = DF_T_VIBRANCE, .state = (uint32_t)offsetof(df_edit_view_block, lbl[4])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_EDIT_VIBRANCE_SLIDER,
+     .width = 48,
      .grow = 1,
      .state = offsetof(df_edit_view_block, vibrance_slider),
      .min = -(double)DF_EDIT_LOG_SLIDER_RANGE,
@@ -6186,10 +6391,12 @@ static const ui_def edit_panel_def[] = {
      .state = offsetof(df_edit_view_block, vibrance_edit),
      .buffer = offsetof(df_edit_view_block, vibrance_buf),
      .capacity = sizeof(((df_edit_view_block*)0)->vibrance_buf)},
-	{.kind = UI_ROW, .children = 3, .gap = 6},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
 	{.kind = UI_LABEL, .width = 88, .label = DF_T_DARKS, .state = (uint32_t)offsetof(df_edit_view_block, lbl[5])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_EDIT_DARKS_SLIDER,
+     .width = 48,
      .grow = 1,
      .state = offsetof(df_edit_view_block, darks_slider),
      .min = -(double)DF_EDIT_LOG_SLIDER_RANGE,
@@ -6200,10 +6407,12 @@ static const ui_def edit_panel_def[] = {
      .state = offsetof(df_edit_view_block, darks_edit),
      .buffer = offsetof(df_edit_view_block, darks_buf),
      .capacity = sizeof(((df_edit_view_block*)0)->darks_buf)},
-	{.kind = UI_ROW, .children = 3, .gap = 6},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
 	{.kind = UI_LABEL, .width = 88, .label = DF_T_MIDTONES, .state = (uint32_t)offsetof(df_edit_view_block, lbl[6])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_EDIT_MIDTONES_SLIDER,
+     .width = 48,
      .grow = 1,
      .state = offsetof(df_edit_view_block, midtones_slider),
      .min = -(double)DF_EDIT_LOG_SLIDER_RANGE,
@@ -6214,10 +6423,12 @@ static const ui_def edit_panel_def[] = {
      .state = offsetof(df_edit_view_block, midtones_edit),
      .buffer = offsetof(df_edit_view_block, midtones_buf),
      .capacity = sizeof(((df_edit_view_block*)0)->midtones_buf)},
-	{.kind = UI_ROW, .children = 3, .gap = 6},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
 	{.kind = UI_LABEL, .width = 88, .label = DF_T_LIGHTS, .state = (uint32_t)offsetof(df_edit_view_block, lbl[7])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_EDIT_LIGHTS_SLIDER,
+     .width = 48,
      .grow = 1,
      .state = offsetof(df_edit_view_block, lights_slider),
      .min = -(double)DF_EDIT_LOG_SLIDER_RANGE,
@@ -6228,10 +6439,12 @@ static const ui_def edit_panel_def[] = {
      .state = offsetof(df_edit_view_block, lights_edit),
      .buffer = offsetof(df_edit_view_block, lights_buf),
      .capacity = sizeof(((df_edit_view_block*)0)->lights_buf)},
-	{.kind = UI_ROW, .children = 3, .gap = 6},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
 	{.kind = UI_LABEL, .width = 88, .label = DF_T_CONTRAST, .state = (uint32_t)offsetof(df_edit_view_block, lbl[8])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_EDIT_CONTRAST_SLIDER,
+     .width = 48,
      .grow = 1,
      .state = offsetof(df_edit_view_block, contrast_slider),
      .min = -(double)DF_EDIT_LOG_SLIDER_RANGE,
@@ -6242,10 +6455,12 @@ static const ui_def edit_panel_def[] = {
      .state = offsetof(df_edit_view_block, contrast_edit),
      .buffer = offsetof(df_edit_view_block, contrast_buf),
      .capacity = sizeof(((df_edit_view_block*)0)->contrast_buf)},
-	{.kind = UI_ROW, .children = 3, .gap = 6},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
 	{.kind = UI_LABEL, .width = 88, .label = DF_T_BRIGHTNESS, .state = (uint32_t)offsetof(df_edit_view_block, lbl[9])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_EDIT_BRIGHTNESS_SLIDER,
+     .width = 48,
      .grow = 1,
      .state = offsetof(df_edit_view_block, brightness_slider),
      .min = -(double)DF_EDIT_LOG_SLIDER_RANGE,
@@ -6256,10 +6471,12 @@ static const ui_def edit_panel_def[] = {
      .state = offsetof(df_edit_view_block, brightness_edit),
      .buffer = offsetof(df_edit_view_block, brightness_buf),
      .capacity = sizeof(((df_edit_view_block*)0)->brightness_buf)},
-	{.kind = UI_ROW, .children = 3, .gap = 6},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
 	{.kind = UI_LABEL, .width = 88, .label = DF_T_SATURATION, .state = (uint32_t)offsetof(df_edit_view_block, lbl[10])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_EDIT_SATURATION_SLIDER,
+     .width = 48,
      .grow = 1,
      .state = offsetof(df_edit_view_block, saturation_slider),
      .min = -(double)DF_EDIT_LOG_SLIDER_RANGE,
@@ -6270,13 +6487,15 @@ static const ui_def edit_panel_def[] = {
      .state = offsetof(df_edit_view_block, saturation_edit),
      .buffer = offsetof(df_edit_view_block, saturation_buf),
      .capacity = sizeof(((df_edit_view_block*)0)->saturation_buf)},
-	{.kind = UI_ROW, .children = 3, .gap = 6},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
 	{.kind = UI_LABEL,
      .width = 88,
      .label = DF_T_TEMPERATURE,
      .state = (uint32_t)offsetof(df_edit_view_block, lbl[11])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_EDIT_TEMPERATURE_SLIDER,
+     .width = 48,
      .grow = 1,
      .state = offsetof(df_edit_view_block, temperature_slider),
      .min = -(double)DF_EDIT_LOG_SLIDER_RANGE,
@@ -6287,10 +6506,12 @@ static const ui_def edit_panel_def[] = {
      .state = offsetof(df_edit_view_block, temperature_edit),
      .buffer = offsetof(df_edit_view_block, temperature_buf),
      .capacity = sizeof(((df_edit_view_block*)0)->temperature_buf)},
-	{.kind = UI_ROW, .children = 3, .gap = 6},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
 	{.kind = UI_LABEL, .width = 88, .label = DF_T_TINT, .state = (uint32_t)offsetof(df_edit_view_block, lbl[12])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_EDIT_TINT_SLIDER,
+     .width = 48,
      .grow = 1,
      .state = offsetof(df_edit_view_block, tint_slider),
      .min = -(double)DF_EDIT_LOG_SLIDER_RANGE,
@@ -6317,9 +6538,12 @@ static const ui_def edit_panel_def[] = {
 	{.kind = UI_COLUMN,
      .id = ID_EDIT_TRIM_GROUP,
      .children = 3,
-     .gap = 4,
+     .gap = DF_GAP_COMPACT,
      .state = offsetof(df_edit_view_block, trim_group)},
-	{.kind = UI_LABEL, .label = DF_T_EDIT_TRIM_TITLE, .state = (uint32_t)offsetof(df_edit_view_block, lbl[13])},
+	{.kind = UI_LABEL,
+     .label = DF_T_EDIT_TRIM_TITLE,
+     .style = UI_TEXT_HEADING,
+     .state = (uint32_t)offsetof(df_edit_view_block, lbl[13])},
 	{.kind = UI_LABEL,
      .label = DF_T_EDIT_TRIM_HINT,
      .flags = UI_WRAP,
@@ -6336,9 +6560,12 @@ static const ui_def edit_panel_def[] = {
 	{.kind = UI_COLUMN,
      .id = ID_EDIT_TURN_GROUP,
      .children = 2,
-     .gap = 4,
+     .gap = DF_GAP_COMPACT,
      .state = offsetof(df_edit_view_block, turn_group)},
-	{.kind = UI_LABEL, .label = DF_T_EDIT_TURN_TITLE, .state = (uint32_t)offsetof(df_edit_view_block, lbl[15])},
+	{.kind = UI_LABEL,
+     .label = DF_T_EDIT_TURN_TITLE,
+     .style = UI_TEXT_HEADING,
+     .state = (uint32_t)offsetof(df_edit_view_block, lbl[15])},
 	{.kind = UI_ROW, .children = 3, .gap = 4},
 	{.kind = UI_BUTTON,
      .id = ID_EDIT_TURN_LEFT,
@@ -6362,8 +6589,11 @@ static const ui_def edit_panel_def[] = {
      .capacity = sizeof(((df_edit_view_block*)0)->note_buf),
      .flags = UI_WRAP | UI_HIDDEN},
 	{.kind = UI_SEPARATOR, .id = ID_EDIT_SAVE_DIVIDER, .state = offsetof(df_edit_view_block, save_divider)},
-	{.kind = UI_COLUMN, .children = 5, .gap = 4},
-	{.kind = UI_LABEL, .label = DF_T_OPTIONS_SAVE_OPTIONS, .state = (uint32_t)offsetof(df_edit_view_block, lbl[16])},
+	{.kind = UI_COLUMN, .children = 5, .gap = DF_GAP_COMPACT},
+	{.kind = UI_LABEL,
+     .label = DF_T_OPTIONS_SAVE_OPTIONS,
+     .style = UI_TEXT_HEADING,
+     .state = (uint32_t)offsetof(df_edit_view_block, lbl[16])},
 	{.kind = UI_CHECK,
      .id = ID_EDIT_BACKUP_CHECK,
      .state = offsetof(df_edit_view_block, backup_check),
@@ -6378,20 +6608,56 @@ static const ui_def edit_panel_def[] = {
      .label = DF_T_EDIT_REPAIR},
 	{.kind = UI_COLUMN,
      .id = ID_EDIT_QUALITY_GROUP,
-     .children = 11,
-     .gap = 4,
+     .children = 7,
+     .gap = DF_GAP_COMPACT,
      .state = offsetof(df_edit_view_block, quality_group)},
-	{.kind = UI_LABEL, .label = DF_T_OPTIONS_JPEG_QUALITY, .state = (uint32_t)offsetof(df_edit_view_block, lbl[17])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
+	{.kind = UI_LABEL,
+     .width = 128,
+     .flags = UI_WRAP,
+     .label = DF_T_OPTIONS_JPEG_QUALITY,
+     .state = (uint32_t)offsetof(df_edit_view_block, lbl[17])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_EDIT_JPEG_QUALITY,
+     .width = 48,
+     .label = DF_T_OPTIONS_JPEG_QUALITY,
+     .grow = 1,
      .state = offsetof(df_edit_view_block, jpeg_quality_slider),
-     .min = 0.0,
+     .min = 1.0,
      .max = 100.0,
      .step = 1.0},
-	{.kind = UI_LABEL, .label = DF_T_OPTIONS_WEBP_QUALITY, .state = (uint32_t)offsetof(df_edit_view_block, lbl[18])},
+	{.kind = UI_NUMBER,
+     .id = ID_EDIT_JPEG_QUALITY_NUMBER,
+     .label = DF_T_OPTIONS_JPEG_QUALITY,
+     .width = 56,
+     .style = UI_NUMBER_PLAIN,
+     .state = offsetof(df_edit_view_block, jpeg_quality_number),
+     .min = 1.0,
+     .max = 100.0,
+     .step = 1.0},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
+	{.kind = UI_LABEL,
+     .width = 128,
+     .flags = UI_WRAP,
+     .label = DF_T_OPTIONS_WEBP_QUALITY,
+     .state = (uint32_t)offsetof(df_edit_view_block, lbl[18])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_EDIT_WEBP_QUALITY,
+     .width = 48,
+     .label = DF_T_OPTIONS_WEBP_QUALITY,
+     .grow = 1,
      .state = offsetof(df_edit_view_block, webp_quality_slider),
+     .min = 1.0,
+     .max = 100.0,
+     .step = 1.0},
+	{.kind = UI_NUMBER,
+     .id = ID_EDIT_WEBP_QUALITY_NUMBER,
+     .label = DF_T_OPTIONS_WEBP_QUALITY,
+     .width = 56,
+     .style = UI_NUMBER_PLAIN,
+     .state = offsetof(df_edit_view_block, webp_quality_number),
      .min = 1.0,
      .max = 100.0,
      .step = 1.0},
@@ -6399,10 +6665,28 @@ static const ui_def edit_panel_def[] = {
      .id = ID_EDIT_WEBP_LOSSLESS,
      .state = offsetof(df_edit_view_block, webp_lossless_check),
      .label = DF_T_LOSSLESS_COMPRESSION},
-	{.kind = UI_LABEL, .label = DF_T_OPTIONS_JXL_QUALITY, .state = (uint32_t)offsetof(df_edit_view_block, lbl[19])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
+	{.kind = UI_LABEL,
+     .width = 128,
+     .flags = UI_WRAP,
+     .label = DF_T_OPTIONS_JXL_QUALITY,
+     .state = (uint32_t)offsetof(df_edit_view_block, lbl[19])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_EDIT_JXL_QUALITY,
+     .width = 48,
+     .label = DF_T_OPTIONS_JXL_QUALITY,
+     .grow = 1,
      .state = offsetof(df_edit_view_block, jxl_quality_slider),
+     .min = 1.0,
+     .max = 100.0,
+     .step = 1.0},
+	{.kind = UI_NUMBER,
+     .id = ID_EDIT_JXL_QUALITY_NUMBER,
+     .label = DF_T_OPTIONS_JXL_QUALITY,
+     .width = 56,
+     .style = UI_NUMBER_PLAIN,
+     .state = offsetof(df_edit_view_block, jxl_quality_number),
      .min = 1.0,
      .max = 100.0,
      .step = 1.0},
@@ -6410,10 +6694,28 @@ static const ui_def edit_panel_def[] = {
      .id = ID_EDIT_JXL_LOSSLESS,
      .state = offsetof(df_edit_view_block, jxl_lossless_check),
      .label = DF_T_LOSSLESS_COMPRESSION},
-	{.kind = UI_LABEL, .label = DF_T_OPTIONS_AVIF_QUALITY, .state = (uint32_t)offsetof(df_edit_view_block, lbl[20])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .flags = UI_WRAP},
+	{.kind = UI_LABEL,
+     .width = 128,
+     .flags = UI_WRAP,
+     .label = DF_T_OPTIONS_AVIF_QUALITY,
+     .state = (uint32_t)offsetof(df_edit_view_block, lbl[20])},
+	{.kind = UI_ROW, .children = 2, .gap = 6, .grow = 1},
 	{.kind = UI_SLIDER,
      .id = ID_EDIT_AVIF_QUALITY,
+     .width = 48,
+     .label = DF_T_OPTIONS_AVIF_QUALITY,
+     .grow = 1,
      .state = offsetof(df_edit_view_block, avif_quality_slider),
+     .min = 1.0,
+     .max = 100.0,
+     .step = 1.0},
+	{.kind = UI_NUMBER,
+     .id = ID_EDIT_AVIF_QUALITY_NUMBER,
+     .label = DF_T_OPTIONS_AVIF_QUALITY,
+     .width = 56,
+     .style = UI_NUMBER_PLAIN,
+     .state = offsetof(df_edit_view_block, avif_quality_number),
      .min = 1.0,
      .max = 100.0,
      .step = 1.0},

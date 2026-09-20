@@ -16,6 +16,7 @@
 #include "app_settings.h"
 #include "app_sidebar.h"
 #include "app_text.h"
+#include "app_toolbar.h"
 #include "df_async.h"
 #include "df_base.h"
 #include "files.h"
@@ -64,6 +65,7 @@
 #include "ui_elements.h"
 #include "ui_view.h"
 #include "util_interfaces.h"
+#include "view_faces.h"
 #include "view_items.h"
 #include "view_list.h"
 #include "view_locate.h"
@@ -537,6 +539,57 @@ static void should_open_the_live_sidebar_row_menu(dd_test* t)
 	df_settings_reset();
 }
 
+/* Indexing used to leave only the Items notice. The live button belongs above the scrolling calendar. */
+static void check_sidebar_indexing(dd_test* t, ui_window* w, test_ui_host_ctx* hc, df_view_state* s)
+{
+	df_index_progress_snapshot* progress = (df_index_progress_snapshot*)
+		df_shared_alloc(sizeof *progress, DF_SHARED_INDEX_PROGRESS_SNAPSHOT, NULL);
+	if (!DD_EXPECT(t, progress != NULL))
+	{
+		return;
+	}
+	progress->index_item_count = 100;
+	progress->index_item_remaining = 58;
+	df_shared_slot_store(&s->item_index->indexing_progress, &progress->shared);
+	df_shared_release(&progress->shared);
+	sys_atomic_store_u32(&s->item_index->indexing, 1);
+	df_sidebar_tick(s);
+	ui_frame frame;
+	(void)ui_window_frame(w, &hc->scratch, &frame);
+	dd_pack pack = {.alloc = t->alloc};
+	const ui_snapshot* snap = NULL;
+	if (DD_EXPECT_OK(t, ui_window_snapshot(w, &pack, &snap)))
+	{
+		const ui_snapshot_node* button = sidebar_named_node(snap, UI_ROLE_BUTTON, df_cs("Indexing 42%"));
+		const ui_snapshot_node* calendar = sidebar_named_node(snap, UI_ROLE_CANVAS, df_cs("calendar"));
+		DD_EXPECT(t, button != NULL && calendar != NULL && button->y < calendar->y);
+		bool orange = false;
+		for (size_t i = 0; button != NULL && i < frame.layer_count; ++i)
+		{
+			const ui_layer* layer = &frame.layers[i];
+			if (layer->key != df_sidebar_view()->layer || layer->list == NULL)
+			{
+				continue;
+			}
+			const draw_cmd_view cmds = draw_list_commands(layer->list);
+			for (size_t j = 0; j < cmds.len; ++j)
+			{
+				if (cmds.p[j].op == DRAW_OP_FILL_ROUNDED_RECT)
+				{
+					const draw_color c = cmds.p[j].p.rect.colour;
+					const ld_rect r = cmds.p[j].p.rect.rect;
+					orange |= c.r > c.g && c.g > c.b && r.top + layer->bounds.top == button->y &&
+					          r.right - r.left == button->width;
+				}
+			}
+		}
+		DD_EXPECT(t, orange);
+		dd_block_free(&snap->block, t->alloc);
+	}
+	sys_atomic_store_u32(&s->item_index->indexing, 0);
+	df_sidebar_tick(s);
+}
+
 static void should_scroll_the_sidebar_as_one_pane(dd_test* t)
 {
 	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_INLINE);
@@ -586,6 +639,7 @@ static void should_scroll_the_sidebar_as_one_pane(dd_test* t)
 		df_sidebar_init(&fx->state);
 		DD_EXPECT_OK(t, ui_window_set_view(w, 1, df_sidebar_view(), df_sidebar_fn, &fx->state));
 		df_sidebar_populate(&fx->state);
+		check_sidebar_indexing(t, w, &hc, &fx->state);
 		ui_frame frame;
 		(void)ui_window_frame(w, &hc.scratch, &frame);
 		dd_pack pack = {.alloc = t->alloc};
@@ -593,6 +647,7 @@ static void should_scroll_the_sidebar_as_one_pane(dd_test* t)
 		if (DD_EXPECT_OK(t, ui_window_snapshot(w, &pack, &snap)))
 		{
 			const ui_snapshot_node* calendar = sidebar_named_node(snap, UI_ROLE_CANVAS, df_cs("calendar"));
+			DD_EXPECT(t, sidebar_named_node(snap, UI_ROLE_BUTTON, df_cs("Indexing 42%")) == NULL);
 			const ui_snapshot_node* settings = sidebar_named_node(snap, UI_ROLE_BUTTON, df_tt(DF_T_COMMAND_CUSTOMISE));
 			const ui_snapshot_node* row = sidebar_named_node(snap, UI_ROLE_LIST_ITEM, df_cs("Scroll favorite 00"));
 			const ui_snapshot_node_list nodes = ui_snapshot_nodes(snap);
@@ -654,7 +709,8 @@ static void should_scroll_the_sidebar_as_one_pane(dd_test* t)
 				const ui_snapshot* footer = NULL;
 				if (DD_EXPECT_OK(t, ui_window_snapshot(w, &pack, &footer)))
 				{
-					const ui_snapshot_node* last = sidebar_named_node(footer, UI_ROLE_LIST_ITEM, df_tt(DF_T_DUPLICATES));
+					const ui_snapshot_node* last = sidebar_named_node(footer, UI_ROLE_LIST_ITEM,
+					                                                  df_tt(DF_T_DUPLICATES));
 					DD_EXPECT(t, last != NULL && last->y >= 0 && last->y + last->height <= 260);
 					dd_block_free(&footer->block, t->alloc);
 				}
@@ -1023,13 +1079,18 @@ static void should_not_overwrite_a_file_on_folder_drop(dd_test* t)
 	{
 		return;
 	}
-	const dd_string root = df_test_temps_next_folder(df_cs("drop-collision"), dd_slice_of(storage->root_buf, sizeof storage->root_buf));
-	const dd_string dest = df_path_combine(root, df_cs("Archive"), dd_slice_of(storage->dest_buf, sizeof storage->dest_buf));
-	const dd_string source = df_path_combine(root, df_cs("photo.jpg"), dd_slice_of(storage->source_buf, sizeof storage->source_buf));
+	const dd_string root = df_test_temps_next_folder(df_cs("drop-collision"),
+	                                                 dd_slice_of(storage->root_buf, sizeof storage->root_buf));
+	const dd_string dest = df_path_combine(root, df_cs("Archive"),
+	                                       dd_slice_of(storage->dest_buf, sizeof storage->dest_buf));
+	const dd_string source = df_path_combine(root, df_cs("photo.jpg"),
+	                                         dd_slice_of(storage->source_buf, sizeof storage->source_buf));
 	const dd_string existing = df_path_combine(dest, df_cs("photo.jpg"),
 	                                           dd_slice_of(storage->existing_buf, sizeof storage->existing_buf));
-	const dd_string empty = df_path_combine(root, df_cs("Empty"), dd_slice_of(storage->empty_buf, sizeof storage->empty_buf));
-	const dd_string moved = df_path_combine(empty, df_cs("photo.jpg"), dd_slice_of(storage->moved_buf, sizeof storage->moved_buf));
+	const dd_string empty = df_path_combine(root, df_cs("Empty"),
+	                                        dd_slice_of(storage->empty_buf, sizeof storage->empty_buf));
+	const dd_string moved = df_path_combine(empty, df_cs("photo.jpg"),
+	                                        dd_slice_of(storage->moved_buf, sizeof storage->moved_buf));
 	copy_test_photo(t, root, df_cs("photo.jpg"));
 	DD_EXPECT_OK(t, sys_dir_create(dest, NULL));
 	DD_EXPECT_OK(t, sys_dir_create(empty, NULL));
@@ -1087,7 +1148,8 @@ static void should_offer_either_word_when_no_item_has_both(dd_test* t)
 	{
 		return;
 	}
-	const dd_string root = df_test_temps_next_folder(df_cs("notice-both"), dd_slice_of(storage->root_buf, sizeof storage->root_buf));
+	const dd_string root = df_test_temps_next_folder(df_cs("notice-both"),
+	                                                 dd_slice_of(storage->root_buf, sizeof storage->root_buf));
 	copy_test_photo(t, root, df_cs("ski.jpg"));
 	copy_test_photo(t, root, df_cs("beach.jpg"));
 	copy_test_photo(t, root, df_cs("beach-huts.jpg"));
@@ -1095,24 +1157,24 @@ static void should_offer_either_word_when_no_item_has_both(dd_test* t)
 	notice_fixture_init(&storage->f, root);
 
 	(void)df_search_parse(df_cs("beach huts"), &storage->s);
-	df_expect_bool_eq(t, true, df_view_state_open(&storage->f.state, &storage->s, (dd_view_string){NULL, 0}), "search opens", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, df_view_state_open(&storage->f.state, &storage->s, (dd_view_string){NULL, 0}),
+	                  "search opens", __FILE__, __LINE__);
 	df_expect_size_eq(t, 1, df_item_set_count(&storage->f.state.search_items), "two words one item has both of list it",
 	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_make_search_notice(&storage->f.state.search, false, NULL, &storage->notice),
 	                  "and nothing is offered in their place", __FILE__, __LINE__);
 
 	(void)df_search_parse(df_cs("ski beach"), &storage->s);
-	df_expect_bool_eq(t, true, df_view_state_open(&storage->f.state, &storage->s, (dd_view_string){NULL, 0}), "second search opens",
-	                  __FILE__, __LINE__);
-	df_expect_size_eq(t, 0, df_item_set_count(&storage->f.state.search_items), "two words no item has both of list nothing",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_view_state_open(&storage->f.state, &storage->s, (dd_view_string){NULL, 0}),
+	                  "second search opens", __FILE__, __LINE__);
+	df_expect_size_eq(t, 0, df_item_set_count(&storage->f.state.search_items),
+	                  "two words no item has both of list nothing", __FILE__, __LINE__);
 
-	const df_search_notice_facts facts = df_find_search_notice_facts(&storage->f.index, &storage->f.state.search, true, false,
-	                                                                 df_text_language(), &df_test_cancel,
+	const df_search_notice_facts facts = df_find_search_notice_facts(&storage->f.index, &storage->f.state.search, true,
+	                                                                 false, df_text_language(), &df_test_cancel,
 	                                                                 df_test_cancel_gen);
-	df_expect_bool_eq(t, true, df_make_search_notice(&storage->f.state.search, true, &facts, &storage->notice), "notice is built",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_make_search_notice(&storage->f.state.search, true, &facts, &storage->notice),
+	                  "notice is built", __FILE__, __LINE__);
 
 	uint8_t expected_buf[DF_LINE_CAP];
 	const dd_string expected_line = df_format2(df_tt(DF_T_SEARCH_NOTICE_BOTH_FMT), df_cs("ski (1)"), df_cs("beach (2)"),
@@ -1124,19 +1186,21 @@ static void should_offer_either_word_when_no_item_has_both(dd_test* t)
 	char expected_either[DF_LINE_CAP];
 	const dd_string show_either = df_tt(DF_T_SEARCH_NOTICE_SHOW_EITHER);
 	snprintf(expected_either, sizeof expected_either, "%.*s (3)", (int)show_either.len, (const char*)show_either.p);
-	df_expect_text_ieq(t, df_cs(expected_either), df_cs(storage->notice.action), "its button offers either word", __FILE__,
-	                   __LINE__);
+	df_expect_text_ieq(t, df_cs(expected_either), df_cs(storage->notice.action), "its button offers either word",
+	                   __FILE__, __LINE__);
 
-	df_expect_bool_eq(t, true, df_view_state_open(&storage->f.state, &storage->notice.action_search, (dd_view_string){NULL, 0}),
+	df_expect_bool_eq(t, true,
+	                  df_view_state_open(&storage->f.state, &storage->notice.action_search, (dd_view_string){NULL, 0}),
 	                  "opening action search", __FILE__, __LINE__);
 	uint8_t stext_buf[DF_LINE_CAP];
 	char expected_or[DF_LINE_CAP];
 	const dd_string qor = df_tt(DF_T_QUERY_OR);
 	snprintf(expected_or, sizeof expected_or, "ski %.*s beach", (int)qor.len, (const char*)qor.p);
-	df_expect_text_ieq(t, df_cs(expected_or), df_search_text(&storage->f.state.search, dd_slice_of(stext_buf, sizeof stext_buf)),
+	df_expect_text_ieq(t, df_cs(expected_or),
+	                   df_search_text(&storage->f.state.search, dd_slice_of(stext_buf, sizeof stext_buf)),
 	                   "which opens the two joined by or", __FILE__, __LINE__);
-	df_expect_size_eq(t, 3, df_item_set_count(&storage->f.state.search_items), "and lists what its count says", __FILE__,
-	                  __LINE__);
+	df_expect_size_eq(t, 3, df_item_set_count(&storage->f.state.search_items), "and lists what its count says",
+	                  __FILE__, __LINE__);
 
 	notice_fixture_free(&storage->f);
 	dd_free(t->alloc, storage, sizeof *storage);
@@ -1160,8 +1224,10 @@ static void should_offer_the_subfolders_of_a_folder_of_folders(dd_test* t)
 	{
 		return;
 	}
-	const dd_string root = df_test_temps_next_folder(df_cs("notice-folders"), dd_slice_of(storage->root_buf, sizeof storage->root_buf));
-	const dd_string year = df_path_combine(root, df_cs("2012"), dd_slice_of(storage->year_buf, sizeof storage->year_buf));
+	const dd_string root = df_test_temps_next_folder(df_cs("notice-folders"),
+	                                                 dd_slice_of(storage->root_buf, sizeof storage->root_buf));
+	const dd_string year = df_path_combine(root, df_cs("2012"),
+	                                       dd_slice_of(storage->year_buf, sizeof storage->year_buf));
 	const dd_string a_dir = df_path_combine(year, df_cs("a"), dd_slice_of(storage->a_buf, sizeof storage->a_buf));
 	const dd_string b_dir = df_path_combine(year, df_cs("b"), dd_slice_of(storage->b_buf, sizeof storage->b_buf));
 	copy_test_photo(t, a_dir, df_cs("beach.jpg"));
@@ -1174,20 +1240,20 @@ static void should_offer_the_subfolders_of_a_folder_of_folders(dd_test* t)
 	(void)df_search_add_selector(&storage->s, &sel);
 	(void)df_search_add_text(&storage->s, df_cs("beach"));
 	(void)df_view_state_open(&storage->f.state, &storage->s, (dd_view_string){NULL, 0});
-	df_expect_size_eq(t, 0, df_item_set_count(&storage->f.state.search_items), "the folder's own items do not match", __FILE__,
-	                  __LINE__);
-
-	const df_search_notice_facts facts = df_find_search_notice_facts(&storage->f.index, &storage->f.state.search, true, false,
-	                                                                 df_text_language(), &df_test_cancel,
-	                                                                 df_test_cancel_gen);
-	df_expect_bool_eq(t, true, df_make_search_notice(&storage->f.state.search, true, &facts, &storage->notice), "notice is built",
+	df_expect_size_eq(t, 0, df_item_set_count(&storage->f.state.search_items), "the folder's own items do not match",
 	                  __FILE__, __LINE__);
+
+	const df_search_notice_facts facts = df_find_search_notice_facts(&storage->f.index, &storage->f.state.search, true,
+	                                                                 false, df_text_language(), &df_test_cancel,
+	                                                                 df_test_cancel_gen);
+	df_expect_bool_eq(t, true, df_make_search_notice(&storage->f.state.search, true, &facts, &storage->notice),
+	                  "notice is built", __FILE__, __LINE__);
 
 	uint8_t line_buf[DF_LINE_CAP];
 	const dd_string line = df_format1(df_tt(DF_T_SEARCH_NOTICE_ONLY_FOLDERS_FMT), year,
 	                                  dd_slice_of(line_buf, sizeof line_buf));
-	df_expect_text_ieq(t, line, df_cs(storage->notice.text), "the empty listing says the folder holds only folders", __FILE__,
-	                   __LINE__);
+	df_expect_text_ieq(t, line, df_cs(storage->notice.text), "the empty listing says the folder holds only folders",
+	                   __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, txt_contains(df_cs(storage->notice.text), df_tt(DF_T_NOTHING_FOUND2)),
 	                  "and nothing of the collection's edge, which a folder a search names does not meet", __FILE__,
 	                  __LINE__);
@@ -1195,14 +1261,14 @@ static void should_offer_the_subfolders_of_a_folder_of_folders(dd_test* t)
 	char expected_inc[DF_LINE_CAP];
 	const dd_string inc = df_tt(DF_T_SEARCH_NOTICE_INCLUDE_SUBFOLDERS);
 	snprintf(expected_inc, sizeof expected_inc, "%.*s (2)", (int)inc.len, (const char*)inc.p);
-	df_expect_text_ieq(t, df_cs(expected_inc), df_cs(storage->notice.action), "it offers the subfolders, counted", __FILE__,
-	                   __LINE__);
+	df_expect_text_ieq(t, df_cs(expected_inc), df_cs(storage->notice.action), "it offers the subfolders, counted",
+	                   __FILE__, __LINE__);
 
 	(void)df_view_state_open(&storage->f.state, &storage->notice.action_search, (dd_view_string){NULL, 0});
-	df_expect_bool_eq(t, true, storage->f.state.search.selectors[0].recursive, "which includes them in the search", __FILE__,
-	                  __LINE__);
-	df_expect_size_eq(t, 2, df_item_set_count(&storage->f.state.search_items), "and lists what its count says", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, storage->f.state.search.selectors[0].recursive, "which includes them in the search",
+	                  __FILE__, __LINE__);
+	df_expect_size_eq(t, 2, df_item_set_count(&storage->f.state.search_items), "and lists what its count says",
+	                  __FILE__, __LINE__);
 
 	notice_fixture_free(&storage->f);
 	dd_free(t->alloc, storage, sizeof *storage);
@@ -1228,7 +1294,8 @@ static void should_say_a_folder_outside_the_collection_was_searched_without_its_
 	}
 	const dd_string root = df_test_temps_next_folder(df_cs("notice-collection"),
 	                                                 dd_slice_of(storage->root_buf, sizeof storage->root_buf));
-	const dd_string outside = df_test_temps_next_folder(df_cs("notice-outside"), dd_slice_of(storage->out_buf, sizeof storage->out_buf));
+	const dd_string outside = df_test_temps_next_folder(df_cs("notice-outside"),
+	                                                    dd_slice_of(storage->out_buf, sizeof storage->out_buf));
 	snprintf(storage->photos_buf, sizeof storage->photos_buf, "%.*s/photos", (int)outside.len, (const char*)outside.p);
 	copy_test_photo(t, root, df_cs("home.jpg"));
 	copy_test_photo(t, outside, df_cs("notes.jpg"));
@@ -1241,14 +1308,14 @@ static void should_say_a_folder_outside_the_collection_was_searched_without_its_
 	(void)df_search_add_selector(&storage->s, &sel);
 	(void)df_search_add_text(&storage->s, df_cs("beach"));
 	(void)df_view_state_open(&storage->f.state, &storage->s, (dd_view_string){NULL, 0});
-	df_expect_size_eq(t, 0, df_item_set_count(&storage->f.state.search_items), "the folder's own items do not match", __FILE__,
-	                  __LINE__);
-
-	const df_search_notice_facts facts = df_find_search_notice_facts(&storage->f.index, &storage->f.state.search, true, false,
-	                                                                 df_text_language(), &df_test_cancel,
-	                                                                 df_test_cancel_gen);
-	df_expect_bool_eq(t, true, df_make_search_notice(&storage->f.state.search, true, &facts, &storage->notice), "notice is built",
+	df_expect_size_eq(t, 0, df_item_set_count(&storage->f.state.search_items), "the folder's own items do not match",
 	                  __FILE__, __LINE__);
+
+	const df_search_notice_facts facts = df_find_search_notice_facts(&storage->f.index, &storage->f.state.search, true,
+	                                                                 false, df_text_language(), &df_test_cancel,
+	                                                                 df_test_cancel_gen);
+	df_expect_bool_eq(t, true, df_make_search_notice(&storage->f.state.search, true, &facts, &storage->notice),
+	                  "notice is built", __FILE__, __LINE__);
 
 	uint8_t line_buf[DF_LINE_CAP];
 	const dd_string line = df_format1(df_tt(DF_T_SEARCH_NOTICE_NOT_SUBFOLDERS_FMT), outside,
@@ -1261,8 +1328,8 @@ static void should_say_a_folder_outside_the_collection_was_searched_without_its_
 	                   "it offers the subfolders, uncounted", __FILE__, __LINE__);
 
 	(void)df_view_state_open(&storage->f.state, &storage->notice.action_search, (dd_view_string){NULL, 0});
-	df_expect_size_eq(t, 1, df_item_set_count(&storage->f.state.search_items), "which lists the match in them", __FILE__,
-	                  __LINE__);
+	df_expect_size_eq(t, 1, df_item_set_count(&storage->f.state.search_items), "which lists the match in them",
+	                  __FILE__, __LINE__);
 
 	notice_fixture_free(&storage->f);
 	dd_free(t->alloc, storage, sizeof *storage);
@@ -1283,7 +1350,8 @@ static void should_say_a_scope_it_does_not_know_above_the_results(dd_test* t)
 	{
 		return;
 	}
-	const dd_string root = df_test_temps_next_folder(df_cs("notice-scope"), dd_slice_of(storage->root_buf, sizeof storage->root_buf));
+	const dd_string root = df_test_temps_next_folder(df_cs("notice-scope"),
+	                                                 dd_slice_of(storage->root_buf, sizeof storage->root_buf));
 	copy_test_photo(t, root, df_cs("beach.jpg"));
 
 	notice_fixture_init(&storage->f, root);
@@ -1295,13 +1363,13 @@ static void should_say_a_scope_it_does_not_know_above_the_results(dd_test* t)
 	df_search_init(&storage->s);
 	(void)df_search_parse_from_input(&storage->s, df_cs("abcdef:beach"), &storage->s);
 	(void)df_view_state_open(&storage->f.state, &storage->s, (dd_view_string){NULL, 0});
-	df_expect_size_eq(t, 1, df_item_set_count(&storage->f.state.search_items), "the word alone is searched for", __FILE__,
-	                  __LINE__);
+	df_expect_size_eq(t, 1, df_item_set_count(&storage->f.state.search_items), "the word alone is searched for",
+	                  __FILE__, __LINE__);
 
 	df_expect_bool_eq(t, true, df_make_search_notice(&storage->f.state.search, false, NULL, &storage->notice),
 	                  "unknown scope notice produced", __FILE__, __LINE__);
-	df_expect_text_ieq(t, line, df_cs(storage->notice.text), "and the line above the results says the scope was not understood",
-	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, line, df_cs(storage->notice.text),
+	                   "and the line above the results says the scope was not understood", __FILE__, __LINE__);
 
 	df_search_init(&storage->s);
 	(void)df_search_parse_from_input(&storage->s, df_cs("beach"), &storage->s);
@@ -1342,8 +1410,8 @@ static void should_offer_the_occasion_a_word_names(dd_test* t)
 
 	const bool has_offer = df_make_search_notice(&storage->word, false, &facts, &storage->offer);
 	const dd_string name = df_occasion_display_name(DF_OCCASION_CHRISTMAS, df_text_language());
-	df_expect_bool_eq(t, true, has_offer && !storage->offer.has_text, "the occasion is offered as a button alone", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, has_offer && !storage->offer.has_text, "the occasion is offered as a button alone",
+	                  __FILE__, __LINE__);
 	if (has_offer)
 	{
 		uint8_t fmt_buf[DF_LINE_CAP];
@@ -1465,8 +1533,8 @@ static void should_say_a_new_collection_is_read_until_its_first_read_ends(dd_tes
 	char line[DF_LINE_CAP];
 	df_format_plural(DF_P_READING_COLLECTION_FMT, 0, 0, dd_slice_of(line, sizeof line));
 
-	df_expect_size_eq(t, 2, df_item_set_count(&storage->state.search_items), "a folder opens while the collection is read",
-	                  __FILE__, __LINE__);
+	df_expect_size_eq(t, 2, df_item_set_count(&storage->state.search_items),
+	                  "a folder opens while the collection is read", __FILE__, __LINE__);
 	df_expect_text_eq(t, df_cs(line), df_view_items_reading_line_for_test(),
 	                  "and a line above its items says the collection is being read", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_setting()->collection_read, "profile has not finished its first read yet", __FILE__,
@@ -2148,8 +2216,8 @@ static void with_detached_gallery(dd_test* t, dd_view_string paths, bool folders
 			{
 				static const ui_slot slots[] = {{.slot = 1, .dock = UI_FILL}};
 				ui_window_set_slots(window, (ui_slot_list){slots, 1});
-				if (DD_EXPECT_OK(t,
-				                 ui_window_set_view(window, 1, df_view_items_ops.view(), df_view_items_ops.fn, &storage->state)))
+				if (DD_EXPECT_OK(t, ui_window_set_view(window, 1, df_view_items_ops.view(), df_view_items_ops.fn,
+				                                       &storage->state)))
 				{
 					df_view_items_ops.items_changed(&storage->state, true);
 					run(t, window, &hc, &storage->state, ctx);
@@ -2194,6 +2262,249 @@ static void should_show_a_file_icon_until_details_can_paint_its_thumbnail(dd_tes
 {
 	const dd_string paths[] = {df_cs("C:\\details-paint.jpg")};
 	with_detached_gallery(t, (dd_view_string){paths, 1}, false, DF_ITEM_SPLITTER_MAX, check_details_gallery, NULL);
+}
+
+static int32_t gallery_tile_height(dd_test* t, ui_window* window, test_ui_host_ctx* host, const df_item* item)
+{
+	const dd_arena_mark mark = dd_arena_save(&host->scratch);
+	ui_frame frame = {0};
+	(void)ui_window_frame(window, &host->scratch, &frame);
+	dd_pack pack = {.alloc = t->alloc};
+	const ui_snapshot* snapshot = NULL;
+	int32_t height = 0;
+	if (DD_EXPECT_OK(t, ui_window_snapshot(window, &pack, &snapshot)))
+	{
+		const ui_snapshot_node* row = sidebar_named_node(snapshot, UI_ROLE_LIST_ITEM, item->name);
+		if (DD_EXPECT(t, row != NULL && row->key == item->key))
+		{
+			height = row->height;
+		}
+		dd_block_free(&snapshot->block, t->alloc);
+	}
+	dd_arena_restore(&host->scratch, mark);
+	return height;
+}
+
+/* The status slider used to change the setting but leave the bound gallery at its old size. */
+static void check_gallery_size_slider(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* state,
+                                      const void* ctx)
+{
+	(void)ctx;
+	const df_item* item = df_listing_at_order(&state->listing, 0);
+	if (!DD_EXPECT(t, item != NULL))
+	{
+		return;
+	}
+	df_view_state_set_test_instance(state);
+	const int32_t initial = gallery_tile_height(t, window, host, item);
+	ui_event e = {.type = UI_EV_CHANGE, .id = DF_STATUS_ITEM_SIZE, .in.number = 0};
+	DD_EXPECT(t, df_toolbar_status_fn(state, df_toolbar_status_view(), &e, NULL) == UI_DONE);
+	const int32_t smallest = gallery_tile_height(t, window, host, item);
+	DD_EXPECT(t, smallest < initial);
+	e.type = UI_EV_COMMIT;
+	e.in.number = DF_ITEM_SCALE_POSITION_MAX;
+	DD_EXPECT(t, df_toolbar_status_fn(state, df_toolbar_status_view(), &e, NULL) == UI_DONE);
+	DD_EXPECT(t, gallery_tile_height(t, window, host, item) > initial);
+	DD_EXPECT(t, df_commands_run(DF_CMD_OPTION_TOGGLE_ITEM_SIZE, 0));
+	DD_EXPECT_EQ_I64(t, smallest, gallery_tile_height(t, window, host, item));
+	df_view_state_set_test_instance(NULL);
+}
+
+static void should_resize_bound_thumbnails_from_the_status_bar(dd_test* t)
+{
+	const dd_string path = df_cs("C:\\slider.jpg");
+	with_detached_gallery(t, (dd_view_string){&path, 1}, false, DF_ITEM_SPLITTER_MAX, check_gallery_size_slider, NULL);
+}
+
+/* The global toggle must follow the group's own button, and highlighting must follow the displayed order. */
+static void check_gallery_display_commands(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* state,
+                                           const void* ctx)
+{
+	(void)window;
+	(void)host;
+	(void)ctx;
+	if (!DD_EXPECT(t, state->listing.groups.count == 1 && state->listing.order.count == 3))
+	{
+		return;
+	}
+	df_view_state_set_test_instance(state);
+	df_item_group* group = df_array_at(&state->listing.groups, 0);
+	DD_EXPECT_OK(t, df_view_state_set_group_display(state, group, DF_ITEM_GROUP_DISPLAY_DETAIL));
+	DD_EXPECT(t, df_commands_run(DF_CMD_OPTION_TOGGLE_DETAILS, 0));
+	DD_EXPECT(t, group->display == DF_ITEM_GROUP_DISPLAY_ICONS);
+	df_item* large = df_listing_at_order(&state->listing, 0);
+	df_item* small = df_listing_at_order(&state->listing, 1);
+	df_item* medium = df_listing_at_order(&state->listing, 2);
+	large->size = 300;
+	small->size = 100;
+	medium->size = 200;
+	const uint32_t normal = small->gallery_color;
+	DD_EXPECT(t, df_commands_run(DF_CMD_OPTION_HIGHLIGHT_LARGE_ITEMS, 0));
+	df_view_items_ops.items_changed(state, false);
+	const draw_color high = draw_color_from_color32(large->gallery_color);
+	const draw_color mid = draw_color_from_color32(medium->gallery_color);
+	DD_EXPECT(t, small->gallery_color == normal && high.r > mid.r && mid.r > draw_color_from_color32(normal).r);
+	DD_EXPECT(t, high.g > high.b && high.b < mid.b);
+	large->size = medium->size = small->size;
+	df_view_items_ops.items_changed(state, false);
+	DD_EXPECT(t, large->gallery_color == normal && medium->gallery_color == normal);
+	large->size = 300;
+	DD_EXPECT(t, df_commands_run(DF_CMD_OPTION_HIGHLIGHT_LARGE_ITEMS, 0));
+	df_view_items_ops.items_changed(state, false);
+	DD_EXPECT(t, large->gallery_color == normal);
+	df_view_state_set_test_instance(NULL);
+}
+
+static void should_apply_display_commands_to_current_groups(dd_test* t)
+{
+	const dd_string paths[] = {df_cs("C:\\a.jpg"), df_cs("C:\\b.jpg"), df_cs("C:\\c.jpg")};
+	with_detached_gallery(t, (dd_view_string){paths, 3}, false, DF_ITEM_SPLITTER_MAX, check_gallery_display_commands,
+	                      NULL);
+}
+
+/* The menu used to skip the frame's refresh, and the star left stale rows in Favorite Searches. */
+static void check_search_commands(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* state,
+                                  const void* ctx)
+{
+	(void)host;
+	(void)ctx;
+	df_view_state_set_test_instance(state);
+	df_dialog_set_window_for_test(window);
+	df_array_init(&df_setting()->favorite_searches, sizeof(df_favorite_search));
+	DD_EXPECT_OK(t, df_search_add_text(&state->search, df_cs("sunrise")));
+	(void)df_frame_take_invalid_view();
+	DD_EXPECT(t, df_commands_run(DF_CMD_REFRESH, 0));
+	DD_EXPECT(t, (df_frame_take_invalid_view() & DF_VIEW_INVALID_REFRESH_ITEMS) != 0);
+	DD_EXPECT(t, df_commands_run(DF_CMD_FAVORITE, 0));
+	const ui_input enter = {.kind = UI_IN_KEY_DOWN, .key = UI_KEY_ENTER};
+	(void)df_frame_take_invalid_view();
+	DD_EXPECT(t, ui_window_input(window, &enter));
+	DD_EXPECT(t, (df_frame_take_invalid_view() & DF_VIEW_INVALID_SIDEBAR) != 0);
+	if (DD_EXPECT(t, state->search_is_favorite && df_setting()->favorite_searches.count == 1))
+	{
+		const df_favorite_search* favorite = df_array_at(&df_setting()->favorite_searches, 0);
+		DD_EXPECT(t, favorite->title.len != 0 && dd_string_eq(favorite->title, favorite->path));
+		DD_EXPECT(t, df_commands_run(DF_CMD_FAVORITE, 0));
+		DD_EXPECT(t, (df_frame_take_invalid_view() & DF_VIEW_INVALID_SIDEBAR) != 0);
+		DD_EXPECT(t, !state->search_is_favorite && df_setting()->favorite_searches.count == 0);
+	}
+	df_array_free(&df_setting()->favorite_searches);
+	df_dialog_set_window_for_test(NULL);
+	df_view_state_set_test_instance(NULL);
+}
+
+static void should_refresh_the_search_and_its_favorite_row(dd_test* t)
+{
+	with_detached_gallery(t, (dd_view_string){0}, false, DF_ITEM_SPLITTER_MAX, check_search_commands, NULL);
+}
+
+/* Editing the Faces bar must reach the people model and the live tile control, not just the settings. */
+static void check_faces_bar(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* state,
+                            const void* ctx)
+{
+	(void)window;
+	(void)host;
+	(void)ctx;
+	const df_async_mode previous = df_async_mode_now();
+	df_async_set_mode(DF_ASYNC_DEFERRED);
+	df_view_state_set_test_instance(state);
+	df_view_faces_reset();
+	df_view_faces_ops.activate(state, (ld_size){800, 600});
+	ui_view* faces = df_view_faces_ops.view();
+	const ui_tiles_state* tiles = NULL;
+	for (uint32_t i = 0; i < faces->count; ++i)
+	{
+		if (faces->def[i].kind == UI_TILES)
+		{
+			tiles = ui_state(faces, faces->def[i].id);
+		}
+	}
+	ui_view* bar = df_toolbar_status_view();
+	ui_event e = {.type = UI_EV_CHANGE, .id = DF_STATUS_FACE_SIZE, .in.number = DF_FACES_MAX_TILE_SIZE};
+	DD_EXPECT(t, df_toolbar_status_fn(state, bar, &e, NULL) == UI_DONE);
+	DD_EXPECT(t, tiles != NULL && tiles->zoom == DF_FACES_MAX_TILE_SIZE);
+	e.type = UI_EV_COMMIT;
+	e.in.number = DF_FACES_MIN_TILE_SIZE;
+	DD_EXPECT(t, df_toolbar_status_fn(state, bar, &e, NULL) == UI_DONE);
+	DD_EXPECT(t, tiles != NULL && tiles->zoom == DF_FACES_MIN_TILE_SIZE);
+	e = (ui_event){.type = UI_EV_FOCUS, .id = DF_STATUS_FACE_FILTER, .in.value = 1};
+	(void)df_toolbar_status_fn(state, bar, &e, NULL);
+	e.type = UI_EV_CHANGE;
+	e.in.text = df_cs("Ada");
+	DD_EXPECT(t, df_toolbar_status_fn(state, bar, &e, NULL) == UI_DONE);
+	DD_EXPECT(t, dd_string_eq(df_view_faces_filter_text(), df_cs("Ada")));
+	e.type = UI_EV_CANCEL;
+	DD_EXPECT(t, df_toolbar_status_fn(state, bar, &e, NULL) == UI_DONE);
+	DD_EXPECT(t, df_view_faces_filter_text().len == 0);
+	df_async_set_mode(DF_ASYNC_INLINE);
+	df_view_faces_reset();
+	df_view_state_set_test_instance(NULL);
+	df_async_set_mode(previous);
+}
+
+static void should_apply_the_faces_status_controls(dd_test* t)
+{
+	with_detached_gallery(t, (dd_view_string){0}, false, DF_ITEM_SPLITTER_MAX, check_faces_bar, NULL);
+}
+
+/* A catalog must be offered by name and its menu row must select that same language. */
+static void check_language_menu(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* state,
+                                const void* ctx)
+{
+	(void)ctx;
+	df_view_state_set_test_instance(state);
+	const df_async_mode previous = df_async_mode_now();
+	df_async_set_mode(DF_ASYNC_DEFERRED);
+	const dd_string original = df_intern(df_text_language());
+	ui_frame frame = {0};
+	(void)ui_window_frame(window, &host->scratch, &frame);
+	DD_EXPECT_OK(t, ui_menu_show(df_view_items_ops.view(), DF_MENU_LANGUAGE, 0, 0, (ld_pointf){20, 20}));
+	(void)ui_window_frame(window, &host->scratch, &frame);
+	dd_pack pack = {.alloc = t->alloc};
+	const ui_snapshot* menu = NULL;
+	if (DD_EXPECT_OK(t, ui_window_snapshot(window, &pack, &menu)))
+	{
+		const dd_view_string codes = df_text_languages();
+		for (size_t i = 0; i < codes.len; ++i)
+		{
+			const ui_snapshot_node* row = sidebar_named_node(menu, UI_ROLE_MENU_ITEM, df_language_name(codes.p[i]));
+			DD_EXPECT(t, row != NULL && row->command == DF_CMD_MENU_LANGUAGE);
+		}
+		const ui_snapshot_node* de = sidebar_named_node(menu, UI_ROLE_MENU_ITEM, df_language_name(df_cs("de")));
+		if (DD_EXPECT(t, de != NULL && de->key != 0 && de->command == DF_CMD_MENU_LANGUAGE))
+		{
+			const ui_action choose = {.kind = UI_DO_PRESS,
+			                          .via = UI_VIA_TEST,
+			                          .view = de->view,
+			                          .id = de->id,
+			                          .key = de->key};
+			DD_EXPECT_OK(t, ui_window_act(window, &choose));
+			(void)df_async_drain(16);
+			DD_EXPECT(t, dd_string_eq(df_text_language(), df_cs("de")));
+			DD_EXPECT(t, dd_string_eq(df_cs(df_setting()->language), df_cs("de")));
+			DD_EXPECT(t, df_commands_run(DF_CMD_ENGLISH, 0));
+			DD_EXPECT(t, dd_string_eq(df_text_language(), df_cs("en")));
+			df_frame_select_language(df_cs("de"));
+			DD_EXPECT(t, df_commands_run(DF_CMD_ENGLISH, 0));
+			(void)df_async_drain(16);
+			DD_EXPECT(t, dd_string_eq(df_text_language(), df_cs("en")));
+			DD_EXPECT(t, !df_commands_run(DF_CMD_MENU_LANGUAGE, UINT64_MAX));
+		}
+		dd_block_free(&menu->block, t->alloc);
+	}
+	if (!dd_string_eq(original, df_text_language()))
+	{
+		DD_EXPECT_OK(t, df_text_set_language(original, NULL));
+		df_register_file_group_spellings();
+	}
+	df_async_set_mode(previous);
+	df_view_state_set_test_instance(NULL);
+}
+
+static void should_select_an_installed_language_from_the_menu(dd_test* t)
+{
+	const dd_string path = df_cs("C:\\menu.jpg");
+	with_detached_gallery(t, (dd_view_string){&path, 1}, false, DF_ITEM_SPLITTER_MAX, check_language_menu, NULL);
 }
 
 /* A gallery rebind must not leave every file type using the same neutral ink. */
@@ -2607,8 +2918,8 @@ static void check_gallery_minimap_tip(dd_test* t, ui_window* window, test_ui_hos
 		}
 
 		const float x = r.x + (scroll->viewport.width + r.width) * 0.5f;
-		const float height = fminf(r.height, (float)((double)(r.width - scroll->viewport.width) * scroll->content.height /
-		                                         (double)scroll->viewport.width));
+		const float height = fminf(r.height, (float)((double)(r.width - scroll->viewport.width) *
+		                                             scroll->content.height / (double)scroll->viewport.width));
 		const ui_input leave = {.kind = UI_IN_POINTER_LEAVE};
 		const ui_input move_a = {.kind = UI_IN_POINTER_MOVE, .at = {x, r.y + height * 0.25f}};
 		const ui_input move_b = {.kind = UI_IN_POINTER_MOVE, .at = {x, r.y + height * 0.75f}};
@@ -3999,8 +4310,7 @@ static void should_select_document_text_by_dragging(dd_test* t)
 		(void)df_document_canvas_measure(&cs, hc.text_cache, font, 1.0f, 0.0f);
 		test_ui_host_destroy(t, &hc);
 	}
-	df_expect_i32_eq(t, 8, doc.columns, "a pane with no width yet still wraps at eight characters", __FILE__,
-	                  __LINE__);
+	df_expect_i32_eq(t, 8, doc.columns, "a pane with no width yet still wraps at eight characters", __FILE__, __LINE__);
 
 	dd_arena_free(&arena);
 	df_document_canvas_free(&cs);
@@ -4946,36 +5256,37 @@ static void should_resize_list_columns_by_their_dividers(dd_test* t)
 	(void)ui_window_input(w, &press_at);
 	(void)ui_window_input(w, &release_at);
 	(void)ui_window_frame(w, &hc.scratch, &frame);
-	df_expect_near(t, (double)shrunk, (double)*table_width(&block.table, &list, 1), 1.0, "a press that does not move sizes nothing",
-	               __FILE__, __LINE__);
+	df_expect_near(t, (double)shrunk, (double)*table_width(&block.table, &list, 1), 1.0,
+	               "a press that does not move sizes nothing", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, block.table.resizing == 0, "and leaves the column sizing to its content", __FILE__,
 	                  __LINE__);
 
 	*table_width(&block.table, &list, 1) = 200.0f;
 	(void)ui_window_frame(w, &hc.scratch, &frame);
-	df_expect_near(t, 200.0, (double)*table_width(&block.table, &list, 1), 2.0, "dragging the divider widens the column before it",
-	               __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 1) > 0.0f, "and the divider stays under the pointer", __FILE__,
-	                  __LINE__);
-	df_expect_near(t, (double)status_w, (double)*table_width(&block.table, &list, 0), 0.5, "the columns before it stay as they were",
-	               __FILE__, __LINE__);
+	df_expect_near(t, 200.0, (double)*table_width(&block.table, &list, 1), 2.0,
+	               "dragging the divider widens the column before it", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 1) > 0.0f, "and the divider stays under the pointer",
+	                  __FILE__, __LINE__);
+	df_expect_near(t, (double)status_w, (double)*table_width(&block.table, &list, 0), 0.5,
+	               "the columns before it stay as they were", __FILE__, __LINE__);
 	df_expect_near(t, (double)left_x, (double)block.table.control.bounds.x, 0.5, "and where they were", __FILE__,
 	               __LINE__);
-	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 3) <= new_names_w, "the column after it gives up the room", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 3) <= new_names_w,
+	                  "the column after it gives up the room", __FILE__, __LINE__);
 
 	const float dragged = *table_width(&block.table, &list, 1);
 	const ui_input esc_key = {.kind = UI_IN_KEY_DOWN, .key = UI_KEY_ESCAPE};
 	(void)ui_window_input(w, &esc_key);
 	(void)ui_window_frame(w, &hc.scratch, &frame);
-	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 1) >= 0.0f, "Escape takes a drag back", __FILE__, __LINE__);
-	df_expect_near(t, (double)dragged, (double)*table_width(&block.table, &list, 1), 2.0, "to the width the column had before it",
-	               __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 1) >= 0.0f, "Escape takes a drag back", __FILE__,
+	                  __LINE__);
+	df_expect_near(t, (double)dragged, (double)*table_width(&block.table, &list, 1), 2.0,
+	               "to the width the column had before it", __FILE__, __LINE__);
 
 	*table_width(&block.table, &list, 1) = 0.0f;
 	(void)ui_window_frame(w, &hc.scratch, &frame);
-	df_expect_near(t, 0.0, (double)*table_width(&block.table, &list, 1), 1.0, "a double-click fits the column to its old names",
-	               __FILE__, __LINE__);
+	df_expect_near(t, 0.0, (double)*table_width(&block.table, &list, 1), 1.0,
+	               "a double-click fits the column to its old names", __FILE__, __LINE__);
 
 	df_view_list_activate(&list);
 	df_expect_i32_eq(t, -1, list.sort_col, "activation resets sort", __FILE__, __LINE__);
@@ -5019,18 +5330,20 @@ static void should_show_a_run_on_the_rows_it_ran(dd_test* t)
 		snprintf(storage->rows[i].col[3], sizeof storage->rows[i].col[3], "%s-destination", names[i]);
 	}
 
-	dd_test_expect_status(t, DD_OK, df_view_list_review_rows(&storage->list, (df_list_row_view){storage->rows, 3}), "rows added",
-	                      __FILE__, __LINE__);
+	dd_test_expect_status(t, DD_OK, df_view_list_review_rows(&storage->list, (df_list_row_view){storage->rows, 3}),
+	                      "rows added", __FILE__, __LINE__);
 	df_view_list_sort(&storage->list, 1, false);
 	const uint32_t first_idx = *(const uint32_t*)df_array_at(&storage->list.order, 0);
 	const df_list_row* first_sorted = (const df_list_row*)df_array_at(&storage->list.rows, first_idx);
 	df_expect_text_eq(t, df_cs("a-second"), df_cs(first_sorted->col[1]), "a heading sorts the rows by its column",
 	                  __FILE__, __LINE__);
-	df_expect_u32_eq(t, 4, df_view_list_column_count(&storage->list), "the review shows its own columns", __FILE__, __LINE__);
+	df_expect_u32_eq(t, 4, df_view_list_column_count(&storage->list), "the review shows its own columns", __FILE__,
+	                 __LINE__);
 
 	const df_item_status statuses[2] = {DF_ITEM_SUCCESS, DF_ITEM_FAIL};
 	df_view_list_show_statuses(&storage->list, (df_item_status_view){statuses, 2});
-	df_expect_u32_eq(t, 5, df_view_list_column_count(&storage->list), "a finished run adds a Status column", __FILE__, __LINE__);
+	df_expect_u32_eq(t, 5, df_view_list_column_count(&storage->list), "a finished run adds a Status column", __FILE__,
+	                 __LINE__);
 	df_expect_text_eq(t, df_tt(DF_T_STATUS), df_tt(storage->list.col_titles[4]), "headed Status", __FILE__, __LINE__);
 
 	const df_list_row* r_b = (const df_list_row*)df_array_at(&storage->list.rows, 0);
@@ -5160,8 +5473,7 @@ static void should_select_a_review_by_its_keys(dd_test* t)
 	(void)ui_window_input(w, &home_key);
 	(void)ui_window_frame(w, &hc.scratch, &frame);
 	df_expect_u32_eq(t, 0, block.table.items.focus_at, "Home goes back to the first row", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, block.table.items.scroll.offset.y == 0.0, "and the top of the list", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, block.table.items.scroll.offset.y == 0.0, "and the top of the list", __FILE__, __LINE__);
 
 	const ui_input ctrl_a = {.kind = UI_IN_KEY_DOWN, .key = 'A', .mods = UI_MOD_CTRL};
 	df_expect_bool_eq(t, true, ui_window_input(w, &ctrl_a), "Ctrl+A picks out every row", __FILE__, __LINE__);
@@ -5219,8 +5531,8 @@ static void should_sort_a_review_from_its_headings(dd_test* t)
 		snprintf(storage->rows[i].col[3], sizeof storage->rows[i].col[3], "%s-new", names[i]);
 	}
 
-	dd_test_expect_status(t, DD_OK, df_view_list_review_rows(&storage->list, (df_list_row_view){storage->rows, 3}), "rows added",
-	                      __FILE__, __LINE__);
+	dd_test_expect_status(t, DD_OK, df_view_list_review_rows(&storage->list, (df_list_row_view){storage->rows, 3}),
+	                      "rows added", __FILE__, __LINE__);
 
 	char joined[256];
 	size_t jlen = 0;
@@ -5233,8 +5545,8 @@ static void should_sort_a_review_from_its_headings(dd_test* t)
 	df_expect_text_eq(t, df_cs("IMG_10,IMG_9,IMG_100,"), df_cs(joined), "rows start in the review's own order",
 	                  __FILE__, __LINE__);
 
-	df_expect_bool_eq(t, true, (storage->list.fields[2 + 1].flags & UI_FIELD_SORT) != 0, "the names' heading answers a click",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, (storage->list.fields[2 + 1].flags & UI_FIELD_SORT) != 0,
+	                  "the names' heading answers a click", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, (storage->list.fields[2 + 2].flags & UI_FIELD_SORT) != 0,
 	                  "a heading over arrows alone is no button", __FILE__, __LINE__);
 
@@ -5259,8 +5571,8 @@ static void should_sort_a_review_from_its_headings(dd_test* t)
 	}
 	df_expect_text_eq(t, df_cs("IMG_100,IMG_10,IMG_9,"), df_cs(joined), "a second click sorts the other way", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, true, storage->list.sort_col == 1 && storage->list.sort_descending, "which the heading shows", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, storage->list.sort_col == 1 && storage->list.sort_descending, "which the heading shows",
+	                  __FILE__, __LINE__);
 
 	df_view_list_click_heading(&storage->list, 3);
 	df_expect_i32_eq(t, -1, storage->list.sort_col, "and a third puts the review's own order back", __FILE__, __LINE__);
@@ -5277,8 +5589,8 @@ static void should_sort_a_review_from_its_headings(dd_test* t)
 	df_expect_text_eq(t, df_cs("IMG_9,IMG_100,IMG_10,"), df_cs(joined),
 	                  "the first column sorts too, by the keys the review gives it", __FILE__, __LINE__);
 
-	dd_test_expect_status(t, DD_OK, df_view_list_review_rows(&storage->list, (df_list_row_view){storage->rows, 3}), "rows re-added",
-	                      __FILE__, __LINE__);
+	dd_test_expect_status(t, DD_OK, df_view_list_review_rows(&storage->list, (df_list_row_view){storage->rows, 3}),
+	                      "rows re-added", __FILE__, __LINE__);
 	jlen = 0;
 	for (size_t i = 0; i < 3; ++i)
 	{
@@ -5391,7 +5703,8 @@ static void should_run_a_table_from_edge_to_edge(dd_test* t)
 	df_expect_near(t, 800.0, (double)table_right, 24.0, "and its last column runs to the right edge", __FILE__,
 	               __LINE__);
 	df_expect_bool_eq(t, true, (table_right - table_left) >= 700.0f, "wider than its names need", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 0) == 0.0f && *table_width(&block.table, &list, 1) == 0.0f,
+	df_expect_bool_eq(t, true,
+	                  *table_width(&block.table, &list, 0) == 0.0f && *table_width(&block.table, &list, 1) == 0.0f,
 	                  "the other columns fit their content", __FILE__, __LINE__);
 
 	const float w0 = *table_width(&block.table, &list, 0);
@@ -5403,23 +5716,25 @@ static void should_run_a_table_from_edge_to_edge(dd_test* t)
 
 	*table_width(&block.table, &list, 1) = 48.0f;
 	(void)ui_window_frame(w, &hc.scratch, &frame);
-	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 1) >= 48.0f, "the column narrows only as far as a column can",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 1) >= 48.0f,
+	                  "the column narrows only as far as a column can", __FILE__, __LINE__);
 	df_expect_near(t, (double)table_left, (double)block.table.control.bounds.x, 0.5, "the table stays at its margin",
 	               __FILE__, __LINE__);
-	df_expect_near(t, (double)w0, (double)*table_width(&block.table, &list, 0), 0.5, "the column before it stays as it was", __FILE__,
-	               __LINE__);
-	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 3) >= w3, "the last column takes the room", __FILE__, __LINE__);
+	df_expect_near(t, (double)w0, (double)*table_width(&block.table, &list, 0), 0.5,
+	               "the column before it stays as it was", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 3) >= w3, "the last column takes the room", __FILE__,
+	                  __LINE__);
 	df_expect_near(t, (double)table_right, (double)(block.table.control.bounds.x + block.table.control.bounds.width),
 	               1.0, "and the table still reaches the right edge", __FILE__, __LINE__);
 
 	*table_width(&block.table, &list, 1) = 160.0f;
 	(void)ui_window_frame(w, &hc.scratch, &frame);
-	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 1) > 48.0f, "dragged the other way the column widens", __FILE__,
-	                  __LINE__);
-	df_expect_near(t, 160.0, (double)*table_width(&block.table, &list, 1), 1.0, "with the divider under the pointer", __FILE__,
-	               __LINE__);
-	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 3) >= 0.0f, "and the last column makes the room", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 1) > 48.0f, "dragged the other way the column widens",
+	                  __FILE__, __LINE__);
+	df_expect_near(t, 160.0, (double)*table_width(&block.table, &list, 1), 1.0, "with the divider under the pointer",
+	               __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 3) >= 0.0f, "and the last column makes the room",
+	                  __FILE__, __LINE__);
 	df_expect_near(t, (double)table_right, (double)(block.table.control.bounds.x + block.table.control.bounds.width),
 	               1.0, "the table ending where it did", __FILE__, __LINE__);
 
@@ -5428,8 +5743,8 @@ static void should_run_a_table_from_edge_to_edge(dd_test* t)
 	(void)ui_window_frame(w, &hc.scratch, &frame);
 	df_expect_near(t, (double)w1, (double)*table_width(&block.table, &list, 1), 1.0,
 	               "the next use of the view starts from columns that fit", __FILE__, __LINE__);
-	df_expect_near(t, (double)w3, (double)*table_width(&block.table, &list, 3), 1.0, "the last column filling the view again",
-	               __FILE__, __LINE__);
+	df_expect_near(t, (double)w3, (double)*table_width(&block.table, &list, 3), 1.0,
+	               "the last column filling the view again", __FILE__, __LINE__);
 
 	ui_window_close(w);
 	df_view_list_free(&list);
@@ -5795,11 +6110,15 @@ static void should_leave_a_running_sync_alone_on_refresh(dd_test* t)
 	}
 	const dd_string root = df_test_temps_next_folder(df_cs("refresh-during-sync"),
 	                                                 dd_slice_of(storage->root_buf, sizeof storage->root_buf));
-	const dd_string local = df_path_combine(root, df_cs("local"), dd_slice_of(storage->local_buf, sizeof storage->local_buf));
-	const dd_string remote = df_path_combine(root, df_cs("remote"), dd_slice_of(storage->remote_buf, sizeof storage->remote_buf));
-	const dd_string copy = df_path_combine(local, df_cs("copy.txt"), dd_slice_of(storage->copy_buf, sizeof storage->copy_buf));
+	const dd_string local = df_path_combine(root, df_cs("local"),
+	                                        dd_slice_of(storage->local_buf, sizeof storage->local_buf));
+	const dd_string remote = df_path_combine(root, df_cs("remote"),
+	                                         dd_slice_of(storage->remote_buf, sizeof storage->remote_buf));
+	const dd_string copy = df_path_combine(local, df_cs("copy.txt"),
+	                                       dd_slice_of(storage->copy_buf, sizeof storage->copy_buf));
 	const dd_string remote_copy = df_path_combine(remote, df_cs("copy.txt"),
-	                                               dd_slice_of(storage->remote_copy_buf, sizeof storage->remote_copy_buf));
+	                                              dd_slice_of(storage->remote_copy_buf,
+	                                                          sizeof storage->remote_copy_buf));
 	if (!DD_EXPECT(t, root.len && local.len && remote.len && copy.len && remote_copy.len))
 	{
 		dd_free(t->alloc, storage, sizeof *storage);
@@ -5807,8 +6126,8 @@ static void should_leave_a_running_sync_alone_on_refresh(dd_test* t)
 	}
 	(void)sys_dir_create(local, NULL);
 	(void)sys_dir_create(remote, NULL);
-	df_expect_bool_eq(t, true, df_test_write_file(copy, dd_view_u8_make((const uint8_t*)"copy", 4)),
-	                  "write copy.txt", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_test_write_file(copy, dd_view_u8_make((const uint8_t*)"copy", 4)), "write copy.txt",
+	                  __FILE__, __LINE__);
 
 	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
 	if (!df_expect_bool_eq(t, true, fx != NULL, "fixture created", __FILE__, __LINE__))
@@ -5824,8 +6143,7 @@ static void should_leave_a_running_sync_alone_on_refresh(dd_test* t)
 
 	const df_settings_sync saved = df_setting()->sync;
 	df_setting()->sync.sync_collection = true;
-	df_text_copy(dd_slice_of((uint8_t*)df_setting()->sync.remote_path, sizeof df_setting()->sync.remote_path),
-	             remote);
+	df_text_copy(dd_slice_of((uint8_t*)df_setting()->sync.remote_path, sizeof df_setting()->sync.remote_path), remote);
 	df_setting()->sync.sync_local_remote = true;
 	df_setting()->sync.sync_remote_local = false;
 	df_setting()->sync.sync_delete_local = false;
@@ -5848,8 +6166,8 @@ static void should_leave_a_running_sync_alone_on_refresh(dd_test* t)
 
 	(void)df_async_drain(256);
 	sys_file_info rfi;
-	df_expect_bool_eq(t, true, sys_path_info(remote_copy, &rfi, NULL) == DD_OK,
-	                  "Refresh did not stop the copy", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, sys_path_info(remote_copy, &rfi, NULL) == DD_OK, "Refresh did not stop the copy",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_view_sync_ops.progress(&fx->state).shown, "the run reports its end", __FILE__,
 	                  __LINE__);
 
@@ -8123,7 +8441,8 @@ static bool dialog_test_begin(dd_test* t, dialog_test* dt, const char* name)
 	}
 	df_view_state_select_by_name(s, df_cs("photo.jpg"), false);
 	df_view_state_update_selection(s);
-	if (!DD_EXPECT_EQ_U64(t, 1, df_item_set_count(&s->selected)) || !dlg_window_open_with_tables(t, &dt->dw, df_ui_app()))
+	if (!DD_EXPECT_EQ_U64(t, 1, df_item_set_count(&s->selected)) ||
+	    !dlg_window_open_with_tables(t, &dt->dw, df_ui_app()))
 	{
 		df_test_fixture_destroy(dt->fx);
 		return false;
@@ -8259,8 +8578,10 @@ static void should_copy_to_the_recent_folder_stepped_to(dd_test* t)
 		return;
 	}
 	df_view_state* s = &dt.fx->state;
-	const dd_string older = df_path_combine(dt.root, df_cs("Older"), dd_slice_of(storage->older_buf, sizeof storage->older_buf));
-	const dd_string newer = df_path_combine(dt.root, df_cs("Newer"), dd_slice_of(storage->newer_buf, sizeof storage->newer_buf));
+	const dd_string older = df_path_combine(dt.root, df_cs("Older"),
+	                                        dd_slice_of(storage->older_buf, sizeof storage->older_buf));
+	const dd_string newer = df_path_combine(dt.root, df_cs("Newer"),
+	                                        dd_slice_of(storage->newer_buf, sizeof storage->newer_buf));
 	const dd_string in_older = df_path_combine(older, df_cs("photo.jpg"),
 	                                           dd_slice_of(storage->in_older_buf, sizeof storage->in_older_buf));
 	const dd_string in_newer = df_path_combine(newer, df_cs("photo.jpg"),
@@ -8312,8 +8633,10 @@ static void should_close_the_folder_picker_on_escape(dd_test* t)
 		return;
 	}
 	df_view_state* s = &dt.fx->state;
-	const dd_string dest = df_path_combine(dt.root, df_cs("Dest"), dd_slice_of(storage->dest_buf, sizeof storage->dest_buf));
-	const dd_string in_dest = df_path_combine(dest, df_cs("photo.jpg"), dd_slice_of(storage->in_dest_buf, sizeof storage->in_dest_buf));
+	const dd_string dest = df_path_combine(dt.root, df_cs("Dest"),
+	                                       dd_slice_of(storage->dest_buf, sizeof storage->dest_buf));
+	const dd_string in_dest = df_path_combine(dest, df_cs("photo.jpg"),
+	                                          dd_slice_of(storage->in_dest_buf, sizeof storage->in_dest_buf));
 	DD_EXPECT_OK(t, sys_dir_create(dest, NULL));
 	df_recent_state_add(&s->recent_folders, dest);
 
@@ -8360,6 +8683,7 @@ static void click_drawn_dialog_close(dd_test* t, dlg_test_window* dw, dd_string 
 		uint8_t label[DF_NAME_CAP];
 		const dd_string close_name = ui_mnemonic_parse(df_tt(DF_T_BUTTON_CLOSE), dd_slice_of(label, sizeof label)).text;
 		const ui_snapshot_node* dialog = NULL;
+		const ui_snapshot_node* heading = NULL;
 		const ui_snapshot_node* close = NULL;
 		size_t count = 0;
 		bool edit = false;
@@ -8376,14 +8700,21 @@ static void click_drawn_dialog_close(dd_test* t, dlg_test_window* dw, dd_string 
 			{
 				dialog = node;
 			}
+			if (node->role == UI_ROLE_HEADING && dd_string_eq(name, title))
+			{
+				heading = node;
+			}
 			if (node->role == UI_ROLE_BUTTON && dd_string_eq(name, close_name))
 			{
 				++count;
-				close = node;
+				if (close == NULL || node->y < close->y)
+				{
+					close = node;
+				}
 			}
 			edit |= node->role == UI_ROLE_EDIT && (node->state & UI_STATE_FOCUSED) != 0;
 		}
-		DD_EXPECT_EQ_U64(t, 1, count);
+		DD_EXPECT(t, count >= 1 && count <= 2);
 		DD_EXPECT(t, !focused_edit || edit);
 		if (DD_EXPECT(t, close != NULL && dialog != NULL))
 		{
@@ -8391,6 +8722,9 @@ static void click_drawn_dialog_close(dd_test* t, dlg_test_window* dw, dd_string 
 			const int32_t y = close->y - dialog->y;
 			const int32_t inset = right ? dialog->width - x - close->width : x;
 			DD_EXPECT(t, inset >= 10 && inset <= 24 && y >= 10 && y <= 24 && (close->actions & UI_CAN_PRESS) != 0);
+			DD_EXPECT(t, heading == NULL ||
+			                 (heading->x <= 64 && heading->x < close->x && heading->y < close->y + close->height &&
+			                  heading->y + heading->height > close->y));
 			ui_input click = {.kind = UI_IN_POINTER_DOWN,
 			                  .via = UI_VIA_POINTER,
 			                  .surface = view->surface,
@@ -8443,7 +8777,7 @@ static void should_dismiss_drawn_dialogs_from_an_inset_close(dd_test* t)
 	dialog_answers answer = {0};
 	DD_EXPECT_OK(t, df_dialog_show(&form, record_dialog_answer, &answer));
 	dlg_type(dw.w, " edited");
-	click_drawn_dialog_close(t, &dw, title, false, true, false);
+	click_drawn_dialog_close(t, &dw, title, false, true, true);
 	DD_EXPECT(t, answer.calls == 1 && answer.button == DF_DIALOG_CANCEL);
 	DD_EXPECT_STR(t, "original", df_cs(tags));
 
@@ -8458,12 +8792,49 @@ static void should_dismiss_drawn_dialogs_from_an_inset_close(dd_test* t)
 	DD_EXPECT_OK(t, df_dialog_show(&prompt, NULL, NULL));
 	dlg_type(dw.w, "replacement");
 	DD_EXPECT_STR(t, "replacement", df_cs(tags));
-	click_drawn_dialog_close(t, &dw, title, false, true, false);
+	click_drawn_dialog_close(t, &dw, title, false, true, true);
 
 	answer = (dialog_answers){0};
 	DD_EXPECT_OK(t, df_dialog_message(0, title, df_cs("Done."), record_dialog_answer, &answer));
-	click_drawn_dialog_close(t, &dw, title, false, false, false);
-	DD_EXPECT(t, answer.calls == 1 && answer.button == DF_DIALOG_OK);
+	click_drawn_dialog_close(t, &dw, title, false, false, true);
+	DD_EXPECT(t, answer.calls == 1 && answer.button == DF_DIALOG_CANCEL);
+
+	answer = (dialog_answers){0};
+	DD_EXPECT_OK(t, df_dialog_message(0, title, df_cs("Done."), record_dialog_answer, &answer));
+	DD_EXPECT(t, df_dialog_current() != NULL);
+	dd_pack pack = {.alloc = t->alloc};
+	const ui_snapshot* snap = NULL;
+	if (DD_EXPECT_OK(t, ui_window_snapshot(dw.w, &pack, &snap)))
+	{
+		uint8_t label[DF_NAME_CAP];
+		const dd_string close_name = ui_mnemonic_parse(df_tt(DF_T_BUTTON_CLOSE), dd_slice_of(label, sizeof label)).text;
+		const ui_snapshot_node* caption_close = NULL;
+		const ui_snapshot_node* action_close = NULL;
+		size_t close_count = 0;
+		const ui_snapshot_node_list nodes = ui_snapshot_nodes(snap);
+		for (size_t i = 0; i < nodes.len; ++i)
+		{
+			const ui_snapshot_node* const node = &nodes.p[i];
+			if (node->role != UI_ROLE_BUTTON || !dd_string_eq(ui_snapshot_string(snap, node->name), close_name))
+			{
+				continue;
+			}
+			++close_count;
+			if (caption_close == NULL || node->y < caption_close->y)
+			{
+				caption_close = node;
+			}
+			if (action_close == NULL || node->y > action_close->y)
+			{
+				action_close = node;
+			}
+		}
+		DD_EXPECT(t, close_count == 2 && caption_close != NULL && action_close != NULL &&
+		                 action_close->y > caption_close->y + caption_close->height);
+		dd_block_free(&snap->block, t->alloc);
+	}
+	dlg_key(dw.w, UI_KEY_ENTER);
+	DD_EXPECT(t, !df_dialog_is_open() && answer.calls == 1 && answer.button == DF_DIALOG_OK);
 
 	answer = (dialog_answers){0};
 	DD_EXPECT_OK(t, df_dialog_confirm(0, title, df_cs("Continue?"), df_string_empty(), record_dialog_answer, &answer));
@@ -8481,102 +8852,102 @@ static void should_dismiss_drawn_dialogs_from_an_inset_close(dd_test* t)
 
 	answer = (dialog_answers){0};
 	DD_EXPECT_OK(t, df_dialog_status_show(0, title, true, record_dialog_answer, &answer));
-	click_drawn_dialog_close(t, &dw, title, false, false, false);
+	click_drawn_dialog_close(t, &dw, title, false, false, true);
 	DD_EXPECT(t, answer.calls == 0);
 	DD_EXPECT_OK(t, df_dialog_status_show(0, title, true, record_dialog_answer, &answer));
 	dlg_key(dw.w, UI_KEY_ESCAPE);
 	DD_EXPECT(t, !df_dialog_is_open() && answer.calls == 1 && answer.button == DF_DIALOG_CANCEL);
 
 	df_show_keyboard_reference();
-	click_drawn_dialog_close(t, &dw, df_tt(DF_T_KEYBOARD_REF_TITLE), true, false, false);
+	click_drawn_dialog_close(t, &dw, df_tt(DF_T_KEYBOARD_REF_TITLE), true, true, true);
 	dlg_window_close(t, &dw);
 }
 
-static bool shortcut_category_icon(const ui_frame* frame, const ui_snapshot_node* section, uint32_t icon)
+static void check_shortcut_rows(dd_test* t, ui_window* window, dd_string present, dd_string absent)
 {
-	for (size_t i = 0; i < frame->layer_count; ++i)
+	dd_pack pack = {.alloc = t->alloc};
+	const ui_snapshot* snap = NULL;
+	if (DD_EXPECT_OK(t, ui_window_snapshot(window, &pack, &snap)))
 	{
-		const ui_layer* const layer = &frame->layers[i];
-		if (layer->surface != section->surface || layer->list == NULL)
+		if (present.len != 0)
 		{
-			continue;
+			DD_EXPECT(t, sidebar_named_node(snap, UI_ROLE_LIST_ITEM, present) != NULL);
 		}
-		const draw_cmd_view commands = draw_list_commands(layer->list);
-		for (size_t j = 0; j < commands.len; ++j)
-		{
-			const draw_cmd* const cmd = &commands.p[j];
-			if (cmd->op == DRAW_OP_TEXT)
-			{
-				const int32_t x = cmd->p.text.origin.x + layer->bounds.left;
-				const int32_t y = cmd->p.text.origin.y + layer->bounds.top;
-				const draw_text_layout* const layout = draw_list_layout(layer->list, cmd);
-				if (layout != NULL && layout->glyphs.len == 1 && layout->glyphs.p[0].glyph == icon && x >= section->x &&
-				    x < section->x + section->width && y >= section->y && y < section->y + section->height)
-				{
-					return true;
-				}
-			}
-		}
+		DD_EXPECT(t, sidebar_named_node(snap, UI_ROLE_LIST_ITEM, absent) == NULL);
+		dd_block_free(&snap->block, t->alloc);
 	}
-	return false;
 }
 
-// docs/product.md#keyboard: shortcut columns resolve translated labels, and category headers are not expanders.
-static void should_title_the_keyboard_reference_columns_and_show_static_category_icons(dd_test* t)
+// docs/product.md#keyboard: a search reaches commands outside the selected category without running them.
+static void should_filter_keyboard_shortcuts_across_categories(dd_test* t)
 {
-	ui_app_def tables = *df_ui_app();
-	const size_t bytes = (size_t)tables.string_count * sizeof(dd_string);
-	dd_string* const strings = dd_alloc(t->alloc, bytes);
-	if (!DD_EXPECT(t, strings != NULL))
-	{
-		return;
-	}
-	memcpy(strings, tables.strings, bytes);
-	strings[DF_T_KEYBOARD] = df_cs("Shortcut keys");
-	strings[DF_T_ACTION] = df_cs("Runs command");
-	tables.strings = strings;
 	dlg_test_window dw;
-	if (dlg_window_open_with_tables(t, &dw, &tables))
+	if (dlg_window_open_with_tables(t, &dw, df_ui_app()))
 	{
 		df_show_keyboard_reference();
-		const ui_view* const view = df_dialog_current();
-		if (DD_EXPECT(t, view != NULL))
+		const dd_string enter = df_tt(DF_T_KEYBOARD_ENTER_DESC);
+		const dd_string help = df_tt(DF_T_COMMAND_KEYBOARD);
+		check_shortcut_rows(t, dw.w, enter, help);
+		dlg_type(dw.w, "ctrl+f1");
+		check_shortcut_rows(t, dw.w, help, enter);
+		dlg_type(dw.w, "xxx");
+		check_shortcut_rows(t, dw.w, df_string_empty(), help);
+		dlg_key(dw.w, UI_KEY_ESCAPE);
+		DD_EXPECT(t, !df_dialog_is_open());
+		df_show_keyboard_reference();
+		dlg_type(dw.w, "ZoOm");
+		check_shortcut_rows(t, dw.w, df_tt(DF_T_KEYBOARD_ZOOM_KEYS_DESC), enter);
+		ui_frame frame;
+		(void)ui_window_frame(dw.w, &dw.hc.scratch, &frame);
+		dd_pack pack = {.alloc = t->alloc};
+		const ui_snapshot* snap = NULL;
+		if (DD_EXPECT_OK(t, ui_window_snapshot(dw.w, &pack, &snap)))
 		{
-			ui_frame frame;
-			(void)ui_window_frame(dw.w, &dw.hc.scratch, &frame);
-			dd_pack pack = {.alloc = t->alloc};
-			const ui_snapshot* snap = NULL;
-			if (DD_EXPECT_OK(t, ui_window_snapshot(dw.w, &pack, &snap)))
+			const ui_snapshot_node* const category = sidebar_named_node(snap, UI_ROLE_LIST_ITEM,
+			                                                            df_tt(DF_T_KEYBOARD_HELP_TITLE));
+			const ui_snapshot_node* const result = sidebar_named_node(snap, UI_ROLE_LIST_ITEM,
+			                                                          df_tt(DF_T_KEYBOARD_ZOOM_KEYS_DESC));
+			if (DD_EXPECT(t, category != NULL && result != NULL))
 			{
-				const ui_snapshot_node* const keys = sidebar_named_node(snap, UI_ROLE_COLUMN_HEADER,
-				                                                        strings[DF_T_KEYBOARD]);
-				const ui_snapshot_node* const action = sidebar_named_node(snap, UI_ROLE_COLUMN_HEADER,
-				                                                          strings[DF_T_ACTION]);
-				DD_EXPECT(t, keys != NULL && action != NULL && keys->surface == view->surface &&
-				                 action->surface == view->surface && keys->width > 0 && action->width > 0 &&
-				                 keys->x + keys->width <= action->x && keys->y == action->y);
-				const df_text_id titles[] = {DF_T_KEYBOARD_BASICS_TITLE, DF_T_KEYBOARD_NAVIGATION_TITLE};
-				const uint32_t icons[] = {DF_ICON_KEYBOARD, DF_ICON_NAVIGATION};
-				for (size_t i = 0; i < sizeof titles / sizeof titles[0]; ++i)
+				DD_EXPECT(t, category->width > 0 && category->x + category->width < result->x && result->width > 300);
+				/* Zoom's two keys have separate caps on the right, not a single line of shortcut text. */
+				size_t caps = 0;
+				for (size_t i = 0; i < frame.layer_count; ++i)
 				{
-					const ui_snapshot_node* const category = sidebar_named_node(snap, UI_ROLE_SECTION,
-					                                                            df_tt(titles[i]));
-					if (DD_EXPECT(t, category != NULL && category->surface == view->surface &&
-					                     (category->state & UI_STATE_OFFSCREEN) == 0))
+					const ui_layer* const layer = &frame.layers[i];
+					if (layer->surface != result->surface || layer->list == NULL)
 					{
-						DD_EXPECT(t, (category->state & UI_STATE_EXPANDABLE) == 0);
-						DD_EXPECT(t, (category->actions & (UI_CAN_PRESS | UI_CAN_EXPAND | UI_CAN_COLLAPSE)) == 0);
-						DD_EXPECT(t, shortcut_category_icon(&frame, category, icons[i]));
+						continue;
+					}
+					const draw_cmd_view commands = draw_list_commands(layer->list);
+					for (size_t j = 0; j < commands.len; ++j)
+					{
+						if (commands.p[j].op == DRAW_OP_FILL_ROUNDED_RECT)
+						{
+							const ld_rect rect = commands.p[j].p.rect.rect;
+							if (rect.left + layer->bounds.left > result->x + result->width / 2 &&
+							    rect.top + layer->bounds.top >= result->y &&
+							    rect.bottom + layer->bounds.top <= result->y + result->height)
+							{
+								++caps;
+							}
+						}
 					}
 				}
-				dd_block_free(&snap->block, t->alloc);
+				DD_EXPECT_EQ_U64(t, 2, caps);
+				DD_EXPECT_OK(t, ui_window_act(dw.w, &(ui_action){.kind = UI_DO_SELECT,
+				                                                 .via = UI_VIA_TEST,
+				                                                 .view = category->view,
+				                                                 .id = category->id,
+				                                                 .key = category->key}));
 			}
+			dd_block_free(&snap->block, t->alloc);
 		}
+		check_shortcut_rows(t, dw.w, help, df_tt(DF_T_KEYBOARD_ZOOM_KEYS_DESC));
 		dlg_key(dw.w, UI_KEY_ESCAPE);
 		DD_EXPECT(t, !df_dialog_is_open());
 		dlg_window_close(t, &dw);
 	}
-	dd_free(t->alloc, strings, bytes);
 }
 
 // Escape answers a question as its Cancel does, and a message as its one button does, once each, as the dialog goes.
@@ -8633,7 +9004,7 @@ static void should_not_close_the_view_behind_a_dialog(dd_test* t)
 	df_test_fixture_destroy(fx);
 }
 
-static void should_place_the_about_logo_beside_the_title_and_align_headings(dd_test* t)
+static void should_place_about_links_below_the_logo(dd_test* t)
 {
 	dlg_test_window dw;
 	if (!dlg_window_open_with_tables(t, &dw, df_ui_app()))
@@ -8646,8 +9017,8 @@ static void should_place_the_about_logo_beside_the_title_and_align_headings(dd_t
 	dd_pack pack = {.alloc = t->alloc};
 	if (DD_EXPECT(t, about != NULL) && DD_EXPECT_OK(t, ui_window_snapshot(dw.w, &pack, &snap)))
 	{
-		const dd_string names[] = {df_cs("Diffractor"), df_tt(DF_T_DOCUMENTATION), df_tt(DF_T_KEYBOARD),
-		                           df_tt(DF_T_DONATE), df_tt(DF_T_SUPPORT)};
+		const dd_string names[] = {df_cs("Diffractor"), df_tt(DF_T_DOCUMENTATION), df_tt(DF_T_KEYBOARD_REF_TITLE),
+		                           df_tt(DF_T_HELP_MORE_INFO)};
 		const ui_snapshot_node* heading[sizeof names / sizeof names[0]] = {0};
 		const ui_snapshot_node* logo = NULL;
 		const ui_snapshot_node_list nodes = ui_snapshot_nodes(snap);
@@ -8662,7 +9033,7 @@ static void should_place_the_about_logo_beside_the_title_and_align_headings(dd_t
 			{
 				logo = node;
 			}
-			if (node->role == UI_ROLE_HEADING)
+			if (node->role == UI_ROLE_HEADING || node->role == UI_ROLE_LINK)
 			{
 				const dd_string text = ui_snapshot_string(snap, node->name);
 				for (size_t j = 0; j < sizeof names / sizeof names[0]; ++j)
@@ -8678,11 +9049,12 @@ static void should_place_the_about_logo_beside_the_title_and_align_headings(dd_t
 		{
 			DD_EXPECT(t, logo->x + logo->width < heading[0]->x && heading[0]->y < logo->y + logo->height);
 		}
-		for (size_t i = 1; i < 5; i += 2)
+		for (size_t i = 1; i < sizeof names / sizeof names[0]; ++i)
 		{
-			if (DD_EXPECT(t, heading[i] != NULL && heading[i + 1] != NULL))
+			if (DD_EXPECT(t, heading[i] != NULL && heading[1] != NULL && heading[i - 1] != NULL))
 			{
-				DD_EXPECT(t, abs(heading[i]->x + heading[i]->width - heading[i + 1]->x - heading[i + 1]->width) <= 2);
+				DD_EXPECT(t, heading[i]->x == heading[1]->x &&
+				                 heading[i]->y >= heading[i - 1]->y + heading[i - 1]->height);
 			}
 		}
 		dd_block_free(&snap->block, t->alloc);
@@ -8895,6 +9267,17 @@ static void should_show_and_apply_each_multiline_metadata_field_independently(dd
 	ui_view* const view = df_view_batch_ops.view();
 	if (DD_EXPECT_OK(t, ui_window_set_view(dw.w, 1, view, df_view_batch_ops.fn, &fx->state)))
 	{
+		// Fixed-width cards left the long text fields cramped, even with a wide editor pane.
+			const ui_edit_state* areas[sizeof fields / sizeof fields[0]] = {0};
+			const ui_control* album = NULL;
+			for (uint32_t row = 0; row < view->count; ++row)
+			{
+				if (view->def[row].kind == UI_CHECK && view->def[row].label == DF_T_PROP_NAME_ALBUM)
+				{
+					album = ui_state(view, view->def[row].id);
+					break;
+				}
+			}
 		for (size_t i = 0; i < sizeof fields / sizeof fields[0]; ++i)
 		{
 			const ui_def* check = NULL;
@@ -8906,11 +9289,11 @@ static void should_show_and_apply_each_multiline_metadata_field_independently(dd
 					break;
 				}
 			}
-			if (!DD_EXPECT(t, check != NULL && check[1].kind == UI_TEXT_AREA))
+			if (!DD_EXPECT(t, check != NULL && check[1].kind == UI_EDIT && check[1].style == UI_EDIT_MULTILINE))
 			{
 				continue;
 			}
-			const ui_text_area_state* const edit = ui_state(view, check[1].id);
+			const ui_edit_state* const edit = ui_state(view, check[1].id);
 			const ui_check_state* const apply = ui_state(view, check->id);
 			ui_frame frame;
 			(void)ui_window_frame(dw.w, &dw.hc.scratch, &frame);
@@ -8920,6 +9303,9 @@ static void should_show_and_apply_each_multiline_metadata_field_independently(dd
 			{
 				continue;
 			}
+			areas[i] = edit;
+			DD_EXPECT(t, edit->control.bounds.width >= 300 && edit->control.bounds.height >= 90);
+			DD_EXPECT(t, edit->control.bounds.x == apply->control.bounds.x);
 			ui_action toggle = {.kind = UI_DO_TOGGLE,
 			                    .via = UI_VIA_TEST,
 			                    .view = view->index,
@@ -8937,7 +9323,8 @@ static void should_show_and_apply_each_multiline_metadata_field_independently(dd
 			                  .via = UI_VIA_TEST,
 			                  .view = view->index,
 			                  .id = check[1].id,
-			                  .text = DD_STR("A long metadata value can wrap onto more than one display line.")};
+			                  .text = DD_STR("A long metadata value can wrap onto more than one display line. "
+			                                 "The next sentence should still fit in the same editable field.")};
 			DD_EXPECT_OK(t, ui_window_act(dw.w, &type));
 			(void)ui_window_frame(dw.w, &dw.hc.scratch, &frame);
 			DD_EXPECT(t, edit->lines > 1);
@@ -8948,6 +9335,20 @@ static void should_show_and_apply_each_multiline_metadata_field_independently(dd
 			type.text = df_string_empty();
 			DD_EXPECT_OK(t, ui_window_act(dw.w, &type));
 			DD_EXPECT(t, !*fields[i].applied);
+		}
+		if (DD_EXPECT(t, album != NULL && areas[0] != NULL && areas[2] != NULL && areas[3] != NULL))
+		{
+			const ui_control* const comment = &areas[0]->control;
+			const ui_control* const description = &areas[2]->control;
+			const ui_control* const copyright = &areas[3]->control;
+			DD_EXPECT(t, description->bounds.height > comment->bounds.height);
+			DD_EXPECT(t, copyright->bounds.x == comment->bounds.x && copyright->bounds.y > description->bounds.y);
+			DD_EXPECT(t, album->bounds.x >= comment->bounds.x + comment->bounds.width);
+			ui_window_resize(dw.w, (ld_size){900, 1600}, 1.0f);
+			ui_frame frame;
+			(void)ui_window_frame(dw.w, &dw.hc.scratch, &frame);
+			DD_EXPECT(t, album->bounds.x == comment->bounds.x && album->bounds.y > copyright->bounds.y);
+			DD_EXPECT(t, comment->bounds.x + comment->bounds.width <= 900);
 		}
 	}
 	dlg_window_close(t, &dw);
@@ -9237,13 +9638,95 @@ static void should_fit_options_sections_and_keep_folder_choices_independent(dd_t
 			                                                   df_tt(DF_T_COLLECTION_OPTIONS_CUSTOM_FOLDERS_TITLE), 0);
 			const ui_snapshot_node* types = options_test_node(snap, UI_ROLE_HEADING,
 			                                                  df_tt(DF_T_OPTIONS_LIBRARY_TYPES_TITLE), 0);
+			const df_text_id lists[] = {DF_T_COLLECTION_OPTIONS_CUSTOM_FOLDERS_TITLE, DF_T_CUSTOMISE_SEARCHES_TITLE,
+			                            DF_T_CUSTOMISE_TAGS_TITLE};
+			for (size_t i = 0; i < sizeof lists / sizeof lists[0]; ++i)
+			{
+				const ui_snapshot_node* edit = options_test_node(snap, UI_ROLE_EDIT, df_tt(lists[i]), 0);
+				if (DD_EXPECT(t, edit != NULL))
+				{
+					DD_EXPECT(t, edit->width >= 350 && edit->height >= 180);
+				}
+			}
+			const ui_snapshot_node* searches = options_test_node(snap, UI_ROLE_EDIT,
+			                                                     df_tt(DF_T_CUSTOMISE_SEARCHES_TITLE), 0);
+			const ui_snapshot_node* tags = options_test_node(snap, UI_ROLE_EDIT, df_tt(DF_T_CUSTOMISE_TAGS_TITLE), 0);
+			if (DD_EXPECT(t, searches != NULL && tags != NULL))
+			{
+				DD_EXPECT(t, searches->width > tags->width && searches->y + searches->height == tags->y + tags->height);
+			}
+			if (searches != NULL)
+			{
+				DD_EXPECT_OK(t, ui_window_act(dw.w, &(ui_action){.kind = UI_DO_SET_TEXT,
+				                                                 .via = UI_VIA_TEST,
+				                                                 .view = view->index,
+				                                                 .id = searches->id,
+				                                                 .text = df_cs("# Trips\n[Sea](tag:sea)")}));
+				DD_EXPECT_STR(t, "# Trips\n[Sea](tag:sea)", df_view_options_favorite_searches_for_test());
+			}
 			const ui_snapshot_node* root = options_test_node(snap, UI_ROLE_CHECK_BOX, include, 0);
 			const ui_snapshot_node* kind = options_test_node(snap, UI_ROLE_COMBO_BOX, df_string_empty(), 0);
 			if (DD_EXPECT(t, local != NULL && custom != NULL && types != NULL && root != NULL && kind != NULL))
 			{
-				DD_EXPECT(t, local->x < custom->x && custom->x < types->x);
+				DD_EXPECT(t, local->x < custom->x && local->y == custom->y);
+				DD_EXPECT(t, custom->width > local->width && custom->x == types->x && custom->y < types->y);
+				const ui_snapshot_node* faces = options_test_node(snap, UI_ROLE_HEADING, df_tt(DF_T_COMMAND_FACES), 0);
+				if (DD_EXPECT(t, faces != NULL))
+				{
+					DD_EXPECT(t, faces->x == local->x && faces->y > local->y && faces->y < types->y);
+				}
 				DD_EXPECT(t, kind->x + kind->width <= root->x && kind->y < root->y + root->height &&
 				                 root->y < kind->y + kind->height);
+			}
+			const ui_snapshot_node* webp_quality = options_test_node(snap, UI_ROLE_SLIDER,
+			                                                         df_tt(DF_T_OPTIONS_WEBP_QUALITY), 2);
+			const ui_snapshot_node* webp_lossless = options_test_node(snap, UI_ROLE_CHECK_BOX,
+			                                                          df_tt(DF_T_LOSSLESS_COMPRESSION), 3);
+			if (DD_EXPECT(t, webp_quality != NULL && webp_lossless != NULL))
+			{
+				const int32_t old_quality = df_view_options_editing_for_test()->webp_quality;
+				DD_EXPECT_OK(t, ui_window_act(dw.w, &(ui_action){.kind = UI_DO_SET_TEXT,
+				                                                 .via = UI_VIA_TEST,
+				                                                 .view = webp_quality->view,
+				                                                 .id = webp_quality->id,
+				                                                 .key = webp_quality->key,
+				                                                 .text = df_cs("73")}));
+				DD_EXPECT_EQ_I64(t, 73, df_view_options_editing_for_test()->webp_quality);
+				char quality[16];
+				(void)snprintf(quality, sizeof quality, "%d", old_quality);
+				DD_EXPECT_OK(t, ui_window_act(dw.w, &(ui_action){.kind = UI_DO_SET_TEXT,
+				                                                 .via = UI_VIA_TEST,
+				                                                 .view = webp_quality->view,
+				                                                 .id = webp_quality->id,
+				                                                 .key = webp_quality->key,
+				                                                 .text = df_cs(quality)}));
+				DD_EXPECT_OK(t, ui_window_act(dw.w, &(ui_action){.kind = UI_DO_TOGGLE,
+				                                                 .via = UI_VIA_TEST,
+				                                                 .view = webp_lossless->view,
+				                                                 .id = webp_lossless->id,
+				                                                 .key = webp_lossless->key,
+				                                                 .number = UI_CHECK_ON}));
+				(void)ui_window_frame(dw.w, &dw.hc.scratch, &frame);
+				dd_pack lossless_pack = {.alloc = t->alloc};
+				const ui_snapshot* lossless_snap = NULL;
+				if (DD_EXPECT_OK(t, ui_window_snapshot(dw.w, &lossless_pack, &lossless_snap)))
+				{
+					const ui_snapshot_node* disabled = options_test_node(lossless_snap, UI_ROLE_SLIDER,
+					                                                     df_tt(DF_T_OPTIONS_WEBP_QUALITY), 2);
+					DD_EXPECT(t, disabled != NULL && (disabled->state & UI_STATE_DISABLED) != 0);
+					const ui_snapshot_node* checked = options_test_node(lossless_snap, UI_ROLE_CHECK_BOX,
+					                                                    df_tt(DF_T_LOSSLESS_COMPRESSION), 3);
+					if (DD_EXPECT(t, checked != NULL))
+					{
+						DD_EXPECT_OK(t, ui_window_act(dw.w, &(ui_action){.kind = UI_DO_TOGGLE,
+						                                                 .via = UI_VIA_TEST,
+						                                                 .view = checked->view,
+						                                                 .id = checked->id,
+						                                                 .key = checked->key,
+						                                                 .number = UI_CHECK_OFF}));
+					}
+					dd_block_free(&lossless_snap->block, t->alloc);
+				}
 			}
 			dd_block_free(&snap->block, t->alloc);
 		}
@@ -9260,6 +9743,15 @@ static void should_fit_options_sections_and_keep_folder_choices_independent(dd_t
 				continue;
 			}
 			const ui_snapshot_node* desc = options_test_node(snap, UI_ROLE_TEXT, df_tt(DF_T_OPTIONS_READ_NFO), 0);
+			const ui_snapshot_node* local = options_test_node(snap, UI_ROLE_HEADING,
+			                                                  df_tt(DF_T_COLLECTION_OPTIONS_LOCAL_FOLDERS_TITLE), 0);
+			const ui_snapshot_node* custom = options_test_node(snap, UI_ROLE_HEADING,
+			                                                   df_tt(DF_T_COLLECTION_OPTIONS_CUSTOM_FOLDERS_TITLE), 0);
+			if (DD_EXPECT(t, local != NULL && custom != NULL))
+			{
+				DD_EXPECT(t,
+				          custom->x == local->x && custom->y > local->y && custom->x + custom->width <= narrow.width);
+			}
 			DD_EXPECT(t, desc != NULL);
 			options_test_paint(t, &frame, view, &theme, desc);
 			if (dark != 0)
@@ -9349,6 +9841,11 @@ static const dd_test_case view_2_cases[] = {
 	{"Should show commands in the Items context menu", should_show_commands_in_the_items_context_menu},
 	{"Should show a file icon until Details can paint its thumbnail",
      should_show_a_file_icon_until_details_can_paint_its_thumbnail},
+	{"Should resize bound thumbnails from the status bar", should_resize_bound_thumbnails_from_the_status_bar},
+	{"Should apply display commands to current groups", should_apply_display_commands_to_current_groups},
+	{"Should refresh the search and its favorite row", should_refresh_the_search_and_its_favorite_row},
+	{"Should apply the Faces status controls", should_apply_the_faces_status_controls},
+	{"Should select an installed language from the menu", should_select_an_installed_language_from_the_menu},
 	{"Should color gallery names by kind", should_color_gallery_names_by_kind},
 	{"Should sort and resize each Details group independently",
      should_sort_and_resize_each_details_group_independently},
@@ -9408,11 +9905,9 @@ static const dd_test_case view_2_cases[] = {
 	{"Should close Photo Edit only after a confirmed copy", should_close_photo_edit_only_after_a_confirmed_copy},
 	{"Should dismiss drawn dialogs from an inset Close", should_dismiss_drawn_dialogs_from_an_inset_close},
 	{"Should close choosers at top right", should_close_choosers_at_top_right},
-	{"Should title the keyboard reference columns and show static category icons",
-     should_title_the_keyboard_reference_columns_and_show_static_category_icons},
+	{"Should filter keyboard shortcuts across categories", should_filter_keyboard_shortcuts_across_categories},
 	{"Should not close the view behind a dialog", should_not_close_the_view_behind_a_dialog},
-	{"Should place the About logo beside the title and align headings",
-     should_place_the_about_logo_beside_the_title_and_align_headings},
+	{"Should place About links below the logo", should_place_about_links_below_the_logo},
 	{"Should show the add or remove tags editor below its label",
      should_show_the_add_or_remove_tags_editor_below_its_label},
 	{"Should open favorite tags in a wrapping editor with a blinking caret",

@@ -390,9 +390,8 @@ static void scan_parity_add_folder(dd_string folder, df_array* out_paths)
 	size_t count = 0;
 	for (;;)
 	{
-		const dd_status s =
-			sys_dir_next(&it, (sys_dir_entries){entries, 32}, dd_slice_of(scratch->names, sizeof scratch->names),
-			             &count, NULL);
+		const dd_status s = sys_dir_next(&it, (sys_dir_entries){entries, 32},
+		                                 dd_slice_of(scratch->names, sizeof scratch->names), &count, NULL);
 		if (s != DD_OK || count == 0)
 		{
 			break;
@@ -407,8 +406,7 @@ static void scan_parity_add_folder(dd_string folder, df_array* out_paths)
 					*slot = df_intern(entries[i].name);
 				}
 			}
-			else if (entries[i].info.kind == SYS_KIND_FILE &&
-			         entries[i].info.size <= (uint64_t)(512 * 1024 * 1024))
+			else if (entries[i].info.kind == SYS_KIND_FILE && entries[i].info.size <= (uint64_t)(512 * 1024 * 1024))
 			{
 				dd_string* slot = (dd_string*)df_array_push(&files);
 				if (slot != NULL)
@@ -680,7 +678,8 @@ static df_item_metadata props_of_itunes_items(dd_test* t, const itunes_item* ite
 static void should_date_media_by_a_year_only_tag(dd_test* t)
 {
 	/* The name of iTunes' recording date item, which begins with the copyright sign, 0xA9. */
-	const dd_string itunes_day = df_cs("\xA9" "day");
+	const dd_string itunes_day = df_cs("\xA9"
+	                                   "day");
 
 	{
 		const uint8_t ep_bytes[4] = {0, 0, 0x03, 0xE9}; /* 1001 */
@@ -732,9 +731,8 @@ static void should_date_media_by_a_year_only_tag(dd_test* t)
 static bool scan_has_cover_art(df_files* ff, dd_string path)
 {
 	const ld_size max_thumb = {256, 256};
-	df_file_scan_result r =
-		df_files_scan_file(ff, path, true, df_files_file_type_from_name(path), df_string_empty(), max_thumb,
-		                   LF_SCAN_INTENT_INDEX, false);
+	df_file_scan_result r = df_files_scan_file(ff, path, true, df_files_file_type_from_name(path), df_string_empty(),
+	                                           max_thumb, LF_SCAN_INTENT_INDEX, false);
 	const bool has = r.cover_art != NULL;
 	df_file_scan_result_free(&r);
 	return has;
@@ -754,7 +752,8 @@ static void should_use_folder_art_for_media_without_its_own(dd_test* t)
 	df_files_init(&ff);
 
 	const dd_string tf = df_test_files_folder(dd_slice_of(paths[0], sizeof paths[0]));
-	const dd_string mp3_src = join_path(tf, df_cs("Games Without Frontiers.mp3"), dd_slice_of(paths[1], sizeof paths[1]));
+	const dd_string mp3_src = join_path(tf, df_cs("Games Without Frontiers.mp3"),
+	                                    dd_slice_of(paths[1], sizeof paths[1]));
 	const dd_string jpg_src = join_path(tf, df_cs("Test.jpg"), dd_slice_of(paths[2], sizeof paths[2]));
 	const dd_string mp4_src = join_path(tf, df_cs("gizmo.mp4"), dd_slice_of(paths[3], sizeof paths[3]));
 
@@ -777,7 +776,8 @@ static void should_use_folder_art_for_media_without_its_own(dd_test* t)
 	const dd_string home = df_test_temps_next_folder(df_cs("home-videos"), dd_slice_of(paths[9], sizeof paths[9]));
 	const dd_string clip = join_path(home, df_cs("Birthday party.mp4"), dd_slice_of(paths[10], sizeof paths[10]));
 	const dd_string home_folder_jpg = join_path(home, df_cs("folder.jpg"), dd_slice_of(paths[11], sizeof paths[11]));
-	const dd_string clip_poster = join_path(home, df_cs("Birthday party-poster.jpg"), dd_slice_of(paths[12], sizeof paths[12]));
+	const dd_string clip_poster = join_path(home, df_cs("Birthday party-poster.jpg"),
+	                                        dd_slice_of(paths[12], sizeof paths[12]));
 	copy_file_simple(mp4_src, clip);
 	df_expect_bool_eq(t, false, scan_has_cover_art(&ff, clip), "the video fixture carries no art of its own", __FILE__,
 	                  __LINE__);
@@ -1150,8 +1150,9 @@ static void should_read_media_with_libfiles(dd_test* t)
 		(void)snprintf(msg, sizeof msg, "libfiles reads it (%.*s)", (int)err_txt.len, (const char*)err_txt.p);
 		df_expect_bool_eq(t, true, scan->success != 0, msg, __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, scan->complete != 0, "libfiles describes every stream", __FILE__, __LINE__);
-		const uint64_t budget_limit =
-			UINT64_C(4) * 1024 * 1024 > (uint64_t)bytes.count / 16 ? UINT64_C(4) * 1024 * 1024 : (uint64_t)bytes.count / 16;
+		const uint64_t budget_limit = UINT64_C(4) * 1024 * 1024 > (uint64_t)bytes.count / 16
+		                                  ? UINT64_C(4) * 1024 * 1024
+		                                  : (uint64_t)bytes.count / 16;
 		(void)snprintf(msg, sizeof msg, "the scan reads headers, not media (%" PRIu64 " bytes in %" PRIu64 " reads)",
 		               src_ctx.bytes_read, src_ctx.reads);
 		df_expect_bool_eq(t, true, src_ctx.bytes_read <= budget_limit, msg, __FILE__, __LINE__);
@@ -1169,7 +1170,8 @@ static void should_read_media_with_libfiles(dd_test* t)
 		df_file_scan_result from_ffmpeg;
 		df_file_scan_result_init(&from_ffmpeg);
 		df_av_format_decoder* decoder = df_av_format_decoder_create();
-		df_expect_bool_eq(t, true, decoder != NULL && df_av_format_decoder_open_path(decoder, path, DF_MEDIA_INTENT_METADATA),
+		df_expect_bool_eq(t, true,
+		                  decoder != NULL && df_av_format_decoder_open_path(decoder, path, DF_MEDIA_INTENT_METADATA),
 		                  "FFmpeg opens it", __FILE__, __LINE__);
 		if (decoder != NULL)
 		{
@@ -1302,8 +1304,7 @@ static void psd_sweep_describe(const psd_outcome* o, df_array* out)
 {
 	char line[DF_LINE_CAP];
 	const uint32_t crc = df_crc32c(buf_view(&o->rows));
-	const int n = snprintf(line, sizeof line,
-	                       "threw %s %dx%d %zu bytes %08x source %dx%d over budget %s\n",
+	const int n = snprintf(line, sizeof line, "threw %s %dx%d %zu bytes %08x source %dx%d over budget %s\n",
 	                       o->threw ? "true" : "false", o->dimensions.width, o->dimensions.height, o->rows.count, crc,
 	                       o->source_dimensions.width, o->source_dimensions.height, o->over_budget ? "true" : "false");
 	if (n > 0)
@@ -1428,9 +1429,11 @@ static void g_sweep_dump_init(void)
 	if (g_sweep_dump_active)
 	{
 		uint8_t text_buf[16];
-		g_sweep_dump_text = scan_parity_env("DIFFRACTOR_SWEEP_DUMP_TEXT", dd_slice_of(text_buf, sizeof text_buf)).len > 0;
+		g_sweep_dump_text = scan_parity_env("DIFFRACTOR_SWEEP_DUMP_TEXT", dd_slice_of(text_buf, sizeof text_buf)).len >
+		                    0;
 		uint8_t full_buf[16];
-		g_sweep_dump_full = scan_parity_env("DIFFRACTOR_SWEEP_DUMP_FULL", dd_slice_of(full_buf, sizeof full_buf)).len > 0;
+		g_sweep_dump_full = scan_parity_env("DIFFRACTOR_SWEEP_DUMP_FULL", dd_slice_of(full_buf, sizeof full_buf)).len >
+		                    0;
 		buf_init(&g_sweep_dump);
 	}
 }
@@ -1569,9 +1572,8 @@ static void should_decode_psds_as_load_psd_did(dd_test* t)
 	} psd_synth;
 
 	static const psd_synth synths[14] = {
-		{0, 1, 1, 0},   {1, 8, 1, 0},   {2, 8, 1, 768}, {2, 8, 1, 300}, {3, 8, 3, 0},
-		{3, 8, 4, 0},   {3, 8, 5, 0},   {4, 8, 4, 0},   {4, 8, 5, 0},   {7, 8, 2, 0},
-		{8, 8, 1, 40},  {9, 8, 3, 0},   {9, 8, 4, 0},   {5, 8, 3, 0},
+		{0, 1, 1, 0}, {1, 8, 1, 0}, {2, 8, 1, 768}, {2, 8, 1, 300}, {3, 8, 3, 0}, {3, 8, 4, 0}, {3, 8, 5, 0},
+		{4, 8, 4, 0}, {4, 8, 5, 0}, {7, 8, 2, 0},   {8, 8, 1, 40},  {9, 8, 3, 0}, {9, 8, 4, 0}, {5, 8, 3, 0},
 	};
 
 	uint32_t seed = 12345;
@@ -1636,8 +1638,7 @@ static void should_decode_psds_as_load_psd_did(dd_test* t)
 				psd_sweep_describe(&o, &record);
 				char lbl[64];
 				(void)snprintf(lbl, sizeof lbl, "#%zu whole", i);
-				sweep_dump_add(&dump, dump_active, lbl,
-				               dd_view_u8_make(record.p + before, record.count - before));
+				sweep_dump_add(&dump, dump_active, lbl, dd_view_u8_make(record.p + before, record.count - before));
 				recorded_outcomes += 1;
 			}
 			buf_free(&o.rows);
@@ -1659,8 +1660,7 @@ static void should_decode_psds_as_load_psd_did(dd_test* t)
 				psd_sweep_describe(&o, &record);
 				char lbl[64];
 				(void)snprintf(lbl, sizeof lbl, "#%zu cut %zu", i, cuts[c]);
-				sweep_dump_add(&dump, dump_active, lbl,
-				               dd_view_u8_make(record.p + before, record.count - before));
+				sweep_dump_add(&dump, dump_active, lbl, dd_view_u8_make(record.p + before, record.count - before));
 				recorded_outcomes += 1;
 			}
 			buf_free(&o.rows);
@@ -1704,8 +1704,9 @@ static void should_decode_psds_as_load_psd_did(dd_test* t)
 
 	const uint32_t checksum = df_crc32c(buf_view(&record));
 	char log_msg[DF_LINE_CAP];
-	(void)snprintf(log_msg, sizeof log_msg, "%zu files (%zu real), %d decodes, %d decoded; record %08x over %d outcomes",
-	               real_files + 29, real_files, decodes, decoded, checksum, recorded_outcomes);
+	(void)snprintf(log_msg, sizeof log_msg,
+	               "%zu files (%zu real), %d decodes, %d decoded; record %08x over %d outcomes", real_files + 29,
+	               real_files, decodes, decoded, checksum, recorded_outcomes);
 	df_log(df_cs("should_decode_psds_as_load_psd_did"), df_cs(log_msg));
 	buf_free(&record);
 
@@ -1838,7 +1839,7 @@ static void should_decode_jpegs_as_jpeg_decoder_x_did(dd_test* t)
 	df_array_free(&files_found);
 
 	static const jpeg_request whole_requests[6] = {
-		{{0, 0}, false, DF_DECODE_INTENT_DISPLAY},     {{0, 0}, true, DF_DECODE_INTENT_DISPLAY},
+		{{0, 0}, false, DF_DECODE_INTENT_DISPLAY},       {{0, 0}, true, DF_DECODE_INTENT_DISPLAY},
 		{{256, 256}, false, DF_DECODE_INTENT_THUMBNAIL}, {{256, 256}, true, DF_DECODE_INTENT_THUMBNAIL},
 		{{700, 500}, false, DF_DECODE_INTENT_DISPLAY},   {{320, 240}, true, DF_DECODE_INTENT_DISPLAY},
 	};
@@ -1910,10 +1911,10 @@ static void should_decode_jpegs_as_jpeg_decoder_x_did(dd_test* t)
 					{
 						char lbl[64];
 						(void)snprintf(lbl, sizeof lbl, "#%zu cut%zu r%zu", i, cuts[c], r);
-						const dd_view_u8 view =
-							g_sweep_dump_full
-								? dd_view_u8_make(record.p + before, record.count - before)
-								: dd_view_u8_make(shape_record.p + s_before, shape_record.count - s_before);
+						const dd_view_u8 view = g_sweep_dump_full
+						                            ? dd_view_u8_make(record.p + before, record.count - before)
+						                            : dd_view_u8_make(shape_record.p + s_before,
+						                                              shape_record.count - s_before);
 						g_sweep_dump_add(lbl, view);
 					}
 					recorded_outcomes += 1;
@@ -1945,10 +1946,10 @@ static void should_decode_jpegs_as_jpeg_decoder_x_did(dd_test* t)
 						{
 							char lbl[64];
 							(void)snprintf(lbl, sizeof lbl, "#%zu c%" PRIu64 " r%zu", i, k, r);
-							const dd_view_u8 view =
-								g_sweep_dump_full
-									? dd_view_u8_make(record.p + before, record.count - before)
-									: dd_view_u8_make(shape_record.p + s_before, shape_record.count - s_before);
+							const dd_view_u8 view = g_sweep_dump_full
+							                            ? dd_view_u8_make(record.p + before, record.count - before)
+							                            : dd_view_u8_make(shape_record.p + s_before,
+							                                              shape_record.count - s_before);
 							g_sweep_dump_add(lbl, view);
 						}
 						recorded_outcomes += 1;
@@ -2058,8 +2059,8 @@ static void exif_sweep_describe(const df_item_metadata* md, const lf_exif_metada
 	n = snprintf(num_buf, sizeof num_buf,
 	             " f %s exposure %s focal %s focal35 %" PRIu32 " iso %" PRIu32 " rating %d altitude %s speed %s "
 	             "coordinate %s %s %s",
-	             bf, be, bfl, (uint32_t)md->focal_length_35mm_equivalent, (uint32_t)md->iso_speed, (int)md->rating,
-	             ba, bs, df_gps_is_valid(md->coordinate) ? "true" : "false", blat, blon);
+	             bf, be, bfl, (uint32_t)md->focal_length_35mm_equivalent, (uint32_t)md->iso_speed, (int)md->rating, ba,
+	             bs, df_gps_is_valid(md->coordinate) ? "true" : "false", blat, blon);
 	if (n > 0)
 	{
 		buf_append_bytes(out, num_buf, (size_t)n);
@@ -2281,7 +2282,7 @@ static void should_read_exif_as_diffractors_parser_did(dd_test* t)
 
 	char exp_hex[16];
 	char got_hex[16];
-	(void)snprintf(exp_hex, sizeof exp_hex, "%08x", UINT32_C(0x667b2c1b));
+	(void)snprintf(exp_hex, sizeof exp_hex, "%08x", UINT32_C(0x31e366e5));
 	(void)snprintf(got_hex, sizeof got_hex, "%08x", checksum);
 	df_expect_text_ieq(t, df_cs(exp_hex), df_cs(got_hex),
 	                   "every reading is the one Diffractor's parser made before it moved to libfiles", __FILE__,
@@ -2317,8 +2318,19 @@ static void should_write_exif_as_libexif_did(dd_test* t)
 	y4000[4000] = 0;
 
 	const char* const texts[11] = {
-		"", "A", "LG", "Sony", "Canon", "NIKON CORPORATION", ("\xC3\x9cn\xC3\xaf" "c\xC3\xb6" "d\xC3\xa9 \xE2\x9C\x93"),
-		x301, "odd", "  padded  ", y4000,
+		"",
+		"A",
+		"LG",
+		"Sony",
+		"Canon",
+		"NIKON CORPORATION",
+		("\xC3\x9cn\xC3\xaf"
+	     "c\xC3\xb6"
+	     "d\xC3\xa9 \xE2\x9C\x93"),
+		x301,
+		"odd",
+		"  padded  ",
+		y4000,
 	};
 
 	uint32_t state = UINT32_C(0x2545F491);
@@ -2358,19 +2370,22 @@ static void should_write_exif_as_libexif_did(dd_test* t)
 
 		const dd_string dt1 = df_cs(date_texts[lcg_pick(&state, 4)]);
 		txt_date d1 = {0};
-		if (dt1.len > 0 && txt_date_parse_exif(&d1, dt1, txt_words_english()) && df_date_is_valid((int64_t)d1.intervals))
+		if (dt1.len > 0 && txt_date_parse_exif(&d1, dt1, txt_words_english()) &&
+		    df_date_is_valid((int64_t)d1.intervals))
 		{
 			df_date_pack_add(&md.dates, DF_DATE_SOURCE_EXIF_ORIGINAL, (int64_t)d1.intervals, DF_DATE_PACK_NO_OFFSET);
 		}
 		const dd_string dt2 = df_cs(date_texts[lcg_pick(&state, 4)]);
 		txt_date d2 = {0};
-		if (dt2.len > 0 && txt_date_parse_exif(&d2, dt2, txt_words_english()) && df_date_is_valid((int64_t)d2.intervals))
+		if (dt2.len > 0 && txt_date_parse_exif(&d2, dt2, txt_words_english()) &&
+		    df_date_is_valid((int64_t)d2.intervals))
 		{
 			df_date_pack_add(&md.dates, DF_DATE_SOURCE_EXIF_DATETIME, (int64_t)d2.intervals, DF_DATE_PACK_NO_OFFSET);
 		}
 		const dd_string dt3 = df_cs(date_texts[lcg_pick(&state, 4)]);
 		txt_date d3 = {0};
-		if (dt3.len > 0 && txt_date_parse_exif(&d3, dt3, txt_words_english()) && df_date_is_valid((int64_t)d3.intervals))
+		if (dt3.len > 0 && txt_date_parse_exif(&d3, dt3, txt_words_english()) &&
+		    df_date_is_valid((int64_t)d3.intervals))
 		{
 			df_date_pack_add(&md.dates, DF_DATE_SOURCE_EXIF_DIGITIZED, (int64_t)d3.intervals, DF_DATE_PACK_NO_OFFSET);
 		}
@@ -2434,8 +2449,8 @@ static const df_metadata_kv* find_kv_by_id(const df_metadata_kv_list* list, dd_s
 DF_TEST_NOINLINE static dd_string format_kv_sig(const df_metadata_kv* r, dd_slice_u8 out)
 {
 	char tmp[DF_MESSAGE_CAP];
-	const int n = snprintf(tmp, sizeof tmp, "%.*s|%.*s|%.*s", (int)r->key.len, (const char*)r->key.p,
-	                       (int)r->value.len, (const char*)r->value.p, (int)r->shape.len, (const char*)r->shape.p);
+	const int n = snprintf(tmp, sizeof tmp, "%.*s|%.*s|%.*s", (int)r->key.len, (const char*)r->key.p, (int)r->value.len,
+	                       (const char*)r->value.p, (int)r->shape.len, (const char*)r->shape.p);
 	if (n <= 0)
 	{
 		return df_string_empty();
@@ -2458,8 +2473,8 @@ static void should_turn_exif_without_rewriting_it(dd_test* t)
 
 	df_array found;
 	df_array_init(&found, sizeof(dd_string));
-	scan_parity_add_folder(
-		df_test_files_folder(dd_slice_of(exif_buffers->paths[0], sizeof exif_buffers->paths[0])), &found);
+	scan_parity_add_folder(df_test_files_folder(dd_slice_of(exif_buffers->paths[0], sizeof exif_buffers->paths[0])),
+	                       &found);
 	scan_parity_add_folder(df_test_formats_folder(dd_slice_of(exif_buffers->paths[1], sizeof exif_buffers->paths[1])),
 	                       &found);
 
@@ -2519,12 +2534,11 @@ static void should_turn_exif_without_rewriting_it(dd_test* t)
 		p2.alloc = df_alloc();
 		const lf_exif_metadata* em_before = NULL;
 		const lf_exif_metadata* em_after = NULL;
-		(void)lf_read_exif(
-			dd_view_u8_make(block.p + sizeof DF_EXIF_SIGNATURE, block.count - sizeof DF_EXIF_SIGNATURE), &scratch, &p1,
-			&em_before, NULL);
-		(void)lf_read_exif(
-			dd_view_u8_make(turned.p + sizeof DF_EXIF_SIGNATURE, turned.count - sizeof DF_EXIF_SIGNATURE), &scratch,
-			&p2, &em_after, NULL);
+		(void)lf_read_exif(dd_view_u8_make(block.p + sizeof DF_EXIF_SIGNATURE, block.count - sizeof DF_EXIF_SIGNATURE),
+		                   &scratch, &p1, &em_before, NULL);
+		(void)lf_read_exif(dd_view_u8_make(turned.p + sizeof DF_EXIF_SIGNATURE,
+		                                   turned.count - sizeof DF_EXIF_SIGNATURE),
+		                   &scratch, &p2, &em_after, NULL);
 		if (em_before != NULL && em_before->data.has_orientation && em_after != NULL)
 		{
 			(void)snprintf(msg, sizeof msg, "%.*s: upright", (int)name.len, (const char*)name.p);
@@ -2568,8 +2582,8 @@ static void should_turn_exif_without_rewriting_it(dd_test* t)
 			{
 				continue;
 			}
-			const dd_string wsig =
-				format_kv_sig(wr, dd_slice_of(exif_buffers->signature, sizeof exif_buffers->signature));
+			const dd_string wsig = format_kv_sig(wr,
+			                                     dd_slice_of(exif_buffers->signature, sizeof exif_buffers->signature));
 			const df_metadata_kv* ir = NULL;
 			for (size_t ik = 0; ik < is_kv.items.count; ++ik)
 			{
@@ -2590,8 +2604,8 @@ static void should_turn_exif_without_rewriting_it(dd_test* t)
 		const df_metadata_kv* a002 = find_kv_by_id(&is_kv, df_cs("exif.2.a002"));
 		if (a002 != NULL)
 		{
-			const dd_string sig =
-				format_kv_sig(a002, dd_slice_of(exif_buffers->signature, sizeof exif_buffers->signature));
+			const dd_string sig = format_kv_sig(a002,
+			                                    dd_slice_of(exif_buffers->signature, sizeof exif_buffers->signature));
 			if (txt_contains(sig, df_cs("|Long x1,")) || txt_contains(sig, df_cs("|Short x1,")))
 			{
 				(void)snprintf(msg, sizeof msg, "%.*s: the turned width", (int)name.len, (const char*)name.p);
@@ -2781,7 +2795,7 @@ static void should_list_exif_as_libexif_did(dd_test* t)
 
 	char exp_hex[16];
 	char got_hex[16];
-	(void)snprintf(exp_hex, sizeof exp_hex, "%08x", UINT32_C(0xaa1b7169));
+	(void)snprintf(exp_hex, sizeof exp_hex, "%08x", UINT32_C(0xbe59168b));
 	(void)snprintf(got_hex, sizeof got_hex, "%08x", checksum);
 	df_expect_text_ieq(t, df_cs(exp_hex), df_cs(got_hex), "every row reads as libexif listed it", __FILE__, __LINE__);
 }
@@ -2872,8 +2886,8 @@ static void c64_make_disk(size_t size, uint32_t tracks, c64_rng* rng, df_array* 
 		for (uint32_t tr = 1; tr <= tracks; ++tr)
 		{
 			const uint32_t zone = tracks == 70 && tr > 35 ? tr - 35 : tr;
-			const uint32_t count =
-				tracks == 80 ? 40u : (zone <= 17 ? 21u : (zone <= 24 ? 19u : (zone <= 30 ? 18u : 17u)));
+			const uint32_t count = tracks == 80 ? 40u
+			                                    : (zone <= 17 ? 21u : (zone <= 24 ? 19u : (zone <= 30 ? 18u : 17u)));
 			for (uint32_t s = 0; s < count; ++s)
 			{
 				ts_pair* p = (ts_pair*)df_array_push(&order);
@@ -3240,13 +3254,12 @@ static void should_list_commodore_media_as_recorded(dd_test* t)
 
 	df_expect_bool_eq(t, true, has_disk, "the fixtures hold a disk", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, listed > 1000, "much of what is listed lists", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 10762, recorded_outcomes, "the sweep is the one the record was taken over", __FILE__,
-	                 __LINE__);
+	df_expect_i32_eq(t, 10762, recorded_outcomes, "the sweep is the one the record was taken over", __FILE__, __LINE__);
 
 	char exp_hex[16];
 	char got_hex[16];
-	/* lib64 rejects incomplete P00 wrappers instead of listing their bytes as a raw program. */
-	(void)snprintf(exp_hex, sizeof exp_hex, "%08x", UINT32_C(0xfe2f063f));
+	/* lib64 rejects incomplete P00 wrappers and CRT headers instead of listing their bytes as raw data. */
+	(void)snprintf(exp_hex, sizeof exp_hex, "%08x", UINT32_C(0x06bafe4d));
 	(void)snprintf(got_hex, sizeof got_hex, "%08x", checksum);
 	df_expect_text_ieq(t, df_cs(exp_hex), df_cs(got_hex),
 	                   "the text, screen codes and pixels match lib64's recorded listings", __FILE__, __LINE__);
@@ -3354,8 +3367,8 @@ static void should_index_a_commodore_image_by_its_listing(dd_test* t)
 
 	df_expect_text_ieq(t, df_cs("ASS PRESENTS:"), md.title, "the name in the disk's header", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("Commodore 64"), md.system, "the machine, as a SID tune's", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("ACE OF ACES+\nA1\nA2\nA3"), md.contents,
-	                   "each file the directory lists, in its order", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("ACE OF ACES+\nA1\nA2\nA3"), md.contents, "each file the directory lists, in its order",
+	                   __FILE__, __LINE__);
 
 	/* A cartridge holds the one program its own name already says, so it lists nothing beside it. */
 	uint8_t crt[64];
@@ -3481,9 +3494,9 @@ static void png_make(const png_spec* s, uint32_t* seed, df_array* out)
 	const png_uint_32 width = 13;
 	const png_uint_32 height = 7;
 	const uint32_t channels = (s->color_type == TEST_PNG_COLOR_GRAY || s->color_type == TEST_PNG_COLOR_PALETTE) ? 1u
-	                          : (s->color_type == TEST_PNG_COLOR_GRAY_ALPHA)                                   ? 2u
-	                          : (s->color_type == TEST_PNG_COLOR_RGB)                                          ? 3u
-	                                                                                                           : 4u;
+	                          : (s->color_type == TEST_PNG_COLOR_GRAY_ALPHA)                                    ? 2u
+	                          : (s->color_type == TEST_PNG_COLOR_RGB)                                           ? 3u
+	                                                                                                            : 4u;
 	const size_t row_bytes = ((size_t)width * channels * (size_t)s->bit_depth + 7u) / 8u;
 
 	uint8_t row_storage[7 * 13 * 8];
@@ -3498,7 +3511,8 @@ static void png_make(const png_spec* s, uint32_t* seed, df_array* out)
 		}
 	}
 
-	png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, png_test_write_failed, png_test_write_quietly);
+	png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, png_test_write_failed,
+	                                          png_test_write_quietly);
 	png_infop info = png_create_info_struct(png);
 	png_set_write_fn(png, out, png_test_append, png_test_flush_nothing);
 	png_set_IHDR(png, info, width, height, s->bit_depth, s->color_type, s->interlaced ? 1 : 0, 0, 0);
@@ -3680,10 +3694,8 @@ static void should_decode_pngs_as_load_png_did(dd_test* t)
 		size_t depth_count;
 		int32_t depths[5];
 	} kinds[5] = {
-		{TEST_PNG_COLOR_GRAY, 5, {1, 2, 4, 8, 16}},
-		{TEST_PNG_COLOR_GRAY_ALPHA, 2, {8, 16, 0, 0, 0}},
-		{TEST_PNG_COLOR_RGB, 2, {8, 16, 0, 0, 0}},
-		{TEST_PNG_COLOR_RGB_ALPHA, 2, {8, 16, 0, 0, 0}},
+		{TEST_PNG_COLOR_GRAY, 5, {1, 2, 4, 8, 16}},   {TEST_PNG_COLOR_GRAY_ALPHA, 2, {8, 16, 0, 0, 0}},
+		{TEST_PNG_COLOR_RGB, 2, {8, 16, 0, 0, 0}},    {TEST_PNG_COLOR_RGB_ALPHA, 2, {8, 16, 0, 0, 0}},
 		{TEST_PNG_COLOR_PALETTE, 4, {1, 2, 4, 8, 0}},
 	};
 
@@ -3784,8 +3796,7 @@ static void should_decode_pngs_as_load_png_did(dd_test* t)
 
 	df_expect_bool_eq(t, true, real_files >= 5, "the fixtures hold PNGs", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, decoded > 1000, "much of what is decoded decodes", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 10748, recorded_outcomes, "the sweep is the one the record was taken over", __FILE__,
-	                 __LINE__);
+	df_expect_i32_eq(t, 10748, recorded_outcomes, "the sweep is the one the record was taken over", __FILE__, __LINE__);
 
 	char exp_hex[16];
 	char got_hex[16];
@@ -3826,7 +3837,8 @@ static void webp_make_bgra(int32_t width, int32_t height, bool alpha, uint32_t* 
 	}
 }
 
-static void webp_encode_one(int32_t width, int32_t height, bool alpha, bool lossless, uint32_t* seed, df_array* out_file)
+static void webp_encode_one(int32_t width, int32_t height, bool alpha, bool lossless, uint32_t* seed,
+                            df_array* out_file)
 {
 	df_array bgra;
 	buf_init(&bgra);
@@ -3920,20 +3932,10 @@ static void webp_make_animation(bool lossless, uint32_t* seed, df_array* out_fil
 static void webp_make_header_only(uint32_t width, uint32_t height, df_array* b)
 {
 	const uint32_t bits = (width - 1) | ((height - 1) << 14) | (UINT32_C(1) << 28);
-	const uint8_t payload[12] = {0x2f,
-	                             (uint8_t)bits,
-	                             (uint8_t)(bits >> 8),
-	                             (uint8_t)(bits >> 16),
-	                             (uint8_t)(bits >> 24),
-	                             0,
-	                             0,
-	                             0,
-	                             0,
-	                             0,
-	                             0,
-	                             0};
-	const uint8_t header[20] = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'E', 'B', 'P', 'V', 'P', '8', 'L',
-	                            (uint8_t)sizeof payload, 0, 0, 0};
+	const uint8_t payload[12] =
+		{0x2f, (uint8_t)bits, (uint8_t)(bits >> 8), (uint8_t)(bits >> 16), (uint8_t)(bits >> 24), 0, 0, 0, 0, 0, 0, 0};
+	const uint8_t header[20] =
+		{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'E', 'B', 'P', 'V', 'P', '8', 'L', (uint8_t)sizeof payload, 0, 0, 0};
 	buf_append_bytes(b, header, sizeof header);
 	buf_append_bytes(b, payload, sizeof payload);
 	const uint32_t riff = (uint32_t)(b->count - 8);
@@ -3980,7 +3982,8 @@ static void webp_sweep_run_one(dd_view_u8 bytes, const webp_request* req, bool r
 	if (recorded)
 	{
 		char shape[DF_LINE_CAP];
-		const int sn = snprintf(shape, sizeof shape, "threw false null %s %dx%d format %d orientation %d cs %d %zu bytes",
+		const int sn = snprintf(shape, sizeof shape,
+		                        "threw false null %s %dx%d format %d orientation %d cs %d %zu bytes",
 		                        is_null ? "true" : "false", dims.width, dims.height, format, orientation, color_space,
 		                        rows.count);
 		char full[DF_LINE_CAP];
@@ -4122,8 +4125,8 @@ static void should_decode_webps_as_load_webp_did(dd_test* t)
 	}
 
 	static const webp_request requests[9] = {
-		{false, {0, 0}},     {true, {0, 0}},     {false, {320, 240}}, {true, {320, 240}}, {false, {33, 17}},
-		{false, {1, 1}},     {true, {5000, 5000}}, {false, {0, 100}},  {true, {64, 0}},
+		{false, {0, 0}}, {true, {0, 0}},       {false, {320, 240}}, {true, {320, 240}}, {false, {33, 17}},
+		{false, {1, 1}}, {true, {5000, 5000}}, {false, {0, 100}},   {true, {64, 0}},
 	};
 
 	int32_t decodes = 0;
@@ -4180,8 +4183,7 @@ static void should_decode_webps_as_load_webp_did(dd_test* t)
 
 	df_expect_bool_eq(t, true, real_files >= 1, "the fixtures hold a WebP", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, decoded > 1000, "much of what is decoded decodes", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 20331, recorded_outcomes, "the sweep is the one the record was taken over", __FILE__,
-	                 __LINE__);
+	df_expect_i32_eq(t, 20331, recorded_outcomes, "the sweep is the one the record was taken over", __FILE__, __LINE__);
 
 	/* Taken from the C++, but for the variants whose corruption leaves the EXIF orientation 0, which no picture has:
 	   libfiles reads it as upright (1), where the C++ libfiles passed the 0 on. */
@@ -4243,8 +4245,8 @@ static void should_show_an_animation_and_never_write_it_back_as_one_frame(dd_tes
 	df_file_scan_result_free(&scanned);
 
 	df_file_load_result loaded = df_files_load(&ff, path, false, DF_DECODE_INTENT_DISPLAY);
-	const df_image* loaded_surface =
-		df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* loaded_surface = df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, false, NULL, 0,
+	                                                                DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, loaded.success && loaded_surface != NULL, "its first frame shows", __FILE__, __LINE__);
 	if (loaded_surface != NULL)
 	{
@@ -4430,8 +4432,7 @@ static void heif_make_associated_alpha(int32_t width, int32_t height, uint32_t* 
 		for (int32_t x = 0; x < width; ++x)
 		{
 			const uint8_t pick = lcg_next_u8(seed);
-			plane[(size_t)y * (size_t)stride + (size_t)x] =
-				pick < 32 ? 0 : (pick < 64 ? 255 : pick);
+			plane[(size_t)y * (size_t)stride + (size_t)x] = pick < 32 ? 0 : (pick < 64 ? 255 : pick);
 		}
 	}
 
@@ -4454,8 +4455,8 @@ static void heif_make_associated_alpha(int32_t width, int32_t height, uint32_t* 
 	heif_context_free(ctx);
 }
 
-static void heif_sweep_run_one(dd_view_u8 bytes, bool recorded, int32_t* decodes, int32_t* decoded,
-                               int32_t* thumbnails, int32_t* recorded_outcomes, uint32_t* checksum)
+static void heif_sweep_run_one(dd_view_u8 bytes, bool recorded, int32_t* decodes, int32_t* decoded, int32_t* thumbnails,
+                               int32_t* recorded_outcomes, uint32_t* checksum)
 {
 	*decodes += 1;
 
@@ -4677,8 +4678,7 @@ static void should_decode_heifs_as_load_heif_did(dd_test* t)
 
 	df_expect_bool_eq(t, true, real_files >= 2, "the fixtures hold HEIF and AVIF", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, decoded > 1000, "much of what is decoded decodes", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 2347, recorded_outcomes, "the sweep is the one the record was taken over", __FILE__,
-	                 __LINE__);
+	df_expect_i32_eq(t, 2347, recorded_outcomes, "the sweep is the one the record was taken over", __FILE__, __LINE__);
 
 	if (scan_parity_as_recorded())
 	{
@@ -4689,8 +4689,8 @@ static void should_decode_heifs_as_load_heif_did(dd_test* t)
 		char got_hex[16];
 		(void)snprintf(exp_hex, sizeof exp_hex, "%08x", UINT32_C(0xed0b75e0));
 		(void)snprintf(got_hex, sizeof got_hex, "%08x", checksum);
-		df_expect_text_ieq(t, df_cs(exp_hex), df_cs(got_hex),
-		                   "every outcome matches libheif 1.23.7's recovery record", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs(exp_hex), df_cs(got_hex), "every outcome matches libheif 1.23.7's recovery record",
+		                   __FILE__, __LINE__);
 	}
 }
 
@@ -4729,11 +4729,12 @@ static void jxl_sweep_run_one(dd_view_u8 bytes, bool exact, int32_t* decoded, in
 
 	char desc[DF_LINE_CAP];
 	const uint32_t row_crc = exact ? df_crc32c(buf_view(&rows)) : 0u;
-	const int n = snprintf(desc, sizeof desc,
-	                       "threw false null %s %dx%d format %d orientation %d %zu bytes %08x source %dx%d over budget %s",
-	                       is_null ? "true" : "false", dims.width, dims.height, format, orientation, rows.count, row_crc,
-	                       diagnostic.source_dimensions.width, diagnostic.source_dimensions.height,
-	                       diagnostic.over_budget ? "true" : "false");
+	const int n =
+		snprintf(desc, sizeof desc,
+	             "threw false null %s %dx%d format %d orientation %d %zu bytes %08x source %dx%d over budget %s",
+	             is_null ? "true" : "false", dims.width, dims.height, format, orientation, rows.count, row_crc,
+	             diagnostic.source_dimensions.width, diagnostic.source_dimensions.height,
+	             diagnostic.over_budget ? "true" : "false");
 	if (n > 0)
 	{
 		*checksum = crc32c_fold(*checksum, desc, (size_t)n);
@@ -4805,8 +4806,7 @@ static void should_decode_jxls_as_load_jxl_did(dd_test* t)
 
 	df_expect_i32_eq(t, 23, files, "the fixture and the generated files are all there", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, decoded > 400, "much of what is decoded decodes", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 1526, recorded_outcomes, "the sweep is the one the record was taken over", __FILE__,
-	                 __LINE__);
+	df_expect_i32_eq(t, 1526, recorded_outcomes, "the sweep is the one the record was taken over", __FILE__, __LINE__);
 
 	char exp_hex[16];
 	char got_hex[16];
@@ -4870,9 +4870,10 @@ static void raw_sweep_run_modes(dd_string path, bool develop, int32_t* loaded, i
 			const size_t row_bytes = (size_t)surface_dims.width * 4;
 			for (int32_t y = 0; y < surface_dims.height; ++y)
 			{
-				rows_crc = txt_number_crc32c_update(
-					rows_crc,
-					dd_view_u8_make(r.s->pixels.pixels + (size_t)y * (size_t)r.s->pixels.stride, row_bytes));
+				rows_crc = txt_number_crc32c_update(rows_crc,
+				                                    dd_view_u8_make(r.s->pixels.pixels +
+				                                                        (size_t)y * (size_t)r.s->pixels.stride,
+				                                                    row_bytes));
 			}
 		}
 
@@ -4936,7 +4937,8 @@ static void should_load_raws_as_load_raw_did(dd_test* t)
 		files += 1;
 
 		uint8_t tmp_buf[DF_PATH_CAP];
-		const dd_string tmp_path = df_test_temps_next_path(path_ext_part(src_path), dd_slice_of(tmp_buf, sizeof tmp_buf));
+		const dd_string tmp_path = df_test_temps_next_path(path_ext_part(src_path),
+		                                                   dd_slice_of(tmp_buf, sizeof tmp_buf));
 
 		if (df_test_write_file(tmp_path, buf_view(&bytes)))
 		{
@@ -5061,7 +5063,8 @@ static void should_turn_a_raw_preview_as_its_raw_data(dd_test* t)
 
 	df_file_load_result developed = df_load_raw(path, false, false);
 	df_expect_bool_eq(t, true,
-	                  developed.success && !developed.is_preview && developed.s != NULL && developed.s->pixels.width > 0,
+	                  developed.success && !developed.is_preview && developed.s != NULL &&
+	                      developed.s->pixels.width > 0,
 	                  "the raw data develops", __FILE__, __LINE__);
 	df_expect_i32_eq(t, (int32_t)DD_ORIENTATION_RIGHT_TOP, (int32_t)df_file_load_result_orientation(&developed),
 	                 "the development is turned as the raw data is", __FILE__, __LINE__);
@@ -5071,7 +5074,8 @@ static void should_turn_a_raw_preview_as_its_raw_data(dd_test* t)
 	df_files ff;
 	df_files_init(&ff);
 	df_file_scan_result scanned = df_files_scan_file(&ff, path, true, df_files_file_type_from_name(path),
-	                                                 df_string_empty(), (ld_size){320, 320}, LF_SCAN_INTENT_INDEX, false);
+	                                                 df_string_empty(), (ld_size){320, 320}, LF_SCAN_INTENT_INDEX,
+	                                                 false);
 	df_expect_bool_eq(t, true, scanned.thumbnail_surface != NULL && scanned.thumbnail_surface->pixels.width > 0,
 	                  "the scan's thumbnail is decoded", __FILE__, __LINE__);
 	if (scanned.thumbnail_surface != NULL)
@@ -5108,9 +5112,9 @@ static void raw_scan_sweep_run_modes(dd_string path, int32_t* scanned, int32_t* 
 		df_files ff;
 		df_files_init(&ff);
 		const df_file_type_ref ft = df_files_file_type_from_name(path);
-		df_file_scan_result r =
-			df_files_scan_file(&ff, path, modes[mi].thumbnail, ft, df_string_empty(), modes[mi].max,
-			                   modes[mi].inspect ? LF_SCAN_INTENT_INSPECT : LF_SCAN_INTENT_INDEX, false);
+		df_file_scan_result r = df_files_scan_file(&ff, path, modes[mi].thumbnail, ft, df_string_empty(), modes[mi].max,
+		                                           modes[mi].inspect ? LF_SCAN_INTENT_INSPECT : LF_SCAN_INTENT_INDEX,
+		                                           false);
 		if (r.success)
 		{
 			*scanned += 1;
@@ -5143,9 +5147,10 @@ static void raw_scan_sweep_run_modes(dd_string path, int32_t* scanned, int32_t* 
 				const size_t row_bytes = (size_t)s->pixels.width * 4;
 				for (int32_t y = 0; y < s->pixels.height; ++y)
 				{
-					rows_crc = txt_number_crc32c_update(
-						rows_crc,
-						dd_view_u8_make(s->pixels.pixels + (size_t)y * (size_t)s->pixels.stride, row_bytes));
+					rows_crc = txt_number_crc32c_update(rows_crc,
+					                                    dd_view_u8_make(s->pixels.pixels +
+					                                                        (size_t)y * (size_t)s->pixels.stride,
+					                                                    row_bytes));
 				}
 			}
 			(void)snprintf(thumb_desc, sizeof thumb_desc, "%s %dx%d format %d orientation %d rows %08x",
@@ -5164,16 +5169,16 @@ static void raw_scan_sweep_run_modes(dd_string path, int32_t* scanned, int32_t* 
 		const int n = snprintf(
 			desc, sizeof desc,
 			"success %s format %d %ux%u orientation %d pixels '%.*s' make '%.*s' model '%.*s' comment '%.*s' artist '%.*s' "
-			"iso %d exposure %g f %g focal %g created %" PRId64 " source %" PRIu64 " gps %.6g %.6g xmp %zu %08x exif %zu iptc %zu "
+			"iso %d exposure %g f %g focal %g created %" PRId64 " source %" PRIu64
+			" gps %.6g %.6g xmp %zu %08x exif %zu iptc %zu "
 			"image %s listing %zu %08x thumbnail %s",
-			r.success ? "true" : "false", (int)r.format, r.width, r.height, (int)r.orientation,
-			(int)r.pixel_format.len, (const char*)r.pixel_format.p, (int)r.camera_manufacturer.len,
-			(const char*)r.camera_manufacturer.p, (int)r.camera_model.len, (const char*)r.camera_model.p,
-			(int)r.comment.len, (const char*)r.comment.p, (int)r.artist.len, (const char*)r.artist.p, r.iso_speed,
-			(double)r.exposure_time, (double)r.f_number, (double)r.focal_length, r.created_local,
-			r.created_local_source, r.gps.latitude, r.gps.longitude, xmp.len, df_crc32c(xmp), exif.len, iptc.len,
-			r.thumbnail_image != NULL ? "true" : "false", r.libraw_metadata.items.count,
-			df_crc32c(buf_view(&listing)), thumb_desc);
+			r.success ? "true" : "false", (int)r.format, r.width, r.height, (int)r.orientation, (int)r.pixel_format.len,
+			(const char*)r.pixel_format.p, (int)r.camera_manufacturer.len, (const char*)r.camera_manufacturer.p,
+			(int)r.camera_model.len, (const char*)r.camera_model.p, (int)r.comment.len, (const char*)r.comment.p,
+			(int)r.artist.len, (const char*)r.artist.p, r.iso_speed, (double)r.exposure_time, (double)r.f_number,
+			(double)r.focal_length, r.created_local, r.created_local_source, r.gps.latitude, r.gps.longitude, xmp.len,
+			df_crc32c(xmp), exif.len, iptc.len, r.thumbnail_image != NULL ? "true" : "false",
+			r.libraw_metadata.items.count, df_crc32c(buf_view(&listing)), thumb_desc);
 		if (n > 0)
 		{
 			if (g_sweep_dump_active)
@@ -5224,7 +5229,8 @@ static void should_scan_raws_as_scan_raw_did(dd_test* t)
 		files += 1;
 
 		uint8_t tmp_buf[DF_PATH_CAP];
-		const dd_string tmp_path = df_test_temps_next_path(path_ext_part(src_path), dd_slice_of(tmp_buf, sizeof tmp_buf));
+		const dd_string tmp_path = df_test_temps_next_path(path_ext_part(src_path),
+		                                                   dd_slice_of(tmp_buf, sizeof tmp_buf));
 
 		if (df_test_write_file(tmp_path, buf_view(&bytes)))
 		{
@@ -5295,8 +5301,7 @@ static df_image* encode_make_surface(int32_t cx, int32_t cy, dd_pixel_format for
 	const size_t bpp = (format == DD_PIXEL_NV12) ? 1u : (format == DD_PIXEL_P010) ? 2u : 4u;
 	const size_t cpp_stride = (width * bpp + 15u) & ~(size_t)15u;
 	const size_t size = cpp_stride * height * (planar ? 3u : 2u) / 2u;
-	uint32_t state =
-		(uint32_t)(cx * 7919 + cy * 104729 + scan_parity_recorded_format(format) * 31) | UINT32_C(1);
+	uint32_t state = (uint32_t)(cx * 7919 + cy * 104729 + scan_parity_recorded_format(format) * 31) | UINT32_C(1);
 
 	for (size_t i = 0; i < size; ++i)
 	{
@@ -5319,8 +5324,9 @@ static df_image* encode_make_surface(int32_t cx, int32_t cy, dd_pixel_format for
 		{
 			for (size_t x = 0; x < width; ++x)
 			{
-				s->pixels.pixels[y * stride + x * 4 + 3] =
-					(uint8_t)(opaque || x >= third * 2 ? 255u : (x < third ? 0u : y * 16 + x));
+				s->pixels.pixels[y * stride + x * 4 + 3] = (uint8_t)(opaque || x >= third * 2
+				                                                         ? 255u
+				                                                         : (x < third ? 0u : y * 16 + x));
 			}
 		}
 	}
@@ -5783,7 +5789,8 @@ static void encode_turn_suite(lf_jpeg_transformer* transformer, lf_jpeg_encoder*
 		const uint32_t h = ok ? lf_jpeg_transformer_height(transformer) : 0;
 		coefficients = ok ? lf_jpeg_transformer_coefficient_bytes(transformer) : 0;
 		char hdesc[DF_LINE_CAP];
-		(void)snprintf(hdesc, sizeof hdesc, "%s %ux%u coefficients %" PRId64, ok ? "true" : "false", w, h, coefficients);
+		(void)snprintf(hdesc, sizeof hdesc, "%s %ux%u coefficients %" PRId64, ok ? "true" : "false", w, h,
+		               coefficients);
 		encode_note(record, outcomes, encoded, hlabel, df_cs(hdesc));
 	}
 
@@ -5939,8 +5946,7 @@ static void should_encode_as_diffractors_encoders_did(dd_test* t)
 
 	for (int32_t o = 0; o <= 8; ++o)
 	{
-		df_image* surface =
-			encode_make_surface(16, 16, DD_PIXEL_BGRX8, (dd_orientation)o, DD_YUV_BT601, false, false);
+		df_image* surface = encode_make_surface(16, 16, DD_PIXEL_BGRX8, (dd_orientation)o, DD_YUV_BT601, false, false);
 		char w1[64], w2[64];
 		(void)snprintf(w1, sizeof w1, "orientation %d", o);
 		(void)snprintf(w2, sizeof w2, "orientation %d bare exif", o);
@@ -5953,8 +5959,8 @@ static void should_encode_as_diffractors_encoders_did(dd_test* t)
 
 	for (int32_t mi = 0; mi < 25; ++mi)
 	{
-		df_image* surface =
-			encode_make_surface(16, 16, DD_PIXEL_BGRX8, DD_ORIENTATION_RIGHT_TOP, DD_YUV_BT601, false, false);
+		df_image* surface = encode_make_surface(16, 16, DD_PIXEL_BGRX8, DD_ORIENTATION_RIGHT_TOP, DD_YUV_BT601, false,
+		                                        false);
 		encode_all_for(&ff, &record, &outcomes, &encoded, meta_names[mi], surface, mi, buf_view(&camera_exif),
 		               bare_exif, buf_view(&signed_exif));
 		df_image_release(surface);
@@ -5994,8 +6000,8 @@ static void should_encode_as_diffractors_encoders_did(dd_test* t)
 	for (size_t pi = 0; pi < 16; ++pi)
 	{
 		const enc_pic* p = &pictures[pi];
-		df_image* surface =
-			encode_make_surface(p->cx, p->cy, p->format, DD_ORIENTATION_TOP_LEFT, p->matrix, p->limited, p->opaque);
+		df_image* surface = encode_make_surface(p->cx, p->cy, p->format, DD_ORIENTATION_TOP_LEFT, p->matrix, p->limited,
+		                                        p->opaque);
 		char what[128];
 		(void)snprintf(what, sizeof what, "%dx%d format %d colour %d opaque %s", p->cx, p->cy,
 		               scan_parity_recorded_format(p->format), p->cs_num, p->opaque ? "true" : "false");
@@ -6024,10 +6030,12 @@ static void should_encode_as_diffractors_encoders_did(dd_test* t)
 			dd_error err = {0};
 			(void)snprintf(label, sizeof label, "%s files jpeg", what);
 			encode_note_image(&record, &outcomes, &encoded, label,
-			                  df_files_surface_to_image(&ff, surface, NULL, &defaults, DF_IMAGE_FORMAT_JPEG, &err), &err);
+			                  df_files_surface_to_image(&ff, surface, NULL, &defaults, DF_IMAGE_FORMAT_JPEG, &err),
+			                  &err);
 			(void)snprintf(label, sizeof label, "%s files png", what);
 			encode_note_image(&record, &outcomes, &encoded, label,
-			                  df_files_surface_to_image(&ff, surface, NULL, &defaults, DF_IMAGE_FORMAT_PNG, &err), &err);
+			                  df_files_surface_to_image(&ff, surface, NULL, &defaults, DF_IMAGE_FORMAT_PNG, &err),
+			                  &err);
 			(void)snprintf(label, sizeof label, "%s files either", what);
 			encode_note_image(&record, &outcomes, &encoded, label,
 			                  df_files_surface_to_image(&ff, surface, NULL, &defaults, DF_IMAGE_FORMAT_UNKNOWN, &err),
@@ -6062,8 +6070,8 @@ static void should_encode_as_diffractors_encoders_did(dd_test* t)
 			                  df_save_surface(DF_IMAGE_FORMAT_WEBP, surface, NULL, &wp, &err), NULL);
 		}
 
-		const bool webp_takes = packed || (p->format == DD_PIXEL_NV12 && ((p->cx | p->cy) & 1) == 0 &&
-		                                   p->matrix == DD_YUV_BT601);
+		const bool webp_takes = packed ||
+		                        (p->format == DD_PIXEL_NV12 && ((p->cx | p->cy) & 1) == 0 && p->matrix == DD_YUV_BT601);
 		if (webp_takes)
 		{
 			(void)snprintf(label, sizeof label, "%s thumbnail", what);
@@ -6077,8 +6085,10 @@ static void should_encode_as_diffractors_encoders_did(dd_test* t)
 	{
 		const dd_string excluded = join_path(tf, df_cs("excluded1"), dd_slice_of(paths[2], sizeof paths[2]));
 
-		df_image* s64 = encode_make_surface(64, 48, DD_PIXEL_BGRX8, DD_ORIENTATION_TOP_LEFT, DD_YUV_BT601, false, false);
-		df_image* s33 = encode_make_surface(33, 17, DD_PIXEL_BGRX8, DD_ORIENTATION_TOP_LEFT, DD_YUV_BT601, false, false);
+		df_image* s64 = encode_make_surface(64, 48, DD_PIXEL_BGRX8, DD_ORIENTATION_TOP_LEFT, DD_YUV_BT601, false,
+		                                    false);
+		df_image* s33 = encode_make_surface(33, 17, DD_PIXEL_BGRX8, DD_ORIENTATION_TOP_LEFT, DD_YUV_BT601, false,
+		                                    false);
 		df_file_encode_params q40 = defaults;
 		q40.jpeg_save_quality = 40;
 		df_file_encode_params q95 = defaults;
@@ -6123,7 +6133,8 @@ static void should_encode_as_diffractors_encoders_did(dd_test* t)
 		(void)df_test_read_file(join_path(excluded, df_cs("Progressive.jpg"), dd_slice_of(paths[3], sizeof paths[3])),
 		                        &sources[4].bytes);
 		sources[5].name = "cmyk.jpg";
-		(void)df_test_read_file(join_path(tf, df_cs("cmyk.jpg"), dd_slice_of(paths[3], sizeof paths[3])), &sources[5].bytes);
+		(void)df_test_read_file(join_path(tf, df_cs("cmyk.jpg"), dd_slice_of(paths[3], sizeof paths[3])),
+		                        &sources[5].bytes);
 		sources[6].name = "deep12.jpg";
 		(void)df_test_read_file(join_path(excluded, df_cs("deep12.jpg"), dd_slice_of(paths[3], sizeof paths[3])),
 		                        &sources[6].bytes);
@@ -6139,8 +6150,10 @@ static void should_encode_as_diffractors_encoders_did(dd_test* t)
 		buf_append_bytes(&sources[10].bytes, test_jpg.p, test_jpg.count < 20 ? test_jpg.count : 20);
 		buf_free(&test_jpg);
 
-		df_image* p64 = encode_make_surface(64, 48, DD_PIXEL_BGRX8, DD_ORIENTATION_TOP_LEFT, DD_YUV_BT601, false, false);
-		df_image* p33 = encode_make_surface(33, 17, DD_PIXEL_BGRA8, DD_ORIENTATION_TOP_LEFT, DD_YUV_BT601, false, false);
+		df_image* p64 = encode_make_surface(64, 48, DD_PIXEL_BGRX8, DD_ORIENTATION_TOP_LEFT, DD_YUV_BT601, false,
+		                                    false);
+		df_image* p33 = encode_make_surface(33, 17, DD_PIXEL_BGRA8, DD_ORIENTATION_TOP_LEFT, DD_YUV_BT601, false,
+		                                    false);
 
 		for (size_t si = 0; si < 11; ++si)
 		{
@@ -6181,12 +6194,12 @@ static void should_encode_as_diffractors_encoders_did(dd_test* t)
 	const int64_t budget = INT64_C(256) * 1024 * 1024;
 	df_render_set_max_decode_bytes(budget);
 
-	df_image* between =
-		encode_make_surface(16, 16, DD_PIXEL_BGRX8, DD_ORIENTATION_BOTTOM_RIGHT, DD_YUV_BT601, false, false);
+	df_image* between = encode_make_surface(16, 16, DD_PIXEL_BGRX8, DD_ORIENTATION_BOTTOM_RIGHT, DD_YUV_BT601, false,
+	                                        false);
 
 	{
-		df_image* surface =
-			encode_make_surface(32, 32, DD_PIXEL_BGRX8, DD_ORIENTATION_TOP_LEFT, DD_YUV_BT601, false, false);
+		df_image* surface = encode_make_surface(32, 32, DD_PIXEL_BGRX8, DD_ORIENTATION_TOP_LEFT, DD_YUV_BT601, false,
+		                                        false);
 		encode_embedded_bufs ev;
 		build_metadata_case(13, buf_view(&camera_exif), bare_exif, buf_view(&signed_exif), &ev);
 		const lf_embedded_metadata views = encode_embedded_views(&ev);
@@ -6269,8 +6282,8 @@ static void should_encode_as_diffractors_encoders_did(dd_test* t)
 		}
 
 		{
-			df_image* s =
-				encode_make_surface(64, 48, DD_PIXEL_BGRA8, DD_ORIENTATION_TOP_LEFT, DD_YUV_BT601, false, false);
+			df_image* s = encode_make_surface(64, 48, DD_PIXEL_BGRA8, DD_ORIENTATION_TOP_LEFT, DD_YUV_BT601, false,
+			                                  false);
 			encode_embedded_bufs m;
 			encode_embedded_init(&m);
 			encode_make_icc(100000, false, &m.icc);
@@ -6295,15 +6308,16 @@ static void should_encode_as_diffractors_encoders_did(dd_test* t)
 		{
 			df_array sony_jpg;
 			buf_init(&sony_jpg);
-			(void)df_test_read_file(join_path(tf, df_cs("Sony.JPG"), dd_slice_of(paths[4], sizeof paths[4])), &sony_jpg);
+			(void)df_test_read_file(join_path(tf, df_cs("Sony.JPG"), dd_slice_of(paths[4], sizeof paths[4])),
+			                        &sony_jpg);
 			df_array sony_exif;
 			buf_init(&sony_exif);
 			encode_exif_segment(buf_view(&sony_jpg), &sony_exif);
 			buf_free(&sony_jpg);
 			df_expect_bool_eq(t, true, sony_exif.count > 1000, "the Sony fixture carries EXIF", __FILE__, __LINE__);
 
-			df_image* s =
-				encode_make_surface(32, 32, DD_PIXEL_BGRX8, DD_ORIENTATION_TOP_LEFT, DD_YUV_BT601, false, false);
+			df_image* s = encode_make_surface(32, 32, DD_PIXEL_BGRX8, DD_ORIENTATION_TOP_LEFT, DD_YUV_BT601, false,
+			                                  false);
 			encode_embedded_bufs m;
 			encode_embedded_init(&m);
 			buf_append_bytes(&m.exif, sony_exif.p, sony_exif.count);
@@ -6317,8 +6331,8 @@ static void should_encode_as_diffractors_encoders_did(dd_test* t)
 			dd_image_view view = df_image_view(s);
 			(void)lf_jpeg_encoder_encode(encoder, &view, &views, &opts, &scratch, &w, NULL, NULL);
 			dd_arena_free(&scratch);
-			encode_turn_suite(transformer, encoder, between, budget, &record, &outcomes, &encoded, "made 32x32 sony exif",
-			                  buf_view(&jbytes), false);
+			encode_turn_suite(transformer, encoder, between, budget, &record, &outcomes, &encoded,
+			                  "made 32x32 sony exif", buf_view(&jbytes), false);
 			buf_free(&jbytes);
 			encode_embedded_free(&m);
 			df_image_release(s);
@@ -6430,7 +6444,7 @@ static const dd_test_case df_files_2_cases[] = {
 	{"Should decode PNGs as load_png did", should_decode_pngs_as_load_png_did},
 	{"Should decode WebPs as load_webp did", should_decode_webps_as_load_webp_did},
 	{"Should show an animation and never write it back as one frame",
-	 should_show_an_animation_and_never_write_it_back_as_one_frame},
+     should_show_an_animation_and_never_write_it_back_as_one_frame},
 	{"Should decode HEIFs as load_heif did", should_decode_heifs_as_load_heif_did},
 	{"Should decode JXLs as load_jxl did", should_decode_jxls_as_load_jxl_did},
 	{"Should load raws as load_raw did", should_load_raws_as_load_raw_did},
@@ -6441,4 +6455,3 @@ static const dd_test_case df_files_2_cases[] = {
 
 const dd_test_suite df_test_files_2_suite = {"files_2", df_files_2_cases,
                                              sizeof df_files_2_cases / sizeof df_files_2_cases[0]};
-

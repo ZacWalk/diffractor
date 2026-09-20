@@ -715,6 +715,19 @@ typedef struct folder_to_walk
 	dd_string path; /* interned */
 } folder_to_walk;
 
+/* parent/name into out. A path too long to hold whole is logged and false: cut short, it would name another folder. */
+static bool folder_path(char* out, size_t cap, dd_string parent, dd_string name)
+{
+	const int n = snprintf(out, cap, "%.*s/%.*s", (int)parent.len, (const char*)parent.p, (int)name.len,
+	                       (const char*)name.p);
+	if (n >= 0 && (size_t)n < cap)
+	{
+		return true;
+	}
+	df_log(df_cs("list_files"), df_cs("Skipped a portable device folder whose path is too long"));
+	return false;
+}
+
 static dd_status list_files(const df_mtp_device* device, dd_view_string top_folders, const df_cancel* cancel,
                             uint32_t cancel_gen, df_array* out)
 {
@@ -747,6 +760,13 @@ static dd_status list_files(const df_mtp_device* device, dd_view_string top_fold
 		}
 
 		df_mtp_listing top_list = read_folder(device, storage->id, DF_MTP_ROOT_FOLDER, &lost);
+		if (top_list.result.error == DF_MTP_ERROR_LOCAL)
+		{
+			df_array_free(&top_list.objects);
+			df_array_free(&folders);
+			df_array_free(&storages);
+			return DD_NO_MEMORY;
+		}
 		for (size_t j = 0; j < top_list.objects.count; ++j)
 		{
 			if (df_cancelled(cancel, cancel_gen))
@@ -759,8 +779,10 @@ static dd_status list_files(const df_mtp_device* device, dd_view_string top_fold
 				char top_buf[DF_NAME_CAP];
 				const dd_string top_part = path_part(top->name, dd_slice_of(top_buf, sizeof top_buf));
 				char combined[DF_PATH_CAP];
-				snprintf(combined, sizeof combined, "%.*s/%.*s", (int)storage_name.len, (const char*)storage_name.p,
-				         (int)top_part.len, (const char*)top_part.p);
+				if (!folder_path(combined, sizeof combined, storage_name, top_part))
+				{
+					continue;
+				}
 				folder_to_walk* fw = (folder_to_walk*)df_array_push(&folders);
 				if (fw == NULL)
 				{
@@ -785,6 +807,12 @@ static dd_status list_files(const df_mtp_device* device, dd_view_string top_fold
 		df_array_remove(&folders, folders.count - 1);
 
 		df_mtp_listing children = read_folder(device, folder.storage, folder.id, &lost);
+		if (children.result.error == DF_MTP_ERROR_LOCAL)
+		{
+			df_array_free(&children.objects);
+			df_array_free(&folders);
+			return DD_NO_MEMORY;
+		}
 		for (size_t i = 0; i < children.objects.count; ++i)
 		{
 			if (df_cancelled(cancel, cancel_gen))
@@ -797,8 +825,10 @@ static dd_status list_files(const df_mtp_device* device, dd_view_string top_fold
 				char part_buf[DF_NAME_CAP];
 				const dd_string part = path_part(child->name, dd_slice_of(part_buf, sizeof part_buf));
 				char combined[DF_PATH_CAP];
-				snprintf(combined, sizeof combined, "%.*s/%.*s", (int)folder.path.len, (const char*)folder.path.p,
-				         (int)part.len, (const char*)part.p);
+				if (!folder_path(combined, sizeof combined, folder.path, part))
+				{
+					continue;
+				}
 				folder_to_walk* fw = (folder_to_walk*)df_array_push(&folders);
 				if (fw == NULL)
 				{

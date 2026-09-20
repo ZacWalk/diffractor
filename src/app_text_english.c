@@ -113,7 +113,7 @@ const dd_string df_text_english[DF_TEXT_COUNT] = {
 	DD_STR("Edit metadata"),
 	DD_STR("Update metadata"),
 	DD_STR("Burn to disk"),
-	DD_STR("Keyboard reference"),
+	DD_STR("Keyboard shortcuts"),
 	DD_STR("Open with"),
 	DD_STR("Open"),
 	DD_STR("Open selected items with external app"),
@@ -633,10 +633,10 @@ const dd_string df_text_english[DF_TEXT_COUNT] = {
 	DD_STR("Please wait while the update is downloaded..."),
 	DD_STR("Update failed."),
 	DD_STR("Donate"),
-	DD_STR("Diffractor can be used for free. If you find it useful, please help the project by donating."),
+	DD_STR("Diffractor is free. Donations help fund development."),
 	DD_STR("Donate online."),
 	DD_STR("Documentation"),
-	DD_STR("Releases - Diffractor"),
+	DD_STR("Release notes"),
 	DD_STR("Keyboard"),
 	DD_STR("Support"),
 	DD_STR("List of keyboard accelerators"),
@@ -655,7 +655,7 @@ const dd_string df_text_english[DF_TEXT_COUNT] = {
 	DD_STR("Grouping"),
 	DD_STR("Editing"),
 	DD_STR("Options"),
-	DD_STR("Keyboard reference"),
+	DD_STR("Keyboard shortcuts"),
 	DD_STR("Opens an image full screen."),
 	DD_STR("Plays or pauses video and audio. Stops a running slideshow."),
 	DD_STR("Gets you out of full screen, zoom or other modes."),
@@ -1060,8 +1060,8 @@ const dd_string df_text_english[DF_TEXT_COUNT] = {
 	DD_STR("other"),
 	DD_STR("others"),
 	DD_STR("Truncated at 1MB"),
-	DD_STR("Help or more information"),
-	DD_STR("Send anonymous log information to Diffractor HQ."),
+	DD_STR("Help and support"),
+	DD_STR("Share diagnostic logs with Diffractor HQ."),
 	DD_STR("Diagnostics information was sent to Diffractor HQ."),
 	DD_STR("Diagnostics information could not be sent. Check your internet connection and try again."),
 	DD_STR("Your collection"),
@@ -1483,6 +1483,15 @@ const dd_string df_text_english[DF_TEXT_COUNT] = {
 	DD_STR("Scan incomplete. Could not list '{}'. Check the folder and analyze again."),
 	DD_STR("Could not safely undo the sidecar copy. Check '{}'."),
 	DD_STR("File moved. Could not remove the original sidecar '{}'."),
+	DD_STR("Search all shortcuts by action or key"),
+	DD_STR("Search results"),
+	DD_STR("No matching shortcuts"),
+	DD_STR("Copy all shortcuts"),
+	DD_STR("About"),
+	DD_STR("Version {}  ·  Build {}"),
+	DD_STR("Diagnostics"),
+	DD_STR("Send logs"),
+	DD_STR("Support Diffractor"),
 };
 
 const dd_string df_text_names[DF_TEXT_COUNT] = {
@@ -2135,7 +2144,7 @@ const dd_string df_text_names[DF_TEXT_COUNT] = {
 	DD_STR("keyboard_escape_desc"),
 	DD_STR("keyboard_close_desc"),
 	DD_STR("keyboard_left_right_desc"),
-	DD_STR("keyboard_ctrl_left_right_desc"),
+	DD_STR("keyboard_extend_desc"),
 	DD_STR("keyboard_up_down_desc"),
 	DD_STR("keyboard_home_end_desc"),
 	DD_STR("keyboard_zoom_keys_desc"),
@@ -2957,6 +2966,15 @@ const dd_string df_text_names[DF_TEXT_COUNT] = {
 	DD_STR("scan_incomplete_fmt"),
 	DD_STR("import_sidecar_kept_fmt"),
 	DD_STR("import_cleanup_fmt"),
+	DD_STR("shortcut_search"),
+	DD_STR("shortcut_results"),
+	DD_STR("shortcut_empty"),
+	DD_STR("copy_shortcuts"),
+	DD_STR("about_title"),
+	DD_STR("about_version_fmt"),
+	DD_STR("diagnostics"),
+	DD_STR("send_logs"),
+	DD_STR("support_diffractor"),
 };
 
 const df_plural_text df_plural_english[DF_PLURAL_COUNT] = {
@@ -2965,7 +2983,7 @@ const df_plural_text df_plural_english[DF_PLURAL_COUNT] = {
 	{DD_STR("1 folder"), DD_STR("{count} folders")},
 	{DD_STR("{count} item"), DD_STR("{count} items")},
 	{DD_STR("1 item here"), DD_STR("{count} items here")},
-	{DD_STR("Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."), DD_STR("Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads.")},
+	{DD_STR("Reading your collection - 1 item so far. You can keep browsing."), DD_STR("Reading your collection - {count} items so far. You can keep browsing.")},
 	{DD_STR("1 trip away"), DD_STR("{count} trips away")},
 	{DD_STR("1 item taken in {first-name}"), DD_STR("{count} items taken in {first-name}")},
 	{DD_STR("{total} of 1 year"), DD_STR("{total} of {count} years")},
@@ -3033,6 +3051,7 @@ const df_plural_text df_plural_english[DF_PLURAL_COUNT] = {
 	{DD_STR("1 file is on a drive or folder that isn't available."), DD_STR("{count} files are on drives or folders that aren't available.")},
 	{DD_STR("{first-name} could not be read from the device."), DD_STR("{first-name} and {other} other files could not be read from the device.")},
 	{DD_STR("{count} item selected"), DD_STR("{count} items selected")},
+	{DD_STR("{count} shortcut"), DD_STR("{count} shortcuts")},
 };
 
 const dd_string df_plural_names[DF_PLURAL_COUNT] = {
@@ -3109,5 +3128,6 @@ const dd_string df_plural_names[DF_PLURAL_COUNT] = {
 	DD_STR("face_search_waiting_files_fmt"),
 	DD_STR("import_device_unreadable_fmt"),
 	DD_STR("items_selected_fmt"),
+	DD_STR("shortcuts_fmt"),
 };
 // clang-format on

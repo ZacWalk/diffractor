@@ -93,7 +93,11 @@ enum
 	SIDE_GROUPS,
 	ID_SIDE_TITLE = ID_SIDE_HEAD + SIDE_GROUPS,
 	ID_SIDE_ROWS = ID_SIDE_TITLE + SIDE_GROUPS,
-	ID_SIDE_GROUP = ID_SIDE_ROWS + SIDE_GROUPS
+	ID_SIDE_GROUP = ID_SIDE_ROWS + SIDE_GROUPS,
+	ID_SIDE_INDEX_BANNER = ID_SIDE_GROUP + SIDE_GROUPS,
+	ID_SIDE_INDEX_GROUND,
+	ID_SIDE_FACE_BANNER,
+	ID_SIDE_FACE_GROUND
 };
 
 enum
@@ -257,7 +261,7 @@ static int32_t calc_indexing_perc(df_index_progress stats)
 	const int32_t total = stats.index_item_count;
 	if (total <= 0)
 	{
-		return 100;
+		return 0;
 	}
 	const int32_t processed = df_clamp_i32(total - stats.index_item_remaining, 0, total);
 	const int32_t result = (int32_t)df_mul_div(processed, 100, total);
@@ -379,14 +383,18 @@ typedef struct df_sidebar_view_block
 {
 	ui_view view;
 	ui_scroll_state scroll;
+	ui_box_state index_banner;
+	ui_canvas_state index_ground;
 	ui_button_state indexing;
 	char indexing_buf[128];
 	ui_canvas_state pie;
 	ui_canvas_state globe;
 	ui_canvas_state history;
 	ui_box_state face_row_off;
-	ui_onoff_state face_switch;
+	ui_check_state face_switch;
 	ui_button_state face_btn;
+	ui_box_state face_banner;
+	ui_canvas_state face_ground;
 	ui_button_state face_indexing;
 	char face_indexing_buf[128];
 	ui_canvas_state face_row;
@@ -405,8 +413,12 @@ static const ui_def sidebar_def[] = {
 	{.kind = UI_SCROLL, .children = 1, .id = ID_SIDE_SCROLL, .style = UI_SCROLL_VERTICAL,
 	 .flags = UI_SCROLL_SPLIT_RAIL,
 	 .state = offsetof(df_sidebar_view_block, scroll)},
-	{.kind = UI_COLUMN, .children = 8, .pad_x = 4, .pad_y = 4, .gap = 4},
-	{.kind = UI_BUTTON, .id = ID_SIDE_INDEXING, .style = UI_BUTTON_FLAT, .flags = UI_HIDDEN | UI_PRIMARY | UI_TOOLTIP,
+	{.kind = UI_COLUMN, .children = 8, .pad_x = 4, .pad_y = 4, .gap = DF_GAP_COMPACT},
+	{.kind = UI_DOCK, .children = 2, .id = ID_SIDE_INDEX_BANNER, .flags = UI_HIDDEN,
+	 .state = offsetof(df_sidebar_view_block, index_banner)},
+	{.kind = UI_CANVAS, .id = ID_SIDE_INDEX_GROUND, .dock = UI_OVER,
+	 .state = offsetof(df_sidebar_view_block, index_ground)},
+	{.kind = UI_BUTTON, .id = ID_SIDE_INDEXING, .dock = UI_FILL, .style = UI_BUTTON_FLAT, .flags = UI_TOOLTIP,
 	 .state = offsetof(df_sidebar_view_block, indexing),
 	 .buffer = offsetof(df_sidebar_view_block, indexing_buf), .capacity = sizeof(((df_sidebar_view_block*)0)->indexing_buf)},
 	{.kind = UI_CANVAS, .id = ID_SIDE_PIE, .max_width = DF_SIDEBAR_VIS_SIZE, .tooltip_delay = -1,
@@ -421,20 +433,24 @@ static const ui_def sidebar_def[] = {
 	 .state = offsetof(df_sidebar_view_block, history)},
 	{.kind = UI_ROW, .children = 2, .id = ID_SIDE_FACE_ROW_OFF, .gap = 4, .align = UI_ALIGN_CENTRE,
 	 .state = offsetof(df_sidebar_view_block, face_row_off)},
-	{.kind = UI_ONOFF, .id = ID_SIDE_FACE_SWITCH, .grow = 1, .label = DF_T_FACE_SCAN, .flags = UI_TOOLTIP,
+	{.kind = UI_CHECK, .id = ID_SIDE_FACE_SWITCH, .style = UI_CHECK_SWITCH, .grow = 1, .label = DF_T_FACE_SCAN, .flags = UI_TOOLTIP,
 	 .state = offsetof(df_sidebar_view_block, face_switch)},
 	{.kind = UI_BUTTON, .id = ID_SIDE_FACE_BTN, .style = UI_BUTTON_ICON, .icon = DF_ICON_ALBUM_ARTIST,
 	 .command = DF_CMD_FACES, .flags = UI_TOOLTIP,
 	 .state = offsetof(df_sidebar_view_block, face_btn)},
-	{.kind = UI_BUTTON, .id = ID_SIDE_FACE_INDEXING, .style = UI_BUTTON_FLAT, .flags = UI_HIDDEN | UI_TOOLTIP,
+	{.kind = UI_DOCK, .children = 2, .id = ID_SIDE_FACE_BANNER, .flags = UI_HIDDEN,
+	 .state = offsetof(df_sidebar_view_block, face_banner)},
+	{.kind = UI_CANVAS, .id = ID_SIDE_FACE_GROUND, .dock = UI_OVER,
+	 .state = offsetof(df_sidebar_view_block, face_ground)},
+	{.kind = UI_BUTTON, .id = ID_SIDE_FACE_INDEXING, .dock = UI_FILL, .style = UI_BUTTON_FLAT, .flags = UI_TOOLTIP,
 	 .state = offsetof(df_sidebar_view_block, face_indexing),
 	 .buffer = offsetof(df_sidebar_view_block, face_indexing_buf), .capacity = sizeof(((df_sidebar_view_block*)0)->face_indexing_buf)},
 	{.kind = UI_CANVAS, .id = ID_SIDE_FACE_ROW, .height = DF_SIDEBAR_FACE_H, .tooltip_delay = -1,
 	 .flags = UI_HIDDEN | UI_TOOLTIP | UI_FOCUSABLE,
 	 .text = DD_STR("faces"),
 	 .state = offsetof(df_sidebar_view_block, face_row)},
-	{.kind = UI_COLUMN, .children = SIDE_GROUPS, .gap = 14},
-	{.kind = UI_COLUMN, .children = 2, .gap = 2, .id = ID_SIDE_GROUP + SIDE_SEARCHES,
+	{.kind = UI_COLUMN, .children = SIDE_GROUPS, .gap = DF_GAP_SECTION},
+	{.kind = UI_COLUMN, .children = 2, .gap = DF_GAP_NOTE, .id = ID_SIDE_GROUP + SIDE_SEARCHES,
 	 .state = (uint32_t)offsetof(df_sidebar_view_block, groups[SIDE_SEARCHES])},
 	{.kind = UI_ROW, .children = 3},
 	{.kind = UI_BUTTON, .id = ID_SIDE_HEAD + SIDE_SEARCHES, .style = UI_BUTTON_ICON, .icon = DF_ICON_DOWN,
@@ -446,7 +462,7 @@ static const ui_def sidebar_def[] = {
 	 .state = offsetof(df_sidebar_view_block, link_customise)},
 	{.kind = UI_LIST, .id = ID_SIDE_ROWS + SIDE_SEARCHES, .tooltip_delay = 150, .flags = UI_TOOLTIP | UI_LIST_LINKS | UI_SCROLL_CONTENT,
 	 .state = (uint32_t)offsetof(df_sidebar_view_block, rows[SIDE_SEARCHES])},
-	{.kind = UI_COLUMN, .children = 2, .gap = 2, .id = ID_SIDE_GROUP + SIDE_DRIVES,
+	{.kind = UI_COLUMN, .children = 2, .gap = DF_GAP_NOTE, .id = ID_SIDE_GROUP + SIDE_DRIVES,
 	 .state = (uint32_t)offsetof(df_sidebar_view_block, groups[SIDE_DRIVES])},
 	{.kind = UI_ROW, .children = 2},
 	{.kind = UI_BUTTON, .id = ID_SIDE_HEAD + SIDE_DRIVES, .style = UI_BUTTON_ICON, .icon = DF_ICON_DOWN,
@@ -455,7 +471,7 @@ static const ui_def sidebar_def[] = {
 	 .flags = UI_FOCUSABLE, .label = DF_T_SIDEBAR_DRIVES, .state = (uint32_t)offsetof(df_sidebar_view_block, titles[SIDE_DRIVES])},
 	{.kind = UI_LIST, .id = ID_SIDE_ROWS + SIDE_DRIVES, .tooltip_delay = 150, .flags = UI_TOOLTIP | UI_LIST_LINKS | UI_SCROLL_CONTENT,
 	 .state = (uint32_t)offsetof(df_sidebar_view_block, rows[SIDE_DRIVES])},
-	{.kind = UI_COLUMN, .children = 2, .gap = 2, .id = ID_SIDE_GROUP + SIDE_RATINGS,
+	{.kind = UI_COLUMN, .children = 2, .gap = DF_GAP_NOTE, .id = ID_SIDE_GROUP + SIDE_RATINGS,
 	 .state = (uint32_t)offsetof(df_sidebar_view_block, groups[SIDE_RATINGS])},
 	{.kind = UI_ROW, .children = 2},
 	{.kind = UI_BUTTON, .id = ID_SIDE_HEAD + SIDE_RATINGS, .style = UI_BUTTON_ICON, .icon = DF_ICON_DOWN,
@@ -464,7 +480,7 @@ static const ui_def sidebar_def[] = {
 	 .flags = UI_FOCUSABLE, .label = DF_T_SIDEBAR_RATINGS, .state = (uint32_t)offsetof(df_sidebar_view_block, titles[SIDE_RATINGS])},
 	{.kind = UI_LIST, .id = ID_SIDE_ROWS + SIDE_RATINGS, .tooltip_delay = 150, .flags = UI_TOOLTIP | UI_LIST_LINKS | UI_SCROLL_CONTENT,
 	 .state = (uint32_t)offsetof(df_sidebar_view_block, rows[SIDE_RATINGS])},
-	{.kind = UI_COLUMN, .children = 2, .gap = 2, .id = ID_SIDE_GROUP + SIDE_LABELS,
+	{.kind = UI_COLUMN, .children = 2, .gap = DF_GAP_NOTE, .id = ID_SIDE_GROUP + SIDE_LABELS,
 	 .state = (uint32_t)offsetof(df_sidebar_view_block, groups[SIDE_LABELS])},
 	{.kind = UI_ROW, .children = 2},
 	{.kind = UI_BUTTON, .id = ID_SIDE_HEAD + SIDE_LABELS, .style = UI_BUTTON_ICON, .icon = DF_ICON_DOWN,
@@ -473,7 +489,7 @@ static const ui_def sidebar_def[] = {
 	 .flags = UI_FOCUSABLE, .label = DF_T_SIDEBAR_LABELS, .state = (uint32_t)offsetof(df_sidebar_view_block, titles[SIDE_LABELS])},
 	{.kind = UI_LIST, .id = ID_SIDE_ROWS + SIDE_LABELS, .tooltip_delay = 150, .flags = UI_TOOLTIP | UI_LIST_LINKS | UI_SCROLL_CONTENT,
 	 .state = (uint32_t)offsetof(df_sidebar_view_block, rows[SIDE_LABELS])},
-	{.kind = UI_COLUMN, .children = 2, .gap = 2, .id = ID_SIDE_GROUP + SIDE_TAGS,
+	{.kind = UI_COLUMN, .children = 2, .gap = DF_GAP_NOTE, .id = ID_SIDE_GROUP + SIDE_TAGS,
 	 .state = (uint32_t)offsetof(df_sidebar_view_block, groups[SIDE_TAGS])},
 	{.kind = UI_ROW, .children = 4},
 	{.kind = UI_BUTTON, .id = ID_SIDE_HEAD + SIDE_TAGS, .style = UI_BUTTON_ICON, .icon = DF_ICON_DOWN,
@@ -509,7 +525,7 @@ static const ui_def sidebar_row_def[] = {
 	{.kind = UI_LABEL, .style = UI_TEXT_SMALL, .align = UI_JUSTIFY_END, .field = ROW_BADGE},
 };
 static const ui_def sidebar_drive_def[] = {
-	{.kind = UI_COLUMN, .children = 2, .gap = 2},
+	{.kind = UI_COLUMN, .children = 2, .gap = DF_GAP_NOTE},
 	{.kind = UI_ROW, .children = 3, .gap = 4, .align = UI_ALIGN_CENTRE},
 	{.kind = UI_ICON, .field = ROW_ICON},
 	{.kind = UI_LABEL, .grow = 1, .field = ROW_TITLE},
@@ -2842,12 +2858,12 @@ static void free_rebuild_job(df_sidebar_rebuild_job* job)
 static void sidebar_compose_chrome(void)
 {
 	const df_settings* st = df_setting();
-	ui_show(&state.view.view, ID_SIDE_INDEXING, state.show_indexing_control);
+	ui_show(&state.view.view, ID_SIDE_INDEX_BANNER, state.show_indexing_control);
 	ui_show(&state.view.view, ID_SIDE_PIE, st->sidebar.show_total_items);
 	ui_show(&state.view.view, ID_SIDE_GLOBE, st->sidebar.show_world_map);
 	ui_show(&state.view.view, ID_SIDE_HISTORY, st->sidebar.show_history);
 	ui_show(&state.view.view, ID_SIDE_FACE_ROW_OFF, state.show_face_switch);
-	ui_show(&state.view.view, ID_SIDE_FACE_INDEXING, state.show_face_indexing_control);
+	ui_show(&state.view.view, ID_SIDE_FACE_BANNER, state.show_face_indexing_control);
 	ui_show(&state.view.view, ID_SIDE_FACE_ROW, !state.show_face_switch);
 }
 
@@ -4465,6 +4481,14 @@ uint32_t df_sidebar_fn(void* app, ui_view* view, const ui_event* e, ui_reply* re
 		break;
 
 	case UI_EV_PAINT:
+		if (e->id == ID_SIDE_INDEX_GROUND || e->id == ID_SIDE_FACE_GROUND)
+		{
+			const ui_paint_event* p = &e->in.paint;
+			/* Tint the theme ground so the flat button keeps its usual light or dark text. */
+			draw_list_fill_rounded_rect(p->rec, p->pixels, (int32_t)lroundf(5.0f * p->scale),
+			                            draw_color_rgba8(210, 89, 0, 153));
+			return UI_DONE;
+		}
 		if (e->id == ID_SIDE_PIE)
 		{
 			pie_paint(&e->in.paint);
@@ -5412,12 +5436,12 @@ void df_sidebar_follow_globe_turns(df_view_state* s)
 
 void df_sidebar_tick(df_view_state* s)
 {
-	if (s == NULL || s->item_index == NULL || !df_setting()->show_sidebar)
+	if (s == NULL || s->item_index == NULL || state.vs != s || state.view.view.window == NULL)
 	{
 		return;
 	}
-	const bool is_indexing = s->item_index->indexing > 0;
-	const bool is_detecting = s->item_index->detecting > 0;
+	const bool is_indexing = df_index_state_is_indexing(s->item_index);
+	const bool is_detecting = sys_atomic_load_u32(&s->item_index->detecting) != 0;
 
 	if (state.show_indexing_control != is_indexing)
 	{
@@ -5436,8 +5460,15 @@ void df_sidebar_tick(df_view_state* s)
 		{
 			state.last_indexing_perc = perc;
 			const dd_string hdr = df_tt(DF_T_INDEXING);
-			snprintf(state.view.indexing_buf, sizeof state.view.indexing_buf, "%.*s %d%%", (int)hdr.len,
-			         (const char*)hdr.p, perc);
+			if (perc == 0)
+			{
+				df_text_copy(dd_slice_of(state.view.indexing_buf, sizeof state.view.indexing_buf), hdr);
+			}
+			else
+			{
+				snprintf(state.view.indexing_buf, sizeof state.view.indexing_buf, "%.*s %d%%", (int)hdr.len,
+				         (const char*)hdr.p, perc);
+			}
 			ui_update(&state.view.view, ID_SIDE_INDEXING);
 		}
 	}

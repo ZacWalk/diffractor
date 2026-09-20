@@ -1,6 +1,6 @@
-# Fails when this repository's copies of the shared definitions differ from the dd checkout beside it: include/dd.h
-# from dd's dd.h and tests/dd_test.h from its dd_test.h (dd's docs/dd-h.md). Line endings are not
-# compared. The same script is in every repository; dd/sync.ps1 copies all four out. Run it in script mode:
+# Fails when this repository's copies of dd's shared files differ from the dd checkout beside it: dd.h, dd_test.h,
+# dd-h.cmake and dd-c.cmake (dd's docs/dd-h.md). Line endings are not compared. The same script is in every
+# repository; dd/sync.ps1 copies all four out. Run it in script mode:
 #
 #   cmake -DROOT=<repository> -P dd-h.cmake
 #
@@ -18,17 +18,19 @@ endif()
 
 set(failures "")
 set(compared 0)
-foreach(pair IN ITEMS "include/dd.h|dd.h" "tests/dd_test.h|dd_test.h")
+foreach(pair IN ITEMS "include/dd.h|dd.h|true" "tests/dd_test.h|dd_test.h|true"
+                     "cmake/dd-h.cmake|cmake/dd-h.cmake|false" "cmake/dd-c.cmake|cmake/dd-c.cmake|false")
 	string(REPLACE "|" ";" pair "${pair}")
 	list(GET pair 0 copy)
 	list(GET pair 1 master)
+	list(GET pair 2 guarded)
 	if(NOT EXISTS "${ROOT}/${copy}")
 		string(APPEND failures "  ${copy} is missing\n")
 		continue()
 	endif()
 	file(READ "${ROOT}/${copy}" copy_text)
 	string(REPLACE "\r" "" copy_text "${copy_text}")
-	if(NOT copy_text MATCHES "#define DD(_TEST)?_H [0-9]+")
+	if(guarded AND NOT copy_text MATCHES "#define DD(_TEST)?_H [0-9]+")
 		string(APPEND failures "  ${copy} has no version guard\n")
 		continue()
 	endif()
@@ -49,5 +51,5 @@ endif()
 if(compared EQUAL 0)
 	message(STATUS "dd-h: no dd checkout at ${DD}; the copies are present and guarded")
 else()
-	message(STATUS "dd-h: ${compared} copies match ${DD}")
+	message(STATUS "dd-h: ${compared} shared files match ${DD}")
 endif()

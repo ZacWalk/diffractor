@@ -144,8 +144,9 @@ also turns the record's boxes and landmarks, keeping its face hashes. Any other 
 pixel edits among them, has the picture read again. A record from another model keeps its boxes until then, but its face
 hashes are compared with nothing.
 
-Progress counts every eligible file, so a resumed scan reports where the collection stands. The sidebar shows **Indexing
-faces** and a percentage, and opens the Faces view when clicked ([§9.4](#94-the-sidebars-faces)); the Faces view adds
+Progress counts every eligible file, so a resumed scan reports where the collection stands. The orange **Indexing
+faces** button shows the percentage and any pause in the sidebar. It opens the Faces view when clicked
+([§9.4](#94-the-sidebars-faces)); the Faces view adds
 how many are left - files rather than pictures where it reads videos - how many could not be read or wait for their
 drive, and about how long the rest will take. Results join the store a few times a second, and the window redraws at
 that pace.
@@ -542,7 +543,8 @@ are on the left and faces in the middle. The panel on the right says what the vi
 the user confirms faces ([§7.2](#72-suggestions)), then holds **Scan for faces in photos** and **Scan for faces in
 videos** ([§3.1](#31-turning-it-on-and-off)) with the progress and **Pause**; **Backup** - **Export face data** and
 **Import face data** ([§6.5](#65-saving-and-moving-the-face-book)), a privacy note and where the data is kept; and
-**Delete face data**. The filter and the face-size slider lead the status bar.
+**Delete face data**. The status bar filters People as you type. Escape restores the filter you started with.
+Dragging the face-size slider resizes the faces immediately.
 
 Review commands act on the visible selection and are shown only where they apply ([the product
 design](product.md#command-availability)), and none that would change the book is offered in a window that only shows
@@ -580,7 +582,9 @@ the explicitly hidden faces under **Hidden** and those marked not a face under *
 has any, and counts the two apart - **3 faces · 2 not faces**.
 
 Each person has one row, with the pictures they are confirmed in, the faces suggested for them and up to three
-representative confirmed faces. People are filed by family name - the last word, before a suffix such as Jr. or III, or
+representative confirmed faces. The portraits overlap by half to leave room for the name and the counts below it.
+The People pane starts at 208 dips and remembers its width. Click a family arrow to fold or unfold its rows.
+People are filed by family name - the last word, before a suffix such as Jr. or III, or
 the first word of a Chinese, Japanese or Korean name written with a space - or by the whole name where it has none; two
 or more sharing one are listed under a heading for it, which folds the list only, and a filter still finds them. The
 rail scrolls, resizes with the pane and marks selected rows, offscreen ones included; a name too long ends in an

@@ -284,6 +284,7 @@ set(DIFFRACTOR_SOURCES
         src/model_tokenizer.c
         src/model_visits.c
         src/model_zoom.c
+        src/platform_media_shell.c
         src/render_globe.c
         src/ui_c64.c
         src/ui_controllers.c

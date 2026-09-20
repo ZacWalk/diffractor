@@ -182,9 +182,13 @@ extern const df_view_ops df_view_items_ops;
    bound over s's listing. UI thread. */
 void df_view_items_unbind_listing(const df_view_state* s);
 
+/* Applies the current thumbnail size without rebuilding the listing. UI thread. */
+void df_view_items_sync_thumbnail_size(void);
+
 /* Called by app.c's tick to advance first-read collection polling and thumbnail retries while Items
    is active. UI thread. */
 void df_view_items_tick(df_view_state* state, double time_now);
+void df_view_items_update_playback(const df_view_state* state);
 void df_view_items_video_frame_changed(const struct df_display_state* display);
 void df_view_items_c64_frame_changed(const df_view_state* state);
 
@@ -196,6 +200,17 @@ uint32_t df_view_items_tiles_id_for_tests(void);
 void df_view_items_show_hover_frame(df_view_state* state, uint64_t key, int64_t timestamp, const df_image* frame,
                                     bool poster_changed);
 struct ui_slider_state;
+typedef struct df_media_clocks
+{
+	char elapsed[32];
+	char duration[32];
+	int32_t elapsed_seconds;
+	int32_t duration_seconds;
+} df_media_clocks;
+
+/* Update only changed transport values. The clocks can be shared by two layouts of the same view. */
+void df_media_update_timeline(const df_view_state* s, ui_view* view, df_media_clocks* clocks, uint32_t elapsed_id,
+                              uint32_t duration_id, uint32_t scrubber_id);
 void df_media_timeline_pointer(df_view_state* s, ui_view* view, const ui_event* event);
 uint32_t df_media_timeline_tooltip(const df_view_state* s, const struct ui_slider_state* slider, ui_reply* reply);
 uint32_t df_view_items_reply_thumbnail(df_view_state* s, uint64_t key, ui_reply* reply, bool hover);

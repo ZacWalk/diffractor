@@ -379,9 +379,12 @@ void df_show_update_dialog(df_view_state* s)
 enum
 {
 	DF_KB_ID_TITLE = 1,
-	DF_KB_ID_TABLE,
+	DF_KB_ID_ROWS,
 	DF_KB_ID_COPY,
 	DF_KB_ID_CLOSE,
+	DF_KB_ID_SEARCH,
+	DF_KB_ID_CATEGORIES,
+	DF_KB_ID_DISMISS,
 	DF_KB_MAX_ROWS = 256,
 	DF_KB_MAX_SECTIONS = 16
 };
@@ -389,72 +392,149 @@ enum
 typedef struct df_kb_row
 {
 	uint64_t key;
-	uint32_t icon;
 	dd_string keys;
 	dd_string description;
+	dd_string parts[7];
 	uint8_t ui_state;
-	uint8_t reserved[7];
 } df_kb_row;
+
+typedef struct df_kb_category
+{
+	uint64_t key;
+	dd_string title;
+	uint32_t first;
+	uint32_t count;
+	uint8_t ui_state;
+} df_kb_category;
 
 typedef struct df_kb_view_block
 {
 	ui_view view;
 	ui_box_state root;
-	ui_icon_state icon;
 	ui_label_state title;
-	ui_separator_state top_sep;
-	ui_table_state table;
+	ui_edit_state search;
+	char query[DF_NAME_CAP];
+	char undo[DF_LINE_CAP];
+	ui_list_state categories;
+	ui_separator_state divider;
+	ui_label_state heading;
+	char heading_buf[DF_LINE_CAP];
+	ui_label_state count;
+	char count_buf[DF_NAME_CAP];
+	ui_list_state rows;
 	ui_separator_state bottom_sep;
 	ui_button_state copy_btn;
 	ui_button_state close_btn;
+	ui_button_state dismiss;
 } df_kb_view_block;
+
+static const ui_field kb_category_fields[] = {
+	{.use = UI_USE_KEY, .type = UI_TYPE_U64, .at = offsetof(df_kb_category, key)},
+	{.use = UI_USE_STATE, .type = UI_TYPE_U8, .at = offsetof(df_kb_category, ui_state)},
+	{.use = UI_USE_TITLE, .type = UI_TYPE_STRING, .at = offsetof(df_kb_category, title)},
+};
+
+static const ui_def kb_category_def[] = {
+	{.kind = UI_ROW, .children = 1, .pad_x = 12},
+	{.kind = UI_LABEL, .field = 3, .grow = 1},
+};
+static const ui_template kb_category_template = {.def = kb_category_def, .count = 2, .height = 34};
 
 static const ui_field df_kb_fields[] = {
 	{.use = UI_USE_KEY, .type = UI_TYPE_U64, .at = offsetof(df_kb_row, key)},
 	{.use = UI_USE_STATE, .type = UI_TYPE_U8, .at = offsetof(df_kb_row, ui_state)},
-	{.use = UI_USE_ICON, .type = UI_TYPE_U32, .at = offsetof(df_kb_row, icon)},
-	{.use = UI_USE_COLUMN,
-     .type = UI_TYPE_STRING,
-     .at = offsetof(df_kb_row, keys),
-     .label = DF_T_KEYBOARD,
-     .width = 160},
-	{.use = UI_USE_COLUMN,
-     .type = UI_TYPE_STRING,
-     .at = offsetof(df_kb_row, description),
-     .label = DF_T_ACTION,
-     .width = 360},
+	{.use = UI_USE_TITLE, .type = UI_TYPE_STRING, .at = offsetof(df_kb_row, description)},
+	{.use = UI_USE_SUBTITLE, .type = UI_TYPE_STRING, .at = offsetof(df_kb_row, keys)},
+	{.use = UI_USE_COLUMN, .type = UI_TYPE_STRING, .at = (uint32_t)offsetof(df_kb_row, parts[0])},
+	{.use = UI_USE_COLUMN, .type = UI_TYPE_STRING, .at = (uint32_t)offsetof(df_kb_row, parts[1])},
+	{.use = UI_USE_COLUMN, .type = UI_TYPE_STRING, .at = (uint32_t)offsetof(df_kb_row, parts[2])},
+	{.use = UI_USE_COLUMN, .type = UI_TYPE_STRING, .at = (uint32_t)offsetof(df_kb_row, parts[3])},
+	{.use = UI_USE_COLUMN, .type = UI_TYPE_STRING, .at = (uint32_t)offsetof(df_kb_row, parts[4])},
+	{.use = UI_USE_COLUMN, .type = UI_TYPE_STRING, .at = (uint32_t)offsetof(df_kb_row, parts[5])},
+	{.use = UI_USE_COLUMN, .type = UI_TYPE_STRING, .at = (uint32_t)offsetof(df_kb_row, parts[6])},
 };
+
+static const ui_def kb_row_def[] = {
+	{.kind = UI_COLUMN, .children = 2},
+	{.kind = UI_SEPARATOR},
+	{.kind = UI_ROW, .children = 8, .grow = 1, .gap = 4, .pad_x = 4},
+	{.kind = UI_LABEL, .field = 3, .width = 1, .grow = 1, .flags = UI_WRAP},
+	{.kind = UI_LABEL, .field = 5, .style = UI_TEXT_BADGE},
+	{.kind = UI_LABEL, .field = 6, .style = UI_TEXT_MUTED},
+	{.kind = UI_LABEL, .field = 7, .style = UI_TEXT_BADGE},
+	{.kind = UI_LABEL, .field = 8, .style = UI_TEXT_MUTED},
+	{.kind = UI_LABEL, .field = 9, .style = UI_TEXT_BADGE},
+	{.kind = UI_LABEL, .field = 10, .style = UI_TEXT_MUTED},
+	{.kind = UI_LABEL, .field = 11, .style = UI_TEXT_BADGE},
+};
+static const ui_template kb_row_template = {.def = kb_row_def,
+                                            .count = sizeof kb_row_def / sizeof kb_row_def[0],
+                                            .height = 44};
 
 static const ui_def df_kb_def[] = {
 	{.kind = UI_DOCK,
      .children = 2,
      .pad = 20,
-     .gap = 10,
+     .gap = DF_GAP_GROUP,
      .flags = UI_CAPTION,
      .state = offsetof(df_kb_view_block, root)},
-	DF_DIALOG_CONTENT(5, 10),
-	{.kind = UI_ROW, .children = 2, .gap = 10, .align = UI_ALIGN_CENTRE},
-	{.kind = UI_ICON,
-     .id = DF_KB_ID_TITLE,
-     .width = 24,
-     .height = 24,
-     .icon = DF_ICON_KEYBOARD,
-     .state = offsetof(df_kb_view_block, icon)},
+	DF_DIALOG_CONTENT(4, DF_GAP_SECTION),
+	{.kind = UI_EDIT,
+     .id = DF_KB_ID_SEARCH,
+     .style = UI_EDIT_SEARCH,
+     .label = DF_T_SHORTCUT_SEARCH,
+     .flags = UI_FOCUSABLE,
+     .height = 38,
+     .state = offsetof(df_kb_view_block, search),
+     .buffer = offsetof(df_kb_view_block, query),
+     .capacity = sizeof(((df_kb_view_block*)0)->query),
+     .extra = offsetof(df_kb_view_block, undo),
+     .extra_capacity = sizeof(((df_kb_view_block*)0)->undo)},
+	{.kind = UI_ROW, .children = 3, .grow = 1, .gap = 18, .align = UI_ALIGN_STRETCH},
+	{.kind = UI_LIST,
+     .id = DF_KB_ID_CATEGORIES,
+     .width = 174,
+     .style = UI_LIST_ROUNDED,
+     .flags = UI_FOCUSABLE,
+     .state = offsetof(df_kb_view_block, categories)},
+	{.kind = UI_SEPARATOR, .width = 1, .state = offsetof(df_kb_view_block, divider)},
+	{.kind = UI_COLUMN, .children = 2, .grow = 1, .gap = DF_GAP_CONTROL},
+	{.kind = UI_ROW, .children = 2, .gap = 8, .height = 32},
 	{.kind = UI_LABEL,
+     .grow = 1,
+     .style = UI_TEXT_HEADING,
+     .state = offsetof(df_kb_view_block, heading),
+     .buffer = offsetof(df_kb_view_block, heading_buf),
+     .capacity = sizeof(((df_kb_view_block*)0)->heading_buf)},
+	{.kind = UI_LABEL,
+     .style = UI_TEXT_MUTED,
+     .state = offsetof(df_kb_view_block, count),
+     .buffer = offsetof(df_kb_view_block, count_buf),
+     .capacity = sizeof(((df_kb_view_block*)0)->count_buf)},
+	{.kind = UI_LIST, .id = DF_KB_ID_ROWS, .grow = 1, .flags = UI_FOCUSABLE, .state = offsetof(df_kb_view_block, rows)},
+	{.kind = UI_SEPARATOR, .state = offsetof(df_kb_view_block, bottom_sep)},
+	{.kind = UI_ROW, .children = 3, .gap = 10},
+	{.kind = UI_BUTTON,
+     .id = DF_KB_ID_COPY,
+     .label = DF_T_COPY_SHORTCUTS,
+     .icon = DF_ICON_EDIT_COPY,
+     .min_width = 130,
+     .state = offsetof(df_kb_view_block, copy_btn)},
+	{.kind = UI_SPACER, .grow = 1},
+	{.kind = UI_BUTTON,
+     .id = DF_KB_ID_CLOSE,
+     .label = DF_T_BUTTON_CLOSE,
+     .min_width = 98,
+     .flags = UI_PRIMARY | UI_CANCEL,
+     .state = offsetof(df_kb_view_block, close_btn)},
+	{.kind = UI_ROW, .children = 2, .dock = UI_TOP, .gap = 10, .align = UI_ALIGN_CENTRE},
+	{.kind = UI_LABEL,
+     .id = DF_KB_ID_TITLE,
      .label = DF_T_KEYBOARD_REF_TITLE,
      .grow = 1,
      .style = UI_TEXT_HEADING,
      .state = offsetof(df_kb_view_block, title)},
-	{.kind = UI_SEPARATOR, .state = offsetof(df_kb_view_block, top_sep)},
-	{.kind = UI_TABLE, .id = DF_KB_ID_TABLE, .grow = 1, .height = 420, .state = offsetof(df_kb_view_block, table)},
-	{.kind = UI_SEPARATOR, .state = offsetof(df_kb_view_block, bottom_sep)},
-	{.kind = UI_ROW, .children = 1, .align = UI_JUSTIFY_CENTRE},
-	{.kind = UI_BUTTON,
-     .id = DF_KB_ID_COPY,
-     .label = DF_T_COPY_TO_CLIPBOARD,
-     .min_width = 130,
-     .state = offsetof(df_kb_view_block, copy_btn)},
-	DF_DIALOG_CLOSE(df_kb_view_block, close_btn, DF_KB_ID_CLOSE, UI_PRIMARY | UI_CANCEL),
+	DF_DIALOG_CLOSE(df_kb_view_block, dismiss, DF_KB_ID_DISMISS, UI_NO_FOCUS),
 };
 
 typedef struct df_kb_state
@@ -462,8 +542,10 @@ typedef struct df_kb_state
 	df_kb_view_block block;
 	df_kb_row rows[DF_KB_MAX_ROWS];
 	uint32_t row_count;
-	ui_section sections[DF_KB_MAX_SECTIONS];
+	df_kb_category sections[DF_KB_MAX_SECTIONS];
 	uint32_t section_count;
+	uint32_t category;
+	uint32_t order[DF_KB_MAX_ROWS];
 	char clipboard_buf[16384];
 	size_t clipboard_len;
 } df_kb_state;
@@ -489,13 +571,30 @@ static void kb_add_row(dd_string keys, dd_string desc)
 	df_kb_row* const r = &kb_state.rows[kb_state.row_count];
 	memset(r, 0, sizeof *r);
 	r->key = (uint64_t)(kb_state.row_count + 1);
-	r->icon = DF_ICON_BULLET;
 	r->keys = df_intern(keys);
 	r->description = df_intern(desc);
+	/* Keep the original key names for search, accessibility and copying. Right-align the keycaps. */
+	size_t end = r->keys.len;
+	for (size_t part = sizeof r->parts / sizeof r->parts[0]; part > 0 && end != 0;)
+	{
+		size_t start = part == 1 ? 0 : end - 1;
+		while (start > 0 && r->keys.p[start - 1] != '+' && r->keys.p[start - 1] != ',')
+		{
+			--start;
+		}
+		const size_t first = start + (r->keys.p[start] == ' ' ? 1u : 0u);
+		r->parts[--part] = (dd_string){r->keys.p + first, end - first};
+		if (start == 0)
+		{
+			break;
+		}
+		end = start - 1;
+		r->parts[--part] = r->keys.p[end] == ',' ? df_cs("/") : df_cs("+");
+	}
 	kb_state.row_count += 1;
 }
 
-static void kb_add_section(df_command_group group, df_text_id title_id, uint32_t icon)
+static void kb_add_section(df_command_group group, df_text_id title_id)
 {
 	const ui_app_def* const app = df_ui_app();
 	if (app == NULL || kb_state.section_count >= DF_KB_MAX_SECTIONS)
@@ -537,19 +636,21 @@ static void kb_add_section(df_command_group group, df_text_id title_id, uint32_t
 	for (size_t i = 0; i < item_count; ++i)
 	{
 		uint8_t kbuf[128];
-		const dd_string ktext = ui_command_keys_text(items[i], dd_slice_of(kbuf, sizeof kbuf));
 		const dd_string raw_desc = items[i]->label != 0 ? df_tt((df_text_id)items[i]->label) : items[i]->text;
 		uint8_t dbuf[DF_LINE_CAP];
 		const ui_mnemonic parsed = ui_mnemonic_parse(raw_desc, dd_slice_of(dbuf, sizeof dbuf));
-		kb_add_row(ktext, parsed.text);
+		for (size_t k = 0; k < UI_COMMAND_KEYS && items[i]->keys[k] != 0; ++k)
+		{
+			kb_add_row(ui_key_text(items[i]->keys[k], dd_slice_of(kbuf, sizeof kbuf)), parsed.text);
+		}
 	}
 
-	ui_section* const sec = &kb_state.sections[kb_state.section_count++];
+	df_kb_category* const sec = &kb_state.sections[kb_state.section_count++];
 	memset(sec, 0, sizeof *sec);
+	sec->key = kb_state.section_count;
 	sec->first = first;
 	sec->count = kb_state.row_count - first;
 	sec->title = df_tt(title_id);
-	sec->icon = icon;
 }
 
 static void kb_build_reference(void)
@@ -571,27 +672,40 @@ static void kb_build_reference(void)
 	kb_add_row(df_cs("Up, Down"), df_tt(DF_T_KEYBOARD_UP_DOWN_DESC));
 	kb_add_row(df_cs("Home, End"), df_tt(DF_T_KEYBOARD_HOME_END_DESC));
 	kb_add_row(df_cs("=, -"), df_tt(DF_T_KEYBOARD_ZOOM_KEYS_DESC));
-	kb_add_row(df_cs("Ctrl+Left, Ctrl+Right"), df_tt(DF_T_KEYBOARD_CTRL_LEFT_RIGHT_DESC));
+	const ui_command* const previous = ui_app_command(df_ui_app(), DF_CMD_BROWSE_PREVIOUS_ITEM_EXTEND);
+	const ui_command* const next = ui_app_command(df_ui_app(), DF_CMD_BROWSE_NEXT_ITEM_EXTEND);
+	if (previous != NULL && next != NULL)
+	{
+		char pair[256];
+		uint8_t key[128];
+		const dd_slice_u8 text = dd_slice_of(pair, sizeof pair);
+		df_text_copy(text, ui_command_keys_text(previous, dd_slice_of(key, sizeof key)));
+		df_text_append(text, df_cs(", "));
+		df_text_append(text, ui_command_keys_text(next, dd_slice_of(key, sizeof key)));
+		kb_add_row(df_cs(pair), df_tt(DF_T_KEYBOARD_EXTEND_DESC));
+	}
 
-	ui_section* const basics = &kb_state.sections[kb_state.section_count++];
+	df_kb_category* const basics = &kb_state.sections[kb_state.section_count++];
 	memset(basics, 0, sizeof *basics);
+	basics->key = 1;
+	basics->ui_state = UI_ITEM_SELECTED | UI_ITEM_FOCUSED;
+	kb_state.category = 0;
 	basics->first = basics_first;
 	basics->count = kb_state.row_count - basics_first;
 	basics->title = df_tt(DF_T_KEYBOARD_BASICS_TITLE);
-	basics->icon = DF_ICON_KEYBOARD;
 
-	kb_add_section(DF_CMD_GROUP_NAVIGATION, DF_T_KEYBOARD_NAVIGATION_TITLE, DF_ICON_NAVIGATION);
-	kb_add_section(DF_CMD_GROUP_SELECTION, DF_T_KEYBOARD_SELECTION_TITLE, DF_ICON_CHECKBOX_ON);
-	kb_add_section(DF_CMD_GROUP_OPEN, DF_T_KEYBOARD_OPEN_TITLE, DF_ICON_OPEN_ONE);
-	kb_add_section(DF_CMD_GROUP_FILE_MANAGEMENT, DF_T_KEYBOARD_FILE_MANAGEMENT_TITLE, DF_ICON_FOLDER);
-	kb_add_section(DF_CMD_GROUP_EDIT_ITEM, DF_T_KEYBOARD_EDIT_TITLE, DF_ICON_EDIT);
-	kb_add_section(DF_CMD_GROUP_MEDIA_PLAYBACK, DF_T_KEYBOARD_PLAYBACK_TITLE, DF_ICON_PLAY);
-	kb_add_section(DF_CMD_GROUP_RATE_FLAG, DF_T_KEYBOARD_RATE_LABEL_TITLE, DF_ICON_STAR);
-	kb_add_section(DF_CMD_GROUP_GROUP_BY, DF_T_KEYBOARD_GROUP_TITLE, DF_ICON_GROUP);
-	kb_add_section(DF_CMD_GROUP_SORT_BY, DF_T_COMMAND_VIEW_SORT, DF_ICON_SORT);
-	kb_add_section(DF_CMD_GROUP_TOOLS, DF_T_KEYBOARD_TOOLS_TITLE, DF_ICON_TOOLS);
-	kb_add_section(DF_CMD_GROUP_OPTIONS, DF_T_OPTIONS_TITLE, DF_ICON_SETTINGS);
-	kb_add_section(DF_CMD_GROUP_HELP, DF_T_KEYBOARD_HELP_TITLE, DF_ICON_QUESTION);
+	kb_add_section(DF_CMD_GROUP_NAVIGATION, DF_T_KEYBOARD_NAVIGATION_TITLE);
+	kb_add_section(DF_CMD_GROUP_SELECTION, DF_T_KEYBOARD_SELECTION_TITLE);
+	kb_add_section(DF_CMD_GROUP_OPEN, DF_T_KEYBOARD_OPEN_TITLE);
+	kb_add_section(DF_CMD_GROUP_FILE_MANAGEMENT, DF_T_KEYBOARD_FILE_MANAGEMENT_TITLE);
+	kb_add_section(DF_CMD_GROUP_EDIT_ITEM, DF_T_KEYBOARD_EDIT_TITLE);
+	kb_add_section(DF_CMD_GROUP_MEDIA_PLAYBACK, DF_T_KEYBOARD_PLAYBACK_TITLE);
+	kb_add_section(DF_CMD_GROUP_RATE_FLAG, DF_T_KEYBOARD_RATE_LABEL_TITLE);
+	kb_add_section(DF_CMD_GROUP_GROUP_BY, DF_T_KEYBOARD_GROUP_TITLE);
+	kb_add_section(DF_CMD_GROUP_SORT_BY, DF_T_COMMAND_VIEW_SORT);
+	kb_add_section(DF_CMD_GROUP_TOOLS, DF_T_KEYBOARD_TOOLS_TITLE);
+	kb_add_section(DF_CMD_GROUP_OPTIONS, DF_T_OPTIONS_TITLE);
+	kb_add_section(DF_CMD_GROUP_HELP, DF_T_KEYBOARD_HELP_TITLE);
 
 	dd_slice_u8 out = dd_slice_of(kb_state.clipboard_buf, sizeof kb_state.clipboard_buf);
 	kb_state.clipboard_buf[0] = 0;
@@ -599,7 +713,7 @@ static void kb_build_reference(void)
 	df_text_append(out, df_cs("\r\n"));
 	for (uint32_t s = 0; s < kb_state.section_count; ++s)
 	{
-		const ui_section* const sec = &kb_state.sections[s];
+		const df_kb_category* const sec = &kb_state.sections[s];
 		df_text_append(out, df_cs("\r\n"));
 		df_text_append(out, sec->title);
 		df_text_append(out, df_cs("\r\n"));
@@ -616,12 +730,73 @@ static void kb_build_reference(void)
 	kb_state.clipboard_len = strlen(kb_state.clipboard_buf);
 }
 
+static void kb_filter(ui_view* view)
+{
+	df_kb_view_block* const block = &kb_state.block;
+	const dd_string query = df_cs(block->query);
+	const df_kb_category* const category = &kb_state.sections[kb_state.category];
+	uint32_t count = 0;
+	const uint32_t first = query.len == 0 ? category->first : 0;
+	const uint32_t end = query.len == 0 ? first + category->count : kb_state.row_count;
+	for (uint32_t i = first; i < end; ++i)
+	{
+		const df_kb_row* const row = &kb_state.rows[i];
+		size_t at = 0;
+		if (query.len == 0 || txt_ifind(row->description, query, &at) || txt_ifind(row->keys, query, &at))
+		{
+			kb_state.order[count++] = i;
+		}
+	}
+	const dd_string heading = query.len == 0 ? category->title
+	                                         : df_tt(count == 0 ? DF_T_SHORTCUT_EMPTY : DF_T_SHORTCUT_RESULTS);
+	df_text_copy(dd_slice_of(block->heading_buf, sizeof block->heading_buf), heading);
+	(void)df_format_plural(DF_P_SHORTCUTS_FMT, count, 0, dd_slice_of(block->count_buf, sizeof block->count_buf));
+	const ui_binding rows = {
+		.fields = df_kb_fields,
+		.field_count = sizeof df_kb_fields / sizeof df_kb_fields[0],
+		.records = kb_state.rows,
+		.count = kb_state.row_count,
+		.stride = sizeof kb_state.rows[0],
+		.order = kb_state.order,
+		.order_count = count,
+		.templates = &kb_row_template,
+		.template_count = 1,
+	};
+	const dd_status st = ui_bind(view, DF_KB_ID_ROWS, rows);
+	if (st != DD_OK)
+	{
+		df_log(df_cs("keyboard shortcuts binding"), dd_status_name(st));
+	}
+	else if (count != 0)
+	{
+		ui_reveal(view, DF_KB_ID_ROWS, kb_state.rows[kb_state.order[0]].key);
+	}
+	ui_update_view(view);
+}
+
 static uint32_t kb_dialog_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
 	(void)app;
 	(void)reply;
 	switch (e->type)
 	{
+	case UI_EV_CHANGE:
+		if (e->id == DF_KB_ID_SEARCH)
+		{
+			kb_filter(view);
+			return UI_DONE;
+		}
+		return UI_DEFAULT;
+	case UI_EV_SELECT:
+	case UI_EV_OPEN:
+		if (e->id == DF_KB_ID_CATEGORIES && e->item > 0 && e->item <= kb_state.section_count)
+		{
+			kb_state.category = (uint32_t)e->item - 1;
+			(void)ui_set_text(view, DF_KB_ID_SEARCH, df_string_empty());
+			kb_filter(view);
+			return UI_DONE;
+		}
+		return UI_DEFAULT;
 	case UI_EV_PRESS:
 		if (e->id == DF_KB_ID_COPY)
 		{
@@ -630,19 +805,20 @@ static uint32_t kb_dialog_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 			(void)pf_clipboard_set(&clip);
 			return UI_DONE;
 		}
-		if (e->id == DF_KB_ID_CLOSE)
+		if (e->id == DF_KB_ID_CLOSE || e->id == DF_KB_ID_DISMISS)
 		{
 			ui_view_close(view);
 			return UI_DONE;
 		}
 		return UI_DEFAULT;
 	case UI_EV_KEY:
-		if (e->in.input.kind == UI_IN_KEY_DOWN && (e->in.input.key == UI_KEY_ESCAPE || e->in.input.key == UI_KEY_ENTER))
+		if (e->in.input.kind == UI_IN_KEY_DOWN && e->in.input.key == UI_KEY_ESCAPE)
 		{
 			ui_view_close(view);
 			return UI_DONE;
 		}
 		return UI_DEFAULT;
+	case UI_EV_CANCEL: ui_view_close(view); return UI_DONE;
 	case UI_EV_CLOSED: df_dialog_untrack(view); return UI_DONE;
 	default: return UI_DEFAULT;
 	}
@@ -666,7 +842,7 @@ void df_show_keyboard_reference(void)
 
 	const ui_dialog_desc desc = {
 		.title = df_tt(DF_T_KEYBOARD_REF_TITLE),
-		.size = {600.0f, 560.0f},
+		.size = {808.0f, 660.0f},
 		.flags = UI_DIALOG_MODAL | UI_DIALOG_RESIZABLE | UI_DIALOG_DRAWN_CAPTION,
 	};
 
@@ -674,22 +850,21 @@ void df_show_keyboard_reference(void)
 	{
 		df_dialog_track(&kb_state.block.view, false);
 		const ui_binding binding = {
-			.fields = df_kb_fields,
-			.field_count = (uint32_t)(sizeof df_kb_fields / sizeof df_kb_fields[0]),
-			.records = kb_state.rows,
-			.count = kb_state.row_count,
-			.stride = sizeof kb_state.rows[0],
-			.sections = kb_state.sections,
-			.section_count = kb_state.section_count,
-			.generation = 1,
+			.fields = kb_category_fields,
+			.field_count = sizeof kb_category_fields / sizeof kb_category_fields[0],
+			.records = kb_state.sections,
+			.count = kb_state.section_count,
+			.stride = sizeof kb_state.sections[0],
+			.templates = &kb_category_template,
+			.template_count = 1,
 		};
-		const dd_status bind_st = ui_bind(&kb_state.block.view, DF_KB_ID_TABLE, binding);
+		const dd_status bind_st = ui_bind(&kb_state.block.view, DF_KB_ID_CATEGORIES, binding);
 		if (bind_st != DD_OK)
 		{
-			df_log(df_cs("keyboard shortcuts binding"), dd_status_name(bind_st));
+			df_log(df_cs("keyboard categories binding"), dd_status_name(bind_st));
 		}
-		ui_update_view(&kb_state.block.view);
-		(void)ui_focus(&kb_state.block.view, DF_KB_ID_CLOSE);
+		kb_filter(&kb_state.block.view);
+		(void)ui_focus(&kb_state.block.view, DF_KB_ID_SEARCH);
 	}
 }
 
@@ -910,7 +1085,8 @@ enum
 	DF_ABOUT_ID_SUPPORT,
 	DF_ABOUT_ID_SEND_INFO,
 	DF_ABOUT_ID_CLOSE,
-	DF_ABOUT_ID_LOGO
+	DF_ABOUT_ID_LOGO,
+	DF_ABOUT_ID_DISMISS
 };
 
 typedef struct df_about_view_block
@@ -918,135 +1094,171 @@ typedef struct df_about_view_block
 	ui_view view;
 	ui_box_state root;
 	ui_canvas_state logo;
+	ui_label_state caption;
 	ui_label_state title;
 	ui_label_state version;
 	char version_buf[DF_LINE_CAP];
 	ui_separator_state top_sep;
 	ui_icon_state doc_icon;
-	ui_label_state doc_title;
-	ui_label_state about_info;
+	ui_icon_state doc_arrow;
 	ui_button_state docs_link;
 	ui_button_state releases_link;
 	ui_icon_state kb_icon;
-	ui_label_state kb_title;
+	ui_icon_state kb_arrow;
 	ui_button_state kb_link;
-	ui_icon_state donate_icon;
+	ui_separator_state donate_sep;
 	ui_label_state donate_title;
 	ui_label_state donate_help;
 	ui_button_state donate_link;
 	ui_icon_state support_icon;
-	ui_label_state support_title;
+	ui_icon_state support_arrow;
 	ui_button_state support_link;
+	ui_separator_state diagnostics_sep;
+	ui_label_state diagnostics;
+	ui_label_state send_info_help;
 	ui_button_state send_info_btn;
+	ui_separator_state bottom_sep;
 	ui_button_state close_btn;
+	ui_button_state dismiss;
 } df_about_view_block;
 
 static const ui_def df_about_def[] = {
 	{.kind = UI_DOCK,
      .children = 2,
      .pad = 20,
-     .gap = 10,
+     .gap = DF_GAP_GROUP,
      .flags = UI_CAPTION,
      .state = offsetof(df_about_view_block, root)},
-	DF_DIALOG_CONTENT(3, 10),
-	{.kind = UI_ROW, .children = 2, .gap = 10},
+	DF_DIALOG_CONTENT(9, DF_GAP_SECTION),
+	{.kind = UI_ROW, .children = 3, .gap = 16, .pad_y = 8},
 	{.kind = UI_CANVAS,
      .id = DF_ABOUT_ID_LOGO,
-     .width = 40,
-     .height = 40,
+     .width = 60,
+     .height = 60,
      .state = offsetof(df_about_view_block, logo)},
-	{.kind = UI_COLUMN, .children = 2, .gap = 2, .grow = 1},
+	{.kind = UI_COLUMN, .children = 2, .grow = 1, .gap = DF_GAP_COMPACT},
 	{.kind = UI_LABEL,
      .text = DD_STR("Diffractor"),
      .style = UI_TEXT_MEGA,
      .state = offsetof(df_about_view_block, title)},
 	{.kind = UI_LABEL,
      .id = DF_ABOUT_ID_VERSION,
-     .style = UI_TEXT_SMALL,
+     .style = UI_TEXT_MUTED,
+     .flags = UI_WRAP,
      .state = offsetof(df_about_view_block, version),
      .buffer = offsetof(df_about_view_block, version_buf),
      .capacity = sizeof(((df_about_view_block*)0)->version_buf)},
+	{.kind = UI_BUTTON,
+     .id = DF_ABOUT_ID_RELEASES,
+     .label = DF_T_RELEASES,
+     .align = UI_ALIGN_END,
+     .style = UI_BUTTON_LINK,
+     .state = offsetof(df_about_view_block, releases_link)},
 	{.kind = UI_SEPARATOR, .state = offsetof(df_about_view_block, top_sep)},
-	{.kind = UI_ROW, .children = 2, .gap = 16},
-	/* Left column: Learn & Keyboard */
-	{.kind = UI_COLUMN, .children = 6, .grow = 1, .gap = 6},
-	{.kind = UI_ROW, .children = 2, .gap = 8, .align = UI_JUSTIFY_END},
+	{.kind = UI_COLUMN, .children = 3, .gap = DF_GAP_CONTROL},
+	{.kind = UI_ROW, .children = 3, .gap = 14, .height = 40},
 	{.kind = UI_ICON,
      .width = 20,
      .height = 20,
      .icon = DF_ICON_QUESTION,
      .state = offsetof(df_about_view_block, doc_icon)},
-	{.kind = UI_LABEL,
-     .label = DF_T_DOCUMENTATION,
-     .style = UI_TEXT_HEADING,
-     .state = offsetof(df_about_view_block, doc_title)},
-	{.kind = UI_LABEL, .label = DF_T_ABOUT_INFO, .flags = UI_WRAP, .state = offsetof(df_about_view_block, about_info)},
 	{.kind = UI_BUTTON,
      .id = DF_ABOUT_ID_DOCS,
-     .label = DF_T_LEARN_MORE_DIFFRACTOR_COM,
+     .label = DF_T_DOCUMENTATION,
+     .grow = 1,
+     .height = 40,
      .style = UI_BUTTON_LINK,
      .state = offsetof(df_about_view_block, docs_link)},
-	{.kind = UI_BUTTON,
-     .id = DF_ABOUT_ID_RELEASES,
-     .label = DF_T_RELEASES,
-     .style = UI_BUTTON_LINK,
-     .state = offsetof(df_about_view_block, releases_link)},
-	{.kind = UI_ROW, .children = 2, .gap = 8, .align = UI_JUSTIFY_END},
+	{.kind = UI_ICON,
+     .icon = DF_ICON_OPEN_ONE,
+     .width = 16,
+     .height = 16,
+     .state = offsetof(df_about_view_block, doc_arrow)},
+	{.kind = UI_ROW, .children = 3, .gap = 14, .height = 40},
 	{.kind = UI_ICON,
      .width = 20,
      .height = 20,
      .icon = DF_ICON_KEYBOARD,
      .state = offsetof(df_about_view_block, kb_icon)},
-	{.kind = UI_LABEL,
-     .label = DF_T_KEYBOARD,
-     .style = UI_TEXT_HEADING,
-     .state = offsetof(df_about_view_block, kb_title)},
 	{.kind = UI_BUTTON,
      .id = DF_ABOUT_ID_KEYBOARD,
-     .label = DF_T_LIST_OF_ACCELERATORS,
+     .label = DF_T_KEYBOARD_REF_TITLE,
+     .grow = 1,
+     .height = 40,
      .style = UI_BUTTON_LINK,
      .state = offsetof(df_about_view_block, kb_link)},
-	/* Right column: Donate & Support */
-	{.kind = UI_COLUMN, .children = 6, .grow = 1, .gap = 6},
-	{.kind = UI_ROW, .children = 2, .gap = 8, .align = UI_JUSTIFY_END},
 	{.kind = UI_ICON,
-     .width = 20,
-     .height = 20,
-     .icon = DF_ICON_BUY,
-     .state = offsetof(df_about_view_block, donate_icon)},
-	{.kind = UI_LABEL,
-     .label = DF_T_DONATE,
-     .style = UI_TEXT_HEADING,
-     .state = offsetof(df_about_view_block, donate_title)},
-	{.kind = UI_LABEL,
-     .label = DF_T_DONATE_HELP,
-     .flags = UI_WRAP,
-     .state = offsetof(df_about_view_block, donate_help)},
-	{.kind = UI_BUTTON,
-     .id = DF_ABOUT_ID_DONATE,
-     .label = DF_T_DONATE_LINK,
-     .style = UI_BUTTON_LINK,
-     .state = offsetof(df_about_view_block, donate_link)},
-	{.kind = UI_ROW, .children = 2, .gap = 8, .align = UI_JUSTIFY_END},
+     .icon = DF_ICON_RIGHT,
+     .width = 16,
+     .height = 16,
+     .state = offsetof(df_about_view_block, kb_arrow)},
+	{.kind = UI_ROW, .children = 3, .gap = 14, .height = 40},
 	{.kind = UI_ICON,
      .width = 20,
      .height = 20,
      .icon = DF_ICON_SUPPORT,
      .state = offsetof(df_about_view_block, support_icon)},
-	{.kind = UI_LABEL,
-     .label = DF_T_SUPPORT,
-     .style = UI_TEXT_HEADING,
-     .state = offsetof(df_about_view_block, support_title)},
 	{.kind = UI_BUTTON,
      .id = DF_ABOUT_ID_SUPPORT,
      .label = DF_T_HELP_MORE_INFO,
+     .grow = 1,
+     .height = 40,
      .style = UI_BUTTON_LINK,
      .state = offsetof(df_about_view_block, support_link)},
+	{.kind = UI_ICON,
+     .icon = DF_ICON_OPEN_ONE,
+     .width = 16,
+     .height = 16,
+     .state = offsetof(df_about_view_block, support_arrow)},
+	{.kind = UI_SEPARATOR, .state = offsetof(df_about_view_block, diagnostics_sep)},
+	{.kind = UI_ROW, .children = 2, .gap = 14},
+	{.kind = UI_COLUMN, .children = 2, .grow = 1, .gap = DF_GAP_COMPACT},
+	{.kind = UI_LABEL,
+     .label = DF_T_DIAGNOSTICS,
+     .style = UI_TEXT_STRONG,
+     .state = offsetof(df_about_view_block, diagnostics)},
+	{.kind = UI_LABEL,
+     .label = DF_T_HELP_SEND_INFO,
+     .style = UI_TEXT_MUTED,
+     .flags = UI_WRAP,
+     .state = offsetof(df_about_view_block, send_info_help)},
 	{.kind = UI_BUTTON,
      .id = DF_ABOUT_ID_SEND_INFO,
-     .label = DF_T_HELP_SEND_INFO,
+     .label = DF_T_SEND_LOGS,
+     .min_width = 106,
      .state = offsetof(df_about_view_block, send_info_btn)},
-	DF_DIALOG_CLOSE(df_about_view_block, close_btn, DF_ABOUT_ID_CLOSE, UI_PRIMARY | UI_CANCEL),
+	{.kind = UI_SEPARATOR, .state = offsetof(df_about_view_block, donate_sep)},
+	{.kind = UI_ROW, .children = 2, .gap = 14},
+	{.kind = UI_COLUMN, .children = 2, .grow = 1, .gap = DF_GAP_COMPACT},
+	{.kind = UI_LABEL,
+     .label = DF_T_SUPPORT_DIFFRACTOR,
+     .style = UI_TEXT_STRONG,
+     .state = offsetof(df_about_view_block, donate_title)},
+	{.kind = UI_LABEL,
+     .label = DF_T_DONATE_HELP,
+     .style = UI_TEXT_MUTED,
+     .flags = UI_WRAP,
+     .state = offsetof(df_about_view_block, donate_help)},
+	{.kind = UI_BUTTON,
+     .id = DF_ABOUT_ID_DONATE,
+     .label = DF_T_DONATE,
+     .style = UI_BUTTON_LINK,
+     .state = offsetof(df_about_view_block, donate_link)},
+	{.kind = UI_SEPARATOR, .state = offsetof(df_about_view_block, bottom_sep)},
+	{.kind = UI_ROW, .children = 1, .align = UI_JUSTIFY_END},
+	{.kind = UI_BUTTON,
+     .id = DF_ABOUT_ID_CLOSE,
+     .label = DF_T_BUTTON_CLOSE,
+     .min_width = 98,
+     .flags = UI_PRIMARY | UI_CANCEL,
+     .state = offsetof(df_about_view_block, close_btn)},
+	{.kind = UI_ROW, .children = 2, .dock = UI_TOP, .gap = 10, .align = UI_ALIGN_CENTRE},
+	{.kind = UI_LABEL,
+     .label = DF_T_ABOUT_TITLE,
+     .grow = 1,
+     .style = UI_TEXT_HEADING,
+     .state = offsetof(df_about_view_block, caption)},
+	DF_DIALOG_CLOSE(df_about_view_block, dismiss, DF_ABOUT_ID_DISMISS, UI_NO_FOCUS),
 };
 
 typedef struct df_about_state
@@ -1107,7 +1319,7 @@ static uint32_t about_dialog_fn(void* app, ui_view* view, const ui_event* e, ui_
 			df_send_info(about_state.s);
 			return UI_DONE;
 		}
-		if (e->id == DF_ABOUT_ID_CLOSE)
+		if (e->id == DF_ABOUT_ID_CLOSE || e->id == DF_ABOUT_ID_DISMISS)
 		{
 			ui_view_close(view);
 			return UI_DONE;
@@ -1147,11 +1359,13 @@ void df_about_invoke(df_view_state* s)
 	about_state.block.view.count = (uint32_t)(sizeof df_about_def / sizeof df_about_def[0]);
 	about_state.block.view.size = (uint32_t)sizeof about_state.block;
 	about_state.block.view.name = df_cs("about");
-	(void)df_format_version(false, dd_slice_of(about_state.block.version_buf, sizeof about_state.block.version_buf));
+	const df_fmt_arg version[] = {df_arg_text(df_app_version_text()), df_arg_text(df_app_build_text())};
+	(void)df_format(df_tt(DF_T_ABOUT_VERSION_FMT), (df_fmt_args){version, 2},
+	                dd_slice_of(about_state.block.version_buf, sizeof about_state.block.version_buf));
 
 	const ui_dialog_desc desc = {
-		.title = df_cs("Diffractor"),
-		.size = {560.0f, 0.0f},
+		.title = df_tt(DF_T_COMMAND_VIEW_HELP),
+		.size = {532.0f, 0.0f},
 		.flags = UI_DIALOG_MODAL | UI_DIALOG_DRAWN_CAPTION,
 	};
 
@@ -1424,6 +1638,8 @@ typedef struct df_share_dialog_block
 {
 	ui_view view;
 	ui_box_state root;
+	ui_label_state title;
+	char title_buf[DF_LINE_CAP];
 	ui_box_state sep[2];
 	ui_label_state body;
 	char body_buf[DF_MESSAGE_CAP];
@@ -1444,10 +1660,10 @@ static const ui_def df_share_def[] = {
 	{.kind = UI_DOCK,
      .children = 2,
      .pad = 16,
-     .gap = 8,
+     .gap = DF_GAP_GROUP,
      .flags = UI_CAPTION,
      .state = offsetof(df_share_dialog_block, root)},
-	DF_DIALOG_CONTENT(8, 8),
+	DF_DIALOG_CONTENT(8, DF_GAP_GROUP),
 	{.kind = UI_LABEL,
      .id = ID_SHARE_BODY,
      .state = offsetof(df_share_dialog_block, body),
@@ -1467,6 +1683,7 @@ static const ui_def df_share_def[] = {
 	{.kind = UI_ROW, .children = 2, .gap = 6, .align = UI_ALIGN_CENTRE},
 	{.kind = UI_CHECK,
      .id = ID_SHARE_LIMIT,
+     .grow = 1,
      .label = DF_T_EMAIL_LIMIT_DIMENSIONS,
      .state = offsetof(df_share_dialog_block, limit_check)},
 	{.kind = UI_NUMBER,
@@ -1496,6 +1713,14 @@ static const ui_def df_share_def[] = {
      .label = DF_T_BUTTON_CANCEL,
      .state = offsetof(df_share_dialog_block, cancel_btn),
      .flags = UI_CANCEL},
+	{.kind = UI_ROW, .children = 2, .dock = UI_TOP, .gap = 10, .align = UI_ALIGN_CENTRE},
+	{.kind = UI_LABEL,
+     .grow = 1,
+     .style = UI_TEXT_HEADING,
+     .state = offsetof(df_share_dialog_block, title),
+     .buffer = offsetof(df_share_dialog_block, title_buf),
+     .capacity = sizeof(((df_share_dialog_block*)0)->title_buf),
+     .flags = UI_WRAP},
 	DF_DIALOG_CLOSE(df_share_dialog_block, close_btn, ID_SHARE_CLOSE, UI_NO_FOCUS),
 };
 
@@ -1868,6 +2093,7 @@ static void show_share_options_dialog(void)
 	share_state.block.view.size = (uint32_t)sizeof share_state.block;
 	share_state.block.view.name = df_cs("share");
 	share_state.accepted = false;
+	(void)df_text_copy(dd_slice_of(share_state.block.title_buf, sizeof share_state.block.title_buf), share_state.title);
 
 	dd_slice_u8 body = dd_slice_of(share_state.block.body_buf, sizeof share_state.block.body_buf);
 	share_state.block.body_buf[0] = 0;
@@ -2162,9 +2388,24 @@ static void wallpaper_done_ui(dd_view_u8 payload)
 	wallpaper_release();
 }
 
+/* A result the window closed before taking: only the block goes, as the discard may not touch UI state. */
+static void wallpaper_done_discard(void* ctx, dd_view_u8 payload)
+{
+	(void)ctx;
+	df_wallpaper_work_result* res = NULL;
+	if (payload.len == sizeof res)
+	{
+		memcpy(&res, payload.p, sizeof res);
+	}
+	if (res != NULL)
+	{
+		dd_free(df_alloc(), res, sizeof *res);
+	}
+}
+
 static void wallpaper_post_done(df_wallpaper_work_result* res)
 {
-	if (df_ui_post(wallpaper_done_ui, DF_PAYLOAD(res)) != DD_OK && res != NULL)
+	if (df_ui_post_with_discard(wallpaper_done_ui, DF_PAYLOAD(res), wallpaper_done_discard) != DD_OK && res != NULL)
 	{
 		dd_free(df_alloc(), res, sizeof *res);
 	}
@@ -2486,6 +2727,21 @@ static void eject_scan_done_ui(dd_view_u8 payload)
 	(void)df_dialog_show(&spec, on_eject_dialog, NULL);
 }
 
+/* A scan the window closed before taking: its drives go back. */
+static void eject_scan_done_discard(void* ctx, dd_view_u8 payload)
+{
+	(void)ctx;
+	const dd_block* drives_block = NULL;
+	if (payload.len == sizeof drives_block)
+	{
+		memcpy(&drives_block, payload.p, sizeof drives_block);
+	}
+	if (drives_block != NULL)
+	{
+		dd_block_free(drives_block, df_alloc());
+	}
+}
+
 static void eject_scan_worker(dd_view_u8 payload)
 {
 	(void)payload;
@@ -2499,7 +2755,8 @@ static void eject_scan_worker(dd_view_u8 payload)
 		drives_block = NULL;
 	}
 	dd_arena_free(&scratch);
-	if (df_ui_post(eject_scan_done_ui, DF_PAYLOAD(drives_block)) != DD_OK && drives_block != NULL)
+	if (df_ui_post_with_discard(eject_scan_done_ui, DF_PAYLOAD(drives_block), eject_scan_done_discard) != DD_OK &&
+	    drives_block != NULL)
 	{
 		dd_block_free(drives_block, df_alloc());
 	}
@@ -2660,7 +2917,7 @@ static const ui_def cm_def[] = {
      .id = CM_ID_ROOT,
      .children = 7,
      .pad = 16,
-     .gap = 10,
+     .gap = DF_GAP_GROUP,
      .flags = UI_CAPTION,
      .state = offsetof(cm_block, root)},
 	{.kind = UI_ROW, .children = 2},
@@ -3418,7 +3675,7 @@ static const ui_def ow_def[] = {
      .id = OW_ID_ROOT,
      .children = 7,
      .pad = 16,
-     .gap = 10,
+     .gap = DF_GAP_GROUP,
      .flags = UI_CAPTION,
      .state = offsetof(ow_block, root)},
 	{.kind = UI_ROW, .children = 2},

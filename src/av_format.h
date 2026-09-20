@@ -119,11 +119,6 @@ typedef struct df_av_video_picture
 	bool limited_range;
 	dd_chroma_siting siting;
 	const df_tone_map_lut* tone_map; /* borrowed while frame lives; retain if kept */
-	void* texture;                   /* ID3D11Texture2D* for D3D11 hardware frames; NULL otherwise */
-	uintptr_t index;                 /* texture array slice index */
-	void (*lock)(void* ctx);
-	void (*unlock)(void* ctx);
-	void* lock_ctx;
 } df_av_video_picture;
 
 typedef struct df_av_packet df_av_packet;
@@ -157,18 +152,15 @@ void df_av_frame_set_eof(df_av_frame* f, bool eof);
 double df_av_audio_frame_duration(const df_av_frame* f);
 size_t df_av_frame_queued_bytes(const df_av_frame* f);
 
-/* The picture the decode thread converted for upload, or NULL while the frame still holds the decoder's own
-   buffers - a hardware surface the renderer shares directly. Borrowed while f is retained. */
+/* The picture the decode thread converted for upload, or NULL where it could not be made. Borrowed while f is
+   retained. */
 const df_image* df_av_frame_surface(const df_av_frame* f);
 
 /* Returns the dd_image_view of f's prepared surface (valid while f is retained), with matrix and siting set. */
 dd_image_view df_av_frame_image_view(const df_av_frame* f);
 
-/* Fills picture with f's dimensions, colour space, tone map, and D3D11 texture/lock if hardware-backed. */
+/* Fills picture with f's dimensions, colour space and tone map. */
 df_av_video_picture df_av_frame_picture(const df_av_frame* f);
-
-/* Marks f's hardware surface layout as requiring CPU download on the decode thread. */
-void df_av_frame_request_cpu_frames(const df_av_frame* f);
 
 /* ---- Platform hardware decode hooks (implemented by platform_win_av.c) --------------------------------------- */
 
@@ -181,8 +173,8 @@ bool df_av_platform_hw_decode_supported(struct AVBufferRef* device, enum AVCodec
    replaced rather than handed to the next session. */
 bool df_av_platform_hw_device_usable(struct AVBufferRef* device);
 
-/* Makes the hardware decode device (render device where it carries video interfaces, else on the renderer's
-   GPU). Returns NULL when no device can be made, and the stream then decodes in software. */
+/* Makes the hardware decode device: a device of its own on the renderer's GPU, never the render device. Returns
+   NULL when no device can be made, and the stream then decodes in software. */
 struct AVBufferRef* df_av_platform_create_hw_device(int32_t device_type);
 
 /* Test hooks for platform_win_av.c: override the render device / adapter LUID seen by
@@ -193,9 +185,35 @@ void df_av_platform_set_render_adapter_for_test(uint32_t low_part, int32_t high_
 void df_av_platform_clear_render_overrides_for_test(void);
 void* df_av_platform_find_adapter_by_luid(uint32_t low_part, int32_t high_part);
 
-/* Fills in the lock a hardware decode device takes around its pictures, for the renderer to hold while
-   it copies one. Leaves it empty where the device has none. */
-void df_av_platform_decode_lock(const struct AVHWFramesContext* frames, df_av_video_picture* picture);
+/* A decoder's pictures on their way into memory, for a renderer that draws from memory: a ring of staging
+   pictures the GPU copies them into, a picture ahead of the one read out, so neither the decode thread nor
+   the device's lock waits while the GPU decodes. FFmpeg's own transfer queues its copy and waits on it at
+   once, holding that lock. Zeroed to begin with; released with df_av_platform_download_release. */
+enum
+{
+	DF_AV_HW_DOWNLOAD_RING = 2
+};
+
+typedef struct df_av_hw_download
+{
+	void* staging[DF_AV_HW_DOWNLOAD_RING];
+	void* device; /* the staging pictures', which they keep alive */
+	uint32_t format;
+	uint32_t width;
+	uint32_t height;
+	int32_t next;
+} df_av_hw_download;
+
+/* Queues the GPU's copy of frame's picture and answers the slot it goes to, or -1 where the platform makes
+   no such copy and frame is downloaded the ordinary way. */
+int32_t df_av_platform_download_queue(df_av_hw_download* download, const struct AVFrame* frame);
+
+/* Points view's planes at slot's copy of frame, waiting for it only if the GPU has not finished it, and
+   gives view frame's size, software format and properties. View stays readable until the slot is unmapped. */
+bool df_av_platform_download_map(df_av_hw_download* download, int32_t slot, const struct AVFrame* frame,
+                                 struct AVFrame* view);
+void df_av_platform_download_unmap(df_av_hw_download* download, int32_t slot, const struct AVFrame* frame);
+void df_av_platform_download_release(df_av_hw_download* download);
 
 /* The hardware decoder whose surfaces the renderer can present, answered by the platform layer. */
 typedef struct df_av_hw_decode_target
@@ -305,7 +323,6 @@ typedef struct df_av_matrix
 df_av_matrix df_av_video_matrix(int32_t matrix, int32_t primaries, int32_t transfer, ld_size size);
 void df_av_frame_color_space(const struct AVFrame* frame, dd_yuv_matrix* out_matrix, bool* out_limited_range);
 dd_chroma_siting df_av_chroma_siting(int32_t chroma_location);
-void df_av_request_cpu_video_frames(int32_t surface_format);
 
 /* ---- Read-ahead budgets & queues ----------------------------------------------------------------------------- */
 
@@ -527,7 +544,7 @@ bool df_av_scaler_scale_frame(df_av_scaler* self, const struct AVFrame* frame, d
                               bool preserve_alpha, const struct AVFrame* previous, bool second_field);
 df_image* df_av_scaler_presentable_surface(df_av_scaler* self, const struct AVFrame* frame, double time,
                                            dd_orientation orientation, dd_yuv_matrix* out_matrix,
-                                           dd_chroma_siting* out_siting, const df_tone_map_lut** out_tone_map);
+                                           dd_chroma_siting* out_siting);
 
 /* Decodes one still image from encoded bytes (GIF, BMP, TIFF, TGA, SGI, PPM, DPX). Returns NULL on failure.
    Caller owns 1 reference and must release with df_image_release. */
@@ -613,6 +630,18 @@ void df_av_format_decoder_extract_audio_pcm_range(df_av_format_decoder* self, in
 
 struct df_file_load_result df_av_format_decoder_render_frame(df_av_format_decoder* self, const df_av_frame* frame_in);
 void df_av_format_decoder_receive_frames(df_av_format_decoder* self, df_av_queue* packets, df_av_queue* frames);
+
+/* Behind the clock, the decoder still passes on a picture this often, in media time, so the picture keeps moving
+   while it catches up; and skips pictures no other refers to while those it makes are this far behind. */
+static const double DF_AV_CATCH_UP_MAX_GAP = 0.1;
+static const double DF_AV_CATCH_UP_SKIP_LAG = 0.1;
+
+/* The playing clock the video decode thread has to keep up with, for pictures of seek generation gen; NAN while
+   there is none - paused, seeking or scrubbing. A picture whose time has already passed is let go as it leaves the
+   decoder, before it is copied or converted, though one is kept each DF_AV_CATCH_UP_MAX_GAP so the picture still
+   moves; and while the pictures come out DF_AV_CATCH_UP_SKIP_LAG behind, the decoder skips the ones no other
+   refers to. Video decode thread only. */
+void df_av_format_decoder_set_video_deadline(df_av_format_decoder* self, double clock, int32_t gen);
 void df_av_format_decoder_info(const df_av_format_decoder* self, df_av_media_info* out);
 double df_av_format_decoder_start_time(const df_av_format_decoder* self);
 double df_av_format_decoder_end_time(const df_av_format_decoder* self);

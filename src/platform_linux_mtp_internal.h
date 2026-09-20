@@ -88,7 +88,7 @@ typedef enum df_mtp_error
 	DF_MTP_ERROR_REFUSED,
 	/* The device went away or stopped answering, so nothing more can be asked of it. */
 	DF_MTP_ERROR_LOST,
-	/* What the device gave could not be written here. */
+	/* What the device gave could not be written or kept here. */
 	DF_MTP_ERROR_LOCAL
 } df_mtp_error;
 

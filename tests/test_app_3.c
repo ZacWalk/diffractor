@@ -1483,6 +1483,8 @@ static void should_fit_photo_edit_controls_beside_the_filmstrip(dd_test* t)
 		(void)DD_EXPECT(t, result.split_layout);
 		(void)DD_EXPECT(t, result.narrow_save);
 		(void)DD_EXPECT(t, result.strip_restored);
+		(void)DD_EXPECT(t, result.quality_row);
+		(void)DD_EXPECT(t, result.quality_wrapped);
 		df_test_fixture_destroy(fx);
 	}
 }

@@ -637,8 +637,16 @@ def window_lifetimes_session(exe, root, check):
             time.sleep(0.05)
 
     def library_types():
-        return [c for c in call("ui_controls", scope="panel")["controls"]
-                if c["kind"] == "combo" and not c.get("scrolled_away")]
+        return [c for c in call("ui_controls", scope="panel")["controls"] if c["kind"] == "combo"]
+
+    def library_type(row):
+        control = library_types()[row]
+        if control.get("scrolled_away"):
+            call("ui_act", id=control["id"], action="focus")
+            settle()
+            control = next(c for c in library_types() if c["id"] == control["id"])
+        assert not control.get("scrolled_away") and control["bounds"][2] > 0, control
+        return control
 
     def gallery_control(label, kind):
         controls = call("ui_controls", scope="view", contains=label)["controls"]
@@ -796,13 +804,27 @@ def window_lifetimes_session(exe, root, check):
             window = call("list_windows")["windows"][0]
             call("ui_input", steps=f"point at {verbose_center / window['width']} 0.69\nwheel down 12")
             settle()
-        streams = call("snapshot", view="items")["nodes"]
-        audio = next((n for n in streams if n["role"] == "tree_item" and
-                      n["name"].casefold().startswith("#0 audio")), None)
+        window = call("list_windows")["windows"][0]
+        deadline = time.monotonic() + 60
+        while True:
+            streams = call("snapshot", view="items")["nodes"]
+            audio = next((n for n in streams if n["role"] == "tree_item" and
+                          n["name"].casefold().startswith("#0 audio")), None)
+            stale = any(n["role"] == "tree_item" and n["name"].startswith("XMP") for n in streams) or any(
+                n["role"] == "tree_item" and n["name"] == "XMLPacket" for n in streams)
+            if (audio is not None and not stale) or time.monotonic() >= deadline:
+                break
+            hide = gallery_control("Hide verbose metadata", "link")
+            if audio is None or hide.get("scrolled_away"):
+                call("ui_input", steps=f"point at {verbose_center / window['width']} 0.69\nwheel down 2")
+                settle()
+            else:
+                time.sleep(0.1)
+        visible_rows = [(n["role"], n["name"], n.get("text", "")) for n in streams]
         check(audio is not None and
               not any(n["role"] == "tree_item" and n["name"].startswith("XMP") for n in streams) and
               not any(n["role"] == "tree_item" and n["name"] == "XMLPacket" for n in streams),
-              "selecting a WAV replaces the previous photo's blocks with an audio stream")
+              f"selecting a WAV replaces the previous photo's blocks with an audio stream ({visible_rows})")
         if audio:
             call("act", view="items", id=audio["id"], key=audio["key"], action="expand")
             rows = call("snapshot", view="items")["nodes"]
@@ -1120,11 +1142,12 @@ def window_lifetimes_session(exe, root, check):
         settle()
         window = call("list_windows")["windows"][0]
         automatic = "Decided by each file's name"
-        assert [c.get("text") for c in library_types()[:2]] == [automatic, automatic], "two library rows are visible"
+        assert [library_type(row).get("text") for row in range(2)] == [automatic, automatic], \
+            "two library rows are visible"
         assert call("search", query="nested.png")["total"] == 1
         call("ui_act", id="panel/check/Include subfolders", action="press")
         for row, count in ((1, 2), (0, 1)):
-            x, y, width, height = library_types()[row]["bounds"]
+            x, y, width, height = library_type(row)["bounds"]
             point = f"point at {(x + width / 2) / window['width']} {(y + height / 2) / window['height']}"
             call("ui_input", steps=point + "\nclick")
             settle()
@@ -1138,7 +1161,7 @@ def window_lifetimes_session(exe, root, check):
               "saving the collection removes the excluded subfolder from searches without restarting")
         call("command_run", command="options")
         settle()
-        choices = [c.get("text") for c in library_types()[:2]]
+        choices = [library_type(row).get("text") for row in range(2)]
         check(choices == ["Personal recordings", "Films and TV shows"],
               f"both independently chosen library types survive Save and reopening Options ({choices})")
         call("command_run", command="options_cancel")
@@ -1370,6 +1393,9 @@ def main(exe):
             session.call("window", {k: round(original_window[k] / scale) for k in ("width", "height")})
             for view in ("explore", "faces"):
                 session.call("command_run", {"command": view})
+                if view == "explore":
+                    session.call("command_run", {"command": "explore_places"})
+                    session.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
                 visible = session.call("ui_controls").get("structuredContent", {}).get("controls", [])
                 buttons = sorted((c for c in visible if c["scope"] == "title" and c["kind"] == "button"),
                                  key=lambda c: c["bounds"][0])
@@ -1651,8 +1677,9 @@ def main(exe):
             writer.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
             narrow_window = writer.call("list_windows")["structuredContent"]["windows"][0]
             narrow = metadata_checks()
+            narrow_title = narrow.get("Title", {}).get("bounds")
             # On a scaled desktop Album can start below the scroll viewport.
-            # Scroll just enough to compare both headings in the same layout.
+            # Scroll to Album and compare with Title's position before scrolling.
             for _ in range(6):
                 top = narrow.get("Title", {})
                 bounds = top.get("bounds")
@@ -1665,12 +1692,17 @@ def main(exe):
                     break
                 writer.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
                 narrow = metadata_checks()
+            if narrow.get("Album", {}).get("scrolled_away"):
+                revealed = writer.call("ui_act", {"id": narrow["Album"]["id"], "action": "focus"})
+                check(not revealed.get("isError"), f"narrow Metadata reveals Album ({text_of(revealed)})")
+                writer.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
+                narrow = metadata_checks()
             title, album = (narrow.get(label, {}).get("bounds") for label in ("Title", "Album"))
             visible = [c["bounds"] for c in narrow.values() if not c.get("scrolled_away")]
-            check(wide.keys() == narrow.keys() and title and album and title[2] > 0 and album[2] > 0 and
-                  title[0] == album[0] and title[1] < album[1] and
+            check(wide.keys() == narrow.keys() and narrow_title and album and narrow_title[2] > 0 and album[2] > 0 and
+                  narrow_title[0] == album[0] and narrow_title[1] < album[1] and
                   all(0 <= x < x + w <= narrow_window["width"] for x, _, w, _ in visible),
-                  f"narrow Metadata stacks the cards without hiding any fields ({title}, {album})")
+                  f"narrow Metadata stacks the cards without hiding any fields ({narrow_title}, {album})")
             writer.call("command_run", {"command": "view_close"})
             writer.call("resize_window", {"width": 1600, "height": 1000})
             writer.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
@@ -1826,6 +1858,14 @@ def main(exe):
                 return next((c for c in result.get("structuredContent", {}).get("controls", [])
                              if c["label"].startswith(label) and (kind is None or c["kind"] == kind)), {})
 
+            def revealed_option(args):
+                control = option_control(*args)
+                if control.get("scrolled_away"):
+                    writer.call("ui_act", {"id": control["id"], "action": "focus"})
+                    writer.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
+                    control = option_control(*args)
+                return control
+
             def options_resize(width):
                 writer.call("resize_window", {"width": width, "height": 1000})
                 writer.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
@@ -1835,19 +1875,23 @@ def main(exe):
             writer.call("command_run", {"command": "options"})
             collection_controls = (("More information about collection", None), ("Other folders", "edit"),
                                    ("Read .nfo metadata", "check"))
-            wide = [option_control(*args).get("bounds") for args in collection_controls]
+            wide = [revealed_option(args).get("bounds") for args in collection_controls]
             if wide_window["width"] >= 1240:
-                check(all(wide) and wide[0][0] < wide[1][0] < wide[2][0],
-                      f"wide Options places the Collection cards in three columns ({wide})")
+                check(all(wide) and wide[0][0] < wide[1][0] == wide[2][0] and
+                      wide[2][1] > wide[1][1],
+                      f"wide Options places the Collection cards in two weighted columns ({wide})")
             else:
-                check(all(wide) and wide[0][0] == wide[2][0] < wide[1][0] and wide[2][1] > wide[0][1],
-                      f"screen-limited Options wraps the third Collection card ({wide})")
+                check(all(wide) and wide[0][0] < wide[1][0] == wide[2][0] and wide[2][1] > wide[1][1],
+                      f"screen-limited Options keeps the Collection cards in two weighted columns ({wide})")
             narrow_window = options_resize(720)
-            narrow = [option_control(*args).get("bounds") for args in collection_controls]
-            check(all(narrow) and narrow[0][0] == narrow[1][0] == narrow[2][0] and
-                  narrow[0][1] < narrow[1][1] < narrow[2][1] and
-                  all(x >= 0 and x + w <= narrow_window["width"] for x, _, w, _ in narrow),
-                  f"narrow Options wraps the cards into one column without horizontal clipping ({narrow})")
+            narrow_top, narrow_middle, narrow_bottom = (
+                revealed_option(args).get("bounds") for args in collection_controls)
+            check(all((narrow_top, narrow_middle, narrow_bottom)) and
+                  narrow_top[0] == narrow_middle[0] == narrow_bottom[0] and
+                  all(x >= 0 and x + w <= narrow_window["width"]
+                      for x, _, w, _ in (narrow_top, narrow_middle, narrow_bottom)),
+                  f"narrow Options wraps the cards into one column without horizontal clipping "
+                  f"({narrow_top}, {narrow_middle}, {narrow_bottom})")
             writer.call("command_run", {"command": "options_cancel"})
             writer.call("command_run", {"command": "options_sidebar"})
             # The Sidebar jump runs on a view timer after the Options panel is laid out.

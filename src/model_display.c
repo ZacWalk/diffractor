@@ -393,6 +393,7 @@ typedef struct df_compare_preview_msg
 	bool skipped; /* superseded before it decoded */
 	int32_t position;
 	uint32_t epoch;
+	df_ui_parcel parcel; /* the delivery that settles compare_video_pending */
 } df_compare_preview_msg;
 
 static void compare_preview_release(void* block)
@@ -439,6 +440,11 @@ static void compare_preview_ui(void* block)
 	compare_preview_release(msg);
 }
 
+static void compare_preview_parcel_ui(df_ui_parcel* parcel)
+{
+	compare_preview_ui((uint8_t*)parcel - offsetof(df_compare_preview_msg, parcel));
+}
+
 static void compare_preview_worker(void* block)
 {
 	df_compare_preview_msg* msg = (df_compare_preview_msg*)block;
@@ -483,8 +489,9 @@ static void compare_preview_worker(void* block)
 		}
 	}
 
-	/* Refused, the preview is released: the window cannot take it. */
-	(void)df_ui_post_owned(compare_preview_ui, msg, compare_preview_release);
+	/* A parcel, never refused: only its delivery clears compare_video_pending, which would otherwise stop every later
+	   preview. */
+	df_ui_post_parcel(&msg->parcel, compare_preview_parcel_ui);
 }
 
 void df_display_state_load_compare_preview(df_display_state* self, const df_view_state* state,
@@ -703,6 +710,7 @@ typedef struct df_seek_preview_msg
 	const df_image* surface; /* retained */
 	df_seek_preview_fn* fn;
 	void* ctx;
+	df_ui_parcel parcel; /* the delivery that settles seek_preview_pending */
 } df_seek_preview_msg;
 
 static void seek_preview_release(void* block)
@@ -748,6 +756,11 @@ static void seek_preview_ui(void* block)
 	seek_preview_release(msg);
 }
 
+static void seek_preview_parcel_ui(df_ui_parcel* parcel)
+{
+	seek_preview_ui((uint8_t*)parcel - offsetof(df_seek_preview_msg, parcel));
+}
+
 static void seek_preview_worker(void* block)
 {
 	df_seek_preview_msg* msg = (df_seek_preview_msg*)block;
@@ -770,11 +783,9 @@ static void seek_preview_worker(void* block)
 		}
 	}
 
-	const dd_status status = df_ui_post_owned(seek_preview_ui, msg, seek_preview_release);
-	if (status != DD_OK)
-	{
-		df_log(df_cs("seek preview"), dd_status_name(status));
-	}
+	/* A parcel, never refused: only its delivery clears seek_preview_pending, which would otherwise stop every later
+	   preview. */
+	df_ui_post_parcel(&msg->parcel, seek_preview_parcel_ui);
 }
 
 void df_display_state_load_seek_preview(df_display_state* self, const df_view_state* state, int32_t percent,
@@ -814,6 +825,7 @@ void df_display_state_load_seek_preview(df_display_state* self, const df_view_st
 	df_seek_preview_msg* msg = (df_seek_preview_msg*)df_alloc()->alloc(df_alloc()->ctx, sizeof(df_seek_preview_msg));
 	if (msg == NULL)
 	{
+		self->seek_preview_wanted = 0; /* the next hover asks again */
 		return;
 	}
 	memset(msg, 0, sizeof *msg);

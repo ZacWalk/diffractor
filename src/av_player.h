@@ -240,8 +240,7 @@ double df_av_session_time(df_av_session* ses);
 bool df_av_session_visualizer_step(df_av_session* ses, double time_now, df_av_visualizer_frame* out_frame);
 void df_av_session_mark_presented(df_av_session* ses, double time_now);
 
-/* Updates *tex_ref in textures with the current video frame if needed. If the frame is a D3D11 hardware frame that
-   draw_textures cannot upload directly, requests CPU download on the decode thread. UI thread. */
+/* Updates *tex_ref with the current video frame if needed, retaining its surface until replaced. UI thread. */
 df_render_valid df_av_session_update_texture(df_av_session* ses, draw_textures* textures, draw_texture_ref* tex_ref);
 
 /* Returns a retained df_image* for the current frame (or NULL) and its presentation generation in *out_gen (may be

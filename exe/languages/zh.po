@@ -58,8 +58,8 @@ msgstr "Diffractor 就地整理您的照片、视频和音乐。您选择构成�
 msgid "Diagnostics information was sent to Diffractor HQ."
 msgstr "诊断信息已发送至 Diffractor HQ。"
 
-msgid "Releases - Diffractor"
-msgstr "版本发布 - Diffractor"
+msgid "Release notes"
+msgstr "发行说明"
 
 msgid "Workflow Tags"
 msgstr "工作流标签"
@@ -163,8 +163,8 @@ msgstr "更新(&U)"
 msgid "Donate"
 msgstr "捐赠"
 
-msgid "Diffractor can be used for free. If you find it useful, please help the project by donating."
-msgstr "Diffractor可以免费使用。如果您觉得有用，请通过捐赠来帮助该项目。"
+msgid "Diffractor is free. Donations help fund development."
+msgstr "Diffractor 免费提供。捐款有助于支持开发。"
 
 msgid "Donate online."
 msgstr "在线捐赠。"
@@ -397,8 +397,8 @@ msgstr "用黄色突出显示大的项目"
 msgid "Import"
 msgstr "导入"
 
-msgid "Keyboard reference"
-msgstr "键盘参考"
+msgid "Keyboard shortcuts"
+msgstr "键盘快捷键"
 
 msgid "Approved"
 msgstr "已批准"
@@ -1657,11 +1657,11 @@ msgstr "{} 有修改"
 msgid "Separate each artist with a comma ',' or slash '/'"
 msgstr "用逗号“,”或斜线“/”分隔每个艺术家"
 
-msgid "Help or more information"
-msgstr "帮助或更多信息"
+msgid "Help and support"
+msgstr "帮助与支持"
 
-msgid "Send anonymous log information to Diffractor HQ."
-msgstr "将匿名日志信息发送至Diffractor总部。"
+msgid "Share diagnostic logs with Diffractor HQ."
+msgstr "与 Diffractor 团队分享诊断日志。"
 
 msgid "Tags can be removed by prefixing with a minus: -remove"
 msgstr "可以通过添加减号前缀来删除标签：-remove"
@@ -3064,10 +3064,10 @@ msgid_plural "{count} items here"
 msgstr[0] "这里有 1 个项目"
 msgstr[1] "这里有 {count} 个项目"
 
-msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgstr[0] "正在读取您的集合 - 目前 1 个项目。文件夹现在即可打开和播放；搜索、重复项和地图会随着读取逐步完善。"
-msgstr[1] "正在读取您的集合 - 目前 {count} 个项目。文件夹现在即可打开和播放；搜索、重复项和地图会随着读取逐步完善。"
+msgid "Reading your collection - 1 item so far. You can keep browsing."
+msgid_plural "Reading your collection - {count} items so far. You can keep browsing."
+msgstr[0] "正在读取您的集合 - 目前 1 个项目。您可以继续浏览。"
+msgstr[1] "正在读取您的集合 - 目前 {count} 个项目。您可以继续浏览。"
 
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
@@ -4848,3 +4848,35 @@ msgstr "无法安全撤销附属文件的副本。请检查 '{}'。"
 
 msgid "File moved. Could not remove the original sidecar '{}'."
 msgstr "文件已移动。无法删除原始附属文件 '{}'。"
+
+msgid "Search all shortcuts by action or key"
+msgstr "按操作或按键搜索所有快捷键"
+
+msgid "Search results"
+msgstr "搜索结果"
+
+msgid "No matching shortcuts"
+msgstr "没有匹配的快捷键"
+
+msgid "Copy all shortcuts"
+msgstr "复制所有快捷键"
+
+msgid "About"
+msgstr "关于"
+
+msgid "Version {}  ·  Build {}"
+msgstr "版本 {}  ·  内部版本 {}"
+
+msgid "Diagnostics"
+msgstr "诊断"
+
+msgid "Send logs"
+msgstr "发送日志"
+
+msgid "Support Diffractor"
+msgstr "支持 Diffractor"
+
+msgid "{count} shortcut"
+msgid_plural "{count} shortcuts"
+msgstr[0] "{count} 个快捷键"
+msgstr[1] "{count} 个快捷键"

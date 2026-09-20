@@ -994,10 +994,10 @@ size_t df_async_waiting(df_queue queue)
 }
 
 /* A UI post the mailbox accepted but never handed over - its view not shown, or the run ending: an owned block goes
-   back and a parcel is parked, as release_dropped does for a task that will never run. The loop's thread. */
+   back, a parcel is parked, and a post with a discard runs it (ctx), as release_dropped does for a task that will never
+   run. The loop's thread. */
 static void discard_ui_post(void* ctx, uint64_t token, dd_view_u8 posted)
 {
-	(void)ctx;
 	(void)token;
 	if (posted.len < DF_POST_HEADER_BYTES || posted.p == NULL)
 	{
@@ -1012,10 +1012,10 @@ static void discard_ui_post(void* ctx, uint64_t token, dd_view_u8 posted)
 		return;
 	}
 	const dd_view_u8 payload = {len > 0 ? posted.p + DF_POST_HEADER_BYTES : NULL, (size_t)len};
-	release_dropped(fn, payload, NULL);
+	release_dropped(fn, payload, (df_task_discard_fn*)(uintptr_t)ctx);
 }
 
-dd_status df_ui_post(df_task_fn* fn, dd_view_u8 payload)
+static dd_status ui_post_internal(df_task_fn* fn, dd_view_u8 payload, df_task_discard_fn* discard)
 {
 	if (fn == NULL || payload.len > DF_TASK_PAYLOAD)
 	{
@@ -1040,7 +1040,7 @@ dd_status df_ui_post(df_task_fn* fn, dd_view_u8 payload)
 	}
 	if (mode == DF_ASYNC_DEFERRED)
 	{
-		return deferred_push(true, DF_QUEUE_WORK, fn, payload, NULL, false);
+		return deferred_push(true, DF_QUEUE_WORK, fn, payload, discard, false);
 	}
 
 	struct ui_view* view = (struct ui_view*)sys_atomic_load_uptr(&state.mailbox);
@@ -1059,7 +1059,21 @@ dd_status df_ui_post(df_task_fn* fn, dd_view_u8 payload)
 	}
 
 	const dd_view_u8 posted = {packed, DF_POST_HEADER_BYTES + payload.len};
-	return pf_post_owned(view, DF_POST_TOKEN_CALL, 0, posted, discard_ui_post, NULL);
+	return pf_post_owned(view, DF_POST_TOKEN_CALL, 0, posted, discard_ui_post, (void*)(uintptr_t)discard);
+}
+
+dd_status df_ui_post(df_task_fn* fn, dd_view_u8 payload)
+{
+	return ui_post_internal(fn, payload, NULL);
+}
+
+dd_status df_ui_post_with_discard(df_task_fn* fn, dd_view_u8 payload, df_task_discard_fn* discard)
+{
+	if (discard == NULL)
+	{
+		return DD_INVALID_ARGUMENT;
+	}
+	return ui_post_internal(fn, payload, discard);
 }
 
 dd_status df_ui_post_owned(df_block_task_fn* fn, void* block, df_block_release_fn* release)

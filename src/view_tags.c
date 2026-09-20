@@ -69,7 +69,7 @@ typedef struct df_tags_view_block
 	ui_label_state selected_info;
 	char selected_info_buf[DF_LINE_CAP];
 	ui_label_state add_remove_label;
-	ui_text_area_state edit;
+	ui_edit_state edit;
 	char tags_buf[DF_TAGS_TEXT_CAP];
 	char tags_undo[DF_TAGS_TEXT_CAP];
 	ui_label_state add_remove_help;
@@ -108,11 +108,11 @@ static const ui_def tags_view_def[] = {
      .id = ID_TAGS_SCROLL,
      .state = offsetof(df_tags_view_block, scroll),
      .style = UI_SCROLL_VERTICAL},
-	{.kind = UI_COLUMN, .children = 16, .pad = 8, .gap = 6},
+	{.kind = UI_COLUMN, .children = 16, .pad = 8, .gap = DF_GAP_CONTROL},
 	{.kind = UI_COLUMN,
      .children = 2,
      .pad = 8,
-     .gap = 4,
+     .gap = DF_GAP_CONTROL,
      .flags = UI_PANEL,
      .state = offsetof(df_tags_view_block, header)},
 	{.kind = UI_ROW, .children = 2, .gap = 8},
@@ -140,9 +140,13 @@ static const ui_def tags_view_def[] = {
      .capacity = sizeof(((df_tags_view_block*)0)->selected_info_buf),
      .flags = UI_WRAP},
 	{.kind = UI_SEPARATOR, .state = offsetof(df_tags_view_block, sep1)},
-	{.kind = UI_LABEL, .label = DF_T_TAG_ADD_OR_REMOVE_LABEL, .state = offsetof(df_tags_view_block, add_remove_label)},
-	{.kind = UI_TEXT_AREA,
+	{.kind = UI_LABEL,
+     .label = DF_T_TAG_ADD_OR_REMOVE_LABEL,
+     .style = UI_TEXT_HEADING,
+     .state = offsetof(df_tags_view_block, add_remove_label)},
+	{.kind = UI_EDIT,
      .id = ID_TAGS_EDIT,
+     .style = UI_EDIT_MULTILINE,
      .height = 110,
      .state = offsetof(df_tags_view_block, edit),
      .buffer = offsetof(df_tags_view_block, tags_buf),
@@ -156,6 +160,7 @@ static const ui_def tags_view_def[] = {
 	{.kind = UI_LABEL,
      .id = ID_TAGS_FAV_TITLE,
      .label = DF_T_TAGS_FAVORITE_LABEL,
+     .style = UI_TEXT_HEADING,
      .state = offsetof(df_tags_view_block, fav_title)},
 	{.kind = UI_REPEAT,
      .children = 1,
@@ -182,6 +187,7 @@ static const ui_def tags_view_def[] = {
 	{.kind = UI_LABEL,
      .id = ID_TAGS_COMMON_TITLE,
      .label = DF_T_TAGS_COMMON_LABEL,
+     .style = UI_TEXT_HEADING,
      .state = offsetof(df_tags_view_block, common_title)},
 	{.kind = UI_REPEAT,
      .children = 1,
@@ -202,6 +208,7 @@ static const ui_def tags_view_def[] = {
 	{.kind = UI_LABEL,
      .id = ID_TAGS_EXISTING_TITLE,
      .label = DF_T_TAGS_REMOVE_LABEL,
+     .style = UI_TEXT_HEADING,
      .state = offsetof(df_tags_view_block, existing_title)},
 	{.kind = UI_REPEAT,
      .children = 1,

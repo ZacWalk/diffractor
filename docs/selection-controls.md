@@ -235,7 +235,7 @@ with the selection information.
 
 A monitor fits the space the stack gives it. The SID monitor is drawn smaller, down to three quarters, then gives
 up its register grid, filter and output in turn, and then goes compact; the tracker's pattern shows the rows that
-fit, five at least; the visualizer centres its [band of bars](rendering.md#presentation) with margins. Each part is a panel
+fit, up to 33 at native scale; the visualizer centres its [band of bars](rendering.md#presentation) with margins. Each part is a panel
 in libdesktop's common background and inset, one gap from the next.
 
 ## Where this lives

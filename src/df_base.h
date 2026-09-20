@@ -367,12 +367,11 @@ void df_bytes_release(const df_bytes* b);
 
 /* ---- Decoded pictures ---------------------------------------------------------------------------------------- */
 
-/* A decoded picture shared between threads - what C++'s core::surface_ptr and const_surface_ptr were: its pixels and
-   how they are shown, in one df_shared block, the pixels following the header. Written by its maker until shared, then
-   immutable. */
+/* Immutable once shared. A video surface has dimensions and format but no inline pixels: read via df_image_view. */
 typedef struct df_image
 {
 	df_shared shared; /* kind DF_SHARED_IMAGE */
+	struct pf_video_surface* video;
 	dd_image_slice pixels;
 	dd_orientation orientation; /* how the stored pixels are shown */
 	dd_yuv_matrix matrix;
@@ -385,6 +384,9 @@ typedef struct df_image
 /* A picture of width by height pixels of format (BGRA8 unless the maker needs another), its pixels zeroed, refs 1, the
    stride dd_image_layout's. Null when refused or the size is not representable. */
 df_image* df_image_create(dd_pixel_format format, int32_t width, int32_t height);
+
+/* Takes ownership of video, even on failure. */
+df_image* df_image_from_video(struct pf_video_surface* video, int32_t width, int32_t height);
 
 /* A copy of view's pixels in a new picture, refs 1; null when refused. */
 df_image* df_image_copy(dd_image_view view);

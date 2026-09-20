@@ -54,11 +54,34 @@ struct AVBufferRef* df_av_platform_create_hw_device(int32_t device_type)
 	return NULL;
 }
 
-/* No hardware picture is decoded here, so there is no device lock to lend. */
-void df_av_platform_decode_lock(const struct AVHWFramesContext* frames, df_av_video_picture* picture)
+/* No hardware picture is decoded here, so there is none to copy into memory. */
+int32_t df_av_platform_download_queue(df_av_hw_download* download, const struct AVFrame* frame)
 {
-	(void)frames;
-	(void)picture;
+	(void)download;
+	(void)frame;
+	return -1;
+}
+
+bool df_av_platform_download_map(df_av_hw_download* download, int32_t slot, const struct AVFrame* frame,
+                                 struct AVFrame* view)
+{
+	(void)download;
+	(void)slot;
+	(void)frame;
+	(void)view;
+	return false;
+}
+
+void df_av_platform_download_unmap(df_av_hw_download* download, int32_t slot, const struct AVFrame* frame)
+{
+	(void)download;
+	(void)slot;
+	(void)frame;
+}
+
+void df_av_platform_download_release(df_av_hw_download* download)
+{
+	(void)download;
 }
 
 /* ---- Movies. FFmpeg's own writer: the system offers no encoder to write one with. ---------------------------- */

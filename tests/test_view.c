@@ -1028,6 +1028,53 @@ static void should_show_hover_frames_while_the_pointer_moves(dd_test* t)
 	df_test_fixture_destroy(fx);
 }
 
+// Review finding - a hover frame decoded while the UI mailbox refused its completion was dropped, leaving
+// hover_thumbnail_pending set so the tile asked for no other frame.
+static void should_deliver_a_hover_frame_the_mailbox_refused(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
+	if (!DD_EXPECT(t, fx != NULL))
+	{
+		return;
+	}
+
+	uint8_t path_buf[DF_PATH_CAP];
+	const dd_string path = df_intern(test_file_path(df_cs("tvp.mp4"), dd_slice_of(path_buf, sizeof path_buf)));
+	df_item item;
+	memset(&item, 0, sizeof item);
+	df_index_folder* folder = make_single_file_folder(path, 1, &item);
+	df_item* listed = df_listing_add(&fx->state.listing, &item);
+	if (!DD_EXPECT(t, listed != NULL))
+	{
+		df_index_folder_release(folder);
+		df_test_fixture_destroy(fx);
+		return;
+	}
+
+	df_async_refuse_ui_for_tests(true);
+	df_view_state_load_hover_thumb(&fx->state, listed, 60.0, 100.0);
+	(void)df_async_drain(1024);
+	df_async_refuse_ui_for_tests(false);
+	(void)df_async_drain(1024);
+
+	df_expect_bool_eq(t, false, fx->state.hover_thumbnail_pending, "its delivery settles the request", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, (listed->flags & DF_ITEM_HAS_THUMBNAIL) != 0, "and the frame becomes the poster",
+	                  __FILE__, __LINE__);
+
+	df_array writes;
+	df_array_init(&writes, sizeof(df_item_db_write));
+	df_index_state_take_db_writes(&fx->index, &writes);
+	for (size_t i = 0; i < writes.count; ++i)
+	{
+		df_item_db_write_free((df_item_db_write*)df_array_at(&writes, i));
+	}
+	df_array_free(&writes);
+	df_view_state_clear_hover_codec(&fx->state);
+	df_index_folder_release(folder);
+	df_test_fixture_destroy(fx);
+}
+
 static void should_select_settled_zoom_sampler(dd_test* t)
 {
 	df_expect_bool_eq(t, true,
@@ -5331,6 +5378,65 @@ static void should_trim_at_the_edit_playhead(dd_test* t)
 	DD_EXPECT(t, df_view_edit_ops.key_down(&fx->state, 'O', 0));
 	df_expect_f64_eq(t, 2.25, df_edit_view_av_draft().start, "I marks elapsed time", __FILE__, __LINE__);
 	df_expect_f64_eq(t, 7.501, df_edit_view_av_draft().end, "O includes the marked frame", __FILE__, __LINE__);
+
+	// The Edit canvas must show the paused frame, not a blank canvas or the item's thumbnail.
+	df_texture_state texture = {.display_dimensions = {640, 360}, .vid_tex = {.generation = 7}};
+	display->selected_texture1 = &texture;
+	ui_view* view = df_view_edit_ops.view();
+	dd_arena arena;
+	dd_arena_init_growable(&arena, t->alloc, 4096);
+	bool frame = false, source = false, kept = false, playhead = false;
+	display->position_override = 17.0;
+	for (uint32_t i = 0; i < view->count; ++i)
+	{
+		const ui_def* row = &view->def[i];
+		if (row->kind != UI_CANVAS || row->id == df_edit_view_canvas_id_for_tests())
+		{
+			continue;
+		}
+		ui_canvas_state* canvas = ui_state(view, row->id);
+		const int32_t height = row->height > 0 ? (int32_t)row->height : 400;
+		canvas->control.bounds = (ld_rectf){10, 20, 432, (float)height};
+		draw_list list = {0};
+		draw_recorder rec = draw_list_begin(&list, &arena);
+		ui_event event = {.type = UI_EV_PAINT, .id = row->id};
+		event.in.paint = (ui_paint_event){.rec = &rec, .pixels = {10, 20, 442, 20 + height}, .scale = 1.0f};
+		(void)df_view_edit_ops.fn(&fx->state, view, &event, NULL);
+		(void)draw_list_end(&rec);
+		const draw_cmd_view cmds = draw_list_commands(&list);
+		for (size_t j = 0; j < cmds.len; ++j)
+		{
+			const draw_cmd* cmd = &cmds.p[j];
+			if (cmd->op == DRAW_OP_IMAGE_QUAD && cmd->p.quad.texture.generation == 7)
+			{
+				const ld_rect bounds = quad_bounding_rect(draw_list_quad(&list, cmd));
+				frame = bounds.left == 10 && bounds.right == 442 && bounds.bottom - bounds.top == 243;
+			}
+			if (row->height > 0 && cmd->op == DRAW_OP_FILL_RECT)
+			{
+				const ld_rect r = cmd->p.rect.rect;
+				source |= r.left == 26 && r.right == 426;
+				kept |= r.left == 116 && r.right == 326;
+				playhead |= r.left < 226 && r.right > 226 && r.right - r.left <= 4;
+			}
+		}
+		if (row->height > 0)
+		{
+			event.type = UI_EV_POINTER;
+			event.in.input = (ui_input){.kind = UI_IN_POINTER_DOWN, .button = UI_POINTER_LEFT, .at = {100, 20}};
+			(void)df_view_edit_ops.fn(&fx->state, view, &event, NULL);
+			event.in.input.kind = UI_IN_POINTER_MOVE;
+			event.in.input.at.x += 40;
+			(void)df_view_edit_ops.fn(&fx->state, view, &event, NULL);
+			df_expect_f64_eq(t, 3.25, df_edit_view_av_draft().start, "drag preserves the grab offset", __FILE__, __LINE__);
+			DD_EXPECT(t, df_view_edit_ops.escape(&fx->state));
+			df_expect_f64_eq(t, 2.25, df_edit_view_av_draft().start, "Escape restores the clip", __FILE__, __LINE__);
+		}
+	}
+	DD_EXPECT(t, frame);
+	DD_EXPECT(t, source && kept && playhead);
+	dd_arena_free(&arena);
+	display->selected_texture1 = NULL;
 	display->has_position_override = false;
 	DD_EXPECT(t, df_view_edit_ops.key_down(&fx->state, 'I', 0));
 	df_expect_f64_eq(t, 2.25, df_edit_view_av_draft().start, "no player preserves the trim", __FILE__, __LINE__);
@@ -6088,6 +6194,7 @@ static const dd_test_case view_cases[] = {
 	{"Should release comparison preview textures on UI after worker exit",
      should_release_comparison_preview_textures_on_ui_after_worker_exit},
 	{"Should show hover frames while the pointer moves", should_show_hover_frames_while_the_pointer_moves},
+	{"Should deliver a hover frame the mailbox refused", should_deliver_a_hover_frame_the_mailbox_refused},
 	{"Should accumulate precision wheel deltas", should_accumulate_precision_wheel_deltas},
 	{"Should validate zoom navigator mode", should_validate_zoom_navigator_mode},
 	{"Should keep comparison zoom panes matched", should_keep_comparison_zoom_panes_matched},

@@ -382,8 +382,8 @@ bool df_keyboard_part_key_down(df_keyboard_part_state* state, df_keyboard_part_v
 
 bool df_control_takes_key(ui_kind kind, uint16_t key, uint32_t mods)
 {
-	const bool typing = kind == UI_EDIT || kind == UI_TEXT_AREA || kind == UI_NUMBER || kind == UI_CODE ||
-	                    kind == UI_DIFF || kind == UI_HEX || kind == UI_BREADCRUMB;
+	const bool typing = kind == UI_EDIT || kind == UI_NUMBER || kind == UI_CODE || kind == UI_DIFF || kind == UI_HEX ||
+	                    kind == UI_BREADCRUMB;
 	if (typing || (mods & (PF_MOD_CTRL | PF_MOD_ALT | PF_MOD_META)) != 0)
 	{
 		return false;

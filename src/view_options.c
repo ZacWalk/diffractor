@@ -42,8 +42,7 @@ enum
 {
 	OPT_VIEW_PAD = 12,
 	OPT_CARD_GAP = 12,
-	OPT_CARD_WIDTH = 392,
-	OPT_PAGE_WIDTH = 3 * OPT_CARD_WIDTH + 2 * OPT_CARD_GAP,
+	OPT_PAGE_WIDTH = 1400,
 	OPT_MAX_FOLDER_CHOICES = 32,
 	OPT_MAX_CHOICES = 64
 };
@@ -106,8 +105,8 @@ enum
 	OPT_ID_FORM_SORT = OPT_KIND_FIRST + DF_LIBRARY_KIND_MUSIC + 1,
 	OPT_ID_FORM_PLAYBACK,
 	OPT_ID_FORM_ON_THIS_DAY,
-	OPT_ID_FORM_SEARCHES,
-	OPT_ID_FORM_TAGS,
+	OPT_ID_SEARCHES,
+	OPT_ID_TAGS,
 	OPT_ID_FORM_ENCODING,
 	OPT_ID_FORM_UPDATES,
 	OPT_ID_FORM_ADVANCED
@@ -120,8 +119,6 @@ typedef enum opt_form_slot
 	OPT_PLAYBACK,
 	OPT_ON_THIS_DAY,
 	OPT_SIDEBAR,
-	OPT_SEARCHES,
-	OPT_TAGS,
 	OPT_EDITING,
 	OPT_ENCODING,
 	OPT_GENERAL,
@@ -195,7 +192,7 @@ typedef struct df_view_options_state
 	char chk_dropbox_buf[DF_PATH_CAP];
 	ui_label_state custom_title;
 	ui_label_state more_label;
-	ui_text_area_state more_edit;
+	ui_edit_state more_edit;
 	char more_buf[DF_TAGS_TEXT_CAP];
 	char more_undo[DF_TAGS_TEXT_CAP];
 	ui_label_state folders_title;
@@ -228,6 +225,20 @@ typedef struct df_view_options_state
 	ui_canvas_state sidebar_icon;
 	ui_label_state sidebar_title;
 	ui_label_state sidebar_desc;
+	ui_label_state day_title;
+	ui_label_state day_help;
+	ui_label_state locations_help;
+	ui_label_state exclusions_help;
+	struct
+	{
+		ui_box_state panel;
+		ui_label_state title;
+		ui_label_state help;
+		ui_edit_state edit;
+		char undo[DF_TAGS_TEXT_CAP];
+	} searches, tags;
+	ui_label_state tag_spaces;
+	ui_label_state tag_quotes;
 
 	ui_box_state edit_header;
 	ui_canvas_state edit_icon;
@@ -248,6 +259,7 @@ typedef struct df_view_options_state
 	opt_form_data form_data;
 	df_settings opened;
 	df_settings stored_scratch;
+	ui_form_field encoding_fields[7];
 	bool has_edit;
 	bool paused_media;
 	df_options_section section;
@@ -405,7 +417,6 @@ static const ui_form_field playback_fields[] = {
 
 static const ui_form_field on_this_day_fields[] = {
 	{.label = DF_T_COLLECTION_OPTIONS_MORE_FOLDERS,
-     .group = DF_T_OPTIONS_ON_THIS_DAY_TITLE,
      .type = UI_TYPE_CHARS,
      .flags = UI_FORM_MULTILINE | UI_FORM_FOLDER,
      .at = (uint32_t)offsetof(opt_form_data, on_this_day_folders),
@@ -468,24 +479,6 @@ static const ui_form_field sidebar_fields[] = {
      .step = 1.0},
 };
 
-static const ui_form_field searches_fields[] = {
-	{.label = DF_T_CUSTOMISE_SEARCHES_TITLE,
-     .group = DF_T_CUSTOMISE_SEARCHES_TITLE,
-     .type = UI_TYPE_CHARS,
-     .flags = UI_FORM_MULTILINE,
-     .at = (uint32_t)offsetof(opt_form_data, favorite_searches),
-     .size = DF_TAGS_TEXT_CAP},
-};
-
-static const ui_form_field tags_fields[] = {
-	{.label = DF_T_CUSTOMISE_TAGS_TITLE,
-     .group = DF_T_CUSTOMISE_TAGS_TITLE,
-     .type = UI_TYPE_CHARS,
-     .flags = UI_FORM_MULTILINE,
-     .at = (uint32_t)offsetof(opt_form_data, settings.favorite_tags),
-     .size = DF_TAGS_TEXT_CAP},
-};
-
 static const ui_form_field editing_fields[] = {
 	{.label = DF_T_OPTIONS_CONFIRM_DEL,
      .group = DF_T_OPTIONS_CONFIRMATIONS_TITLE,
@@ -509,7 +502,7 @@ static const ui_form_field encoding_fields[] = {
      .flags = UI_FORM_SLIDER,
      .at = (uint32_t)offsetof(opt_form_data, settings.jpeg_save_quality),
      .size = sizeof(int32_t),
-     .min = 0.0,
+     .min = 1.0,
      .max = 100.0,
      .step = 1.0},
 	{.label = DF_T_OPTIONS_WEBP_QUALITY,
@@ -596,17 +589,23 @@ static const ui_form_field advanced_fields[] = {
 
 /* ---- View definition ----------------------------------------------------------------------------------------- */
 
-#define OPT_CARD_LAYOUT .min_width = OPT_CARD_WIDTH, .max_width = OPT_CARD_WIDTH, .align = UI_ALIGN_START
 #define OPT_CARDS(n) {.kind = UI_ROW, .children = (n), .gap = OPT_CARD_GAP, .flags = UI_WRAP}
+#define OPT_STACK(n, minimum, weight)                                                                                  \
+	{.kind = UI_COLUMN,                                                                                                \
+	 .children = (n),                                                                                                  \
+	 .gap = DF_GAP_GROUP,                                                                                              \
+	 .min_width = (minimum),                                                                                           \
+	 .grow = (weight),                                                                                                 \
+	 .align = UI_ALIGN_START}
 #define OPT_FORM_CARD(slot, control_id)                                                                                \
 	{.kind = UI_COLUMN,                                                                                                \
 	 .children = 1,                                                                                                    \
-	 OPT_CARD_LAYOUT,                                                                                                  \
 	 .pad = 8,                                                                                                         \
 	 .flags = UI_PANEL,                                                                                                \
 	 .state = (uint32_t)offsetof(df_view_options_state, cards[slot].panel)},                                           \
 	{                                                                                                                  \
-		.kind = UI_FORM, .id = (control_id), .state = (uint32_t)offsetof(df_view_options_state, cards[slot].form),     \
+		.kind = UI_FORM, .id = (control_id), .gap = DF_GAP_CONTROL,                                                    \
+		.state = (uint32_t)offsetof(df_view_options_state, cards[slot].form),                                          \
 		.buffer = (uint32_t)offsetof(df_view_options_state, cards[slot].buffer),                                       \
 		.capacity = sizeof(((df_view_options_state*)0)->cards[slot].buffer)                                            \
 	}
@@ -619,17 +618,12 @@ static const ui_def options_def[] = {
      .state = offsetof(df_view_options_state, scroll),
      .children = 1},
 	{.kind = UI_COLUMN, .children = 1},
-	{.kind = UI_COLUMN,
-     .children = 10,
-     .gap = OPT_CARD_GAP,
-     .min_width = OPT_PAGE_WIDTH,
-     .max_width = OPT_PAGE_WIDTH,
-     .align = UI_ALIGN_CENTRE},
+	{.kind = UI_COLUMN, .children = 10, .gap = DF_GAP_GROUP, .max_width = OPT_PAGE_WIDTH, .align = UI_ALIGN_CENTRE},
 
 	/* 1. Your collection */
 	{.kind = UI_COLUMN,
      .children = 2,
-     .gap = 8,
+     .gap = DF_GAP_CONTROL,
      .pad = 8,
      .flags = UI_PANEL,
      .state = offsetof(df_view_options_state, col_header)},
@@ -653,16 +647,17 @@ static const ui_def options_def[] = {
      .flags = UI_WRAP,
      .state = offsetof(df_view_options_state, col_desc)},
 
-	OPT_CARDS(5),
+	OPT_CARDS(2),
+	OPT_STACK(3, 320, 1),
 	{.kind = UI_COLUMN,
      .children = 9,
-     .gap = 6,
+     .gap = DF_GAP_CONTROL,
      .pad = 8,
      .flags = UI_PANEL,
-     OPT_CARD_LAYOUT,
      .state = offsetof(df_view_options_state, local_card)},
 	{.kind = UI_LABEL,
      .label = DF_T_COLLECTION_OPTIONS_LOCAL_FOLDERS_TITLE,
+     .flags = UI_WRAP,
      .style = UI_TEXT_HEADING,
      .state = offsetof(df_view_options_state, local_title)},
 	{.kind = UI_BUTTON,
@@ -706,14 +701,80 @@ static const ui_def options_def[] = {
      .buffer = offsetof(df_view_options_state, chk_dropbox_buf),
      .capacity = sizeof(((df_view_options_state*)0)->chk_dropbox_buf)},
 	{.kind = UI_COLUMN,
-     .children = 3,
-     .gap = 6,
+     .children = 5,
+     .gap = DF_GAP_CONTROL,
      .pad = 8,
      .flags = UI_PANEL,
-     OPT_CARD_LAYOUT,
+     .state = offsetof(df_view_options_state, faces_card)},
+	{.kind = UI_LABEL,
+     .id = OPT_ID_FACES_TITLE,
+     .style = UI_TEXT_HEADING,
+     .label = DF_T_COMMAND_FACES,
+     .flags = UI_WRAP,
+     .state = offsetof(df_view_options_state, faces_title)},
+	{.kind = UI_CHECK,
+     .id = OPT_ID_FACES_PHOTOS,
+     .label = DF_T_FACE_SCAN_PHOTOS,
+     .state = offsetof(df_view_options_state, faces_photos)},
+	{.kind = UI_CHECK,
+     .id = OPT_ID_FACES_VIDEOS,
+     .label = DF_T_FACE_SCAN_VIDEOS,
+     .state = offsetof(df_view_options_state, faces_videos)},
+	{.kind = UI_LABEL,
+     .id = OPT_ID_FACES_LOCAL,
+     .label = DF_T_FACE_SEARCH_LOCAL,
+     .flags = UI_WRAP,
+     .state = offsetof(df_view_options_state, faces_local)},
+	{.kind = UI_ROW, .children = 2, .gap = 6},
+	{.kind = UI_ICON,
+     .width = 24,
+     .height = 24,
+     .icon = DF_ICON_DEL,
+     .state = offsetof(df_view_options_state, faces_delete_icon)},
+	{.kind = UI_BUTTON,
+     .id = OPT_ID_FACES_DELETE,
+     .grow = 1,
+     .label = DF_T_FACE_SEARCH_DELETE,
+     .state = offsetof(df_view_options_state, faces_delete)},
+
+	{.kind = UI_COLUMN,
+     .children = 4,
+     .gap = DF_GAP_CONTROL,
+     .pad = 8,
+     .flags = UI_PANEL,
+     .state = offsetof(df_view_options_state, maint_card)},
+	{.kind = UI_LABEL,
+     .id = OPT_ID_MAINT_TITLE,
+     .style = UI_TEXT_HEADING,
+     .label = DF_T_INDEX_MAINTENANCE_TITLE,
+     .flags = UI_WRAP,
+     .state = offsetof(df_view_options_state, maint_title)},
+	{.kind = UI_LABEL,
+     .id = OPT_ID_MAINT_TEXT,
+     .flags = UI_WRAP,
+     .state = offsetof(df_view_options_state, maint_text),
+     .buffer = offsetof(df_view_options_state, maint_buf),
+     .capacity = sizeof(((df_view_options_state*)0)->maint_buf)},
+	{.kind = UI_LABEL,
+     .id = OPT_ID_MAINT_HELP,
+     .label = DF_T_INDEX_MAINTENANCE_HELP,
+     .flags = UI_WRAP,
+     .state = offsetof(df_view_options_state, maint_help)},
+	{.kind = UI_BUTTON,
+     .id = OPT_ID_MAINT_COMPACT,
+     .label = DF_T_DEFRAGMENT_AND_COMPACT,
+     .state = offsetof(df_view_options_state, maint_compact)},
+
+	OPT_STACK(2, 410, 2),
+	{.kind = UI_COLUMN,
+     .children = 5,
+     .gap = DF_GAP_CONTROL,
+     .pad = 8,
+     .flags = UI_PANEL,
      .state = offsetof(df_view_options_state, custom_card)},
 	{.kind = UI_LABEL,
      .label = DF_T_COLLECTION_OPTIONS_CUSTOM_FOLDERS_TITLE,
+     .flags = UI_WRAP,
      .style = UI_TEXT_HEADING,
      .state = offsetof(df_view_options_state, custom_title)},
 	{.kind = UI_LABEL,
@@ -721,26 +782,35 @@ static const ui_def options_def[] = {
      .label = DF_T_COLLECTION_OPTIONS_MORE_FOLDERS,
      .flags = UI_WRAP,
      .state = offsetof(df_view_options_state, more_label)},
-	{.kind = UI_TEXT_AREA,
+	{.kind = UI_EDIT,
      .id = OPT_ID_COL_MORE_EDIT,
+     .style = UI_EDIT_MULTILINE,
      .label = DF_T_COLLECTION_OPTIONS_CUSTOM_FOLDERS_TITLE,
-     .height = 80,
+     .min_height = 224,
      .state = offsetof(df_view_options_state, more_edit),
      .buffer = offsetof(df_view_options_state, more_buf),
      .capacity = sizeof(((df_view_options_state*)0)->more_buf),
      .extra = offsetof(df_view_options_state, more_undo),
      .extra_capacity = sizeof(((df_view_options_state*)0)->more_undo)},
+	{.kind = UI_LABEL,
+     .label = DF_T_COLLECTION_OPTIONS_CUSTOM_LOCATIONS_HELP,
+     .flags = UI_WRAP,
+     .state = offsetof(df_view_options_state, locations_help)},
+	{.kind = UI_LABEL,
+     .label = DF_T_COLLECTION_OPTIONS_CUSTOM_FOLDERS_HELP,
+     .flags = UI_WRAP,
+     .state = offsetof(df_view_options_state, exclusions_help)},
 	{.kind = UI_COLUMN,
      .children = 6,
-     .gap = 6,
+     .gap = DF_GAP_CONTROL,
      .pad = 8,
      .flags = UI_PANEL,
-     OPT_CARD_LAYOUT,
      .state = offsetof(df_view_options_state, library_card)},
 	{.kind = UI_LABEL,
      .id = OPT_ID_COL_FOLDERS_TITLE,
      .style = UI_TEXT_HEADING,
      .label = DF_T_OPTIONS_LIBRARY_TYPES_TITLE,
+     .flags = UI_WRAP,
      .state = offsetof(df_view_options_state, folders_title)},
 	{.kind = UI_LABEL,
      .id = OPT_ID_COL_FOLDERS_HELP,
@@ -755,7 +825,7 @@ static const ui_def options_def[] = {
 	{.kind = UI_REPEAT,
      .id = OPT_ID_COL_FOLDERS_REPEAT,
      .style = UI_REPEAT_COLUMN,
-     .gap = 4,
+     .gap = DF_GAP_CONTROL,
      .children = 1,
      .state = offsetof(df_view_options_state, folders_repeat),
      .extra = offsetof(df_view_options_state, folder_rows),
@@ -764,7 +834,7 @@ static const ui_def options_def[] = {
 	{.kind = UI_COLUMN,
      .id = OPT_ID_COL_FOLDER_ROW,
      .children = 2,
-     .gap = 4,
+     .gap = DF_GAP_COMPACT,
      .state = offsetof(df_view_options_state, folder_rows) + offsetof(opt_folder_row, group)},
 	{.kind = UI_LABEL,
      .id = OPT_ID_COL_FOLDER_PATH,
@@ -798,75 +868,10 @@ static const ui_def options_def[] = {
      .flags = UI_WRAP,
      .state = offsetof(df_view_options_state, nfo_help)},
 
-	{.kind = UI_COLUMN,
-     .children = 4,
-     .gap = 6,
-     .pad = 8,
-     .flags = UI_PANEL,
-     OPT_CARD_LAYOUT,
-     .state = offsetof(df_view_options_state, maint_card)},
-	{.kind = UI_LABEL,
-     .id = OPT_ID_MAINT_TITLE,
-     .style = UI_TEXT_HEADING,
-     .label = DF_T_INDEX_MAINTENANCE_TITLE,
-     .state = offsetof(df_view_options_state, maint_title)},
-	{.kind = UI_LABEL,
-     .id = OPT_ID_MAINT_TEXT,
-     .flags = UI_WRAP,
-     .state = offsetof(df_view_options_state, maint_text),
-     .buffer = offsetof(df_view_options_state, maint_buf),
-     .capacity = sizeof(((df_view_options_state*)0)->maint_buf)},
-	{.kind = UI_LABEL,
-     .id = OPT_ID_MAINT_HELP,
-     .label = DF_T_INDEX_MAINTENANCE_HELP,
-     .flags = UI_WRAP,
-     .state = offsetof(df_view_options_state, maint_help)},
-	{.kind = UI_BUTTON,
-     .id = OPT_ID_MAINT_COMPACT,
-     .label = DF_T_DEFRAGMENT_AND_COMPACT,
-     .state = offsetof(df_view_options_state, maint_compact)},
-
-	{.kind = UI_COLUMN,
-     .children = 5,
-     .gap = 6,
-     .pad = 8,
-     .flags = UI_PANEL,
-     OPT_CARD_LAYOUT,
-     .state = offsetof(df_view_options_state, faces_card)},
-	{.kind = UI_LABEL,
-     .id = OPT_ID_FACES_TITLE,
-     .style = UI_TEXT_HEADING,
-     .label = DF_T_COMMAND_FACES,
-     .state = offsetof(df_view_options_state, faces_title)},
-	{.kind = UI_CHECK,
-     .id = OPT_ID_FACES_PHOTOS,
-     .label = DF_T_FACE_SCAN_PHOTOS,
-     .state = offsetof(df_view_options_state, faces_photos)},
-	{.kind = UI_CHECK,
-     .id = OPT_ID_FACES_VIDEOS,
-     .label = DF_T_FACE_SCAN_VIDEOS,
-     .state = offsetof(df_view_options_state, faces_videos)},
-	{.kind = UI_LABEL,
-     .id = OPT_ID_FACES_LOCAL,
-     .label = DF_T_FACE_SEARCH_LOCAL,
-     .flags = UI_WRAP,
-     .state = offsetof(df_view_options_state, faces_local)},
-	{.kind = UI_ROW, .children = 2, .gap = 6},
-	{.kind = UI_ICON,
-     .width = 24,
-     .height = 24,
-     .icon = DF_ICON_DEL,
-     .state = offsetof(df_view_options_state, faces_delete_icon)},
-	{.kind = UI_BUTTON,
-     .id = OPT_ID_FACES_DELETE,
-     .grow = 1,
-     .label = DF_T_FACE_SEARCH_DELETE,
-     .state = offsetof(df_view_options_state, faces_delete)},
-
 	/* 2. Viewing and playback */
 	{.kind = UI_COLUMN,
      .children = 2,
-     .gap = 8,
+     .gap = DF_GAP_CONTROL,
      .pad = 8,
      .flags = UI_PANEL,
      .state = offsetof(df_view_options_state, view_header)},
@@ -889,17 +894,39 @@ static const ui_def options_def[] = {
      .label = DF_T_OPTIONS_SECTION_VIEWING_INFO,
      .flags = UI_WRAP,
      .state = offsetof(df_view_options_state, view_desc)},
-	OPT_CARDS(4),
+	OPT_CARDS(2),
+	OPT_STACK(2, 320, 1),
 	OPT_FORM_CARD(OPT_VIEWING, OPT_ID_FORM_VIEWING),
 	OPT_FORM_CARD(OPT_SORT, OPT_ID_FORM_SORT),
+	OPT_STACK(2, 410, 2),
 	OPT_FORM_CARD(OPT_PLAYBACK, OPT_ID_FORM_PLAYBACK),
-	OPT_FORM_CARD(OPT_ON_THIS_DAY, OPT_ID_FORM_ON_THIS_DAY),
+	{.kind = UI_COLUMN,
+     .children = 3,
+     .gap = DF_GAP_CONTROL,
+     .pad = 8,
+     .flags = UI_PANEL,
+     .state = (uint32_t)offsetof(df_view_options_state, cards[OPT_ON_THIS_DAY].panel)},
+	{.kind = UI_LABEL,
+     .label = DF_T_OPTIONS_ON_THIS_DAY_TITLE,
+     .style = UI_TEXT_HEADING,
+     .flags = UI_WRAP,
+     .state = offsetof(df_view_options_state, day_title)},
+	{.kind = UI_LABEL,
+     .label = DF_T_OPTIONS_ON_THIS_DAY_HELP,
+     .flags = UI_WRAP,
+     .state = offsetof(df_view_options_state, day_help)},
+	{.kind = UI_FORM,
+     .id = OPT_ID_FORM_ON_THIS_DAY,
+     .gap = DF_GAP_CONTROL,
+     .state = (uint32_t)offsetof(df_view_options_state, cards[OPT_ON_THIS_DAY].form),
+     .buffer = (uint32_t)offsetof(df_view_options_state, cards[OPT_ON_THIS_DAY].buffer),
+     .capacity = sizeof(((df_view_options_state*)0)->cards[OPT_ON_THIS_DAY].buffer)},
 
 	/* 3. Sidebar */
 	{.kind = UI_COLUMN,
      .id = OPT_ID_SIDEBAR_HEADER,
      .children = 2,
-     .gap = 8,
+     .gap = DF_GAP_CONTROL,
      .pad = 8,
      .flags = UI_PANEL,
      .state = offsetof(df_view_options_state, sidebar_header)},
@@ -922,15 +949,72 @@ static const ui_def options_def[] = {
      .label = DF_T_CUSTOMISE_SIDEBAR_DESC,
      .flags = UI_WRAP,
      .state = offsetof(df_view_options_state, sidebar_desc)},
-	OPT_CARDS(3),
+	OPT_CARDS(2),
+	OPT_STACK(2, 320, 1),
 	OPT_FORM_CARD(OPT_SIDEBAR, OPT_ID_FORM_SIDEBAR),
-	OPT_FORM_CARD(OPT_SEARCHES, OPT_ID_FORM_SEARCHES),
-	OPT_FORM_CARD(OPT_TAGS, OPT_ID_FORM_TAGS),
+	{.kind = UI_COLUMN,
+     .children = 5,
+     .gap = DF_GAP_CONTROL,
+     .pad = 8,
+     .flags = UI_PANEL,
+     .state = offsetof(df_view_options_state, tags.panel)},
+	{.kind = UI_LABEL,
+     .label = DF_T_CUSTOMISE_TAGS_TITLE,
+     .style = UI_TEXT_HEADING,
+     .flags = UI_WRAP,
+     .state = offsetof(df_view_options_state, tags.title)},
+	{.kind = UI_LABEL,
+     .label = DF_T_CUSTOMISE_TAGS_HELP,
+     .flags = UI_WRAP,
+     .state = offsetof(df_view_options_state, tags.help)},
+	{.kind = UI_LABEL, .label = DF_T_HELP_TAG1, .flags = UI_WRAP, .state = offsetof(df_view_options_state, tag_spaces)},
+	{.kind = UI_LABEL, .label = DF_T_HELP_TAG2, .flags = UI_WRAP, .state = offsetof(df_view_options_state, tag_quotes)},
+	{.kind = UI_EDIT,
+     .id = OPT_ID_TAGS,
+     .style = UI_EDIT_MULTILINE,
+     .label = DF_T_CUSTOMISE_TAGS_TITLE,
+     .min_height = 192,
+     .max_height = 520,
+     .state = offsetof(df_view_options_state, tags.edit),
+     .buffer = offsetof(df_view_options_state, form_data.settings.favorite_tags),
+     .capacity = sizeof(((df_view_options_state*)0)->form_data.settings.favorite_tags),
+     .extra = offsetof(df_view_options_state, tags.undo),
+     .extra_capacity = sizeof(((df_view_options_state*)0)->tags.undo)},
+
+	{.kind = UI_COLUMN,
+     .children = 3,
+     .min_width = 410,
+     .grow = 2,
+     .align = UI_ALIGN_STRETCH,
+     .gap = DF_GAP_CONTROL,
+     .pad = 8,
+     .flags = UI_PANEL,
+     .state = offsetof(df_view_options_state, searches.panel)},
+	{.kind = UI_LABEL,
+     .label = DF_T_CUSTOMISE_SEARCHES_TITLE,
+     .style = UI_TEXT_HEADING,
+     .flags = UI_WRAP,
+     .state = offsetof(df_view_options_state, searches.title)},
+	{.kind = UI_LABEL,
+     .label = DF_T_CUSTOMIZE_SEARCHES_HELP,
+     .flags = UI_WRAP,
+     .state = offsetof(df_view_options_state, searches.help)},
+	{.kind = UI_EDIT,
+     .id = OPT_ID_SEARCHES,
+     .style = UI_EDIT_MULTILINE,
+     .label = DF_T_CUSTOMISE_SEARCHES_TITLE,
+     .grow = 1,
+     .min_height = 264,
+     .state = offsetof(df_view_options_state, searches.edit),
+     .buffer = offsetof(df_view_options_state, form_data.favorite_searches),
+     .capacity = sizeof(((df_view_options_state*)0)->form_data.favorite_searches),
+     .extra = offsetof(df_view_options_state, searches.undo),
+     .extra_capacity = sizeof(((df_view_options_state*)0)->searches.undo)},
 
 	/* 4. Editing and saving */
 	{.kind = UI_COLUMN,
      .children = 2,
-     .gap = 8,
+     .gap = DF_GAP_CONTROL,
      .pad = 8,
      .flags = UI_PANEL,
      .state = offsetof(df_view_options_state, edit_header)},
@@ -954,13 +1038,15 @@ static const ui_def options_def[] = {
      .flags = UI_WRAP,
      .state = offsetof(df_view_options_state, edit_desc)},
 	OPT_CARDS(2),
+	OPT_STACK(1, 320, 1),
 	OPT_FORM_CARD(OPT_EDITING, OPT_ID_FORM_EDITING),
+	OPT_STACK(1, 410, 2),
 	OPT_FORM_CARD(OPT_ENCODING, OPT_ID_FORM_ENCODING),
 
 	/* 5. General */
 	{.kind = UI_COLUMN,
      .children = 2,
-     .gap = 8,
+     .gap = DF_GAP_CONTROL,
      .pad = 8,
      .flags = UI_PANEL,
      .state = offsetof(df_view_options_state, gen_header)},
@@ -984,14 +1070,17 @@ static const ui_def options_def[] = {
      .flags = UI_WRAP,
      .state = offsetof(df_view_options_state, gen_desc)},
 	OPT_CARDS(3),
+	OPT_STACK(1, 350, 1),
 	OPT_FORM_CARD(OPT_GENERAL, OPT_ID_FORM_GENERAL),
+	OPT_STACK(1, 350, 1),
 	OPT_FORM_CARD(OPT_UPDATES, OPT_ID_FORM_UPDATES),
+	OPT_STACK(1, 350, 1),
 	OPT_FORM_CARD(OPT_ADVANCED, OPT_ID_FORM_ADVANCED),
 };
 
 #undef OPT_FORM_CARD
 #undef OPT_CARDS
-#undef OPT_CARD_LAYOUT
+#undef OPT_STACK
 
 static df_view_options_state state = {
 	.view = {.def = options_def,
@@ -1000,6 +1089,33 @@ static df_view_options_state state = {
              .name = DD_STR("options")},
 	.faces_delete_icon = {.color = UINT32_C(0xFF0069BB)},
 };
+
+static ui_form encoding_form(void)
+{
+	memcpy(state.encoding_fields, encoding_fields, sizeof encoding_fields);
+	const bool lossless[] = {
+		state.form_data.settings.webp_lossless,
+		state.form_data.settings.jxl_lossless,
+		state.form_data.settings.avif_lossless,
+	};
+	const size_t quality_index[] = {1, 3, 5};
+	for (size_t i = 0; i < sizeof lossless / sizeof lossless[0]; ++i)
+	{
+		ui_form_field* const field = &state.encoding_fields[quality_index[i]];
+		if (lossless[i])
+		{
+			field->flags |= UI_FORM_DISABLED;
+		}
+		else
+		{
+			field->flags &= (uint16_t)~(uint16_t)UI_FORM_DISABLED;
+		}
+	}
+	return (ui_form){.fields = state.encoding_fields,
+	                 .field_count = (uint32_t)(sizeof encoding_fields / sizeof encoding_fields[0]),
+	                 .generation = state.form_gen,
+	                 .data = dd_slice_of(&state.form_data, sizeof state.form_data)};
+}
 
 /* ---- Folder & screen helpers --------------------------------------------------------------------------------- */
 
@@ -1743,8 +1859,6 @@ static const struct
 	OPT_FORM_BINDING(OPT_ID_FORM_PLAYBACK, playback_fields),
 	OPT_FORM_BINDING(OPT_ID_FORM_ON_THIS_DAY, on_this_day_fields),
 	OPT_FORM_BINDING(OPT_ID_FORM_SIDEBAR, sidebar_fields),
-	OPT_FORM_BINDING(OPT_ID_FORM_SEARCHES, searches_fields),
-	OPT_FORM_BINDING(OPT_ID_FORM_TAGS, tags_fields),
 	OPT_FORM_BINDING(OPT_ID_FORM_EDITING, editing_fields),
 	OPT_FORM_BINDING(OPT_ID_FORM_ENCODING, encoding_fields),
 	OPT_FORM_BINDING(OPT_ID_FORM_GENERAL, general_fields),
@@ -1764,11 +1878,13 @@ static void bind_all_forms(void)
 
 	for (size_t i = 0; i < sizeof form_bindings / sizeof form_bindings[0]; ++i)
 	{
-		const dd_status st = ui_bind_form(&state.view, form_bindings[i].id,
-		                                  (ui_form){.fields = form_bindings[i].fields,
-		                                            .field_count = form_bindings[i].count,
-		                                            .generation = state.form_gen,
-		                                            .data = dd_slice_of(&state.form_data, sizeof state.form_data)});
+		const ui_form form = form_bindings[i].id == OPT_ID_FORM_ENCODING
+		                         ? encoding_form()
+		                         : (ui_form){.fields = form_bindings[i].fields,
+		                                     .field_count = form_bindings[i].count,
+		                                     .generation = state.form_gen,
+		                                     .data = dd_slice_of(&state.form_data, sizeof state.form_data)};
+		const dd_status st = ui_bind_form(&state.view, form_bindings[i].id, form);
 		if (st != DD_OK)
 		{
 			df_log(df_cs("Options form"), dd_status_name(st));
@@ -2210,6 +2326,16 @@ static uint32_t options_view_fn(void* app, ui_view* view, const ui_event* e, ui_
 			refresh_folder_rows(true);
 			return UI_DONE;
 		}
+	}
+	else if (e->type == UI_EV_CHANGE && e->id == OPT_ID_FORM_ENCODING && (e->item == 2 || e->item == 4 || e->item == 6))
+	{
+		++state.form_gen;
+		const dd_status st = ui_bind_form(view, OPT_ID_FORM_ENCODING, encoding_form());
+		if (st != DD_OK)
+		{
+			df_log(df_cs("Options encoding form"), dd_status_name(st));
+		}
+		return UI_DONE;
 	}
 	else if (e->type == UI_EV_CHANGE && e->id == OPT_ID_COL_MORE_EDIT)
 	{

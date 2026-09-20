@@ -4379,19 +4379,17 @@ static bool is_date_group_order(df_group_by order)
 	       order == DF_GROUP_BY_DATE_MODIFIED;
 }
 
-dd_status df_listing_rebuild(df_listing* listing, const df_item_set* items, df_group_by group_order,
-                             df_sort_by sort_order, const df_search* search, const df_array* detail_choices)
+/* Builds into listing (fresh, empty) the records of items, their order and their groups, keeping collapsed the groups
+   collapsed in prev. */
+static dd_status listing_build(df_listing* listing, const df_listing* prev, const df_item_set* items,
+                               df_group_by group_order, df_sort_by sort_order, const df_search* search,
+                               const df_array* detail_choices)
 {
-	if (listing == NULL || items == NULL)
-	{
-		return DD_INVALID_ARGUMENT;
-	}
-
 	df_array prev_collapsed;
 	df_array_init(&prev_collapsed, sizeof(rebuild_collapsed_entry));
-	for (size_t i = 0; i < listing->groups.count; ++i)
+	for (size_t i = 0; i < prev->groups.count; ++i)
 	{
-		const df_item_group* g = (const df_item_group*)df_array_at(&listing->groups, i);
+		const df_item_group* g = (const df_item_group*)df_array_at(&prev->groups, i);
 		if (g->collapsed)
 		{
 			rebuild_collapsed_entry* ce = (rebuild_collapsed_entry*)df_array_push(&prev_collapsed);
@@ -4402,8 +4400,6 @@ dd_status df_listing_rebuild(df_listing* listing, const df_item_set* items, df_g
 			}
 		}
 	}
-
-	df_listing_clear(listing);
 
 	for (size_t i = 0; i < items->items.count; ++i)
 	{
@@ -4438,8 +4434,14 @@ dd_status df_listing_rebuild(df_listing* listing, const df_item_set* items, df_g
 		e->item_index = (uint32_t)i;
 	}
 
-	df_array_sort(&entries, cmp_rebuild_entries, NULL);
-	df_array_clear(&listing->order);
+	/* Unsorted entries would split a group into runs: refused, the build fails rather than repeat groups. */
+	const dd_status sorted = df_array_sort(&entries, cmp_rebuild_entries, NULL);
+	if (sorted != DD_OK)
+	{
+		df_array_free(&entries);
+		df_array_free(&prev_collapsed);
+		return sorted;
+	}
 	df_array_clear(&listing->order);
 
 	size_t run_start = 0;
@@ -4600,16 +4602,58 @@ dd_status df_listing_rebuild(df_listing* listing, const df_item_set* items, df_g
 				}
 			}
 		}
+		/* A group left in its grouping order when the sort is refused still covers its items: shown, not failed. */
 		const dd_status st = df_item_group_sort(listing, gi, group_order, sort_order, group_by_dups, has_related,
 		                                        choice);
 		if (st != DD_OK)
 		{
-			return st;
+			df_log(df_cs("listing_group_unsorted"), dd_status_name(st));
 		}
 		df_item_group_update_scroll_info(g, listing, group_order);
 	}
 
 	return DD_OK;
+}
+
+static void listing_swap(df_listing* a, df_listing* b)
+{
+	const df_listing t = *a;
+	a->items = b->items;
+	a->by_key = b->by_key;
+	a->folders = b->folders;
+	a->order = b->order;
+	a->groups = b->groups;
+	b->items = t.items;
+	b->by_key = t.by_key;
+	b->folders = t.folders;
+	b->order = t.order;
+	b->groups = t.groups;
+}
+
+dd_status df_listing_rebuild(df_listing* listing, const df_item_set* items, df_group_by group_order,
+                             df_sort_by sort_order, const df_search* search, const df_array* detail_choices)
+{
+	if (listing == NULL || items == NULL)
+	{
+		return DD_INVALID_ARGUMENT;
+	}
+	/* Built aside and swapped in whole: a refused allocation never leaves an order naming records the listing lacks,
+	   nor groups covering only part of it. */
+	df_listing fresh;
+	df_listing_init(&fresh);
+	const dd_status st = listing_build(&fresh, listing, items, group_order, sort_order, search, detail_choices);
+	if (st == DD_OK)
+	{
+		listing_swap(listing, &fresh);
+		++listing->generation;
+	}
+	else
+	{
+		/* Empty rather than still showing records the items no longer hold. */
+		df_listing_clear(listing);
+	}
+	df_listing_free(&fresh);
+	return st;
 }
 
 const df_encoded_image* df_item_thumbnail(const df_item* item)

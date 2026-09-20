@@ -319,6 +319,7 @@ static df_mtp_listing libmtp_dev_children(void* ctx, uint32_t storage_id, uint32
 
 	LIBMTP_file_t* file = LIBMTP_Get_Files_And_Folders(self->device, storage_id, folder_id);
 	const bool listed = file != NULL;
+	bool kept_all = true;
 
 	while (file != NULL)
 	{
@@ -331,6 +332,10 @@ static df_mtp_listing libmtp_dev_children(void* ctx, uint32_t storage_id, uint32
 			obj->is_folder = file->filetype == LIBMTP_FILETYPE_FOLDER;
 			obj->size = file->filesize;
 			obj->modified = (int64_t)file->modificationdate;
+		}
+		else
+		{
+			kept_all = false;
 		}
 		LIBMTP_destroy_file_t(file);
 		file = next;
@@ -347,6 +352,15 @@ static df_mtp_listing libmtp_dev_children(void* ctx, uint32_t storage_id, uint32
 		const df_mtp_stack_view view = {(const df_mtp_stack_entry*)errors.p, errors.count};
 		result.result.error = any_transport_failure(view) ? DF_MTP_ERROR_LOST : DF_MTP_ERROR_REFUSED;
 		df_text_copy(dd_slice_of(result.result.detail, sizeof result.result.detail), view.p[view.len - 1].text);
+	}
+
+	/* A listing missing what memory refused would pass for the whole folder, so none is given at all. */
+	if (!kept_all)
+	{
+		df_array_free(&result.objects);
+		df_array_init(&result.objects, sizeof(df_mtp_object));
+		result.result.error = DF_MTP_ERROR_LOCAL;
+		df_text_copy(dd_slice_of(result.result.detail, sizeof result.result.detail), df_cs("out of memory"));
 	}
 
 	df_array_free(&errors);

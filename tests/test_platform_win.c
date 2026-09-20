@@ -19,6 +19,7 @@
 #include "app_text.h"
 #include "av_format.h"
 #include "files.h"
+#include "libdesktop/platform/image.h"
 #include "libdesktop/sys/info.h"
 #include "libdesktop/sys/path.h"
 
@@ -225,10 +226,64 @@ static void should_create_the_decode_device_on_the_render_adapter(dd_test* t)
 	df_array_free(&adapters);
 }
 
-// Decoding on the render device copies each picture once, on one device, into the texture the renderer
-// draws, where a device of its own costs two copies a frame through a texture shared between the devices.
-// So a render device that carries the video interfaces is the decode device.
-static void should_decode_on_the_render_device_when_it_carries_video(dd_test* t)
+static LUID adapter_luid_of(ID3D11Device* device)
+{
+	LUID luid = {0};
+	IDXGIDevice* dxgi = NULL;
+	if (SUCCEEDED(device->lpVtbl->QueryInterface(device, &IID_IDXGIDevice, (void**)&dxgi)) && dxgi != NULL)
+	{
+		IDXGIAdapter* adapter = NULL;
+		if (SUCCEEDED(dxgi->lpVtbl->GetAdapter(dxgi, &adapter)) && adapter != NULL)
+		{
+			DXGI_ADAPTER_DESC desc;
+			memset(&desc, 0, sizeof desc);
+			if (SUCCEEDED(adapter->lpVtbl->GetDesc(adapter, &desc)))
+			{
+				luid = desc.AdapterLuid;
+			}
+			adapter->lpVtbl->Release(adapter);
+		}
+		dxgi->lpVtbl->Release(dxgi);
+	}
+	return luid;
+}
+
+// A capture can outlive both the decoder's slice and the presenter's original reference.
+static void check_retained_video_picture(dd_test* t, ID3D11Device* decoder)
+{
+	const uint8_t white[] = {235, 235, 235, 235, 128, 128};
+	const D3D11_SUBRESOURCE_DATA data = {white, 2, 0};
+	const D3D11_TEXTURE2D_DESC desc = {
+		.Width = 2, .Height = 2, .MipLevels = 1, .ArraySize = 1, .Format = DXGI_FORMAT_NV12, .SampleDesc = {1, 0}};
+	ID3D11Texture2D* texture = NULL;
+	if (FAILED(ID3D11Device_CreateTexture2D(decoder, &desc, &data, &texture)))
+	{
+		return;
+	}
+	pf_video_surface* surface = NULL;
+	const dd_status status = pf_video_surface_create(df_alloc(), texture, 0, 2, 2, DD_YUV_BT709, DD_CHROMA_LEFT,
+	                                                 true, NULL, &surface);
+	(void)ID3D11Texture2D_Release(texture);
+	if (status == DD_UNSUPPORTED || !DD_EXPECT_OK(t, status))
+	{
+		return;
+	}
+	df_image* picture = df_image_from_video(surface, 2, 2);
+	if (DD_EXPECT(t, picture != NULL))
+	{
+		DD_EXPECT(t, picture->pixels.width == 2 && picture->pixels.height == 2 && picture->pixels.pixels == NULL);
+		const df_image* capture = df_image_retain(picture);
+		df_image_release(picture);
+		const dd_image_view view = df_image_view(capture);
+		DD_EXPECT(t, view.pixels != NULL && view.format == DD_PIXEL_BGRX8 && view.pixels[0] >= 250 &&
+		                 df_image_view(capture).pixels == view.pixels);
+		df_image_release(capture);
+	}
+}
+
+// Decoding on the render device queues the decoder behind the UI thread's uploads and presents, which wait for
+// the display's refresh, so a 4K60 video decoded at about 42 frames a second.
+static void should_decode_on_a_device_of_its_own_beside_the_render_device(dd_test* t)
 {
 	df_array adapters = list_adapters();
 	df_expect_bool_eq(t, true, adapters.count > 0, "an adapter is listed", __FILE__, __LINE__);
@@ -272,7 +327,6 @@ static void should_decode_on_the_render_device_when_it_carries_video(dd_test* t)
 		return;
 	}
 
-	df_av_platform_set_render_adapter_for_test((uint32_t)video->luid.LowPart, (int32_t)video->luid.HighPart);
 	df_av_platform_set_render_device_for_test(render);
 
 	AVBufferRef* device = df_av_platform_create_hw_device((int32_t)AV_HWDEVICE_TYPE_D3D11VA);
@@ -280,72 +334,19 @@ static void should_decode_on_the_render_device_when_it_carries_video(dd_test* t)
 	{
 		const AVHWDeviceContext* ctx = (const AVHWDeviceContext*)device->data;
 		const AVD3D11VADeviceContext* hwctx = (const AVD3D11VADeviceContext*)ctx->hwctx;
-		df_expect_bool_eq(t, true, hwctx->device == render, "and it is the render device itself", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, hwctx->device != render, "it is not the render device", __FILE__, __LINE__);
+		const LUID made = adapter_luid_of(hwctx->device);
+		df_expect_bool_eq(t, true, made.LowPart == video->luid.LowPart && made.HighPart == video->luid.HighPart,
+		                  "but is on the render device's GPU", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, df_av_platform_hw_device_usable(device), "which FFmpeg can decode on", __FILE__,
 		                  __LINE__);
+		check_retained_video_picture(t, hwctx->device);
 	}
 	av_buffer_unref(&device);
 
 	df_av_platform_clear_render_overrides_for_test();
 	render->lpVtbl->Release(render);
 	df_array_free(&adapters);
-}
-
-static void test_lock_inc(void* context)
-{
-	int32_t* held = (int32_t*)context;
-	*held += 1;
-}
-
-static void test_lock_dec(void* context)
-{
-	int32_t* held = (int32_t*)context;
-	*held -= 1;
-}
-
-// The renderer copies a hardware picture out of the decoder's surface under the lock the decoder takes
-// around it, so the lock a picture lends must be that device's own: its functions, with its context.
-static void should_lend_the_renderer_the_decode_device_lock(dd_test* t)
-{
-	AVBufferRef* device = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
-	if (!df_expect_bool_eq(t, true, device != NULL, "a D3D11VA device context", __FILE__, __LINE__))
-	{
-		return;
-	}
-
-	int32_t held = 0;
-	AVD3D11VADeviceContext* hwctx = (AVD3D11VADeviceContext*)((AVHWDeviceContext*)device->data)->hwctx;
-	hwctx->lock = test_lock_inc;
-	hwctx->unlock = test_lock_dec;
-	hwctx->lock_ctx = &held;
-
-	AVBufferRef* frames = av_hwframe_ctx_alloc(device);
-	if (!df_expect_bool_eq(t, true, frames != NULL, "a frames context on it", __FILE__, __LINE__))
-	{
-		av_buffer_unref(&device);
-		return;
-	}
-
-	df_av_video_picture picture = {0};
-	df_av_platform_decode_lock((const AVHWFramesContext*)frames->data, &picture);
-	df_expect_bool_eq(t, true, picture.lock != NULL && picture.unlock != NULL, "the picture carries a lock", __FILE__,
-	                  __LINE__);
-
-	if (picture.lock != NULL && picture.unlock != NULL)
-	{
-		picture.lock(picture.lock_ctx);
-		df_expect_i32_eq(t, 1, held, "which is the device's own", __FILE__, __LINE__);
-		picture.unlock(picture.lock_ctx);
-		df_expect_i32_eq(t, 0, held, "and is released with the device's own", __FILE__, __LINE__);
-	}
-
-	df_av_video_picture none = {0};
-	df_av_platform_decode_lock(NULL, &none);
-	df_expect_bool_eq(t, true, none.lock == NULL && none.unlock == NULL, "a picture with no device carries none",
-	                  __FILE__, __LINE__);
-
-	av_buffer_unref(&frames);
-	av_buffer_unref(&device);
 }
 
 /* The C++ case probed the OLE data object the platform made of the picture: CF_BITMAP, CF_DIB and PNG offers. The offers
@@ -407,8 +408,8 @@ static void should_keep_the_recycle_bins_words_on_windows(dd_test* t)
 static const dd_test_case platform_win_cases[] = {
 	{"Should run under the application manifest", should_run_under_the_application_manifest},
 	{"Should create the decode device on the render adapter", should_create_the_decode_device_on_the_render_adapter},
-	{"Should decode on the render device when it carries video", should_decode_on_the_render_device_when_it_carries_video},
-	{"Should lend the renderer the decode device's lock", should_lend_the_renderer_the_decode_device_lock},
+	{"Should decode on a device of its own beside the render device",
+	 should_decode_on_a_device_of_its_own_beside_the_render_device},
 	// PLAT-004 - advertised clipboard image formats are materializable.
 	{"Should materialize advertised clipboard images", should_materialize_advertised_clipboard_images},
 	{"Should keep the Recycle Bin's words on Windows", should_keep_the_recycle_bins_words_on_windows},

@@ -20,6 +20,7 @@
 #include "libdesktop/sys/listing.h"
 #include "libdesktop/sys/settings.h"
 #include "libdesktop/sys/time.h"
+#include "libdesktop/sys/transfer.h"
 #include "libdesktop/text/date.h"
 #include "libdesktop/text/strings.h"
 #include "model_related.h"
@@ -706,9 +707,16 @@ static size_t profile_overlay_block_size;
 bool df_use_profile_folder(dd_string folder)
 {
 	df_settings_store_close();
+	profile_folder_len = 0;
 	const dd_string copied = df_path_copy(dd_slice_of(profile_folder_buf, sizeof profile_folder_buf), folder);
+	dd_error error = {0};
+	if (copied.len != folder.len || sys_dir_create_chain(copied, &error) != DD_OK)
+	{
+		return false;
+	}
 	profile_folder_len = copied.len;
-	return copied.len == folder.len;
+	df_settings_reset();
+	return df_settings_store() != NULL;
 }
 
 void df_settings_store_close(void)
@@ -750,7 +758,7 @@ sys_settings* df_settings_store(void)
 		profile_store_block = dd_alloc(df_alloc(), sz);
 		if (profile_store_block == NULL)
 		{
-			return pf_settings();
+			return NULL;
 		}
 		profile_store_block_size = sz;
 		dd_error err = {0};
@@ -766,7 +774,7 @@ sys_settings* df_settings_store(void)
 			profile_store_block = NULL;
 			profile_store_block_size = 0;
 			profile_store = NULL;
-			return pf_settings();
+			return NULL;
 		}
 	}
 	const df_command_line* cl = df_command_line_get();
@@ -1024,11 +1032,15 @@ void df_settings_read(void)
 	read_text(store, root, s_hidden_detail_columns, s->hidden_detail_columns, sizeof s->hidden_detail_columns);
 	sys_settings_get_i32(store, root, s_volume, &s->media_volume);
 	sys_settings_get_i32(store, root, s_quality, &s->jpeg_save_quality);
+	s->jpeg_save_quality = df_clamp_i32(s->jpeg_save_quality, 1, 100);
 	sys_settings_get_i32(store, root, s_webp_quality, &s->webp_quality);
+	s->webp_quality = df_clamp_i32(s->webp_quality, 1, 100);
 	sys_settings_get_bool(store, root, s_webp_lossless, &s->webp_lossless);
 	sys_settings_get_i32(store, root, s_jxl_quality, &s->jxl_quality);
+	s->jxl_quality = df_clamp_i32(s->jxl_quality, 1, 100);
 	sys_settings_get_bool(store, root, s_jxl_lossless, &s->jxl_lossless);
 	sys_settings_get_i32(store, root, s_avif_quality, &s->avif_quality);
+	s->avif_quality = df_clamp_i32(s->avif_quality, 1, 100);
 	sys_settings_get_bool(store, root, s_avif_lossless, &s->avif_lossless);
 	sys_settings_get_i32(store, root, s_slideshow_delay, &s->slideshow_delay);
 	s->slideshow_delay = df_clamp_i32(s->slideshow_delay, DF_MIN_SLIDESHOW_DELAY, DF_MAX_SLIDESHOW_DELAY);
@@ -1172,11 +1184,15 @@ void df_settings_read(void)
 	sys_settings_get_bool(store, s_convert, s_limit_dimension, &s->convert.limit_dimension);
 	sys_settings_get_i32(store, s_convert, s_max, &s->convert.max_side);
 	sys_settings_get_i32(store, s_convert, s_quality, &s->convert.jpeg_quality);
+	s->convert.jpeg_quality = df_clamp_i32(s->convert.jpeg_quality, 1, 100);
 	sys_settings_get_i32(store, s_convert, s_webp_quality, &s->convert.webp_quality);
+	s->convert.webp_quality = df_clamp_i32(s->convert.webp_quality, 1, 100);
 	sys_settings_get_bool(store, s_convert, s_webp_lossless, &s->convert.webp_lossless);
 	sys_settings_get_i32(store, s_convert, s_jxl_quality, &s->convert.jxl_quality);
+	s->convert.jxl_quality = df_clamp_i32(s->convert.jxl_quality, 1, 100);
 	sys_settings_get_bool(store, s_convert, s_jxl_lossless, &s->convert.jxl_lossless);
 	sys_settings_get_i32(store, s_convert, s_avif_quality, &s->convert.avif_quality);
+	s->convert.avif_quality = df_clamp_i32(s->convert.avif_quality, 1, 100);
 	sys_settings_get_bool(store, s_convert, s_avif_lossless, &s->convert.avif_lossless);
 	{
 		uint32_t v = 0;

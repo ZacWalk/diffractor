@@ -260,6 +260,7 @@ void df_edit_view_options_changed(void);
 bool df_edit_view_is_photo(void);
 bool df_edit_view_can_edit_pixels(void);
 bool df_edit_view_edits_av(void);
+void df_edit_view_media_changed(bool frame);
 bool df_edit_view_can_undo_av(void);
 bool df_edit_view_undo_av(void);
 void df_edit_view_trim(double start, double end);

@@ -95,6 +95,7 @@ typedef struct df_app_text_state
 	bool ui_table_ready;
 	char current_language[64];
 	size_t current_language_len;
+	df_array languages; /* interned codes in menu order */
 	sys_mutex map_lock;
 	bool map_ready;
 	df_hash english_to_id;       /* hash(english) -> packed (kind << 32) | id */
@@ -1422,14 +1423,8 @@ dd_status df_text_load_lang(const dd_string lang_code, const df_po_entry_view en
 	return DD_OK;
 }
 
-dd_status df_text_set_language(const dd_string language, dd_error* const error)
+static dd_status language_folder(dd_slice_u8 buffer, dd_string* folder, dd_error* error)
 {
-	if (language.len == 0 || df_text_ieq(language, df_cs("en")))
-	{
-		const df_po_entry_view empty_entries = {NULL, 0};
-		return df_text_load_lang(df_cs("en"), empty_entries, error);
-	}
-
 	uint8_t exe_buf[DF_PATH_CAP];
 	dd_string exe_path = df_string_empty();
 	const dd_status exe_st = sys_executable_path(dd_slice_of(exe_buf, sizeof exe_buf), &exe_path, error);
@@ -1437,28 +1432,39 @@ dd_status df_text_set_language(const dd_string language, dd_error* const error)
 	{
 		return exe_st;
 	}
-	const dd_string folder = sys_path_folder(exe_path);
+	*folder = df_path_combine(sys_path_folder(exe_path), df_cs("languages"), buffer);
+	return folder->len != 0 ? DD_OK : DD_TOO_LARGE;
+}
 
-	char lang_path_buf[DF_PATH_CAP];
-	txt_str_out path_out = txt_str_out_make(dd_slice_of((uint8_t*)lang_path_buf, sizeof lang_path_buf - 1));
-	txt_str_out_add(&path_out, folder);
-	if (folder.len > 0 && folder.p[folder.len - 1] != '\\' && folder.p[folder.len - 1] != '/')
+dd_status df_text_read_catalog(dd_string language, df_po_load_result* out, dd_error* error)
+{
+	uint8_t folder_buf[DF_PATH_CAP], path_buf[DF_PATH_CAP];
+	dd_string folder = {0};
+	const dd_status st = language_folder(dd_slice_of(folder_buf, sizeof folder_buf), &folder, error);
+	if (st != DD_OK)
 	{
-		txt_str_out_byte(&path_out, df_path_separator());
+		return st;
 	}
-	txt_str_out_add(&path_out, df_cs("languages"));
-	txt_str_out_byte(&path_out, df_path_separator());
-	txt_str_out_add(&path_out, language);
-	txt_str_out_add(&path_out, df_cs(".po"));
-	if (!txt_str_out_fits(&path_out))
+	uint8_t name_buf[DF_NAME_CAP];
+	txt_str_out name = txt_str_out_make(dd_slice_of(name_buf, sizeof name_buf));
+	txt_str_out_add(&name, language);
+	txt_str_out_add(&name, df_cs(".po"));
+	if (!txt_str_out_fits(&name))
 	{
 		return DD_TOO_LARGE;
 	}
-	const dd_string po_path = txt_str_out_text(&path_out);
-	lang_path_buf[po_path.len] = 0;
+	const dd_string path = df_path_combine(folder, txt_str_out_text(&name), dd_slice_of(path_buf, sizeof path_buf));
+	return path.len != 0 ? df_load_po(path, out, error) : DD_TOO_LARGE;
+}
 
+dd_status df_text_set_language(const dd_string language, dd_error* const error)
+{
+	if (language.len == 0 || df_text_ieq(language, df_cs("en")))
+	{
+		return df_text_load_lang(df_cs("en"), (df_po_entry_view){0}, error);
+	}
 	df_po_load_result loaded;
-	const dd_status load_st = df_load_po(po_path, &loaded, error);
+	const dd_status load_st = df_text_read_catalog(language, &loaded, error);
 	if (load_st != DD_OK)
 	{
 		return load_st;
@@ -1606,8 +1612,6 @@ dd_status df_add_translate_text(const dd_view_string texts, const dd_string scop
 	return st;
 }
 
-/* ---- Known genres -------------------------------------------------------------------------------------------- */
-
 static int32_t cmp_string_nocase(void* ctx, const void* a, const void* b)
 {
 	(void)ctx;
@@ -1615,6 +1619,69 @@ static int32_t cmp_string_nocase(void* ctx, const void* a, const void* b)
 	const dd_string sb = *(const dd_string*)b;
 	return txt_icmp(sa, sb);
 }
+
+static dd_status list_languages(df_array* codes)
+{
+	uint8_t folder_buf[DF_PATH_CAP];
+	dd_string folder = {0};
+	dd_status st = language_folder(dd_slice_of(folder_buf, sizeof folder_buf), &folder, NULL);
+	sys_dir_iter it = {0};
+	if (st == DD_OK)
+	{
+		st = sys_dir_open(folder, &it, NULL);
+	}
+	if (st != DD_OK)
+	{
+		return st;
+	}
+	df_hash seen;
+	df_hash_init(&seen);
+	while (st == DD_OK)
+	{
+		sys_dir_entry entries[16];
+		uint8_t names[DF_PATH_CAP];
+		size_t count = 0;
+		st = sys_dir_next(&it, (sys_dir_entries){entries, 16}, dd_slice_of(names, sizeof names), &count, NULL);
+		if (st != DD_OK || count == 0)
+		{
+			break;
+		}
+		for (size_t i = 0; i < count && st == DD_OK; ++i)
+		{
+			const dd_string name = entries[i].name;
+			if (entries[i].info.kind != SYS_KIND_FILE || !dd_string_eq(sys_path_extension(name), df_cs(".po")))
+			{
+				continue;
+			}
+			const dd_string code = dd_string_make(name.p, name.len - 3);
+			if (code.len < sizeof state.current_language && !df_text_ieq(code, df_cs("en")) &&
+			    sys_path_extension(code).len == 0)
+			{
+				st = push_unique_nocase(codes, &seen, code);
+			}
+		}
+	}
+	sys_dir_close(&it);
+	df_hash_free(&seen);
+	return st == DD_OK ? df_array_sort(codes, cmp_string_nocase, NULL) : st;
+}
+
+dd_view_string df_text_languages(void)
+{
+	if (state.languages.stride == 0)
+	{
+		df_array_init(&state.languages, sizeof(dd_string));
+		state.languages.alloc = df_alloc_process();
+		const dd_status st = list_languages(&state.languages);
+		if (st != DD_OK)
+		{
+			df_log(df_cs("Language menu"), dd_status_name(st));
+		}
+	}
+	return (dd_view_string){(const dd_string*)state.languages.p, state.languages.count};
+}
+
+/* ---- Known genres -------------------------------------------------------------------------------------------- */
 
 dd_status df_known_genres(const uint32_t kinds, df_array* const out_strings)
 {

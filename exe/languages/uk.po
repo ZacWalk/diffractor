@@ -58,8 +58,8 @@ msgstr "Diffractor упорядковує фотографії, відео та 
 msgid "Diagnostics information was sent to Diffractor HQ."
 msgstr "Діагностичну інформацію надіслано до Diffractor HQ."
 
-msgid "Releases - Diffractor"
-msgstr "Випуски - Diffractor"
+msgid "Release notes"
+msgstr "Що нового"
 
 msgid "Workflow Tags"
 msgstr "Теги робочого процесу"
@@ -163,8 +163,8 @@ msgstr "&Оновити"
 msgid "Donate"
 msgstr "Пожертвуйте"
 
-msgid "Diffractor can be used for free. If you find it useful, please help the project by donating."
-msgstr "Diffractor можна використовувати безкоштовно. Якщо ви вважаєте це корисним, допоможіть проекту, зробивши пожертву."
+msgid "Diffractor is free. Donations help fund development."
+msgstr "Diffractor безкоштовний. Пожертви допомагають фінансувати розробку."
 
 msgid "Donate online."
 msgstr "Пожертвуйте онлайн."
@@ -397,8 +397,8 @@ msgstr "Виділяти великі елементи жовтим кольор
 msgid "Import"
 msgstr "Імпорт"
 
-msgid "Keyboard reference"
-msgstr "Довідка з клавіатури"
+msgid "Keyboard shortcuts"
+msgstr "Сполучення клавіш"
 
 msgid "Approved"
 msgstr "Затверджено"
@@ -1657,11 +1657,11 @@ msgstr "{} має модифікації"
 msgid "Separate each artist with a comma ',' or slash '/'"
 msgstr "Розділяйте кожного виконавця комою «,» або скісною рискою «/»"
 
-msgid "Help or more information"
-msgstr "Довідка або додаткова інформація"
+msgid "Help and support"
+msgstr "Довідка та підтримка"
 
-msgid "Send anonymous log information to Diffractor HQ."
-msgstr "Надіслати анонімну інформацію журналу до Diffractor HQ."
+msgid "Share diagnostic logs with Diffractor HQ."
+msgstr "Поділитися журналами діагностики з командою Diffractor."
 
 msgid "Tags can be removed by prefixing with a minus: -remove"
 msgstr "Теги можна видалити, додавши в префікс мінус: -remove"
@@ -3074,11 +3074,11 @@ msgstr[1] "{count} елементи тут"
 msgstr[2] "{count} елементів тут"
 msgstr[3] "{count} елемента тут"
 
-msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
-msgstr[0] "Читання колекції — поки що 1 елемент. Папки вже відкриваються й відтворюються; пошук, дублікати й мапа заповнюються під час читання."
-msgstr[1] "Читання колекції — поки що {count} елементи. Папки вже відкриваються й відтворюються; пошук, дублікати й мапа заповнюються під час читання."
-msgstr[2] "Читання колекції — поки що {count} елементів. Папки вже відкриваються й відтворюються; пошук, дублікати й мапа заповнюються під час читання."
+msgid "Reading your collection - 1 item so far. You can keep browsing."
+msgid_plural "Reading your collection - {count} items so far. You can keep browsing."
+msgstr[0] "Читання колекції — поки що 1 елемент. Можна продовжувати перегляд."
+msgstr[1] "Читання колекції — поки що {count} елементи. Можна продовжувати перегляд."
+msgstr[2] "Читання колекції — поки що {count} елементів. Можна продовжувати перегляд."
 
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
@@ -4975,3 +4975,36 @@ msgstr "Не вдалося безпечно скасувати копіюван
 
 msgid "File moved. Could not remove the original sidecar '{}'."
 msgstr "Файл переміщено. Не вдалося видалити вихідний супутній файл '{}'."
+
+msgid "Search all shortcuts by action or key"
+msgstr "Пошук сполучень за дією або клавішею"
+
+msgid "Search results"
+msgstr "Результати пошуку"
+
+msgid "No matching shortcuts"
+msgstr "Відповідних сполучень не знайдено"
+
+msgid "Copy all shortcuts"
+msgstr "Копіювати всі сполучення"
+
+msgid "About"
+msgstr "Про програму"
+
+msgid "Version {}  ·  Build {}"
+msgstr "Версія {}  ·  Збірка {}"
+
+msgid "Diagnostics"
+msgstr "Діагностика"
+
+msgid "Send logs"
+msgstr "Надіслати журнали"
+
+msgid "Support Diffractor"
+msgstr "Підтримати Diffractor"
+
+msgid "{count} shortcut"
+msgid_plural "{count} shortcuts"
+msgstr[0] "{count} сполучення"
+msgstr[1] "{count} сполучення"
+msgstr[2] "{count} сполучень"

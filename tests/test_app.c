@@ -4310,6 +4310,62 @@ static void should_stage_a_devices_files_to_import(dd_test* t)
 	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
 }
 
+// Review of the C port: a phone file under folders too deep to stage within a path is named as one that could not be
+// read, not staged by its bare name where it might take another file's place.
+static void should_name_a_device_file_too_deep_to_stage(dd_test* t)
+{
+	struct
+	{
+		uint8_t staging_buf[DF_PATH_CAP];
+		char folder[DF_PATH_CAP + DF_NAME_CAP];
+		uint8_t bare_buf[DF_PATH_CAP];
+	}* fixture_scratch = dd_alloc(t->alloc, sizeof *fixture_scratch);
+	if (!DD_EXPECT(t, fixture_scratch != NULL))
+	{
+		return;
+	}
+
+	const dd_string staging = df_test_temps_next_folder(df_cs("device-staging-deep"),
+	                                                    dd_slice_of(fixture_scratch->staging_buf,
+	                                                                sizeof fixture_scratch->staging_buf));
+	const char sep = is_windows_semantics() ? '\\' : '/';
+	size_t len = 0;
+	for (int part = 0; part < 6; ++part)
+	{
+		if (part > 0)
+		{
+			fixture_scratch->folder[len++] = sep;
+		}
+		memset(fixture_scratch->folder + len, 'a', 900);
+		len += 900;
+	}
+	const df_portable_file deep = {df_cs("deep"), dd_string_make((const uint8_t*)fixture_scratch->folder, len),
+	                               df_cs("deep.jpg"), 10, 0, 0};
+
+	test_device_copier_ctx ctx;
+	ctx.test = t;
+	ctx.picture = df_string_empty();
+	df_array_init(&ctx.asked, sizeof(dd_string));
+
+	df_device_staging staged = df_stage_device_files((df_portable_file_view){&deep, 1}, NULL, staging,
+	                                                 test_device_copier, &ctx);
+	df_expect_size_eq(t, 0, ctx.asked.count, "it is not asked for", __FILE__, __LINE__);
+	df_expect_size_eq(t, 0, staged.staged, "nor staged", __FILE__, __LINE__);
+	df_expect_size_eq(t, 1, staged.unreadable.count, "but named", __FILE__, __LINE__);
+	if (staged.unreadable.count > 0)
+	{
+		df_expect_text_ieq(t, df_cs("deep.jpg"), *(const dd_string*)df_array_at(&staged.unreadable, 0),
+		                   "by its name", __FILE__, __LINE__);
+	}
+	const dd_string bare = join_path(staging, df_cs("deep.jpg"),
+	                                 dd_slice_of(fixture_scratch->bare_buf, sizeof fixture_scratch->bare_buf));
+	df_expect_bool_eq(t, false, path_exists(bare), "and nothing takes its bare name", __FILE__, __LINE__);
+	df_device_staging_free(&staged);
+
+	df_array_free(&ctx.asked);
+	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
+}
+
 // product.md#guided-operations: opening Import clears what this instance and instances that have ended left staged,
 // and leaves what a running instance holds alone.
 static void should_clear_only_abandoned_device_staging(dd_test* t)
@@ -7803,6 +7859,7 @@ static const dd_test_case app_test_cases[] = {
 	{"Should offer every removable drive with media for Import",
 	 should_offer_every_removable_drive_with_media_for_import},
 	{"Should stage a device's files to Import", should_stage_a_devices_files_to_import},
+	{"Should name a device file too deep to stage", should_name_a_device_file_too_deep_to_stage},
 	{"Should clear only abandoned device staging", should_clear_only_abandoned_device_staging},
 	// Discussion #199 - an import a schedule runs.
 	{"Should import a folder without the window only once", should_import_a_folder_without_the_window_only_once},
