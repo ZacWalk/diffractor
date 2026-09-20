@@ -19,7 +19,6 @@
 #include "app_toolbar.h"
 #include "app_util.h"
 #include "app_version.h"
-#include "av_movie_writer.h"
 #include "av_player.h"
 #include "df_async.h"
 #include "libdesktop/draw/surface.h"
@@ -1248,6 +1247,7 @@ static const ui_menu_entry menu_main_entries[] = {
 	{.kind = UI_MENU_SEPARATOR},
 	{.command = DF_CMD_KEYBOARD},
 	{.command = DF_CMD_VIEW_HELP},
+	{.command = DF_CMD_INFO_NEW_VERSION},
 	{.command = DF_CMD_INFO_CHECK_FOR_UPDATES},
 	{.command = DF_CMD_EXIT},
 };
@@ -1500,6 +1500,9 @@ static const ui_menu_entry menu_navigate_entries[] = {
 	{.command = DF_CMD_BROWSE_NEXT_GROUP},
 	{.kind = UI_MENU_SEPARATOR},
 	{.command = DF_CMD_BROWSE_RECURSIVE},
+	{.command = DF_CMD_FILTER_PHOTOS},
+	{.command = DF_CMD_FILTER_VIDEOS},
+	{.command = DF_CMD_FILTER_AUDIO},
 	{.kind = UI_MENU_SEPARATOR},
 	{.command = DF_CMD_EXPLORE},
 	{.command = DF_CMD_FACES},
@@ -2363,7 +2366,7 @@ void df_commands_update_state(void)
 	set_cmd_visible(DF_CMD_TOOL_MOVIE_RELINK, movie_missing);
 	set_cmd_enable(DF_CMD_TOOL_MOVIE_RELINK, movie_editable && movie_missing);
 
-	const bool can_write_movies = df_can_write_movies();
+	const bool can_write_movies = df_frame_can_write_movies();
 	set_cmd_visible(DF_CMD_TOOL_MOVIE_RENDER, can_write_movies);
 	set_cmd_enable(DF_CMD_TOOL_MOVIE_RENDER,
 	               is_movie_view && !view_processing && can_write_movies && df_movie_view_can_render());
@@ -3522,7 +3525,7 @@ static void copy_item_path_invoke(const df_view_state* s)
 	buf[0] = '\0';
 	for (size_t i = 0; i < s->selected.items.count; ++i)
 	{
-		const df_item* item = *(const df_item* const*)df_array_at(&s->selected.items, i);
+		const df_item* item = df_item_set_at(&s->selected, i);
 		if (item == NULL)
 		{
 			continue;
@@ -3554,7 +3557,7 @@ static void cut_copy_invoke(const df_view_state* s, bool is_move)
 	df_array_init(&paths, sizeof(dd_string));
 	for (size_t i = 0; i < s->selected.items.count; ++i)
 	{
-		const df_item* item = *(const df_item* const*)df_array_at(&s->selected.items, i);
+		const df_item* item = df_item_set_at(&s->selected, i);
 		if (item != NULL)
 		{
 			uint8_t pbuf[DF_PATH_CAP];
@@ -4100,7 +4103,7 @@ bool df_commands_run(df_command id, uint64_t item)
 		bool all_rejected = s->selected.items.count > 0;
 		for (size_t i = 0; i < s->selected.items.count; ++i)
 		{
-			const df_item* it = *(const df_item* const*)df_array_at(&s->selected.items, i);
+			const df_item* it = df_item_set_at(&s->selected, i);
 			if (it == NULL || it->rating != -1)
 			{
 				all_rejected = false;
@@ -4289,7 +4292,7 @@ bool df_commands_run(df_command id, uint64_t item)
 			}
 			else if (s->selected.items.count == 1)
 			{
-				const df_item* it = *(const df_item* const*)df_array_at(&s->selected.items, 0);
+				const df_item* it = df_item_set_at(&s->selected, 0);
 				if (it != NULL)
 				{
 					uint8_t pbuf[DF_PATH_CAP];

@@ -459,6 +459,8 @@ typedef struct df_index_histograms
 {
 	df_shared shared; /* kind DF_SHARED_INDEX_HISTOGRAMS */
 	df_file_group_histogram file_types;
+	dd_string group_pictures[DF_FILE_GROUP_MAX_COUNT];
+	uint8_t group_picture_ranks[DF_FILE_GROUP_MAX_COUNT];
 	df_date_histogram dates;
 	df_location_heat_map locations;
 	double* location_latitude_sums;
@@ -1140,7 +1142,24 @@ void df_index_state_scan_io_end(df_index_state* self);
 
 bool df_index_find_item_record(df_index_state* self, dd_string path, df_item* out);
 bool df_index_state_is_sidecar_of(df_index_state* self, dd_string main_path, dd_string sidecar_path);
-const df_image* df_index_state_decode_thumbnail_for_item(df_index_state* self, dd_string path, ld_size wanted);
+
+/* UI thread. A representative is an interned path. The receiver checks the request and key before keeping the
+   borrowed image. A refused worker post also completes, with no image. */
+typedef struct df_preview_key
+{
+	dd_string path;
+	df_index_file_revision revision;
+	dd_string xmp;
+	df_file_type_ref ft;
+	dd_orientation orientation;
+	bool offline;
+	bool rotated;
+} df_preview_key;
+
+typedef void df_preview_ready(uint64_t request, df_preview_key key, const df_image* image);
+df_preview_key df_index_preview_key(df_index_state* index, dd_string path);
+bool df_preview_key_eq(df_preview_key a, df_preview_key b);
+void df_index_request_preview(df_preview_key key, uint64_t request, df_preview_ready* ready);
 
 uint32_t df_make_index_update_token_for_worker_tests(void);
 uint32_t df_make_scan_uncached_token_for_index_workers(void);

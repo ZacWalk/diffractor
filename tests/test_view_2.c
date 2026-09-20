@@ -67,6 +67,7 @@
 #include "view_items.h"
 #include "view_list.h"
 #include "view_locate.h"
+#include "view_map.h"
 #include "view_options.h"
 #include "view_rename.h"
 #include "view_selector.h"
@@ -592,6 +593,7 @@ static void should_scroll_the_sidebar_as_one_pane(dd_test* t)
 		if (DD_EXPECT_OK(t, ui_window_snapshot(w, &pack, &snap)))
 		{
 			const ui_snapshot_node* calendar = sidebar_named_node(snap, UI_ROLE_CANVAS, df_cs("calendar"));
+			const ui_snapshot_node* settings = sidebar_named_node(snap, UI_ROLE_BUTTON, df_tt(DF_T_COMMAND_CUSTOMISE));
 			const ui_snapshot_node* row = sidebar_named_node(snap, UI_ROLE_LIST_ITEM, df_cs("Scroll favorite 00"));
 			const ui_snapshot_node_list nodes = ui_snapshot_nodes(snap);
 			size_t scrollable = 0;
@@ -608,7 +610,8 @@ static void should_scroll_the_sidebar_as_one_pane(dd_test* t)
 			if (DD_EXPECT(t, calendar != NULL && row != NULL && list_id != 0))
 			{
 				DD_EXPECT(t, (row->state & UI_STATE_OFFSCREEN) == 0);
-				DD_EXPECT(t, row->height <= 23); // one dialog line with a small gap, not the standard list row
+				DD_EXPECT_EQ_I64(t, 24, row->height);
+				DD_EXPECT(t, settings != NULL && settings->y < row->y && settings->y >= 0);
 				ui_input wheel = {.kind = UI_IN_WHEEL,
 				                  .at = {(float)row->x + 10.0f, (float)row->y + 5.0f},
 				                  .delta = {0.0f, 60.0f}};
@@ -651,9 +654,8 @@ static void should_scroll_the_sidebar_as_one_pane(dd_test* t)
 				const ui_snapshot* footer = NULL;
 				if (DD_EXPECT_OK(t, ui_window_snapshot(w, &pack, &footer)))
 				{
-					const ui_snapshot_node* link = sidebar_named_node(footer, UI_ROLE_LINK,
-					                                                  df_tt(DF_T_COMMAND_CUSTOMISE));
-					DD_EXPECT(t, link != NULL && link->y >= 0 && link->y + link->height <= 260);
+					const ui_snapshot_node* last = sidebar_named_node(footer, UI_ROLE_LIST_ITEM, df_tt(DF_T_DUPLICATES));
+					DD_EXPECT(t, last != NULL && last->y >= 0 && last->y + last->height <= 260);
 					dd_block_free(&footer->block, t->alloc);
 				}
 			}
@@ -2194,6 +2196,55 @@ static void should_show_a_file_icon_until_details_can_paint_its_thumbnail(dd_tes
 	with_detached_gallery(t, (dd_view_string){paths, 1}, false, DF_ITEM_SPLITTER_MAX, check_details_gallery, NULL);
 }
 
+/* A gallery rebind must not leave every file type using the same neutral ink. */
+static void check_gallery_colors(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* state,
+                                 const void* ctx)
+{
+	(void)window;
+	(void)host;
+	(void)ctx;
+	const ui_tiles_state* tiles = ui_state(df_view_items_ops.view(), df_view_items_tiles_id_for_tests());
+	if (!DD_EXPECT(t, tiles != NULL))
+	{
+		return;
+	}
+	const ui_binding* binding = &tiles->items.binding;
+	bool bound = false;
+	for (uint32_t i = 0; i < binding->field_count; ++i)
+	{
+		const ui_field* field = &binding->fields[i];
+		bound |= field->use == UI_USE_COLOR && field->at == offsetof(df_item, gallery_color);
+	}
+	DD_EXPECT(t, bound);
+	for (size_t i = 0; i < state->listing.items.count; ++i)
+	{
+		const df_item* item = df_array_at(&state->listing.items, i);
+		const draw_color color = draw_color_from_color32(item->gallery_color);
+		DD_EXPECT(t, color.a == 1.0f);
+		if (df_item_is_folder(item))
+		{
+			DD_EXPECT(t, color.r > color.b && color.g > color.b);
+		}
+		else
+		{
+			for (size_t j = 0; j < i; ++j)
+			{
+				const df_item* other = df_array_at(&state->listing.items, j);
+				DD_EXPECT(t, item->gallery_color != other->gallery_color);
+			}
+		}
+	}
+}
+
+static void should_color_gallery_names_by_kind(dd_test* t)
+{
+	const dd_string paths[] = {df_cs("C:\\photo.jpg"), df_cs("C:\\movie.mp4"), df_cs("C:\\song.mp3"),
+	                           df_cs("C:\\notes.txt")};
+	with_detached_gallery(t, (dd_view_string){paths, 4}, false, DF_ITEM_SPLITTER_MAX, check_gallery_colors, NULL);
+	const dd_string folder = df_cs("C:\\Pictures");
+	with_detached_gallery(t, (dd_view_string){&folder, 1}, true, DF_ITEM_SPLITTER_MAX, check_gallery_colors, NULL);
+}
+
 static size_t gallery_size_headers(dd_test* t, ui_window* window, test_ui_host_ctx* host, ui_snapshot_node out[2])
 {
 	const dd_arena_mark mark = dd_arena_save(&host->scratch);
@@ -2314,9 +2365,9 @@ static void check_gallery_detail_headers(dd_test* t, ui_window* window, test_ui_
 	{
 		return;
 	}
-	const float pinned_offset = tiles->items.scroll.offset.y;
+	const double pinned_offset = tiles->items.scroll.offset.y;
 	DD_EXPECT(t,
-	          pinned_offset > 0.0f && headers[0].y < original_top && headers[0].y == (int32_t)tiles->control.bounds.y);
+	          pinned_offset > 0.0 && headers[0].y < original_top && headers[0].y == (int32_t)tiles->control.bounds.y);
 	at = (ld_pointf){(float)headers[0].x, (float)headers[0].y + (float)headers[0].height * 0.5f};
 	const ld_pointf wider = {at.x - 24.0f, at.y};
 	gallery_header_pointer(window, UI_IN_POINTER_MOVE, at, 0);
@@ -2496,7 +2547,7 @@ static void check_gallery_minimap_tip(dd_test* t, ui_window* window, test_ui_hos
 	ui_tiles_state* tiles = ui_state(df_view_items_ops.view(), df_view_items_tiles_id_for_tests());
 	if (tiles != NULL)
 	{
-		tiles->items.scroll.offset = (ld_pointf){0};
+		tiles->items.scroll.offset = (ui_scroll_point){0};
 		ui_update(df_view_items_ops.view(), df_view_items_tiles_id_for_tests());
 	}
 	(void)ui_window_frame(window, &host->scratch, &frame);
@@ -2526,7 +2577,7 @@ static void check_gallery_minimap_tip(dd_test* t, ui_window* window, test_ui_hos
 		const ld_rectf r = tiles->control.bounds;
 		const ui_scroller* scroll = &tiles->items.scroll;
 		DD_EXPECT(t, scroll->viewport.width > 0.0f && scroll->viewport.width < r.width &&
-		                 scroll->content.height > r.height);
+		                 scroll->content.height > (double)r.height);
 
 		dd_pack pack = {.alloc = t->alloc};
 		const ui_snapshot* snapshot = NULL;
@@ -2556,8 +2607,8 @@ static void check_gallery_minimap_tip(dd_test* t, ui_window* window, test_ui_hos
 		}
 
 		const float x = r.x + (scroll->viewport.width + r.width) * 0.5f;
-		const float height = fminf(r.height, (r.width - scroll->viewport.width) * scroll->content.height /
-		                                         scroll->viewport.width);
+		const float height = fminf(r.height, (float)((double)(r.width - scroll->viewport.width) * scroll->content.height /
+		                                         (double)scroll->viewport.width));
 		const ui_input leave = {.kind = UI_IN_POINTER_LEAVE};
 		const ui_input move_a = {.kind = UI_IN_POINTER_MOVE, .at = {x, r.y + height * 0.25f}};
 		const ui_input move_b = {.kind = UI_IN_POINTER_MOVE, .at = {x, r.y + height * 0.75f}};
@@ -2913,7 +2964,7 @@ static void should_mark_the_selection_on_the_strip_s_scroll_bar(dd_test* t)
 	df_item_set_init(&both);
 	(void)df_item_set_add(&both, first);
 	(void)df_item_set_add(&both, last);
-	df_view_state_select_items(&fx->state, &both, false);
+	df_view_state_select_items(&fx->state, &both, DF_SELECT_REPLACE);
 	df_view_state_update_selection(&fx->state);
 	df_view_selector_refresh();
 	df_expect_size_eq(t, 2, df_view_selector_scrollbar_marks_for_tests(marks, 4), "each selected item is marked",
@@ -3020,7 +3071,7 @@ static void should_keep_the_strip_s_item_in_place_as_its_set_shrinks(dd_test* t)
 	df_item_set_init(&sel_set);
 	(void)df_item_set_add(&sel_set, on);
 	(void)df_item_set_add(&sel_set, df_listing_at_order(&fx->state.listing, 0));
-	df_view_state_select_items(&fx->state, &sel_set, false);
+	df_view_state_select_items(&fx->state, &sel_set, DF_SELECT_REPLACE);
 	df_item_set_free(&sel_set);
 	df_view_selector_refresh();
 	df_expect_size_eq(t, 1, df_view_selector_scrollbar_mark_count_for_test(),
@@ -4820,6 +4871,12 @@ static size_t count_selected_review_rows(const df_view_list* list)
 	return n;
 }
 
+// The width the user gave list's column col, kept by its field.
+static float* table_width(ui_table_state* s, const df_view_list* list, uint32_t col)
+{
+	return &ui_table_column_of(s, list->fields[2 + col].at)->width;
+}
+
 static void should_resize_list_columns_by_their_dividers(dd_test* t)
 {
 	test_ui_host_ctx hc;
@@ -4869,7 +4926,7 @@ static void should_resize_list_columns_by_their_dividers(dd_test* t)
 
 	ui_frame frame;
 	(void)ui_window_frame(w, &hc.scratch, &frame);
-	const float shrunk = block.table.widths[1];
+	const float shrunk = *table_width(&block.table, &list, 1);
 	df_expect_bool_eq(t, true, block.table.control.bounds.width <= 800.0f && shrunk == 0.0f,
 	                  "a long old name is cut short to fit the view", __FILE__, __LINE__);
 
@@ -4880,51 +4937,51 @@ static void should_resize_list_columns_by_their_dividers(dd_test* t)
 	df_expect_bool_eq(t, true, grab_x > block.table.control.bounds.x, "the divider after the old names can be grabbed",
 	                  __FILE__, __LINE__);
 
-	const float status_w = block.table.widths[0];
+	const float status_w = *table_width(&block.table, &list, 0);
 	const float left_x = block.table.control.bounds.x;
-	const float new_names_w = block.table.widths[3];
+	const float new_names_w = *table_width(&block.table, &list, 3);
 
 	const ui_input press_at = {.kind = UI_IN_POINTER_DOWN, .button = UI_POINTER_LEFT, .at = {grab_x, grab_y}};
 	const ui_input release_at = {.kind = UI_IN_POINTER_UP, .button = UI_POINTER_LEFT, .at = {grab_x, grab_y}};
 	(void)ui_window_input(w, &press_at);
 	(void)ui_window_input(w, &release_at);
 	(void)ui_window_frame(w, &hc.scratch, &frame);
-	df_expect_near(t, (double)shrunk, (double)block.table.widths[1], 1.0, "a press that does not move sizes nothing",
+	df_expect_near(t, (double)shrunk, (double)*table_width(&block.table, &list, 1), 1.0, "a press that does not move sizes nothing",
 	               __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, block.table.resizing == 0, "and leaves the column sizing to its content", __FILE__,
 	                  __LINE__);
 
-	block.table.widths[1] = 200.0f;
+	*table_width(&block.table, &list, 1) = 200.0f;
 	(void)ui_window_frame(w, &hc.scratch, &frame);
-	df_expect_near(t, 200.0, (double)block.table.widths[1], 2.0, "dragging the divider widens the column before it",
+	df_expect_near(t, 200.0, (double)*table_width(&block.table, &list, 1), 2.0, "dragging the divider widens the column before it",
 	               __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, block.table.widths[1] > 0.0f, "and the divider stays under the pointer", __FILE__,
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 1) > 0.0f, "and the divider stays under the pointer", __FILE__,
 	                  __LINE__);
-	df_expect_near(t, (double)status_w, (double)block.table.widths[0], 0.5, "the columns before it stay as they were",
+	df_expect_near(t, (double)status_w, (double)*table_width(&block.table, &list, 0), 0.5, "the columns before it stay as they were",
 	               __FILE__, __LINE__);
 	df_expect_near(t, (double)left_x, (double)block.table.control.bounds.x, 0.5, "and where they were", __FILE__,
 	               __LINE__);
-	df_expect_bool_eq(t, true, block.table.widths[3] <= new_names_w, "the column after it gives up the room", __FILE__,
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 3) <= new_names_w, "the column after it gives up the room", __FILE__,
 	                  __LINE__);
 
-	const float dragged = block.table.widths[1];
+	const float dragged = *table_width(&block.table, &list, 1);
 	const ui_input esc_key = {.kind = UI_IN_KEY_DOWN, .key = UI_KEY_ESCAPE};
 	(void)ui_window_input(w, &esc_key);
 	(void)ui_window_frame(w, &hc.scratch, &frame);
-	df_expect_bool_eq(t, true, block.table.widths[1] >= 0.0f, "Escape takes a drag back", __FILE__, __LINE__);
-	df_expect_near(t, (double)dragged, (double)block.table.widths[1], 2.0, "to the width the column had before it",
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 1) >= 0.0f, "Escape takes a drag back", __FILE__, __LINE__);
+	df_expect_near(t, (double)dragged, (double)*table_width(&block.table, &list, 1), 2.0, "to the width the column had before it",
 	               __FILE__, __LINE__);
 
-	block.table.widths[1] = 0.0f;
+	*table_width(&block.table, &list, 1) = 0.0f;
 	(void)ui_window_frame(w, &hc.scratch, &frame);
-	df_expect_near(t, 0.0, (double)block.table.widths[1], 1.0, "a double-click fits the column to its old names",
+	df_expect_near(t, 0.0, (double)*table_width(&block.table, &list, 1), 1.0, "a double-click fits the column to its old names",
 	               __FILE__, __LINE__);
 
 	df_view_list_activate(&list);
 	df_expect_i32_eq(t, -1, list.sort_col, "activation resets sort", __FILE__, __LINE__);
-	memset(block.table.widths, 0, sizeof block.table.widths);
+	for (size_t i = 0; i < UI_TABLE_COLUMNS; ++i) block.table.columns[i].width = 0.0f;
 	(void)ui_window_frame(w, &hc.scratch, &frame);
-	df_expect_near(t, (double)shrunk, (double)block.table.widths[1], 1.0,
+	df_expect_near(t, (double)shrunk, (double)*table_width(&block.table, &list, 1), 1.0,
 	               "and the next use of the view starts from columns that fit", __FILE__, __LINE__);
 
 	ui_window_close(w);
@@ -5064,7 +5121,7 @@ static void should_select_a_review_by_its_keys(dd_test* t)
 	df_expect_bool_eq(t, true, ui_window_input(w, &down), "Down moves the cursor", __FILE__, __LINE__);
 	(void)ui_window_frame(w, &hc.scratch, &frame);
 	df_expect_u32_eq(t, 0, block.table.items.focus_at, "onto the first row", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, block.table.items.scroll.offset.y == 0.0f, "which is in sight already", __FILE__,
+	df_expect_bool_eq(t, true, block.table.items.scroll.offset.y == 0.0, "which is in sight already", __FILE__,
 	                  __LINE__);
 
 	(void)ui_window_input(w, &down);
@@ -5083,7 +5140,7 @@ static void should_select_a_review_by_its_keys(dd_test* t)
 	(void)ui_window_input(w, &end_key);
 	(void)ui_window_frame(w, &hc.scratch, &frame);
 	df_expect_u32_eq(t, 199, block.table.items.focus_at, "End goes to the last row", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, block.table.items.scroll.offset.y > 0.0f, "scrolled to show it", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, block.table.items.scroll.offset.y > 0.0, "scrolled to show it", __FILE__, __LINE__);
 
 	(void)ui_window_input(w, &down);
 	df_expect_u32_eq(t, 199, block.table.items.focus_at, "and Down no further", __FILE__, __LINE__);
@@ -5103,7 +5160,7 @@ static void should_select_a_review_by_its_keys(dd_test* t)
 	(void)ui_window_input(w, &home_key);
 	(void)ui_window_frame(w, &hc.scratch, &frame);
 	df_expect_u32_eq(t, 0, block.table.items.focus_at, "Home goes back to the first row", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, block.table.items.scroll.offset.y == 0.0f, "and the top of the list", __FILE__,
+	df_expect_bool_eq(t, true, block.table.items.scroll.offset.y == 0.0, "and the top of the list", __FILE__,
 	                  __LINE__);
 
 	const ui_input ctrl_a = {.kind = UI_IN_KEY_DOWN, .key = 'A', .mods = UI_MOD_CTRL};
@@ -5334,44 +5391,44 @@ static void should_run_a_table_from_edge_to_edge(dd_test* t)
 	df_expect_near(t, 800.0, (double)table_right, 24.0, "and its last column runs to the right edge", __FILE__,
 	               __LINE__);
 	df_expect_bool_eq(t, true, (table_right - table_left) >= 700.0f, "wider than its names need", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, block.table.widths[0] == 0.0f && block.table.widths[1] == 0.0f,
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 0) == 0.0f && *table_width(&block.table, &list, 1) == 0.0f,
 	                  "the other columns fit their content", __FILE__, __LINE__);
 
-	const float w0 = block.table.widths[0];
-	const float w1 = block.table.widths[1];
-	const float w3 = block.table.widths[3];
+	const float w0 = *table_width(&block.table, &list, 0);
+	const float w1 = *table_width(&block.table, &list, 1);
+	const float w3 = *table_width(&block.table, &list, 3);
 	const float grab_x = table_left + 120.0f;
 	df_expect_bool_eq(t, true, grab_x > table_left, "the divider after the first name column can be grabbed", __FILE__,
 	                  __LINE__);
 
-	block.table.widths[1] = 48.0f;
+	*table_width(&block.table, &list, 1) = 48.0f;
 	(void)ui_window_frame(w, &hc.scratch, &frame);
-	df_expect_bool_eq(t, true, block.table.widths[1] >= 48.0f, "the column narrows only as far as a column can",
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 1) >= 48.0f, "the column narrows only as far as a column can",
 	                  __FILE__, __LINE__);
 	df_expect_near(t, (double)table_left, (double)block.table.control.bounds.x, 0.5, "the table stays at its margin",
 	               __FILE__, __LINE__);
-	df_expect_near(t, (double)w0, (double)block.table.widths[0], 0.5, "the column before it stays as it was", __FILE__,
+	df_expect_near(t, (double)w0, (double)*table_width(&block.table, &list, 0), 0.5, "the column before it stays as it was", __FILE__,
 	               __LINE__);
-	df_expect_bool_eq(t, true, block.table.widths[3] >= w3, "the last column takes the room", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 3) >= w3, "the last column takes the room", __FILE__, __LINE__);
 	df_expect_near(t, (double)table_right, (double)(block.table.control.bounds.x + block.table.control.bounds.width),
 	               1.0, "and the table still reaches the right edge", __FILE__, __LINE__);
 
-	block.table.widths[1] = 160.0f;
+	*table_width(&block.table, &list, 1) = 160.0f;
 	(void)ui_window_frame(w, &hc.scratch, &frame);
-	df_expect_bool_eq(t, true, block.table.widths[1] > 48.0f, "dragged the other way the column widens", __FILE__,
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 1) > 48.0f, "dragged the other way the column widens", __FILE__,
 	                  __LINE__);
-	df_expect_near(t, 160.0, (double)block.table.widths[1], 1.0, "with the divider under the pointer", __FILE__,
+	df_expect_near(t, 160.0, (double)*table_width(&block.table, &list, 1), 1.0, "with the divider under the pointer", __FILE__,
 	               __LINE__);
-	df_expect_bool_eq(t, true, block.table.widths[3] >= 0.0f, "and the last column makes the room", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 3) >= 0.0f, "and the last column makes the room", __FILE__, __LINE__);
 	df_expect_near(t, (double)table_right, (double)(block.table.control.bounds.x + block.table.control.bounds.width),
 	               1.0, "the table ending where it did", __FILE__, __LINE__);
 
 	df_view_list_activate(&list);
-	memset(block.table.widths, 0, sizeof block.table.widths);
+	for (size_t i = 0; i < UI_TABLE_COLUMNS; ++i) block.table.columns[i].width = 0.0f;
 	(void)ui_window_frame(w, &hc.scratch, &frame);
-	df_expect_near(t, (double)w1, (double)block.table.widths[1], 1.0,
+	df_expect_near(t, (double)w1, (double)*table_width(&block.table, &list, 1), 1.0,
 	               "the next use of the view starts from columns that fit", __FILE__, __LINE__);
-	df_expect_near(t, (double)w3, (double)block.table.widths[3], 1.0, "the last column filling the view again",
+	df_expect_near(t, (double)w3, (double)*table_width(&block.table, &list, 3), 1.0, "the last column filling the view again",
 	               __FILE__, __LINE__);
 
 	ui_window_close(w);
@@ -5523,6 +5580,131 @@ static void should_cancel_the_run_a_new_one_replaces(dd_test* t)
 
 	df_view_list_end_processing(&list);
 	df_view_list_free(&list);
+}
+
+// Losing capture committed the drag to the map but left the placement at the old centre.
+static void record_map_center(void* ctx, df_gps center)
+{
+	*(df_gps*)ctx = center;
+}
+
+static void should_keep_placement_on_the_crosshair_after_capture_loss(dd_test* t)
+{
+	const df_async_mode mode = df_async_mode_now();
+	df_async_set_mode(DF_ASYNC_DEFERRED);
+	df_gps placement = df_gps_make(10.0, 20.0);
+	df_map_view map;
+	const df_map_view_callbacks callbacks = {.ctx = &placement, .on_map_panned = record_map_center};
+	df_map_view_init(&map, NULL, NULL, 0, &callbacks);
+	df_map_view_resize(&map, (ld_size){400, 300});
+	df_map_view_set_location(&map, placement);
+	ui_input input = {.kind = UI_IN_POINTER_DOWN, .button = UI_POINTER_LEFT, .at = {100, 100}};
+	(void)df_map_view_pointer(&map, NULL, &input);
+	input.kind = UI_IN_POINTER_MOVE;
+	input.at.x += 60.0f;
+	(void)df_map_view_pointer(&map, NULL, &input);
+	input.kind = UI_IN_CAPTURE_LOST;
+	(void)df_map_view_pointer(&map, NULL, &input);
+	DD_EXPECT(t, !map.tracking && !df_gps_equiv(map.engine.location.longitude, 20.0));
+	DD_EXPECT(t, df_gps_equal(placement, map.engine.location));
+	df_map_view_free(&map);
+	df_async_set_mode(mode);
+}
+
+// A hidden selection was still written, and stepping did not wait for the file operation.
+static void should_place_only_offered_photos_and_step_after_success(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
+	if (!DD_EXPECT(t, fx != NULL))
+	{
+		return;
+	}
+	df_view_state* s = &fx->state;
+	const bool saved = df_setting()->locate_only_without_location;
+	df_setting()->locate_only_without_location = true;
+	df_locate_view_reset();
+	s->view_mode = DF_VIEW_TYPE_LOCATE;
+	uint8_t buf[DF_PATH_CAP];
+	const dd_string root = df_intern(df_test_temps_next_folder(df_cs("locate"), dd_slice_of(buf, sizeof buf)));
+	const dd_string names[] = {df_cs("hidden.jpg"), df_cs("place.jpg"), df_cs("missing.jpg")};
+	dd_string paths[3] = {0};
+	for (size_t i = 0; root.len != 0 && i < 3; ++i)
+	{
+		paths[i] = df_intern(df_path_combine(root, names[i], dd_slice_of(buf, sizeof buf)));
+		if (i == 0)
+		{
+			copy_test_photo(t, root, names[i]);
+		}
+		else if (i == 1)
+		{
+			df_files ff;
+			DD_EXPECT_OK(t, df_files_init(&ff));
+			df_image* surface = make_test_surface((ld_size){16, 12}, DD_ORIENTATION_TOP_LEFT);
+			const df_encoded_image* jpeg = df_files_surface_to_image(&ff, surface, NULL, NULL, DF_IMAGE_FORMAT_JPEG,
+			                                                         NULL);
+			DD_EXPECT(t, jpeg != NULL && df_test_write_file(paths[i], df_encoded_image_data(jpeg)));
+			df_encoded_image_release(jpeg);
+			df_image_release(surface);
+			df_files_free(&ff);
+		}
+		df_item item = {0};
+		df_index_folder* folder = make_tile_paint_folder(paths[i], &item);
+		if (!DD_EXPECT(t, folder != NULL))
+		{
+			break;
+		}
+		if (i == 0)
+		{
+			df_index_file* file = df_index_folder_files_to_fill(folder);
+			file->has_metadata = true;
+			file->metadata = df_expected_test_jpg();
+		}
+		DD_EXPECT(t, df_listing_add(&s->listing, &item) != NULL);
+		df_index_folder_release(folder);
+	}
+	if (DD_EXPECT(t, s->listing.order.count == 3))
+	{
+		df_view_state_select_item(s, df_item_key(paths[2]), false, false, false);
+		df_view_state_update_selection(s);
+		df_view_locate_ops.activate(s, (ld_size){400, 300});
+		df_locate_view_run_and_next(false);
+		DD_EXPECT(t, !df_locate_view_can_run());
+		(void)df_async_drain(1024);
+		DD_EXPECT(t, s->focus_key == df_item_key(paths[2]));
+		DD_EXPECT(t, s->session_change_count == 0);
+		DD_EXPECT(t, df_locate_view_can_run());
+		df_async_refuse_queue_for_tests(DF_QUEUE_WORK, true);
+		df_locate_view_run_and_next(false);
+		df_async_refuse_queue_for_tests(DF_QUEUE_WORK, false);
+		(void)df_async_drain(1024);
+		DD_EXPECT(t, s->file_handle_detach_count == 0 && df_locate_view_can_run());
+		DD_EXPECT(t, s->focus_key == df_item_key(paths[2]));
+		df_view_state_select_item(s, df_item_key(paths[0]), false, false, false);
+		df_view_state_update_selection(s);
+		DD_EXPECT(t, !df_locate_view_can_run());
+		df_view_state_select_item(s, df_item_key(paths[1]), true, false, false);
+		df_view_state_update_selection(s);
+		const df_location place = {.position = {10.0, 20.0}};
+		df_locate_view_update_location(&place);
+		DD_EXPECT(t, s->selected.items.count == 2 && df_locate_view_can_run());
+		df_locate_view_run_and_next(true);
+		DD_EXPECT(t, s->focus_key == df_item_key(paths[1]) && !df_locate_view_can_run());
+		df_async_refuse_ui_for_tests(true);
+		(void)df_async_drain(1024);
+		df_async_refuse_ui_for_tests(false);
+		(void)df_command_status_drain_pending();
+		(void)df_async_drain(1024);
+		DD_EXPECT(t, s->focus_key == df_item_key(paths[2]));
+		DD_EXPECT(t, df_gps_equal(df_extract_properties(paths[1], DF_TEST_META_ALL).coordinate, place.position));
+		DD_EXPECT(t, df_gps_equal(df_extract_properties(paths[0], DF_TEST_META_ALL).coordinate,
+		                          df_expected_test_jpg().coordinate));
+		DD_EXPECT(t, s->session_change_count == 1 && s->session_changes[0].paths.count == 1);
+		DD_EXPECT(t, s->file_handle_detach_count == 0);
+		df_view_locate_ops.deactivate(s);
+	}
+	df_locate_view_reset();
+	df_setting()->locate_only_without_location = saved;
+	df_test_fixture_destroy(fx);
 }
 
 // A place search answers on the location queue. One still in flight when the user panned the map
@@ -6538,7 +6720,7 @@ static void should_count_a_selection_collage_as_loading_until_it_reaches_the_win
 	}
 	if (df_expect_size_eq(t, 3, df_item_set_count(&picked), "test folder has three pictures", __FILE__, __LINE__))
 	{
-		df_view_state_select_items(&fx->state, &picked, false);
+		df_view_state_select_items(&fx->state, &picked, DF_SELECT_REPLACE);
 		df_view_state_update_selection(&fx->state);
 		for (int pass = 0; pass < 32 && df_loading_media_read() != 0; ++pass)
 		{
@@ -7820,6 +8002,18 @@ static void should_close_photo_edit_only_after_a_confirmed_copy(dd_test* t)
 			sys_file_info info;
 			(void)DD_EXPECT(t, sys_path_info(out, &info, NULL) != DD_OK);
 
+			// A file arriving after the picker must not be replaced by the copy.
+			df_edit_view_save_and_close();
+			dlg_key(dw.w, UI_KEY_ENTER);
+			post_edit_save_choice(t, out);
+			const dd_string other = df_cs("someone else's file");
+			(void)DD_EXPECT(t, df_test_write_file(out, dd_string_bytes(other)));
+			(void)df_async_drain(1024);
+			(void)DD_EXPECT(t, vs->view_mode == DF_VIEW_TYPE_EDIT && df_edit_view_has_changes());
+			(void)DD_EXPECT(t, sys_path_info(out, &info, NULL) == DD_OK && info.size == other.len);
+			dlg_key(dw.w, UI_KEY_ENTER);
+			(void)DD_EXPECT_OK(t, sys_path_delete(out, NULL));
+
 			df_edit_view_save_and_close();
 			dlg_key(dw.w, UI_KEY_ENTER);
 			post_edit_save_choice(t, out);
@@ -7929,7 +8123,7 @@ static bool dialog_test_begin(dd_test* t, dialog_test* dt, const char* name)
 	}
 	df_view_state_select_by_name(s, df_cs("photo.jpg"), false);
 	df_view_state_update_selection(s);
-	if (!DD_EXPECT_EQ_U64(t, 1, df_item_set_count(&s->selected)) || !dlg_window_open(t, &dt->dw))
+	if (!DD_EXPECT_EQ_U64(t, 1, df_item_set_count(&s->selected)) || !dlg_window_open_with_tables(t, &dt->dw, df_ui_app()))
 	{
 		df_test_fixture_destroy(dt->fx);
 		return false;
@@ -8149,7 +8343,7 @@ static void record_dialog_answer(void* ctx, uint32_t button)
 }
 
 static void click_drawn_dialog_close(dd_test* t, dlg_test_window* dw, dd_string title, bool resizable,
-                                     bool focused_edit)
+                                     bool focused_edit, bool right)
 {
 	const ui_view* const view = df_dialog_current();
 	if (!DD_EXPECT(t, view != NULL))
@@ -8195,7 +8389,8 @@ static void click_drawn_dialog_close(dd_test* t, dlg_test_window* dw, dd_string 
 		{
 			const int32_t x = close->x - dialog->x;
 			const int32_t y = close->y - dialog->y;
-			DD_EXPECT(t, x >= 10 && x <= 24 && y >= 10 && y <= 24 && (close->actions & UI_CAN_PRESS) != 0);
+			const int32_t inset = right ? dialog->width - x - close->width : x;
+			DD_EXPECT(t, inset >= 10 && inset <= 24 && y >= 10 && y <= 24 && (close->actions & UI_CAN_PRESS) != 0);
 			ui_input click = {.kind = UI_IN_POINTER_DOWN,
 			                  .via = UI_VIA_POINTER,
 			                  .surface = view->surface,
@@ -8209,6 +8404,25 @@ static void click_drawn_dialog_close(dd_test* t, dlg_test_window* dw, dd_string 
 		dd_block_free(&snap->block, t->alloc);
 	}
 	DD_EXPECT(t, !df_dialog_is_open());
+}
+
+// The chooser's caption dismisses the selection without triggering the default action.
+static void should_close_choosers_at_top_right(dd_test* t)
+{
+	dialog_test dt;
+	if (!dialog_test_begin(t, &dt, "chooser-caption"))
+	{
+		return;
+	}
+	df_view_state* s = &dt.fx->state;
+	df_copy_move_invoke(s, false);
+	click_drawn_dialog_close(t, &dt.dw, df_tt(DF_T_CHOOSER_COPY_TO), false, true, true);
+	df_copy_move_invoke(s, true);
+	click_drawn_dialog_close(t, &dt.dw, df_tt(DF_T_CHOOSER_MOVE_TO), false, true, true);
+	df_open_with_invoke(s);
+	click_drawn_dialog_close(t, &dt.dw, df_tt(DF_T_COMMAND_OPEN_WITH), false, true, true);
+	DD_EXPECT(t, !df_selection_transfer_pending() && fake_apps.invokes == 0);
+	dialog_test_end(t, &dt);
 }
 
 // Manual-test follow-up: Close is a real popup action, not the owner's Close or a synthetic Escape.
@@ -8229,30 +8443,52 @@ static void should_dismiss_drawn_dialogs_from_an_inset_close(dd_test* t)
 	dialog_answers answer = {0};
 	DD_EXPECT_OK(t, df_dialog_show(&form, record_dialog_answer, &answer));
 	dlg_type(dw.w, " edited");
-	click_drawn_dialog_close(t, &dw, title, false, true);
+	click_drawn_dialog_close(t, &dw, title, false, true, false);
 	DD_EXPECT(t, answer.calls == 1 && answer.button == DF_DIALOG_CANCEL);
 	DD_EXPECT_STR(t, "original", df_cs(tags));
 
+	/* A prompt must accept typing without a click, even with explanatory text before the form. */
+	const ui_form_field field = {.type = UI_TYPE_CHARS, .text = DD_STR("Name"), .size = sizeof tags};
+	const df_dialog_spec prompt = {.title = title,
+	                               .text = DD_STR("Enter a name."),
+	                               .form_fields = &field,
+	                               .form_field_count = 1,
+	                               .form_struct = tags,
+	                               .buttons = {DF_DIALOG_OK, DF_DIALOG_CANCEL}};
+	DD_EXPECT_OK(t, df_dialog_show(&prompt, NULL, NULL));
+	dlg_type(dw.w, "replacement");
+	DD_EXPECT_STR(t, "replacement", df_cs(tags));
+	click_drawn_dialog_close(t, &dw, title, false, true, false);
+
 	answer = (dialog_answers){0};
 	DD_EXPECT_OK(t, df_dialog_message(0, title, df_cs("Done."), record_dialog_answer, &answer));
-	click_drawn_dialog_close(t, &dw, title, false, false);
+	click_drawn_dialog_close(t, &dw, title, false, false, false);
 	DD_EXPECT(t, answer.calls == 1 && answer.button == DF_DIALOG_OK);
 
 	answer = (dialog_answers){0};
 	DD_EXPECT_OK(t, df_dialog_confirm(0, title, df_cs("Continue?"), df_string_empty(), record_dialog_answer, &answer));
+	const ui_view* const confirm = df_dialog_current();
+	if (DD_EXPECT(t, confirm != NULL))
+	{
+		const uint32_t primary = confirm->focus;
+		dlg_key(dw.w, UI_KEY_TAB);
+		DD_EXPECT(t, confirm->focus != primary);
+		dlg_key(dw.w, UI_KEY_TAB);
+		DD_EXPECT(t, confirm->focus == primary);
+	}
 	dlg_key(dw.w, UI_KEY_ENTER);
 	DD_EXPECT(t, !df_dialog_is_open() && answer.calls == 1 && answer.button == DF_DIALOG_OK);
 
 	answer = (dialog_answers){0};
 	DD_EXPECT_OK(t, df_dialog_status_show(0, title, true, record_dialog_answer, &answer));
-	click_drawn_dialog_close(t, &dw, title, false, false);
+	click_drawn_dialog_close(t, &dw, title, false, false, false);
 	DD_EXPECT(t, answer.calls == 0);
 	DD_EXPECT_OK(t, df_dialog_status_show(0, title, true, record_dialog_answer, &answer));
 	dlg_key(dw.w, UI_KEY_ESCAPE);
 	DD_EXPECT(t, !df_dialog_is_open() && answer.calls == 1 && answer.button == DF_DIALOG_CANCEL);
 
 	df_show_keyboard_reference();
-	click_drawn_dialog_close(t, &dw, df_tt(DF_T_KEYBOARD_REF_TITLE), true, false);
+	click_drawn_dialog_close(t, &dw, df_tt(DF_T_KEYBOARD_REF_TITLE), true, false, false);
 	dlg_window_close(t, &dw);
 }
 
@@ -8608,8 +8844,12 @@ static void should_open_favorite_tags_in_a_wrapping_editor_with_a_blinking_caret
 
 	DD_EXPECT(t, df_commands_run(DF_CMD_FAVORITE_TAGS, 0));
 	dlg_type(dw.w, "cancelled");
+	/* A modal command refresh disables the sidebar pencil. Dismissal must refresh it without saving. */
+	df_view_test_clear_invalidated();
 	dlg_key(dw.w, UI_KEY_ESCAPE);
 	DD_EXPECT(t, !df_dialog_is_open());
+	DD_EXPECT(t, df_view_test_was_invalidated(DF_VIEW_INVALID_COMMAND_STATE));
+	DD_EXPECT(t, !df_view_test_was_invalidated(DF_VIEW_INVALID_OPTIONS_SAVE));
 	DD_EXPECT_STR(t, expected, df_cs(settings->favorite_tags));
 	dlg_window_close(t, &dw);
 	df_settings_set_test_instance(NULL);
@@ -9109,6 +9349,7 @@ static const dd_test_case view_2_cases[] = {
 	{"Should show commands in the Items context menu", should_show_commands_in_the_items_context_menu},
 	{"Should show a file icon until Details can paint its thumbnail",
      should_show_a_file_icon_until_details_can_paint_its_thumbnail},
+	{"Should color gallery names by kind", should_color_gallery_names_by_kind},
 	{"Should sort and resize each Details group independently",
      should_sort_and_resize_each_details_group_independently},
 	{"Should show the current date group and thumbnail on the minimap",
@@ -9138,6 +9379,10 @@ static const dd_test_case view_2_cases[] = {
 	{"Should keep the processing row clear of the view chrome",
      should_keep_the_processing_row_clear_of_the_view_chrome},
 	{"Should cancel the run a new one replaces", should_cancel_the_run_a_new_one_replaces},
+	{"Should keep placement on the crosshair after capture loss",
+     should_keep_placement_on_the_crosshair_after_capture_loss},
+	{"Should place only offered photos and step after success",
+     should_place_only_offered_photos_and_step_after_success},
 	{"Should not let a late place search override the map", should_not_let_a_late_place_search_override_the_map},
 	{"Should end a nearby search a queue refused", should_end_a_nearby_search_a_queue_refused},
 	{"Should leave a running sync alone on refresh", should_leave_a_running_sync_alone_on_refresh},
@@ -9162,6 +9407,7 @@ static const dd_test_case view_2_cases[] = {
 	{"Should answer Escape as a dialog's Cancel", should_answer_escape_as_a_dialog_s_cancel},
 	{"Should close Photo Edit only after a confirmed copy", should_close_photo_edit_only_after_a_confirmed_copy},
 	{"Should dismiss drawn dialogs from an inset Close", should_dismiss_drawn_dialogs_from_an_inset_close},
+	{"Should close choosers at top right", should_close_choosers_at_top_right},
 	{"Should title the keyboard reference columns and show static category icons",
      should_title_the_keyboard_reference_columns_and_show_static_category_icons},
 	{"Should not close the view behind a dialog", should_not_close_the_view_behind_a_dialog},

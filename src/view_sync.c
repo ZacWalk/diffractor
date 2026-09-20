@@ -39,6 +39,7 @@ enum
 	ID_SYNC_DELETE_LOCAL,
 	ID_SYNC_DELETE_REMOTE,
 	ID_SYNC_TABLE,
+	ID_SYNC_ICON,
 	DF_SYNC_BROWSE_LOCAL_TOKEN = 0x53594E31,
 	DF_SYNC_BROWSE_REMOTE_TOKEN = 0x53594E32
 };
@@ -47,6 +48,9 @@ typedef struct df_sync_view_block
 {
 	ui_view view;
 	ui_split_state split;
+	ui_box_state header;
+	ui_canvas_state info_icon;
+	ui_label_state info_title;
 	ui_scroll_state scroll;
 	ui_label_state info_text;
 	char info_buf[DF_MESSAGE_CAP];
@@ -76,14 +80,38 @@ static const ui_def sync_view_def[] = {
      .id = ID_SYNC_SPLIT,
      .state = offsetof(df_sync_view_block, split),
      .style = UI_SPLIT_ROW,
-     .flags = UI_SPLIT_RATIO},
-	{.kind = UI_TABLE, .id = ID_SYNC_TABLE, .grow = 1, .state = offsetof(df_sync_view_block, table)},
+     .flags = UI_SPLIT_RATIO,
+     .min = 260.0},
+	{.kind = UI_TABLE,
+     .id = ID_SYNC_TABLE,
+     .grow = 1,
+     .flags = UI_SCROLL_SPLIT_RAIL,
+     .state = offsetof(df_sync_view_block, table)},
 	{.kind = UI_SCROLL,
      .children = 1,
      .id = ID_SYNC_SCROLL,
      .state = offsetof(df_sync_view_block, scroll),
      .style = UI_SCROLL_VERTICAL},
 	{.kind = UI_COLUMN, .children = 13, .pad = 8, .gap = 6},
+	{.kind = UI_COLUMN,
+     .children = 2,
+     .pad = 8,
+     .gap = 4,
+     .flags = UI_PANEL,
+     .state = offsetof(df_sync_view_block, header)},
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
+     .id = ID_SYNC_ICON,
+     .width = 36,
+     .height = 36,
+     .icon = DF_ICON_SYNC,
+     .state = offsetof(df_sync_view_block, info_icon)},
+	{.kind = UI_LABEL,
+     .grow = 1,
+     .style = UI_TEXT_HEADING,
+     .flags = UI_WRAP,
+     .label = DF_T_COMMAND_SYNC,
+     .state = offsetof(df_sync_view_block, info_title)},
 	{.kind = UI_LABEL,
      .id = ID_SYNC_INFO_TEXT,
      .state = offsetof(df_sync_view_block, info_text),
@@ -157,6 +185,7 @@ typedef struct df_sync_state
 	bool select_other_folder;
 	char title[DF_LINE_CAP];
 	df_sync_analysis_result analysis;
+	uint32_t replacements;
 	bool analysis_valid;
 	uint64_t run_generation;
 	df_view_bars bars;
@@ -180,6 +209,14 @@ static void sync_bind_columns(void)
 
 static void sync_invalidate_analysis(df_view_state* s)
 {
+	if (state.list.processing_active)
+	{
+		if (state.list.processing_generation == state.run_generation)
+		{
+			return;
+		}
+		df_view_list_abandon_processing(&state.list);
+	}
 	df_sync_analysis_result_free(&state.analysis);
 	df_sync_analysis_result_init(&state.analysis);
 	state.analysis_valid = false;
@@ -188,6 +225,23 @@ static void sync_invalidate_analysis(df_view_state* s)
 	df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_LAYOUT | DF_VIEW_INVALID_CONTROLLER | DF_VIEW_INVALID_STATUS |
 	                         DF_VIEW_INVALID_COMMAND_STATE);
 	(void)s;
+}
+
+static void sync_delete_controls(void)
+{
+	df_settings* cfg = df_setting();
+	if (cfg->sync.sync_local_remote)
+	{
+		cfg->sync.sync_delete_local = false;
+	}
+	if (cfg->sync.sync_remote_local)
+	{
+		cfg->sync.sync_delete_remote = false;
+	}
+	state.block.delete_local.value = cfg->sync.sync_delete_local ? UI_CHECK_ON : UI_CHECK_OFF;
+	state.block.delete_remote.value = cfg->sync.sync_delete_remote ? UI_CHECK_ON : UI_CHECK_OFF;
+	ui_enable(&state.block.view, ID_SYNC_DELETE_LOCAL, !cfg->sync.sync_local_remote);
+	ui_enable(&state.block.view, ID_SYNC_DELETE_REMOTE, !cfg->sync.sync_remote_local);
 }
 
 static void sync_controls_from_settings(void)
@@ -201,14 +255,16 @@ static void sync_controls_from_settings(void)
 	                   df_cs(cfg->sync.remote_path));
 	state.block.local_remote.value = cfg->sync.sync_local_remote ? UI_CHECK_ON : UI_CHECK_OFF;
 	state.block.remote_local.value = cfg->sync.sync_remote_local ? UI_CHECK_ON : UI_CHECK_OFF;
-	state.block.delete_local.value = cfg->sync.sync_delete_local ? UI_CHECK_ON : UI_CHECK_OFF;
-	state.block.delete_remote.value = cfg->sync.sync_delete_remote ? UI_CHECK_ON : UI_CHECK_OFF;
+	sync_delete_controls();
 
 	dd_string s1 = df_tt(DF_T_SYNC_INFO_1);
 	dd_string ex = df_tt(DF_T_FOR_EXAMPLE);
 	dd_string s2 = df_tt(DF_T_SYNC_INFO_2);
 	snprintf(state.block.info_buf, sizeof state.block.info_buf, "%.*s %.*s %.*s", (int)s1.len, (const char*)s1.p,
 	         (int)ex.len, (const char*)ex.p, (int)s2.len, (const char*)s2.p);
+	(void)df_text_append(dd_slice_of(state.block.info_buf, sizeof state.block.info_buf), df_cs(" "));
+	(void)df_text_append(dd_slice_of(state.block.info_buf, sizeof state.block.info_buf),
+	                     df_tt(DF_T_REVIEW_ALL_ACTIONS));
 }
 
 bool df_sync_can_analyze(const df_view_state* s)
@@ -223,7 +279,7 @@ bool df_sync_can_analyze(const df_view_state* s)
 
 bool df_sync_can_run(void)
 {
-	return state.analysis_valid && df_count_sync_actions(&state.analysis) > 0;
+	return !state.list.processing_active && state.analysis_valid && df_count_sync_actions(&state.analysis) > 0;
 }
 
 void df_sync_update_rows(df_view_state* s, const df_sync_analysis_result* analysis_result)
@@ -236,6 +292,8 @@ void df_sync_update_rows(df_view_state* s, const df_sync_analysis_result* analys
 	df_array_init(&rows, sizeof(df_list_row));
 
 	uint32_t ignore = 0;
+	uint32_t conflicts = 0;
+	bool complete = true;
 	uint32_t copy_local = 0;
 	uint32_t copy_remote = 0;
 	uint32_t replace_count = 0;
@@ -252,6 +310,7 @@ void df_sync_update_rows(df_view_state* s, const df_sync_analysis_result* analys
 			df_list_row* row = (df_list_row*)df_array_push(&rows);
 			if (row == NULL)
 			{
+				complete = false;
 				break;
 			}
 			memset(row, 0, sizeof *row);
@@ -259,6 +318,15 @@ void df_sync_update_rows(df_view_state* s, const df_sync_analysis_result* analys
 
 			switch (item->action)
 			{
+			case DF_SYNC_CONFLICT:
+				row->text_color[0] = orange_color;
+				(void)df_text_copy(dd_slice_of(row->col[0], sizeof row->col[0]), df_tt(DF_T_SYNC_CONFLICT));
+				(void)df_text_copy(dd_slice_of(row->col[1], sizeof row->col[1]), item->local_path);
+				(void)df_text_copy(dd_slice_of(row->col[3], sizeof row->col[3]), item->remote_path);
+				row->sort_keys[0] = 0;
+				row->has_sort_key[0] = true;
+				++conflicts;
+				break;
 			case DF_SYNC_NONE:
 				row->text_color[0] = gray_color;
 				row->text_color[1] = gray_color;
@@ -343,7 +411,7 @@ void df_sync_update_rows(df_view_state* s, const df_sync_analysis_result* analys
 				break;
 			}
 
-			if (item->action != DF_SYNC_NONE)
+			if (item->action != DF_SYNC_NONE && item->action != DF_SYNC_CONFLICT)
 			{
 				row->work_index = work_index++;
 			}
@@ -351,7 +419,8 @@ void df_sync_update_rows(df_view_state* s, const df_sync_analysis_result* analys
 	}
 
 	sync_bind_columns();
-	(void)df_view_list_review_rows(&state.list, (df_list_row_view){(const df_list_row*)rows.p, rows.count});
+	const dd_status review = df_view_list_review_rows(&state.list,
+	                                                  (df_list_row_view){(const df_list_row*)rows.p, rows.count});
 	df_array_free(&rows);
 
 	if (&state.analysis != analysis_result)
@@ -359,7 +428,14 @@ void df_sync_update_rows(df_view_state* s, const df_sync_analysis_result* analys
 		df_sync_analysis_result_free(&state.analysis);
 		state.analysis = *analysis_result;
 	}
-	state.analysis_valid = true;
+	state.replacements = replace_count;
+	state.analysis_valid = complete && review == DD_OK && state.analysis.valid;
+	if (!state.analysis_valid)
+	{
+		sync_invalidate_analysis(s);
+		(void)df_text_copy(dd_slice_of(state.list.status, sizeof state.list.status), dd_status_name(DD_NO_MEMORY));
+		return;
+	}
 
 	dd_string cl = df_tt(DF_T_SYNC_COPY_LOCAL_ACTION);
 	dd_string cr = df_tt(DF_T_SYNC_COPY_REMOTE_ACTION);
@@ -373,6 +449,13 @@ void df_sync_update_rows(df_view_state* s, const df_sync_analysis_result* analys
 	         (int)dl.len, (const char*)dl.p, delete_remote_count, (int)dr.len, (const char*)dr.p, ignore, (int)ig.len,
 	         (const char*)ig.p);
 
+	if (conflicts > 0)
+	{
+		char count[32];
+		snprintf(count, sizeof count, "   %" PRIu32 " ", conflicts);
+		(void)df_text_append(dd_slice_of(state.list.status, sizeof state.list.status), df_cs(count));
+		(void)df_text_append(dd_slice_of(state.list.status, sizeof state.list.status), df_tt(DF_T_SYNC_CONFLICT));
+	}
 	if (replace_count > 0)
 	{
 		char sum_buf[256];
@@ -537,7 +620,7 @@ static void sync_execute_run(df_view_state* s)
 	}
 }
 
-static void sync_confirm_delete_cb(void* ctx, uint32_t button)
+static void sync_confirm_run_cb(void* ctx, uint32_t button)
 {
 	df_view_state* s = (df_view_state*)ctx;
 	if (button == DF_DIALOG_OK && df_sync_can_run())
@@ -556,7 +639,8 @@ void df_sync_run(df_view_state* s)
 	uint32_t delete_local_count = df_count_sync_actions_of(&state.analysis, DF_SYNC_DELETE_LOCAL);
 	uint32_t delete_remote_count = df_count_sync_actions_of(&state.analysis, DF_SYNC_DELETE_REMOTE);
 
-	if (delete_local_count > 0 || delete_remote_count > 0)
+	const bool deleting = delete_local_count > 0 || delete_remote_count > 0;
+	if (deleting || state.replacements > 0)
 	{
 		df_text_id warn_id = df_wastebasket_text(DF_T_SYNC_DELETE_WARNING, DF_T_SYNC_DELETE_WARNING_TRASH);
 		dd_string warn = df_tt(warn_id);
@@ -565,9 +649,26 @@ void df_sync_run(df_view_state* s)
 		dd_string count_text = df_format(df_tt(DF_T_SYNC_DELETE_COUNT_FMT), (df_fmt_args){args, 2},
 		                                 dd_slice_of(count_buf, sizeof count_buf));
 
-		char body[DF_MESSAGE_CAP];
-		snprintf(body, sizeof body, "%.*s\n\n%.*s", (int)warn.len, (const char*)warn.p, (int)count_text.len,
-		         (const char*)count_text.p);
+		char body[DF_MESSAGE_CAP] = {0};
+		const dd_slice_u8 text = dd_slice_of(body, sizeof body);
+		if (deleting)
+		{
+			(void)df_text_copy(text, count_text);
+			(void)df_text_append(text, df_cs("\n"));
+			(void)df_text_append(text, warn);
+		}
+		if (state.replacements > 0)
+		{
+			if (deleting)
+			{
+				(void)df_text_append(text, df_cs("\n\n"));
+			}
+			(void)df_text_append(text, df_format_collision_summary(DF_COLLISION_REPLACE, (int32_t)state.replacements,
+			                                                       dd_slice_of(count_buf, sizeof count_buf)));
+			(void)df_text_append(text, df_cs("\n"));
+			(void)df_text_append(text, df_tt(df_wastebasket_text(DF_T_IMPORT_REPLACE_WARNING,
+			                                                     DF_T_IMPORT_REPLACE_WARNING_TRASH)));
+		}
 
 		df_dialog_spec spec = {
 			.title = df_tt(DF_T_COMMAND_SYNC),
@@ -575,9 +676,9 @@ void df_sync_run(df_view_state* s)
 			.text = df_cs(body),
 			.buttons = {DF_DIALOG_OK, DF_DIALOG_CANCEL, 0, 0},
 			.button_text = {df_tt(DF_T_BUTTON_SYNC), {NULL, 0}, {NULL, 0}, {NULL, 0}},
-			.default_button = DF_DIALOG_OK,
+			.default_button = DF_DIALOG_CANCEL,
 		};
-		(void)df_dialog_show(&spec, sync_confirm_delete_cb, s);
+		(void)df_dialog_show(&spec, sync_confirm_run_cb, s);
 		return;
 	}
 
@@ -716,7 +817,7 @@ void df_sync_analyze(df_view_state* s)
 	t->delete_local = cfg->sync.sync_delete_local;
 	t->delete_remote = cfg->sync.sync_delete_remote;
 
-	state.analysis_valid = false;
+	sync_invalidate_analysis(s);
 	df_view_list_begin_processing(&state.list, 0);
 	t->generation = state.list.processing_generation;
 	t->cancel = &state.list.processing_cancel;
@@ -733,6 +834,10 @@ void df_sync_analyze(df_view_state* s)
 
 static uint32_t sync_view_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
+	if (df_frame_task_event(view, e, DF_VIEW_TYPE_SYNC))
+	{
+		return UI_DONE;
+	}
 	df_view_state* s = (df_view_state*)app;
 	df_settings* cfg = df_setting();
 
@@ -758,12 +863,14 @@ static uint32_t sync_view_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 		if (e->id == ID_SYNC_LOCAL_REMOTE)
 		{
 			cfg->sync.sync_local_remote = e->in.value != 0;
+			sync_delete_controls();
 			sync_invalidate_analysis(s);
 			return UI_DONE;
 		}
 		if (e->id == ID_SYNC_REMOTE_LOCAL)
 		{
 			cfg->sync.sync_remote_local = e->in.value != 0;
+			sync_delete_controls();
 			sync_invalidate_analysis(s);
 			return UI_DONE;
 		}

@@ -838,14 +838,18 @@ dd_status df_view_state_populate_single_media_controls(df_view_state* self, cons
 	if (md != NULL)
 	{
 		const bool overlay_is_presentation = !compact || df_file_type_has_trait(ft, DF_FILE_TRAIT_MUSIC_METADATA);
-		if (!compact)
+		const size_t picture_first = out_rows->count;
+		st = add_dims_rows(md->width, md->height, ft, false, df_tt(DF_T_PIXELS_TITLE), out_rows);
+		if (st != DD_OK)
 		{
-			const size_t picture_first = out_rows->count;
-			st = add_dims_rows(md->width, md->height, ft, false, df_tt(DF_T_PIXELS_TITLE), out_rows);
-			if (st != DD_OK)
-			{
-				return st;
-			}
+			return st;
+		}
+		if (compact)
+		{
+			group_rows(out_rows, picture_first);
+		}
+		else
+		{
 			const dd_string vcodec = info->video_codec.len > 0 ? info->video_codec : md->video_codec;
 			const dd_string pfmt = info->pixel_format.len > 0 ? info->pixel_format : md->pixel_format;
 			char br_buf[DF_SHORT_TEXT_CAP];
@@ -1375,9 +1379,12 @@ dd_status df_view_state_populate_multi_selection_controls(df_view_state* self, c
 
 	dd_status st = DD_OK;
 	const df_icon group_icon = item_count > 0 ? DF_ICON_SET : DF_ICON_FOLDER;
-	if (!compact && df_item_set_count(selected) > 1)
+	if (compact && df_item_set_count(selected) != 0)
 	{
-		st = push_row(out_rows, group_icon, DF_CMD_NONE, df_cs(""), df_tt(DF_T_SELECTION_SUMMARY_TITLE), NULL, false);
+		char buf[DF_LINE_CAP];
+		const dd_string heading = df_format_plural(DF_P_ITEMS_SELECTED_FMT, (int64_t)df_item_set_count(selected), 0,
+		                                           dd_slice_of(buf, sizeof buf));
+		st = push_row(out_rows, group_icon, DF_CMD_NONE, df_cs(""), heading, NULL, false);
 		if (st != DD_OK)
 		{
 			return st;
@@ -1418,7 +1425,7 @@ dd_status df_view_state_populate_multi_selection_controls(df_view_state* self, c
 		{
 			title = df_format_plural(DF_P_TITLE_ITEM_COUNT_FMT, item_count, 0, dd_slice_of(buf, sizeof buf));
 		}
-		st = push_row(out_rows, DF_ICON_SET, DF_CMD_NONE, df_tt(DF_T_SELECTION_SUMMARY_TITLE), title, NULL, false);
+		st = push_row(out_rows, DF_ICON_SET, DF_CMD_NONE, df_tt(DF_T_GROUP_TITLE_ITEMS), title, NULL, false);
 		if (st != DD_OK)
 		{
 			return st;
@@ -2047,7 +2054,8 @@ static void visits_not_started(df_view_state* self, dd_string why)
 
 static void visits_ui(dd_view_u8 payload)
 {
-	df_visits_work* work = *(df_visits_work* const*)payload.p;
+	df_visits_work* work = NULL;
+	memcpy(&work, payload.p, sizeof work);
 	df_view_state* s = work->state;
 	if (s != NULL)
 	{
@@ -2065,7 +2073,8 @@ static void visits_ui(dd_view_u8 payload)
 
 static void visits_worker(dd_view_u8 payload)
 {
-	df_visits_work* work = *(df_visits_work* const*)payload.p;
+	df_visits_work* work = NULL;
+	memcpy(&work, payload.p, sizeof work);
 	if (!df_cancelled(&work->cancel, work->req.cancel_gen))
 	{
 		work->timeline = df_compute_visits(&work->req, work->locations);
@@ -2792,6 +2801,18 @@ static void start_open_query(df_view_state* self)
 
 static bool open_validated(df_view_state* self, const df_search* new_search, dd_view_string selection)
 {
+	/* Parent can pass a selection from parent_search, which is replaced below. */
+	df_array publish_selection;
+	df_array_init(&publish_selection, sizeof(dd_string));
+	for (size_t i = 0; i < selection.len; ++i)
+	{
+		dd_string* slot = (dd_string*)df_array_push(&publish_selection);
+		if (slot != NULL)
+		{
+			*slot = df_intern(selection.p[i]);
+		}
+	}
+
 	/* A newer open supersedes any query still under way: its answer no longer matches the token. */
 	(void)df_cancel_begin(&self->open_cancel);
 	const bool path_changed = !df_search_eq(new_search, &self->search);
@@ -2844,16 +2865,6 @@ static bool open_validated(df_view_state* self, const df_search* new_search, dd_
 		self->has_pending_history_move = false;
 	}
 
-	df_array publish_selection;
-	df_array_init(&publish_selection, sizeof(dd_string));
-	for (size_t i = 0; i < selection.len; ++i)
-	{
-		dd_string* slot = (dd_string*)df_array_push(&publish_selection);
-		if (slot != NULL)
-		{
-			*slot = df_intern(selection.p[i]);
-		}
-	}
 	bool publish_path_changed = path_changed;
 
 	if (self->has_unpublished_open && df_search_eq(&self->unpublished_open.search, new_search))
@@ -2946,9 +2957,8 @@ static bool open_search_impl(df_view_state* self, const df_search* new_search, d
 	work->resolved = *new_search;
 	while (df_view_state_resolve_area_search(self, &work->resolved))
 	{
-		new_search = &work->resolved;
 	}
-	const bool opened = open_resolved_search(self, new_search, selection, external_file, &work->current);
+	const bool opened = open_resolved_search(self, &work->resolved, selection, external_file, &work->current);
 	dd_free(alloc, work, sizeof *work);
 	return opened;
 }
@@ -2983,7 +2993,11 @@ void df_view_state_open_item(df_view_state* self, uint64_t item_key)
 	}
 	else if (df_file_type_is_media(item->ft))
 	{
-		df_view_state_set_view_mode(self, DF_VIEW_TYPE_MEDIA);
+		(void)df_view_state_update_selection(self);
+		if (!self->is_full_screen)
+		{
+			df_frame_toggle_full_screen();
+		}
 	}
 	else
 	{
@@ -3080,82 +3094,9 @@ df_item* df_view_state_end_item(const df_view_state* self, bool forward)
 	return df_listing_at_order(&self->listing, forward ? self->listing.order.count - 1 : 0);
 }
 
-df_item* df_view_state_next_item(const df_view_state* self, bool forward, bool extend)
+df_item* df_view_state_next_item(const df_view_state* self, bool forward)
 {
-	if (self == NULL || self->listing.order.count == 0)
-	{
-		return NULL;
-	}
-	const size_t n = self->listing.order.count;
-	bool found = false;
-
-	if (forward)
-	{
-		for (size_t i = 0; i < n; ++i)
-		{
-			df_item* p = df_listing_at_order(&self->listing, i);
-			if (p == NULL)
-			{
-				continue;
-			}
-			if (found && (!extend || (p->ui_state & UI_ITEM_SELECTED) == 0))
-			{
-				return p;
-			}
-			if (p->key == self->focus_key)
-			{
-				found = true;
-			}
-		}
-	}
-	else
-	{
-		for (size_t i = n; i > 0; --i)
-		{
-			df_item* p = df_listing_at_order(&self->listing, i - 1);
-			if (p == NULL)
-			{
-				continue;
-			}
-			if (found && (!extend || (p->ui_state & UI_ITEM_SELECTED) == 0))
-			{
-				return p;
-			}
-			if (p->key == self->focus_key)
-			{
-				found = true;
-			}
-		}
-	}
-
-	if (found && df_setting()->stop_at_ends)
-	{
-		return NULL;
-	}
-
-	if (forward)
-	{
-		for (size_t i = 0; i < n; ++i)
-		{
-			df_item* p = df_listing_at_order(&self->listing, i);
-			if (p != NULL && (!extend || (p->ui_state & UI_ITEM_SELECTED) == 0))
-			{
-				return p;
-			}
-		}
-	}
-	else
-	{
-		for (size_t i = n; i > 0; --i)
-		{
-			df_item* p = df_listing_at_order(&self->listing, i - 1);
-			if (p != NULL && (!extend || (p->ui_state & UI_ITEM_SELECTED) == 0))
-			{
-				return p;
-			}
-		}
-	}
-	return NULL;
+	return df_view_state_next_item_where(self, forward, !df_setting()->stop_at_ends, NULL, NULL);
 }
 
 typedef struct df_episode_key
@@ -3247,7 +3188,7 @@ df_item* df_view_state_next_media_item(const df_view_state* self, bool forward, 
 df_item* df_view_state_next_item_where(const df_view_state* self, bool forward, bool wrap,
                                        bool (*eligible)(void* ctx, const df_item* item), void* ctx)
 {
-	if (self == NULL || eligible == NULL || self->listing.order.count == 0)
+	if (self == NULL || self->listing.order.count == 0)
 	{
 		return NULL;
 	}
@@ -3275,7 +3216,7 @@ df_item* df_view_state_next_item_where(const df_view_state* self, bool forward, 
 			pos = forward ? 0 : (ptrdiff_t)(n - 1);
 		}
 		df_item* it = df_listing_at_order(&self->listing, (size_t)pos);
-		if (it != NULL && eligible(ctx, it))
+		if (it != NULL && (eligible == NULL || eligible(ctx, it)))
 		{
 			return it;
 		}
@@ -3446,6 +3387,7 @@ typedef struct df_archive_list_msg
 	df_display_state* display; /* retained */
 	dd_string path;            /* interned */
 	df_array items;            /* df_archive_item */
+	dd_status status;
 } df_archive_list_msg;
 
 /* The listing's end, delivered or dropped: it lets go of the loading hold its post took, too. */
@@ -3464,6 +3406,8 @@ static void archive_list_ui(void* block)
 	df_display_state* d = msg->display;
 	df_array_free(&d->archive_items);
 	d->archive_items = msg->items;
+	d->archive_loaded = true;
+	d->preview_status = msg->status;
 	df_array_init(&msg->items, sizeof(df_archive_item)); /* moved out: the release skips it */
 	df_frame_invalidate_view(DF_VIEW_INVALID_MEDIA_ELEMENTS | DF_VIEW_INVALID_VIEW_LAYOUT);
 	archive_list_msg_release(msg);
@@ -3473,7 +3417,7 @@ static void archive_list_worker(void* block)
 {
 	df_archive_list_msg* msg = (df_archive_list_msg*)block;
 	df_array_init(&msg->items, sizeof(df_archive_item));
-	(void)df_files_list_archive(msg->path, &msg->items);
+	msg->status = df_files_list_archive(msg->path, &msg->items);
 	/* Refused, the listing is released: the UI cannot take it. */
 	(void)df_ui_post_owned(archive_list_ui, msg, archive_list_msg_release);
 }
@@ -4258,6 +4202,7 @@ void df_view_state_toggle_rating(df_view_state* self, const df_results* results,
 
 typedef struct df_batch_modify_msg
 {
+	df_ui_parcel parcel;
 	df_view_state* state;
 	df_results results; /* the batch's own copy: its hold retained until the UI hand-back */
 	df_item_set items;
@@ -4279,9 +4224,9 @@ static void batch_modify_msg_release(void* block)
 	df_alloc()->free(df_alloc()->ctx, msg, sizeof(df_batch_modify_msg));
 }
 
-static void batch_modify_ui(void* block)
+static void batch_modify_ui(df_ui_parcel* parcel)
 {
-	df_batch_modify_msg* msg = (df_batch_modify_msg*)block;
+	df_batch_modify_msg* msg = (df_batch_modify_msg*)parcel;
 	df_view_state* s = msg->state;
 
 	if (msg->written.count > 0)
@@ -4356,11 +4301,18 @@ static void batch_modify_worker(void* block)
 			sink.start_item(sink.ctx, name);
 		}
 
-		if (msg->spec.still_as_reviewed != NULL && !msg->spec.still_as_reviewed(msg->spec.ctx, &ff, path, xmp_name))
+		const df_item_status review = msg->spec.check_review != NULL
+		                                  ? msg->spec.check_review(msg->spec.ctx, &ff, path, xmp_name)
+		                                  : DF_ITEM_SUCCESS;
+		if (review != DF_ITEM_SUCCESS)
 		{
 			if (sink.end_item != NULL)
 			{
-				sink.end_item(sink.ctx, name, DF_ITEM_IGNORE);
+				sink.end_item(sink.ctx, name, review);
+			}
+			if (review != DF_ITEM_IGNORE)
+			{
+				break;
 			}
 			dd_string* slot = (dd_string*)df_array_push(&msg->skipped);
 			if (slot != NULL)
@@ -4375,9 +4327,15 @@ static void batch_modify_worker(void* block)
 		if (msg->spec.make_edits == NULL || !msg->spec.make_edits(msg->spec.ctx, path, edits))
 		{
 			df_item_edits_free(edits);
+			/* A reviewed item has a planned edit. Failure to prepare it is not a no-op. */
+			const bool reviewed = msg->spec.check_review != NULL;
 			if (sink.end_item != NULL)
 			{
-				sink.end_item(sink.ctx, name, DF_ITEM_SUCCESS);
+				sink.end_item(sink.ctx, name, reviewed ? DF_ITEM_FAIL : DF_ITEM_SUCCESS);
+			}
+			if (reviewed)
+			{
+				break;
 			}
 			dd_string* slot = (dd_string*)df_array_push(&msg->skipped);
 			if (slot != NULL)
@@ -4411,11 +4369,7 @@ static void batch_modify_worker(void* block)
 		{
 			(void)df_text_copy(dd_slice_of((uint8_t*)msg->err_message, sizeof msg->err_message),
 			                   df_cs(res.op.error_message));
-			dd_string* slot = (dd_string*)df_array_push(&msg->skipped);
-			if (slot != NULL)
-			{
-				*slot = path;
-			}
+			/* A failed write, unlike a confirmed change since review, remains eligible for retry. */
 			break;
 		}
 	}
@@ -4435,8 +4389,8 @@ static void batch_modify_worker(void* block)
 		}
 	}
 
-	/* Refused, the UI is gone: spec.finished touches UI state, so its ctx is left to the process's end. */
-	(void)df_ui_post_owned(batch_modify_ui, msg, batch_modify_msg_release);
+	/* The UI must finish the edit and release any detached file handles even if the mailbox is full. */
+	df_ui_post_parcel(&msg->parcel, batch_modify_ui);
 }
 
 /* Reports a batch that never started. results first: spec.finished may let go of what owns results' sink. */
@@ -4485,7 +4439,7 @@ void df_view_state_modify_items_batch(df_view_state* self, const df_results* res
 	df_batch_modify_msg* msg = (df_batch_modify_msg*)df_alloc()->alloc(df_alloc()->ctx, sizeof(df_batch_modify_msg));
 	if (msg == NULL)
 	{
-		batch_modify_refused(results, spec, df_string_empty());
+		batch_modify_refused(results, spec, dd_status_name(DD_NO_MEMORY));
 		return;
 	}
 	memset(msg, 0, sizeof *msg);
@@ -4494,17 +4448,27 @@ void df_view_state_modify_items_batch(df_view_state* self, const df_results* res
 	msg->spec = *spec;
 	df_array_init(&msg->written, sizeof(dd_string));
 	df_array_init(&msg->skipped, sizeof(dd_string));
-	if (df_item_set_copy(&msg->items, items_to_modify) != DD_OK)
+	dd_status status = df_item_set_copy(&msg->items, items_to_modify);
+	if (status == DD_OK)
+	{
+		status = df_array_reserve(&msg->written, df_item_set_count(&msg->items));
+	}
+	if (status == DD_OK && spec->check_review != NULL)
+	{
+		status = df_array_reserve(&msg->skipped, df_item_set_count(&msg->items));
+	}
+	if (status != DD_OK)
 	{
 		batch_modify_msg_release(msg);
-		batch_modify_refused(results, spec, df_string_empty());
+		batch_modify_refused(results, spec, dd_status_name(status));
 		return;
 	}
 	msg->results = df_results_retain(results);
 
-	if (df_async_post_owned(DF_QUEUE_WORK, batch_modify_worker, msg, batch_modify_msg_release) != DD_OK)
+	status = df_async_post_owned(DF_QUEUE_WORK, batch_modify_worker, msg, batch_modify_msg_release);
+	if (status != DD_OK)
 	{
-		batch_modify_refused(results, spec, df_string_empty());
+		batch_modify_refused(results, spec, dd_status_name(status));
 	}
 }
 

@@ -3746,8 +3746,8 @@ msgstr "{} gerendert."
 msgid "Rendering was canceled. Nothing was written."
 msgstr "Rendering wurde abgebrochen. Es wurde nichts geschrieben."
 
-msgid "YouTube Short: upright, three minutes at most"
-msgstr "YouTube-Short: hochkant, höchstens drei Minuten"
+msgid "YouTube Short (9:16, max 3 min)"
+msgstr "YouTube-Short (9:16, max. 3 Min.)"
 
 msgid "Its items run {}, so it fades out at three minutes."
 msgstr "Seine Items dauern {}, daher wird es nach drei Minuten ausgeblendet."
@@ -4354,11 +4354,11 @@ msgstr "In diesem Bild wurde kein Gesicht gefunden."
 msgid "This picture has more than one face. Point at the one to name."
 msgstr "Dieses Bild enthält mehr als ein Gesicht. Zeigen Sie auf das, das Sie benennen möchten."
 
-msgid "The faces found in {} will be removed and face search turned off. Names in your files are kept."
-msgstr "Die Gesichter, die in den gelesenen Bildern gefunden wurden ({}), werden entfernt und die Gesichtersuche wird ausgeschaltet. Namen in Ihren Dateien bleiben erhalten."
+msgid "Face search could not start and is now off."
+msgstr "Die Gesichtersuche konnte nicht gestartet werden und ist jetzt ausgeschaltet."
 
-msgid "The faces found in your pictures will be removed and face search turned off. Names in your files are kept."
-msgstr "Die in Ihren Bildern gefundenen Gesichter werden entfernt und die Gesichtersuche wird ausgeschaltet. Namen in Ihren Dateien bleiben erhalten."
+msgid "Face search will turn off and its results for all photos and videos will be deleted. Names in your files are kept."
+msgstr "Die Gesichtersuche wird ausgeschaltet und ihre Ergebnisse für alle Fotos und Videos werden gelöscht. Namen in Ihren Dateien bleiben erhalten."
 
 msgid "1 face"
 msgid_plural "{count} faces"
@@ -4610,6 +4610,11 @@ msgid_plural "{count} hours"
 msgstr[0] "1 Stunde"
 msgstr[1] "{count} Stunden"
 
+msgid "{count} item selected"
+msgid_plural "{count} items selected"
+msgstr[0] "{count} Element ausgewählt"
+msgstr[1] "{count} Elemente ausgewählt"
+
 msgid "1 face selected"
 msgid_plural "{count} faces selected"
 msgstr[0] "1 Gesicht ausgewählt"
@@ -4811,3 +4816,42 @@ msgstr "Keine passenden Apps oder Tools."
 
 msgid "The copy or move was canceled."
 msgstr "Das Kopieren oder Verschieben wurde abgebrochen."
+
+msgid "Drives"
+msgstr "Laufwerke"
+
+msgid "Ratings"
+msgstr "Bewertungen"
+
+msgid "Labels"
+msgstr "Labels"
+
+msgid "Search folders or enter a path"
+msgstr "Ordner suchen oder Pfad eingeben"
+
+msgid "Search apps and tools"
+msgstr "Apps und Werkzeuge suchen"
+
+msgid "Copy to"
+msgstr "Kopieren nach"
+
+msgid "Move to"
+msgstr "Verschieben nach"
+
+msgid "Conflict - skipped"
+msgstr "Konflikt - übersprungen"
+
+msgid "Run applies all planned actions, not just selected rows."
+msgstr "Ausführen wendet alle geplanten Aktionen an, nicht nur ausgewählte Zeilen."
+
+msgid "Import history does not check that the destination still exists."
+msgstr "Der Importverlauf prüft nicht, ob das Ziel noch existiert."
+
+msgid "Scan incomplete. Could not list '{}'. Check the folder and analyze again."
+msgstr "Scan unvollständig. '{}' konnte nicht aufgelistet werden. Prüfen Sie den Ordner und analysieren Sie erneut."
+
+msgid "Could not safely undo the sidecar copy. Check '{}'."
+msgstr "Die Kopie der Begleitdatei konnte nicht sicher rückgängig gemacht werden. Prüfen Sie '{}'."
+
+msgid "File moved. Could not remove the original sidecar '{}'."
+msgstr "Datei verschoben. Die ursprüngliche Begleitdatei '{}' konnte nicht entfernt werden."

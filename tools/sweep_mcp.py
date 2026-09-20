@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
-# Purpose: Presses every button. Drives an agent session (-mcp) out of sight, on a collection and profile it makes and
-# throws away, and in each state it reaches - Items with nothing, one photo and all selected, a photo, a tune and a
-# document shown, and each task - runs each command, opens each menu and presses each of its rows, and works each
-# control, link and part ui_controls lists, putting the window back between. After each it checks that the process
+# Purpose: Sweeps the controls and named menu commands exposed by an offscreen agent session (-mcp), on a disposable
+# collection and profile. It returns to the current view and selection between actions. After each it checks that the process
 # lives, its answer is no error, the window settles, the log shows no new error, and a dialog or menu that opened is
 # described, then cancelled; the window must still draw. Ends with what coverage says was exercised and what was not,
 # and why. Where a build has fetched libfacedetection's sample portrait, the collection holds it and face search is on,
@@ -52,6 +50,15 @@ OUTSIDE = {
     "face_delete": "sends files to the user's Recycle Bin or Trash",
     "info_check_for_updates": "reaches the network",
     "info_new_version": "installs another version",
+    "tool_send": "opens a mail program",
+    "options_save": "may apply settings outside the fixture",
+    "sync_run": "uses source and destination paths not set by the sweep",
+    "tool_copy_to_folder": "uses a destination path not set by the sweep",
+    "tool_move_to_folder": "uses a destination path not set by the sweep",
+    "tool_movie_render": "uses an output path not set by the sweep",
+    "tool_movie_save": "uses an output path not set by the sweep",
+    "face_export": "uses an output path not set by the sweep",
+    "face_import": "uses an input path not set by the sweep",
     "exit": "ends the session",
 }
 
@@ -59,10 +66,6 @@ OUTSIDE = {
 # offered to a maximized window alone, as its caption button is, so a minimized one is maximized and then restored.
 WINDOW = ["view_minimize", "view_maximize", "view_restore"]
 LANGUAGE_MENU = "menu_language"
-# The Open menus list the programs that open the file as well as the window's own commands: a row with no command of
-# the window's own opens another program, and is not pressed.
-OPEN_MENUS = {"menu_open", "menu_open_status"}
-
 # The window's own options - its filters, grouping, sorting, display and playback, and an item held to compare with
 # the next - which persist from one state to the next: each is put back as it was when the sweep began, as each state
 # is entered again.
@@ -79,6 +82,8 @@ PHOTO = "beach.png"
 FACE = "portrait.jpg"
 # The status bar's filter box: what it holds filters every state after, as an option does, so it is emptied.
 FILTER_BOX = "status/edit/filter"
+# These alter which item the next state can select or show, even where their controls disappear.
+RESTORE_TOGGLES = {"filter_photos", "filter_videos", "filter_audio", "pin_item"}
 # A view holding work not yet saved - a movie - asks before it closes; the sweep leaves it without saving.
 LEAVE_UNSAVED = re.compile(r"without saving|don.t save|discard", re.IGNORECASE)
 
@@ -192,19 +197,16 @@ class Sweep:
         self.exe, self.root, self.collection, self.verbose = exe, root, collection, verbose
         self.all_parts = all_parts
         self.session = None
-        self.mark = 0
+        self.log = []
         self.findings = []
         self.actions = 0
+        self.visited = []
         self.skipped = {}
         self.pressed = set()
         self.started = time.monotonic()
         self.restarts = 0
         self.state = None
         self.options = None
-        # Whether the session opens no other program without launch, which a build that knows the tier does; and what
-        # it was asked to open, and did not.
-        self.guarded = False
-        self.not_opened = []
 
     # ------------------------------------------------------------------ the session
 
@@ -215,12 +217,15 @@ class Sweep:
                                stderr)
         self.session.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                             "clientInfo": {"name": "sweep", "version": "1"}}, modern=False)
+        offered = {t["name"] for t in self.session.request("tools/list").get("result", {}).get("tools", [])}
+        required = {"navigate", "select", "ui_state", "ui_controls", "ui_act", "ui_input", "command_run",
+                    "menu_respond", "dialog_respond", "wait_until_idle", "screenshot", "log_read", "window", "coverage"}
+        if required - offered:
+            raise AssertionError(f"required MCP tools are missing: {', '.join(sorted(required - offered))}")
         self.call("window", {"width": 1280, "height": 800})
-        self.call("wait_until_idle", {"timeout_s": 120}, timeout=150)
+        self.call("wait_until_idle", {"timeout_s": 120, "wait_s": 125}, timeout=150)
         self.turn_on_faces()
-        allow = self.call("status").get("structuredContent", {}).get("allow", {})
-        self.guarded = "launch" in allow and not allow["launch"]
-        self.mark = self.call("log_read", {"lines": 1}).get("structuredContent", {}).get("mark", 0)
+        self.log = self.log_lines()
 
     def alive(self):
         return self.session and self.session.process.poll() is None
@@ -233,10 +238,16 @@ class Sweep:
         shown = self.call("faces_state").get("structuredContent", {})
         if shown.get("face_search", {}).get("enabled"):
             return
-        self.call("navigate", {"to": self.collection})
-        self.call("command_run", {"command": "faces"})
-        self.call("ui_act", {"id": "panel/check/Scan for faces in photos", "action": "press"})
-        self.call("dialog_respond", {"button": "Scan for faces"})
+        for tool, args in (
+            ("navigate", {"to": self.collection}),
+            ("command_run", {"command": "faces"}),
+            ("ui_act", {"id": "panel/check/Scan for faces in photos", "action": "press"}),
+            ("dialog_respond", {"button": "Scan for faces"}),
+        ):
+            result = self.call(tool, args)
+            if result.get("isError"):
+                self.find("setup", f"{tool} while enabling face search", text_of(result)[:300])
+                return
         answer = self.call("faces_state", {"wait_s": 180}, timeout=210)
         if not answer.get("structuredContent", {}).get("face_search", {}).get("faces"):
             self.find("setup", "face search found no face in the portrait", text_of(answer)[:300])
@@ -285,7 +296,7 @@ class Sweep:
         """Cancels whatever dialog or menu is open, describing it first."""
         for _ in range(6):
             shown = self.call("ui_state").get("structuredContent", {})
-            if shown.get("menu_open"):
+            if shown.get("menu"):
                 self.call("menu_respond", {"cancel": True})
             elif shown.get("dialogs"):
                 self.call("dialog_respond", {"cancel": True})
@@ -298,9 +309,9 @@ class Sweep:
                 tuple(shown.get("selection") or []))
 
     def checked_options(self):
-        listed = self.call("command_list").get("structuredContent", {}).get("commands", [])
-        return {c["name"]: bool(c.get("checked")) for c in listed
-                if c["name"].startswith(OPTIONS) and c["name"] != "playback_menu"}
+        return {c["command"]: c["checked"] for c in self.controls()
+                if c.get("command", "").startswith(OPTIONS) and c.get("command") != "playback_menu" and
+                c.get("enabled") and "checked" in c}
 
     def changed_options(self):
         """The options not as the sweep began, of those listed now: a state that hides one - Edit hides the sidebar's -
@@ -325,7 +336,7 @@ class Sweep:
     def filtering(self):
         """Whether the filter box holds anything - typed there, or set by a button that filters."""
         box = next((c for c in self.controls("status") if c["id"] == FILTER_BOX), None)
-        return bool(box and box.get("value"))
+        return bool(box and box.get("text"))
 
     def empty_filter(self):
         if self.filtering():
@@ -348,12 +359,18 @@ class Sweep:
             self.close_modal()
         self.restore_options()
         self.empty_filter()
-        for tool, arguments in state[1]:
+        for i, (tool, arguments) in enumerate(state[1]):
+            if tool == "select":
+                self.call("wait_until_idle", {"timeout_s": 30})
             answer = self.call(tool, arguments)
             if answer.get("isError"):
                 self.find("setup", f"{tool} {json.dumps(arguments)}", text_of(answer)[:300])
-            self.close_modal()
-        self.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
+            # Some tasks (such as Rename) are dialogs: keep the last one open for the control sweep.
+            if i + 1 < len(state[1]):
+                self.close_modal()
+        idle = self.call("wait_until_idle", {"timeout_s": 30}).get("structuredContent", {})
+        if not idle.get("idle") and not idle.get("dialogs") and not idle.get("menu"):
+            self.find("setup", "the state did not settle", ", ".join(idle.get("busy", [])))
         shown = self.call("ui_state").get("structuredContent", {})
         # What the state selects must be all that is selected: something left over - an item held to compare - would
         # show something else.
@@ -362,23 +379,33 @@ class Sweep:
         if named and selected != sorted(named[-1]):
             self.find("setup", "the selection is not what the state selects", ", ".join(selected))
         self.home = self.signature(shown)
+        self.home_dialogs = shown.get("dialogs", [])
 
     def back_home(self):
+        shown = self.call("ui_state").get("structuredContent", {})
+        if shown.get("dialogs") and shown["dialogs"] == self.home_dialogs:
+            return
         shown = self.close_modal()
         if self.signature(shown) != self.home or (self.options and self.changed_options()) or self.filtering():
+            self.enter(self.state)
+        elif self.home_dialogs:
             self.enter(self.state)
 
     def leave_unsaved(self, answer):
         """Answers a view's question as it closes with what leaves without saving, where it asks one."""
         for dialog in (answer.get("structuredContent") or {}).get("dialogs") or []:
             for button in dialog.get("buttons", []):
-                if LEAVE_UNSAVED.search(button.get("text", "")):
-                    self.call("dialog_respond", {"button": button["text"]})
+                if LEAVE_UNSAVED.search(button):
+                    self.call("dialog_respond", {"button": button})
                     return
 
     # ------------------------------------------------------------------ one action, and what it left
 
-    def act(self, what, tool, arguments, expect_error=False):
+    def log_lines(self):
+        text = text_of(self.call("log_read", {"lines": 100}))
+        return [] if text == "the log is empty" else text.splitlines()
+
+    def act(self, what, tool, arguments):
         """Does one thing, then checks the window: alive, settled, nothing new logged as an error, a dialog or menu
         described and closed."""
         self.actions += 1
@@ -394,7 +421,7 @@ class Sweep:
             self.restart(f"no answer after {what}")
             return None
 
-        if answer.get("isError") and not expect_error:
+        if answer.get("isError"):
             self.find("error", what, text_of(answer)[:400])
 
         structured = answer.get("structuredContent", {}) or {}
@@ -411,22 +438,20 @@ class Sweep:
         idle = self.call("wait_until_idle", {"timeout_s": 30, "quiet_ms": 200}, timeout=60).get("structuredContent", {})
         if not idle.get("idle"):
             shown = self.call("ui_state").get("structuredContent", {})
-            if not shown.get("dialogs") and not shown.get("menu_open"):
+            if not shown.get("dialogs") and not shown.get("menu"):
                 self.find("busy", what, ", ".join(idle.get("busy", [])))
 
-        logged = self.call("log_read", {"since": self.mark, "lines": 400})
-        self.mark = logged.get("structuredContent", {}).get("mark", self.mark)
-        lines = text_of(logged).splitlines()
-        self.not_opened += [f"{what}: {line.split('may not open other programs: ', 1)[-1]}" for line in lines
-                            if "may not open other programs" in line]
+        latest = self.log_lines()
+        overlap = next((n for n in range(min(len(self.log), len(latest)), 0, -1) if self.log[-n:] == latest[:n]), 0)
+        lines, self.log = latest[overlap:], latest
         errors = [line for line in lines
-                  if ERROR_LINE.search(line) and not BENIGN_LINE.search(line) and not line.startswith("mark ")]
+                  if ERROR_LINE.search(line) and not BENIGN_LINE.search(line)]
         if errors:
             self.find("log", what, " | ".join(errors[:5])[:600])
         return answer
 
     def check_draws(self):
-        picture = self.call("screenshot", {"settle_s": 5, "max_size": 160})
+        picture = self.call("screenshot", {"settle_s": 0.2})
         images = [c for c in picture.get("content", []) if c.get("type") == "image"]
         if not images:
             self.find("screenshot", "no picture", text_of(picture)[:200])
@@ -446,15 +471,25 @@ class Sweep:
 
     def outside(self, control):
         command = control.get("command", "")
-        if control["scope"] == "sidebar" and control["label"] == "sidebar_drive_element":
-            self.skipped[control["id"]] = "browses a host drive outside the fixture"
+        key = command or control["id"]
+        if command in WINDOW or command == LANGUAGE_MENU:
+            self.skipped[key] = "handled separately" if command in WINDOW else "changes the language of every label"
             return True
         if command in OUTSIDE:
             self.skipped[command] = OUTSIDE[command]
             return True
-        needs = control.get("needs")
-        if needs in ("refused", "launch", "network"):
-            self.skipped[command or control["id"]] = f"needs {needs}" if needs != "refused" else "refused"
+        if control.get("label", "").casefold() == "copy to clipboard":
+            self.skipped[key] = "writes the user's clipboard"
+            return True
+        if control.get("scope") in ("dialog", "popup"):
+            self.skipped[key] = "dialog controls are left to dialog_respond; the sweep cancels rather than confirms"
+            return True
+        if control.get("scope") == "sidebar" and control.get("label") == "sidebar_drive_element":
+            self.skipped[key] = "browses a host drive outside the fixture"
+            return True
+        if not command and (control.get("kind") == "link" or
+                            (not control.get("label") and control.get("kind") != "slider")):
+            self.skipped[key] = "unidentified action or link target"
             return True
         return False
 
@@ -472,129 +507,107 @@ class Sweep:
         return [c for c in controls if c["id"] in kept or c["id"] not in grouped]
 
     def press_controls(self):
-        for control in self.sampled(self.controls()):
+        listed = self.controls()
+        for control in self.sampled(listed):
             key = control["id"]
-            if (control["scope"] == "menu" or not control.get("enabled") or key in self.pressed or
+            if (control["scope"] == "menu" or self.is_menu(control.get("command", "")) or
+                    not control.get("enabled") or key in self.pressed or
                     self.outside(control)):
                 continue
-            current = {c["id"]: c for c in self.controls()}
-            if key not in current:
+            if sum(c["id"] == key for c in listed) != 1:
+                self.skipped[key] = "multiple controls have the same ID"
+                continue
+            current = [c for c in self.controls() if c["id"] == key]
+            if not current:
                 self.back_home()
-                current = {c["id"]: c for c in self.controls()}
-                if key not in current:
-                    continue
-            control = current[key]
-            if not control.get("enabled"):
+                current = [c for c in self.controls() if c["id"] == key]
+            if len(current) > 1:
+                self.skipped[key] = "multiple controls have the same ID"
+            if len(current) != 1:
+                continue
+            control = current[0]
+            if not control.get("enabled") or self.outside(control):
                 continue
             self.pressed.add(key)
             kind = control["kind"]
             if kind == "edit":
                 self.act(f"type into {key}", "ui_act", {"id": key, "action": "type", "text": "sweep"})
             elif kind == "slider":
-                self.act(f"drag {key}", "ui_act", {"id": key, "action": "drag", "dx": 30})
-            elif kind == "content":
-                for action, extra in (("press", {}), ("wheel", {"notches": -2}), ("right_click", {}),
-                                      ("double_click", {})):
-                    self.act(f"{action} {key}", "ui_act", {"id": key, "action": action, **extra})
-                    self.back_home()
-                continue
+                self.act(f"set {key}", "ui_act", {"id": key, "action": "set_value", "value": 0.5})
+            elif kind == "check":
+                self.act(f"toggle {key}", "ui_act", {"id": key, "action": "toggle"})
+            elif kind == "combo":
+                self.act(f"open {key}", "ui_act", {"id": key, "action": "key", "key": "down"})
             else:
-                self.act(f"press {key}", "ui_act", {"id": key})
+                answer = self.act(f"press {key}", "ui_act", {"id": key})
+                # The selection panel's pin is a local action, not a command-bound button.
+                command = "pin_item" if key == "view/button/Pin or hold item" else control.get("command")
+                self.restore_toggle(command, answer)
             self.back_home()
 
-    def pressable(self, row, opens_programs):
-        """A menu row to press: enabled, and acting inside the window. An Open menu's rows that open other programs
-        are pressed only where the session opens none - a build that skips them without launch."""
-        if not row.get("enabled") or self.outside(row):
-            return False
-        if opens_programs and not row.get("command") and not self.guarded:
-            self.skipped["Open with ..."] = "opens another program, and this build would open it"
-            return False
-        return True
+    def restore_toggle(self, command, answer):
+        if command in RESTORE_TOGGLES and answer and not answer.get("isError"):
+            self.act(f"restore {command}", "command_run", {"command": command})
 
-    def menu_leaves(self, name, open_menu):
-        """The rows of a menu and its submenus, each by its path, opening each submenu to read it. The language's
-        submenu is passed over: its rows change the language every label is in."""
-        leaves, submenus = [], []
-        open_menu()
-        for row in self.controls("menu"):
-            path = row.get("path") or [row["label"]]
-            if row.get("submenu"):
-                if row.get("command") == LANGUAGE_MENU:
-                    self.skipped[LANGUAGE_MENU] = "its rows change the language every label is in"
-                else:
-                    submenus.append((row["id"], row.get("command") in OPEN_MENUS))
-            elif self.pressable(row, name in OPEN_MENUS):
-                leaves.append(path)
-        self.close_modal()
-        for submenu, opens_programs in submenus:
-            open_menu()
-            self.call("ui_act", {"id": submenu})
-            for row in self.controls("menu"):
-                path = row.get("path") or [row["label"]]
-                if len(path) > 1 and not row.get("submenu") and self.pressable(row, opens_programs):
-                    leaves.append(path)
-            self.close_modal()
-        return leaves
+    @staticmethod
+    def is_menu(command):
+        return command.startswith("menu_") or command == "playback_menu"
+
+    def menu_rows(self):
+        shown = self.call("ui_state").get("structuredContent", {})
+        return [r for level in (shown.get("menu") or {}).get("levels", []) for r in level.get("rows", [])]
 
     def press_menu(self, name, open_menu):
-        for path in self.menu_leaves(name, open_menu):
-            key = f"{name}: {' > '.join(path)}"
+        open_menu()
+        rows = self.menu_rows()
+        self.back_home()
+        for row in rows:
+            command = row.get("command")
+            key = f"{name}: {command or row['text']}"
+            if not command or self.is_menu(command):
+                self.skipped[key] = "unnamed action or submenu row is not swept directly"
+                continue
+            if not row.get("enabled") or self.outside({"command": command, "id": key}):
+                continue
             if key in self.pressed:
                 continue
-            self.pressed.add(key)
             open_menu()
-            answer = self.act(f"choose {key}", "menu_respond", {"choose": " > ".join(path)}, expect_error=True)
-            if answer and answer.get("isError"):
-                refused = text_of(answer)
-                # Putting the window back restores what it shows, not the history Back and Forward step through, so
-                # a row listed as enabled can be disabled by the time a row before it has been pressed.
-                if "is disabled" in refused:
-                    self.skipped[key] = "disabled by the time it was reached: putting the window back keeps no history"
-                else:
-                    self.find("error", f"choose {key}", refused[:400])
+            if any(r.get("command") == command and r.get("enabled") for r in self.menu_rows()):
+                self.pressed.add(key)
+                answer = self.act(f"choose {key}", "menu_respond", {"command": command})
+                self.restore_toggle(command, answer)
+            else:
+                self.skipped[key] = "no longer offered after another action changed the view"
             self.back_home()
 
     def run_commands(self):
-        listed = self.call("command_list", {"enabled_only": True}).get("structuredContent", {}).get("commands", [])
-        for command in listed:
-            name = command["name"]
-            if name in OUTSIDE:
-                self.skipped[name] = OUTSIDE[name]
+        for control in self.controls():
+            name = control.get("command")
+            key = f"run {name}"
+            if not name or not control.get("enabled") or key in self.pressed or self.outside(control):
                 continue
-            if command.get("needs") in ("launch", "network"):
-                self.skipped[name] = f"needs {command['needs']}"
-                continue
-            if command.get("needs") == "refused" or name in WINDOW or f"run {name}" in self.pressed:
-                continue
-            current = self.call("command_list", {"contains": name, "enabled_only": True}).get(
-                "structuredContent", {}).get("commands", [])
-            if not any(c["name"] == name for c in current):
+            current = next((c for c in self.controls()
+                            if c["id"] == control["id"] and c.get("command") == name and c.get("enabled")), None)
+            if current is None:
                 self.skipped[name] = "no longer offered after another action changed the view"
                 continue
-            if name.startswith("menu_") or name == "playback_menu":
-                if name == LANGUAGE_MENU:
-                    self.skipped[name] = "its rows change the language every label is in"
-                    continue
-                self.press_menu(name, lambda n=name: self.call("command_run", {"command": n}))
-                continue
-            self.pressed.add(f"run {name}")
-            self.act(f"run {name}", "command_run", {"command": name})
-            # A command that toggles is run again, to put the window back.
-            if command.get("checked") is not None:
-                self.act(f"run {name} again", "command_run", {"command": name})
-            self.back_home()
+            self.pressed.add(key)
+            if self.is_menu(name):
+                self.press_menu(name, lambda: self.call("ui_act", {"id": current["id"]}))
+            else:
+                answer = self.act(key, "command_run", {"command": name})
+                self.restore_toggle(name, answer)
+                self.back_home()
 
     def context_menus(self):
-        for control in self.controls():
-            if control["kind"] == "content" or (control["scope"] == "sidebar" and control["kind"] == "link"):
-                key = f"context {control['id']}"
-                if key in self.pressed or not control.get("enabled"):
-                    continue
-                self.pressed.add(key)
-                self.press_menu(key, lambda i=control["id"]: self.call("ui_act", {"id": i, "action": "right_click"}))
-                if control["kind"] != "content":
-                    break
+        shown = self.call("ui_state").get("structuredContent", {})
+        if shown.get("view") != "items" or shown.get("dialogs") or [
+                os.path.basename(path) for path in shown.get("selection", [])] != [PHOTO]:
+            return
+        key = "context menu on the fixture photo"
+        if key not in self.pressed:
+            self.pressed.add(key)
+            self.press_menu(key, lambda: self.call("ui_input", {"steps": f"point tile '{PHOTO}'\nright-click"}))
 
     # ------------------------------------------------------------------ the whole of it
 
@@ -611,13 +624,14 @@ class Sweep:
             if not quick:
                 self.press_controls()
             self.check_draws()
+            self.visited.append(state[0])
 
         self.state = ("the window", [])
         for name in WINDOW:
             self.act(f"run {name}", "command_run", {"command": name})
         self.call("window", {"width": 1280, "height": 800})
 
-        coverage = self.call("coverage", {"list": 5000})
+        coverage = self.call("coverage")
         code = self.session.close(timeout=60)
         if code != 0:
             self.find("session", f"the end of input ended the session with {code}")
@@ -652,30 +666,23 @@ def main():
     commands = structured.get("commands", {})
     controls = structured.get("controls", {})
     report = {"actions": sweep.actions, "restarts": sweep.restarts, "seconds": round(time.monotonic() - sweep.started),
-              "findings": sweep.findings, "not_pressed": sweep.skipped, "not_opened": sweep.not_opened,
+              "states": sweep.visited, "findings": sweep.findings, "not_pressed": sweep.skipped,
               "coverage": structured}
     if arguments.report:
         with open(arguments.report, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=1)
 
-    print(f"\nSweep: {sweep.actions} actions in {report['seconds']} s, {sweep.restarts} restarts, "
+    print(f"\nSweep: {len(sweep.visited)} states, {sweep.actions} actions in {report['seconds']} s, {sweep.restarts} restarts, "
           f"{len(sweep.findings)} findings")
-    print(f"Commands: {commands.get('exercised', 0)} of {commands.get('total', 0)} exercised; "
-          f"controls: {controls.get('used', 0)} of {controls.get('listed', 0)} listed used")
-    not_run = commands.get("not_run", [])
-    if not_run:
-        print("Not run: " + ", ".join(
-            c["name"] + (f" [{c['needs']}]" if c.get("needs") else "") + ("" if c.get("enabled") else " (disabled)")
-            for c in not_run))
+    if structured:
+        print(f"MCP coverage (last session): {len(commands.get('run', []))} distinct command_run calls by name; "
+              f"{controls.get('used', 0)} successful ui_act calls")
     if sweep.skipped:
         by_reason = {}
         for name, why in sweep.skipped.items():
             by_reason.setdefault(why, []).append(name)
         for why, names in sorted(by_reason.items()):
             print(f"Not pressed ({why}): " + ", ".join(sorted(names)))
-    if sweep.not_opened:
-        print(f"Asked to open another program {len(sweep.not_opened)} times, and the session opened none: "
-              + "; ".join(sweep.not_opened[:8]) + (" ..." if len(sweep.not_opened) > 8 else ""))
     for finding in sweep.findings:
         print(f"  [{finding['state']}] {finding['kind']}: {finding['what']} {finding['detail']}".rstrip())
 

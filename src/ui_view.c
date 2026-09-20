@@ -263,7 +263,7 @@ void df_scroll_into_view(ui_scroller* scroller, ld_rectf bounds)
 		return;
 	}
 
-	const float view_top = scroller->offset.y;
+	const float view_top = (float)scroller->offset.y;
 	const float view_bottom = view_top + scroller->viewport.height;
 	float y = view_top;
 
@@ -281,8 +281,8 @@ void df_scroll_into_view(ui_scroller* scroller, ld_rectf bounds)
 		y += delta_bottom < delta_top ? delta_bottom : delta_top;
 	}
 
-	const float max_y = scroller->content.height > scroller->viewport.height
-	                        ? scroller->content.height - scroller->viewport.height
+	const float max_y = scroller->content.height > (double)scroller->viewport.height
+	                        ? (float)(scroller->content.height - (double)scroller->viewport.height)
 	                        : 0.0f;
 	if (y < 0.0f)
 	{

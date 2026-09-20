@@ -58,7 +58,7 @@ endforeach ()
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/Res/app.png"
         DESTINATION share/icons/hicolor/512x512/apps RENAME ${DIFFRACTOR_APP_ID}.png)
 
-# The eight licence texts every release package carries beside the binary, under the names tools/diffractor.ps1
+# The licence texts every release package carries beside the binary, under the names tools/diffractor.ps1
 # gives them: the binary links LGPL libraries statically, and libaom, the libfacedetection weights and SFace ask
 # for theirs (README).
 set(_licence_dir share/licenses/${DIFFRACTOR_APP_ID})
@@ -69,6 +69,8 @@ foreach (_licence IN ITEMS
         GPL-3.0.txt:COPYING.GPLv3.txt
         LGPL-2.1.txt:COPYING.LGPLv2.1.txt
         libaom-BSD-2-Clause.txt:LICENSE.libaom.txt
+        libtiff.txt:LICENSE.libtiff.txt
+        X3F.txt:LICENSE.X3F.txt
         AOM-Patent-License-1.0.txt:PATENTS.libaom.txt
         libfacedetection-BSD-3-Clause.txt:LICENSE.libfacedetection.txt
         Apache-2.0.txt:LICENSE.sface.txt)

@@ -41,6 +41,7 @@
 #include "libdesktop/text/strings.h"
 #include "libdesktop/text/utf.h"
 
+#include "libfiles/document.h"
 #include "libfiles/icc.h"
 #include "libfiles/write.h"
 
@@ -490,9 +491,9 @@ bool df_file_tool_invoke(const df_file_tool* tool, dd_string path)
 
 	dd_arena scratch;
 	dd_arena_init_growable(&scratch, df_alloc(), 4096);
-	const dd_string argv[2] = {tool->exe_path, args_str};
 	dd_error err = {0};
-	const dd_status st = sys_launch(tool->exe_path, dd_view_string_make(argv, 2), df_string_empty(), &scratch, &err);
+	/* The tool's text is a command line's tail, which may quote several arguments: split, not passed as one. */
+	const dd_status st = sys_launch_command_line(tool->exe_path, args_str, df_string_empty(), &scratch, &err);
 	dd_arena_free(&scratch);
 	return st == DD_OK;
 }
@@ -3414,6 +3415,98 @@ void df_show_profile_as_srgb(dd_view_u8 file, df_image* pixels)
 	}
 }
 
+typedef struct df_tiff_sink
+{
+	df_image* image;
+	lf_pixel_rows row;
+	uint32_t palette[256];
+	uint32_t written;
+	uint64_t budget;
+	bool failed;
+} df_tiff_sink;
+
+static bool tiff_begin(void* ctx, const lf_document_frame* frame)
+{
+	df_tiff_sink* sink = ctx;
+	if (sink->image != NULL || frame->width == 0 || frame->height == 0 || frame->width > INT32_MAX ||
+	    frame->height > INT32_MAX || (uint64_t)frame->width * frame->height > sink->budget / 4 ||
+	    frame->palette.len > sizeof sink->palette / sizeof sink->palette[0])
+	{
+		return false;
+	}
+	sink->image = df_image_create(DD_PIXEL_BGRA8, (int32_t)frame->width, (int32_t)frame->height);
+	sink->row.width = frame->width;
+	sink->row.height = 1;
+	sink->row.storage = frame->storage;
+	if (frame->palette.len != 0)
+	{
+		memcpy(sink->palette, frame->palette.p, frame->palette.len * sizeof(uint32_t));
+		sink->row.palette.p = sink->palette;
+		sink->row.palette.len = frame->palette.len;
+	}
+	return sink->image != NULL;
+}
+
+static void tiff_row(void* ctx, uint32_t y, dd_view_u8 bytes)
+{
+	df_tiff_sink* sink = ctx;
+	dd_image_slice* pixels = &sink->image->pixels;
+	if (y != sink->written || y >= (uint32_t)pixels->height)
+	{
+		sink->failed = true;
+		return;
+	}
+	sink->row.pixels = bytes;
+	sink->row.stride = bytes.len;
+	dd_slice_u32 dst = {(uint32_t*)(pixels->pixels + (size_t)y * (size_t)pixels->stride), sink->row.width};
+	if (lf_copy_bgra(&sink->row, dst, dst.len, false, NULL) != DD_OK)
+	{
+		sink->failed = true;
+		return;
+	}
+	++sink->written;
+}
+
+static bool tiff_cancelled(void* ctx)
+{
+	const df_tiff_sink* sink = ctx;
+	return sink->failed || (sink->image != NULL && sink->written == (uint32_t)sink->image->pixels.height);
+}
+
+/* Keep just the first page. The document reader and the output surface share the decode budget. */
+static df_image* decode_tiff_page(dd_view_u8 data)
+{
+	const int64_t limit = df_render_max_decode_bytes();
+	if (limit < 8)
+	{
+		return NULL;
+	}
+	df_tiff_sink page = {0};
+	page.budget = (uint64_t)limit / 2;
+	lf_document_options options = lf_document_options_default();
+	if (options.maximum_working_bytes > page.budget)
+	{
+		options.maximum_working_bytes = page.budget;
+	}
+	lf_document_sink sink = {0};
+	sink.ctx = &page;
+	sink.begin_frame = tiff_begin;
+	sink.row = tiff_row;
+	sink.cancelled = tiff_cancelled;
+	dd_view_file vf = {data};
+	const dd_file_reader reader = dd_view_file_reader(&vf);
+	lf_document_outcome outcome = {0};
+	const dd_status status = lf_decode_document(&reader, LF_IMAGE_FORMAT_TIFF, &options, df_alloc(), NULL, &sink,
+	                                            &outcome, NULL);
+	if ((status != DD_OK && status != DD_CANCELLED) || outcome.info.frames != 1 || page.failed || page.image == NULL ||
+	    page.written != (uint32_t)page.image->pixels.height)
+	{
+		df_image_release(page.image);
+		return NULL;
+	}
+	return page.image;
+}
+
 df_image* df_files_decode_still(df_files* self, dd_view_u8 data, const df_still_decode_request* request)
 {
 	if (data.len == 0 || data.p == NULL)
@@ -3432,6 +3525,10 @@ df_image* df_files_decode_still(df_files* self, dd_view_u8 data, const df_still_
 	if (surface_result == NULL)
 	{
 		surface_result = df_av_decode_still(data, request->target_extent, df_string_empty(), NULL);
+		if (surface_result == NULL && still != NULL && still->format == LF_IMAGE_FORMAT_TIFF)
+		{
+			surface_result = df_files_fit_owned(self, decode_tiff_page(data), request->target_extent);
+		}
 		if (surface_result != NULL && request->intent != DF_DECODE_INTENT_EDIT)
 		{
 			df_show_profile_as_srgb(data, surface_result);
@@ -4230,6 +4327,10 @@ df_file_load_result df_files_load(df_files* self, dd_string path, bool can_load_
 								{
 									df_image* decoded = df_av_decode_still(file_view, (ld_size){0, 0},
 									                                       sys_path_extension(path), &diagnostic);
+									if (decoded == NULL && !diagnostic.over_budget && detected == LF_IMAGE_FORMAT_TIFF)
+									{
+										decoded = decode_tiff_page(file_view);
+									}
 									if (decoded != NULL && intent != DF_DECODE_INTENT_EDIT)
 									{
 										df_show_profile_as_srgb(file_view, decoded);

@@ -16,6 +16,7 @@
 
 #include "app.h"
 #include "app_command_ids.h"
+#include "app_command_status.h"
 #include "app_icons.h"
 #include "app_settings.h"
 #include "app_text.h"
@@ -127,7 +128,9 @@ typedef struct df_locate_view_block_v2
 	ui_switch_state panel_switch;
 	ui_box_state placement_panel;
 
-	ui_icon_state place_icon;
+	ui_scroll_state placement_scroll;
+	ui_box_state place_header;
+	ui_canvas_state place_icon;
 	ui_label_state place_title;
 	ui_label_state place_info;
 	ui_label_state target_summary;
@@ -146,7 +149,8 @@ typedef struct df_locate_view_block_v2
 
 	ui_scroll_state nearby_scroll;
 	ui_box_state nearby_panel;
-	ui_icon_state nearby_icon;
+	ui_box_state nearby_header;
+	ui_canvas_state nearby_icon;
 	ui_label_state nearby_title;
 	ui_label_state nearby_info;
 	ui_button_state nearby_back;
@@ -165,7 +169,9 @@ static const ui_def locate_view_def_v2[] =
       .id = DF_LOCATE_ID_SPLIT,
       .grow = 1,
       .state = offsetof(df_locate_view_block_v2, split),
-      .style = UI_SPLIT_ROW},
+      .style = UI_SPLIT_ROW,
+      .flags = UI_SPLIT_RATIO,
+      .min = 260.0},
      {.kind = UI_CANVAS,
       .id = DF_LOCATE_ID_MAP,
       .min_width = 200,
@@ -175,26 +181,37 @@ static const ui_def locate_view_def_v2[] =
      {.kind = UI_SWITCH,
       .children = 2,
       .id = DF_LOCATE_ID_PANEL_SWITCH,
-      .width = 340,
-      .min_width = 240,
-      .state = offsetof(df_locate_view_block_v2, panel_switch),
-      .flags = UI_PANEL},
+      .state = offsetof(df_locate_view_block_v2, panel_switch)},
 
      /* Child 0: Placement panel */
+     {.kind = UI_SCROLL,
+      .children = 1,
+      .style = UI_SCROLL_VERTICAL,
+      .state = offsetof(df_locate_view_block_v2, placement_scroll)},
      {.kind = UI_COLUMN,
       .children = 9,
       .id = DF_LOCATE_ID_PLACEMENT_PANEL,
       .state = offsetof(df_locate_view_block_v2, placement_panel),
       .pad = 8,
       .gap = 6},
-     {.kind = UI_ROW, .children = 2, .gap = 8, .align = UI_ALIGN_START},
-     {.kind = UI_ICON,
+     {.kind = UI_COLUMN,
+      .children = 2,
+      .pad = 8,
+      .gap = 4,
+      .flags = UI_PANEL,
+      .state = offsetof(df_locate_view_block_v2, place_header)},
+     {.kind = UI_ROW, .children = 2, .gap = 8},
+     {.kind = UI_CANVAS,
+      .width = 36,
+      .height = 36,
       .id = DF_LOCATE_ID_PLACE_ICON,
       .state = offsetof(df_locate_view_block_v2, place_icon),
       .icon = DF_ICON_LOCATION},
-     {.kind = UI_COLUMN, .children = 2, .grow = 1, .gap = 2},
      {.kind = UI_LABEL,
       .id = DF_LOCATE_ID_PLACE_TITLE,
+      .grow = 1,
+      .style = UI_TEXT_HEADING,
+      .flags = UI_WRAP,
       .state = offsetof(df_locate_view_block_v2, place_title),
       .label = DF_T_COMMAND_LOCATE},
      {.kind = UI_LABEL,
@@ -255,14 +272,24 @@ static const ui_def locate_view_def_v2[] =
       .state = offsetof(df_locate_view_block_v2, nearby_panel),
       .pad = 8,
       .gap = 6},
-     {.kind = UI_ROW, .children = 2, .gap = 8, .align = UI_ALIGN_START},
-     {.kind = UI_ICON,
+     {.kind = UI_COLUMN,
+      .children = 2,
+      .pad = 8,
+      .gap = 4,
+      .flags = UI_PANEL,
+      .state = offsetof(df_locate_view_block_v2, nearby_header)},
+     {.kind = UI_ROW, .children = 2, .gap = 8},
+     {.kind = UI_CANVAS,
+      .width = 36,
+      .height = 36,
       .id = DF_LOCATE_ID_NEARBY_ICON,
       .state = offsetof(df_locate_view_block_v2, nearby_icon),
       .icon = DF_ICON_LOCATION},
-     {.kind = UI_COLUMN, .children = 2, .grow = 1, .gap = 2},
      {.kind = UI_LABEL,
       .id = DF_LOCATE_ID_NEARBY_TITLE,
+      .grow = 1,
+      .style = UI_TEXT_HEADING,
+      .flags = UI_WRAP,
       .state = offsetof(df_locate_view_block_v2, nearby_title),
       .label = DF_T_LOCATE_NEARBY},
      {.kind = UI_LABEL,
@@ -317,6 +344,17 @@ static const ui_def locate_view_def_v2[] =
       .buffer = offsetof(df_locate_view_block_v2, nearby_rows) + offsetof(df_locate_nearby_row, caption),
       .capacity = sizeof(((df_locate_nearby_row*)0)->caption)}};
 
+typedef struct df_placement
+{
+	df_detach_file_handles detach;
+	df_gps coordinate;
+	uint64_t focus_key;
+	uint32_t selection_generation;
+	size_t count;
+	bool step;
+	bool forward;
+} df_placement;
+
 typedef struct df_locate_state_impl
 {
 	df_locate_view_block_v2 block;
@@ -326,6 +364,7 @@ typedef struct df_locate_state_impl
 	char title[DF_LINE_CAP];
 	char status[DF_LINE_CAP];
 	df_selected_location location;
+	df_placement* pending;
 
 	uint64_t geocode_request_id;
 	uint64_t search_generation;
@@ -350,6 +389,7 @@ typedef struct df_locate_state_impl
 	size_t nearby_shown;
 	uint64_t nearby_generation;
 	uint64_t nearby_made;
+	uint64_t nearby_pending;
 
 	df_view_bars bars_cache;
 	df_view_menu menu_cache;
@@ -369,7 +409,9 @@ static df_locate_state_impl locate_state = {
 static void clear_locate_state(void)
 {
 	const ui_view view = locate_state.block.view;
+	const uint64_t nearby_generation = locate_state.nearby_generation;
 	memset(&locate_state, 0, sizeof locate_state);
+	locate_state.nearby_generation = nearby_generation;
 	locate_state.block.view = (ui_view){.def = view.def, .count = view.count, .size = view.size, .name = view.name};
 }
 
@@ -433,7 +475,7 @@ static void locate_supersede_place_search(void)
 static void locate_on_map_panned(void* ctx, df_gps new_center)
 {
 	(void)ctx;
-	if (!df_gps_is_valid(new_center) || df_locate_view_reviews_nearby())
+	if (df_locate_view_reviews_nearby())
 	{
 		return;
 	}
@@ -448,7 +490,14 @@ static void locate_on_map_panned(void* ctx, df_gps new_center)
 	locate_state.location.latitude = new_center.latitude;
 	locate_state.location.longitude = new_center.longitude;
 	locate_refresh(df_view_state_instance());
-	locate_request_reverse_geocode(new_center);
+	if (df_gps_is_valid(new_center))
+	{
+		locate_request_reverse_geocode(new_center);
+	}
+	else
+	{
+		++locate_state.geocode_request_id;
+	}
 }
 
 static void locate_on_map_zoomed(void* ctx, int32_t zoom)
@@ -643,7 +692,7 @@ static void geocode_worker_task(dd_view_u8 payload)
 	df_location_cache* locations = (vs != NULL && vs->item_index != NULL) ? vs->item_index->locations : NULL;
 	if (locations != NULL)
 	{
-		res->attributed = df_location_cache_find_attributed(locations, req.gps.longitude, req.gps.latitude, NULL);
+		res->attributed = df_location_cache_find_attributed(locations, req.gps.latitude, req.gps.longitude, NULL);
 		uint8_t name_buf[DF_LINE_CAP];
 		const dd_string qname = df_qualified_name(&res->attributed.place, dd_slice_of(name_buf, sizeof name_buf));
 		if (res->attributed.attribution == DF_LOCATION_ATTR_NEAR)
@@ -998,7 +1047,7 @@ static void locate_select_default_location(void)
 {
 	df_view_state* vs = df_view_state_instance();
 	df_item* target = df_listing_find(&vs->listing, vs->focus_key);
-	if (target == NULL)
+	if (target == NULL || (target->ui_state & UI_ITEM_SELECTED) == 0)
 	{
 		target = df_view_state_first_selected(vs).item;
 	}
@@ -1061,8 +1110,8 @@ static dd_string nearby_place_name(df_location_cache* locations, df_gps coordina
 {
 	if (locations != NULL)
 	{
-		const df_located_place attributed = df_location_cache_find_attributed(locations, coordinate.longitude,
-		                                                                      coordinate.latitude, NULL);
+		const df_located_place attributed = df_location_cache_find_attributed(locations, coordinate.latitude,
+		                                                                      coordinate.longitude, NULL);
 		uint8_t name_buf[DF_NAME_CAP];
 		const dd_string name = df_qualified_name(&attributed.place, dd_slice_of(name_buf, sizeof name_buf));
 		if (name.len > 0)
@@ -1315,7 +1364,11 @@ static void find_nearby_ui_task(void* block)
 		df_view_state* vs = df_view_state_instance();
 		df_array listed;
 		df_array_init(&listed, sizeof(df_item));
-		(void)df_view_state_existing_items(vs, &listed);
+		const dd_status listed_status = df_view_state_existing_items(vs, &listed);
+		if (listed_status != DD_OK)
+		{
+			df_log(df_cs("locate existing items"), dd_status_name(listed_status));
+		}
 
 		nearby_groups_clear(&locate_state.nearby_groups);
 
@@ -1387,14 +1440,6 @@ static void find_nearby_ui_task(void* block)
 			}
 		}
 
-		for (size_t k = 0; k < listed.count; ++k)
-		{
-			const df_item* li = (const df_item*)df_array_at(&listed, k);
-			if (li->folder != NULL)
-			{
-				df_index_folder_release(li->folder);
-			}
-		}
 		df_array_free(&listed);
 
 		locate_state.nearby = DF_LOCATE_NEARBY_SHOWN;
@@ -1466,6 +1511,11 @@ static void find_nearby_query_task(void* block)
 	for (size_t i = 0; i < req->scope.count; ++i)
 	{
 		const df_locate_nearby_scope_entry* sc = (const df_locate_nearby_scope_entry*)df_array_at(&req->scope, i);
+		/* The index may still show the old coordinates until the rescan finishes. */
+		if (df_hash_get(&req->placed, df_hash_string_nocase(sc->path), NULL))
+		{
+			continue;
+		}
 		df_index_file file;
 		memset(&file, 0, sizeof file);
 		if (index != NULL && df_index_state_find_item(index, sc->path, &file) && file.has_metadata)
@@ -1474,7 +1524,7 @@ static void find_nearby_query_task(void* block)
 			if (ni != NULL)
 			{
 				ni->path = sc->path;
-				ni->created = df_date_pack_created(&file.metadata.dates);
+				ni->created = df_item_metadata_created(&file.metadata);
 				ni->coordinate = file.metadata.coordinate;
 				ni->can_place = sc->can_place;
 			}
@@ -1542,6 +1592,7 @@ static void locate_find_nearby(void)
 
 static void locate_open_nearby_review(void)
 {
+	locate_state.nearby_pending = 0;
 	locate_supersede_place_search();
 	++locate_state.geocode_request_id;
 	locate_state.nearby = DF_LOCATE_NEARBY_FINDING;
@@ -1645,9 +1696,19 @@ const struct df_bulk_change* df_nearby_places_change(df_location_suggestion_view
 	return change;
 }
 
+static const df_item* placement_target(const df_view_state* vs, size_t index)
+{
+	const df_item* item = df_listing_find(&vs->listing, df_item_set_at(&vs->selected, index)->key);
+	return df_locate_offers(item) ? item : NULL;
+}
+
 bool df_locate_view_can_run(void)
 {
 	locate_ensure_init();
+	if (locate_state.pending != NULL || locate_state.nearby_pending != 0)
+	{
+		return false;
+	}
 	if (df_locate_view_reviews_nearby())
 	{
 		if (locate_state.nearby != DF_LOCATE_NEARBY_SHOWN)
@@ -1668,7 +1729,17 @@ bool df_locate_view_can_run(void)
 
 	const df_view_state* vs = df_view_state_instance();
 	const df_gps gps = df_gps_make(locate_state.location.latitude, locate_state.location.longitude);
-	return df_gps_is_valid(gps) && !df_item_set_is_empty(&vs->selected);
+	if (df_gps_is_valid(gps))
+	{
+		for (size_t i = 0; i < vs->selected.items.count; ++i)
+		{
+			if (placement_target(vs, i) != NULL)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 bool df_locate_view_can_run_and_step(void)
@@ -1684,8 +1755,82 @@ bool df_locate_view_reviews_nearby(void)
 bool df_locate_view_can_undo_nearby(void)
 {
 	const df_view_state* vs = df_view_state_instance();
-	return df_locate_view_reviews_nearby() && locate_state.nearby_made != 0 && vs->bulk_change != NULL &&
-	       vs->bulk_change->view == DF_VIEW_TYPE_LOCATE && vs->bulk_change->id == locate_state.nearby_made;
+	return df_locate_view_reviews_nearby() && locate_state.nearby_pending == 0 && locate_state.nearby_made != 0 &&
+	       vs->bulk_change != NULL && vs->bulk_change->view == DF_VIEW_TYPE_LOCATE &&
+	       vs->bulk_change->id == locate_state.nearby_made;
+}
+
+static void nearby_finished(uint64_t generation, uint64_t id, bool undo, dd_view_string written, dd_view_string skipped)
+{
+	if (!df_locate_view_reviews_nearby() || generation != locate_state.nearby_pending)
+	{
+		return;
+	}
+	locate_state.nearby_pending = 0;
+	df_view_state* vs = df_view_state_instance();
+	if (vs->bulk_change != NULL && vs->bulk_change->id == id)
+	{
+		locate_state.nearby_made = id;
+	}
+	else if (undo && locate_state.nearby_made == id)
+	{
+		locate_state.nearby_made = 0;
+	}
+	for (size_t i = 0; i < written.len; ++i)
+	{
+		const uint64_t key = df_hash_string_nocase(written.p[i]);
+		if (undo)
+		{
+			(void)df_hash_remove(&locate_state.nearby_placed, key);
+		}
+		else
+		{
+			(void)df_hash_put(&locate_state.nearby_placed, key, 1);
+		}
+	}
+	if (written.len != 0 || skipped.len != 0)
+	{
+		locate_find_nearby();
+	}
+	locate_refresh(vs);
+	df_frame_invalidate_view(DF_VIEW_INVALID_COMMAND_STATE);
+}
+
+static bool nearby_submit(const df_bulk_change* change, const df_item_set* items, dd_status status)
+{
+	df_view_state* vs = df_view_state_instance();
+	const dd_string title = df_tt(DF_T_LOCATE_NEARBY);
+	const size_t count = items != NULL ? df_item_set_count(items) : vs->bulk_change->items.count;
+	df_command_status* progress = status == DD_OK ? df_command_status_create(DF_ICON_LOCATION, title, count,
+	                                                                         df_string_empty(), NULL, NULL)
+	                                              : NULL;
+	if (progress == NULL)
+	{
+		const dd_string error = dd_status_name(status == DD_OK ? DD_NO_MEMORY : status);
+		if (df_dialog_message(DF_ICON_LOCATION, title, error, NULL, NULL) != DD_OK)
+		{
+			df_log(title, error);
+		}
+		return false;
+	}
+	/* A reset can recreate the view before an earlier write returns. */
+	static uint64_t generation;
+	locate_state.nearby_pending = ++generation;
+	const df_bulk_completion completion = {generation, nearby_finished};
+	df_frame_invalidate_view(DF_VIEW_INVALID_COMMAND_STATE);
+	df_results results = df_command_status_results(progress);
+	results.sink.show_errors = NULL;
+	bool started = true;
+	if (items != NULL)
+	{
+		started = df_view_state_run_bulk_change(vs, &results, change, items, completion) != 0;
+	}
+	else
+	{
+		df_view_state_undo_bulk_change(vs, &results, completion);
+	}
+	df_command_status_release(progress);
+	return started;
 }
 
 static bool locate_run_nearby(void)
@@ -1697,7 +1842,8 @@ static bool locate_run_nearby(void)
 
 	df_array ticked;
 	df_array_init(&ticked, sizeof(df_location_suggestion));
-	for (size_t i = 0; i < locate_state.nearby_groups.count; ++i)
+	dd_status status = df_array_reserve(&ticked, locate_state.nearby_groups.count);
+	for (size_t i = 0; status == DD_OK && i < locate_state.nearby_groups.count; ++i)
 	{
 		const df_locate_nearby_group* g = (const df_locate_nearby_group*)df_array_at(&locate_state.nearby_groups, i);
 		if (g->ticked)
@@ -1710,57 +1856,114 @@ static bool locate_run_nearby(void)
 		}
 	}
 
-	const df_bulk_change* change = df_nearby_places_change(
-		(df_location_suggestion_view){(const df_location_suggestion*)ticked.p, ticked.count});
+	const df_bulk_change* change = status == DD_OK
+	                                   ? df_nearby_places_change(
+											 (df_location_suggestion_view){(const df_location_suggestion*)ticked.p,
+	                                                                       ticked.count})
+	                                   : NULL;
 	df_array_free(&ticked);
-	if (change == NULL)
-	{
-		return false;
-	}
-
-	df_view_state* vs = df_view_state_instance();
 	df_item_set items;
 	df_item_set_init(&items);
-	(void)df_view_state_bulk_change_items(vs, change, &items);
-
-	const uint64_t made = df_view_state_run_bulk_change(vs, NULL, change, &items);
+	if (status == DD_OK)
+	{
+		status = change != NULL ? df_view_state_bulk_change_items(df_view_state_instance(), change, &items)
+		                        : DD_NO_MEMORY;
+	}
+	const bool started = nearby_submit(change, &items, status);
 	df_item_set_free(&items);
 	df_bulk_change_release(change);
-
-	if (vs->bulk_change != NULL && vs->bulk_change->id == made)
-	{
-		locate_state.nearby_made = made;
-		for (size_t i = 0; i < vs->bulk_change->items.count; ++i)
-		{
-			const df_bulk_change_item* bi = (const df_bulk_change_item*)df_array_at(&vs->bulk_change->items, i);
-			(void)df_hash_put(&locate_state.nearby_placed, df_hash_string_nocase(bi->path), 1);
-		}
-	}
-
-	locate_find_nearby();
-	locate_refresh(vs);
-	return made != 0;
+	return started;
 }
 
-static bool locate_run_placement(df_detach_file_handles* detach)
+static bool locate_offers_cb(void* ctx, const df_item* item)
 {
-	(void)detach;
-	if (!df_locate_view_can_run())
+	(void)ctx;
+	return df_locate_offers(item) &&
+	       !(df_setting()->locate_only_without_location && (item->ui_state & UI_ITEM_SELECTED) != 0);
+}
+
+static bool placement_edits(void* ctx, dd_string path, df_item_edits* out)
+{
+	(void)path;
+	const df_placement* run = ctx;
+	out->metadata.has_location_coordinate = true;
+	out->metadata.location_coordinate = run->coordinate;
+	return true;
+}
+
+static void placement_finished(void* ctx, dd_view_string written, dd_view_string skipped)
+{
+	df_placement* run = ctx;
+	df_view_state* vs = run->detach.state;
+	if (locate_state.pending == run)
+	{
+		locate_state.pending = NULL;
+		if (run->step && written.len == run->count && skipped.len == 0 && locate_state.active &&
+		    vs->view_mode == DF_VIEW_TYPE_LOCATE && !df_locate_view_reviews_nearby() &&
+		    vs->selection_generation == run->selection_generation && vs->focus_key == run->focus_key)
+		{
+			const df_item* item = df_view_state_next_item_where(vs, run->forward, true, locate_offers_cb, NULL);
+			if (item != NULL && item->key != vs->focus_key)
+			{
+				df_detach_file_handles_keep_display_closed(&run->detach);
+				df_view_state_select_item(vs, item->key, false, false, false);
+			}
+		}
+		df_frame_invalidate_view(DF_VIEW_INVALID_COMMAND_STATE);
+	}
+	/* A still has no player to reopen. The reopen path would clear the selection on a missing file. */
+	if (!vs->detached_display_is_playable)
+	{
+		df_detach_file_handles_keep_display_closed(&run->detach);
+	}
+	df_detach_file_handles_end(&run->detach);
+	dd_free(df_alloc(), run, sizeof *run);
+}
+
+static bool locate_run_placement(bool step, bool forward)
+{
+	if (!df_locate_view_can_run_and_step())
 	{
 		return false;
 	}
 
 	df_view_state* vs = df_view_state_instance();
-	const dd_allocator* alloc = df_alloc();
-	df_metadata_edits* edits = dd_alloc(alloc, sizeof *edits);
-	if (edits == NULL)
+	const dd_string title = df_tt(DF_T_COMMAND_LOCATE);
+	df_item_set targets;
+	df_item_set_init(&targets);
+	dd_status status = DD_OK;
+	for (size_t i = 0; i < vs->selected.items.count && status == DD_OK; ++i)
 	{
-		df_log(df_cs("locate_run_placement"), dd_status_name(DD_NO_MEMORY));
+		const df_item* item = placement_target(vs, i);
+		if (item != NULL)
+		{
+			status = df_item_set_add(&targets, item);
+		}
+	}
+	df_placement* run = status == DD_OK ? dd_alloc(df_alloc(), sizeof *run) : NULL;
+	df_command_status* progress = run != NULL ? df_command_status_create(DF_ICON_LOCATION, title, targets.items.count,
+	                                                                     df_string_empty(), NULL, NULL)
+	                                          : NULL;
+	if (progress == NULL)
+	{
+		df_item_set_free(&targets);
+		dd_free(df_alloc(), run, sizeof *run);
+		const dd_string error = dd_status_name(status == DD_OK ? DD_NO_MEMORY : status);
+		if (df_dialog_message(DF_ICON_LOCATION, title, error, NULL, NULL) != DD_OK)
+		{
+			df_log(title, error);
+		}
 		return false;
 	}
-	df_metadata_edits_init(edits);
-	edits->has_location_coordinate = true;
-	edits->location_coordinate = df_gps_make(locate_state.location.latitude, locate_state.location.longitude);
+	*run = (df_placement){.coordinate = df_gps_make(locate_state.location.latitude, locate_state.location.longitude),
+	                      .focus_key = vs->focus_key,
+	                      .selection_generation = vs->selection_generation,
+	                      .count = targets.items.count,
+	                      .step = step,
+	                      .forward = forward};
+	locate_state.pending = run;
+	df_frame_invalidate_view(DF_VIEW_INVALID_COMMAND_STATE);
+	df_detach_file_handles_begin(&run->detach, vs);
 
 	if (locate_state.location.id != 0)
 	{
@@ -1772,9 +1975,19 @@ static bool locate_run_placement(df_detach_file_handles* detach)
 		}
 	}
 
-	df_view_state_modify_items(vs, NULL, DF_ICON_LOCATION, df_tt(DF_T_COMMAND_LOCATE), &vs->selected, edits);
-	df_metadata_edits_free(edits);
-	dd_free(alloc, edits, sizeof *edits);
+	df_batch_edit_spec spec = {.ctx = run,
+	                           .make_edits = placement_edits,
+	                           .finished = placement_finished,
+	                           .process_type = DF_PROCESS_CAN_SAVE_METADATA,
+	                           .change_icon = DF_ICON_LOCATION};
+	spec.encode_params.jpeg_save_quality = df_setting()->jpeg_save_quality;
+	(void)df_text_copy(dd_slice_of(spec.change_title, sizeof spec.change_title), title);
+	df_results results = df_command_status_results(progress);
+	/* Abort already displays the failure. A second completion would replace its diagnostic. */
+	results.sink.show_errors = NULL;
+	df_view_state_modify_items_batch(vs, &results, &targets, &spec);
+	df_command_status_release(progress);
+	df_item_set_free(&targets);
 	return true;
 }
 
@@ -1785,39 +1998,12 @@ bool df_locate_view_run(void)
 	{
 		return locate_run_nearby();
 	}
-	df_detach_file_handles detach;
-	df_detach_file_handles_begin(&detach, df_view_state_instance());
-	const bool ok = locate_run_placement(&detach);
-	df_detach_file_handles_end(&detach);
-	return ok;
-}
-
-static bool locate_offers_cb(void* ctx, const df_item* item)
-{
-	(void)ctx;
-	return df_locate_offers(item);
+	return locate_run_placement(false, false);
 }
 
 void df_locate_view_run_and_next(bool forward)
 {
-	locate_ensure_init();
-	if (df_locate_view_reviews_nearby())
-	{
-		return;
-	}
-	df_view_state* vs = df_view_state_instance();
-	df_detach_file_handles detach;
-	df_detach_file_handles_begin(&detach, vs);
-	if (locate_run_placement(&detach))
-	{
-		df_item* item = df_view_state_next_item_where(vs, forward, true, locate_offers_cb, NULL);
-		if (item != NULL && item->key != vs->focus_key)
-		{
-			df_detach_file_handles_keep_display_closed(&detach);
-			df_view_state_select_item(vs, item->key, false, false, false);
-		}
-	}
-	df_detach_file_handles_end(&detach);
+	(void)locate_run_placement(true, forward);
 }
 
 void df_locate_view_review_nearby(void)
@@ -1891,6 +2077,7 @@ void df_locate_view_close_nearby_review(void)
 		return;
 	}
 	locate_state.nearby = DF_LOCATE_NEARBY_CLOSED;
+	locate_state.nearby_pending = 0;
 	df_array_clear(&locate_state.nearby_scope);
 	nearby_groups_clear(&locate_state.nearby_groups);
 	df_hash_clear(&locate_state.nearby_placed);
@@ -1914,10 +2101,7 @@ void df_locate_view_undo_nearby(void)
 	{
 		return;
 	}
-	df_view_state* vs = df_view_state_instance();
-	df_view_state_undo_bulk_change(vs, NULL);
-	locate_find_nearby();
-	locate_refresh(vs);
+	(void)nearby_submit(NULL, NULL, DD_OK);
 }
 
 void df_locate_view_update_location(const df_location* loc)
@@ -1982,6 +2166,7 @@ static void locate_deactivate(df_view_state* s)
 		return;
 	}
 	locate_state.active = false;
+	locate_state.pending = NULL;
 	locate_state.status[0] = 0;
 	locate_supersede_place_search();
 	memset(&locate_state.location, 0, sizeof locate_state.location);
@@ -1997,6 +2182,7 @@ static void locate_deactivate(df_view_state* s)
 	df_hash_clear(&locate_state.thumbnail_requests);
 
 	locate_state.nearby = DF_LOCATE_NEARBY_CLOSED;
+	locate_state.nearby_pending = 0;
 	df_array_clear(&locate_state.nearby_scope);
 	nearby_groups_clear(&locate_state.nearby_groups);
 	df_hash_clear(&locate_state.nearby_placed);
@@ -2044,14 +2230,17 @@ static void locate_refresh(df_view_state* s)
 	/* Update placement panel summary labels */
 	if (s != NULL)
 	{
-		(void)df_format_plural(DF_P_BE_UPDATED_FMT, (int64_t)s->selected.items.count, 0,
-		                       dd_slice_of((uint8_t*)locate_state.block.target_summary_buf,
-		                                   sizeof locate_state.block.target_summary_buf));
+		size_t targets = 0;
 		size_t gps_count = 0;
 		dd_string first_gps = df_string_empty();
 		for (size_t i = 0; i < s->selected.items.count; ++i)
 		{
-			const df_item* it = (const df_item*)df_array_at(&s->selected.items, i);
+			const df_item* it = placement_target(s, i);
+			if (it == NULL)
+			{
+				continue;
+			}
+			++targets;
 			if (df_item_has_gps(it))
 			{
 				if (gps_count == 0)
@@ -2061,6 +2250,9 @@ static void locate_refresh(df_view_state* s)
 				++gps_count;
 			}
 		}
+		(void)df_format_plural(DF_P_BE_UPDATED_FMT, (int64_t)targets, 0,
+		                       dd_slice_of((uint8_t*)locate_state.block.target_summary_buf,
+		                                   sizeof locate_state.block.target_summary_buf));
 		if (gps_count > 0)
 		{
 			(void)df_format_plural_named(DF_P_GPS_OVERWRITE_COUNT_FMT, first_gps, (int64_t)gps_count, 0, 0,
@@ -2230,7 +2422,10 @@ static void paint_nearby_photos(const ui_paint_event* p, size_t group_index)
 static uint32_t locate_view_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
 	(void)app;
-	(void)view;
+	if (df_frame_task_event(view, e, DF_VIEW_TYPE_LOCATE))
+	{
+		return UI_DONE;
+	}
 
 	switch ((ui_event_type)e->type)
 	{
@@ -2285,6 +2480,7 @@ static uint32_t locate_view_fn(void* app, ui_view* view, const ui_event* e, ui_r
 		if (e->id == DF_LOCATE_ID_ONLY_WITHOUT)
 		{
 			df_setting()->locate_only_without_location = e->in.value != 0;
+			locate_refresh(df_view_state_instance());
 			df_frame_invalidate_view(DF_VIEW_INVALID_SELECTOR_FILTER | DF_VIEW_INVALID_OPTIONS_SAVE);
 			return UI_DONE;
 		}
@@ -2510,4 +2706,17 @@ size_t df_locate_view_completion_count_for_tests(void)
 bool df_locate_view_finds_nearby_for_tests(void)
 {
 	return locate_state.initialized && locate_state.nearby == DF_LOCATE_NEARBY_FINDING;
+}
+
+size_t df_locate_view_tick_all_for_tests(void)
+{
+	const ui_event event = {.type = UI_EV_TOGGLE, .id = DF_LOCATE_ID_NEARBY_ALL, .in.value = UI_CHECK_ON};
+	(void)locate_view_fn(NULL, &locate_state.block.view, &event, NULL);
+	size_t count = 0;
+	for (size_t i = 0; i < locate_state.nearby_groups.count; ++i)
+	{
+		const df_locate_nearby_group* g = df_array_at(&locate_state.nearby_groups, i);
+		count += g->items.count;
+	}
+	return count;
 }

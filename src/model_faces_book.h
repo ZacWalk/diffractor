@@ -358,8 +358,8 @@ void df_face_book_turned(df_face_book* book, dd_string path, dd_orientation from
    before: each mark goes to the face found again that resembles its own as only that face can. */
 void df_face_book_follow(df_face_book* book, dd_string path, df_faces_found_face_view before,
                          df_faces_found_face_view after, uint32_t model);
-/* Forgets everything the user told it. */
-void df_face_book_clear(df_face_book* book);
+/* Forget only the decisions covered by the user's confirmation. */
+bool df_face_book_clear(df_face_book* book, uint64_t expected_generation);
 
 /* docs/faces.md#65-saving-and-moving-the-face-book: the book as one UTF-8 CSV file in out_bytes (initialized df_array
    of uint8_t), and one read back into it, joining what it already holds. unportable may be NULL. */

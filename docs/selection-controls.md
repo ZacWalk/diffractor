@@ -23,19 +23,25 @@ not compare and any three items or more. An empty selection shows no panel.
 Comparison is like with like, decided from stable traits alone. Both files are pictures, both are videos Diffractor
 previews, or both are sounds; any two sounds compare.
 
-In Items the panel is headed by its form: Comparing two files, Selection summary, or one item's name - a media file's
-metadata title, else its file name without the extension, and another file's file name. A single photo or video
+In Items the panel is headed by its form: Comparing two files, N items selected, or one item's name - a media file's
+metadata title, else its file name without the extension, and another file's file name. A single photo, video or sound
 uses the same heading in Fullscreen.
 
 ## Singular Media
 
 In Items the panel holds, from the top:
 
-1. The transport, where the item plays. Two videos compared show it too, without Play and its menu button.
-2. The title row: the item's name, with the viewing buttons at its trailing edge, wrapping below it in a narrow pane.
-   They are Play and Playback where the item plays, Slideshow, Pin, showing items rotated where an orientation other
+1. Play, elapsed time, timeline, total time and Playback options in one row where the item plays.
+   Hovering over a video timeline reserves a compact frame above the scrubber while the preview loads.
+   The time stays in place when the picture arrives. Audio shows the time alone.
+   Two videos compared show the times and timeline without Play and its menu button. The two frames share a
+   fitted area reserved before either arrives, so seeking does not move the timeline.
+2. The title row keeps the item's name on the left and the last group of buttons on the right when they share a line.
+   The viewing buttons come first.
+   They are Slideshow, Pin, showing items rotated where an orientation other
    than upright is recorded, scaling items up, and Fullscreen.
-3. The [grading](#grading-controls), then Rotate anticlockwise, Rotate clockwise, Edit, Open and Tools.
+3. The [grading](#grading-controls), then Rotate anticlockwise, Rotate clockwise, Edit, Open and Tools. These
+   follow on the title row where they fit. Each group wraps to the next line as needed.
 4. A rule, where there are both buttons and facts.
 5. The facts.
 
@@ -66,7 +72,7 @@ wraps within itself, indented past its icon. A fact shows its value, and an empt
 is a link is drawn in the link colour and runs its search on a click; Add location and Show in Explore run their
 commands. Other facts do nothing on a click.
 
-In Items search results, the containing folder's name is a link below the selected item's facts, including when
+In Items search results, a folder icon leads the full, clickable folder path below the selected item's facts, even when
 the search is limited to one folder. Click it or focus it and press Enter to browse that folder in Items with the
 item still selected. A plain folder listing does not show the link.
 
@@ -81,10 +87,13 @@ and no place shows Loading... until its place is found, then that place, linked 
 level. Show in Explore follows wherever the item has a position. Tags are bounded to six visible values plus a
 remainder count. Each tag is a link to its search; so is each person, six at most, with a count of the rest.
 
-For one photo or video, Fullscreen puts viewing buttons beside the heading: Zoom presets for photos, Slideshow and
-Fullscreen (exit). Video also keeps its playback controls. Compact facts use the same inline styling as in Items:
-the date, On this day, music and retro game details where present, people and Location. Grading, editing and file
-tools stay in Items.
+For one photo, video or sound, Fullscreen reserves 30% for a padded description, 40% for controls and facts and 30% for
+a centered row of whole thumbnails. Only the panel backgrounds are translucent. Drag the rail above the row to
+resize the thumbnails. The audio or video playback row spans the center
+above the heading. Zoom presets for photos, Slideshow and Fullscreen (exit) sit beside the heading.
+Tag, star ratings, photo rotation and Edit follow on the same line where applicable, wrapping in groups as needed.
+Compact facts use the same inline styling as in Items: the date, On this day, dimensions, music and retro game details
+where present, people and Location. File tools stay in Items.
 
 For one item the description panel follows. Its title row holds the title, the link button, hidden where there are
 no links, Copy, and an edit button, which opens the metadata editor with the keyboard in Description
@@ -120,7 +129,9 @@ grading.
 
 For one item with streams or blocks to show, Show verbose metadata - Hide verbose metadata once shown - sits below
 the panels, and the choice is saved. The Metadata panel scrolls below the primary block and takes nothing from the
-media's share. It is titled Metadata, with Copy, and holds the tree over the selected row's detail.
+media's share. It is titled Metadata, with Copy. The tree shows each value to the right of its name.
+Open the row with its chevron or Right to wrap long text, see the embedded image or read bytes in hex.
+Left collapses it. The detail stays beside its name as the pane scrolls.
 
 The streams come first, open: each as #N, its type and its title - an audio stream's name, else its language - over
 its codec, with a video's profile, its FourCC where that is four characters long, its format and its own metadata. A
@@ -132,8 +143,7 @@ Each block - EXIF, IPTC, XMP, RAW, ICC, Structure, Media, or Metadata for any ot
 where it has bytes, its count of values, and "not understood" where it did not parse; it shows where it has values
 or raw data, or did not parse. Values open where their block says, and XMP's top-level containers open. XMP carried
 in an EXIF XMLPacket opens as property groups; a packet with no properties stays bytes, as Raw data. Numeric values
-expand into rows of numbers. The detail is the selected row's image, else its bytes in hex, else its text. Copy
-takes every row, indented by depth: its label and text, or its title where it has no label.
+expand into rows of numbers. Copy takes every row, indented by depth, including the full text of collapsed values.
 
 The ICC profile's summary ends with how its colours are shown: mapped to sRGB, as sRGB, without the profile where
 it cannot be applied, or by an HDR picture's own description ([Rendering](rendering.md#colour-profiles)). A still's
@@ -196,33 +206,36 @@ and the description.
 | Two pictures or two videos | The two side by side | Picture mode, without the panel |
 | Two sounds | - | The stack: the panel, A beside B |
 | Three or more files, no folder | The collage | The stack: the collage |
-| SID tune | The SID monitor | The stack: the SID monitor |
-| Tracker module | The tracker monitor | The stack: the tracker monitor |
-| Other audio | The visualizer | The stack: the visualizer |
+| SID tune | The SID monitor | The SID monitor with playback overlay |
+| Tracker module | The tracker monitor | The tracker monitor with playback overlay |
+| Other audio | The visualizer | The visualizer with playback overlay |
 | Cartridge | The cartridge, with Start | The stack: the cartridge |
-| Disk, tape, program file | The listing | The stack: Diffractor's mark |
-| Archive | - | The stack: the panel alone |
-| Document, other file | - | The stack: Diffractor's mark |
+| Disk, tape, program file | Select a runnable row, then Start | The directory and Start |
+| Archive | Entry paths, sizes and dates | The same table |
+| Document, other file | Text, Markdown, CSV or hex | The same reader |
 | A selection with a folder, two files that do not compare | - | The stack: Diffractor's mark |
 
 In Items an audio or video file that cannot be opened shows nothing above the panel, and zoom mode shows only the
 zoom viewer. Items centres the primary block while it fits, and scrolls from the top when it overflows. Media keeps
 at least half of the pane where possible, so metadata cannot reduce it to a strip.
 
-Fullscreen docks the transport at the bottom and does not scroll. In picture mode the picture fills the space above
-a row of the previous arrow, the compact panel, the description - hidden when empty - and the next arrow; the row is
-hidden in zoom mode and for a comparison. The stack is centred between the arrows, no wider than 1120, its panels 8
-apart: what the selection is shown as, but for an archive or a comparison, then the panel, then the description,
-hidden when empty. The transport shows for two videos compared, in the stack only for other audio, and in picture
-mode where the row shows and the file plays.
+The reader scrolls independently. **Text** shows source, **Hex** shows the original bytes and **Wrap** changes
+line wrapping. **Preview** renders Markdown or a CSV table. CSV with multiline fields, more than 16 columns,
+more than 4096 lines or lines longer than 16 KiB opens as source. The header indicates a partial read.
 
-In Fullscreen, the SID monitor, tracker monitor and visualizer ask for 480 dips. On shorter screens they take
-two thirds of the view's height, down to 160 dips, so there is room for the other panels. Other stack content
-keeps its usual size.
+One photo, video or audio monitor fills the client behind the three overlay areas described above.
+The overlay hides in zoom mode and for a comparison. The stack is centred between the arrows, no wider than 1120, its panels 8
+apart: what the selection is shown as, but for an archive or a comparison, then the panel, then the description,
+hidden when empty. Two videos compared use a separate bottom transport.
+
+For audio below 720 DIP, the playback row moves to a separate strip below the overlay.
+Below 600 DIP the playback row and Details share the full strip without arrows. Below 320 DIP the clocks hide
+to keep seeking available. Details replaces the monitor
+with the selection information.
 
 A monitor fits the space the stack gives it. The SID monitor is drawn smaller, down to three quarters, then gives
 up its register grid, filter and output in turn, and then goes compact; the tracker's pattern shows the rows that
-fit, five at least; the visualizer draws 32 bars in a band 96 to 300 high, 420 in Fullscreen. Each part is a panel
+fit, five at least; the visualizer centres its [band of bars](rendering.md#presentation) with margins. Each part is a panel
 in libdesktop's common background and inset, one gap from the next.
 
 ## Where this lives
@@ -244,7 +257,7 @@ in libdesktop's common background and inset, one gap from the next.
 - [av_format.h](../src/av_format.h): `df_av_colour_text` and `df_av_scan_text`; [app_text.h](../src/app_text.h):
   `df_format_audio_stream_name`; [metadata.c](../src/metadata.c): XMP in an EXIF XMLPacket.
 - The monitors: [ui_sid.h](../src/ui_sid.h) `df_sid_fit_monitor`, [ui_tracker.h](../src/ui_tracker.h)
-  `df_tracker_fit_grid`, [ui_music.h](../src/ui_music.h) `df_music_visualizer_band_height` and
+  `df_tracker_fit_grid`, [ui_music.h](../src/ui_music.h) `df_music_visualizer_band` and
   `df_monitor_draw_panel`, and [ui_c64.h](../src/ui_c64.h) `df_c64_disk_paint`, `df_c64_cartridge_paint` and
   `df_c64_cartridge_title`.
 - [ui_elements.h](../src/ui_elements.h): `df_layout_collage`.

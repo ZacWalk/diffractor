@@ -48,6 +48,8 @@ typedef struct df_sid_monitor_geometry
 	bool controls;
 	bool compact;
 	bool buttons_wrap;
+	bool short_buttons;
+	bool fits; /* False when the host should offer Expand instead of partial panels. */
 	ld_rect output;
 	ld_rect filter;
 	bool filter_wraps;
@@ -114,8 +116,9 @@ df_sid_monitor_geometry df_sid_layout_monitor(ld_rect bounds, double scale, int3
                                               draw_font code_font, int32_t detail, int32_t button_text, bool controls,
                                               bool upright);
 
-/* Computes the fullest layout that fits bounds, scaling down to 0.75*scale then dropping detail. Writes the chosen
-   scale to *out_used_scale. UI thread. */
+/* Fits both axes, enlarging a complete monitor on large canvases. Below native scale only spacing and graphics
+   shrink (to 0.75*scale); labels keep their native font. Returns fits=false if even compact voices overflow.
+   Writes the chosen scale to *out_used_scale if non-null. UI thread. */
 df_sid_monitor_geometry df_sid_fit_monitor(ld_rect bounds, double scale, int32_t songs, draw_text_cache* text,
                                            draw_font code_font, int32_t button_text, double* out_used_scale,
                                            bool controls, bool upright);

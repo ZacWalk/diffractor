@@ -30,6 +30,86 @@ enum
 	DF_DOC_FIND_CAP = 256
 };
 
+struct df_display_state;
+enum
+{
+	DF_CSV_COLUMNS = 16
+};
+typedef struct df_csv_preview
+{
+	df_array rows;
+	df_array storage;
+	ui_field fields[DF_CSV_COLUMNS + 1];
+	uint32_t columns;
+} df_csv_preview;
+
+void df_csv_clear(df_csv_preview* csv);
+dd_status df_csv_build(df_csv_preview* csv, const df_document_text* text);
+ui_binding df_csv_binding(df_csv_preview* csv);
+
+typedef struct df_preview
+{
+	ui_box_state panel;
+	ui_label_state title;
+	char caption[512];
+	ui_button_state source, hex_button, wrap, render, expand;
+	ui_switch_state modes;
+	ui_code_state code;
+	char find[DF_DOC_FIND_CAP];
+	ui_hex_state hex;
+	ui_table_state archive;
+	df_csv_preview csv;
+	ui_scroll_state scroll;
+	ui_markdown_state markdown;
+	struct df_display_state* display;
+	uint32_t generation;
+	bool ready;
+} df_preview;
+
+enum
+{
+	DF_PREVIEW_PANEL = 9000,
+	DF_PREVIEW_TITLE,
+	DF_PREVIEW_SOURCE,
+	DF_PREVIEW_HEX,
+	DF_PREVIEW_WRAP,
+	DF_PREVIEW_RENDER,
+	DF_PREVIEW_EXPAND,
+	DF_PREVIEW_MODES,
+	DF_PREVIEW_CODE,
+	DF_PREVIEW_BYTES,
+	DF_PREVIEW_TABLE,
+	DF_PREVIEW_SCROLL,
+	DF_PREVIEW_MARKDOWN
+};
+
+// clang-format off
+#define DF_PREVIEW_ROWS(block, options) \
+	{.kind=UI_COLUMN, .children=2, .id=DF_PREVIEW_PANEL, .flags=options, .grow=1, .gap=4, .state=offsetof(block, preview.panel)}, \
+	{.kind=UI_ROW, .children=6, .gap=4}, \
+	{.kind=UI_LABEL, .id=DF_PREVIEW_TITLE, .grow=1, .state=offsetof(block, preview.title), \
+	 .buffer=offsetof(block, preview.caption), .capacity=sizeof(((block*)0)->preview.caption)}, \
+	{.kind=UI_BUTTON, .id=DF_PREVIEW_RENDER, .text=DD_STR("Preview"), .state=offsetof(block, preview.render)}, \
+	{.kind=UI_BUTTON, .id=DF_PREVIEW_SOURCE, .text=DD_STR("Text"), .state=offsetof(block, preview.source)}, \
+	{.kind=UI_BUTTON, .id=DF_PREVIEW_HEX, .text=DD_STR("Hex"), .state=offsetof(block, preview.hex_button)}, \
+	{.kind=UI_BUTTON, .id=DF_PREVIEW_WRAP, .text=DD_STR("Wrap"), .state=offsetof(block, preview.wrap)}, \
+	{.kind=UI_BUTTON, .id=DF_PREVIEW_EXPAND, .command=DF_CMD_VIEW_FULLSCREEN, .style=UI_BUTTON_ICON, \
+	 .icon=DF_ICON_FULLSCREEN, .state=offsetof(block, preview.expand)}, \
+	{.kind=UI_SWITCH, .children=5, .id=DF_PREVIEW_MODES, .grow=1, .state=offsetof(block, preview.modes)}, \
+	{.kind=UI_SPACER}, \
+	{.kind=UI_CODE, .id=DF_PREVIEW_CODE, .min_height=200, .flags=UI_READ_ONLY|UI_FOCUSABLE, \
+	 .buffer=offsetof(block, preview.find), .capacity=DF_DOC_FIND_CAP, .state=offsetof(block, preview.code)}, \
+	{.kind=UI_HEX, .id=DF_PREVIEW_BYTES, .min_height=280, .flags=UI_READ_ONLY|UI_FOCUSABLE, .state=offsetof(block, preview.hex)}, \
+	{.kind=UI_TABLE, .id=DF_PREVIEW_TABLE, .min_height=320, .flags=UI_FOCUSABLE, .state=offsetof(block, preview.archive)}, \
+	{.kind=UI_SCROLL, .id=DF_PREVIEW_SCROLL, .children=1, .style=UI_SCROLL_VERTICAL, .min_height=280, .state=offsetof(block, preview.scroll)}, \
+	{.kind=UI_MARKDOWN, .id=DF_PREVIEW_MARKDOWN, .flags=UI_SELECTABLE|UI_FOCUSABLE, .state=offsetof(block, preview.markdown)}
+// clang-format on
+
+void df_preview_sync(df_preview* p, ui_view* view, struct df_display_state* display, dd_string name, bool archive);
+void df_preview_clear(df_preview* p, ui_view* view);
+bool df_preview_press(df_preview* p, ui_view* view, uint32_t id);
+void df_preview_resize(df_preview* p, ui_view* view);
+
 /* ---- Canvas state for model_document layout (hex dumps & source-preserving text) ----------------------------- */
 
 typedef struct df_document_canvas_state

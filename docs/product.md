@@ -68,9 +68,18 @@ in order; the menu uses their current availability, icons and check marks.
 
 Items remembers the preview split as a share of the available width. The sidebar remembers its width, capped
 at a third of the window, with a 64-DIP minimum. Escape during either drag restores its starting position.
-The Items sidebar, Items preview and Faces People list each use one vertical rail. Drag the top half to resize
-the pane and the bottom half to scroll it. If the contents fit, the entire rail resizes the pane. The gallery
-scrolls separately on the far right.
+
+The title bar's left-panel icon shows or hides the sidebar. The ellipsis opens the main menu.
+The sidebar separates groups with a wider gap than the space below each muted, left-aligned title.
+Press the title or its chevron to fold or unfold Favorite Searches, Drives, Ratings, Labels or Tags. Each keeps
+its state through refreshes until the sidebar is reset. The gear opens sidebar options. The star beside Tags
+switches between favorites and all tags; the pencil edits favorites. Both work with Tags folded. People appear
+only in the [face strip](faces.md#94-the-sidebars-faces). Rating bars compare counts with the most common star
+rating. Hover a row for a breakdown by type, with counts and sizes in separate columns.
+
+The Items sidebar, Items preview, Faces People list and the tables in Batch, Import, Sync, Tags and Tag Review
+each use one vertical rail. Drag the three dots in the top 40% to resize the pane or the thumb in the bottom
+60% to scroll it. If the contents fit, the entire rail resizes the pane. The gallery scrolls separately on the far right.
 
 The Items and media menus open with a row of named icon buttons for the commonest commands on their target
 - Cut, Copy, Rename and Delete, and Paste in Items; Paste and New folder on the listing's menu - which are
@@ -91,7 +100,8 @@ face thumbnail or map location that opens a narrower search does not borrow the 
 
 A dialog's decision goes at its foot, after the fields and any warning, not among the choices in its body;
 the same decision keeps the same order across views, and its buttons stay in reach when the body scrolls.
-Diffractor's dialogs use an inset top-left **Close** instead of a system title bar. Drag unoccupied
+Diffractor's dialogs use an inset **Close** instead of a system title bar, at top right in the Copy to,
+Move to and Open with choosers and top left elsewhere. Drag unoccupied
 background to move the dialog; controls, editors, and lists keep their pointer actions. Close dismisses
 without choosing a footer action or cancelling background work. When Close is itself the acknowledgement,
 it keeps that result and appears only once. Menus and system pickers are unchanged.
@@ -112,7 +122,7 @@ About shows the app logo beside the name and version, with section headings alig
 Enter opens a selected folder or takes a selection of photos, videos or sounds into Fullscreen. There it
 advances to the next listed item when the selection is all media. Enter opens the Open with chooser for
 other file selections, but does nothing with a folder selected alongside other items. With no selection,
-Enter selects the next item and acts on it if it is a file.
+Enter selects the next item for preview only. Press Enter again to act on it.
 
 Space plays or pauses the video or sound shown, or stops a running slideshow. It does not advance a still photo.
 Shift+Space toggles Slideshow. The , and . keys under < and > jump back and on through it by Playback's step, five
@@ -123,7 +133,7 @@ Tab moves the keyboard round the window, and Shift+Tab back, in reading order: t
 Items' sidebar; the view's own content; the links of Items' listing - headers, group titles and footer;
 the media pane, or the panels over a full-screen picture; the selector strip; each control and link of a
 task's panel; then the status bar's controls. A toolbar, a radio group and a group of drawn parts - the
-sidebar's rows and calendar months, the media pane's links and buttons, a rating's stars - are one stop
+sidebar's rows within each expanded section and calendar months, the media pane's links and buttons, a rating's stars - are one stop
 each, whose parts the arrows move through: Left and Right in order, Up and Down to the nearest row, Home
 and End to either end. Enter or Space presses what the keyboard is on, as a click does, and a ring shows
 where it is wherever nothing else does. Tab into an edit selects its text, so typing replaces it.
@@ -141,7 +151,8 @@ A focused control keeps its own keys: Enter presses a button, Space works any co
 along a toolbar, slider or radio group. Enter elsewhere in a task view runs the task. Escape unwinds one
 layer at a time. A menu, dialog, or control can take it first; otherwise the title bar, status bar, sidebar
 and strip return focus to the main view. In a task, Escape ends a temporary interaction such as Edit's
-Preview before asking to leave the task. In Items and Fullscreen it stops the C64 or slideshow, leaves
+Preview before asking to leave the task, even from a text field. The title bar pairs the logo with the
+task name rather than repeating the application name. In Items and Fullscreen Escape stops the C64 or slideshow, leaves
 zoom mode, then leaves Fullscreen, as applicable. Escape does not quit the application from idle Items.
 Apps and Shift+F10 open, beside what has the keyboard, the menu a right-click there opens.
 
@@ -178,7 +189,8 @@ Items is the windowed browser: compact rows of grouped thumbnails or details, op
 independent list/preview scrolling. Picture names overlay thumbnails on hover, selection, or keyboard focus; tiles
 without picture dimensions always show their names. Fullscreen reuses the same logical scope, query, filters,
 grouping, sorting, focus, selection, and media state. F11 and Ctrl+Shift+Space toggle Fullscreen, and Escape
-leaves it after temporary interactions. Leaving it restores Items without rebuilding the browsing context.
+leaves it after temporary interactions, including in document, hex and archive previews. Leaving it restores
+Items without rebuilding the browsing context.
 Entering with nothing selected temporarily selects the next item; leaving clears that selection if the
 item is still selected alone. Two comparable pictures stay in comparison; a larger selection is shown as a collage.
 
@@ -195,7 +207,9 @@ current search to that heading's value; a folder path heading opens the folder d
 Every windowed view sits between a shaded title bar and status bar, neither of which scrolls; Fullscreen, zoom
 mode and inspect zoom hide both, and the sidebar with them ([zoom](zoom.md#magnified-states)). In Items the
 title bar is the navigation bar, the address box between the history and folder buttons. Empty title-bar space
-drags the window, while the address and buttons take clicks.
+drags the window, while the address and buttons take clicks. As the window narrows the name gives its space
+to the address first, leaving the logo. Update, Faces, Explore, the folder pair, favorite, refresh, forward,
+parent and sidebar then give way in order. Back, address, the main menu and window buttons stay.
 Other views use the title bar to name the view and put one Back-icon **Close** at the top right, beside
 Maximize/Restore. The title gives way before the Close label when space is short. Close returns to
 Items, with the view's normal confirmation for unsaved or running work. The window manager's close request
@@ -206,10 +220,11 @@ label. In Items it starts under the sidebar with one
 toolbar: where the computer has more than one monitor, [Show on another screen](#another-screen); the
 Options cog, beside the collection overview Options opens on; Tools, Playback options and
 [Recent changes](#recent-changes) as icons; then Open, followed by the selection's count and size, which
-its bubble breaks down by type. Open, Tools and Playback drop down their usual menus. A short bar gives
-up its leading entries first; then the view's commands give way from their leading end into a More
+its bubble breaks down by type. Open, Tools and Playback drop down their usual menus. A short Items bar gives
+up labels, totals and secondary shortcuts before Playback and the filter. Navigate also offers the media
+filters. In tasks, commands give way from their leading end into a More
 button, so the last - a task's Run, Save or Render - stays, and [Faces](faces.md#9-the-faces-view) keeps
-its filter and face-size slider at the leading end. A running task shows its progress there, with Cancel
+its filter and, where it fits beside the primary action, its face-size slider. A running task shows progress, with Cancel
 in place of its other commands; its panel and strip take no input meanwhile, nor Movie's timeline edits,
 so the run works on what was reviewed.
 
@@ -242,8 +257,10 @@ The selector strip maps each thumbnail to one pixel on its track, nearby thumbna
 the map cannot separate them. The window resizes from a narrow, invisible band at the edge; the scroll
 track remains grabbable inside it.
 
-Task panels open with an icon, a heading and a short explanation of what the work changes, then the
-selection or source, then the settings; Rename puts its template and collision choice before its
+Drag the divider beside the tools to change their width. Each task view remembers its own width across
+sessions. A narrow window can temporarily limit it. The controls start at the top and scroll when needed.
+The shaded header puts a large icon beside the heading and the explanation across the width below it.
+The selection or source follows, then the settings. Rename puts its template and collision choice before its
 examples, so a repeated task does not start with a page of help. Options heads each section the same
 way, with titles for the groups within it. Tags offers every favourite tag, on as many rows as they take,
 its panel scrolling to reach them. Metadata summarizes the selected edit targets before the fields,
@@ -362,7 +379,8 @@ matches them, while `person:Jane*` is matched against the whole name.
 Address editing keeps a committed value, a typed draft, and an optional completion preview. Up/Down
 preview completions without replacing the draft. Tab accepts a previewed completion into the draft, and
 with none previewed moves on, as from any field; Enter commits; Escape first restores the draft from a
-preview, then the address captured when editing began.
+preview, then the committed address. A refresh keeps the draft. Navigating to a different search, including
+from the sidebar, replaces both the draft and the address Escape restores.
 
 Each prediction shows how many items choosing it lists, and of two suggestions of one kind the one
 finding more ranks higher. A suggestion drawn from the collection's own words, tags, places or
@@ -448,7 +466,8 @@ Who, where and when are ways into the collection wherever they show: in an item'
 picture names, its place and its dates link to the items sharing them, and Explore shows the collection
 by where and when, Faces by who. Show in Explore, on the item's menus and after its place in the panel,
 opens Explore with its globe facing where the item was taken, close enough to see its neighbours, and its
-timeline at the item's week, marked as the keyboard marks one. Each is a step of the history, so Back
+timeline at the item's week, marked as the keyboard marks one. It unfolds older years when needed and
+switches from Calendar to Places for an item with coordinates. Each is a step of the history, so Back
 retraces the way taken.
 
 Bubbles wait half a second for the pointer to rest on their target. In the sidebar, rows wait 150 ms, and the file-type
@@ -469,7 +488,9 @@ the user changed is left as it is.
 A sidebar search row fits on one compact line, with its icon and title on the left and its total on the right.
 The total is the number of items clicking it lists. Its bubble breaks that total down by
 media type, shows how many items from the current selection match, and can include a representative
-picture. Drive rows also show capacity and usage. **Show help tooltips** in Options also controls the
+picture. A star rating shows an example with that exact rating. The file-type chart shows an example
+of the type under the pointer. Without a suitable picture the bubble still shows its counts.
+Drive rows also show capacity and usage. **Show help tooltips** in Options also controls the
 sidebar's hover bubbles. Right-clicking does not navigate: it offers actions
 for the row, such as opening a folder or copying its path, followed by the sidebar commands. Away
 from a row, only the sidebar commands appear. A tag or label row that would list nothing is not
@@ -533,7 +554,8 @@ that could hold it, and in at least three - named where there is room with how o
 its name. While the older years are folded they are folded under the calendar too.
 
 Clicking a week's days lists the week; dragging down the bars takes in a run of weeks, scrolling near
-either end, and lists them on release, and Escape abandons the drag. A month's name or picture lists the
+either end, and lists them on release. Escape or losing pointer capture cancels a drag without opening
+a search. A month's name or picture lists the
 month, a year's header the year, a chip that place in that year, a trip its place in its days, and the
 older years' row every item taken in them. On the calendar a day lists that day, and a date's column,
 pointed at over or under the days, lists that date in every year. Counts are by capture date as the
@@ -551,8 +573,9 @@ page, Home and End to either end, Enter or Space to list the week - and plus and
 calendar shows, Left takes the keyboard to it at the day the timeline stands at, as does Right before the keyboard is on
 a week: there Left and Right step through a year's days, Up and Down go to the same date in the next year shown that has
 it, Home and End to the year's ends, Enter or Space lists the day, and Right past the year's last day takes the keyboard
-back to the timeline. The trips, the older years' row and its chevron, and the calendar's dates that come back are a
-stop of their own after the view, each named, the arrows moving among them and Enter or Space pressing one.
+back to the timeline. Tab moves to the links: trips, the older years' row and its chevron, recurring
+calendar dates or a person's faces, companions and review link. Arrows move between links, Home and End
+go to the first and last, Enter or Space opens one, and Shift+Tab returns to the view.
 
 A person's years are Explore scoped to someone named in Faces, opened by **Their years** at the end of
 their page's header there or on their row's menu ([faces](faces.md#92-faces)); Back returns to Faces, and
@@ -587,8 +610,9 @@ toggles the item on release. Checkboxes only appear when at least two items are 
 press without starting a drag and disappear when the selection returns to one item. A plain click or toggle
 sets the range anchor, even when toggling the item off. Shift replaces the selection with the inclusive range
 from that anchor in display order; Ctrl/Cmd+Shift adds the range. Arrows, Home and End move focus and select one
-item, Shift extends or shrinks the range, and Ctrl/Cmd moves only the focus ring. Ctrl+Space toggles the focused item.
-A plain click on empty space clears the selection and anchor.
+item, Shift extends or shrinks the range one step at a time through the anchor, and Ctrl/Cmd moves only the focus
+ring. Ctrl+Space toggles the focused item.
+A click on empty space or a marquee that ends around no items preserves the selection, anchor and preview.
 
 In Items a drag starts at five device-independent pixels of straight-line movement. An unmodified press on
 an already selected item carries the whole selection. A drag from an unselected item, the background, or with
@@ -596,7 +620,8 @@ Shift or Ctrl/Cmd held draws a marquee instead. The modifiers at the press choos
 the original selection, Ctrl/Cmd alone toggles against it, and neither replaces it. Tile highlights update
 live, but the preview updates on release. The marquee stays anchored to the content as the gallery scrolls
 near its top or bottom. If the marquee hits an item and leaves a selection, its last hit becomes the focus and
-anchor. Escape restores the original selection during a marquee and clears it when the gallery is idle.
+anchor. Escape restores the original selection during a marquee. At rest it backs out of the current mode
+without deselecting the items.
 
 On Windows the file drag shows the item's name or the selection count beside the pointer. Dropping on a folder tile in
 the same window moves items there; hold Ctrl during the drag to copy. The result is reported after the background
@@ -644,15 +669,21 @@ both clips to the same elapsed time, holding the shorter clip on its last frame.
 sample rate, sample type and channels, rather than playing both files at once.
 
 In Items, the audio, SID and tracker monitors use the fitted preview space above the selection panel. Elapsed and
-total time sit on either side of the stretching scrubber. The Playback options icon opens the same playback menu.
+total time flank the scrubber on the same line as Play and the Playback options icon, which opens the playback menu.
 
-In Fullscreen, a single photo or video fits the whole client area. The description, when present, sits in a padded
+In Fullscreen, audio, SID and tracker monitors use the same overlay as video. Details switches between the monitor and
+the selection information. Below 720 DIP the playback row moves to a separate strip to leave room for seeking.
+Short previews keep whole tracker rows or compact SID
+voices; when those cannot fit, click the Fullscreen prompt to expand the preview.
+
+In Fullscreen, a single photo, video or audio monitor fits the client area. The description, when present, sits in a padded
 panel on the left.
 The [selection heading and viewing controls](selection-controls.md#singular-media) sit in the center, with playback
-controls for video. A single row of thumbnails in the bottom-right third keeps the current item centered.
+controls for video and audio. A single row of thumbnails in the bottom-right 30% keeps the current item centered.
 Drag the top rail upward for fewer, larger thumbnails, or click a thumbnail to select that item.
-The controls fade out after five seconds without pointer motion and fade back in on movement without resizing the
-media. Zoom, comparisons, and the separate Presentation window keep their own layouts.
+Audio controls stay visible, and the SID monitor is centered above the panels. Photo and video controls fade out
+after five seconds without pointer motion and fade back in on movement without resizing the media.
+Zoom, comparisons, and the separate Presentation window keep their own layouts.
 
 Only Items and Fullscreen show what plays, so opening any other view - Explore, which Back can return
 to, Faces, Options or a task - stops a Slideshow and pauses a video or a sound, rather than leaving them
@@ -793,8 +824,10 @@ duplicate search and Presence. Related results never become targets automaticall
 Metadata persists in media or sidecars; the index is a cache. [Metadata](metadata.md) owns format and
 tag support, and [File I/O](file-io.md) owns write safety and read-back.
 
-Edit holds photo adjustments as a draft: Save updates the file, Save As creates and opens a new one,
+Edit holds photo adjustments as a draft: Save updates the file, Save As requires an unused name and opens the new file,
 Reset changes only the draft, and leaving a changed draft offers Save, Don’t Save, and Cancel.
+For photos and recordings, a change to the source's contents, size or timestamps stops the save. Reopen the file to
+review it. A save never clears a newer draft or takes it to another item.
 Diffractor writes JPEG, PNG, WebP, JPEG XL and AVIF, so a photo in one of those saves over itself,
 keeping its bits and its HDR. Any other - a RAW, a HEIC - saves beside it under a name of its own:
 `<name>-edit.jpg`, numbered past names already taken and never the same name with `.jpg`, which beside a
@@ -855,7 +888,7 @@ leaving out packets whose timing cannot be mended, and saying what it left out a
 can be cancelled until its file is replaced, and fails, leaving the file as it was, on a source that
 cannot be read to its end unless repairing, or whose timing starts again part way - a recording, or clips
 joined end to end - saying where. A repaired copy that left part of the file out replaces it only behind
-a backup, and otherwise says to use Save As or turn the backup on ([File I/O](file-io.md#writing)).
+a fresh backup. If the backup name is taken, use Save As ([File I/O](file-io.md#writing)).
 
 Metadata and Tags operate on the complete visibly selected set. Edit metadata shows every field holding
 what the selected items hold - a single item's own, or the value every item selected agrees on - and
@@ -870,7 +903,9 @@ Explorer shows what Diffractor does, and where Windows' own tags hold other text
 lists it beside the item's own ([Metadata](metadata.md#windows-own-tags)). Date adjustment applies one shift
 while preserving relative offsets; items without a known date receive the chosen start. Rotation changes
 selected originals and is always reviewed for multiple items. Convert/Resize creates output and retains
-sources; its size limit reduces what is larger than the limit and never enlarges what is not, as its
+sources. Even Replace gives a copy a numbered name rather than writing over a selected original.
+Run refuses a source whose size or modification time changed after review. The size limit
+reduces what is larger than the limit and never enlarges what is not, as its
 review shows. The size limit and conflict policy precede the save options, which show only the selected
 format's settings, and switching formats keeps each one's settings. Share hands the complete visibly
 selected set to an app chosen in the system share sheet, or to an email draft where the system has none.
@@ -884,8 +919,10 @@ first, then the favourite and recent ones, quoting a tag that holds a space as t
 **Configure favourite tags** opens with the cursor in the wrapping editor. Enter starts a new line;
 OK saves the list and Cancel leaves it unchanged.
 
-Copy to folder and Move to folder show the old dialog's design: an edit at the top, the folders it finds
-listed under it, and below them whether to open the destination afterwards. The list starts on the
+Copy to, Move to and Open with show the selection and up to three thumbnails under the title. Search
+has focus immediately. Up and Down highlight a result, Enter confirms, and Escape or Close cancels.
+The action and Cancel sit at bottom right. Copy and Move put a folder icon beside search to browse
+and an option to open the destination afterwards at bottom left. The folder list starts on the
 destination last used and shows the recent destinations while nothing is typed; otherwise it finds the
 folder typed among those the collection holds or was shown, the recent destinations, and the user's own
 whether or not the collection holds them - home, Desktop, Documents, Downloads, the media folders and the
@@ -965,7 +1002,7 @@ their review in Locate rather than Tags.
 Import, Sync, Convert, Metadata, Date, and batch Rename follow one state grammar:
 
 1. Scope and destination.
-2. Complete visible target and count.
+2. Complete visible target and count. Metadata, Tags, Date and Convert name a single target instead of counting it.
 3. Options, collision policy, and recovery.
 4. Analyze a snapshot.
 5. Review actions, overwrites, skips, and permanent effects.
@@ -997,6 +1034,16 @@ duplicate proof; Sync names both endpoints and direction, and applies full-path 
 the corresponding folders of both trees. Convert carries the reviewed collision decision through final
 publication: a destination that appears or changes after review is refused rather than overwritten.
 
+Sync disables deletion on a side while it is a copy source for files missing on the other side. Files of
+different sizes with modification times within two seconds are conflicts: both versions stay in place.
+An incomplete directory listing blocks the run. Before a permanent deletion, Sync checks the reviewed file's
+contents and verifies that the other roots are accessible and the counterpart is still absent. Replacements
+and deletions require confirmation, with Cancel selected by default.
+
+Import stops before copying or moving if it cannot list a source folder. Replace never overwrites an earlier
+row's import. A complete run opens the destination; failures, skipped collisions and warnings keep the
+results visible. Selecting review rows in either view does not limit the run.
+
 Import's sources are the selection, the OneDrive camera roll, each removable drive holding media, each phone or camera a
 cable connects as a device rather than a drive, and another folder. A device has no path to read, so Analyze first
 copies what its `DCIM`, `Pictures` and `Videos` folders hold into a staging folder of Diffractor's own, keeping the
@@ -1005,7 +1052,7 @@ an earlier Analyze staged is not copied again, and what the device no longer hol
 with room to spare, on the drive staging is on, or Analyze copies none of it and says how much more room it needs. The
 staged files are then analyzed and reviewed as a card's are. A file the device will not give up - kept only in the
 cloud, or still being written - is named on the status line and the rest staged regardless; a cancelled Analyze stages
-nothing. Import copies from a device whatever Move says, and removes the staged copies once a run, leaving Import or
+nothing. Import disables Move for devices, and removes the staged copies once a run, leaving Import or
 choosing another source is done with them. Each running Diffractor stages in a folder of its own, and opening Import
 clears what instances since ended left there. A device offering nothing - locked, or asking whether to allow the
 computer in - is said to be so, with a request to unlock it. A device that will not open at all - on Linux, most often a

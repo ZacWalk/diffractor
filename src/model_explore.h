@@ -183,6 +183,7 @@ typedef struct df_explore_year_place
 	int32_t year;
 	df_explore_place place;
 	uint32_t count;
+	df_explore_representative representative;
 } df_explore_year_place;
 
 /* A week, Monday to Sunday, cut to the year it falls in so no part of the timeline crosses a year. */
@@ -213,6 +214,7 @@ typedef struct df_explore_year
 	uint32_t last_day;
 	df_explore_counts counts;
 	uint32_t suggested;
+	df_explore_representative representative;
 } df_explore_year;
 
 /* A located item, for the globe: where and when, and the places it counts toward. */
@@ -284,6 +286,7 @@ typedef struct df_explore_model
 	/* Older years before busy_first_year folded into one row: from first_year to tail_last_year, 0 when none. */
 	int32_t tail_last_year;
 	df_explore_counts tail;
+	df_explore_representative tail_picture;
 
 	/* Indexed by day - first_day. */
 	df_array days;         /* df_explore_counts */
@@ -412,6 +415,7 @@ typedef struct df_explore_column
 	uint32_t items;
 	uint32_t years;
 	uint32_t possible;
+	df_explore_representative representative;
 } df_explore_column;
 
 static inline bool df_explore_column_comes_back(const df_explore_column* c)

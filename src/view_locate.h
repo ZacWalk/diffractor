@@ -44,11 +44,11 @@ bool df_locate_offers(const struct df_item* item);
    Any thread. */
 const struct df_bulk_change* df_nearby_places_change(df_location_suggestion_view groups);
 
-/* Runs Add location (either placing ticked nearby groups or placing the selection at the crosshair).
-   Returns true on success. UI thread. */
+/* Starts Add location for ticked nearby groups or the selected items offered by the strip.
+   A true result is not confirmation that the asynchronous write succeeded. UI thread. */
 bool df_locate_view_run(void);
 
-/* Runs Add location on the selection and steps to the next/previous offered item. UI thread. */
+/* Steps only after every target was written and the selection is still current. UI thread. */
 void df_locate_view_run_and_next(bool forward);
 
 /* Whether Add location can run right now. UI thread. */
@@ -87,6 +87,7 @@ void df_locate_view_start_place_search_for_tests(dd_string query);
 size_t df_locate_view_completion_count_for_tests(void);
 /* Whether the nearby review still searches, showing Searching. */
 bool df_locate_view_finds_nearby_for_tests(void);
+size_t df_locate_view_tick_all_for_tests(void);
 
 #ifdef __cplusplus
 }

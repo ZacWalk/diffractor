@@ -257,6 +257,8 @@ full one answers `DD_LIMIT`.
 
 - **Payloads.** A task's payload is at most `DF_TASK_PAYLOAD` (48 bytes, `SYS_TASK_PAYLOAD`), copied at the post.
   Every post names its payload with `DF_PAYLOAD`, which fails the build when the payload outgrows it.
+  Task and discard callbacks copy those bytes into a typed local with `memcpy`; the queue and UI mailbox need not
+  align them for a pointer or struct.
 - **Answers.** `df_async_post` answers `DD_INVALID_ARGUMENT` for a payload too long or no function, `DD_LIMIT` for a
   full queue, and `DD_CANCELLED` once `df_async_stop` has begun; the task then does not run.
 - **Owned posts.** `df_async_post_owned` gives the task a heap block: whatever the answer, the caller gives the block
@@ -507,6 +509,11 @@ Thumbnails pass through three stores, each with its owner and budget
   textures in `DF_THUMB_CACHE_BUDGET` (64 MiB), keyed by item, surface `version` and rotation; the hover frame by the
   file's modified time.
 
+**Sidebar and Explore previews.** `df_index_request_preview` reads the matching cached thumbnail on `DATABASE`
+and decodes it on `THUMBNAIL_DECODE`. A miss goes to the disk strand, which can use either an encoded thumbnail
+or a scan's pixels. The UI checks the request, path, file revision and rotation before keeping the picture.
+The sidebar keeps one picture; Explore shares its timeline cache with its bubbles.
+
 **The read path.** When the tiles scroll, the gallery makes its window (`update_visible_window`): the page from its
 centre out, then up to half a page either side, nearest first, the side the view scrolls towards before the other, or
 the two in turn when it is still. The index loads the window's thumbnails in that order
@@ -515,6 +522,8 @@ the two in turn when it is still. The index loads the window's thumbnails in tha
 it, owned, to `THUMBNAIL_DECODE` (`decode_visible_thumbnail_task`); RAW files, video, audio and failed reads go to a
 full scan of the item (`df_index_state_scan_item`). A generic icon from the shell is retried up to
 `DF_MAX_SHELL_THUMBNAIL_RETRIES` (8) times, as cloud providers make a thumbnail some time after upload.
+Database answers, query completion and generated thumbnails return as parcels: a full UI mailbox delays delivery
+until the frame's next tick rather than discarding pixels or leaving an item's query marked in flight.
 
 **The trim.** `df_item_trim_thumbnails` (UI thread) keeps the store within budget around what is in view, which a
 `df_thumb_keep` describes: the listing, the window of its order the view shows (`first` and `count`), and the items
@@ -564,6 +573,13 @@ video and audio on screen are rendering's: its [backends](rendering.md#backends)
 - **At start-up** `check_for_updates_and_location` posts `send_crash_reports_task` to `WEB` unless this is a Store
   build, and `update_check_web_task` on the first run of a day when the settings ask for it, the network is allowed
   and no package manager updates the program (`df_package_updates`).
+- **Update checks** accept a release only from the response's top-level `current_version`, in `1.27.4` or `127.4`
+  form with an optional build. A failed check leaves the last offer intact. A manual check and its download return
+  by UI parcel so a busy mailbox cannot strand the dialog.
+- **Windows setup** runs as the current user in the running copy's folder. Before changing files, setup and uninstall
+  ask current and legacy Diffractor windows to close and wait for each process to exit. If it stays open, save and
+  close it, then retry, or cancel. Silent setup stops instead. `deploy` verifies both public installer downloads
+  against the staged files; complete that check before advertising the new version.
 - **Variants.** The build picks the variant by the files it compiles, not by a define: `app_build_store.c` (the
   Store), `app_build_package.c` (packages, not on Windows; `df_package_updates()` is true), or `app_build_desktop.c`;
   and `app_build_debug.c` or `app_build_release.c`. `df_store_build()`, `df_debug_build()` and

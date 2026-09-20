@@ -107,10 +107,11 @@ run could say. Its message is the report's `-- text`, then `Crash: <signal> (<co
 file a worker had open, the faulting thread's marked `(faulting thread)`. Its file is a `crash.zip`, made in memory:
 
 - `Diffractor-<release>-<build>-<yyyymmdd>-<hhmmss>.crash.txt`, stamped with the time of the crash (UTC): the report as
-  it is shared, without its work and with the account name in a path replaced by `%user%`.
+  it is shared, without its work or log tail and with the account name in a path replaced by `%user%`.
 - `Diffractor-<release>-<build>-<yyyymmdd>-<hhmmss>.dmp`: on Windows, the minidump, left out when it would make the zip
   larger than 10 MiB.
 
+The current log records upload outcomes under `crash reports` and startup read failures under `reading crash reports`.
 The crashed run's log is not sent: Diffractor's destination (`df_crash_report_destination`) names no log to send. When a
 crash needs its log, a Support report sent from the start after it carries the crashed run's as
 `diffractor.previous.log`.
@@ -156,10 +157,8 @@ the file as it is logged, so a crash loses none of them. Take:
   area.
 
 A log that reaches 4 MiB says `*** log truncated at <n> bytes - only end-of-session summaries follow ***`, and then
-keeps only the lines whose context is `main` or begins `perf`, so its crash tail is missing. The report's `-- log` is
-written before `df_on_crash` runs, so the tail is in the log file alone. What became of each report is not logged:
-Diffractor's destination gives libdesktop no log to say it in, so the data folder is the record - a report sent or
-removed is gone, and one kept is still there.
+keeps only the lines whose context is `main` or begins `perf`, so its crash tail is missing. The local report's
+`-- log` is written before `df_on_crash` runs, so the handler's own messages are in the log file alone.
 
 ## 3. Symbols
 

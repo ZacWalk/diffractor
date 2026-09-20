@@ -1157,17 +1157,18 @@ static project_outcome render_project_with_scratch(batch_ctx* ctx, dd_string pro
 	df_array_free(&unreadable);
 	df_array_free(&unique_files);
 	df_array_free(&clips);
-	df_movie_load_result_free(&loaded);
 
 	if (!movie.ready)
 	{
 		df_array_free(&movie.clips);
+		df_movie_load_result_free(&loaded);
 		return OUTCOME_FAILED;
 	}
 
 	if (options->mode == DF_MOVIE_BATCH_CHECK || !has_dest)
 	{
 		df_array_free(&movie.clips);
+		df_movie_load_result_free(&loaded);
 		print_cstr(ctx, "  ready     every clip has a usable source");
 		return OUTCOME_READY;
 	}
@@ -1201,6 +1202,8 @@ static project_outcome render_project_with_scratch(batch_ctx* ctx, dd_string pro
 	const df_movie_render_result res = df_render_movie_to_file(&request, on_batch_render_progress, &pctx, cancel,
 	                                                           cancel_gen, &control);
 	df_array_free(&movie.clips);
+	/* The clips' text still refers to the loaded project's arena. */
+	df_movie_load_result_free(&loaded);
 
 	if (!res.ok)
 	{

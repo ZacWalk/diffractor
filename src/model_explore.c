@@ -929,6 +929,12 @@ const df_explore_model* df_build_explore_model(df_explore_request* request, df_l
 		}
 		df_explore_month* m = (df_explore_month*)df_array_at(&model->months, month_of_day[s->day - model->first_day]);
 		df_explore_representative_consider(&m->representative, s->path, s->rank);
+		df_explore_year* y = df_array_at(&model->years, (size_t)(current_year - m->year));
+		df_explore_representative_consider(&y->representative, s->path, s->rank);
+		if (m->year <= model->tail_last_year)
+		{
+			df_explore_representative_consider(&model->tail_picture, s->path, s->rank);
+		}
 		df_explore_week* w = (df_explore_week*)df_array_at(&model->weeks, week_of_day[s->day - model->first_day]);
 		df_explore_representative_consider(&w->representative, s->path, s->rank);
 		df_explore_representative* dp = (df_explore_representative*)df_array_at(&model->day_pictures,
@@ -1387,6 +1393,7 @@ const df_explore_model* df_build_explore_model(df_explore_request* request, df_l
 				        0)
 				{
 					++yp->count;
+					df_explore_representative_consider(&yp->representative, samples[si].path, samples[si].rank);
 				}
 			}
 		}
@@ -1636,7 +1643,8 @@ dd_status df_cluster_explore_model(const df_explore_model* model, int32_t level,
 		{
 			df_explore_cluster* cl = (df_explore_cluster*)df_array_push(&cells);
 			cluster_sum* cs = (cluster_sum*)df_array_push(&centres);
-			if (cl == NULL || cs == NULL)
+			idx = (uint64_t)(cells.count - 1);
+			if (cl == NULL || cs == NULL || df_hash_put(&cell_index, key, idx) != DD_OK)
 			{
 				df_array_free(&cells);
 				df_array_free(&centres);
@@ -1650,8 +1658,6 @@ dd_status df_cluster_explore_model(const df_explore_model* model, int32_t level,
 			cl->max_latitude = loc->coordinate.latitude;
 			cl->min_longitude = loc->coordinate.longitude;
 			cl->max_longitude = loc->coordinate.longitude;
-			idx = (uint64_t)(cells.count - 1);
-			(void)df_hash_put(&cell_index, key, idx);
 		}
 
 		df_explore_cluster* cluster = (df_explore_cluster*)df_array_at(&cells, (size_t)idx);
@@ -1687,29 +1693,33 @@ dd_status df_cluster_explore_model(const df_explore_model* model, int32_t level,
 
 	df_array order;
 	df_array_init(&order, sizeof(uint32_t));
-	(void)df_array_reserve(&order, cells.count);
-	for (uint32_t i = 0; i < (uint32_t)cells.count; ++i)
+	dd_status status = df_array_reserve(&order, cells.count);
+	if (status == DD_OK)
 	{
-		uint32_t* p = (uint32_t*)df_array_push(&order);
-		if (p != NULL)
+		order.count = cells.count;
+		for (uint32_t i = 0; i < (uint32_t)cells.count; ++i)
 		{
-			*p = i;
+			((uint32_t*)order.p)[i] = i;
 		}
+		status = df_array_sort(&order, cmp_cluster_order_desc, &cells);
 	}
-	(void)df_array_sort(&order, cmp_cluster_order_desc, &cells);
+	if (status == DD_OK)
+	{
+		status = df_array_reserve(&out->clusters, cells.count);
+	}
 
 	const uint32_t no_cluster = UINT32_MAX;
 	const double merge_km = df_deg2rad(cell_degrees) * 0.75 * 6371.0;
 	uint32_t* merged_into = (uint32_t*)dd_arena_alloc(&scratch, cells.count * sizeof(uint32_t), _Alignof(uint32_t));
 	uint32_t* renumbered = (uint32_t*)dd_arena_alloc(&scratch, cells.count * sizeof(uint32_t), _Alignof(uint32_t));
-	if (merged_into == NULL || renumbered == NULL)
+	if (status != DD_OK || merged_into == NULL || renumbered == NULL)
 	{
 		df_array_free(&order);
 		df_array_free(&cells);
 		df_array_free(&centres);
 		df_hash_free(&cell_index);
 		dd_arena_free(&scratch);
-		return DD_NO_MEMORY;
+		return status != DD_OK ? status : DD_NO_MEMORY;
 	}
 	for (size_t i = 0; i < cells.count; ++i)
 	{
@@ -1989,6 +1999,8 @@ dd_status df_explore_columns(const df_explore_model* model, int32_t first_year, 
 			{
 				continue;
 			}
+			const df_explore_representative picture = df_explore_model_day_picture(model, day);
+			df_explore_representative_consider(&cols[column].representative, picture.path, picture.rank);
 			const df_explore_counts dc = df_explore_model_day_counts(model, day++);
 			const uint32_t n = df_explore_counts_total(&dc);
 			cols[column].items += n;

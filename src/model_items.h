@@ -390,6 +390,7 @@ typedef struct df_item
 	uint32_t height;
 	uint32_t layout_width; /* aspect-known, orientation-adjusted dimensions bound to UI_USE_ASPECT */
 	uint32_t layout_height;
+	uint32_t gallery_color;
 	uint32_t flags;           /* DF_ITEM_* */
 	uint32_t thumbnail_state; /* DF_THUMBNAIL_* */
 	uint32_t shell_retry_count;

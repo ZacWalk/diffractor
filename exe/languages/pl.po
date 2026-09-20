@@ -3783,8 +3783,8 @@ msgstr "Wyrenderowano {}."
 msgid "Rendering was canceled. Nothing was written."
 msgstr "Renderowanie zostało anulowane. Nic nie zostało zapisane."
 
-msgid "YouTube Short: upright, three minutes at most"
-msgstr "YouTube Short: w pionie, najwyżej trzy minuty"
+msgid "YouTube Short (9:16, max 3 min)"
+msgstr "YouTube Short (9:16, maks. 3 min)"
 
 msgid "Its items run {}, so it fades out at three minutes."
 msgstr "Jego elementy trwają {}, więc po trzech minutach zostanie wygaszony."
@@ -4401,11 +4401,11 @@ msgstr "Na tym zdjęciu nie znaleziono twarzy."
 msgid "This picture has more than one face. Point at the one to name."
 msgstr "To zdjęcie zawiera więcej niż jedną twarz. Wskaż tę, którą chcesz nazwać."
 
-msgid "The faces found in {} will be removed and face search turned off. Names in your files are kept."
-msgstr "Twarze znalezione na zdjęciach (łącznie {}) zostaną usunięte, a wyszukiwanie twarzy wyłączone. Imiona w Twoich plikach zostaną zachowane."
+msgid "Face search could not start and is now off."
+msgstr "Nie udało się uruchomić wyszukiwania twarzy. Jest teraz wyłączone."
 
-msgid "The faces found in your pictures will be removed and face search turned off. Names in your files are kept."
-msgstr "Twarze znalezione na Twoich zdjęciach zostaną usunięte, a wyszukiwanie twarzy wyłączone. Imiona w Twoich plikach zostaną zachowane."
+msgid "Face search will turn off and its results for all photos and videos will be deleted. Names in your files are kept."
+msgstr "Wyszukiwanie twarzy zostanie wyłączone, a jego wyniki dla wszystkich zdjęć i filmów zostaną usunięte. Imiona w plikach zostaną zachowane."
 
 msgid "1 face"
 msgid_plural "{count} faces"
@@ -4677,6 +4677,12 @@ msgstr[0] "1 godzina"
 msgstr[1] "{count} godziny"
 msgstr[2] "{count} godzin"
 
+msgid "{count} item selected"
+msgid_plural "{count} items selected"
+msgstr[0] "Zaznaczono {count} element"
+msgstr[1] "Zaznaczono {count} elementy"
+msgstr[2] "Zaznaczono {count} elementów"
+
 msgid "1 face selected"
 msgid_plural "{count} faces selected"
 msgstr[0] "1 zaznaczona twarz"
@@ -4880,3 +4886,42 @@ msgstr "Brak pasujących aplikacji lub narzędzi."
 
 msgid "The copy or move was canceled."
 msgstr "Kopiowanie lub przenoszenie zostało anulowane."
+
+msgid "Drives"
+msgstr "Dyski"
+
+msgid "Ratings"
+msgstr "Oceny"
+
+msgid "Labels"
+msgstr "Etykiety"
+
+msgid "Search folders or enter a path"
+msgstr "Wyszukaj foldery lub wpisz ścieżkę"
+
+msgid "Search apps and tools"
+msgstr "Wyszukaj aplikacje i narzędzia"
+
+msgid "Copy to"
+msgstr "Kopiuj do"
+
+msgid "Move to"
+msgstr "Przenieś do"
+
+msgid "Conflict - skipped"
+msgstr "Konflikt - pominięto"
+
+msgid "Run applies all planned actions, not just selected rows."
+msgstr "Uruchomienie wykonuje wszystkie zaplanowane akcje, nie tylko zaznaczone wiersze."
+
+msgid "Import history does not check that the destination still exists."
+msgstr "Historia importu nie sprawdza, czy miejsce docelowe nadal istnieje."
+
+msgid "Scan incomplete. Could not list '{}'. Check the folder and analyze again."
+msgstr "Skanowanie niekompletne. Nie można wyświetlić zawartości '{}'. Sprawdź folder i przeanalizuj ponownie."
+
+msgid "Could not safely undo the sidecar copy. Check '{}'."
+msgstr "Nie można bezpiecznie cofnąć kopii pliku towarzyszącego. Sprawdź '{}'."
+
+msgid "File moved. Could not remove the original sidecar '{}'."
+msgstr "Plik przeniesiono. Nie można usunąć oryginalnego pliku towarzyszącego '{}'."

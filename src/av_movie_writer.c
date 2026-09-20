@@ -419,8 +419,8 @@ static bool post_picture(df_av_movie_writer* w, df_movie_picture* picture, int64
 	job.picture = movie_picture_retain(picture);
 	job.slot = slot;
 
-	const dd_status st = sys_queue_post(&w->worker_queue, encode_picture_task, NULL,
-	                                    dd_view_of((const uint8_t*)&job, sizeof(job)), discard_encode_picture);
+	const dd_status st = sys_queue_post_owned(&w->worker_queue, encode_picture_task, NULL,
+	                                          dd_view_of((const uint8_t*)&job, sizeof(job)), discard_encode_picture);
 	if (st != DD_OK)
 	{
 		movie_picture_release(job.picture);

@@ -212,6 +212,10 @@ const df_image* df_map_tile_cache_surface(const df_map_tile_cache* self, df_map_
 /* Marks all entries out of view and clears the entry table. UI thread. */
 void df_map_tile_cache_clear(df_map_tile_cache* self);
 
+/* Destroys the tile server's host, which the first network fetch makes and every fetch then shares. Once the workers
+   that fetch have stopped. */
+void df_map_osm_host_shutdown(void);
+
 /* ---- Flat map engine ----------------------------------------------------------------------------------------- */
 
 typedef struct df_map_cluster

@@ -929,6 +929,78 @@ void df_av_session_seek(df_av_session* ses, double pos, bool scrubbing, bool for
 	sys_mutex_unlock_shared(&ses->decoder_rw);
 }
 
+static bool session_can_drop_late_video_frames(const df_av_session* ses)
+{
+	return df_av_session_is_playing(ses) && sys_atomic_load_u32(&ses->scrubbing) == 0 &&
+	       (sys_atomic_load_u32(&ses->settling) == 0 || df_av_session_has_audio_clock(ses)) &&
+	       sys_atomic_load_u32(&ses->pending_time_sync) == 0 && sys_atomic_load_u32(&ses->reset_time_offset) == 0;
+}
+
+static void session_drop_late_video_frames(df_av_session* ses, double time)
+{
+	sys_mutex_lock_exclusive(&ses->presentation_mutex);
+	df_av_queue* q = &ses->video_frames;
+	const int32_t generation = df_av_session_seek_generation(ses);
+	for (;;)
+	{
+		const df_av_frame* dropped = NULL;
+		sys_mutex_lock_exclusive(&q->mutex);
+		if (q->items.count > 1)
+		{
+			const df_av_frame* first = *(const df_av_frame**)df_array_at(&q->items, 0);
+			const df_av_frame* next = *(const df_av_frame**)df_array_at(&q->items, 1);
+			if (df_av_frame_seek_gen(first) == generation && df_av_frame_seek_gen(next) == generation &&
+			    !df_av_frame_is_eof(first) && !df_av_frame_is_eof(next) && df_av_frame_time(next) <= time)
+			{
+				dropped = first;
+				df_array_remove(&q->items, 0);
+				const size_t bytes = df_av_frame_queued_bytes(first);
+				q->bytes -= bytes < q->bytes ? bytes : q->bytes;
+			}
+		}
+		sys_mutex_unlock_exclusive(&q->mutex);
+		if (dropped == NULL)
+		{
+			break;
+		}
+		df_av_frame_release(dropped);
+	}
+	sys_mutex_unlock_exclusive(&ses->presentation_mutex);
+}
+
+static uint32_t session_video_wait_ms(df_av_session* ses, uint32_t fallback)
+{
+	if (!session_can_drop_late_video_frames(ses) || df_av_queue_is_empty(&ses->video_packets))
+	{
+		return fallback;
+	}
+	df_av_queue* q = &ses->video_frames;
+	double next_time = 0.0;
+	bool due = false;
+	const int32_t generation = df_av_session_seek_generation(ses);
+	sys_mutex_lock_shared(&q->mutex);
+	if (q->items.count > 1)
+	{
+		const df_av_frame* next = *(const df_av_frame**)df_array_at(&q->items, 1);
+		due = df_av_frame_seek_gen(next) == generation && !df_av_frame_is_eof(next);
+		next_time = df_av_frame_time(next);
+	}
+	sys_mutex_unlock_shared(&q->mutex);
+	if (due)
+	{
+		const double delay = (next_time - df_av_session_pos(ses, df_av_now())) * 1000.0;
+		if (delay <= 1.0)
+		{
+			return 1;
+		}
+		if (delay < (double)fallback)
+		{
+			return (uint32_t)ceil(delay);
+		}
+	}
+	return fallback;
+}
+
 bool df_av_session_process_video(df_av_session* ses, df_av_wake_fn wake_reader, void* wake_ctx, int32_t max_packets)
 {
 	if (!df_av_session_has_video(ses))
@@ -940,9 +1012,20 @@ bool df_av_session_process_video(df_av_session* ses, df_av_wake_fn wake_reader, 
 	bool asked_for_packets = false;
 	bool work_left = false;
 
-	while (df_av_queue_should_receive(&ses->video_frames) && !df_av_queue_is_empty(&ses->video_packets))
+	while (!df_av_queue_is_empty(&ses->video_packets))
 	{
 		if (df_av_session_state(ses) == DF_AV_PLAY_CLOSED || df_av_is_closing())
+		{
+			break;
+		}
+
+		if (session_can_drop_late_video_frames(ses))
+		{
+			/* Keep the last picture reached by the clock, but do not let older queued pictures throttle decoding
+			   to the UI's refresh rate. A 4K queue can hold only three pictures. */
+			session_drop_late_video_frames(ses, df_av_session_pos(ses, df_av_now()));
+		}
+		if (!df_av_queue_should_receive(&ses->video_frames))
 		{
 			break;
 		}
@@ -1332,7 +1415,7 @@ bool df_av_session_update_for_present(df_av_session* ses, double time_now, df_av
 	const bool audio_clock = df_av_session_has_audio_clock(ses);
 	const bool is_playing_state = df_av_session_state(ses) == DF_AV_PLAY_PLAYING;
 
-	if (!audio_clock && is_playing_state && ses->last_present_time > 0.0)
+	if (!audio_clock && !df_av_session_has_video(ses) && is_playing_state && ses->last_present_time > 0.0)
 	{
 		const double elapsed = time_now - ses->last_present_time;
 		if (elapsed > DF_AV_PRESENT_STALL_SECONDS || elapsed < 0.0)
@@ -2150,6 +2233,21 @@ static void player_pause_impl(df_av_player* p, df_av_session* ses)
 
 /* ---- Thread loops -------------------------------------------------------------------------------------------- */
 
+static uint32_t video_thread_wait_ms(df_av_player* p)
+{
+	uint32_t wait_ms = player_thread_wait_ms(p);
+	for (size_t i = 0; i <= DF_AV_MAX_FRAME_SESSIONS; ++i)
+	{
+		df_av_session* ses = player_session_slot_load(i == 0 ? &p->thread_session : &p->frame_sessions[i - 1]);
+		if (ses != NULL)
+		{
+			wait_ms = session_video_wait_ms(ses, wait_ms);
+			df_av_session_release(ses);
+		}
+	}
+	return wait_ms;
+}
+
 static void video_thread_fn(void* ctx)
 {
 	df_av_player* p = (df_av_player*)ctx;
@@ -2166,7 +2264,7 @@ static void video_thread_fn(void* ctx)
 	{
 		if (!work_left)
 		{
-			(void)sys_event_wait(&p->video_wake, player_thread_wait_ms(p));
+			(void)sys_event_wait(&p->video_wake, video_thread_wait_ms(p));
 		}
 		if (player_stopping(p))
 		{

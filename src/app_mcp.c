@@ -81,7 +81,7 @@ static const char DF_MCP_DFT_HELP[] =
 	"  key <key>                    ctrl+, shift+, alt+ before a letter, digit or enter, escape, space, "
 	"tab, backspace, delete, insert, left, right, up, down, home, end, page-up, page-down, plus, minus, "
 	"apps, f1 to f12\n"
-	"  command <name>               a command, by the name command_list gives\n"
+	"  command <name>               a command, by the name shown in ui_controls or an open menu\n"
 	"  open ['<folder or search>'] | select '<file name>' [ctrl]\n"
 	"Anchors: address, sidebar, types, map, calendar, month <yyyy>-<mm>, items, preview, view, "
 	"button <command>, tile '<file name>' [<x> <y>], at <x> <y>, presentation <x> <y> (on another screen) - x "

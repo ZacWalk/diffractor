@@ -622,7 +622,7 @@ static const ui_def df_name_face_def[] = {
      .label = DF_T_BUTTON_CANCEL,
      .flags = UI_FOCUSABLE | UI_CANCEL,
      .state = offsetof(df_name_face_dialog_block, cancel_btn)},
-	DF_DIALOG_CLOSE(df_name_face_dialog_block, close_btn, DF_NF_ID_CLOSE, 0),
+	DF_DIALOG_CLOSE(df_name_face_dialog_block, close_btn, DF_NF_ID_CLOSE, UI_NO_FOCUS),
 };
 
 static bool nf_left_out(dd_string name)
@@ -2208,7 +2208,7 @@ bool df_view_faces_can_show_again(const df_view_state* s)
 	for (size_t i = 0; i < sel.count; ++i)
 	{
 		const int32_t c = indices[i];
-		if (c >= 0 && (size_t)c < cell_count && cells[c].shown.has_face && cells[c].hidden)
+		if (c >= 0 && (size_t)c < cell_count && can_place_shown(&cells[c].shown) && cells[c].hidden)
 		{
 			ok = true;
 			break;
@@ -2711,52 +2711,31 @@ typedef struct df_rename_files_ctx
 	uint32_t book_person;
 	dd_string from;
 	dd_string to;
-	dd_string file_name;
-	df_array paths; /* dd_string interned */
+	df_face_name_plan plan;
 } df_rename_files_ctx;
 
 static void finish_rename_to(df_rename_files_ctx* c, bool write_files)
 {
 	df_face_book* book = &c->view_state->item_index->faces->book;
-	if (!df_face_book_rename(book, c->book_person, c->to, c->paths.count > 0))
+	if (!df_face_book_rename(book, c->book_person, c->to, c->plan.edits.count > 0))
 	{
 		(void)df_dialog_message(DF_ICON_PERSON, df_tt(DF_T_COMMAND_FACE_RENAME_PERSON),
 		                        df_tt(DF_T_FACES_JOIN_NAME_TAKEN), NULL, NULL);
 	}
 	else
 	{
-		if (write_files && c->paths.count > 0)
+		if (write_files && c->plan.edits.count > 0)
 		{
-			df_array entries;
-			df_array_init(&entries, sizeof(df_face_edits_entry));
-			const dd_string* paths = (const dd_string*)c->paths.p;
-			for (size_t i = 0; i < c->paths.count; ++i)
-			{
-				df_face_edits_entry* ent = (df_face_edits_entry*)df_array_push(&entries);
-				if (ent != NULL)
-				{
-					ent->path = paths[i];
-					df_face_name_edits_init(&ent->edits);
-					df_face_name_edit* ed = (df_face_name_edit*)df_array_push(&ent->edits.edits);
-					if (ed != NULL)
-					{
-						memset(ed, 0, sizeof(*ed));
-						ed->what = DF_FACE_EDIT_RENAME;
-						(void)df_text_copy(dd_slice_of(ed->name, sizeof ed->name), c->file_name);
-						(void)df_text_copy(dd_slice_of(ed->to, sizeof ed->to), c->to);
-					}
-				}
-			}
 			df_view_faces_set_open_person(c->to);
 			char what_buf[DF_LINE_CAP];
 			const dd_string title = df_tt(DF_T_COMMAND_FACE_RENAME_PERSON);
 			snprintf(what_buf, sizeof what_buf, "%.*s: %.*s \xE2\x86\x92 %.*s", (int)title.len, (const char*)title.p,
 			         (int)c->from.len, (const char*)c->from.p, (int)c->to.len, (const char*)c->to.p);
-			write_face_edits(c->view_state, &entries, title, df_cs(what_buf));
+			write_face_edits(c->view_state, &c->plan.edits, title, df_cs(what_buf));
 		}
 		df_view_faces_build_rows(c->view_state);
 	}
-	df_array_free(&c->paths);
+	df_face_name_plan_free(&c->plan);
 	dd_free(df_alloc(), c, sizeof(*c));
 }
 
@@ -2773,7 +2752,7 @@ static void on_rename_in_files_dialog(void* raw_ctx, uint32_t button)
 	}
 	else
 	{
-		df_array_free(&c->paths);
+		df_face_name_plan_free(&c->plan);
 		dd_free(df_alloc(), c, sizeof(*c));
 	}
 }
@@ -2802,41 +2781,27 @@ void df_view_faces_rename_to(df_view_state* s, int32_t i, dd_string name)
 	c->book_person = rows[i].book_person;
 	c->from = from;
 	c->to = df_intern(name);
-	c->file_name = (dd_string){NULL, 0};
-	df_array_init(&c->paths, sizeof(dd_string));
+	df_face_name_plan_init(&c->plan);
 
 	const df_faces_view_model* model = df_view_faces_model();
 	const df_faces_view_person* file_person = model != NULL ? df_faces_view_model_find_person(model, from) : NULL;
-	if (file_person != NULL)
+	if (file_person != NULL && df_plan_person_rename(file_person, c->to, &c->plan) != DD_OK)
 	{
-		c->file_name = file_person->name;
-		df_hash seen;
-		df_hash_init(&seen);
-		const df_faces_shown* named = (const df_faces_shown*)file_person->named.p;
-		for (size_t k = 0; k < file_person->named.count; ++k)
-		{
-			const uint64_t pkey = df_item_key(named[k].path);
-			if (!df_hash_get(&seen, pkey, NULL))
-			{
-				(void)df_hash_put(&seen, pkey, 1);
-				dd_string* slot = (dd_string*)df_array_push(&c->paths);
-				if (slot != NULL)
-				{
-					*slot = named[k].path;
-				}
-			}
-		}
-		df_hash_free(&seen);
+		df_face_name_plan_free(&c->plan);
+		dd_free(df_alloc(), c, sizeof(*c));
+		(void)df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_COMMAND_FACE_RENAME_PERSON), df_tt(DF_T_ERROR_RENAME_FAILED),
+		                        NULL, NULL);
+		return;
 	}
 
-	if (c->paths.count == 0)
+	if (c->plan.edits.count == 0)
 	{
 		finish_rename_to(c, false);
 		return;
 	}
 
 	char pic_buf[128];
-	const dd_string pics = df_format_plural(DF_P_FACES_PICTURES_FMT, (int64_t)c->paths.count, 0,
+	const dd_string pics = df_format_plural(DF_P_FACES_PICTURES_FMT, (int64_t)c->plan.edits.count, 0,
 	                                        dd_slice_of(pic_buf, sizeof pic_buf));
 	char text_buf[DF_MESSAGE_CAP];
 	const df_fmt_arg args[3] = {df_arg_text(from), df_arg_text(pics), df_arg_text(c->to)};
@@ -2856,7 +2821,7 @@ void df_view_faces_rename_to(df_view_state* s, int32_t i, dd_string name)
 	};
 	if (df_dialog_show(&spec, on_rename_in_files_dialog, c) != DD_OK)
 	{
-		df_array_free(&c->paths);
+		df_face_name_plan_free(&c->plan);
 		dd_free(df_alloc(), c, sizeof(*c));
 	}
 }
@@ -3751,8 +3716,64 @@ static df_face_edits_entry* find_or_add_edits_entry(df_array* entries, df_hash* 
 	}
 	ent->path = path;
 	df_face_name_edits_init(&ent->edits);
-	(void)df_hash_put(by_key, key, (uint64_t)(entries->count - 1));
+	if (df_hash_put(by_key, key, (uint64_t)(entries->count - 1)) != DD_OK)
+	{
+		df_array_remove(entries, entries->count - 1);
+		return NULL;
+	}
 	return ent;
+}
+
+dd_status df_plan_person_rename(const df_faces_view_person* person, dd_string to, df_face_name_plan* plan)
+{
+	df_hash by_path;
+	df_hash_init(&by_path);
+	dd_status status = DD_OK;
+	for (size_t i = 0; i < person->named.count; ++i)
+	{
+		const df_faces_shown* shown = df_array_at(&person->named, i);
+		const dd_string from = shown->file_name_of_person;
+		if (from.len == 0)
+		{
+			continue; /* A local reassignment is not a name in the file. */
+		}
+		df_face_edits_entry* entry = find_or_add_edits_entry(&plan->edits, &by_path, shown->path);
+		if (entry == NULL)
+		{
+			status = DD_NO_MEMORY;
+			break;
+		}
+		df_array* edits = &entry->edits.edits;
+		size_t j = 0;
+		for (; j < edits->count; ++j)
+		{
+			const df_face_name_edit* existing = df_array_at(edits, j);
+			if (df_text_ieq(df_cs(existing->name), from))
+			{
+				break;
+			}
+		}
+		if (j != edits->count)
+		{
+			continue;
+		}
+		df_face_name_edit* edit = df_array_push(edits);
+		if (edit == NULL)
+		{
+			status = DD_NO_MEMORY;
+			break;
+		}
+		if (from.len >= sizeof edit->name || to.len >= sizeof edit->to)
+		{
+			status = DD_TOO_LARGE;
+			break;
+		}
+		edit->what = DF_FACE_EDIT_RENAME;
+		(void)df_text_copy(dd_slice_of(edit->name, sizeof edit->name), from);
+		(void)df_text_copy(dd_slice_of(edit->to, sizeof edit->to), to);
+	}
+	df_hash_free(&by_path);
+	return status;
 }
 
 static void free_picture_marks_array(df_array* pics)
@@ -4776,6 +4797,10 @@ void df_view_faces_update_status(const df_view_state* s)
 		const df_fmt_arg args[2] = {df_arg_int((int64_t)progress.done), df_arg_text(el)};
 		(void)df_format(df_tt(DF_T_FACE_SEARCH_PAUSED_FMT), (df_fmt_args){args, 2}, dd_slice_of(text, sizeof text));
 	}
+	else if (progress.schedule_failed)
+	{
+		(void)df_text_copy(dd_slice_of(text, sizeof text), df_tt(DF_T_RESULT_FAILED));
+	}
 	else if (progress.eligible > 0 && left > 0)
 	{
 		char el_buf[128];
@@ -4861,9 +4886,12 @@ void df_view_faces_update_status(const df_view_state* s)
 
 	const bool is_on = df_face_search_is_enabled(faces);
 	const bool is_paused = df_face_search_is_paused(faces);
+	const df_text_id action = is_paused                  ? DF_T_FACE_SEARCH_RESUME
+	                          : progress.schedule_failed ? DF_T_SCOPE_UNAVAILABLE_RETRY
+	                                                     : DF_T_FACE_SEARCH_PAUSE;
 	df_view_faces_set_panel_progress(df_cs(text), df_face_search_reads_photos(faces),
-	                                 df_face_search_reads_videos(faces), is_on && (is_paused || left > 0),
-	                                 df_tt(is_paused ? DF_T_FACE_SEARCH_RESUME : DF_T_FACE_SEARCH_PAUSE),
+	                                 df_face_search_reads_videos(faces),
+	                                 is_on && (is_paused || progress.schedule_failed || left > 0), action,
 	                                 df_cs(book_text), df_face_search_can_change_book(faces));
 }
 
@@ -4874,28 +4902,46 @@ typedef struct df_turn_on_ctx
 	df_view_state* view_state;
 	bool photos;
 	bool videos;
+	bool paused;
 	df_face_bool_fn* done;
 	void* user_ctx;
 } df_turn_on_ctx;
 
-static void apply_turn_on(df_view_state* s, bool photos, bool videos)
-{
-	df_settings* st = df_setting();
-	st->faces.photos = photos;
-	st->faces.videos = videos;
-	st->faces.paused = false;
-	df_face_search_pause(s->item_index->faces, false);
-	df_face_search_turn_on(s->item_index->faces, photos, videos);
-	df_frame_invalidate_view(DF_VIEW_INVALID_OPTIONS_SAVE | DF_VIEW_INVALID_SIDEBAR | DF_VIEW_INVALID_COMMAND_STATE);
-}
-
 static void on_turn_on_confirm(void* raw_ctx, uint32_t button)
 {
-	df_turn_on_ctx* c = (df_turn_on_ctx*)raw_ctx;
-	const bool ok = (button == DF_DIALOG_OK);
-	if (ok)
+	df_turn_on_ctx* c = raw_ctx;
+	bool ok = false;
+	if (button == DF_DIALOG_OK || button == DF_DIALOG_RETRY)
 	{
-		apply_turn_on(c->view_state, c->photos, c->videos);
+		df_face_search* faces = c->view_state->item_index->faces;
+		if (df_face_search_is_paused(faces) != c->paused)
+		{
+			df_face_search_pause(faces, c->paused);
+		}
+		df_face_search_turn_on(faces, c->photos, c->videos);
+		ok = df_face_search_is_enabled(faces);
+		df_settings* st = df_setting();
+		st->faces.photos = ok && c->photos;
+		st->faces.videos = ok && c->videos;
+		st->faces.paused = ok && c->paused;
+		df_frame_invalidate_view(DF_VIEW_INVALID_OPTIONS_SAVE | DF_VIEW_INVALID_SIDEBAR |
+		                         DF_VIEW_INVALID_COMMAND_STATE);
+
+		if (!ok)
+		{
+			const df_dialog_spec spec = {
+				.title = df_tt(DF_T_FACE_SCAN),
+				.icon = DF_ICON_ERROR,
+				.text = df_tt(DF_T_FACE_SEARCH_START_FAILED),
+				.buttons = {DF_DIALOG_RETRY, DF_DIALOG_CANCEL, 0, 0},
+				.button_text = {df_tt(DF_T_SCOPE_UNAVAILABLE_RETRY), df_tt(DF_T_BUTTON_CANCEL)},
+				.default_button = DF_DIALOG_CANCEL,
+			};
+			if (df_dialog_show(&spec, on_turn_on_confirm, c) == DD_OK)
+			{
+				return;
+			}
+		}
 	}
 	df_face_bool_fn* done = c->done;
 	void* user_ctx = c->user_ctx;
@@ -4919,15 +4965,28 @@ void df_turn_on_face_search(df_view_state* s, bool photos, bool videos, df_face_
 		return;
 	}
 
+	df_turn_on_ctx* c = dd_alloc(df_alloc(), sizeof(*c));
+	if (c == NULL)
+	{
+		(void)df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_FACE_SCAN), df_tt(DF_T_RESULT_FAILED), NULL, NULL);
+		if (done != NULL)
+		{
+			done(ctx, false);
+		}
+		return;
+	}
+	c->view_state = s;
+	c->photos = photos;
+	c->videos = videos;
+	c->paused = df_face_search_is_enabled(faces) && df_face_search_is_paused(faces);
+	c->done = done;
+	c->user_ctx = ctx;
+
 	const bool adds_photos = photos && !df_face_search_reads_photos(faces);
 	const bool adds_videos = videos && !df_face_search_reads_videos(faces);
 	if (!adds_photos && !adds_videos)
 	{
-		apply_turn_on(s, photos, videos);
-		if (done != NULL)
-		{
-			done(ctx, true);
-		}
+		on_turn_on_confirm(c, DF_DIALOG_OK);
 		return;
 	}
 
@@ -4971,29 +5030,10 @@ void df_turn_on_face_search(df_view_state* s, bool photos, bool videos, df_face_
 	snprintf(body, sizeof body, "%.*s\n\n%.*s\n\n%.*s", (int)local.len, (const char*)local.p, (int)read.len,
 	         (const char*)read.p, (int)kept.len, (const char*)kept.p);
 
-	df_turn_on_ctx* c = (df_turn_on_ctx*)dd_alloc(df_alloc(), sizeof(*c));
-	if (c == NULL)
-	{
-		if (done != NULL)
-		{
-			done(ctx, false);
-		}
-		return;
-	}
-	c->view_state = s;
-	c->photos = photos;
-	c->videos = videos;
-	c->done = done;
-	c->user_ctx = ctx;
-
 	if (df_dialog_confirm(DF_ICON_PERSON, df_tt(DF_T_FACE_SCAN), df_cs(body), df_tt(DF_T_FACE_SCAN), on_turn_on_confirm,
 	                      c) != DD_OK)
 	{
-		dd_free(df_alloc(), c, sizeof(*c));
-		if (done != NULL)
-		{
-			done(ctx, false);
-		}
+		on_turn_on_confirm(c, DF_DIALOG_CANCEL);
 	}
 }
 
@@ -5015,32 +5055,18 @@ void df_pause_face_search(df_view_state* s, bool paused)
 
 typedef struct df_delete_faces_ctx
 {
+	df_face_deletion request;
 	df_view_state* view_state;
-	bool forget;
 	df_face_bool_fn* done;
 	void* user_ctx;
 } df_delete_faces_ctx;
 
 static const ui_form_field df_delete_faces_fields[] = {
-	{.label = DF_T_FACE_SEARCH_FORGET, .type = UI_TYPE_BOOL, .at = offsetof(df_delete_faces_ctx, forget)},
+	{.label = DF_T_FACE_SEARCH_FORGET, .type = UI_TYPE_BOOL, .at = offsetof(df_delete_faces_ctx, request.forget)},
 };
 
 static void finish_delete_face_data(df_delete_faces_ctx* c, bool ok)
 {
-	if (ok)
-	{
-		df_settings* st = df_setting();
-		st->faces.photos = false;
-		st->faces.videos = false;
-		st->faces.paused = false;
-		df_face_search_delete_data(c->view_state->item_index->faces);
-		if (c->forget)
-		{
-			df_face_book_clear(&c->view_state->item_index->faces->book);
-		}
-		df_frame_invalidate_view(DF_VIEW_INVALID_OPTIONS_SAVE | DF_VIEW_INVALID_SIDEBAR |
-		                         DF_VIEW_INVALID_COMMAND_STATE);
-	}
 	df_face_bool_fn* done = c->done;
 	void* user_ctx = c->user_ctx;
 	dd_free(df_alloc(), c, sizeof(*c));
@@ -5050,10 +5076,110 @@ static void finish_delete_face_data(df_delete_faces_ctx* c, bool ok)
 	}
 }
 
+static void start_delete_face_data(df_delete_faces_ctx* c);
+
+static void show_delete_faces_failure(void)
+{
+	/* Best effort if even the confirmation, progress or retry dialog could not be shown. */
+	(void)df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_FACE_SEARCH_DELETE), df_tt(DF_T_RESULT_FAILED), NULL, NULL);
+}
+
+static void on_retry_delete_faces(void* raw_ctx, uint32_t button)
+{
+	df_delete_faces_ctx* c = (df_delete_faces_ctx*)raw_ctx;
+	df_face_search* faces = c->view_state->item_index->faces;
+	if (c->request.session == df_face_search_session(faces))
+	{
+		if (button == DF_DIALOG_RETRY && df_face_search_can_change_book(faces) &&
+		    (!c->request.forget || c->request.book_generation == df_face_book_generation(&faces->book)))
+		{
+			start_delete_face_data(c);
+			return;
+		}
+		/* The failed attempt stopped the scan, but did not change the user's settings. */
+		const df_settings* st = df_setting();
+		if (st->faces.photos || st->faces.videos)
+		{
+			df_face_search_turn_on(faces, st->faces.photos, st->faces.videos);
+			if (!df_face_search_is_enabled(faces))
+			{
+				/* The queue could still be full. Do not leave search looking enabled. */
+				df_turn_off_face_search(c->view_state);
+			}
+		}
+	}
+	finish_delete_face_data(c, false);
+}
+
+static void on_face_data_deleted(df_ui_parcel* parcel)
+{
+	df_delete_faces_ctx* c = (df_delete_faces_ctx*)(df_face_deletion*)parcel;
+	df_face_search* faces = c->view_state->item_index->faces;
+	df_dialog_status_close();
+	if (c->request.session != df_face_search_session(faces))
+	{
+		show_delete_faces_failure();
+		finish_delete_face_data(c, false);
+		return;
+	}
+	if (!c->request.deleted)
+	{
+		const df_dialog_spec spec = {
+			.title = df_tt(DF_T_FACE_SEARCH_DELETE),
+			.icon = DF_ICON_ERROR,
+			.text = df_tt(DF_T_ERROR_INDEX_DATABASE_FAILED),
+			.buttons = {DF_DIALOG_RETRY, DF_DIALOG_CANCEL, 0, 0},
+			.button_text = {df_tt(DF_T_SCOPE_UNAVAILABLE_RETRY), df_tt(DF_T_BUTTON_CANCEL)},
+			.default_button = DF_DIALOG_CANCEL,
+		};
+		if (df_dialog_show(&spec, on_retry_delete_faces, c) != DD_OK)
+		{
+			show_delete_faces_failure();
+			on_retry_delete_faces(c, DF_DIALOG_CANCEL);
+		}
+		return;
+	}
+
+	df_settings* st = df_setting();
+	st->faces.photos = false;
+	st->faces.videos = false;
+	st->faces.paused = false;
+	df_frame_invalidate_view(DF_VIEW_INVALID_OPTIONS_SAVE | DF_VIEW_INVALID_SIDEBAR | DF_VIEW_INVALID_COMMAND_STATE);
+	if (c->request.forget && !c->request.forgotten)
+	{
+		const df_book_keeping keeping = df_face_search_book_state(faces);
+		const dd_string reason = keeping == DF_BOOK_KEEPING_UNSAVED  ? df_tt(DF_T_FACES_BOOK_UNSAVED)
+		                         : keeping == DF_BOOK_KEEPING_MEMORY ? df_tt(DF_T_FACES_BOOK_NOT_KEPT)
+		                         : c->request.book_generation != df_face_book_generation(&faces->book)
+		                             ? df_tt(DF_T_FACES_COMBINE_CHANGED)
+		                             : df_tt(DF_T_RESULT_FAILED);
+		(void)df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_FACES_FORGET_TITLE), reason, NULL, NULL);
+		finish_delete_face_data(c, false);
+		return;
+	}
+	finish_delete_face_data(c, true);
+}
+
+static void start_delete_face_data(df_delete_faces_ctx* c)
+{
+	if (df_dialog_status_show(DF_ICON_DEL, df_tt(DF_T_FACE_SEARCH_DELETE), false, NULL, NULL) != DD_OK)
+	{
+		show_delete_faces_failure();
+		on_retry_delete_faces(c, DF_DIALOG_CANCEL);
+		return;
+	}
+	df_face_search_delete_data(c->view_state->item_index->faces, &c->request, on_face_data_deleted);
+}
+
 static void on_forget_book_confirm(void* raw_ctx, uint32_t button)
 {
 	df_delete_faces_ctx* c = (df_delete_faces_ctx*)raw_ctx;
-	finish_delete_face_data(c, button == DF_DIALOG_CUSTOM1);
+	if (button == DF_DIALOG_CUSTOM1)
+	{
+		start_delete_face_data(c);
+		return;
+	}
+	finish_delete_face_data(c, false);
 }
 
 static void on_delete_faces_dialog(void* raw_ctx, uint32_t button)
@@ -5065,13 +5191,25 @@ static void on_delete_faces_dialog(void* raw_ctx, uint32_t button)
 		return;
 	}
 
+	if (!c->request.forget)
+	{
+		start_delete_face_data(c);
+		return;
+	}
 	df_face_book* book = &c->view_state->item_index->faces->book;
+	c->request.book_generation = df_face_book_generation(book);
 	const df_roster* roster = df_face_book_people(book);
+	if (roster == NULL)
+	{
+		show_delete_faces_failure();
+		finish_delete_face_data(c, false);
+		return;
+	}
 	const size_t people = roster->people.count;
 	df_roster_release(roster);
 	const size_t decisions = df_face_book_mark_count(book);
 
-	if (c->forget && (people > 0 || decisions > 0))
+	if (people > 0 || decisions > 0)
 	{
 		char ppl_buf[128];
 		char dec_buf[128];
@@ -5093,12 +5231,13 @@ static void on_delete_faces_dialog(void* raw_ctx, uint32_t button)
 		};
 		if (df_dialog_show(&spec, on_forget_book_confirm, c) != DD_OK)
 		{
+			show_delete_faces_failure();
 			finish_delete_face_data(c, false);
 		}
 		return;
 	}
 
-	finish_delete_face_data(c, true);
+	start_delete_face_data(c);
 }
 
 void df_delete_face_data(df_view_state* s, df_face_bool_fn* done, void* ctx)
@@ -5113,23 +5252,10 @@ void df_delete_face_data(df_view_state* s, df_face_bool_fn* done, void* ctx)
 		return;
 	}
 
-	const uint32_t read = df_face_search_progress(faces).done;
-	char text_buf[DF_MESSAGE_CAP];
-	dd_string text;
-	if (read > 0)
-	{
-		char cnt_buf[128];
-		const dd_string cnt = count_read(faces, read, dd_slice_of(cnt_buf, sizeof cnt_buf));
-		text = df_format1(df_tt(DF_T_FACE_SEARCH_DELETE_FMT), cnt, dd_slice_of(text_buf, sizeof text_buf));
-	}
-	else
-	{
-		text = df_tt(DF_T_FACE_SEARCH_DELETE_ALL);
-	}
-
 	df_delete_faces_ctx* c = (df_delete_faces_ctx*)dd_alloc(df_alloc(), sizeof(*c));
 	if (c == NULL)
 	{
+		show_delete_faces_failure();
 		if (done != NULL)
 		{
 			done(ctx, false);
@@ -5144,7 +5270,7 @@ void df_delete_face_data(df_view_state* s, df_face_bool_fn* done, void* ctx)
 	const df_dialog_spec spec = {
 		.title = df_tt(DF_T_FACE_SEARCH_DELETE),
 		.icon = DF_ICON_DEL,
-		.text = text,
+		.text = df_tt(DF_T_FACE_SEARCH_DELETE_ALL),
 		.form_fields = df_delete_faces_fields,
 		.form_field_count = 1,
 		.form_struct = c,
@@ -5154,11 +5280,8 @@ void df_delete_face_data(df_view_state* s, df_face_bool_fn* done, void* ctx)
 	};
 	if (df_dialog_show(&spec, on_delete_faces_dialog, c) != DD_OK)
 	{
-		dd_free(df_alloc(), c, sizeof(*c));
-		if (done != NULL)
-		{
-			done(ctx, false);
-		}
+		show_delete_faces_failure();
+		finish_delete_face_data(c, false);
 	}
 }
 

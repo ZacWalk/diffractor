@@ -84,9 +84,10 @@ instead, with `/test` (`--test` outside Windows) before them. Its `--label` take
 | Check | What it proves |
 | --- | --- |
 | `pwsh -File tools/lint_repo_selftest.ps1` | each lint rule can fail: it breaks a file, then restores it |
-| `python tools/sweep_mcp.py <program>` | every button presses without a fault ([the sweep](#the-sweep)) |
+| `python tools/sweep_mcp.py <program>` | exercisable MCP controls and menus respond without fault ([the sweep](#the-sweep)) |
 | `python tools/check_windows7_imports.py <program>` | the [Windows 7 import check](#the-windows-7-import-check) |
 | `python tools/test_generate_icon.py` | the logo's translation, and the Store, desktop and installer artwork |
+| `python tools/test_installer_close.py` | Windows with NSIS: setup waits for old and current copies, respects a refused close and stops on locked executables, using private hidden windows |
 | `python tools/check_settings_usage.py` | which members of `df_settings` may be unused, read lexically |
 | `tools/scan_unsafe_memory.py`, `tools/find_dead_and_duplicate_code.py` | lexical scans: unsafe memory, dead code |
 | `tools/compare_ffmpeg_config.py` | Windows' and Linux's FFmpeg configurations, compared |
@@ -118,6 +119,8 @@ The test executable starts with a fresh temporary data folder for its log and se
 Unless `/test-temp:` names another base, it also keeps its test fixtures there. To run a case without starting the
 desktop platform at all, pass `"-test-isolated:Should parse command line"` as the only argument. This accepts
 exact names from the audited allowlist in `tests/test_runner.c`. It does not start any clipboard or settings service.
+`Should time visualizer to MP3 playback` decodes `test/Colorblind.mp3` and steps a simulated 120 Hz display
+against the playback sample count, without opening an audio device.
 `Should validate frame view definitions on first show` mounts the application's detached frame blocks on a
 synthetic window, exercising the same definition checks as first show without running the views' callbacks.
 The isolated search-index cases use synthetic folders and snapshots instead of building an index with the live
@@ -469,8 +472,8 @@ so never runs on the UI thread; the notice is built without them while they are 
 
 ## The sweep
 
-`tools/sweep_mcp.py` presses every button Diffractor offers and says what it found. It is run by hand, given the
-program's path, a Release or a Debug build:
+`tools/sweep_mcp.py` exercises controls and named menu commands exposed by the current MCP session. Run it by hand
+in an isolated environment, with a Release or Debug build. Offscreen mode does not isolate native desktop services:
 
 ```
 python tools\sweep_mcp.py exe\diffractor64.exe
@@ -495,11 +498,11 @@ otherwise the sweep notes that the Faces view is swept empty.
 **The states.** Nineteen: Items with nothing, one picture and all selected; the picture, the tune and the document
 shown; the Explore and Faces views; and each task with the picture selected - `tool_sync`, `tool_import`,
 `tool_locate`, `tool_tag`, `tool_rename`, `tool_convert`, `tool_edit_metadata`, `tool_adjust_date`, `tool_edit`,
-`tool_movie` and `options`. In each, the sweep runs every command not run in an earlier state, chooses every row of
-every menu and context menu, and works every control `ui_controls` lists: it types into an edit, drags a slider, and
-presses, wheels, right-clicks and double-clicks a content area. Of the parts an element shows many of, it works the
-first, the middle and the last. A command that toggles is run twice. After each action it puts the window back as the
-state left it, with its options and its filter box, and leaves a view holding unsaved work without saving.
+`tool_movie` and `options`. The sweep discovers commands and controls through `ui_controls`, reads open menus from
+`ui_state.menu`, and uses `menu_respond` for enabled named rows. It uses `ui_input` to open a context menu on the
+fixture photo. It types into edits, sets slider values, and toggles checks. Of the parts an element shows many of,
+it samples the first, middle and last. It restores the view, selection, and visible checked options between
+actions, and leaves a view holding unsaved work without saving.
 
 **The checks.** After each action the process lives, its answer is no error, the window settles within 30 s, the log
 holds no new error, and a dialog or menu that opened is described, then cancelled. As each state begins and ends, the
@@ -508,15 +511,14 @@ answering is one too, and the session restarts and enters the state again.
 
 **What is not pressed.** What acts outside the window - on the clipboard, the Recycle Bin or Trash, the user's Pictures
 folder, the desktop background, a drive, a printer or a scanner, the system's file browser, properties or share sheet,
-a web browser, another program or the network - and exit, which ends the session. Nor a command the session refuses or
-that needs launch or the network, a disabled row, the sidebar's drives, or the language menu, whose rows change every
-label. An Open menu's rows that open another program are chosen only where the session opens none, and the sweep
-reports how many programs the session refused to open, and which. Minimize, maximize and restore are run once, at the
-end.
+a web browser, another program or the network - and exit, which ends the session. It also leaves dialog actions,
+unnamed menu rows, nested rows not exposed by the controls, and file operations using unspecified paths unpressed.
+The language menu is skipped. Minimize, maximize and restore are run once, at the end.
 
-**The end.** The sweep reads `coverage`, closes the session's input, which must end it with 0, and prints its actions,
-seconds, restarts and findings; the commands exercised of all, and the controls used of all listed; the commands not
-run; and what it left unpressed, and why. It exits 1 on any finding.
+**The end.** The sweep reads `coverage`, closes the session's input, which must end it with 0, and prints its state and
+action counts, seconds, restarts and findings; the last session's distinct `command_run` names and successful `ui_act` calls; and
+known skips with reasons. Those counters do not include menu choices or input gestures and are not percentages of the
+app's features. The sweep exits 1 on any finding.
 
 ## The Windows 7 import check
 

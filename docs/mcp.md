@@ -169,7 +169,8 @@ menu that opens ends the steps.
 `ui_controls` lists the controls the window shows, each by an `id` of the form `<scope>/<kind>[/<key>]/<name>`. The
 scope is `title`, `status`, `sidebar`, `panel` (a task's), `view`, `media`, `menu`, `dialog` or `popup`; the kind is
 `button`, `edit`, `check`, `radio`, `slider`, `combo`, `link`, `item`, `label`, `row`, `canvas`, `tab` or `control`; and
-a gallery heading's buttons and links carry their section's key, which tells apart headings with the same labels. So
+a gallery heading's buttons and links, and any controls sharing a scope, kind and label, carry their key or node id,
+which tells them apart. So
 `title/edit/address` is the address box, `status/button/Rotate clockwise` a button on the status bar,
 `panel/edit/Folder` a task's field and `sidebar/row/Last 7 days` a sidebar row; `view/content/<view>` is the view
 itself, and `media/part/...` the parts of an item shown alone, its rating among them where the file can be edited. Each
@@ -199,7 +200,8 @@ used - so a sweep that presses every button knows what it has missed; [sweep_mcp
 ([testing](testing.md#the-sweep)).
 
 The face tools work [faces](faces.md) as a user does. `faces_state` says whether face search is on for photos and for
-videos and whether it is paused; how far it has read - the pictures read and left, those that could not be read and
+videos, whether it is paused and whether scheduling failed after retry (`schedule_failed`); how far it has read -
+the pictures read and left, those that could not be read and
 those waiting for their drive - how many faces it found, with those hidden and those marked not faces counted apart, and
 whether it has settled; and how the face book is kept (`keeping`, [faces](faces.md#64-the-face-database)), its marks and
 its people. With Faces open it lists the People rows, Unknown and Hidden among them, the folder Unknown is limited to

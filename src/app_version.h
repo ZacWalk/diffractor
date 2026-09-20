@@ -28,8 +28,12 @@ typedef struct df_app_version
 } df_app_version;
 
 /* Parses "1.27.4", or the two-part "127.4" older builds and the update check use. A trailing build number - the 1316
-   of 1.27.4.1316 or 127.4.1316 - is not part of the version. Reads text. */
+   of 1.27.4.1316 or 127.4.1316 - is not part of the version. Invalid text gives a zero version. */
 df_app_version df_app_version_parse(dd_string text);
+
+struct txt_json;
+/* Borrows a valid release from the root object, or returns empty for an unusable response. */
+dd_string df_update_version(const struct txt_json* doc);
 
 /* The release line a version belongs to - 127 for 1.27.4 - as the crash skip list has always tagged it. */
 static inline int32_t df_app_version_line(df_app_version v)

@@ -176,21 +176,9 @@ ld_size df_fit_c64_picture(ld_size avail, bool* out_whole)
 	const double sx = (double)avail.width / (double)C64_FRAME_WIDTH;
 	const double sy = (double)avail.height / (double)C64_FRAME_HEIGHT;
 	const double scale = sx < sy ? sx : sy;
-	const double whole_scale = floor(scale);
-
-	if (whole_scale >= 1.0 && whole_scale >= scale * 0.8)
-	{
-		const int32_t s = (int32_t)whole_scale;
-		if (out_whole != NULL)
-		{
-			*out_whole = true;
-		}
-		return (ld_size){C64_FRAME_WIDTH * s, C64_FRAME_HEIGHT * s};
-	}
-
 	if (out_whole != NULL)
 	{
-		*out_whole = false;
+		*out_whole = scale == floor(scale);
 	}
 	return (ld_size){df_max_i32(1, df_round_i32((double)C64_FRAME_WIDTH * scale)),
 	                 df_max_i32(1, df_round_i32((double)C64_FRAME_HEIGHT * scale))};
@@ -630,20 +618,15 @@ void df_c64_disk_reload(df_c64_disk_state* s, ui_view* view)
 			const c64_listing_row_list rows = c64_listing_rows(s->listing);
 			s->cols = (int32_t)s->listing->columns;
 			s->rows = (int32_t)df_min_size(rows.len, C64_LISTING_MAX_ROWS);
-			const bool disk = c64_listing_kind(s->listing) == C64_MEDIA_DISK;
-			int32_t runnable = 0;
 			for (int32_t i = 0; i < s->rows; ++i)
 			{
 				s->runs[i] = rows.p[i].runs != 0 ? 1u : 0u;
-				if (rows.p[i].runs != 0)
+				if (s->runs[i] && (s->start_row < 0 || s->display->disk_selection == i + 1))
 				{
-					runnable++;
+					s->start_row = i;
 				}
 			}
-			if (!disk && s->rows == 1 && runnable == 1)
-			{
-				s->start_row = 0;
-			}
+			s->first_row = s->display->disk_first_row;
 		}
 	}
 
@@ -695,6 +678,7 @@ static ld_rect disk_part_bounds(const df_c64_disk_state* s, int32_t part)
 	{
 		return (ld_rect){0, 0, 0, 0};
 	}
+	part -= s->first_row;
 	const int32_t top = s->listing_bounds.top + df_round_i32((double)(part * 8) * s->scale);
 	const int32_t bottom = s->listing_bounds.top + df_round_i32((double)((part + 1) * 8) * s->scale);
 	return (ld_rect){s->listing_bounds.left, top, s->listing_bounds.right, bottom};
@@ -710,7 +694,7 @@ static int32_t disk_part_at(const df_c64_disk_state* s, ld_point pt)
 	{
 		return DF_C64_DISK_NO_PART;
 	}
-	const int32_t guess = (int32_t)((double)(pt.y - s->listing_bounds.top) / (8.0 * s->scale));
+	const int32_t guess = s->first_row + (int32_t)((double)(pt.y - s->listing_bounds.top) / (8.0 * s->scale));
 	const int32_t lo = df_max_i32(0, guess - 1);
 	const int32_t hi = df_min_i32(s->rows - 1, guess + 1);
 	for (int32_t r = lo; r <= hi; ++r)
@@ -783,7 +767,11 @@ void df_c64_disk_paint(df_c64_disk_state* s, const ui_paint_event* p)
 	s->scale = disk_fit_scale(s, (p->pixels.right - p->pixels.left) - pad2 * 4, (double)scale);
 
 	const int32_t w = df_max_i32(1, df_round_i32((double)(s->cols * 8) * s->scale));
-	const int32_t h = df_max_i32(1, df_round_i32((double)(s->rows * 8) * s->scale));
+	const int32_t available = p->pixels.bottom - p->pixels.top - pad2 * 4 -
+	                          (s->start_row >= 0 ? button_height(p->text, scale) + pad2 * 2 : 0);
+	s->visible_rows = df_min_i32(s->rows, df_max_i32(1, (int32_t)(available / (8.0 * s->scale))));
+	s->first_row = df_min_i32(s->first_row, s->rows - s->visible_rows);
+	const int32_t h = df_max_i32(1, df_round_i32((double)(s->visible_rows * 8) * s->scale));
 	const int32_t left = p->pixels.left + ((p->pixels.right - p->pixels.left) - w) / 2;
 	const int32_t top = p->pixels.top + pad2 * 2;
 	s->listing_bounds = (ld_rect){left, top, left + w, top + h};
@@ -816,10 +804,20 @@ void df_c64_disk_paint(df_c64_disk_state* s, const ui_paint_event* p)
 
 	draw_list_fill_rect(p->rec, bg_bounds, bg_col);
 	draw_list_fill_border(p->rec, bg_bounds, c64_rect_inflate(bg_bounds, pad2, pad2), border_col, border_col);
-	draw_list_image(p->rec, s->texture, s->listing_bounds, (ld_rect){0, 0, s->tex_extent.width, s->tex_extent.height},
-	                0, 1.0f, sampler);
+	draw_list_image(p->rec, s->texture, s->listing_bounds,
+	                (ld_rect){0, s->first_row * 8, s->tex_extent.width, (s->first_row + s->visible_rows) * 8}, 0, 1.0f,
+	                sampler);
 
-	if (s->hot >= 0 && s->hot < s->rows)
+	if (s->rows > s->visible_rows)
+	{
+		const int32_t y = top + h * s->first_row / s->rows;
+		draw_list_fill_rect(p->rec,
+		                    (ld_rect){left + w, y, left + w + pad2,
+		                              y + df_max_i32(pad2, h * s->visible_rows / s->rows)},
+		                    border_col);
+	}
+	const int32_t highlighted = s->hot >= 0 ? s->hot : s->start_row;
+	if (highlighted >= s->first_row && highlighted < s->first_row + s->visible_rows)
 	{
 		if (s->reversed.generation == 0 || draw_textures_get(s->textures, s->reversed) == NULL)
 		{
@@ -827,8 +825,8 @@ void df_c64_disk_paint(df_c64_disk_state* s, const ui_paint_event* p)
 		}
 		if (s->reversed.generation != 0)
 		{
-			draw_list_image(p->rec, s->reversed, disk_part_bounds(s, s->hot),
-			                (ld_rect){0, s->hot * 8, s->tex_extent.width, s->hot * 8 + 8}, 0, 1.0f, sampler);
+			draw_list_image(p->rec, s->reversed, disk_part_bounds(s, highlighted),
+			                (ld_rect){0, highlighted * 8, s->tex_extent.width, highlighted * 8 + 8}, 0, 1.0f, sampler);
 		}
 	}
 
@@ -851,6 +849,14 @@ uint32_t df_c64_disk_pointer(df_c64_disk_state* s, ui_view* view, const ui_input
 	const ld_point pt = {s->bounds.left + df_round_i32((double)in->at.x * (double)scale),
 	                     s->bounds.top + df_round_i32((double)in->at.y * (double)scale)};
 
+	if (in->kind == UI_IN_WHEEL && s->rows > s->visible_rows && in->delta.y != 0.0f)
+	{
+		s->first_row = df_max_i32(0, df_min_i32(s->rows - s->visible_rows, s->first_row + (in->delta.y > 0 ? 3 : -3)));
+		s->display->disk_first_row = s->first_row;
+		s->hot = s->tracked = DF_C64_DISK_NO_PART;
+		s->pressed = false;
+		return UI_DONE;
+	}
 	if (in->kind == (uint16_t)UI_IN_POINTER_LEAVE)
 	{
 		s->hot = DF_C64_DISK_NO_PART;
@@ -887,10 +893,14 @@ uint32_t df_c64_disk_pointer(df_c64_disk_state* s, ui_view* view, const ui_input
 			const int32_t under = disk_part_at(s, pt);
 			if (under == tracked)
 			{
-				const int32_t row = under == DF_C64_DISK_START_PART ? s->start_row : under;
-				if (row >= 0)
+				if (under == DF_C64_DISK_START_PART && s->start_row >= 0)
 				{
-					df_view_state_start_c64(df_view_state_instance(), (size_t)row);
+					df_view_state_start_c64(df_view_state_instance(), (size_t)s->start_row);
+				}
+				else if (under >= 0)
+				{
+					s->start_row = under;
+					s->display->disk_selection = under + 1;
 				}
 			}
 		}
@@ -1294,8 +1304,9 @@ void df_c64_screen_paint_controls(df_c64_screen_state* s, const ui_paint_event* 
 	const int32_t port_w = button_width(p->text, scale,
 	                                    port_label(2, dd_slice_u8_make((uint8_t*)p2_buf, sizeof p2_buf)));
 
-	const int32_t row_top = p->pixels.top;
-	s->back = (ld_rect){p->pixels.left, row_top, p->pixels.left + back_w, row_top + row_h};
+	const int32_t row_top = p->pixels.top + df_max_i32(0, (p->pixels.bottom - p->pixels.top - row_h) / 2);
+	const int32_t left = p->pixels.left + df_max_i32(0, (p->pixels.right - p->pixels.left - back_w - gap - port_w) / 2);
+	s->back = (ld_rect){left, row_top, left + back_w, row_top + row_h};
 	s->port = (ld_rect){s->back.right + gap, row_top, s->back.right + gap + port_w, row_top + row_h};
 
 	const draw_font dlg = df_monitor_font_dialog(p->text, scale);

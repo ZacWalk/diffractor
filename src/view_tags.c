@@ -47,7 +47,8 @@ enum
 	ID_TAGS_EXISTING_TITLE,
 	ID_TAGS_EXISTING_REPEAT,
 	ID_TAGS_EXISTING_BTN,
-	ID_TAGS_TABLE
+	ID_TAGS_TABLE,
+	ID_TAGS_ICON
 };
 
 typedef struct df_tag_word_chip
@@ -60,6 +61,9 @@ typedef struct df_tags_view_block
 {
 	ui_view view;
 	ui_split_state split;
+	ui_box_state header;
+	ui_canvas_state info_icon;
+	ui_label_state info_title;
 	ui_scroll_state scroll;
 	ui_label_state info;
 	ui_label_state selected_info;
@@ -92,14 +96,38 @@ static const ui_def tags_view_def[] = {
      .id = ID_TAGS_SPLIT,
      .state = offsetof(df_tags_view_block, split),
      .style = UI_SPLIT_ROW,
-     .flags = UI_SPLIT_RATIO},
-	{.kind = UI_TABLE, .id = ID_TAGS_TABLE, .grow = 1, .state = offsetof(df_tags_view_block, table)},
+     .flags = UI_SPLIT_RATIO,
+     .min = 260.0},
+	{.kind = UI_TABLE,
+     .id = ID_TAGS_TABLE,
+     .grow = 1,
+     .flags = UI_SCROLL_SPLIT_RAIL,
+     .state = offsetof(df_tags_view_block, table)},
 	{.kind = UI_SCROLL,
      .children = 1,
      .id = ID_TAGS_SCROLL,
      .state = offsetof(df_tags_view_block, scroll),
      .style = UI_SCROLL_VERTICAL},
 	{.kind = UI_COLUMN, .children = 16, .pad = 8, .gap = 6},
+	{.kind = UI_COLUMN,
+     .children = 2,
+     .pad = 8,
+     .gap = 4,
+     .flags = UI_PANEL,
+     .state = offsetof(df_tags_view_block, header)},
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
+     .id = ID_TAGS_ICON,
+     .width = 36,
+     .height = 36,
+     .icon = DF_ICON_TAG,
+     .state = offsetof(df_tags_view_block, info_icon)},
+	{.kind = UI_LABEL,
+     .grow = 1,
+     .style = UI_TEXT_HEADING,
+     .flags = UI_WRAP,
+     .label = DF_T_TAGS_TITLE,
+     .state = offsetof(df_tags_view_block, info_title)},
 	{.kind = UI_LABEL,
      .id = ID_TAGS_INFO,
      .label = DF_T_TAG_INFO,
@@ -966,8 +994,8 @@ static void tags_refresh_inner(df_view_state* s)
 		         (const char*)ch.p);
 	}
 
-	(void)df_format_plural(DF_P_TAG_INFO_FMT, (int64_t)items->items.count, 0,
-	                       dd_slice_of(state.block.selected_info_buf, sizeof state.block.selected_info_buf));
+	(void)df_format_plural_named(DF_P_TAG_INFO_FMT, df_item_set_first_name(items), (int64_t)items->items.count, 0, 0,
+	                             dd_slice_of(state.block.selected_info_buf, sizeof state.block.selected_info_buf));
 	tags_sync_word_chips();
 	ui_update_view(&state.block.view);
 
@@ -1087,12 +1115,17 @@ static uint32_t tags_view_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 	{
 		return df_tag_review_fn(app, view, e, reply);
 	}
+	if (df_frame_task_event(view, e, DF_VIEW_TYPE_TAGS))
+	{
+		return UI_DONE;
+	}
 
 	df_view_state* s = (df_view_state*)app;
 
 	switch (e->type)
 	{
 	case UI_EV_OPENED:
+		ensure_init();
 		df_array_clear(&state.vocab);
 		(void)df_collection_tag_vocabulary(s, (dd_string){NULL, 0}, &state.vocab);
 		tags_populate_words(s);

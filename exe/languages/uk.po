@@ -3811,8 +3811,8 @@ msgstr "Візуалізовано: {}."
 msgid "Rendering was canceled. Nothing was written."
 msgstr "Візуалізацію скасовано. Нічого не записано."
 
-msgid "YouTube Short: upright, three minutes at most"
-msgstr "YouTube Short: вертикально, не більше трьох хвилин"
+msgid "YouTube Short (9:16, max 3 min)"
+msgstr "YouTube Short (9:16, до 3 хв)"
 
 msgid "Its items run {}, so it fades out at three minutes."
 msgstr "Його елементи тривають {}, тому через три хвилини він плавно згасає."
@@ -4433,11 +4433,11 @@ msgstr "На цій фотографії облич не знайдено."
 msgid "This picture has more than one face. Point at the one to name."
 msgstr "На цій фотографії кілька облич. Наведіть указівник на те, якому потрібно вказати ім’я."
 
-msgid "The faces found in {} will be removed and face search turned off. Names in your files are kept."
-msgstr "Обличчя, знайдені на знімках (усього {}), буде видалено, а пошук облич вимкнено. Імена у ваших файлах збережуться."
+msgid "Face search could not start and is now off."
+msgstr "Не вдалося запустити пошук облич. Зараз його вимкнено."
 
-msgid "The faces found in your pictures will be removed and face search turned off. Names in your files are kept."
-msgstr "Обличчя, знайдені на ваших знімках, буде видалено, а пошук облич вимкнено. Імена у ваших файлах збережуться."
+msgid "Face search will turn off and its results for all photos and videos will be deleted. Names in your files are kept."
+msgstr "Пошук облич буде вимкнено, а його результати для всіх фотографій і відео видалено. Імена у ваших файлах збережуться."
 
 msgid "1 face"
 msgid_plural "{count} faces"
@@ -4725,6 +4725,12 @@ msgstr[1] "{count} години"
 msgstr[2] "{count} годин"
 msgstr[3] "{count} години"
 
+msgid "{count} item selected"
+msgid_plural "{count} items selected"
+msgstr[0] "Вибрано {count} елемент"
+msgstr[1] "Вибрано {count} елементи"
+msgstr[2] "Вибрано {count} елементів"
+
 msgid "1 face selected"
 msgid_plural "{count} faces selected"
 msgstr[0] "1 обличчя вибрано"
@@ -4930,3 +4936,42 @@ msgstr "Немає відповідних програм або інструме
 
 msgid "The copy or move was canceled."
 msgstr "Копіювання або переміщення скасовано."
+
+msgid "Drives"
+msgstr "Диски"
+
+msgid "Ratings"
+msgstr "Оцінки"
+
+msgid "Labels"
+msgstr "Мітки"
+
+msgid "Search folders or enter a path"
+msgstr "Пошук папок або введення шляху"
+
+msgid "Search apps and tools"
+msgstr "Пошук програм та інструментів"
+
+msgid "Copy to"
+msgstr "Копіювати в"
+
+msgid "Move to"
+msgstr "Перемістити в"
+
+msgid "Conflict - skipped"
+msgstr "Конфлікт - пропущено"
+
+msgid "Run applies all planned actions, not just selected rows."
+msgstr "Запуск застосовує всі заплановані дії, а не лише вибрані рядки."
+
+msgid "Import history does not check that the destination still exists."
+msgstr "Історія імпорту не перевіряє, чи призначення досі існує."
+
+msgid "Scan incomplete. Could not list '{}'. Check the folder and analyze again."
+msgstr "Сканування не завершено. Не вдалося отримати список '{}'. Перевірте папку та проаналізуйте знову."
+
+msgid "Could not safely undo the sidecar copy. Check '{}'."
+msgstr "Не вдалося безпечно скасувати копіювання супутнього файлу. Перевірте '{}'."
+
+msgid "File moved. Could not remove the original sidecar '{}'."
+msgstr "Файл переміщено. Не вдалося видалити вихідний супутній файл '{}'."

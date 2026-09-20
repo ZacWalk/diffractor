@@ -12,6 +12,8 @@ libfiles owns the codecs, the metadata parsers and the metadata writers
   thread and outside index locks.
 - Display uses the best available representation at once and replaces it only with a better one.
 - Metadata-only changes avoid pixel and thumbnail reloads when presentation is unchanged.
+- A failed metadata scan leaves the previous properties and scan time alone. A usable thumbnail for the same file
+  revision can still be cached and displayed. TIFF decoding tries FFmpeg first, then the first page from libfiles.
 - A staged write leaves the live destination untouched until replacement, and makes a requested backup before
   replacement begins.
 - A caller that reviewed a free destination can make staged publication fail if the destination appears before the final
@@ -83,6 +85,10 @@ copy, which the file system may make without moving the bytes, and any other is 
 the source rather than copied and rewritten. Other formats are copied, then updated (`df_metadata_xmp_update`). When a
 sidecar must change too, a rollback copy protects the media and sidecar pair across the two replacements. Temporary
 paths are removed on every failure path.
+
+Edit checks the source's attributes and a full-file CRC-32 on opening and again before publishing the staged result.
+The worker reads sequentially in 1 MiB blocks using zlib-ng's accelerated checksum. A change can leave both size and
+timestamps intact, so even on a network share Edit reads every byte. Cancelling stops the check between reads.
 
 A requested backup, `<name>.original<ext>`, is copied before replacement and never overwrites an existing one. Only Edit
 asks for one: when the `create_originals` setting is on, as it is by default, and, for a photo, only when the save
@@ -184,7 +190,8 @@ which the player reopens.
 
 A source that cannot be read to its end fails the copy rather than saving the part before it - unless the copy is
 repairing: then it reads on past what cannot be read, leaves out packets the muxer refuses, reports what it left out,
-and replaces its own source only behind a backup. A save can be cancelled until the stage would replace the destination,
+and replaces its own source only after making a fresh backup. If the backup name is taken, the repair
+requires Save As. A save can be cancelled until the stage would replace the destination,
 so one cancelled while its tags are written still stops. A cancelled or failed copy removes the stage and leaves the
 destination as it was.
 
@@ -221,6 +228,9 @@ Import treats automatic sidecars as companions, not extra rows. When collision r
 one sidecar to different basenames or folders, each destination gets the sidecar. A completed companion copy is reused
 only by the same source and destination pair, and is revalidated first. Move keeps the source sidecar until every
 dependent primary has moved; skipped, failed and cancelled sources keep their metadata.
+If a primary fails, Import checks the companion's contents before rollback. A changed or unreadable copy
+is left alone and Import reports where to find the retained backup or copy. If the primary moved but
+the original companion could not be removed, the move is recorded and the remaining file is reported separately.
 
 ## Coherent Read-Back
 

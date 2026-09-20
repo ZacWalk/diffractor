@@ -3021,6 +3021,27 @@ static void should_convert_a_jpeg_at_the_quality_asked(dd_test* t)
 	DD_EXPECT_BYTES(t, expected, first_dqt(df_array_bytes(&resized_bytes)));
 	df_array_free(&resized_bytes);
 
+	/* A limit supplied without index dimensions must never enlarge a smaller decoded photo. */
+	static const dd_string outputs[] = {DD_STR("copy.jpg"), DD_STR("copy.png"), DD_STR("copy.webp"),
+	                                    DD_STR("copy.jxl"), DD_STR("copy.avif")};
+	for (size_t i = 0; i < sizeof outputs / sizeof outputs[0]; ++i)
+	{
+		const dd_string copy = path_join(scratch, outputs[i], dd_slice_of(resized_buf, sizeof resized_buf));
+		const int32_t limit = i == 0 ? 128 : 32;
+		resize_edits.scale = (ld_size){limit, limit};
+		store_file_update(&storage->r2, &ff, source, copy, NULL, &resize_edits, &convert, false, df_string_empty(),
+		                  df_string_empty(), NULL, NULL);
+		DD_EXPECT(t, df_file_op_result_success(&storage->r2.op));
+		df_file_update_result_free(&storage->r2);
+		df_file_load_result loaded = df_files_load(&ff, copy, false, DF_DECODE_INTENT_DISPLAY);
+		const df_image* decoded = df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, false, NULL, 0,
+		                                                         DF_DECODE_INTENT_DISPLAY);
+		const int32_t side = i == 0 ? 64 : 32;
+		DD_EXPECT(t, decoded != NULL && decoded->pixels.width == side && decoded->pixels.height == side);
+		df_image_release(decoded);
+		df_file_load_result_free(&loaded);
+	}
+
 	df_array before;
 	df_array_init(&before, 1);
 	(void)df_test_read_file(source, &before);

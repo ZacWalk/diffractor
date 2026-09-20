@@ -205,6 +205,7 @@ bool df_sidebar_test_globe_button_hover_and_press(struct dd_test* t);
 bool df_sidebar_test_faces_switch_layout(struct df_view_state* s);
 bool df_sidebar_test_faces_row_layout(struct df_view_state* s);
 bool df_sidebar_test_calendar_pan(struct dd_test* t, struct df_view_state* s, int32_t scale);
+bool df_sidebar_test_calendar_hover(int32_t scale);
 typedef struct df_calendar_fill_result
 {
 	int32_t measured_width;
@@ -221,6 +222,7 @@ dd_string df_sidebar_globe_hint_for_test(ld_rectf bounds, ld_pointf pt, dd_slice
 ld_pointf df_sidebar_globe_expand_center_for_test(ld_rectf bounds);
 dd_string df_sidebar_face_row_hint_for_test(ld_rectf bounds, ld_pointf pt, dd_slice_u8 out);
 size_t df_sidebar_row_count_for_test(void);
+dd_string df_sidebar_preview_for_test(dd_string path);
 dd_string df_sidebar_row_key_for_test(size_t i);
 /* The search row i opens; NULL past the rows. */
 const struct df_search* df_sidebar_row_search_for_test(size_t i);

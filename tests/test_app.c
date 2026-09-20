@@ -1474,6 +1474,19 @@ static void should_limit_only_converted_images_over_the_limit(dd_test* t)
 	df_expect_i32_eq(t, 2000, df_convert_max_side((ld_size){0, 0}, 2000),
 	                 "one whose size is not known yet takes the limit", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 0, df_convert_max_side((ld_size){4000, 3000}, 0), "no limit, no resize", __FILE__, __LINE__);
+
+	// A panorama's short side can round to zero even though Review promises one pixel.
+	df_image* source = df_image_create(DD_PIXEL_BGRX8, 32, 2);
+	if (DD_EXPECT(t, source != NULL))
+	{
+		df_image_edits edits;
+		df_image_edits_init(&edits);
+		edits.scale = (ld_size){4, 4};
+		const df_image* scaled = df_apply_image_edits(source, &edits, NULL, 0, NULL, df_bytes_empty());
+		DD_EXPECT(t, scaled != NULL && scaled->pixels.width == 4 && scaled->pixels.height == 1);
+		df_image_release(scaled);
+		df_image_release(source);
+	}
 }
 
 // A destination that names another row's source is a file this run reads. Writing it destroyed an
@@ -1500,12 +1513,8 @@ static void should_not_plan_a_convert_output_over_a_source(dd_test* t)
 			const df_convert_item_plan* entry = (const df_convert_item_plan*)df_array_at(&plan, i);
 			for (size_t j = 0; j < 2; ++j)
 			{
-				if (df_text_ieq(entry->source.path, sources[j].path))
-				{
-					continue;
-				}
 				df_expect_bool_eq(t, false, df_text_ieq(entry->destination, sources[j].path),
-				                  "a destination never names another row's source", __FILE__, __LINE__);
+				                  "even Replace must keep every original", __FILE__, __LINE__);
 			}
 		}
 		if (plan.count >= 2)
@@ -1516,9 +1525,38 @@ static void should_not_plan_a_convert_output_over_a_source(dd_test* t)
 			                   "the row planned first is the one from elsewhere", __FILE__, __LINE__);
 			df_expect_text_ieq(t, df_cs("photo (2).jpg"), sys_path_file_name(p0->destination),
 			                   "and it is moved off the other row's source", __FILE__, __LINE__);
-			df_expect_text_ieq(t, df_cs("photo.jpg"), sys_path_file_name(p1->destination),
-			                   "a row may still convert itself in place", __FILE__, __LINE__);
+			df_expect_text_ieq(t, df_cs("photo (3).jpg"), sys_path_file_name(p1->destination),
+			                   "the same-format copy gets its own name", __FILE__, __LINE__);
 		}
+	}
+	df_array_free(&plan);
+}
+
+// A typed folder can name the source folder without sharing its spelling.
+static void should_keep_a_convert_source_through_a_folder_alias(dd_test* t)
+{
+	uint8_t root_buf[DF_PATH_CAP];
+	uint8_t buf[DF_PATH_CAP];
+	const dd_string root = df_test_temps_next_folder(df_cs("convert-alias"), dd_slice_of(root_buf, sizeof root_buf));
+	if (!DD_EXPECT(t, root.len != 0))
+	{
+		return;
+	}
+	const df_convert_source source = {.path = df_intern(join_path(root, df_cs("photo.jpg"), dd_slice_of(buf, sizeof buf)))};
+	if (!DD_EXPECT(t, df_test_write_file(source.path, dd_view_u8_make((const uint8_t*)"photo", 5))))
+	{
+		return;
+	}
+	const dd_string alias = join_path(root, df_cs("."), dd_slice_of(buf, sizeof buf));
+	df_array plan;
+	df_array_init(&plan, sizeof(df_convert_item_plan));
+	if (DD_EXPECT_OK(t, df_plan_convert_outputs(alias, (df_convert_source_view){&source, 1}, df_cs(".jpg"),
+	                                            DF_COLLISION_REPLACE, &plan)) && DD_EXPECT(t, plan.count == 1))
+	{
+		const df_convert_item_plan* row = df_array_at(&plan, 0);
+		df_expect_text_ieq(t, df_cs("photo (2).jpg"), sys_path_file_name(row->destination),
+		                   "Replace respects the original through a folder alias", __FILE__, __LINE__);
+		DD_EXPECT(t, !row->collides && row->source_fi.size == 5);
 	}
 	df_array_free(&plan);
 }
@@ -1967,6 +2005,8 @@ static void should_revalidate_sync_deletes(dd_test* t)
 {
 	struct
 	{
+		uint8_t appeared[DF_PATH_CAP];
+		uint8_t counterpart[DF_PATH_CAP];
 		uint8_t root_buf[DF_PATH_CAP];
 		uint8_t local_buf[DF_PATH_CAP];
 		uint8_t remote_buf[DF_PATH_CAP];
@@ -1995,6 +2035,9 @@ static void should_revalidate_sync_deletes(dd_test* t)
 	                                           dd_slice_of(fixture_scratch->to_buf, sizeof fixture_scratch->to_buf));
 	write_test_text(remote_stale, df_cs("stale"));
 	write_test_text(remote_touched, df_cs("touched"));
+	const dd_string remote_appeared = join_path(remote, df_cs("appeared.txt"),
+	                                           dd_slice_of(fixture_scratch->appeared, sizeof fixture_scratch->appeared));
+	write_test_text(remote_appeared, df_cs("unique remote version"));
 
 	df_index_roots_init(&fixture_scratch->roots);
 	*(dd_string*)df_array_push(&fixture_scratch->roots.folders) = df_intern(local);
@@ -2006,8 +2049,11 @@ static void should_revalidate_sync_deletes(dd_test* t)
 	                                     df_test_cancel_gen, no_without, &analysis)))
 	{
 		df_expect_bool_eq(t, true, analysis.valid, "sync analysis is valid", __FILE__, __LINE__);
-		df_expect_u32_eq(t, 2, df_count_sync_actions_of(&analysis, DF_SYNC_DELETE_REMOTE),
-		                 "two remote files to delete", __FILE__, __LINE__);
+		df_expect_u32_eq(t, 3, df_count_sync_actions_of(&analysis, DF_SYNC_DELETE_REMOTE),
+		                 "three remote files to delete", __FILE__, __LINE__);
+		write_test_text(join_path(local, df_cs("appeared.txt"),
+		                          dd_slice_of(fixture_scratch->counterpart, sizeof fixture_scratch->counterpart)),
+		                df_cs("new local version"));
 
 		write_test_text(remote_touched, df_cs("touched after review"));
 
@@ -2023,6 +2069,8 @@ static void should_revalidate_sync_deletes(dd_test* t)
 		                 "changed file is not deleted", __FILE__, __LINE__);
 		df_expect_bool_eq(t, false, path_exists(remote_stale), "unchanged file is gone", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, path_exists(remote_touched), "changed file survives", __FILE__, __LINE__);
+		DD_EXPECT(t, path_exists(remote_appeared));
+		DD_EXPECT(t, run.refused == 2);
 
 		df_sync_run_result_free(&run);
 		recording_status_free(&status);
@@ -2362,6 +2410,17 @@ static void should_detect_duplicate_import_destinations(dd_test* t)
 		                 __LINE__);
 	}
 	df_import_analysis_result_free(&blocked);
+
+	fixture_scratch->options.collision = DF_COLLISION_REPLACE;
+	df_import_analysis_result replace;
+	df_import_analysis_result_init(&replace);
+	if (DD_EXPECT_OK(t, df_import_analysis((df_folder_scan_item_view){items, 2}, &fixture_scratch->options,
+	                                       &no_previous, &df_test_cancel, df_test_cancel_gen, &replace)))
+	{
+		DD_EXPECT(t, df_count_imports(&replace) == 1);
+		DD_EXPECT(t, df_count_import_colliding_writes(&replace) == 0);
+	}
+	df_import_analysis_result_free(&replace);
 
 	fixture_scratch->options.collision = DF_COLLISION_AUTO_RENAME;
 	df_import_analysis_result renamed;
@@ -3400,6 +3459,92 @@ static void should_revalidate_replaced_import_destinations(dd_test* t)
 	df_import_analysis_result_free(&analysis);
 	df_item_import_set_free(&no_prev);
 	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
+}
+
+static bool change_source_after_copy(void* ctx, dd_string path, df_file_op_result* result)
+{
+	const dd_string source = *(const dd_string*)ctx;
+	result->code = copy_file_local(source, path, false) && write_test_text(source, df_cs("newer source metadata"))
+	                   ? DF_FILE_OP_OK : DF_FILE_OP_FAILED;
+	return true;
+}
+
+// Failure to clean up a changed companion must not hide a completed move or lose the new metadata.
+static void should_keep_completed_import_move(dd_test* t)
+{
+	char path[DF_PATH_CAP];
+	const dd_string root = df_intern(df_test_temps_next_folder(df_cs("move-cleanup"), dd_slice_of(path, sizeof path)));
+	const dd_string dest = df_intern(join_path(root, df_cs("dest"), dd_slice_of(path, sizeof path)));
+	make_dir_recursive(dest);
+	const dd_string source = df_intern(join_path(root, df_cs("photo.jpg"), dd_slice_of(path, sizeof path)));
+	dd_string sidecar = df_intern(join_path(root, df_cs("photo.xmp"), dd_slice_of(path, sizeof path)));
+	write_test_text(source, df_cs("media"));
+	write_test_text(sidecar, df_cs("original"));
+	const df_folder_scan_item item = make_import_test_item(source, df_cs("photo.xmp"));
+	const df_import_options options = {.dest_folder = dest, .is_move = true, .collision = DF_COLLISION_SKIP};
+	df_import_analysis_result analysis;
+	df_import_analysis_result_init(&analysis);
+	if (DD_EXPECT_OK(t, df_import_analysis((df_folder_scan_item_view){&item, 1}, &options, NULL, &df_test_cancel,
+	                                     df_test_cancel_gen, &analysis)))
+	{
+		recording_status status;
+		recording_status_init(&status);
+		df_import_result run;
+		df_import_result_init(&run);
+		df_test_import_sidecar_write_override(change_source_after_copy, &sidecar);
+		DD_EXPECT_OK(t, df_import_copy(NULL, &status.sink, &analysis, &options, &df_test_cancel, df_test_cancel_gen, &run));
+		df_test_import_sidecar_write_override(NULL, NULL);
+		DD_EXPECT(t, run.moved.count == 1 && run.created.count == 1 && run.failures.count == 0);
+		DD_EXPECT(t, run.sidecars_left == 1 && path_exists(sidecar) && !path_exists(source));
+		DD_EXPECT(t, path_exists(join_path(dest, df_cs("photo.jpg"), dd_slice_of(path, sizeof path))));
+		DD_EXPECT(t, recording_status_of(&status, df_cs("photo.jpg")) == DF_ITEM_SUCCESS);
+		df_import_result_free(&run);
+		recording_status_free(&status);
+	}
+	df_import_analysis_result_free(&analysis);
+}
+
+static void edit_import_sidecar(void* ctx, dd_string path)
+{
+	(void)ctx;
+	write_test_text(path, df_cs("my edits"));
+}
+
+// A new primary takes the destination after review. Another writer edits our sidecar before rollback.
+static void should_preserve_edited_import_sidecar(dd_test* t)
+{
+	char path[DF_PATH_CAP];
+	const dd_string root = df_intern(df_test_temps_next_folder(df_cs("import-edited"), dd_slice_of(path, sizeof path)));
+	const dd_string dest = df_intern(join_path(root, df_cs("dest"), dd_slice_of(path, sizeof path)));
+	make_dir_recursive(dest);
+	const dd_string source = df_intern(join_path(root, df_cs("photo.jpg"), dd_slice_of(path, sizeof path)));
+	write_test_text(source, df_cs("media"));
+	write_test_text(join_path(root, df_cs("photo.xmp"), dd_slice_of(path, sizeof path)), df_cs("original"));
+	const df_folder_scan_item item = make_import_test_item(source, df_cs("photo.xmp"));
+	const df_import_options options = {.dest_folder = dest, .collision = DF_COLLISION_REPLACE};
+	df_import_analysis_result analysis;
+	df_import_analysis_result_init(&analysis);
+	if (DD_EXPECT_OK(t, df_import_analysis((df_folder_scan_item_view){&item, 1}, &options, NULL, &df_test_cancel,
+	                                     df_test_cancel_gen, &analysis)))
+	{
+		write_test_text(join_path(dest, df_cs("photo.jpg"), dd_slice_of(path, sizeof path)), df_cs("claimed"));
+		recording_status status;
+		recording_status_init(&status);
+		df_import_result run;
+		df_import_result_init(&run);
+		df_test_before_import_rollback_cleanup(edit_import_sidecar, NULL);
+		DD_EXPECT_OK(t, df_import_copy(NULL, &status.sink, &analysis, &options, &df_test_cancel, df_test_cancel_gen, &run));
+		df_test_before_import_rollback_cleanup(NULL, NULL);
+		DD_EXPECT(t, run.failures.count == 1);
+		df_array bytes;
+		df_array_init(&bytes, sizeof(uint8_t));
+		const dd_string sidecar = join_path(dest, df_cs("photo.xmp"), dd_slice_of(path, sizeof path));
+		df_expect_text_ieq(t, df_cs("my edits"), read_test_text(sidecar, &bytes), "external edit survives", __FILE__, __LINE__);
+		df_array_free(&bytes);
+		df_import_result_free(&run);
+		recording_status_free(&status);
+	}
+	df_import_analysis_result_free(&analysis);
 }
 
 static void should_restore_replaced_import_sidecars_when_primary_write_fails(dd_test* t)
@@ -5137,7 +5282,7 @@ static void should_fail_an_import_without_the_window_over_a_folder_it_cannot_lis
 	{
 		const df_import_batch_failure* f0 = (const df_import_batch_failure*)
 			df_array_at(&fixture_scratch->report.failures, 0);
-		df_expect_text_ieq(t, shots, f0->path, "by its path", __FILE__, __LINE__);
+		df_expect_text_ieq(t, dcim, f0->path, "the folder removed before enumeration", __FILE__, __LINE__);
 	}
 	df_expect_bool_eq(t, true,
 	                  txt_contains(df_describe_import_batch(&fixture_scratch->report,
@@ -5412,12 +5557,12 @@ static void should_select_sync_actions(dd_test* t)
 	df_expect_i32_eq(t, (int32_t)DF_SYNC_NONE,
 	                 (int32_t)df_calc_sync_action(true, true, 10 * s, 10 * s, 100, 100, true, true, true, true),
 	                 "matching timestamps need no action", __FILE__, __LINE__);
-	df_expect_i32_eq(t, (int32_t)DF_SYNC_COPY_REMOTE,
+	df_expect_i32_eq(t, (int32_t)DF_SYNC_CONFLICT,
 	                 (int32_t)df_calc_sync_action(true, true, 10 * s, 10 * s, 101, 100, true, false, false, false),
-	                 "one-way sync copies unequal sizes with matching timestamps", __FILE__, __LINE__);
-	df_expect_i32_eq(t, (int32_t)DF_SYNC_COPY_LOCAL,
+	                 "one-way sync preserves both versions", __FILE__, __LINE__);
+	df_expect_i32_eq(t, (int32_t)DF_SYNC_CONFLICT,
 	                 (int32_t)df_calc_sync_action(true, true, 10 * s, 10 * s, 100, 101, false, true, false, false),
-	                 "reverse one-way sync copies unequal sizes with matching timestamps", __FILE__, __LINE__);
+	                 "reverse one-way sync preserves both versions", __FILE__, __LINE__);
 
 	// FAT32 rounds a copy's modified time to two seconds and exFAT to ten milliseconds, in either direction.
 	df_expect_i32_eq(t, (int32_t)DF_SYNC_NONE,
@@ -5431,10 +5576,10 @@ static void should_select_sync_actions(dd_test* t)
 	df_expect_i32_eq(t, (int32_t)DF_SYNC_COPY_REMOTE,
 	                 (int32_t)df_calc_sync_action(true, true, 13 * s, 10 * s, 100, 100, true, true, false, false),
 	                 "three seconds newer is a change", __FILE__, __LINE__);
-	df_expect_i32_eq(t, (int32_t)DF_SYNC_COPY_REMOTE,
+	df_expect_i32_eq(t, (int32_t)DF_SYNC_CONFLICT,
 	                 (int32_t)df_calc_sync_action(true, true, 10 * s + s, 10 * s, 101, 100, true, false, false, false),
-	                 "a size change within the rounding still copies one way", __FILE__, __LINE__);
-	df_expect_i32_eq(t, (int32_t)DF_SYNC_NONE,
+	                 "a size change within the rounding is a conflict", __FILE__, __LINE__);
+	df_expect_i32_eq(t, (int32_t)DF_SYNC_CONFLICT,
 	                 (int32_t)df_calc_sync_action(true, true, 10 * s + s, 10 * s, 101, 100, true, true, false, false),
 	                 "a size change within the rounding has no direction when both are enabled", __FILE__, __LINE__);
 }
@@ -6798,14 +6943,14 @@ static void should_select_items(dd_test* t)
 	df_item_set set_tmp;
 	df_item_set_init(&set_tmp);
 	(void)df_item_set_add(&set_tmp, outside);
-	df_view_state_select_items(&fx->state, &set_tmp, false);
+	df_view_state_select_items(&fx->state, &set_tmp, DF_SELECT_REPLACE);
 	df_item_set_clear(&set_tmp);
 	(void)df_item_set_add(&set_tmp, inside);
-	df_view_state_select_items(&fx->state, &set_tmp, true);
+	df_view_state_select_items(&fx->state, &set_tmp, DF_SELECT_TOGGLE);
 	df_view_state_update_selection(&fx->state);
 	df_expect_size_eq(t, 2, df_item_set_count(&fx->state.selected), "control rectangle preserves outside selection",
 	                  __FILE__, __LINE__);
-	df_view_state_select_items(&fx->state, &set_tmp, true);
+	df_view_state_select_items(&fx->state, &set_tmp, DF_SELECT_TOGGLE);
 	df_view_state_update_selection(&fx->state);
 	df_expect_size_eq(t, 1, df_item_set_count(&fx->state.selected), "control rectangle toggles inside selection",
 	                  __FILE__, __LINE__);
@@ -6814,7 +6959,7 @@ static void should_select_items(dd_test* t)
 
 	df_item_set_clear(&set_tmp);
 	(void)df_item_set_add(&set_tmp, find_item_n(&fx->state, 5));
-	df_view_state_select_items(&fx->state, &set_tmp, false);
+	df_view_state_select_items(&fx->state, &set_tmp, DF_SELECT_REPLACE);
 	df_view_state_select_item(&fx->state, find_item_n(&fx->state, 7)->key, false, true, false);
 	df_view_state_update_selection(&fx->state);
 	df_expect_size_eq(t, 3, df_item_set_count(&fx->state.selected), "shift extends from the focus a rectangle set",
@@ -6823,7 +6968,7 @@ static void should_select_items(dd_test* t)
 	df_item_set_clear(&set_tmp);
 	(void)df_item_set_add(&set_tmp, find_item_n(&fx->state, 4));
 	(void)df_item_set_add(&set_tmp, find_item_n(&fx->state, 5));
-	df_view_state_select_items(&fx->state, &set_tmp, false);
+	df_view_state_select_items(&fx->state, &set_tmp, DF_SELECT_REPLACE);
 	df_view_state_unselect_item(&fx->state, find_item_n(&fx->state, 4)->key);
 	df_view_state_select_item(&fx->state, find_item_n(&fx->state, 7)->key, false, true, false);
 	df_view_state_update_selection(&fx->state);
@@ -6852,7 +6997,7 @@ static void should_select_items(dd_test* t)
 		df_item_set_clear(&set_tmp);
 		(void)df_item_set_add(&set_tmp, photo);
 		(void)df_item_set_add(&set_tmp, other);
-		df_view_state_select_items(&fx->state, &set_tmp, false);
+		df_view_state_select_items(&fx->state, &set_tmp, DF_SELECT_REPLACE);
 		df_view_state_update_selection(&fx->state);
 		df_expect_size_eq(t, 2, df_item_set_count(&fx->state.selected), "mixed media selection", __FILE__, __LINE__);
 
@@ -7627,6 +7772,7 @@ static const dd_test_case app_test_cases[] = {
 	{"Should plan unique convert outputs", should_plan_unique_convert_outputs},
 	{"Should limit only converted images over the limit", should_limit_only_converted_images_over_the_limit},
 	{"Should not plan a convert output over a source", should_not_plan_a_convert_output_over_a_source},
+	{"Should keep a convert source through a folder alias", should_keep_a_convert_source_through_a_folder_alias},
 	{"Should plan no convert output without a folder", should_plan_no_convert_output_without_a_folder},
 	{"Should prepare shared copies under their own names", should_prepare_shared_copies_under_their_own_names},
 	{"Should adjust item dates from snapshot", should_adjust_item_dates_from_snapshot},
@@ -7681,6 +7827,8 @@ static const dd_test_case app_test_cases[] = {
 	{"Should reject ambiguous sync roots", should_reject_ambiguous_sync_roots},
 	{"Should ignore unclaimed remote sync files", should_ignore_unclaimed_remote_files},
 	{"Should select sync actions", should_select_sync_actions},
+	{"Should preserve a sidecar edited during import rollback", should_preserve_edited_import_sidecar},
+	{"Should record a completed import move after sidecar cleanup fails", should_keep_completed_import_move},
 	{"Should show the latest running work on the taskbar", should_show_the_latest_running_work_on_the_taskbar},
 	{"Should revalidate sync rows", should_revalidate_sync_rows},
 	{"Should revalidate sync deletes", should_revalidate_sync_deletes},

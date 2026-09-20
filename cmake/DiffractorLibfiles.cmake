@@ -10,9 +10,9 @@ include_guard(GLOBAL)
 include(FetchContent)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dependencies.cmake")
 
-# GIF and TIFF pixel decoding remains FFmpeg's here; native document storage is ImageWalker's.
+# FFmpeg handles GIF and tries TIFF first. libtiff handles layouts FFmpeg cannot decode.
 set(LIBFILES_GIF OFF)
-set(LIBFILES_TIFF OFF)
+set(LIBFILES_TIFF ON)
 set(LIBFILES_MEDIA ON)
 dd_dependency_arguments("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dd-dependencies.json" libfiles _libfiles_args)
 FetchContent_Declare(libfiles ${_libfiles_args})

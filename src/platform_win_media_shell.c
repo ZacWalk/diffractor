@@ -1628,22 +1628,27 @@ dd_status df_platform_install(dd_string installer_path, dd_string target_folder,
 	if (target_folder.len > 0)
 	{
 		const wchar_t* w_target = to_shell_path(target_folder, &arena);
-		if (w_target != NULL && w_target[0] != 0)
+		if (w_target == NULL || w_target[0] == 0)
 		{
-			const size_t cap = wcslen(w_target) + 16;
-			wchar_t* pbuf = (wchar_t*)dd_arena_alloc(&arena, cap * sizeof(wchar_t), _Alignof(wchar_t));
-			if (pbuf != NULL)
-			{
-				_snwprintf_s(pbuf, cap, _TRUNCATE, L"/DIR=\"%s\"", w_target);
-				params = pbuf;
-			}
+			dd_arena_free(&arena);
+			return dd_fail(error, DD_INVALID_ARGUMENT, df_cs("invalid installation folder"));
 		}
+		/* NSIS takes the rest of the command line after /D=, including spaces, without quotes. */
+		const size_t cap = wcslen(w_target) + 4;
+		wchar_t* pbuf = (wchar_t*)dd_arena_alloc(&arena, cap * sizeof(wchar_t), _Alignof(wchar_t));
+		if (pbuf == NULL)
+		{
+			dd_arena_free(&arena);
+			return dd_fail(error, DD_NO_MEMORY, df_cs("cannot prepare installation folder"));
+		}
+		_snwprintf_s(pbuf, cap, _TRUNCATE, L"/D=%s", w_target);
+		params = pbuf;
 	}
 
 	SHELLEXECUTEINFOW sei;
 	memset(&sei, 0, sizeof sei);
 	sei.cbSize = sizeof sei;
-	sei.lpVerb = L"runas";
+	sei.lpVerb = L"open";
 	sei.lpFile = w_installer;
 	sei.lpParameters = params;
 	sei.nShow = SW_SHOWNORMAL;

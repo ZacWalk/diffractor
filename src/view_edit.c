@@ -52,7 +52,6 @@ enum
 	DF_EDIT_HISTOGRAM_PLOT_H = 56,
 	DF_EDIT_HISTOGRAM_TRACK_H = 16,
 	DF_EDIT_HISTOGRAM_PAD = 4,
-	DF_EDIT_PANEL_WIDTH = 300,
 	DF_EDIT_SCRUBBER_HEIGHT = 32,
 	DF_EDIT_MAX_AUTO_PREVIEW = 192,
 	DF_EDIT_SAVE_POST_TOKEN = 0x44464553,
@@ -131,7 +130,8 @@ enum
 	ID_EDIT_JXL_QUALITY,
 	ID_EDIT_JXL_LOSSLESS,
 	ID_EDIT_AVIF_QUALITY,
-	ID_EDIT_AVIF_LOSSLESS
+	ID_EDIT_AVIF_LOSSLESS,
+	ID_EDIT_INFO_ICON
 };
 
 /* ---- 2D Affine & Geometry Helpers ---------------------------------------------------------------------------- */
@@ -2045,6 +2045,9 @@ typedef struct df_edit_view_block
 {
 	ui_view view;
 	ui_scroll_state panel_scroll;
+	ui_box_state header;
+	ui_canvas_state info_icon;
+	ui_label_state info_title;
 	ui_label_state info_label;
 	ui_label_state lbl[24];
 
@@ -2143,6 +2146,7 @@ typedef struct df_edit_view_module
 	dd_string xmp_name; /* interned */
 	df_file_type_ref mt;
 	df_file_load_result loaded;
+	df_edit_source_revision source_revision;
 	const df_image* preview_source; /* retained */
 	ld_size preview_source_request;
 	const df_image* dialog_preview_source; /* retained */
@@ -2209,6 +2213,7 @@ typedef struct df_edit_view_module
 
 	/* Pending save/confirm flow */
 	df_edit_save_action pending_action;
+	uint64_t picker_token;
 	size_t pending_display_generation;
 	size_t pending_edit_generation;
 	size_t save_generation;
@@ -2225,6 +2230,8 @@ static df_edit_view_module g_edit;
 /* The saving status's Cancel, outside g_edit so df_edit_view_reset never writes what a save's worker reads: each AV
    save takes the generation as it starts, so a Cancel stops every save running then, whichever owns the dialog. */
 static df_cancel g_edit_save_cancel;
+static df_cancel g_edit_load_cancel;
+static uint64_t g_edit_picker_sequence = DF_EDIT_SAVE_POST_TOKEN;
 
 /* Forward declarations */
 static void edit_changed(void);
@@ -2754,6 +2761,7 @@ static void edit_populate_controls(void)
 
 static void edit_av_changed(df_av_change change)
 {
+	df_cancel_begin(&g_edit_save_cancel);
 	++g_edit.edit_generation;
 	const bool shows = df_edit_view_edits_av();
 	const df_av_edits draft = edit_av_draft();
@@ -2805,6 +2813,7 @@ static void edit_start_anim_timer(void)
 
 static void edit_changed(void)
 {
+	df_cancel_begin(&g_edit_save_cancel);
 	++g_edit.edit_generation;
 	df_frame_invalidate_view(DF_VIEW_INVALID_COMMAND_STATE);
 
@@ -2868,15 +2877,26 @@ void df_edit_view_trim(double start, double end)
 	edit_av_changed(DF_AV_CHANGE_DRAGGED_TRIM);
 }
 
+static bool edit_trim_position(double* pos)
+{
+	const df_display_state* display = edit_vs()->display;
+	if (!df_edit_view_edits_av() || display == NULL || (!display->has_position_override && display->session == NULL))
+	{
+		return false;
+	}
+	*pos = df_display_state_playback_position(display, df_av_now()) - df_display_state_media_start(display);
+	return isfinite(*pos) && *pos >= 0.0;
+}
+
 void df_edit_view_trim_start_here(void)
 {
-	if (!df_edit_view_edits_av())
+	double pos;
+	if (!edit_trim_position(&pos))
 	{
 		return;
 	}
 	const df_av_draft_snapshot before = edit_current_av_snapshot();
 	df_edit_view_state* es = edit_es();
-	const double pos = 0.0;
 	if (es->trim_end > 0.0 && pos >= es->trim_end)
 	{
 		es->trim_end = 0.0;
@@ -2891,12 +2911,8 @@ void df_edit_view_trim_start_here(void)
 
 void df_edit_view_trim_end_here(void)
 {
-	if (!df_edit_view_edits_av())
-	{
-		return;
-	}
-	const double pos = g_edit.av_plan.duration * 0.5;
-	if (pos <= 0.0)
+	double pos;
+	if (!edit_trim_position(&pos) || pos <= 0.0)
 	{
 		return;
 	}
@@ -2963,6 +2979,8 @@ void df_edit_view_set_av_plan_for_tests(const df_av_edit_plan* plan)
 typedef struct df_edit_av_plan_task
 {
 	dd_string path;
+	df_edit_source_revision source_revision;
+	uint32_t cancel_gen;
 	size_t display_generation;
 	df_av_edit_plan plan;
 	df_av_edit_plan mp4_plan;
@@ -2993,6 +3011,7 @@ static void edit_av_plan_ui(void* block)
 		df_av_edit_plan_free(&g_edit.av_plan);
 		df_av_edit_plan_free(&g_edit.av_mp4_plan);
 		g_edit.av_plan = task->plan;
+		g_edit.source_revision = task->source_revision;
 		g_edit.av_mp4_plan = task->mp4_plan;
 		df_av_edit_plan_init(&task->plan); /* moved out: the free skips it */
 		df_av_edit_plan_init(&task->mp4_plan);
@@ -3003,10 +3022,21 @@ static void edit_av_plan_ui(void* block)
 	edit_av_plan_free(task);
 }
 
+static bool edit_read_revision(dd_string path, uint32_t cancel_gen, df_edit_source_revision* revision)
+{
+	return sys_path_info(path, &revision->attributes, NULL) == DD_OK &&
+	       df_file_crc32_checked(path, &g_edit_load_cancel, cancel_gen, &revision->crc);
+}
+
 static void edit_av_plan_worker(void* block)
 {
 	df_edit_av_plan_task* task = (df_edit_av_plan_task*)block;
 
+	if (!edit_read_revision(task->path, task->cancel_gen, &task->source_revision))
+	{
+		(void)df_ui_post_owned(edit_av_plan_ui, task, edit_av_plan_release);
+		return;
+	}
 	df_av_plan_edits(task->path, df_cs(""), &task->plan);
 	const dd_string own = df_av_edit_muxer(sys_path_extension(task->path));
 	const dd_string mp4_ext = df_cs(".mp4");
@@ -3043,6 +3073,7 @@ static void edit_queue_av_plan(void)
 	memset(task, 0, sizeof *task);
 	task->path = g_edit.path;
 	task->display_generation = g_edit.display_generation;
+	task->cancel_gen = df_cancel_current(&g_edit_load_cancel);
 	df_av_edit_plan_init(&task->plan);
 	df_av_edit_plan_init(&task->mp4_plan);
 
@@ -3058,6 +3089,8 @@ static void edit_queue_av_plan(void)
 typedef struct df_edit_source_load_task
 {
 	df_edit_source_load_req req;
+	df_edit_source_revision source_revision;
+	uint32_t cancel_gen;
 	df_file_load_result loaded;
 } df_edit_source_load_task;
 
@@ -3148,6 +3181,7 @@ static void edit_source_load_ui(void* block)
 		g_edit.source_loading = false;
 		df_file_load_result_free(&g_edit.loaded);
 		g_edit.loaded = task->loaded;
+		g_edit.source_revision = task->source_revision;
 		df_file_load_result_init(&task->loaded); /* moved out: the free skips it */
 
 		df_image_release(g_edit.preview_source);
@@ -3216,7 +3250,7 @@ static void edit_source_load_worker(void* block)
 	df_edit_source_load_task* task = (df_edit_source_load_task*)block;
 
 	df_files loader;
-	if (df_files_init(&loader) == DD_OK)
+	if (edit_read_revision(task->req.path, task->cancel_gen, &task->source_revision) && df_files_init(&loader) == DD_OK)
 	{
 		task->loaded = df_files_load(&loader, task->req.path, false, DF_DECODE_INTENT_EDIT);
 		df_files_free(&loader);
@@ -3235,6 +3269,7 @@ static void edit_start_source_load(df_edit_source_load_req req)
 	}
 	memset(task, 0, sizeof *task);
 	task->req = req;
+	task->cancel_gen = df_cancel_current(&g_edit_load_cancel);
 	df_file_load_result_init(&task->loaded);
 
 	g_edit.source_load_in_flight = true;
@@ -3830,6 +3865,7 @@ typedef struct df_edit_save_task
 {
 	bool is_av;
 	bool in_place;
+	df_edit_source_revision source_revision;
 	char src_path[DF_PATH_CAP];
 	char dst_path[DF_PATH_CAP];
 	char xmp_name[DF_NAME_CAP];
@@ -3863,7 +3899,7 @@ static void edit_finish_action(df_edit_save_action action, dd_string saved_path)
 	{
 	case DF_EDIT_SAVE_ACTION_NONE: break;
 	case DF_EDIT_SAVE_ACTION_CURRENT:
-		if (df_edit_view_edits_av() && !dd_string_eq(saved_path, g_edit.path))
+		if (!dd_string_eq(saved_path, g_edit.path))
 		{
 			df_view_state_set_view_mode(vs, DF_VIEW_TYPE_ITEMS);
 			df_view_state_open_file(vs, saved_path);
@@ -4022,9 +4058,8 @@ static void edit_save_ui(void* block)
 		const dd_string paths[1] = {df_intern(dst_path)};
 		df_view_state_record_change(vs, DF_ICON_EDIT, df_tt(DF_T_COMMAND_EDIT), (dd_view_string){paths, 1});
 
-		const bool current = task->next_action != DF_EDIT_SAVE_ACTION_CLOSE ||
-		                     (task->save_generation == g_edit.save_generation &&
-		                      edit_save_owner_is_current(vs, task->display_generation, task->edit_generation));
+		const bool current = task->save_generation == g_edit.save_generation &&
+		                     edit_save_owner_is_current(vs, task->display_generation, task->edit_generation);
 		if (current && task->is_av && dd_string_eq(g_edit.path, dst_path))
 		{
 			df_edit_view_state_clear_av(edit_es());
@@ -4082,17 +4117,23 @@ static void edit_save_worker(void* block)
 		const dd_string dst = df_cs(task->dst_path);
 		const dd_string xmp = df_cs(task->xmp_name);
 		const df_rescan_spec* rescan = task->in_place ? &task->rescan : NULL;
+		const df_file_update_publish publish = {.fail_if_exists = !task->in_place,
+		                                        .require_unchanged_destination = task->in_place,
+		                                        .destination_attributes = task->source_revision.attributes,
+		                                        .source = &task->source_revision,
+		                                        .cancel = &g_edit_save_cancel,
+		                                        .cancel_gen = task->cancel_gen};
 
 		if (task->is_av)
 		{
 			task->result = df_files_update_av(&ff, src, dst, &task->av_edits, &task->metadata_edits,
-			                                  task->create_originals, xmp, df_cs(""), rescan, &g_edit_save_cancel,
-			                                  task->cancel_gen);
+			                                  task->create_originals, xmp, df_cs(""), rescan, &publish);
 		}
 		else
 		{
 			task->result = df_files_update(&ff, src, dst, &task->metadata_edits, &task->photo_edits,
-			                               &task->encode_params, task->create_originals, xmp, df_cs(""), rescan, NULL);
+			                               &task->encode_params, task->create_originals, xmp, df_cs(""), rescan,
+			                               &publish);
 		}
 
 		if (df_file_op_result_success(&task->result.op) && task->item_index != NULL)
@@ -4125,6 +4166,11 @@ static void edit_on_save_cancel(void* ctx, uint32_t button)
 static void edit_save_internal(dd_string src_path, dd_string dst_path, dd_string xmp_name,
                                df_edit_save_action next_action)
 {
+	if (g_edit.saving_count != 0)
+	{
+		return;
+	}
+	g_edit.picker_token = 0;
 	df_edit_save_task* task = (df_edit_save_task*)dd_alloc(df_alloc(), sizeof *task);
 	if (task == NULL)
 	{
@@ -4142,6 +4188,8 @@ static void edit_save_internal(dd_string src_path, dd_string dst_path, dd_string
 	task->save_generation = ++g_edit.save_generation;
 	task->is_av = df_edit_view_edits_av();
 	task->in_place = dd_string_eq(src_path, dst_path);
+	task->source_revision = g_edit.source_revision;
+	task->cancel_gen = df_cancel_current(&g_edit_save_cancel);
 	task->create_originals = df_setting()->create_originals;
 
 	df_view_state* vs = edit_vs();
@@ -4166,7 +4214,6 @@ static void edit_save_internal(dd_string src_path, dd_string dst_path, dd_string
 		task->av_edits = edit_av_draft();
 		task->av_edits.index_first = df_setting()->media_index_first && edit_av_plan_for(dst_path)->can_index_first;
 		task->av_edits.repair = df_setting()->media_repair;
-		task->cancel_gen = df_cancel_current(&g_edit_save_cancel);
 		const df_item_metadata* md = edited != NULL ? df_item_metadata_of(edited) : NULL;
 		if (md != NULL)
 		{
@@ -4229,6 +4276,7 @@ static bool edit_path_exists(void* ctx, dd_string path)
 
 static void edit_set_pending_save(df_edit_save_action action)
 {
+	g_edit.picker_token = 0;
 	g_edit.pending_action = action;
 	g_edit.pending_display_generation = g_edit.display_generation;
 	g_edit.pending_edit_generation = g_edit.edit_generation;
@@ -4236,7 +4284,7 @@ static void edit_set_pending_save(df_edit_save_action action)
 
 static bool edit_can_continue_pending_save(void)
 {
-	return g_edit.pending_action != DF_EDIT_SAVE_ACTION_CLOSE ||
+	return g_edit.saving_count == 0 &&
 	       edit_save_owner_is_current(edit_vs(), g_edit.pending_display_generation, g_edit.pending_edit_generation);
 }
 
@@ -4255,10 +4303,10 @@ static void edit_start_save_as_dialog(df_edit_save_action after_select, dd_strin
 	pf_file_dialog dlg;
 	memset(&dlg, 0, sizeof dlg);
 	dlg.kind = PF_DIALOG_SAVE;
-	dlg.flags = PF_DIALOG_OVERWRITE_PROMPT;
 	dlg.window = DF_WINDOW_MAIN;
 	dlg.view = &g_edit.picture.view;
-	dlg.token = DF_EDIT_SAVE_POST_TOKEN;
+	g_edit.picker_token = ++g_edit_picker_sequence;
+	dlg.token = g_edit.picker_token;
 	dlg.generation = g_edit.picture.view.generation;
 	dlg.folder = sys_path_folder(suggested_path);
 	dlg.name = sys_path_file_name(suggested_path);
@@ -4393,6 +4441,10 @@ static bool edit_check_path(char path_buf[DF_PATH_CAP], df_edit_save_action afte
 static void edit_on_unsaved_choice(void* ctx, uint32_t button)
 {
 	(void)ctx;
+	if (!edit_can_continue_pending_save())
+	{
+		return;
+	}
 	const df_edit_save_action action = g_edit.pending_action;
 	if (button == DF_DIALOG_YES)
 	{
@@ -4610,7 +4662,7 @@ void df_edit_view_select_item(const df_item* item)
 	}
 	g_edit.pending_select_item_key = item->key;
 	g_edit.has_pending_select_item = true;
-	g_edit.pending_action = DF_EDIT_SAVE_ACTION_SELECT_ITEM;
+	edit_set_pending_save(DF_EDIT_SAVE_ACTION_SELECT_ITEM);
 	char msg[DF_LINE_CAP];
 	df_format1(df_tt(DF_T_HAS_CHANGES), sys_path_file_name(g_edit.path), dd_slice_of(msg, sizeof msg));
 	df_dialog_spec spec;
@@ -5179,6 +5231,9 @@ static void edit_activate(df_view_state* s, ld_size extent)
 
 static void edit_deactivate(df_view_state* s)
 {
+	df_cancel_begin(&g_edit_load_cancel);
+	df_cancel_begin(&g_edit_save_cancel);
+	g_edit.picker_token = 0;
 	df_view_state_stop(s);
 	edit_clear_av_preview();
 	df_av_edit_plan_free(&g_edit.av_plan);
@@ -5230,6 +5285,7 @@ static void edit_refresh(df_view_state* s)
 
 static void edit_display_changed(df_view_state* s)
 {
+	df_cancel_begin(&g_edit_load_cancel);
 	g_edit.vs = s;
 	edit_clear_av_preview();
 	df_file_load_result_clear(&g_edit.loaded);
@@ -5307,11 +5363,15 @@ static void edit_display_changed(df_view_state* s)
 static bool edit_can_exit(df_view_state* s)
 {
 	(void)s;
+	if (g_edit.saving_count != 0)
+	{
+		return false;
+	}
 	if (!df_edit_view_has_changes())
 	{
 		return true;
 	}
-	g_edit.pending_action = DF_EDIT_SAVE_ACTION_EXIT;
+	edit_set_pending_save(DF_EDIT_SAVE_ACTION_EXIT);
 	char msg[DF_LINE_CAP];
 	df_format1(df_tt(DF_T_HAS_CHANGES), sys_path_file_name(g_edit.path), dd_slice_of(msg, sizeof msg));
 	df_dialog_spec spec;
@@ -5423,6 +5483,10 @@ static bool edit_key_down(df_view_state* s, uint16_t key, uint16_t mods)
 static uint32_t edit_view_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
 	(void)app;
+	if (view == &g_edit.block.view && df_frame_task_event(view, e, DF_VIEW_TYPE_EDIT))
+	{
+		return UI_DONE;
+	}
 
 	switch (e->type)
 	{
@@ -5470,8 +5534,9 @@ static uint32_t edit_view_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 		break;
 
 	case UI_EV_POSTED:
-		if (e->in.posted.token == DF_EDIT_SAVE_POST_TOKEN)
+		if (g_edit.picker_token != 0 && e->in.posted.token == g_edit.picker_token)
 		{
+			g_edit.picker_token = 0;
 			const pf_paths_block* pb = pf_paths_check(e->in.posted.payload);
 			if (pb != NULL && pb->kind == PF_PATHS_FILES && (pb->flags & PF_PATHS_CANCELLED) == 0 &&
 			    pb->items.count > 0 && edit_can_continue_pending_save())
@@ -5479,7 +5544,12 @@ static uint32_t edit_view_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 				const df_edit_save_action action = g_edit.pending_action;
 				char path_buf[DF_PATH_CAP];
 				df_path_copy(dd_slice_of(path_buf, sizeof path_buf), pf_paths_at(pb, 0));
-				if (edit_check_path(path_buf, action))
+				if (dd_string_eq(df_cs(path_buf), g_edit.path))
+				{
+					df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_COMMAND_SAVE_AS), df_tt(DF_T_COLLISION_EXISTS), NULL,
+					                  NULL);
+				}
+				else if (edit_check_path(path_buf, action))
 				{
 					edit_save_internal(g_edit.path, df_cs(path_buf), g_edit.xmp_name, action);
 				}
@@ -5986,11 +6056,28 @@ static const ui_def edit_panel_def[] = {
 	{.kind = UI_SCROLL,
      .id = ID_EDIT_PANEL_SCROLL,
      .children = 1,
-     .width = DF_EDIT_PANEL_WIDTH,
      .state = offsetof(df_edit_view_block, panel_scroll),
-     .style = UI_SCROLL_VERTICAL,
-     .flags = UI_PANEL},
+     .style = UI_SCROLL_VERTICAL},
 	{.kind = UI_COLUMN, .children = 10, .pad = 8, .gap = 6},
+	{.kind = UI_COLUMN,
+     .children = 2,
+     .pad = 8,
+     .gap = 4,
+     .flags = UI_PANEL,
+     .state = offsetof(df_edit_view_block, header)},
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
+     .id = ID_EDIT_INFO_ICON,
+     .width = 36,
+     .height = 36,
+     .icon = DF_ICON_EDIT,
+     .state = offsetof(df_edit_view_block, info_icon)},
+	{.kind = UI_LABEL,
+     .grow = 1,
+     .style = UI_TEXT_HEADING,
+     .flags = UI_WRAP,
+     .label = DF_T_COMMAND_EDIT,
+     .state = offsetof(df_edit_view_block, info_title)},
 	{.kind = UI_LABEL,
      .id = ID_EDIT_INFO,
      .state = offsetof(df_edit_view_block, info_label),
@@ -6458,7 +6545,7 @@ void df_edit_view_settle_compare_for_tests(void)
 
 void df_edit_view_post_save_selection_for_tests(dd_view_u8 payload)
 {
-	const ui_event event = {.type = UI_EV_POSTED, .in.posted = {.token = DF_EDIT_SAVE_POST_TOKEN, .payload = payload}};
+	const ui_event event = {.type = UI_EV_POSTED, .in.posted = {.token = g_edit.picker_token, .payload = payload}};
 	(void)edit_view_fn(NULL, &g_edit.picture.view, &event, NULL);
 }
 

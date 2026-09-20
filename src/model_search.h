@@ -721,7 +721,7 @@ typedef struct df_combine_ops
 	void* ctx;
 } df_combine_ops;
 
-/* Folds terms using AND/OR and parentheses into out_result. value_size must be <= 128 bytes. */
+/* Folds terms using AND/OR and parentheses into a bool or df_doc_set, as selected by value_size. */
 dd_status df_combine_search_terms(const df_search_term* terms, size_t term_count, const df_combine_ops* ops,
                                   void* out_result);
 

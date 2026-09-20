@@ -75,8 +75,8 @@ static void should_icmp_natural(dd_test* t)
 
 	df_expect_i32_eq(t, 0, txt_natural_cmp(df_cs("file10"), df_cs("file10")), "equal strings", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 0, txt_natural_cmp(df_cs(""), df_cs("")), "empty strings", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 0, txt_natural_cmp(df_cs("File10"), df_cs("file10")), "case insensitive", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 0, txt_natural_cmp(df_cs("FILE10"), df_cs("file10")), "case insensitive upper", __FILE__,
+	df_expect_i32_eq(t, -1, txt_natural_cmp(df_cs("File10"), df_cs("file10")), "byte tie-break", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 1, txt_natural_cmp(df_cs("FILE10"), df_cs("file2")), "numbers before byte tie-break", __FILE__,
 	                 __LINE__);
 
 	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("file1"), df_cs("file2")) < 0, "file1 < file2", __FILE__,
@@ -133,7 +133,7 @@ static void should_icmp_natural(dd_test* t)
 
 	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("abc"), df_cs("abd")) < 0, "abc < abd", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("abc"), df_cs("abcd")) < 0, "abc < abcd", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 0, txt_natural_cmp(df_cs("abc"), df_cs("ABC")), "abc == ABC (case insensitive)", __FILE__,
+	df_expect_i32_eq(t, 1, txt_natural_cmp(df_cs("abc"), df_cs("ABC")), "abc follows ABC on a tie", __FILE__,
 	                 __LINE__);
 
 	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("DSC_0001.jpg"), df_cs("DSC_0002.jpg")) < 0, "DSC sequence",
@@ -1611,8 +1611,8 @@ static void should_detect_wildcard(dd_test* t)
 	df_expect_bool_eq(t, false, txt_is_wildcard(df_cs("")), "empty", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, txt_is_wildcard(df_cs("abcdef")), "plain", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, txt_is_wildcard(df_cs("abc*")), "star", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, txt_is_wildcard(df_cs("abc\\*")), "escaped", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, txt_is_wildcard(df_cs("abc\\*ef")), "escaped mid", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, txt_is_wildcard(df_cs("abc\\*")), "star after separator", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, txt_is_wildcard(df_cs("abc\\*ef")), "pattern after separator", __FILE__, __LINE__);
 }
 
 // Issue #134 - startup must process the profile and collection switches even after the stack buffer fills.
@@ -2034,6 +2034,29 @@ static void should_find_text(dd_test* t)
 
 static void should_compare_versions(dd_test* t)
 {
+	const char* const replies[] = {"{\"current_version\":\"127.4\"}", "[]", "{}", "{\"current_version\":42}",
+	                              "{\"nested\":{\"current_version\":\"2.0.0\"}}", "{\"current_version\":\"1.29.bad\"}"};
+	dd_arena scratch;
+	dd_arena_init_growable(&scratch, df_alloc(), 8192);
+	for (size_t i = 0; i < sizeof replies / sizeof replies[0]; ++i)
+	{
+		dd_pack pack = {.alloc = df_alloc()};
+		const txt_json* doc = NULL;
+		if (DD_EXPECT_OK(t, txt_json_parse(df_cs(replies[i]), &scratch, &pack, &doc, NULL)))
+		{
+			df_expect_text_eq(t, df_cs(i == 0 ? "127.4" : ""), df_update_version(doc), replies[i], __FILE__, __LINE__);
+			if (pack.allocated) dd_block_free(&doc->block, df_alloc());
+		}
+	}
+	dd_arena_free(&scratch);
+
+	/* A malformed update must not turn into a plausible release. */
+	const char* const bad[] = {"1.29.bad", "1.29", "127.", "1..2", "1.2.3.4.5", "128.3x", "1.2147483648.0"};
+	for (size_t i = 0; i < sizeof bad / sizeof bad[0]; ++i)
+	{
+		const df_app_version v = df_app_version_parse(df_cs(bad[i]));
+		df_expect_bool_eq(t, true, v.major == 0 && v.minor == 0 && v.patch == 0, bad[i], __FILE__, __LINE__);
+	}
 	uint8_t buf[64];
 	const df_app_version cur = df_app_version_parse(df_app_version_text());
 	df_expect_text_ieq(t, df_app_version_text(), df_app_version_to_string(cur, dd_slice_of(buf, sizeof buf)),

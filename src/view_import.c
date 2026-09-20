@@ -56,6 +56,7 @@ enum
 	ID_IMPORT_MOVE,
 	ID_IMPORT_SET_CREATED,
 	ID_IMPORT_TABLE,
+	ID_IMPORT_ICON,
 	DF_IMPORT_BROWSE_SRC_TOKEN = 0x494D5031,
 	DF_IMPORT_BROWSE_DST_TOKEN = 0x494D5032
 };
@@ -72,6 +73,9 @@ typedef struct df_import_view_block
 {
 	ui_view view;
 	ui_split_state split;
+	ui_box_state header;
+	ui_canvas_state info_icon;
+	ui_label_state info_title;
 	ui_scroll_state scroll;
 	ui_label_state info_label;
 	char info_buf[DF_MESSAGE_CAP];
@@ -107,14 +111,38 @@ static const ui_def import_view_def[] = {
      .id = ID_IMPORT_SPLIT,
      .state = offsetof(df_import_view_block, split),
      .style = UI_SPLIT_ROW,
-     .flags = UI_SPLIT_RATIO},
-	{.kind = UI_TABLE, .id = ID_IMPORT_TABLE, .grow = 1, .state = offsetof(df_import_view_block, table)},
+     .flags = UI_SPLIT_RATIO,
+     .min = 260.0},
+	{.kind = UI_TABLE,
+     .id = ID_IMPORT_TABLE,
+     .grow = 1,
+     .flags = UI_SCROLL_SPLIT_RAIL,
+     .state = offsetof(df_import_view_block, table)},
 	{.kind = UI_SCROLL,
      .children = 1,
      .id = ID_IMPORT_SCROLL,
      .state = offsetof(df_import_view_block, scroll),
      .style = UI_SCROLL_VERTICAL},
 	{.kind = UI_COLUMN, .children = 17, .pad = 8, .gap = 6},
+	{.kind = UI_COLUMN,
+     .children = 2,
+     .pad = 8,
+     .gap = 4,
+     .flags = UI_PANEL,
+     .state = offsetof(df_import_view_block, header)},
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
+     .id = ID_IMPORT_ICON,
+     .width = 36,
+     .height = 36,
+     .icon = DF_ICON_IMPORT,
+     .state = offsetof(df_import_view_block, info_icon)},
+	{.kind = UI_LABEL,
+     .grow = 1,
+     .style = UI_TEXT_HEADING,
+     .flags = UI_WRAP,
+     .label = DF_T_COMMAND_IMPORT,
+     .state = offsetof(df_import_view_block, info_title)},
 	{.kind = UI_LABEL,
      .id = ID_IMPORT_INFO,
      .state = offsetof(df_import_view_block, info_label),
@@ -231,6 +259,7 @@ typedef struct df_import_state
 	char analysis_filter_buf[DF_LINE_CAP];
 	char analysis_struct_buf[DF_LINE_CAP];
 	bool analysis_valid;
+	char device_warning[DF_LINE_CAP];
 	size_t run_generation;
 	char staging[DF_PATH_CAP];
 	size_t left_on_device;
@@ -260,6 +289,14 @@ static void import_free_sources(df_array* sources)
 static void import_invalidate_analysis(df_view_state* s)
 {
 	(void)s;
+	if (state.list.processing_active)
+	{
+		if (state.list.processing_generation == state.run_generation)
+		{
+			return;
+		}
+		df_view_list_abandon_processing(&state.list);
+	}
 	df_import_analysis_result_free(&state.analysis);
 	df_import_analysis_result_init(&state.analysis);
 	state.analysis_valid = false;
@@ -267,6 +304,15 @@ static void import_invalidate_analysis(df_view_state* s)
 	state.list.status[0] = 0;
 	df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_LAYOUT | DF_VIEW_INVALID_CONTROLLER | DF_VIEW_INVALID_STATUS |
 	                         DF_VIEW_INVALID_COMMAND_STATE);
+}
+
+static bool import_selected_device(df_portable_device* out);
+
+static void import_move_control(void)
+{
+	const bool can_move = !import_selected_device(NULL);
+	state.block.move_check.value = can_move && df_setting()->import.is_move ? UI_CHECK_ON : UI_CHECK_OFF;
+	ui_enable(&state.block.view, ID_IMPORT_MOVE, can_move);
 }
 
 static void import_controls_from_settings(void)
@@ -280,7 +326,7 @@ static void import_controls_from_settings(void)
 	                   df_cs(cfg->import.dest_folder_structure));
 	state.block.ignore_prev.value = cfg->import.ignore_previous ? UI_CHECK_ON : UI_CHECK_OFF;
 	state.block.collision_radio.value = (uint32_t)cfg->import.collision + 1u;
-	state.block.move_check.value = cfg->import.is_move ? UI_CHECK_ON : UI_CHECK_OFF;
+	import_move_control();
 	state.block.set_created_check.value = cfg->import.set_created_date ? UI_CHECK_ON : UI_CHECK_OFF;
 	state.block.other_check.value = state.select_other_folder ? UI_CHECK_ON : UI_CHECK_OFF;
 	ui_enable(&state.block.view, ID_IMPORT_OTHER_ROW, state.select_other_folder);
@@ -288,6 +334,7 @@ static void import_controls_from_settings(void)
 
 static void import_sync_sources_ui(void)
 {
+	import_move_control();
 	size_t count = state.sources.count;
 	if (count > DF_IMPORT_MAX_SOURCES)
 	{
@@ -447,6 +494,11 @@ static void import_sources_done_ui(void* block)
 	state.select_other_folder = (state.sources.count == 0);
 
 	(void)df_text_copy(dd_slice_of(state.block.info_buf, sizeof state.block.info_buf), df_tt(DF_T_IMPORT_INFO));
+	const dd_slice_u8 info = dd_slice_of(state.block.info_buf, sizeof state.block.info_buf);
+	(void)df_text_append(info, df_cs(" "));
+	(void)df_text_append(info, df_tt(DF_T_REVIEW_ALL_ACTIONS));
+	(void)df_text_append(info, df_cs(" "));
+	(void)df_text_append(info, df_tt(DF_T_IMPORT_HISTORY_NOTE));
 	import_sync_sources_ui();
 	ui_update_view(&state.block.view);
 	df_frame_invalidate_view(DF_VIEW_INVALID_COMMAND_STATE);
@@ -521,7 +573,7 @@ bool df_import_can_analyze(void)
 
 bool df_import_can_run(void)
 {
-	return state.analysis_valid && df_count_imports(&state.analysis) > 0 &&
+	return !state.list.processing_active && state.analysis_valid && df_count_imports(&state.analysis) > 0 &&
 	       !(state.analysis_options.collision == DF_COLLISION_BLOCK_RUN &&
 	         df_count_import_collisions(&state.analysis) > 0);
 }
@@ -537,7 +589,10 @@ static bool import_selected_device(df_portable_device* out)
 		const df_import_source* src = (const df_import_source*)df_array_at(&state.sources, i);
 		if (src->selected && src->device.id.len > 0)
 		{
-			*out = src->device;
+			if (out != NULL)
+			{
+				*out = src->device;
+			}
 			return true;
 		}
 	}
@@ -568,6 +623,7 @@ void df_import_update_rows(df_view_state* s, const df_import_analysis_result* an
 	int32_t imports = 0;
 	int32_t exists = 0;
 	int32_t already_imported = 0;
+	bool complete = true;
 	int32_t work_index = 0;
 
 	for (size_t g = 0; g < analysis_result->groups.count; ++g)
@@ -579,6 +635,7 @@ void df_import_update_rows(df_view_state* s, const df_import_analysis_result* an
 			df_list_row* row = (df_list_row*)df_array_push(&rows);
 			if (row == NULL)
 			{
+				complete = false;
 				break;
 			}
 			memset(row, 0, sizeof *row);
@@ -632,7 +689,9 @@ void df_import_update_rows(df_view_state* s, const df_import_analysis_result* an
 				row->text_color[3] = gray_color;
 				row->sort_keys[0] = 2;
 				row->has_sort_key[0] = true;
-				(void)df_text_copy(dd_slice_of(row->col[0], sizeof row->col[0]), df_tt(DF_T_EXISTS));
+				(void)df_text_copy(dd_slice_of(row->col[0], sizeof row->col[0]), df_tt(DF_T_RESULT_SKIPPED));
+				(void)df_text_append(dd_slice_of(row->col[0], sizeof row->col[0]), df_cs(" - "));
+				(void)df_text_append(dd_slice_of(row->col[0], sizeof row->col[0]), df_tt(DF_T_EXISTS));
 				++exists;
 				break;
 
@@ -650,7 +709,8 @@ void df_import_update_rows(df_view_state* s, const df_import_analysis_result* an
 	}
 
 	import_bind_columns();
-	(void)df_view_list_review_rows(&state.list, (df_list_row_view){(const df_list_row*)rows.p, rows.count});
+	const dd_status review = df_view_list_review_rows(&state.list,
+	                                                  (df_list_row_view){(const df_list_row*)rows.p, rows.count});
 	df_array_free(&rows);
 
 	if (&state.analysis != analysis_result)
@@ -659,7 +719,14 @@ void df_import_update_rows(df_view_state* s, const df_import_analysis_result* an
 		state.analysis = *analysis_result;
 	}
 
+	if (!complete || review != DD_OK)
+	{
+		import_invalidate_analysis(s);
+		(void)df_text_copy(dd_slice_of(state.list.status, sizeof state.list.status), dd_status_name(DD_NO_MEMORY));
+		return;
+	}
 	state.analysis_options = *options;
+	state.device_warning[0] = 0;
 	state.analysis_options.dest_folder = df_intern(options->dest_folder);
 	state.analysis_options.source_filter = df_intern(options->source_filter);
 	state.analysis_options.dest_structure = df_intern(options->dest_structure);
@@ -873,7 +940,17 @@ static void import_run_done_ui(void* block)
 			/* the run's report was lost */
 			import_leave_processing();
 		}
-		if (!df_cancelled(t->cancel, t->cancel_gen) && t->result.folder.len > 0)
+		if (state.device_warning[0] != 0)
+		{
+			const dd_slice_u8 status = dd_slice_of(state.list.status, sizeof state.list.status);
+			(void)df_text_append(status, df_cs("   "));
+			(void)df_text_append(status, df_cs(state.device_warning));
+			df_frame_invalidate_view(DF_VIEW_INVALID_STATUS);
+		}
+		else if (!df_cancelled(t->cancel, t->cancel_gen) && t->result.folder.len > 0 &&
+		         t->result.created.count == df_count_imports(&t->analysis) && t->result.failures.count == 0 &&
+		         df_count_import_collisions(&t->analysis) == df_count_import_colliding_writes(&t->analysis) &&
+		         t->result.sidecars_left == 0 && t->result.dates_unset == 0)
 		{
 			if (t->detached)
 			{
@@ -1011,7 +1088,7 @@ void df_import_run(df_view_state* s)
 				.text = df_cs(body),
 				.buttons = {DF_DIALOG_OK, DF_DIALOG_CANCEL, 0, 0},
 				.button_text = {df_tt(DF_T_COLLISION_REPLACE), {NULL, 0}, {NULL, 0}, {NULL, 0}},
-				.default_button = DF_DIALOG_OK,
+				.default_button = DF_DIALOG_CANCEL,
 			};
 			(void)df_dialog_show(&spec, import_confirm_replace_cb, s);
 			return;
@@ -1183,13 +1260,12 @@ static void import_analyze_done_ui(void* block)
 		df_import_analysis_result_init(&t->analysis_result);
 		df_import_update_rows(t->s, &transferred, &t->options);
 
-		if (t->unreadable.count > 0)
+		if (state.analysis_valid && t->unreadable.count > 0)
 		{
 			const dd_string* first = (const dd_string*)df_array_at(&t->unreadable, 0);
-			char un_buf[DF_LINE_CAP];
 			dd_string un_msg = df_format_plural_named(DF_P_IMPORT_DEVICE_UNREADABLE_FMT, *first,
 			                                          (int64_t)t->unreadable.count, 0, 0,
-			                                          dd_slice_of(un_buf, sizeof un_buf));
+			                                          dd_slice_of(state.device_warning, sizeof state.device_warning));
 			(void)df_text_append(dd_slice_of(state.list.status, sizeof state.list.status), df_cs("   "));
 			(void)df_text_append(dd_slice_of(state.list.status, sizeof state.list.status), un_msg);
 			df_frame_invalidate_view(DF_VIEW_INVALID_STATUS);
@@ -1283,8 +1359,14 @@ static void import_analyze_work_worker(void* block)
 			}
 
 			t->left_on_device = staged.previously_imported;
-			(void)df_array_copy(&t->unreadable, &staged.unreadable);
+			t->status = df_array_copy(&t->unreadable, &staged.unreadable);
 			df_device_staging_free(&staged);
+			if (t->status != DD_OK)
+			{
+				(void)df_text_copy(dd_slice_of(t->error, sizeof t->error), dd_status_name(t->status));
+				import_analyze_post_done(t);
+				return;
+			}
 			(void)sys_dir_create(t->staging, NULL);
 			dd_string* stg_slot = (dd_string*)df_array_push(&t->import_root.folders);
 			if (stg_slot != NULL)
@@ -1299,21 +1381,30 @@ static void import_analyze_work_worker(void* block)
 		}
 	}
 
+	df_array unlisted;
+	df_array_init(&unlisted, sizeof(dd_string));
 	df_array scan_items;
 	df_array_init(&scan_items, sizeof(df_folder_scan_item));
 	t->status = df_index_state_scan_roots(t->s->item_index, &t->import_root, true, true, t->cancel, t->cancel_gen,
-	                                      &scan_items, NULL);
-	if (t->status == DD_OK)
+	                                      &scan_items, &unlisted);
+	if (unlisted.count > 0)
+	{
+		t->status = DD_IO;
+		(void)df_format1(df_tt(DF_T_SCAN_INCOMPLETE_FMT), *(const dd_string*)df_array_at(&unlisted, 0),
+		                 dd_slice_of(t->error, sizeof t->error));
+	}
+	else if (t->status == DD_OK)
 	{
 		t->status = df_import_analysis((df_folder_scan_item_view){(const df_folder_scan_item*)scan_items.p,
 		                                                          scan_items.count},
 		                               &t->options, &t->previous_imported, t->cancel, t->cancel_gen,
 		                               &t->analysis_result);
 	}
-	else
+	if (t->status != DD_OK && t->error[0] == 0)
 	{
-		snprintf(t->error, sizeof t->error, "failed to scan import source");
+		(void)df_text_copy(dd_slice_of(t->error, sizeof t->error), dd_status_name(t->status));
 	}
+	df_array_free(&unlisted);
 	df_array_free(&scan_items);
 
 	import_analyze_post_done(t);
@@ -1366,7 +1457,7 @@ void df_import_analyze(df_view_state* s)
 		return;
 	}
 
-	state.analysis_valid = false;
+	import_invalidate_analysis(s);
 
 	char new_staging_buf[DF_PATH_CAP];
 	dd_string new_staging = has_device ? df_device_staging_folder(&device,
@@ -1466,6 +1557,10 @@ void df_import_analyze(df_view_state* s)
 
 static uint32_t import_view_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
+	if (df_frame_task_event(view, e, DF_VIEW_TYPE_IMPORT))
+	{
+		return UI_DONE;
+	}
 	df_view_state* s = (df_view_state*)app;
 	df_settings* cfg = df_setting();
 
@@ -1685,6 +1780,7 @@ static void import_activate(df_view_state* s, ld_size extent)
 static void import_deactivate(df_view_state* s)
 {
 	(void)s;
+	++state.sources_generation;
 	df_view_list_abandon_processing(&state.list);
 	df_view_list_deactivate(&state.list);
 	(void)df_view_list_review_rows(&state.list, (df_list_row_view){NULL, 0});

@@ -71,7 +71,8 @@ enum
 	DF_FACES_PANEL_ID_IMPORT,
 	DF_FACES_PANEL_ID_PRIVACY,
 	DF_FACES_PANEL_ID_BOOK,
-	DF_FACES_PANEL_ID_DELETE
+	DF_FACES_PANEL_ID_DELETE,
+	DF_FACES_PANEL_ID_ICON
 };
 
 enum
@@ -150,6 +151,8 @@ typedef struct df_faces_panel_block
 	ui_view view;
 	ui_scroll_state scroll;
 	ui_box_state root;
+	ui_box_state header;
+	ui_canvas_state info_icon;
 	ui_label_state title;
 	ui_label_state hint;
 	ui_label_state learns;
@@ -159,6 +162,7 @@ typedef struct df_faces_panel_block
 	char progress_buf[DF_LINE_CAP];
 	ui_button_state pause;
 	char pause_buf[DF_NAME_CAP];
+	df_text_id scan_action;
 	ui_separator_state sep1;
 	ui_label_state backup_title;
 	ui_label_state backup_info;
@@ -550,6 +554,8 @@ static void view_model_release(df_shared* s)
 		df_array_free(&people[i].named);
 	}
 	df_array_free(&m->people);
+	df_array_free(&m->hidden_regions);
+	df_array_free(&m->not_face_regions);
 	df_array_free(&m->scoped_runs);
 	df_array_free(&m->named_by_folder);
 }
@@ -928,7 +934,9 @@ static void visit_collection_picture(void* raw_ctx, dd_string path, const df_ind
 		{
 			continue;
 		}
+		const size_t group_index = (size_t)(g - (df_gathered_person*)ctx->gathered.p);
 		const size_t before = g->named.count;
+		const dd_string file_name = df_intern(part);
 		bool has_region = false;
 
 		for (size_t k = 0; k < region_count; ++k)
@@ -971,6 +979,10 @@ static void visit_collection_picture(void* raw_ctx, dd_string path, const df_ind
 				{
 					if (mark->visibility != DF_FACE_VISIBILITY_VISIBLE)
 					{
+						df_array* hidden = mark->visibility == DF_FACE_VISIBILITY_NOT_A_FACE
+						                       ? &ctx->model->not_face_regions
+						                       : &ctx->model->hidden_regions;
+						(void)df_array_append(hidden, dd_view_of(&s, sizeof s));
 						continue;
 					}
 					const df_kept_person* rp = df_roster_named(ctx->roster, canonical);
@@ -984,6 +996,8 @@ static void visit_collection_picture(void* raw_ctx, dd_string path, const df_ind
 						if (assigned != NULL && !df_text_ieq(assigned->name, canonical))
 						{
 							df_gathered_person* dest = gathered_get_or_add(ctx, assigned->name);
+							/* Adding the destination can move the gathered array. */
+							g = df_array_at(&ctx->gathered, group_index);
 							if (dest != NULL)
 							{
 								df_faces_shown* slot = (df_faces_shown*)df_array_push(&dest->named);
@@ -1004,6 +1018,7 @@ static void visit_collection_picture(void* raw_ctx, dd_string path, const df_ind
 				}
 			}
 
+			s.file_name_of_person = file_name;
 			df_faces_shown* slot = (df_faces_shown*)df_array_push(&g->named);
 			if (slot != NULL)
 			{
@@ -1019,6 +1034,7 @@ static void visit_collection_picture(void* raw_ctx, dd_string path, const df_ind
 			{
 				memset(slot, 0, sizeof *slot);
 				slot->path = path;
+				slot->file_name_of_person = file_name;
 			}
 		}
 
@@ -1083,6 +1099,8 @@ const df_faces_view_model* df_make_faces_view_model(struct df_index_state* index
 		result->overview = df_overview_retain(overview);
 	}
 	df_array_init(&result->people, sizeof(df_faces_view_person));
+	df_array_init(&result->hidden_regions, sizeof(df_faces_shown));
+	df_array_init(&result->not_face_regions, sizeof(df_faces_shown));
 	df_array_init(&result->scoped_runs, sizeof(uint8_t));
 	df_array_init(&result->named_by_folder, sizeof(uint32_t));
 
@@ -2447,6 +2465,19 @@ static void build_rows_internal(df_view_state* s)
 
 		if (hidden)
 		{
+			if (g_faces.model != NULL)
+			{
+				const df_array* regions[] = {&g_faces.model->hidden_regions, &g_faces.model->not_face_regions};
+				n += regions[0]->count;
+				not_faces += regions[1]->count;
+				for (size_t j = 0; j < 2; ++j)
+				{
+					for (size_t k = 0; k < regions[j]->count && r->preview_count < 3; ++k)
+					{
+						row_add_preview(r, df_array_at(regions[j], k));
+					}
+				}
+			}
 			format_count_hidden(n, not_faces, dd_slice_of(r->detail, sizeof r->detail));
 		}
 		else if (scope_ready())
@@ -2887,11 +2918,11 @@ static void add_heading(dd_string text, dd_string label, size_t before, const df
 
 static void build_cells_internal(df_view_state* s, bool has_focus_face, uint32_t focus_face)
 {
-	if (g_faces.headings.count > 0 && g_faces.block.faces_tiles.items.scroll.offset.y > 0.0f &&
+	if (g_faces.headings.count > 0 && g_faces.block.faces_tiles.items.scroll.offset.y > 0.0 &&
 	    g_faces.test_anchor_key.len == 0)
 	{
 		const df_face_heading* prev_hp = (const df_face_heading*)g_faces.headings.p;
-		const float scroll_y = g_faces.block.faces_tiles.items.scroll.offset.y;
+		const float scroll_y = (float)g_faces.block.faces_tiles.items.scroll.offset.y;
 		size_t anchor_i = g_faces.headings.count - 1u;
 		for (size_t i = 0; i < g_faces.headings.count; ++i)
 		{
@@ -3230,15 +3261,17 @@ static void build_cells_internal(df_view_state* s, bool has_focus_face, uint32_t
 			df_array_free(&unclear);
 			df_array_free(&unlike);
 		}
-		else if (o != NULL && store != NULL)
+		else if (r->what == DF_FACE_ROW_HIDDEN_FACES && g_faces.model != NULL)
 		{
+			const df_array* hidden = &g_faces.model->hidden_regions;
+			const df_array* not_faces = &g_faces.model->not_face_regions;
 			df_array hidden_ids;
 			df_array not_faces_ids;
 			df_array_init(&hidden_ids, sizeof(uint32_t));
 			df_array_init(&not_faces_ids, sizeof(uint32_t));
 
-			const uint32_t* hp = (const uint32_t*)o->hidden.p;
-			for (size_t i = 0; i < o->hidden.count; ++i)
+			const uint32_t* hp = o != NULL ? (const uint32_t*)o->hidden.p : NULL;
+			for (size_t i = 0; o != NULL && i < o->hidden.count; ++i)
 			{
 				if (!df_view_faces_find_moved(hp[i], NULL))
 				{
@@ -3251,7 +3284,7 @@ static void build_cells_internal(df_view_state* s, bool has_focus_face, uint32_t
 				}
 			}
 			const df_face_moved* mv = (const df_face_moved*)g_faces.moved.p;
-			for (size_t mi = 0; mi < g_faces.moved.count; ++mi)
+			for (size_t mi = 0; store != NULL && mi < g_faces.moved.count; ++mi)
 			{
 				if (dd_string_eq(mv[mi].row_key, r->str_key))
 				{
@@ -3264,7 +3297,7 @@ static void build_cells_internal(df_view_state* s, bool has_focus_face, uint32_t
 				}
 			}
 
-			if (hidden_ids.count > 0)
+			if (hidden_ids.count > 0 || hidden->count > 0)
 			{
 				add_heading(df_tt(DF_T_FACES_HIDDEN_SECTION), df_string_empty(), g_faces.cells.count, NULL, 0,
 				            df_cs("hidden"));
@@ -3273,23 +3306,32 @@ static void build_cells_internal(df_view_state* s, bool has_focus_face, uint32_t
 				{
 					add_face_cell(store, ids[i], DF_MEMBER_UNKNOWN, 0.0f, true);
 				}
+				for (size_t i = 0; i < hidden->count; ++i)
+				{
+					add_cell(df_array_at(hidden, i), DF_MEMBER_NAMED, DF_NOT_COMPARED, true);
+				}
 			}
-			if (not_faces_ids.count > 0)
+			if (not_faces_ids.count > 0 || not_faces->count > 0)
 			{
 				add_heading(df_tt(DF_T_FACES_NOT_FACES_SECTION), df_string_empty(), g_faces.cells.count, NULL, 0,
 				            df_cs("not_faces"));
 				const uint32_t* ids = (const uint32_t*)not_faces_ids.p;
+				const size_t start = g_faces.cells.count;
 				for (size_t i = 0; i < not_faces_ids.count; ++i)
 				{
 					add_face_cell(store, ids[i], DF_MEMBER_UNKNOWN, 0.0f, true);
-					df_face_cell* last = (df_face_cell*)df_array_last(&g_faces.cells);
-					if (last != NULL)
-					{
-						last->not_a_face = true;
-					}
+				}
+				for (size_t i = 0; i < not_faces->count; ++i)
+				{
+					add_cell(df_array_at(not_faces, i), DF_MEMBER_NAMED, DF_NOT_COMPARED, true);
+				}
+				not_faces_listed = g_faces.cells.count - start;
+				for (size_t i = start; i < g_faces.cells.count; ++i)
+				{
+					df_face_cell* cell = df_array_at(&g_faces.cells, i);
+					cell->not_a_face = true;
 				}
 			}
-			not_faces_listed = not_faces_ids.count;
 			df_array_free(&hidden_ids);
 			df_array_free(&not_faces_ids);
 		}
@@ -3551,11 +3593,26 @@ static const ui_def faces_panel_def[] = {
      .id = DF_FACES_PANEL_ID_SCROLL,
      .style = UI_SCROLL_VERTICAL,
      .state = offsetof(df_faces_panel_block, scroll)},
-	{.kind = UI_COLUMN, .children = 16, .pad = 8, .gap = 6, .state = offsetof(df_faces_panel_block, root)},
+	{.kind = UI_COLUMN, .children = 15, .pad = 8, .gap = 6, .state = offsetof(df_faces_panel_block, root)},
+	{.kind = UI_COLUMN,
+     .children = 2,
+     .pad = 8,
+     .gap = 4,
+     .flags = UI_PANEL,
+     .state = offsetof(df_faces_panel_block, header)},
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
+     .id = DF_FACES_PANEL_ID_ICON,
+     .width = 36,
+     .height = 36,
+     .icon = DF_ICON_PERSON,
+     .state = offsetof(df_faces_panel_block, info_icon)},
 	{.kind = UI_LABEL,
      .id = DF_FACES_PANEL_ID_TITLE,
      .label = DF_T_COMMAND_FACES,
-     .icon = DF_ICON_PERSON,
+     .grow = 1,
+     .style = UI_TEXT_HEADING,
+     .flags = UI_WRAP,
      .state = offsetof(df_faces_panel_block, title)},
 	{.kind = UI_LABEL,
      .id = DF_FACES_PANEL_ID_HINT,
@@ -4145,7 +4202,10 @@ static uint32_t faces_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 uint32_t df_view_faces_panel_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
 	(void)app;
-	(void)view;
+	if (df_frame_task_event(view, e, DF_VIEW_TYPE_FACES))
+	{
+		return UI_DONE;
+	}
 	(void)reply;
 	df_view_state* s = df_view_state_instance();
 	const df_face_search* fs = (s != NULL && s->item_index != NULL) ? s->item_index->faces : NULL;
@@ -4170,8 +4230,17 @@ uint32_t df_view_faces_panel_fn(void* app, ui_view* view, const ui_event* e, ui_
 	case UI_EV_PRESS:
 		if (e->id == DF_FACES_PANEL_ID_PAUSE)
 		{
-			bool paused = fs != NULL && df_face_search_is_paused(fs);
-			df_pause_face_search(s, !paused);
+			if (g_faces.panel.scan_action == DF_T_SCOPE_UNAVAILABLE_RETRY)
+			{
+				if (fs != NULL && df_face_search_progress(fs).schedule_failed)
+				{
+					df_face_search_start_scan(s->item_index->faces);
+				}
+			}
+			else
+			{
+				df_pause_face_search(s, g_faces.panel.scan_action == DF_T_FACE_SEARCH_PAUSE);
+			}
 			df_view_faces_update_status(s);
 			return UI_DONE;
 		}
@@ -5367,8 +5436,8 @@ void df_view_faces_set_selection_labels(dd_string title, dd_string detail, dd_st
 	df_text_copy(dd_slice_of(g_faces.delete_label, sizeof g_faces.delete_label), delete_label);
 }
 
-void df_view_faces_set_panel_progress(dd_string text, bool photos, bool videos, bool pause_visible,
-                                      dd_string pause_text, dd_string book_text, bool delete_enabled)
+void df_view_faces_set_panel_progress(dd_string text, bool photos, bool videos, bool pause_visible, df_text_id action,
+                                      dd_string book_text, bool delete_enabled)
 {
 	df_text_copy(dd_slice_of(g_faces.status_buf, sizeof g_faces.status_buf), text);
 	if (g_faces.panel.view.def == NULL)
@@ -5378,7 +5447,8 @@ void df_view_faces_set_panel_progress(dd_string text, bool photos, bool videos, 
 	g_faces.panel.photos.value = photos ? UI_CHECK_ON : UI_CHECK_OFF;
 	g_faces.panel.videos.value = videos ? UI_CHECK_ON : UI_CHECK_OFF;
 	df_text_copy(dd_slice_of(g_faces.panel.progress_buf, sizeof g_faces.panel.progress_buf), text);
-	df_text_copy(dd_slice_of(g_faces.panel.pause_buf, sizeof g_faces.panel.pause_buf), pause_text);
+	g_faces.panel.scan_action = action;
+	df_text_copy(dd_slice_of(g_faces.panel.pause_buf, sizeof g_faces.panel.pause_buf), df_tt(action));
 	df_text_copy(dd_slice_of(g_faces.panel.book_buf, sizeof g_faces.panel.book_buf), book_text);
 	if (ui_view_shown(&g_faces.panel.view))
 	{
@@ -5594,7 +5664,7 @@ bool df_view_faces_wheel_for_tests(df_view_state* s, int32_t delta_y)
 	{
 		return false;
 	}
-	float ny = g_faces.block.faces_tiles.items.scroll.offset.y - (float)delta_y;
+	float ny = (float)g_faces.block.faces_tiles.items.scroll.offset.y - (float)delta_y;
 	if (ny < 0.0f)
 	{
 		ny = 0.0f;

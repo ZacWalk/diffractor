@@ -370,10 +370,10 @@ static int32_t view_splitter_index(df_view_type view)
 	case DF_VIEW_TYPE_LOCATE: return 5;
 	case DF_VIEW_TYPE_TAGS: return 6;
 	case DF_VIEW_TYPE_FACES: return 7;
+	case DF_VIEW_TYPE_MOVIE: return 8;
 	case DF_VIEW_TYPE_NONE:
 	case DF_VIEW_TYPE_ITEMS:
 	case DF_VIEW_TYPE_MEDIA:
-	case DF_VIEW_TYPE_MOVIE:
 	case DF_VIEW_TYPE_EXPLORE:
 	case DF_VIEW_TYPE_OPTIONS: return -1;
 	}
@@ -383,7 +383,8 @@ static int32_t view_splitter_index(df_view_type view)
 static const dd_string s_view_splitter_names[DF_VIEW_SPLITTER_COUNT] = {DD_STR("edit"),  DD_STR("rename"),
                                                                         DD_STR("batch"), DD_STR("import"),
                                                                         DD_STR("sync"),  DD_STR("locate"),
-                                                                        DD_STR("tags"),  DD_STR("faces")};
+                                                                        DD_STR("tags"),  DD_STR("faces"),
+                                                                        DD_STR("movie")};
 
 int32_t df_settings_view_splitter(const df_settings* self, df_view_type view)
 {

@@ -5401,7 +5401,8 @@ static void should_leave_the_file_when_a_save_is_cancelled_after_its_copy(dd_tes
 	df_files ff;
 	(void)df_files_init(&ff);
 	df_file_update_result saved = df_files_update_av(&ff, path, path, &edits, &storage->carried, false,
-	                                                 df_string_empty(), df_string_empty(), NULL, &cancel, gen);
+	                                                 df_string_empty(), df_string_empty(), NULL,
+	                                                 &(df_file_update_publish){.cancel = &cancel, .cancel_gen = gen});
 	df_files_set_before_update_publish_hook(NULL, NULL);
 
 	df_expect_bool_eq(t, true, saved.op.code == DF_FILE_OP_CANCELLED, "the save says it was cancelled", __FILE__,
@@ -5602,8 +5603,8 @@ static void should_copy_a_video_into_an_mp4(dd_test* t)
 	                                                dd_slice_of(storage->saved_buf, sizeof storage->saved_buf));
 	const df_av_edits empty_edits = {0};
 	df_file_update_result r = df_files_update_av(&ff, sources[0], saved, &empty_edits, &storage->carried, false,
-	                                             df_string_empty(), df_string_empty(), NULL, &df_test_cancel,
-	                                             df_test_cancel_gen);
+	                                             df_string_empty(), df_string_empty(), NULL,
+	                                             &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
 	df_expect_bool_eq(t, true, df_file_op_result_success(&r.op), "a Matroska file is saved as an MP4", __FILE__,
 	                  __LINE__);
 	df_file_update_result_free(&r);
@@ -5713,8 +5714,8 @@ static void should_fail_a_copy_whose_source_cannot_be_read_to_its_end(dd_test* t
 	(void)df_files_init(&ff);
 	df_metadata_edits_init(&storage->carried);
 	df_file_update_result saved = df_files_update_av(&ff, path, path, &edits, &storage->carried, false,
-	                                                 df_string_empty(), df_string_empty(), NULL, &df_test_cancel,
-	                                                 df_test_cancel_gen);
+	                                                 df_string_empty(), df_string_empty(), NULL,
+	                                                 &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
 	df_av_set_test_remux_read_fails(NULL, NULL);
 
 	df_expect_bool_eq(t, false, df_file_op_result_success(&saved.op), "so does its save", __FILE__, __LINE__);
@@ -6139,7 +6140,7 @@ static void should_keep_an_mp4s_index_first_through_a_save(dd_test* t)
 	const dd_string plain = df_test_temps_next_path(df_cs(".mp4"),
 	                                                dd_slice_of(storage->plain_buf, sizeof storage->plain_buf));
 	storage->r_plain = df_files_update_av(&ff, source, plain, &edits, &storage->carried, false, df_string_empty(),
-	                                      df_string_empty(), NULL, &df_test_cancel, df_test_cancel_gen);
+	                                      df_string_empty(), NULL, &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
 	df_expect_bool_eq(t, true, df_file_op_result_success(&storage->r_plain.op), "a trim is saved", __FILE__, __LINE__);
 	df_file_update_result_free(&storage->r_plain);
 	df_expect_bool_eq(t, false, df_av_index_first(plain), "with its index after its media, as its source had it",
@@ -6149,7 +6150,7 @@ static void should_keep_an_mp4s_index_first_through_a_save(dd_test* t)
 	const dd_string asked = df_test_temps_next_path(df_cs(".mp4"),
 	                                                dd_slice_of(storage->asked_buf, sizeof storage->asked_buf));
 	storage->r_asked = df_files_update_av(&ff, source, asked, &edits, &storage->carried, false, df_string_empty(),
-	                                      df_string_empty(), NULL, &df_test_cancel, df_test_cancel_gen);
+	                                      df_string_empty(), NULL, &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
 	(void)snprintf(storage->msg, sizeof storage->msg, "a trim with its index first is saved: %s",
 	               storage->r_asked.op.error_message);
 	df_expect_bool_eq(t, true, df_file_op_result_success(&storage->r_asked.op), storage->msg, __FILE__, __LINE__);
@@ -6172,7 +6173,7 @@ static void should_keep_an_mp4s_index_first_through_a_save(dd_test* t)
 	const dd_string kept = df_test_temps_next_path(df_cs(".mp4"),
 	                                               dd_slice_of(storage->kept_buf, sizeof storage->kept_buf));
 	storage->r_kept = df_files_update_av(&ff, asked, kept, &edits, &storage->carried, false, df_string_empty(),
-	                                     df_string_empty(), NULL, &df_test_cancel, df_test_cancel_gen);
+	                                     df_string_empty(), NULL, &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
 	(void)snprintf(storage->msg, sizeof storage->msg, "a copy of that is saved: %s", storage->r_kept.op.error_message);
 	df_expect_bool_eq(t, true, df_file_op_result_success(&storage->r_kept.op), storage->msg, __FILE__, __LINE__);
 	df_file_update_result_free(&storage->r_kept);
@@ -6239,10 +6240,21 @@ static void should_repair_a_copy_of_a_damaged_file(dd_test* t)
 
 	df_av_set_test_remux_read_fails(av2_damage_middle, &size);
 	storage->in_place = df_files_update_av(&ff, path, path, &edits, &storage->carried, false, df_string_empty(),
-	                                       df_string_empty(), NULL, &df_test_cancel, df_test_cancel_gen);
+	                                       df_string_empty(), NULL, &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
 	df_expect_bool_eq(t, true,
 	                  !df_file_op_result_success(&storage->in_place.op) && storage->in_place.repair_needs_backup,
 	                  "a repaired copy does not replace its file where no backup keeps it", __FILE__, __LINE__);
+	df_file_update_result_free(&storage->in_place);
+
+	// A previous recording's backup does not protect this one.
+	const int backup_len = snprintf((char*)storage->other_buf, sizeof storage->other_buf, "%.*s.original.mov",
+	                                (int)(path.len - 4), (const char*)path.p);
+	const dd_string backup = dd_string_make(storage->other_buf, (size_t)backup_len);
+	const dd_string old = df_cs("previous recording");
+	(void)DD_EXPECT(t, df_test_write_file(backup, dd_string_bytes(old)));
+	storage->in_place = df_files_update_av(&ff, path, path, &edits, &storage->carried, true, df_string_empty(),
+	                                       df_string_empty(), NULL, NULL);
+	(void)DD_EXPECT(t, df_file_op_result_failed(&storage->in_place.op) && av2_file_size(backup) == old.len);
 	df_file_update_result_free(&storage->in_place);
 
 	df_array after;
@@ -6256,7 +6268,7 @@ static void should_repair_a_copy_of_a_damaged_file(dd_test* t)
 	                                    df_test_temps_next_path(df_cs(".mov"), dd_slice_of(storage->other_buf,
 	                                                                                       sizeof storage->other_buf)),
 	                                    &edits, &storage->carried, false, df_string_empty(), df_string_empty(), NULL,
-	                                    &df_test_cancel, df_test_cancel_gen);
+	                                    &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
 	df_av_set_test_remux_read_fails(NULL, NULL);
 
 	df_expect_bool_eq(t, true, df_file_op_result_success(&storage->saved.op), "saved under another name, it is kept",
@@ -6349,7 +6361,7 @@ static void should_refuse_a_copy_whose_timing_starts_again(dd_test* t)
 	(void)df_files_init(&ff);
 	df_metadata_edits_init(&storage->carried);
 	storage->saved = df_files_update_av(&ff, joined, joined, &edits, &storage->carried, false, df_string_empty(),
-	                                    df_string_empty(), NULL, &df_test_cancel, df_test_cancel_gen);
+	                                    df_string_empty(), NULL, &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
 	df_expect_bool_eq(t, false, df_file_op_result_success(&storage->saved.op), "a save in place fails", __FILE__,
 	                  __LINE__);
 	df_file_update_result_free(&storage->saved);

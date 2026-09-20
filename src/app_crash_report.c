@@ -36,6 +36,12 @@ void df_crash_report_set_transport_for_test(int32_t (*post)(void* ctx, const web
 	sys_mutex_unlock_exclusive(&g_collected_mutex);
 }
 
+static void crash_log(void* ctx, dd_string line)
+{
+	(void)ctx;
+	df_log(df_cs("crash reports"), line);
+}
+
 web_crash_destination df_crash_report_destination(void)
 {
 	web_crash_destination dest;
@@ -43,7 +49,9 @@ web_crash_destination df_crash_report_destination(void)
 	dest.host = df_cs("diffractor.com");
 	dest.product = df_cs("Diffractor");
 	dest.app_stem = df_cs("diffractor");
+	dest.release_field = df_cs("diffractor");
 	dest.deflate.compress = df_deflate_raw;
+	dest.log.write = crash_log;
 	dest.alloc = df_alloc();
 	sys_mutex_lock_shared(&g_collected_mutex);
 	dest.transport.post = g_test_transport_post;
@@ -109,6 +117,15 @@ void df_keep_crash_report_text(void)
 	char buf[1024];
 	const dd_string text = df_crash_report_text(dd_slice_of(buf, sizeof buf));
 	sys_crash_set_text(text);
+}
+
+dd_status df_read_crash_reports(dd_string folder, web_crash_reports* reports)
+{
+	dd_arena scratch;
+	dd_arena_init_growable(&scratch, df_alloc(), 16384);
+	const dd_status status = web_crash_read_pending(folder, df_cs("diffractor"), &scratch, df_alloc(), reports, NULL);
+	dd_arena_free(&scratch);
+	return status;
 }
 
 static bool is_path_like_str(dd_string s)
@@ -266,7 +283,11 @@ size_t df_send_collected_crash_reports(void)
 		policy.online = web_is_online();
 	}
 	size_t sent = 0;
-	(void)web_crash_send(&reports, &policy, &dest, &sent, NULL);
+	const dd_status status = web_crash_send(&reports, &policy, &dest, &sent, NULL);
+	if (status != DD_OK)
+	{
+		crash_log(NULL, dd_status_name(status));
+	}
 	web_crash_reports_free(&reports);
 	return sent;
 }

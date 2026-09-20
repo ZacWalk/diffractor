@@ -59,7 +59,6 @@ typedef struct df_media_presentation
 	bool scrolls;
 	bool has_below_bank;
 	bool has_below_listing;
-	bool has_below_document;
 	bool document_truncated;
 } df_media_presentation;
 

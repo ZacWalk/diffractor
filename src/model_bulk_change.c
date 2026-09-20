@@ -327,6 +327,7 @@ typedef struct df_bulk_change_write_ctx
 	const df_bulk_change* change; /* retained */
 	df_hash by_path;              /* df_item_key(path) -> index */
 	bool undo;
+	df_bulk_completion completion;
 	df_view_state* view_state; /* optional, for run_bulk_change / undo_bulk_change */
 } df_bulk_change_write_ctx;
 
@@ -364,23 +365,23 @@ static bool bulk_write_make_edits(void* raw_ctx, dd_string path, df_item_edits* 
 	return df_metadata_edits_copy(&out->metadata, &src->edits) == DD_OK;
 }
 
-static bool bulk_write_still_as_reviewed(void* raw_ctx, df_files* ff, dd_string path, dd_string xmp_name)
+static df_item_status bulk_write_check_review(void* raw_ctx, df_files* ff, dd_string path, dd_string xmp_name)
 {
 	const df_bulk_change_write_ctx* ctx = (const df_bulk_change_write_ctx*)raw_ctx;
 	const df_bulk_change_item* item = bulk_write_find(ctx, path);
 	if (item == NULL)
 	{
-		return false;
+		return DF_ITEM_FAIL;
 	}
 	df_item_metadata md;
 	memset(&md, 0, sizeof md);
 	if (!df_read_current_metadata(ff, path, xmp_name, &md))
 	{
-		return false;
+		return DF_ITEM_FAIL;
 	}
 	/* Before the change an item holds what its undo leaves, and after it, what the change wrote. */
 	const df_shared_metadata_edits* expected = ctx->undo ? item->written : item->undo;
-	return expected != NULL && df_holds_written(&expected->edits, &md);
+	return expected != NULL && df_holds_written(&expected->edits, &md) ? DF_ITEM_SUCCESS : DF_ITEM_IGNORE;
 }
 
 df_batch_edit_spec df_bulk_change_write(const df_bulk_change* change, bool undo)
@@ -401,14 +402,19 @@ df_batch_edit_spec df_bulk_change_write(const df_bulk_change* change, bool undo)
 			for (size_t i = 0; i < change->items.count; ++i)
 			{
 				const df_bulk_change_item* item = (const df_bulk_change_item*)df_array_at(&change->items, i);
-				(void)df_hash_put(&ctx->by_path, df_item_key(item->path), (uint64_t)i);
+				if (df_hash_put(&ctx->by_path, df_item_key(item->path), (uint64_t)i) != DD_OK)
+				{
+					spec.ctx = ctx;
+					df_bulk_change_write_free(&spec);
+					return spec;
+				}
 			}
 		}
 	}
 
 	spec.ctx = ctx;
 	spec.make_edits = bulk_write_make_edits;
-	spec.still_as_reviewed = bulk_write_still_as_reviewed;
+	spec.check_review = bulk_write_check_review;
 	spec.process_type = DF_PROCESS_CAN_SAVE_METADATA;
 	spec.encode_params.jpeg_save_quality = df_setting()->jpeg_save_quality;
 
@@ -631,9 +637,35 @@ dd_status df_view_state_bulk_change_items(const df_view_state* self, const df_bu
 	return res;
 }
 
+static void bulk_finished(df_bulk_change_write_ctx* ctx, dd_view_string written, dd_view_string skipped)
+{
+	if (ctx->completion.finished != NULL)
+	{
+		ctx->completion.finished(ctx->completion.generation, ctx->change->id, ctx->undo, written, skipped);
+	}
+	df_bulk_change_release(ctx->change);
+	df_hash_free(&ctx->by_path);
+	dd_free(df_alloc(), ctx, sizeof *ctx);
+}
+
+static void bulk_refused(const df_results* results, df_bulk_completion completion, dd_status status)
+{
+	if (results != NULL && results->sink.abort != NULL)
+	{
+		results->sink.abort(results->sink.ctx, dd_status_name(status));
+	}
+	else
+	{
+		df_results_complete(results);
+	}
+	if (completion.finished != NULL)
+	{
+		completion.finished(completion.generation, 0, false, (dd_view_string){0}, (dd_view_string){0});
+	}
+}
+
 static void run_bulk_change_finished(void* raw_ctx, dd_view_string written, dd_view_string skipped)
 {
-	(void)skipped;
 	df_bulk_change_write_ctx* ctx = (df_bulk_change_write_ctx*)raw_ctx;
 	if (ctx == NULL)
 	{
@@ -649,13 +681,11 @@ static void run_bulk_change_finished(void* raw_ctx, dd_view_string written, dd_v
 			df_bulk_change_release(kept);
 		}
 	}
-	df_bulk_change_release(ctx->change);
-	df_hash_free(&ctx->by_path);
-	df_alloc()->free(df_alloc()->ctx, ctx, sizeof(df_bulk_change_write_ctx));
+	bulk_finished(ctx, written, skipped);
 }
 
 uint64_t df_view_state_run_bulk_change(df_view_state* self, const df_results* results, const df_bulk_change* change,
-                                       const df_item_set* items)
+                                       const df_item_set* items, df_bulk_completion completion)
 {
 	/* UI thread only, as every bulk change is made there. */
 	static uint64_t made = 0;
@@ -666,7 +696,7 @@ uint64_t df_view_state_run_bulk_change(df_view_state* self, const df_results* re
 	                              : NULL;
 	if (planned == NULL)
 	{
-		df_results_complete(results);
+		bulk_refused(results, completion, DD_NO_MEMORY);
 		return 0;
 	}
 	planned->id = ++made;
@@ -674,16 +704,26 @@ uint64_t df_view_state_run_bulk_change(df_view_state* self, const df_results* re
 	for (size_t i = 0; i < change->items.count; ++i)
 	{
 		const df_bulk_change_item* item = (const df_bulk_change_item*)df_array_at(&change->items, i);
-		(void)df_bulk_change_add_item(planned, item->path, item->written, item->undo);
+		const dd_status status = df_bulk_change_add_item(planned, item->path, item->written, item->undo);
+		if (status != DD_OK)
+		{
+			df_bulk_change_release(planned);
+			bulk_refused(results, completion, status);
+			return 0;
+		}
 	}
 
 	df_batch_edit_spec spec = df_bulk_change_write(planned, false);
-	if (spec.ctx != NULL)
-	{
-		((df_bulk_change_write_ctx*)spec.ctx)->view_state = self;
-	}
-	spec.finished = run_bulk_change_finished;
 	df_bulk_change_release(planned);
+	df_bulk_change_write_ctx* ctx = spec.ctx;
+	if (ctx == NULL)
+	{
+		bulk_refused(results, completion, DD_NO_MEMORY);
+		return 0;
+	}
+	ctx->view_state = self;
+	ctx->completion = completion;
+	spec.finished = run_bulk_change_finished;
 	df_view_state_modify_items_batch(self, results, items, &spec);
 	return id;
 }
@@ -732,29 +772,38 @@ static void undo_bulk_change_finished(void* raw_ctx, dd_view_string written, dd_
 		df_array_free(&left);
 		df_hash_free(&done);
 	}
-	df_bulk_change_release(ctx->change);
-	df_hash_free(&ctx->by_path);
-	df_alloc()->free(df_alloc()->ctx, ctx, sizeof(df_bulk_change_write_ctx));
+	bulk_finished(ctx, written, skipped);
 }
 
-void df_view_state_undo_bulk_change(df_view_state* self, const df_results* results)
+void df_view_state_undo_bulk_change(df_view_state* self, const df_results* results, df_bulk_completion completion)
 {
 	const df_bulk_change* change = self != NULL ? self->bulk_change : NULL;
 	if (change == NULL)
 	{
-		df_results_complete(results);
+		bulk_refused(results, completion, DD_NOT_FOUND);
 		return;
 	}
 
 	df_item_set items;
 	df_item_set_init(&items);
-	(void)df_view_state_bulk_change_items(self, change, &items);
+	const dd_status status = df_view_state_bulk_change_items(self, change, &items);
+	if (status != DD_OK)
+	{
+		df_item_set_free(&items);
+		bulk_refused(results, completion, status);
+		return;
+	}
 
 	df_batch_edit_spec spec = df_bulk_change_write(change, true);
-	if (spec.ctx != NULL)
+	df_bulk_change_write_ctx* ctx = spec.ctx;
+	if (ctx == NULL)
 	{
-		((df_bulk_change_write_ctx*)spec.ctx)->view_state = self;
+		df_item_set_free(&items);
+		bulk_refused(results, completion, DD_NO_MEMORY);
+		return;
 	}
+	ctx->view_state = self;
+	ctx->completion = completion;
 	spec.finished = undo_bulk_change_finished;
 	df_view_state_modify_items_batch(self, results, &items, &spec);
 	df_item_set_free(&items);

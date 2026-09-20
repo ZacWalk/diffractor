@@ -56,7 +56,9 @@ with more than 250 groups lists the first 250 and says how many more there are.
 
 Add location writes the ticked groups as one bulk change, each item given its group's coordinate alone and read again
 from its file just before: an item that has a coordinate by then is skipped, and listed, rather than written over. The
-review then finds its groups again, without those placed. Undo takes out exactly the coordinates the change wrote -
+review waits for the write to finish before refreshing its groups or offering Undo. If a file cannot be read or
+written, Diffractor reports the failure. Undo covers only the files successfully placed. If Undo fails, you can
+retry it for the remaining files. Undo takes out exactly the coordinates the change wrote -
 from the packet and from the photo's own EXIF, where a place would otherwise outlast it - and skips an item whose
 place has changed since. Undo is offered in the review until a later bulk change replaces it or Diffractor closes, and
 Recent changes opens the review again with it ready. Back returns to placing the selection.
@@ -131,8 +133,11 @@ Map bubbles show the resolved name, count, and a representative image when avail
 the current zoom off the UI thread and published as complete snapshots that paint and hit testing share. A name may
 arrive later; until then a bubble states only what is known and stays actionable through its coordinate.
 
-Locate's map is different: its fixed centre crosshair is the coordinate to be written. A drag pans, clicking a cluster
-centres it, and no file changes until Add location runs on the reviewed selection.
+Locate's fixed crosshair marks the coordinate to write. A drag pans the map, even if interrupted, and clicking a
+cluster centres it. Add location writes only selected files offered by the strip. **Show items with no location**
+excludes already placed files from the count and the write, even if they remain selected. A failed write stops the
+batch and reports the error. Open next and Open previous move only after all targets were saved and only if the
+selection is still current.
 
 ## Visits
 

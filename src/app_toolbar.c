@@ -38,16 +38,19 @@ enum
 {
 	DF_TOOLBAR_MAX_ENTRIES = 16,
 	DF_TOOLBAR_UNDO_CAP = 2048,
-	DF_TITLE_BRAND = DF_TITLE_CLOSE + 1,
-	DF_TITLE_BRAND_ICON,
-	DF_TITLE_BRAND_NAME,
-	DF_TITLE_TIMER_BRAND,
+	DF_TITLE_TIMER_BRAND = DF_TITLE_BRAND_NAME + 1,
 	DF_TITLE_NAVIGATION,
 	DF_STATUS_LEADING = DF_STATUS_EDIT_PREVIEW + 1,
 	DF_STATUS_ITEMS,
 	DF_STATUS_TASK,
 	DF_TITLE_BRAND_INTERVAL_MS = 33,
 	DF_TITLE_SIDE_WIDTH = 136,
+	DF_TITLE_LOGO = 32,
+	DF_TITLE_ADDRESS_ROOM = 160,
+	DF_TITLE_PAD = 8,
+	DF_TITLE_GAP = 12,
+	DF_TITLE_GROUP_GAP = 8,
+	DF_TITLE_NAV_GAP = 4,
 	DF_TITLE_NAV_BUTTON = 32,
 	DF_TITLE_CAPTION_BUTTON = 40,
 	DF_TITLE_BUTTON_HEIGHT = 36,
@@ -58,6 +61,11 @@ enum
 	DF_STATUS_MORE_WIDTH = 32,
 	DF_STATUS_GAP = 8,
 	DF_STATUS_PAD = 12,
+	DF_STATUS_FILTER_WIDTH = 128,
+	DF_STATUS_SIZE_WIDTH = 84,
+	DF_STATUS_FACE_FILTER_WIDTH = 150,
+	DF_STATUS_FACE_SIZE_WIDTH = 100,
+	DF_STATUS_PROGRESS_WIDTH = 140,
 	DF_STATUS_TASK_GAP = 2
 };
 
@@ -161,18 +169,18 @@ typedef struct df_status_view
 
 // clang-format off
 static const ui_def title_def[] = {
-	{.kind = UI_ROW, .children = 4, .id = DF_TITLE_BAR, .height = 48, .pad_x = 8, .gap = 12,
+	{.kind = UI_ROW, .children = 4, .id = DF_TITLE_BAR, .height = 48, .pad_x = DF_TITLE_PAD, .gap = DF_TITLE_GAP,
 	 .state = offsetof(df_title_view, bar), .flags = UI_CAPTION | UI_CHROME},
-	{.kind = UI_ROW, .children = 2, .id = DF_TITLE_BRAND, .width = DF_TITLE_SIDE_WIDTH, .gap = 8, .align = UI_ALIGN_CENTRE,
+	{.kind = UI_ROW, .children = 2, .id = DF_TITLE_BRAND, .gap = DF_TITLE_GROUP_GAP, .align = UI_ALIGN_CENTRE,
 	 .state = offsetof(df_title_view, brand)},
-	{.kind = UI_CANVAS, .id = DF_TITLE_BRAND_ICON, .width = 32, .height = 32,
+	{.kind = UI_CANVAS, .id = DF_TITLE_BRAND_ICON, .width = DF_TITLE_LOGO, .height = DF_TITLE_LOGO,
 	 .state = offsetof(df_title_view, brand_icon)},
 	{.kind = UI_LABEL, .id = DF_TITLE_BRAND_NAME, .text = DD_STR("Diffractor"), .style = UI_TEXT_HEADING,
-	 .state = offsetof(df_title_view, brand_name)},
+	 .width = DF_TITLE_SIDE_WIDTH - DF_TITLE_LOGO - DF_TITLE_GROUP_GAP, .state = offsetof(df_title_view, brand_name)},
 	{.kind = UI_COLUMN, .children = 1, .id = DF_TITLE_NAVIGATION, .grow = 1,
 	 .state = offsetof(df_title_view, navigation)},
-	{.kind = UI_ROW, .children = 3, .width = 1040, .height = DF_TITLE_BUTTON_HEIGHT, .gap = 8, .align = UI_ALIGN_CENTRE},
-	{.kind = UI_ROW, .children = 6, .gap = 4},
+	{.kind = UI_ROW, .children = 3, .width = 1040, .height = DF_TITLE_BUTTON_HEIGHT, .gap = DF_TITLE_GROUP_GAP, .align = UI_ALIGN_CENTRE},
+	{.kind = UI_ROW, .children = 6, .gap = DF_TITLE_NAV_GAP},
 	{.kind = UI_BUTTON, .id = DF_TITLE_SIDEBAR, .width = DF_TITLE_NAV_BUTTON, .height = DF_TITLE_BUTTON_HEIGHT,
 	 .state = offsetof(df_title_view, sidebar),
 	 .icon = DF_ICON_NAVIGATION, .command = DF_CMD_VIEW_SHOW_SIDEBAR, .style = UI_BUTTON_ICON,
@@ -198,7 +206,7 @@ static const ui_def title_def[] = {
 	 .buffer = offsetof(df_title_view, address_text), .capacity = sizeof(((df_title_view*)0)->address_text),
 	 .extra = offsetof(df_title_view, address_undo), .extra_capacity = sizeof(((df_title_view*)0)->address_undo),
 	 .text = DD_STR("Search or folder"), .style = UI_EDIT_PATH, .flags = UI_EDIT_LIGHT},
-	{.kind = UI_ROW, .children = 6, .gap = 4},
+	{.kind = UI_ROW, .children = 6, .gap = DF_TITLE_NAV_GAP},
 	{.kind = UI_BUTTON, .id = DF_TITLE_FAVORITE, .width = DF_TITLE_NAV_BUTTON, .height = DF_TITLE_BUTTON_HEIGHT,
 	 .state = offsetof(df_title_view, favorite),
 	 .icon = DF_ICON_STAR, .command = DF_CMD_FAVORITE, .style = UI_BUTTON_ICON, .flags = UI_NO_FOCUS},
@@ -251,7 +259,7 @@ static const ui_def title_def[] = {
 static const ui_def status_def[] = {
 	{.kind = UI_ROW, .children = 6, .id = DF_STATUS_BAR, .height = 36, .pad_x = DF_STATUS_PAD, .gap = DF_STATUS_GAP,
 	 .align = UI_ALIGN_CENTRE, .state = offsetof(df_status_view, bar), .flags = UI_CHROME},
-	{.kind = UI_ROW, .children = 12, .id = DF_STATUS_LEADING, .gap = 2,
+	{.kind = UI_ROW, .children = 12, .id = DF_STATUS_LEADING, .gap = DF_STATUS_TASK_GAP,
 	 .state = offsetof(df_status_view, leading)},
 	{.kind = UI_BUTTON, .id = DF_STATUS_OTHER_SCREEN, .state = offsetof(df_status_view, other_screen),
 	 .icon = DF_ICON_OTHER_SCREEN, .command = DF_CMD_VIEW_OTHER_SCREEN, .style = UI_BUTTON_ICON,
@@ -282,23 +290,23 @@ static const ui_def status_def[] = {
 	{.kind = UI_BUTTON, .id = DF_STATUS_ZOOM_IN, .state = offsetof(df_status_view, zoom_in),
 	 .icon = DF_ICON_ZOOM_IN, .command = DF_CMD_VIEW_ZOOM_IN, .style = UI_BUTTON_ICON,
 	 .flags = UI_NO_FOCUS | UI_HIDDEN},
-	{.kind = UI_EDIT, .id = DF_STATUS_FACE_FILTER, .width = 150, .min_width = 80,
+	{.kind = UI_EDIT, .id = DF_STATUS_FACE_FILTER, .width = DF_STATUS_FACE_FILTER_WIDTH, .min_width = 80,
 	 .state = offsetof(df_status_view, face_filter), .buffer = offsetof(df_status_view, face_filter_text),
 	 .capacity = sizeof(((df_status_view*)0)->face_filter_text), .extra = offsetof(df_status_view, face_filter_undo),
 	 .extra_capacity = sizeof(((df_status_view*)0)->face_filter_undo), .label = DF_T_FACES_FILTER,
 	 .style = UI_EDIT_SEARCH, .flags = UI_HIDDEN},
-	{.kind = UI_SLIDER, .id = DF_STATUS_FACE_SIZE, .width = 100, .min_width = 56,
+	{.kind = UI_SLIDER, .id = DF_STATUS_FACE_SIZE, .width = DF_STATUS_FACE_SIZE_WIDTH, .min_width = 56,
 	 .state = offsetof(df_status_view, face_size), .style = UI_SLIDER_HORIZONTAL,
 	 .flags = UI_NO_FOCUS | UI_HIDDEN, .min = DF_FACES_MIN_TILE_SIZE, .max = DF_FACES_MAX_TILE_SIZE, .step = 4.0},
 	{.kind = UI_LABEL, .id = DF_STATUS_TEXT, .grow = 1, .state = offsetof(df_status_view, status),
 	 .buffer = offsetof(df_status_view, status_text), .capacity = sizeof(((df_status_view*)0)->status_text),
 	 .flags = UI_TOOLTIP},
-	{.kind = UI_PROGRESS, .id = DF_STATUS_PROGRESS, .width = 140, .state = offsetof(df_status_view, progress),
+	{.kind = UI_PROGRESS, .id = DF_STATUS_PROGRESS, .width = DF_STATUS_PROGRESS_WIDTH, .state = offsetof(df_status_view, progress),
 	 .flags = UI_HIDDEN, .max = 1.0},
-	{.kind = UI_ROW, .children = 8, .id = DF_STATUS_ITEMS, .gap = 2, .state = offsetof(df_status_view, items)},
-	{.kind = UI_SLIDER, .id = DF_STATUS_ITEM_SIZE, .width = 84, .state = offsetof(df_status_view, item_size),
+	{.kind = UI_ROW, .children = 8, .id = DF_STATUS_ITEMS, .gap = DF_STATUS_TASK_GAP, .state = offsetof(df_status_view, items)},
+	{.kind = UI_SLIDER, .id = DF_STATUS_ITEM_SIZE, .width = DF_STATUS_SIZE_WIDTH, .state = offsetof(df_status_view, item_size),
 	 .style = UI_SLIDER_HORIZONTAL, .flags = UI_NO_FOCUS, .min = 0.0, .max = DF_ITEM_SCALE_POSITION_MAX, .step = 1.0},
-	{.kind = UI_EDIT, .id = DF_STATUS_ITEM_FILTER, .width = 128, .min_width = 80,
+	{.kind = UI_EDIT, .id = DF_STATUS_ITEM_FILTER, .width = DF_STATUS_FILTER_WIDTH, .min_width = 80,
 	 .state = offsetof(df_status_view, item_filter), .buffer = offsetof(df_status_view, item_filter_text),
 	 .capacity = sizeof(((df_status_view*)0)->item_filter_text), .extra = offsetof(df_status_view, item_filter_undo),
 	 .extra_capacity = sizeof(((df_status_view*)0)->item_filter_undo), .label = DF_T_FILTER,
@@ -368,24 +376,23 @@ ui_view* df_toolbar_status_view(void)
 	return &status_state.view;
 }
 
-static void status_labels(float width)
+static void icon_only(ui_button_state* button, bool compact)
 {
-	const bool compact_open = width > 0.0f && width < 1120.0f;
-	const bool compact_group = width > 0.0f && width < 960.0f;
-	if (compact_group)
+	if (compact)
 	{
-		status_state.item_group.control.flags |= UI_BUTTON_ICON_ONLY;
+		button->control.flags |= UI_BUTTON_ICON_ONLY;
 	}
 	else
 	{
-		status_state.item_group.control.flags &= ~(uint32_t)UI_BUTTON_ICON_ONLY;
+		button->control.flags &= ~(uint64_t)UI_BUTTON_ICON_ONLY;
 	}
-	df_text_copy(dd_slice_of(status_state.open_text, sizeof status_state.open_text),
-	             compact_open ? df_command_text(DF_CMD_MENU_OPEN_STATUS)
-	                          : df_command_toolbar_text(DF_CMD_MENU_OPEN_STATUS));
-	df_text_copy(dd_slice_of(status_state.item_group_text, sizeof status_state.item_group_text),
-	             compact_group ? df_command_text(DF_CMD_MENU_GROUP)
-	                           : df_command_toolbar_text(DF_CMD_MENU_GROUP_TOOLBAR));
+}
+
+/* Admit in priority order. A group that misses its budget also excludes lower priorities. */
+static bool fits(int32_t* room, int32_t cost)
+{
+	*room -= cost;
+	return *room >= 0;
 }
 
 static bool has_entry_control(const df_bar_entry* entries, uint32_t count, df_bar_control ctrl)
@@ -412,6 +419,20 @@ static bool has_entry_command(const df_bar_entry* entries, uint32_t count, df_co
 	return false;
 }
 
+static void set_repeat_button(df_toolbar_button_item* item, df_command cmd)
+{
+	/* The slot owns its layout and damage history even when a different command moves into it. */
+	item->command = (uint32_t)cmd;
+	item->button.icon = df_command_icon(cmd);
+	item->button.control.flags &= ~((uint64_t)UI_DISABLED | UI_BUTTON_ICON_ONLY);
+	if (!df_command_enabled(cmd))
+	{
+		item->button.control.flags |= UI_DISABLED;
+	}
+	item->button.checked = df_command_checked(cmd) ? 1u : 0u;
+	df_text_copy(dd_slice_of((uint8_t*)item->text, sizeof item->text), df_command_toolbar_text(cmd));
+}
+
 static uint32_t fill_repeat_buttons(df_toolbar_button_item* out_items, const df_bar_entry* entries, uint32_t count,
                                     bool skip_window_buttons, df_command bound_button)
 {
@@ -432,44 +453,67 @@ static uint32_t fill_repeat_buttons(df_toolbar_button_item* out_items, const df_
 		{
 			continue;
 		}
-		df_toolbar_button_item* item = &out_items[n];
-		memset(item, 0, sizeof *item);
-		item->command = cmd;
-		item->button.icon = df_command_icon((df_command)cmd);
-		item->button.control.flags = df_command_enabled((df_command)cmd) ? 0u : (uint32_t)UI_DISABLED;
-		item->button.checked = df_command_checked((df_command)cmd) ? 1u : 0u;
-		const dd_string label = df_command_toolbar_text((df_command)cmd);
-		df_text_copy(dd_slice_of((uint8_t*)item->text, sizeof item->text), label);
-		++n;
+		set_repeat_button(&out_items[n++], (df_command)cmd);
 	}
 	return n;
 }
 
+static ui_metrics task_button_metrics(void);
+static int32_t task_button_width(dd_string label, bool has_icon, const ui_metrics* metrics);
+
 static void title_navigation(float width)
 {
+	static const struct
+	{
+		uint32_t id;
+		df_command command;
+		uint32_t pair;
+	} shortcuts[] = {
+		{DF_TITLE_SIDEBAR, DF_CMD_VIEW_SHOW_SIDEBAR, 0},
+		{DF_TITLE_PARENT, DF_CMD_BROWSE_PARENT, 0},
+		{DF_TITLE_FORWARD, DF_CMD_BROWSE_FORWARD, 0},
+		{DF_TITLE_REFRESH, DF_CMD_REFRESH, 0},
+		{DF_TITLE_FAVORITE, DF_CMD_FAVORITE, 0},
+		{DF_TITLE_PREV_FOLDER, DF_CMD_BROWSE_PREVIOUS_FOLDER, DF_TITLE_NEXT_FOLDER},
+		{DF_TITLE_EXPLORE, DF_CMD_EXPLORE, 0},
+		{DF_TITLE_FACES, DF_CMD_FACES, 0},
+		{DF_TITLE_NEW_VERSION, DF_CMD_INFO_NEW_VERSION, 0},
+	};
 	const bool nav = title_state.brand_shown;
-	const bool leading = nav && (width <= 0.0f || width >= 760.0f);
-	const bool trailing = nav && (width <= 0.0f || width >= 1024.0f);
+	int32_t room = (width > 0 ? (int32_t)width : INT32_MAX) - 2 * (DF_TITLE_PAD + DF_TITLE_GAP) - DF_TITLE_LOGO -
+	               DF_TITLE_SIDE_WIDTH - 2 * (DF_TITLE_NAV_BUTTON + DF_TITLE_GROUP_GAP) - DF_TITLE_ADDRESS_ROOM;
 	ui_view* view = &title_state.view;
-	ui_show(view, DF_TITLE_BRAND, nav);
-	ui_show(view, DF_TITLE_BRAND_NAME, width <= 0.0f || width >= 500.0f);
+	for (size_t i = 0; i < sizeof shortcuts / sizeof shortcuts[0]; ++i)
+	{
+		const bool pair = shortcuts[i].pair != 0;
+		const bool show = nav && df_command_visible(shortcuts[i].command) &&
+		                  (!pair || df_command_visible(DF_CMD_BROWSE_NEXT_FOLDER)) &&
+		                  fits(&room, (pair ? 2 : 1) * (DF_TITLE_NAV_BUTTON + DF_TITLE_NAV_GAP));
+		ui_show(view, shortcuts[i].id, show);
+		if (pair)
+		{
+			ui_show(view, shortcuts[i].pair, show);
+		}
+	}
+	ui_show(view, DF_TITLE_BRAND, true);
+	ui_show(view, DF_TITLE_BRAND_NAME, nav && room >= DF_TITLE_SIDE_WIDTH - DF_TITLE_LOGO);
 	ui_show(view, DF_TITLE_NAVIGATION, nav);
-	ui_show(view, DF_TITLE_SIDEBAR, leading);
-	ui_show(view, DF_TITLE_NEW_VERSION, leading && df_command_visible(DF_CMD_INFO_NEW_VERSION));
 	ui_show(view, DF_TITLE_BACK, nav);
-	ui_show(view, DF_TITLE_FORWARD, leading);
-	ui_show(view, DF_TITLE_PARENT, leading);
-	ui_show(view, DF_TITLE_REFRESH, leading);
 	ui_show(view, DF_TITLE_ADDRESS, nav);
-	ui_show(view, DF_TITLE_FAVORITE, trailing);
-	ui_show(view, DF_TITLE_PREV_FOLDER, trailing);
-	ui_show(view, DF_TITLE_NEXT_FOLDER, trailing);
-	ui_show(view, DF_TITLE_EXPLORE, trailing);
-	ui_show(view, DF_TITLE_FACES, trailing);
 	ui_show(view, DF_TITLE_MENU, nav);
+	ui_show(view, DF_TITLE_VIEW_TITLE, !nav);
+	ui_show(view, DF_TITLE_TOP_REPEAT, !nav && title_state.top_repeat.count > 0);
 	ui_show(view, DF_TITLE_MINIMISE, nav);
 	ui_show(view, DF_TITLE_CLOSE, nav);
 	ui_show(view, DF_TITLE_CLOSE_VIEW, !nav);
+	if (!nav)
+	{
+		const ui_metrics metrics = task_button_metrics();
+		const int32_t close = task_button_width(df_command_text(DF_CMD_VIEW_CLOSE), true, &metrics);
+		icon_only(&title_state.close_view, width > 0 && (int32_t)width < 2 * (DF_TITLE_PAD + DF_TITLE_GAP) +
+		                                                                     DF_TITLE_LOGO + DF_TITLE_CAPTION_BUTTON +
+		                                                                     2 + close);
+	}
 }
 
 static ui_metrics task_button_metrics(void)
@@ -488,16 +532,14 @@ static ui_metrics task_button_metrics(void)
 	return theme.metrics;
 }
 
-/* Budget for the flat button's icon, gap and padding as well as its text before deciding what goes into More. */
-static int32_t task_button_width(dd_string label, bool has_icon, const ui_metrics* metrics)
+static int32_t label_width(dd_string label)
 {
 	if (label.len == 0)
 	{
-		return (int32_t)metrics->control;
+		return 0;
 	}
 	uint8_t plain[DF_NAME_CAP];
 	label = ui_mnemonic_parse(label, dd_slice_of(plain, sizeof plain)).text;
-	const int32_t icon_width = has_icon ? (int32_t)metrics->icon + (int32_t)metrics->gap : 0;
 	draw_text_cache* cache = pf_text_cache();
 	draw_font font = 0;
 	draw_font_desc desc;
@@ -509,14 +551,24 @@ static int32_t task_button_width(dd_string label, bool has_icon, const ui_metric
 	if (cache == NULL || draw_font_make(cache, &desc, &font) != DD_OK ||
 	    draw_text_measure(cache, font, DRAW_TEXT_SINGLE_LINE, label, INT32_MAX, 0, &size) != DD_OK)
 	{
-		return DF_STATUS_TASK_WIDTH + icon_width;
+		return DF_STATUS_TASK_WIDTH;
 	}
-	const int32_t width = size.width + 2 * (int32_t)metrics->pad_x + icon_width;
+	return size.width;
+}
+
+static int32_t task_button_width(dd_string label, bool has_icon, const ui_metrics* metrics)
+{
+	if (label.len == 0)
+	{
+		return metrics->control;
+	}
+	const int32_t icon_width = has_icon ? metrics->icon + metrics->gap : 0;
+	const int32_t width = label_width(label) + 2 * metrics->pad_x + icon_width;
 	return width < DF_STATUS_TASK_MAX_WIDTH ? width : DF_STATUS_TASK_MAX_WIDTH;
 }
 
 /* Fills the task buttons and keeps the last of them that fit in width, the first giving way to More. */
-static uint32_t layout_task_buttons(const df_view_bars* bars, int32_t width, bool* preview)
+static uint32_t layout_task_buttons(const df_view_bars* bars, int32_t width, bool* preview, bool* slider)
 {
 	df_toolbar_button_item* items = status_state.bottom_items;
 	const bool has_preview = has_entry_command(bars->bottom, bars->bottom_count, DF_CMD_EDIT_ITEM_PREVIEW) &&
@@ -534,6 +586,14 @@ static uint32_t layout_task_buttons(const df_view_bars* bars, int32_t width, boo
 	{
 		widths[i] = task_button_width(df_cs(items[i].text), items[i].button.icon != 0, &metrics);
 		total += widths[i] + (i != 0 ? DF_STATUS_TASK_GAP : 0);
+	}
+	const int32_t last = count > 0 ? widths[count - 1] : preview_width;
+	const int32_t primary = last +
+	                        (count > 1 || (count > 0 && has_preview) ? DF_STATUS_MORE_WIDTH + DF_STATUS_TASK_GAP : 0);
+	*slider = *slider && width >= primary + DF_STATUS_FACE_SIZE_WIDTH + DF_STATUS_TASK_GAP;
+	if (*slider)
+	{
+		width -= DF_STATUS_FACE_SIZE_WIDTH + DF_STATUS_TASK_GAP;
 	}
 	*preview = has_preview;
 	uint32_t keep = count;
@@ -570,78 +630,167 @@ static uint32_t layout_task_buttons(const df_view_bars* bars, int32_t width, boo
 		overflow[overflow_count++] = items[i].command;
 	}
 	df_commands_set_overflow_list((df_command_list){overflow, overflow_count});
-	memmove(items, items + drop, (size_t)keep * sizeof *items);
+	for (uint32_t i = 0; drop > 0 && i < keep; ++i)
+	{
+		set_repeat_button(&items[i], (df_command)items[i + drop].command);
+	}
+	if (keep > 0 && primary > width && items[keep - 1].button.icon != 0)
+	{
+		icon_only(&items[keep - 1].button, true);
+	}
 	status_state.bottom_repeat.count = keep;
 	return overflow_count;
 }
 
+static void items_layout(const df_view_bars* bars, bool active, int32_t room, const ui_metrics* metrics)
+{
+	ui_view* view = &status_state.view;
+	const int32_t icon = metrics->control;
+	const int32_t step = icon + DF_STATUS_TASK_GAP;
+	/* Reserve the filter and a readable selection summary before adding shortcuts, then labels. */
+	room -= DF_STATUS_FILTER_WIDTH + 2 * icon;
+	const bool playback = active && df_command_visible(DF_CMD_PLAYBACK_MENU) &&
+	                      has_entry_command(bars->bottom_leading, bars->bottom_leading_count, DF_CMD_PLAYBACK_MENU);
+	ui_show(view, DF_STATUS_PLAYBACK, playback);
+	room -= playback ? icon : 0;
+	const struct
+	{
+		uint32_t id;
+		df_command command;
+		int32_t cost;
+		bool leading;
+	} shortcuts[] = {
+		{DF_STATUS_ITEM_GROUP, DF_CMD_MENU_GROUP_TOOLBAR, step, false},
+		{DF_STATUS_ITEM_RECURSIVE, DF_CMD_BROWSE_RECURSIVE, step, false},
+		{DF_STATUS_OPEN, DF_CMD_MENU_OPEN_STATUS, step, true},
+		{DF_STATUS_OPTIONS, DF_CMD_OPTIONS, step, true},
+		{DF_STATUS_TOOLS, DF_CMD_MENU_TOOLS, step, true},
+		{DF_STATUS_RECENT_CHANGES, DF_CMD_MENU_RECENT_CHANGES, step, true},
+		{DF_STATUS_OTHER_SCREEN, DF_CMD_VIEW_OTHER_SCREEN, step, true},
+	};
+	bool leading = playback;
+	const bool types = active && fits(&room, 3 * step);
+	ui_show(view, DF_STATUS_ITEM_PHOTOS, types);
+	ui_show(view, DF_STATUS_ITEM_VIDEOS, types);
+	ui_show(view, DF_STATUS_ITEM_AUDIO, types);
+	for (size_t i = 0; i < sizeof shortcuts / sizeof shortcuts[0]; ++i)
+	{
+		const bool left = shortcuts[i].leading;
+		const df_command cmd = shortcuts[i].command;
+		const bool show = active && df_command_visible(cmd) &&
+		                  has_entry_command(left ? bars->bottom_leading : bars->bottom,
+		                                    left ? bars->bottom_leading_count : bars->bottom_count, cmd) &&
+		                  fits(&room, shortcuts[i].cost);
+		ui_show(view, shortcuts[i].id, show);
+		leading |= left && show;
+	}
+	if (active)
+	{
+		ui_show(view, DF_STATUS_LEADING, leading);
+	}
+	ui_show(view, DF_STATUS_ITEM_FILTER, active);
+	ui_show(view, DF_STATUS_ITEM_SIZE,
+	        active && has_entry_control(bars->bottom, bars->bottom_count, DF_BAR_CONTROL_ITEM_SIZE) &&
+	            fits(&room, DF_STATUS_SIZE_WIDTH + DF_STATUS_TASK_GAP));
+	const dd_string group = df_command_toolbar_text(DF_CMD_MENU_GROUP_TOOLBAR);
+	const dd_string open = df_command_toolbar_text(DF_CMD_MENU_OPEN_STATUS);
+	df_text_copy(dd_slice_of(status_state.open_text, sizeof status_state.open_text), open);
+	df_text_copy(dd_slice_of(status_state.item_group_text, sizeof status_state.item_group_text), group);
+	const int32_t extra = 2 * metrics->pad_x + metrics->icon + metrics->gap - icon;
+	const int32_t menu = extra + metrics->gap + (3 * metrics->icon + 3) / 4;
+	const bool counts = types && fits(&room, 3 * extra + label_width(df_cs(status_state.item_photos_text)) +
+	                                             label_width(df_cs(status_state.item_videos_text)) +
+	                                             label_width(df_cs(status_state.item_audio_text)));
+	icon_only(&status_state.item_photos, !counts);
+	icon_only(&status_state.item_videos, !counts);
+	icon_only(&status_state.item_audio, !counts);
+	ui_show(view, DF_STATUS_TOTALS,
+	        active && has_entry_control(bars->bottom, bars->bottom_count, DF_BAR_CONTROL_ITEM_TOTALS) &&
+	            fits(&room, label_width(df_cs(status_state.totals_text)) + DF_STATUS_TASK_GAP));
+	icon_only(&status_state.item_group, !active || !fits(&room, menu + label_width(group)));
+	icon_only(&status_state.open, !active || !fits(&room, menu + label_width(open)));
+}
+
+static int32_t explore_layout(const df_view_bars* bars, bool active, const ui_metrics* metrics)
+{
+	static const struct
+	{
+		uint32_t id;
+		df_command command;
+	} buttons[] = {
+		{DF_STATUS_EXPLORE_PLACES, DF_CMD_EXPLORE_PLACES},
+		{DF_STATUS_EXPLORE_CALENDAR, DF_CMD_EXPLORE_CALENDAR},
+		{DF_STATUS_ZOOM_OUT, DF_CMD_VIEW_ZOOM_OUT},
+		{DF_STATUS_ZOOM_IN, DF_CMD_VIEW_ZOOM_IN},
+	};
+	int32_t width = 0;
+	for (size_t i = 0; i < sizeof buttons / sizeof buttons[0]; ++i)
+	{
+		const df_command cmd = buttons[i].command;
+		const bool show = active && df_command_visible(cmd) &&
+		                  has_entry_command(bars->bottom_leading, bars->bottom_leading_count, cmd);
+		ui_show(&status_state.view, buttons[i].id, show);
+		if (show)
+		{
+			width += metrics->control + (width == 0 ? 0 : DF_STATUS_TASK_GAP);
+		}
+	}
+	return width;
+}
+
 static void status_layout(float width)
 {
+	const uint32_t previous_count = status_state.bottom_repeat.count;
 	const df_view_bars* bars = &status_state.bars;
 	const bool processing = status_state.progress_shown;
 	const bool item_bar = !processing &&
 	                      has_entry_control(bars->bottom, bars->bottom_count, DF_BAR_CONTROL_ITEM_FILTER);
-	const bool compact = width > 0.0f && width < 860.0f;
-	const bool narrow = width > 0.0f && width < 680.0f;
-	const bool face_filter = has_entry_control(bars->bottom_leading, bars->bottom_leading_count,
-	                                           DF_BAR_CONTROL_FACE_FILTER);
-	const bool face_size = has_entry_control(bars->bottom_leading, bars->bottom_leading_count,
-	                                         DF_BAR_CONTROL_FACE_SIZE);
+	const bool face_filter = !processing && has_entry_control(bars->bottom_leading, bars->bottom_leading_count,
+	                                                          DF_BAR_CONTROL_FACE_FILTER);
+	bool face_size = !processing &&
+	                 has_entry_control(bars->bottom_leading, bars->bottom_leading_count, DF_BAR_CONTROL_FACE_SIZE);
 	const bool task = !processing && !item_bar && bars->bottom_count > 0;
-	const int32_t task_width = width > 0.0f ? (int32_t)width - 2 * (DF_STATUS_PAD + DF_STATUS_GAP) -
-	                                              (face_filter ? 152 : 0) - (face_size ? 102 : 0)
-	                                        : INT32_MAX;
+	const ui_metrics metrics = task_button_metrics();
+	const int32_t room = (width > 0 ? (int32_t)width : INT32_MAX) - 2 * (DF_STATUS_PAD + DF_STATUS_GAP);
+	const int32_t explore = explore_layout(bars, !processing && !item_bar, &metrics);
+	const int32_t task_width = room - explore - (face_filter ? DF_STATUS_FACE_FILTER_WIDTH : 0);
 	bool preview = false;
-	const bool more = task && layout_task_buttons(bars, task_width, &preview) > 0;
+	const bool more = task && layout_task_buttons(bars, task_width, &preview, &face_size) > 0;
 	if (!task)
 	{
 		status_state.bottom_repeat.count = 0;
 		df_commands_set_overflow_list((df_command_list){NULL, 0});
 	}
-	status_labels(width);
 	ui_view* view = &status_state.view;
-	ui_show(view, DF_STATUS_LEADING, !processing && bars->bottom_leading_count > 0 && (!item_bar || !narrow));
-	ui_show(view, DF_STATUS_OTHER_SCREEN,
-	        !processing && !compact && df_command_visible(DF_CMD_VIEW_OTHER_SCREEN) &&
-	            has_entry_command(bars->bottom_leading, bars->bottom_leading_count, DF_CMD_VIEW_OTHER_SCREEN));
-	ui_show(view, DF_STATUS_OPTIONS,
-	        !processing && !narrow &&
-	            has_entry_command(bars->bottom_leading, bars->bottom_leading_count, DF_CMD_OPTIONS));
-	ui_show(view, DF_STATUS_TOOLS,
-	        !processing && !compact &&
-	            has_entry_command(bars->bottom_leading, bars->bottom_leading_count, DF_CMD_MENU_TOOLS));
-	ui_show(view, DF_STATUS_PLAYBACK,
-	        !processing && !compact &&
-	            has_entry_command(bars->bottom_leading, bars->bottom_leading_count, DF_CMD_PLAYBACK_MENU));
-	ui_show(view, DF_STATUS_RECENT_CHANGES,
-	        !processing && !compact &&
-	            has_entry_command(bars->bottom_leading, bars->bottom_leading_count, DF_CMD_MENU_RECENT_CHANGES));
-	ui_show(view, DF_STATUS_OPEN,
-	        !processing && !compact &&
-	            has_entry_command(bars->bottom_leading, bars->bottom_leading_count, DF_CMD_MENU_OPEN_STATUS));
-	ui_show(view, DF_STATUS_EXPLORE_PLACES,
-	        !processing && has_entry_command(bars->bottom_leading, bars->bottom_leading_count, DF_CMD_EXPLORE_PLACES));
-	ui_show(view, DF_STATUS_EXPLORE_CALENDAR,
-	        !processing &&
-	            has_entry_command(bars->bottom_leading, bars->bottom_leading_count, DF_CMD_EXPLORE_CALENDAR));
-	ui_show(view, DF_STATUS_ZOOM_OUT,
-	        !processing && has_entry_command(bars->bottom_leading, bars->bottom_leading_count, DF_CMD_VIEW_ZOOM_OUT));
-	ui_show(view, DF_STATUS_ZOOM_IN,
-	        !processing && has_entry_command(bars->bottom_leading, bars->bottom_leading_count, DF_CMD_VIEW_ZOOM_IN));
-	ui_show(view, DF_STATUS_FACE_FILTER, !processing && face_filter);
-	ui_show(view, DF_STATUS_FACE_SIZE, !processing && face_size);
+	if (previous_count != status_state.bottom_repeat.count)
+	{
+		ui_update(view, DF_STATUS_BOTTOM_REPEAT);
+	}
+	items_layout(bars, item_bar, room, &metrics);
+	if (!item_bar)
+	{
+		ui_show(view, DF_STATUS_LEADING, explore > 0 || face_filter || face_size);
+	}
+	ui_show(view, DF_STATUS_FACE_FILTER, face_filter);
+	ui_show(view, DF_STATUS_FACE_SIZE, face_size);
+	icon_only(&status_state.cancel,
+	          processing && room < DF_STATUS_PROGRESS_WIDTH +
+	                                   task_button_width(df_command_text(DF_CMD_VIEW_CANCEL), true, &metrics));
 	ui_show(view, DF_STATUS_PROGRESS, processing);
 	ui_show(view, DF_STATUS_ITEMS, item_bar);
-	ui_show(view, DF_STATUS_TOTALS,
-	        !processing && has_entry_control(bars->bottom, bars->bottom_count, DF_BAR_CONTROL_ITEM_TOTALS));
-	ui_show(view, DF_STATUS_ITEM_SIZE,
-	        !processing && !narrow && has_entry_control(bars->bottom, bars->bottom_count, DF_BAR_CONTROL_ITEM_SIZE));
-	ui_show(view, DF_STATUS_ITEM_FILTER,
-	        !processing && has_entry_control(bars->bottom, bars->bottom_count, DF_BAR_CONTROL_ITEM_FILTER));
 	ui_show(view, DF_STATUS_TASK, preview || status_state.bottom_repeat.count > 0);
 	ui_show(view, DF_STATUS_EDIT_PREVIEW, preview);
 	ui_show(view, DF_STATUS_MORE, more);
 	ui_show(view, DF_STATUS_CANCEL, processing);
+}
+
+void df_toolbar_layout_for_test(const df_view_bars* bars, bool processing, float width)
+{
+	title_state.brand_shown = bars->navigation;
+	status_state.bars = *bars;
+	status_state.progress_shown = processing;
+	title_navigation(width);
+	status_layout(width);
 }
 
 void df_toolbar_sync(df_view_state* s)
@@ -665,7 +814,13 @@ void df_toolbar_sync(df_view_state* s)
 	title_state.brand_shown = nav;
 	if (!nav && ops != NULL && ops->title != NULL)
 	{
-		const dd_string title = ops->title(s);
+		/* The native window title includes the brand; the bar already has its logo. */
+		dd_string title = ops->title(s);
+		const dd_string prefix = DD_STR("Diffractor: ");
+		if (title.len >= prefix.len && memcmp(title.p, prefix.p, prefix.len) == 0)
+		{
+			title = dd_string_make(title.p + prefix.len, title.len - prefix.len);
+		}
 		df_text_copy(dd_slice_of((uint8_t*)title_state.view_title_text, sizeof title_state.view_title_text), title);
 	}
 	else
@@ -673,11 +828,16 @@ void df_toolbar_sync(df_view_state* s)
 		title_state.view_title_text[0] = '\0';
 	}
 
-	if (!title_state.address_focused)
+	/* A refresh keeps the draft, but navigation replaces both the draft and Escape's destination. */
+	char search_buf[DF_PATH_CAP];
+	const dd_string search = df_search_text(&s->search, dd_slice_of(search_buf, sizeof search_buf));
+	if (!title_state.address_focused || !dd_string_eq(search, df_cs(title_state.address_original)))
 	{
-		char search_buf[DF_PATH_CAP];
-		const dd_string stext = df_search_text(&s->search, dd_slice_of((uint8_t*)search_buf, sizeof search_buf));
-		df_text_copy(dd_slice_of((uint8_t*)title_state.address_text, sizeof title_state.address_text), stext);
+		df_text_copy(dd_slice_of(title_state.address_text, sizeof title_state.address_text), search);
+		if (title_state.address_focused)
+		{
+			df_text_copy(dd_slice_of(title_state.address_original, sizeof title_state.address_original), search);
+		}
 	}
 
 	title_state.top_repeat.count = nav ? 0u
@@ -687,8 +847,6 @@ void df_toolbar_sync(df_view_state* s)
 	if (ui_view_shown(&title_state.view))
 	{
 		title_navigation(title_state.view.bounds.width);
-		ui_show(&title_state.view, DF_TITLE_VIEW_TITLE, !nav);
-		ui_show(&title_state.view, DF_TITLE_TOP_REPEAT, !nav && title_state.top_repeat.count > 0);
 		ui_update(&title_state.view, 0);
 	}
 
@@ -825,7 +983,10 @@ uint32_t df_toolbar_title_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 
 	case UI_EV_CLOSED: df_app_logo_free_graphics_resources(&title_state.logo); break;
 
-	case UI_EV_RESIZED: title_navigation(e->in.size.width); return UI_DONE;
+	case UI_EV_RESIZED:
+		title_navigation(e->in.size.width);
+		ui_update(view, 0);
+		return UI_DONE;
 
 	case UI_EV_PAINT:
 		if (e->id == DF_TITLE_BRAND_ICON)
@@ -1087,7 +1248,8 @@ df_command df_toolbar_running_task_cancel_command_for_test(void)
 uint32_t df_toolbar_layout_bottom_for_width(const df_view_bars* bars, int32_t width, uint32_t* out_cmds, size_t out_cap)
 {
 	bool preview = false;
-	const uint32_t drop = layout_task_buttons(bars, width, &preview);
+	bool slider = false;
+	const uint32_t drop = layout_task_buttons(bars, width, &preview, &slider);
 	uint32_t shown = 0;
 	if (drop > 0 && shown < out_cap)
 	{

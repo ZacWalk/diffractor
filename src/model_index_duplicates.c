@@ -1551,6 +1551,7 @@ static void apply_presence_results(struct df_index_state* index, const df_array*
 
 	bool changed = false;
 	bool counts_changed = false;
+	bool stale = false;
 	for (size_t i = 0; i < results->count; ++i)
 	{
 		const presence_result* result = (const presence_result*)df_array_at(results, i);
@@ -1572,6 +1573,7 @@ static void apply_presence_results(struct df_index_state* index, const df_array*
 			if (item->size != result->source.size || item->modified != result->source.file_modified ||
 			    item->media_created != result->source.media_created || item->crc32c != result->source.crc32c)
 			{
+				stale = true;
 				continue;
 			}
 			if ((df_item_presence)item->presence == result->match.state &&
@@ -1598,6 +1600,10 @@ static void apply_presence_results(struct df_index_state* index, const df_array*
 		}
 	}
 
+	if (stale && index != NULL)
+	{
+		df_index_state_invalidate_view(index, DF_VIEW_INVALID_PRESENCE);
+	}
 	if (changed && index != NULL)
 	{
 		df_index_state_invalidate_view(index, DF_VIEW_INVALID_VIEW_LAYOUT | DF_VIEW_INVALID_GROUP_LAYOUT |

@@ -1715,10 +1715,12 @@ static void should_decode_psds_as_load_psd_did(dd_test* t)
 
 	char exp_hex[16];
 	char got_hex[16];
-	(void)snprintf(exp_hex, sizeof exp_hex, "%08x", UINT32_C(0x8f0d9d10));
+	/* Compared with the original 8f0d9d10 sweep: preflight rejects 430 invalid inputs before
+	   reporting dimensions and seven cuts missing the second plane of the multichannel image. */
+	(void)snprintf(exp_hex, sizeof exp_hex, "%08x", UINT32_C(0x212de962));
 	(void)snprintf(got_hex, sizeof got_hex, "%08x", checksum);
 	df_expect_text_ieq(t, df_cs(exp_hex), df_cs(got_hex),
-	                   "every outcome is the one load_psd had before it moved to libfiles", __FILE__, __LINE__);
+	                   "PSD pixels and early rejection diagnostics match the reference sweep", __FILE__, __LINE__);
 }
 
 /* ---- JPEG sweep ---------------------------------------------------------------------------------------------- */

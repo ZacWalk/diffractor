@@ -33,7 +33,8 @@ enum
 	ID_TR_COUNT,
 	ID_TR_NAME_EDIT,
 	ID_TR_BULK_INFO,
-	ID_TR_TABLE
+	ID_TR_TABLE,
+	ID_TR_ICON
 };
 
 typedef enum df_tag_review_subject
@@ -53,6 +54,8 @@ typedef struct df_tag_review_view_block
 {
 	ui_view view;
 	ui_split_state split;
+	ui_box_state header;
+	ui_canvas_state info_icon;
 	ui_scroll_state scroll;
 	ui_label_state info_heading;
 	char info_heading_buf[DF_LINE_CAP];
@@ -73,16 +76,37 @@ static const ui_def tag_review_view_def[] = {
      .id = ID_TR_SPLIT,
      .state = offsetof(df_tag_review_view_block, split),
      .style = UI_SPLIT_ROW,
-     .flags = UI_SPLIT_RATIO},
-	{.kind = UI_TABLE, .id = ID_TR_TABLE, .grow = 1, .state = offsetof(df_tag_review_view_block, table)},
+     .flags = UI_SPLIT_RATIO,
+     .min = 260.0},
+	{.kind = UI_TABLE,
+     .id = ID_TR_TABLE,
+     .grow = 1,
+     .flags = UI_SCROLL_SPLIT_RAIL,
+     .state = offsetof(df_tag_review_view_block, table)},
 	{.kind = UI_SCROLL,
      .children = 1,
      .id = ID_TR_SCROLL,
      .state = offsetof(df_tag_review_view_block, scroll),
      .style = UI_SCROLL_VERTICAL},
-	{.kind = UI_COLUMN, .children = 6, .pad = 8, .gap = 6},
+	{.kind = UI_COLUMN, .children = 5, .pad = 8, .gap = 6},
+	{.kind = UI_COLUMN,
+     .children = 2,
+     .pad = 8,
+     .gap = 4,
+     .flags = UI_PANEL,
+     .state = offsetof(df_tag_review_view_block, header)},
+	{.kind = UI_ROW, .children = 2, .gap = 8},
+	{.kind = UI_CANVAS,
+     .id = ID_TR_ICON,
+     .width = 36,
+     .height = 36,
+     .icon = DF_ICON_TAG,
+     .state = offsetof(df_tag_review_view_block, info_icon)},
 	{.kind = UI_LABEL,
      .id = ID_TR_INFO_HEADING,
+     .grow = 1,
+     .style = UI_TEXT_HEADING,
+     .flags = UI_WRAP,
      .state = offsetof(df_tag_review_view_block, info_heading),
      .buffer = offsetof(df_tag_review_view_block, info_heading_buf),
      .capacity = sizeof(((df_tag_review_view_block*)0)->info_heading_buf)},
@@ -818,7 +842,7 @@ void df_tag_review_run(df_view_state* s)
 	df_view_command_status* run_status = df_view_list_make_run_status(&state.list, state.list.processing_generation,
 	                                                                  NULL, NULL);
 	const df_results results = df_view_command_status_results(run_status);
-	state.made = df_view_state_run_bulk_change(s, &results, change, &items);
+	state.made = df_view_state_run_bulk_change(s, &results, change, &items, (df_bulk_completion){0});
 	df_view_command_status_release(run_status);
 	df_bulk_change_release(change);
 	df_item_set_free(&items);
@@ -862,7 +886,7 @@ void df_tag_review_do_undo(df_view_state* s)
 	df_view_command_status* run_status = df_view_list_make_run_status(&state.list, state.list.processing_generation,
 	                                                                  NULL, NULL);
 	const df_results results = df_view_command_status_results(run_status);
-	df_view_state_undo_bulk_change(s, &results);
+	df_view_state_undo_bulk_change(s, &results, (df_bulk_completion){0});
 	df_view_command_status_release(run_status);
 }
 
@@ -873,6 +897,10 @@ ui_view* df_tag_review_view(void)
 
 uint32_t df_tag_review_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
+	if (df_frame_task_event(view, e, DF_VIEW_TYPE_TAGS))
+	{
+		return UI_DONE;
+	}
 	df_view_state* s = (df_view_state*)app;
 
 	switch (e->type)

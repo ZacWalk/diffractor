@@ -802,11 +802,14 @@ static dd_status post_internal(df_queue queue, df_task_fn* fn, dd_view_u8 payloa
 		}
 		else if (replace)
 		{
-			st = sys_queue_replace(&state.queues[queue], queue_trampolines[queue], (void*)(uintptr_t)fn, payload, NULL);
+			st = sys_queue_replace(&state.queues[queue], queue_trampolines[queue], (void*)(uintptr_t)fn, payload);
 		}
 		else
 		{
-			st = sys_queue_post(&state.queues[queue], queue_trampolines[queue], (void*)(uintptr_t)fn, payload, discard);
+			st = discard != NULL
+			         ? sys_queue_post_owned(&state.queues[queue], queue_trampolines[queue], (void*)(uintptr_t)fn,
+			                                payload, discard)
+			         : sys_queue_post(&state.queues[queue], queue_trampolines[queue], (void*)(uintptr_t)fn, payload);
 		}
 	}
 	sys_mutex_unlock_shared(&state.pool_gate);
@@ -901,7 +904,7 @@ dd_status df_async_post_after(df_queue queue, uint32_t delay_ms, df_task_fn* fn,
 	if (pool_open(queue))
 	{
 		st = sys_queue_replace_after(&state.queues[queue], delay_ms, queue_trampolines[queue], (void*)(uintptr_t)fn,
-		                             payload, NULL);
+		                             payload);
 	}
 	sys_mutex_unlock_shared(&state.pool_gate);
 	return st;
@@ -990,6 +993,28 @@ size_t df_async_waiting(df_queue queue)
 	return n;
 }
 
+/* A UI post the mailbox accepted but never handed over - its view not shown, or the run ending: an owned block goes
+   back and a parcel is parked, as release_dropped does for a task that will never run. The loop's thread. */
+static void discard_ui_post(void* ctx, uint64_t token, dd_view_u8 posted)
+{
+	(void)ctx;
+	(void)token;
+	if (posted.len < DF_POST_HEADER_BYTES || posted.p == NULL)
+	{
+		return;
+	}
+	df_task_fn* fn = NULL;
+	uint64_t len = 0;
+	memcpy(&fn, posted.p, sizeof fn);
+	memcpy(&len, posted.p + DF_POST_FN_BYTES, sizeof len);
+	if (fn == NULL || len > DF_TASK_PAYLOAD || posted.len < DF_POST_HEADER_BYTES + (size_t)len)
+	{
+		return;
+	}
+	const dd_view_u8 payload = {len > 0 ? posted.p + DF_POST_HEADER_BYTES : NULL, (size_t)len};
+	release_dropped(fn, payload, NULL);
+}
+
 dd_status df_ui_post(df_task_fn* fn, dd_view_u8 payload)
 {
 	if (fn == NULL || payload.len > DF_TASK_PAYLOAD)
@@ -1034,7 +1059,7 @@ dd_status df_ui_post(df_task_fn* fn, dd_view_u8 payload)
 	}
 
 	const dd_view_u8 posted = {packed, DF_POST_HEADER_BYTES + payload.len};
-	return pf_post(view, DF_POST_TOKEN_CALL, 0, posted);
+	return pf_post_owned(view, DF_POST_TOKEN_CALL, 0, posted, discard_ui_post, NULL);
 }
 
 dd_status df_ui_post_owned(df_block_task_fn* fn, void* block, df_block_release_fn* release)

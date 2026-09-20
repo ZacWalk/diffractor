@@ -19,6 +19,7 @@
 #include "model_index.h"
 #include "model_items.h"
 #include "model_locations.h"
+#include "model_search_index.h"
 #include "model_tokenizer.h"
 
 #include "libdesktop/sys/encoding.h"
@@ -4286,16 +4287,17 @@ bool df_search_can_be_read_from(const df_search* self, dd_string text)
 
 /* ---- Term combination ---------------------------------------------------------------------------------------- */
 
-enum
+typedef union combine_value
 {
-	DF_COMBINE_VALUE_MAX = 128
-};
+	bool matched;
+	df_doc_set docs;
+} combine_value;
 
 typedef struct combine_level
 {
 	bool logical_and;
 	bool has_value;
-	uint8_t state[DF_COMBINE_VALUE_MAX];
+	combine_value state;
 } combine_level;
 
 static void combine_contribute(const df_combine_ops* ops, combine_level* target, void* value, bool logical_and)
@@ -4304,11 +4306,11 @@ static void combine_contribute(const df_combine_ops* ops, combine_level* target,
 	{
 		if (ops->move_value != NULL)
 		{
-			ops->move_value(ops->ctx, target->state, value);
+			ops->move_value(ops->ctx, &target->state, value);
 		}
 		else
 		{
-			memcpy(target->state, value, ops->value_size);
+			memcpy(&target->state, value, ops->value_size);
 		}
 		target->has_value = true;
 	}
@@ -4316,11 +4318,11 @@ static void combine_contribute(const df_combine_ops* ops, combine_level* target,
 	{
 		if (logical_and)
 		{
-			ops->and_into(ops->ctx, target->state, value);
+			ops->and_into(ops->ctx, &target->state, value);
 		}
 		else
 		{
-			ops->or_into(ops->ctx, target->state, value);
+			ops->or_into(ops->ctx, &target->state, value);
 		}
 		if (ops->free_value != NULL)
 		{
@@ -4334,23 +4336,23 @@ static void combine_fold(const df_combine_ops* ops, combine_level* levels, int32
 	if (*current > 0)
 	{
 		combine_level* child = &levels[*current];
-		uint8_t val[DF_COMBINE_VALUE_MAX];
+		combine_value val;
 		if (child->has_value)
 		{
 			if (ops->move_value != NULL)
 			{
-				ops->move_value(ops->ctx, val, child->state);
+				ops->move_value(ops->ctx, &val, &child->state);
 			}
 			else
 			{
-				memcpy(val, child->state, ops->value_size);
+				memcpy(&val, &child->state, ops->value_size);
 			}
 		}
 		else
 		{
-			ops->identity(ops->ctx, val);
+			ops->identity(ops->ctx, &val);
 		}
-		combine_contribute(ops, &levels[*current - 1], val, child->logical_and);
+		combine_contribute(ops, &levels[*current - 1], &val, child->logical_and);
 		*current -= 1;
 	}
 }
@@ -4358,7 +4360,7 @@ static void combine_fold(const df_combine_ops* ops, combine_level* levels, int32
 dd_status df_combine_search_terms(const df_search_term* terms, size_t term_count, const df_combine_ops* ops,
                                   void* out_result)
 {
-	if (ops->value_size == 0 || ops->value_size > DF_COMBINE_VALUE_MAX)
+	if (ops->value_size != sizeof(bool) && ops->value_size != sizeof(df_doc_set))
 	{
 		return DD_INVALID_ARGUMENT;
 	}
@@ -4375,7 +4377,7 @@ dd_status df_combine_search_terms(const df_search_term* terms, size_t term_count
 	{
 		for (int32_t i = 0; i < DF_SEARCH_MAX_GROUP_LEVELS; ++i)
 		{
-			ops->init_empty(ops->ctx, levels[i].state);
+			ops->init_empty(ops->ctx, &levels[i].state);
 		}
 	}
 
@@ -4383,8 +4385,8 @@ dd_status df_combine_search_terms(const df_search_term* terms, size_t term_count
 	for (size_t ti = 0; ti < term_count; ++ti)
 	{
 		const df_search_term* term = &terms[ti];
-		uint8_t value[DF_COMBINE_VALUE_MAX];
-		ops->leaf(ops->ctx, term, value);
+		combine_value value;
+		ops->leaf(ops->ctx, term, &value);
 		int32_t opened = 0;
 
 		for (int32_t i = 0; i < term->modifiers.begin_group; ++i)
@@ -4396,17 +4398,18 @@ dd_status df_combine_search_terms(const df_search_term* terms, size_t term_count
 				levels[current].has_value = false;
 				if (ops->init_empty != NULL)
 				{
-					ops->init_empty(ops->ctx, levels[current].state);
+					ops->init_empty(ops->ctx, &levels[current].state);
 				}
 				else
 				{
-					memset(levels[current].state, 0, ops->value_size);
+					memset(&levels[current].state, 0, ops->value_size);
 				}
 				opened += 1;
 			}
 		}
 
-		combine_contribute(ops, &levels[current], value, opened > 0 || term->modifiers.logical_op != DF_SEARCH_BOOL_OR);
+		combine_contribute(ops, &levels[current], &value,
+		                   opened > 0 || term->modifiers.logical_op != DF_SEARCH_BOOL_OR);
 
 		for (int32_t i = 0; i < term->modifiers.end_group; ++i)
 		{
@@ -4423,11 +4426,11 @@ dd_status df_combine_search_terms(const df_search_term* terms, size_t term_count
 	{
 		if (ops->move_value != NULL)
 		{
-			ops->move_value(ops->ctx, out_result, levels[0].state);
+			ops->move_value(ops->ctx, out_result, &levels[0].state);
 		}
 		else
 		{
-			memcpy(out_result, levels[0].state, ops->value_size);
+			memcpy(out_result, &levels[0].state, ops->value_size);
 		}
 	}
 	else
@@ -4439,7 +4442,7 @@ dd_status df_combine_search_terms(const df_search_term* terms, size_t term_count
 	{
 		for (int32_t i = 0; i < DF_SEARCH_MAX_GROUP_LEVELS; ++i)
 		{
-			ops->free_value(ops->ctx, levels[i].state);
+			ops->free_value(ops->ctx, &levels[i].state);
 		}
 	}
 

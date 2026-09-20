@@ -1346,7 +1346,10 @@ dd_status df_import_analysis(df_folder_scan_item_view src_items, const df_import
 				}
 				break;
 			}
-			case DF_COLLISION_REPLACE: break;
+			case DF_COLLISION_REPLACE:
+				/* Replace an existing file, never a previous row's newly imported copy. */
+				blocked_by_collision = unique_paths_contains(&planned_destinations, path_out);
+				break;
 			case DF_COLLISION_SKIP:
 			case DF_COLLISION_BLOCK_RUN: blocked_by_collision = true; break;
 			}
@@ -1456,6 +1459,7 @@ typedef struct df_sidecar_undo
 	dd_string source;
 	dd_string destination;
 	dd_string rollback;
+	uint32_t crc;
 } df_sidecar_undo;
 
 static dd_status undo_import_sidecar(const df_sidecar_undo* undo, df_array* write_folders, df_hash* write_folders_seen)
@@ -1523,6 +1527,7 @@ dd_status df_import_copy(struct df_index_state* index, const df_status_sink* res
 
 	df_hash sidecar_consumers;
 	df_hash_init(&sidecar_consumers);
+	bool consumers_complete = true;
 
 	char abort_message[DF_MESSAGE_CAP];
 	abort_message[0] = '\0';
@@ -1556,7 +1561,10 @@ dd_status df_import_copy(struct df_index_state* index, const df_status_sink* res
 					const uint64_t sk = path_hash_nocase(sc->source);
 					uint64_t cnt = 0;
 					(void)df_hash_get(&sidecar_consumers, sk, &cnt);
-					(void)df_hash_put(&sidecar_consumers, sk, cnt + 1);
+					if (df_hash_put(&sidecar_consumers, sk, cnt + 1) != DD_OK)
+					{
+						consumers_complete = false;
+					}
 				}
 			}
 		}
@@ -1706,10 +1714,10 @@ dd_status df_import_copy(struct df_index_state* index, const df_status_sink* res
 
 			df_array moved_sidecars;
 			df_array_init(&moved_sidecars, sizeof(df_sidecar_undo));
-			dd_status op_status = DD_OK;
+			dd_status op_status = df_array_reserve(&moved_sidecars, i->sidecars.count);
 			dd_error op_err = {0};
 
-			for (size_t s = 0; s < i->sidecars.count; s++)
+			for (size_t s = 0; op_status == DD_OK && s < i->sidecars.count; s++)
 			{
 				const df_import_sidecar_move* sc = (const df_import_sidecar_move*)df_array_at(&i->sidecars, s);
 				if (df_hash_get(&published_sidecar_map, path_hash_nocase(sc->destination), NULL))
@@ -1718,7 +1726,12 @@ dd_status df_import_copy(struct df_index_state* index, const df_status_sink* res
 				}
 
 				const bool sc_fail_if_exists = fail_if_exists || !sc->destination_exists;
-				df_sidecar_undo undo = {sc->source, sc->destination, {NULL, 0}};
+				df_sidecar_undo undo = {.source = sc->source, .destination = sc->destination};
+				if (!df_file_crc32_checked(sc->source, cancel, cancel_gen, &undo.crc))
+				{
+					op_status = cancel != NULL && df_cancelled(cancel, cancel_gen) ? DD_CANCELLED : DD_IO;
+					break;
+				}
 
 				if (!sc_fail_if_exists)
 				{
@@ -1741,12 +1754,14 @@ dd_status df_import_copy(struct df_index_state* index, const df_status_sink* res
 					}
 				}
 
+				bool wrote_directly = false;
 				if (g_import_sidecar_override != NULL)
 				{
 					memset(&scratch->override_result, 0, sizeof scratch->override_result);
 					if (g_import_sidecar_override(g_import_sidecar_override_ctx, sc->destination,
 					                              &scratch->override_result))
 					{
+						wrote_directly = true;
 						if (scratch->override_result.code == DF_FILE_OP_OK)
 						{
 							op_status = DD_OK;
@@ -1783,9 +1798,16 @@ dd_status df_import_copy(struct df_index_state* index, const df_status_sink* res
 						{
 							(void)delete_temp_file_local(undo.rollback);
 						}
-						else
+						else if (wrote_directly)
 						{
 							(void)undo_import_sidecar(&undo, &write_folders, &write_folders_seen);
+						}
+						else
+						{
+							/* A failed staged copy never changed the destination. Keep any intervening edit. */
+							(void)df_format1(df_tt(DF_T_IMPORT_SIDECAR_KEPT_FMT), undo.rollback,
+							                 dd_slice_of(scratch->sidecar_cleanup_error,
+							                             sizeof scratch->sidecar_cleanup_error));
 						}
 					}
 					break;
@@ -1812,10 +1834,20 @@ dd_status df_import_copy(struct df_index_state* index, const df_status_sink* res
 					{
 						g_before_import_rollback_cleanup(g_before_import_rollback_cleanup_ctx, undo->destination);
 					}
-					const dd_status ust = undo_import_sidecar(undo, &write_folders, &write_folders_seen);
+					uint32_t current = 0;
+					const bool ours = df_file_crc32_checked(undo->destination, NULL, 0, &current) &&
+					                  current == undo->crc;
+					const dd_status ust = ours ? undo_import_sidecar(undo, &write_folders, &write_folders_seen)
+					                           : DD_EXISTS;
 					if (ust != DD_OK)
 					{
 						op_status = ust;
+						const dd_string recovery = undo->rollback.len ? undo->rollback : undo->destination;
+						const dd_string warning = df_format1(df_tt(DF_T_IMPORT_SIDECAR_KEPT_FMT), recovery,
+						                                     dd_slice_of(scratch->sidecar_cleanup_error,
+						                                                 sizeof scratch->sidecar_cleanup_error));
+						df_log(df_cs("df_import_copy"), warning);
+						(void)df_text_copy(dd_slice_of((uint8_t*)op_err.text, sizeof op_err.text), warning);
 					}
 				}
 			}
@@ -1854,7 +1886,8 @@ dd_status df_import_copy(struct df_index_state* index, const df_status_sink* res
 						const df_import_sidecar_move* sc = (const df_import_sidecar_move*)df_array_at(&i->sidecars, s);
 						const uint64_t sk = path_hash_nocase(sc->source);
 						uint64_t remaining = 0;
-						if (df_hash_get(&sidecar_consumers, sk, &remaining) && remaining > 0)
+						const bool counted = df_hash_get(&sidecar_consumers, sk, &remaining) && remaining > 0;
+						if (counted)
 						{
 							remaining -= 1;
 							(void)df_hash_put(&sidecar_consumers, sk, remaining);
@@ -1871,8 +1904,12 @@ dd_status df_import_copy(struct df_index_state* index, const df_status_sink* res
 						unique_strings_push(&write_folders, &write_folders_seen, sys_path_folder(sc->source));
 						dd_status cleanup = DD_EXISTS;
 						dd_error cerr = {0};
-						if (sc->source_exists &&
-						    df_unchanged_since_analysis(sc->source, sc->source_fi.modified, sc->source_fi.size))
+						uint32_t source_crc = 0, destination_crc = 0;
+						if (sc->source_exists && consumers_complete && counted &&
+						    df_unchanged_since_analysis(sc->source, sc->source_fi.modified, sc->source_fi.size) &&
+						    df_file_crc32_checked(sc->source, NULL, 0, &source_crc) &&
+						    df_file_crc32_checked(sc->destination, NULL, 0, &destination_crc) &&
+						    source_crc == destination_crc)
 						{
 							if ((sc->source_fi.attributes & SYS_ATTR_READ_ONLY) != 0)
 							{
@@ -1884,10 +1921,8 @@ dd_status df_import_copy(struct df_index_state* index, const df_status_sink* res
 						}
 						if (cleanup != DD_OK)
 						{
-							if (op_status == DD_OK)
-							{
-								op_status = cleanup;
-							}
+							++out->sidecars_left;
+							out->retained_sidecar = sc->source;
 							const int n = snprintf(scratch->result_text, sizeof scratch->result_text,
 							                       "Could not remove imported sidecar source %.*s: %s",
 							                       (int)sc->source.len, (const char*)sc->source.p, cerr.text);
@@ -1896,9 +1931,9 @@ dd_status df_import_copy(struct df_index_state* index, const df_status_sink* res
 								df_log(df_cs("df_import_copy"), dd_string_cstr(scratch->result_text));
 								if (scratch->sidecar_cleanup_error[0] == '\0')
 								{
-									df_text_copy(dd_slice_of(scratch->sidecar_cleanup_error,
-									                         sizeof scratch->sidecar_cleanup_error),
-									             dd_string_cstr(scratch->result_text));
+									(void)df_format1(df_tt(DF_T_IMPORT_CLEANUP_FMT), sc->source,
+									                 dd_slice_of(scratch->sidecar_cleanup_error,
+									                             sizeof scratch->sidecar_cleanup_error));
 								}
 							}
 						}
@@ -2692,16 +2727,9 @@ df_sync_action df_calc_sync_action(bool local_exists, bool remote_exists, int64_
 		{
 			return DF_SYNC_COPY_LOCAL;
 		}
-		if (same_time && local_size != remote_size)
+		if (same_time && local_size != remote_size && (sync_local_remote || sync_remote_local))
 		{
-			if (sync_local_remote && !sync_remote_local)
-			{
-				return DF_SYNC_COPY_REMOTE;
-			}
-			if (sync_remote_local && !sync_local_remote)
-			{
-				return DF_SYNC_COPY_LOCAL;
-			}
+			return DF_SYNC_CONFLICT;
 		}
 	}
 	else if (local_exists)
@@ -2734,12 +2762,14 @@ void df_sync_analysis_result_init(df_sync_analysis_result* r)
 {
 	memset(r, 0, sizeof *r);
 	df_array_init(&r->groups, sizeof(df_sync_analysis_group));
+	df_array_init(&r->local_roots, sizeof(dd_string));
 	r->valid = true;
 	r->reason = DF_SYNC_INVALID_NONE;
 }
 
 void df_sync_analysis_result_free(df_sync_analysis_result* r)
 {
+	df_array_free(&r->local_roots);
 	for (size_t g = 0; g < r->groups.count; g++)
 	{
 		df_sync_analysis_group* grp = (df_sync_analysis_group*)df_array_at(&r->groups, g);
@@ -2762,7 +2792,7 @@ dd_string df_sync_invalid_message(const df_sync_analysis_result* analysis, dd_sl
 	switch (analysis->reason)
 	{
 	case DF_SYNC_INVALID_FOLDER_UNREADABLE:
-		return df_format1(df_tt(DF_T_IS_NOT_VALID_FOLDER_FMT), analysis->invalid_folder, out);
+		return df_format1(df_tt(DF_T_SCAN_INCOMPLETE_FMT), analysis->invalid_folder, out);
 	case DF_SYNC_INVALID_EMPTY_PATHS:
 	case DF_SYNC_INVALID_OVERLAPPING_PATHS:
 	case DF_SYNC_INVALID_AMBIGUOUS_LOCAL_ROOT: return df_text_copy(out, df_tt(DF_T_ERROR_INVALID_PATH));
@@ -2779,7 +2809,8 @@ uint32_t df_count_sync_actions(const df_sync_analysis_result* analysis)
 		const df_sync_analysis_group* grp = (const df_sync_analysis_group*)df_array_at(&analysis->groups, g);
 		for (size_t i = 0; i < grp->items.count; i++)
 		{
-			if (((const df_sync_analysis_item*)df_array_at(&grp->items, i))->action != DF_SYNC_NONE)
+			const df_sync_action action = ((const df_sync_analysis_item*)df_array_at(&grp->items, i))->action;
+			if (action != DF_SYNC_NONE && action != DF_SYNC_CONFLICT)
 			{
 				count += 1;
 			}
@@ -2803,58 +2834,6 @@ uint32_t df_count_sync_actions_of(const df_sync_analysis_result* analysis, df_sy
 		}
 	}
 	return count;
-}
-
-static bool file_crc32_checked(dd_string path, const df_cancel* cancel, uint32_t cancel_gen, uint32_t* out_crc)
-{
-	sys_file f = {0};
-	const sys_open_mode mode = {SYS_ACCESS_READ, SYS_OPEN_EXISTING, SYS_SHARE_READ, 0, true};
-	if (sys_file_open(path, mode, &f, NULL) != DD_OK)
-	{
-		return false;
-	}
-
-	const size_t capacity = 65536;
-	const dd_allocator* alloc = df_alloc();
-	uint8_t* buf = dd_alloc(alloc, capacity);
-	if (buf == NULL)
-	{
-		df_log(df_cs("file_crc32_checked"), dd_status_name(DD_NO_MEMORY));
-		sys_file_close(&f);
-		return false;
-	}
-	uint64_t offset = 0;
-	uint32_t crc = 0;
-	bool ok = true;
-
-	for (;;)
-	{
-		if (cancel != NULL && df_cancelled(cancel, cancel_gen))
-		{
-			ok = false;
-			break;
-		}
-		size_t got = 0;
-		if (sys_file_read_at(&f, offset, dd_slice_of(buf, capacity), &got, NULL) != DD_OK)
-		{
-			ok = false;
-			break;
-		}
-		if (got == 0)
-		{
-			break;
-		}
-		crc = txt_number_crc32c_update(crc, (dd_view_u8){buf, got});
-		offset += got;
-	}
-
-	sys_file_close(&f);
-	dd_free(alloc, buf, capacity);
-	if (ok)
-	{
-		*out_crc = crc;
-	}
-	return ok;
 }
 
 static bool collection_takes_subfolders_view(const df_index_roots* roots, dd_view_string without_subfolders,
@@ -2989,6 +2968,9 @@ static bool view_string_contains(dd_view_string list, dd_string path)
 	return false;
 }
 
+static bool sync_missing(dd_string root, dd_string path);
+static bool sync_missing_locally(const df_array* roots, dd_string relative, dd_string name);
+
 dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_path, bool sync_local_remote,
                            bool sync_remote_local, bool sync_delete_local, bool sync_delete_remote,
                            const df_cancel* cancel, uint32_t cancel_gen, dd_view_string without_subfolders,
@@ -3016,6 +2998,12 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 		}
 	}
 
+	if (sync_delete_remote && df_array_copy(&out->local_roots, &local_roots->folders) != DD_OK)
+	{
+		out->valid = false;
+		return DD_NO_MEMORY;
+	}
+	bool complete = true;
 	df_array rel_claims;
 	df_array_init(&rel_claims, sizeof(df_sync_rel_claim));
 	df_array excl_rel_roots;
@@ -3032,6 +3020,7 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 			if (relative_folder_of(root, excl, dd_slice_of(names_buf, DF_PATH_CAP), &rel))
 			{
 				df_sync_rel_claim* cl = (df_sync_rel_claim*)df_array_push(&excl_rel_roots);
+				complete = complete && cl != NULL;
 				if (cl != NULL)
 				{
 					cl->relative = df_intern(rel);
@@ -3048,6 +3037,7 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 	{
 		const dd_string f = *(const dd_string*)df_array_at(&local_roots->folders, i);
 		df_sync_folder_entry* e = (df_sync_folder_entry*)df_array_push(&local_stack);
+		complete = complete && e != NULL;
 		if (e != NULL)
 		{
 			e->path = f;
@@ -3059,7 +3049,7 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 	sys_dir_entry dir_entries[16];
 	const bool show_hidden = df_setting()->show_hidden;
 
-	while (local_stack.count > 0)
+	while (complete && local_stack.count > 0)
 	{
 		if (cancel != NULL && df_cancelled(cancel, cancel_gen))
 		{
@@ -3103,8 +3093,18 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 		{
 			size_t count = 0;
 			if (sys_dir_next(&it, (sys_dir_entries){dir_entries, 16}, dd_slice_of(names_buf, sizeof names_buf), &count,
-			                 NULL) != DD_OK ||
-			    count == 0)
+			                 NULL) != DD_OK)
+			{
+				sys_dir_close(&it);
+				df_array_free(&local_stack);
+				df_array_free(&excl_rel_roots);
+				df_array_free(&rel_claims);
+				out->valid = false;
+				out->reason = DF_SYNC_INVALID_FOLDER_UNREADABLE;
+				out->invalid_folder = df_intern(folder.path);
+				return DD_OK;
+			}
+			if (count == 0)
 			{
 				break;
 			}
@@ -3118,6 +3118,7 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 				if (e->info.kind == SYS_KIND_FILE)
 				{
 					df_sync_analysis_item* item = sync_find_or_add_item(out, folder.relative, e->name);
+					complete = complete && item != NULL;
 					if (item != NULL)
 					{
 						if (item->local_path.len > 0 && compare_path_key(item->local_root, folder.root) != 0)
@@ -3145,6 +3146,7 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 					if (leaves_out_subfolders)
 					{
 						df_sync_rel_claim* cl = (df_sync_rel_claim*)df_array_push(&excl_rel_roots);
+						complete = complete && cl != NULL;
 						if (cl != NULL)
 						{
 							cl->relative = rel;
@@ -3156,6 +3158,7 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 
 					const dd_string sub_path = path_combine_intern(folder.path, e->name);
 					df_sync_folder_entry* sub = (df_sync_folder_entry*)df_array_push(&local_stack);
+					complete = complete && sub != NULL && sub_path.len > 0 && rel.len > 0;
 					if (sub != NULL)
 					{
 						sub->path = sub_path;
@@ -3182,6 +3185,7 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 						if (!found_claim)
 						{
 							df_sync_rel_claim* cl = (df_sync_rel_claim*)df_array_push(&rel_claims);
+							complete = complete && cl != NULL;
 							if (cl != NULL)
 							{
 								cl->relative = rel;
@@ -3202,6 +3206,7 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 	df_array_init(&remote_stack, sizeof(df_sync_folder_entry));
 	{
 		df_sync_folder_entry* e = (df_sync_folder_entry*)df_array_push(&remote_stack);
+		complete = complete && e != NULL;
 		if (e != NULL)
 		{
 			e->path = df_intern(remote_path);
@@ -3210,7 +3215,7 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 		}
 	}
 
-	while (remote_stack.count > 0)
+	while (complete && remote_stack.count > 0)
 	{
 		if (cancel != NULL && df_cancelled(cancel, cancel_gen))
 		{
@@ -3305,8 +3310,18 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 			{
 				size_t count = 0;
 				if (sys_dir_next(&it, (sys_dir_entries){dir_entries, 16}, dd_slice_of(names_buf, sizeof names_buf),
-				                 &count, NULL) != DD_OK ||
-				    count == 0)
+				                 &count, NULL) != DD_OK)
+				{
+					sys_dir_close(&it);
+					df_array_free(&remote_stack);
+					df_array_free(&excl_rel_roots);
+					df_array_free(&rel_claims);
+					out->valid = false;
+					out->reason = DF_SYNC_INVALID_FOLDER_UNREADABLE;
+					out->invalid_folder = folder.path;
+					return DD_OK;
+				}
+				if (count == 0)
 				{
 					break;
 				}
@@ -3320,6 +3335,7 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 					if (e->info.kind == SYS_KIND_FILE)
 					{
 						df_sync_analysis_item* item = sync_find_or_add_item(out, folder.relative, e->name);
+						complete = complete && item != NULL;
 						if (item != NULL)
 						{
 							item->remote_path = path_combine_intern(folder.path, e->name);
@@ -3331,11 +3347,13 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 					else if (e->info.kind == SYS_KIND_DIRECTORY)
 					{
 						df_sync_folder_entry* sub = (df_sync_folder_entry*)df_array_push(&remote_stack);
+						complete = complete && sub != NULL;
 						if (sub != NULL)
 						{
 							sub->path = path_combine_intern(folder.path, e->name);
 							sub->root = folder.root;
 							sub->relative = relative_combine_str(folder.relative, e->name);
+							complete = complete && sub->path.len > 0 && sub->relative.len > 0;
 						}
 					}
 				}
@@ -3345,6 +3363,14 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 		}
 	}
 	df_array_free(&remote_stack);
+
+	if (!complete)
+	{
+		df_array_free(&excl_rel_roots);
+		df_array_free(&rel_claims);
+		out->valid = false;
+		return DD_NO_MEMORY;
+	}
 
 	for (size_t g = 0; g < out->groups.count; g++)
 	{
@@ -3400,26 +3426,45 @@ dd_status df_sync_analysis(const df_index_roots* local_roots, dd_string remote_p
 			{
 				item->remote_root = df_intern(remote_path);
 			}
-			if (item->local_path.len == 0 && item->local_root.len > 0)
+			if (!item->local_exists && item->local_root.len > 0)
 			{
 				const dd_string lf = path_combine_intern(item->local_root, grp->relative);
-				item->local_path = path_combine_intern(lf, item->name);
+				if (lf.len)
+				{
+					item->local_path = path_combine_intern(lf, item->name);
+				}
 			}
-			if (item->remote_path.len == 0)
+			if (!item->remote_exists)
 			{
 				const dd_string rf = path_combine_intern(item->remote_root, grp->relative);
-				item->remote_path = path_combine_intern(rf, item->name);
+				if (rf.len)
+				{
+					item->remote_path = path_combine_intern(rf, item->name);
+				}
+			}
+			if (!item->name.len || !item->remote_path.len || (item->local_root.len && !item->local_path.len))
+			{
+				out->valid = false;
+				df_array_free(&excl_rel_roots);
+				df_array_free(&rel_claims);
+				return DD_TOO_LARGE;
 			}
 
 			item->action = action;
 
 			if (action == DF_SYNC_DELETE_LOCAL)
 			{
-				item->has_delete_crc = file_crc32_checked(item->local_path, cancel, cancel_gen, &item->delete_crc);
+				item->has_delete_crc = sync_missing(item->remote_root, item->remote_path) &&
+				                       df_file_crc32_checked(item->local_path, cancel, cancel_gen, &item->delete_crc);
 			}
 			else if (action == DF_SYNC_DELETE_REMOTE)
 			{
-				item->has_delete_crc = file_crc32_checked(item->remote_path, cancel, cancel_gen, &item->delete_crc);
+				item->has_delete_crc = sync_missing_locally(&out->local_roots, grp->relative, item->name) &&
+				                       df_file_crc32_checked(item->remote_path, cancel, cancel_gen, &item->delete_crc);
+			}
+			if ((action == DF_SYNC_DELETE_LOCAL || action == DF_SYNC_DELETE_REMOTE) && !item->has_delete_crc)
+			{
+				item->action = DF_SYNC_CONFLICT;
 			}
 		}
 	}
@@ -3440,9 +3485,35 @@ void df_sync_run_result_free(df_sync_run_result* r)
 	df_array_free(&r->folders_changed);
 }
 
+static bool sync_missing(dd_string root, dd_string path)
+{
+	sys_file_info info;
+	return root.len > 0 && path.len > 0 && sys_path_info(root, &info, NULL) == DD_OK &&
+	       info.kind == SYS_KIND_DIRECTORY && sys_path_info(path, &info, NULL) == DD_NOT_FOUND;
+}
+
+static bool sync_missing_locally(const df_array* roots, dd_string relative, dd_string name)
+{
+	char folder_buf[DF_PATH_CAP], path_buf[DF_PATH_CAP];
+	for (size_t i = 0; i < roots->count; ++i)
+	{
+		const dd_string root = *(const dd_string*)df_array_at(roots, i);
+		const dd_string folder = path_combine(root, relative, dd_slice_of(folder_buf, sizeof folder_buf));
+		if (!folder.len || !sync_missing(root, path_combine(folder, name, dd_slice_of(path_buf, sizeof path_buf))))
+		{
+			return false;
+		}
+	}
+	return roots->count > 0;
+}
+
 dd_status df_sync_copy(const df_status_sink* status, const df_sync_analysis_result* analysis_result,
                        const df_cancel* cancel, uint32_t cancel_gen, df_sync_run_result* out)
 {
+	if (!analysis_result->valid)
+	{
+		return DD_INVALID_ARGUMENT;
+	}
 	df_hash changed_seen;
 	df_hash_init(&changed_seen);
 
@@ -3457,12 +3528,13 @@ dd_status df_sync_copy(const df_status_sink* status, const df_sync_analysis_resu
 			const df_sync_action action = f->action;
 
 			LD_CHECK(remote_path.len > 0);
-			LD_CHECK(local_path.len > 0 || action == DF_SYNC_NONE || action == DF_SYNC_DELETE_REMOTE);
+			LD_CHECK(local_path.len > 0 || action == DF_SYNC_NONE || action == DF_SYNC_CONFLICT ||
+			         action == DF_SYNC_DELETE_REMOTE);
 
 			const dd_string name = local_path.len == 0 ? sys_path_file_name(remote_path)
 			                                           : sys_path_file_name(local_path);
 
-			if (action == DF_SYNC_NONE)
+			if (action == DF_SYNC_NONE || action == DF_SYNC_CONFLICT)
 			{
 				status->end_item(status->ctx, name, DF_ITEM_IGNORE);
 				continue;
@@ -3476,9 +3548,11 @@ dd_status df_sync_copy(const df_status_sink* status, const df_sync_analysis_resu
 				continue;
 			}
 
-			const bool src_ok = (action == DF_SYNC_COPY_LOCAL)
+			const bool src_ok = action == DF_SYNC_COPY_LOCAL
 			                        ? df_unchanged_since_analysis(remote_path, f->remote_fi.modified, f->remote_fi.size)
-			                        : df_unchanged_since_analysis(local_path, f->local_fi.modified, f->local_fi.size);
+			                        : action != DF_SYNC_COPY_REMOTE ||
+			                              df_unchanged_since_analysis(local_path, f->local_fi.modified,
+			                                                          f->local_fi.size);
 
 			bool dst_ok = true;
 			if (action == DF_SYNC_COPY_LOCAL && f->local_exists)
@@ -3492,6 +3566,7 @@ dd_status df_sync_copy(const df_status_sink* status, const df_sync_analysis_resu
 
 			switch (action)
 			{
+			case DF_SYNC_CONFLICT:
 			case DF_SYNC_NONE: break;
 			case DF_SYNC_COPY_LOCAL:
 				if (!src_ok || !dst_ok)
@@ -3554,8 +3629,8 @@ dd_status df_sync_copy(const df_status_sink* status, const df_sync_analysis_resu
 			{
 				uint32_t cur_crc = 0;
 				const bool ok = df_unchanged_since_analysis(local_path, f->local_fi.modified, f->local_fi.size) &&
-				                f->has_delete_crc && file_crc32_checked(local_path, cancel, cancel_gen, &cur_crc) &&
-				                cur_crc == f->delete_crc;
+				                f->has_delete_crc && df_file_crc32_checked(local_path, cancel, cancel_gen, &cur_crc) &&
+				                cur_crc == f->delete_crc && sync_missing(f->remote_root, remote_path);
 				if (!ok)
 				{
 					const bool is_c = cancel != NULL && df_cancelled(cancel, cancel_gen);
@@ -3574,8 +3649,9 @@ dd_status df_sync_copy(const df_status_sink* status, const df_sync_analysis_resu
 			{
 				uint32_t cur_crc = 0;
 				const bool ok = df_unchanged_since_analysis(remote_path, f->remote_fi.modified, f->remote_fi.size) &&
-				                f->has_delete_crc && file_crc32_checked(remote_path, cancel, cancel_gen, &cur_crc) &&
-				                cur_crc == f->delete_crc;
+				                f->has_delete_crc && df_file_crc32_checked(remote_path, cancel, cancel_gen, &cur_crc) &&
+				                cur_crc == f->delete_crc &&
+				                sync_missing_locally(&analysis_result->local_roots, grp->relative, f->name);
 				if (!ok)
 				{
 					const bool is_c = cancel != NULL && df_cancelled(cancel, cancel_gen);
@@ -3808,6 +3884,10 @@ dd_status df_snapshot_convert_sources(const df_item_set* items, df_array* out_so
 			return DD_NO_MEMORY;
 		}
 		src->path = df_intern(df_item_path(item, dd_slice_of(path_buf, sizeof path_buf)));
+		if (src->path.len == 0)
+		{
+			return DD_INVALID_ARGUMENT;
+		}
 		const df_item_metadata* md = df_item_metadata_of(item);
 		src->dimensions = md != NULL ? df_item_metadata_dimensions(md) : (ld_size){0, 0};
 		src->xmp = df_item_xmp(item);
@@ -3823,38 +3903,91 @@ static int32_t cmp_convert_source(void* ctx, const void* a, const void* b)
 	return txt_icmp(ca->path, cb->path);
 }
 
+static dd_status convert_path_hash(dd_string path, bool resolve, uint64_t* hash)
+{
+	uint8_t canonical[DF_PATH_CAP];
+	if (resolve)
+	{
+		dd_string resolved;
+		const dd_status status = sys_path_canonical(path, dd_slice_of(canonical, sizeof canonical), &resolved, NULL);
+		if (status != DD_OK)
+		{
+			return status;
+		}
+		path = resolved;
+	}
+	uint8_t buf[DF_PATH_CAP * 2];
+	dd_arena scratch;
+	dd_arena_init(&scratch, dd_slice_of(buf, sizeof buf));
+	dd_string key;
+	const dd_status st = sys_path_key(path, &scratch, &key);
+	if (st == DD_OK)
+	{
+		*hash = path_hash_nocase(key);
+	}
+	return st;
+}
+
 dd_status df_plan_convert_outputs(dd_string write_folder, df_convert_source_view sources, dd_string new_extension,
                                   df_collision_policy policy, df_array* out_plans)
 {
 	df_array ordered;
 	df_array_init(&ordered, sizeof(df_convert_source));
-	(void)df_array_append(&ordered, (dd_view_u8){(const uint8_t*)sources.p, sources.len * sizeof(df_convert_source)});
-	(void)df_array_sort(&ordered, cmp_convert_source, NULL);
+	dd_status st = df_array_append(&ordered,
+	                               (dd_view_u8){(const uint8_t*)sources.p, sources.len * sizeof(df_convert_source)});
+	if (st == DD_OK)
+	{
+		st = df_array_sort(&ordered, cmp_convert_source, NULL);
+	}
 
 	df_hash planned_paths;
 	df_hash_init(&planned_paths);
 	df_hash source_paths;
 	df_hash_init(&source_paths);
 
-	for (size_t i = 0; i < ordered.count; i++)
+	for (size_t i = 0; st == DD_OK && i < ordered.count; i++)
 	{
-		unique_paths_add(&source_paths, ((const df_convert_source*)df_array_at(&ordered, i))->path);
+		const dd_string path = ((const df_convert_source*)df_array_at(&ordered, i))->path;
+		uint64_t key = 0;
+		st = convert_path_hash(path, false, &key);
+		if (st == DD_OK)
+		{
+			st = df_hash_put(&source_paths, key, 1);
+		}
+		if (st == DD_OK && policy == DF_COLLISION_REPLACE)
+		{
+			st = convert_path_hash(path, true, &key);
+			if (st == DD_NOT_FOUND)
+			{
+				st = DD_OK;
+			}
+			else if (st == DD_OK)
+			{
+				st = df_hash_put(&source_paths, key, 1);
+			}
+		}
 	}
 
-	char dst_buf[DF_PATH_CAP];
+	const dd_allocator* alloc = df_alloc();
+	char* dst_buf = NULL;
+	if (st == DD_OK && ordered.count != 0 && write_folder.len != 0)
+	{
+		dst_buf = dd_alloc(alloc, DF_PATH_CAP);
+		if (dst_buf == NULL)
+		{
+			st = DD_NO_MEMORY;
+		}
+	}
 	char stem_buf[DF_NAME_CAP];
-	char next_buf[DF_PATH_CAP];
-
-	for (size_t i = 0; i < ordered.count; i++)
+	const size_t start = out_plans->count;
+	for (size_t i = 0; st == DD_OK && i < ordered.count; i++)
 	{
 		const df_convert_source* src = (const df_convert_source*)df_array_at(&ordered, i);
 		df_convert_item_plan* plan = (df_convert_item_plan*)df_array_push(out_plans);
 		if (plan == NULL)
 		{
-			df_hash_free(&source_paths);
-			df_hash_free(&planned_paths);
-			df_array_free(&ordered);
-			return DD_NO_MEMORY;
+			st = DD_NO_MEMORY;
+			break;
 		}
 		memset(plan, 0, sizeof *plan);
 		plan->source = *src;
@@ -3865,64 +3998,64 @@ dd_status df_plan_convert_outputs(dd_string write_folder, df_convert_source_view
 		}
 
 		const dd_string base_name = path_stem(src->path);
-		dd_string destination = df_intern(
-			path_make_file(write_folder, base_name, new_extension, dd_slice_of(dst_buf, sizeof dst_buf)));
-
-		for (int32_t suffix = 2;
-		     unique_paths_contains(&planned_paths, destination) ||
-		     (unique_paths_contains(&source_paths, destination) && compare_path_key(destination, src->path) != 0);
-		     suffix++)
+		if (sys_path_info(src->path, &plan->source_fi, NULL) != DD_OK)
 		{
-			const int sn = snprintf(stem_buf, sizeof stem_buf, "%.*s (%d)", (int)base_name.len,
-			                        (const char*)base_name.p, suffix);
-			if (sn <= 0)
+			plan->source_fi = (sys_file_info){0};
+		}
+		dd_string stem = base_name;
+		for (int32_t suffix = 2;; ++suffix)
+		{
+			const dd_string destination = path_make_file(write_folder, stem, new_extension,
+			                                             dd_slice_of(dst_buf, DF_PATH_CAP));
+			if (destination.len == 0)
+			{
+				st = DD_LIMIT;
+				break;
+			}
+			uint64_t key = 0;
+			sys_file_info info = {0};
+			const bool exists = sys_path_info(destination, &info, NULL) == DD_OK;
+			st = convert_path_hash(destination, exists && policy == DF_COLLISION_REPLACE, &key);
+			if (st != DD_OK)
 			{
 				break;
 			}
-			destination = df_intern(path_make_file(write_folder, (dd_string){(const uint8_t*)stem_buf, (size_t)sn},
-			                                       new_extension, dd_slice_of(dst_buf, sizeof dst_buf)));
-		}
-
-		sys_file_info finfo;
-		plan->collides = (sys_path_info(destination, &finfo, NULL) == DD_OK);
-
-		if (plan->collides && policy == DF_COLLISION_AUTO_RENAME)
-		{
-			dd_string renamed = df_next_free_destination(destination, dd_slice_of(next_buf, sizeof next_buf));
-			for (int32_t suffix = 2;
-			     sys_path_info(renamed, &finfo, NULL) == DD_OK || unique_paths_contains(&planned_paths, renamed) ||
-			     (unique_paths_contains(&source_paths, renamed) && compare_path_key(renamed, src->path) != 0);
-			     suffix++)
+			/* Block and Skip may report the original as a conflict, but Replace must never target it. */
+			const bool original = df_hash_get(&source_paths, key, NULL);
+			if (!df_hash_get(&planned_paths, key, NULL) &&
+			    (!original || (policy != DF_COLLISION_REPLACE && compare_path_key(destination, src->path) == 0)))
 			{
-				const int sn = snprintf(stem_buf, sizeof stem_buf, "%.*s (%d)", (int)base_name.len,
-				                        (const char*)base_name.p, suffix);
-				if (sn <= 0)
+				if (!exists || policy != DF_COLLISION_AUTO_RENAME)
 				{
+					plan->collides = exists || plan->renamed_to_avoid_collision;
+					plan->skipped = exists && policy == DF_COLLISION_SKIP;
+					plan->destination_fi = info;
+					plan->destination = df_intern(destination);
+					st = plan->destination.len == 0 ? DD_NO_MEMORY : df_hash_put(&planned_paths, key, 1);
 					break;
 				}
-				renamed = path_make_file(write_folder, (dd_string){(const uint8_t*)stem_buf, (size_t)sn}, new_extension,
-				                         dd_slice_of(next_buf, sizeof next_buf));
+				plan->renamed_to_avoid_collision = true;
 			}
-			destination = df_intern(renamed);
-			plan->renamed_to_avoid_collision = true;
+			const int sn = snprintf(stem_buf, sizeof stem_buf, "%.*s (%d)", (int)base_name.len,
+			                        (const char*)base_name.p, suffix);
+			if (suffix >= 10000 || sn <= 0 || (size_t)sn >= sizeof stem_buf)
+			{
+				st = DD_LIMIT;
+				break;
+			}
+			stem = dd_string_cstr(stem_buf);
 		}
-		else if (plan->collides && policy == DF_COLLISION_SKIP)
-		{
-			plan->skipped = true;
-		}
-		else if (plan->collides)
-		{
-			plan->destination_fi = finfo;
-		}
-
-		plan->destination = destination;
-		unique_paths_add(&planned_paths, destination);
 	}
 
+	dd_free(alloc, dst_buf, DF_PATH_CAP);
 	df_hash_free(&source_paths);
 	df_hash_free(&planned_paths);
 	df_array_free(&ordered);
-	return DD_OK;
+	if (st != DD_OK)
+	{
+		out_plans->count = start;
+	}
+	return st;
 }
 
 dd_string df_next_free_destination(dd_string destination, dd_slice_u8 out)

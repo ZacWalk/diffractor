@@ -727,11 +727,22 @@ typedef struct df_file_update_result
 void df_file_update_result_init(df_file_update_result* r);
 void df_file_update_result_free(df_file_update_result* r);
 
+bool df_file_crc32_checked(dd_string path, const df_cancel* cancel, uint32_t cancel_gen, uint32_t* out_crc);
+
+typedef struct df_edit_source_revision
+{
+	sys_file_info attributes;
+	uint32_t crc;
+} df_edit_source_revision;
+
 typedef struct df_file_update_publish
 {
 	bool fail_if_exists;
 	bool require_unchanged_destination;
 	sys_file_info destination_attributes;
+	const df_edit_source_revision* source;
+	const df_cancel* cancel;
+	uint32_t cancel_gen;
 } df_file_update_publish;
 
 /* ---- Structure row helpers ----------------------------------------------------------------------------------- */
@@ -1044,6 +1055,9 @@ static inline bool df_metadata_edits_changes_presentation(const df_metadata_edit
 
 typedef struct df_archive_item
 {
+	uint64_t key;
+	uint8_t ui_state;
+	int64_t modified_seconds;
 	char filename[DF_PATH_CAP];
 	dd_string full_name;
 	uint64_t uncompressed_size;
@@ -1233,7 +1247,7 @@ df_file_update_result df_files_update_in_place(df_files* self, dd_string path, c
 df_file_update_result df_files_update_av(df_files* self, dd_string path_src, dd_string path_dst,
                                          const struct df_av_edits* edits, const df_metadata_edits* carried,
                                          bool create_original, dd_string src_xmp_name, dd_string dst_xmp_name,
-                                         const df_rescan_spec* rescan, const df_cancel* cancel, uint32_t cancel_gen);
+                                         const df_rescan_spec* rescan, const df_file_update_publish* publish);
 
 /* Appends df_archive_item records to out (initialized df_array of df_archive_item). */
 dd_status df_files_list_archive(dd_string zip_file_path, df_array* out);

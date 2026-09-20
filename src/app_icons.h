@@ -54,7 +54,7 @@ typedef enum df_icon
 	DF_ICON_WORLD = 0xE99B, // ic_fluent_globe_20_regular
 	DF_ICON_MAIL = 0xEBBC, // ic_fluent_mail_20_regular
 	DF_ICON_SHARE = 0xF023, // ic_fluent_share_20_regular
-	DF_ICON_NAVIGATION = 0xEB58, // ic_fluent_line_horizontal_3_20_regular
+	DF_ICON_NAVIGATION = 0xED28, // ic_fluent_panel_left_20_regular
 	DF_ICON_NEXT = 0xE141, // ic_fluent_arrow_right_20_regular
 	DF_ICON_NEXT_IMAGE = 0xEA5C, // ic_fluent_image_arrow_forward_20_regular
 	DF_ICON_NETWORK = 0xF005, // ic_fluent_server_20_regular

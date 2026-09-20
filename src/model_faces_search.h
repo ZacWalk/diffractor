@@ -13,6 +13,7 @@
 #ifndef DF_MODEL_FACES_SEARCH_H
 #define DF_MODEL_FACES_SEARCH_H
 
+#include "df_async.h"
 #include "df_base.h"
 #include "libdesktop/sys/sync.h"
 #include "model_faces.h"
@@ -243,6 +244,8 @@ typedef struct df_scan_progress
 	uint32_t faces;
 	bool running;
 	double rate;
+	uint64_t retry_at_ms;
+	bool schedule_failed;
 } df_scan_progress;
 
 static inline uint32_t df_scan_progress_left(const df_scan_progress* p)
@@ -361,9 +364,23 @@ void df_face_search_bind_legacy_signatures(df_face_search* fs);
 
 void df_face_search_turn_on(df_face_search* fs, bool photos, bool videos);
 void df_face_search_turn_off(df_face_search* fs);
-void df_face_search_delete_data(df_face_search* fs);
+/* Embed first in the caller's block. Stops the scan and returns the block to done on the UI thread, even if
+   the database queue refuses it. Check session before applying the result. */
+typedef struct df_face_deletion
+{
+	df_ui_parcel parcel;
+	df_ui_parcel_fn* done;
+	uint64_t session;
+	uint64_t book_generation;
+	bool forget;
+	bool forgotten;
+	bool deleted;
+} df_face_deletion;
+
+void df_face_search_delete_data(df_face_search* fs, df_face_deletion* request, df_ui_parcel_fn* done);
 void df_face_search_pause(df_face_search* fs, bool paused);
 void df_face_search_start_scan(df_face_search* fs);
+void df_face_search_retry_due(df_face_search* fs, uint64_t now_ms);
 void df_face_search_prioritize(df_face_search* fs, dd_string path);
 void df_face_search_queue_overview(df_face_search* fs);
 bool df_face_search_is_grouping(const df_face_search* fs);

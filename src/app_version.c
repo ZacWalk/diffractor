@@ -10,15 +10,9 @@
 #include "app_version.h"
 
 #include "app_text.h"
-#include "libdesktop/text/number.h"
-#include "libdesktop/text/strings.h"
+#include "libdesktop/text/json.h"
 
 #include <stdio.h>
-
-static bool is_dot(uint8_t c)
-{
-	return c == '.';
-}
 
 dd_string df_app_version_text(void)
 {
@@ -32,33 +26,41 @@ dd_string df_app_build_text(void)
 
 df_app_version df_app_version_parse(dd_string text)
 {
-	df_app_version result = {0, 0, 0};
-	dd_string parts[4] = {0};
+	const df_app_version invalid = {0};
+	int32_t parts[4] = {0};
 	size_t count = 0;
-
-	/* Split into at most 4 parts; if more exist, count is still > 0 and we only need the first 3. */
-	dd_slice_string slice = {parts, 4};
-	(void)txt_str_split(text, false, is_dot, slice, &count);
-
-	int32_t p0 = count > 0 ? txt_to_int(parts[0]) : 0;
-	int32_t p1 = count > 1 ? txt_to_int(parts[1]) : 0;
-	int32_t p2 = count > 2 ? txt_to_int(parts[2]) : 0;
-
-	/* The two-part form folds the major into the minor, 127.4 being 1.27.4; no release has a major of 100. */
-	if (p0 >= 100)
+	size_t pos = 0;
+	while (pos < text.len)
 	{
-		result.major = p0 / 100;
-		result.minor = p0 % 100;
-		result.patch = p1;
+		if (count == 4 || text.p[pos] == '.') return invalid;
+		int32_t value = 0;
+		while (pos < text.len && text.p[pos] != '.')
+		{
+			const int32_t digit = text.p[pos++] - '0';
+			if (digit < 0 || digit > 9 || value > (INT32_MAX - digit) / 10) return invalid;
+			value = value * 10 + digit;
+		}
+		parts[count++] = value;
+		if (pos < text.len && ++pos == text.len) return invalid;
 	}
-	else
+	if (parts[0] >= 100)
 	{
-		result.major = p0;
-		result.minor = p1;
-		result.patch = p2;
+		if (count != 2 && count != 3) return invalid;
+		return (df_app_version){parts[0] / 100, parts[0] % 100, parts[1]};
 	}
+	if (count < 3 || parts[1] > INT32_MAX - parts[0] * 100) return invalid;
+	return (df_app_version){parts[0], parts[1], parts[2]};
+}
 
-	return result;
+dd_string df_update_version(const txt_json* doc)
+{
+	const txt_json_node root = txt_json_root(doc);
+	if (txt_json_kind_of(doc, root) != TXT_JSON_OBJECT) return df_string_empty();
+	const txt_json_node node = txt_json_find(doc, root, df_cs("current_version"));
+	if (node == TXT_JSON_NONE || txt_json_kind_of(doc, node) != TXT_JSON_STRING) return df_string_empty();
+	const dd_string version = txt_json_string(doc, node);
+	if (version.len >= DF_SHORT_TEXT_CAP || df_app_version_parse(version).major == 0) return df_string_empty();
+	return version;
 }
 
 int32_t df_app_version_compare(df_app_version a, df_app_version b)

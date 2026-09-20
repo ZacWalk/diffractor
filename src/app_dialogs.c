@@ -36,6 +36,7 @@
 #include "libdesktop/sys/listing.h"
 #include "libdesktop/sys/path.h"
 #include "libdesktop/sys/time.h"
+#include "libdesktop/sys/atomic.h"
 #include "libdesktop/sys/transfer.h"
 #include "libdesktop/sys/volume.h"
 #include "libdesktop/text/compare.h"
@@ -80,76 +81,41 @@ dd_string df_update_installer_name(sys_machine_arch machine)
 
 typedef struct df_update_ctx
 {
-	df_view_state* s;
 	df_cancel cancel;
-	uint32_t gen;
+	/* Stops the installer's download where it waits: cleared as one starts, requested by the dialog's Cancel. */
+	sys_cancel download_stop;
 	bool active;
-	char found_version[DF_SHORT_TEXT_CAP];
-	bool check_failed;
-	char download_path[DF_PATH_CAP];
-	bool download_completed;
 } df_update_ctx;
 
 static df_update_ctx update_state;
 
 typedef struct df_update_check_result
 {
+	df_ui_parcel parcel;
 	uint32_t gen;
-	bool failed;
-	char version[40];
+	char version[DF_SHORT_TEXT_CAP];
 } df_update_check_result;
 
 typedef struct df_update_dl_result
 {
+	df_ui_parcel parcel;
 	uint32_t gen;
 	bool ok;
 	char path[DF_PATH_CAP];
 } df_update_dl_result;
 
-static dd_string extract_json_string_field(dd_string json_text, dd_string key_name, dd_slice_u8 out)
+static void update_check_release(void* block)
 {
-	txt_json_reader r;
-	txt_json_reader_init(&r, json_text);
-	txt_json_token tok;
-	bool want_value = false;
-	while (txt_json_read(&r, &tok, NULL) == DD_OK && tok.kind != TXT_JSON_TOKEN_END)
-	{
-		if (tok.kind == TXT_JSON_TOKEN_KEY)
-		{
-			uint8_t kbuf[128];
-			size_t klen = 0;
-			if (txt_json_token_text(&tok, dd_slice_of(kbuf, sizeof kbuf), &klen) == DD_OK)
-			{
-				want_value = dd_string_eq((dd_string){kbuf, klen}, key_name);
-			}
-			else
-			{
-				want_value = false;
-			}
-		}
-		else if (want_value)
-		{
-			if (tok.kind == TXT_JSON_TOKEN_STRING)
-			{
-				size_t vlen = 0;
-				if (txt_json_token_text(&tok, out, &vlen) == DD_OK && vlen < out.len)
-				{
-					out.p[vlen] = 0;
-					return (dd_string){out.p, vlen};
-				}
-			}
-			return df_cs("");
-		}
-	}
-	return df_cs("");
+	dd_free(df_alloc(), block, sizeof(df_update_check_result));
 }
 
-static void on_update_download_cancel(void* ctx, uint32_t button)
+static void on_update_cancel(void* ctx, uint32_t button)
 {
 	(void)ctx;
 	(void)button;
 	update_state.active = false;
 	(void)df_cancel_begin(&update_state.cancel);
+	sys_cancel_request(&update_state.download_stop);
 }
 
 static void update_dl_result_release(void* block)
@@ -162,23 +128,24 @@ static void install_downloaded_update(dd_view_u8 path)
 {
 	uint8_t folder_buf[DF_PATH_CAP];
 	dd_string module_folder = df_cs("");
-	if (sys_app_running_folder(dd_slice_of(folder_buf, sizeof folder_buf), &module_folder, NULL) == DD_OK)
+	dd_error err = {0};
+	dd_status st = sys_app_running_folder(dd_slice_of(folder_buf, sizeof folder_buf), &module_folder, &err);
+	if (st == DD_OK && module_folder.len != 0)
 	{
-		dd_error err = {0};
-		const dd_status st = df_platform_install(df_text_of(path), module_folder, df_cs("Zachariah Walker"), &err);
-		if (st != DD_OK)
-		{
-			char msg_buf[DF_MESSAGE_TEXT_CAP];
-			snprintf(msg_buf, sizeof msg_buf, "%.*s: %s", (int)df_tt(DF_T_UPDATE_FAILED).len,
-			         (const char*)df_tt(DF_T_UPDATE_FAILED).p, err.text);
-			(void)df_dialog_message(DF_ICON_ERROR, df_cs("Diffractor"), df_cs(msg_buf), NULL, NULL);
-		}
+		st = df_platform_install(df_text_of(path), module_folder, df_cs("Zachariah Walker"), &err);
+	}
+	if (st != DD_OK || module_folder.len == 0)
+	{
+		char msg_buf[DF_MESSAGE_TEXT_CAP];
+		snprintf(msg_buf, sizeof msg_buf, "%.*s: %s", (int)df_tt(DF_T_UPDATE_FAILED).len,
+		         (const char*)df_tt(DF_T_UPDATE_FAILED).p, err.text);
+		(void)df_dialog_message(DF_ICON_ERROR, df_cs("Diffractor"), df_cs(msg_buf), NULL, NULL);
 	}
 }
 
-static void update_download_done_ui(void* block)
+static void update_download_done_ui(df_ui_parcel* parcel)
 {
-	df_update_dl_result* res = (df_update_dl_result*)block;
+	df_update_dl_result* res = (df_update_dl_result*)parcel;
 
 	const bool stale = !update_state.active || df_cancelled(&update_state.cancel, res->gen);
 	const bool ok = res->ok;
@@ -192,7 +159,6 @@ static void update_download_done_ui(void* block)
 	}
 
 	update_state.active = false;
-	update_state.download_completed = true;
 	df_dialog_status_close();
 
 	if (!ok || path.len == 0)
@@ -206,23 +172,10 @@ static void update_download_done_ui(void* block)
 	update_dl_result_release(res);
 }
 
-static void update_download_worker(dd_view_u8 payload)
+static void update_download_worker(void* block)
 {
-	uint32_t gen = 0;
-	if (payload.len == sizeof gen)
-	{
-		memcpy(&gen, payload.p, sizeof gen);
-	}
-
-	df_update_dl_result* const res = (df_update_dl_result*)dd_alloc(df_alloc(), sizeof *res);
-	if (res == NULL)
-	{
-		return;
-	}
-	memset(res, 0, sizeof *res);
-	res->gen = gen;
-
-	if (!df_cancelled(&update_state.cancel, gen) && df_network_allowed())
+	df_update_dl_result* res = block;
+	if (!df_cancelled(&update_state.cancel, res->gen) && df_network_allowed())
 	{
 		const sys_environment_facts facts = sys_environment_facts_now();
 		const dd_string installer = df_update_installer_name((sys_machine_arch)facts.machine);
@@ -232,6 +185,7 @@ static void update_download_worker(dd_view_u8 payload)
 			.file_name = installer,
 			.expected_signer = df_cs("Zachariah Walker"),
 			.app = &app_info,
+			.cancel = &update_state.download_stop,
 		};
 
 		uint8_t arena_buf[4096];
@@ -244,8 +198,7 @@ static void update_download_worker(dd_view_u8 payload)
 		res->ok = (st == DD_OK && out_path.len > 0);
 	}
 
-	/* Refused, the result is released and the wait dialog stays up, as no result comes. */
-	(void)df_ui_post_owned(update_download_done_ui, res, update_dl_result_release);
+	df_ui_post_parcel(&res->parcel, update_download_done_ui);
 }
 
 static void on_update_offer_button(void* ctx, uint32_t button)
@@ -253,12 +206,19 @@ static void on_update_offer_button(void* ctx, uint32_t button)
 	(void)ctx;
 	if (button == DF_DIALOG_CUSTOM1)
 	{
+		df_update_dl_result* res = dd_alloc(df_alloc(), sizeof *res);
+		if (res == NULL || df_dialog_status_show(DF_ICON_IMPORT, df_tt(DF_T_UPDATE_PLEASE_WAIT), true, on_update_cancel,
+		                                         NULL) != DD_OK)
+		{
+			if (res != NULL) update_dl_result_release(res);
+			(void)df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_UPDATE_TITLE), df_tt(DF_T_UPDATE_FAILED), NULL, NULL);
+			return;
+		}
 		update_state.active = true;
-		update_state.download_completed = false;
-		update_state.gen = df_cancel_begin(&update_state.cancel);
-		(void)df_dialog_status_show(DF_ICON_IMPORT, df_tt(DF_T_UPDATE_PLEASE_WAIT), true, on_update_download_cancel,
-		                            NULL);
-		if (df_async_post(DF_QUEUE_WEB, update_download_worker, DF_PAYLOAD(update_state.gen)) != DD_OK)
+		memset(res, 0, sizeof *res);
+		res->gen = df_cancel_begin(&update_state.cancel);
+		sys_atomic_store_u32(&update_state.download_stop.requested, 0u);
+		if (df_async_post_owned(DF_QUEUE_WEB, update_download_worker, res, update_dl_result_release) != DD_OK)
 		{
 			update_state.active = false;
 			df_dialog_status_close();
@@ -277,22 +237,10 @@ static void on_update_offer_button(void* ctx, uint32_t button)
 	}
 }
 
-static void on_update_check_cancel(void* ctx, uint32_t button)
+static void update_check_done_ui(df_ui_parcel* parcel)
 {
-	(void)ctx;
-	(void)button;
-	update_state.active = false;
-	(void)df_cancel_begin(&update_state.cancel);
-}
-
-static void update_check_done_ui(dd_view_u8 payload)
-{
-	if (payload.len != sizeof(df_update_check_result))
-	{
-		return;
-	}
-	df_update_check_result res;
-	memcpy(&res, payload.p, sizeof res);
+	const df_update_check_result res = *(df_update_check_result*)parcel;
+	update_check_release(parcel);
 
 	if (!update_state.active || df_cancelled(&update_state.cancel, res.gen))
 	{
@@ -303,22 +251,18 @@ static void update_check_done_ui(dd_view_u8 payload)
 	df_dialog_status_close();
 
 	const dd_string title = df_tt(DF_T_UPDATE_TITLE);
-	if (res.failed)
+	if (res.version[0] == 0)
 	{
 		(void)df_dialog_message(DF_ICON_ERROR, title, df_tt(DF_T_UPDATE_CHECK_FAILED), NULL, NULL);
 		return;
 	}
 
 	const dd_string found = df_text_of(dd_view_of(res.version, sizeof res.version));
-	if (found.len > 0)
-	{
-		df_text_copy(dd_slice_of(df_setting()->available_version, sizeof df_setting()->available_version), found);
-		df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_LAYOUT | DF_VIEW_INVALID_APP_LAYOUT);
-	}
+	df_text_copy(dd_slice_of(df_setting()->available_version, sizeof df_setting()->available_version), found);
+	df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_LAYOUT | DF_VIEW_INVALID_APP_LAYOUT);
 
 	const df_app_version cur_ver = df_app_version_parse(df_app_version_text());
-	const df_app_version avail_ver = df_app_version_parse(
-		df_text_of(dd_view_of(df_setting()->available_version, sizeof df_setting()->available_version)));
+	const df_app_version avail_ver = df_app_version_parse(found);
 
 	if (df_app_version_compare(cur_ver, avail_ver) >= 0)
 	{
@@ -348,17 +292,10 @@ static void update_check_done_ui(dd_view_u8 payload)
 	(void)df_dialog_show(&spec, on_update_offer_button, NULL);
 }
 
-static void update_check_worker(dd_view_u8 payload)
+static void update_check_worker(void* block)
 {
-	df_update_check_result res;
-	memset(&res, 0, sizeof res);
-	if (payload.len == sizeof res.gen)
-	{
-		memcpy(&res.gen, payload.p, sizeof res.gen);
-	}
-	res.failed = true;
-
-	if (!df_cancelled(&update_state.cancel, res.gen) && df_network_allowed())
+	df_update_check_result* res = block;
+	if (!df_cancelled(&update_state.cancel, res->gen) && df_network_allowed())
 	{
 		web_host* host = NULL;
 		const web_host_config hcfg = {.name = df_cs("diffractor.com")};
@@ -372,6 +309,7 @@ static void update_check_worker(dd_view_u8 payload)
 			const web_request req = {
 				.verb = WEB_GET,
 				.path = df_cs("/ver"),
+				.max_response_bytes = 65536,
 				.query = {.p = qparams, .len = 3},
 			};
 			uint8_t scratch_buf[4096];
@@ -384,12 +322,12 @@ static void update_check_worker(dd_view_u8 payload)
 				if (resp->status == 200)
 				{
 					const dd_view_u8 body = web_response_body(resp);
-					const dd_string ver = extract_json_string_field((dd_string){body.p, body.len},
-					                                                df_cs("current_version"),
-					                                                dd_slice_of(res.version, sizeof res.version));
-					if (ver.len > 0)
+					dd_pack json_pack = {.alloc = df_alloc()};
+					const txt_json* doc = NULL;
+					if (txt_json_parse((dd_string){body.p, body.len}, &scratch, &json_pack, &doc, NULL) == DD_OK)
 					{
-						res.failed = false;
+						df_text_copy(dd_slice_of(res->version, sizeof res->version), df_update_version(doc));
+						if (json_pack.allocated) dd_block_free(&doc->block, df_alloc());
 					}
 				}
 				if (pack.allocated)
@@ -402,12 +340,12 @@ static void update_check_worker(dd_view_u8 payload)
 		}
 	}
 
-	(void)df_ui_post(update_check_done_ui, DF_PAYLOAD(res)); /* plain data: undelivered only with the window gone */
+	df_ui_post_parcel(&res->parcel, update_check_done_ui);
 }
 
 void df_show_update_dialog(df_view_state* s)
 {
-	if (df_package_updates())
+	if (df_package_updates() || update_state.active)
 	{
 		return;
 	}
@@ -417,18 +355,22 @@ void df_show_update_dialog(df_view_state* s)
 		df_view_state_pause(s);
 	}
 
-	update_state.s = s;
-	update_state.active = true;
-	update_state.gen = df_cancel_begin(&update_state.cancel);
-
-	(void)df_dialog_status_show(DF_ICON_LIGHTBULB, df_tt(DF_T_UPDATE_CHECKING), true, on_update_check_cancel, NULL);
-	if (df_async_post(DF_QUEUE_WEB, update_check_worker, DF_PAYLOAD(update_state.gen)) != DD_OK)
+	df_update_check_result* res = dd_alloc(df_alloc(), sizeof *res);
+	if (res == NULL ||
+	    df_dialog_status_show(DF_ICON_LIGHTBULB, df_tt(DF_T_UPDATE_CHECKING), true, on_update_cancel, NULL) != DD_OK)
 	{
-		df_update_check_result res;
-		memset(&res, 0, sizeof res);
-		res.gen = update_state.gen;
-		res.failed = true;
-		update_check_done_ui(DF_PAYLOAD(res));
+		if (res != NULL) update_check_release(res);
+		(void)df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_UPDATE_TITLE), df_tt(DF_T_UPDATE_CHECK_FAILED), NULL, NULL);
+		return;
+	}
+	update_state.active = true;
+	memset(res, 0, sizeof *res);
+	res->gen = df_cancel_begin(&update_state.cancel);
+	if (df_async_post_owned(DF_QUEUE_WEB, update_check_worker, res, update_check_release) != DD_OK)
+	{
+		update_state.active = false;
+		df_dialog_status_close();
+		(void)df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_UPDATE_TITLE), df_tt(DF_T_UPDATE_CHECK_FAILED), NULL, NULL);
 	}
 }
 
@@ -747,6 +689,7 @@ void df_show_keyboard_reference(void)
 			df_log(df_cs("keyboard shortcuts binding"), dd_status_name(bind_st));
 		}
 		ui_update_view(&kb_state.block.view);
+		(void)ui_focus(&kb_state.block.view, DF_KB_ID_CLOSE);
 	}
 }
 
@@ -1216,6 +1159,7 @@ void df_about_invoke(df_view_state* s)
 	{
 		df_dialog_track(&about_state.block.view, false);
 		ui_update_view(&about_state.block.view);
+		(void)ui_focus(&about_state.block.view, DF_ABOUT_ID_CLOSE);
 	}
 }
 
@@ -1552,7 +1496,7 @@ static const ui_def df_share_def[] = {
      .label = DF_T_BUTTON_CANCEL,
      .state = offsetof(df_share_dialog_block, cancel_btn),
      .flags = UI_CANCEL},
-	DF_DIALOG_CLOSE(df_share_dialog_block, close_btn, ID_SHARE_CLOSE, 0),
+	DF_DIALOG_CLOSE(df_share_dialog_block, close_btn, ID_SHARE_CLOSE, UI_NO_FOCUS),
 };
 
 typedef struct df_share_state
@@ -1954,6 +1898,7 @@ static void show_share_options_dialog(void)
 	{
 		df_dialog_track(&share_state.block.view, false);
 		ui_update_view(&share_state.block.view);
+		(void)ui_focus(&share_state.block.view, ID_SHARE_OK);
 	}
 }
 
@@ -2613,7 +2558,7 @@ static size_t dlg_step_row(size_t at, size_t count, int32_t delta)
 enum
 {
 	CM_MAX_ROWS = 12,
-	CM_MAX_THUMBS = 7
+	CHOOSER_MAX_THUMBS = 3
 };
 
 static const float CM_THUMB_DIPS = 56.0f;
@@ -2622,8 +2567,7 @@ static const float CM_THUMB_GAP_DIPS = 6.0f;
 enum
 {
 	CM_ID_ROOT = 1,
-	CM_ID_ICON,
-	CM_ID_TITLE,
+	CM_ID_TITLE = 3,
 	CM_ID_MESSAGE,
 	CM_ID_PREVIEWS,
 	CM_ID_EDIT,
@@ -2648,11 +2592,17 @@ typedef struct cm_row
 	uint8_t ui_state;
 } cm_row;
 
+typedef struct chooser_previews
+{
+	const df_image* thumbs[CHOOSER_MAX_THUMBS];
+	draw_texture_ref textures[CHOOSER_MAX_THUMBS];
+	size_t count;
+} chooser_previews;
+
 typedef struct cm_block
 {
 	ui_view view;
 	ui_box_state root;
-	ui_icon_state icon;
 	ui_label_state title_label;
 	char title_buf[DF_LINE_CAP];
 	ui_label_state message_label;
@@ -2689,10 +2639,7 @@ static struct
 	size_t row_count;
 	size_t selected;
 	uint32_t rows_gen;
-	const df_image* thumbs[CM_MAX_THUMBS]; /* retained while their textures are in the table */
-	draw_texture_ref textures[CM_MAX_THUMBS];
-	size_t thumb_count;
-	size_t total_count;
+	chooser_previews previews;
 	cm_block block;
 } cm;
 
@@ -2709,39 +2656,44 @@ static const ui_field cm_fields[] = {
 };
 
 static const ui_def cm_def[] = {
-	{.kind = UI_DOCK,
+	{.kind = UI_COLUMN,
      .id = CM_ID_ROOT,
-     .children = 2,
+     .children = 7,
      .pad = 16,
      .gap = 10,
      .flags = UI_CAPTION,
      .state = offsetof(cm_block, root)},
-	DF_DIALOG_CONTENT(8, 10),
-	{.kind = UI_ROW, .children = 2, .gap = 12, .align = UI_ALIGN_START},
-	{.kind = UI_ICON,
-     .id = CM_ID_ICON,
-     .icon = DF_ICON_COPY_TO_FOLDER,
-     .width = 28,
-     .height = 28,
-     .state = offsetof(cm_block, icon)},
-	{.kind = UI_COLUMN, .children = 2, .grow = 1, .gap = 4},
+	{.kind = UI_ROW, .children = 2},
 	{.kind = UI_LABEL,
      .id = CM_ID_TITLE,
+     .grow = 1,
      .style = UI_TEXT_HEADING,
      .state = offsetof(cm_block, title_label),
      .buffer = offsetof(cm_block, title_buf),
      .capacity = sizeof(((cm_block*)0)->title_buf)},
+	{.kind = UI_BUTTON,
+     .id = CM_ID_CLOSE,
+     .icon = DF_ICON_CLOSE,
+     .label = DF_T_BUTTON_CLOSE,
+     .width = 32,
+     .height = 32,
+     .style = UI_BUTTON_ICON,
+     .flags = UI_NO_FOCUS | UI_BUTTON_ICON_ONLY,
+     .state = offsetof(cm_block, close_btn)},
+	{.kind = UI_ROW, .children = 2, .gap = 12},
+	{.kind = UI_CANVAS, .id = CM_ID_PREVIEWS, .width = 180, .height = 68, .state = offsetof(cm_block, previews)},
 	{.kind = UI_LABEL,
      .id = CM_ID_MESSAGE,
+     .grow = 1,
      .flags = UI_WRAP,
      .state = offsetof(cm_block, message_label),
      .buffer = offsetof(cm_block, message_buf),
      .capacity = sizeof(((cm_block*)0)->message_buf)},
-	{.kind = UI_CANVAS, .id = CM_ID_PREVIEWS, .height = 64, .state = (uint32_t)offsetof(cm_block, previews)},
-	{.kind = UI_SEPARATOR, .state = offsetof(cm_block, sep)},
-	{.kind = UI_ROW, .children = 2, .gap = 8, .align = UI_ALIGN_CENTRE},
+	{.kind = UI_ROW, .children = 2, .gap = 8},
 	{.kind = UI_EDIT,
      .id = CM_ID_EDIT,
+     .style = UI_EDIT_SEARCH,
+     .label = DF_T_SEARCH_DESTINATIONS,
      .grow = 1,
      .flags = UI_FOCUSABLE,
      .state = offsetof(cm_block, edit),
@@ -2751,13 +2703,15 @@ static const ui_def cm_def[] = {
      .extra_capacity = sizeof(((cm_block*)0)->edit_undo)},
 	{.kind = UI_BUTTON,
      .id = CM_ID_BROWSE,
+     .style = UI_BUTTON_ICON,
+     .width = 32,
      .icon = DF_ICON_FOLDER,
      .label = DF_T_BROWSE_FOR_FOLDER,
      .flags = UI_FOCUSABLE | UI_TOOLTIP | UI_BUTTON_ICON_ONLY,
      .state = offsetof(cm_block, browse)},
 	{.kind = UI_LIST,
      .id = CM_ID_LIST,
-     .height = 280,
+     .height = 300,
      .grow = 1,
      .flags = UI_FOCUSABLE | UI_BORDER,
      .state = offsetof(cm_block, list)},
@@ -2767,25 +2721,27 @@ static const ui_def cm_def[] = {
      .state = offsetof(cm_block, status_label),
      .buffer = offsetof(cm_block, status_buf),
      .capacity = sizeof(((cm_block*)0)->status_buf)},
+	{.kind = UI_SEPARATOR, .state = offsetof(cm_block, sep)},
+	{.kind = UI_ROW, .children = 3, .gap = 8},
 	{.kind = UI_CHECK,
      .id = CM_ID_CHECK_OPEN,
+     .grow = 1,
      .label = DF_T_OPEN_DEST,
      .flags = UI_FOCUSABLE,
      .state = offsetof(cm_block, open_check)},
-	{.kind = UI_ROW, .children = 3, .gap = 8, .align = UI_JUSTIFY_END},
-	{.kind = UI_SPACER, .grow = 1},
 	{.kind = UI_BUTTON,
      .id = CM_ID_ACCEPT,
+     .min_width = 88,
      .flags = UI_FOCUSABLE | UI_PRIMARY,
      .state = offsetof(cm_block, accept_btn),
      .buffer = offsetof(cm_block, accept_buf),
      .capacity = sizeof(((cm_block*)0)->accept_buf)},
 	{.kind = UI_BUTTON,
      .id = CM_ID_CANCEL,
+     .min_width = 88,
      .label = DF_T_BUTTON_CANCEL,
      .flags = UI_FOCUSABLE | UI_CANCEL,
      .state = offsetof(cm_block, cancel_btn)},
-	DF_DIALOG_CLOSE(cm_block, close_btn, CM_ID_CLOSE, 0),
 };
 
 static void cm_show_status(dd_string text)
@@ -3044,8 +3000,37 @@ static void cm_browse(void)
 	}
 }
 
-/* The selection's thumbnails, as they show, and "+N" for the items with none shown. */
-static void cm_paint_previews(const ui_paint_event* p)
+static void chooser_load_previews(chooser_previews* previews, df_view_state* s, const df_item_set* items)
+{
+	const size_t count = df_item_set_count(items);
+	for (size_t i = 0; i < count && previews->count < CHOOSER_MAX_THUMBS && s->textures != NULL; ++i)
+	{
+		const df_image* img = df_item_thumbnail_surface(df_item_set_at(items, i));
+		if (img == NULL)
+		{
+			continue;
+		}
+		/* Publish as stored; orientation is applied when drawing. */
+		dd_image_view v = df_image_view(img);
+		v.orientation = DD_ORIENTATION_TOP_LEFT;
+		if (draw_textures_put(s->textures, v, &previews->textures[previews->count]) == DD_OK)
+		{
+			previews->thumbs[previews->count++] = df_image_retain(img);
+		}
+	}
+}
+
+static void chooser_clear_previews(chooser_previews* previews, df_view_state* s)
+{
+	for (size_t i = 0; i < previews->count; ++i)
+	{
+		draw_textures_remove(s->textures, previews->textures[i]);
+		df_image_release(previews->thumbs[i]);
+	}
+	*previews = (chooser_previews){0};
+}
+
+static void chooser_paint_previews(const ui_paint_event* p, const chooser_previews* previews)
 {
 	if (p == NULL || p->rec == NULL)
 	{
@@ -3058,16 +3043,15 @@ static void cm_paint_previews(const ui_paint_event* p)
 	const int32_t gap = (int32_t)lroundf(CM_THUMB_GAP_DIPS * s);
 	const int32_t top = p->pixels.top + (p->pixels.bottom - p->pixels.top - cell) / 2;
 	int32_t left = p->pixels.left;
-	size_t drawn = 0;
-	for (size_t i = 0; i < cm.thumb_count; ++i)
+	for (size_t i = 0; i < previews->count; ++i)
 	{
 		if (left + cell > p->pixels.right)
 		{
 			break;
 		}
 		const ld_rect box = {left, top, left + cell, top + cell};
-		const dd_image_view v = cm.thumbs[i] != NULL ? df_image_view(cm.thumbs[i]) : (dd_image_view){0};
-		if (cm.textures[i].generation != 0 && v.width > 0 && v.height > 0)
+		const dd_image_view v = df_image_view(previews->thumbs[i]);
+		if (previews->textures[i].generation != 0 && v.width > 0 && v.height > 0)
 		{
 			const dd_orientation o = df_setting()->show_rotated ? v.orientation : DD_ORIENTATION_TOP_LEFT;
 			const bool swaps = dd_orientation_swaps_axes(o);
@@ -3079,28 +3063,14 @@ static void cm_paint_previews(const ui_paint_event* p)
 			const ld_rect dst = {box.left + (cell - dw) / 2, box.top + (cell - dh) / 2, box.left + (cell - dw) / 2 + dw,
 			                     box.top + (cell - dh) / 2 + dh};
 			const draw_quad quad = df_oriented_quad(dst, o);
-			draw_list_image_quad(p->rec, cm.textures[i], &quad, (ld_rect){0, 0, 0, 0}, 1.0f, DRAW_SAMPLER_BILINEAR);
+			draw_list_image_quad(p->rec, previews->textures[i], &quad, (ld_rect){0, 0, 0, 0}, 1.0f,
+			                     DRAW_SAMPLER_BILINEAR);
 		}
 		else
 		{
 			draw_list_fill_rect(p->rec, box, ui_color_draw(theme.raised));
 		}
 		left += cell + gap;
-		drawn++;
-	}
-	if (cm.total_count > drawn)
-	{
-		char more[32];
-		snprintf(more, sizeof more, "+%zu", cm.total_count - drawn);
-		draw_font font = 0;
-		(void)draw_font_make(p->text, &(draw_font_desc){.family = df_cs("Segoe UI"), .size = 12.0f * s}, &font);
-		if (font != 0)
-		{
-			const float height = 22.0f;
-			const float x = (float)(left - p->pixels.left) / s;
-			const float y = ((float)(p->pixels.bottom - p->pixels.top) / s - height) * 0.5f;
-			df_draw_badge(p, NULL, font, 0, (ld_rectf){x, y, 44.0f, height}, df_cs(more), 0, 0, 0);
-		}
 	}
 }
 
@@ -3116,18 +3086,7 @@ static void cm_release(void)
 		cm.completer = NULL;
 	}
 	df_array_free(&cm.results);
-	for (size_t i = 0; i < cm.thumb_count; ++i)
-	{
-		if (cm.textures[i].generation != 0 && cm.s != NULL && cm.s->textures != NULL)
-		{
-			draw_textures_remove(cm.s->textures, cm.textures[i]);
-		}
-		cm.textures[i] = (draw_texture_ref){0};
-		df_image_release(cm.thumbs[i]);
-		cm.thumbs[i] = NULL;
-	}
-	cm.thumb_count = 0;
-	cm.total_count = 0;
+	chooser_clear_previews(&cm.previews, cm.s);
 	cm.row_count = 0;
 	cm.selected = 0;
 	cm.s = NULL;
@@ -3241,7 +3200,7 @@ static uint32_t cm_dialog_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 	case UI_EV_PAINT:
 		if (e->id == CM_ID_PREVIEWS)
 		{
-			cm_paint_previews(&e->in.paint);
+			chooser_paint_previews(&e->in.paint, &cm.previews);
 			return UI_DONE;
 		}
 		return UI_DEFAULT;
@@ -3269,7 +3228,7 @@ void df_copy_move_invoke(df_view_state* s, bool is_move)
 	{
 		return;
 	}
-	const dd_string title = df_tt(is_move ? DF_T_COMMAND_MOVE : DF_T_COMMAND_COPY);
+	const dd_string title = df_tt(is_move ? DF_T_CHOOSER_MOVE_TO : DF_T_CHOOSER_COPY_TO);
 	if (df_selection_transfer_pending())
 	{
 		df_frame_set_status(title, df_tt(DF_T_TRANSFER_BUSY));
@@ -3298,35 +3257,15 @@ void df_copy_move_invoke(df_view_state* s, bool is_move)
 	const df_item_set* items = df_view_state_selected_items(s);
 	const size_t count = df_item_set_count(items);
 	(void)df_text_copy(dd_slice_of(cm.block.title_buf, sizeof cm.block.title_buf), title);
-	(void)df_text_copy(dd_slice_of(cm.block.accept_buf, sizeof cm.block.accept_buf), title);
+	(void)df_text_copy(dd_slice_of(cm.block.accept_buf, sizeof cm.block.accept_buf),
+	                   df_tt(is_move ? DF_T_MENU_MOVE : DF_T_COMMAND_EDIT_COPY));
 	(void)df_format_plural_named(is_move ? DF_P_MOVE_FMT : DF_P_COPY_FMT, df_item_set_first_name(items), (int64_t)count,
 	                             df_item_set_file_size(items), 0,
 	                             dd_slice_of(cm.block.message_buf, sizeof cm.block.message_buf));
-	cm.block.icon.icon = is_move ? DF_ICON_MOVE_TO_FOLDER : DF_ICON_COPY_TO_FOLDER;
 	cm.block.open_check.value = df_setting()->show_results ? UI_CHECK_ON : UI_CHECK_OFF;
 
-	/* Each texture goes in as stored and is turned as it is drawn. */
-	cm.total_count = count;
-	cm.thumb_count = 0;
-	for (size_t i = 0; i < count && cm.thumb_count < CM_MAX_THUMBS && s->textures != NULL; ++i)
-	{
-		const df_image* img = df_item_thumbnail_surface(df_item_set_at(items, i));
-		if (img == NULL)
-		{
-			continue;
-		}
-		dd_image_view v = df_image_view(img);
-		v.orientation = DD_ORIENTATION_TOP_LEFT;
-		draw_texture_ref ref = {0};
-		if (draw_textures_put(s->textures, v, &ref) != DD_OK)
-		{
-			continue;
-		}
-		cm.thumbs[cm.thumb_count] = df_image_retain(img);
-		cm.textures[cm.thumb_count] = ref;
-		cm.thumb_count++;
-	}
-	if (cm.thumb_count == 0)
+	chooser_load_previews(&cm.previews, s, items);
+	if (cm.previews.count == 0)
 	{
 		cm.block.previews.control.flags |= UI_HIDDEN;
 	}
@@ -3347,7 +3286,7 @@ void df_copy_move_invoke(df_view_state* s, bool is_move)
 
 	const ui_dialog_desc desc = {
 		.title = title,
-		.size = {520.0f, 560.0f},
+		.size = {600.0f, 540.0f},
 		.flags = UI_DIALOG_MODAL | UI_DIALOG_DRAWN_CAPTION,
 	};
 	if (ui_dialog_show(w, &cm.block.view, cm_dialog_fn, NULL, &desc) != DD_OK)
@@ -3374,14 +3313,15 @@ enum
 enum
 {
 	OW_ID_ROOT = 1,
-	OW_ID_ICON,
+	OW_ID_PREVIEWS,
 	OW_ID_TITLE,
 	OW_ID_EDIT,
 	OW_ID_LIST,
 	OW_ID_STATUS,
 	OW_ID_ACCEPT,
 	OW_ID_CANCEL,
-	OW_ID_CLOSE
+	OW_ID_CLOSE,
+	OW_ID_MESSAGE
 };
 
 typedef struct ow_entry
@@ -3408,7 +3348,9 @@ typedef struct ow_block
 {
 	ui_view view;
 	ui_box_state root;
-	ui_icon_state icon;
+	ui_canvas_state previews;
+	ui_label_state message_label;
+	char message_buf[DF_MESSAGE_CAP];
 	ui_label_state title_label;
 	char title_buf[DF_LINE_CAP];
 	ui_edit_state edit;
@@ -3437,6 +3379,7 @@ static struct
 	size_t row_count;
 	size_t selected;
 	uint32_t rows_gen;
+	chooser_previews previews;
 	ow_block block;
 } ow;
 
@@ -3471,21 +3414,14 @@ static const ui_field ow_fields[] = {
 };
 
 static const ui_def ow_def[] = {
-	{.kind = UI_DOCK,
+	{.kind = UI_COLUMN,
      .id = OW_ID_ROOT,
-     .children = 2,
+     .children = 7,
      .pad = 16,
      .gap = 10,
      .flags = UI_CAPTION,
      .state = offsetof(ow_block, root)},
-	DF_DIALOG_CONTENT(6, 10),
-	{.kind = UI_ROW, .children = 2, .gap = 12},
-	{.kind = UI_ICON,
-     .id = OW_ID_ICON,
-     .icon = DF_ICON_NEXT,
-     .width = 28,
-     .height = 28,
-     .state = offsetof(ow_block, icon)},
+	{.kind = UI_ROW, .children = 2},
 	{.kind = UI_LABEL,
      .id = OW_ID_TITLE,
      .grow = 1,
@@ -3493,8 +3429,28 @@ static const ui_def ow_def[] = {
      .state = offsetof(ow_block, title_label),
      .buffer = offsetof(ow_block, title_buf),
      .capacity = sizeof(((ow_block*)0)->title_buf)},
+	{.kind = UI_BUTTON,
+     .id = OW_ID_CLOSE,
+     .icon = DF_ICON_CLOSE,
+     .label = DF_T_BUTTON_CLOSE,
+     .width = 32,
+     .height = 32,
+     .style = UI_BUTTON_ICON,
+     .flags = UI_NO_FOCUS | UI_BUTTON_ICON_ONLY,
+     .state = offsetof(ow_block, close_btn)},
+	{.kind = UI_ROW, .children = 2, .gap = 12},
+	{.kind = UI_CANVAS, .id = OW_ID_PREVIEWS, .width = 180, .height = 68, .state = offsetof(ow_block, previews)},
+	{.kind = UI_LABEL,
+     .id = OW_ID_MESSAGE,
+     .grow = 1,
+     .flags = UI_WRAP,
+     .state = offsetof(ow_block, message_label),
+     .buffer = offsetof(ow_block, message_buf),
+     .capacity = sizeof(((ow_block*)0)->message_buf)},
 	{.kind = UI_EDIT,
      .id = OW_ID_EDIT,
+     .style = UI_EDIT_SEARCH,
+     .label = DF_T_SEARCH_APPS_TOOLS,
      .flags = UI_FOCUSABLE,
      .state = offsetof(ow_block, edit),
      .buffer = offsetof(ow_block, edit_buf),
@@ -3503,7 +3459,7 @@ static const ui_def ow_def[] = {
      .extra_capacity = sizeof(((ow_block*)0)->edit_undo)},
 	{.kind = UI_LIST,
      .id = OW_ID_LIST,
-     .height = 280,
+     .height = 300,
      .grow = 1,
      .flags = UI_FOCUSABLE | UI_BORDER,
      .state = offsetof(ow_block, list)},
@@ -3518,15 +3474,16 @@ static const ui_def ow_def[] = {
 	{.kind = UI_SPACER, .grow = 1},
 	{.kind = UI_BUTTON,
      .id = OW_ID_ACCEPT,
-     .label = DF_T_BUTTON_OK,
+     .min_width = 88,
+     .label = DF_T_COMMAND_OPEN,
      .flags = UI_FOCUSABLE | UI_PRIMARY,
      .state = offsetof(ow_block, accept_btn)},
 	{.kind = UI_BUTTON,
      .id = OW_ID_CANCEL,
+     .min_width = 88,
      .label = DF_T_BUTTON_CANCEL,
      .flags = UI_FOCUSABLE | UI_CANCEL,
      .state = offsetof(ow_block, cancel_btn)},
-	DF_DIALOG_CLOSE(ow_block, close_btn, OW_ID_CLOSE, 0),
 };
 
 static void ow_show_status(dd_string text)
@@ -3807,6 +3764,14 @@ static uint32_t ow_dialog_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 	(void)reply;
 	switch (e->type)
 	{
+	case UI_EV_PAINT:
+		if (e->id == OW_ID_PREVIEWS)
+		{
+			chooser_paint_previews(&e->in.paint, &ow.previews);
+			return UI_DONE;
+		}
+		return UI_DEFAULT;
+
 	case UI_EV_CHANGE:
 		if (e->id == OW_ID_EDIT)
 		{
@@ -3886,6 +3851,7 @@ static uint32_t ow_dialog_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 		const bool run = ow.has_choice && s != NULL;
 		const ow_entry chosen = ow.chosen;
 		const dd_string ext = ow.ext;
+		chooser_clear_previews(&ow.previews, s);
 		ow.open = false;
 		ow.has_choice = false;
 		ow.s = NULL;
@@ -3909,7 +3875,7 @@ void df_open_with_invoke(df_view_state* s)
 	{
 		return;
 	}
-	const dd_string title = df_tt(DF_T_OPEN_WITH_APP_TOOL);
+	const dd_string title = df_tt(DF_T_COMMAND_OPEN_WITH);
 	df_view_state_pause(s);
 	if (!df_can_process_selection_or_explain(s, title, DF_PROCESS_LOCAL_FILE_OR_FOLDER))
 	{
@@ -3932,7 +3898,22 @@ void df_open_with_invoke(df_view_state* s)
 	ow.block.view.size = (uint32_t)sizeof ow.block;
 	ow.block.view.name = df_cs("open_with");
 	(void)df_text_copy(dd_slice_of(ow.block.title_buf, sizeof ow.block.title_buf), title);
-	ow.block.icon.icon = DF_ICON_NEXT;
+	const df_item_set* items = df_view_state_selected_items(s);
+	const size_t count = df_item_set_count(items);
+	const dd_slice_u8 message = dd_slice_of(ow.block.message_buf, sizeof ow.block.message_buf);
+	if (count == 1)
+	{
+		(void)df_text_copy(message, df_item_set_first_name(items));
+	}
+	else
+	{
+		(void)df_format_plural(DF_P_TITLE_ITEM_COUNT_FMT, (int64_t)count, 0, message);
+	}
+	chooser_load_previews(&ow.previews, s, items);
+	if (ow.previews.count == 0)
+	{
+		ow.block.previews.control.flags |= UI_HIDDEN;
+	}
 	ow.block.status_label.control.flags |= UI_HIDDEN;
 
 	ow.s = s;
@@ -3944,11 +3925,12 @@ void df_open_with_invoke(df_view_state* s)
 
 	const ui_dialog_desc desc = {
 		.title = title,
-		.size = {480.0f, 520.0f},
+		.size = {600.0f, 540.0f},
 		.flags = UI_DIALOG_MODAL | UI_DIALOG_DRAWN_CAPTION,
 	};
 	if (ui_dialog_show(w, &ow.block.view, ow_dialog_fn, NULL, &desc) != DD_OK)
 	{
+		chooser_clear_previews(&ow.previews, s);
 		ow.open = false;
 		ow.s = NULL;
 		ow.entry_count = 0;

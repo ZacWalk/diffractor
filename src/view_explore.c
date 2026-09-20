@@ -148,10 +148,9 @@ typedef struct df_explore_face_tile
 
 typedef struct df_explore_thumbnail
 {
-	dd_string path; /* interned */
+	df_preview_key key;
 	const df_image* surface;
-	dd_orientation orientation;
-	bool requested;
+	uint64_t request;
 	bool wanted;
 	draw_texture_ref texture;
 	const df_image* uploaded;
@@ -210,7 +209,7 @@ typedef struct df_view_explore_state
 	const df_explore_model* model;
 	const df_explore_model* arrived;
 	uint32_t model_generation;
-	bool building;
+	struct df_explore_model_job* building;
 	bool build_again;
 	bool stale;
 	bool model_due;
@@ -253,6 +252,7 @@ typedef struct df_view_explore_state
 	df_array cluster_vectors; /* df_explore_world_vec */
 	uint32_t cluster_generation;
 	int32_t cluster_level_asked;
+	int64_t cluster_retry_ms;
 	df_array cluster_areas;       /* df_explore_cluster_area_entry */
 	df_array cluster_areas_asked; /* uint32_t */
 
@@ -295,7 +295,12 @@ typedef struct df_view_explore_state
 	size_t calendar_pixels_size;
 	ld_size calendar_surface_extent;
 	draw_texture_ref calendar_texture;
+	ld_size calendar_extent;
+	float calendar_scale;
+	int32_t calendar_line_height;
+	uint32_t calendar_layouts;
 	bool calendar_invalid;
+	bool calendar_pixels_dirty;
 	uint32_t calendar_ground;
 
 	/* Person's years */
@@ -336,6 +341,9 @@ typedef struct df_view_explore_state
 	uint32_t marked_last_day;
 
 	/* Keyboard */
+	df_array links; /* df_explore_link */
+	bool navigating_links;
+	size_t link_index;
 	uint32_t keyboard_week;
 	bool keyboard_used;
 	df_explore_pane keyboard_pane;
@@ -345,7 +353,8 @@ typedef struct df_view_explore_state
 
 	/* Thumbnails */
 	df_array thumbnails; /* df_explore_thumbnail */
-	uint32_t thumb_generation;
+	dd_string tooltip_path;
+	size_t visible_thumbnails;
 
 	/* Cached bars */
 	df_view_bars bars_cache;
@@ -370,6 +379,7 @@ static void update_status(void);
 static void clear_marks(void);
 static void set_hover(df_explore_target target);
 static void open_target(df_explore_target target);
+static df_explore_pane pane_at(ld_point loc);
 static void layout_all(draw_text_cache* text_cache, dd_arena* scratch);
 static void invalidate_canvas(void);
 
@@ -664,6 +674,20 @@ static dd_string tail_label(const df_explore_model* model, dd_slice_u8 out)
 	return n > 0 ? dd_string_make(out.p, (size_t)n < out.len ? (size_t)n : out.len - 1) : df_string_empty();
 }
 
+static dd_string item_count_text(uint32_t total, uint32_t suggested, dd_slice_u8 out)
+{
+	const dd_string count = df_format_plural(DF_P_TITLE_ITEM_COUNT_FMT, total, 0, out);
+	if (suggested == 0)
+	{
+		return count;
+	}
+	uint8_t sbuf[128];
+	const dd_string extra = df_format_plural(DF_P_FACES_SUGGESTED_COUNT_FMT, suggested, 0,
+	                                         dd_slice_of(sbuf, sizeof sbuf));
+	(void)df_text_append(out, df_cs(" \xC2\xB7 "));
+	return df_text_append(out, extra);
+}
+
 static dd_string year_count_text(const df_explore_year* year, dd_slice_u8 out)
 {
 	uint8_t cbuf[64];
@@ -862,17 +886,15 @@ static void draw_text_in_rect(const ui_paint_event* p, draw_font font, draw_text
 		return;
 	}
 	const int32_t w = bounds.right - bounds.left;
-	const int32_t h = bounds.bottom - bounds.top;
+	const bool multiline = style == DRAW_TEXT_MULTILINE || style == DRAW_TEXT_MULTILINE_CENTRE;
+	const int32_t h = multiline ? 0 : bounds.bottom - bounds.top;
 	const draw_text_layout* layout = NULL;
 	if (draw_text_layout_build(p->text, p->scratch, font, style, text, w, h, &layout) != DD_OK || layout == NULL)
 	{
 		return;
 	}
-	const int32_t y = style == DRAW_TEXT_MULTILINE || style == DRAW_TEXT_MULTILINE_CENTRE
-	                      ? bounds.top
-	                      : bounds.top + i32_max(0, (h - layout->extent.height) / 2);
 	draw_list_clip_push(p->rec, bounds);
-	draw_list_text(p->rec, layout, (ld_point){bounds.left, y}, colour, (draw_highlight_view){NULL, 0});
+	draw_list_text(p->rec, layout, (ld_point){bounds.left, bounds.top}, colour, (draw_highlight_view){NULL, 0});
 	draw_list_clip_pop(p->rec);
 }
 
@@ -1496,7 +1518,7 @@ static void clear_thumbnails(void)
 		free_texture(&thumbs[i].texture);
 	}
 	df_array_clear(&state.thumbnails);
-	++state.thumb_generation;
+	state.tooltip_path = df_string_empty();
 }
 
 static void free_graphics_resources(void)
@@ -1567,6 +1589,7 @@ static void ensure_initialized(void)
 	df_array_init(&state.cluster_marks, sizeof(uint32_t));
 	df_array_init(&state.marked_days, sizeof(uint32_t));
 	df_array_init(&state.thumbnails, sizeof(df_explore_thumbnail));
+	df_array_init(&state.links, sizeof(df_explore_link));
 }
 
 static void invalidate_canvas(void)
@@ -1593,34 +1616,15 @@ static void stop_turn(void)
 
 typedef struct df_explore_model_job
 {
+	df_ui_parcel parcel;
 	df_view_state* view_state;
 	df_explore_request req;
 	const df_explore_model* model;
 	uint32_t generation;
 } df_explore_model_job;
 
-/* What a job that will not answer leaves the UI thread, as the job is gone: its generation, with the cluster an area
-   job named and the interned path a thumbnail job loaded. */
-typedef struct df_explore_lost_msg
-{
-	uint32_t generation;
-	uint32_t cluster;
-	dd_string path;
-} df_explore_lost_msg;
-
-static bool read_lost_msg(dd_view_u8 payload, df_explore_lost_msg* msg)
-{
-	if (payload.len != sizeof *msg)
-	{
-		return false;
-	}
-	memcpy(msg, payload.p, sizeof *msg);
-	return true;
-}
-
 static void explore_model_job_free(df_explore_model_job* job)
 {
-	df_explore_request_free(&job->req);
 	df_explore_model_release(job->model);
 	dd_free(df_alloc(), job, sizeof *job);
 }
@@ -1629,7 +1633,7 @@ static void explore_model_job_free(df_explore_model_job* job)
    again for. */
 static void finish_model_build(const df_explore_model* model, uint32_t generation)
 {
-	state.building = false;
+	state.building = NULL;
 	if (model == NULL)
 	{
 		state.model_due = true;
@@ -1660,9 +1664,15 @@ static void finish_model_build(const df_explore_model* model, uint32_t generatio
 	}
 }
 
-static void on_model_built_ui(void* block)
+static void on_model_built_ui(df_ui_parcel* parcel)
 {
-	df_explore_model_job* job = (df_explore_model_job*)block;
+	df_explore_model_job* job = (df_explore_model_job*)parcel;
+	/* A scope change invalidates the result, not the build that must release the queue. */
+	if (state.building != job)
+	{
+		explore_model_job_free(job);
+		return;
+	}
 	const df_explore_model* model = job->model;
 	const uint32_t generation = job->generation;
 	job->model = NULL;
@@ -1670,23 +1680,11 @@ static void on_model_built_ui(void* block)
 	finish_model_build(model, generation);
 }
 
-static void on_model_lost_ui(dd_view_u8 payload)
-{
-	df_explore_lost_msg msg;
-	if (read_lost_msg(payload, &msg) && state.building && msg.generation == state.model_generation)
-	{
-		finish_model_build(NULL, msg.generation);
-	}
-}
-
-/* A build that will not run on, or answer, tells the UI thread, or the build would stay under way for good. Any
-   thread. */
-static void explore_model_job_release(void* block)
+static void return_model_job(void* block)
 {
 	df_explore_model_job* job = (df_explore_model_job*)block;
-	const df_explore_lost_msg msg = {.generation = job->generation};
-	explore_model_job_free(job);
-	(void)df_ui_post(on_model_lost_ui, DF_PAYLOAD(msg));
+	df_explore_request_free(&job->req);
+	df_ui_post_parcel(&job->parcel, on_model_built_ui);
 }
 
 static void on_model_location_worker(void* block)
@@ -1696,8 +1694,7 @@ static void on_model_location_worker(void* block)
 	                                   ? job->view_state->item_index->locations
 	                                   : NULL;
 	job->model = df_build_explore_model(&job->req, locations);
-	df_explore_request_free(&job->req);
-	(void)df_ui_post_owned(on_model_built_ui, job, explore_model_job_release);
+	return_model_job(job);
 }
 
 static void on_model_query_worker(void* block)
@@ -1705,13 +1702,20 @@ static void on_model_query_worker(void* block)
 	df_explore_model_job* job = (df_explore_model_job*)block;
 	if (job->view_state != NULL && job->view_state->item_index != NULL)
 	{
-		(void)df_index_state_explore_samples(job->view_state->item_index, &job->req.samples);
+		const dd_status status = df_index_state_explore_samples(job->view_state->item_index, &job->req.samples);
+		if (status != DD_OK)
+		{
+			df_log(df_cs("Explore samples"), dd_status_name(status));
+			return_model_job(job);
+			return;
+		}
 		if (job->req.person.len > 0)
 		{
 			df_index_state_scope_explore_request(job->view_state->item_index, &job->req, NULL, 0);
 		}
 	}
-	(void)df_async_post_owned(DF_QUEUE_LOCATION, on_model_location_worker, job, explore_model_job_release);
+	/* A refused post returns the same job to the UI. */
+	(void)df_async_post_owned(DF_QUEUE_LOCATION, on_model_location_worker, job, return_model_job);
 }
 
 static void request_model(void)
@@ -1727,7 +1731,6 @@ static void request_model(void)
 		return;
 	}
 
-	state.building = true;
 	state.stale = false;
 	state.model_due = false;
 	state.model_requested_ms = now_ms();
@@ -1735,7 +1738,6 @@ static void request_model(void)
 	df_explore_model_job* job = (df_explore_model_job*)df_alloc()->alloc(df_alloc()->ctx, sizeof *job);
 	if (job == NULL)
 	{
-		state.building = false;
 		state.model_due = true;
 		return;
 	}
@@ -1748,21 +1750,16 @@ static void request_model(void)
 	job->req.start_year = df_setting()->sidebar.history_start_year;
 	job->req.person = state.person;
 	job->view_state = state.view_state;
-	const uint32_t generation = ++state.model_generation;
-	job->generation = generation;
-
-	/* A build that never starts is asked for again by the tick, as one lost on its way is. The release's message may
-	   already have ended it, and a build it began since is left alone. */
-	if (df_async_post_owned(DF_QUEUE_QUERY, on_model_query_worker, job, explore_model_job_release) != DD_OK &&
-	    state.model_generation == generation)
-	{
-		state.building = false;
-		state.model_due = true;
-	}
+	job->generation = ++state.model_generation;
+	state.building = job;
+	/* Refusal and success settle the same outstanding build. */
+	(void)df_async_post_owned(DF_QUEUE_QUERY, on_model_query_worker, job, return_model_job);
 }
 
 typedef struct df_explore_cluster_job
 {
+	df_ui_parcel parcel;
+	dd_status status;
 	const df_explore_model* model;
 	df_explore_clusters clusters;
 	uint32_t generation;
@@ -1776,12 +1773,24 @@ static void explore_cluster_job_free(df_explore_cluster_job* job)
 	dd_free(df_alloc(), job, sizeof *job);
 }
 
-static void on_clusters_ui(void* block)
+static void on_clusters_ui(df_ui_parcel* parcel)
 {
-	df_explore_cluster_job* job = (df_explore_cluster_job*)block;
+	df_explore_cluster_job* job = (df_explore_cluster_job*)parcel;
 
 	if (job->generation == state.cluster_generation && job->model == state.model)
 	{
+		if (job->status == DD_OK)
+		{
+			job->status = df_array_reserve(&state.cluster_vectors, job->clusters.clusters.count);
+		}
+		if (job->status != DD_OK)
+		{
+			df_log(df_cs("Explore clusters"), dd_status_name(job->status));
+			state.cluster_level_asked = -1;
+			state.cluster_retry_ms = now_ms() + 1000;
+			explore_cluster_job_free(job);
+			return;
+		}
 		df_explore_clusters_free(&state.clusters);
 		state.clusters = job->clusters;
 		df_explore_clusters_init(&job->clusters);
@@ -1812,40 +1821,31 @@ static void on_clusters_ui(void* block)
 	explore_cluster_job_free(job);
 }
 
-/* Clusters that never came are asked for again by the next layout or zoom. */
-static void on_clusters_lost_ui(dd_view_u8 payload)
-{
-	df_explore_lost_msg msg;
-	if (read_lost_msg(payload, &msg) && msg.generation == state.cluster_generation)
-	{
-		state.cluster_level_asked = -1;
-	}
-}
-
-static void explore_cluster_job_release(void* block)
+static void return_cluster_job(void* block)
 {
 	df_explore_cluster_job* job = (df_explore_cluster_job*)block;
-	const df_explore_lost_msg msg = {.generation = job->generation};
-	explore_cluster_job_free(job);
-	(void)df_ui_post(on_clusters_lost_ui, DF_PAYLOAD(msg));
+	df_ui_post_parcel(&job->parcel, on_clusters_ui);
 }
 
 static void on_clusters_worker(void* block)
 {
 	df_explore_cluster_job* job = (df_explore_cluster_job*)block;
-	(void)df_cluster_explore_model(job->model, job->level, &job->clusters);
-	(void)df_ui_post_owned(on_clusters_ui, job, explore_cluster_job_release);
+	job->status = df_cluster_explore_model(job->model, job->level, &job->clusters);
+	return_cluster_job(job);
 }
 
 typedef struct df_explore_area_job
 {
+	df_ui_parcel parcel;
 	df_view_state* view_state;
 	uint32_t cluster;
 	uint32_t generation;
 	df_map_location_area area;
 } df_explore_area_job;
 
-static void on_area_named_ui(void* block)
+static void forget_area_asked(uint32_t cluster);
+
+static void on_area_named_ui(df_ui_parcel* block)
 {
 	df_explore_area_job* job = (df_explore_area_job*)block;
 
@@ -1871,6 +1871,10 @@ static void on_area_named_ui(void* block)
 				e->cluster = job->cluster;
 				e->area = job->area;
 			}
+			else
+			{
+				forget_area_asked(job->cluster);
+			}
 		}
 		df_frame_invalidate_view(DF_VIEW_INVALID_TOOLTIP);
 	}
@@ -1892,21 +1896,20 @@ static void forget_area_asked(uint32_t cluster)
 }
 
 /* An area that was never named is asked for again by the next hover. */
-static void on_area_lost_ui(dd_view_u8 payload)
+static void on_area_lost_ui(df_ui_parcel* parcel)
 {
-	df_explore_lost_msg msg;
-	if (read_lost_msg(payload, &msg) && msg.generation == state.cluster_generation)
+	df_explore_area_job* job = (df_explore_area_job*)parcel;
+	if (job->generation == state.cluster_generation)
 	{
-		forget_area_asked(msg.cluster);
+		forget_area_asked(job->cluster);
 	}
+	dd_free(df_alloc(), job, sizeof *job);
 }
 
 static void explore_area_job_release(void* block)
 {
 	df_explore_area_job* job = (df_explore_area_job*)block;
-	const df_explore_lost_msg msg = {.generation = job->generation, .cluster = job->cluster};
-	dd_free(df_alloc(), job, sizeof *job);
-	(void)df_ui_post(on_area_lost_ui, DF_PAYLOAD(msg));
+	df_ui_post_parcel(&job->parcel, on_area_lost_ui);
 }
 
 static void on_area_name_worker(void* block)
@@ -1932,11 +1935,12 @@ static void on_area_name_worker(void* block)
 		job->area.country = selected.country;
 		job->area.population = selected.population;
 	}
-	(void)df_ui_post_owned(on_area_named_ui, job, explore_area_job_release);
+	df_ui_post_parcel(&job->parcel, on_area_named_ui);
 }
 
 typedef struct df_explore_faces_job
 {
+	df_ui_parcel parcel;
 	df_view_state* view_state;
 	const df_explore_model* model;
 	uint32_t generation;
@@ -1955,7 +1959,7 @@ static void explore_faces_job_free(df_explore_faces_job* job)
 	dd_free(df_alloc(), job, sizeof *job);
 }
 
-static void on_face_tiles_ui(void* block)
+static void on_face_tiles_ui(df_ui_parcel* block)
 {
 	df_explore_faces_job* job = (df_explore_faces_job*)block;
 
@@ -1976,22 +1980,21 @@ static void on_face_tiles_ui(void* block)
 }
 
 /* Tiles that were never cut are asked for again by the next refresh. */
-static void on_face_tiles_lost_ui(dd_view_u8 payload)
+static void on_face_tiles_lost_ui(df_ui_parcel* parcel)
 {
-	df_explore_lost_msg msg;
-	if (read_lost_msg(payload, &msg) && msg.generation == state.face_tile_generation)
+	df_explore_faces_job* job = (df_explore_faces_job*)parcel;
+	if (job->generation == state.face_tile_generation && job->model == state.model)
 	{
 		df_explore_model_release(state.face_tiles_of);
 		state.face_tiles_of = NULL;
 	}
+	explore_faces_job_free(job);
 }
 
 static void explore_faces_job_release(void* block)
 {
 	df_explore_faces_job* job = (df_explore_faces_job*)block;
-	const df_explore_lost_msg msg = {.generation = job->generation};
-	explore_faces_job_free(job);
-	(void)df_ui_post(on_face_tiles_lost_ui, DF_PAYLOAD(msg));
+	df_ui_post_parcel(&job->parcel, on_face_tiles_lost_ui);
 }
 
 static void on_face_tiles_worker(void* block)
@@ -2045,7 +2048,7 @@ static void on_face_tiles_worker(void* block)
 	{
 		df_files_free(&ff);
 	}
-	(void)df_ui_post_owned(on_face_tiles_ui, job, explore_faces_job_release);
+	df_ui_post_parcel(&job->parcel, on_face_tiles_ui);
 }
 
 static void request_face_tiles(void)
@@ -2054,6 +2057,14 @@ static void request_face_tiles(void)
 	state.face_tiles_of = df_explore_model_retain(state.model);
 	if (state.model == NULL || state.model->faces.count == 0)
 	{
+		return;
+	}
+	const dd_status status = df_array_reserve(&state.face_tiles, state.model->faces.count);
+	if (status != DD_OK)
+	{
+		df_log(df_cs("Explore face tiles"), dd_status_name(status));
+		df_explore_model_release(state.face_tiles_of);
+		state.face_tiles_of = NULL;
 		return;
 	}
 	for (size_t i = 0; i < state.model->faces.count; ++i)
@@ -2073,35 +2084,25 @@ static void request_face_tiles(void)
 	job->generation = state.face_tile_generation;
 	df_array_init(&job->surfaces, sizeof(const df_image*));
 
-	if (df_async_post_owned(DF_QUEUE_THUMBNAIL_DECODE, on_face_tiles_worker, job, explore_faces_job_release) != DD_OK)
+	const dd_status reserved = df_array_reserve(&job->surfaces, state.model->faces.count);
+	if (reserved != DD_OK)
 	{
-		/* Not asked after all: the next refresh asks again. */
-		df_explore_model_release(state.face_tiles_of);
-		state.face_tiles_of = NULL;
+		df_log(df_cs("Explore face surfaces"), dd_status_name(reserved));
+		on_face_tiles_lost_ui(&job->parcel);
+		return;
 	}
+	(void)df_async_post_owned(DF_QUEUE_THUMBNAIL_DECODE, on_face_tiles_worker, job, explore_faces_job_release);
 }
 
-typedef struct df_explore_thumb_job
-{
-	df_view_state* view_state;
-	dd_string path; /* interned */
-	uint32_t generation;
-	const df_image* surface;
-	dd_orientation orientation;
-} df_explore_thumb_job;
-
-static void explore_thumb_job_free(df_explore_thumb_job* job)
-{
-	df_image_release(job->surface);
-	dd_free(df_alloc(), job, sizeof *job);
-}
+/* Kept across resets so a late reply cannot match a new entry for the same path. */
+static uint64_t thumb_request;
 
 static df_explore_thumbnail* find_thumbnail(dd_string path)
 {
 	df_explore_thumbnail* thumbs = (df_explore_thumbnail*)state.thumbnails.p;
 	for (size_t i = 0; i < state.thumbnails.count; ++i)
 	{
-		if (df_text_ieq(thumbs[i].path, path))
+		if (dd_string_eq(thumbs[i].key.path, path))
 		{
 			return &thumbs[i];
 		}
@@ -2109,82 +2110,35 @@ static df_explore_thumbnail* find_thumbnail(dd_string path)
 	return NULL;
 }
 
-static void on_thumb_ui(void* block)
+static void on_thumb_ui(uint64_t request, df_preview_key key, const df_image* image)
 {
-	df_explore_thumb_job* job = (df_explore_thumb_job*)block;
-
-	if (job->generation == state.thumb_generation && job->surface != NULL)
-	{
-		df_explore_thumbnail* t = find_thumbnail(job->path);
-		if (t != NULL)
-		{
-			df_image_release(t->surface);
-			t->surface = job->surface;
-			t->orientation = job->orientation;
-			job->surface = NULL;
-			invalidate_canvas();
-		}
-	}
-
-	explore_thumb_job_free(job);
-}
-
-/* A thumbnail that was never loaded is asked for again by the next layout or scroll. */
-static void on_thumb_lost_ui(dd_view_u8 payload)
-{
-	df_explore_lost_msg msg;
-	if (read_lost_msg(payload, &msg) && msg.generation == state.thumb_generation)
-	{
-		df_explore_thumbnail* t = find_thumbnail(msg.path);
-		if (t != NULL && t->surface == NULL)
-		{
-			t->requested = false;
-		}
-	}
-}
-
-static void explore_thumb_job_release(void* block)
-{
-	df_explore_thumb_job* job = (df_explore_thumb_job*)block;
-	const df_explore_lost_msg msg = {.generation = job->generation, .path = job->path};
-	explore_thumb_job_free(job);
-	(void)df_ui_post(on_thumb_lost_ui, DF_PAYLOAD(msg));
-}
-
-static void on_thumb_worker(void* block)
-{
-	df_explore_thumb_job* job = (df_explore_thumb_job*)block;
-
-	if (job->view_state != NULL && job->view_state->item_index != NULL)
-	{
-		df_index_file file;
-		if (df_index_state_find_item(job->view_state->item_index, job->path, &file) && file.ft != NULL)
-		{
-			df_files ff;
-			if (df_files_init(&ff) == DD_OK)
-			{
-				df_file_scan_result sr = df_files_scan_file(&ff, job->path, true, file.ft, df_string_empty(),
-				                                            df_setting()->thumbnail_max_dimension, LF_SCAN_INTENT_INDEX,
-				                                            false);
-				if (sr.thumbnail_surface != NULL)
-				{
-					job->surface = df_image_retain(sr.thumbnail_surface);
-					job->orientation = sr.orientation;
-				}
-				df_file_scan_result_free(&sr);
-				df_files_free(&ff);
-			}
-		}
-	}
-
-	(void)df_ui_post_owned(on_thumb_ui, job, explore_thumb_job_release);
-}
-
-static void request_thumbnail(dd_string path)
-{
-	if (path.len == 0)
+	df_explore_thumbnail* t = find_thumbnail(key.path);
+	if (t == NULL || t->request != request || state.view_state == NULL)
 	{
 		return;
+	}
+	t->request = 0;
+	if (image != NULL && df_preview_key_eq(key, df_index_preview_key(state.view_state->item_index, key.path)))
+	{
+		t->surface = df_image_retain(image);
+		if (dd_string_eq(state.tooltip_path, key.path))
+		{
+			ui_tooltip_refresh(&state.block.view, EXPLORE_CANVAS_ID);
+		}
+		invalidate_canvas();
+	}
+}
+
+static df_explore_thumbnail* request_thumbnail(dd_string path)
+{
+	if (path.len == 0 || state.view_state == NULL)
+	{
+		return NULL;
+	}
+	const df_preview_key key = df_index_preview_key(state.view_state->item_index, path);
+	if (key.path.len == 0)
+	{
+		return NULL;
 	}
 	df_explore_thumbnail* t = find_thumbnail(path);
 	if (t == NULL)
@@ -2192,34 +2146,27 @@ static void request_thumbnail(dd_string path)
 		t = (df_explore_thumbnail*)df_array_push(&state.thumbnails);
 		if (t == NULL)
 		{
-			return;
+			return NULL;
 		}
-		t->path = path;
 	}
+	else if (!df_preview_key_eq(t->key, key))
+	{
+		df_image_release(t->surface);
+		free_texture(&t->texture);
+		*t = (df_explore_thumbnail){0};
+	}
+	t->key = key;
 	t->wanted = true;
-	if (t->surface != NULL || t->requested)
+	if (t->surface == NULL && t->request == 0)
 	{
-		return;
+		if (++thumb_request == 0)
+		{
+			++thumb_request;
+		}
+		t->request = thumb_request;
+		df_index_request_preview(key, thumb_request, on_thumb_ui);
 	}
-	t->requested = true;
-
-	df_explore_thumb_job* job = (df_explore_thumb_job*)df_alloc()->alloc(df_alloc()->ctx, sizeof *job);
-	if (job == NULL)
-	{
-		t->requested = false;
-		return;
-	}
-	job->view_state = state.view_state;
-	job->path = path;
-	job->generation = state.thumb_generation;
-	job->surface = NULL;
-	job->orientation = DD_ORIENTATION_TOP_LEFT;
-
-	if (df_async_post_owned(DF_QUEUE_THUMBNAIL_DECODE, on_thumb_worker, job, explore_thumb_job_release) != DD_OK)
-	{
-		/* Not asked after all: the next layout or scroll asks again. */
-		t->requested = false;
-	}
+	return t;
 }
 
 /* ---- Globe --------------------------------------------------------------------------------------------------- */
@@ -2384,7 +2331,7 @@ static void show_marked_places(void)
 
 static void request_clusters(void)
 {
-	if (state.model == NULL)
+	if (state.model == NULL || state.person.len != 0 || now_ms() < state.cluster_retry_ms)
 	{
 		return;
 	}
@@ -2395,23 +2342,23 @@ static void request_clusters(void)
 		return;
 	}
 	state.cluster_level_asked = level;
+	state.cluster_retry_ms = 0;
 
 	df_explore_cluster_job* job = (df_explore_cluster_job*)df_alloc()->alloc(df_alloc()->ctx, sizeof *job);
 	if (job == NULL)
 	{
 		state.cluster_level_asked = -1;
+		state.cluster_retry_ms = now_ms() + 1000;
 		return;
 	}
+	job->status = DD_CANCELLED;
 	job->model = df_explore_model_retain(state.model);
 	df_explore_clusters_init(&job->clusters);
 	job->generation = ++state.cluster_generation;
 	job->level = level;
 
-	if (df_async_post_owned(DF_QUEUE_QUERY, on_clusters_worker, job, explore_cluster_job_release) != DD_OK)
-	{
-		/* Not asked after all: the next call asks again. */
-		state.cluster_level_asked = -1;
-	}
+	/* Refusal returns the cancelled job for a delayed retry. */
+	(void)df_async_post_owned(DF_QUEUE_QUERY, on_clusters_worker, job, return_cluster_job);
 }
 
 static void zoom_globe(double factor, bool has_about, ld_point about)
@@ -2505,12 +2452,7 @@ static void resolve_cluster(uint32_t cluster)
 	job->generation = state.cluster_generation;
 	job->area = cluster_area(cluster);
 
-	/* Not asked after all: the next hover asks again. The release's message may have forgotten it already, so it is
-	   forgotten by value. */
-	if (df_async_post_owned(DF_QUEUE_LOCATION, on_area_name_worker, job, explore_area_job_release) != DD_OK)
-	{
-		forget_area_asked(cluster);
-	}
+	(void)df_async_post_owned(DF_QUEUE_LOCATION, on_area_name_worker, job, explore_area_job_release);
 }
 
 typedef struct df_explore_tile_ctx
@@ -2867,12 +2809,13 @@ static void prepare_thumbnails(void)
 		}
 	}
 
+	state.visible_thumbnails = wanted_count;
 	if (state.thumbnails.count > wanted_count + EXPLORE_MAX_SPARE_THUMBNAILS)
 	{
 		thumbs = (df_explore_thumbnail*)state.thumbnails.p;
 		for (size_t i = state.thumbnails.count; i-- > 0;)
 		{
-			if (!thumbs[i].wanted)
+			if (!thumbs[i].wanted && !dd_string_eq(thumbs[i].key.path, state.tooltip_path))
 			{
 				df_image_release(thumbs[i].surface);
 				free_texture(&thumbs[i].texture);
@@ -2891,6 +2834,7 @@ static void adopt_arrived_model(void)
 	df_explore_model_release(state.model);
 	state.model = state.arrived;
 	state.arrived = NULL;
+	state.navigating_links = false;
 	state.hover = (df_explore_target){DF_EXPLORE_TARGET_NONE, 0, 0};
 	state.pressed = (df_explore_target){DF_EXPLORE_TARGET_NONE, 0, 0};
 	state.choosing_weeks = false;
@@ -2978,6 +2922,12 @@ static void layout_timeline(draw_text_cache* tc)
 
 	if (state.model != NULL)
 	{
+		if (state.has_show_day && df_explore_model_has_tail(state.model) &&
+		    df_explore_date(state.show_day).year <= state.model->tail_last_year && !state.tail_unfolded)
+		{
+			state.tail_unfolded = true;
+			state.calendar_invalid = true;
+		}
 		df_layout_explore_timeline(state.model, &metrics, state.tail_unfolded, &state.layout);
 	}
 	else
@@ -3142,7 +3092,6 @@ static void layout_timeline(draw_text_cache* tc)
 	if (state.has_show_day && state.model != NULL)
 	{
 		const uint32_t day = state.show_day;
-		state.has_show_day = false;
 		const df_explore_timeline_span* wspans = (const df_explore_timeline_span*)state.layout.weeks.p;
 		const df_explore_week* weeks = (const df_explore_week*)state.model->weeks.p;
 		for (uint32_t i = 0; i < (uint32_t)state.layout.weeks.count; ++i)
@@ -3150,6 +3099,7 @@ static void layout_timeline(draw_text_cache* tc)
 			const df_explore_week* wk = &weeks[wspans[i].index];
 			if (day >= wk->first_day && day <= wk->last_day)
 			{
+				state.has_show_day = false;
 				state.keyboard_week = i;
 				state.keyboard_used = true;
 				state.keyboard_pane = DF_EXPLORE_PANE_TIMELINE;
@@ -3157,6 +3107,10 @@ static void layout_timeline(draw_text_cache* tc)
 				clamp_scroll();
 				break;
 			}
+		}
+		if (state.building == NULL && !state.model_due)
+		{
+			state.has_show_day = false;
 		}
 	}
 
@@ -3206,9 +3160,20 @@ ld_rect df_explore_calendar_column_bounds(int32_t column)
 
 static void layout_calendar(draw_text_cache* tc)
 {
+	if (!state.calendar_invalid && state.calendar_extent.width == state.extent.width &&
+	    state.calendar_extent.height == state.extent.height && state.calendar_scale == state.scale &&
+	    state.calendar_line_height == state.line_height)
+	{
+		return;
+	}
+	state.calendar_extent = state.extent;
+	state.calendar_scale = state.scale;
+	state.calendar_line_height = state.line_height;
+	++state.calendar_layouts;
+	state.calendar_invalid = false;
+	state.calendar_pixels_dirty = true;
 	memset(&state.calendar, 0, sizeof state.calendar);
 	df_array_clear(&state.mark_labels);
-	state.calendar_invalid = true;
 
 	const double scale = (double)state.scale;
 	const ld_rect area = rect_inflate(state.globe_bounds, -state.pad, -state.pad);
@@ -3221,7 +3186,13 @@ static void layout_calendar(draw_text_cache* tc)
 	state.calendar.last_year = state.model->last_year;
 	state.calendar.first_year = state.tail_unfolded ? state.model->first_year
 	                                                : df_explore_model_busy_first_year(state.model);
-	(void)df_explore_columns(state.model, state.calendar.first_year, &state.columns);
+	const dd_status status = df_explore_columns(state.model, state.calendar.first_year, &state.columns);
+	if (status != DD_OK)
+	{
+		df_log(df_cs("Explore calendar"), dd_status_name(status));
+		state.calendar_invalid = true;
+		return;
+	}
 
 	state.calendar_busiest = 1;
 	for (uint32_t day = df_explore_day(state.calendar.first_year, 1, 1); day <= state.model->today; ++day)
@@ -3605,8 +3576,14 @@ static void layout_all(draw_text_cache* tc, dd_arena* scratch)
 	{
 		df_array_clear(&state.person_pane.faces);
 		df_array_clear(&state.person_pane.companions);
-		layout_calendar(tc);
-		request_clusters();
+		if (state.lens == DF_EXPLORE_LENS_CALENDAR)
+		{
+			layout_calendar(tc);
+		}
+		else
+		{
+			request_clusters();
+		}
 	}
 	else
 	{
@@ -3619,22 +3596,26 @@ static void layout_all(draw_text_cache* tc, dd_arena* scratch)
 
 /* ---- Rendering helpers --------------------------------------------------------------------------------------- */
 
-static void render_thumbnail(const ui_paint_event* p, dd_string path, ld_rect bounds, int32_t radius)
+static bool ensure_thumbnail_texture(df_explore_thumbnail* t)
 {
-	ensure_theme();
-	const draw_color placeholder = color_alpha(state.theme.text, 0.08f);
-	df_explore_thumbnail* t = find_thumbnail(path);
 	if (t == NULL || t->surface == NULL)
 	{
-		draw_list_fill_rounded_rect(p->rec, bounds, radius, placeholder);
-		return;
+		return false;
 	}
 	if (t->uploaded != t->surface || t->texture.generation == 0)
 	{
 		upload_image_texture(&t->texture, t->surface);
 		t->uploaded = t->surface;
 	}
-	if (t->texture.generation == 0)
+	return t->texture.generation != 0;
+}
+
+static void render_thumbnail(const ui_paint_event* p, dd_string path, ld_rect bounds, int32_t radius)
+{
+	ensure_theme();
+	const draw_color placeholder = color_alpha(state.theme.text, 0.08f);
+	df_explore_thumbnail* t = find_thumbnail(path);
+	if (!ensure_thumbnail_texture(t))
 	{
 		draw_list_fill_rounded_rect(p->rec, bounds, radius, placeholder);
 		return;
@@ -3644,12 +3625,8 @@ static void render_thumbnail(const ui_paint_event* p, dd_string path, ld_rect bo
 	const int32_t bh = bounds.bottom - bounds.top;
 	const int32_t dw = t->surface->pixels.width;
 	const int32_t dh = t->surface->pixels.height;
-	const bool turned = df_setting()->show_rotated && t->orientation != DD_ORIENTATION_TOP_LEFT;
-	const bool flips = turned &&
-	                   (t->orientation == DD_ORIENTATION_LEFT_TOP || t->orientation == DD_ORIENTATION_RIGHT_TOP ||
-	                    t->orientation == DD_ORIENTATION_RIGHT_BOTTOM || t->orientation == DD_ORIENTATION_LEFT_BOTTOM);
-	const int32_t want_cx = flips ? bh : bw;
-	const int32_t want_cy = flips ? bw : bh;
+	const int32_t want_cx = bw;
+	const int32_t want_cy = bh;
 
 	ld_rect src = {0, 0, dw, dh};
 	if ((int64_t)dw * (int64_t)want_cy > (int64_t)dh * (int64_t)want_cx)
@@ -4327,10 +4304,11 @@ static void render_timeline(const ui_paint_event* p)
 		const df_explore_week* older = &weeks[state.hover.other];
 		const df_explore_counts counts = df_explore_model_span_counts(state.model, older->first_day, newer->last_day);
 		uint8_t dbuf[128];
-		uint8_t cbuf[64];
+		uint8_t cbuf[128];
 		const dd_string dstr = format_days(older->first_day, newer->last_day, dd_slice_of(dbuf, sizeof dbuf));
-		const dd_string cstr = df_format_plural(DF_P_TITLE_ITEM_COUNT_FMT, (int64_t)df_explore_counts_total(&counts), 0,
-		                                        dd_slice_of(cbuf, sizeof cbuf));
+		const uint32_t suggested = df_explore_model_span_suggested(state.model, older->first_day, newer->last_day);
+		const dd_string cstr = item_count_text(df_explore_counts_total(&counts), suggested,
+		                                       dd_slice_of(cbuf, sizeof cbuf));
 		char lbuf[256];
 		const int ln = snprintf(lbuf, sizeof lbuf, "%.*s \xC2\xB7 %.*s", (int)dstr.len, (const char*)dstr.p,
 		                        (int)cstr.len, (const char*)cstr.p);
@@ -4369,7 +4347,6 @@ static void render_timeline(const ui_paint_event* p)
 
 static void paint_calendar_days(void)
 {
-	state.calendar_invalid = false;
 	state.calendar_ground = lens_background();
 
 	const ld_rect grid = state.calendar.grid;
@@ -4570,16 +4547,18 @@ static void render_calendar(const ui_paint_event* p)
 		return;
 	}
 
-	if (state.calendar_invalid || state.calendar_ground != lens_background() || state.calendar_texture.generation == 0)
+	if (state.calendar_pixels_dirty || state.calendar_ground != lens_background() ||
+	    state.calendar_texture.generation == 0)
 	{
 		paint_calendar_days();
 		if (state.calendar_pixels != NULL)
 		{
 			upload_bgra_texture(&state.calendar_texture, state.calendar_pixels, state.calendar_surface_extent);
+			state.calendar_pixels_dirty = state.calendar_texture.generation == 0;
 		}
 	}
 
-	if (state.calendar_texture.generation != 0)
+	if (!state.calendar_pixels_dirty && state.calendar_texture.generation != 0)
 	{
 		draw_list_image(p->rec, state.calendar_texture, grid,
 		                (ld_rect){0, 0, state.calendar_surface_extent.width, state.calendar_surface_extent.height}, 0,
@@ -5161,6 +5140,7 @@ static void set_hover(df_explore_target target)
 		return;
 	}
 	state.hover = target;
+	state.tooltip_path = df_string_empty();
 	state.hover_dwell_active = false;
 	state.hover_turn_done = false;
 	clear_marks();
@@ -5267,6 +5247,7 @@ static void set_hover(df_explore_target target)
 	}
 
 	invalidate_canvas();
+	ui_tooltip_refresh(&state.block.view, EXPLORE_CANVAS_ID);
 	df_frame_invalidate_view(DF_VIEW_INVALID_TOOLTIP);
 }
 
@@ -5557,11 +5538,12 @@ static dd_string link_name(df_explore_target target, dd_slice_u8 out)
 	return df_string_empty();
 }
 
-static uint32_t answer_tooltip(ui_reply* reply)
+static bool tooltip_text(uint8_t* title_buf, dd_slice_u8 detail_buf, dd_string* picture)
 {
+	*picture = df_string_empty();
 	if (state.model == NULL || state.turning || state.choosing_weeks || df_explore_target_is_none(state.hover))
 	{
-		return UI_DEFAULT;
+		return false;
 	}
 
 	uint8_t tbuf[EXPLORE_TOOLTIP_CAP];
@@ -5575,6 +5557,7 @@ static uint32_t answer_tooltip(ui_reply* reply)
 		resolve_cluster(state.hover.index);
 		const df_explore_cluster* cs = (const df_explore_cluster*)state.clusters.clusters.p;
 		const df_explore_cluster* c = &cs[state.hover.index];
+		*picture = c->representative.path;
 		const df_map_location_area area = cluster_area(state.hover.index);
 		const dd_string area_name = df_text_of(dd_view_of(area.name, sizeof area.name));
 		const bool named = area_name.len > 0 && df_gps_is_valid(area.place_position);
@@ -5599,6 +5582,7 @@ static uint32_t answer_tooltip(ui_reply* reply)
 		const df_explore_column* cols = (const df_explore_column*)state.columns.p;
 		title = format_date_col((int32_t)state.hover.index, dd_slice_of(tbuf, sizeof tbuf));
 		detail = format_column((int32_t)state.hover.index, &cols[state.hover.index], dd_slice_of(dbuf, sizeof dbuf));
+		*picture = cols[state.hover.index].representative.path;
 	}
 	else if (state.hover.kind == DF_EXPLORE_TARGET_COMPANION &&
 	         state.hover.index < (uint32_t)state.model->companions.count)
@@ -5611,6 +5595,7 @@ static uint32_t answer_tooltip(ui_reply* reply)
 	else
 	{
 		df_explore_counts counts = {0, 0, 0};
+		uint32_t suggested = 0;
 		uint32_t first_day = 0;
 		uint32_t last_day = 0;
 		switch (state.hover.kind)
@@ -5618,10 +5603,14 @@ static uint32_t answer_tooltip(ui_reply* reply)
 		case DF_EXPLORE_TARGET_TAIL:
 			title = format_years(state.model->tail_last_year, state.model->first_year, dd_slice_of(tbuf, sizeof tbuf));
 			counts = state.model->tail;
+			*picture = state.model->tail_picture.path;
+			suggested = df_explore_model_span_suggested(state.model, state.model->first_day,
+			                                            df_explore_day(state.model->tail_last_year, 12, 31));
 			break;
 		case DF_EXPLORE_TARGET_CALENDAR_DAY:
 			title = format_day(state.hover.index, true, dd_slice_of(tbuf, sizeof tbuf));
 			counts = df_explore_model_day_counts(state.model, state.hover.index);
+			*picture = df_explore_model_day_picture(state.model, state.hover.index).path;
 			break;
 		case DF_EXPLORE_TARGET_YEAR:
 		{
@@ -5629,6 +5618,8 @@ static uint32_t answer_tooltip(ui_reply* reply)
 			const int yn = snprintf((char*)tbuf, sizeof tbuf, "%d", yrs[state.hover.index].year);
 			title = yn > 0 ? dd_string_make(tbuf, (size_t)yn) : df_string_empty();
 			counts = yrs[state.hover.index].counts;
+			*picture = yrs[state.hover.index].representative.path;
+			suggested = yrs[state.hover.index].suggested;
 			break;
 		}
 		case DF_EXPLORE_TARGET_YEAR_PLACE:
@@ -5636,6 +5627,7 @@ static uint32_t answer_tooltip(ui_reply* reply)
 			const df_explore_year_place* yps = (const df_explore_year_place*)state.model->year_places.p;
 			const int yn = snprintf((char*)tbuf, sizeof tbuf, "%s, %d", yps[state.hover.index].place.name,
 			                        yps[state.hover.index].year);
+			*picture = yps[state.hover.index].representative.path;
 			title = yn > 0 ? dd_string_make(tbuf, (size_t)yn) : df_string_empty();
 			detail = df_format_plural(DF_P_TITLE_ITEM_COUNT_FMT, (int64_t)yps[state.hover.index].count, 0,
 			                          dd_slice_of(dbuf, sizeof dbuf));
@@ -5647,6 +5639,8 @@ static uint32_t answer_tooltip(ui_reply* reply)
 			title = format_month_year(ms[state.hover.index].year, ms[state.hover.index].month,
 			                          dd_slice_of(tbuf, sizeof tbuf));
 			counts = ms[state.hover.index].counts;
+			*picture = ms[state.hover.index].representative.path;
+			suggested = ms[state.hover.index].suggested;
 			break;
 		}
 		case DF_EXPLORE_TARGET_WEEK:
@@ -5656,6 +5650,8 @@ static uint32_t answer_tooltip(ui_reply* reply)
 			last_day = ws[state.hover.index].last_day;
 			title = format_days(first_day, last_day, dd_slice_of(tbuf, sizeof tbuf));
 			counts = ws[state.hover.index].counts;
+			*picture = ws[state.hover.index].representative.path;
+			suggested = ws[state.hover.index].suggested;
 			break;
 		}
 		case DF_EXPLORE_TARGET_WEEKS:
@@ -5663,13 +5659,21 @@ static uint32_t answer_tooltip(ui_reply* reply)
 			const df_explore_week* ws = (const df_explore_week*)state.model->weeks.p;
 			first_day = ws[state.hover.other].first_day;
 			last_day = ws[state.hover.index].last_day;
+			df_explore_representative best = {0};
+			for (size_t i = state.hover.index; i <= state.hover.other; ++i)
+			{
+				df_explore_representative_consider(&best, ws[i].representative.path, ws[i].representative.rank);
+			}
+			*picture = best.path;
 			title = format_days(first_day, last_day, dd_slice_of(tbuf, sizeof tbuf));
 			counts = df_explore_model_span_counts(state.model, first_day, last_day);
+			suggested = df_explore_model_span_suggested(state.model, first_day, last_day);
 			break;
 		}
 		case DF_EXPLORE_TARGET_TRIP:
 		{
 			const df_explore_trip* ts = (const df_explore_trip*)state.model->trips.p;
+			*picture = ts[state.hover.index].representative.path;
 			title = df_text_copy(dd_slice_of(tbuf, sizeof tbuf),
 			                     df_text_of(dd_view_of(ts[state.hover.index].place.name,
 			                                           sizeof ts[state.hover.index].place.name)));
@@ -5677,41 +5681,97 @@ static uint32_t answer_tooltip(ui_reply* reply)
 			                          dd_slice_of(dbuf, sizeof dbuf));
 			break;
 		}
-		case DF_EXPLORE_TARGET_PERSON_YEAR: return UI_DEFAULT;
+		case DF_EXPLORE_TARGET_PERSON_YEAR:
+		{
+			const int32_t year = (int32_t)state.hover.index;
+			if (year >= state.model->first_year && year <= state.model->last_year)
+			{
+				const df_explore_year* years = (const df_explore_year*)state.model->years.p;
+				*picture = years[state.model->last_year - year].representative.path;
+			}
+			first_day = df_explore_day(year, 1, 1);
+			last_day = df_explore_day(year, 12, 31);
+			title = format_years(year, year, dd_slice_of(tbuf, sizeof tbuf));
+			counts = df_explore_model_span_counts(state.model, first_day, last_day);
+			suggested = df_explore_model_span_suggested(state.model, first_day, last_day);
+			break;
+		}
 		case DF_EXPLORE_TARGET_NONE:
 		case DF_EXPLORE_TARGET_CLUSTER:
 		case DF_EXPLORE_TARGET_TAIL_TOGGLE:
 		case DF_EXPLORE_TARGET_CALENDAR_COLUMN:
 		case DF_EXPLORE_TARGET_COMPANION:
-		case DF_EXPLORE_TARGET_PERSON_REVIEW: return UI_DEFAULT;
+		case DF_EXPLORE_TARGET_PERSON_REVIEW: return false;
 		}
 
 		if (detail.len == 0)
 		{
 			const uint32_t tot = df_explore_counts_total(&counts);
-			detail = tot > 0
-			             ? df_format_plural(DF_P_TITLE_ITEM_COUNT_FMT, (int64_t)tot, 0, dd_slice_of(dbuf, sizeof dbuf))
+			detail = tot > 0 || suggested > 0
+			             ? item_count_text(tot, suggested, dd_slice_of(dbuf, sizeof dbuf))
 			             : df_text_copy(dd_slice_of(dbuf, sizeof dbuf), df_tt(DF_T_EXPLORE_NONE_TAKEN));
 		}
 	}
 
-	if (title.len == 0)
+	(void)df_text_copy(dd_slice_of(title_buf, EXPLORE_TOOLTIP_CAP), title);
+	(void)df_text_copy(detail_buf, detail);
+	return title.len > 0;
+}
+
+static uint32_t answer_tooltip(ui_reply* reply)
+{
+	uint8_t title[EXPLORE_TOOLTIP_CAP];
+	uint8_t dbuf[EXPLORE_TOOLTIP_CAP];
+	if (!tooltip_text(title, dd_slice_of(dbuf, sizeof dbuf), &state.tooltip_path))
 	{
 		return UI_DEFAULT;
 	}
-	(void)ui_reply_text(reply, title);
+	(void)ui_reply_text(reply, df_text_of(dd_view_of(title, sizeof title)));
+	const dd_string detail = df_text_of(dd_view_of(dbuf, sizeof dbuf));
 	if (detail.len > 0)
 	{
 		(void)ui_reply_detail(reply, detail);
 	}
+	if (state.tooltip_path.len != 0)
+	{
+		if (state.thumbnails.count > state.visible_thumbnails + EXPLORE_MAX_SPARE_THUMBNAILS)
+		{
+			prepare_thumbnails();
+		}
+		df_explore_thumbnail* t = request_thumbnail(state.tooltip_path);
+		if (ensure_thumbnail_texture(t))
+		{
+			ui_reply_picture(reply, t->texture, (ld_size){t->surface->pixels.width, t->surface->pixels.height});
+		}
+	}
 	return UI_ANSWERED;
+}
+
+static const df_explore_link* keyboard_links(void)
+{
+	const size_t capacity = state.trip_labels.count + state.columns.count + state.person_pane.faces.count +
+	                        state.person_pane.companions.count + 3;
+	const dd_status status = df_array_reserve(&state.links, capacity);
+	if (status != DD_OK)
+	{
+		df_log(df_cs("Explore links"), dd_status_name(status));
+		df_array_clear(&state.links);
+		state.navigating_links = false;
+		return NULL;
+	}
+	df_explore_link* links = (df_explore_link*)state.links.p;
+	state.links.count = collect_keyboard_links(links, capacity);
+	if (state.link_index >= state.links.count)
+	{
+		state.navigating_links = false;
+	}
+	return links;
 }
 
 static uint32_t answer_snapshot(ui_reply* reply)
 {
-	df_explore_link links[64];
-	const size_t n = collect_keyboard_links(links, sizeof links / sizeof links[0]);
-	for (size_t i = 0; i < n; ++i)
+	const df_explore_link* links = keyboard_links();
+	for (size_t i = 0; i < state.links.count; ++i)
 	{
 		uint8_t nbuf[DF_LINE_CAP];
 		const dd_string name = link_name(links[i].target, dd_slice_of(nbuf, sizeof nbuf));
@@ -5723,6 +5783,10 @@ static uint32_t answer_snapshot(ui_reply* reply)
 		memset(&node, 0, sizeof node);
 		node.key = ((uint64_t)links[i].target.kind << 32) | (uint64_t)links[i].target.index;
 		node.state = UI_STATE_FOCUSABLE;
+		if (state.navigating_links && state.link_index == i)
+		{
+			node.state |= UI_STATE_FOCUSED;
+		}
 		node.name = name;
 		node.bounds = dip_rect(links[i].bounds, state.scale);
 		node.role = UI_ROLE_LINK;
@@ -5870,11 +5934,116 @@ static bool calendar_key_down(uint16_t key)
 	return true;
 }
 
+static bool cancel_pointer(void)
+{
+	if (!state.pointer_down && !state.turning && !state.choosing_weeks && !state.scroll_dragging)
+	{
+		return false;
+	}
+	if (state.turning)
+	{
+		state.view = state.drag_start_view;
+		state.view_is_user_set = state.drag_start_view_is_user_set;
+		state.globe_invalid = true;
+	}
+	state.turning = false;
+	state.grabbed = df_gps_empty();
+	state.pointer_down = false;
+	state.pointer_moved = false;
+	state.scroll_dragging = false;
+	state.choosing_weeks = false;
+	state.pressed = (df_explore_target){0};
+	set_hover((df_explore_target){0});
+	invalidate_canvas();
+	return true;
+}
+
+static bool link_key_down(uint16_t key, uint16_t mods)
+{
+	const df_explore_link* links = keyboard_links();
+	const size_t n = state.links.count;
+	if (n == 0)
+	{
+		return false;
+	}
+	if (key == UI_KEY_TAB)
+	{
+		if (state.navigating_links)
+		{
+			state.navigating_links = false;
+			set_hover((df_explore_target){0});
+			invalidate_canvas();
+			return (mods & UI_MOD_SHIFT) != 0;
+		}
+		if ((mods & UI_MOD_SHIFT) != 0)
+		{
+			return false;
+		}
+		state.navigating_links = true;
+		state.link_index = 0;
+	}
+	else if (!state.navigating_links)
+	{
+		return false;
+	}
+	else if (key == UI_KEY_ENTER || key == UI_KEY_SPACE)
+	{
+		open_target(links[state.link_index].target);
+		return true;
+	}
+	else if (key == UI_KEY_HOME)
+	{
+		state.link_index = 0;
+	}
+	else if (key == UI_KEY_END)
+	{
+		state.link_index = n - 1;
+	}
+	else if (key == UI_KEY_LEFT || key == UI_KEY_UP)
+	{
+		state.link_index = state.link_index == 0 ? n - 1 : state.link_index - 1;
+	}
+	else if (key == UI_KEY_RIGHT || key == UI_KEY_DOWN)
+	{
+		state.link_index = (state.link_index + 1) % n;
+	}
+	else
+	{
+		return false;
+	}
+	const df_explore_link link = links[state.link_index];
+	if (link.target.kind == DF_EXPLORE_TARGET_TRIP || link.target.kind == DF_EXPLORE_TARGET_TAIL ||
+	    link.target.kind == DF_EXPLORE_TARGET_TAIL_TOGGLE)
+	{
+		const int32_t top = state.timeline_content.top + state.layout.year_height;
+		if (link.bounds.top < top)
+		{
+			set_scroll_y(state.scroll_y + link.bounds.top - top);
+		}
+		else if (link.bounds.bottom > state.timeline_content.bottom)
+		{
+			set_scroll_y(state.scroll_y + link.bounds.bottom - state.timeline_content.bottom);
+		}
+	}
+	state.hover_pane = pane_at((ld_point){link.bounds.left, link.bounds.top});
+	set_hover(link.target);
+	invalidate_canvas();
+	return true;
+}
+
 static bool handle_key_down(uint16_t key, uint16_t mods)
 {
 	if ((mods & (UI_MOD_CTRL | UI_MOD_ALT)) != 0)
 	{
 		return false;
+	}
+	if (key == UI_KEY_ESCAPE && cancel_pointer())
+	{
+		return true;
+	}
+	if (key == UI_KEY_TAB || state.navigating_links)
+	{
+		return link_key_down(key, mods);
 	}
 	const bool globe_shown = state.lens == DF_EXPLORE_LENS_PLACES && state.person.len == 0;
 	if (globe_shown && (key == UI_KEY_EQUALS || key == UI_KEY_ADD))
@@ -6055,6 +6224,11 @@ static df_explore_pane pane_at(ld_point loc)
 
 static void handle_pointer(const ui_input* in)
 {
+	if (in->kind == UI_IN_CAPTURE_LOST)
+	{
+		(void)cancel_pointer();
+		return;
+	}
 	const float s = state.scale > 0.0f ? state.scale : 1.0f;
 	const ld_point loc = {round_i32((double)in->at.x * (double)s), round_i32((double)in->at.y * (double)s)};
 
@@ -6089,6 +6263,7 @@ static void handle_pointer(const ui_input* in)
 
 	if (in->kind == UI_IN_POINTER_DOWN && in->button == UI_POINTER_LEFT)
 	{
+		state.navigating_links = false;
 		state.pointer_down = true;
 		state.pointer_moved = false;
 		state.press_start_loc = loc;
@@ -6363,6 +6538,16 @@ static uint32_t explore_fn(void* app, ui_view* view, const ui_event* e, ui_reply
 				render_globe(p);
 			}
 			render_timeline(p);
+			if (state.navigating_links)
+			{
+				const df_explore_link* links = keyboard_links();
+				if (state.navigating_links)
+				{
+					const ld_rect b = links[state.link_index].bounds;
+					const draw_color focus = draw_color_from_color32(state.theme.accent);
+					draw_list_fill_border(p->rec, b, rect_inflate(b, 2, 2), focus, focus);
+				}
+			}
 			draw_list_fill_rect(p->rec,
 			                    (ld_rect){state.timeline_bounds.left, state.timeline_bounds.top,
 			                              state.timeline_bounds.left + 1, state.timeline_bounds.bottom},
@@ -6380,7 +6565,29 @@ static uint32_t explore_fn(void* app, ui_view* view, const ui_event* e, ui_reply
 		}
 		if (e->type == UI_EV_KEY && e->in.input.kind == UI_IN_KEY_DOWN)
 		{
+			if (e->in.input.key == UI_KEY_TAB && (e->in.input.mods & (UI_MOD_CTRL | UI_MOD_ALT)) == 0)
+			{
+				if (handle_key_down(UI_KEY_TAB, e->in.input.mods))
+				{
+					return UI_DONE;
+				}
+				/* UI_CANVAS_KEYS bypasses the window's normal Tab traversal. */
+				const bool back = (e->in.input.mods & UI_MOD_SHIFT) != 0;
+				ui_window* w = view->window;
+				ui_view* next = w != NULL ? ui_window_view(w, back ? DF_SLOT_TITLE : DF_SLOT_STATUS) : NULL;
+				if (next != NULL)
+				{
+					ui_window_set_focus(w, next);
+					return UI_DONE;
+				}
+				return UI_DEFAULT;
+			}
 			return handle_key_down(e->in.input.key, e->in.input.mods) ? UI_DONE : df_frame_common_event(view, e, reply);
+		}
+		if (e->type == UI_EV_FOCUS && e->in.value == 0)
+		{
+			state.navigating_links = false;
+			invalidate_canvas();
 		}
 		if (e->type == UI_Q_TOOLTIP)
 		{
@@ -6459,6 +6666,8 @@ static void scope_to(df_view_state* s, dd_string person)
 		state.has_collection_left = true;
 	}
 
+	(void)cancel_pointer();
+	state.navigating_links = false;
 	state.person = df_intern(person);
 	(void)df_text_copy(dd_slice_of(state.person_buf, sizeof state.person_buf), state.person);
 	state.has_stand_at = false;
@@ -6557,6 +6766,9 @@ static void explore_activate(df_view_state* s, ld_size extent)
 static void explore_deactivate(df_view_state* s)
 {
 	(void)s;
+	(void)cancel_pointer();
+	state.navigating_links = false;
+	state.has_show_day = false;
 	stop_turn();
 	if (state.tiles_inited)
 	{
@@ -6686,8 +6898,10 @@ void df_explore_show_item(df_view_state* s, dd_string path)
 		return;
 	}
 	const df_item_metadata* md = file.has_metadata ? &file.metadata : NULL;
+	state.has_show_day = false;
 	if (md != NULL && df_gps_is_valid(md->coordinate))
 	{
+		df_explore_show_lens(s, DF_EXPLORE_LENS_PLACES);
 		stop_turn();
 		state.view = md->coordinate;
 		state.view_is_user_set = true;
@@ -6764,6 +6978,10 @@ void df_explore_faces_changed(df_view_state* s)
 void df_explore_tick_model(df_view_state* s)
 {
 	state.view_state = s;
+	if (state.cluster_retry_ms != 0 && is_explore_active() && state.lens == DF_EXPLORE_LENS_PLACES)
+	{
+		request_clusters();
+	}
 	if (state.choosing_weeks)
 	{
 		choose_weeks_at(state.weeks_loc);
@@ -6802,6 +7020,8 @@ void df_explore_show_lens(df_view_state* s, df_explore_lens lens)
 	{
 		return;
 	}
+	(void)cancel_pointer();
+	state.navigating_links = false;
 	state.lens = lens;
 	df_setting()->explore.calendar = lens == DF_EXPLORE_LENS_CALENDAR;
 	stop_turn();
@@ -6866,7 +7086,11 @@ const df_array* df_explore_calendar_columns_now(void)
 
 int32_t df_explore_calendar_first_year(void)
 {
-	return state.calendar.first_year;
+	if (state.model == NULL || state.person.len != 0)
+	{
+		return 0;
+	}
+	return state.tail_unfolded ? state.model->first_year : df_explore_model_busy_first_year(state.model);
 }
 
 df_gps df_explore_globe_view(void)
@@ -6882,6 +7106,11 @@ double df_explore_globe_zoom(void)
 int32_t df_explore_timeline_scroll(void)
 {
 	return state.scroll_y;
+}
+
+uint32_t df_explore_calendar_layouts_for_tests(void)
+{
+	return state.calendar_layouts;
 }
 
 void df_explore_layout_for_tests(void)
@@ -6961,6 +7190,22 @@ df_explore_target df_explore_hovered_for_tests(void)
 	return state.hover;
 }
 
+dd_string df_explore_tooltip_detail_for_tests(dd_slice_u8 buf)
+{
+	uint8_t title[EXPLORE_TOOLTIP_CAP];
+	dd_string picture;
+	return tooltip_text(title, buf, &picture) ? df_text_of(dd_slice_u8_view(buf)) : df_string_empty();
+}
+
+dd_string df_explore_tooltip_picture_for_tests(void)
+{
+	uint8_t title[EXPLORE_TOOLTIP_CAP];
+	uint8_t detail[EXPLORE_TOOLTIP_CAP];
+	dd_string picture;
+	(void)tooltip_text(title, dd_slice_of(detail, sizeof detail), &picture);
+	return picture;
+}
+
 bool df_explore_has_tooltip_for_tests(void)
 {
 	if (state.model == NULL)
@@ -6992,9 +7237,8 @@ void df_explore_tick_hover_turn_for_tests(int64_t elapsed_ms)
 
 ld_rect df_explore_link_bounds_for_tests(df_explore_target target)
 {
-	df_explore_link links[128];
-	const size_t count = collect_keyboard_links(links, 128);
-	for (size_t i = 0; i < count; ++i)
+	const df_explore_link* links = keyboard_links();
+	for (size_t i = 0; i < state.links.count; ++i)
 	{
 		if (df_explore_target_eq(links[i].target, target))
 		{
@@ -7065,6 +7309,7 @@ void df_explore_reset(void)
 	df_array_free(&state.marked_days);
 	clear_thumbnails();
 	df_array_free(&state.thumbnails);
+	df_array_free(&state.links);
 	free_graphics_resources();
 	if (state.globe_pixels != NULL)
 	{

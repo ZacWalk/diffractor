@@ -2,8 +2,8 @@
   "schema": 1,
   "dependencies": {
     "sqlite": {
-      "url": "https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip",
-      "sha256": "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9",
+      "url": "https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip",
+      "sha256": "c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782",
       "method": "application"
     },
     "minizip": {
@@ -12,8 +12,8 @@
       "method": "application"
     },
     "libarchive": {
-      "url": "https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.gz",
-      "sha256": "900fe9fc7237c2b04f090f3c3648de8fe597525771f5035016537ce2d667d12b",
+      "url": "https://github.com/libarchive/libarchive/releases/download/v3.8.12/libarchive-3.8.12.tar.gz",
+      "sha256": "6f7a14d9988277aa115ef9b6c83a4aaae8e0ff0aa5861ed1e743dbd81f4d7454",
       "method": "application"
     },
     "nasm": {
@@ -33,19 +33,19 @@
     },
     "libdesktop": {
       "url": "https://github.com/ZacWalk/libdesktop.git",
-      "commit": "eff75e0d5e27cfdbfc025a94543ebe5dd5c8f1ed",
+      "commit": "dbab79d5de4eb170e73f7e415f4a35ff9de42a48",
       "method": "application",
       "sibling": "../libdesktop"
     },
     "libfiles": {
       "url": "https://github.com/ZacWalk/libfiles.git",
-      "commit": "8791b88304c093bdbcfe9e575b0b43e4d93ce8ff",
+      "commit": "f29aa2a03cf750e9894779e8673f720922154197",
       "method": "application",
       "sibling": "../libfiles"
     },
     "lib64": {
       "url": "https://github.com/ZacWalk/lib64.git",
-      "commit": "8a8a6521ed67864b397bc83a07db648848f2c7b5",
+      "commit": "a0f4452e8f8ddf7a9175e1288837f8c71b6233f7",
       "method": "application",
       "sibling": "../lib64"
     },

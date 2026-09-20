@@ -27,6 +27,7 @@ typedef struct df_media_monitor_state
 	draw_textures* textures;
 	bool laid_out;
 	bool audio_pressed;
+	double drawn_position;
 	union
 	{
 		df_sid_monitor_state sid;
@@ -39,6 +40,7 @@ typedef struct df_media_monitor_state
 } df_media_monitor_state;
 
 void df_media_monitor_clear(df_media_monitor_state* monitor);
+bool df_media_monitor_advanced(const df_media_monitor_state* monitor, const struct df_display_state* display);
 void df_media_monitor_paint(df_media_monitor_state* monitor, df_media_presentation_kind kind, df_view_state* s,
                             ui_view* view, const ui_paint_event* paint, bool interactive);
 uint32_t df_media_monitor_pointer(df_media_monitor_state* monitor, df_media_presentation_kind kind, df_view_state* s,

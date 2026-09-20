@@ -87,18 +87,24 @@ The estimate reads five pictures a second, and a video in four seconds, on each 
 logical processors, counted between one and four ([§3.2](#32-the-scan)); once scanning, the Faces view uses the rate
 measured.
 
-- **Pause** stops the scan and keeps its results in use, across restarts until resumed; the Faces view and the sidebar
-  say so.
+- **Pause** stops the scan and keeps its results in use, across restarts until resumed. Changing which kinds are
+  scanned while search stays on keeps it paused. The Faces view and the sidebar show the pause.
 - **Off** - both checks cleared - stops the scan and puts its results away, unshown and unloaded, but kept in the index,
   so turning face search on again carries on where it stopped. Clearing one check puts away that kind alone. Names and
   the face book are unaffected.
-- **Delete face data**, in the Faces view and Options' Faces card, turns face search off and removes its results after a
-  confirmation saying how many pictures' faces go, **Cancel** being the default. Ticking **Also forget names and review
+- If the database cannot queue the initial load, face search switches off. **Try again** retries the requested kinds
+  and keeps a paused scan paused. If the scan worker cannot take the job after loading, results stay available.
+  Diffractor retries once after a short delay, then shows **Failed** and **Try again** in the Faces panel.
+- **Delete face data**, in the Faces view and Options' Faces card, asks before turning search off and removing results
+  for **all photos and videos**, even those not currently scanned. **Cancel** is the default. Ticking **Also forget names and review
   decisions made in Diffractor** asks again - **Forget names and decisions?**, saying how many people and decisions go
   and that it cannot be undone - also defaulting to **Cancel**; otherwise the face book stays, to place its decisions on
   the faces found again ([§6.2](#62-marks)). Deleting acts at once, rewriting the index rows with SQLite's
   `secure_delete` on, and the face database overwrites and compacts what it forgets ([§6.4](#64-the-face-database)), so
-  no face hash is left in free space. A window that only shows faces cannot delete them.
+  no face hash is left in free space. If the index cannot finish deleting the records, **Retry** runs the deletion
+  again; **Cancel** returns to the previous scan settings. The face book is not cleared on an index failure.
+  Forget runs separately after the index succeeds. If the book has changed since confirmation, Diffractor leaves
+  the newer decisions alone and reports it. A window that only shows faces cannot delete them.
 
 Resetting the index removes what face search found and leaves the face book. Turning face search off and deleting its
 data invalidate the work in flight first, so nothing begun before either is published after.
@@ -596,7 +602,8 @@ names them in or a face is confirmed as them in, as `person:"Ann"!` lists them, 
 Dragging faces onto a name assigns them, and onto **Hidden** hides them. **Not Zac** excludes Zac without hiding the
 face or stopping it being named Alex; **Hide** is visibility, not rejection; **Not a face**, right after **Hide** on a
 face's menu, hides the faces as no faces at all ([§6.2](#62-marks)); **Show again**, or naming a hidden face, reveals
-it, whether hidden or not a face. Renaming someone to an existing name asks **Combine people?**
+it, whether hidden or not a face. Hidden also lists named regions from files that have no matching detection, so
+**Show again** can restore them even with scanning off. Renaming someone to an existing name asks **Combine people?**
 ([§6.1](#61-named-people)): **OK** combines them under the destination's name, **Cancel** changes nothing. A placement
 leaves a receipt in the status bar linking to its destination, with **Undo**, whose bubble says what it reverses, until
 the next edit.
@@ -693,7 +700,8 @@ files** is chosen ([§6.1](#61-named-people)), and for one known only from files
 picture names them. It goes into each picture's XMP, in the file or its sidecar ([file I/O](file-io.md#sidecars)), and
 is read back as every write is ([file I/O](file-io.md#coherent-read-back)).
 
-- The name changes wherever the packet states it, without regard to case: in each `mwg-rs` region of type `Face`, in
+- The rename uses the names each file holds, including former names after a local rename or combination. The name
+  changes wherever the packet states it, without regard to case: in each `mwg-rs` region of type `Face`, in
   Microsoft's regions and in `Iptc4xmpExt:PersonInImage`.
 - Everything else in the packet stays - other faces, unnamed regions, pets and focus areas - and no area is written, so
   a packet whose areas do not fit its picture ([§2.2](#22-where-a-region-is)) takes a rename too.

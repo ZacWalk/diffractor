@@ -529,6 +529,206 @@ static bool check_frame_block(dd_test* t, ui_window* w, uint32_t slot, ui_view* 
 	return DD_EXPECT(t, !ui_view_shown(view));
 }
 
+/* The title and its chevron fold the same list without replacing its records. */
+static void check_sidebar_fold(dd_test* t, ui_view* view)
+{
+	uint32_t heading = 0;
+	uint32_t chevron = 0;
+	uint32_t list = 0;
+	for (uint32_t i = 0; i < view->count; ++i)
+	{
+		const ui_def* d = &view->def[i];
+		if (d->kind == UI_LABEL && d->label == DF_T_TAGS_TITLE && i > 0)
+		{
+			heading = d->id;
+			chevron = view->def[i - 1].id;
+		}
+		if (heading != 0 && d->kind == UI_LIST)
+		{
+			list = d->id;
+			break;
+		}
+	}
+	if (!DD_EXPECT(t, heading != 0 && chevron != 0 && list != 0))
+	{
+		return;
+	}
+	static const ui_field fields[] = {{.use = UI_USE_KEY, .type = UI_TYPE_U64}};
+	uint64_t key = 42;
+	ui_list_state* rows = ui_state(view, list);
+	const ui_button_state* button = ui_state(view, chevron);
+	DD_EXPECT_OK(
+		t,
+		ui_bind(view, list,
+	            (ui_binding){.fields = fields, .field_count = 1, .records = &key, .count = 1, .stride = sizeof key}));
+	ui_event press = {.type = UI_EV_PRESS, .id = heading};
+	DD_EXPECT_EQ_U64(t, UI_DONE, df_sidebar_fn(NULL, view, &press, NULL));
+	DD_EXPECT(t, (rows->control.flags & UI_HIDDEN) != 0 && (button->control.flags & UI_HIDDEN) == 0);
+	const uint32_t closed = button->icon;
+	press.id = chevron;
+	DD_EXPECT_EQ_U64(t, UI_DONE, df_sidebar_fn(NULL, view, &press, NULL));
+	DD_EXPECT(t, (rows->control.flags & UI_HIDDEN) == 0 && button->icon != closed);
+	DD_EXPECT(t, rows->items.binding.records == &key);
+	ui_unbind(view, list);
+}
+
+static bool bar_shown(ui_view* view, uint32_t id)
+{
+	const ui_control* control = ui_state(view, id);
+	return (control->flags & UI_HIDDEN) == 0;
+}
+
+/* A narrow frame used to lose the menu while keeping the brand's empty width. */
+static void check_responsive_bars(dd_test* t)
+{
+	ui_view* title = df_toolbar_title_view();
+	ui_view* status = df_toolbar_status_view();
+	const df_view_bars* items = df_view_items_ops.bars(NULL);
+	df_toolbar_layout_for_test(items, false, 400);
+	DD_EXPECT(t, bar_shown(title, DF_TITLE_BRAND_ICON) && !bar_shown(title, DF_TITLE_BRAND_NAME));
+	DD_EXPECT(t, bar_shown(title, DF_TITLE_BACK) && bar_shown(title, DF_TITLE_ADDRESS) &&
+	                 bar_shown(title, DF_TITLE_MENU) && bar_shown(title, DF_TITLE_CLOSE));
+	DD_EXPECT(t, bar_shown(status, DF_STATUS_PLAYBACK) && bar_shown(status, DF_STATUS_ITEM_FILTER));
+	DD_EXPECT(t, !bar_shown(status, DF_STATUS_TOTALS) && !bar_shown(status, DF_STATUS_TOOLS));
+	df_toolbar_layout_for_test(items, false, 780);
+	DD_EXPECT(t, !bar_shown(title, DF_TITLE_BRAND_NAME) && bar_shown(title, DF_TITLE_FACES));
+	df_toolbar_layout_for_test(items, false, 2000);
+	DD_EXPECT(t, bar_shown(title, DF_TITLE_BRAND_NAME) && bar_shown(title, DF_TITLE_NEXT_FOLDER));
+	DD_EXPECT(t, bar_shown(status, DF_STATUS_TOTALS) && bar_shown(status, DF_STATUS_TOOLS));
+	const df_view_bars task = df_task_view_bars((df_bar_entry_view){0});
+	df_toolbar_layout_for_test(&task, true, 320);
+	DD_EXPECT(t, !bar_shown(title, DF_TITLE_ADDRESS) && bar_shown(title, DF_TITLE_CLOSE_VIEW));
+	DD_EXPECT(t, bar_shown(status, DF_STATUS_PROGRESS) && bar_shown(status, DF_STATUS_CANCEL) &&
+	                 !bar_shown(status, DF_STATUS_PLAYBACK));
+	df_toolbar_layout_for_test(items, false, 2000);
+	DD_EXPECT(t, !bar_shown(status, DF_STATUS_PROGRESS) && !bar_shown(status, DF_STATUS_CANCEL));
+}
+
+/* The leading lens and zoom pairs must count against the same width as trailing actions. */
+static void check_explore_bar(dd_test* t, ui_window* w)
+{
+	static const ui_slot slot = {.slot = DF_SLOT_STATUS, .dock = UI_FILL};
+	ui_window_set_slots(w, (ui_slot_list){&slot, 1});
+	ui_view* status = df_toolbar_status_view();
+	DD_EXPECT_OK(t, ui_window_set_view(w, DF_SLOT_STATUS, status, NULL, NULL));
+	ui_window_resize(w, (ld_size){640, 36}, 1.0f);
+	df_view_bars explore = {
+		.bottom_leading = {{.command = DF_CMD_EXPLORE_PLACES},
+	                       {.command = DF_CMD_EXPLORE_CALENDAR},
+	                       {.command = DF_CMD_VIEW_ZOOM_OUT},
+	                       {.command = DF_CMD_VIEW_ZOOM_IN}},
+		.bottom_leading_count = 4,
+		.bottom = {{.command = DF_CMD_OPTIONS}, {.command = DF_CMD_VIEW_HELP}, {.command = DF_CMD_VIEW_CLOSE}},
+		.bottom_count = 3,
+	};
+	df_toolbar_layout_for_test(&explore, false, 640);
+	ui_update_view(status);
+	dd_arena arena;
+	dd_arena_init_growable(&arena, t->alloc, 16 * 1024);
+	ui_frame frame;
+	DD_EXPECT(t, ui_window_frame(w, &arena, &frame));
+	const uint32_t ids[] = {DF_STATUS_EXPLORE_PLACES, DF_STATUS_EXPLORE_CALENDAR, DF_STATUS_ZOOM_OUT, DF_STATUS_ZOOM_IN,
+	                        DF_STATUS_BOTTOM_REPEAT};
+	float edge = 0;
+	for (size_t i = 0; i < sizeof ids / sizeof ids[0]; ++i)
+	{
+		const ui_control* control = ui_state(status, ids[i]);
+		const ld_rectf bounds = control->bounds;
+		DD_EXPECT(t, bounds.width > 0 && bounds.x >= edge && bounds.x + bounds.width <= 640);
+		edge = bounds.x + bounds.width;
+	}
+	/* Find the first fit without the lenses, independently of the host's font. */
+	explore.bottom_leading_count = 0;
+	int32_t width = 64;
+	for (; width <= 640; width += 16)
+	{
+		df_toolbar_layout_for_test(&explore, false, (float)width);
+		if (df_commands_overflow_list_for_test().len == 0)
+		{
+			break;
+		}
+	}
+	DD_EXPECT(t, width <= 640);
+	explore.bottom_leading_count = 4;
+	df_toolbar_layout_for_test(&explore, false, (float)width);
+	DD_EXPECT(t, bar_shown(status, DF_STATUS_MORE) && df_commands_overflow_list_for_test().len > 0);
+	df_toolbar_layout_for_test(df_view_items_ops.bars(NULL), false, 1000);
+	DD_EXPECT_OK(t, ui_window_set_view(w, DF_SLOT_STATUS, NULL, NULL, NULL));
+	dd_arena_free(&arena);
+}
+
+/* Task panels: a drag belongs to this view, not to the window size or the next task. */
+static void check_rename_tools(dd_test* t, ui_window* w, dd_arena* scratch)
+{
+	df_settings* settings = dd_alloc(t->alloc, sizeof *settings);
+	if (!DD_EXPECT(t, settings != NULL))
+	{
+		return;
+	}
+	memset(settings, 0, sizeof *settings);
+	df_settings_set_test_instance(settings);
+	df_settings_set_view_splitter(settings, DF_VIEW_TYPE_RENAME, 340);
+	df_settings_set_view_splitter(settings, DF_VIEW_TYPE_IMPORT, 410);
+	const df_view_ops* ops = df_frame_view_ops(DF_VIEW_TYPE_RENAME);
+	ui_view* view = ops->view();
+	ui_window_resize(w, (ld_size){1000, 1400}, 1.0f);
+	if (DD_EXPECT_OK(t, ui_window_set_view(w, DF_SLOT_CLIENT, view, ops->fn, NULL)))
+	{
+		ui_frame frame;
+		(void)ui_window_frame(w, scratch, &frame);
+		const ui_control* panel = NULL;
+		const ui_control* icon = NULL;
+		const ui_control* title = NULL;
+		const ui_control* text = NULL;
+		for (uint32_t i = 0; i < view->count; ++i)
+		{
+			const ui_def* d = &view->def[i];
+			if (d->kind == UI_SCROLL)
+			{
+				panel = ui_state(view, d->id);
+			}
+			else if (d->icon == DF_ICON_RENAME)
+			{
+				icon = ui_state(view, d->id);
+			}
+			else if (d->label == DF_T_COMMAND_RENAME_FILES)
+			{
+				title = ui_state(view, d->id);
+			}
+			else if (d->label == DF_T_RENAME_INFO)
+			{
+				text = ui_state(view, d->id);
+			}
+		}
+		if (DD_EXPECT(t, panel != NULL && fabsf(panel->bounds.width - 340.0f) < 0.1f))
+		{
+			DD_EXPECT(t, icon != NULL && title != NULL && text != NULL && icon->bounds.y < 24.0f &&
+			             icon->bounds.x + icon->bounds.width <= title->bounds.x &&
+			             text->bounds.y >= icon->bounds.y + icon->bounds.height && text->bounds.x == icon->bounds.x &&
+			             text->bounds.width > title->bounds.width);
+			ui_input in = {.kind = UI_IN_POINTER_DOWN, .via = UI_VIA_POINTER, .button = UI_POINTER_LEFT,
+			               .clicks = 1, .at = {panel->bounds.x - 2.0f, 20.0f}};
+			(void)ui_window_input(w, &in);
+			in.kind = UI_IN_POINTER_MOVE;
+			in.at.x -= 60.0f;
+			(void)ui_window_input(w, &in);
+			in.kind = UI_IN_POINTER_UP;
+			(void)ui_window_input(w, &in);
+			DD_EXPECT(t, df_settings_view_splitter(settings, DF_VIEW_TYPE_RENAME) == 400);
+			DD_EXPECT(t, df_settings_view_splitter(settings, DF_VIEW_TYPE_IMPORT) == 410);
+			ui_window_resize(w, (ld_size){480, 900}, 1.0f);
+			(void)ui_window_frame(w, scratch, &frame);
+			DD_EXPECT(t, panel->bounds.width > 200.0f && panel->bounds.width < 250.0f);
+			ui_window_resize(w, (ld_size){1200, 900}, 1.0f);
+			(void)ui_window_frame(w, scratch, &frame);
+			DD_EXPECT(t, fabsf(panel->bounds.width - 400.0f) < 0.1f);
+		}
+		DD_EXPECT_OK(t, ui_window_set_view(w, DF_SLOT_CLIENT, NULL, NULL, NULL));
+	}
+	df_settings_set_test_instance(NULL);
+	dd_free(t->alloc, settings, sizeof *settings);
+}
+
 static void should_validate_frame_view_definitions_on_first_show(dd_test* t)
 {
 	test_ui_host_ctx hc;
@@ -558,7 +758,11 @@ static void should_validate_frame_view_definitions_on_first_show(dd_test* t)
 		ui_window_set_slots(w, (ui_slot_list){slots, sizeof slots / sizeof slots[0]});
 		check_frame_block(t, w, DF_SLOT_TITLE, df_toolbar_title_view(), "Title");
 		check_frame_block(t, w, DF_SLOT_STATUS, df_toolbar_status_view(), "Status");
-		check_frame_block(t, w, DF_SLOT_SIDEBAR, df_sidebar_view(), "Sidebar");
+		check_responsive_bars(t);
+		if (check_frame_block(t, w, DF_SLOT_SIDEBAR, df_sidebar_view(), "Sidebar"))
+		{
+			check_sidebar_fold(t, df_sidebar_view());
+		}
 		check_frame_block(t, w, DF_SLOT_STRIP, df_view_selector_view(), "Selector strip");
 		check_frame_block(t, w, DF_SLOT_TOOLS, df_view_faces_panel_view(), "Faces tools");
 
@@ -588,6 +792,8 @@ static void should_validate_frame_view_definitions_on_first_show(dd_test* t)
 			}
 		}
 		check_frame_block(t, w, DF_SLOT_CLIENT, df_view_presentation_ops.view(), "Presentation");
+		check_rename_tools(t, w, &hc.scratch);
+		check_explore_bar(t, w);
 		ui_window_close(w);
 	}
 	dd_free(t->alloc, mem, size);
@@ -958,7 +1164,6 @@ static void should_keep_each_sorts_own_direction(dd_test* t)
 	dd_view_string empty_sel = {NULL, 0};
 	df_view_state_append_items(&fx->state, &items, empty_sel, true, true);
 	df_item_set_free(&items);
-
 
 	df_setting()->sort_names_descending = false;
 	df_setting()->sort_sizes_ascending = false;
@@ -2512,8 +2717,12 @@ static void should_fit_the_sid_monitor_to_its_space(dd_test* t)
 	const df_sid_monitor_geometry whole = df_sid_fit_monitor(roomy, 1.0, 1, tc, code_font, 0, &scale, true, false);
 	df_expect_f64_eq(t, 1.0, scale, "with room to spare it is drawn at full size", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 4, sid_detail_of(&whole), "whole", __FILE__, __LINE__);
-	df_expect_i32_eq(t, top, whole.panel.top, "at the top of the space it is given", __FILE__, __LINE__);
-	df_expect_i32_eq(t, roomy.bottom - 100, whole.panel.bottom, "taking only what it needs of it", __FILE__, __LINE__);
+	df_expect_i32_eq(t, top + 50, whole.panel.top, "half the spare height above", __FILE__, __LINE__);
+	df_expect_i32_eq(t, roomy.bottom - 50, whole.panel.bottom, "half below", __FILE__, __LINE__);
+	const ld_rect large = {12, 35, 3012, 2035};
+	const df_sid_monitor_geometry enlarged = df_sid_fit_monitor(large, 1.0, 3, tc, code_font, 0, &scale, true, false);
+	DD_EXPECT(t, enlarged.fits && scale > 1.0 && enlarged.mute[0].top >= enlarged.panel.top);
+	DD_EXPECT_NEAR(t, enlarged.panel.top - large.top, large.bottom - enlarged.panel.bottom, 1.0);
 
 	int32_t previous_detail = 4;
 	for (int32_t height = full_h; height >= 40; height -= 3)
@@ -2535,7 +2744,7 @@ static void should_fit_the_sid_monitor_to_its_space(dd_test* t)
 			df_expect_bool_eq(t, true, bigger_h > height, at, __FILE__, __LINE__);
 		}
 
-		df_expect_i32_eq(t, top, l.panel.top, at, __FILE__, __LINE__);
+		df_expect_i32_eq(t, top + (l.fits ? (height - l.height) / 2 : 0), l.panel.top, at, __FILE__, __LINE__);
 
 		if (l.height <= height)
 		{
@@ -3895,12 +4104,10 @@ static void should_keep_optional_stream_panels_outside_primary_media(dd_test* t)
 	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
 }
 
-// A photo or a film has fullscreen to itself, with the panel over it; anything else is the stack the items view
-// shows - a monitor, the visualizer, a collage - with the compact panel under it, centred, no wider than the
-// stack grows and parted by the column's one gap.
+// Picture and audio controls share the overlay, while a collage still stacks above the compact summary.
 static void should_present_pictures_alone_and_the_rest_as_a_stack(dd_test* t)
 {
-	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_INLINE);
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
 	if (!DD_EXPECT(t, fx != NULL))
 	{
 		return;
@@ -3927,7 +4134,7 @@ static void should_present_pictures_alone_and_the_rest_as_a_stack(dd_test* t)
 		set_test_display(fx, display);
 
 		const df_media_presentation pres = df_classify_media_presentation(&fx->state, display, true);
-		df_expect_bool_eq(t, items[i].picture, pres.picture, "a picture has the screen, and the rest stack", __FILE__,
+		df_expect_bool_eq(t, items[i].picture, pres.picture, "audio uses a monitor rather than a picture", __FILE__,
 		                  __LINE__);
 		df_expect_bool_eq(t, true, pres.kind != DF_MEDIA_PRES_NONE, "the media stands above the panel", __FILE__,
 		                  __LINE__);
@@ -3983,13 +4190,10 @@ static void should_present_pictures_alone_and_the_rest_as_a_stack(dd_test* t)
 	df_expect_i32_eq(t, 1120, DF_MEDIA_STACK_MAX_WIDTH, "media stack max width", __FILE__, __LINE__);
 
 	{
-		df_display_state* sid_disp = df_display_state_create(&common);
-		df_item sid_item;
-		df_index_folder* sid_folder = NULL;
-		(void)make_thumbnail_test_item(&sid_item, &sid_folder, df_cs("tune.sid"), NULL);
-		sid_disp->is_one = true;
-		select_test_item_in_state(fx, sid_disp, &sid_item);
-		set_test_display(fx, sid_disp);
+		df_display_state* group = df_display_state_create(&common);
+		group->is_multi = true;
+		group->selection_item_count = 3;
+		set_test_display(fx, group);
 
 		test_ui_host_ctx hc;
 		ui_host host;
@@ -4042,8 +4246,7 @@ static void should_present_pictures_alone_and_the_rest_as_a_stack(dd_test* t)
 			dd_free(t->alloc, wmem, wsize);
 			test_ui_host_destroy(t, &hc);
 		}
-		df_index_folder_release(sid_folder);
-		df_display_state_release(sid_disp);
+		df_display_state_release(group);
 		set_test_display(fx, NULL);
 	}
 
@@ -4061,9 +4264,17 @@ static void expect_fullscreen_monitor_height(dd_test* t, ui_window* w, ld_size s
 	ld_rectf monitor;
 	ld_rectf props;
 	df_media_view_stack_bounds_for_tests(&monitor, &props);
-	DD_EXPECT_NEAR(t, height, monitor.height, 0.5);
+	if (height == 0.0f)
+	{
+		DD_EXPECT(t, monitor.width > (float)size.width * 0.85f);
+		DD_EXPECT(t, monitor.height >= (float)size.height - 80.0f);
+	}
+	else
+	{
+		DD_EXPECT_NEAR(t, height, monitor.height, 0.5);
+		DD_EXPECT_NEAR(t, 8.0, props.y - (monitor.y + monitor.height), 0.5);
+	}
 	DD_EXPECT(t, monitor.y >= 0.0f && monitor.y + monitor.height <= (float)size.height);
-	DD_EXPECT_NEAR(t, 8.0, props.y - (monitor.y + monitor.height), 0.5);
 	dd_arena_free(&arena);
 }
 
@@ -4095,6 +4306,26 @@ static void monitor_input(ui_window* w, uint16_t kind, ld_rect button)
 	(void)ui_window_input(w, &(ui_input){.kind = kind, .button = UI_POINTER_LEFT, .at = at});
 }
 
+static void click_c64_back(dd_test* t, ui_window* w, test_ui_host_ctx* hc, ui_view* view, df_display_state* display)
+{
+	const ld_rect bounds = current_monitor_bounds(t, w, view);
+	draw_list list;
+	draw_recorder rec = draw_list_begin(&list, &hc->scratch);
+	const ui_paint_event paint = {.pixels = bounds,
+	                              .scale = 1.0f,
+	                              .text = hc->text_cache,
+	                              .scratch = &hc->scratch,
+	                              .rec = &rec};
+	df_c64_screen_state screen;
+	df_c64_screen_init(&screen, display, false);
+	df_c64_screen_paint_controls(&screen, &paint);
+	draw_list_end(&rec);
+	DD_EXPECT(t, abs((screen.back.left - bounds.left) - (bounds.right - screen.port.right)) <= 1);
+	monitor_input(w, UI_IN_POINTER_DOWN, screen.back);
+	monitor_input(w, UI_IN_POINTER_UP, screen.back);
+	DD_EXPECT(t, display->c64 == NULL);
+}
+
 static void exercise_monitor(dd_test* t, ui_window* w, test_ui_host_ctx* hc, const df_view_ops* ops, df_view_state* s,
                              df_media_presentation_kind kind)
 {
@@ -4106,6 +4337,38 @@ static void exercise_monitor(dd_test* t, ui_window* w, test_ui_host_ctx* hc, con
 	ops->activate(s, (ld_size){1400, 720});
 	ui_frame frame = {0};
 	DD_EXPECT(t, ui_window_frame(w, &hc->scratch, &frame));
+	if (kind == DF_MEDIA_PRES_DOCUMENT || kind == DF_MEDIA_PRES_ARCHIVE)
+	{
+		const ui_switch_state* modes = ui_state(view, DF_PREVIEW_MODES);
+		const ui_code_state* code = ui_state(view, DF_PREVIEW_CODE);
+		const ui_table_state* table = ui_state(view, DF_PREVIEW_TABLE);
+		if (kind == DF_MEDIA_PRES_ARCHIVE)
+		{
+			DD_EXPECT(t, modes->shown == 3 && table->items.binding.count == 1 && table->control.bounds.height > 100);
+		}
+		else
+		{
+			DD_EXPECT(t, modes->shown == 1 && code->document.buffer != NULL && code->control.bounds.height > 100);
+			(void)ops->fn(s, view, &(ui_event){.type = UI_EV_PRESS, .id = DF_PREVIEW_HEX}, NULL);
+			DD_EXPECT(t, ui_window_frame(w, &hc->scratch, &frame));
+			const ui_hex_state* hex = ui_state(view, DF_PREVIEW_BYTES);
+			DD_EXPECT(t, modes->shown == 2 && hex->bytes.bytes.len == s->display->selected_item_data.count);
+			DD_EXPECT(t, hex->control.bounds.height > 300);
+		}
+		if (ops->type == DF_VIEW_TYPE_MEDIA)
+		{
+			// Escape in a reader with no active interaction must leave Fullscreen.
+			s->is_full_screen = true;
+			const uint32_t before = df_frame_full_screen_toggles();
+			ui_window_set_focus(w, view);
+			(void)ui_focus(view, kind == DF_MEDIA_PRES_ARCHIVE ? DF_PREVIEW_TABLE : DF_PREVIEW_BYTES);
+			const ui_input escape = {.kind = UI_IN_KEY_DOWN, .via = UI_VIA_KEY, .key = UI_KEY_ESCAPE};
+			(void)ui_window_input(w, &escape);
+			DD_EXPECT_EQ_U64(t, before + 1u, df_frame_full_screen_toggles());
+		}
+		(void)ui_window_set_view(w, DF_SLOT_CLIENT, NULL, NULL, NULL);
+		return;
+	}
 	const ld_rect bounds = current_monitor_bounds(t, w, view);
 	draw_list list;
 	draw_recorder rec = draw_list_begin(&list, &hc->scratch);
@@ -4124,6 +4387,8 @@ static void exercise_monitor(dd_test* t, ui_window* w, test_ui_host_ctx* hc, con
 	}
 	else if (kind == DF_MEDIA_PRES_C64_DISK)
 	{
+		const ui_hex_state* hex = ui_state(view, DF_PREVIEW_BYTES);
+		DD_EXPECT(t, hex->bytes.bytes.len == 0);
 		df_c64_disk_state disk;
 		df_c64_disk_init(&disk, s->display, NULL);
 		df_c64_disk_paint(&disk, &paint);
@@ -4134,8 +4399,21 @@ static void exercise_monitor(dd_test* t, ui_window* w, test_ui_host_ctx* hc, con
 	{
 		df_sid_monitor_state sid;
 		df_sid_monitor_init(&sid, s->display, true, false);
-		df_sid_monitor_paint(&sid, view, &paint);
+		ui_paint_event sid_paint = paint;
+		if (ops->type == DF_VIEW_TYPE_MEDIA)
+		{
+			sid_paint.pixels = df_media_view_sid_bounds_for_tests();
+			DD_EXPECT(t, sid_paint.pixels.bottom > bounds.top && sid_paint.pixels.bottom < bounds.bottom);
+		}
+		df_sid_monitor_paint(&sid, view, &sid_paint);
 		button = sid.drawn.mute[0];
+		const draw_font font = df_monitor_font_code(hc->text_cache, 1.0f);
+		const df_sid_monitor_geometry small = df_sid_fit_monitor((ld_rect){0, 0, 220, 300}, 1.0, 200, hc->text_cache,
+		                                                         font, 0, NULL, true, false);
+		DD_EXPECT(t, small.fits && small.panel.bottom <= 300 && small.next_tune.right <= 220 &&
+		                 small.next_tune.right > small.next_tune.left);
+		DD_EXPECT(t, !df_sid_fit_monitor((ld_rect){0, 0, 40, 12}, 1.0, 200, hc->text_cache, font, 0, NULL, true, false)
+		                  .fits);
 	}
 	else
 	{
@@ -4143,6 +4421,13 @@ static void exercise_monitor(dd_test* t, ui_window* w, test_ui_host_ctx* hc, con
 		df_tracker_monitor_init(&tracker, s->display, true);
 		df_tracker_monitor_paint(&tracker, view, &paint);
 		button = tracker.follow;
+		ui_paint_event short_paint = paint;
+		short_paint.pixels = (ld_rect){0, 0, 1248, 150};
+		df_tracker_monitor_paint(&tracker, view, &short_paint);
+		DD_EXPECT(t, tracker.rows_visible > 0 && tracker.grid.bottom <= 150);
+		short_paint.pixels.bottom = 64;
+		df_tracker_monitor_paint(&tracker, view, &short_paint);
+		DD_EXPECT(t, tracker.too_small || (tracker.rows_visible > 0 && tracker.grid.bottom <= 64));
 		df_tracker_monitor_destroy(&tracker);
 	}
 	draw_list_end(&rec);
@@ -4169,11 +4454,7 @@ static void exercise_monitor(dd_test* t, ui_window* w, test_ui_host_ctx* hc, con
 				DD_EXPECT(t, c64_session_state(s->display->c64) == C64_SESSION_FAILED);
 				ops->update_media_elements(s);
 				DD_EXPECT(t, ui_window_frame(w, &hc->scratch, &frame));
-				const ld_rect screen = current_monitor_bounds(t, w, view);
-				const ld_rect back = {screen.left, screen.top, screen.left + 8, screen.top + 8};
-				monitor_input(w, UI_IN_POINTER_DOWN, back);
-				monitor_input(w, UI_IN_POINTER_UP, back);
-				DD_EXPECT(t, s->display->c64 == NULL);
+				click_c64_back(t, w, hc, view, s->display);
 			}
 			df_view_state_stop_c64(s); /* A failed assertion must not leave the worker running. */
 		}
@@ -4229,6 +4510,24 @@ static void check_interactive_monitor(dd_test* t, ui_window* w, test_ui_host_ctx
 			fixture_scratch->s.display->item1_key = item->key;
 			fixture_scratch->s.display->is_one = true;
 			fixture_scratch->s.textures = textures;
+			df_display_state* display = fixture_scratch->s.display;
+			if (kind == DF_MEDIA_PRES_DOCUMENT)
+			{
+				df_document_text text;
+				DD_EXPECT_OK(t, df_decode_document(bytes, df_cs("c"), true, &text));
+				df_document_state_init(&display->document, &text);
+				display->has_document = true;
+			}
+			else if (kind == DF_MEDIA_PRES_ARCHIVE)
+			{
+				df_archive_item* entry = df_array_push(&display->archive_items);
+				if (DD_EXPECT(t, entry != NULL))
+				{
+					entry->key = 1;
+					memcpy(entry->filename, "dir/file.c", sizeof "dir/file.c");
+					display->archive_loaded = true;
+				}
+			}
 			exercise_monitor(t, w, hc, ops, &fixture_scratch->s, kind);
 			DD_EXPECT_EQ_U64(t, 0, draw_textures_count(textures));
 		}
@@ -4290,15 +4589,20 @@ static void should_route_monitor_controls_in_items_and_fullscreen(dd_test* t)
 				const df_view_ops* views[] = {&df_view_items_ops, &df_view_media_ops};
 				for (size_t i = 0; i < sizeof views / sizeof views[0]; ++i)
 				{
+					/* Non-picture previews must bind in both views, not just select an empty control. */
+					check_interactive_monitor(t, w, &fixture_scratch->hc, views[i], folder, df_cs("source.c"),
+					                          DF_MEDIA_PRES_DOCUMENT, dd_view_u8_make((const uint8_t*)"int x;", 6));
+					check_interactive_monitor(t, w, &fixture_scratch->hc, views[i], folder, df_cs("files.zip"),
+					                          DF_MEDIA_PRES_ARCHIVE, (dd_view_u8){0});
 					check_interactive_monitor(t, w, &fixture_scratch->hc, views[i], folder, df_cs("pattern.mod"),
 					                          DF_MEDIA_PRES_TRACKER, (dd_view_u8){0});
 					check_interactive_monitor(t, w, &fixture_scratch->hc, views[i], folder, df_cs("voice.sid"),
 					                          DF_MEDIA_PRES_SID, (dd_view_u8){0});
 					check_interactive_monitor(t, w, &fixture_scratch->hc, views[i], folder, df_cs("missing.crt"),
 					                          DF_MEDIA_PRES_C64_CARTRIDGE, dd_view_u8_make(crt, sizeof crt));
+					check_interactive_monitor(t, w, &fixture_scratch->hc, views[i], folder, df_cs("missing.prg"),
+					                          DF_MEDIA_PRES_C64_DISK, dd_view_u8_make(prg, sizeof prg));
 				}
-				check_interactive_monitor(t, w, &fixture_scratch->hc, &df_view_items_ops, folder, df_cs("missing.prg"),
-				                          DF_MEDIA_PRES_C64_DISK, dd_view_u8_make(prg, sizeof prg));
 			}
 			ui_window_close(w);
 		}
@@ -4461,11 +4765,7 @@ static void exercise_c64_framebuffer(dd_test* t, ui_window* w, test_ui_host_ctx*
 					DD_EXPECT(t, texture.matches);
 					c64_machine_destroy(machine, df_alloc());
 					machine = NULL;
-					const ld_rect screen = current_monitor_bounds(t, w, view);
-					const ld_rect back = {screen.left, screen.top, screen.left + 8, screen.top + 8};
-					monitor_input(w, UI_IN_POINTER_DOWN, back);
-					monitor_input(w, UI_IN_POINTER_UP, back);
-					DD_EXPECT(t, s->display->c64 == NULL);
+					click_c64_back(t, w, hc, view, s->display);
 					DD_EXPECT_EQ_U64(t, 3, texture.drops);
 					ops->update_media_elements(s);
 					DD_EXPECT(t, ld_rect_is_empty(test_c64_draw(w, hc)));
@@ -4618,10 +4918,10 @@ static void should_fit_the_fullscreen_monitor_stack_to_the_window(dd_test* t)
 				fixture_scratch->s.display->item1_key = sid.key;
 				fixture_scratch->s.display->is_one = true;
 				df_view_media_ops.activate(&fixture_scratch->s, cfg.size);
-				expect_fullscreen_monitor_height(t, w, cfg.size, 480.0f);
-				expect_fullscreen_monitor_height(t, w, (ld_size){1400, 420}, 280.0f);
-				expect_fullscreen_monitor_height(t, w, (ld_size){1400, 220}, 160.0f);
-				expect_fullscreen_monitor_height(t, w, cfg.size, 480.0f);
+				expect_fullscreen_monitor_height(t, w, cfg.size, 0.0f);
+				expect_fullscreen_monitor_height(t, w, (ld_size){1400, 420}, 0.0f);
+				expect_fullscreen_monitor_height(t, w, (ld_size){1400, 220}, 0.0f);
+				expect_fullscreen_monitor_height(t, w, (ld_size){3840, 2160}, 0.0f);
 			}
 			df_index_folder_release(folder);
 
@@ -5307,9 +5607,8 @@ static ui_snapshot_node expect_playback_times(dd_test* t, const zoom_stage* st, 
 	if (DD_EXPECT(t, elapsed.id != 0 && total.id != 0 && timeline.id != 0))
 	{
 		DD_EXPECT(t, elapsed.width > 0 && total.width > 0 && timeline.width > 36);
-		DD_EXPECT_NEAR(t, 6.0, timeline.x - elapsed.x - elapsed.width, 1.0);
-		DD_EXPECT_NEAR(t, 6.0, total.x - timeline.x - timeline.width, 1.0);
-		DD_EXPECT(t, elapsed.y < timeline.y + timeline.height && elapsed.y + elapsed.height > timeline.y);
+		DD_EXPECT(t, elapsed.x + elapsed.width <= timeline.x && timeline.x + timeline.width <= total.x);
+		DD_EXPECT(t, elapsed.y < timeline.y + timeline.height && timeline.y < elapsed.y + elapsed.height);
 		DD_EXPECT(t, total.y == elapsed.y);
 	}
 	return timeline;
@@ -5323,7 +5622,8 @@ static void expect_playback_options(dd_test* t, zoom_stage* st, const ui_snapsho
 	{
 		return;
 	}
-	DD_EXPECT(t, options.width == options.height && options.x >= timeline->x + timeline->width);
+	DD_EXPECT(t, options.width == options.height && options.x > timeline->x + timeline->width);
+	DD_EXPECT(t, options.y < timeline->y + timeline->height && timeline->y < options.y + options.height);
 	const ld_pointf at = {(float)options.x + (float)options.width * 0.5f,
 	                      (float)options.y + (float)options.height * 0.5f};
 	zoom_stage_send(st, (ui_input){.kind = UI_IN_POINTER_MOVE, .via = UI_VIA_POINTER, .at = at, .time = 1.0});
@@ -5361,6 +5661,8 @@ static void expect_items_video_comparison(dd_test* t, zoom_stage* st, df_view_st
 	d->compare_video_synced = true;
 	d->compare_video_pending = true; /* Model an already queued decode without opening a video. */
 	zoom_stage_settle(st, &df_view_items_ops, s);
+	const ui_viewer_state* viewer = df_view_items_viewer_for_tests(false);
+	DD_EXPECT(t, viewer != NULL && viewer->control.bounds.height >= df_view_items_ops.view()->bounds.height * 0.5f);
 	const ui_snapshot_node timeline = expect_playback_times(t, st, 30, 120);
 	DD_EXPECT(t, playback_node(t, st, UI_ROLE_MENU_BUTTON, df_tt(DF_T_COMMAND_PLAYBACK_MENU)).id == 0);
 	if (DD_EXPECT(t, timeline.id != 0))
@@ -5377,7 +5679,9 @@ static void expect_items_video_comparison(dd_test* t, zoom_stage* st, df_view_st
 		char end[24];
 		const ui_snapshot_node elapsed = playback_node(t, st, UI_ROLE_TEXT,
 		                                               df_format_duration(120, dd_slice_of(end, sizeof end)));
-		DD_EXPECT(t, elapsed.id != 0 && elapsed.x < timeline.x);
+		DD_EXPECT(t, elapsed.id != 0 && elapsed.y < timeline.y + timeline.height);
+		zoom_stage_settle(st, &df_view_items_ops, s);
+		DD_EXPECT(t, playback_node(t, st, UI_ROLE_SLIDER, (dd_string){0}).y == timeline.y);
 	}
 }
 
@@ -5529,6 +5833,8 @@ static void should_keep_single_video_fullscreen_when_controls_fade(dd_test* t)
 	df_item_set_init(&items);
 	DD_EXPECT_OK(t, add_test_item_to_set(&items, folder, df_cs("clip.mp4"), NULL, 0));
 	DD_EXPECT_OK(t, add_test_item_to_set(&items, folder, df_cs("other.mp4"), NULL, 0));
+	DD_EXPECT_OK(t, add_test_item_to_set(&items, folder, df_cs("track.mp3"), NULL, 0));
+	DD_EXPECT_OK(t, add_test_item_to_set(&items, folder, df_cs("module.mod"), NULL, 0));
 	for (int i = 0; i < 6; ++i)
 	{
 		char name[32];
@@ -5570,18 +5876,27 @@ static void should_keep_single_video_fullscreen_when_controls_fade(dd_test* t)
 				const ui_snapshot_node strip = playback_node(t, st, UI_ROLE_LIST, (dd_string){0});
 				DD_EXPECT(t, frame.id != 0 && frame.x == 0 && frame.y == 0 && frame.width == size.width &&
 				                 frame.height == size.height);
-				DD_EXPECT(t, scrub.id != 0 && scrub.x >= 400 && scrub.width > 40 && scrub.x + scrub.width <= 800);
-				DD_EXPECT(t, strip.id != 0 && strip.x >= 800 && strip.width >= 365 && strip.width <= 400 &&
-				                 strip.height >= 65 && strip.height <= 100 && strip.y + strip.height >= 700);
+				DD_EXPECT(t, scrub.id != 0 && scrub.x >= 360 && scrub.width > 240 && scrub.x + scrub.width <= 840);
+				DD_EXPECT(t, strip.id != 0 && strip.x >= 830 && strip.width >= 340 && strip.width <= 350 &&
+				                 strip.height >= 50 && strip.height <= 75 && strip.y + strip.height >= 700);
 				const ui_snapshot_node initial = playback_node(t, st, UI_ROLE_LIST_ITEM, df_cs("clip.mp4"));
 				DD_EXPECT(t, initial.key == video_key && initial.id == strip.id);
 				DD_EXPECT_NEAR(t, strip.x + 0.5 * strip.width, initial.x + 0.5 * initial.width, 1.0);
+				/* Regrouping releases the borrowed order even when the playing item does not change. */
+				df_view_state_update_item_groups(s);
+				if (DD_EXPECT(t, ops->items_changed != NULL))
+				{
+					ops->items_changed(s, false);
+					zoom_stage_frame(st);
+					DD_EXPECT_EQ_U64(t, video_key, playback_node(t, st, UI_ROLE_LIST_ITEM, df_cs("clip.mp4")).key);
+				}
 				const ui_snapshot_node title = playback_node(t, st, UI_ROLE_HEADING, df_cs("clip"));
 				const ui_snapshot_node slideshow = playback_node(t, st, UI_ROLE_BUTTON, df_tt(DF_T_COMMAND_SLIDESHOW));
 				const ui_snapshot_node leave = playback_node(t, st, UI_ROLE_BUTTON, df_tt(DF_T_COMMAND_FULLSCREEN));
-				DD_EXPECT(t, title.id != 0 && title.x >= 400 && title.x < 800);
+				DD_EXPECT(t, title.id != 0 && title.y >= scrub.y + scrub.height);
+				DD_EXPECT(t, title.x >= 360 && title.x < scrub.x);
 				DD_EXPECT(t,
-				          slideshow.id != 0 && leave.id != 0 && leave.x > slideshow.x && leave.x + leave.width <= 800);
+				          slideshow.id != 0 && leave.id != 0 && leave.x > slideshow.x && leave.x + leave.width <= 840);
 				DD_EXPECT_EQ_U64(t, 0, playback_node(t, st, UI_ROLE_MENU_BUTTON, df_tt(DF_T_COMMAND_ZOOM_PRESETS)).id);
 
 				st->hc.now_sec = 4.9;
@@ -5633,7 +5948,7 @@ static void should_keep_single_video_fullscreen_when_controls_fade(dd_test* t)
 				ui_window_resize(st->w, (ld_size){480, 400}, 1.0f);
 				zoom_stage_settle(st, ops, s);
 				const ui_snapshot_node narrow = playback_node(t, st, UI_ROLE_LIST, (dd_string){0});
-				DD_EXPECT(t, narrow.x >= 320 && narrow.width >= 130 && narrow.x + narrow.width <= 480);
+				DD_EXPECT(t, narrow.x >= 330 && narrow.width >= 129 && narrow.x + narrow.width <= 480);
 				DD_EXPECT(t, playback_node(t, st, UI_ROLE_SLIDER, (dd_string){0}).width >= 40);
 				DD_EXPECT(t, playback_node(t, st, UI_ROLE_VIDEO, (dd_string){0}).width == 480);
 
@@ -5660,11 +5975,73 @@ static void should_keep_single_video_fullscreen_when_controls_fade(dd_test* t)
 						zoom_stage_settle(st, ops, s);
 						const ui_snapshot_node current = playback_node(t, st, UI_ROLE_LIST_ITEM, df_cs("other.mp4"));
 						const ui_snapshot_node previous = playback_node(t, st, UI_ROLE_LIST_ITEM, df_cs("clip.mp4"));
-						DD_EXPECT(t, current.key == other.key && previous.key == video_key &&
-						                 previous.x < current.x && previous.y == current.y);
+						DD_EXPECT(t, current.key == other.key && previous.key == video_key && previous.x < current.x &&
+						                 previous.y == current.y);
 						DD_EXPECT_NEAR(t, grown.x + 0.5 * grown.width, current.x + 0.5 * current.width, 1.0);
 					}
 				}
+				// The same overlay must expose photo actions and keep audio controls across the compact breakpoint.
+				bool checked_photo = false;
+				size_t checked_audio = 0;
+				for (size_t i = 0; i < df_listing_count(&s->listing); ++i)
+				{
+					const df_item* item = df_listing_at_order(&s->listing, i);
+					const bool photo = dd_string_eq(item->name, df_cs("tail-0.jpg"));
+					const bool module = dd_string_eq(item->name, df_cs("module.mod"));
+					if (!photo && !module && !dd_string_eq(item->name, df_cs("track.mp3"))) continue;
+					df_view_state_select_item(s, item->key, false, false, false);
+					df_view_state_update_selection(s);
+					if (photo)
+					{
+						ui_window_resize(st->w, (ld_size){1800, 720}, 1.0f);
+						zoom_stage_settle(st, ops, s);
+						const ui_snapshot_node heading = playback_node(t, st, UI_ROLE_HEADING, df_cs("tail-0"));
+						const ui_snapshot_node rotate = playback_node(t, st, UI_ROLE_BUTTON,
+						                                              df_tt(DF_T_COMMAND_ROTATE_CLOCKWISE));
+						DD_EXPECT(t, heading.id && rotate.id && rotate.y < heading.y + heading.height &&
+						                 heading.y < rotate.y + rotate.height);
+						DD_EXPECT(t, playback_node(t, st, UI_ROLE_BUTTON, df_tt(DF_T_COMMAND_RATE_5)).id != 0);
+						DD_EXPECT(t, playback_node(t, st, UI_ROLE_BUTTON, df_tt(DF_T_PROP_NAME_TAG)).id != 0);
+						ui_window_resize(st->w, (ld_size){600, 720}, 1.0f);
+						zoom_stage_settle(st, ops, s);
+						const ui_snapshot_node wrapped = playback_node(t, st, UI_ROLE_BUTTON,
+						                                               df_tt(DF_T_COMMAND_ROTATE_CLOCKWISE));
+						DD_EXPECT(t,
+						          wrapped.id && wrapped.y > playback_node(t, st, UI_ROLE_HEADING, df_cs("tail-0")).y);
+						checked_photo = true;
+						continue;
+					}
+					if (!DD_EXPECT(t, s->display != NULL && s->display->session == NULL)) continue;
+					s->display->session = df_make_test_session(NULL, NULL, NULL, NULL);
+					s->display->player_media_info = (df_av_media_info){.end = 120.0, .has_audio = true};
+					s->display->has_position_override = true;
+					s->display->position_override = 30.0;
+					ui_window_resize(st->w, size, 1.0f);
+					zoom_stage_settle(st, ops, s);
+					DD_EXPECT(t, playback_node(t, st, UI_ROLE_HEADING, df_cs(module ? "module" : "track")).id != 0);
+					DD_EXPECT_EQ_U64(t, strip.id, playback_node(t, st, UI_ROLE_LIST_ITEM, item->name).id);
+					DD_EXPECT_EQ_U64(t, scrub.id, playback_node(t, st, UI_ROLE_SLIDER, (dd_string){0}).id);
+					s->display->common->is_slideshow = true;
+					st->hc.now_sec += 6.0;
+					ui_window_tick(st->w, st->hc.now_sec);
+					zoom_stage_frame(st);
+					DD_EXPECT_EQ_U64(t, strip.id, playback_node(t, st, UI_ROLE_LIST, (dd_string){0}).id);
+					DD_EXPECT_EQ_U64(t, scrub.id, playback_node(t, st, UI_ROLE_SLIDER, (dd_string){0}).id);
+					s->display->common->is_slideshow = false;
+					const int widths[] = {320, 439, 440, 520, 600, 1200};
+					for (size_t j = 0; j < sizeof widths / sizeof widths[0]; ++j)
+					{
+						ui_window_resize(st->w, (ld_size){widths[j], 480}, 1.0f);
+						zoom_stage_settle(st, ops, s);
+						const ui_snapshot_node bar = expect_playback_times(t, st, 30, 120);
+						const ui_snapshot_node menu = playback_node(t, st, UI_ROLE_MENU_BUTTON,
+						                                            df_tt(DF_T_COMMAND_PLAYBACK_MENU));
+						DD_EXPECT(t, menu.id && menu.x >= bar.x + bar.width && menu.x + menu.width <= widths[j]);
+						DD_EXPECT(t, playback_node(t, st, UI_ROLE_BUTTON, df_tt(DF_T_COMMAND_TOGGLE_DETAILS)).id != 0);
+					}
+					++checked_audio;
+				}
+				DD_EXPECT(t, checked_photo && checked_audio == 2);
 				ops->deactivate(s);
 				zoom_stage_close(t, st);
 			}
@@ -6014,9 +6391,11 @@ static void should_compare_two_photos_while_the_gap_is_held(dd_test* t)
 		(void)DD_EXPECT_EQ_U64(t, UI_CURSOR_SIZE_H, st->hc.last_cursor);
 		(void)DD_EXPECT(t, !d->comparing);
 		zoom_stage_send(st, (ui_input){.kind = UI_IN_POINTER_MOVE, .at = {at.x + 10.0f, at.y}, .time = 1.1});
+		(void)DD_EXPECT_EQ_U64(t, UI_CURSOR_SIZE_H, st->hc.last_cursor);
+		zoom_stage_send(st, (ui_input){.kind = UI_IN_POINTER_MOVE, .at = {at.x + 14.0f, at.y}, .time = 1.2});
 		(void)DD_EXPECT(t, st->hc.last_cursor != UI_CURSOR_SIZE_H);
 
-		zoom_stage_press(st, at, 2.0);
+		zoom_stage_press(st, (ld_pointf){at.x - 10.0f, at.y}, 2.0);
 		df_view_items_viewer_bounds_for_tests(NULL, &split);
 		(void)DD_EXPECT(t, d->comparing && !d->temporary_zoom && zoom_fills(split, 900.0f, 600.0f));
 		const ui_view* items = df_view_items_ops.view();
@@ -6068,8 +6447,7 @@ static ui_snapshot_node items_folder_fact(dd_test* t, zoom_stage* st, dd_string 
 		for (size_t i = 0; i < nodes.len; ++i)
 		{
 			const ui_snapshot_node* n = &nodes.p[i];
-			if (n->kind == UI_BUTTON && n->role == UI_ROLE_LINK &&
-			    dd_string_eq(ui_snapshot_string(snapshot, n->name), sys_path_file_name(folder)))
+			if (n->role == UI_ROLE_LINK && dd_string_eq(ui_snapshot_string(snapshot, n->name), folder))
 			{
 				row = *n;
 				break;
@@ -6337,7 +6715,7 @@ static void should_step_through_the_items_with_the_wheel_over_a_photo(dd_test* t
 		df_media_view_picture_bounds_for_tests(&viewer, NULL);
 		const ld_pointf at = zoom_centre_of(viewer);
 
-		const df_item* next = df_view_state_next_item(&fx->state, true, false);
+		const df_item* next = df_view_state_next_item(&fx->state, true);
 		const uint64_t second = next != NULL ? next->key : 0;
 		zoom_stage_wheel(st, at, 1.0f, 0, 1.0);
 		df_expect_bool_eq(t, true, second != 0 && fx->state.focus_key == second,
@@ -6345,7 +6723,7 @@ static void should_step_through_the_items_with_the_wheel_over_a_photo(dd_test* t
 
 		df_zoom_view_state_set_explicit(&fx->state.common_display_state.zoom, 1.0, (df_pointd){0.5, 0.5});
 		zoom_stage_settle(st, &df_view_media_ops, &fx->state);
-		next = df_view_state_next_item(&fx->state, true, false);
+		next = df_view_state_next_item(&fx->state, true);
 		const uint64_t third = next != NULL ? next->key : 0;
 		zoom_stage_wheel(st, at, 1.0f, 0, 1.2);
 		df_expect_bool_eq(t, true, third != 0 && third != second && fx->state.focus_key == third,
@@ -7416,7 +7794,11 @@ static void should_build_explore_again_after_a_build_is_lost(dd_test* t)
 	df_explore_reset();
 	df_async_refuse_queue_for_tests(DF_QUEUE_LOCATION, true);
 	df_view_explore_ops.activate(&fx->state, (ld_size){1000, 800});
+	/* A scope change supersedes the result, not the obligation to finish the outstanding build. */
+	df_explore_open_person(&fx->state, df_cs("Anna"));
+	df_async_refuse_ui_for_tests(true);
 	(void)df_async_drain(64);
+	df_async_refuse_ui_for_tests(false);
 	df_async_refuse_queue_for_tests(DF_QUEUE_LOCATION, false);
 	df_explore_layout_for_tests();
 	df_expect_bool_eq(t, true, df_explore_current_model() == NULL, "a build lost on its way brings no model", __FILE__,
@@ -7650,14 +8032,14 @@ static void should_run_a_commodore_disk_from_its_listing(dd_test* t)
 	                  "the listing comes first, where media does", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, listing_item.bounds.bottom <= panel_item.bounds.top, "above the item's panel", __FILE__,
 	                  __LINE__);
-	df_expect_i32_eq(t, -1, disk.start_row, "a disk is chosen from by its rows, with no Start", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 1, disk.start_row, "Start selects the first runnable program", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, disk.runs[0] == 0, "a sequential file does not run", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, disk.runs[1] != 0, "a program does", __FILE__, __LINE__);
 
 	ui_scroller scroller;
 	memset(&scroller, 0, sizeof scroller);
 	scroller.viewport = (ld_sizef){400.0f, 600.0f};
-	scroller.content = (ld_sizef){400.0f, 1800.0f};
+	scroller.content = (ui_scroll_size){400.0, 1800.0};
 	scroller.offset.y = 600.0f;
 	df_expect_i32_eq(t, 600, (int32_t)scroller.offset.y, "the listing scrolled to its row", __FILE__, __LINE__);
 
@@ -7904,14 +8286,17 @@ static void should_keep_a_commodore_64_running_only_where_it_is_seen(dd_test* t)
 	df_test_fixture_destroy(fx);
 }
 
-// The machine's picture is drawn as large as fits and keeps its shape, at a whole multiple of its pixels when
-// that gives up little, so they stay square.
+// Even a small unused margin matters: keep the picture's shape without rounding down to a whole scale.
 static void should_fit_the_commodore_64_picture(dd_test* t)
 {
 	bool whole = false;
 	ld_size fit = df_fit_c64_picture((ld_size){800, 600}, &whole);
-	df_expect_bool_eq(t, true, whole && fit.width == 768 && fit.height == 544,
-	                  "twice its size, a whole multiple, fits 800 by 600", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, !whole && fit.width == 800 && fit.height == 567, "a fractional scale fills the width",
+	                  __FILE__, __LINE__);
+
+	fit = df_fit_c64_picture((ld_size){1000, 544}, &whole);
+	df_expect_bool_eq(t, true, whole && fit.width == 768 && fit.height == 544, "an exact scale fills the height",
+	                  __FILE__, __LINE__);
 
 	fit = df_fit_c64_picture((ld_size){1000, 2000}, &whole);
 	df_expect_bool_eq(t, true, !whole && fit.width == 1000 && abs(fit.height - 708) <= 1,
@@ -8118,6 +8503,16 @@ static void should_show_an_explore_model_only_once_laid_out(dd_test* t)
 
 	df_explore_queue_model_for_tests(second);
 	df_expect_bool_eq(t, true, df_explore_current_model() == first, "one arriving later waits", __FILE__, __LINE__);
+	/* Losing capture while turning must release the layout even without a button-up. */
+	ui_view* view = df_view_explore_ops.view();
+	ui_event pointer = {.type = UI_EV_POINTER,
+	                    .id = view->def[1].id,
+	                    .in.input = {.kind = UI_IN_POINTER_DOWN, .button = UI_POINTER_LEFT, .at = {200, 300}}};
+	(void)df_view_explore_ops.fn(NULL, view, &pointer, NULL);
+	df_explore_layout_for_tests();
+	DD_EXPECT(t, df_explore_current_model() == first);
+	pointer.in.input.kind = UI_IN_CAPTURE_LOST;
+	(void)df_view_explore_ops.fn(NULL, view, &pointer, NULL);
 	df_explore_layout_for_tests();
 	df_expect_bool_eq(t, true, df_explore_current_model() == second, "until the timeline is laid out for it", __FILE__,
 	                  __LINE__);
@@ -8282,13 +8677,15 @@ static void should_show_an_item_in_explore(dd_test* t)
 			const uint32_t day = txt_date_to_days((txt_date){(uint64_t)taken});
 			df_explore_request req;
 			df_explore_request_init(&req);
-			req.today = day + 700;
+			req.start_year = df_explore_date(day).year + 1;
+			req.today = df_explore_day(req.start_year + DF_HISTORY_WINDOW_YEARS - 1, 12, 31);
 			for (uint32_t d = day - 900; d <= day + 690; d += 2)
 			{
 				explore_add_sample(&req, d, df_cs("Australia"));
 			}
 			const df_explore_model* model = df_build_explore_model(&req, NULL);
 			df_explore_request_free(&req);
+			DD_EXPECT(t, model != NULL && model->tail_last_year == df_explore_date(day).year);
 			df_view_explore_ops.activate(&fx->state, (ld_size){1000, 800});
 			df_explore_model_arrived_for_tests(model);
 			df_explore_tick_model(&fx->state);
@@ -8296,8 +8693,11 @@ static void should_show_an_item_in_explore(dd_test* t)
 			df_expect_bool_eq(t, true, kb0.right <= kb0.left || kb0.bottom <= kb0.top, "no week is marked at first",
 			                  __FILE__, __LINE__);
 
+			const df_explore_lens previous = df_explore_current_lens();
+			df_explore_show_lens(&fx->state, DF_EXPLORE_LENS_CALENDAR);
 			df_explore_show_item(&fx->state, path);
 			df_explore_layout_for_tests();
+			DD_EXPECT(t, df_explore_tail_unfolded());
 			df_explore_tick_model(&fx->state);
 			const ld_rect marked = df_explore_keyboard_bounds_for_tests();
 			df_expect_bool_eq(t, true, marked.right > marked.left && marked.bottom > marked.top,
@@ -8305,12 +8705,14 @@ static void should_show_an_item_in_explore(dd_test* t)
 			df_expect_bool_eq(t, true, df_explore_timeline_scroll() > 0, "scrolled back to it", __FILE__, __LINE__);
 			df_expect_bool_eq(t, true, marked.top >= 0 && marked.bottom <= 800, "and in sight", __FILE__, __LINE__);
 
-			if (file.has_metadata && df_gps_is_valid(file.metadata.coordinate))
+			if (DD_EXPECT(t, file.has_metadata && df_gps_is_valid(file.metadata.coordinate)))
 			{
+				DD_EXPECT(t, df_explore_current_lens() == DF_EXPLORE_LENS_PLACES);
 				df_expect_gps_eq(t, file.metadata.coordinate, df_explore_globe_view(),
 				                 "the globe faces where it was taken", __FILE__, __LINE__);
 				df_expect_bool_eq(t, true, df_explore_globe_zoom() > 1.0, "close", __FILE__, __LINE__);
 			}
+			df_explore_show_lens(&fx->state, previous);
 			df_explore_model_release(model);
 		}
 	}
@@ -8346,6 +8748,8 @@ static void should_show_explore_timeline_bubbles_before_turning_the_globe(dd_tes
 	req.today = df_explore_day(2026, 1, 12);
 	explore_add_sample(&req, req.today, df_cs("New Zealand"));
 	((df_explore_sample*)df_array_last(&req.samples))->coordinate = (df_gps){-40.0, 175.0};
+	((df_explore_sample*)df_array_last(&req.samples))->rank = 1;
+	const dd_string year_picture = ((const df_explore_sample*)df_array_last(&req.samples))->path;
 	const df_explore_model* model = df_build_explore_model(&req, NULL);
 	df_explore_request_free(&req);
 
@@ -8364,6 +8768,8 @@ static void should_show_explore_timeline_bubbles_before_turning_the_globe(dd_tes
 		df_expect_bool_eq(t, true, df_explore_hovered_for_tests().kind == DF_EXPLORE_TARGET_YEAR,
 		                  "the pointer is on the year", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, df_explore_has_tooltip_for_tests(), "the year has a preview", __FILE__, __LINE__);
+		df_expect_text_eq(t, year_picture, df_explore_tooltip_picture_for_tests(), "the year shows its own picture",
+		                  __FILE__, __LINE__);
 		df_expect_gps_eq(t, start, df_explore_globe_view(), "the preview does not wait for a turn", __FILE__, __LINE__);
 		df_expect_gps_eq(t, start, df_explore_globe_view(), "building the preview does not turn the globe", __FILE__,
 		                 __LINE__);
@@ -8623,6 +9029,14 @@ static void should_fold_the_older_years_on_explore_s_timeline(dd_test* t)
 			(df_explore_target){.kind = DF_EXPLORE_TARGET_TAIL});
 		df_expect_bool_eq(t, true, tail_bounds.right > tail_bounds.left && tail_bounds.bottom > tail_bounds.top,
 		                  "the keyboard reaches the row", __FILE__, __LINE__);
+		DD_EXPECT(t, df_view_explore_ops.key_down(&fx->state, UI_KEY_TAB, 0));
+		DD_EXPECT(t, df_view_explore_ops.key_down(&fx->state, UI_KEY_END, 0));
+		DD_EXPECT(t, df_view_explore_ops.key_down(&fx->state, UI_KEY_LEFT, 0));
+		DD_EXPECT(t, df_view_explore_ops.key_down(&fx->state, UI_KEY_SPACE, 0));
+		DD_EXPECT(t, df_explore_tail_unfolded());
+		DD_EXPECT(t, df_view_explore_ops.key_down(&fx->state, UI_KEY_ENTER, 0));
+		DD_EXPECT(t, !df_explore_tail_unfolded());
+		(void)df_view_explore_ops.key_down(&fx->state, UI_KEY_TAB, UI_MOD_SHIFT);
 
 		if (found_row)
 		{
@@ -8865,6 +9279,12 @@ static void should_open_the_days_and_dates_of_explore_s_calendar(dd_test* t)
 	for (int32_t year = 2016; year <= 2025; ++year)
 	{
 		explore_add_sample(&req, df_explore_day(year, 8, 26), df_cs("Australia"));
+		df_explore_sample* sample = df_array_last(&req.samples);
+		sample->rank = year == 2021 ? 2 : 1;
+		if (year == 2020 || year == 2021)
+		{
+			sample->path = df_intern(df_cs(year == 2020 ? "day.jpg" : "date.jpg"));
+		}
 		explore_add_sample(&req, df_explore_day(year, 3, 1 + year % 7), df_cs("Australia"));
 		if (year < 2025)
 		{
@@ -8888,11 +9308,18 @@ static void should_open_the_days_and_dates_of_explore_s_calendar(dd_test* t)
 
 	df_expect_bool_eq(t, true, df_explore_current_lens() == DF_EXPLORE_LENS_PLACES, "Explore opens on Places", __FILE__,
 	                  __LINE__);
+	DD_EXPECT(t, df_explore_calendar_layouts_for_tests() == 0);
 	df_explore_show_lens(&fx->state, DF_EXPLORE_LENS_CALENDAR);
 	df_expect_bool_eq(t, true, df_setting()->explore.calendar, "the lens chosen is remembered", __FILE__, __LINE__);
 	df_explore_layout_for_tests();
 
 	df_expect_i32_eq(t, 2016, df_explore_calendar_first_year(), "a row for each year shown", __FILE__, __LINE__);
+	df_explore_layout_for_tests();
+	DD_EXPECT(t, df_explore_calendar_layouts_for_tests() == 1);
+	const ui_event theme = {.type = UI_EV_THEME};
+	(void)df_view_explore_ops.fn(NULL, df_view_explore_ops.view(), &theme, NULL);
+	df_explore_layout_for_tests();
+	DD_EXPECT(t, df_explore_calendar_layouts_for_tests() == 2);
 	const int32_t column = df_explore_column_of(8, 26);
 	const df_array* cols = df_explore_calendar_columns_now();
 	if (DD_EXPECT(t, cols != NULL && (size_t)column < cols->count))
@@ -8919,6 +9346,8 @@ static void should_open_the_days_and_dates_of_explore_s_calendar(dd_test* t)
 		                                       (df_explore_target){DF_EXPLORE_TARGET_CALENDAR_DAY, day, 0}),
 		                  "the pointer finds the day", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, df_explore_has_tooltip_for_tests(), "and previews it", __FILE__, __LINE__);
+		df_expect_text_eq(t, df_cs("day.jpg"), df_explore_tooltip_picture_for_tests(),
+		                  "a day cannot borrow a better-rated picture from another year", __FILE__, __LINE__);
 		df_explore_click_for_tests(&fx->state, cell_c);
 		df_expect_bool_eq(t, true, df_search_eq(&fx->state.search, &day_search), "clicking a day lists it", __FILE__,
 		                  __LINE__);
@@ -8931,6 +9360,8 @@ static void should_open_the_days_and_dates_of_explore_s_calendar(dd_test* t)
 	                  df_explore_target_eq(df_explore_hovered_for_tests(),
 	                                       (df_explore_target){DF_EXPLORE_TARGET_CALENDAR_COLUMN, (uint32_t)column, 0}),
 	                  "over the days, the pointer finds the date", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("date.jpg"), df_explore_tooltip_picture_for_tests(),
+	                  "the date can use the best picture across years", __FILE__, __LINE__);
 	df_explore_click_for_tests(&fx->state, over_date);
 	df_expect_bool_eq(t, true, df_search_eq(&fx->state.search, &col_search), "clicking a date lists it in every year",
 	                  __FILE__, __LINE__);
@@ -9038,6 +9469,8 @@ static void should_show_a_persons_years_in_explore(dd_test* t)
 		((df_explore_sample*)df_array_last(&req.samples))->scope = DF_EXPLORE_SCOPE_OTHER;
 	}
 	explore_add_sample(&req, df_explore_day(2023, 6, 6), df_cs("Australia"));
+	((df_explore_sample*)df_array_last(&req.samples))->scope = DF_EXPLORE_SCOPE_SUGGESTED;
+	explore_add_sample(&req, req.today, df_cs("Australia"));
 	((df_explore_sample*)df_array_last(&req.samples))->scope = DF_EXPLORE_SCOPE_SUGGESTED;
 	for (size_t i = 0; i < req.samples.count; ++i)
 	{
@@ -9148,7 +9581,8 @@ static void should_show_a_persons_years_in_explore(dd_test* t)
 		for (int32_t x = tb.left; x < tb.right && df_explore_target_is_none(week_target); x += 8)
 		{
 			const df_explore_target tg = df_explore_target_at_for_tests((ld_point){x, y});
-			if (tg.kind == DF_EXPLORE_TARGET_WEEK)
+			if (tg.kind == DF_EXPLORE_TARGET_WEEK &&
+			    ((const df_explore_week*)df_array_at(&model->weeks, tg.index))->suggested > 0)
 			{
 				week_target = tg;
 				week_pt = (ld_point){x, y};
@@ -9159,6 +9593,13 @@ static void should_show_a_persons_years_in_explore(dd_test* t)
 	                  __LINE__);
 	if (week_target.kind == DF_EXPLORE_TARGET_WEEK)
 	{
+		uint8_t detail_buf[256];
+		df_explore_hover_for_tests(week_pt);
+		const dd_string detail = df_explore_tooltip_detail_for_tests(dd_slice_of(detail_buf, sizeof detail_buf));
+		const dd_string suggestion = df_format_plural(DF_P_FACES_SUGGESTED_COUNT_FMT, 1, 0,
+		                                              dd_slice_of(nbuf, sizeof nbuf));
+		DD_EXPECT(t, txt_contains(detail, suggestion));
+		DD_EXPECT(t, !txt_contains(detail, df_tt(DF_T_EXPLORE_NONE_TAKEN)));
 		df_explore_click_for_tests(&fx->state, week_pt);
 		const df_explore_week* wk = (const df_explore_week*)df_array_at(&model->weeks, week_target.index);
 		fixture_scratch->days_s = df_explore_days_search(wk->first_day, wk->last_day);

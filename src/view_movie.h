@@ -469,6 +469,7 @@ bool df_should_accept_movie_preview_pcm_loaded(uint64_t current_generation, uint
 
 /* ---- Movie view commands & state queries (UI thread) --------------------------------------------------------- */
 
+void df_movie_view_focus_timeline(void);
 void df_movie_view_add_items(const df_item_set* items);
 void df_movie_view_add_files(void);
 void df_movie_view_add_text_screen(void);

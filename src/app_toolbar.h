@@ -50,7 +50,10 @@ typedef enum df_title_control_id
 	DF_TITLE_MINIMISE,
 	DF_TITLE_MAXIMISE,
 	DF_TITLE_CLOSE_VIEW,
-	DF_TITLE_CLOSE
+	DF_TITLE_CLOSE,
+	DF_TITLE_BRAND,
+	DF_TITLE_BRAND_ICON,
+	DF_TITLE_BRAND_NAME
 } df_title_control_id;
 
 /* Control IDs in the status bar view. */
@@ -109,6 +112,7 @@ void df_toolbar_focus_filter(void);
 dd_string df_toolbar_address_text(void);
 void df_toolbar_set_address_text(dd_string text);
 struct df_view_bars;
+void df_toolbar_layout_for_test(const struct df_view_bars* bars, bool processing, float width);
 df_command df_toolbar_running_task_cancel_command_for_test(void);
 uint32_t df_toolbar_layout_bottom_for_width(const struct df_view_bars* bars, int32_t width, uint32_t* out_cmds,
                                             size_t out_cap);

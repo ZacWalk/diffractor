@@ -1431,7 +1431,8 @@ static void queue_hover_thumbnail(df_view_state* self);
 
 static void hover_thumb_ui_fn(dd_view_u8 payload)
 {
-	hover_thumb_task* msg = *(hover_thumb_task* const*)payload.p;
+	hover_thumb_task* msg = NULL;
+	memcpy(&msg, payload.p, sizeof msg);
 	df_view_state* s = msg->state;
 	s->hover_thumbnail_pending = false;
 	const bool newer = msg->generation != s->hover_thumbnail_generation;
@@ -1476,7 +1477,8 @@ static void hover_thumb_ui_fn(dd_view_u8 payload)
 
 static void hover_thumb_worker_fn(dd_view_u8 payload)
 {
-	hover_thumb_task* task = *(hover_thumb_task* const*)payload.p;
+	hover_thumb_task* task = NULL;
+	memcpy(&task, payload.p, sizeof task);
 	df_media_preview_state* decoder = df_media_preview_instance();
 
 	task->skipped = df_media_preview_superseded(task->epoch);
@@ -1802,7 +1804,8 @@ static void teardown_signal_complete(void* ctx)
 
 static void teardown_media_preview_fn(dd_view_u8 payload)
 {
-	teardown_signal* sig = *(teardown_signal* const*)payload.p;
+	teardown_signal* sig = NULL;
+	memcpy(&sig, payload.p, sizeof sig);
 	df_media_preview_state* decoder = df_media_preview_instance();
 	if (decoder != NULL)
 	{
@@ -1921,8 +1924,9 @@ typedef struct release_detached_msg
 
 static void release_detached_ui_fn(dd_view_u8 payload)
 {
-	const release_detached_msg* msg = (const release_detached_msg*)payload.p;
-	df_view_state_release_detached_file_handles(msg->state, msg->reopen_display);
+	release_detached_msg msg;
+	memcpy(&msg, payload.p, sizeof msg);
+	df_view_state_release_detached_file_handles(msg.state, msg.reopen_display);
 }
 
 void df_detach_file_handles_end(df_detach_file_handles* self)
@@ -3669,7 +3673,7 @@ void df_view_state_append_items(df_view_state* self, df_item_set* items, dd_view
 	df_item_set_init(items);
 
 	df_view_state_update_item_groups(self);
-	df_view_state_select_items(self, &select_list, false);
+	df_view_state_select_items(self, &select_list, DF_SELECT_REPLACE);
 	df_view_state_update_selection(self);
 	if (is_complete)
 	{
@@ -4019,32 +4023,13 @@ void df_view_state_select_item(df_view_state* self, uint64_t item_key, bool togg
 	}
 }
 
-void df_view_state_select_items(df_view_state* self, const df_item_set* items_to_select, bool toggle)
+void df_view_state_select_items(df_view_state* self, const df_item_set* items_to_select, df_selection_mode mode)
 {
 	if (self == NULL || items_to_select == NULL || df_item_set_is_empty(items_to_select))
 	{
 		return;
 	}
-	if (toggle)
-	{
-		for (size_t i = 0; i < items_to_select->items.count; ++i)
-		{
-			const df_item* ref = df_item_set_at(items_to_select, i);
-			df_item* item = df_listing_find(&self->listing, ref->key);
-			if (item != NULL)
-			{
-				if (self->pin_item_key == item->key)
-				{
-					df_view_state_set_item_selected(item, true);
-				}
-				else
-				{
-					df_view_state_set_item_selected(item, (item->ui_state & UI_ITEM_SELECTED) == 0);
-				}
-			}
-		}
-	}
-	else
+	if (mode == DF_SELECT_REPLACE)
 	{
 		for (size_t pos = 0; pos < self->listing.order.count; ++pos)
 		{
@@ -4054,14 +4039,15 @@ void df_view_state_select_items(df_view_state* self, const df_item_set* items_to
 				df_view_state_set_item_selected(item, item->key == self->pin_item_key);
 			}
 		}
-		for (size_t i = 0; i < items_to_select->items.count; ++i)
+	}
+	for (size_t i = 0; i < items_to_select->items.count; ++i)
+	{
+		const df_item* ref = df_item_set_at(items_to_select, i);
+		df_item* item = df_listing_find(&self->listing, ref->key);
+		if (item != NULL)
 		{
-			const df_item* ref = df_item_set_at(items_to_select, i);
-			df_item* item = df_listing_find(&self->listing, ref->key);
-			if (item != NULL)
-			{
-				df_view_state_set_item_selected(item, true);
-			}
+			df_view_state_set_item_selected(item, mode != DF_SELECT_TOGGLE || self->pin_item_key == item->key ||
+			                                          (item->ui_state & UI_ITEM_SELECTED) == 0);
 		}
 	}
 
@@ -4184,7 +4170,7 @@ void df_view_state_select_end(df_view_state* self, bool forward, bool toggle, bo
 
 void df_view_state_select_next(df_view_state* self, bool forward, bool toggle, bool extend)
 {
-	const df_item* item = df_view_state_next_item(self, forward, toggle || extend);
+	const df_item* item = df_view_state_next_item(self, forward);
 	df_view_state_select_item(self, item != NULL ? item->key : 0, toggle, extend, false);
 	df_view_state_stop_slideshow(self);
 	df_frame_make_visible(self->focus_key);
@@ -4213,7 +4199,7 @@ void df_view_state_move_focus(df_view_state* self, uint64_t item_key)
 
 void df_view_state_focus_next(df_view_state* self, bool forward)
 {
-	const df_item* item = df_view_state_next_item(self, forward, false);
+	const df_item* item = df_view_state_next_item(self, forward);
 	df_view_state_move_focus(self, item != NULL ? item->key : 0);
 }
 
@@ -4244,6 +4230,12 @@ void df_view_state_select_next_media(df_view_state* self, bool forward)
 
 bool df_view_state_enter(df_view_state* self)
 {
+	if (df_item_set_is_empty(&self->selected))
+	{
+		df_view_state_select_next(self, true, false, false);
+		(void)df_view_state_update_selection(self);
+		return !df_item_set_is_empty(&self->selected);
+	}
 	if (df_item_set_count(&self->selected) == 1 && df_item_set_has_folders(&self->selected))
 	{
 		const df_item* folder = df_item_set_at(&self->selected, 0);
@@ -4251,12 +4243,7 @@ bool df_view_state_enter(df_view_state* self)
 		return true;
 	}
 
-	if (df_item_set_is_empty(&self->selected))
-	{
-		df_view_state_select_next(self, true, false, false);
-	}
-
-	if (!df_item_set_has_folders(&self->selected) && !df_item_set_is_empty(&self->selected))
+	if (!df_item_set_has_folders(&self->selected))
 	{
 		bool all_media = true;
 		for (size_t i = 0; i < self->selected.items.count; ++i)
@@ -5149,7 +5136,8 @@ static dd_status run_renaming_or_replacing_transfer(df_selection_transfer* op)
 
 static void run_queued_transfer(dd_view_u8 payload)
 {
-	df_selection_transfer* op = *(df_selection_transfer* const*)payload.p;
+	df_selection_transfer* op = NULL;
+	memcpy(&op, payload.p, sizeof op);
 	op->status = op->request.collisions == DF_COLLISION_BLOCK_RUN
 	                 ? run_selection_transfer(op->request.dest, op->request.is_move, true, &op->files, &op->folders,
 	                                          &op->made_files, &op->made_folders, &op->error)
@@ -5198,7 +5186,8 @@ static void counted_queued_transfer(df_ui_parcel* parcel)
 /* Reads the destination only: what would land on an existing item. */
 static void count_queued_transfer(dd_view_u8 payload)
 {
-	df_selection_transfer* op = *(df_selection_transfer* const*)payload.p;
+	df_selection_transfer* op = NULL;
+	memcpy(&op, payload.p, sizeof op);
 	op->collisions = df_transfer_collisions(op->request.dest,
 	                                        (dd_view_string){(const dd_string*)op->files.p, op->files.count},
 	                                        (dd_view_string){(const dd_string*)op->folders.p, op->folders.count},
