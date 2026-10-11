@@ -13,8 +13,8 @@ This runs two phases:
     the translations can be reviewed for consistency. It is meant to give a
     human (or an agent) an easy way to spot:
 
-  * untranslated / absent strings - a source string that exists in the union of
-    all ``.po`` files but is empty or missing in one or more languages;
+  * untranslated / absent strings - an English source string that is empty or
+    missing in one or more languages, even when no catalogue contains it;
   * placeholder mismatches - anonymous ``{}`` are substituted positionally, so
     the *count* must match the source exactly: dropping one shifts every later
     value and leaves the last one unfilled. Named tokens such as ``{count}`` or
@@ -42,9 +42,8 @@ This runs two phases:
         for the relevant counts, so the report only flags an extra form whose
         placeholder tokens are not present in the singular or plural source.
 
-The English source text *is* the ``msgid`` in each ``.po`` file (Diffractor's
-``gen_po`` test generates the msgids from the in-code strings), so the union of
-all msgids is used as the reference set of source strings.
+The English tables supply the runtime lookup keys. Catalogue-only keys such as
+keyboard shortcuts are also checked across languages.
 
 Usage (from the repo root, using the project virtual environment)::
 
@@ -52,10 +51,12 @@ Usage (from the repo root, using the project virtual environment)::
 
 A full Markdown report grouped by source string is written to
 ``tmp/translation_report.md`` and a summary plus the list of problems is printed
-to stdout. Pass ``--full`` to also dump every string to stdout.
+to stdout. Pass ``--full`` to also dump every string to stdout. ``--usage``
+adds a non-fatal production source audit, grouped by English lookup key.
 
 Exit code: non-zero when phase 1 finds a registration error or phase 2 finds a
-placeholder or accelerator mismatch (all real bugs). Untranslated, quality and
+placeholder or accelerator mismatch, or a source key absent from all catalogues.
+Other untranslated, quality and
 extra plural-form issues are reported as warnings and only fail the run under
 ``--strict`` (many languages are intentionally incomplete).
 
@@ -398,6 +399,11 @@ def analyse(languages: "OrderedDict[str, OrderedDict]"):
     issue in at least one language.
     """
     source: "OrderedDict[str, dict]" = OrderedDict()
+    english = APP_TEXT_ENGLISH.read_text(encoding="utf-8")
+    for text in _parse_c_array(english, "df_text_english", is_plural=False)[1:]:
+        source[text] = {"singular": text, "plural": ""}
+    for one, other in _parse_c_array(english, "df_plural_english", is_plural=True)[1:]:
+        source[one] = {"singular": one, "plural": other}
     for entries in languages.values():
         for msgid, data in entries.items():
             if msgid not in source:
@@ -417,6 +423,8 @@ def analyse(languages: "OrderedDict[str, OrderedDict]"):
             if data is None:
                 issues.append("absent")
             else:
+                if data["plural"] != src["plural"]:
+                    issues.append("plural source mismatch")
                 if not data["msgstr"].strip():
                     issues.append("untranslated")
                 else:
@@ -466,7 +474,12 @@ def compute_stats(languages, source, problems):
 
     for code, entries in languages.items():
         total = len(source)
-        translated = sum(1 for m in source if m in entries and entries[m]["msgstr"].strip())
+        translated = sum(
+            1 for m, src in source.items()
+            if m in entries and entries[m]["msgstr"].strip()
+            and entries[m]["plural"] == src["plural"]
+            and (not src["plural"] or entries[m]["msgstr_plural"].strip())
+        )
         token_issues = sum(
             1
             for ri in problem_map.values()
@@ -531,12 +544,77 @@ def format_string_block(msgid, source, languages, row_issues=None):
     return "\n".join(lines)
 
 
-def write_report(report_path, languages, source, stats, problems):
+def translation_usage(source):
+    """Find lexical evidence, not runtime reachability. One ID can keep a shared msgid live."""
+    root = APP_TEXT_IDS_HEADER.parent
+    english = APP_TEXT_ENGLISH.read_text(encoding="utf-8")
+    symbols = {}
+    for prefix, table, plural in (("DF_T_", "text", False), ("DF_P_", "plural", True)):
+        names = _parse_c_array(english, f"df_{table}_names", False)
+        values = _parse_c_array(english, f"df_{table}_english", plural)
+        for name, value in zip(names[1:], values[1:]):
+            symbols.setdefault(value[0] if plural else value, []).append(prefix + name.upper())
+
+    # Match quoted strings before looking for IDs so even URLs and // contexts
+    # inside them cannot turn the rest of a source line into a comment.
+    token = re.compile(r'''//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\bDF_[TP]_\w+\b''', re.S)
+    refs, literals, runtime = {}, {}, {}
+    for path in sorted(root.rglob("*.[ch]")):
+        if path in (APP_TEXT_IDS_HEADER, APP_TEXT_ENGLISH) or path.name == "app_validate_po.c":
+            continue
+        text = path.read_text(encoding="utf-8")
+        location = str(path.relative_to(root))
+        for match in token.finditer(text):
+            word = match.group()
+            if word.startswith("DF_"):
+                refs.setdefault(word, location)
+            elif word.startswith('"'):
+                literals.setdefault(un_escape(word), location)
+
+        if path.name == "app_text.c":
+            # df_text_load_lang pulls libdesktop's words and UI messages by English key.
+            for field in re.findall(r"&next->words\.(\w+)", text):
+                key = field.split("_")[-1]
+                if field.startswith("month_") and not field.startswith("month_short_"):
+                    key = key.capitalize()
+                runtime[key] = field
+            for field, key in re.findall(r'\.(keyboard_\w+|menu_\w+)\s*=\s*DD_STR\("([^"]+)"\)', text):
+                if f"&next->messages.{field}" in text:
+                    runtime[key] = field
+        if path.name == "files.c":
+            for group in re.findall(r"const df_file_group df_file_group_\w+\s*=\s*\{(.*?)\};", text, re.S):
+                for key in re.findall(r'DD_STR\("([^"]*)"\)', group)[:2]:
+                    runtime[key] = "df_file_group_display_name"
+        if path.name == "app_settings.c":
+            # The sidebar translates saved favourite titles by value, not by ID.
+            titles = dict(re.findall(r'const dd_string (\w+) = DD_STR\("([^"]+)"\)', text))
+            for key, name in re.findall(r'push_default_favorite\(&settings\.favorite_searches,\s*'
+                                        r'(?:df_cs\("([^"]+)"\)|(\w+)),', text):
+                if key or name in titles:
+                    runtime[key or titles[name]] = "app_sidebar.c: df_translate_text(fav->title)"
+
+    groups = {"No reference found": {}, "Literal only": {}, "Runtime keys": {}, "Referenced by ID": {}}
+    for key, entry in source.items():
+        ids = symbols.get(key, [])
+        used = [f"{sym} in {refs[sym]}" for sym in ids if sym in refs]
+        literal = literals.get(key) or (entry["plural"] and literals.get(entry["plural"]))
+        if used:
+            groups["Referenced by ID"][key] = ", ".join(used)
+        elif key in runtime:
+            groups["Runtime keys"][key] = runtime[key]
+        elif literal:
+            groups["Literal only"][key] = f"{', '.join(ids) or 'catalogue only'}; literal in {literal}"
+        else:
+            groups["No reference found"][key] = ", ".join(ids) or "catalogue only"
+    return groups
+
+
+def write_report(report_path, languages, source, stats, problems, usage=None):
     lines: list[str] = []
     lines.append("# Diffractor translation consistency report")
     lines.append("")
     lines.append(f"Languages: {', '.join(f'{c} ({language_name(c)})' for c in languages)}")
-    lines.append(f"Source strings (union of all msgids): **{len(source)}**")
+    lines.append(f"Source strings (English tables and catalogues): **{len(source)}**")
     lines.append("")
 
     # Notes for reviewers
@@ -599,6 +677,15 @@ def write_report(report_path, languages, source, stats, problems):
             lines.append("")
     lines.append("")
 
+    if usage:
+        lines.extend(["## Production source usage", "",
+                      "Static review only. A literal may be data rather than a translation lookup. "
+                      "Computed keys can have no visible reference. Do not delete on this evidence alone.", ""])
+        for category, entries in usage.items():
+            lines.extend([f"### {category} ({len(entries)})", ""])
+            lines.extend(f"- `{evidence}`: {display(key)}" for key, evidence in entries.items())
+            lines.append("")
+
     # Full dump
     lines.append("## All strings")
     lines.append("")
@@ -612,7 +699,7 @@ def write_report(report_path, languages, source, stats, problems):
 
 def print_summary(languages, source, stats, problems, report_path):
     print(f"Parsed {len(languages)} languages from {DEFAULT_LANG_DIR}")
-    print(f"Source strings (union of all msgids): {len(source)}")
+    print(f"Source strings (English tables and catalogues): {len(source)}")
     print()
     header = (
         f"{'Code':<5} {'Language':<12} {'Source':>7} {'Translated':>11} "
@@ -796,6 +883,10 @@ def main(argv=None) -> int:
         help="path for the Markdown report (default: tmp/translation_report.md)",
     )
     parser.add_argument(
+        "--usage", action="store_true",
+        help="audit production C and header references; report review candidates without failing validation",
+    )
+    parser.add_argument(
         "--full", action="store_true",
         help="also print the full per-string comparison to stdout",
     )
@@ -811,8 +902,9 @@ def main(argv=None) -> int:
     app_text_errors = check_app_text_registration()
     for line in app_text_errors:
         print(f"  {line}", file=sys.stderr)
-    if not app_text_errors:
-        print("  app_text registration OK")
+    if app_text_errors:
+        return 1
+    print("  app_text registration OK")
     print()
 
     # Phase 2: translation (.po) consistency.
@@ -826,30 +918,35 @@ def main(argv=None) -> int:
     source, problems = analyse(languages)
     stats = compute_stats(languages, source, problems)
 
-    write_report(args.report, languages, source, stats, problems)
+    usage = translation_usage(source) if args.usage else None
+    write_report(args.report, languages, source, stats, problems, usage)
     print_summary(languages, source, stats, problems, args.report)
+    if usage:
+        print("\nProduction source usage (static audit):")
+        for category, entries in usage.items():
+            print(f"  {category}: {len(entries)}")
     if args.full:
         print()
         print_full(languages, source)
 
-    # Aggregate failures. Placeholder and accelerator mismatches are real runtime
-    # bugs and always fail. Registration errors always fail. Untranslated, quality
-    # and extra-plural issues are expected incompleteness and only fail under --strict.
+    absent = [key for key in source if all(key not in entries for entries in languages.values())]
+    for key in absent:
+        print(f"Missing from every catalogue: {key!r}", file=sys.stderr)
     placeholder_failures = sum(s["token_issues"] for s in stats.values())
     accelerator_failures = sum(s["accelerator"] for s in stats.values())
     quality_failures = sum(
         s["missing"] + s["quality"] + s["extra_plurals"] for s in stats.values()
     )
 
-    hard_fail = bool(app_text_errors) or placeholder_failures > 0 or accelerator_failures > 0
+    hard_fail = bool(absent) or placeholder_failures > 0 or accelerator_failures > 0
     if args.strict:
         hard_fail = hard_fail or quality_failures > 0
 
     print()
     if hard_fail:
         reasons = []
-        if app_text_errors:
-            reasons.append(f"{len(app_text_errors)} app_text registration error(s)")
+        if absent:
+            reasons.append(f"{len(absent)} source string(s) absent from every catalogue")
         if placeholder_failures:
             reasons.append(f"{placeholder_failures} placeholder mismatch(es)")
         if accelerator_failures:

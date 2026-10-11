@@ -1622,8 +1622,11 @@ dd_string df_movie_short_name(const df_movie_clip* clip, dd_slice_u8 out)
 		{
 			df_item_metadata md = {0};
 			df_file_scan_result_to_props(&sr, &md);
-			title = df_text_copy(dd_slice_of(title_buf, sizeof title_buf), md.title);
-			by = df_text_copy(dd_slice_of(by_buf, sizeof by_buf), md.artist.len > 0 ? md.artist : md.album_artist);
+			title = df_text_copy(dd_slice_of(title_buf, sizeof title_buf), df_interned_text(md.title));
+			by = df_text_copy(dd_slice_of(by_buf, sizeof by_buf),
+			                  df_interned_text(df_item_details_of(&md)->artist).len > 0
+			                      ? df_interned_text(df_item_details_of(&md)->artist)
+			                      : df_interned_text(df_item_details_of(&md)->album_artist));
 		}
 		df_file_scan_result_free(&sr);
 	}
@@ -4395,7 +4398,7 @@ static void song_paint(const ui_paint_event* p, const ui_theme* theme, draw_font
 		const ld_rect box = dip_to_px_rect(state.song_parts.chips[i], p->scale, p->pixels);
 		const draw_color bg = draw_color_from_color32(lit ? theme->selection : theme->raised);
 		draw_list_fill_rounded_rect(p->rec, box, radius, bg);
-		char num[16];
+		char num[24];
 		snprintf(num, sizeof num, "%zu", i + 1);
 		movie_draw_text_px(p, font, DRAW_TEXT_SINGLE_LINE_CENTRE, df_cs(num), box,
 		                   lit ? draw_color_from_color32(theme->selection_text) : fg);
@@ -7774,11 +7777,7 @@ static bool movie_view_confirm_render_cancel(df_movie_after_save_kind after_kind
 	}
 	state.after_save_kind = after_kind;
 	state.after_save_load_path = load_path;
-	char msg_buf[DF_LINE_CAP];
-	const dd_string msg = df_format1(df_tt(DF_T_CANCEL_OPERATION_FMT), df_tt(DF_T_COMMAND_MOVIE_RENDER),
-	                                 dd_slice_of(msg_buf, sizeof msg_buf));
-	df_dialog_confirm(DF_ICON_QUESTION, df_tt(DF_T_CANCEL_OPERATION_TITLE), msg, df_tt(DF_T_BUTTON_CANCEL_OPERATION),
-	                  render_cancel_dialog_cb, NULL);
+	df_dialog_confirm_cancel(df_tt(DF_T_COMMAND_MOVIE_RENDER), render_cancel_dialog_cb, NULL);
 	return false;
 }
 

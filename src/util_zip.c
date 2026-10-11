@@ -8,6 +8,7 @@
 // Purpose: ZIP archive handling using minizip-ng and zlib.
 
 #include "util_zip.h"
+#include "app_text.h"
 
 #include "libdesktop/sys/file.h"
 #include "libdesktop/sys/path.h"
@@ -21,6 +22,7 @@
 #include "compat/zip.h"
 #include "compat/unzip.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 
 static bool to_zip_date(zip_fileinfo* zi, int64_t modified)
@@ -274,6 +276,23 @@ dd_status df_zip_add_file(df_zip_file* z, dd_string path, dd_string name)
 	return df_zip_add(z, path, name, info.modified);
 }
 
+void df_zip_set_compressed_size(df_archive_item* item, uint64_t bytes)
+{
+	item->compressed_size_known = true;
+	item->compressed_size = bytes;
+	if (bytes < 1024)
+	{
+		snprintf(item->compressed_text, sizeof item->compressed_text, "%" PRIu64 " %s", bytes,
+		         bytes == 1 ? "byte" : "bytes");
+	}
+	else
+	{
+		const df_fmt_arg arg = df_arg_size(bytes);
+		df_format(df_cs("{}"), (df_fmt_args){&arg, 1},
+		          dd_slice_of(item->compressed_text, sizeof item->compressed_text));
+	}
+}
+
 dd_status df_zip_list(dd_string zip_path, dd_arena* arena, df_array* out)
 {
 	LD_CHECK(arena != NULL);
@@ -343,7 +362,7 @@ dd_status df_zip_list(dd_string zip_path, dd_arena* arena, df_array* out)
 		df_text_copy(dd_slice_of((uint8_t*)item->filename, sizeof item->filename), dd_string_make(name_mem, name_len));
 		item->full_name = dd_string_make(name_mem, name_len);
 		item->uncompressed_size = file.uncompressed_size;
-		item->compressed_size = file.compressed_size;
+		df_zip_set_compressed_size(item, file.compressed_size);
 
 		const uint32_t dos_date = (uint32_t)(file.dosDate >> 16);
 		const uint32_t dos_time = (uint32_t)(file.dosDate & 0xFFFFu);

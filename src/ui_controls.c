@@ -19,146 +19,6 @@
 
 /* ---- Address / search box ------------------------------------------------------------------------------------ */
 
-void df_address_box_init(df_address_box_state* s)
-{
-	if (s == NULL)
-	{
-		return;
-	}
-	memset(s, 0, sizeof *s);
-}
-
-void df_address_box_set_text(df_address_box_state* s, ui_view* view, uint32_t id, dd_string text)
-{
-	if (s == NULL)
-	{
-		return;
-	}
-	df_text_copy(dd_slice_of(s->text, sizeof s->text), text);
-	if (view != NULL && ui_view_shown(view))
-	{
-		(void)ui_set_text(view, id, text);
-	}
-}
-
-void df_address_box_begin_edit(df_address_box_state* s, dd_string current_text)
-{
-	if (s == NULL)
-	{
-		return;
-	}
-	s->editing = true;
-	s->previewing = false;
-	df_text_copy(dd_slice_of(s->original_text, sizeof s->original_text), current_text);
-	df_text_copy(dd_slice_of(s->typed_text, sizeof s->typed_text), current_text);
-	df_text_copy(dd_slice_of(s->text, sizeof s->text), current_text);
-}
-
-void df_address_box_on_change(df_address_box_state* s, dd_string text)
-{
-	if (s == NULL)
-	{
-		return;
-	}
-	s->editing = true;
-	df_text_copy(dd_slice_of(s->text, sizeof s->text), text);
-	if (!s->previewing)
-	{
-		df_text_copy(dd_slice_of(s->typed_text, sizeof s->typed_text), text);
-	}
-}
-
-void df_address_box_on_commit(df_address_box_state* s, df_view_state* vs, ui_view* view, uint32_t id, dd_string text)
-{
-	if (s == NULL)
-	{
-		return;
-	}
-	s->editing = false;
-	s->previewing = false;
-	df_text_copy(dd_slice_of(s->text, sizeof s->text), text);
-	df_text_copy(dd_slice_of(s->typed_text, sizeof s->typed_text), text);
-	if (view != NULL && ui_view_shown(view))
-	{
-		(void)ui_set_text(view, id, text);
-	}
-	if (vs != NULL)
-	{
-		df_view_state_open_text(vs, text);
-	}
-	df_frame_focus_view();
-}
-
-df_address_escape_result df_address_box_escape(df_address_box_state* s, ui_view* view, uint32_t id)
-{
-	df_address_escape_result res = {false, false, false, false};
-	if (s == NULL)
-	{
-		return res;
-	}
-	res.handled = true;
-	if (s->previewing)
-	{
-		s->previewing = false;
-		const dd_string typed = df_text_of(dd_view_of(s->typed_text, sizeof s->typed_text));
-		df_text_copy(dd_slice_of(s->text, sizeof s->text), typed);
-		if (view != NULL && ui_view_shown(view))
-		{
-			(void)ui_set_text(view, id, typed);
-		}
-		res.select_first_completion = true;
-		return res;
-	}
-	s->editing = false;
-	const dd_string orig = df_text_of(dd_view_of(s->original_text, sizeof s->original_text));
-	df_text_copy(dd_slice_of(s->text, sizeof s->text), orig);
-	if (view != NULL && ui_view_shown(view))
-	{
-		(void)ui_set_text(view, id, orig);
-	}
-	df_frame_focus_view();
-	res.close_popup = true;
-	res.focus_view = true;
-	return res;
-}
-
-bool df_address_box_on_cancel(df_address_box_state* s, ui_view* view, uint32_t id)
-{
-	return df_address_box_escape(s, view, id).handled;
-}
-
-df_address_end_result df_address_box_end(df_address_box_state* s, ui_view* view, uint32_t id)
-{
-	df_address_end_result res = {false};
-	if (s == NULL)
-	{
-		return res;
-	}
-	if (s->previewing)
-	{
-		s->previewing = false;
-		const dd_string typed = df_text_of(dd_view_of(s->typed_text, sizeof s->typed_text));
-		df_text_copy(dd_slice_of(s->text, sizeof s->text), typed);
-		if (view != NULL && ui_view_shown(view))
-		{
-			(void)ui_set_text(view, id, typed);
-		}
-		res.set_edit_text = true;
-	}
-	return res;
-}
-
-void df_address_box_accept(df_address_box_state* s, dd_string text)
-{
-	if (s == NULL)
-	{
-		return;
-	}
-	s->previewing = false;
-	df_text_copy(dd_slice_of(s->typed_text, sizeof s->typed_text), text);
-	df_text_copy(dd_slice_of(s->text, sizeof s->text), text);
-}
-
 dd_status df_address_box_fill_completions(df_match_candidate_view candidates, ui_reply* reply)
 {
 	if (reply == NULL)
@@ -168,9 +28,16 @@ dd_status df_address_box_fill_completions(df_match_candidate_view candidates, ui
 
 	char text_buf[DF_PATH_CAP];
 	char detail_buf[DF_LINE_CAP];
+	size_t used = 0;
 
 	for (size_t i = 0; i < candidates.len; ++i)
 	{
+		const df_match_candidate* const row = &candidates.p[i];
+		used += row->label.len + row->lead.len + row->folder.len + row->text.len + 24;
+		if (used > DF_COMPLETIONS_TEXT)
+		{
+			break;
+		}
 		dd_status st = df_match_reply_choice(reply, &candidates.p[i], (uint64_t)(i + 1),
 		                                     dd_slice_of(text_buf, sizeof text_buf),
 		                                     dd_slice_of(detail_buf, sizeof detail_buf));
@@ -180,6 +47,43 @@ dd_status df_address_box_fill_completions(df_match_candidate_view candidates, ui
 		}
 	}
 	return DD_OK;
+}
+
+void df_reply_tag_offers(ui_reply* reply, dd_string text, size_t start, const df_array* offers, dd_string after)
+{
+	uint8_t field[DF_COMPLETIONS_TEXT];
+	const dd_string kept = {text.p, start < text.len ? start : text.len};
+	size_t used = 0;
+	for (size_t i = 0; i < offers->count; ++i)
+	{
+		const dd_string tag = *(const dd_string*)df_array_at(offers, i);
+		const size_t len = kept.len + tag.len + after.len;
+		used += len;
+		if (used >= sizeof field)
+		{
+			break;
+		}
+		(void)df_text_copy(dd_slice_of(field, sizeof field), kept);
+		(void)df_text_append(dd_slice_of(field, sizeof field), tag);
+		(void)df_text_append(dd_slice_of(field, sizeof field), after);
+		const ui_choice c = {.text = {field, len}, .item = i + 1, .flags = after.len == 0 ? UI_CHOICE_WHOLE : 0u};
+		(void)ui_reply_choice(reply, &c);
+	}
+}
+
+bool df_edit_list_completions(ui_view* view, uint32_t id)
+{
+	if (view == NULL || !ui_view_shown(view) || view->window == NULL)
+	{
+		return true;
+	}
+	const ui_edit_state* edit = (const ui_edit_state*)ui_state(view, id);
+	if (edit != NULL && (edit->control.live & UI_FOCUSED) != 0)
+	{
+		const ui_action list = {.kind = UI_DO_EXPAND, .via = UI_VIA_ACCESS, .view = view->index, .id = id};
+		return ui_window_act(view->window, &list) == DD_OK;
+	}
+	return true;
 }
 
 df_icon df_address_icon(const df_search* search)

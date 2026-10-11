@@ -19,6 +19,10 @@ diffractor.com. Three kinds of run leave no report:
 
 Linux packages, the Flatpak among them, report as any build does.
 
+One kind of crash leaves no report in any run: a Windows `__fastfail`, which no handler in the process sees. A call
+Control Flow Guard refuses ends this way ([section 6](#6-reading-the-fault)). Windows Error Reporting still records it
+in the Application event log, and writes a dump where the machine is set to keep them.
+
 On Windows a thread of the reporter's own, started when it is installed, writes the report and then a minidump beside it
 through the system's `dbghelp.dll`. It does so for an unhandled exception and for what the C runtime ends the process
 for: `abort`, an invalid parameter, a pure virtual call. The crashed thread waits for it twenty seconds at most, and the
@@ -82,9 +86,10 @@ was written whole.
 
 A start of the window reads the reports earlier runs left, before anything scans, and `df_collect_crash_reports` in
 [app_crash_report.c](../src/app_crash_report.c) adds the files they had open to the skip list: those the faulting thread
-had, or every one when it had none, for a report of this release line. Once the window is up the web queue sends them
-(`df_send_collected_crash_reports`, through libdesktop's `web_crash_send`), the newest first, so the crash the user has
-just had goes before older ones. One instance deals with the reports at a time, so two started together do not send one
+had, or every one when it had none, for a report of this release line. Once the window is up a queue of their own, so
+a slow upload holds up nothing else, sends them (`df_send_collected_crash_reports`, through libdesktop's
+`web_crash_send`), the newest first, so the crash the user has just had goes before older ones. Closing the window stops
+a send, and the reports not yet sent are kept for the next start. One instance deals with the reports at a time, so two started together do not send one
 twice. Installing the reporter keeps the sixteen newest reports, and the minidumps of the four newest, so a crash at
 every start cannot fill the folder.
 
@@ -124,7 +129,7 @@ a truncated upload. The report and its minidump stay in the data folder until th
 **Support** (`df_send_info` in [app_dialogs.c](../src/app_dialogs.c)) posts to the same endpoint under the subject
 `Diffractor LOG`, where the network is allowed: its message is the version, system, memory use and index state
 `df_frame_calc_app_info` in [app.c](../src/app.c) gives, and its file a `logs.zip` holding `diffractor.log` and
-`diffractor.previous.log`, with no report and no dump. Read the subject first: a `LOG` report is a user asking for help,
+`diffractor.previous.log`, with no report and no dump. Its dialog can cancel the send. Read the subject first: a `LOG` report is a user asking for help,
 not a fault.
 
 ## 2. Read the logs before the dump
@@ -154,7 +159,9 @@ the file as it is logged, so a crash loses none of them. Take:
   lead rather than a coincidence.
 - **`perf results`**: what a run that ended normally cost, as one table headed `### Diffractor performance results`
   (`df_log_perf_summary` in [app_perf.c](../src/app_perf.c)): the runs, total, average and maximum of each operation, by
-  area.
+  area. Its Memory rows are what the application held as it began to close: the working set, the commit, the heap, and
+  the heap by consumer - live bytes under Total, the peak under Maximum, and live blocks under Runs. Interned strings
+  and the search index are measured, not counted, so they have no peak. Other is the heap no consumer is tagged with.
 
 A log that reaches 4 MiB says `*** log truncated at <n> bytes - only end-of-session summaries follow ***`, and then
 keeps only the lines whose context is `main` or begins `perf`, so its crash tail is missing. The local report's
@@ -247,6 +254,9 @@ In order, and stopping as soon as the answer is unambiguous:
   instruction and the register it dereferenced: `rax=0` with `call qword ptr [rax+...]` is a call through a null table
   of functions, `0xcccccccc` is uninitialised debug memory, and a plausible-looking but wrong pointer is a lifetime or
   corruption bug.
+- `0xc0000409` with first parameter `0xa` - Control Flow Guard refused an indirect call. Look up the address called with
+  `ln`: if it is not the start of a function, the pointer was corrupted; if it is, the program's guard table omits it,
+  which is a build fault. `python tools/check_cfg_targets.py <program>` lists what an x64 program's table omits.
 - `kv` - the stack. Frames below an unresolved module are unreliable, because x64 unwinding needs that module's unwind
   info.
 - `!analyze -v` - the bucket, `Failure.Exception.Code`, and `Timeline.Process.Start.DeltaSec`.

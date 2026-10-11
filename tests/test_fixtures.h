@@ -17,6 +17,7 @@
 #include "files.h"
 #include "model.h"
 #include "model_db.h"
+#include "model_faces_groups.h"
 #include "model_index.h"
 #include "model_locations.h"
 #include "test.h"
@@ -180,6 +181,9 @@ void df_build_index(dd_test* t, df_index_state* index, df_database* db);
 int32_t df_count_search_results(df_index_state* index, const df_search* search);
 int32_t df_count_search_results_query(df_index_state* index, dd_string query);
 
+/* Adds a person to a picture in an overview a test builds by hand. */
+void df_test_add_picture_person(df_overview* o, dd_string path, uint32_t person, bool confirmed);
+
 df_av_player* df_make_test_player(void);
 df_av_session* df_make_test_session(df_save_media_position_fn save_fn, void* save_ctx, df_av_wake_fn decode_wake,
                                     void* decode_wake_ctx);
@@ -189,5 +193,14 @@ bool df_test_create_directory_symlink(dd_string target, dd_string link_path);
 #ifdef __cplusplus
 }
 #endif
+
+/* Sets one field of an item's shared details: the test form of the copy, change and set that the app does once. */
+#define df_test_set_detail(md, field, ...)                                                                             \
+	do                                                                                                                 \
+	{                                                                                                                  \
+		df_item_details test_details = *df_item_details_of(md);                                                        \
+		test_details.field = __VA_ARGS__;                                                                              \
+		df_item_metadata_set_details(md, &test_details);                                                               \
+	} while (0)
 
 #endif

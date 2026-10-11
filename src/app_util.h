@@ -171,6 +171,7 @@ typedef struct df_import_options
 	bool is_move;
 	bool set_created_date;
 	bool rename_different_attributes;
+	bool skip_non_media; /* leave files that are not photos, videos or audio; a photo's sidecars go with it */
 	df_collision_policy collision;
 } df_import_options;
 
@@ -189,7 +190,8 @@ typedef enum df_import_action
 {
 	DF_IMPORT_ACTION_IMPORT = 0,
 	DF_IMPORT_ACTION_ALREADY_EXISTS,
-	DF_IMPORT_ACTION_ALREADY_IMPORTED
+	DF_IMPORT_ACTION_ALREADY_IMPORTED,
+	DF_IMPORT_ACTION_NOT_MEDIA
 } df_import_action;
 
 typedef struct df_import_failure
@@ -238,6 +240,7 @@ typedef struct df_import_analysis_item
 	int64_t created_date;
 	df_item_import import_rec;
 	bool already_exists;
+	bool in_collection;   /* the collection holds a file of the same contents, whatever its name */
 	dd_string sub_folder; /* interned */
 	sys_file_info source_fi;
 	sys_file_info destination_fi;
@@ -266,6 +269,11 @@ bool df_unchanged_since_analysis(dd_string path, int64_t modified, uint64_t size
 dd_status df_import_analysis(df_folder_scan_item_view src_items, const df_import_options* options,
                              const df_item_import_set* previous_imported, const df_cancel* cancel, uint32_t cancel_gen,
                              df_import_analysis_result* out);
+
+/* Marks in_collection on each file to import that the collection index knows holds a byte-identical copy of. Reads
+   files, so worker threads only; cancelling leaves the rest unmarked. */
+dd_status df_import_mark_in_collection(struct df_index_state* index, df_import_analysis_result* analysis,
+                                       const df_cancel* cancel, uint32_t cancel_gen);
 
 dd_status df_import_copy(struct df_index_state* index, const df_status_sink* results,
                          const df_import_analysis_result* src_items, const df_import_options* options,
@@ -305,6 +313,7 @@ size_t df_count_imports_in_group(const df_array* items);
 bool df_path_is_original(dd_string path);
 
 size_t df_count_imports(const df_import_analysis_result* items);
+size_t df_count_imports_in_collection(const df_import_analysis_result* items);
 size_t df_count_import_collisions(const df_import_analysis_result* items);
 size_t df_count_import_colliding_writes(const df_import_analysis_result* items);
 

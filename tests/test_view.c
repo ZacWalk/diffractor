@@ -58,7 +58,8 @@
 
 /* ---- Static helpers ------------------------------------------------------------------------------------------ */
 
-static bool expect_zoom_near(dd_test* t, double expected, double actual, const char* message, const char* file, int line)
+static bool expect_zoom_near(dd_test* t, double expected, double actual, const char* message, const char* file,
+                             int line)
 {
 	return df_expect_near(t, expected, actual, 0.000001, message, file, line);
 }
@@ -66,8 +67,8 @@ static bool expect_zoom_near(dd_test* t, double expected, double actual, const c
 static dd_string combine_path(dd_string folder, dd_string name, dd_slice_u8 out)
 {
 	char buf[DF_PATH_CAP];
-	const int n =
-		snprintf(buf, sizeof buf, "%.*s/%.*s", (int)folder.len, (const char*)folder.p, (int)name.len, (const char*)name.p);
+	const int n = snprintf(buf, sizeof buf, "%.*s/%.*s", (int)folder.len, (const char*)folder.p, (int)name.len,
+	                       (const char*)name.p);
 	if (n <= 0 || (size_t)n >= sizeof buf)
 	{
 		return df_string_empty();
@@ -113,8 +114,8 @@ static df_index_folder* make_single_file_folder(dd_string path, int64_t file_mod
 	folder->path = df_intern(folder_path);
 	folder->name = df_intern(sys_path_file_name(folder_path));
 	df_index_file* files = df_index_folder_files_to_fill(folder);
-	files[0].name = df_intern(file_name);
-	files[0].ft = df_files_file_type_from_name(files[0].name);
+	files[0].name = df_interned_of(file_name);
+	files[0].ft = df_files_file_type_from_name(df_interned_text(files[0].name));
 	files[0].file_created = file_modified;
 	files[0].file_modified = file_modified;
 	df_item_init_file(out_item, folder, &files[0]);
@@ -153,31 +154,26 @@ static const df_encoded_image* make_corrupt_test_image(void)
 
 static void should_decide_when_movie_clip_sessions_are_retired(dd_test* t)
 {
-	df_expect_bool_eq(
-		t, false, df_should_retire_movie_clip_session_for_stop(DF_MOVIE_PLAYING_NOTHING),
-		"stopping nothing leaves the clip session alone", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true, df_should_retire_movie_clip_session_for_stop(DF_MOVIE_PLAYING_CLIP),
-		"stopping clip playback retires its session", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true, df_should_retire_movie_clip_session_for_stop(DF_MOVIE_PLAYING_MOVIE),
-		"stopping movie playback also releases the clip-player slot", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_should_retire_movie_clip_session_for_stop(DF_MOVIE_PLAYING_NOTHING),
+	                  "stopping nothing leaves the clip session alone", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_should_retire_movie_clip_session_for_stop(DF_MOVIE_PLAYING_CLIP),
+	                  "stopping clip playback retires its session", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_should_retire_movie_clip_session_for_stop(DF_MOVIE_PLAYING_MOVIE),
+	                  "stopping movie playback also releases the clip-player slot", __FILE__, __LINE__);
 
-	df_expect_bool_eq(
-		t, false, df_should_retire_movie_clip_session_for_document_focus_change(false),
-		"a document operation that cannot change focus need not close the clip session", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true, df_should_retire_movie_clip_session_for_document_focus_change(true),
-		"removing or replacing the focused clip must close the clip session first", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true, df_should_rewind_movie_clip_after_document_focus_change(true),
-		"and then park the new focused clip at its in point", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_should_retire_movie_clip_session_for_document_focus_change(false),
+	                  "a document operation that cannot change focus need not close the clip session", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, df_should_retire_movie_clip_session_for_document_focus_change(true),
+	                  "removing or replacing the focused clip must close the clip session first", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_should_rewind_movie_clip_after_document_focus_change(true),
+	                  "and then park the new focused clip at its in point", __FILE__, __LINE__);
 
 	const dd_string path = df_intern(is_windows_os() ? df_cs("c:\\movie\\b.mp4") : df_cs("/movie/b.mp4"));
 	df_movie_clip clip = df_make_movie_clip(path);
 	clip.start = 12.0;
-	df_expect_f64_eq(t, 12.0, df_rewound_movie_clip_playhead(&clip),
-	                 "rewind parks at the focused clip's in point", __FILE__, __LINE__);
+	df_expect_f64_eq(t, 12.0, df_rewound_movie_clip_playhead(&clip), "rewind parks at the focused clip's in point",
+	                 __FILE__, __LINE__);
 	df_expect_f64_eq(t, 0.0, df_rewound_movie_clip_playhead(NULL), "an empty timeline rewinds to zero", __FILE__,
 	                 __LINE__);
 }
@@ -205,10 +201,10 @@ static void should_repaint_a_playing_movie_once_a_movie_frame(dd_test* t)
 	                  "a playhead short of the next frame is on this one", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_movie_frame_at(1.0 / 30.0 * 1.001, 30) == 1, "and past it is on the next", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, true, df_movie_frame_at(-1.0, 30) == 0,
-	                  "a playhead before the start is on the first frame", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_movie_frame_at(2.5, 0) == 2,
-	                  "and a rate the project never set counts whole seconds", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_movie_frame_at(-1.0, 30) == 0, "a playhead before the start is on the first frame",
+	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_movie_frame_at(2.5, 0) == 2, "and a rate the project never set counts whole seconds",
+	                  __FILE__, __LINE__);
 }
 
 // The duration beside the slider was a label. Editing it must change only the focused item, in seconds.
@@ -300,8 +296,8 @@ static void should_step_movie_clips_from_the_playhead_while_playing(dd_test* t)
 	// Counting from the focus, as the transport used to, makes the first answer 1.
 	df_expect_size_eq(t, 7, df_movie_step_target(starts, focus, true, 58.0, true),
 	                  "Next while clip 6 plays goes to clip 7, whatever is focused", __FILE__, __LINE__);
-	df_expect_size_eq(t, 5, df_movie_step_target(starts, focus, true, 58.0, false), "and Previous to clip 5",
-	                  __FILE__, __LINE__);
+	df_expect_size_eq(t, 5, df_movie_step_target(starts, focus, true, 58.0, false), "and Previous to clip 5", __FILE__,
+	                  __LINE__);
 
 	// Counting from the clip that dominates the picture -- the outgoing one -- makes these 7: the
 	// incoming clip's start is still the outgoing clip at full weight, so Next would land there again.
@@ -341,16 +337,16 @@ static void should_reject_stale_movie_cache_completions_before_state_changes(dd_
 	df_expect_bool_eq(t, true, current_frame.dispatch_next, "and then dispatches the next queued request", __FILE__,
 	                  __LINE__);
 
-	const df_movie_frame_cache_completion_decision current_last_frame =
-		df_decide_movie_frame_cache_completion(2, 2, false);
+	const df_movie_frame_cache_completion_decision current_last_frame = df_decide_movie_frame_cache_completion(2, 2,
+	                                                                                                           false);
 	df_expect_bool_eq(t, true, current_last_frame.clear_in_flight, "a current final answer still clears the latch",
 	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, current_last_frame.dispatch_next, "but has no queue to dispatch", __FILE__, __LINE__);
 
 	const df_movie_peak_completion_decision stale_peak = df_decide_movie_peak_completion(4, 3, true, true);
 	df_expect_bool_eq(t, false, stale_peak.accept, "a stale peak answer is rejected", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, stale_peak.clear_pending,
-	                  "before it releases the new generation's pending scan", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, stale_peak.clear_pending, "before it releases the new generation's pending scan",
+	                  __FILE__, __LINE__);
 
 	const df_movie_peak_completion_decision current_peak = df_decide_movie_peak_completion(4, 4, true, true);
 	df_expect_bool_eq(t, true, current_peak.accept, "a current peak answer is accepted", __FILE__, __LINE__);
@@ -360,8 +356,8 @@ static void should_reject_stale_movie_cache_completions_before_state_changes(dd_
 	// The level track is drawn for one clip, so moving focus cancels the scan for the last. What a
 	// cancelled scan measured is part of a file, and kept it would read as a file with no sound.
 	const df_movie_peak_completion_decision cancelled_peak = df_decide_movie_peak_completion(4, 4, true, false);
-	df_expect_bool_eq(t, true, cancelled_peak.clear_pending,
-	                  "a cancelled scan releases the request it answered", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, cancelled_peak.clear_pending, "a cancelled scan releases the request it answered",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, cancelled_peak.store, "but what it measured is not kept", __FILE__, __LINE__);
 
 	const df_movie_peak_completion_decision superseded_peak = df_decide_movie_peak_completion(4, 4, false, true);
@@ -379,8 +375,7 @@ static void should_seek_a_movie_preview_back_to_where_it_was(dd_test* t)
 
 	df_expect_bool_eq(t, false, df_decide_movie_preview_seek(2.0, 2.0, 0.01, &has_sought, &sought),
 	                  "a session where it is wanted stays", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, has_sought, "and where it was sent is forgotten once it is there", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, false, has_sought, "and where it was sent is forgotten once it is there", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_decide_movie_preview_seek(7.0, 2.0, 0.01, &has_sought, &sought),
 	                  "parked back at the in point after playing on, it is sent there again", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_decide_movie_preview_seek(7.0, 2.0, 0.01, &has_sought, &sought),
@@ -404,14 +399,14 @@ static void should_show_the_movie_frame_at_a_trim_handle(dd_test* t)
 	                 "an out point on a frame's start shows the frame before it", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 120, (int32_t)llround(df_movie_last_kept_frame_time(&clip, 0.0, 2.005) * 60.0),
 	                 "one inside a frame shows that frame, which the movie keeps part of", __FILE__, __LINE__);
-	df_expect_f64_eq(t, 1.995, df_movie_last_kept_frame_time(&clip, 1.995, 2.0),
-	                 "and never one before the in point", __FILE__, __LINE__);
+	df_expect_f64_eq(t, 1.995, df_movie_last_kept_frame_time(&clip, 1.995, 2.0), "and never one before the in point",
+	                 __FILE__, __LINE__);
 	df_expect_near(t, 1.0 / 120.0, df_movie_frame_period(&clip) / 2.0, 1e-12,
 	               "it is decoded to the nearest frame of the clip's own", __FILE__, __LINE__);
 
 	clip.frame_rate = 0.0;
-	df_expect_near(t, 0.04, df_movie_frame_period(&clip), 1e-12,
-	               "a clip not yet measured uses the preview's step", __FILE__, __LINE__);
+	df_expect_near(t, 0.04, df_movie_frame_period(&clip), 1e-12, "a clip not yet measured uses the preview's step",
+	               __FILE__, __LINE__);
 }
 
 // Dragging the out handle to the start of a long clip leaves both handles on one pixel. The in handle
@@ -470,25 +465,28 @@ static void should_bound_movie_probe_retries_for_moving_sources(dd_test* t)
 	df_hash_init(&retries);
 	const uint64_t shared_key = df_hash_string_nocase(shared);
 
-	df_movie_probe_retry_decision first = df_decide_movie_changed_probe_retries(
-		(df_movie_probe_result_view){results, 3}, &retries, 2);
-	df_expect_size_eq(t, 1, first.retry_paths.count,
-	                  "one changed source costs one retry, even with several clips", __FILE__, __LINE__);
-	df_expect_size_eq(t, 0, first.missing_paths.count,
-	                  "so no shared clip is marked missing on the first movement", __FILE__, __LINE__);
+	df_movie_probe_retry_decision first = df_decide_movie_changed_probe_retries((df_movie_probe_result_view){results,
+	                                                                                                         3},
+	                                                                            &retries, 2);
+	df_expect_size_eq(t, 1, first.retry_paths.count, "one changed source costs one retry, even with several clips",
+	                  __FILE__, __LINE__);
+	df_expect_size_eq(t, 0, first.missing_paths.count, "so no shared clip is marked missing on the first movement",
+	                  __FILE__, __LINE__);
 	uint64_t count = 0;
 	df_hash_get(&retries, shared_key, &count);
 	df_expect_i32_eq(t, 1, (int32_t)count, "the retry counter is per source probe, not per clip", __FILE__, __LINE__);
 	df_movie_probe_retry_decision_free(&first);
 
-	df_movie_probe_retry_decision second = df_decide_movie_changed_probe_retries(
-		(df_movie_probe_result_view){results, 3}, &retries, 2);
+	df_movie_probe_retry_decision second = df_decide_movie_changed_probe_retries((df_movie_probe_result_view){results,
+	                                                                                                          3},
+	                                                                             &retries, 2);
 	df_expect_size_eq(t, 1, second.retry_paths.count, "the second source movement is still retryable", __FILE__,
 	                  __LINE__);
 	df_movie_probe_retry_decision_free(&second);
 
-	df_movie_probe_retry_decision third = df_decide_movie_changed_probe_retries(
-		(df_movie_probe_result_view){results, 3}, &retries, 2);
+	df_movie_probe_retry_decision third = df_decide_movie_changed_probe_retries((df_movie_probe_result_view){results,
+	                                                                                                         3},
+	                                                                            &retries, 2);
 	df_expect_size_eq(t, 0, third.retry_paths.count, "the third movement exhausts the budget", __FILE__, __LINE__);
 	df_expect_size_eq(t, 1, third.missing_paths.count,
 	                  "and records one missing source decision for every matching clip", __FILE__, __LINE__);
@@ -721,7 +719,8 @@ static void should_retire_movie_source_caches_only_after_successful_replacement(
 	const uint64_t old_generation = 7;
 	const uint64_t new_generation = df_next_movie_preview_audio_source_generation(old_generation);
 	df_expect_bool_eq(t, false, df_should_accept_movie_preview_pcm_loaded(new_generation, old_generation),
-	                  "a PCM read that started before source retirement cannot refill the same key", __FILE__, __LINE__);
+	                  "a PCM read that started before source retirement cannot refill the same key", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, true, df_should_accept_movie_preview_pcm_loaded(new_generation, new_generation),
 	                  "a read from the current source generation can fill the window", __FILE__, __LINE__);
 }
@@ -812,8 +811,8 @@ static void should_skip_displayed_textures_when_evicting_retained_texture_budget
 
 	df_array evicted;
 	df_array_init(&evicted, sizeof(size_t));
-	if (DD_EXPECT_OK(t, df_retained_texture_eviction_indexes(
-							(df_retained_texture_budget_entry_view){entries, 4}, 30, &evicted)))
+	if (DD_EXPECT_OK(t, df_retained_texture_eviction_indexes((df_retained_texture_budget_entry_view){entries, 4}, 30,
+	                                                         &evicted)))
 	{
 		df_expect_size_eq(t, 1, evicted.count, "only enough offscreen entries are evicted", __FILE__, __LINE__);
 		if (evicted.count > 0)
@@ -833,8 +832,8 @@ static void should_skip_displayed_textures_when_evicting_retained_texture_budget
 
 	df_array evicted_two;
 	df_array_init(&evicted_two, sizeof(size_t));
-	if (DD_EXPECT_OK(t, df_retained_texture_eviction_indexes(
-							(df_retained_texture_budget_entry_view){two_displayed, 4}, 10, &evicted_two)))
+	if (DD_EXPECT_OK(t, df_retained_texture_eviction_indexes((df_retained_texture_budget_entry_view){two_displayed, 4},
+	                                                         10, &evicted_two)))
 	{
 		df_expect_size_eq(t, 1, evicted_two.count, "displayed entries do not count against the budget", __FILE__,
 		                  __LINE__);
@@ -970,8 +969,8 @@ static void should_show_hover_frames_while_the_pointer_moves(dd_test* t)
 	df_view_state_load_hover_thumb(&fx->state, listed, 60.0, 100.0);
 	(void)df_async_drain(1);
 
-	df_expect_size_eq(t, 1, draw_textures_count(textures), "the frame already decoded is shown while moving",
-	                  __FILE__, __LINE__);
+	df_expect_size_eq(t, 1, draw_textures_count(textures), "the frame already decoded is shown while moving", __FILE__,
+	                  __LINE__);
 	df_expect_size_eq(t, 1, df_async_waiting(DF_QUEUE_MEDIA_PREVIEW), "only the newest waiting position is queued",
 	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, (listed->flags & DF_ITEM_HAS_THUMBNAIL) != 0,
@@ -1078,44 +1077,44 @@ static void should_deliver_a_hover_frame_the_mailbox_refused(dd_test* t)
 static void should_select_settled_zoom_sampler(dd_test* t)
 {
 	df_expect_bool_eq(t, true,
-	                  df_calc_sampler((ld_size){1000, 500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, false, false) ==
-	                      DRAW_SAMPLER_POINT,
+	                  df_calc_sampler((ld_size){1000, 500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, false,
+	                                  false) == DRAW_SAMPLER_POINT,
 	                  "one-to-one is exact", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  df_calc_sampler((ld_size){1003, 500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, false, false) ==
-	                      DRAW_SAMPLER_BICUBIC,
+	                  df_calc_sampler((ld_size){1003, 500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, false,
+	                                  false) == DRAW_SAMPLER_BICUBIC,
 	                  "just above one-to-one is settled smooth", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  df_calc_sampler((ld_size){1500, 750}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, false, false) ==
-	                      DRAW_SAMPLER_BICUBIC,
+	                  df_calc_sampler((ld_size){1500, 750}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, false,
+	                                  false) == DRAW_SAMPLER_BICUBIC,
 	                  "one and a half times is settled smooth", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  df_calc_sampler((ld_size){3000, 1500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, false, false) ==
-	                      DRAW_SAMPLER_BICUBIC,
+	                  df_calc_sampler((ld_size){3000, 1500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, false,
+	                                  false) == DRAW_SAMPLER_BICUBIC,
 	                  "three times remains smooth", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  df_calc_sampler((ld_size){3001, 1500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, false, false) ==
-	                      DRAW_SAMPLER_POINT,
+	                  df_calc_sampler((ld_size){3001, 1500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, false,
+	                                  false) == DRAW_SAMPLER_POINT,
 	                  "above three times keeps source pixels exact", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  df_calc_sampler((ld_size){3001, 1500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, false, true) ==
-	                      DRAW_SAMPLER_BICUBIC,
+	                  df_calc_sampler((ld_size){3001, 1500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, false,
+	                                  true) == DRAW_SAMPLER_BICUBIC,
 	                  "a magnified stand-in stays smooth rather than blocky", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  df_calc_sampler((ld_size){1000, 500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, false, true) ==
-	                      DRAW_SAMPLER_POINT,
+	                  df_calc_sampler((ld_size){1000, 500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, false,
+	                                  true) == DRAW_SAMPLER_POINT,
 	                  "a stand-in at one-to-one is still exact", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  df_calc_sampler((ld_size){1003, 500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, true, false) ==
-	                      DRAW_SAMPLER_BILINEAR,
+	                  df_calc_sampler((ld_size){1003, 500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, true,
+	                                  false) == DRAW_SAMPLER_BILINEAR,
 	                  "interactive magnification just above one-to-one uses fast sampler", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  df_calc_sampler((ld_size){1500, 750}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, true, false) ==
-	                      DRAW_SAMPLER_BILINEAR,
+	                  df_calc_sampler((ld_size){1500, 750}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, true,
+	                                  false) == DRAW_SAMPLER_BILINEAR,
 	                  "interactive magnification uses fast sampler", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  df_calc_sampler((ld_size){3001, 1500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, true, false) ==
-	                      DRAW_SAMPLER_POINT,
+	                  df_calc_sampler((ld_size){3001, 1500}, (ld_size){1000, 500}, DD_ORIENTATION_TOP_LEFT, true,
+	                                  false) == DRAW_SAMPLER_POINT,
 	                  "interactive magnification above three times keeps source pixels exact", __FILE__, __LINE__);
 }
 
@@ -1124,36 +1123,30 @@ static void should_select_settled_zoom_sampler(dd_test* t)
 // own extent decides, not the pane it is fitted into.
 static void should_select_video_sampler_by_picture_size(dd_test* t)
 {
-	df_expect_bool_eq(
-		t, true,
-		df_calc_video_sampler((df_sized){960.0, 540.0}, (ld_size){3840, 2160}, DD_ORIENTATION_TOP_LEFT, false) ==
-			DRAW_SAMPLER_BILINEAR,
-		"a 4K frame drawn at a quarter of its size is bilinear", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true,
-		df_calc_video_sampler((df_sized){1400.0, 787.0}, (ld_size){1920, 1080}, DD_ORIENTATION_TOP_LEFT, false) ==
-			DRAW_SAMPLER_BILINEAR,
-		"below three quarters is bilinear", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true,
-		df_calc_video_sampler((df_sized){1500.0, 844.0}, (ld_size){1920, 1080}, DD_ORIENTATION_TOP_LEFT, false) ==
-			DRAW_SAMPLER_BICUBIC,
-		"just below one-to-one keeps its edges", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true,
-		df_calc_video_sampler((df_sized){1920.0, 1080.0}, (ld_size){1920, 1080}, DD_ORIENTATION_TOP_LEFT, false) ==
-			DRAW_SAMPLER_POINT,
-		"a picture at its decoded size is exact, whatever pane it is fitted into", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true,
-		df_calc_video_sampler((df_sized){2880.0, 1620.0}, (ld_size){1920, 1080}, DD_ORIENTATION_TOP_LEFT, false) ==
-			DRAW_SAMPLER_BICUBIC,
-		"a magnified picture is smooth", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true,
-		df_calc_video_sampler((df_sized){2880.0, 1620.0}, (ld_size){1920, 1080}, DD_ORIENTATION_TOP_LEFT, true) ==
-			DRAW_SAMPLER_BILINEAR,
-		"and fast while interacting", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_calc_video_sampler((df_sized){960.0, 540.0}, (ld_size){3840, 2160}, DD_ORIENTATION_TOP_LEFT,
+	                                        false) == DRAW_SAMPLER_BILINEAR,
+	                  "a 4K frame drawn at a quarter of its size is bilinear", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_calc_video_sampler((df_sized){1400.0, 787.0}, (ld_size){1920, 1080}, DD_ORIENTATION_TOP_LEFT,
+	                                        false) == DRAW_SAMPLER_BILINEAR,
+	                  "below three quarters is bilinear", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_calc_video_sampler((df_sized){1500.0, 844.0}, (ld_size){1920, 1080}, DD_ORIENTATION_TOP_LEFT,
+	                                        false) == DRAW_SAMPLER_BICUBIC,
+	                  "just below one-to-one keeps its edges", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_calc_video_sampler((df_sized){1920.0, 1080.0}, (ld_size){1920, 1080}, DD_ORIENTATION_TOP_LEFT,
+	                                        false) == DRAW_SAMPLER_POINT,
+	                  "a picture at its decoded size is exact, whatever pane it is fitted into", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_calc_video_sampler((df_sized){2880.0, 1620.0}, (ld_size){1920, 1080}, DD_ORIENTATION_TOP_LEFT,
+	                                        false) == DRAW_SAMPLER_BICUBIC,
+	                  "a magnified picture is smooth", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_calc_video_sampler((df_sized){2880.0, 1620.0}, (ld_size){1920, 1080}, DD_ORIENTATION_TOP_LEFT,
+	                                        true) == DRAW_SAMPLER_BILINEAR,
+	                  "and fast while interacting", __FILE__, __LINE__);
 }
 
 static int32_t accumulate_wheel_steps(double* pending, double delta, double detent)
@@ -1168,14 +1161,11 @@ static void should_accumulate_precision_wheel_deltas(dd_test* t)
 {
 	// The frame boundary accumulates the raw platform delta, one detent being 120.
 	double pending = 0.0;
-	df_expect_i32_eq(t, 0, accumulate_wheel_steps(&pending, 40.0, 120.0),
-	                 "first partial detent", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 0, accumulate_wheel_steps(&pending, 40.0, 120.0), "second partial detent", __FILE__,
-	                 __LINE__);
+	df_expect_i32_eq(t, 0, accumulate_wheel_steps(&pending, 40.0, 120.0), "first partial detent", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 0, accumulate_wheel_steps(&pending, 40.0, 120.0), "second partial detent", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 0, accumulate_wheel_steps(&pending, 39.0, 120.0), "detent not rounded early", __FILE__,
 	                 __LINE__);
-	df_expect_i32_eq(t, 1, accumulate_wheel_steps(&pending, 1.0, 120.0), "exact detent steps once", __FILE__,
-	                 __LINE__);
+	df_expect_i32_eq(t, 1, accumulate_wheel_steps(&pending, 1.0, 120.0), "exact detent steps once", __FILE__, __LINE__);
 	expect_zoom_near(t, 0.0, pending, "positive detent consumed exactly", __FILE__, __LINE__);
 	df_expect_i32_eq(t, -2, accumulate_wheel_steps(&pending, -240.0, 120.0), "multiple reverse detents", __FILE__,
 	                 __LINE__);
@@ -1184,12 +1174,12 @@ static void should_accumulate_precision_wheel_deltas(dd_test* t)
 	// The scroll answer is quantised to whole logical units by the same carry, so a device reporting
 	// a single raw unit at a time scrolls rather than halving to nothing on every event.
 	double scroll = 0.0;
-	df_expect_i32_eq(t, 0, accumulate_wheel_steps(&scroll, 1.0 / 2.0, 1.0),
-	                 "half a unit is carried, not dropped", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 0, accumulate_wheel_steps(&scroll, 1.0 / 2.0, 1.0), "half a unit is carried, not dropped",
+	                 __FILE__, __LINE__);
 	df_expect_i32_eq(t, 1, accumulate_wheel_steps(&scroll, 1.0 / 2.0, 1.0), "two halves make a unit", __FILE__,
 	                 __LINE__);
-	df_expect_i32_eq(t, 60, accumulate_wheel_steps(&scroll, 120.0 / 2.0, 1.0),
-	                 "a whole detent scrolls its full amount", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 60, accumulate_wheel_steps(&scroll, 120.0 / 2.0, 1.0), "a whole detent scrolls its full amount",
+	                 __FILE__, __LINE__);
 }
 
 static void should_validate_zoom_navigator_mode(dd_test* t)
@@ -1198,8 +1188,8 @@ static void should_validate_zoom_navigator_mode(dd_test* t)
 	                  "auto-hide is valid", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_is_valid_zoom_navigator_mode((uint32_t)DF_ZOOM_NAVIGATOR_MODE_PINNED),
 	                  "pinned is valid", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_is_valid_zoom_navigator_mode((uint32_t)DF_ZOOM_NAVIGATOR_MODE_OFF),
-	                  "off is valid", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_is_valid_zoom_navigator_mode((uint32_t)DF_ZOOM_NAVIGATOR_MODE_OFF), "off is valid",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_is_valid_zoom_navigator_mode(3), "unknown mode is rejected", __FILE__, __LINE__);
 }
 
@@ -1209,7 +1199,8 @@ static void should_keep_comparison_zoom_panes_matched(dd_test* t)
 	df_comparison_zoom_state_init(&zoom);
 	df_zoom_view_state_set_explicit(df_comparison_zoom_active_state(&zoom), 2.0, (df_pointd){0.25, 0.75});
 	df_comparison_zoom_sync_inactive(&zoom);
-	expect_zoom_near(t, 2.0, df_zoom_view_state_explicit_scale(df_comparison_zoom_state_of(&zoom, DF_ZOOM_PANE_PRIMARY)),
+	expect_zoom_near(t, 2.0,
+	                 df_zoom_view_state_explicit_scale(df_comparison_zoom_state_of(&zoom, DF_ZOOM_PANE_PRIMARY)),
 	                 "primary scale changes", __FILE__, __LINE__);
 	expect_zoom_near(t, 2.0,
 	                 df_zoom_view_state_explicit_scale(df_comparison_zoom_state_of(&zoom, DF_ZOOM_PANE_SECONDARY)),
@@ -1221,7 +1212,8 @@ static void should_keep_comparison_zoom_panes_matched(dd_test* t)
 	df_expect_bool_eq(t, true, zoom.active == DF_ZOOM_PANE_SECONDARY, "active pane switches", __FILE__, __LINE__);
 	df_zoom_view_state_set_explicit(df_comparison_zoom_active_state(&zoom), 4.0, (df_pointd){0.75, 0.25});
 	df_comparison_zoom_sync_inactive(&zoom);
-	expect_zoom_near(t, 4.0, df_zoom_view_state_explicit_scale(df_comparison_zoom_state_of(&zoom, DF_ZOOM_PANE_PRIMARY)),
+	expect_zoom_near(t, 4.0,
+	                 df_zoom_view_state_explicit_scale(df_comparison_zoom_state_of(&zoom, DF_ZOOM_PANE_PRIMARY)),
 	                 "primary follows the active pane", __FILE__, __LINE__);
 	expect_zoom_near(t, 0.75, df_zoom_view_state_center(df_comparison_zoom_state_of(&zoom, DF_ZOOM_PANE_PRIMARY)).x,
 	                 "primary adopts center", __FILE__, __LINE__);
@@ -1310,8 +1302,8 @@ static void should_step_zoom_reversibly_through_fit(dd_test* t)
 	const ld_pointf anchor = {800.0f, 500.0f};
 
 	df_zoom_view_state_step(&zoom, 1, fit, source, viewport, anchor);
-	expect_zoom_near(t, 0.5, df_zoom_view_state_effective_scale(&zoom, fit), "first step above inserted fit",
-	                 __FILE__, __LINE__);
+	expect_zoom_near(t, 0.5, df_zoom_view_state_effective_scale(&zoom, fit), "first step above inserted fit", __FILE__,
+	                 __LINE__);
 	df_zoom_view_state_step(&zoom, 1, fit, source, viewport, anchor);
 	expect_zoom_near(t, 0.67, df_zoom_view_state_effective_scale(&zoom, fit), "second ladder step", __FILE__, __LINE__);
 	df_zoom_view_state_step(&zoom, -1, fit, source, viewport, anchor);
@@ -1370,10 +1362,10 @@ static void should_preserve_zoom_center_across_dimensions(dd_test* t)
 	df_zoom_view_state zoom;
 	df_zoom_view_state_init(&zoom);
 	df_zoom_view_state_set_explicit(&zoom, 4.0, (df_pointd){0.25, 0.75});
-	const df_zoom_geometry first =
-		df_zoom_view_state_geometry(&zoom, (ld_sizef){6000.0f, 4000.0f}, (ld_sizef){1200.0f, 800.0f}, 0.2);
-	const df_zoom_geometry second =
-		df_zoom_view_state_geometry(&zoom, (ld_sizef){3000.0f, 2000.0f}, (ld_sizef){1200.0f, 800.0f}, 0.4);
+	const df_zoom_geometry first = df_zoom_view_state_geometry(&zoom, (ld_sizef){6000.0f, 4000.0f},
+	                                                           (ld_sizef){1200.0f, 800.0f}, 0.2);
+	const df_zoom_geometry second = df_zoom_view_state_geometry(&zoom, (ld_sizef){3000.0f, 2000.0f},
+	                                                            (ld_sizef){1200.0f, 800.0f}, 0.4);
 
 	expect_zoom_near(t, first.center.x, second.center.x, "normalized center x", __FILE__, __LINE__);
 	expect_zoom_near(t, first.center.y, second.center.y, "normalized center y", __FILE__, __LINE__);
@@ -1426,7 +1418,8 @@ static void should_clamp_zoom_model_pan_to_edges(dd_test* t)
 	expect_zoom_near(t, first.center.x + 1.0 / (2.0 * (double)source.width), df_zoom_view_state_center(&zoom).x,
 	                 "one displayed pixel of reversal moves immediately", __FILE__, __LINE__);
 
-	df_zoom_view_state_pan_source(&zoom, (ld_pointf){source.width * 2.0f, source.height * 2.0f}, source, viewport, 0.25);
+	df_zoom_view_state_pan_source(&zoom, (ld_pointf){source.width * 2.0f, source.height * 2.0f}, source, viewport,
+	                              0.25);
 	expect_zoom_near(t, 1.0 - clamp_x, df_zoom_view_state_center(&zoom).x,
 	                 "stored source center clamps to the visible right edge", __FILE__, __LINE__);
 	expect_zoom_near(t, 1.0 - clamp_y, df_zoom_view_state_center(&zoom).y,
@@ -1442,7 +1435,8 @@ static void should_clamp_zoom_model_pan_to_edges(dd_test* t)
 	                              viewport, 1.0);
 	expect_zoom_near(t, 0.5, df_zoom_view_state_center(&narrow).x, "an axis smaller than the viewport remains centred",
 	                 __FILE__, __LINE__);
-	expect_zoom_near(t, 0.5, df_zoom_view_state_center(&narrow).y, "both small axes remain centred", __FILE__, __LINE__);
+	expect_zoom_near(t, 0.5, df_zoom_view_state_center(&narrow).y, "both small axes remain centred", __FILE__,
+	                 __LINE__);
 }
 
 static void should_toggle_fit_to_last_explicit_zoom(dd_test* t)
@@ -1457,8 +1451,10 @@ static void should_toggle_fit_to_last_explicit_zoom(dd_test* t)
 	                  __LINE__);
 	expect_zoom_near(t, 4.0, df_zoom_view_state_explicit_scale(&zoom), "last explicit scale restored", __FILE__,
 	                 __LINE__);
-	expect_zoom_near(t, 0.25, df_zoom_view_state_center(&zoom).x, "last explicit center x restored", __FILE__, __LINE__);
-	expect_zoom_near(t, 0.75, df_zoom_view_state_center(&zoom).y, "last explicit center y restored", __FILE__, __LINE__);
+	expect_zoom_near(t, 0.25, df_zoom_view_state_center(&zoom).x, "last explicit center x restored", __FILE__,
+	                 __LINE__);
+	expect_zoom_near(t, 0.75, df_zoom_view_state_center(&zoom).y, "last explicit center y restored", __FILE__,
+	                 __LINE__);
 }
 
 // Toggling Fit and back returned a Fit width or Fill as the fixed scale it had last computed, so the
@@ -1510,13 +1506,14 @@ static void should_keep_zoom_anchor_through_layout_change(dd_test* t)
 	const ld_pointf old_anchor = {750.0f, 600.0f};
 	const ld_pointf absolute_anchor = {old_origin.x + old_anchor.x, old_origin.y + old_anchor.y};
 	const double old_fit = df_zoom_fit_scale(source, old_viewport, false);
-	const ld_pointf source_anchor = df_zoom_view_state_source_point_at(&zoom, source, old_viewport, old_fit, old_anchor);
+	const ld_pointf source_anchor = df_zoom_view_state_source_point_at(&zoom, source, old_viewport, old_fit,
+	                                                                   old_anchor);
 
 	df_zoom_view_state_set_anchored(&zoom, 1.0, old_fit, source, old_viewport, old_anchor);
 	const double new_fit = df_zoom_fit_scale(source, new_viewport, false);
-	df_zoom_view_state_center_source_point_at(
-		&zoom, source_anchor, source, new_viewport, new_fit,
-		(ld_pointf){absolute_anchor.x - new_origin.x, absolute_anchor.y - new_origin.y});
+	df_zoom_view_state_center_source_point_at(&zoom, source_anchor, source, new_viewport, new_fit,
+	                                          (ld_pointf){absolute_anchor.x - new_origin.x,
+	                                                      absolute_anchor.y - new_origin.y});
 	const double scale = df_zoom_view_state_effective_scale(&zoom, new_fit);
 	const df_pointd center = df_zoom_view_state_center(&zoom);
 	const double proj_x = (double)new_origin.x + (double)new_viewport.width / 2.0 +
@@ -1581,8 +1578,8 @@ static void should_qualify_a_panorama_by_declaration_or_shape(dd_test* t)
 	md = df_item_metadata_empty();
 	md.width = 3840;
 	md.height = 1080;
-	df_expect_bool_eq(t, false, df_item_metadata_displays_as_panorama(&md),
-	                  "an ultrawide screenshot is not a panorama", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_item_metadata_displays_as_panorama(&md), "an ultrawide screenshot is not a panorama",
+	                  __FILE__, __LINE__);
 
 	md = df_item_metadata_empty();
 	md.width = 5000;
@@ -1600,25 +1597,25 @@ static void should_qualify_a_panorama_by_declaration_or_shape(dd_test* t)
 	md = df_item_metadata_empty();
 	md.width = 3999;
 	md.height = 1999;
-	df_expect_bool_eq(t, false, df_item_metadata_displays_as_panorama(&md),
-	                  "one pixel short of the floor does not", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_item_metadata_displays_as_panorama(&md), "one pixel short of the floor does not",
+	                  __FILE__, __LINE__);
 
 	md = df_item_metadata_empty();
 	md.width = 4000;
 	md.height = 2001;
-	df_expect_bool_eq(t, false, df_item_metadata_displays_as_panorama(&md),
-	                  "wide enough but not 2:1 does not", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_item_metadata_displays_as_panorama(&md), "wide enough but not 2:1 does not",
+	                  __FILE__, __LINE__);
 
 	// Dimensions the scan never established say nothing either way.
 	md = df_item_metadata_empty();
-	df_expect_bool_eq(t, false, df_item_metadata_displays_as_panorama(&md),
-	                  "an unmeasured image claims nothing", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_item_metadata_displays_as_panorama(&md), "an unmeasured image claims nothing",
+	                  __FILE__, __LINE__);
 
 	md = df_item_metadata_empty();
 	md.width = 12000;
 	md.height = 0;
-	df_expect_bool_eq(t, false, df_item_metadata_displays_as_panorama(&md),
-	                  "and neither does half a measurement", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_item_metadata_displays_as_panorama(&md), "and neither does half a measurement",
+	                  __FILE__, __LINE__);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1630,8 +1627,8 @@ static void should_look_around_inside_a_projected_panorama(dd_test* t)
 {
 	// A complete sphere: the file is the whole panorama, so the camera opens facing its middle.
 	const df_panorama_geometry sphere = {4000, 2000, 0, 0, 4000, 2000};
-	df_expect_bool_eq(t, true, df_panorama_geometry_is_valid(&sphere), "a full sphere is a valid declaration",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_panorama_geometry_is_valid(&sphere), "a full sphere is a valid declaration", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, true, df_panorama_wraps_longitude(&sphere), "and it closes the circle", __FILE__, __LINE__);
 
 	df_panorama_view view;
@@ -1747,8 +1744,8 @@ static void should_step_the_panorama_field_of_view_ladder(dd_test* t)
 	df_expect_i32_eq(t, (int32_t)llround(DF_PANORAMA_MAX_FOV_DEG),
 	                 (int32_t)llround(df_panorama_view_fov_degrees(&view)), "the wide end is the floor", __FILE__,
 	                 __LINE__);
-	df_expect_bool_eq(t, false, df_panorama_view_step_fov(&view, -1),
-	                  "and stepping out from it leaves the projection", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_panorama_view_step_fov(&view, -1), "and stepping out from it leaves the projection",
+	                  __FILE__, __LINE__);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1935,8 +1932,8 @@ static void should_refresh_same_path_panorama_declaration_without_resetting_view
 	                 __FILE__, __LINE__);
 
 	df_display_state_panorama_item(display, path, (ld_size){8000, 4000}, 3);
-	df_expect_bool_eq(t, false, common.panorama.resolved, "same-size source revision needs a new declaration",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, common.panorama.resolved, "same-size source revision needs a new declaration", __FILE__,
+	                  __LINE__);
 	df_display_state_panorama_geometry(display, path, &same_size_decl, (ld_size){8000, 4000}, 3);
 	df_expect_i32_eq(t, same_size_decl.cropped_top, common.panorama.geometry.cropped_top,
 	                 "same-size declaration edits are applied", __FILE__, __LINE__);
@@ -2067,7 +2064,8 @@ static void should_fit_a_stand_in_rather_than_stretch_it(dd_test* t)
 	                  unmeasured.x == pane.x && unmeasured.y == pane.y && unmeasured.width == pane.width &&
 	                      unmeasured.height == pane.height,
 	                  "an unmeasured surface changes nothing", __FILE__, __LINE__);
-	const ld_rectf empty_pane = df_fit_preserving_aspect((ld_rectf){0.0f, 0.0f, 0.0f, 0.0f}, (ld_sizef){160.0f, 120.0f});
+	const ld_rectf empty_pane = df_fit_preserving_aspect((ld_rectf){0.0f, 0.0f, 0.0f, 0.0f},
+	                                                     (ld_sizef){160.0f, 120.0f});
 	df_expect_bool_eq(t, true, empty_pane.width <= 0.0f || empty_pane.height <= 0.0f, "an empty pane draws nothing",
 	                  __FILE__, __LINE__);
 }
@@ -2103,15 +2101,15 @@ static void should_map_a_drawn_region_onto_stored_pixels(dd_test* t)
 	const ld_size stored = {4000, 3000};
 
 	// The unrotated case must be left exactly where it was, or every ordinary photograph moves.
-	const df_quadd unrot = df_edit_view_state_crop_from_displayed_rect(
-		(df_rectd){0.25, 0.5, 0.25, 0.25}, stored, DD_ORIENTATION_TOP_LEFT, true);
+	const df_quadd unrot = df_edit_view_state_crop_from_displayed_rect((df_rectd){0.25, 0.5, 0.25, 0.25}, stored,
+	                                                                   DD_ORIENTATION_TOP_LEFT, true);
 	expect_rectd_near(t, df_quadd_bounding_rect(unrot), 1000.0, 1500.0, 1000.0, 750.0,
 	                  "an unrotated capture is not moved", __FILE__, __LINE__);
 
 	// With show_rotated off the picture is drawn in its stored orientation, so the fractions are
 	// already fractions of the stored picture and only the corner order carries the rotation.
-	const df_quadd not_turned = df_edit_view_state_crop_from_displayed_rect(
-		(df_rectd){0.25, 0.5, 0.25, 0.25}, stored, DD_ORIENTATION_RIGHT_TOP, false);
+	const df_quadd not_turned = df_edit_view_state_crop_from_displayed_rect((df_rectd){0.25, 0.5, 0.25, 0.25}, stored,
+	                                                                        DD_ORIENTATION_RIGHT_TOP, false);
 	expect_rectd_near(t, df_quadd_bounding_rect(not_turned), 1000.0, 1500.0, 1000.0, 750.0,
 	                  "already stored space when the picture is not turned", __FILE__, __LINE__);
 
@@ -2139,7 +2137,7 @@ static void should_map_a_drawn_region_onto_stored_pixels(dd_test* t)
 	{
 		const probe* p = &upright_probes[i];
 		const df_quadd q = df_edit_view_state_crop_from_displayed_rect((df_rectd){0.0, 0.0, 0.25, 0.5}, stored,
-		                                                              p->orientation, true);
+		                                                               p->orientation, true);
 		expect_rectd_near(t, df_quadd_bounding_rect(q), p->x, p->y, p->w, p->h,
 		                  "the displayed top-left block lands where the orientation says", __FILE__, __LINE__);
 	}
@@ -2157,7 +2155,7 @@ static void should_map_a_drawn_region_onto_stored_pixels(dd_test* t)
 	{
 		const probe* p = &turned_probes[i];
 		const df_quadd q = df_edit_view_state_crop_from_displayed_rect((df_rectd){0.0, 0.0, 0.25, 0.5}, stored,
-		                                                              p->orientation, true);
+		                                                               p->orientation, true);
 		expect_rectd_near(t, df_quadd_bounding_rect(q), p->x, p->y, p->w, p->h,
 		                  "the displayed top-left block lands where the orientation says", __FILE__, __LINE__);
 	}
@@ -2167,7 +2165,7 @@ static void should_map_a_drawn_region_onto_stored_pixels(dd_test* t)
 	for (size_t i = 0; i < sizeof upright_probes / sizeof upright_probes[0]; ++i)
 	{
 		const df_quadd q = df_edit_view_state_crop_from_displayed_rect((df_rectd){0.0, 0.0, 1.0, 1.0}, stored,
-		                                                              upright_probes[i].orientation, true);
+		                                                               upright_probes[i].orientation, true);
 		expect_rectd_near(t, df_quadd_bounding_rect(q), 0.0, 0.0, (double)stored.width, (double)stored.height,
 		                  "all of it is all of it", __FILE__, __LINE__);
 	}
@@ -2175,7 +2173,7 @@ static void should_map_a_drawn_region_onto_stored_pixels(dd_test* t)
 	for (size_t i = 0; i < sizeof turned_probes / sizeof turned_probes[0]; ++i)
 	{
 		const df_quadd q = df_edit_view_state_crop_from_displayed_rect((df_rectd){0.0, 0.0, 1.0, 1.0}, stored,
-		                                                              turned_probes[i].orientation, true);
+		                                                               turned_probes[i].orientation, true);
 		expect_rectd_near(t, df_quadd_bounding_rect(q), 0.0, 0.0, (double)stored.width, (double)stored.height,
 		                  "all of it is all of it", __FILE__, __LINE__);
 	}
@@ -2207,8 +2205,8 @@ static void should_look_around_without_choosing_a_scale(dd_test* t)
 	// below, and following the pointer would only be jitter.
 	expect_zoom_near(t, 0.0, df_zoom_look_around_center((ld_pointf){800.0f, 0.0f}, wide, viewport, 1.0).y,
 	                 "a strip taller than the viewport follows the pointer up", __FILE__, __LINE__);
-	expect_zoom_near(t, 1.0, df_zoom_look_around_center((ld_pointf){800.0f, 900.0f}, wide, viewport, 1.0).y,
-	                 "and down", __FILE__, __LINE__);
+	expect_zoom_near(t, 1.0, df_zoom_look_around_center((ld_pointf){800.0f, 900.0f}, wide, viewport, 1.0).y, "and down",
+	                 __FILE__, __LINE__);
 	expect_zoom_near(t, 0.5, df_zoom_look_around_center((ld_pointf){800.0f, 0.0f}, wide, viewport, 0.5).y,
 	                 "the same strip scaled to fit is pinned", __FILE__, __LINE__);
 	expect_zoom_near(t, 0.5, df_zoom_look_around_center((ld_pointf){800.0f, 900.0f}, wide, viewport, 0.5).y,
@@ -2276,10 +2274,10 @@ static void should_map_zoom_navigator_to_source_center(dd_test* t)
 static void should_orient_selector_thumbnails(dd_test* t)
 {
 	const ld_rect image_bounds = {0, 0, 100, 100};
-	const ld_rect rotated =
-		df_view_selector_thumbnail_destination((ld_size){4, 3}, image_bounds, DD_ORIENTATION_RIGHT_TOP, true);
-	const ld_rect unrotated =
-		df_view_selector_thumbnail_destination((ld_size){4, 3}, image_bounds, DD_ORIENTATION_RIGHT_TOP, false);
+	const ld_rect rotated = df_view_selector_thumbnail_destination((ld_size){4, 3}, image_bounds,
+	                                                               DD_ORIENTATION_RIGHT_TOP, true);
+	const ld_rect unrotated = df_view_selector_thumbnail_destination((ld_size){4, 3}, image_bounds,
+	                                                                 DD_ORIENTATION_RIGHT_TOP, false);
 
 	df_expect_bool_eq(t, true, (rotated.right - rotated.left) == 75 && (rotated.bottom - rotated.top) == 100,
 	                  "oriented selector thumbnail fits as portrait", __FILE__, __LINE__);
@@ -2422,15 +2420,15 @@ static void should_bound_selector_retained_resources_to_visible_band(dd_test* t)
 	const int32_t scroll_x = 500;
 	const size_t max_band_entries = (size_t)extent.width * 2 / (size_t)item_width + 4;
 
-	const df_selector_resource_stats stats =
-		df_view_selector_test_resource_retirement(item_count, extent, item_width, scroll_x);
+	const df_selector_resource_stats stats = df_view_selector_test_resource_retirement(item_count, extent, item_width,
+	                                                                                   scroll_x);
 
 	df_expect_size_eq(t, item_count, stats.before, "the test starts with one retained resource per visited entry",
 	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, stats.after_retire <= max_band_entries,
-	                  "scrolling retires resources outside the band", __FILE__, __LINE__);
-	df_expect_size_eq(t, stats.after_retire, stats.after_stale_publish, "an off-band completion is rejected",
+	df_expect_bool_eq(t, true, stats.after_retire <= max_band_entries, "scrolling retires resources outside the band",
 	                  __FILE__, __LINE__);
+	df_expect_size_eq(t, stats.after_retire, stats.after_stale_publish, "an off-band completion is rejected", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, true, stats.after_reentry_publish <= max_band_entries,
 	                  "re-entering keeps retention bounded to the new band", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, stats.after_reentry_publish > 0, "the re-entered item can publish again", __FILE__,
@@ -2493,8 +2491,8 @@ static void should_show_selected_thumbnail_without_waiting(dd_test* t)
 	df_item_stage_thumbnail_surface(target, false);
 	(void)df_async_drain(1024);
 
-	df_expect_bool_eq(t, true, (target->flags & DF_ITEM_HAS_THUMBNAIL) != 0,
-	                  "the tile has its encoded thumbnail", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, (target->flags & DF_ITEM_HAS_THUMBNAIL) != 0, "the tile has its encoded thumbnail",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, (target->thumbnail_state & DF_THUMBNAIL_SURFACE_CACHED) != 0,
 	                  "the tile has its decoded thumbnail surface", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_item_metadata_of(target) != NULL, "the tile has its indexed metadata", __FILE__,
@@ -2646,8 +2644,7 @@ static void should_hold_media_column_still_as_detail_arrives(dd_test* t)
 	df_media_column_item r3 = {(ld_size){200, 300}, false, {0, 0, 0, 0}};
 	df_media_column_item* many_rows[2] = {&r1, &r2};
 
-	const int32_t height_with_many =
-		df_layout_media_column(priority, 2, many_rows, 2, priority, 2, pane, &media);
+	const int32_t height_with_many = df_layout_media_column(priority, 2, many_rows, 2, priority, 2, pane, &media);
 	const ld_rect overflowing_bounds = media.bounds;
 
 	df_expect_i32_eq(t, pane.top, overflowing_bounds.top, "an overflowing column starts at the top of the pane",
@@ -2663,8 +2660,8 @@ static void should_hold_media_column_still_as_detail_arrives(dd_test* t)
 	                      media.bounds.right == overflowing_bounds.right &&
 	                      media.bounds.bottom == overflowing_bounds.bottom,
 	                  "detail past the pane height never moves the media", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, height_with_more > height_with_many,
-	                  "detail grows the scrollable height instead", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, height_with_more > height_with_many, "detail grows the scrollable height instead",
+	                  __FILE__, __LINE__);
 
 	// While the column fits, it is centred as one composition, so the media gives up exactly half of
 	// what the new row took and never any of its own height.
@@ -2700,8 +2697,8 @@ static void should_fit_the_whole_primary_block_in_the_media_column(dd_test* t)
 
 	df_expect_bool_eq(t, true, tall_media.bounds.top >= pane.top, "a portrait image starts inside the pane", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, true, tall_toggle.bounds.bottom <= pane.bottom,
-	                  "the verbose toggle stays inside the pane", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, tall_toggle.bounds.bottom <= pane.bottom, "the verbose toggle stays inside the pane",
+	                  __FILE__, __LINE__);
 
 	// Landscape: everything fits, so the block centres rather than sitting at the top.
 	df_media_column_item short_media = {(ld_size){200, 100}, true, {0, 0, 0, 0}};
@@ -2749,8 +2746,8 @@ static void should_follow_a_centred_block_with_its_detail(dd_test* t)
 	                 "the detail follows with the same gap as the primary panels", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, description.bounds.bottom <= pane.bottom,
 	                  "a short description is read without scrolling", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, media.bounds.top > pane.top,
-	                  "the block is still centred rather than held at the top", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, media.bounds.top > pane.top, "the block is still centred rather than held at the top",
+	                  __FILE__, __LINE__);
 }
 
 // The information in the block was unbounded while the media was the only thing that ever gave way,
@@ -2811,8 +2808,8 @@ static void should_follow_the_primary_block_when_verbose_is_open(dd_test* t)
 	df_expect_bool_eq(t, true, abs(above - below) <= 1, "the column centres as one composition", __FILE__, __LINE__);
 	df_expect_i32_eq(t, group.bounds.bottom + DF_PANEL_SPACING, verbose.bounds.top,
 	                 "verbose metadata follows with the standard panel gap", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, content_height >= verbose.bounds.bottom - pane.top,
-	                  "the scroll extent reaches it", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, content_height >= verbose.bounds.bottom - pane.top, "the scroll extent reaches it",
+	                  __FILE__, __LINE__);
 
 	// More metadata than the pane can hold: there is nothing to centre in, so the column starts at the
 	// top and the rest scrolls.
@@ -2871,7 +2868,8 @@ static void should_bound_the_media_overlay_to_a_quarter(dd_test* t)
 			const int32_t height = df_calc_media_overlay_height(everything, media_height, floor_height, false);
 			char msg[96];
 
-			(void)snprintf(msg, sizeof msg, "at %d%% over %dpx the overlay stays within a quarter", scale, media_height);
+			(void)snprintf(msg, sizeof msg, "at %d%% over %dpx the overlay stays within a quarter", scale,
+			               media_height);
 			df_expect_bool_eq(t, true, height <= df_max_i32(media_height / 4, floor_height), msg, __FILE__, __LINE__);
 
 			(void)snprintf(msg, sizeof msg, "at %d%% over %dpx it truncates rather than growing", scale, media_height);
@@ -2910,8 +2908,8 @@ static void should_leave_full_screen_for_task_views(dd_test* t)
 	df_expect_u32_eq(t, toggles0, df_frame_full_screen_toggles(), "media is the full screen view", __FILE__, __LINE__);
 
 	df_view_state_set_view_mode(&fx->state, DF_VIEW_TYPE_EDIT);
-	df_expect_u32_eq(t, toggles0 + 1u, df_frame_full_screen_toggles(),
-	                 "a task view entered from full screen leaves it", __FILE__, __LINE__);
+	df_expect_u32_eq(t, toggles0 + 1u, df_frame_full_screen_toggles(), "a task view entered from full screen leaves it",
+	                 __FILE__, __LINE__);
 
 	// Windowed task view does not toggle full screen.
 	fx->state.is_full_screen = false;
@@ -3212,8 +3210,8 @@ static void should_bound_a_reused_controller_by_what_it_passed_over(dd_test* t)
 		++builds;
 	}
 	df_expect_i32_eq(t, 1, builds, "the first move ran one hit test", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, hit_test_rect_contains(stability, move1),
-	                  "the cached region covers the pointer", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, hit_test_rect_contains(stability, move1), "the cached region covers the pointer",
+	                  __FILE__, __LINE__);
 	df_expect_i32_eq(t, 120, stability.right, "the cached region stops at what was passed over", __FILE__, __LINE__);
 
 	const ld_point move2 = {60, 60};
@@ -3291,8 +3289,8 @@ static void should_not_invoke_an_escaped_click(dd_test* t)
 	df_click_controller_down(&click, (ld_point){20, 20});
 	df_click_controller_up(&click, (ld_point){20, 20});
 	df_expect_i32_eq(t, 1, click.invokes, "a fresh press still invokes", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_click_controller_escape(&click),
-	                  "escape claims nothing when no button is held", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_click_controller_escape(&click), "escape claims nothing when no button is held",
+	                  __FILE__, __LINE__);
 }
 
 // A region containing the pointer stops the walk; one that does not is cut away instead. Confining
@@ -3315,8 +3313,8 @@ static void should_separate_occlusion_from_exclusion(dd_test* t)
 	df_expect_bool_eq(t, true, df_hit_test_context_occluded(&ctx, (ld_rect){40, 40, 60, 60}),
 	                  "a region under the pointer is in the way", __FILE__, __LINE__);
 	s = df_hit_test_context_stability(&ctx);
-	df_expect_i32_eq(t, 120, s.right,
-	                 "a region under the pointer cuts nothing, having stopped the walk", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 120, s.right, "a region under the pointer cuts nothing, having stopped the walk", __FILE__,
+	                 __LINE__);
 
 	df_hit_test_context_confine(&ctx, (ld_rect){0, 0, 80, 400});
 	s = df_hit_test_context_stability(&ctx);
@@ -3381,27 +3379,23 @@ static void should_reject_stale_edit_load_preview_and_analysis_results(dd_test* 
 	df_expect_bool_eq(t, false, df_should_accept_edit_async_result(5, 4), "old source load is rejected", __FILE__,
 	                  __LINE__);
 
-	df_expect_bool_eq(
-		t, true,
-		df_should_accept_edit_preview_result(3, 3, 7, 7, (ld_size){640, 480}, (ld_size){640, 480}),
-		"current same-size preview is accepted", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, false,
-		df_should_accept_edit_preview_result(4, 3, 7, 7, (ld_size){640, 480}, (ld_size){640, 480}),
-		"preview for an old display is rejected", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, false,
-		df_should_accept_edit_preview_result(3, 3, 8, 7, (ld_size){640, 480}, (ld_size){640, 480}),
-		"preview for an old request is rejected", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, false,
-		df_should_accept_edit_preview_result(3, 3, 7, 7, (ld_size){800, 600}, (ld_size){640, 480}),
-		"preview for an old size is rejected", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_should_accept_edit_preview_result(3, 3, 7, 7, (ld_size){640, 480}, (ld_size){640, 480}),
+	                  "current same-size preview is accepted", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false,
+	                  df_should_accept_edit_preview_result(4, 3, 7, 7, (ld_size){640, 480}, (ld_size){640, 480}),
+	                  "preview for an old display is rejected", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false,
+	                  df_should_accept_edit_preview_result(3, 3, 8, 7, (ld_size){640, 480}, (ld_size){640, 480}),
+	                  "preview for an old request is rejected", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false,
+	                  df_should_accept_edit_preview_result(3, 3, 7, 7, (ld_size){800, 600}, (ld_size){640, 480}),
+	                  "preview for an old size is rejected", __FILE__, __LINE__);
 
 	df_expect_bool_eq(t, true, df_should_accept_edit_analysis(9, 9, 2, 2), "current analysis is accepted", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, false, df_should_accept_edit_analysis(10, 9, 2, 2),
-	                  "analysis for an old display is rejected", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_should_accept_edit_analysis(10, 9, 2, 2), "analysis for an old display is rejected",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_should_accept_edit_analysis(9, 9, 3, 2),
 	                  "analysis captured before a crop gesture is rejected", __FILE__, __LINE__);
 }
@@ -3503,18 +3497,18 @@ static void should_suggest_an_edit_a_name_of_its_own_beside_its_source(dd_test* 
 
 	out = df_edit_save_suggestion(test_file_path(df_cs("IMG_1.CR2"), dd_slice_of(src_buf, sizeof src_buf)),
 	                              edit_suggestion_none_cb, NULL, false, dd_slice_of(out_buf, sizeof out_buf));
-	df_expect_text_eq(t, df_cs("IMG_1-edit.jpg"), sys_path_file_name(out),
-	                  "never as the camera's JPEG beside it", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("IMG_1-edit.jpg"), sys_path_file_name(out), "never as the camera's JPEG beside it",
+	                  __FILE__, __LINE__);
 
 	out = df_edit_save_suggestion(test_file_path(df_cs("a.png"), dd_slice_of(src_buf, sizeof src_buf)),
 	                              edit_suggestion_none_cb, NULL, false, dd_slice_of(out_buf, sizeof out_buf));
-	df_expect_text_eq(t, df_cs("a-edit.png"), sys_path_file_name(out),
-	                  "a format Diffractor writes keeps its own", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("a-edit.png"), sys_path_file_name(out), "a format Diffractor writes keeps its own",
+	                  __FILE__, __LINE__);
 
 	out = df_edit_save_suggestion(test_file_path(df_cs("clip.mp4"), dd_slice_of(src_buf, sizeof src_buf)),
 	                              edit_suggestion_none_cb, NULL, false, dd_slice_of(out_buf, sizeof out_buf));
-	df_expect_text_eq(t, df_cs("clip-edit.mp4"), sys_path_file_name(out),
-	                  "a video's lossless copy keeps its format", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("clip-edit.mp4"), sys_path_file_name(out), "a video's lossless copy keeps its format",
+	                  __FILE__, __LINE__);
 
 	out = df_edit_save_suggestion(test_file_path(df_cs("clip.mpg"), dd_slice_of(src_buf, sizeof src_buf)),
 	                              edit_suggestion_none_cb, NULL, false, dd_slice_of(out_buf, sizeof out_buf));
@@ -3574,11 +3568,12 @@ static void should_offer_an_avif_for_a_deep_heic_and_say_what_a_copy_loses(dd_te
 	                                      &deep),
 	                  "a raw file as a JPEG", __FILE__, __LINE__);
 
-	const dd_string avif_sug =
-		df_edit_save_suggestion(test_file_path(df_cs("IMG_1.heic"), dd_slice_of(src_buf, sizeof src_buf)),
-		                        edit_suggestion_none_cb, NULL, true, dd_slice_of(out_buf, sizeof out_buf));
-	df_expect_text_eq(t, df_cs("IMG_1-edit.avif"), sys_path_file_name(avif_sug),
-	                  "offered as an AVIF of its own", __FILE__, __LINE__);
+	const dd_string avif_sug = df_edit_save_suggestion(test_file_path(df_cs("IMG_1.heic"),
+	                                                                  dd_slice_of(src_buf, sizeof src_buf)),
+	                                                   edit_suggestion_none_cb, NULL, true,
+	                                                   dd_slice_of(out_buf, sizeof out_buf));
+	df_expect_text_eq(t, df_cs("IMG_1-edit.avif"), sys_path_file_name(avif_sug), "offered as an AVIF of its own",
+	                  __FILE__, __LINE__);
 
 	df_image_release(eight);
 	df_image_release(sixteen);
@@ -3595,9 +3590,10 @@ static void should_offer_an_avif_for_a_deep_heic_and_say_what_a_copy_loses(dd_te
 	static const char* const hdr_keepers[] = {"a.avif", "a.jxl", "a.png", "a.jpg"};
 	for (size_t i = 0; i < sizeof hdr_keepers / sizeof hdr_keepers[0]; ++i)
 	{
-		const dd_string loss = df_edit_save_loss(
-			&hdr, test_file_path(df_cs(hdr_keepers[i]), dd_slice_of(src_buf, sizeof src_buf)), false,
-			dd_slice_of(loss_buf, sizeof loss_buf));
+		const dd_string loss = df_edit_save_loss(&hdr,
+		                                         test_file_path(df_cs(hdr_keepers[i]),
+		                                                        dd_slice_of(src_buf, sizeof src_buf)),
+		                                         false, dd_slice_of(loss_buf, sizeof loss_buf));
 		df_expect_bool_eq(t, true, loss.len == 0, "holds an HDR picture", __FILE__, __LINE__);
 	}
 	df_expect_bool_eq(t, false,
@@ -3609,17 +3605,19 @@ static void should_offer_an_avif_for_a_deep_heic_and_say_what_a_copy_loses(dd_te
 	static const char* const gm_keepers[] = {"a.avif", "a.jpeg"};
 	for (size_t i = 0; i < sizeof gm_keepers / sizeof gm_keepers[0]; ++i)
 	{
-		const dd_string loss = df_edit_save_loss(
-			&gain_map, test_file_path(df_cs(gm_keepers[i]), dd_slice_of(src_buf, sizeof src_buf)), false,
-			dd_slice_of(loss_buf, sizeof loss_buf));
+		const dd_string loss = df_edit_save_loss(&gain_map,
+		                                         test_file_path(df_cs(gm_keepers[i]),
+		                                                        dd_slice_of(src_buf, sizeof src_buf)),
+		                                         false, dd_slice_of(loss_buf, sizeof loss_buf));
 		df_expect_bool_eq(t, true, loss.len == 0, "keeps a gain map", __FILE__, __LINE__);
 	}
 	static const char* const gm_droppers[] = {"a.png", "a.webp", "a.jxl"};
 	for (size_t i = 0; i < sizeof gm_droppers / sizeof gm_droppers[0]; ++i)
 	{
-		const dd_string loss = df_edit_save_loss(
-			&gain_map, test_file_path(df_cs(gm_droppers[i]), dd_slice_of(src_buf, sizeof src_buf)), false,
-			dd_slice_of(loss_buf, sizeof loss_buf));
+		const dd_string loss = df_edit_save_loss(&gain_map,
+		                                         test_file_path(df_cs(gm_droppers[i]),
+		                                                        dd_slice_of(src_buf, sizeof src_buf)),
+		                                         false, dd_slice_of(loss_buf, sizeof loss_buf));
 		df_expect_bool_eq(t, false, loss.len == 0, "leaves it out", __FILE__, __LINE__);
 	}
 	df_expect_bool_eq(t, true,
@@ -3627,15 +3625,16 @@ static void should_offer_an_avif_for_a_deep_heic_and_say_what_a_copy_loses(dd_te
 	                                    true, dd_slice_of(loss_buf, sizeof loss_buf))
 	                          .len == 0,
 	                  "a JPEG repacked whole keeps it", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true,
-		df_edit_save_loss(&gain_map, test_file_path(df_cs("IMG_1.HEIC"), dd_slice_of(src_buf, sizeof src_buf)), false,
-		                  dd_slice_of(loss_buf, sizeof loss_buf))
-	            .len == 0 &&
-			df_edit_save_loss(&hdr, test_file_path(df_cs("IMG_1.HEIC"), dd_slice_of(src_buf, sizeof src_buf)), false,
-			                  dd_slice_of(loss_buf, sizeof loss_buf))
-	                .len == 0,
-		"a HEIC is only ever turned or copied, which keeps all it holds", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_edit_save_loss(&gain_map,
+	                                    test_file_path(df_cs("IMG_1.HEIC"), dd_slice_of(src_buf, sizeof src_buf)),
+	                                    false, dd_slice_of(loss_buf, sizeof loss_buf))
+	                              .len == 0 &&
+	                      df_edit_save_loss(&hdr,
+	                                        test_file_path(df_cs("IMG_1.HEIC"), dd_slice_of(src_buf, sizeof src_buf)),
+	                                        false, dd_slice_of(loss_buf, sizeof loss_buf))
+	                              .len == 0,
+	                  "a HEIC is only ever turned or copied, which keeps all it holds", __FILE__, __LINE__);
 
 	df_picture_signal empty_sig;
 	df_picture_signal_init(&empty_sig);
@@ -3679,11 +3678,10 @@ static void should_offer_save_as_a_video_s_own_format_and_mp4(dd_test* t)
 		df_expect_text_eq(t, df_cs("*.mp4;*.m4v;*.mp4v"), filters[1].patterns, "then MP4's", __FILE__, __LINE__);
 	}
 
-	df_expect_bool_eq(
-		t, true,
-		df_edit_save_filters(test_file_path(df_cs("clip.mov"), dd_slice_of(src_buf, sizeof src_buf)), false, filters,
-		                     pat_bufs) == 1,
-		"and not as an MP4 that would hold none of it", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_edit_save_filters(test_file_path(df_cs("clip.mov"), dd_slice_of(src_buf, sizeof src_buf)),
+	                                       false, filters, pat_bufs) == 1,
+	                  "and not as an MP4 that would hold none of it", __FILE__, __LINE__);
 
 	const size_t pn = df_edit_save_filters(test_file_path(df_cs("clip.mpg"), dd_slice_of(src_buf, sizeof src_buf)),
 	                                       true, filters, pat_bufs);
@@ -3699,11 +3697,10 @@ static void should_offer_save_as_a_video_s_own_format_and_mp4(dd_test* t)
 		                  "a sound file in an MP4 is offered the extensions sound is kept under", __FILE__, __LINE__);
 	}
 
-	df_expect_bool_eq(
-		t, true,
-		df_edit_save_filters(test_file_path(df_cs("photo.jpg"), dd_slice_of(src_buf, sizeof src_buf)), false, filters,
-		                     pat_bufs) == 0,
-		"a photo is offered the formats Diffractor writes", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_edit_save_filters(test_file_path(df_cs("photo.jpg"), dd_slice_of(src_buf, sizeof src_buf)),
+	                                       false, filters, pat_bufs) == 0,
+	                  "a photo is offered the formats Diffractor writes", __FILE__, __LINE__);
 }
 
 // A file whose header reads but whose pixels do not decode left Edit on Loading for good, with the
@@ -3726,21 +3723,21 @@ static void should_report_edit_preview_that_cannot_decode_as_a_load_failure(dd_t
 	df_file_load_result_init(&truncated);
 	truncated.i = df_load_image_file(dd_view_u8_make(png.p, png.count / 2));
 	truncated.success = df_encoded_image_is_valid(truncated.i);
-	df_expect_bool_eq(t, true, df_edit_load_has_source_pixels(&truncated),
-	                  "a header-only load is offered as editable", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_edit_load_has_source_pixels(&truncated), "a header-only load is offered as editable",
+	                  __FILE__, __LINE__);
 
 	const ld_size request = draw_scale_dimensions_to_size(df_file_load_result_dimensions(&truncated),
 	                                                      (ld_size){640, 480}, true);
-	const df_image* trunc_preview =
-		df_file_load_result_to_surface(&truncated, request, false, NULL, 0, DF_DECODE_INTENT_EDIT);
+	const df_image* trunc_preview = df_file_load_result_to_surface(&truncated, request, false, NULL, 0,
+	                                                               DF_DECODE_INTENT_EDIT);
 	const df_file_load_failure unreadable = df_edit_preview_failure(trunc_preview, &truncated, request);
 	df_image_release(trunc_preview);
 	df_expect_bool_eq(t, true, unreadable == DF_LOAD_FAILURE_UNREADABLE, "an undecodable preview is unreadable",
 	                  __FILE__, __LINE__);
 
 	df_file_load_result failed = df_edit_load_without_preview(&truncated, unreadable);
-	df_expect_bool_eq(t, false, df_edit_load_has_source_pixels(&failed),
-	                  "an undecodable file has no editable pixels", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_edit_load_has_source_pixels(&failed), "an undecodable file has no editable pixels",
+	                  __FILE__, __LINE__);
 	df_expect_text_eq(t, df_tt(DF_T_IMAGE_DISPLAY_FAILED), df_edit_load_status_text(&failed, false),
 	                  "an undecodable file says it failed rather than loading", __FILE__, __LINE__);
 
@@ -3750,18 +3747,18 @@ static void should_report_edit_preview_that_cannot_decode_as_a_load_failure(dd_t
 		uint8_t jpg_path_buf[DF_PATH_CAP];
 		const dd_string jpg_path = test_file_path(df_cs("Test.jpg"), dd_slice_of(jpg_path_buf, sizeof jpg_path_buf));
 		df_file_load_result loaded = df_files_load(&ff, jpg_path, false, DF_DECODE_INTENT_EDIT);
-		const ld_size fitted =
-			draw_scale_dimensions_to_size(df_file_load_result_dimensions(&loaded), (ld_size){640, 480}, true);
-		const df_image* ok_preview =
-			df_file_load_result_to_surface(&loaded, fitted, false, NULL, 0, DF_DECODE_INTENT_EDIT);
+		const ld_size fitted = draw_scale_dimensions_to_size(df_file_load_result_dimensions(&loaded),
+		                                                     (ld_size){640, 480}, true);
+		const df_image* ok_preview = df_file_load_result_to_surface(&loaded, fitted, false, NULL, 0,
+		                                                            DF_DECODE_INTENT_EDIT);
 		df_expect_bool_eq(t, true, df_edit_preview_failure(ok_preview, &loaded, fitted) == DF_LOAD_FAILURE_NONE,
 		                  "a decoded preview is not a failure", __FILE__, __LINE__);
 		df_image_release(ok_preview);
 
 		const int64_t restore_budget = df_render_max_decode_bytes();
 		df_render_set_max_decode_bytes(64 * 1024);
-		const df_image* refused_preview =
-			df_file_load_result_to_surface(&loaded, fitted, false, NULL, 0, DF_DECODE_INTENT_EDIT);
+		const df_image* refused_preview = df_file_load_result_to_surface(&loaded, fitted, false, NULL, 0,
+		                                                                 DF_DECODE_INTENT_EDIT);
 		const df_file_load_failure refused = df_edit_preview_failure(refused_preview, &loaded, fitted);
 		df_image_release(refused_preview);
 		df_render_set_max_decode_bytes(restore_budget);
@@ -3924,8 +3921,7 @@ static void should_save_a_heif_turned_in_edit_over_itself(dd_test* t)
 	}
 
 	uint8_t path_buf[DF_PATH_CAP];
-	const dd_string path =
-		df_intern(test_file_path(df_cs("melnik.heic"), dd_slice_of(path_buf, sizeof path_buf)));
+	const dd_string path = df_intern(test_file_path(df_cs("melnik.heic"), dd_slice_of(path_buf, sizeof path_buf)));
 	df_item item;
 	memset(&item, 0, sizeof item);
 	df_index_folder* folder = make_single_file_folder(path, 0, &item);
@@ -3949,8 +3945,7 @@ static void should_save_a_heif_turned_in_edit_over_itself(dd_test* t)
 		df_file_load_result loaded = df_files_load(&ff, path, false, DF_DECODE_INTENT_EDIT);
 		const ld_size dimensions = df_file_load_result_dimensions(&loaded);
 		df_file_load_result_free(&loaded);
-		df_expect_bool_eq(t, true, df_edit_view_can_edit_pixels(), "its picture is loaded to edit", __FILE__,
-		                  __LINE__);
+		df_expect_bool_eq(t, true, df_edit_view_can_edit_pixels(), "its picture is loaded to edit", __FILE__, __LINE__);
 
 		df_edit_view_rotate_clockwise();
 		df_image_edits turned_edits;
@@ -3961,9 +3956,8 @@ static void should_save_a_heif_turned_in_edit_over_itself(dd_test* t)
 
 		df_image_edits cropped_edits;
 		df_image_edits_init(&cropped_edits);
-		cropped_edits.crop =
-			df_quadd_crop(df_quadd_from_size(dimensions), (df_rectd){0.0, 0.0, dimensions.width / 2.0,
-		                                                            dimensions.height / 2.0});
+		cropped_edits.crop = df_quadd_crop(df_quadd_from_size(dimensions),
+		                                   (df_rectd){0.0, 0.0, dimensions.width / 2.0, dimensions.height / 2.0});
 		df_expect_bool_eq(t, false, df_files_saves_in_place(path, &cropped_edits, dimensions),
 		                  "cropped, it is saved as a JPEG", __FILE__, __LINE__);
 
@@ -3973,10 +3967,10 @@ static void should_save_a_heif_turned_in_edit_over_itself(dd_test* t)
 		                  "as a JPEG cropped is saved over itself", __FILE__, __LINE__);
 
 		uint8_t avif_buf[DF_PATH_CAP];
-		const dd_string avif_path =
-			test_file_path(df_cs("hato.profile0.10bpc.yuv420.avif"), dd_slice_of(avif_buf, sizeof avif_buf));
-		df_expect_bool_eq(t, true, df_files_saves_in_place(avif_path, &cropped_edits, dimensions),
-		                  "and so is an AVIF", __FILE__, __LINE__);
+		const dd_string avif_path = test_file_path(df_cs("hato.profile0.10bpc.yuv420.avif"),
+		                                           dd_slice_of(avif_buf, sizeof avif_buf));
+		df_expect_bool_eq(t, true, df_files_saves_in_place(avif_path, &cropped_edits, dimensions), "and so is an AVIF",
+		                  __FILE__, __LINE__);
 		df_files_free(&ff);
 	}
 
@@ -4112,7 +4106,8 @@ static void should_save_a_photo_turned_in_edit_over_itself(dd_test* t)
 	(void)DD_EXPECT_OK(t, df_test_read_file(path, &after));
 	df_expect_bool_eq(t, true,
 	                  before.count != after.count ||
-	                      (before.count > 0 && memcmp(df_array_at(&before, 0), df_array_at(&after, 0), before.count) != 0),
+	                      (before.count > 0 &&
+	                       memcmp(df_array_at(&before, 0), df_array_at(&after, 0), before.count) != 0),
 	                  "over the file", __FILE__, __LINE__);
 	df_array_free(&after);
 	df_array_free(&before);
@@ -4278,11 +4273,10 @@ static void should_count_the_edit_histogram_as_the_colour_is_graded(dd_test* t)
 	df_expect_u32_eq(t, 400u, as_is.samples, "every sample is counted", __FILE__, __LINE__);
 	df_expect_u32_eq(t, 100u, as_is.counts[0][0], "black at the bottom level", __FILE__, __LINE__);
 	df_expect_u32_eq(t, 100u, as_is.counts[2][DF_EDIT_HISTOGRAM_LEVELS - 1], "white at the top", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true,
-	                  as_is.counts[0][32] == 200 && as_is.counts[1][16] == 200 && as_is.counts[2][48] == 200,
+	df_expect_bool_eq(t, true, as_is.counts[0][32] == 200 && as_is.counts[1][16] == 200 && as_is.counts[2][48] == 200,
 	                  "each channel of a colour at its own level", __FILE__, __LINE__);
-	df_expect_u32_eq(t, 200u, df_edit_histogram_peak(&as_is),
-	                 "scaled to the fullest level short of black and white", __FILE__, __LINE__);
+	df_expect_u32_eq(t, 200u, df_edit_histogram_peak(&as_is), "scaled to the fullest level short of black and white",
+	                 __FILE__, __LINE__);
 
 	draw_transform grade;
 	draw_grade_set(grading, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0);
@@ -4381,16 +4375,14 @@ static void should_count_the_edit_histogram_as_the_colour_is_graded(dd_test* t)
 			draw_grade_set(grading, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0);
 			draw_transform_identity(&lift);
 			draw_grade_transform(grading, &lift);
-			const df_edit_histogram lifted =
-				df_count_edit_histogram((df_edit_rgb_sample_view){(const df_edit_rgb_sample*)dark_samples.p,
-			                                                      dark_samples.count},
-			                            &lift);
+			const df_edit_histogram lifted = df_count_edit_histogram(
+				(df_edit_rgb_sample_view){(const df_edit_rgb_sample*)dark_samples.p, dark_samples.count}, &lift);
 			int32_t teeth = 0;
 			for (int32_t level = 2; level < 24; ++level)
 			{
-				const uint32_t nbr =
-					lifted.counts[1][level - 1] < lifted.counts[1][level + 1] ? lifted.counts[1][level - 1]
-					                                                          : lifted.counts[1][level + 1];
+				const uint32_t nbr = lifted.counts[1][level - 1] < lifted.counts[1][level + 1]
+				                         ? lifted.counts[1][level - 1]
+				                         : lifted.counts[1][level + 1];
 				if (lifted.counts[1][level] * 4 < nbr * 3)
 				{
 					++teeth;
@@ -4562,7 +4554,8 @@ static void should_move_a_tone_slider_by_its_histogram_handle(dd_test* t)
 		ev.in.input.kind = UI_IN_POINTER_MOVE;
 		ev.in.input.at = (ld_pointf){(float)(dragged.x - (int32_t)llround(width * 0.1)), (float)dragged.y};
 		(void)df_view_edit_ops.fn(&fx->state, df_view_edit_ops.view(), &ev, NULL);
-		df_expect_bool_eq(t, true, df_edit_view_darks_for_tests() < kept, "dragged back, they fall", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, df_edit_view_darks_for_tests() < kept, "dragged back, they fall", __FILE__,
+		                  __LINE__);
 
 		memset(&ev, 0, sizeof ev);
 		ev.type = UI_EV_KEY;
@@ -4607,11 +4600,10 @@ static ld_rect quad_bounding_rect(const draw_quad* q)
 	return (ld_rect){(int32_t)min_x, (int32_t)min_y, (int32_t)max_x, (int32_t)max_y};
 }
 
-static void paint_edit_canvas_for_test(dd_test* t, df_view_state* s, draw_text_cache* tc, draw_list* list,
-                                       dd_arena* draw_arena)
+/* The text layouts the list names live in scratch. */
+static void paint_edit_canvas_in(df_view_state* s, draw_text_cache* tc, draw_list* list, dd_arena* draw_arena,
+                                 dd_arena* scratch)
 {
-	dd_arena scratch;
-	dd_arena_init_growable(&scratch, t->alloc, 4096);
 	memset(list, 0, sizeof *list);
 	draw_recorder rec = draw_list_begin(list, draw_arena);
 	ui_event paint_ev;
@@ -4622,9 +4614,17 @@ static void paint_edit_canvas_for_test(dd_test* t, df_view_state* s, draw_text_c
 	paint_ev.in.paint.pixels = (ld_rect){0, 0, 800, 600};
 	paint_ev.in.paint.scale = 1.0f;
 	paint_ev.in.paint.text = tc;
-	paint_ev.in.paint.scratch = &scratch;
+	paint_ev.in.paint.scratch = scratch;
 	(void)df_view_edit_ops.fn(s, df_view_edit_ops.view(), &paint_ev, NULL);
 	(void)draw_list_end(&rec);
+}
+
+static void paint_edit_canvas_for_test(dd_test* t, df_view_state* s, draw_text_cache* tc, draw_list* list,
+                                       dd_arena* draw_arena)
+{
+	dd_arena scratch;
+	dd_arena_init_growable(&scratch, t->alloc, 4096);
+	paint_edit_canvas_in(s, tc, list, draw_arena, &scratch);
 	dd_arena_free(&scratch);
 }
 
@@ -4867,8 +4867,8 @@ static void should_compare_an_edit_with_the_original_by_its_handle(dd_test* t)
 
 	df_expect_size_eq(t, 1, pic_count, "at rest the photo is drawn once", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, first_graded, "as edited", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, (shown.bottom - shown.top) > (shown.right - shown.left),
-	                  "turned as the edit turns it", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, (shown.bottom - shown.top) > (shown.right - shown.left), "turned as the edit turns it",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, has_knob, "with the before-and-after handle beside it", __FILE__, __LINE__);
 	if (has_knob)
 	{
@@ -4964,12 +4964,10 @@ static void should_compare_an_edit_with_the_original_by_its_handle(dd_test* t)
 		df_expect_bool_eq(t, true, text_count >= 2, "each side named", __FILE__, __LINE__);
 	}
 
-	ui_event pup = {.type = UI_EV_POINTER,
-	                .id = cid,
-	                .in.input = {.kind = UI_IN_POINTER_UP,
-	                             .via = UI_VIA_POINTER,
-	                             .button = UI_POINTER_LEFT,
-	                             .at = middle}};
+	ui_event pup =
+		{.type = UI_EV_POINTER,
+	     .id = cid,
+	     .in.input = {.kind = UI_IN_POINTER_UP, .via = UI_VIA_POINTER, .button = UI_POINTER_LEFT, .at = middle}};
 	(void)df_view_edit_ops.fn(&fx->state, ev, &pup, NULL);
 	df_edit_view_settle_compare_for_tests();
 	df_expect_f64_eq(t, 0.0, (double)df_edit_view_compare_position(), "let go, it slides back to where it rests",
@@ -5033,10 +5031,10 @@ static void should_compare_an_edit_with_the_original_by_its_handle(dd_test* t)
 	df_expect_size_eq(t, 2, preview_pics, "Preview shows the complete original beside the edit", __FILE__, __LINE__);
 
 	// With no room beside the picture, it rests as far left as the whole handle shows.
-	df_expect_i32_eq(t, 22, df_edit_compare_rest_x(4, 36, 8, 4),
-	                 "an edge picture leaves the handle at the edge", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 174, df_edit_compare_rest_x(200, 36, 8, 4),
-	                 "a narrow one has it beside the picture", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 22, df_edit_compare_rest_x(4, 36, 8, 4), "an edge picture leaves the handle at the edge",
+	                 __FILE__, __LINE__);
+	df_expect_i32_eq(t, 174, df_edit_compare_rest_x(200, 36, 8, 4), "a narrow one has it beside the picture", __FILE__,
+	                 __LINE__);
 
 	dd_arena_free(&draw_arena);
 	df_view_edit_ops.deactivate(&fx->state);
@@ -5045,6 +5043,275 @@ static void should_compare_an_edit_with_the_original_by_its_handle(dd_test* t)
 	draw_textures_destroy(textures, df_alloc());
 	fx->state.textures = NULL;
 	df_test_fixture_destroy(fx);
+}
+
+typedef struct edit_photo_fixture
+{
+	df_test_fixture* fx;
+	draw_textures* textures;
+	draw_text_host host;
+	draw_text_cache* text;
+	dd_arena arena;
+	dd_arena scratch;
+	draw_list list;
+} edit_photo_fixture;
+
+static void close_edit_photo(dd_test* t, edit_photo_fixture* f)
+{
+	df_view_edit_ops.deactivate(&f->fx->state);
+	df_edit_view_reset();
+	dd_arena_free(&f->scratch);
+	dd_arena_free(&f->arena);
+	draw_text_cache_destroy(f->text, t->alloc);
+	f->fx->state.textures = NULL;
+	draw_textures_destroy(f->textures, t->alloc);
+	df_test_fixture_destroy(f->fx);
+}
+
+/* Opens path in Edit, its photo still to be read: painted_edit_photo reads and draws it. */
+static bool open_edit_photo(dd_test* t, edit_photo_fixture* f, dd_string path)
+{
+	memset(f, 0, sizeof *f);
+	f->fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
+	if (!DD_EXPECT(t, f->fx != NULL))
+	{
+		return false;
+	}
+	(void)DD_EXPECT_OK(t, draw_textures_create(&(draw_textures_config){4, t->alloc}, t->alloc, &f->textures));
+	f->fx->state.textures = f->textures;
+	f->host = draw_test_host();
+	const draw_text_cache_config config = {.fonts = 16,
+	                                       .entries = 64,
+	                                       .arena_bytes = 65536,
+	                                       .scratch_glyphs = 1024,
+	                                       .scratch_lines = 128};
+	(void)DD_EXPECT_OK(t, draw_text_cache_create(&f->host, &config, t->alloc, &f->text));
+	dd_arena_init_growable(&f->arena, t->alloc, 4096);
+	dd_arena_init_growable(&f->scratch, t->alloc, 4096);
+
+	df_item item;
+	memset(&item, 0, sizeof item);
+	df_index_folder* folder = make_single_file_folder(path, 0, &item);
+	df_item* listed = df_listing_add(&f->fx->state.listing, &item);
+	df_index_folder_release(folder);
+	if (!DD_EXPECT(t, listed != NULL && f->textures != NULL && f->text != NULL))
+	{
+		close_edit_photo(t, f);
+		return false;
+	}
+	df_view_state_select_item(&f->fx->state, listed->key, false, false, false);
+	df_view_state_update_selection(&f->fx->state);
+	df_edit_view_canvas_for_tests()->control.bounds = (ld_rectf){0.0f, 0.0f, 800.0f, 600.0f};
+	df_view_edit_ops.activate(&f->fx->state, (ld_size){800, 600});
+	return true;
+}
+
+static draw_cmd_view repaint_edit_photo(dd_test* t, edit_photo_fixture* f)
+{
+	dd_arena_free(&f->arena);
+	dd_arena_init_growable(&f->arena, t->alloc, 4096);
+	dd_arena_free(&f->scratch);
+	dd_arena_init_growable(&f->scratch, t->alloc, 4096);
+	paint_edit_canvas_in(&f->fx->state, f->text, &f->list, &f->arena, &f->scratch);
+	return draw_list_commands(&f->list);
+}
+
+/* The first paint asks for a picture of the size drawn, and the second draws it. */
+static draw_cmd_view painted_edit_photo(dd_test* t, edit_photo_fixture* f)
+{
+	(void)df_async_drain(1024);
+	(void)repaint_edit_photo(t, f);
+	(void)df_async_drain(1024);
+	return repaint_edit_photo(t, f);
+}
+
+static uint32_t send_edit_pointer(edit_photo_fixture* f, ui_input_kind kind, double x, double y)
+{
+	const ui_event e = {.type = UI_EV_POINTER,
+	                    .id = df_edit_view_canvas_id_for_tests(),
+	                    .in.input = {.kind = kind,
+	                                 .via = UI_VIA_POINTER,
+	                                 .button = kind == UI_IN_POINTER_MOVE ? 0 : UI_POINTER_LEFT,
+	                                 .clicks = kind == UI_IN_POINTER_DOWN,
+	                                 .at = {(float)x, (float)y}}};
+	return df_view_edit_ops.fn(&f->fx->state, df_view_edit_ops.view(), &e, NULL);
+}
+
+static double point_distance(df_pointd a, df_pointd b)
+{
+	return hypot(a.x - b.x, a.y - b.y);
+}
+
+static bool crops_match(df_quadd a, df_quadd b)
+{
+	bool match = true;
+	for (size_t i = 0; i < 4; ++i)
+	{
+		match = match && point_distance(a.points[i], b.points[i]) < 0.01;
+	}
+	return match;
+}
+
+/* Whether a crop is a rectangle, at whatever angle, with its corners on the photo. */
+static bool crop_is_whole(df_quadd crop, ld_size photo)
+{
+	bool whole = fabs(point_distance(crop.points[0], crop.points[2]) - point_distance(crop.points[1], crop.points[3])) <
+	                 0.01 &&
+	             fabs(point_distance(crop.points[0], crop.points[1]) - point_distance(crop.points[2], crop.points[3])) <
+	                 0.01;
+	for (size_t i = 0; i < 4; ++i)
+	{
+		const df_pointd p = crop.points[i];
+		whole = whole && p.x > -0.01 && p.y > -0.01 && p.x < photo.width + 0.01 && p.y < photo.height + 0.01;
+	}
+	return whole;
+}
+
+// Each corner of a dragged crop was held to the photo on its own: a crop moved past an edge was squashed against it,
+// and one at an angle lost its shape. Escape did not take a crop drag back, and one whose capture was lost went on
+// following the pointer.
+static void should_keep_the_shape_of_a_crop_dragged_past_the_photo(dd_test* t)
+{
+	uint8_t buf[DF_PATH_CAP];
+	edit_photo_fixture f;
+	if (!open_edit_photo(t, &f, df_intern(test_file_path(df_cs("Test.jpg"), dd_slice_of(buf, sizeof buf)))))
+	{
+		return;
+	}
+	(void)painted_edit_photo(t, &f);
+	const df_quadd full = df_edit_view_crop_for_tests();
+	const ld_size photo = {(int32_t)lround(full.points[2].x), (int32_t)lround(full.points[2].y)};
+	df_rectd b = df_edit_view_crop_bounds_for_tests();
+	if (!DD_EXPECT(t, photo.width > 0 && photo.height > 0 && b.width > 100.0 && b.height > 100.0))
+	{
+		close_edit_photo(t, &f);
+		return;
+	}
+
+	(void)send_edit_pointer(&f, UI_IN_POINTER_DOWN, b.x + b.width, b.y + b.height);
+	(void)send_edit_pointer(&f, UI_IN_POINTER_MOVE, b.x + b.width * 0.6, b.y + b.height * 0.6);
+	(void)send_edit_pointer(&f, UI_IN_POINTER_UP, b.x + b.width * 0.6, b.y + b.height * 0.6);
+	const df_quadd small = df_edit_view_crop_for_tests();
+	(void)DD_EXPECT(t, crop_is_whole(small, photo) && !crops_match(small, full));
+
+	(void)repaint_edit_photo(t, &f);
+	b = df_edit_view_crop_bounds_for_tests();
+	const df_pointd middle = {b.x + b.width * 0.5, b.y + b.height * 0.5};
+	(void)send_edit_pointer(&f, UI_IN_POINTER_DOWN, middle.x, middle.y);
+	(void)send_edit_pointer(&f, UI_IN_POINTER_MOVE, middle.x + 5000.0, middle.y + 5000.0);
+	const df_quadd moved = df_edit_view_crop_for_tests();
+	df_expect_f64_eq(t, point_distance(small.points[0], small.points[1]),
+	                 point_distance(moved.points[0], moved.points[1]), "a crop moved past the edge keeps its width",
+	                 __FILE__, __LINE__);
+	df_expect_f64_eq(t, point_distance(small.points[1], small.points[2]),
+	                 point_distance(moved.points[1], moved.points[2]), "and its height", __FILE__, __LINE__);
+	(void)DD_EXPECT(t, point_distance(moved.points[2], full.points[2]) < 0.01);
+
+	const ui_event escape = {.type = UI_EV_KEY,
+	                         .id = df_edit_view_canvas_id_for_tests(),
+	                         .in.input = {.kind = UI_IN_KEY_DOWN, .via = UI_VIA_KEY, .key = UI_KEY_ESCAPE}};
+	(void)DD_EXPECT(t, df_view_edit_ops.fn(&f.fx->state, df_view_edit_ops.view(), &escape, NULL) == UI_DONE);
+	(void)DD_EXPECT(t, crops_match(df_edit_view_crop_for_tests(), small));
+
+	(void)repaint_edit_photo(t, &f);
+	(void)send_edit_pointer(&f, UI_IN_POINTER_DOWN, middle.x, middle.y);
+	(void)send_edit_pointer(&f, UI_IN_POINTER_MOVE, middle.x + 20.0, middle.y + 20.0);
+	(void)DD_EXPECT(t, !crops_match(df_edit_view_crop_for_tests(), small));
+	(void)send_edit_pointer(&f, UI_IN_CAPTURE_LOST, 0.0, 0.0);
+	(void)DD_EXPECT(t, crops_match(df_edit_view_crop_for_tests(), small));
+	(void)send_edit_pointer(&f, UI_IN_POINTER_MOVE, middle.x + 40.0, middle.y + 40.0);
+	(void)DD_EXPECT(t, crops_match(df_edit_view_crop_for_tests(), small));
+
+	df_edit_view_set_straighten_for_tests(10.0);
+	(void)repaint_edit_photo(t, &f);
+	b = df_edit_view_crop_bounds_for_tests();
+	(void)send_edit_pointer(&f, UI_IN_POINTER_DOWN, b.x + b.width, b.y + b.height);
+	(void)send_edit_pointer(&f, UI_IN_POINTER_MOVE, b.x + b.width * 0.7, b.y + b.height * 0.7);
+	const df_quadd angled = df_edit_view_crop_for_tests();
+	(void)DD_EXPECT(t, fabs(df_quadd_angle(angled)) > 5.0 && crop_is_whole(angled, photo));
+	(void)send_edit_pointer(&f, UI_IN_POINTER_MOVE, b.x + b.width + 5000.0, b.y + b.height + 5000.0);
+	(void)send_edit_pointer(&f, UI_IN_POINTER_UP, b.x + b.width + 5000.0, b.y + b.height + 5000.0);
+	const df_quadd stretched = df_edit_view_crop_for_tests();
+	(void)DD_EXPECT(t, crop_is_whole(stretched, photo));
+	df_expect_f64_eq(t, df_quadd_angle(angled), df_quadd_angle(stretched), "a crop at an angle keeps it", __FILE__,
+	                 __LINE__);
+	(void)DD_EXPECT(t, point_distance(stretched.points[0], stretched.points[2]) >
+	                       point_distance(angled.points[0], angled.points[2]));
+	close_edit_photo(t, &f);
+}
+
+// Preview drew the original of a photo turned by its Exif orientation as its pixels are stored, on its side beside an
+// upright edit.
+static void should_show_the_original_the_way_up_the_edit_is(dd_test* t)
+{
+	uint8_t buf[DF_PATH_CAP];
+	edit_photo_fixture f;
+	if (!open_edit_photo(t, &f, df_intern(test_file_path(df_cs("exif-rotated.jpg"), dd_slice_of(buf, sizeof buf)))))
+	{
+		return;
+	}
+	(void)painted_edit_photo(t, &f);
+	df_edit_view_toggle_preview();
+	const draw_cmd_view cmds = repaint_edit_photo(t, &f);
+	draw_quad sides[2] = {0};
+	size_t count = 0;
+	for (size_t i = 0; i < cmds.len; ++i)
+	{
+		const draw_cmd* cmd = &cmds.p[i];
+		if (cmd->op == DRAW_OP_IMAGE_GRADED || cmd->op == DRAW_OP_IMAGE_QUAD)
+		{
+			const draw_quad* q = draw_list_quad(&f.list, cmd);
+			if (q != NULL && count < 2)
+			{
+				sides[count] = *q;
+			}
+			++count;
+		}
+	}
+	df_expect_size_eq(t, 2, count, "the original and the edit", __FILE__, __LINE__);
+	const double across[2] = {(double)(sides[0].b.x - sides[0].a.x), (double)(sides[1].b.x - sides[1].a.x)};
+	const double down[2] = {(double)(sides[0].b.y - sides[0].a.y), (double)(sides[1].b.y - sides[1].a.y)};
+	(void)DD_EXPECT(t, hypot(across[1], down[1]) > 100.0 && fabs(down[1]) > fabs(across[1]));
+	(void)DD_EXPECT(t, fabs(across[0] - across[1]) < 1.0 && fabs(down[0] - down[1]) < 1.0);
+	close_edit_photo(t, &f);
+}
+
+/* The hash of the words the canvas shows where it has no photo, or 0. */
+static uint64_t edit_notice_shown(const draw_list* list, draw_cmd_view cmds)
+{
+	uint64_t hash = 0;
+	for (size_t i = 0; i < cmds.len; ++i)
+	{
+		if (cmds.p[i].op == DRAW_OP_IMAGE_GRADED || cmds.p[i].op == DRAW_OP_IMAGE_QUAD)
+		{
+			return 0;
+		}
+		if (cmds.p[i].op == DRAW_OP_TEXT)
+		{
+			const draw_text_layout* layout = draw_list_layout(list, &cmds.p[i]);
+			hash = layout != NULL ? layout->hash : hash;
+		}
+	}
+	return hash;
+}
+
+// Edit was blank while a photo was read, and stayed blank for one it could not read.
+static void should_say_why_edit_has_no_photo_to_show(dd_test* t)
+{
+	const dd_string path = make_edit_photo_copy(t);
+	edit_photo_fixture f;
+	if (path.len == 0 || !DD_EXPECT(t, df_test_write_file(path, dd_string_bytes(df_cs("not a photo")))) ||
+	    !open_edit_photo(t, &f, path))
+	{
+		return;
+	}
+	const uint64_t loading = edit_notice_shown(&f.list, repaint_edit_photo(t, &f));
+	(void)DD_EXPECT(t, loading != 0);
+	const uint64_t failed = edit_notice_shown(&f.list, painted_edit_photo(t, &f));
+	(void)DD_EXPECT(t, failed != 0);
+	(void)DD_EXPECT(t, failed != loading);
+	(void)DD_EXPECT(t, !df_edit_view_can_edit_pixels());
+	close_edit_photo(t, &f);
 }
 
 // Issue #268 - what a lossless copy of a video can do is read on a worker, and its draft is shown on the player
@@ -5281,28 +5548,26 @@ static void should_return_to_the_playhead_when_a_trim_handle_is_let_go(dd_test* 
 // back into extract_seek_frame, and must sync both videos to the same initial timestamp on open.
 static void should_keep_video_compare_preview_size_stable_and_sync_at_start(dd_test* t)
 {
-	const ld_size upright =
-		df_display_state_compare_preview_max_dim((ld_size){400, 711}, DD_ORIENTATION_TOP_LEFT, true);
+	const ld_size upright = df_display_state_compare_preview_max_dim((ld_size){400, 711}, DD_ORIENTATION_TOP_LEFT,
+	                                                                 true);
 	df_expect_bool_eq(t, true, upright.width == 400 && upright.height == 711,
 	                  "upright compare pane keeps viewport dimensions", __FILE__, __LINE__);
 
-	const ld_size rot90 =
-		df_display_state_compare_preview_max_dim((ld_size){400, 711}, DD_ORIENTATION_RIGHT_TOP, true);
+	const ld_size rot90 = df_display_state_compare_preview_max_dim((ld_size){400, 711}, DD_ORIENTATION_RIGHT_TOP, true);
 	df_expect_bool_eq(t, true, rot90.width == 711 && rot90.height == 400,
 	                  "90-degree rotated video swaps compare max_dim into coded orientation", __FILE__, __LINE__);
 
-	const ld_size rot270 =
-		df_display_state_compare_preview_max_dim((ld_size){400, 711}, DD_ORIENTATION_LEFT_BOTTOM, true);
+	const ld_size rot270 = df_display_state_compare_preview_max_dim((ld_size){400, 711}, DD_ORIENTATION_LEFT_BOTTOM,
+	                                                                true);
 	df_expect_bool_eq(t, true, rot270.width == 711 && rot270.height == 400,
 	                  "270-degree rotated video swaps compare max_dim into coded orientation", __FILE__, __LINE__);
 
-	const ld_size unswapped =
-		df_display_state_compare_preview_max_dim((ld_size){400, 711}, DD_ORIENTATION_RIGHT_TOP, false);
+	const ld_size unswapped = df_display_state_compare_preview_max_dim((ld_size){400, 711}, DD_ORIENTATION_RIGHT_TOP,
+	                                                                   false);
 	df_expect_bool_eq(t, true, unswapped.width == 400 && unswapped.height == 711,
 	                  "disabling show_rotated leaves compare max_dim unswapped", __FILE__, __LINE__);
 
-	const ld_size fallback =
-		df_display_state_compare_preview_max_dim((ld_size){0, 0}, DD_ORIENTATION_TOP_LEFT, true);
+	const ld_size fallback = df_display_state_compare_preview_max_dim((ld_size){0, 0}, DD_ORIENTATION_TOP_LEFT, true);
 	df_expect_bool_eq(t, true, fallback.width == 256 && fallback.height == 256,
 	                  "empty pane falls back to video_preview_size", __FILE__, __LINE__);
 
@@ -5428,7 +5693,8 @@ static void should_trim_at_the_edit_playhead(dd_test* t)
 			event.in.input.kind = UI_IN_POINTER_MOVE;
 			event.in.input.at.x += 40;
 			(void)df_view_edit_ops.fn(&fx->state, view, &event, NULL);
-			df_expect_f64_eq(t, 3.25, df_edit_view_av_draft().start, "drag preserves the grab offset", __FILE__, __LINE__);
+			df_expect_f64_eq(t, 3.25, df_edit_view_av_draft().start, "drag preserves the grab offset", __FILE__,
+			                 __LINE__);
 			DD_EXPECT(t, df_view_edit_ops.escape(&fx->state));
 			df_expect_f64_eq(t, 2.25, df_edit_view_av_draft().start, "Escape restores the clip", __FILE__, __LINE__);
 		}
@@ -5498,8 +5764,8 @@ static void should_undo_video_edit_changes_with_ctrl_z_and_coalesce_trim_drags(d
 	df_expect_f64_eq(t, 3.0, df_edit_view_av_draft().start, "dragged trim still intact", __FILE__, __LINE__);
 
 	df_expect_bool_eq(t, true, df_edit_view_undo_av(), "third Ctrl+Z handled", __FILE__, __LINE__);
-	df_expect_f64_eq(t, 0.0, df_edit_view_av_draft().start, "third Ctrl+Z undoes whole dragged trim at once",
-	                 __FILE__, __LINE__);
+	df_expect_f64_eq(t, 0.0, df_edit_view_av_draft().start, "third Ctrl+Z undoes whole dragged trim at once", __FILE__,
+	                 __LINE__);
 	df_expect_f64_eq(t, 0.0, df_edit_view_av_draft().end, "trim end restored", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_edit_view_can_undo_av(), "undo stack is now empty", __FILE__, __LINE__);
 
@@ -5561,8 +5827,8 @@ static void should_jump_through_what_plays_with_the_wheel_over_the_scrubber(dd_t
 	                      df_scrubber_wheel(bounds, over, -30, &wheel_pending, display, player),
 	                  "as are a touchpad's halves of one turned back", __FILE__, __LINE__);
 	df_av_player_run_queued_commands(player);
-	df_expect_near(t, 1.5, df_av_session_pos(session, df_av_now()), 0.01, "which together jump a step back",
-	               __FILE__, __LINE__);
+	df_expect_near(t, 1.5, df_av_session_pos(session, df_av_now()), 0.01, "which together jump a step back", __FILE__,
+	               __LINE__);
 	df_expect_bool_eq(t, false, df_av_session_is_playing(session), "a paused video stays paused", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false,
 	                  df_scrubber_wheel(bounds, (ld_point){bounds.right + 10, over.y}, 60, &wheel_pending, display,
@@ -5576,8 +5842,8 @@ static void should_jump_through_what_plays_with_the_wheel_over_the_scrubber(dd_t
 	still->player_media_info.has_video = true;
 	still->player_media_info.end = 10.0;
 	int32_t still_pending = 0;
-	df_expect_bool_eq(t, false, df_display_state_can_seek_steps(still),
-	                  "with no session open nothing can seek", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_display_state_can_seek_steps(still), "with no session open nothing can seek",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_scrubber_wheel(bounds, over, 60, &still_pending, still, player),
 	                  "and the wheel over its scrubber is its own, jumping nothing", __FILE__, __LINE__);
 
@@ -5668,13 +5934,13 @@ static void should_refresh_tooltip_when_staged_thumbnail_lands(dd_test* t)
 	df_expect_bool_eq(t, true, df_async_run_next(DF_QUEUE_THUMBNAIL_STAGE), "decode runs", __FILE__, __LINE__);
 	(void)df_async_drain(1024);
 
-	df_expect_bool_eq(t, true, (item.thumbnail_state & DF_THUMBNAIL_SURFACE_CACHED) != 0,
-	                  "staging produced a surface", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, (item.thumbnail_state & DF_THUMBNAIL_SURFACE_CACHED) != 0, "staging produced a surface",
+	                  __FILE__, __LINE__);
 	const uint32_t inv = df_frame_take_invalid_view();
-	df_expect_bool_eq(t, true, (inv & DF_VIEW_INVALID_TOOLTIP) != 0,
-	                  "tooltip is rebuilt when the surface lands", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, (inv & DF_VIEW_INVALID_VIEW_REDRAW) != 0,
-	                  "view redraw accompanies tooltip refresh", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, (inv & DF_VIEW_INVALID_TOOLTIP) != 0, "tooltip is rebuilt when the surface lands",
+	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, (inv & DF_VIEW_INVALID_VIEW_REDRAW) != 0, "view redraw accompanies tooltip refresh",
+	                  __FILE__, __LINE__);
 
 	df_items_set_live_for_test(NULL, 0);
 	df_item_clear_thumb_cache_for_tests();
@@ -5715,8 +5981,8 @@ static void should_land_a_staged_surface_by_key_alone(dd_test* t)
 	                  "the surface lands on the live copy", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, (live.thumbnail_state & DF_THUMBNAIL_STAGING_SURFACE) != 0,
 	                  "the live copy is no longer staging", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, stale->thumbnail_state == stale_state,
-	                  "the copy that asked is not written through", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, stale->thumbnail_state == stale_state, "the copy that asked is not written through",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_item_thumbnail_surface(&live) != NULL, "the surface is cached by key", __FILE__,
 	                  __LINE__);
 
@@ -5750,8 +6016,8 @@ static void should_not_refresh_tooltip_for_fresh_request_when_only_cover_art_is_
 	(void)df_async_drain(1024);
 	df_expect_bool_eq(t, true, (item.thumbnail_state & DF_THUMBNAIL_SURFACE_CACHED) != 0,
 	                  "cover art can cache even when the thumbnail failed", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_item_thumbnail_surface(&item) != NULL, "thumbnail surface is still absent",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_item_thumbnail_surface(&item) != NULL, "thumbnail surface is still absent", __FILE__,
+	                  __LINE__);
 
 	(void)df_frame_take_invalid_view();
 	df_item_stage_thumbnail_surface(&item, true);
@@ -6172,6 +6438,9 @@ static const dd_test_case view_cases[] = {
      should_count_the_edit_histogram_as_the_colour_is_graded},
 	{"Should move a tone slider by its histogram handle", should_move_a_tone_slider_by_its_histogram_handle},
 	{"Should compare an edit with the original by its handle", should_compare_an_edit_with_the_original_by_its_handle},
+	{"Should keep the shape of a crop dragged past the photo", should_keep_the_shape_of_a_crop_dragged_past_the_photo},
+	{"Should show the original the way up the edit is", should_show_the_original_the_way_up_the_edit_is},
+	{"Should say why Edit has no photo to show", should_say_why_edit_has_no_photo_to_show},
 	{"Should preview a video draft in Edit", should_preview_a_video_draft_in_edit},
 	{"Should trim at the Edit playhead", should_trim_at_the_edit_playhead},
 	{"Should drag Edit trim handles along the scrubber", should_drag_edit_trim_handles_along_the_scrubber},
@@ -6271,4 +6540,3 @@ static const dd_test_case view_cases[] = {
 };
 
 const dd_test_suite df_test_view_suite = {"view", view_cases, sizeof view_cases / sizeof view_cases[0]};
-

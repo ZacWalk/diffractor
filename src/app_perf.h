@@ -144,6 +144,10 @@ df_index_counters* df_index_perf(void);
 /* Marks the session start time for uptime reporting; called once at startup. */
 void df_perf_start(void);
 
+/* Notes what memory the application holds for df_log_perf_summary's memory rows. df_app_stop calls it before it takes
+   anything down, since by the time the summary is written much of it has been freed. */
+void df_perf_note_memory(void);
+
 /* Updates a 32-bit maximum atomically. */
 static inline void df_perf_max_u32(uint32_t* slot, uint32_t value)
 {

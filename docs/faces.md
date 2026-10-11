@@ -229,10 +229,13 @@ and resembles every other half face.
 ### 4.3 Embedding
 
 OpenCV Zoo's SFace, a MobileFaceNet, turns the crop into 128 values. Each worker calls a detector and an embedder of its
-own, on its own thread, over networks all of them share, so Diffractor owns the parallelism and the bounds. The vector
-is normalised, so every comparison is a dot product, and quantized into a face hash ([§5.1](#51-the-face-record)). The
-model id, `df_faces_model_id`, is one number for everything a face hash depends on - libmug's networks and how it finds,
-aligns and samples a face, and how Diffractor decodes the picture - and every record carries it.
+own, on its own thread, over networks all of them share, so Diffractor owns the parallelism and the bounds. The networks
+take about 1.3 MB: SFace's quantized weights, 6.9 MB, are read where they lie in the executable, whose pages the system
+can drop. They are loaded for the first detector or embedder and freed with the last: the end of each scan pass frees
+the workers' own, so none is held while there is nothing to read. The vector is normalised, so every comparison is a dot
+product, and quantized into a face hash ([§5.1](#51-the-face-record)). The model id, `df_faces_model_id`, is one number
+for everything a face hash depends on - libmug's networks and how it finds, aligns and samples a face, and how
+Diffractor decodes the picture - and every record carries it. It is worked out once, and needs no network after that.
 
 ### 4.4 Quality
 
@@ -287,7 +290,8 @@ it does not read ([§3.1](#31-turning-it-on-and-off)), they are stepped over, an
 loads them in one pass on the database's thread. The face store keeps faces in blocks of 1,024, allocated as it fills
 and never moved, so a 4-byte number names a face, resolves without a lock and never changes meaning once published. Face
 hashes sit apart, contiguous and aligned, so a comparison streams nothing else; the rest of each face sits in parallel
-arrays. A picture's faces are consecutive, a run, and the store maps each picture to its current run.
+arrays. A picture's faces are consecutive, a run. A run is 40 bytes, with its path as a `df_interned`, and a table of
+run numbers finds a picture's current run from its path.
 
 One writer appends at a time - the load at start, then the scan's thread, which also restamps. Readers see what it has
 published, with a generation that moves on every change they could see. A new or restamped record appends a run and
@@ -584,6 +588,7 @@ has any, and counts the two apart - **3 faces · 2 not faces**.
 Each person has one row, with the pictures they are confirmed in, the faces suggested for them and up to three
 representative confirmed faces. The portraits overlap by half to leave room for the name and the counts below it.
 The People pane starts at 208 dips and remembers its width. Click a family arrow to fold or unfold its rows.
+An empty People pane distinguishes a filter with no matches from face search being off or no faces found yet.
 People are filed by family name - the last word, before a suffix such as Jr. or III, or
 the first word of a Chinese, Japanese or Korean name written with a space - or by the whole name where it has none; two
 or more sharing one are listed under a heading for it, which folds the list only, and a filter still finds them. The

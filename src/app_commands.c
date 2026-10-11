@@ -342,7 +342,7 @@ static const ui_command cmd_table[DF_COMMAND_COUNT] = {
 	},
 	[DF_CMD_FACE_RENAME_PERSON] = {
 		.id = DF_CMD_FACE_RENAME_PERSON, .label = DF_T_COMMAND_FACE_RENAME_PERSON,
-		.name = DD_STR("face_rename_person"), .icon = DF_ICON_RENAME, .flags = UI_COMMAND_TEXT,
+		.name = DD_STR("face_rename_person"), .tip = DF_T_FACES_RENAME_HINT, .icon = DF_ICON_RENAME, .flags = UI_COMMAND_TEXT,
 		.group = DF_CMD_GROUP_NONE, .tier = UI_AGENT_TIER_WRITE
 	},
 	[DF_CMD_FACE_PERSON_SEARCH] = {
@@ -502,7 +502,7 @@ static const ui_command cmd_table[DF_COMMAND_COUNT] = {
 	},
 	[DF_CMD_INFO_NEW_VERSION] = {
 		.id = DF_CMD_INFO_NEW_VERSION, .label = DF_T_COMMAND_NEW_VERSION, .name = DD_STR("info_new_version"),
-		.icon = DF_ICON_LIGHTBULB, .flags = UI_COMMAND_HIGHLIGHT,
+		.tip = DF_T_UPDATE_AVAILABLE, .icon = DF_ICON_LIGHTBULB, .flags = UI_COMMAND_HIGHLIGHT,
 		.group = DF_CMD_GROUP_NONE, .tier = UI_AGENT_TIER_REFUSED
 	},
 	[DF_CMD_INFO_CHECK_FOR_UPDATES] = {
@@ -562,6 +562,7 @@ static const ui_command cmd_table[DF_COMMAND_COUNT] = {
 	},
 	[DF_CMD_MENU_GROUP] = {
 		.id = DF_CMD_MENU_GROUP, .label = DF_T_COMMAND_MENU_GROUP_SORT, .name = DD_STR("menu_group"),
+		.tip = DF_T_GROUP_SORT_TOOLTIP,
 		.icon = DF_ICON_GROUP, .group = DF_CMD_GROUP_NONE, .tier = UI_AGENT_TIER_READ
 	},
 	[DF_CMD_MENU_GROUP_TOOLBAR] = {
@@ -832,6 +833,10 @@ static const ui_command cmd_table[DF_COMMAND_COUNT] = {
 	[DF_CMD_SELECT_NOTHING] = {
 		.id = DF_CMD_SELECT_NOTHING, .label = DF_T_COMMAND_SELECT_NOTHING, .name = DD_STR("select_nothing"),
 		.keys = {UI_MOD_CTRL | 'U'}, .group = DF_CMD_GROUP_SELECTION, .tier = UI_AGENT_TIER_READ
+	},
+	[DF_CMD_SHOW_RAW_NOW] = {
+		.id = DF_CMD_SHOW_RAW_NOW, .label = DF_T_SHOW_RAW_NOW, .name = DD_STR("show_raw_now"),
+		.icon = DF_ICON_PREVIEW, .group = DF_CMD_GROUP_OPTIONS, .tier = UI_AGENT_TIER_READ
 	},
 	[DF_CMD_SHOW_RAW_PREVIEW] = {
 		.id = DF_CMD_SHOW_RAW_PREVIEW, .label = DF_T_PREVIEW_SHOW_PREVIEW, .name = DD_STR("show_raw_preview"),
@@ -1480,14 +1485,7 @@ static const ui_menu_entry menu_rate_or_label_entries[] = {
 	{.command = DF_CMD_RATE_5},
 	{.kind = UI_MENU_SEPARATOR},
 	{.command = DF_CMD_RATE_NONE},
-	{.command = DF_CMD_RATE_REJECTED},
-	{.kind = UI_MENU_SEPARATOR},
-	{.command = DF_CMD_LABEL_SELECT},
-	{.command = DF_CMD_LABEL_SECOND},
-	{.command = DF_CMD_LABEL_APPROVED},
-	{.command = DF_CMD_LABEL_REVIEW},
-	{.command = DF_CMD_LABEL_TO_DO},
-	{.command = DF_CMD_LABEL_NONE},
+	{.kind = UI_MENU_DYNAMIC, .command = DF_DYN_MENU_GRADING},
 };
 
 static const ui_menu_entry menu_navigate_entries[] = {
@@ -1528,6 +1526,7 @@ static const ui_menu_entry menu_display_options_entries[] = {
 	{.command = DF_CMD_OPTION_HIGHLIGHT_LARGE_ITEMS},
 	{.command = DF_CMD_VERBOSE_METADATA},
 	{.command = DF_CMD_SHOW_RAW_PREVIEW},
+	{.command = DF_CMD_SHOW_RAW_NOW},
 	{.kind = UI_MENU_SEPARATOR},
 	{.command = DF_CMD_LARGE_FONT},
 	{.kind = UI_MENU_SEPARATOR},
@@ -1967,6 +1966,13 @@ static bool all_groups_show_details(const df_view_state* s)
 	return s->listing.groups.count != 0;
 }
 
+static df_texture_state* current_raw(const df_display_state* display)
+{
+	if (!display || display->selected_texture2) return NULL;
+	df_texture_state* photo = display->selected_texture1;
+	return photo && df_texture_state_can_preview(photo) ? photo : NULL;
+}
+
 void df_commands_update_state(void)
 {
 	df_view_state* s = df_view_state_instance();
@@ -2117,6 +2123,10 @@ void df_commands_update_state(void)
 		set_cmd_enable(DF_CMD_FACE_PERSON_SEARCH, is_faces_view && df_view_faces_can_search_person());
 		set_cmd_enable(DF_CMD_FACE_PERSON_YEARS, is_faces_view && df_view_faces_years_person().len > 0);
 		set_cmd_enable(DF_CMD_FACE_OPEN_IN_FOLDER, is_faces_view && df_view_faces_can_open_in_folder());
+		set_disabled_reason(DF_CMD_FACE_SEARCH, df_tt(DF_T_FACES_SEARCH_DISABLED));
+		set_disabled_reason(DF_CMD_FACE_PERSON_SEARCH, df_tt(DF_T_FACES_PERSON_SEARCH_DISABLED));
+		set_disabled_reason(DF_CMD_FACE_PERSON_YEARS, df_tt(DF_T_FACES_PERSON_SEARCH_DISABLED));
+		set_disabled_reason(DF_CMD_FACE_OPEN_IN_FOLDER, df_tt(DF_T_FACES_OPEN_IN_FOLDER_DISABLED));
 		set_cmd_enable(DF_CMD_FACE_SAVE_NAMES, false);
 		set_cmd_enable(DF_CMD_FACE_EXPORT, is_faces_view);
 		set_cmd_enable(DF_CMD_FACE_IMPORT, is_faces_view && df_face_search_can_change_book(s->item_index->faces));
@@ -2309,6 +2319,14 @@ void df_commands_update_state(void)
 	set_cmd_enable(DF_CMD_SELECT_INVERT, is_media_or_items_view);
 	set_cmd_enable(DF_CMD_SELECT_NOTHING, is_media_or_items_view && (has_selection || s->focus_key != 0));
 	set_cmd_enable(DF_CMD_SHOW_RAW_PREVIEW, is_media_or_items_view);
+	const df_texture_state* raw = current_raw(display);
+	set_cmd_visible(DF_CMD_SHOW_RAW_NOW, is_media_or_items_view && raw != NULL);
+	set_cmd_enable(DF_CMD_SHOW_RAW_NOW, is_media_or_items_view && raw && df_texture_state_is_preview(raw) &&
+	                                        !df_texture_state_is_preview_rendering(raw));
+	if (raw)
+		set_disabled_reason(DF_CMD_SHOW_RAW_NOW,
+		                    df_tt(df_texture_state_is_preview_rendering(raw) ? DF_T_PREVIEW_RENDERING
+		                                                                     : DF_T_PREVIEW_RENDERED));
 
 	set_cmd_enable(DF_CMD_SORT_DATE_CREATED, is_media_or_items_view);
 	set_cmd_enable(DF_CMD_SORT_DATE_ORIGINAL, is_media_or_items_view);
@@ -2923,6 +2941,72 @@ static void add_command_list_choices(ui_reply* reply, const uint32_t* ids, size_
 	}
 }
 
+static const dd_string grading_labels[DF_COMMAND_COUNT] = {
+	[DF_CMD_LABEL_SELECT] = DD_STR("Select"),     [DF_CMD_LABEL_SECOND] = DD_STR("Second"),
+	[DF_CMD_LABEL_APPROVED] = DD_STR("Approved"), [DF_CMD_LABEL_REVIEW] = DD_STR("Review"),
+	[DF_CMD_LABEL_TO_DO] = DD_STR("To Do"),
+};
+
+df_grading_summary df_selection_grading(const df_item_set* selected)
+{
+	df_grading_summary summary = {0};
+	if (!df_item_set_is_empty(selected))
+	{
+		const df_item* first = df_item_set_at(selected, 0);
+		summary.label = df_item_label(first);
+		summary.all_starred = first->rating > 0;
+		for (size_t i = 1; i < df_item_set_count(selected) && (summary.all_starred || summary.label.len != 0); ++i)
+		{
+			const df_item* item = df_item_set_at(selected, i);
+			if (item->rating <= 0) summary.all_starred = false;
+			if (summary.label.len != 0 && !df_text_ieq(summary.label, df_item_label(item)))
+			{
+				summary.label = df_string_empty();
+			}
+		}
+	}
+	return summary;
+}
+
+static void grading_choices(const df_item_set* selected, ui_reply* reply)
+{
+	static const df_command ids[] = {DF_CMD_RATE_REJECTED,  DF_CMD_LABEL_SELECT, DF_CMD_LABEL_SECOND,
+	                                 DF_CMD_LABEL_APPROVED, DF_CMD_LABEL_REVIEW, DF_CMD_LABEL_TO_DO,
+	                                 DF_CMD_LABEL_NONE};
+	const df_grading_summary summary = df_selection_grading(selected);
+	for (size_t i = 0; i < sizeof ids / sizeof ids[0]; ++i)
+	{
+		const df_command id = ids[i];
+		if (i == 1 && ui_reply_choice(reply, &(ui_choice){.flags = UI_CHOICE_SEPARATOR}) != DD_OK) break;
+		if (!df_command_visible(id)) continue;
+		char keys[64], detail[DF_LINE_CAP] = {0};
+		const dd_slice_u8 buf = dd_slice_of(detail, sizeof detail);
+		const bool enabled = df_command_enabled(id);
+		if (enabled && id == DF_CMD_RATE_REJECTED && summary.all_starred)
+		{
+			df_text_copy(buf, df_tt(DF_T_LABEL_REJECT_REPLACES_RATING));
+		}
+		else if (enabled && grading_labels[id].len != 0 && summary.label.len != 0 &&
+		         !df_text_ieq(summary.label, grading_labels[id]))
+		{
+			df_format1(df_tt(DF_T_LABEL_REPLACES_FMT), df_format_label(summary.label), buf);
+		}
+		const dd_string shortcut = ui_command_keys_text(&cmd_table[id], dd_slice_of(keys, sizeof keys));
+		if (shortcut.len != 0 && detail[0] != 0) df_text_append(buf, df_cs("  "));
+		const ui_choice choice = {.command = id,
+		                          .text = df_command_text(id),
+		                          .icon = df_command_icon(id),
+		                          .detail = df_text_append(buf, shortcut),
+		                          .flags = enabled ? 0u : UI_CHOICE_DISABLED};
+		const dd_status status = ui_reply_choice(reply, &choice);
+		if (status != DD_OK)
+		{
+			df_log(df_cs("Rate or Label"), dd_status_name(status));
+			break;
+		}
+	}
+}
+
 bool df_commands_query_menu(uint32_t section, uint64_t item, ui_reply* reply)
 {
 	(void)item;
@@ -2931,6 +3015,7 @@ bool df_commands_query_menu(uint32_t section, uint64_t item, ui_reply* reply)
 	switch (section)
 	{
 	case DF_DYN_MENU_COMMANDS: add_command_list_choices(reply, track_commands_buf, track_commands_len); return true;
+	case DF_DYN_MENU_GRADING: grading_choices(&s->selected, reply); return true;
 
 	case DF_DYN_MENU_BAR_MORE:
 		add_command_list_choices(reply, overflow_commands_buf, overflow_commands_len);
@@ -3466,11 +3551,12 @@ typedef struct df_rotate_task_ctx
 	draw_simple_transform transform;
 } df_rotate_task_ctx;
 
-static df_rotate_task_ctx rotate_ctx;
+static df_rotate_task_ctx clockwise = {DRAW_SIMPLE_ROT_90};
+static df_rotate_task_ctx anticlockwise = {DRAW_SIMPLE_ROT_270};
 
 static bool rotate_make_edits(void* ctx, dd_string path, df_item_edits* out)
 {
-	(void)ctx;
+	const df_rotate_task_ctx* rotation = ctx;
 	ld_size dims = {0, 0};
 	dd_orientation stored_orient = DD_ORIENTATION_TOP_LEFT;
 	df_files ff;
@@ -3488,7 +3574,7 @@ static bool rotate_make_edits(void* ctx, dd_string path, df_item_edits* out)
 	df_files_free(&ff);
 
 	const dd_orientation cur_orient = df_setting()->show_rotated ? stored_orient : DD_ORIENTATION_TOP_LEFT;
-	const df_quadd crop = df_rotate_command_crop_bounds(dims, stored_orient, rotate_ctx.transform,
+	const df_quadd crop = df_rotate_command_crop_bounds(dims, stored_orient, rotation->transform,
 	                                                    df_setting()->show_rotated);
 	if (cur_orient != DD_ORIENTATION_TOP_LEFT)
 	{
@@ -3499,19 +3585,12 @@ static bool rotate_make_edits(void* ctx, dd_string path, df_item_edits* out)
 	return true;
 }
 
-static void rotate_invoke(df_view_state* s, draw_simple_transform t)
+static void rotate_apply(df_view_state* s, draw_simple_transform t)
 {
 	const df_icon icon = t == DRAW_SIMPLE_ROT_90 ? DF_ICON_ROTATE_CLOCKWISE : DF_ICON_ROTATE_ANTICLOCKWISE;
 	const dd_string title = df_tt(t == DRAW_SIMPLE_ROT_90 ? DF_T_COMMAND_ROTATE_CLOCKWISE
 	                                                      : DF_T_COMMAND_ROTATE_ANTICLOCKWISE);
 
-	df_view_state_pause(s);
-	if (!df_can_process_selection_or_explain(s, title, DF_PROCESS_CAN_SAVE_PIXELS))
-	{
-		return;
-	}
-
-	rotate_ctx.transform = t;
 	df_batch_edit_spec spec;
 	memset(&spec, 0, sizeof spec);
 	spec.process_type = DF_PROCESS_CAN_SAVE_PIXELS;
@@ -3520,8 +3599,73 @@ static void rotate_invoke(df_view_state* s, draw_simple_transform t)
 	spec.change_icon = icon;
 	df_text_copy(dd_slice_of((uint8_t*)spec.change_title, sizeof spec.change_title), title);
 	spec.make_edits = rotate_make_edits;
+	spec.ctx = t == DRAW_SIMPLE_ROT_90 ? &clockwise : &anticlockwise;
 
 	df_view_state_modify_items_batch(s, NULL, &s->selected, &spec);
+}
+
+static struct
+{
+	uint32_t generation;
+	draw_simple_transform transform;
+	bool confirm_single;
+} rotate_review;
+
+static void rotate_review_done(void* ctx, uint32_t button)
+{
+	df_view_state* s = df_view_state_instance();
+	if (button != DF_DIALOG_OK || s != ctx || s->selection_generation != rotate_review.generation) return;
+	if (s->selected.items.count == 1 && df_setting()->confirm_rotations != rotate_review.confirm_single)
+	{
+		df_setting()->confirm_rotations = rotate_review.confirm_single;
+		df_frame_invalidate_view(DF_VIEW_INVALID_OPTIONS_SAVE);
+	}
+	rotate_apply(s, rotate_review.transform);
+}
+
+static void rotate_preview(const ui_paint_event* paint, ld_rect before, ld_rect after)
+{
+	df_view_state* s = df_view_state_instance();
+	if (s && s->selection_generation == rotate_review.generation && s->selected.items.count == 1)
+		df_view_items_paint_rotation(paint, s, before, after, rotate_review.transform);
+}
+
+static void rotate_invoke(df_view_state* s, draw_simple_transform t)
+{
+	if (df_dialog_is_open()) return;
+	df_view_state_pause(s);
+	const bool right = t == DRAW_SIMPLE_ROT_90;
+	const dd_string title = df_tt(right ? DF_T_COMMAND_ROTATE_CLOCKWISE : DF_T_COMMAND_ROTATE_ANTICLOCKWISE);
+	if (!df_can_process_selection_or_explain(s, title, DF_PROCESS_CAN_SAVE_PIXELS)) return;
+	const bool single = s->selected.items.count == 1;
+	if (single && !df_setting()->confirm_rotations)
+	{
+		rotate_apply(s, t);
+		return;
+	}
+	rotate_review.generation = s->selection_generation;
+	rotate_review.transform = t;
+	rotate_review.confirm_single = df_setting()->confirm_rotations;
+	static const ui_form_field field = {.label = DF_T_ROTATE_CONFIRM_SINGLE,
+	                                    .type = UI_TYPE_BOOL,
+	                                    .size = sizeof(bool)};
+	char msg[DF_MESSAGE_CAP];
+	const df_dialog_spec dialog = {
+		.title = title,
+		.icon = right ? DF_ICON_ROTATE_CLOCKWISE : DF_ICON_ROTATE_ANTICLOCKWISE,
+		.text = df_format_plural_named(DF_P_ROTATE_INFO_FMT, df_item_set_first_name(&s->selected),
+	                                   (int64_t)s->selected.items.count, 0, 0, dd_slice_of(msg, sizeof msg)),
+		.form_fields = single ? &field : NULL,
+		.form_field_count = single ? 1u : 0u,
+		.form_struct = &rotate_review.confirm_single,
+		.buttons = {DF_DIALOG_OK, DF_DIALOG_CANCEL},
+		.button_text = {df_tt(DF_T_BUTTON_ROTATE), df_tt(DF_T_BUTTON_CANCEL)},
+		.default_button = DF_DIALOG_OK,
+	};
+	const df_dialog_extra_row pair = {.kind = DF_DIALOG_EXTRA_BEFORE_AFTER, .data.before_after = rotate_preview};
+	const dd_status status = df_dialog_show_ex(&dialog, (df_dialog_extra_list){&pair, single ? 1u : 0u},
+	                                           rotate_review_done, s);
+	if (status != DD_OK) df_log(title, dd_status_name(status));
 }
 
 static void new_folder_invoke(df_view_state* s)
@@ -3622,11 +3766,146 @@ static void cut_copy_invoke(const df_view_state* s, bool is_move)
 	df_array_free(&paths);
 }
 
+typedef struct df_picture_paste
+{
+	df_ui_parcel parcel;
+	df_text_id title;
+	const df_image* image;
+	uint32_t selection_generation;
+	char folder[DF_PATH_CAP];
+	char path[DF_PATH_CAP];
+	char error[DF_MESSAGE_CAP];
+} df_picture_paste;
+
+static void picture_paste_free(void* block)
+{
+	df_picture_paste* paste = block;
+	df_image_release(paste->image);
+	dd_free(df_alloc(), paste, sizeof *paste);
+}
+
+static void picture_paste_done(df_ui_parcel* parcel)
+{
+	df_picture_paste* paste = (df_picture_paste*)parcel;
+	df_view_state* s = df_view_state_instance();
+	const dd_string title = df_tt(paste->title);
+	if (paste->error[0])
+	{
+		df_log(title, df_cs(paste->error));
+		(void)df_dialog_message(DF_ICON_ERROR, title, df_tt(DF_T_ERROR_SAVE_IMAGE), NULL, NULL);
+	}
+	else
+	{
+		const dd_string made = df_intern(df_cs(paste->path));
+		const dd_view_string paths = {&made, 1};
+		df_view_state_record_change(s, DF_ICON_EDIT_PASTE, title, paths);
+		if (s->view_mode == DF_VIEW_TYPE_ITEMS && df_search_is_showing_folder(&s->search) &&
+		    dd_string_eq(s->search.selectors[0].folder, df_cs(paste->folder)))
+		{
+			if (s->selection_generation == paste->selection_generation) df_view_state_open(s, &s->search, paths);
+			else df_frame_invalidate_view(DF_VIEW_INVALID_REFRESH_ITEMS);
+		}
+	}
+	picture_paste_free(paste);
+}
+
+static void picture_paste_worker(void* block)
+{
+	df_picture_paste* paste = block;
+	const dd_slice_u8 error = dd_slice_of(paste->error, sizeof paste->error);
+	df_encoded_image* png = df_save_png(paste->image, NULL, NULL, NULL);
+	if (png)
+	{
+		sys_file_info info;
+		if (sys_path_info(df_cs(paste->path), &info, NULL) == DD_OK)
+		{
+			char next[DF_PATH_CAP];
+			const dd_string path = df_next_free_destination(df_cs(paste->path), dd_slice_of(next, sizeof next));
+			df_text_copy(dd_slice_of(paste->path, sizeof paste->path), path);
+		}
+		(void)df_save_file_replacing(df_cs(paste->path), df_encoded_image_data(png), true, error);
+		df_encoded_image_release(png);
+	}
+	else df_text_copy(error, df_cs("PNG encoding failed"));
+	df_ui_post_parcel(&paste->parcel, picture_paste_done);
+}
+
+static dd_status queue_picture(const df_view_state* s, const df_image* image, df_text_id filename)
+{
+	if (!image || !df_search_is_showing_folder(&s->search)) return DD_INVALID_ARGUMENT;
+	df_picture_paste* paste = dd_alloc(df_alloc(), sizeof *paste);
+	if (!paste) return DD_NO_MEMORY;
+	memset(paste, 0, sizeof *paste);
+	paste->selection_generation = s->selection_generation;
+	paste->title = filename == DF_T_DROPPED_FILE_NAME ? DF_T_SAVE_NEW_PHOTO : DF_T_COMMAND_EDIT_PASTE;
+	const dd_string folder = s->search.selectors[0].folder;
+	const dd_string stem = df_tt(filename);
+	char name[DF_NAME_CAP];
+	const int n = snprintf(name, sizeof name, "%.*s.png", (int)stem.len, (const char*)stem.p);
+	if (!folder.len || n <= 0 || (size_t)n >= sizeof name || strpbrk(name, "\\/:") ||
+	    !df_path_combine(folder, df_cs(name), dd_slice_of(paste->path, sizeof paste->path)).len)
+	{
+		dd_free(df_alloc(), paste, sizeof *paste);
+		return DD_INVALID_ARGUMENT;
+	}
+	df_text_copy(dd_slice_of(paste->folder, sizeof paste->folder), folder);
+	paste->image = df_image_retain(image);
+	return df_async_post_owned(DF_QUEUE_WORK, picture_paste_worker, paste, picture_paste_free);
+}
+
+static dd_status paste_picture(const df_view_state* s)
+{
+	if (!df_search_is_showing_folder(&s->search)) return DD_INVALID_ARGUMENT;
+	ld_size size;
+	dd_status status = pf_clipboard_image_size(&size);
+	if (status != DD_OK) return status;
+	if (df_files_exceeds_decode_budget(size, 4)) return DD_LIMIT;
+	df_image* image = df_image_create(DD_PIXEL_BGRA8, size.width, size.height);
+	if (!image) return DD_NO_MEMORY;
+	status = pf_clipboard_image(image->pixels);
+	if (status == DD_OK) status = queue_picture(s, image, DF_T_PASTED_FILE_NAME);
+	df_image_release(image);
+	return status;
+}
+
+uint32_t df_picture_drop(const df_view_state* s, const ui_event* e)
+{
+	const ui_drop* drop = &e->in.drop;
+	const dd_image_view* image = drop->image;
+	if (!image || drop->local || drop->paths.len || !(drop->effects & UI_EFFECT_COPY) ||
+	    s->view_mode != DF_VIEW_TYPE_ITEMS || !df_search_is_showing_folder(&s->search) || df_frame_file_op_pending())
+		return UI_EFFECT_NONE;
+	if (e->type == UI_Q_DROP) return UI_EFFECT_COPY;
+	dd_status status = DD_LIMIT;
+	if (image->pixels && image->format == DD_PIXEL_BGRA8 &&
+	    !df_files_exceeds_decode_budget((ld_size){image->width, image->height}, 4))
+	{
+		df_image* copy = df_image_copy(*image);
+		status = copy ? queue_picture(s, copy, DF_T_DROPPED_FILE_NAME) : DD_NO_MEMORY;
+		df_image_release(copy);
+	}
+	if (status == DD_OK) return UI_EFFECT_COPY;
+	const dd_string title = df_tt(DF_T_SAVE_NEW_PHOTO);
+	df_log(title, dd_status_name(status));
+	(void)df_dialog_message(DF_ICON_ERROR, title, df_tt(DF_T_ERROR_SAVE_IMAGE), NULL, NULL);
+	return UI_EFFECT_NONE;
+}
+
 static void edit_paste_invoke(df_view_state* s)
 {
 	const uint32_t fmts = pf_clipboard_formats();
 	if ((fmts & PF_CLIP_FILES) == 0)
 	{
+		if (fmts & PF_CLIP_IMAGE)
+		{
+			const dd_status result = paste_picture(s);
+			if (result != DD_OK)
+			{
+				df_log(df_tt(DF_T_COMMAND_EDIT_PASTE), dd_status_name(result));
+				(void)df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_COMMAND_EDIT_PASTE), df_tt(DF_T_ERROR_SAVE_IMAGE),
+				                        NULL, NULL);
+			}
+		}
 		return;
 	}
 	const dd_allocator* alloc = df_alloc();
@@ -3969,12 +4248,19 @@ bool df_commands_run(df_command id, uint64_t item)
 
 	case DF_CMD_FAVORITE_TAGS:
 	{
+		char words[DF_LINE_CAP];
+		const dd_slice_u8 suggestions = dd_slice_of(words, sizeof words);
+		df_text_copy(suggestions, df_tt(DF_T_DEFAULT_FAVORITE_TAGS));
 		const df_dialog_spec spec = {
 			.title = df_tt(DF_T_CUSTOMISE_TAGS_TITLE),
 			.icon = DF_ICON_TAG,
 			.text = df_tt(DF_T_CUSTOMISE_TAGS_HELP),
 			.multiline_text = dd_slice_of(st->favorite_tags, sizeof st->favorite_tags),
 			.multiline_label = DF_T_PROP_NAME_TAG,
+			.suggestions_label = DF_T_TAGS_WORKFLOW_LABEL,
+			.suggestions = df_text_append(
+				suggestions,
+				df_cs(" Approved Archive Client Draft Final Progress Review Published Rejected Rights Select Todo")),
 			.buttons = {DF_DIALOG_OK, DF_DIALOG_CANCEL, 0},
 			.default_button = DF_DIALOG_OK,
 		};
@@ -4041,12 +4327,12 @@ bool df_commands_run(df_command id, uint64_t item)
 
 	case DF_CMD_KEYBOARD: df_show_keyboard_reference(); return true;
 
-	case DF_CMD_LABEL_APPROVED: label_items_invoke(s, df_cs("Approved")); return true;
-	case DF_CMD_LABEL_NONE: label_items_invoke(s, (dd_string){0}); return true;
-	case DF_CMD_LABEL_REVIEW: label_items_invoke(s, df_cs("Review")); return true;
-	case DF_CMD_LABEL_SECOND: label_items_invoke(s, df_cs("Second")); return true;
-	case DF_CMD_LABEL_SELECT: label_items_invoke(s, df_cs("Select")); return true;
-	case DF_CMD_LABEL_TO_DO: label_items_invoke(s, df_cs("To Do")); return true;
+	case DF_CMD_LABEL_APPROVED:
+	case DF_CMD_LABEL_NONE:
+	case DF_CMD_LABEL_REVIEW:
+	case DF_CMD_LABEL_SECOND:
+	case DF_CMD_LABEL_SELECT:
+	case DF_CMD_LABEL_TO_DO: label_items_invoke(s, grading_labels[id]); return true;
 
 	case DF_CMD_LARGE_FONT:
 		st->large_font = !st->large_font;
@@ -4198,8 +4484,16 @@ bool df_commands_run(df_command id, uint64_t item)
 	case DF_CMD_SELECT_INVERT: df_view_state_select_inverse(s); return true;
 	case DF_CMD_SELECT_NOTHING: df_view_state_select_nothing(s); return true;
 
+	case DF_CMD_SHOW_RAW_NOW:
+	{
+		df_texture_state* photo = current_raw(s->display);
+		if (!photo || !df_texture_state_is_preview(photo) || df_texture_state_is_preview_rendering(photo)) return false;
+		df_texture_state_load_raw(photo);
+		return true;
+	}
 	case DF_CMD_SHOW_RAW_PREVIEW:
 		setting_toggle(&st->raw_preview);
+		if (!st->raw_preview && current_raw(s->display)) (void)df_commands_run(DF_CMD_SHOW_RAW_NOW, 0);
 		df_frame_invalidate_view(DF_VIEW_INVALID_MEDIA_ELEMENTS);
 		return true;
 
@@ -4253,7 +4547,13 @@ bool df_commands_run(df_command id, uint64_t item)
 		df_view_state_pause(s);
 		if (df_can_process_selection_or_explain(s, df_tt(DF_T_BURN_TITLE), DF_PROCESS_LOCAL_FILE_OR_FOLDER))
 		{
-			(void)df_dialog_confirm(DF_ICON_DISK, df_tt(DF_T_BURN_TITLE), df_tt(DF_T_BURN_HELP), df_tt(DF_T_BURN_STAGE),
+			char text[DF_LINE_CAP];
+			const dd_slice_u8 message = dd_slice_of(text, sizeof text);
+			df_format_plural_named(DF_P_BURN_INFO_FMT, df_item_set_first_name(&s->selected),
+			                       (int64_t)s->selected.items.count, df_item_set_file_size(&s->selected), 0, message);
+			df_text_append(message, df_cs("\n\n"));
+			df_text_append(message, df_tt(DF_T_BURN_HELP));
+			(void)df_dialog_confirm(DF_ICON_DISK, df_tt(DF_T_BURN_TITLE), df_cs(text), df_tt(DF_T_BURN_STAGE),
 			                        on_burn_dialog, NULL);
 		}
 		return true;

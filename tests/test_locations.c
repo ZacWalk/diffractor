@@ -87,13 +87,8 @@ static void test_overview_release_fn(df_shared* s)
 {
 	df_overview* o = (df_overview*)(void*)s;
 	df_array_free(&o->people);
-	for (size_t i = 0; i < o->picture_people.count; ++i)
-	{
-		df_picture_people_entry* pe = (df_picture_people_entry*)df_array_at(&o->picture_people, i);
-		df_array_free(&pe->people);
-	}
 	df_array_free(&o->picture_people);
-	df_hash_free(&o->picture_people_by_path);
+	df_array_free(&o->people_in_pictures);
 }
 
 static df_overview* make_test_overview(void)
@@ -104,7 +99,7 @@ static df_overview* make_test_overview(void)
 	{
 		df_array_init(&o->people, sizeof(df_face_person));
 		df_array_init(&o->picture_people, sizeof(df_picture_people_entry));
-		df_hash_init(&o->picture_people_by_path);
+		df_array_init(&o->people_in_pictures, sizeof(df_picture_person));
 	}
 	return o;
 }
@@ -117,36 +112,6 @@ static void test_overview_add_person(df_overview* o, uint32_t id, dd_string name
 		memset(p, 0, sizeof *p);
 		p->id = id;
 		p->name = df_intern(name);
-	}
-}
-
-static void test_overview_add_picture_person(df_overview* o, dd_string path, uint32_t person_idx, bool confirmed)
-{
-	const dd_string ipath = df_intern(path);
-	const uint64_t key = df_item_key(ipath);
-	uint64_t entry_idx = 0;
-	df_picture_people_entry* entry = NULL;
-	if (df_hash_get(&o->picture_people_by_path, key, &entry_idx))
-	{
-		entry = (df_picture_people_entry*)df_array_at(&o->picture_people, (size_t)entry_idx);
-	}
-	else
-	{
-		const size_t new_idx = o->picture_people.count;
-		entry = (df_picture_people_entry*)df_array_push(&o->picture_people);
-		if (entry == NULL)
-		{
-			return;
-		}
-		entry->path = ipath;
-		df_array_init(&entry->people, sizeof(df_picture_person));
-		(void)df_hash_put(&o->picture_people_by_path, key, (uint64_t)new_idx);
-	}
-	df_picture_person* pp = (df_picture_person*)df_array_push(&entry->people);
-	if (pp != NULL)
-	{
-		pp->person = person_idx;
-		pp->confirmed = confirmed;
 	}
 }
 
@@ -171,9 +136,9 @@ static void should_group_sidebar_map_by_place(dd_test* t)
 		file.has_metadata = true;
 		file.metadata = df_item_metadata_empty();
 		file.metadata.coordinate = df_gps_make(50.08806, 14.42083);
-		file.metadata.location_place = df_intern(df_cs("Prague"));
-		file.metadata.location_state = df_intern(df_cs("Prague"));
-		file.metadata.location_country = df_intern(df_cs("Czechia"));
+		file.metadata.location_place = df_interned_of(df_cs("Prague"));
+		file.metadata.location_state = df_interned_of(df_cs("Prague"));
+		file.metadata.location_country = df_interned_of(df_cs("Czechia"));
 		df_index_histograms_record(histograms, &locations, &file, df_cs("c:\\test.jpg"));
 	}
 
@@ -200,7 +165,7 @@ static void should_group_sidebar_map_by_place(dd_test* t)
 		df_index_file file = {.ft = df_files_file_type_from_name(df_cs("test.jpg")), .has_metadata = true};
 		file.metadata = df_item_metadata_empty();
 		file.metadata.coordinate = df_gps_make(45.0, (double)i + 10.0);
-		file.metadata.location_place = df_intern(df_cs(places[i]));
+		file.metadata.location_place = df_interned_of(df_cs(places[i]));
 		df_index_histograms_record(histograms, &locations, &file, df_cs("c:\\test.jpg"));
 	}
 	if (df_expect_size_eq(t, count + 1u, histograms->location_groups.count, "distinct places survive growth", __FILE__,
@@ -1312,19 +1277,19 @@ static explore_test_item* add_explore_item(df_array* items, const char* extensio
 	item->path = df_intern(dd_string_make((const uint8_t*)path_buf, n > 0 ? (size_t)n : 0));
 
 	/* Named as the index names it: face search finds the people in a picture by its folder and name. */
-	item->file.name = df_intern(sys_path_file_name(item->path));
-	item->file.ft = df_files_file_type_from_name(item->file.name);
+	item->file.name = df_interned_of(sys_path_file_name(item->path));
+	item->file.ft = df_files_file_type_from_name(df_interned_text(item->file.name));
 	item->file.has_metadata = true;
 	item->file.metadata = df_item_metadata_empty();
 	const int64_t stamp = (int64_t)txt_date_from_days(day).intervals + (int64_t)(TXT_DATE_INTERVALS_PER_DAY / 2u);
 	df_date_pack_add_utc(&item->file.metadata.dates, DF_DATE_SOURCE_EXIF_ORIGINAL, stamp);
 	if (country != NULL && country[0] != 0)
 	{
-		item->file.metadata.location_country = df_intern(df_cs(country));
+		item->file.metadata.location_country = df_interned_of(df_cs(country));
 	}
 	if (state != NULL && state[0] != 0)
 	{
-		item->file.metadata.location_state = df_intern(df_cs(state));
+		item->file.metadata.location_state = df_interned_of(df_cs(state));
 	}
 	item->file.metadata.coordinate = where;
 	return item;
@@ -1598,8 +1563,8 @@ static void should_fold_the_older_years_on_the_explore_timeline(dd_test* t)
 	{
 		memset(undated, 0, sizeof *undated);
 		undated->path = df_intern(df_cs("c:\\explore\\undated.jpg"));
-		undated->file.name = df_intern(df_cs("undated.jpg"));
-		undated->file.ft = df_files_file_type_from_name(undated->file.name);
+		undated->file.name = df_interned_of(df_cs("undated.jpg"));
+		undated->file.ft = df_files_file_type_from_name(df_interned_text(undated->file.name));
 	}
 
 	const df_explore_model* model = build_test_explore_model(&items, df_explore_day(2025, 12, 31));
@@ -1846,7 +1811,7 @@ static void should_count_a_persons_years_from_their_confirmed_and_named_items(dd
 		                                         df_gps_empty());
 		if (it != NULL)
 		{
-			it->file.metadata.people = df_intern(df_cs("Anna;Jan"));
+			it->file.metadata.people = df_interned_of(df_cs("Anna;Jan"));
 		}
 	}
 
@@ -1857,7 +1822,7 @@ static void should_count_a_persons_years_from_their_confirmed_and_named_items(dd
 			explore_test_item* it = add_explore_item(&items, "jpg", day, "Croatia", "", df_gps_empty());
 			if (it != NULL && i == 0 && day <= df_explore_day(2025, 7, 10))
 			{
-				it->file.metadata.people = df_intern(df_cs("Anna;Anna;Eva"));
+				it->file.metadata.people = df_interned_of(df_cs("Anna;Anna;Eva"));
 			}
 		}
 	}
@@ -1896,11 +1861,11 @@ static void should_count_a_persons_years_from_their_confirmed_and_named_items(dd
 	}
 	test_overview_add_person(overview, 1, df_cs("Anna"));
 	test_overview_add_person(overview, 2, df_cs("Jan"));
-	test_overview_add_picture_person(overview, confirmed, 0, true);
-	test_overview_add_picture_person(overview, confirmed, 1, true);
+	df_test_add_picture_person(overview, confirmed, 0, true);
+	df_test_add_picture_person(overview, confirmed, 1, true);
 	for (size_t i = 0; i < 5; ++i)
 	{
-		test_overview_add_picture_person(overview, suggested[i], 0, false);
+		df_test_add_picture_person(overview, suggested[i], 0, false);
 	}
 
 	const df_overview* previous = df_faces_active_overview();
@@ -2231,6 +2196,8 @@ static void should_cluster_explore_places_by_scale(dd_test* t)
 		for (size_t i = 0; i < clusters->clusters.count; ++i)
 		{
 			const df_explore_cluster* c = (const df_explore_cluster*)df_array_at(&clusters->clusters, i);
+			DD_EXPECT_EQ_U64(t, df_explore_day(2025, 3, 1), c->first_day);
+			DD_EXPECT_EQ_U64(t, df_explore_day(2025, 3, c->count == 8 ? 5 : (int32_t)c->count), c->last_day);
 			total += c->count;
 		}
 		df_expect_u32_eq(t, 10u, total, "explore clusters: every item is in exactly one cluster", __FILE__, __LINE__);
@@ -2338,8 +2305,8 @@ static df_index_file make_rep_file(const char* name, int16_t rating)
 {
 	df_index_file result;
 	memset(&result, 0, sizeof result);
-	result.name = df_intern(df_cs(name));
-	result.ft = df_files_file_type_from_name(result.name);
+	result.name = df_interned_of(df_cs(name));
+	result.ft = df_files_file_type_from_name(df_interned_text(result.name));
 	result.has_metadata = true;
 	result.metadata = df_item_metadata_empty();
 	result.metadata.rating = rating;
@@ -2431,6 +2398,38 @@ static bool auto_complete_has_place_country(df_location_cache* locations, const 
 	return found;
 }
 
+static void should_list_every_place_once_in_the_lookup_tables(dd_test* t)
+{
+	df_location_cache* locations = df_test_locations();
+	const df_kd_payload* places = (const df_kd_payload*)locations->coords.payloads.p;
+	const size_t place_count = locations->coords.payloads.count;
+	const uint32_t* by_id = (const uint32_t*)locations->locations_by_id.p;
+
+	df_expect_bool_eq(t, true, place_count > 0 && locations->locations_by_id.count == place_count,
+	                  "every place is listed by id", __FILE__, __LINE__);
+	bool ordered = true;
+	for (size_t i = 1; i < locations->locations_by_id.count; ++i)
+	{
+		ordered = ordered && places[by_id[i - 1]].id <= places[by_id[i]].id;
+	}
+	df_expect_bool_eq(t, true, ordered, "the id list is in id order after the tree reorders the places", __FILE__,
+	                  __LINE__);
+
+	const df_location_ngram_run* runs = (const df_location_ngram_run*)locations->ngram_runs.p;
+	const uint32_t* offsets = (const uint32_t*)locations->ngram_places.p;
+	const size_t run_count = locations->ngram_runs.count;
+	bool unique = run_count > 1 && runs[0].first == 0 && runs[run_count - 1].first == locations->ngram_places.count;
+	for (size_t r = 0; unique && r + 1 < run_count; ++r)
+	{
+		unique = runs[r].first < runs[r + 1].first;
+		for (uint32_t i = runs[r].first + 1u; unique && i < runs[r + 1].first; ++i)
+		{
+			unique = offsets[i - 1] < offsets[i];
+		}
+	}
+	df_expect_bool_eq(t, true, unique, "each run of names holds its places once, in order", __FILE__, __LINE__);
+}
+
 static void should_find_location(dd_test* t)
 {
 	struct
@@ -2468,8 +2467,8 @@ static void should_find_location(dd_test* t)
 	boulder_city_file.has_metadata = true;
 	boulder_city_file.metadata = df_item_metadata_empty();
 	boulder_city_file.metadata.coordinate = boulder_city_coord;
-	boulder_city_file.metadata.location_state = df_intern(df_cs("Nevada"));
-	boulder_city_file.metadata.location_country = df_intern(df_cs("United States"));
+	boulder_city_file.metadata.location_state = df_interned_of(df_cs("Nevada"));
+	boulder_city_file.metadata.location_country = df_interned_of(df_cs("United States"));
 
 	(void)df_search_parse(df_cs("loc:\"Boulder City\""), &fixture_scratch->boulder_city_search);
 	(void)df_search_matcher_init(&fixture_scratch->boulder_city_matcher, &fixture_scratch->boulder_city_search,
@@ -3147,7 +3146,7 @@ static void should_recover_from_an_empty_location_search(dd_test* t)
 	df_index_file_calc_search_presence(&f_coord);
 
 	df_index_file f_text = f_none;
-	f_text.metadata.location_place = df_intern(df_cs("London"));
+	f_text.metadata.location_place = df_interned_of(df_cs("London"));
 	df_index_file_calc_search_presence(&f_text);
 
 	df_expect_bool_eq(t, true, search_matches_file(&fixture_scratch->unplaced, NULL, &f_none),
@@ -3171,16 +3170,16 @@ static void should_reproduce_a_location_group_from_its_header(dd_test* t)
 	f1.ft = df_files_file_type_from_name(df_cs("test.jpg"));
 	f1.has_metadata = true;
 	f1.metadata = df_item_metadata_empty();
-	f1.metadata.location_place = df_intern(df_cs("London"));
-	f1.metadata.location_state = df_intern(df_cs("England"));
+	f1.metadata.location_place = df_interned_of(df_cs("London"));
+	f1.metadata.location_state = df_interned_of(df_cs("England"));
 	df_index_file_calc_search_presence(&f1);
 
 	df_index_file f2 = f1;
-	f2.metadata.location_state = df_intern(df_cs("Ontario"));
+	f2.metadata.location_state = df_interned_of(df_cs("Ontario"));
 	df_index_file_calc_search_presence(&f2);
 
 	df_index_file f3 = f1;
-	f3.metadata.location_place = df_intern(df_cs("Bristol"));
+	f3.metadata.location_place = df_interned_of(df_cs("Bristol"));
 	df_index_file_calc_search_presence(&f3);
 
 	df_expect_bool_eq(t, true, search_matches_file(&search, NULL, &f1), "the group's own items come back", __FILE__,
@@ -3348,9 +3347,9 @@ static void should_resolve_location_vocabulary(dd_test* t)
 	text_only.ft = df_files_file_type_from_name(df_cs("test.jpg"));
 	text_only.has_metadata = true;
 	text_only.metadata = df_item_metadata_empty();
-	text_only.metadata.location_place = df_intern(df_cs("Boulder City"));
-	text_only.metadata.location_state = df_intern(df_cs("Nevada"));
-	text_only.metadata.location_country = df_intern(df_cs("United States"));
+	text_only.metadata.location_place = df_interned_of(df_cs("Boulder City"));
+	text_only.metadata.location_state = df_interned_of(df_cs("Nevada"));
+	text_only.metadata.location_country = df_interned_of(df_cs("United States"));
 
 	df_expect_bool_eq(t, true, query_matches_file("place:\"Boulder City\"", locations, &gps_only),
 	                  "place resolves a location for a GPS-only item", __FILE__, __LINE__);
@@ -3565,16 +3564,16 @@ static void should_match_location_radius_and_presence(dd_test* t)
 	text_only.ft = df_files_file_type_from_name(df_cs("test.jpg"));
 	text_only.has_metadata = true;
 	text_only.metadata = df_item_metadata_empty();
-	text_only.metadata.location_place = df_intern(df_cs("Boulder City"));
-	text_only.metadata.location_state = df_intern(df_cs("Nevada"));
-	text_only.metadata.location_country = df_intern(df_cs("United States"));
+	text_only.metadata.location_place = df_interned_of(df_cs("Boulder City"));
+	text_only.metadata.location_state = df_interned_of(df_cs("Nevada"));
+	text_only.metadata.location_country = df_interned_of(df_cs("United States"));
 
 	df_index_file unlocated;
 	memset(&unlocated, 0, sizeof unlocated);
 	unlocated.ft = df_files_file_type_from_name(df_cs("test.jpg"));
 	unlocated.has_metadata = true;
 	unlocated.metadata = df_item_metadata_empty();
-	unlocated.metadata.title = df_intern(df_cs("no location here"));
+	unlocated.metadata.title = df_interned_of(df_cs("no location here"));
 
 	(void)df_search_parse(df_cs("loc:\"Boulder City, 10km\""), &fixture_scratch->radius_search);
 	df_expect_size_eq(t, 1u, fixture_scratch->radius_search.term_count, "radius query is one term", __FILE__, __LINE__);
@@ -3682,18 +3681,18 @@ static void should_search_suburbs_by_their_enclosing_city(dd_test* t)
 	{
 		char name_buf[16];
 		const int n = snprintf(name_buf, sizeof name_buf, "%zu.jpg", i);
-		files[i].name = df_intern(dd_string_make((const uint8_t*)name_buf, n > 0 ? (size_t)n : 0));
-		files[i].ft = df_files_file_type_from_name(files[i].name);
+		files[i].name = df_interned_of(dd_string_make((const uint8_t*)name_buf, n > 0 ? (size_t)n : 0));
+		files[i].ft = df_files_file_type_from_name(df_interned_text(files[i].name));
 		files[i].has_metadata = true;
 		files[i].metadata = df_item_metadata_empty();
-		files[i].metadata.people = df_intern(df_cs("Zac"));
+		files[i].metadata.people = df_interned_of(df_cs("Zac"));
 	}
 	files[0].metadata.coordinate = df_gps_make(-27.480, 153.020);
-	files[1].metadata.location_place = df_intern(df_cs("Indooroopilly"));
-	files[1].metadata.location_country = df_intern(df_cs("Australia"));
+	files[1].metadata.location_place = df_interned_of(df_cs("Indooroopilly"));
+	files[1].metadata.location_country = df_interned_of(df_cs("Australia"));
 	files[2].metadata.coordinate = df_gps_make(-27.623, 152.760);
-	files[3].metadata.location_place = df_intern(df_cs("Gold Coast"));
-	files[4].metadata.location_place = df_intern(df_cs("Greenwich"));
+	files[3].metadata.location_place = df_interned_of(df_cs("Gold Coast"));
+	files[4].metadata.location_place = df_interned_of(df_cs("Greenwich"));
 	for (size_t i = 0; i < 5; ++i)
 	{
 		df_index_file_calc_search_presence(&files[i]);
@@ -3772,16 +3771,16 @@ static void should_search_gps_faces_and_metadata_as_independent_words(dd_test* t
 	{
 		char name_buf[16];
 		const int n = snprintf(name_buf, sizeof name_buf, "%zu.jpg", i);
-		files[i].name = df_intern(dd_string_make((const uint8_t*)name_buf, n > 0 ? (size_t)n : 0));
-		files[i].ft = df_files_file_type_from_name(files[i].name);
+		files[i].name = df_interned_of(dd_string_make((const uint8_t*)name_buf, n > 0 ? (size_t)n : 0));
+		files[i].ft = df_files_file_type_from_name(df_interned_text(files[i].name));
 		files[i].has_metadata = true;
 		files[i].metadata = df_item_metadata_empty();
 	}
 	files[0].metadata.coordinate = df_gps_make(51.5142, -0.0985);
-	files[1].metadata.title = df_intern(df_cs("London trip"));
-	files[1].metadata.tags = df_intern(df_cs("zac"));
+	files[1].metadata.title = df_interned_of(df_cs("London trip"));
+	files[1].metadata.tags = df_interned_of(df_cs("zac"));
 	files[2].metadata.coordinate = df_gps_make(51.5142, -0.0985);
-	files[3].metadata.title = df_intern(df_cs("Zac's trip"));
+	files[3].metadata.title = df_interned_of(df_cs("Zac's trip"));
 	for (size_t i = 0; i < 4; ++i)
 	{
 		df_index_file_calc_search_presence(&files[i]);
@@ -3798,7 +3797,7 @@ static void should_search_gps_faces_and_metadata_as_independent_words(dd_test* t
 	test_overview_add_person(overview, 1, df_cs("Zac Walker"));
 	const dd_string p0 = df_path_combine(folder, df_cs("0.jpg"),
 	                                     dd_slice_of(fixture_scratch->p0_buf, sizeof fixture_scratch->p0_buf));
-	test_overview_add_picture_person(overview, p0, 0, false);
+	df_test_add_picture_person(overview, p0, 0, false);
 
 	const df_overview* previous = df_faces_active_overview();
 	df_faces_set_active_overview(overview);
@@ -4137,9 +4136,9 @@ static uint32_t count_matching_place_chip(dd_test* t, df_location_cache* locatio
 		file.has_metadata = true;
 		file.metadata = df_item_metadata_empty();
 		file.metadata.coordinate = s->coordinate;
-		file.metadata.location_place = s->place;
-		file.metadata.location_state = s->state;
-		file.metadata.location_country = s->country;
+		file.metadata.location_place = df_interned_of(s->place);
+		file.metadata.location_state = df_interned_of(s->state);
+		file.metadata.location_country = df_interned_of(s->country);
 		df_index_file_calc_search_presence(&file);
 
 		const df_search_result r = df_search_matcher_match_item(&fixture_scratch->matcher, df_string_empty(), &file);
@@ -5149,6 +5148,7 @@ static const dd_test_case locations_cases[] = {
 
 	/* Gazetteer lookup */
 	/* MOD-003/MOD-004/MOD-005 - canonical country identity and bounded gazetteer lookup */
+	{"Should list every place once in the Location lookup tables", should_list_every_place_once_in_the_lookup_tables},
 	{"Should find Location", should_find_location},
 	{"Should return no place for empty location lookup", should_return_no_place_for_empty_location_lookup},
 	{"Should find places across the antimeridian and poles", should_find_places_across_the_antimeridian_and_poles},

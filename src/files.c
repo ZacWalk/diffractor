@@ -12,6 +12,7 @@
 // and listed onto an item, and SID tunes.
 
 #include "files.h"
+#include "files_c64.h"
 #include "files_codecs.h"
 #include "files_internal.h"
 
@@ -40,6 +41,8 @@
 #include "libdesktop/text/json.h"
 #include "libdesktop/text/strings.h"
 #include "libdesktop/text/utf.h"
+
+#include "lib64/host/session.h"
 
 #include "libfiles/document.h"
 #include "libfiles/icc.h"
@@ -1076,6 +1079,12 @@ static void build_file_types(void)
 		{&df_file_group_commodore, "d71", "Commodore 1571 disk", DF_FILE_TRAIT_DISK_IMAGE | DF_FILE_TRAIT_COMMODORE,
 	     LF_IMAGE_FORMAT_UNKNOWN},
 		{&df_file_group_commodore, "d81", "Commodore 1581 disk", DF_FILE_TRAIT_DISK_IMAGE | DF_FILE_TRAIT_COMMODORE,
+	     LF_IMAGE_FORMAT_UNKNOWN},
+		{&df_file_group_commodore, "g64", "Commodore 1541 disk as its tracks",
+	     DF_FILE_TRAIT_DISK_IMAGE | DF_FILE_TRAIT_COMMODORE, LF_IMAGE_FORMAT_UNKNOWN},
+		{&df_file_group_commodore, "lnx", "Commodore 64 Lynx archive",
+	     DF_FILE_TRAIT_DISK_IMAGE | DF_FILE_TRAIT_COMMODORE, LF_IMAGE_FORMAT_UNKNOWN},
+		{&df_file_group_commodore, "tap", "Commodore 64 tape recording", DF_FILE_TRAIT_COMMODORE,
 	     LF_IMAGE_FORMAT_UNKNOWN},
 		{&df_file_group_commodore, "t64", "Commodore 64 tape archive", DF_FILE_TRAIT_COMMODORE,
 	     LF_IMAGE_FORMAT_UNKNOWN},
@@ -3711,7 +3720,6 @@ bool df_files_save(df_files* self, dd_string path, const df_file_load_result* lo
 static const uint64_t DF_MAX_FOLDER_ART_BYTES = UINT64_C(16) * 1024 * 1024;
 static const uint64_t DF_MAX_BLOB_SIZE = UINT64_C(256) * 1024 * 1024;
 static const uint64_t DF_TWO_FIFTY_SIX_K = UINT64_C(256) * 1024;
-static const uint64_t DF_ONE_MEG = UINT64_C(1024) * 1024;
 
 static df_encoded_image* read_folder_art_file(dd_string path)
 {
@@ -3867,6 +3875,17 @@ df_file_scan_result df_files_scan_file(df_files* self, dd_string path, bool load
 	return res;
 }
 
+static df_file_scan_result scan_c64_file(dd_string extension, dd_view_u8 file)
+{
+	df_array unpacked;
+	df_array_init(&unpacked, sizeof(uint8_t));
+	df_c64_media media = DF_C64_MEDIA_NONE;
+	(void)df_c64_open_parts(extension, &file, 1, &unpacked, &media);
+	const df_file_scan_result result = df_files_scan_c64_media(unpacked.count != 0 ? df_array_bytes(&unpacked) : file);
+	df_array_free(&unpacked);
+	return result;
+}
+
 static df_file_scan_result scan_file_impl(df_files* self, const sys_file* f, const dd_file_reader* reader,
                                           dd_string path, bool load_thumb, df_file_type_ref ft, dd_string xmp_sidecar,
                                           ld_size max_thumb_size, lf_scan_intent intent, bool want_image)
@@ -3946,26 +3965,23 @@ static df_file_scan_result scan_file_impl(df_files* self, const sys_file* f, con
 			}
 			else if (df_file_type_has_trait(ft, DF_FILE_TRAIT_COMMODORE))
 			{
+				const dd_string extension = sys_path_extension(path);
 				if (data != NULL)
 				{
-					result = df_files_scan_c64_media(dd_view_u8_make(data, data_len));
+					result = scan_c64_file(extension, dd_view_u8_make(data, data_len));
 				}
-				else
+				else if (file_len > 0 && file_len < C64_SESSION_FILE_LIMIT)
 				{
-					const size_t head_len = (size_t)(file_len < DF_ONE_MEG ? file_len : DF_ONE_MEG);
-					if (head_len > 0)
+					const size_t len = (size_t)file_len;
+					uint8_t* whole = (uint8_t*)dd_alloc(df_alloc(), len);
+					if (whole != NULL)
 					{
-						uint8_t* head = (uint8_t*)dd_alloc(df_alloc(), head_len);
-						if (head != NULL)
+						size_t got = 0;
+						if (sys_file_read_at(f, 0, dd_slice_u8_make(whole, len), &got, &err) == DD_OK && got == len)
 						{
-							size_t got = 0;
-							if (sys_file_read_at(f, 0, dd_slice_u8_make(head, head_len), &got, &err) == DD_OK &&
-							    got == head_len)
-							{
-								result = df_files_scan_c64_media(dd_view_u8_make(head, head_len));
-							}
-							dd_free(df_alloc(), head, head_len);
+							result = scan_c64_file(extension, dd_view_u8_make(whole, len));
 						}
+						dd_free(df_alloc(), whole, len);
 					}
 				}
 			}
@@ -5814,13 +5830,14 @@ void df_derive_name_values(df_item_metadata* md, dd_string name, dd_string folde
 		return;
 	}
 
+	df_item_details details = *df_item_details_of(md);
 	if ((md->from_name & DF_FROM_NAME_SHOW) != 0)
 	{
-		md->show = df_string_empty();
+		details.show = df_interned_empty();
 	}
 	if ((md->from_name & DF_FROM_NAME_TITLE) != 0)
 	{
-		md->title = df_string_empty();
+		md->title = df_interned_empty();
 	}
 	if ((md->from_name & DF_FROM_NAME_YEAR) != 0)
 	{
@@ -5828,11 +5845,11 @@ void df_derive_name_values(df_item_metadata* md, dd_string name, dd_string folde
 	}
 	if ((md->from_name & DF_FROM_NAME_SEASON) != 0)
 	{
-		md->season = 0;
+		details.season = 0;
 	}
 	if ((md->from_name & DF_FROM_NAME_EPISODE) != 0)
 	{
-		md->episode = (df_xy16){0, 0};
+		details.episode = (df_xy16){0, 0};
 	}
 	if (df_date_pack_has_source(&md->dates, DF_DATE_SOURCE_FILE_NAME))
 	{
@@ -5844,25 +5861,26 @@ void df_derive_name_values(df_item_metadata* md, dd_string name, dd_string folde
 
 	const df_media_name_props props = df_scan_info_from_path(name, folder, parent_folder);
 
-	const bool title_is_name = md->title.len > 0 && df_text_ieq(txt_str_trim(md->title), name);
+	const bool title_is_name = df_interned_text(md->title).len > 0 &&
+	                           df_text_ieq(txt_str_trim(df_interned_text(md->title)), name);
 	const bool name_says_more = props.title[0] != '\0' || props.has_episode || props.is_release;
-	if (title_is_name ? name_says_more : mn_is_release_text(md->title, name, true))
+	if (title_is_name ? name_says_more : mn_is_release_text(df_interned_text(md->title), name, true))
 	{
-		md->title = df_string_empty();
+		md->title = df_interned_empty();
 	}
-	if (mn_is_release_text(md->comment, name, false))
+	if (mn_is_release_text(df_interned_text(details.comment), name, false))
 	{
-		md->comment = df_string_empty();
+		details.comment = df_interned_empty();
 	}
 
-	if (md->show.len == 0 && props.show[0] != '\0')
+	if (df_interned_text(details.show).len == 0 && props.show[0] != '\0')
 	{
-		md->show = df_intern(df_cs(props.show));
+		details.show = df_interned_of(df_cs(props.show));
 		md->from_name |= DF_FROM_NAME_SHOW;
 	}
-	if (md->title.len == 0 && props.title[0] != '\0')
+	if (df_interned_text(md->title).len == 0 && props.title[0] != '\0')
 	{
-		md->title = df_intern(df_cs(props.title));
+		md->title = df_interned_of(df_cs(props.title));
 		md->from_name |= DF_FROM_NAME_TITLE;
 	}
 	if (md->year == 0 && props.year != 0)
@@ -5870,16 +5888,16 @@ void df_derive_name_values(df_item_metadata* md, dd_string name, dd_string folde
 		md->year = (uint16_t)props.year;
 		md->from_name |= DF_FROM_NAME_YEAR;
 	}
-	if (md->season == 0 && props.season != 0)
+	if (details.season == 0 && props.season != 0)
 	{
-		md->season = (uint16_t)props.season;
+		details.season = (uint16_t)props.season;
 		md->from_name |= DF_FROM_NAME_SEASON;
 	}
-	if (props.has_episode && df_xy16_is_null(md->episode))
+	if (props.has_episode && df_xy16_is_null(details.episode))
 	{
 		if (props.episode != 0)
 		{
-			md->episode = df_number_pair(props.episode, props.episode_of);
+			details.episode = df_number_pair(props.episode, props.episode_of);
 			md->from_name |= DF_FROM_NAME_EPISODE;
 		}
 		else if (props.aired_month == 0)
@@ -5888,12 +5906,15 @@ void df_derive_name_values(df_item_metadata* md, dd_string name, dd_string folde
 		}
 	}
 
+	df_item_metadata_set_details(md, &details);
+
 	if (library == DF_LIBRARY_KIND_PERSONAL || library == DF_LIBRARY_KIND_MUSIC)
 	{
 		return;
 	}
 
-	const bool is_episode = props.has_episode || (md->show.len > 0 && !df_xy16_is_null(md->episode));
+	const bool is_episode = props.has_episode ||
+	                        (df_interned_text(details.show).len > 0 && !df_xy16_is_null(details.episode));
 	const bool is_film = !is_episode && (library == DF_LIBRARY_KIND_FILMS_TV || (props.is_release && md->year != 0) ||
 	                                     df_date_pack_has_source(&md->dates, DF_DATE_SOURCE_MEDIA_MANAGER));
 

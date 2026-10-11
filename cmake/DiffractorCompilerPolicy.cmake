@@ -69,9 +69,8 @@ if (MSVC)
         add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/arch:SSE2>)
     endif ()
 
-    # Optimization, InlineFunctionExpansion, BasicRuntimeChecks, ControlFlowGuard. Guard is on in
-    # Debug and off in Release, which is the reverse of the usual arrangement; it is transcribed as
-    # found rather than corrected here.
+    # Optimization, InlineFunctionExpansion, BasicRuntimeChecks, ControlFlowGuard. Debug compiles the
+    # guard's checks but does not link with /guard:cf, so they are inert there; Release does both.
     set(CMAKE_C_FLAGS_DEBUG "/Od /Ob0 /RTC1 /guard:cf /D_DEBUG")
     set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
 
@@ -79,7 +78,11 @@ if (MSVC)
     # WholeProgramOptimization, SupportJustMyCode false. The project's FavorSizeOrSpeed Size, /Os,
     # is not carried: beside /O2 it made cl favour small code everywhere - the code /O1 makes - and
     # Release favours speed, as every application in the workspace does (tools/build-divergence.txt).
-    set(CMAKE_C_FLAGS_RELEASE "/Ob2 /Oy /JMC- /DNDEBUG")
+    #
+    # Control Flow Guard covers the libraries too: the decoders read files from anywhere, and an indirect
+    # call through a corrupted pointer then ends the process. It needs the linker's /guard:cf below, which
+    # writes the table of valid targets; without it the compiled checks do nothing.
+    set(CMAKE_C_FLAGS_RELEASE "/Ob2 /Oy /JMC- /guard:cf /DNDEBUG")
     set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE}")
 
     # RelWithDebInfo compiles for speed with full inlining too: CMake's MSVC default downgrades
@@ -99,16 +102,19 @@ if (MSVC)
     # cannot be attributed to a cause when it crashes. See docs/crash.md.
     add_link_options(/DEBUG)
 
-    # OptimizeReferences, EnableCOMDATFolding, LinkTimeCodeGeneration
-    # UseFastLinkTimeCodeGeneration. Spelled out rather than using CMake's interprocedural
-    # optimisation property, which emits plain /LTCG and would not be the same build. SetChecksum
-    # is the /RELEASE flag, and it writes the PE checksum an installer can verify.
+    # OptimizeReferences, EnableCOMDATFolding, LinkTimeCodeGeneration. SetChecksum is the /RELEASE
+    # flag, and it writes the PE checksum an installer can verify. /guard:cf is the linker's half of
+    # Release's ControlFlowGuard.
+    #
+    # Never /LTCG:incremental beside /guard:cf: it leaves functions a /GL unit takes from an assembled
+    # object out of the guard's table, so calling one ends the process. It lost 795 of FFmpeg's, and
+    # MPEG-4 video crashed. The cfg-targets test reads the table (docs/testing.md).
     set(_diffractor_ltcg "")
     if (DIFFRACTOR_WHOLE_PROGRAM)
-        set(_diffractor_ltcg " /LTCG:incremental")
+        set(_diffractor_ltcg " /LTCG")
     endif ()
     foreach (kind EXE SHARED MODULE)
-        set(CMAKE_${kind}_LINKER_FLAGS_RELEASE "/OPT:REF /OPT:ICF${_diffractor_ltcg} /RELEASE")
+        set(CMAKE_${kind}_LINKER_FLAGS_RELEASE "/OPT:REF /OPT:ICF${_diffractor_ltcg} /guard:cf /RELEASE")
     endforeach ()
 else ()
     # Guarded by language like the MSVC switches: nasm assembles some of the vendored SIMD, and it

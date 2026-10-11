@@ -330,6 +330,14 @@ dd_string df_describe_import_batch(const df_import_batch_report* report, dd_slic
 		(void)df_text_append(out, df_cs(part));
 		has_left = true;
 	}
+	if (report->not_media > 0)
+	{
+		dd_string c = counted_str(report->not_media, "was", "were", dd_slice_of(count_buf, sizeof count_buf));
+		snprintf(part, sizeof part, "%.*s not media", (int)c.len, (const char*)c.p);
+		(void)df_text_append(out, df_cs(has_left ? ", " : ": "));
+		(void)df_text_append(out, df_cs(part));
+		has_left = true;
+	}
 	if (report->failures.count > unlisted)
 	{
 		snprintf(part, sizeof part, "%zu failed", report->failures.count - unlisted);
@@ -419,6 +427,7 @@ dd_status df_format_import_batch_report(const df_import_batch_report* report, dd
 	txt_json_writer_member_integer(&w, df_cs("imported"), (int64_t)report->imported);
 	txt_json_writer_member_integer(&w, df_cs("previously_imported"), (int64_t)report->previously_imported);
 	txt_json_writer_member_integer(&w, df_cs("exists"), (int64_t)report->exists);
+	txt_json_writer_member_integer(&w, df_cs("not_media"), (int64_t)report->not_media);
 	txt_json_writer_member_integer(&w, df_cs("failed"), (int64_t)report->failures.count);
 	if (report->dates_not_set > 0)
 	{
@@ -695,6 +704,7 @@ dd_status df_run_import_batch(struct df_index_state* index, const df_import_batc
 			case DF_IMPORT_ACTION_IMPORT: ++to_import; break;
 			case DF_IMPORT_ACTION_ALREADY_EXISTS: ++out->exists; break;
 			case DF_IMPORT_ACTION_ALREADY_IMPORTED: ++out->previously_imported; break;
+			case DF_IMPORT_ACTION_NOT_MEDIA: ++out->not_media; break;
 			}
 		}
 	}
@@ -704,9 +714,10 @@ dd_status df_run_import_batch(struct df_index_state* index, const df_import_batc
 		char count_buf[128];
 		char line[DF_LINE_CAP];
 		dd_string found_str = counted_str(out->found, "file", "files", dd_slice_of(count_buf, sizeof count_buf));
-		snprintf(line, sizeof line, "  %-10s%.*s: %zu to import, %zu imported before, %zu at the destination already",
-		         "read", (int)found_str.len, (const char*)found_str.p, to_import, out->previously_imported,
-		         out->exists);
+		snprintf(line, sizeof line,
+		         "  %-10s%.*s: %zu to import, %zu imported before, %zu at the destination already, %zu not media",
+		         "read", (int)found_str.len, (const char*)found_str.p, to_import, out->previously_imported, out->exists,
+		         out->not_media);
 		print(print_ctx, df_cs(line));
 	}
 

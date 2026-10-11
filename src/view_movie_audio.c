@@ -598,7 +598,9 @@ static bool frames_open(df_movie_audio_frames* s)
 				memset(&md, 0, sizeof md);
 				df_file_scan_result_to_props(&scanned, &md);
 
-				const dd_string artist = md.artist.len > 0 ? md.artist : md.album_artist;
+				const dd_string artist = df_interned_text(df_item_details_of(&md)->artist).len > 0
+				                             ? df_interned_text(df_item_details_of(&md)->artist)
+				                             : df_interned_text(df_item_details_of(&md)->album_artist);
 				char year_buf[32];
 				dd_string year_str = df_string_empty();
 				if (md.year > 0)
@@ -610,8 +612,8 @@ static bool frames_open(df_movie_audio_frames* s)
 					}
 				}
 
-				(void)df_text_copy(dd_slice_u8_make((uint8_t*)s->title, sizeof s->title), md.title);
-				const dd_string parts[3] = {artist, md.album, year_str};
+				(void)df_text_copy(dd_slice_u8_make((uint8_t*)s->title, sizeof s->title), df_interned_text(md.title));
+				const dd_string parts[3] = {artist, df_interned_text(df_item_details_of(&md)->album), year_str};
 				(void)join_parts(dd_slice_u8_make((uint8_t*)s->byline, sizeof s->byline), (dd_view_string){parts, 3});
 
 				if (scanned.cover_art != NULL)

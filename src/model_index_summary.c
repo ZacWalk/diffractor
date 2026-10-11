@@ -86,77 +86,28 @@ static uint32_t next_pow2_u32(uint32_t v)
 	return v + 1u;
 }
 
-static dd_status prop_strings_entry_add(df_prop_strings_entry* entry, dd_string value)
+static dd_status distinct_genre_add(df_index_metadata_summary* s, dd_string genre)
 {
-	if (value.len == 0)
+	const uint64_t key = df_hash_string_nocase(genre);
+	if (df_hash_get(&s->distinct_genres_by_key, key, NULL))
 	{
 		return DD_OK;
 	}
-	const uint64_t key = df_hash_string_nocase(value);
-	if (df_hash_get(&entry->by_key, key, NULL))
-	{
-		return DD_OK;
-	}
-	dd_string* slot = (dd_string*)df_array_push(&entry->strings);
+	dd_string* slot = (dd_string*)df_array_push(&s->distinct_genres);
 	if (slot == NULL)
 	{
 		return DD_NO_MEMORY;
 	}
-	*slot = value;
-	return df_hash_put(&entry->by_key, key, 1u);
-}
-
-static df_prop_strings_entry* metadata_distinct_prop_get_or_add(df_index_metadata_summary* s, df_prop_id key)
-{
-	uint64_t idx = 0;
-	if (df_hash_get(&s->distinct_text_by_id, (uint64_t)key + 1u, &idx))
-	{
-		return &((df_prop_strings_entry*)s->distinct_text.p)[idx];
-	}
-	idx = (uint64_t)s->distinct_text.count;
-	df_prop_strings_entry* entry = (df_prop_strings_entry*)df_array_push(&s->distinct_text);
-	if (entry == NULL)
-	{
-		return NULL;
-	}
-	entry->key = key;
-	df_array_init(&entry->strings, sizeof(dd_string));
-	df_hash_init(&entry->by_key);
-	if (df_hash_put(&s->distinct_text_by_id, (uint64_t)key + 1u, idx) != DD_OK)
-	{
-		return NULL;
-	}
-	return entry;
-}
-
-static const df_prop_strings_entry* metadata_distinct_prop_find(const df_index_metadata_summary* s, df_prop_id key)
-{
-	uint64_t idx = 0;
-	if (df_hash_get(&s->distinct_text_by_id, (uint64_t)key + 1u, &idx))
-	{
-		return &((const df_prop_strings_entry*)s->distinct_text.p)[idx];
-	}
-	return NULL;
-}
-
-static dd_status metadata_distinct_prop_add(df_index_metadata_summary* s, df_prop_id key, dd_string value)
-{
-	if (value.len == 0)
-	{
-		return DD_OK;
-	}
-	df_prop_strings_entry* entry = metadata_distinct_prop_get_or_add(s, key);
-	if (entry == NULL)
-	{
-		return DD_NO_MEMORY;
-	}
-	return prop_strings_entry_add(entry, value);
+	*slot = df_intern(genre);
+	return df_hash_put(&s->distinct_genres_by_key, key, 1u);
 }
 
 static void prop_text_summary_init(df_prop_text_summary* s)
 {
 	df_array_init(&s->entries, sizeof(df_prop_text_summary_entry));
 	df_hash_init(&s->by_key);
+	s->entries.alloc = df_alloc_for(DF_MEMORY_INDEX_SUMMARY);
+	s->by_key.alloc = df_alloc_for(DF_MEMORY_INDEX_SUMMARY);
 }
 
 static void prop_text_summary_free(df_prop_text_summary* s)
@@ -217,13 +168,40 @@ static void file_group_histogram_record(df_file_group_histogram* h, const df_ind
 	}
 }
 
-static void add_words(df_text_word_counts* distinct_words, df_index_metadata_summary* summary, dd_string text,
-                      df_prop_id key)
+/* Counts file under each part of text, or under all of it where nothing separates parts. */
+static void media_summary_record(df_prop_text_summary* s, dd_string text, txt_str_separator_fn separator,
+                                 const df_index_file* file, dd_string path)
 {
-	(void)df_text_count_ranges(distinct_words, text);
-	if ((size_t)key < DF_PROP_KEY_COUNT)
+	enum
 	{
-		(void)metadata_distinct_prop_add(summary, key, text);
+		PARTS = 32
+	};
+	dd_string parts[PARTS];
+	size_t count = 0;
+	if (separator != NULL)
+	{
+		(void)txt_str_split(text, true, separator, (dd_slice_string){parts, PARTS}, &count);
+	}
+	else
+	{
+		parts[count++] = text;
+	}
+	count = df_min_size(count, (size_t)PARTS);
+	for (size_t i = 0; i < count; ++i)
+	{
+		const dd_string part = txt_str_trim(parts[i]);
+		bool repeated = false;
+		for (size_t j = 0; j < i && !repeated; ++j)
+		{
+			repeated = txt_icmp(txt_str_trim(parts[j]), part) == 0;
+		}
+		df_prop_text_summary_entry* entry = part.len != 0 && !repeated
+		                                        ? prop_text_summary_get_or_add(s, df_intern(part))
+		                                        : NULL;
+		if (entry != NULL)
+		{
+			file_group_histogram_record(&entry->counts, file, path);
+		}
 	}
 }
 
@@ -539,8 +517,8 @@ dd_status df_index_state_build_location_matrix(struct df_index_state* self, cons
 				continue;
 			}
 			char pbuf[DF_PATH_CAP];
-			const dd_string path = df_intern(
-				combine_file_path(fitems[fi].path, file->name, dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
+			const dd_string path = df_intern(combine_file_path(fitems[fi].path, df_interned_text(file->name),
+			                                                   dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
 			const bool visual_media = file->ft != NULL &&
 			                          (df_file_type_has_trait(file->ft, DF_FILE_TRAIT_BITMAP) ||
 			                           df_file_type_has_trait(file->ft, DF_FILE_TRAIT_VIDEO_METADATA));
@@ -626,8 +604,8 @@ dd_status df_index_state_dated_locations(struct df_index_state* self, df_array* 
 				}
 				dl->created = created;
 				dl->coordinate = file->metadata.coordinate;
-				dl->path = df_intern(
-					combine_file_path(fitems[fi].path, file->name, dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
+				dl->path = df_intern(combine_file_path(fitems[fi].path, df_interned_text(file->name),
+				                                       dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
 			}
 		}
 	}
@@ -659,8 +637,8 @@ dd_status df_index_state_explore_samples(struct df_index_state* self, df_array* 
 		{
 			const df_index_file* file = &folder_item->files[i];
 			char pbuf[DF_PATH_CAP];
-			const dd_string path = df_intern(
-				combine_file_path(fitems[fi].path, file->name, dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
+			const dd_string path = df_intern(combine_file_path(fitems[fi].path, df_interned_text(file->name),
+			                                                   dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
 			df_explore_sample sample;
 			if (df_explore_sample_of(file, path, &sample))
 			{
@@ -865,8 +843,7 @@ static void index_histograms_release_fn(df_shared* s)
 	if (h->location_latitude_sums != NULL)
 	{
 		const size_t bytes = 6u * (size_t)DF_HEAT_MAP_WIDTH * DF_HEAT_MAP_HEIGHT * sizeof(double);
-		const dd_allocator* alloc = df_alloc();
-		alloc->free(alloc->ctx, h->location_latitude_sums, bytes);
+		dd_free(h->shared.alloc, h->location_latitude_sums, bytes);
 	}
 	df_array_free(&h->location_groups);
 	df_hash_free(&h->location_by_id);
@@ -883,8 +860,7 @@ df_index_histograms* df_index_histograms_make(void)
 	}
 	const size_t cells = (size_t)DF_HEAT_MAP_WIDTH * DF_HEAT_MAP_HEIGHT;
 	const size_t bytes = 6u * cells * sizeof(double);
-	const dd_allocator* alloc = df_alloc();
-	double* block = (double*)alloc->alloc(alloc->ctx, bytes);
+	double* block = (double*)dd_alloc(h->shared.alloc, bytes);
 	if (block == NULL)
 	{
 		df_shared_release(&h->shared);
@@ -906,6 +882,8 @@ df_index_histograms* df_index_histograms_make(void)
 	}
 	df_array_init(&h->location_groups, sizeof(df_location_group_entry));
 	df_hash_init(&h->location_by_id);
+	h->location_groups.alloc = h->shared.alloc;
+	h->location_by_id.alloc = h->shared.alloc;
 	const txt_date now_td = {(uint64_t)sys_utc_now()};
 	h->year = txt_date_to_day(now_td).year;
 	return h;
@@ -1009,9 +987,9 @@ void df_index_histograms_record(df_index_histograms* self, const struct df_locat
 				self->location_max_longitudes[map_index] = coord.longitude;
 			}
 
-			const dd_string place_name = md->location_place;
-			const dd_string state_name = md->location_state;
-			const dd_string country_name = md->location_country;
+			const dd_string place_name = df_interned_text(md->location_place);
+			const dd_string state_name = df_interned_text(md->location_state);
+			const dd_string country_name = df_interned_text(md->location_country);
 			if (place_name.len > 0 || state_name.len > 0 || country_name.len > 0)
 			{
 				df_hash_gen hg;
@@ -1324,14 +1302,8 @@ bool df_index_histograms_find_map_location(const df_index_histograms* self, dd_s
 static void index_metadata_summary_release_fn(df_shared* s)
 {
 	df_index_metadata_summary* ms = (df_index_metadata_summary*)s;
-	df_prop_strings_entry* props = (df_prop_strings_entry*)ms->distinct_text.p;
-	for (size_t i = 0; i < ms->distinct_text.count; ++i)
-	{
-		df_array_free(&props[i].strings);
-		df_hash_free(&props[i].by_key);
-	}
-	df_array_free(&ms->distinct_text);
-	df_hash_free(&ms->distinct_text_by_id);
+	df_array_free(&ms->distinct_genres);
+	df_hash_free(&ms->distinct_genres_by_key);
 	df_text_word_counts_free(&ms->distinct_words);
 	df_array_free(&ms->sorted_words);
 	df_trigram_index_free(&ms->word_trigrams);
@@ -1340,12 +1312,15 @@ static void index_metadata_summary_release_fn(df_shared* s)
 	for (size_t i = 0; i < ms->tag_companions.count; ++i)
 	{
 		df_array_free(&companions[i].counts);
-		df_hash_free(&companions[i].by_key);
 	}
 	df_array_free(&ms->tag_companions);
 	df_hash_free(&ms->tag_companions_by_key);
 	prop_text_summary_free(&ms->distinct_labels);
 	prop_text_summary_free(&ms->distinct_people);
+	for (size_t i = 0; i < DF_INDEX_MEDIA_KINDS; ++i)
+	{
+		prop_text_summary_free(&ms->distinct_media[i]);
+	}
 }
 
 df_index_metadata_summary* df_index_metadata_summary_make(void)
@@ -1357,8 +1332,8 @@ df_index_metadata_summary* df_index_metadata_summary_make(void)
 	{
 		return NULL;
 	}
-	df_array_init(&ms->distinct_text, sizeof(df_prop_strings_entry));
-	df_hash_init(&ms->distinct_text_by_id);
+	df_array_init(&ms->distinct_genres, sizeof(dd_string));
+	df_hash_init(&ms->distinct_genres_by_key);
 	df_text_word_counts_init(&ms->distinct_words);
 	df_array_init(&ms->sorted_words, sizeof(dd_string));
 	df_trigram_index_init(&ms->word_trigrams);
@@ -1367,6 +1342,21 @@ df_index_metadata_summary* df_index_metadata_summary_make(void)
 	df_hash_init(&ms->tag_companions_by_key);
 	prop_text_summary_init(&ms->distinct_labels);
 	prop_text_summary_init(&ms->distinct_people);
+	for (size_t i = 0; i < DF_INDEX_MEDIA_KINDS; ++i)
+	{
+		prop_text_summary_init(&ms->distinct_media[i]);
+	}
+	const dd_allocator* alloc = ms->shared.alloc;
+	ms->distinct_genres.alloc = alloc;
+	ms->distinct_genres_by_key.alloc = alloc;
+	ms->distinct_words.index.alloc = alloc;
+	ms->distinct_words.entries.alloc = alloc;
+	ms->sorted_words.alloc = alloc;
+	ms->word_trigrams.pending.alloc = alloc;
+	ms->word_trigrams.grams.alloc = alloc;
+	ms->word_trigrams.postings.alloc = alloc;
+	ms->tag_companions.alloc = alloc;
+	ms->tag_companions_by_key.alloc = alloc;
 	return ms;
 }
 
@@ -1505,7 +1495,8 @@ static void record_people_spelling(people_spellings_map* m, dd_string cached_nam
 	}
 }
 
-static void record_tag_companion(df_index_metadata_summary* summary, dd_string tag, dd_string companion)
+/* pairs finds a tag's count of a companion while the summary is built; nothing that reads the summary needs it. */
+static void record_tag_companion(df_index_metadata_summary* summary, df_hash* pairs, dd_string tag, dd_string companion)
 {
 	const uint64_t tkey = df_hash_string_nocase(tag);
 	uint64_t tidx = 0;
@@ -1524,13 +1515,13 @@ static void record_tag_companion(df_index_metadata_summary* summary, dd_string t
 		}
 		entry->tag = tag;
 		df_array_init(&entry->counts, sizeof(df_tag_companion_count));
-		df_hash_init(&entry->by_key);
+		entry->counts.alloc = summary->shared.alloc;
 		(void)df_hash_put(&summary->tag_companions_by_key, tkey, tidx);
 	}
 
-	const uint64_t ckey = df_hash_string_nocase(companion);
+	const uint64_t ckey = df_hash_combine(tkey, df_hash_string_nocase(companion));
 	uint64_t cidx = 0;
-	if (df_hash_get(&entry->by_key, ckey, &cidx))
+	if (df_hash_get(pairs, ckey, &cidx))
 	{
 		++((df_tag_companion_count*)entry->counts.p)[cidx].count;
 	}
@@ -1542,7 +1533,7 @@ static void record_tag_companion(df_index_metadata_summary* summary, dd_string t
 		{
 			cc->tag = companion;
 			cc->count = 1;
-			(void)df_hash_put(&entry->by_key, ckey, cidx);
+			(void)df_hash_put(pairs, ckey, cidx);
 		}
 	}
 }
@@ -1617,7 +1608,8 @@ bool df_index_state_rebuild_sorted_words(struct df_index_state* self, df_index_m
 static bool scan_summary_folders(struct df_index_state* self, uint64_t generation, const df_array* folders,
                                  df_index_metadata_summary* summary, df_index_histograms* histograms,
                                  df_shared_folders* scanned_other_folders, df_prop_text_summary* distinct_people,
-                                 people_spellings_map* people_spellings, at_word_counts* at_words)
+                                 people_spellings_map* people_spellings, at_word_counts* at_words,
+                                 df_hash* tag_companion_pairs)
 {
 	size_t tag_companion_work = 0;
 	uint32_t files_until_currency_check = 256u;
@@ -1652,24 +1644,25 @@ static bool scan_summary_folders(struct df_index_state* self, uint64_t generatio
 
 				const df_index_file* file = &folder_item->files[i];
 				char pbuf[DF_PATH_CAP];
-				const dd_string path = df_intern(
-					combine_file_path(fitems[fi].path, file->name, dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
+				const dd_string path = df_intern(combine_file_path(fitems[fi].path, df_interned_text(file->name),
+				                                                   dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
 
 				df_index_histograms_record(histograms, self->locations, file, path);
 				const df_item_metadata* md = file->has_metadata ? &file->metadata : NULL;
+				const df_item_details* details = df_item_details_of(md);
 				at_word_counts_record(at_words, file, md);
 
 				if (md != NULL)
 				{
-					if (md->tags.len > 0)
+					if (df_interned_text(md->tags).len > 0)
 					{
 						dd_string companion_tags[DF_MAX_TAG_COMPANION_TAGS_PER_ITEM];
 						size_t companion_count = 0;
 
 						dd_string stack_parts[64];
 						size_t part_count = 0;
-						dd_status sst = txt_str_split(md->tags, true, NULL, (dd_slice_string){stack_parts, 64},
-						                              &part_count);
+						dd_status sst = txt_str_split(df_interned_text(md->tags), true, NULL,
+						                              (dd_slice_string){stack_parts, 64}, &part_count);
 						dd_string* parts_ptr = stack_parts;
 						df_array heap_parts;
 						df_array_init(&heap_parts, sizeof(dd_string));
@@ -1679,8 +1672,8 @@ static bool scan_summary_folders(struct df_index_state* self, uint64_t generatio
 							{
 								heap_parts.count = part_count;
 								parts_ptr = (dd_string*)heap_parts.p;
-								(void)txt_str_split(md->tags, true, NULL, (dd_slice_string){parts_ptr, part_count},
-								                    &part_count);
+								(void)txt_str_split(df_interned_text(md->tags), true, NULL,
+								                    (dd_slice_string){parts_ptr, part_count}, &part_count);
 							}
 							else
 							{
@@ -1709,7 +1702,6 @@ static bool scan_summary_folders(struct df_index_state* self, uint64_t generatio
 								}
 							}
 
-							(void)metadata_distinct_prop_add(summary, DF_PROP_TAG, cached_tag);
 							add_prefixed_word_count(&summary->distinct_words, '#', part, 1);
 							df_prop_text_summary_entry* tag_entry =
 								prop_text_summary_get_or_add(&summary->distinct_tags, cached_tag);
@@ -1737,164 +1729,168 @@ static bool scan_summary_folders(struct df_index_state* self, uint64_t generatio
 								}
 								if (txt_icmp(companion_tags[ti], companion_tags[ci]) != 0)
 								{
-									record_tag_companion(summary, companion_tags[ti], companion_tags[ci]);
+									record_tag_companion(summary, tag_companion_pairs, companion_tags[ti],
+									                     companion_tags[ci]);
 								}
 							}
 						}
 					}
 
-					if (md->album.len > 0)
+					if (df_interned_text(details->album).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->album, DF_PROP_ALBUM);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->album));
 					}
-					if (md->album_artist.len > 0)
+					if (df_interned_text(details->album_artist).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->album_artist, DF_PROP_ALBUM_ARTIST);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->album_artist));
 					}
-					if (md->artist.len > 0)
+					if (df_interned_text(details->artist).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->artist, DF_PROP_ARTIST);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->artist));
 					}
-					if (md->audio_codec.len > 0)
+					if (df_interned_text(details->audio_codec).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->audio_codec, DF_PROP_AUDIO_CODEC);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->audio_codec));
 					}
-					if (md->bitrate.len > 0)
+					if (df_interned_text(details->bitrate).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->bitrate, DF_PROP_BITRATE);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->bitrate));
 					}
-					if (md->camera_manufacturer.len > 0)
+					if (df_interned_text(md->camera_manufacturer).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->camera_manufacturer,
-						          DF_PROP_CAMERA_MANUFACTURER);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(md->camera_manufacturer));
 					}
-					if (md->camera_model.len > 0)
+					if (df_interned_text(md->camera_model).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->camera_model, DF_PROP_CAMERA_MODEL);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(md->camera_model));
 					}
-					if (md->comment.len > 0)
+					if (df_interned_text(details->comment).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->comment, DF_PROP_COMMENT);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->comment));
 					}
-					if (md->composer.len > 0)
+					if (df_interned_text(details->composer).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->composer, DF_PROP_COMPOSER);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->composer));
 					}
-					if (md->copyright_creator.len > 0)
+					if (df_interned_text(details->copyright_creator).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->copyright_creator, DF_PROP_COPYRIGHT_CREATOR);
+						(void)df_text_count_ranges(&summary->distinct_words,
+						                           df_interned_text(details->copyright_creator));
 					}
-					if (md->copyright_credit.len > 0)
+					if (df_interned_text(details->copyright_credit).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->copyright_credit, DF_PROP_COPYRIGHT_CREDIT);
+						(void)df_text_count_ranges(&summary->distinct_words,
+						                           df_interned_text(details->copyright_credit));
 					}
-					if (md->copyright_notice.len > 0)
+					if (df_interned_text(details->copyright_notice).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->copyright_notice, DF_PROP_COPYRIGHT_NOTICE);
+						(void)df_text_count_ranges(&summary->distinct_words,
+						                           df_interned_text(details->copyright_notice));
 					}
-					if (md->copyright_source.len > 0)
+					if (df_interned_text(details->copyright_source).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->copyright_source, DF_PROP_COPYRIGHT_SOURCE);
+						(void)df_text_count_ranges(&summary->distinct_words,
+						                           df_interned_text(details->copyright_source));
 					}
-					if (md->copyright_url.len > 0)
+					if (df_interned_text(details->copyright_url).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->copyright_url, DF_PROP_COPYRIGHT_URL);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->copyright_url));
 					}
-					if (md->description.len > 0)
+					if (df_interned_text(md->description).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->description, DF_PROP_DESCRIPTION);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(md->description));
 					}
-					if (md->encoder.len > 0)
+					if (df_interned_text(details->encoder).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->encoder, DF_PROP_ENCODER);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->encoder));
 					}
-					if (md->file_name.len > 0)
+					if (df_interned_text(md->file_name).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->file_name, DF_PROP_FILE_NAME);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(md->file_name));
 					}
-					if (md->genre.len > 0)
+					if (df_interned_text(details->genre).len > 0)
 					{
-						(void)df_text_count_ranges(&summary->distinct_words, md->genre);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->genre));
 						dd_string gparts[32];
 						size_t gcount = 0;
-						(void)txt_str_split(md->genre, false, txt_str_is_genre_separator, (dd_slice_string){gparts, 32},
-						                    &gcount);
+						(void)txt_str_split(df_interned_text(details->genre), false, txt_str_is_genre_separator,
+						                    (dd_slice_string){gparts, 32}, &gcount);
 						const size_t limit = df_min_size(gcount, 32u);
 						for (size_t gi = 0; gi < limit; ++gi)
 						{
 							const dd_string g = txt_str_trim(gparts[gi]);
 							if (g.len > 0)
 							{
-								(void)metadata_distinct_prop_add(summary, DF_PROP_GENRE, df_intern(g));
+								(void)distinct_genre_add(summary, g);
 							}
 						}
 					}
-					if (md->lens.len > 0)
+					if (df_interned_text(md->lens).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->lens, DF_PROP_LENS);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(md->lens));
 					}
-					if (md->location_place.len > 0)
+					if (df_interned_text(md->location_place).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->location_place, DF_PROP_LOCATION_PLACE);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(md->location_place));
 					}
-					if (md->location_country.len > 0)
+					if (df_interned_text(md->location_country).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->location_country, DF_PROP_LOCATION_COUNTRY);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(md->location_country));
 					}
-					if (md->location_state.len > 0)
+					if (df_interned_text(md->location_state).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->location_state, DF_PROP_LOCATION_STATE);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(md->location_state));
 					}
-					if (md->performer.len > 0)
+					if (df_interned_text(details->performer).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->performer, DF_PROP_PERFORMER);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->performer));
 					}
-					if (md->pixel_format.len > 0)
+					if (df_interned_text(details->pixel_format).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->pixel_format, DF_PROP_PIXEL_FORMAT);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->pixel_format));
 					}
-					if (md->publisher.len > 0)
+					if (df_interned_text(details->publisher).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->publisher, DF_PROP_PUBLISHER);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->publisher));
 					}
-					if (md->show.len > 0)
+					if (df_interned_text(details->show).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->show, DF_PROP_SHOW);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->show));
 					}
-					if (md->synopsis.len > 0)
+					if (df_interned_text(details->synopsis).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->synopsis, DF_PROP_SYNOPSIS);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->synopsis));
 					}
-					if (md->title.len > 0)
+					if (df_interned_text(md->title).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->title, DF_PROP_TITLE);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(md->title));
 					}
-					if (md->video_codec.len > 0)
+					if (df_interned_text(details->video_codec).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->video_codec, DF_PROP_VIDEO_CODEC);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->video_codec));
 					}
-					if (md->raw_file_name.len > 0)
+					if (df_interned_text(details->raw_file_name).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->raw_file_name, DF_PROP_RAW_FILE_NAME);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->raw_file_name));
 					}
-					if (md->system.len > 0)
+					if (df_interned_text(details->system).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->system, DF_PROP_SYSTEM);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->system));
 					}
-					if (md->game.len > 0)
+					if (df_interned_text(details->game).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->game, DF_PROP_GAME);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->game));
 					}
-					if (md->color_profile.len > 0)
+					if (df_interned_text(details->color_profile).len > 0)
 					{
-						add_words(&summary->distinct_words, summary, md->color_profile, DF_PROP_COLOR_PROFILE);
+						(void)df_text_count_ranges(&summary->distinct_words, df_interned_text(details->color_profile));
 					}
 
-					if (md->contents.len > 0)
+					if (df_interned_text(details->contents).len > 0)
 					{
 						dd_string cparts[DF_MAX_VOCABULARY_NAMES_PER_ITEM];
 						size_t ccount = 0;
-						(void)txt_str_split(md->contents, true, is_newline,
+						(void)txt_str_split(df_interned_text(details->contents), true, is_newline,
 						                    (dd_slice_string){cparts, DF_MAX_VOCABULARY_NAMES_PER_ITEM}, &ccount);
 						const size_t limit = df_min_size(ccount, (size_t)DF_MAX_VOCABULARY_NAMES_PER_ITEM);
 						for (size_t ci = 0; ci < limit; ++ci)
@@ -1903,26 +1899,27 @@ static bool scan_summary_folders(struct df_index_state* self, uint64_t generatio
 							if (trimmed.len > 0)
 							{
 								(void)df_text_count_ranges(&summary->distinct_words, trimmed);
-								(void)metadata_distinct_prop_add(summary, DF_PROP_CONTENTS, df_intern(trimmed));
 							}
 						}
 					}
 
-					if (md->label.len > 0)
+					if (df_interned_text(details->label).len > 0)
 					{
 						df_prop_text_summary_entry* lentry = prop_text_summary_get_or_add(&summary->distinct_labels,
-						                                                                  md->label);
+						                                                                  df_interned_text(
+																							  details->label));
 						if (lentry != NULL)
 						{
 							file_group_histogram_record(&lentry->counts, file, path);
 						}
 					}
 
-					if (md->people.len > 0)
+					if (df_interned_text(md->people).len > 0)
 					{
 						dd_string pparts[64];
 						size_t pcount = 0;
-						(void)txt_str_split(md->people, true, NULL, (dd_slice_string){pparts, 64}, &pcount);
+						(void)txt_str_split(df_interned_text(md->people), true, NULL, (dd_slice_string){pparts, 64},
+						                    &pcount);
 						const size_t limit = df_min_size(pcount, 64u);
 						for (size_t pi = 0; pi < limit; ++pi)
 						{
@@ -1939,9 +1936,17 @@ static bool scan_summary_folders(struct df_index_state* self, uint64_t generatio
 							}
 							record_people_spelling(people_spellings, cached);
 							(void)df_text_count_ranges(&summary->distinct_words, cached);
-							(void)metadata_distinct_prop_add(summary, DF_PROP_PERSON, cached);
 						}
 					}
+
+					media_summary_record(&summary->distinct_media[DF_INDEX_ARTISTS], df_interned_text(details->artist),
+					                     txt_str_is_artist_separator, file, path);
+					media_summary_record(&summary->distinct_media[DF_INDEX_ALBUMS], df_interned_text(details->album),
+					                     NULL, file, path);
+					media_summary_record(&summary->distinct_media[DF_INDEX_GENRES], df_interned_text(details->genre),
+					                     txt_str_is_genre_separator, file, path);
+					media_summary_record(&summary->distinct_media[DF_INDEX_SHOWS], df_interned_text(details->show),
+					                     NULL, file, path);
 
 					int16_t r = md->rating;
 					if (r >= -1 && r < 6 && r != 0)
@@ -2006,8 +2011,12 @@ void df_index_state_update_summary(struct df_index_state* self, uint64_t generat
 		return;
 	}
 
+	df_hash tag_companion_pairs;
+	df_hash_init(&tag_companion_pairs);
+	tag_companion_pairs.alloc = df_alloc_for(DF_MEMORY_INDEX_SUMMARY);
 	const bool scanned = scan_summary_folders(self, generation, &folders, summary, histograms, scanned_other_folders,
-	                                          &distinct_people, &people_spellings, &at_words);
+	                                          &distinct_people, &people_spellings, &at_words, &tag_companion_pairs);
+	df_hash_free(&tag_companion_pairs);
 	release_folder_items(&folders);
 	if (!scanned)
 	{
@@ -2264,6 +2273,26 @@ df_file_group_histogram df_index_state_tag_summary(struct df_index_state* self, 
 	return result;
 }
 
+df_file_group_histogram df_index_state_media_summary(struct df_index_state* self, df_index_media_kind kind,
+                                                     dd_string text)
+{
+	df_file_group_histogram result;
+	memset(&result, 0, sizeof result);
+	sys_mutex_lock_shared(&self->summary_rw);
+	const df_index_metadata_summary* summary = df_index_metadata_summary_retain(self->summary.metadata);
+	sys_mutex_unlock_shared(&self->summary_rw);
+	if (summary != NULL)
+	{
+		const df_prop_text_summary_entry* entry = prop_text_summary_find(&summary->distinct_media[kind], text);
+		if (entry != NULL)
+		{
+			result = entry->counts;
+		}
+		df_index_metadata_summary_release(summary);
+	}
+	return result;
+}
+
 df_file_group_histogram df_index_state_rating_summary(struct df_index_state* self, int32_t rating)
 {
 	df_file_group_histogram result;
@@ -2354,6 +2383,37 @@ static int32_t cmp_prop_text_summary_by_count_desc(void* ctx, const void* a, con
 	return txt_icmp(left->text, right->text);
 }
 
+static int32_t cmp_prop_text_summary_by_text(void* ctx, const void* a, const void* b)
+{
+	(void)ctx;
+	return txt_icmp(((const df_prop_text_summary_entry*)a)->text, ((const df_prop_text_summary_entry*)b)->text);
+}
+
+dd_status df_index_state_distinct_media(struct df_index_state* self, df_index_media_kind kind, size_t limit,
+                                        df_array* out_entries)
+{
+	sys_mutex_lock_shared(&self->summary_rw);
+	const df_index_metadata_summary* summary = df_index_metadata_summary_retain(self->summary.metadata);
+	sys_mutex_unlock_shared(&self->summary_rw);
+
+	dd_status st = DD_OK;
+	if (summary != NULL)
+	{
+		st = df_array_append(out_entries, df_array_bytes(&summary->distinct_media[kind].entries));
+		df_index_metadata_summary_release(summary);
+	}
+	if (st == DD_OK && out_entries->count > limit)
+	{
+		st = df_array_sort(out_entries, cmp_prop_text_summary_by_count_desc, NULL);
+		out_entries->count = limit;
+	}
+	if (st == DD_OK && out_entries->count > 1u)
+	{
+		st = df_array_sort(out_entries, cmp_prop_text_summary_by_text, NULL);
+	}
+	return st;
+}
+
 dd_status df_index_state_distinct_people(struct df_index_state* self, df_array* out_entries)
 {
 	sys_mutex_lock_shared(&self->summary_rw);
@@ -2382,11 +2442,7 @@ dd_status df_index_state_distinct_genres(struct df_index_state* self, df_array* 
 	dd_status st = DD_OK;
 	if (summary != NULL)
 	{
-		const df_prop_strings_entry* genres = metadata_distinct_prop_find(summary, DF_PROP_GENRE);
-		if (genres != NULL)
-		{
-			st = df_array_append(out, df_array_bytes(&genres->strings));
-		}
+		st = df_array_append(out, df_array_bytes(&summary->distinct_genres));
 		df_index_metadata_summary_release(summary);
 	}
 	return st;

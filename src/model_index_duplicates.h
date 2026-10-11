@@ -61,6 +61,25 @@ void df_index_state_queue_update_presence(struct df_index_state* self, const df_
 void df_index_state_clear_presence(struct df_index_state* self);
 void df_index_state_set_test_presence_target(df_item_set* items);
 
+/* One file to look for in the collection by its contents. */
+typedef struct df_identical_request
+{
+	dd_string path; /* interned */
+	uint64_t size;
+	dd_string copy; /* out: interned path of another collection file of the same size and checksum; empty for none */
+	/* The search's own */
+	uint32_t next; /* 1-based next request of the same size; 0 ends the chain */
+	uint32_t crc32c;
+	bool crc_tried;
+	bool crc_known;
+} df_identical_request;
+
+/* Fills copy for each of count requests, zero-initialized but for path and size. Only a file whose size a request
+   shares is compared, by the index's checksum where it has one and otherwise by reading it, so worker threads only. An
+   online-only file without a checksum is not fetched to compare it. Cancelling leaves the rest without a copy. */
+dd_status df_index_state_find_identical(struct df_index_state* self, df_identical_request* requests, size_t count,
+                                        const df_cancel* cancel, uint32_t cancel_gen);
+
 /* Test hook invoked after choosing a perceptual anchor and before reading its hash. */
 typedef void df_duplicate_anchor_hook_fn(void* ctx, const df_index_file* anchor);
 void df_index_state_set_test_after_duplicate_anchor_hook(df_duplicate_anchor_hook_fn* fn, void* ctx);

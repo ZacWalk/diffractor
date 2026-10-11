@@ -163,6 +163,10 @@ typedef struct df_settings_sidebar
 	bool show_tags;
 	bool show_ratings;
 	bool show_labels;
+	bool show_artists;
+	bool show_albums;
+	bool show_genres;
+	bool show_shows;
 	bool show_favorite_tags_only;
 	int32_t history_start_year;
 	int32_t width; /* user-set sidebar width in logical pixels; 0 = auto (preferred width) */
@@ -183,6 +187,7 @@ typedef struct df_settings_import
 	bool is_move;
 	bool set_created_date;
 	bool ignore_previous;
+	bool skip_non_media;
 	bool rename_different_attributes;
 	df_collision_policy collision;
 } df_settings_import;
@@ -422,9 +427,9 @@ typedef struct df_settings
 	bool raw_preview;
 	uint32_t detail_items;
 
-	/* The columns every details list hides, by name - "size dimensions" - as their headings' menu hides and shows
-	   them; df_is_detail_column_hidden reads it. */
-	char hidden_detail_columns[DF_LINE_CAP];
+	/* What the details headings' menu changed from each type's default columns - "photo +sidecars -size audio +bitrate";
+	   df_shown_detail_columns reads it. */
+	char detail_columns[DF_LINE_CAP];
 	bool show_shadow;
 	bool last_played_pos;
 	bool show_help_tooltips;

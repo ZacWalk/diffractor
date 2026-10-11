@@ -109,11 +109,29 @@ typedef struct df_face_ruled_out
 	df_array person_ids; /* uint32_t, sorted */
 } df_face_ruled_out;
 
+/* One picture and where its people start in df_overview::people_in_pictures; they end where the next entry's start. */
 typedef struct df_picture_people_entry
 {
-	dd_string path;  /* interned */
-	df_array people; /* df_picture_person */
+	uint64_t key; /* df_item_key of path */
+	df_interned path;
+	uint32_t first;
 } df_picture_people_entry;
+
+/* A person seen in a picture, before df_overview_set_picture_people gathers them. */
+typedef struct df_picture_person_fact
+{
+	uint64_t key; /* df_item_key of path */
+	df_interned path;
+	uint32_t person;
+	bool confirmed;
+} df_picture_person_fact;
+
+/* The people of one picture, in df_overview::people order. Valid while the overview is retained. */
+typedef struct df_picture_people
+{
+	const df_picture_person* p;
+	size_t count;
+} df_picture_people;
 
 typedef struct df_contradicted_entry
 {
@@ -152,13 +170,12 @@ typedef struct df_overview
 	/* The faces of Unknown very like one marked not a face, in ascending face ID order. */
 	df_array probably_not_faces; /* uint32_t */
 
-	df_array members; /* df_face_membership */
-	df_hash members_by_face;
+	df_array members;   /* df_face_membership, in face order */
 	df_array ruled_out; /* df_face_ruled_out */
 	df_hash ruled_out_by_face;
-	df_array picture_people; /* df_picture_people_entry */
-	df_hash picture_people_by_path;
-	df_array contradicted; /* df_contradicted_entry */
+	df_array picture_people;     /* df_picture_people_entry, in key order */
+	df_array people_in_pictures; /* df_picture_person */
+	df_array contradicted;       /* df_contradicted_entry */
 	df_hash contradicted_by_path;
 	df_array count_adjustments; /* df_count_adjustment */
 	df_hash count_adjustments_by_name;
@@ -180,7 +197,11 @@ bool df_overview_is_not_a_face(const df_overview* o, uint32_t face);
 bool df_overview_is_probably_not_a_face(const df_overview* o, uint32_t face);
 const df_face_membership* df_overview_find_membership(const df_overview* o, uint32_t face);
 const df_array* df_overview_find_ruled_out(const df_overview* o, uint32_t face);
-const df_array* df_overview_find_picture_people(const df_overview* o, dd_string path);
+df_picture_people df_overview_find_picture_people(const df_overview* o, dd_string path);
+df_picture_people df_overview_picture_people_at(const df_overview* o, size_t entry);
+/* Sorts facts (df_picture_person_fact) and replaces o's picture people with them. A person both confirmed and suggested
+   in a picture is confirmed. DD_NO_MEMORY, with no picture people, when refused. */
+dd_status df_overview_set_picture_people(df_overview* o, df_array* facts);
 bool df_overview_file_name_contradicted(const df_overview* o, dd_string path, dd_string name);
 
 /* docs/faces.md#95-naming-a-face: a person naming faces offers at a press, with their likeness to the faces. */

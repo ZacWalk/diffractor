@@ -47,6 +47,10 @@ void df_search_auto_complete_request(struct df_view_state* vs, dd_string query);
    Returns UI_ANSWERED if candidates were written, or UI_DEFAULT otherwise. UI thread. */
 uint32_t df_search_auto_complete_answer(ui_reply* reply);
 
+/* What choosing a listed completion opens: a row shown by its label (an occasion) opens its search, any other the text
+   chosen. The result is text, or lies in out. UI thread. */
+dd_string df_search_auto_complete_chosen(uint64_t item, dd_string text, dd_slice_u8 out);
+
 /* Runs the completion and counting pass synchronously into out_candidates (df_array of df_match_candidate) with
    strings allocated in out_arena, for headless tests without a window. */
 void df_search_auto_complete_run_sync(struct df_view_state* vs, dd_string query, df_array* out_candidates,

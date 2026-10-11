@@ -35,6 +35,7 @@ enum
 	   system names (Windows' 32,767 UTF-16 units, under 96 KB of UTF-8). Only text from outside the program - a file's
 	   metadata - is longer, and it is refused (df_intern_checked). */
 	DF_INTERN_MAX = 128 * 1024,
+	DF_INTERN_ALIGN = 4,
 	/* A file or folder name in a fixed buffer, with its terminator: 255 UTF-16 units take at most 765 bytes. */
 	DF_NAME_CAP = 1024,
 	/* A line a view shows - a label, a status, a tooltip, a menu row - with its terminator. */
@@ -61,6 +62,41 @@ void df_alloc_use(const dd_allocator* alloc);
 /* sys's heap, always: for what lives as long as the process whatever test is running - the interned strings, the
    process-wide caches - and so is never counted against a test's tally. */
 const dd_allocator* df_alloc_process(void);
+
+/* What a large consumer's heap is counted as, for the memory rows of the performance summary (app_perf.h). A block
+   nobody tags is still in sys's totals, where the summary shows it as Other. */
+typedef enum df_memory_tag
+{
+	DF_MEMORY_INDEX,         /* the index's folders and the metadata of their files */
+	DF_MEMORY_INDEX_SUMMARY, /* what is worked out from the index: histograms, tags, words, people */
+	DF_MEMORY_LOCATIONS,     /* the gazetteer's tables; its text is a mapped file, not heap */
+	DF_MEMORY_FACES,         /* the face store, its people and overview */
+	DF_MEMORY_FACE_NETWORKS, /* the detector's and the recogniser's layers */
+	DF_MEMORY_SIDEBAR,       /* the sidebar's rows */
+	DF_MEMORY_PICTURES,      /* decoded and encoded pictures, thumbnails among them */
+	DF_MEMORY_PLATFORM,      /* libdesktop's: windows, text, glyphs, textures' pixels */
+	DF_MEMORY_TAG_COUNT
+} df_memory_tag;
+
+typedef struct df_memory_usage
+{
+	uint64_t live_bytes;
+	uint64_t live_blocks;
+	uint64_t peak_bytes; /* the most live_bytes has been */
+} df_memory_usage;
+
+/* df_alloc(), counted as tag's: sys's heap behind a counter, or a test's tally uncounted while one is installed. Any
+   thread. A block goes back through the allocator that made it, as every block does, or the count drifts. */
+const dd_allocator* df_alloc_for(df_memory_tag tag);
+
+/* df_alloc_process(), counted as tag's. */
+const dd_allocator* df_alloc_process_for(df_memory_tag tag);
+
+/* What tag holds now. Any thread; the three numbers are read one after another. */
+df_memory_usage df_memory_usage_now(df_memory_tag tag);
+
+/* The summary's name for tag. */
+dd_string df_memory_tag_name(df_memory_tag tag);
 
 /* ---- Text in fixed buffers ----------------------------------------------------------------------------------- */
 
@@ -98,6 +134,39 @@ dd_status df_intern_checked(dd_string s, dd_string* out);
    DF_INTERN_MAX, which only a file's metadata reaches, answers empty, logged once. */
 dd_string df_intern(dd_string s);
 
+/* An interned string held in 32 bits: its place in the pool, for a record kept in number. It is text's stored form
+   only; code reads and passes the dd_string df_interned_text answers. A zeroed one is the empty string, and two are
+   equal exactly where their text is, case included. It means nothing in another run, so it is never written to disk.
+   Text to show is translated as it is shown, but a translation may be interned as any text may. */
+typedef struct df_interned
+{
+	uint32_t at;
+} df_interned;
+
+/* The interned form of s, which need not be interned already. It fails as df_intern fails. Any thread; it takes a short
+   lock. */
+df_interned df_interned_of(dd_string s);
+
+/* The text of s, followed by a zero byte: the bytes df_intern answers for it. Any thread, without a lock. It starts at
+   a multiple of DF_INTERN_ALIGN, so a record whose bytes were interned is read in place. */
+dd_string df_interned_text(df_interned s);
+
+static inline df_interned df_interned_empty(void)
+{
+	const df_interned none = {0};
+	return none;
+}
+
+static inline bool df_interned_is_empty(df_interned s)
+{
+	return s.at == 0;
+}
+
+static inline bool df_interned_eq(df_interned a, df_interned b)
+{
+	return a.at == b.at;
+}
+
 /* Whether s lies in the pool (it was answered by df_intern): such a string may be kept without a copy. */
 bool df_is_interned(dd_string s);
 
@@ -129,7 +198,7 @@ typedef struct df_array
    this is called, as its stride is 0. */
 void df_array_init(df_array* a, size_t stride);
 
-/* Makes room for at least capacity records. DD_NO_MEMORY, the array unchanged, when refused; DD_TOO_LARGE when the
+/* Makes room for at least capacity records: an empty array's first room is what is asked for, and later room doubles. DD_NO_MEMORY, the array unchanged, when refused; DD_TOO_LARGE when the
    bytes overflow. */
 dd_status df_array_reserve(df_array* a, size_t capacity);
 
@@ -276,6 +345,7 @@ typedef enum df_shared_kind
 	DF_SHARED_INDEX_FOLDER_LIST,
 	DF_SHARED_ON_THIS_DAY_EXCLUSIONS,
 	DF_SHARED_SEARCH_INDEX,
+	DF_SHARED_PACKED_SEARCH,
 	DF_SHARED_EXPLORE_MODEL,
 	DF_SHARED_VISIT_TIMELINE,
 	/* model_faces_book.h, model_faces_groups.h, model_faces_search.h and .c, view_faces.h */
@@ -300,7 +370,7 @@ typedef enum df_shared_kind
 } df_shared_kind;
 
 /* A zeroed block of size bytes (at least sizeof(df_shared)) from df_alloc(), its header filled and refs 1: the caller
-   holds the one reference. Null when refused. */
+   holds the one reference. Null when refused. A kind that is a large consumer's comes from df_alloc_for instead. */
 df_shared* df_shared_alloc(size_t size, df_shared_kind kind, df_shared_release_fn* release);
 df_shared* df_shared_alloc_in(const dd_allocator* alloc, size_t size, df_shared_kind kind,
                               df_shared_release_fn* release);

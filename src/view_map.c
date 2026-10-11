@@ -78,7 +78,13 @@ void df_map_view_deactivate(df_map_view* self)
 
 void df_map_view_resize(df_map_view* self, ld_size extent)
 {
+	if (self->extent.width == extent.width && self->extent.height == extent.height)
+	{
+		return;
+	}
 	self->extent = extent;
+	draw_textures* textures = self->state != NULL ? self->state->textures : NULL;
+	df_map_engine_fetch_tiles_for_bounds(&self->engine, (ld_rect){0, 0, extent.width, extent.height}, textures);
 }
 
 void df_map_view_paint(df_map_view* self, const ui_paint_event* p)

@@ -182,8 +182,8 @@ static df_db_item make_cached_tag_item(dd_string name, dd_string tags)
 	memset(&item, 0, sizeof item);
 	item.path = df_intern(name);
 	item.has_metadata = true;
-	item.metadata.file_name = item.path;
-	item.metadata.tags = df_intern(tags);
+	item.metadata.file_name = df_interned_of(item.path);
+	item.metadata.tags = df_interned_of(tags);
 	item.metadata_scanned = sys_utc_now();
 	return item;
 }
@@ -313,8 +313,8 @@ static uint64_t count_found(df_index_state* index, dd_string query)
 	df_search search;
 	df_search_init(&search);
 	(void)df_search_parse(query, &search);
-	const df_file_group_histogram h = df_index_state_count_matches(
-		index, &search, &df_test_cancel, df_test_cancel_gen, DF_SEARCH_EXECUTION_AUTOMATIC);
+	const df_file_group_histogram h = df_index_state_count_matches(index, &search, &df_test_cancel, df_test_cancel_gen,
+	                                                               DF_SEARCH_EXECUTION_AUTOMATIC);
 	return df_file_group_histogram_total_items(&h).count;
 }
 
@@ -525,7 +525,7 @@ static void should_bound_weak_duplicate_buckets(dd_test* t)
 	outside_folder->path = df_intern(sys_path_folder(outside_path));
 	outside_folder->name = df_intern(sys_path_file_name(outside_folder->path));
 	df_index_folder_files_to_fill(outside_folder)[0] = outside_info;
-	df_index_folder_files_to_fill(outside_folder)[0].name = df_intern(df_cs("IMG_1.JPG"));
+	df_index_folder_files_to_fill(outside_folder)[0].name = df_interned_of(df_cs("IMG_1.JPG"));
 	df_item outside;
 	df_item_init_file(&outside, outside_folder, &outside_folder->files[0]);
 	df_item_set outside_set;
@@ -559,7 +559,7 @@ static void should_bound_weak_duplicate_buckets(dd_test* t)
 	memset(&dated_left_item, 0, sizeof dated_left_item);
 	dated_left_item.path = df_intern(df_cs("IMG_1.JPG"));
 	dated_left_item.has_metadata = true;
-	dated_left_item.metadata.file_name = dated_left_item.path;
+	dated_left_item.metadata.file_name = df_interned_of(dated_left_item.path);
 	df_date_pack_add(&dated_left_item.metadata.dates, DF_DATE_SOURCE_EXIF_ORIGINAL, dated, DF_DATE_PACK_NO_OFFSET);
 
 	df_db_item dated_right_item = dated_left_item;
@@ -594,7 +594,7 @@ static void should_bound_weak_duplicate_buckets(dd_test* t)
 	dated_out_folder->path = df_intern(sys_path_folder(dated_root));
 	dated_out_folder->name = df_intern(sys_path_file_name(dated_out_folder->path));
 	df_index_folder_files_to_fill(dated_out_folder)[0] = dated_outside_info;
-	df_index_folder_files_to_fill(dated_out_folder)[0].name = df_intern(df_cs("img_1.jpg"));
+	df_index_folder_files_to_fill(dated_out_folder)[0].name = df_interned_of(df_cs("img_1.jpg"));
 	df_item dated_outside;
 	df_item_init_file(&dated_outside, dated_out_folder, &dated_out_folder->files[0]);
 	df_item_set dated_outside_set;
@@ -686,8 +686,8 @@ static void should_bound_weak_duplicate_buckets(dd_test* t)
 
 	df_index_file onv_found;
 	(void)df_index_state_find_item(&fixture_scratch->onv_index, onv_lfile, &onv_found);
-	df_expect_u32_eq(t, 2u, onv_found.duplicates.count, "same-name videos with known equal size still group",
-	                 __FILE__, __LINE__);
+	df_expect_u32_eq(t, 2u, onv_found.duplicates.count, "same-name videos with known equal size still group", __FILE__,
+	                 __LINE__);
 
 	df_index_roots_free(&onv_roots);
 	df_index_state_free(&fixture_scratch->onv_index);
@@ -705,8 +705,8 @@ static void should_badge_only_a_duplicated_item(dd_test* t)
 	info.presence = DF_ITEM_PRESENCE_NOT_IN;
 
 	info.duplicates = 0;
-	df_expect_bool_eq(t, false, df_can_show_duplicates(&info), "an item no pass has grouped carries no badge",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_can_show_duplicates(&info), "an item no pass has grouped carries no badge", __FILE__,
+	                  __LINE__);
 
 	info.duplicates = 1;
 	df_expect_bool_eq(t, false, df_can_show_duplicates(&info), "an item that is its own only copy carries no badge",
@@ -761,8 +761,9 @@ static void should_update_collection_presence(dd_test* t)
 	                                                                      sizeof fixture_scratch->tmp_buf));
 
 	const df_index_folder* source_folder = df_index_items_find(&stc->test_index.items, src_folder);
-	const df_index_file* source_file = source_folder != NULL ? df_index_folder_find_file(source_folder, df_cs("Test.jpg"))
-	                                                         : NULL;
+	const df_index_file* source_file = source_folder != NULL
+	                                       ? df_index_folder_find_file(source_folder, df_cs("Test.jpg"))
+	                                       : NULL;
 
 	df_item in_collection;
 	memset(&in_collection, 0, sizeof in_collection);
@@ -781,7 +782,7 @@ static void should_update_collection_presence(dd_test* t)
 	                 dd_slice_of(fixture_scratch->same_buf, sizeof fixture_scratch->same_buf)));
 	ext_same_f->name = df_intern(df_cs("same"));
 	df_index_folder_files_to_fill(ext_same_f)[0] = source_info;
-	df_index_folder_files_to_fill(ext_same_f)[0].name = df_intern(df_cs("Test.jpg"));
+	df_index_folder_files_to_fill(ext_same_f)[0].name = df_interned_of(df_cs("Test.jpg"));
 	df_item possible_copy;
 	df_item_init_file(&possible_copy, ext_same_f, &ext_same_f->files[0]);
 
@@ -791,7 +792,7 @@ static void should_update_collection_presence(dd_test* t)
 	                 dd_slice_of(fixture_scratch->newer_buf, sizeof fixture_scratch->newer_buf)));
 	ext_newer_f->name = df_intern(df_cs("newer-outside"));
 	df_index_folder_files_to_fill(ext_newer_f)[0] = source_info;
-	df_index_folder_files_to_fill(ext_newer_f)[0].name = df_intern(df_cs("Test.jpg"));
+	df_index_folder_files_to_fill(ext_newer_f)[0].name = df_interned_of(df_cs("Test.jpg"));
 	df_index_folder_files_to_fill(ext_newer_f)[0].crc32c = 0;
 	df_index_folder_files_to_fill(ext_newer_f)[0].file_modified = test_make_date(2099, 1, 1, 0, 0, 0);
 	df_item possible_older_copy;
@@ -803,7 +804,7 @@ static void should_update_collection_presence(dd_test* t)
 	                 dd_slice_of(fixture_scratch->older_buf, sizeof fixture_scratch->older_buf)));
 	ext_older_f->name = df_intern(df_cs("older-outside"));
 	df_index_folder_files_to_fill(ext_older_f)[0] = source_info;
-	df_index_folder_files_to_fill(ext_older_f)[0].name = df_intern(df_cs("Test.jpg"));
+	df_index_folder_files_to_fill(ext_older_f)[0].name = df_interned_of(df_cs("Test.jpg"));
 	df_index_folder_files_to_fill(ext_older_f)[0].crc32c = 0;
 	df_index_folder_files_to_fill(ext_older_f)[0].file_modified = test_make_date(1990, 1, 1, 0, 0, 0);
 	df_item possible_newer_copy;
@@ -824,7 +825,7 @@ static void should_update_collection_presence(dd_test* t)
 	                                         dd_slice_of(fixture_scratch->inc_buf, sizeof fixture_scratch->inc_buf)));
 	ext_inc_f->name = df_intern(df_cs("incomplete"));
 	df_index_folder_files_to_fill(ext_inc_f)[0] = source_info;
-	df_index_folder_files_to_fill(ext_inc_f)[0].name = df_intern(df_cs("not-present.jpg"));
+	df_index_folder_files_to_fill(ext_inc_f)[0].name = df_interned_of(df_cs("not-present.jpg"));
 	df_index_folder_files_to_fill(ext_inc_f)[0].crc32c = 0;
 	df_item incomplete;
 	df_item_init_file(&incomplete, ext_inc_f, &ext_inc_f->files[0]);
@@ -915,8 +916,8 @@ static void should_discard_stale_presence_result(dd_test* t)
 	folder->path = df_intern(df_cs("c:\\"));
 	folder->name = df_intern(df_cs("c:"));
 	df_index_file* f = df_index_folder_files_to_fill(folder);
-	f->name = df_intern(df_cs("presence.jpg"));
-	f->ft = df_files_file_type_from_name(f->name);
+	f->name = df_interned_of(df_cs("presence.jpg"));
+	f->ft = df_files_file_type_from_name(df_interned_text(f->name));
 	f->size = 100;
 	f->file_modified = test_make_date(2020, 1, 1, 0, 0, 0);
 
@@ -1011,7 +1012,7 @@ static void should_discard_stale_scan_item_update(dd_test* t)
 	repl_folder->path = df_intern(sys_path_folder(replacement_path));
 	repl_folder->name = df_intern(sys_path_file_name(repl_folder->path));
 	df_index_folder_files_to_fill(repl_folder)[0] = *indexed;
-	df_index_folder_files_to_fill(repl_folder)[0].name = df_intern(sys_path_file_name(replacement_path));
+	df_index_folder_files_to_fill(repl_folder)[0].name = df_interned_of(sys_path_file_name(replacement_path));
 	(void)df_item_update(&item, repl_folder, &repl_folder->files[0]);
 	(void)df_async_drain(1024);
 
@@ -1042,8 +1043,8 @@ static void should_discard_stale_crc_result(dd_test* t)
 	folder->path = df_intern(df_cs("c:\\"));
 	folder->name = df_intern(df_cs("c:"));
 	df_index_file* f = df_index_folder_files_to_fill(folder);
-	f->name = df_intern(df_cs("crc.jpg"));
-	f->ft = df_files_file_type_from_name(f->name);
+	f->name = df_interned_of(df_cs("crc.jpg"));
+	f->ft = df_files_file_type_from_name(df_interned_text(f->name));
 	f->size = 100;
 	f->file_modified = test_make_date(2026, 1, 1, 10, 0, 0);
 	const dd_string path = df_intern(df_cs("c:\\crc.jpg"));
@@ -1134,7 +1135,9 @@ static void should_continue_predictions_after_terminal_phash_publication(dd_test
 
 	df_index_file file;
 	(void)df_index_state_find_item(&fixture_scratch->index, file_path, &file);
-	const df_phash_result result = {df_intern(file_path), df_index_file_revision_of(&file), {{DF_PHASH_DECLINED, 0, 0, 0}},
+	const df_phash_result result = {df_intern(file_path),
+	                                df_index_file_revision_of(&file),
+	                                {{DF_PHASH_DECLINED, 0, 0, 0}},
 	                                true};
 
 	df_array b1;
@@ -1159,8 +1162,7 @@ static void should_continue_predictions_after_terminal_phash_publication(dd_test
 	                  __LINE__);
 	df_expect_bool_eq(t, true, df_async_run_next(DF_QUEUE_WORK), "final phash publication ran", __FILE__, __LINE__);
 	df_expect_size_eq(t, 1u, df_async_waiting(DF_QUEUE_INDEX_PREDICTIONS_SINGLE),
-	                  "the final terminal publication, including decline, queues one continuation", __FILE__,
-	                  __LINE__);
+	                  "the final terminal publication, including decline, queues one continuation", __FILE__, __LINE__);
 
 	/* The runner drains deferred work after the test; drop the continuation while its index is still alive. */
 	df_async_set_mode(DF_ASYNC_INLINE);
@@ -1542,8 +1544,8 @@ static void should_detect_rotation(dd_test* t)
 		df_index_state_scan_items(&fixture_scratch->index, &items, false, false, false, false, &df_test_cancel,
 		                          df_test_cancel_gen, false);
 		df_database_perform_writes(&db);
-		df_expect_orientation_eq(t, DD_ORIENTATION_RIGHT_TOP, (dd_orientation)item->orientation,
-		                         "scanned orientation", __FILE__, __LINE__);
+		df_expect_orientation_eq(t, DD_ORIENTATION_RIGHT_TOP, (dd_orientation)item->orientation, "scanned orientation",
+		                         __FILE__, __LINE__);
 
 		// Request the database thumbnail as a visible item does so the subsequent decode does not stay gated.
 		(void)df_item_begin_db_thumbnail_query(item);
@@ -1800,8 +1802,8 @@ static bool update_stale_content_file_fn(void* ctx, df_index_folder* clone, df_i
 {
 	const dd_string file_name = *(const dd_string*)ctx;
 	file->has_metadata = true;
-	file->metadata.file_name = file_name;
-	file->metadata.tags = df_intern(df_cs("newer"));
+	file->metadata.file_name = df_interned_of(file_name);
+	file->metadata.tags = df_interned_of(df_cs("newer"));
 	file->metadata_scanned = sys_utc_now();
 	df_index_file_calc_search_presence(file);
 	df_index_folder_recompute_presence_summary(clone);
@@ -1826,7 +1828,7 @@ static void should_not_publish_a_folder_rebuild_over_in_place_content(dd_test* t
 	df_index_folder* original = df_index_folder_make(1, 0);
 	original->name = name;
 	df_index_file* orig_files = df_index_folder_files_to_fill(original);
-	orig_files[0].name = file_name;
+	orig_files[0].name = df_interned_of(file_name);
 	orig_files[0].ft = df_files_file_type_from_name(file_name);
 	df_index_items_replace(&items, folder, original);
 
@@ -1836,7 +1838,7 @@ static void should_not_publish_a_folder_rebuild_over_in_place_content(dd_test* t
 	df_index_file* rebuilt_files = df_index_folder_files_to_fill(rebuilt);
 	rebuilt_files[0] = snapshot.folder->files[0];
 	rebuilt_files[0].metadata_scanned = 0;
-	rebuilt_files[1].name = added_name;
+	rebuilt_files[1].name = df_interned_of(added_name);
 	rebuilt_files[1].ft = df_files_file_type_from_name(added_name);
 
 	const dd_string fpath = test_combine(folder, file_name, dd_slice_of(fpath_buf, sizeof fpath_buf));
@@ -1855,7 +1857,7 @@ static void should_not_publish_a_folder_rebuild_over_in_place_content(dd_test* t
 	retry->name = name;
 	df_index_file* retry_files = df_index_folder_files_to_fill(retry);
 	retry_files[0] = retry_snapshot.folder->files[0];
-	retry_files[1].name = added_name;
+	retry_files[1].name = df_interned_of(added_name);
 	retry_files[1].ft = df_files_file_type_from_name(added_name);
 
 	const df_index_folder* pub_res = df_index_items_replace_if(&items, folder, retry_snapshot.folder,
@@ -1869,8 +1871,8 @@ static void should_not_publish_a_folder_rebuild_over_in_place_content(dd_test* t
 	df_expect_bool_eq(t, true, published == retry, "the retried rebuild becomes current", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 2, (int32_t)published->file_count, "the validation's new file survives the content race",
 	                 __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("newer"), published->files[0].metadata.tags, "newer metadata survives", __FILE__,
-	                   __LINE__);
+	df_expect_text_ieq(t, df_cs("newer"), df_interned_text(published->files[0].metadata.tags),
+	                   "newer metadata survives", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_date_is_valid(published->files[0].metadata_scanned), "newer scan stamp survives",
 	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, (published->files[0].search_presence & DF_PRESENCE_TAG) != 0,
@@ -2086,8 +2088,8 @@ static void should_retry_folder_validation_from_current_content(dd_test* t)
 	{
 		df_expect_bool_eq(t, true, df_date_is_valid(existing->metadata_scanned), "in-place scan stamp survives retry",
 		                  __FILE__, __LINE__);
-		df_expect_text_ieq(t, df_cs("hooktag"), existing->metadata.tags, "in-place metadata survives retry", __FILE__,
-		                   __LINE__);
+		df_expect_text_ieq(t, df_cs("hooktag"), df_interned_text(existing->metadata.tags),
+		                   "in-place metadata survives retry", __FILE__, __LINE__);
 	}
 	df_expect_bool_eq(t, true, (result.folder->search_presence_summary & DF_PRESENCE_TAG) != 0,
 	                  "folder summary includes the in-place tag", __FILE__, __LINE__);
@@ -2238,8 +2240,8 @@ static void should_keep_validation_resets_across_content_retry(dd_test* t)
 	}
 	if (other != NULL)
 	{
-		df_expect_text_ieq(t, df_cs("othertag"), other->metadata.tags, "other in-place write survives retry", __FILE__,
-		                   __LINE__);
+		df_expect_text_ieq(t, df_cs("othertag"), df_interned_text(other->metadata.tags),
+		                   "other in-place write survives retry", __FILE__, __LINE__);
 	}
 
 	df_index_folder_release(result.folder);
@@ -2447,7 +2449,7 @@ static bool scan_list_contains(const df_array* listed, dd_string path)
 	{
 		const df_folder_scan_item* item = (const df_folder_scan_item*)df_array_at(listed, i);
 		uint8_t buf[DF_PATH_CAP];
-		const dd_string p = test_combine(item->folder, item->item.name, dd_slice_of(buf, sizeof buf));
+		const dd_string p = test_combine(item->folder, df_interned_text(item->item.name), dd_slice_of(buf, sizeof buf));
 		if (df_text_ieq(p, path))
 		{
 			return true;
@@ -2569,8 +2571,8 @@ static void should_scan_forced_item_when_folder_validation_defers(dd_test* t)
 	                                                 &df_test_cancel, df_test_cancel_gen, true);
 	df_index_set_test_after_validate_folder_snapshot(NULL, NULL);
 
-	df_expect_bool_eq(t, true, df_async_waiting(DF_QUEUE_SCAN_FOLDER) > 0, "the folder's validation deferred",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_async_waiting(DF_QUEUE_SCAN_FOLDER) > 0, "the folder's validation deferred", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, true, refreshed, "the forced rescan still scans the item", __FILE__, __LINE__);
 
 	(void)df_async_drain(1024);
@@ -2623,8 +2625,8 @@ static void should_bound_tag_companion_recommendations(dd_test* t)
 	                                               dd_slice_of(fixture_scratch->many_tags_buf,
 	                                                           sizeof fixture_scratch->many_tags_buf));
 	*(df_db_item*)df_array_push(&items) = make_cached_tag_item(df_cs("many.jpg"), many_tags);
-	*(df_db_item*)df_array_push(&items) = make_cached_tag_item(df_cs("normal.jpg"),
-	                                                          df_cs("normal-alpha normal-beta normal-beta normal-gamma"));
+	*(df_db_item*)df_array_push(
+		&items) = make_cached_tag_item(df_cs("normal.jpg"), df_cs("normal-alpha normal-beta normal-beta normal-gamma"));
 	for (int32_t i = 0; i < 11050; ++i)
 	{
 		char name[32];
@@ -2665,6 +2667,62 @@ static void should_bound_tag_companion_recommendations(dd_test* t)
 
 	df_array_free(&suggestions);
 	df_array_free(&items);
+	df_index_roots_free(&roots);
+	df_index_state_free(&fixture_scratch->index);
+	df_location_cache_free(&fixture_scratch->locations);
+	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
+}
+
+/* The batch editor offers these beside the genres it knows, so they are the collection's own and nothing else. */
+static void should_list_each_genre_the_collection_holds_once(dd_test* t)
+{
+	struct
+	{
+		uint8_t root_buf[DF_PATH_CAP];
+		df_location_cache locations;
+		df_index_state index;
+	}* fixture_scratch = dd_alloc(t->alloc, sizeof *fixture_scratch);
+	if (!DD_EXPECT(t, fixture_scratch != NULL))
+	{
+		return;
+	}
+
+	df_async_set_mode(DF_ASYNC_INLINE);
+	const dd_string root = df_test_temps_next_folder(df_cs("genres"), dd_slice_of(fixture_scratch->root_buf,
+	                                                                              sizeof fixture_scratch->root_buf));
+	df_location_cache_init(&fixture_scratch->locations);
+	df_index_state_init(&fixture_scratch->index, &fixture_scratch->locations);
+	df_index_state_init_item_index(&fixture_scratch->index);
+
+	df_array genres;
+	df_array_init(&genres, sizeof(dd_string));
+	(void)df_index_state_distinct_genres(&fixture_scratch->index, &genres);
+	df_expect_size_eq(t, 0u, genres.count, "an empty collection holds none", __FILE__, __LINE__);
+
+	df_index_roots roots;
+	df_index_roots_init(&roots);
+	*(dd_string*)df_array_push(&roots.folders) = df_intern(root);
+	df_index_state_index_roots(&fixture_scratch->index, &roots, (dd_view_string){NULL, 0});
+	df_index_state_index_folders(&fixture_scratch->index, &df_test_cancel, df_test_cancel_gen, true);
+
+	df_db_item items[2] = {make_cached_tag_item(df_cs("one.mp3"), df_string_empty()),
+	                       make_cached_tag_item(df_cs("two.mp3"), df_string_empty())};
+	df_test_set_detail(&items[0].metadata, genre, df_interned_of(df_cs("Rock; Blues")));
+	df_test_set_detail(&items[1].metadata, genre, df_interned_of(df_cs("rock")));
+	df_index_state_merge_folder(&fixture_scratch->index, root, (df_db_item_view){items, 2});
+	df_index_state_update_summary(&fixture_scratch->index, 0);
+
+	df_array_clear(&genres);
+	(void)df_index_state_distinct_genres(&fixture_scratch->index, &genres);
+	if (df_expect_size_eq(t, 2u, genres.count, "each once, whatever its case", __FILE__, __LINE__))
+	{
+		const dd_string* g = (const dd_string*)genres.p;
+		const size_t rock = txt_icmp(g[0], df_cs("Rock")) == 0 ? 0u : 1u;
+		df_expect_text_ieq(t, df_cs("Rock"), g[rock], "one genre", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("Blues"), g[1u - rock], "the other", __FILE__, __LINE__);
+	}
+
+	df_array_free(&genres);
 	df_index_roots_free(&roots);
 	df_index_state_free(&fixture_scratch->index);
 	df_location_cache_free(&fixture_scratch->locations);
@@ -2897,11 +2955,7 @@ static void should_query_inverted_index(dd_test* t)
 		uint32_t id;
 		dd_view_string terms;
 	} docs[] = {
-		{0, {d0, 3}},
-		{1, {d1, 2}},
-		{2, {d2, 2}},
-		{3, {d3, 3}},
-		{4, {d4, 1}},
+		{0, {d0, 3}}, {1, {d1, 2}}, {2, {d2, 2}}, {3, {d3, 3}}, {4, {d4, 1}},
 	};
 
 	df_inverted_index index;
@@ -3011,7 +3065,8 @@ static void should_query_trigram_index(dd_test* t)
 	}
 	(void)df_trigram_index_freeze(&index);
 
-	const char* const queries[] = {"dog", "sunset", "mountain", "og p", "xyz", "DOG", "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"};
+	const char* const queries[] =
+		{"dog", "sunset", "mountain", "og p", "xyz", "DOG", "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"};
 	df_array cand;
 	df_array_init(&cand, sizeof(uint32_t));
 	df_array truth;
@@ -3096,8 +3151,7 @@ static void should_hold_document_sets(dd_test* t)
 	df_doc_set_init(&inverted);
 	(void)df_doc_set_copy(&inverted, &docs);
 	df_doc_set_invert(&inverted);
-	df_expect_u64_eq(t, 123u, df_doc_set_count(&inverted), "inverting stays within the set's size", __FILE__,
-	                 __LINE__);
+	df_expect_u64_eq(t, 123u, df_doc_set_count(&inverted), "inverting stays within the set's size", __FILE__, __LINE__);
 	df_expect_u64_eq(t, 0u, df_doc_set_count_and(&docs, &inverted), "a set and its inverse share nothing", __FILE__,
 	                 __LINE__);
 
@@ -3217,18 +3271,8 @@ static void combine_bool_identity(void* ctx, void* out_val)
 static void should_combine_sets_as_the_matcher_combines_answers(dd_test* t)
 {
 	const char* const queries[] = {
-		"a b c",
-		"a or b c",
-		"(a or b) c",
-		"a or (b c)",
-		"((a b) or c",
-		"a (b or (c d))",
-		"-a or b",
-		"a or b or c or d",
-		"(a or b) (c or d)",
-		"a b)",
-		"(((a b",
-		"a or b) or c",
+		"a b c",   "a or b c",         "(a or b) c",        "a or (b c)", "((a b) or c", "a (b or (c d))",
+		"-a or b", "a or b or c or d", "(a or b) (c or d)", "a b)",       "(((a b",      "a or b) or c",
 	};
 
 	for (size_t qi = 0; qi < sizeof queries / sizeof queries[0]; ++qi)
@@ -3239,9 +3283,9 @@ static void should_combine_sets_as_the_matcher_combines_answers(dd_test* t)
 		const uint32_t items = 1u << search.term_count;
 
 		combine_doc_ctx dctx = {search.terms, items};
-		const df_combine_ops doc_ops = {combine_doc_leaf, combine_doc_and, combine_doc_or, combine_doc_identity,
-		                                combine_doc_init_empty, combine_doc_free, combine_doc_move,
-		                                sizeof(df_doc_set), &dctx};
+		const df_combine_ops doc_ops = {combine_doc_leaf,     combine_doc_and,        combine_doc_or,
+		                                combine_doc_identity, combine_doc_init_empty, combine_doc_free,
+		                                combine_doc_move,     sizeof(df_doc_set),     &dctx};
 		df_doc_set sets;
 		df_doc_set_init(&sets);
 		(void)df_combine_search_terms(search.terms, search.term_count, &doc_ops, &sets);
@@ -3249,8 +3293,15 @@ static void should_combine_sets_as_the_matcher_combines_answers(dd_test* t)
 		for (uint32_t item = 0; item < items; ++item)
 		{
 			combine_bool_ctx bctx = {search.terms, item};
-			const df_combine_ops bool_ops = {combine_bool_leaf, combine_bool_and, combine_bool_or,
-			                                 combine_bool_identity, NULL, NULL, NULL, sizeof(bool), &bctx};
+			const df_combine_ops bool_ops = {combine_bool_leaf,
+			                                 combine_bool_and,
+			                                 combine_bool_or,
+			                                 combine_bool_identity,
+			                                 NULL,
+			                                 NULL,
+			                                 NULL,
+			                                 sizeof(bool),
+			                                 &bctx};
 			bool expected = false;
 			(void)df_combine_search_terms(search.terms, search.term_count, &bool_ops, &expected);
 			df_expect_bool_eq(t, expected, df_doc_set_test(&sets, item), queries[qi], __FILE__, __LINE__);
@@ -3280,29 +3331,133 @@ static void should_answer_searches_from_the_search_index_as_a_scan_does(dd_test*
 	const uint64_t answers_before = df_query_perf()->index_answers;
 	int32_t found_something = 0;
 
-	const char* const queries[] = {
-		"2012-09-14", "Created:2012-09-14", "2009-11-15", "2014 or 2015", "(2014 or 2015) (May or June)",
-		"dec-25", "modified:2020-aug", "@video", "@audio", "@commodore", "@archive", "@photo", "key1",
-		"Tag:key1", "#key1", "Tag:dog Tag:london", "not_exist", "Tag:not_exist", "#ke*", "ke*", "KEY1",
-		"Megapixels:1.6 dog", "Megapixels:1.6", "(< Megapixels:1.0 > Megapixels:0.5)", "Megapixels:2", "dog",
-		"-dog", "dog cat", "dog or cat", "dog -cat", "(dog or cat) @photo", "-(dog or cat)", "@photo -@video",
-		"@photo or @video", "@duplicates", "@photo @duplicates", "@photo -@duplicates", "with:tag",
-		"without:tag", "with:location", "without:location", "ext:jpg", "-ext:jpg", "jpg", "test", "-test",
-		"Test", "es", "e", "1/250s", "f/2.8", "ISO100", "stereo", "mono", "44.1kHz", "16bit", "2019",
-		"rating:5", "> rating:3", "rating:-1", "label:select", "Jana or Alfie", "Jana -Alfie",
-		"-rating:5", "< rating:2", "rating:0", "label:sel*", "-label:select", "label:approved",
-		"label:\"to do\"", "rating:5 label:select", "rating:4 or label:review", "dog -rating:1",
-		"original:2012-09-14", "original:2012", "created:2012", "-2012", "> 2013", "< 2013",
-		"< created:2014", "> modified:2019", "-dec-25", "@photo 2012", "dec-25 -@video", "-(2014 or 2015)",
-		"age:30", "age:5000", "-age:5000", "modified:2020", "original:dec-25",
-		"Bertie or ((Jana or Alfie) or Amalka)", "genre: Rock", "-artist: \"Counting Crows\"",
-		"artist:\"Counting Crows\"", "@remote", "@panorama", "@movie", "@episode", "@inprogress",
-		"size:1mb", "> size:1mb", "loc:London", "place:London", "country:\"United Kingdom\"",
-		"#\"tag with space\"", "\"tag with space\"", "camera:canon", "Canon", "london", "**test**",
-		"caf\xc3\xa9", "\xed\x95\x9c\xea\xb5\xad", "-\xed\x95\x9c\xea\xb5\xad", "with:tag or @video",
-		"person:ja", "person:\"Jana\"", "ja", "-ja", "with:person", "lak*", "*ake", "-lak*", "la*e or ke*",
-		"original:christmas", "-original:easter", "taken:\"new year\" or 2019", "original:christmas -@video"
-	};
+	const char* const queries[] = {"2012-09-14",
+	                               "Created:2012-09-14",
+	                               "2009-11-15",
+	                               "2014 or 2015",
+	                               "(2014 or 2015) (May or June)",
+	                               "dec-25",
+	                               "modified:2020-aug",
+	                               "@video",
+	                               "@audio",
+	                               "@commodore",
+	                               "@archive",
+	                               "@photo",
+	                               "key1",
+	                               "Tag:key1",
+	                               "#key1",
+	                               "Tag:dog Tag:london",
+	                               "not_exist",
+	                               "Tag:not_exist",
+	                               "#ke*",
+	                               "ke*",
+	                               "KEY1",
+	                               "Megapixels:1.6 dog",
+	                               "Megapixels:1.6",
+	                               "(< Megapixels:1.0 > Megapixels:0.5)",
+	                               "Megapixels:2",
+	                               "dog",
+	                               "-dog",
+	                               "dog cat",
+	                               "dog or cat",
+	                               "dog -cat",
+	                               "(dog or cat) @photo",
+	                               "-(dog or cat)",
+	                               "@photo -@video",
+	                               "@photo or @video",
+	                               "@duplicates",
+	                               "@photo @duplicates",
+	                               "@photo -@duplicates",
+	                               "with:tag",
+	                               "without:tag",
+	                               "with:location",
+	                               "without:location",
+	                               "ext:jpg",
+	                               "-ext:jpg",
+	                               "jpg",
+	                               "test",
+	                               "-test",
+	                               "Test",
+	                               "es",
+	                               "e",
+	                               "1/250s",
+	                               "f/2.8",
+	                               "ISO100",
+	                               "stereo",
+	                               "mono",
+	                               "44.1kHz",
+	                               "16bit",
+	                               "2019",
+	                               "rating:5",
+	                               "> rating:3",
+	                               "rating:-1",
+	                               "label:select",
+	                               "Jana or Alfie",
+	                               "Jana -Alfie",
+	                               "-rating:5",
+	                               "< rating:2",
+	                               "rating:0",
+	                               "label:sel*",
+	                               "-label:select",
+	                               "label:approved",
+	                               "label:\"to do\"",
+	                               "rating:5 label:select",
+	                               "rating:4 or label:review",
+	                               "dog -rating:1",
+	                               "original:2012-09-14",
+	                               "original:2012",
+	                               "created:2012",
+	                               "-2012",
+	                               "> 2013",
+	                               "< 2013",
+	                               "< created:2014",
+	                               "> modified:2019",
+	                               "-dec-25",
+	                               "@photo 2012",
+	                               "dec-25 -@video",
+	                               "-(2014 or 2015)",
+	                               "age:30",
+	                               "age:5000",
+	                               "-age:5000",
+	                               "modified:2020",
+	                               "original:dec-25",
+	                               "Bertie or ((Jana or Alfie) or Amalka)",
+	                               "genre: Rock",
+	                               "-artist: \"Counting Crows\"",
+	                               "artist:\"Counting Crows\"",
+	                               "@remote",
+	                               "@panorama",
+	                               "@movie",
+	                               "@episode",
+	                               "@inprogress",
+	                               "size:1mb",
+	                               "> size:1mb",
+	                               "loc:London",
+	                               "place:London",
+	                               "country:\"United Kingdom\"",
+	                               "#\"tag with space\"",
+	                               "\"tag with space\"",
+	                               "camera:canon",
+	                               "Canon",
+	                               "london",
+	                               "**test**",
+	                               "caf\xc3\xa9",
+	                               "\xed\x95\x9c\xea\xb5\xad",
+	                               "-\xed\x95\x9c\xea\xb5\xad",
+	                               "with:tag or @video",
+	                               "person:ja",
+	                               "person:\"Jana\"",
+	                               "ja",
+	                               "-ja",
+	                               "with:person",
+	                               "lak*",
+	                               "*ake",
+	                               "-lak*",
+	                               "la*e or ke*",
+	                               "original:christmas",
+	                               "-original:easter",
+	                               "taken:\"new year\" or 2019",
+	                               "original:christmas -@video"};
 
 	df_array scanned;
 	df_array_init(&scanned, 1);
@@ -3320,10 +3475,12 @@ static void should_answer_searches_from_the_search_index_as_a_scan_does(dd_test*
 		df_expect_text_eq(t, dd_string_make(scanned.p, scanned.count), dd_string_make(indexed.p, indexed.count),
 		                  queries[qi], __FILE__, __LINE__);
 
-		const df_file_group_histogram scan_counts = df_index_state_count_matches(
-			index, &search, &df_test_cancel, df_test_cancel_gen, DF_SEARCH_EXECUTION_SCAN);
-		const df_file_group_histogram index_counts = df_index_state_count_matches(
-			index, &search, &df_test_cancel, df_test_cancel_gen, DF_SEARCH_EXECUTION_AUTOMATIC);
+		const df_file_group_histogram scan_counts = df_index_state_count_matches(index, &search, &df_test_cancel,
+		                                                                         df_test_cancel_gen,
+		                                                                         DF_SEARCH_EXECUTION_SCAN);
+		const df_file_group_histogram index_counts = df_index_state_count_matches(index, &search, &df_test_cancel,
+		                                                                          df_test_cancel_gen,
+		                                                                          DF_SEARCH_EXECUTION_AUTOMATIC);
 		df_expect_u64_eq(t, df_file_group_histogram_total_items(&scan_counts).count,
 		                 df_file_group_histogram_total_items(&index_counts).count, queries[qi], __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, df_file_group_histogram_eq(&scan_counts, &index_counts), queries[qi], __FILE__,
@@ -3336,8 +3493,8 @@ static void should_answer_searches_from_the_search_index_as_a_scan_does(dd_test*
 	}
 
 	// The comparison only means something if the index answered and the searches found things.
-	df_expect_bool_eq(t, true, df_query_perf()->index_answers > answers_before,
-	                  "the search index answered", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_query_perf()->index_answers > answers_before, "the search index answered", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, true, found_something > 40, "most of the searches find items", __FILE__, __LINE__);
 
 	// A folder whose name a search matches is listed beside the items, through the search index too.
@@ -3346,8 +3503,7 @@ static void should_answer_searches_from_the_search_index_as_a_scan_does(dd_test*
 	(void)df_search_parse(df_cs("retro"), &retro_search);
 	describe_query_items(index, &retro_search, DF_SEARCH_EXECUTION_AUTOMATIC, &indexed);
 	const dd_string retro_s = dd_string_make(indexed.p, indexed.count);
-	df_expect_bool_eq(t, true,
-	                  test_ifind(retro_s, df_cs("folder ")) && test_ifind(retro_s, df_cs("retro")),
+	df_expect_bool_eq(t, true, test_ifind(retro_s, df_cs("folder ")) && test_ifind(retro_s, df_cs("retro")),
 	                  "a folder the search names is listed", __FILE__, __LINE__);
 
 	df_array_free(&indexed);
@@ -3440,8 +3596,8 @@ static void should_leave_out_a_folder_through_the_search_index_as_a_scan_does(dd
 		                  __LINE__);
 	}
 
-	df_expect_bool_eq(t, true, df_query_perf()->index_answers > answers_before,
-	                  "the search index answered", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_query_perf()->index_answers > answers_before, "the search index answered", __FILE__,
+	                  __LINE__);
 
 	df_array_free(&indexed);
 	df_array_free(&scanned);
@@ -3515,8 +3671,8 @@ static void should_confirm_what_the_trigram_index_suggests(dd_test* t)
 	df_expect_u64_eq(t, 0u, df_file_group_histogram_total_items(&h).count,
 	                 "nor does the search index, though the name holds each of the term's trigrams", __FILE__,
 	                 __LINE__);
-	df_expect_bool_eq(t, true, df_query_perf()->index_answers > answers_before,
-	                  "the search index answered", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_query_perf()->index_answers > answers_before, "the search index answered", __FILE__,
+	                  __LINE__);
 
 	df_index_state_free(&fixture_scratch->index);
 	df_location_cache_free(&fixture_scratch->locations);
@@ -3545,29 +3701,6 @@ static void test_overview_add_person(df_overview* ov, uint32_t id, dd_string nam
 		m->score = DF_NOT_COMPARED;
 		m->kind = DF_MEMBER_SUGGESTED;
 	}
-}
-
-static void test_overview_add_picture_person(df_overview* ov, dd_string path, uint32_t person_idx, bool confirmed)
-{
-	const dd_string ipath = df_intern(path);
-	const uint64_t key = df_item_key(ipath);
-	uint64_t idx = 0;
-	df_picture_people_entry* entry = NULL;
-	if (df_hash_get(&ov->picture_people_by_path, key, &idx))
-	{
-		entry = (df_picture_people_entry*)df_array_at(&ov->picture_people, (size_t)idx);
-	}
-	else
-	{
-		idx = ov->picture_people.count;
-		entry = (df_picture_people_entry*)df_array_push(&ov->picture_people);
-		entry->path = ipath;
-		df_array_init(&entry->people, sizeof(df_picture_person));
-		(void)df_hash_put(&ov->picture_people_by_path, key, idx);
-	}
-	df_picture_person* pp = (df_picture_person*)df_array_push(&entry->people);
-	pp->person = person_idx;
-	pp->confirmed = confirmed;
 }
 
 static void test_overview_add_contradicted(df_overview* ov, dd_string path, dd_string name)
@@ -3661,9 +3794,9 @@ static void should_find_the_face_books_names_through_the_search_index_as_a_scan_
 	df_overview* overview = test_overview_create();
 	test_overview_add_person(overview, 1, df_cs("Ronan Quill"), false);
 	test_overview_add_person(overview, 2, df_cs("Ivy Quill"), false);
-	test_overview_add_picture_person(overview, img1, 0, true);
-	test_overview_add_picture_person(overview, img2, 0, false);
-	test_overview_add_picture_person(overview, img2, 1, false);
+	df_test_add_picture_person(overview, img1, 0, true);
+	df_test_add_picture_person(overview, img2, 0, false);
+	df_test_add_picture_person(overview, img2, 1, false);
 	test_overview_add_contradicted(overview, img3, df_cs("ronan quill"));
 
 	const df_overview* previous = df_faces_active_overview();
@@ -3726,8 +3859,8 @@ static void should_find_the_face_books_names_through_the_search_index_as_a_scan_
 		df_expect_u64_eq(t, found_by[i].expected, df_file_group_histogram_total_items(&indexed).count,
 		                 found_by[i].query, __FILE__, __LINE__);
 	}
-	df_expect_bool_eq(t, true, df_query_perf()->index_answers > answers_before,
-	                  "the search index answered", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_query_perf()->index_answers > answers_before, "the search index answered", __FILE__,
+	                  __LINE__);
 
 	df_faces_set_active_overview(NULL);
 	df_expect_u64_eq(t, 1u, count_found(&fixture_scratch->index, df_cs("Ronan!")),
@@ -3854,9 +3987,9 @@ static void should_gather_a_persons_years_from_what_their_searches_list(dd_test*
 	df_overview* overview = test_overview_create();
 	test_overview_add_person(overview, 1, df_cs("Ronan Quill"), true);
 	test_overview_add_person(overview, 2, df_cs("Ivy Quill"), false);
-	test_overview_add_picture_person(overview, img3, 0, true);
-	test_overview_add_picture_person(overview, img3, 1, true);
-	test_overview_add_picture_person(overview, img4, 0, false);
+	df_test_add_picture_person(overview, img3, 0, true);
+	df_test_add_picture_person(overview, img3, 1, true);
+	df_test_add_picture_person(overview, img4, 0, false);
 
 	const df_overview* previous = df_faces_active_overview();
 	df_faces_set_active_overview(overview);
@@ -3898,10 +4031,10 @@ static void should_gather_a_persons_years_from_what_their_searches_list(dd_test*
 	                  "and so does a face confirmed as him", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, s4 != NULL && s4->scope == DF_EXPLORE_SCOPE_SUGGESTED,
 	                  "one face search only suggests him in is apart", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, s2 != NULL && s2->scope == DF_EXPLORE_SCOPE_OTHER,
-	                  "and one naming nobody is not his", __FILE__, __LINE__);
-	df_expect_u32_eq(t, 1u, request.suggested_faces,
-	                 "the faces suggested as him are those his page in Faces lists", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, s2 != NULL && s2->scope == DF_EXPLORE_SCOPE_OTHER, "and one naming nobody is not his",
+	                  __FILE__, __LINE__);
+	df_expect_u32_eq(t, 1u, request.suggested_faces, "the faces suggested as him are those his page in Faces lists",
+	                 __FILE__, __LINE__);
 
 	df_expect_size_eq(t, 1u, request.companions.count, "Ivy is with him", __FILE__, __LINE__);
 	if (request.companions.count > 0)
@@ -3947,7 +4080,7 @@ static df_index_folder* make_search_test_folder(dd_string path, dd_string file_n
 		folder->path = df_intern(path);
 		folder->is_in_collection = true;
 		df_index_file* file = df_index_folder_files_to_fill(folder);
-		file->name = df_intern(file_name);
+		file->name = df_interned_of(file_name);
 		file->ft = df_files_file_type_from_name(file_name);
 		df_index_file_calc_search_presence(file);
 		df_index_folder_recompute_presence_summary(folder);
@@ -4111,6 +4244,11 @@ static void should_not_use_a_search_index_for_a_recreated_folder(dd_test* t)
 	df_index_items_free(&items);
 }
 
+enum
+{
+	SEARCH_LIST_FOLDERS = 10
+};
+
 typedef struct search_list_refusal
 {
 	const dd_allocator* backing;
@@ -4121,7 +4259,7 @@ typedef struct search_list_refusal
 static void* refuse_search_list_alloc(void* ctx, size_t size)
 {
 	search_list_refusal* refusal = ctx;
-	if (size == 16 * sizeof(df_search_index_folder_item) && ++refusal->list_allocations == 2)
+	if (size == SEARCH_LIST_FOLDERS * sizeof(df_search_index_folder_item) && ++refusal->list_allocations == 2)
 	{
 		return NULL;
 	}
@@ -4148,7 +4286,7 @@ static void should_scan_all_folders_when_search_index_setup_is_refused(dd_test* 
 	df_index_state index;
 	df_index_state_init(&index, &locations);
 
-	for (int32_t i = 0; i < 10; ++i)
+	for (int32_t i = 0; i < SEARCH_LIST_FOLDERS; ++i)
 	{
 		char buf[48];
 		(void)snprintf(buf, sizeof buf, "C:\\synthetic\\collection\\folder-%" PRId32, i);
@@ -4174,7 +4312,7 @@ static void should_scan_all_folders_when_search_index_setup_is_refused(dd_test* 
 
 	DD_EXPECT(t, refusal.list_allocations >= 2);
 	DD_EXPECT(t, !refusal.evaluator_attempted);
-	DD_EXPECT_EQ_U64(t, 10, count);
+	DD_EXPECT_EQ_U64(t, SEARCH_LIST_FOLDERS, count);
 	df_index_state_free(&index);
 	df_location_cache_free(&locations);
 }
@@ -4273,8 +4411,8 @@ static void should_scan_folders_changed_since_the_search_index_was_read(dd_test*
 	                 "as is one in a folder that did not change", __FILE__, __LINE__);
 	df_expect_u64_eq(t, 5u, count_found(&fixture_scratch->index, df_cs("@photo")), "a changed folder is counted once",
 	                 __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_query_perf()->index_answers > answers_before,
-	                  "the search index answered", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_query_perf()->index_answers > answers_before, "the search index answered", __FILE__,
+	                  __LINE__);
 
 	df_search_init(&fixture_scratch->search);
 	(void)df_search_parse(df_cs("@photo"), &fixture_scratch->search);
@@ -4452,8 +4590,8 @@ static void should_keep_the_search_index_current_through_derived_changes(dd_test
 
 	df_search_counter c3;
 	df_search_counter_init(&c3, &fixture_scratch->index);
-	df_expect_bool_eq(t, true, df_search_counter_is_indexed(&c3),
-	                  "so does recording a checksum or a picture hash", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_search_counter_is_indexed(&c3), "so does recording a checksum or a picture hash",
+	                  __FILE__, __LINE__);
 	df_search_counter_free(&c3);
 
 	df_index_state_save_media_position(&fixture_scratch->index, first, 12.5);
@@ -4584,8 +4722,8 @@ static void should_recount_the_sidebar_when_the_search_index_is_read(dd_test* t)
 	}
 	df_expect_bool_eq(t, true, df_view_test_was_invalidated(DF_VIEW_INVALID_SIDEBAR_COUNTS),
 	                  "the sidebar counts again from the search index", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_view_test_was_invalidated(DF_VIEW_INVALID_SIDEBAR),
-	                  "its rows are not rebuilt", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_view_test_was_invalidated(DF_VIEW_INVALID_SIDEBAR), "its rows are not rebuilt",
+	                  __FILE__, __LINE__);
 
 	df_view_test_clear_invalidated();
 	df_index_state_update_search_index(&fixture_scratch->index);
@@ -4702,11 +4840,12 @@ static void should_count_searches_with_a_search_counter(dd_test* t)
 	// One counter answers its searches through one evaluator, which keeps what they share - a term's
 	// documents, the documents through a presence requirement - so a search must count what a scan counts
 	// whatever was asked before it. The second pass answers from what the first kept.
-	const char* const q2[] = {
-		"@duplicates", "@photo", "@video", "test", "**test**", "-test", "dog", "dog cat", "-dog",
-		"dog or cat", "Tag:dog", "#dog", "rating:5", "-rating:5", "label:select", "rating:5 label:select",
-		"2012", "-2012", "dec-25", "Created:2012-09-14", "with:tag", "without:tag", "@photo dog"
-	};
+	const char* const q2[] = {"@duplicates", "@photo",      "@video",       "test",
+	                          "**test**",    "-test",       "dog",          "dog cat",
+	                          "-dog",        "dog or cat",  "Tag:dog",      "#dog",
+	                          "rating:5",    "-rating:5",   "label:select", "rating:5 label:select",
+	                          "2012",        "-2012",       "dec-25",       "Created:2012-09-14",
+	                          "with:tag",    "without:tag", "@photo dog"};
 	for (int32_t pass = 0; pass < 2; ++pass)
 	{
 		for (size_t i = 0; i < sizeof q2 / sizeof q2[0]; ++i)
@@ -4730,8 +4869,8 @@ static void should_count_searches_with_a_search_counter(dd_test* t)
 	df_index_state_query_items(index, &fixture_scratch->photo_search, collect_photo_paths_cb, &photos, &df_test_cancel,
 	                           df_test_cancel_gen, DF_SEARCH_EXECUTION_AUTOMATIC);
 
-	df_search_kept_items kept = df_search_counter_make_kept_items(
-		&counter, (dd_view_string){(const dd_string*)photos.p, photos.count});
+	df_search_kept_items kept = df_search_counter_make_kept_items(&counter, (dd_view_string){(const dd_string*)photos.p,
+	                                                                                         photos.count});
 
 	const char* const q3[] = {"key1", "dog", "@video", "-dog", "@photo"};
 	for (size_t i = 0; i < sizeof q3 / sizeof q3[0]; ++i)
@@ -4799,11 +4938,11 @@ static void should_materialize_detached_query_item(dd_test* t)
 
 	df_index_file file;
 	memset(&file, 0, sizeof file);
-	file.name = df_intern(df_cs("detached.jpg"));
-	file.ft = df_files_file_type_from_name(file.name);
+	file.name = df_interned_of(df_cs("detached.jpg"));
+	file.ft = df_files_file_type_from_name(df_interned_text(file.name));
 	file.size = 1234;
 	file.has_metadata = true;
-	file.metadata.title = df_intern(df_cs("Detached snapshot"));
+	file.metadata.title = df_interned_of(df_cs("Detached snapshot"));
 	file.metadata.width = 4032;
 	file.metadata.height = 3024;
 
@@ -4867,7 +5006,7 @@ static void should_give_materialized_items_new_record_defaults(dd_test* t)
 	memset(qi, 0, sizeof *qi);
 	qi->kind = DF_QUERY_ITEM_FILE;
 	qi->path = df_intern(df_cs("c:\\untyped.jpg"));
-	qi->file.name = df_intern(df_cs("untyped.jpg"));
+	qi->file.name = df_interned_of(df_cs("untyped.jpg"));
 	qi->file.size = 10;
 	qi->file.duplicates.count = 3;
 
@@ -4908,15 +5047,14 @@ static void should_give_materialized_items_new_record_defaults(dd_test* t)
 			file_item = it;
 		}
 	}
-	df_expect_bool_eq(t, true, file_item != NULL && folder_item != NULL, "a file and a folder materialized",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, file_item != NULL && folder_item != NULL, "a file and a folder materialized", __FILE__,
+	                  __LINE__);
 	if (file_item != NULL && folder_item != NULL)
 	{
 		df_expect_bool_eq(t, true, (file_item->thumbnail_state & DF_THUMBNAIL_DB_QUERY_PENDING) != 0,
 		                  "a new file record asks the database for its thumbnail first", __FILE__, __LINE__);
 		df_expect_i32_eq(t, (int32_t)DF_ITEM_PRESENCE_UNKNOWN, (int32_t)file_item->presence,
-		                 "a new file record's presence is unknown until the presence pass answers", __FILE__,
-		                 __LINE__);
+		                 "a new file record's presence is unknown until the presence pass answers", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, file_item->ft != NULL, "a file the index has not typed is typed by its name",
 		                  __FILE__, __LINE__);
 		df_expect_u64_eq(t, 3u, file_item->duplicates.count, "a new file record takes its duplicates from the index",
@@ -4944,7 +5082,7 @@ static void should_batch_thumbnail_publication(dd_test* t)
 	df_index_folder* f1 = df_index_folder_make(1, 0);
 	f1->path = df_intern(df_cs("c:\\"));
 	f1->name = df_intern(df_cs("c:"));
-	df_index_folder_files_to_fill(f1)[0].name = df_intern(df_cs("first.jpg"));
+	df_index_folder_files_to_fill(f1)[0].name = df_interned_of(df_cs("first.jpg"));
 	df_index_folder_files_to_fill(f1)[0].ft = df_files_file_type_from_name(df_cs("first.jpg"));
 	df_item first;
 	df_item_init_file(&first, f1, &f1->files[0]);
@@ -4952,7 +5090,7 @@ static void should_batch_thumbnail_publication(dd_test* t)
 	df_index_folder* f2 = df_index_folder_make(1, 0);
 	f2->path = df_intern(df_cs("c:\\"));
 	f2->name = df_intern(df_cs("c:"));
-	df_index_folder_files_to_fill(f2)[0].name = df_intern(df_cs("second.jpg"));
+	df_index_folder_files_to_fill(f2)[0].name = df_interned_of(df_cs("second.jpg"));
 	df_index_folder_files_to_fill(f2)[0].ft = df_files_file_type_from_name(df_cs("second.jpg"));
 	df_item second;
 	df_item_init_file(&second, f2, &f2->files[0]);
@@ -5097,7 +5235,7 @@ static void should_discard_stale_thumbnail_publications(dd_test* t)
 	df_index_folder* f = df_index_folder_make(1, 0);
 	f->path = df_intern(df_cs("c:\\"));
 	f->name = df_intern(df_cs("c:"));
-	df_index_folder_files_to_fill(f)[0].name = df_intern(df_cs("stale-thumb.jpg"));
+	df_index_folder_files_to_fill(f)[0].name = df_interned_of(df_cs("stale-thumb.jpg"));
 	df_index_folder_files_to_fill(f)[0].ft = df_files_file_type_from_name(df_cs("stale-thumb.jpg"));
 	df_item item;
 	df_item_init_file(&item, f, &f->files[0]);
@@ -5112,8 +5250,8 @@ static void should_discard_stale_thumbnail_publications(dd_test* t)
 	df_index_state_publish_thumbnail_failure(&fixture_scratch->index, item.key, ipath, old_gen);
 	(void)df_async_drain(1024);
 
-	df_expect_bool_eq(t, false, (item.flags & DF_ITEM_HAS_THUMBNAIL) != 0, "obsolete local thumbnail result is rejected",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, (item.flags & DF_ITEM_HAS_THUMBNAIL) != 0,
+	                  "obsolete local thumbnail result is rejected", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, (item.thumbnail_state & DF_THUMBNAIL_LOAD_FAILED) != 0,
 	                  "obsolete local failure is rejected", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, (item.thumbnail_state & DF_THUMBNAIL_LOADING) != 0,
@@ -5147,6 +5285,15 @@ static void should_discard_stale_thumbnail_publications(dd_test* t)
 	df_expect_date_eq(t, test_make_date(2026, 8, 3, 0, 0, 0), item.thumbnail_timestamp,
 	                  "obsolete database thumbnail does not overwrite newer pixels", __FILE__, __LINE__);
 
+	df_items_set_live_for_test(&live_p, 1);
+	const uint64_t failed_gen = df_item_begin_thumbnail_load(&item);
+	df_view_test_clear_invalidated();
+	df_index_state_publish_thumbnail_failure(&fixture_scratch->index, item.key, ipath, failed_gen);
+	(void)df_async_drain(1024);
+	df_items_set_live_for_test(NULL, 0);
+	df_expect_bool_eq(t, true, df_view_test_was_invalidated(DF_VIEW_INVALID_VIEW_REDRAW),
+	                  "a failed thumbnail redraws its tile", __FILE__, __LINE__);
+
 	df_array_free(&results);
 	df_item_clear_thumb_cache_for_tests();
 	df_index_folder_release(f);
@@ -5162,7 +5309,7 @@ static void should_build_thumbnail_requests_with_currency(dd_test* t)
 	df_index_folder* f = df_index_folder_make(1, 0);
 	f->path = df_intern(df_cs("c:\\folder"));
 	f->name = df_intern(df_cs("folder"));
-	df_index_folder_files_to_fill(f)[0].name = df_intern(df_cs("request.jpg"));
+	df_index_folder_files_to_fill(f)[0].name = df_interned_of(df_cs("request.jpg"));
 	df_index_folder_files_to_fill(f)[0].ft = df_files_file_type_from_name(df_cs("request.jpg"));
 	df_item file;
 	df_item_init_file(&file, f, &f->files[0]);
@@ -5181,7 +5328,7 @@ static void should_build_thumbnail_requests_with_currency(dd_test* t)
 	const uint64_t folder_gen = df_item_begin_db_thumbnail_query(&folder);
 	const df_thumbnail_request folder_req = df_database_make_thumbnail_request(&folder, folder_gen);
 	df_expect_u64_eq(t, folder_gen, folder_req.generation, "folder db thumbnail request keeps currency", __FILE__,
-	                  __LINE__);
+	                 __LINE__);
 	df_expect_bool_eq(t, true, folder_req.is_folder, "folder db thumbnail request keeps the file/folder kind", __FILE__,
 	                  __LINE__);
 
@@ -5222,7 +5369,7 @@ static void should_release_thumbnail_loading_after_non_owner_install(dd_test* t)
 	df_index_folder* f = df_index_folder_make(1, 0);
 	f->path = df_intern(df_cs("c:\\"));
 	f->name = df_intern(df_cs("c:"));
-	df_index_folder_files_to_fill(f)[0].name = df_intern(df_cs("loading-owner.jpg"));
+	df_index_folder_files_to_fill(f)[0].name = df_interned_of(df_cs("loading-owner.jpg"));
 	df_index_folder_files_to_fill(f)[0].ft = df_files_file_type_from_name(df_cs("loading-owner.jpg"));
 	df_item item;
 	df_item_init_file(&item, f, &f->files[0]);
@@ -5255,15 +5402,14 @@ static void should_keep_folder_presence_summary_add_only(dd_test* t)
 {
 	df_index_folder* folder = df_index_folder_make(1, 0);
 	df_index_file* file = df_index_folder_files_to_fill(folder);
-	file->name = df_intern(df_cs("presence.jpg"));
-	file->ft = df_files_file_type_from_name(file->name);
+	file->name = df_interned_of(df_cs("presence.jpg"));
+	file->ft = df_files_file_type_from_name(df_interned_text(file->name));
 	df_search_presence_mask previous = DF_PRESENCE_TAG;
 	folder->search_presence_summary = previous;
 	df_index_folder_recompute_presence_summary(folder);
 	folder->search_presence_summary |= previous;
 
-	df_expect_bool_eq(t, true,
-	                  (folder->search_presence_summary & previous) == previous,
+	df_expect_bool_eq(t, true, (folder->search_presence_summary & previous) == previous,
 	                  "folder search-presence summary keeps previously added bits", __FILE__, __LINE__);
 	df_index_folder_release(folder);
 }
@@ -5274,7 +5420,7 @@ static void should_skip_unneeded_thumbnail_staging(dd_test* t)
 	df_index_folder* f = df_index_folder_make(1, 0);
 	f->path = df_intern(df_cs("c:\\"));
 	f->name = df_intern(df_cs("c:"));
-	df_index_folder_files_to_fill(f)[0].name = df_intern(df_cs("staging.jpg"));
+	df_index_folder_files_to_fill(f)[0].name = df_interned_of(df_cs("staging.jpg"));
 	df_index_folder_files_to_fill(f)[0].ft = df_files_file_type_from_name(df_cs("staging.jpg"));
 	df_item item;
 	df_item_init_file(&item, f, &f->files[0]);
@@ -5336,15 +5482,14 @@ static void should_store_only_values_a_file_holds(dd_test* t)
 {
 	df_item_metadata md;
 	memset(&md, 0, sizeof md);
-	md.title = df_intern(df_cs("From the name"));
-	md.show = df_intern(df_cs("Show"));
+	md.title = df_interned_of(df_cs("From the name"));
+	df_test_set_detail(&md, show, df_interned_of(df_cs("Show")));
 	md.year = 2021;
-	md.season = 2;
-	md.episode = (df_xy16){5, 0};
+	df_test_set_detail(&md, season, 2);
+	df_test_set_detail(&md, episode, (df_xy16){5, 0});
 	md.from_name = DF_FROM_NAME_TITLE | DF_FROM_NAME_YEAR | DF_FROM_NAME_EPISODE;
-	md.track = (df_xy16){3, 0};
-	df_date_pack_add(&md.dates, DF_DATE_SOURCE_FILE_NAME, test_make_date(2021, 1, 1, 0, 0, 0),
-	                 DF_DATE_PACK_NO_OFFSET);
+	df_test_set_detail(&md, track, (df_xy16){3, 0});
+	df_date_pack_add(&md.dates, DF_DATE_SOURCE_FILE_NAME, test_make_date(2021, 1, 1, 0, 0, 0), DF_DATE_PACK_NO_OFFSET);
 	df_date_pack_add_utc(&md.dates, DF_DATE_SOURCE_CONTAINER_CREATED, test_make_date(2023, 4, 5, 6, 0, 0));
 
 	df_metadata_packer packer;
@@ -5357,13 +5502,17 @@ static void should_store_only_values_a_file_holds(dd_test* t)
 	df_metadata_unpacker_unpack(&unpacker, &unpacked);
 	df_metadata_packer_free(&packer);
 
-	df_expect_bool_eq(t, true, unpacked.title.len == 0, "a title read from the name is not stored", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_interned_text(unpacked.title).len == 0, "a title read from the name is not stored",
+	                  __FILE__, __LINE__);
 	df_expect_i32_eq(t, 0, (int32_t)unpacked.year, "nor a year", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, unpacked.episode.x == 0 && unpacked.episode.y == 0, "nor an episode", __FILE__,
-	                  __LINE__);
-	df_expect_text_ieq(t, df_cs("Show"), unpacked.show, "the file's own show is stored", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 2, (int32_t)unpacked.season, "and its season", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 3, (int32_t)unpacked.track.x, "a track with no total is stored", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_item_details_of(&unpacked)->episode.x == 0 && df_item_details_of(&unpacked)->episode.y == 0,
+	                  "nor an episode", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Show"), df_interned_text(df_item_details_of(&unpacked)->show),
+	                   "the file's own show is stored", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 2, (int32_t)df_item_details_of(&unpacked)->season, "and its season", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 3, (int32_t)df_item_details_of(&unpacked)->track.x, "a track with no total is stored", __FILE__,
+	                 __LINE__);
 	df_expect_bool_eq(t, false, df_date_pack_has_source(&unpacked.dates, DF_DATE_SOURCE_FILE_NAME),
 	                  "a date read from the name is not", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_date_pack_has_source(&unpacked.dates, DF_DATE_SOURCE_CONTAINER_CREATED),
@@ -5372,8 +5521,8 @@ static void should_store_only_values_a_file_holds(dd_test* t)
 	// A season past 255 takes two bytes; one that fits keeps the single byte every older build reads.
 	df_item_metadata wide;
 	memset(&wide, 0, sizeof wide);
-	wide.season = 2023;
-	wide.episode = (df_xy16){1001, 0};
+	df_test_set_detail(&wide, season, 2023);
+	df_test_set_detail(&wide, episode, (df_xy16){1001, 0});
 	df_metadata_packer wide_packer;
 	(void)df_metadata_packer_init(&wide_packer);
 	(void)df_metadata_packer_pack(&wide_packer, &wide);
@@ -5383,8 +5532,10 @@ static void should_store_only_values_a_file_holds(dd_test* t)
 	df_metadata_unpacker_init(&wide_reader, df_metadata_packer_cdata(&wide_packer));
 	df_metadata_unpacker_unpack(&wide_reader, &wide_unpacked);
 	df_metadata_packer_free(&wide_packer);
-	df_expect_i32_eq(t, 2023, (int32_t)wide_unpacked.season, "a wide season round trips", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 1001, (int32_t)wide_unpacked.episode.x, "an episode past 255 round trips", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 2023, (int32_t)df_item_details_of(&wide_unpacked)->season, "a wide season round trips",
+	                 __FILE__, __LINE__);
+	df_expect_i32_eq(t, 1001, (int32_t)df_item_details_of(&wide_unpacked)->episode.x, "an episode past 255 round trips",
+	                 __FILE__, __LINE__);
 
 	df_metadata_packer one_byte;
 	(void)df_metadata_packer_init(&one_byte);
@@ -5395,8 +5546,8 @@ static void should_store_only_values_a_file_holds(dd_test* t)
 	df_metadata_unpacker_init(&one_byte_reader, df_metadata_packer_cdata(&one_byte));
 	df_metadata_unpacker_unpack(&one_byte_reader, &from_one_byte);
 	df_metadata_packer_free(&one_byte);
-	df_expect_i32_eq(t, 7, (int32_t)from_one_byte.season, "a season stored in one byte still reads", __FILE__,
-	                 __LINE__);
+	df_expect_i32_eq(t, 7, (int32_t)df_item_details_of(&from_one_byte)->season,
+	                 "a season stored in one byte still reads", __FILE__, __LINE__);
 }
 
 // A row's name is read as it loads, so a junk container title gives way to the name and a release is a film; and
@@ -5429,8 +5580,8 @@ static void should_derive_names_as_rows_load(dd_test* t)
 	memset(&film, 0, sizeof film);
 	film.path = df_intern(name);
 	film.has_metadata = true;
-	film.metadata.file_name = film.path;
-	film.metadata.title = df_intern(df_cs("GalaxyRG - Dont.Look.Up.2021.1080p.NF.WEBRip.x264-GalaxyRG"));
+	film.metadata.file_name = df_interned_of(film.path);
+	film.metadata.title = df_interned_of(df_cs("GalaxyRG - Dont.Look.Up.2021.1080p.NF.WEBRip.x264-GalaxyRG"));
 	df_date_pack_add_utc(&film.metadata.dates, DF_DATE_SOURCE_FILE_CREATED, test_make_date(2023, 5, 1, 10, 0, 0));
 	film.metadata_scanned = sys_utc_now();
 	df_index_state_merge_folder(&fixture_scratch->index, root, (df_db_item_view){&film, 1});
@@ -5440,7 +5591,7 @@ static void should_derive_names_as_rows_load(dd_test* t)
 	df_index_file loaded;
 	(void)df_index_state_find_item(&fixture_scratch->index, path, &loaded);
 	df_expect_bool_eq(t, true, loaded.has_metadata, "the row loaded", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Dont Look Up"), loaded.metadata.title,
+	df_expect_text_ieq(t, df_cs("Dont Look Up"), df_interned_text(loaded.metadata.title),
 	                   "a release name in the container title gives way to the name", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, loaded.metadata.kind == DF_MEDIA_KIND_FILM, "a release name is a film", __FILE__,
 	                  __LINE__);
@@ -5462,8 +5613,8 @@ static void should_derive_names_as_rows_load(dd_test* t)
 	                  __FILE__, __LINE__);
 	df_expect_i32_eq(t, 2023, txt_date_to_day((txt_date){(uint64_t)df_item_metadata_created(&personal.metadata)}).year,
 	                 "so it files under its own date again", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Dont Look Up"), personal.metadata.title, "and keeps the title its name gives",
-	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Dont Look Up"), df_interned_text(personal.metadata.title),
+	                   "and keeps the title its name gives", __FILE__, __LINE__);
 
 	// A pass another index update cuts short is made again by the next, not lost.
 	df_expect_bool_eq(t, true,
@@ -5511,8 +5662,9 @@ static void should_pair_subtitles_named_by_language(dd_test* t)
 	                                                 dd_slice_of(fixture_scratch->root_buf,
 	                                                             sizeof fixture_scratch->root_buf));
 	const char* const files[] = {
-		"Movie.mkv",      "Movie.en.srt",          "Movie.English.forced.srt", "Movie.ass",         "Other.srt",
-		"Alien.mkv",      "Alien.Resurrection.srt", "Johnny.mkv",               "Johnny.English.mkv", "Johnny.English.srt",
+		"Movie.mkv",          "Movie.en.srt",       "Movie.English.forced.srt", "Movie.ass",
+		"Other.srt",          "Alien.mkv",          "Alien.Resurrection.srt",   "Johnny.mkv",
+		"Johnny.English.mkv", "Johnny.English.srt",
 	};
 	for (size_t i = 0; i < sizeof files / sizeof files[0]; ++i)
 	{
@@ -5535,15 +5687,15 @@ static void should_pair_subtitles_named_by_language(dd_test* t)
 	                                            dd_slice_of(fixture_scratch->p_buf, sizeof fixture_scratch->p_buf)),
 	                               &movie);
 	df_expect_bool_eq(t, true, movie.has_metadata, "the video records its sidecars", __FILE__, __LINE__);
-	const dd_string sidecars = movie.metadata.sidecars;
+	const dd_string sidecars = df_interned_text(movie.metadata.sidecars);
 	df_expect_bool_eq(t, true, test_ifind(sidecars, df_cs("Movie.en.srt")),
 	                  "a subtitle named by language is the video's", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, test_ifind(sidecars, df_cs("Movie.English.forced.srt")), "so is a forced one",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, test_ifind(sidecars, df_cs("Movie.English.forced.srt")), "so is a forced one", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, true, test_ifind(sidecars, df_cs("Movie.ass")), "an ASS subtitle is a sidecar", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, false, test_ifind(sidecars, df_cs("Other.srt")), "another video's subtitle is not",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, test_ifind(sidecars, df_cs("Other.srt")), "another video's subtitle is not", __FILE__,
+	                  __LINE__);
 
 	df_index_file movie_en;
 	(void)df_index_state_find_item(&fixture_scratch->index,
@@ -5562,7 +5714,9 @@ static void should_pair_subtitles_named_by_language(dd_test* t)
 	                               test_combine(root, df_cs("Alien.mkv"),
 	                                            dd_slice_of(fixture_scratch->p_buf, sizeof fixture_scratch->p_buf)),
 	                               &alien);
-	df_expect_bool_eq(t, false, alien.has_metadata && test_ifind(alien.metadata.sidecars, df_cs("Alien.Resurrection.srt")),
+	df_expect_bool_eq(t, false,
+	                  alien.has_metadata &&
+	                      test_ifind(df_interned_text(alien.metadata.sidecars), df_cs("Alien.Resurrection.srt")),
 	                  "a word of another film's title is no language", __FILE__, __LINE__);
 
 	df_index_file johnny;
@@ -5576,10 +5730,12 @@ static void should_pair_subtitles_named_by_language(dd_test* t)
 	                                            dd_slice_of(fixture_scratch->p_buf, sizeof fixture_scratch->p_buf)),
 	                               &johnny_en);
 	df_expect_bool_eq(t, false,
-	                  johnny.has_metadata && test_ifind(johnny.metadata.sidecars, df_cs("Johnny.English.srt")),
+	                  johnny.has_metadata &&
+	                      test_ifind(df_interned_text(johnny.metadata.sidecars), df_cs("Johnny.English.srt")),
 	                  "a subtitle named for a video is not another's in a language", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  johnny_en.has_metadata && test_ifind(johnny_en.metadata.sidecars, df_cs("Johnny.English.srt")),
+	                  johnny_en.has_metadata &&
+	                      test_ifind(df_interned_text(johnny_en.metadata.sidecars), df_cs("Johnny.English.srt")),
 	                  "it is that video's", __FILE__, __LINE__);
 
 	df_index_roots_free(&roots);
@@ -5625,11 +5781,10 @@ static void should_not_rescan_unchanged_sidecars_after_reload(dd_test* t)
 
 	const dd_string xmp_path = test_replace_ext(file_path, df_cs(".xmp"),
 	                                            dd_slice_of(fixture_scratch->xmp_buf, sizeof fixture_scratch->xmp_buf));
-	test_write_text_file(
-		xmp_path,
-		df_cs("<?xpacket begin=\"\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF "
-	          "xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description/></rdf:RDF>"
-	          "</x:xmpmeta><?xpacket end=\"w\"?>"));
+	test_write_text_file(xmp_path,
+	                     df_cs("<?xpacket begin=\"\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF "
+	                           "xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description/></rdf:RDF>"
+	                           "</x:xmpmeta><?xpacket end=\"w\"?>"));
 
 	const dd_string db_stem = sys_path_file_name(db_path);
 	const dd_string db_ext = sys_path_extension(db_stem);
@@ -5667,8 +5822,8 @@ static void should_not_rescan_unchanged_sidecars_after_reload(dd_test* t)
 
 	const uint64_t scans_before = df_file_perf()->scans;
 	df_index_state_scan_uncached(&fixture_scratch->reloaded, &df_test_cancel, df_test_cancel_gen);
-	df_expect_u64_eq(t, scans_before, df_file_perf()->scans,
-	                 "unchanged sidecars do not rescan after db reload", __FILE__, __LINE__);
+	df_expect_u64_eq(t, scans_before, df_file_perf()->scans, "unchanged sidecars do not rescan after db reload",
+	                 __FILE__, __LINE__);
 
 	df_index_roots_free(&roots);
 	df_database_destroy(&db);
@@ -5749,7 +5904,7 @@ static void should_index_offline_placeholder(dd_test* t)
 	(void)df_index_state_find_item(&fixture_scratch->index, file_path, &offline_f);
 	const bool offline_tag_mask = (offline_f.search_presence & DF_PRESENCE_TAG) != 0;
 	(void)df_text_copy(dd_slice_of((uint8_t*)fixture_scratch->offline_tags, sizeof fixture_scratch->offline_tags),
-	                   offline_md != NULL ? offline_md->tags : df_string_empty());
+	                   offline_md != NULL ? df_interned_text(offline_md->tags) : df_string_empty());
 	const bool offline_has_gps = offline_md != NULL && df_gps_is_valid(offline_md->coordinate);
 	const bool offline_gps_ok = offline_has_gps && fabs(offline_md->coordinate.latitude - 50.08806) < 0.01 &&
 	                            fabs(offline_md->coordinate.longitude - 14.42083) < 0.01;
@@ -5785,7 +5940,7 @@ static void should_index_offline_placeholder(dd_test* t)
 	const bool online_thumb_valid = (online_item.flags & DF_ITEM_HAS_THUMBNAIL) != 0;
 	const df_item_metadata* online_md = df_item_metadata_of(&online_item);
 	(void)df_text_copy(dd_slice_of((uint8_t*)fixture_scratch->online_tags, sizeof fixture_scratch->online_tags),
-	                   online_md != NULL ? online_md->tags : df_string_empty());
+	                   online_md != NULL ? df_interned_text(online_md->tags) : df_string_empty());
 	test_free_item(&online_item);
 
 	df_expect_i32_eq(t, (int32_t)DF_ITEM_ONLINE_STATUS_OFFLINE, (int32_t)offline_status,
@@ -6105,7 +6260,7 @@ static void should_refresh_same_item_metadata_after_hydration(dd_test* t)
 	df_item item = test_load_item(&fixture_scratch->index, file_path, true);
 	const df_item_metadata* offline_md = df_item_metadata_of(&item);
 	(void)df_text_copy(dd_slice_of((uint8_t*)fixture_scratch->offline_camera, sizeof fixture_scratch->offline_camera),
-	                   offline_md != NULL ? offline_md->camera_model : df_string_empty());
+	                   offline_md != NULL ? df_interned_text(offline_md->camera_model) : df_string_empty());
 
 	df_test_set_offline_predicate(NULL, NULL);
 
@@ -6120,9 +6275,9 @@ static void should_refresh_same_item_metadata_after_hydration(dd_test* t)
 	const df_item* rescanned = df_item_set_at(&to_rescan, 0);
 	const df_item_metadata* online_md = df_item_metadata_of(rescanned);
 	(void)df_text_copy(dd_slice_of((uint8_t*)fixture_scratch->online_tags, sizeof fixture_scratch->online_tags),
-	                   online_md != NULL ? online_md->tags : df_string_empty());
+	                   online_md != NULL ? df_interned_text(online_md->tags) : df_string_empty());
 	(void)df_text_copy(dd_slice_of((uint8_t*)fixture_scratch->online_camera, sizeof fixture_scratch->online_camera),
-	                   online_md != NULL ? online_md->camera_model : df_string_empty());
+	                   online_md != NULL ? df_interned_text(online_md->camera_model) : df_string_empty());
 
 	df_expect_bool_eq(t, true, fixture_scratch->offline_camera[0] == '\0',
 	                  "offline shell scan provides no camera model before hydration", __FILE__, __LINE__);
@@ -6202,7 +6357,7 @@ static void should_trigger_rescan_only_after_full_metadata_load(dd_test* t)
 	(void)df_index_state_find_item(&fixture_scratch->index, file_path, &f_before);
 	const df_item_online_status status_before = df_index_file_calc_online_status(&f_before);
 	(void)df_text_copy(dd_slice_of((uint8_t*)fixture_scratch->camera_before, sizeof fixture_scratch->camera_before),
-	                   f_before.has_metadata ? f_before.metadata.camera_model : df_string_empty());
+	                   f_before.has_metadata ? df_interned_text(f_before.metadata.camera_model) : df_string_empty());
 
 	// Phase 2b: the full-file metadata scan has completed.
 	d->full_metadata_loaded = true;
@@ -6211,9 +6366,9 @@ static void should_trigger_rescan_only_after_full_metadata_load(dd_test* t)
 	(void)df_index_state_find_item(&fixture_scratch->index, file_path, &f_after);
 	const df_item_online_status status_after = df_index_file_calc_online_status(&f_after);
 	(void)df_text_copy(dd_slice_of((uint8_t*)fixture_scratch->tags_after, sizeof fixture_scratch->tags_after),
-	                   f_after.has_metadata ? f_after.metadata.tags : df_string_empty());
+	                   f_after.has_metadata ? df_interned_text(f_after.metadata.tags) : df_string_empty());
 	(void)df_text_copy(dd_slice_of((uint8_t*)fixture_scratch->camera_after, sizeof fixture_scratch->camera_after),
-	                   f_after.has_metadata ? f_after.metadata.camera_model : df_string_empty());
+	                   f_after.has_metadata ? df_interned_text(f_after.metadata.camera_model) : df_string_empty());
 
 	// Phase 3: one-shot.
 	df_view_state_rescan_hydrated_display_item(s);
@@ -6462,8 +6617,8 @@ static void should_retry_after_failed_load(dd_test* t)
 
 	df_expect_bool_eq(t, false, failed->photo_loaded, "failed load does not leave the image claimed as loaded",
 	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, failed->load_retry_pending,
-	                  "failed load arms the retry that arriving on the item uses", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, failed->load_retry_pending, "failed load arms the retry that arriving on the item uses",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, failed->is_placeholder, "failed load still shows the thumbnail standing in", __FILE__,
 	                  __LINE__);
 
@@ -6474,15 +6629,15 @@ static void should_retry_after_failed_load(dd_test* t)
 	                  __LINE__);
 	df_expect_bool_eq(t, false, failed->is_placeholder, "recovered load replaces the thumbnail with the image",
 	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_file_load_result_is_empty(&failed->loaded),
-	                  "recovered load holds the decoded image", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_file_load_result_is_empty(&failed->loaded), "recovered load holds the decoded image",
+	                  __FILE__, __LINE__);
 	df_texture_state_release(failed);
 
 	df_texture_state* loaded = df_texture_state_create(&good_item);
 	df_texture_state_load_image(loaded, &good_item);
 
-	df_expect_bool_eq(t, true, loaded->photo_loaded,
-	                  "successful load claims the image so arriving does not reload", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, loaded->photo_loaded, "successful load claims the image so arriving does not reload",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, loaded->is_placeholder, "successful load replaces the thumbnail with the image",
 	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_file_load_result_is_empty(&loaded->loaded),
@@ -6539,8 +6694,7 @@ static void should_load_a_photo_again_after_its_work_was_refused(dd_test* t)
 	const int32_t tries_while_refused = ts->load_retry_count;
 	df_texture_state_refresh(ts, &item);
 
-	df_expect_bool_eq(t, false, claimed_while_refused, "a refused read leaves the photo unclaimed", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, false, claimed_while_refused, "a refused read leaves the photo unclaimed", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, retry_while_refused, "and arms the retry", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 0, tries_while_refused, "without spending one of the file's tries", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, ts->photo_loaded, "the next refresh loads the photo", __FILE__, __LINE__);
@@ -6559,8 +6713,7 @@ static void should_load_a_photo_again_after_its_work_was_refused(dd_test* t)
 
 	df_expect_bool_eq(t, true, invalid_while_refused, "a refused decode leaves the texture invalid", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, true, ts->staged_surface != NULL, "and the next frame's ask decodes it", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, ts->staged_surface != NULL, "and the next frame's ask decodes it", __FILE__, __LINE__);
 	df_texture_state_release(ts);
 
 	test_free_item(&item);
@@ -6598,8 +6751,8 @@ static df_index_folder* make_texture_test_folder(dd_test* t, dd_string path)
 	}
 	folder->path = df_intern(sys_path_folder(path));
 	df_index_file* file = df_index_folder_files_to_fill(folder);
-	file->name = df_intern(sys_path_file_name(path));
-	file->ft = df_files_file_type_from_name(file->name);
+	file->name = df_interned_of(sys_path_file_name(path));
+	file->ft = df_files_file_type_from_name(df_interned_text(file->name));
 	return folder;
 }
 
@@ -6938,8 +7091,8 @@ static void should_seed_placeholder_from_staged_thumbnail(dd_test* t)
 	df_texture_state_load_image(tex, &item);
 	df_expect_bool_eq(t, false, tex->is_placeholder, "load replaced the thumbnail with the image", __FILE__, __LINE__);
 	df_texture_state_seed_placeholder(tex, &item);
-	df_expect_bool_eq(t, false, tex->is_placeholder,
-	                  "seeding does not reinstate the thumbnail over a loaded image", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, tex->is_placeholder, "seeding does not reinstate the thumbnail over a loaded image",
+	                  __FILE__, __LINE__);
 
 	df_texture_state_release_decoded_surfaces(tex, NULL);
 	df_expect_bool_eq(t, false, df_texture_state_has_visual(tex),
@@ -7048,16 +7201,14 @@ static void should_trim_thumbnails_far_from_the_screen(dd_test* t)
 	const df_thumb_keep near_start = {&listing, 0, 1, {0, 0}};
 	df_expect_bool_eq(t, true, df_item_trim_thumbnails(&near_start, (size_t)1 << 30) > 0,
 	                  "surfaces far from the window are let go inside the budget", __FILE__, __LINE__);
-	df_expect_size_eq(t, blobs, df_item_thumbnail_bytes(), "every image stays inside the budget", __FILE__,
-	                  __LINE__);
+	df_expect_size_eq(t, blobs, df_item_thumbnail_bytes(), "every image stays inside the budget", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_item_thumbnail_surface_bytes() < surfaces, "the surfaces let go are uncounted",
 	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, trim_test_has_surface(&listing, 1),
 	                  "a surface within a window's length of the window stays", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, trim_test_has_surface(&listing, 3), "a surface further away goes", __FILE__,
+	df_expect_bool_eq(t, false, trim_test_has_surface(&listing, 3), "a surface further away goes", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, trim_test_has_thumbnail(&listing, 3), "and its image stays to stage it again", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, true, trim_test_has_thumbnail(&listing, 3), "and its image stays to stage it again",
-	                  __FILE__, __LINE__);
 
 	df_item* far = df_listing_at_order(&listing, 3);
 	const uint32_t w_before = far->width;
@@ -7069,8 +7220,8 @@ static void should_trim_thumbnails_far_from_the_screen(dd_test* t)
 	                  "the window keeps its images over budget", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, trim_test_has_thumbnail(&listing, 2) || trim_test_has_thumbnail(&listing, 3),
 	                  "images beyond the window go once the budget is full", __FILE__, __LINE__);
-	df_expect_size_eq(t, 2u, df_item_thumbnail_entry_count(), "the entries of released items are removed",
-	                  __FILE__, __LINE__);
+	df_expect_size_eq(t, 2u, df_item_thumbnail_entry_count(), "the entries of released items are removed", __FILE__,
+	                  __LINE__);
 	df_expect_size_eq(t, trim_test_held_bytes(&listing), df_item_thumbnail_bytes(),
 	                  "the count follows the entries the trim moved", __FILE__, __LINE__);
 	df_expect_u32_eq(t, w_before, far->width, "a release does not reflow the layout", __FILE__, __LINE__);
@@ -7083,8 +7234,7 @@ static void should_trim_thumbnails_far_from_the_screen(dd_test* t)
 	df_index_state_scan_listed_item(&fixture_scratch->index, far, true, true);
 	df_expect_bool_eq(t, true, trim_test_has_thumbnail(&listing, 3), "and, answered with nothing, reads its file",
 	                  __FILE__, __LINE__);
-	df_expect_size_eq(t, 3u, df_item_thumbnail_entry_count(), "the reloaded image is held again", __FILE__,
-	                  __LINE__);
+	df_expect_size_eq(t, 3u, df_item_thumbnail_entry_count(), "the reloaded image is held again", __FILE__, __LINE__);
 	df_expect_size_eq(t, trim_test_held_bytes(&listing), df_item_thumbnail_bytes(), "and counted again", __FILE__,
 	                  __LINE__);
 
@@ -7134,8 +7284,8 @@ static void should_keep_thumbnails_that_are_shown_selected_or_displayed(dd_test*
 	                                                                  sizeof fixture_scratch->orphan_buf));
 	test_copy_file(test_jpg, orphan_path);
 	df_item orphan = test_load_item(&fixture_scratch->index, orphan_path, true);
-	df_expect_bool_eq(t, true, (orphan.flags & DF_ITEM_HAS_THUMBNAIL) != 0, "the fixture loaded the orphan",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, (orphan.flags & DF_ITEM_HAS_THUMBNAIL) != 0, "the fixture loaded the orphan", __FILE__,
+	                  __LINE__);
 	test_free_item(&orphan);
 	df_expect_size_eq(t, 6u, df_item_thumbnail_entry_count(), "one entry per item loaded", __FILE__, __LINE__);
 
@@ -7161,8 +7311,8 @@ static void should_keep_thumbnails_that_are_shown_selected_or_displayed(dd_test*
 	                  "the count follows what is still held", __FILE__, __LINE__);
 
 	const size_t kept = df_item_thumbnail_bytes();
-	df_expect_bool_eq(t, false, df_item_thumbnails_need_trim(kept), "a store within its budget needs no trim",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_item_thumbnails_need_trim(kept), "a store within its budget needs no trim", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, false, df_item_thumbnails_need_trim(kept - 1),
 	                  "a store held over budget by what it must keep is not trimmed again until it grows", __FILE__,
 	                  __LINE__);
@@ -7291,7 +7441,7 @@ static void should_hold_thumbnail_scans_until_the_database_answers(dd_test* t)
 	df_index_folder* f = df_index_folder_make(1, 0);
 	f->path = df_intern(df_cs("c:\\"));
 	f->name = df_intern(df_cs("c:"));
-	df_index_folder_files_to_fill(f)[0].name = df_intern(df_cs("held.jpg"));
+	df_index_folder_files_to_fill(f)[0].name = df_interned_of(df_cs("held.jpg"));
 	df_index_folder_files_to_fill(f)[0].ft = df_files_file_type_from_name(df_cs("held.jpg"));
 	df_item item;
 	df_item_init_file(&item, f, &f->files[0]);
@@ -7303,7 +7453,7 @@ static void should_hold_thumbnail_scans_until_the_database_answers(dd_test* t)
 	df_index_folder* rf = df_index_folder_make(1, 0);
 	rf->path = df_intern(df_cs("c:\\"));
 	rf->name = df_intern(df_cs("c:"));
-	df_index_folder_files_to_fill(rf)[0].name = df_intern(df_cs("renamed.jpg"));
+	df_index_folder_files_to_fill(rf)[0].name = df_interned_of(df_cs("renamed.jpg"));
 	df_index_folder_files_to_fill(rf)[0].ft = df_files_file_type_from_name(df_cs("renamed.jpg"));
 	df_item renamed;
 	df_item_init_file(&renamed, rf, &rf->files[0]);
@@ -7382,8 +7532,8 @@ static void should_deliver_thumbnail_after_mailbox_refusal(dd_test* t)
 	df_index_folder* folder = df_index_folder_make(1, 0);
 	folder->path = df_intern(df_cs("c:\\"));
 	df_index_file* file = df_index_folder_files_to_fill(folder);
-	file->name = df_intern(df_cs("thumbnail.mp4"));
-	file->ft = df_files_file_type_from_name(file->name);
+	file->name = df_interned_of(df_cs("thumbnail.mp4"));
+	file->ft = df_files_file_type_from_name(df_interned_text(file->name));
 	df_item item;
 	df_item_init_file(&item, folder, file);
 	df_item* live[] = {&item};
@@ -7630,8 +7780,7 @@ static void should_retain_undisplayed_images_by_form(dd_test* t)
 	df_texture_state_load_image(surface_only, &heif_item);
 
 	df_expect_bool_eq(t, false, df_file_load_result_is_empty(&encoded->loaded), "jpeg loaded", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_file_load_result_is_empty(&surface_only->loaded), "heif loaded", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, false, df_file_load_result_is_empty(&surface_only->loaded), "heif loaded", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 0, (int32_t)df_texture_state_retained_decoded_bytes(encoded),
 	                 "a jpeg holds no decoded pixels before it is drawn", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_texture_state_retained_decoded_bytes(surface_only) > 0,
@@ -7641,15 +7790,15 @@ static void should_retain_undisplayed_images_by_form(dd_test* t)
 	df_texture_state_release_decoded_surfaces(encoded, NULL);
 	df_texture_state_release_decoded_surfaces(surface_only, NULL);
 
-	df_expect_i32_eq(t, 0, (int32_t)df_texture_state_retained_decoded_bytes(encoded),
-	                 "the jpeg keeps nothing decoded", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 0, (int32_t)df_texture_state_retained_decoded_bytes(encoded), "the jpeg keeps nothing decoded",
+	                 __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_texture_state_retained_decoded_bytes(surface_only) > 0,
 	                  "the heif keeps the surface it cannot cheaply rebuild", __FILE__, __LINE__);
 
 	df_expect_bool_eq(t, false, df_file_load_result_is_empty(&encoded->loaded), "release keeps the jpeg loaded",
 	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_file_load_result_is_empty(&surface_only->loaded),
-	                  "release keeps the heif loaded", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_file_load_result_is_empty(&surface_only->loaded), "release keeps the heif loaded",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, encoded->photo_loaded, "release does not re-arm a file load", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, surface_only->photo_loaded, "release does not re-arm a file load", __FILE__, __LINE__);
 
@@ -7697,7 +7846,7 @@ static void should_preserve_metadata_when_dehydrated(dd_test* t)
 	df_item item = test_load_item(&fixture_scratch->index, file_path, true);
 	const df_item_metadata* online_md = df_item_metadata_of(&item);
 	(void)df_text_copy(dd_slice_of((uint8_t*)fixture_scratch->online_tags, sizeof fixture_scratch->online_tags),
-	                   online_md != NULL ? online_md->tags : df_string_empty());
+	                   online_md != NULL ? df_interned_text(online_md->tags) : df_string_empty());
 	const uint8_t online_status = item.online_status;
 	const bool online_has_crc = item.crc32c != 0;
 
@@ -7715,12 +7864,12 @@ static void should_preserve_metadata_when_dehydrated(dd_test* t)
 	const df_item* dehydrated = df_item_set_at(&to_rescan, 0);
 	const df_item_metadata* offline_md = df_item_metadata_of(dehydrated);
 	(void)df_text_copy(dd_slice_of((uint8_t*)fixture_scratch->offline_tags, sizeof fixture_scratch->offline_tags),
-	                   offline_md != NULL ? offline_md->tags : df_string_empty());
+	                   offline_md != NULL ? df_interned_text(offline_md->tags) : df_string_empty());
 	const uint8_t offline_status = dehydrated->online_status;
 	const bool offline_has_crc = dehydrated->crc32c != 0;
 
-	df_expect_i32_eq(t, (int32_t)DF_ITEM_ONLINE_STATUS_DISK, (int32_t)online_status, "online after full scan",
-	                 __FILE__, __LINE__);
+	df_expect_i32_eq(t, (int32_t)DF_ITEM_ONLINE_STATUS_DISK, (int32_t)online_status, "online after full scan", __FILE__,
+	                 __LINE__);
 	df_expect_text_ieq(t, df_cs("key1 key2 key3"), df_cs(fixture_scratch->online_tags), "tags read while online",
 	                   __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, online_has_crc, "content hash computed while online", __FILE__, __LINE__);
@@ -7819,30 +7968,30 @@ static void should_fetch_shell_thumbnail_only_for_offline_visible(dd_test* t)
 	const bool wants_shell_after = df_item_should_load_shell_thumbnail(item_after, has_thumb_after);
 	const bool hidden_pending_after = (hidden_after->thumbnail_state & DF_THUMBNAIL_SHELL_PENDING) != 0;
 	const bool hidden_retry_after = (hidden_after->thumbnail_state & DF_THUMBNAIL_SHELL_RETRY_PENDING) != 0;
-	const bool hidden_still_eligible = df_item_should_load_shell_thumbnail(
-		hidden_after, (hidden_after->flags & DF_ITEM_HAS_THUMBNAIL) != 0);
+	const bool hidden_still_eligible = df_item_should_load_shell_thumbnail(hidden_after, (hidden_after->flags &
+	                                                                                      DF_ITEM_HAS_THUMBNAIL) != 0);
 	const bool hidden_has_thumb = (hidden_after->flags & DF_ITEM_HAS_THUMBNAIL) != 0;
 
 	df_test_set_offline_predicate(NULL, NULL);
 	df_item online_item = test_load_item(&fixture_scratch->index, file_path, true);
 	(void)df_item_begin_db_thumbnail_query(&online_item);
-	const bool online_wants_shell = df_item_should_load_shell_thumbnail(
-		&online_item, (online_item.flags & DF_ITEM_HAS_THUMBNAIL) != 0);
+	const bool online_wants_shell = df_item_should_load_shell_thumbnail(&online_item, (online_item.flags &
+	                                                                                   DF_ITEM_HAS_THUMBNAIL) != 0);
 
-	df_expect_bool_eq(t, false, offline_wants_normal, "offline item never uses the hydrating thumbnail scan",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, offline_wants_normal, "offline item never uses the hydrating thumbnail scan", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, true, offline_wants_shell, "offline visible item requests a shell thumbnail", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, false, pending_after, "shell-thumbnail pending flag cleared after the fetch attempt",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, pending_after, "shell-thumbnail pending flag cleared after the fetch attempt", __FILE__,
+	                  __LINE__);
 	df_expect_i32_eq(t, 1, (int32_t)has_thumb_after + (int32_t)failed_after + (int32_t)retry_after,
 	                 "one fetch either publishes, fails conclusively, or schedules a retry", __FILE__, __LINE__);
 	df_expect_bool_eq(t, retry_after, wants_shell_after,
 	                  "only a provider that is still pending leaves the fetched item eligible", __FILE__, __LINE__);
 	df_expect_i32_eq(t, retry_after ? 1 : 0, (int32_t)item_after->shell_retry_count,
 	                 "the first pending response spends one retry", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, hidden_pending_after,
-	                  "off-screen item pending flag cleared (abandoned, not stuck)", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, hidden_pending_after, "off-screen item pending flag cleared (abandoned, not stuck)",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, hidden_retry_after, "off-screen item does not schedule a provider retry", __FILE__,
 	                  __LINE__);
 	df_expect_bool_eq(t, true, hidden_still_eligible,
@@ -7904,8 +8053,8 @@ static void should_bound_shell_thumbnail_retries(dd_test* t)
 		df_item_set_shell_thumbnail_retry_pending(&item, false, true);
 	}
 
-	const bool eligible_after_abandons = df_item_should_load_shell_thumbnail(
-		&item, (item.flags & DF_ITEM_HAS_THUMBNAIL) != 0);
+	const bool eligible_after_abandons = df_item_should_load_shell_thumbnail(&item,
+	                                                                         (item.flags & DF_ITEM_HAS_THUMBNAIL) != 0);
 
 	int32_t armed = 0;
 	int32_t responses = 0;
@@ -8050,8 +8199,8 @@ static void should_rescan_collection_after_forgetting_cache(dd_test* t)
 	(void)df_index_state_find_item(&fixture_scratch->index, file_path, &forgotten);
 	df_expect_bool_eq(t, false, df_date_is_valid(forgotten.metadata_scanned), "reset clears the scan timestamp",
 	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, forgotten.has_metadata,
-	                  "reset keeps the metadata payload so index-only values survive", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, forgotten.has_metadata, "reset keeps the metadata payload so index-only values survive",
+	                  __FILE__, __LINE__);
 
 	df_index_state_scan_uncached(&fixture_scratch->index, &df_test_cancel, df_test_cancel_gen);
 
@@ -8161,8 +8310,8 @@ static void should_find_a_file_s_record_only_once_it_has_been_read(dd_test* t)
 	df_array_clear(&candidates);
 	df_index_state_visit_collection_pictures(&fixture_scratch->index, true, true, collect_face_candidate_fn,
 	                                         &candidates);
-	df_expect_bool_eq(t, true, candidates.count == 0,
-	                  "face search waits again when the metadata needs rereading", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, candidates.count == 0, "face search waits again when the metadata needs rereading",
+	                  __FILE__, __LINE__);
 
 	df_array_free(&candidates);
 	df_index_roots_free(&roots);
@@ -8184,10 +8333,10 @@ static void should_suggest_places_from_the_items_taken_nearest_in_time(dd_test* 
 
 	df_array located;
 	df_array_init(&located, sizeof(df_dated_location));
-	*(df_dated_location*)df_array_push(&located) = (df_dated_location){
-		test_make_date(2019, 7, 3, 10, 0, 0), df_gps_make(40.75, 14.48), pompei};
-	*(df_dated_location*)df_array_push(&located) = (df_dated_location){
-		test_make_date(2019, 7, 3, 12, 0, 0), df_gps_make(40.85, 14.26), naples};
+	*(df_dated_location*)df_array_push(&located) = (df_dated_location){test_make_date(2019, 7, 3, 10, 0, 0),
+	                                                                   df_gps_make(40.75, 14.48), pompei};
+	*(df_dated_location*)df_array_push(&located) = (df_dated_location){test_make_date(2019, 7, 3, 12, 0, 0),
+	                                                                   df_gps_make(40.85, 14.26), naples};
 
 	df_array unplaced;
 	df_array_init(&unplaced, sizeof(df_unplaced_item));
@@ -8331,6 +8480,7 @@ static const dd_test_case df_test_index_2_cases[] = {
 	{"Should scan forced index item when folder validation defers",
      should_scan_forced_item_when_folder_validation_defers},
 	{"Should bound index tag companion recommendations", should_bound_tag_companion_recommendations},
+	{"Should list each genre the index collection holds once", should_list_each_genre_the_collection_holds_once},
 	{"Should publish coherent indexing progress", should_publish_coherent_indexing_progress},
 	{"Should index offline OneDrive placeholder", should_index_offline_placeholder},
 	{"Should clear failed thumbnail on hydration", should_clear_failed_thumbnail_on_hydration},
@@ -8374,6 +8524,3 @@ static const dd_test_case df_test_index_2_cases[] = {
 
 const dd_test_suite df_test_index_2_suite = {"index_2", df_test_index_2_cases,
                                              sizeof df_test_index_2_cases / sizeof df_test_index_2_cases[0]};
-
-
-

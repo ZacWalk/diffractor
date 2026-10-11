@@ -97,9 +97,6 @@ msgstr "压缩文件"
 msgid "audio"
 msgstr "音频"
 
-msgid "Audio"
-msgstr "音频"
-
 msgid "AVIF - Small files, widely supported"
 msgstr "AVIF - 文件小，支持广泛"
 
@@ -115,20 +112,11 @@ msgstr "刻录"
 msgid "Analyze"
 msgstr "分析"
 
-msgid "&Analyze"
-msgstr "分析(&A)"
-
 msgid "&Cancel"
 msgstr "取消(&C)"
 
-msgid "Change..."
-msgstr "更改..."
-
 msgid "&Close"
 msgstr "关闭(&C)"
-
-msgid "&Convert"
-msgstr "转换(&C)"
 
 msgid "&Delete"
 msgstr "删除(&D)"
@@ -154,20 +142,11 @@ msgstr "发送(&S)"
 msgid "&Synchronize"
 msgstr "同步(&S)"
 
-msgid "&Tag"
-msgstr "标签(&T)"
-
-msgid "&Update"
-msgstr "更新(&U)"
-
 msgid "Donate"
 msgstr "捐赠"
 
 msgid "Diffractor is free. Donations help fund development."
 msgstr "Diffractor 免费提供。捐款有助于支持开发。"
-
-msgid "Donate online."
-msgstr "在线捐赠。"
 
 msgid "Changes"
 msgstr "更改"
@@ -177,9 +156,6 @@ msgstr "地图中央的十字准线标记将要写入的位置。拖动地图、
 
 msgid "The collection contains {} {} ({})."
 msgstr "该集合包含 {} {} ({})。"
-
-msgid "The collection contains:"
-msgstr "该集合包含："
 
 msgid "Items created {} {}"
 msgstr "创建的项目 {} {}"
@@ -484,9 +460,6 @@ msgstr "前进"
 msgid "Print"
 msgstr "打印"
 
-msgid "Rate"
-msgstr "评分"
-
 msgid "Remove rating"
 msgstr "删除评级"
 
@@ -688,9 +661,6 @@ msgstr "重复"
 msgid "Copy to clipboard"
 msgstr "复制到剪贴板"
 
-msgid "to"
-msgstr "到"
-
 msgid "Creator"
 msgstr "创作者"
 
@@ -712,9 +682,6 @@ msgstr "版权"
 msgid "URL"
 msgstr "网址"
 
-msgid "Count"
-msgstr "数量"
-
 msgid "Favorite Searches"
 msgstr "最喜欢的搜索"
 
@@ -733,6 +700,30 @@ msgstr "最喜欢的标签"
 msgid "Show labels"
 msgstr "显示颜色标签"
 
+msgid "Artists"
+msgstr "艺术家"
+
+msgid "Albums"
+msgstr "专辑"
+
+msgid "Genres"
+msgstr "流派"
+
+msgid "TV shows"
+msgstr "电视节目"
+
+msgid "Show artists"
+msgstr "显示艺术家"
+
+msgid "Show albums"
+msgstr "显示专辑"
+
+msgid "Show genres"
+msgstr "显示流派"
+
+msgid "Show TV shows"
+msgstr "显示电视节目"
+
 msgid "Show ratings"
 msgstr "显示评分"
 
@@ -744,9 +735,6 @@ msgstr "显示历史图表"
 
 msgid "Earliest year the history navigator offers. Empty works it out from your photos."
 msgstr "历史导航器提供的最早年份。留空则根据您的照片自动确定。"
-
-msgid "Shows the eight years ending here."
-msgstr "显示到此结束的八年。"
 
 msgid "Show favorite searches"
 msgstr "显示最喜欢的搜索"
@@ -774,9 +762,6 @@ msgstr "文件创建时间："
 
 msgid "File modified:"
 msgstr "文件修改时间："
-
-msgid "Metadata created:"
-msgstr "元数据创建时间："
 
 msgid "Dates"
 msgstr "日期"
@@ -829,20 +814,11 @@ msgstr "集合中匹配或可能的复制项目。"
 msgid "Editing"
 msgstr "编辑"
 
-msgid "Close without ejecting"
-msgstr "关闭而不弹出"
-
 msgid "Failed to eject {}."
 msgstr "弹出 {} 失败。"
 
 msgid "To avoid losing data, eject an external hard drive or USB drive before removing it."
 msgstr "为避免丢失数据，请先弹出外部硬盘驱动器或 USB 驱动器，然后再将其移除。"
-
-msgid "Eject {}"
-msgstr "弹出{}"
-
-msgid "Connecting to MAPI..."
-msgstr "正在连接到 MAPI..."
 
 msgid "Convert all photos to JPEG"
 msgstr "将所有照片转换为 JPEG"
@@ -867,9 +843,6 @@ msgstr "压缩电子邮件中的文件"
 
 msgid "Empty"
 msgstr "空"
-
-msgid "Ending {}"
-msgstr "正在结束 {}"
 
 msgid "Could not connect to scanner"
 msgstr "无法连接到扫描仪"
@@ -1654,9 +1627,6 @@ msgstr "未指定"
 msgid "{} has modifications"
 msgstr "{} 有修改"
 
-msgid "Separate each artist with a comma ',' or slash '/'"
-msgstr "用逗号“,”或斜线“/”分隔每个艺术家"
-
 msgid "Help and support"
 msgstr "帮助与支持"
 
@@ -1714,9 +1684,6 @@ msgstr "正在索引人脸"
 msgid "Diffractor is reading your collection so search, duplicates and totals stay complete. You can keep browsing while it works."
 msgstr "Diffractor 正在读取您的集合，以保持搜索、重复项和统计的完整。在此期间您可以继续浏览。"
 
-msgid "invalid"
-msgstr "无效的"
-
 msgid "IPTC"
 msgstr "IPTC"
 
@@ -1740,9 +1707,6 @@ msgstr "JPEG - 照片的最佳压缩"
 
 msgid "JPEG XL - Smallest files for photos"
 msgstr "JPEG XL - 照片文件最小"
-
-msgid "Keyboard"
-msgstr "键盘"
 
 msgid "press"
 msgstr "按"
@@ -1876,12 +1840,6 @@ msgstr "Tab"
 msgid "up"
 msgstr "向上"
 
-msgid "km from"
-msgstr "公里距"
-
-msgid "Learn more at Diffractor.com"
-msgstr "了解更多信息，请访问 Diffractor.com"
-
 msgid "Lights"
 msgstr "亮部"
 
@@ -1891,17 +1849,11 @@ msgstr "将输出限制为最大尺寸（以像素为单位）。"
 msgid "Lossless compression"
 msgstr "无损压缩"
 
-msgid "List of keyboard accelerators"
-msgstr "键盘加速器列表"
-
 msgid "Loading..."
 msgstr "加载中..."
 
 msgid "No location selected."
 msgstr "未选择位置。"
-
-msgid "Overwrite GPS coordinates when setting a location."
-msgstr "设置位置时覆盖 GPS 坐标。"
 
 msgid "Location"
 msgstr "地点"
@@ -2002,9 +1954,6 @@ msgstr "九月"
 msgid "Move source items."
 msgstr "移动源项目。"
 
-msgid "History"
-msgstr "历史"
-
 msgid "No items are selected"
 msgstr "没有选择任何项目"
 
@@ -2032,8 +1981,8 @@ msgstr "Diffractor 只能旋转 JPEG、PNG、WEBP、JPEG XL、HEIC 和 AVIF 图�
 msgid "Nothing found."
 msgstr "什么也没找到。"
 
-msgid "Empty Folder"
-msgstr "空文件夹"
+msgid "This folder is empty"
+msgstr "此文件夹为空"
 
 msgid "No item has both {} and {}."
 msgstr "没有项目同时包含 {} 和 {}。"
@@ -2065,23 +2014,14 @@ msgstr "的"
 msgid "Open destination folder afterwards"
 msgstr "之后打开目标文件夹"
 
-msgid "Open in file browser"
-msgstr "在文件浏览器中打开"
-
 msgid "Open Properties"
 msgstr "打开属性"
 
 msgid "app"
 msgstr "应用程序"
 
-msgid "Open with app or tool"
-msgstr "使用应用程序或工具打开"
-
 msgid "Failed to open selected items."
 msgstr "无法打开所选项目。"
-
-msgid "Open with {}"
-msgstr "用{}打开"
 
 msgid "tool"
 msgstr "工具"
@@ -2339,9 +2279,6 @@ msgstr "国家/地区"
 msgid "Created"
 msgstr "已创建"
 
-msgid "Created exif"
-msgstr "EXIF 创建时间"
-
 msgid "Description"
 msgstr "说明"
 
@@ -2510,9 +2447,6 @@ msgstr "和"
 msgid "without"
 msgstr "没有"
 
-msgid "Rate selected items"
-msgstr "对所选项目进行评分"
-
 msgid "Number keys 0-5"
 msgstr "数字键0-5"
 
@@ -2521,9 +2455,6 @@ msgstr "点击 {} 删除评级"
 
 msgid "Raw"
 msgstr "RAW"
-
-msgid "Remove Metadata"
-msgstr "删除元数据"
 
 msgid "New name:"
 msgstr "新名称："
@@ -2567,9 +2498,6 @@ msgstr "清理数据库并重新索引。\n所有数据均重新生成。"
 msgid "Cleaning..."
 msgstr "正在清理..."
 
-msgid "retro"
-msgstr "复古"
-
 msgid "Saturation"
 msgstr "饱和度"
 
@@ -2609,23 +2537,11 @@ msgstr "过去 7 天"
 msgid "Searching..."
 msgstr "正在寻找..."
 
-msgid "Select a location"
-msgstr "选择地点"
-
-msgid "Selected items are in the date range:"
-msgstr "所选项目在日期范围内："
-
 msgid "Selected items [{}]"
 msgstr "所选项目 [{}]"
 
-msgid "Always show RAW photos (slower)"
-msgstr "始终显示 RAW 照片（较慢）"
-
 msgid "Show this RAW photo"
 msgstr "显示这张 RAW 照片"
-
-msgid "press R to view the items most closely related to this one"
-msgstr "按 R 查看与此项目最相关的项目"
 
 msgid "Show verbose metadata"
 msgstr "显示详细元数据"
@@ -2651,17 +2567,8 @@ msgstr "分辨率"
 msgid "Rating-Label"
 msgstr "评级标签"
 
-msgid "Staring"
-msgstr "主演"
-
 msgid "New Starting Date (local time):"
 msgstr "新的开始日期（当地时间）："
-
-msgid "Starting {}"
-msgstr "起始 {}"
-
-msgid "Preparing to convert files..."
-msgstr "正在准备转换文件..."
 
 msgid "Preparing to import files..."
 msgstr "正在准备导入文件..."
@@ -2686,9 +2593,6 @@ msgstr "共享(&S)"
 
 msgid "The files could not be shared."
 msgstr "无法共享文件。"
-
-msgid "Preparing to synchronize files..."
-msgstr "正在准备同步文件..."
 
 msgid "Straighten"
 msgstr "拉直"
@@ -2807,9 +2711,6 @@ msgstr "要添加或删除的标签："
 msgid "Add or remove Tags"
 msgstr "添加或删除标签"
 
-msgid "Tag selected items"
-msgstr "标记所选项目"
-
 msgid "Common Tags"
 msgstr "常用标签"
 
@@ -2830,9 +2731,6 @@ msgstr "文件夹：{}"
 
 msgid "rate"
 msgstr "评分"
-
-msgid "Updating..."
-msgstr "更新中..."
 
 msgid "Reset color adjustments"
 msgstr "重置颜色调整"
@@ -2876,9 +2774,6 @@ msgstr "更多选项和控制"
 msgid "{} ({}) total items in {} folders."
 msgstr "共 {} ({}) 个项目，位于 {} 个文件夹中。"
 
-msgid "Truncated at 1MB"
-msgstr "截断为 1MB"
-
 msgid "Type to search"
 msgstr "输入搜索"
 
@@ -2888,14 +2783,8 @@ msgstr "取消选择{}"
 msgid "Update"
 msgstr "更新"
 
-msgid "Version {} of Diffractor is available."
-msgstr "Diffractor 版本 {} 可用。"
-
 msgid "Update available"
 msgstr "可用更新"
-
-msgid "You are currently using version {}."
-msgstr "您当前使用的是{}版本。"
 
 msgid "Update failed."
 msgstr "更新失败。"
@@ -2938,9 +2827,6 @@ msgstr "XMP"
 
 msgid "ICC"
 msgstr "ICC"
-
-msgid "press ctrl+space"
-msgstr "按 ctrl+空格键"
 
 msgid "Volume 200%"
 msgstr "音量 200%"
@@ -2993,8 +2879,22 @@ msgstr "视频筛选器"
 msgid "Audio filter"
 msgstr "音频筛选器"
 
-msgid "Show {} filtered out items"
-msgstr "显示 {} 个被过滤掉的项目"
+msgid "No visible items"
+msgstr "没有可见的项目"
+
+msgid "Clear filters"
+msgstr "清除筛选条件"
+
+msgid "No items found"
+msgstr "未找到任何项目"
+
+msgid "Looking for copies..."
+msgstr "正在查找副本..."
+
+msgid "{count} item hidden by filters"
+msgid_plural "{count} items hidden by filters"
+msgstr[0] "筛选条件隐藏了 {count} 项"
+msgstr[1] "筛选条件隐藏了 {count} 项"
 
 msgid "The collection contains {} items created on {}."
 msgstr "该集合包含 {} 个项目，创建于 {}。"
@@ -3025,9 +2925,6 @@ msgstr "远程"
 
 msgid "Status"
 msgstr "状态"
-
-msgid "Message"
-msgstr "消息"
 
 msgid "import"
 msgstr "导入"
@@ -3084,11 +2981,6 @@ msgid_plural "{count} items will be renamed."
 msgstr[0] "将重命名 {first-name}。"
 msgstr[1] "将重命名 {count} 个项目。"
 
-msgid "1 duplicate item"
-msgid_plural "{count} duplicate items"
-msgstr[0] "1 个重复项目"
-msgstr[1] "{count} 个重复项目"
-
 msgid "{count} item here has copies in other folders"
 msgid_plural "{count} items here have copies in other folders"
 msgstr[0] "此处有 {count} 个项目在其他文件夹中有副本"
@@ -3096,11 +2988,6 @@ msgstr[1] "此处有 {count} 个项目在其他文件夹中有副本"
 
 msgid "Show all"
 msgstr "显示全部"
-
-msgid "1 sidecar item"
-msgid_plural "{count} sidecar items"
-msgstr[0] "1 个附属文件"
-msgstr[1] "{count} 个附属文件"
 
 msgid "{count} of 1 item was processed."
 msgid_plural "{count} of {total} items were processed."
@@ -3121,16 +3008,6 @@ msgid "{first-name} was ignored."
 msgid_plural "{count} items were ignored."
 msgstr[0] "已忽略 {first-name}。"
 msgstr[1] "已忽略 {count} 个项目。"
-
-msgid "{first-name} was ignored because it exists already in the destination location."
-msgid_plural "{count} items were ignored because they exist already in the destination location."
-msgstr[0] "已忽略 {first-name}，因为目标位置中已存在该项目。"
-msgstr[1] "已忽略 {count} 个项目，因为目标位置中已存在这些项目。"
-
-msgid "{first-name} was ignored because it was previously imported."
-msgid_plural "{count} items were ignored because they were previously imported."
-msgstr[0] "已忽略 {first-name}，因为该项目以前已导入。"
-msgstr[1] "已忽略 {count} 个项目，因为这些项目以前已导入。"
 
 msgid "1 item was imported but its created date could not be set."
 msgid_plural ""
@@ -3289,15 +3166,6 @@ msgstr "海拔"
 msgid "GPS speed"
 msgstr "GPS 速度"
 
-msgid "In flight"
-msgstr "飞行中"
-
-msgid "{} m"
-msgstr "{} 米"
-
-msgid "{} m underwater"
-msgstr "水下 {} 米"
-
 msgid "Cancel was pressed after {}"
 msgstr "在 {} 后按下了取消"
 
@@ -3409,12 +3277,6 @@ msgstr "将替换 {} 个现有目标。"
 msgid "{} items will be given a new name to avoid a collision."
 msgstr "将为 {} 个项目指定新名称以避免冲突。"
 
-msgid "Distance: {}"
-msgstr "距离：{}"
-
-msgid "Change how far from this place to search"
-msgstr "更改从此地点搜索的范围"
-
 msgid "N,NE,E,SE,S,SW,W,NW"
 msgstr "北,东北,东,东南,南,西南,西,西北"
 
@@ -3457,17 +3319,11 @@ msgstr "{}，{}以内"
 msgid "Search within {} of {}"
 msgstr "搜索{}范围内的内容（{}）"
 
-msgid "High altitude"
-msgstr "高海拔"
-
 msgid "Timeline"
 msgstr "时间线"
 
 msgid "Places"
 msgstr "地点"
-
-msgid "{} items"
-msgstr "{} 个项目"
 
 msgid "Grouped by {}"
 msgstr "按 {} 分组"
@@ -3475,23 +3331,11 @@ msgstr "按 {} 分组"
 msgid "Grouped by {} - {}"
 msgstr "按 {} - {} 分组"
 
-msgid "Clear"
-msgstr "清除"
-
-msgid "From {} to {}"
-msgstr "{} 至 {}"
-
 msgid "Plays or pauses video and audio. Stops a running slideshow."
 msgstr "播放或暂停视频和音频。停止正在进行的幻灯片放映。"
 
 msgid "Replaces Reject"
 msgstr "替换拒绝"
-
-msgid "Click to apply"
-msgstr "单击以应用"
-
-msgid "Click to clear"
-msgstr "单击以清除"
 
 msgid "Replaces the current label: {}"
 msgstr "替换当前标签：{}"
@@ -4251,9 +4095,6 @@ msgstr "在审核中隐藏此组中的所有人脸。它们会列在“隐藏”
 msgid "Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back."
 msgstr "将此处的每张人脸标记为不是人脸。它们会列在“隐藏”的“不是人脸”下，使用“重新显示”可恢复。"
 
-msgid "Move to {}"
-msgstr "移至{}"
-
 msgid "This name comes from picture files. Renaming it changes those files."
 msgstr "此姓名来自图片文件。重命名会修改这些文件。"
 
@@ -4263,14 +4104,8 @@ msgstr "上次归组：{}已归入{}。"
 msgid "No people match this filter."
 msgstr "没有符合此筛选条件的人物。"
 
-msgid "Names in your photos"
-msgstr "照片中的名字"
-
 msgid "Comparing two files"
 msgstr "比较两个文件"
-
-msgid "Selection summary"
-msgstr "所选项目概览"
 
 msgid "Choose a date or trip to open its items."
 msgstr "选择日期或行程即可打开相应项目。"
@@ -4313,9 +4148,6 @@ msgstr "无法读取 {}：{}。"
 
 msgid "Click to show their pictures."
 msgstr "单击以显示此人的图片。"
-
-msgid "Show in face view"
-msgstr "在人脸视图中显示"
 
 msgid "Name face"
 msgstr "为人脸命名"
@@ -4669,9 +4501,6 @@ msgstr "备份"
 msgid "Export face data saves the people you named and your decisions to a file. Import face data reads one back, on this PC or another."
 msgstr "“导出人脸数据”会将你命名的人物和你的决定保存到文件。“导入人脸数据”可在这台或另一台电脑上读回该文件。"
 
-msgid "Names you confirm stay in Diffractor until you save them. Saving writes them into the photos, where other photo apps can read them."
-msgstr "确认的名字会保留在 Diffractor 中，直到你保存它们。保存会将名字写入照片，其他照片应用也能读取。"
-
 msgid "Scan for faces to name people and review suggested matches."
 msgstr "扫描面孔以命名人物并查看匹配建议。"
 
@@ -4759,14 +4588,29 @@ msgstr "在另一台显示器上全屏显示所选内容，同时本窗口显示
 msgid "Shown on the other screen"
 msgstr "已在另一个屏幕上显示"
 
-msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
-msgstr "拖动框可移动另一个屏幕显示的内容。用滚轮或双击在那里缩放。"
-
 msgid "cmd"
 msgstr "Cmd"
 
 msgid "Columns"
 msgstr "列"
+
+msgid "Reset columns"
+msgstr "重置列"
+
+msgid "Skip files that are not photos, videos or audio."
+msgstr "跳过不是照片、视频或音频的文件。"
+
+msgid "not media"
+msgstr "非媒体"
+
+msgid "already in collection"
+msgstr "已在集合中"
+
+msgid "To {}"
+msgstr "到 {}"
+
+msgid "To {}, outside your collection"
+msgstr "到 {}，在您的集合之外"
 
 msgid "The selected items differ"
 msgstr "所选项目各不相同"

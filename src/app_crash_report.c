@@ -12,6 +12,7 @@
 #include "app_command_line.h"
 #include "app_version.h"
 #include "crypto.h"
+#include "df_async.h"
 #include "libdesktop/sys/crash.h"
 #include "libdesktop/sys/info.h"
 #include "libdesktop/sys/sync.h"
@@ -53,6 +54,7 @@ web_crash_destination df_crash_report_destination(void)
 	dest.deflate.compress = df_deflate_raw;
 	dest.log.write = crash_log;
 	dest.alloc = df_alloc();
+	dest.cancel = df_async_web_cancel();
 	sys_mutex_lock_shared(&g_collected_mutex);
 	dest.transport.post = g_test_transport_post;
 	dest.transport.ctx = g_test_transport_ctx;

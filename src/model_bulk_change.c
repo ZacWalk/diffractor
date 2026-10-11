@@ -205,7 +205,7 @@ bool df_holds_written(const df_metadata_edits* edits, const df_item_metadata* md
 
 	df_tag_set tags;
 	df_tag_set_init(&tags);
-	if (df_tag_set_parse(&tags, md->tags) != DD_OK)
+	if (df_tag_set_parse(&tags, df_interned_text(md->tags)) != DD_OK)
 	{
 		df_tag_set_free(&tags);
 		return false;
@@ -256,18 +256,20 @@ bool df_holds_written(const df_metadata_edits* edits, const df_item_metadata* md
 	}
 
 	if (edits->has_location_place &&
-	    !same_text(df_text_of(dd_view_of(edits->location_place, sizeof edits->location_place)), md->location_place))
+	    !same_text(df_text_of(dd_view_of(edits->location_place, sizeof edits->location_place)),
+	               df_interned_text(md->location_place)))
 	{
 		return false;
 	}
 	if (edits->has_location_state &&
-	    !same_text(df_text_of(dd_view_of(edits->location_state, sizeof edits->location_state)), md->location_state))
+	    !same_text(df_text_of(dd_view_of(edits->location_state, sizeof edits->location_state)),
+	               df_interned_text(md->location_state)))
 	{
 		return false;
 	}
 	if (edits->has_location_country &&
 	    !same_text(df_text_of(dd_view_of(edits->location_country, sizeof edits->location_country)),
-	               md->location_country))
+	               df_interned_text(md->location_country)))
 	{
 		return false;
 	}
@@ -279,7 +281,8 @@ bool df_holds_written(const df_metadata_edits* edits, const df_item_metadata* md
 	{
 		return false;
 	}
-	if (edits->has_label && !same_text(df_text_of(dd_view_of(edits->label, sizeof edits->label)), md->label))
+	if (edits->has_label && !same_text(df_text_of(dd_view_of(edits->label, sizeof edits->label)),
+	                                   df_interned_text(df_item_details_of(md)->label)))
 	{
 		return false;
 	}

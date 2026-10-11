@@ -254,7 +254,7 @@ static df_face_spot spot_of(const df_face_store* store, uint32_t face)
 	const df_picture_run* run = df_face_store_run_of_face(store, face);
 	const df_face_entry* entry = df_face_store_entry(store, face);
 	df_face_spot s;
-	s.path = run->path;
+	s.path = df_interned_text(run->path);
 	s.area = df_face_entry_bounds(entry);
 	s.has_frame_ms = run->video;
 	s.frame_ms = run->video ? entry->time_ms : 0u;
@@ -1353,6 +1353,13 @@ void df_view_faces_apply_placement(df_view_state* s, dd_view_i32 cells, df_face_
 
 	df_array before;
 	df_array_init(&before, sizeof(df_face_moved));
+	if (df_array_reserve(&before, cells.len) != DD_OK || df_array_reserve(&batch.faces, cells.len) != DD_OK)
+	{
+		df_array_free(&batch.faces);
+		df_array_free(&before);
+		df_view_faces_release_rows(s);
+		return;
+	}
 	bool placed_unscanned = false;
 
 	for (size_t idx = 0; idx < cells.len; ++idx)
@@ -1475,7 +1482,7 @@ void df_view_faces_apply_placement(df_view_state* s, dd_view_i32 cells, df_face_
 		if (action == DF_FACE_ACTION_UNHIDE && model != NULL && model->store != NULL)
 		{
 			const df_face_entry* e = df_face_store_entry(model->store, was->face);
-			const dd_string path = df_face_store_run_of_face(model->store, was->face)->path;
+			const dd_string path = df_interned_text(df_face_store_run_of_face(model->store, was->face)->path);
 			df_array marks;
 			df_array_init(&marks, sizeof(df_face_mark));
 			(void)df_face_book_marks(book, path, &marks);
@@ -1780,7 +1787,7 @@ static bool find_picture_face(df_face_book* book, uint32_t face, df_picture_face
 	}
 	const df_face_entry* entry = df_face_store_entry(store, face);
 	memset(out, 0, sizeof(*out));
-	out->ref.path = df_face_store_run_of_face(store, face)->path;
+	out->ref.path = df_interned_text(df_face_store_run_of_face(store, face)->path);
 	out->ref.box = df_face_entry_bounds(entry);
 	out->ref.position = entry->position;
 	if (entry->has_hash)
@@ -3045,32 +3052,46 @@ void df_view_faces_rename(df_view_state* s)
 
 /* ---- Name faces, Hide, Not a face, Confirm, Reject, Headings, Suggestions ----------------------------------- */
 
-typedef struct df_name_cells_ctx
+typedef struct df_asked_cells
 {
 	df_view_state* view_state;
 	uint64_t generation;
+	uint64_t revision;
 	df_array cells; /* int32_t */
-} df_name_cells_ctx;
+} df_asked_cells;
+
+static bool asked_cells_current(const df_asked_cells* c)
+{
+	const df_view_state* s = c->view_state;
+	return s == df_view_state_instance() && c->revision == df_view_faces_grid_revision() &&
+	       df_view_faces_book_editable(s) && df_face_book_generation(&s->item_index->faces->book) == c->generation;
+}
+
+static void release_asked_cells(df_asked_cells* c)
+{
+	df_view_state* s = c->view_state;
+	df_array_free(&c->cells);
+	dd_free(df_alloc(), c, sizeof(*c));
+	df_view_faces_release_rows(s);
+}
 
 static void on_cells_named(void* raw_ctx, bool ok, dd_string name, bool next)
 {
 	(void)next;
-	df_name_cells_ctx* c = (df_name_cells_ctx*)raw_ctx;
+	df_asked_cells* c = (df_asked_cells*)raw_ctx;
 	df_view_state* s = c->view_state;
 	if (ok && name.len > 0)
 	{
-		if (df_face_book_generation(&s->item_index->faces->book) == c->generation)
+		if (asked_cells_current(c))
 		{
 			df_view_faces_move_cells_to_name(s, (dd_view_i32){(const int32_t*)c->cells.p, c->cells.count}, name);
 		}
 		else
 		{
-			df_log(df_cs("name_cells"), df_cs("Name faces cancelled: the face book changed while it asked"));
+			df_log(df_cs("name_cells"), df_cs("Name faces cancelled: the target changed while it asked"));
 		}
 	}
-	df_array_free(&c->cells);
-	dd_free(df_alloc(), c, sizeof(*c));
-	df_view_faces_release_rows(s);
+	release_asked_cells(c);
 }
 
 void df_view_faces_name_faces(df_view_state* s)
@@ -3193,12 +3214,14 @@ void df_view_faces_name_cells(df_view_state* s, dd_view_i32 cells, bool one_face
 	{
 		lead = df_format_plural(DF_P_FACES_SELECTED_FMT, (int64_t)placeable, 0, dd_slice_of(lead_buf, sizeof lead_buf));
 	}
-	const dd_string hint = df_tt(DF_T_FACES_NAME_FACE_HINT);
+	const bool suggested = cells.len == 1 && cells.p[0] >= 0 && (size_t)cells.p[0] < cell_count &&
+	                       all_cells[cells.p[0]].member == DF_MEMBER_SUGGESTED;
+	const dd_string hint = df_tt(suggested ? DF_T_FACES_NAME_SOMEONE_ELSE_HINT : DF_T_FACES_NAME_FACE_HINT);
 	char details_buf[DF_MESSAGE_CAP];
 	snprintf(details_buf, sizeof details_buf, "%.*s\n%.*s", (int)lead.len, (const char*)lead.p, (int)hint.len,
 	         (const char*)hint.p);
 
-	df_name_cells_ctx* ctx = (df_name_cells_ctx*)dd_alloc(df_alloc(), sizeof(*ctx));
+	df_asked_cells* ctx = (df_asked_cells*)dd_alloc(df_alloc(), sizeof(*ctx));
 	if (ctx == NULL)
 	{
 		df_array_free(&faces);
@@ -3208,8 +3231,15 @@ void df_view_faces_name_cells(df_view_state* s, dd_view_i32 cells, bool one_face
 	}
 	ctx->view_state = s;
 	ctx->generation = df_view_faces_book_generation();
+	ctx->revision = df_view_faces_grid_revision();
 	df_array_init(&ctx->cells, sizeof(int32_t));
-	(void)df_array_append(&ctx->cells, (dd_view_u8){(const uint8_t*)cells.p, cells.len * sizeof(int32_t)});
+	if (df_array_append(&ctx->cells, (dd_view_u8){(const uint8_t*)cells.p, cells.len * sizeof(int32_t)}) != DD_OK)
+	{
+		df_array_free(&faces);
+		df_array_free(&shown_as);
+		release_asked_cells(ctx);
+		return;
+	}
 
 	const df_face_naming_spec spec = {
 		.title = df_tt(one_face ? DF_T_FACES_NAME_FACE : DF_T_FACES_NAME_FACES),
@@ -3387,6 +3417,18 @@ dd_string df_view_faces_heading_action_text(df_face_heading_action action)
 	return df_tt(DF_T_FACES_CONFIRM_ALL);
 }
 
+dd_string df_view_faces_heading_action_hint(df_face_heading_action action)
+{
+	switch (action)
+	{
+	case DF_HEADING_ACTION_NAME: return df_tt(DF_T_FACES_NAME_ALL_HINT);
+	case DF_HEADING_ACTION_HIDE: return df_tt(DF_T_FACES_HIDE_ALL_HINT);
+	case DF_HEADING_ACTION_NOT_FACES: return df_tt(DF_T_FACES_ALL_NOT_FACES_HINT);
+	case DF_HEADING_ACTION_CONFIRM_ALL: return df_tt(DF_T_FACES_CONFIRM_ALL_HINT);
+	}
+	return df_string_empty();
+}
+
 df_icon df_view_faces_heading_action_icon(df_face_heading_action action)
 {
 	switch (action)
@@ -3399,47 +3441,22 @@ df_icon df_view_faces_heading_action_icon(df_face_heading_action action)
 	return DF_ICON_CHECK;
 }
 
-void df_view_faces_place_all_under(df_view_state* s, int32_t heading)
-{
-	size_t heading_count = 0;
-	const df_face_heading* headings = df_view_faces_headings(&heading_count);
-	if (heading < 0 || (size_t)heading >= heading_count ||
-	    !df_face_heading_has(&headings[heading], DF_HEADING_ACTION_CONFIRM_ALL))
-	{
-		return;
-	}
-	df_array under;
-	df_array_init(&under, sizeof(int32_t));
-	(void)df_view_faces_cells_under(heading, &under);
-	df_view_faces_apply_placement(s, (dd_view_i32){(const int32_t*)under.p, under.count}, DF_FACE_ACTION_ASSIGN,
-	                              df_view_faces_review_person());
-	df_array_free(&under);
-}
-
-typedef struct df_place_all_ctx
-{
-	df_view_state* view_state;
-	int32_t heading;
-	uint64_t generation;
-} df_place_all_ctx;
-
 static void on_place_all_confirm(void* raw_ctx, uint32_t button)
 {
-	df_place_all_ctx* c = (df_place_all_ctx*)raw_ctx;
-	df_view_state* s = c->view_state;
+	df_asked_cells* c = (df_asked_cells*)raw_ctx;
 	if (button == DF_DIALOG_OK)
 	{
-		if (df_face_book_generation(&s->item_index->faces->book) == c->generation)
+		if (asked_cells_current(c))
 		{
-			df_view_faces_place_all_under(s, c->heading);
+			df_view_faces_apply_placement(c->view_state, (dd_view_i32){(const int32_t*)c->cells.p, c->cells.count},
+			                              DF_FACE_ACTION_ASSIGN, df_view_faces_review_person());
 		}
 		else
 		{
-			df_log(df_cs("ask_to_place_all"), df_cs("Confirm all cancelled: the face book changed while it asked"));
+			df_log(df_cs("ask_to_place_all"), df_cs("Confirm all cancelled: the target changed while it asked"));
 		}
 	}
-	dd_free(df_alloc(), c, sizeof(*c));
-	df_view_faces_release_rows(s);
+	release_asked_cells(c);
 }
 
 void df_view_faces_press_heading_button(df_view_state* s, int32_t heading, df_face_heading_action action)
@@ -3452,57 +3469,54 @@ void df_view_faces_press_heading_button(df_view_state* s, int32_t heading, df_fa
 		return;
 	}
 
+	df_array under;
+	df_array_init(&under, sizeof(int32_t));
+	if (df_view_faces_cells_under(heading, &under) != DD_OK || under.count == 0)
+	{
+		df_array_free(&under);
+		return;
+	}
 	if (action == DF_HEADING_ACTION_CONFIRM_ALL)
 	{
-		df_view_faces_hold_rows();
-		df_array under;
-		df_array_init(&under, sizeof(int32_t));
-		(void)df_view_faces_cells_under(heading, &under);
-		const size_t under_count = under.count;
-		df_array_free(&under);
-
-		df_place_all_ctx* c = (df_place_all_ctx*)dd_alloc(df_alloc(), sizeof(*c));
+		df_asked_cells* c = (df_asked_cells*)dd_alloc(df_alloc(), sizeof(*c));
 		if (c == NULL)
 		{
-			df_view_faces_release_rows(s);
+			df_array_free(&under);
 			return;
 		}
+		df_view_faces_hold_rows();
 		c->view_state = s;
-		c->heading = heading;
+		c->cells = under;
 		c->generation = df_view_faces_book_generation();
+		c->revision = df_view_faces_grid_revision();
 
 		char title_buf[DF_LINE_CAP];
 		const dd_string title = df_format1(df_tt(DF_T_FACES_CONFIRM_PERSON_FMT), df_view_faces_review_person(),
 		                                   dd_slice_of(title_buf, sizeof title_buf));
 		char count_buf[128];
-		const dd_string text = count_faces(under_count, dd_slice_of(count_buf, sizeof count_buf));
+		const dd_string text = count_faces(under.count, dd_slice_of(count_buf, sizeof count_buf));
 		if (df_dialog_confirm(DF_ICON_PERSON, title, text, df_tt(DF_T_FACES_CONFIRM_ALL), on_place_all_confirm, c) !=
 		    DD_OK)
 		{
-			dd_free(df_alloc(), c, sizeof(*c));
-			df_view_faces_release_rows(s);
+			release_asked_cells(c);
 		}
 		return;
 	}
 
-	df_array under;
-	df_array_init(&under, sizeof(int32_t));
-	(void)df_view_faces_cells_under(heading, &under);
-	df_view_faces_select_cells(s, (dd_view_i32){(const int32_t*)under.p, under.count});
-	df_array_free(&under);
-
+	const dd_view_i32 cells = {(const int32_t*)under.p, under.count};
+	df_view_faces_select_cells(s, cells);
 	if (action == DF_HEADING_ACTION_NAME)
 	{
-		df_view_faces_name_faces(s);
-	}
-	else if (action == DF_HEADING_ACTION_NOT_FACES)
-	{
-		df_view_faces_mark_not_a_face(s);
+		df_view_faces_name_cells(s, cells, false);
 	}
 	else
 	{
-		df_view_faces_hide(s, true);
+		df_view_faces_apply_placement(s, cells,
+		                              action == DF_HEADING_ACTION_NOT_FACES ? DF_FACE_ACTION_NOT_A_FACE
+		                                                                    : DF_FACE_ACTION_HIDE,
+		                              df_string_empty());
 	}
+	df_array_free(&under);
 }
 
 dd_string df_view_faces_suggestion_action_text(df_face_suggestion_action action, dd_slice_u8 out)
@@ -3895,7 +3909,7 @@ dd_status df_plan_name_writes(df_index_state* index, df_face_book* book, df_face
 				}
 				uint64_t pidx = 0;
 				df_picture_marks* pm = NULL;
-				if (df_hash_get(&path_idx, df_item_key(run->path), &pidx))
+				if (df_hash_get(&path_idx, df_item_key(df_interned_text(run->path)), &pidx))
 				{
 					pm = (df_picture_marks*)df_array_at(&by_path, (size_t)pidx);
 				}
@@ -3904,9 +3918,10 @@ dd_status df_plan_name_writes(df_index_state* index, df_face_book* book, df_face
 					pm = (df_picture_marks*)df_array_push(&by_path);
 					if (pm != NULL)
 					{
-						pm->path = run->path;
+						pm->path = df_interned_text(run->path);
 						df_array_init(&pm->marks, sizeof(df_face_mark));
-						(void)df_hash_put(&path_idx, df_item_key(run->path), (uint64_t)(by_path.count - 1));
+						(void)df_hash_put(&path_idx, df_item_key(df_interned_text(run->path)),
+						                  (uint64_t)(by_path.count - 1));
 					}
 				}
 				if (pm != NULL)
@@ -3955,7 +3970,8 @@ dd_status df_plan_name_writes(df_index_state* index, df_face_book* book, df_face
 		const ld_size stored = {(int32_t)file.metadata.width, (int32_t)file.metadata.height};
 		df_array regions;
 		df_array_init(&regions, sizeof(df_faces_named_region));
-		(void)df_faces_unpack_regions(file.metadata.face_regions, stored, file.metadata.orientation, &regions);
+		(void)df_faces_unpack_regions(df_interned_text(file.metadata.face_regions), stored, file.metadata.orientation,
+		                              &regions);
 
 		df_array found_faces;
 		df_array_init(&found_faces, sizeof(df_faces_found_face));

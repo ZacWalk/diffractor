@@ -101,6 +101,7 @@ void df_view_options_set_media_pause_for_test(void (*pause_fn)(void* ctx), void 
 bool df_view_options_folder_subfolders_for_test(dd_string folder, bool* out_subfolders);
 bool df_view_options_set_folder_subfolders_for_test(dd_string folder, bool subfolders);
 void df_view_options_set_more_folders_for_test(dd_string text);
+uint64_t df_view_options_folder_token_for_test(void);
 
 #ifdef __cplusplus
 }

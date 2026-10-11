@@ -19,6 +19,7 @@
 #include "model_bulk_change.h"
 #include "model_index.h"
 #include "model_search.h"
+#include "ui_controls.h"
 #include "libdesktop/text/strings.h"
 #include "libdesktop/ui/controls.h"
 
@@ -68,6 +69,7 @@ typedef struct df_tag_review_view_block
 	char new_name_undo[DF_NAME_CAP];
 	ui_separator_state sep;
 	ui_table_state table;
+	df_list_message list_message;
 } df_tag_review_view_block;
 
 static const ui_def tag_review_view_def[] = {
@@ -78,11 +80,8 @@ static const ui_def tag_review_view_def[] = {
      .style = UI_SPLIT_ROW,
      .flags = UI_SPLIT_RATIO,
      .min = 260.0},
-	{.kind = UI_TABLE,
-     .id = ID_TR_TABLE,
-     .grow = 1,
-     .flags = UI_SCROLL_SPLIT_RAIL,
-     .state = offsetof(df_tag_review_view_block, table)},
+	DF_LIST_TABLE_ROWS(ID_TR_TABLE, offsetof(df_tag_review_view_block, table),
+                       offsetof(df_tag_review_view_block, list_message)),
 	{.kind = UI_SCROLL,
      .children = 1,
      .id = ID_TR_SCROLL,
@@ -125,6 +124,7 @@ static const ui_def tag_review_view_def[] = {
 	{.kind = UI_EDIT,
      .id = ID_TR_NAME_EDIT,
      .label = DF_T_TAG_NEW_NAME,
+     .style = UI_EDIT_PATH,
      .state = offsetof(df_tag_review_view_block, name_edit),
      .buffer = offsetof(df_tag_review_view_block, new_name_buf),
      .capacity = sizeof(((df_tag_review_view_block*)0)->new_name_buf),
@@ -171,9 +171,8 @@ static void ensure_init(void)
 		return;
 	}
 	state_initialized = true;
-	df_view_list_init(&state.list, &state.block.view, ID_TR_TABLE, 3);
-	static const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_TAGS_COLUMN_ITEM, DF_TEXT_EMPTY, DF_T_TAGS_COLUMN_RESULT,
-	                                                    DF_TEXT_EMPTY, DF_TEXT_EMPTY};
+	df_view_list_init(&state.list, &state.block.view, ID_TR_TABLE, 2);
+	static const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_TAGS_COLUMN_ITEM, DF_T_TAGS_COLUMN_RESULT};
 	df_view_list_set_columns(&state.list, titles, NULL, DF_T_TAGS_VIEW_EMPTY_MESSAGE);
 	df_array_init(&state.plan, sizeof(df_tag_review_plan_entry));
 	df_array_init(&state.vocab, sizeof(df_tag_vocab_entry));
@@ -404,7 +403,7 @@ static bool tag_review_build_change_rows(df_array* out_rows)
 		const df_item_metadata* md = df_item_metadata_of(item);
 
 		bool has_edit = named && reason.len == 0 && md != NULL &&
-		                df_plan_tag_review(md->tags, df_cs(state.tag), name, edit);
+		                df_plan_tag_review(df_interned_text(md->tags), df_cs(state.tag), name, edit);
 
 		df_list_row row;
 		memset(&row, 0, sizeof row);
@@ -413,9 +412,8 @@ static bool tag_review_build_change_rows(df_array* out_rows)
 
 		if (has_edit)
 		{
-			(void)df_text_copy(dd_slice_of(row.col[2], sizeof row.col[2]), df_cs(edit->after));
-			row.text_color[2] = changed_color;
-			row.icons[1] = DF_ICON_NEXT;
+			(void)df_text_copy(dd_slice_of(row.col[1], sizeof row.col[1]), df_cs(edit->after));
+			row.text_color[1] = changed_color;
 			row.work_index = (int32_t)state.plan.count;
 
 			df_tag_review_plan_entry* pe = (df_tag_review_plan_entry*)df_array_push(&state.plan);
@@ -433,9 +431,9 @@ static bool tag_review_build_change_rows(df_array* out_rows)
 		}
 		else
 		{
-			(void)df_text_copy(dd_slice_of(row.col[2], sizeof row.col[2]),
+			(void)df_text_copy(dd_slice_of(row.col[1], sizeof row.col[1]),
 			                   reason.len == 0 ? df_tt(DF_T_TAGS_UNCHANGED) : reason);
-			row.text_color[2] = unchanged_color;
+			row.text_color[1] = unchanged_color;
 			(void)df_array_append(&unchanged, (dd_view_u8){(const uint8_t*)&row, sizeof row});
 		}
 	}
@@ -472,9 +470,9 @@ static void tag_review_build_undo_rows(const df_view_state* s, df_array* out_row
 
 		df_tag_set after;
 		df_tag_set_init(&after);
-		if (md != NULL && md->tags.len > 0)
+		if (md != NULL && df_interned_text(md->tags).len > 0)
 		{
-			(void)df_tag_set_parse(&after, md->tags);
+			(void)df_tag_set_parse(&after, df_interned_text(md->tags));
 		}
 		(void)df_tag_set_remove(&after, &bci->undo->edits.remove_tags);
 		(void)df_tag_set_add(&after, &bci->undo->edits.add_tags);
@@ -487,9 +485,8 @@ static void tag_review_build_undo_rows(const df_view_state* s, df_array* out_row
 		{
 			memset(row, 0, sizeof *row);
 			(void)df_text_copy(dd_slice_of(row->col[0], sizeof row->col[0]), item->name);
-			(void)df_text_copy(dd_slice_of(row->col[2], sizeof row->col[2]), after_str);
-			row->text_color[2] = changed_color;
-			row->icons[1] = DF_ICON_NEXT;
+			(void)df_text_copy(dd_slice_of(row->col[1], sizeof row->col[1]), after_str);
+			row->text_color[1] = changed_color;
 			row->work_index = (int32_t)n;
 		}
 		df_tag_set_free(&after);
@@ -648,7 +645,7 @@ static void tag_review_query_worker(void* block)
 		{
 			df_tag_set held;
 			df_tag_set_init(&held);
-			(void)df_tag_set_parse(&held, qi->file.metadata.tags);
+			(void)df_tag_set_parse(&held, df_interned_text(qi->file.metadata.tags));
 			for (size_t j = 0; j < df_tag_set_size(&held); ++j)
 			{
 				if (df_same_tag(df_tag_set_at(&held, j), t->tag))
@@ -936,11 +933,7 @@ uint32_t df_tag_review_fn(void* app, ui_view* view, const ui_event* e, ui_reply*
 			(void)df_complete_tag_name(e->in.text, caret,
 			                           (df_tag_vocab_view){(const df_tag_vocab_entry*)state.vocab.p, state.vocab.count},
 			                           &start, &offers);
-			for (size_t i = 0; i < offers.count; ++i)
-			{
-				ui_choice c = {.text = *(const dd_string*)df_array_at(&offers, i), .item = i + 1};
-				(void)ui_reply_choice(reply, &c);
-			}
+			df_reply_tag_offers(reply, e->in.text, start, &offers, df_cs(""));
 			df_array_free(&offers);
 			return UI_ANSWERED;
 		}
@@ -1037,6 +1030,11 @@ dd_string df_tag_review_status(void)
 df_view_progress df_tag_review_progress(void)
 {
 	return df_view_list_progress(&state.list);
+}
+
+df_view_list* df_tag_review_list(void)
+{
+	return &state.list;
 }
 
 const df_view_bars* df_tag_review_bars(df_view_state* s)

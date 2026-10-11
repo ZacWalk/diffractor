@@ -47,6 +47,95 @@ const dd_allocator* df_alloc_process(void)
 	return sys_heap_allocator();
 }
 
+typedef struct memory_counter
+{
+	uintptr_t live_bytes;
+	uintptr_t live_blocks;
+	uintptr_t peak_bytes;
+} memory_counter;
+
+static memory_counter memory_counters[DF_MEMORY_TAG_COUNT];
+
+static void* tagged_alloc(void* ctx, size_t size)
+{
+	memory_counter* counter = (memory_counter*)ctx;
+	void* p = dd_alloc(sys_heap_allocator(), size);
+	if (p == NULL)
+	{
+		return NULL;
+	}
+	const uintptr_t live = sys_atomic_add_uptr(&counter->live_bytes, (uintptr_t)size) + (uintptr_t)size;
+	(void)sys_atomic_add_uptr(&counter->live_blocks, 1);
+	uintptr_t peak = sys_atomic_load_uptr(&counter->peak_bytes);
+	while (live > peak && !sys_atomic_compare_exchange_uptr(&counter->peak_bytes, &peak, live))
+	{
+	}
+	return p;
+}
+
+static void tagged_free(void* ctx, void* p, size_t size)
+{
+	memory_counter* counter = (memory_counter*)ctx;
+	if (p == NULL)
+	{
+		return;
+	}
+	dd_free(sys_heap_allocator(), p, size);
+	(void)sys_atomic_add_uptr(&counter->live_bytes, (uintptr_t)0 - (uintptr_t)size);
+	(void)sys_atomic_add_uptr(&counter->live_blocks, UINTPTR_MAX);
+}
+
+static const dd_allocator tagged_allocators[DF_MEMORY_TAG_COUNT] = {
+	[DF_MEMORY_INDEX] = {tagged_alloc, tagged_free, &memory_counters[DF_MEMORY_INDEX]},
+	[DF_MEMORY_INDEX_SUMMARY] = {tagged_alloc, tagged_free, &memory_counters[DF_MEMORY_INDEX_SUMMARY]},
+	[DF_MEMORY_LOCATIONS] = {tagged_alloc, tagged_free, &memory_counters[DF_MEMORY_LOCATIONS]},
+	[DF_MEMORY_FACES] = {tagged_alloc, tagged_free, &memory_counters[DF_MEMORY_FACES]},
+	[DF_MEMORY_FACE_NETWORKS] = {tagged_alloc, tagged_free, &memory_counters[DF_MEMORY_FACE_NETWORKS]},
+	[DF_MEMORY_SIDEBAR] = {tagged_alloc, tagged_free, &memory_counters[DF_MEMORY_SIDEBAR]},
+	[DF_MEMORY_PICTURES] = {tagged_alloc, tagged_free, &memory_counters[DF_MEMORY_PICTURES]},
+	[DF_MEMORY_PLATFORM] = {tagged_alloc, tagged_free, &memory_counters[DF_MEMORY_PLATFORM]},
+};
+
+const dd_allocator* df_alloc_process_for(df_memory_tag tag)
+{
+	LD_CHECK(tag >= 0 && tag < DF_MEMORY_TAG_COUNT);
+	return &tagged_allocators[tag];
+}
+
+const dd_allocator* df_alloc_for(df_memory_tag tag)
+{
+	const uintptr_t installed = sys_atomic_load_uptr(&installed_alloc);
+	return installed != 0 ? (const dd_allocator*)installed : df_alloc_process_for(tag);
+}
+
+df_memory_usage df_memory_usage_now(df_memory_tag tag)
+{
+	LD_CHECK(tag >= 0 && tag < DF_MEMORY_TAG_COUNT);
+	const memory_counter* counter = &memory_counters[tag];
+	df_memory_usage usage;
+	usage.live_bytes = (uint64_t)sys_atomic_load_uptr(&counter->live_bytes);
+	usage.live_blocks = (uint64_t)sys_atomic_load_uptr(&counter->live_blocks);
+	usage.peak_bytes = (uint64_t)sys_atomic_load_uptr(&counter->peak_bytes);
+	return usage;
+}
+
+dd_string df_memory_tag_name(df_memory_tag tag)
+{
+	switch (tag)
+	{
+	case DF_MEMORY_INDEX: return df_cs("Index");
+	case DF_MEMORY_INDEX_SUMMARY: return df_cs("Index summary");
+	case DF_MEMORY_LOCATIONS: return df_cs("Locations");
+	case DF_MEMORY_FACES: return df_cs("Faces");
+	case DF_MEMORY_FACE_NETWORKS: return df_cs("Face networks");
+	case DF_MEMORY_SIDEBAR: return df_cs("Sidebar");
+	case DF_MEMORY_PICTURES: return df_cs("Pictures");
+	case DF_MEMORY_PLATFORM: return df_cs("Platform");
+	case DF_MEMORY_TAG_COUNT: break;
+	}
+	return df_cs("Unknown");
+}
+
 /* ---- Text in fixed buffers ----------------------------------------------------------------------------------- */
 
 /* The longest prefix of text, at most limit bytes, that ends on a character's boundary. */
@@ -136,32 +225,40 @@ dd_status df_text_split_grow(dd_string text, bool quotes, txt_str_separator_fn s
 
 enum
 {
-	INTERN_CHUNK = 256 * 1024,
+	INTERN_CHUNK_BITS = 18,
+	INTERN_CHUNK = 1 << INTERN_CHUNK_BITS,
+	INTERN_CHUNKS_MAX = 1 << (32 - INTERN_CHUNK_BITS),
 	INTERN_FIRST_SLOTS = 4096
 };
 
+/* A chunk's first bytes; its strings follow, each its length, its bytes and a zero, padded to DF_INTERN_ALIGN. A chunk
+   never moves. */
 typedef struct intern_chunk
 {
-	struct intern_chunk* next;
-	size_t size; /* the chunk's whole bytes, this header included */
-	size_t used; /* bytes handed out after the header */
+	uint32_t size; /* the chunk's whole bytes, this header included */
+	uint32_t used; /* bytes handed out, this header included */
 } intern_chunk;
 
 typedef struct intern_slot
 {
-	uint64_t hash; /* 0: empty */
-	const uint8_t* p;
-	size_t len;
+	uint32_t hash;
+	uint32_t at; /* the string's df_interned; 0: an empty slot */
 } intern_slot;
 
+/* A reference is the place its string starts: the chunk's number in the high bits, the offset in the chunk in the low
+   INTERN_CHUNK_BITS. The header keeps every offset above 0, so 0 is left for the empty string. */
 typedef struct intern_pool
 {
 	sys_mutex lock;
-	intern_chunk* chunks; /* newest first: strings are taken from the first */
 	intern_slot* slots;
 	size_t capacity; /* slots, a power of two */
 	size_t count;
 	uint64_t bytes;
+	uint32_t chunk_count;
+	uint32_t open; /* 1 + the number of the chunk new strings are taken from; 0: none */
+	/* An entry is written once, under the lock, before a reference into its chunk is handed out, and so is read
+	   without it. */
+	intern_chunk* chunks[INTERN_CHUNKS_MAX];
 } intern_pool;
 
 static intern_pool pool;
@@ -174,25 +271,45 @@ static uint64_t fnv1a(dd_view_u8 bytes)
 		h ^= bytes.p[i];
 		h *= UINT64_C(1099511628211);
 	}
-	return h != 0 ? h : UINT64_C(0x9E3779B97F4A7C15);
+	return h;
 }
 
-/* Room for n bytes in the pool's newest chunk, taking a new chunk where it has none: a whole chunk where its memory is
-   given, and only the string's bytes where it is refused, as a fragmented 32-bit address space may refuse the one and
-   give the other. A chunk its string fills goes behind the newest, which keeps its room for the strings that follow.
-   Called under the lock. */
-static uint8_t* pool_take(size_t n)
+static uint32_t intern_hash(dd_string s)
 {
-	intern_chunk* c = pool.chunks;
-	if (c == NULL || c->size - sizeof(intern_chunk) - c->used < n)
+	const uint64_t h = fnv1a(dd_string_bytes(s));
+	return (uint32_t)(h ^ (h >> 32));
+}
+
+dd_string df_interned_text(df_interned s)
+{
+	if (s.at == 0)
 	{
-		size_t exact = 0;
-		if (!dd_add_size(n, sizeof(intern_chunk), &exact))
+		return dd_string_make(NULL, 0);
+	}
+	const uint8_t* chunk = (const uint8_t*)pool.chunks[s.at >> INTERN_CHUNK_BITS];
+	LD_CHECK(chunk != NULL);
+	const uint8_t* at = chunk + (s.at & (INTERN_CHUNK - 1u));
+	uint32_t len = 0;
+	memcpy(&len, at, sizeof len);
+	return dd_string_make(at + sizeof len, len);
+}
+
+/* Room for n bytes in the pool's open chunk, taking a new chunk where it has none: a whole chunk where its memory is
+   given, and only the string's bytes where it is refused, as a fragmented 32-bit address space may refuse the one and
+   give the other. A chunk its string fills is not opened, so the open one keeps its room for the strings that follow.
+   Answers the reference, 0 where refused. Called under the lock. */
+static uint32_t pool_take(size_t n)
+{
+	uint32_t number = pool.open - 1u;
+	if (pool.open == 0 || pool.chunks[number]->size - pool.chunks[number]->used < n)
+	{
+		if (pool.chunk_count == INTERN_CHUNKS_MAX)
 		{
-			return NULL;
+			return 0;
 		}
+		const size_t exact = n + sizeof(intern_chunk);
 		size_t size = exact < INTERN_CHUNK ? INTERN_CHUNK : exact;
-		c = (intern_chunk*)dd_alloc(df_alloc_process(), size);
+		intern_chunk* c = (intern_chunk*)dd_alloc(df_alloc_process(), size);
 		if (c == NULL && size > exact)
 		{
 			size = exact;
@@ -200,24 +317,22 @@ static uint8_t* pool_take(size_t n)
 		}
 		if (c == NULL)
 		{
-			return NULL;
+			return 0;
 		}
-		c->size = size;
-		c->used = 0;
-		if (size == exact && pool.chunks != NULL)
-		{
-			c->next = pool.chunks->next;
-			pool.chunks->next = c;
-		}
-		else
-		{
-			c->next = pool.chunks;
-			pool.chunks = c;
-		}
+		c->size = (uint32_t)size;
+		c->used = (uint32_t)sizeof(intern_chunk);
+		number = pool.chunk_count;
+		pool.chunks[number] = c;
+		pool.chunk_count += 1;
 		pool.bytes += (uint64_t)size;
+		if (size > exact)
+		{
+			pool.open = number + 1u;
+		}
 	}
-	uint8_t* at = (uint8_t*)c + sizeof(intern_chunk) + c->used;
-	c->used += n;
+	intern_chunk* c = pool.chunks[number];
+	const uint32_t at = (number << INTERN_CHUNK_BITS) | c->used;
+	c->used += (uint32_t)n;
 	return at;
 }
 
@@ -239,10 +354,10 @@ static bool pool_grow(void)
 	for (size_t i = 0; i < pool.capacity; ++i)
 	{
 		const intern_slot* old = &pool.slots[i];
-		if (old->hash != 0)
+		if (old->at != 0)
 		{
 			size_t at = (size_t)old->hash & (capacity - 1);
-			while (slots[at].hash != 0)
+			while (slots[at].at != 0)
 			{
 				at = (at + 1) & (capacity - 1);
 			}
@@ -258,10 +373,10 @@ static bool pool_grow(void)
 	return true;
 }
 
-dd_status df_intern_checked(dd_string s, dd_string* out)
+/* The one reference for s, in *out. */
+static dd_status pool_intern(dd_string s, df_interned* out)
 {
-	LD_CHECK(out != NULL);
-	*out = dd_string_make(NULL, 0);
+	*out = (df_interned){0};
 	if (s.len == 0)
 	{
 		return DD_OK;
@@ -270,7 +385,7 @@ dd_status df_intern_checked(dd_string s, dd_string* out)
 	{
 		return DD_TOO_LARGE;
 	}
-	const uint64_t hash = fnv1a(dd_string_bytes(s));
+	const uint32_t hash = intern_hash(s);
 	dd_status st = DD_OK;
 	sys_mutex_lock_exclusive(&pool.lock);
 	if ((pool.count + 1) * 4 > pool.capacity * 3 && !pool_grow())
@@ -279,45 +394,57 @@ dd_status df_intern_checked(dd_string s, dd_string* out)
 	}
 	else
 	{
-		size_t at = (size_t)hash & (pool.capacity - 1);
+		size_t i = (size_t)hash & (pool.capacity - 1);
 		for (;;)
 		{
-			intern_slot* slot = &pool.slots[at];
-			if (slot->hash == 0)
+			intern_slot* slot = &pool.slots[i];
+			if (slot->at == 0)
 			{
-				uint8_t* copy = pool_take(s.len + 1);
-				if (copy == NULL)
+				const uint32_t len = (uint32_t)s.len;
+				const uint32_t at = pool_take((sizeof len + s.len + 1 + (DF_INTERN_ALIGN - 1u)) &
+				                              ~(size_t)(DF_INTERN_ALIGN - 1u));
+				if (at == 0)
 				{
 					st = DD_NO_MEMORY;
 				}
 				else
 				{
-					memcpy(copy, s.p, s.len);
-					copy[s.len] = 0;
+					uint8_t* p = (uint8_t*)pool.chunks[at >> INTERN_CHUNK_BITS] + (at & (INTERN_CHUNK - 1u));
+					memcpy(p, &len, sizeof len);
+					memcpy(p + sizeof len, s.p, s.len);
+					p[sizeof len + s.len] = 0;
 					slot->hash = hash;
-					slot->p = copy;
-					slot->len = s.len;
+					slot->at = at;
 					pool.count += 1;
-					*out = dd_string_make(copy, s.len);
+					out->at = at;
 				}
 				break;
 			}
-			if (slot->hash == hash && slot->len == s.len && memcmp(slot->p, s.p, s.len) == 0)
+			if (slot->hash == hash && dd_string_eq(df_interned_text((df_interned){slot->at}), s))
 			{
-				*out = dd_string_make(slot->p, slot->len);
+				out->at = slot->at;
 				break;
 			}
-			at = (at + 1) & (pool.capacity - 1);
+			i = (i + 1) & (pool.capacity - 1);
 		}
 	}
 	sys_mutex_unlock_exclusive(&pool.lock);
 	return st;
 }
 
-dd_string df_intern(dd_string s)
+dd_status df_intern_checked(dd_string s, dd_string* out)
 {
-	dd_string result = dd_string_make(NULL, 0);
-	const dd_status st = df_intern_checked(s, &result);
+	LD_CHECK(out != NULL);
+	df_interned at;
+	const dd_status st = pool_intern(s, &at);
+	*out = df_interned_text(at);
+	return st;
+}
+
+df_interned df_interned_of(dd_string s)
+{
+	df_interned result;
+	const dd_status st = pool_intern(s, &result);
 	if (st == DD_TOO_LARGE)
 	{
 		df_log_once(df_cs("df_intern"), df_cs("text longer than the interned strings keep was left out"));
@@ -330,6 +457,11 @@ dd_string df_intern(dd_string s)
 	return result;
 }
 
+dd_string df_intern(dd_string s)
+{
+	return df_interned_text(df_interned_of(s));
+}
+
 bool df_is_interned(dd_string s)
 {
 	if (s.len == 0)
@@ -338,11 +470,11 @@ bool df_is_interned(dd_string s)
 	}
 	bool found = false;
 	sys_mutex_lock_shared(&pool.lock);
-	for (const intern_chunk* c = pool.chunks; c != NULL && !found; c = c->next)
+	for (uint32_t i = 0; i < pool.chunk_count && !found; ++i)
 	{
-		const uint8_t* first = (const uint8_t*)c + sizeof(intern_chunk);
+		const intern_chunk* c = pool.chunks[i];
 		const uintptr_t at = (uintptr_t)s.p;
-		found = at >= (uintptr_t)first && at + s.len <= (uintptr_t)(first + c->used);
+		found = at >= (uintptr_t)(c + 1) && at + s.len <= (uintptr_t)c + c->used;
 	}
 	sys_mutex_unlock_shared(&pool.lock);
 	return found;
@@ -359,18 +491,17 @@ uint64_t df_intern_bytes(void)
 void df_intern_shutdown(void)
 {
 	sys_mutex_lock_exclusive(&pool.lock);
-	intern_chunk* c = pool.chunks;
-	while (c != NULL)
+	for (uint32_t i = 0; i < pool.chunk_count; ++i)
 	{
-		intern_chunk* next = c->next;
-		dd_free(df_alloc_process(), c, c->size);
-		c = next;
+		dd_free(df_alloc_process(), pool.chunks[i], pool.chunks[i]->size);
+		pool.chunks[i] = NULL;
 	}
 	if (pool.slots != NULL)
 	{
 		dd_free(df_alloc_process(), pool.slots, pool.capacity * sizeof(intern_slot));
 	}
-	pool.chunks = NULL;
+	pool.chunk_count = 0;
+	pool.open = 0;
 	pool.slots = NULL;
 	pool.capacity = 0;
 	pool.count = 0;
@@ -412,7 +543,9 @@ dd_status df_array_reserve(df_array* a, size_t capacity)
 	{
 		return DD_OK;
 	}
-	size_t grown = a->capacity < 8 ? 8 : a->capacity;
+	/* The first room is what is asked for: a caller that knows its count gets no more. */
+	const size_t first = capacity < 8 ? 8 : capacity;
+	size_t grown = a->capacity == 0 ? first : a->capacity;
 	while (grown < capacity)
 	{
 		if (!dd_mul_size(grown, 2, &grown))
@@ -917,9 +1050,31 @@ df_shared* df_shared_alloc_in(const dd_allocator* alloc, size_t size, df_shared_
 	return s;
 }
 
+static const dd_allocator* shared_kind_alloc(df_shared_kind kind)
+{
+	if (kind == DF_SHARED_INDEX_FOLDER)
+	{
+		return df_alloc_for(DF_MEMORY_INDEX);
+	}
+	if (kind == DF_SHARED_INDEX_HISTOGRAMS || kind == DF_SHARED_INDEX_METADATA_SUMMARY ||
+	    kind == DF_SHARED_INDEX_FOLDER_LIST)
+	{
+		return df_alloc_for(DF_MEMORY_INDEX_SUMMARY);
+	}
+	if (kind == DF_SHARED_FACE_ROSTER || kind == DF_SHARED_FACE_OVERVIEW || kind == DF_SHARED_FACE_STORE)
+	{
+		return df_alloc_for(DF_MEMORY_FACES);
+	}
+	if (kind == DF_SHARED_IMAGE || kind == DF_SHARED_ENCODED_IMAGE)
+	{
+		return df_alloc_for(DF_MEMORY_PICTURES);
+	}
+	return df_alloc();
+}
+
 df_shared* df_shared_alloc(size_t size, df_shared_kind kind, df_shared_release_fn* release)
 {
-	return df_shared_alloc_in(df_alloc(), size, kind, release);
+	return df_shared_alloc_in(shared_kind_alloc(kind), size, kind, release);
 }
 
 const df_shared* df_shared_retain(const df_shared* s)

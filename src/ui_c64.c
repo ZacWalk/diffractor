@@ -86,6 +86,34 @@ static int32_t start_button_width(draw_text_cache* text, float scale)
 	       pad1 + pad2 * 4;
 }
 
+/* Whether the file on display was opened from an archive's listing, which Back returns to. */
+static bool has_back(const df_display_state* display)
+{
+	return display != NULL && display->c64_member != 0;
+}
+
+/* Places Back and Start side by side, centred in bounds; either is left empty when it is not shown. */
+static void place_buttons(const ui_paint_event* p, float scale, int32_t top, bool back, int32_t start_width,
+                          ld_rect* back_bounds, ld_rect* start_bounds)
+{
+	const int32_t height = button_height(p->text, scale);
+	const int32_t back_width = back ? button_width(p->text, scale, df_tt(DF_T_COMMAND_BROWSE_BACK)) : 0;
+	const int32_t gap = back && start_width > 0 ? df_px(8.0, (double)scale) : 0;
+	const int32_t total = back_width + gap + start_width;
+	const int32_t left = p->pixels.left + ((p->pixels.right - p->pixels.left) - total) / 2;
+	*back_bounds = (ld_rect){0, 0, 0, 0};
+	*start_bounds = (ld_rect){0, 0, 0, 0};
+	if (back)
+	{
+		*back_bounds = (ld_rect){left, top, left + back_width, top + height};
+	}
+	if (start_width > 0)
+	{
+		const int32_t x = left + back_width + gap;
+		*start_bounds = (ld_rect){x, top, x + start_width, top + height};
+	}
+}
+
 static void draw_c64_button(const ui_paint_event* p, dd_string text, ld_rect r, bool hot, bool pressed,
                             const df_monitor_colors* colors)
 {
@@ -661,7 +689,7 @@ int32_t df_c64_disk_measure_height(const df_c64_disk_state* s, draw_text_cache* 
 	const int32_t pad2 = df_px(4.0, (double)scale);
 	const double sc = disk_fit_scale(s, width_limit - pad2 * 4, (double)scale);
 	int32_t h = df_max_i32(1, df_round_i32((double)(s->rows * 8) * sc)) + pad2 * 4;
-	if (s->start_row >= 0)
+	if (s->start_row >= 0 || has_back(s->display))
 	{
 		h += pad2 * 2 + button_height(text, scale);
 	}
@@ -673,6 +701,10 @@ static ld_rect disk_part_bounds(const df_c64_disk_state* s, int32_t part)
 	if (part == DF_C64_DISK_START_PART)
 	{
 		return s->start_bounds;
+	}
+	if (part == DF_C64_DISK_BACK_PART)
+	{
+		return s->back_bounds;
 	}
 	if (part < 0 || part >= s->rows)
 	{
@@ -689,6 +721,10 @@ static int32_t disk_part_at(const df_c64_disk_state* s, ld_point pt)
 	if (s->start_row >= 0 && c64_rect_contains(s->start_bounds, pt))
 	{
 		return DF_C64_DISK_START_PART;
+	}
+	if (has_back(s->display) && c64_rect_contains(s->back_bounds, pt))
+	{
+		return DF_C64_DISK_BACK_PART;
 	}
 	if (s->rows <= 0 || s->scale <= 0.0 || !c64_rect_contains(s->listing_bounds, pt))
 	{
@@ -767,25 +803,24 @@ void df_c64_disk_paint(df_c64_disk_state* s, const ui_paint_event* p)
 	s->scale = disk_fit_scale(s, (p->pixels.right - p->pixels.left) - pad2 * 4, (double)scale);
 
 	const int32_t w = df_max_i32(1, df_round_i32((double)(s->cols * 8) * s->scale));
+	const bool back = has_back(s->display);
 	const int32_t available = p->pixels.bottom - p->pixels.top - pad2 * 4 -
-	                          (s->start_row >= 0 ? button_height(p->text, scale) + pad2 * 2 : 0);
+	                          (s->start_row >= 0 || back ? button_height(p->text, scale) + pad2 * 2 : 0);
 	s->visible_rows = df_min_i32(s->rows, df_max_i32(1, (int32_t)(available / (8.0 * s->scale))));
 	s->first_row = df_min_i32(s->first_row, s->rows - s->visible_rows);
 	const int32_t h = df_max_i32(1, df_round_i32((double)(s->visible_rows * 8) * s->scale));
 	const int32_t left = p->pixels.left + ((p->pixels.right - p->pixels.left) - w) / 2;
 	const int32_t top = p->pixels.top + pad2 * 2;
 	s->listing_bounds = (ld_rect){left, top, left + w, top + h};
-	s->start_bounds = (ld_rect){0, 0, 0, 0};
 
+	int32_t start_width = 0;
 	if (s->start_row >= 0)
 	{
 		const draw_font dlg = df_monitor_font_dialog(p->text, scale);
 		const int32_t lh4 = df_monitor_line_height(p->text, dlg) * 4;
-		const int32_t bw = df_max_i32(button_width(p->text, scale, df_tt(DF_T_C64_START)), lh4);
-		const int32_t bx = p->pixels.left + ((p->pixels.right - p->pixels.left) - bw) / 2;
-		const int32_t by = s->listing_bounds.bottom + pad2 * 4;
-		s->start_bounds = (ld_rect){bx, by, bx + bw, by + button_height(p->text, scale)};
+		start_width = df_max_i32(button_width(p->text, scale, df_tt(DF_T_C64_START)), lh4);
 	}
+	place_buttons(p, scale, s->listing_bounds.bottom + pad2 * 4, back, start_width, &s->back_bounds, &s->start_bounds);
 
 	if (s->texture.generation == 0 || draw_textures_get(s->textures, s->texture) == NULL)
 	{
@@ -830,10 +865,15 @@ void df_c64_disk_paint(df_c64_disk_state* s, const ui_paint_event* p)
 		}
 	}
 
+	df_monitor_colors colors;
+	df_monitor_colors_resolve(df_ui_app() != NULL ? df_ui_app()->theme : NULL, &colors);
+	if (back)
+	{
+		draw_c64_button(p, df_tt(DF_T_COMMAND_BROWSE_BACK), s->back_bounds, s->hot == DF_C64_DISK_BACK_PART,
+		                s->pressed && s->hot == DF_C64_DISK_BACK_PART, &colors);
+	}
 	if (s->start_row >= 0)
 	{
-		df_monitor_colors colors;
-		df_monitor_colors_resolve(df_ui_app() != NULL ? df_ui_app()->theme : NULL, &colors);
 		draw_c64_button(p, df_tt(DF_T_C64_START), s->start_bounds, s->hot == DF_C64_DISK_START_PART,
 		                s->pressed && s->hot == DF_C64_DISK_START_PART, &colors);
 	}
@@ -897,6 +937,10 @@ uint32_t df_c64_disk_pointer(df_c64_disk_state* s, ui_view* view, const ui_input
 				{
 					df_view_state_start_c64(df_view_state_instance(), (size_t)s->start_row);
 				}
+				else if (under == DF_C64_DISK_BACK_PART)
+				{
+					df_display_state_close_archive_member(s->display);
+				}
 				else if (under >= 0)
 				{
 					s->start_row = under;
@@ -918,7 +962,8 @@ uint32_t df_c64_disk_tooltip(const df_c64_disk_state* s, float scale, ld_pointf 
 	const float sc = scale > 0.0f ? scale : s->layout_scale;
 	const ld_point pt = {s->bounds.left + df_round_i32((double)at.x * (double)sc),
 	                     s->bounds.top + df_round_i32((double)at.y * (double)sc)};
-	if (disk_part_at(s, pt) == DF_C64_DISK_NO_PART)
+	const int32_t part = disk_part_at(s, pt);
+	if (part == DF_C64_DISK_NO_PART || part == DF_C64_DISK_BACK_PART)
 	{
 		return UI_DEFAULT;
 	}
@@ -963,6 +1008,17 @@ uint32_t df_c64_disk_snapshot(const df_c64_disk_state* s, ui_reply* reply)
 		n.parent = UINT32_MAX;
 		(void)ui_reply_node(reply, &n);
 	}
+	if (has_back(s->display) && !c64_rect_empty(s->back_bounds))
+	{
+		ui_access_node n;
+		memset(&n, 0, sizeof n);
+		n.key = next_key++;
+		n.name = df_tt(DF_T_COMMAND_BROWSE_BACK);
+		n.bounds = c64_rect_to_dips(s->back_bounds, sc);
+		n.role = UI_ROLE_BUTTON;
+		n.parent = UINT32_MAX;
+		(void)ui_reply_node(reply, &n);
+	}
 	return UI_ANSWERED;
 }
 
@@ -999,7 +1055,11 @@ void df_c64_cartridge_reload(df_c64_cartridge_state* s, ui_view* view)
 		const df_item* item1 = (vs != NULL && s->display->item1_key != 0)
 		                           ? df_listing_find(&vs->listing, s->display->item1_key)
 		                           : NULL;
-		const dd_string name_no_ext = item1 != NULL ? df_path_stem(item1->name) : df_string_empty();
+		dd_string name_no_ext = item1 != NULL ? df_path_stem(item1->name) : df_string_empty();
+		if (s->display->c64_media != DF_C64_MEDIA_NONE)
+		{
+			name_no_ext = df_path_stem(df_cs(s->display->c64_name));
+		}
 		(void)df_c64_cartridge_title(listing, name_no_ext, dd_slice_u8_make((uint8_t*)s->title, sizeof s->title));
 		if (listing != NULL)
 		{
@@ -1034,11 +1094,15 @@ int32_t df_c64_cartridge_measure_height(const df_c64_cartridge_state* s, draw_te
 	const int32_t w = cartridge_width(scale, df_max_i32(0, width_limit - pad * 2));
 	const int32_t h = cartridge_height(w);
 	const int32_t gap = df_max_i32(pad2 * 2, cartridge_shadow((ld_rect){0, 0, w, h}) * 2);
-	return pad * 2 + h + (s->row >= 0 ? gap + button_height(text, scale) : 0);
+	return pad * 2 + h + (s->row >= 0 || has_back(s->display) ? gap + button_height(text, scale) : 0);
 }
 
 static df_c64_cartridge_part cart_part_at(const df_c64_cartridge_state* s, ld_point pt)
 {
+	if (has_back(s->display) && c64_rect_contains(s->back, pt))
+	{
+		return DF_C64_CART_PART_BACK;
+	}
 	if (s->row < 0)
 	{
 		return DF_C64_CART_PART_NONE;
@@ -1071,35 +1135,41 @@ void df_c64_cartridge_paint(df_c64_cartridge_state* s, const ui_paint_event* p)
 	const int32_t ideal_w = cartridge_width(scale, df_max_i32(0, bounds_w - pad * 2));
 	const int32_t bh = button_height(p->text, scale);
 	const int32_t ideal_gap = df_max_i32(pad2 * 2, cartridge_shadow((ld_rect){0, 0, ideal_w, 0}) * 2);
-	/* Leave room for Start even in the shorter Items canvas. */
-	const int32_t room = df_max_i32(0, bounds_h - pad * 2 - (s->row >= 0 ? ideal_gap + bh : 0));
+	const bool back = has_back(s->display);
+	const bool buttons = s->row >= 0 || back;
+	/* Leave room for the buttons even in the shorter Items canvas. */
+	const int32_t room = df_max_i32(0, bounds_h - pad * 2 - (buttons ? ideal_gap + bh : 0));
 	const int32_t w = df_min_i32(ideal_w, (int32_t)floor((double)room / cartridge_aspect()));
 	const int32_t h = cartridge_height(w);
 	const int32_t gap = df_max_i32(pad2 * 2, cartridge_shadow((ld_rect){0, 0, w, h}) * 2);
-	const int32_t block = h + (s->row >= 0 ? gap + bh : 0);
+	const int32_t block = h + (buttons ? gap + bh : 0);
 	const int32_t left = p->pixels.left + (bounds_w - w) / 2;
 	const int32_t top = p->pixels.top + df_max_i32(pad, (bounds_h - block) / 2);
 	s->cartridge = (ld_rect){left, top, left + w, top + h};
-	s->start = (ld_rect){0, 0, 0, 0};
 
+	int32_t start_width = 0;
 	if (s->row >= 0)
 	{
 		const draw_font dlg = df_monitor_font_dialog(p->text, scale);
 		const int32_t lh5 = df_monitor_line_height(p->text, dlg) * 5;
-		const int32_t bw = df_max_i32(start_button_width(p->text, scale), lh5);
-		const int32_t bx = p->pixels.left + (bounds_w - bw) / 2;
-		s->start = (ld_rect){bx, s->cartridge.bottom + gap, bx + bw, s->cartridge.bottom + gap + bh};
+		start_width = df_max_i32(start_button_width(p->text, scale), lh5);
 	}
+	place_buttons(p, scale, s->cartridge.bottom + gap, back, start_width, &s->back, &s->start);
+	const bool start_hot = s->hot == DF_C64_CART_PART_CARTRIDGE || s->hot == DF_C64_CART_PART_START;
 
 	df_monitor_colors colors;
 	df_monitor_colors_resolve(df_ui_app() != NULL ? df_ui_app()->theme : NULL, &colors);
 	df_monitor_draw_panel(p, p->pixels, &colors, 1.0f);
-	df_draw_c64_cartridge(p, s->cartridge, dd_string_cstr(s->title), s->hot != DF_C64_CART_PART_NONE);
+	df_draw_c64_cartridge(p, s->cartridge, dd_string_cstr(s->title), start_hot);
 
 	if (s->row >= 0)
 	{
-		draw_start_button(p, s->start, s->hot != DF_C64_CART_PART_NONE, s->pressed && s->hot != DF_C64_CART_PART_NONE,
-		                  &colors);
+		draw_start_button(p, s->start, start_hot, s->pressed && start_hot, &colors);
+	}
+	if (back)
+	{
+		draw_c64_button(p, df_tt(DF_T_COMMAND_BROWSE_BACK), s->back, s->hot == DF_C64_CART_PART_BACK,
+		                s->pressed && s->hot == DF_C64_CART_PART_BACK, &colors);
 	}
 }
 
@@ -1144,7 +1214,15 @@ uint32_t df_c64_cartridge_pointer(df_c64_cartridge_state* s, ui_view* view, cons
 		const df_c64_cartridge_part tracked = s->tracked;
 		s->pressed = false;
 		s->tracked = DF_C64_CART_PART_NONE;
-		if (was_pressed && tracked != DF_C64_CART_PART_NONE && cart_part_at(s, pt) == tracked && s->row >= 0)
+		if (!was_pressed || tracked == DF_C64_CART_PART_NONE || cart_part_at(s, pt) != tracked)
+		{
+			return UI_DONE;
+		}
+		if (tracked == DF_C64_CART_PART_BACK)
+		{
+			df_display_state_close_archive_member(s->display);
+		}
+		else if (s->row >= 0)
 		{
 			df_view_state_start_c64(df_view_state_instance(), (size_t)s->row);
 		}
@@ -1162,7 +1240,8 @@ uint32_t df_c64_cartridge_tooltip(const df_c64_cartridge_state* s, float scale, 
 	const float sc = scale > 0.0f ? scale : s->layout_scale;
 	const ld_point pt = {s->bounds.left + df_round_i32((double)at.x * (double)sc),
 	                     s->bounds.top + df_round_i32((double)at.y * (double)sc)};
-	if (cart_part_at(s, pt) == DF_C64_CART_PART_NONE)
+	const df_c64_cartridge_part part = cart_part_at(s, pt);
+	if (part == DF_C64_CART_PART_NONE || part == DF_C64_CART_PART_BACK)
 	{
 		return UI_DEFAULT;
 	}
@@ -1184,6 +1263,17 @@ uint32_t df_c64_cartridge_snapshot(const df_c64_cartridge_state* s, ui_reply* re
 		n.key = 1;
 		n.name = df_tt(DF_T_C64_START);
 		n.bounds = c64_rect_to_dips(s->start, sc);
+		n.role = UI_ROLE_BUTTON;
+		n.parent = UINT32_MAX;
+		(void)ui_reply_node(reply, &n);
+	}
+	if (has_back(s->display) && !c64_rect_empty(s->back))
+	{
+		ui_access_node n;
+		memset(&n, 0, sizeof n);
+		n.key = 2;
+		n.name = df_tt(DF_T_COMMAND_BROWSE_BACK);
+		n.bounds = c64_rect_to_dips(s->back, sc);
 		n.role = UI_ROLE_BUTTON;
 		n.parent = UINT32_MAX;
 		(void)ui_reply_node(reply, &n);

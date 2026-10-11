@@ -235,6 +235,7 @@ typedef struct df_view_ops
 	dd_string (*title)(df_view_state* s);
 	dd_string (*status)(df_view_state* s);
 	df_view_progress (*progress)(df_view_state* s);
+	struct df_view_list* (*list)(void); /* null: the view has no review list */
 	bool (*reviewing)(df_view_state* s);
 	bool (*drop_paths)(df_view_state* s, dd_view_string paths, ld_pointf at);
 	const df_view_bars* (*bars)(df_view_state* s);

@@ -97,9 +97,6 @@ msgstr "arşivler"
 msgid "audio"
 msgstr "ses"
 
-msgid "Audio"
-msgstr "Ses"
-
 msgid "AVIF - Small files, widely supported"
 msgstr "AVIF - Küçük dosyalar, geniş destek"
 
@@ -115,20 +112,11 @@ msgstr "Diske yaz"
 msgid "Analyze"
 msgstr "Analiz et"
 
-msgid "&Analyze"
-msgstr "&Analiz et"
-
 msgid "&Cancel"
 msgstr "&İptal"
 
-msgid "Change..."
-msgstr "Değiştir..."
-
 msgid "&Close"
 msgstr "&Kapat"
-
-msgid "&Convert"
-msgstr "&Dönüştür"
 
 msgid "&Delete"
 msgstr "&Sil"
@@ -154,20 +142,11 @@ msgstr "&Gönder"
 msgid "&Synchronize"
 msgstr "&Senkronize et"
 
-msgid "&Tag"
-msgstr "&Etiket"
-
-msgid "&Update"
-msgstr "&Güncelle"
-
 msgid "Donate"
 msgstr "Bağış yap"
 
 msgid "Diffractor is free. Donations help fund development."
 msgstr "Diffractor ücretsizdir. Bağışlar geliştirme çalışmalarını destekler."
-
-msgid "Donate online."
-msgstr "Çevrimiçi bağış yapın."
 
 msgid "Changes"
 msgstr "Değişiklikler"
@@ -177,9 +156,6 @@ msgstr "Haritanın ortasındaki artı işareti, yazılacak konumu gösterir. Har
 
 msgid "The collection contains {} {} ({})."
 msgstr "Koleksiyon {} {} ({}) içeriyor."
-
-msgid "The collection contains:"
-msgstr "Koleksiyon şunları içerir:"
 
 msgid "Items created {} {}"
 msgstr "Oluşturulan öğeler {} {}"
@@ -484,9 +460,6 @@ msgstr "İleri atla"
 msgid "Print"
 msgstr "Yazdır"
 
-msgid "Rate"
-msgstr "Derecelendir"
-
 msgid "Remove rating"
 msgstr "Derecelendirmeyi kaldır"
 
@@ -688,9 +661,6 @@ msgstr "Kopya"
 msgid "Copy to clipboard"
 msgstr "Panoya kopyala"
 
-msgid "to"
-msgstr "için"
-
 msgid "Creator"
 msgstr "Yaratıcı"
 
@@ -712,9 +682,6 @@ msgstr "Telif hakkı"
 msgid "URL"
 msgstr "URL"
 
-msgid "Count"
-msgstr "Sayım"
-
 msgid "Favorite Searches"
 msgstr "Favori Aramalar"
 
@@ -733,6 +700,30 @@ msgstr "Favori Etiketler"
 msgid "Show labels"
 msgstr "Renk etiketlerini göster"
 
+msgid "Artists"
+msgstr "Sanatçılar"
+
+msgid "Albums"
+msgstr "Albümler"
+
+msgid "Genres"
+msgstr "Türler"
+
+msgid "TV shows"
+msgstr "TV programları"
+
+msgid "Show artists"
+msgstr "Sanatçıları göster"
+
+msgid "Show albums"
+msgstr "Albümleri göster"
+
+msgid "Show genres"
+msgstr "Türleri göster"
+
+msgid "Show TV shows"
+msgstr "TV programlarını göster"
+
 msgid "Show ratings"
 msgstr "Derecelendirmeleri göster"
 
@@ -744,9 +735,6 @@ msgstr "Geçmiş grafiğini göster"
 
 msgid "Earliest year the history navigator offers. Empty works it out from your photos."
 msgstr "Geçmiş gezgininin sunduğu en eski yıl. Boş bırakılırsa fotoğraflarınızdan hesaplanır."
-
-msgid "Shows the eight years ending here."
-msgstr "Burada biten sekiz yılı gösterir."
 
 msgid "Show favorite searches"
 msgstr "Favori aramaları göster"
@@ -774,9 +762,6 @@ msgstr "Dosya oluşturuldu:"
 
 msgid "File modified:"
 msgstr "Dosya değiştirildi:"
-
-msgid "Metadata created:"
-msgstr "Meta veriler oluşturuldu:"
 
 msgid "Dates"
 msgstr "Tarihler"
@@ -829,20 +814,11 @@ msgstr "Koleksiyondaki eşleşen veya olası kopya öğeler."
 msgid "Editing"
 msgstr "Düzenleme"
 
-msgid "Close without ejecting"
-msgstr "Çıkarmadan kapat"
-
 msgid "Failed to eject {}."
 msgstr "{} çıkarılamadı."
 
 msgid "To avoid losing data, eject an external hard drive or USB drive before removing it."
 msgstr "Veri kaybını önlemek için harici sabit sürücüyü veya USB sürücüyü çıkarmadan önce çıkarın."
-
-msgid "Eject {}"
-msgstr "{}'ı çıkar"
-
-msgid "Connecting to MAPI..."
-msgstr "MAPI'ye bağlanılıyor..."
 
 msgid "Convert all photos to JPEG"
 msgstr "Tüm fotoğrafları JPEG biçimine dönüştür"
@@ -867,9 +843,6 @@ msgstr "E-postadaki dosyaları ziple"
 
 msgid "Empty"
 msgstr "Boş"
-
-msgid "Ending {}"
-msgstr "{} bitiyor"
 
 msgid "Could not connect to scanner"
 msgstr "Tarayıcıya bağlanılamadı"
@@ -1654,9 +1627,6 @@ msgstr "Belirtilmemiş"
 msgid "{} has modifications"
 msgstr "{}'da değişiklikler var"
 
-msgid "Separate each artist with a comma ',' or slash '/'"
-msgstr "Her sanatçıyı virgül ',' veya eğik çizgi '/' ile ayırın"
-
 msgid "Help and support"
 msgstr "Yardım ve destek"
 
@@ -1714,9 +1684,6 @@ msgstr "Yüzler dizine ekleniyor"
 msgid "Diffractor is reading your collection so search, duplicates and totals stay complete. You can keep browsing while it works."
 msgstr "Arama, yinelenen kopyalar ve toplamlar eksiksiz kalsın diye Diffractor koleksiyonunuzu okuyor. Bu sırada göz atmaya devam edebilirsiniz."
 
-msgid "invalid"
-msgstr "geçersiz"
-
 msgid "IPTC"
 msgstr "IPTC"
 
@@ -1740,9 +1707,6 @@ msgstr "JPEG - Fotoğraflar için en iyi sıkıştırma"
 
 msgid "JPEG XL - Smallest files for photos"
 msgstr "JPEG XL - Fotoğraflar için en küçük dosyalar"
-
-msgid "Keyboard"
-msgstr "Klavye"
 
 msgid "press"
 msgstr "basın"
@@ -1876,12 +1840,6 @@ msgstr "sekme"
 msgid "up"
 msgstr "yukarı"
 
-msgid "km from"
-msgstr "km'den"
-
-msgid "Learn more at Diffractor.com"
-msgstr "Diffractor.com adresinde daha fazla bilgi edinin"
-
 msgid "Lights"
 msgstr "Açık tonlar"
 
@@ -1891,17 +1849,11 @@ msgstr "Çıktıyı maksimum boyutla (piksel cinsinden) sınırlayın."
 msgid "Lossless compression"
 msgstr "Kayıpsız sıkıştırma"
 
-msgid "List of keyboard accelerators"
-msgstr "Klavye hızlandırıcıların listesi"
-
 msgid "Loading..."
 msgstr "Yükleniyor..."
 
 msgid "No location selected."
 msgstr "Konum seçilmedi."
-
-msgid "Overwrite GPS coordinates when setting a location."
-msgstr "Bir konumu ayarlarken GPS koordinatlarının üzerine yazın."
 
 msgid "Location"
 msgstr "Konum"
@@ -2002,9 +1954,6 @@ msgstr "Eyl"
 msgid "Move source items."
 msgstr "Kaynak öğeleri taşıyın."
 
-msgid "History"
-msgstr "Geçmiş"
-
 msgid "No items are selected"
 msgstr "Hiçbir öğe seçilmedi"
 
@@ -2032,8 +1981,8 @@ msgstr "Diffractor yalnızca JPEG, PNG, WEBP, JPEG XL, HEIC ve AVIF görüntü d
 msgid "Nothing found."
 msgstr "Hiçbir şey bulunamadı."
 
-msgid "Empty Folder"
-msgstr "Boş Klasör"
+msgid "This folder is empty"
+msgstr "Bu klasör boş"
 
 msgid "No item has both {} and {}."
 msgstr "Hem {} hem de {} içeren öğe yok."
@@ -2065,23 +2014,14 @@ msgstr "arasında"
 msgid "Open destination folder afterwards"
 msgstr "Daha sonra hedef klasörü açın"
 
-msgid "Open in file browser"
-msgstr "Dosya tarayıcısında aç"
-
 msgid "Open Properties"
 msgstr "Özellikleri Aç"
 
 msgid "app"
 msgstr "uygulama"
 
-msgid "Open with app or tool"
-msgstr "Uygulama veya araçla aç"
-
 msgid "Failed to open selected items."
 msgstr "Seçilen öğeler açılamadı."
-
-msgid "Open with {}"
-msgstr "{} ile aç"
 
 msgid "tool"
 msgstr "araç"
@@ -2341,9 +2281,6 @@ msgstr "Ülke"
 msgid "Created"
 msgstr "Oluşturuldu"
 
-msgid "Created exif"
-msgstr "Exif oluşturuldu"
-
 msgid "Description"
 msgstr "Açıklama"
 
@@ -2512,9 +2449,6 @@ msgstr "ile"
 msgid "without"
 msgstr "olmadan"
 
-msgid "Rate selected items"
-msgstr "Seçili öğeleri derecelendir"
-
 msgid "Number keys 0-5"
 msgstr "0-5 sayı tuşları"
 
@@ -2523,9 +2457,6 @@ msgstr "Derecelendirmeyi kaldırmak için {}'ı tıklayın"
 
 msgid "Raw"
 msgstr "RAW"
-
-msgid "Remove Metadata"
-msgstr "Meta verileri kaldır"
 
 msgid "New name:"
 msgstr "Yeni ad:"
@@ -2569,9 +2500,6 @@ msgstr "Veritabanını temizle ve yeniden dizinle.\nTüm veriler yeniden oluştu
 msgid "Cleaning..."
 msgstr "Temizlik..."
 
-msgid "retro"
-msgstr "retro"
-
 msgid "Saturation"
 msgstr "Doygunluk"
 
@@ -2611,23 +2539,11 @@ msgstr "Son 7 gün"
 msgid "Searching..."
 msgstr "Aranıyor..."
 
-msgid "Select a location"
-msgstr "Bir konum seçin"
-
-msgid "Selected items are in the date range:"
-msgstr "Seçilen öğeler şu tarih aralığındadır:"
-
 msgid "Selected items [{}]"
 msgstr "Seçilen öğeler [{}]"
 
-msgid "Always show RAW photos (slower)"
-msgstr "Her zaman RAW fotoğrafı göster (daha yavaş)"
-
 msgid "Show this RAW photo"
 msgstr "Bu RAW fotoğrafını göster"
-
-msgid "press R to view the items most closely related to this one"
-msgstr "bununla en yakından ilgili öğeleri görmek için R tuşuna basın"
 
 msgid "Show verbose metadata"
 msgstr "Ayrıntılı meta verileri göster"
@@ -2653,17 +2569,8 @@ msgstr "Çözünürlük"
 msgid "Rating-Label"
 msgstr "Derecelendirme Etiketi"
 
-msgid "Staring"
-msgstr "Oyuncular"
-
 msgid "New Starting Date (local time):"
 msgstr "Yeni Başlangıç Tarihi (yerel saat):"
-
-msgid "Starting {}"
-msgstr "{} başlıyor"
-
-msgid "Preparing to convert files..."
-msgstr "Dosyaları dönüştürmeye hazırlanıyor..."
 
 msgid "Preparing to import files..."
 msgstr "Dosyaları içe aktarmaya hazırlanıyor..."
@@ -2688,9 +2595,6 @@ msgstr "&Paylaş"
 
 msgid "The files could not be shared."
 msgstr "Dosyalar paylaşılamadı."
-
-msgid "Preparing to synchronize files..."
-msgstr "Dosyaları eşitlemeye hazırlanıyor..."
 
 msgid "Straighten"
 msgstr "Düzelt"
@@ -2809,9 +2713,6 @@ msgstr "Eklenecek veya kaldırılacak etiketler:"
 msgid "Add or remove Tags"
 msgstr "Etiketleri ekleyin veya kaldırın"
 
-msgid "Tag selected items"
-msgstr "Seçili öğeleri etiketle"
-
 msgid "Common Tags"
 msgstr "Ortak Etiketler"
 
@@ -2832,9 +2733,6 @@ msgstr "klasör:{}"
 
 msgid "rate"
 msgstr "derecelendirme"
-
-msgid "Updating..."
-msgstr "Güncelleniyor..."
 
 msgid "Reset color adjustments"
 msgstr "Renk ayarlamalarını sıfırla"
@@ -2878,9 +2776,6 @@ msgstr "Daha fazla seçenek ve kontrol"
 msgid "{} ({}) total items in {} folders."
 msgstr "Toplam {} ({}) öğe, {} klasörde."
 
-msgid "Truncated at 1MB"
-msgstr "1 MB'ta kesildi"
-
 msgid "Type to search"
 msgstr "Aramak için yazın"
 
@@ -2890,14 +2785,8 @@ msgstr "{} seçimini kaldır"
 msgid "Update"
 msgstr "Güncelle"
 
-msgid "Version {} of Diffractor is available."
-msgstr "Diffractor'ın {} sürümü mevcut."
-
 msgid "Update available"
 msgstr "Güncelleme mevcut"
-
-msgid "You are currently using version {}."
-msgstr "Şu anda {} sürümünü kullanıyorsunuz."
 
 msgid "Update failed."
 msgstr "Güncelleme başarısız oldu."
@@ -2940,9 +2829,6 @@ msgstr "XMP"
 
 msgid "ICC"
 msgstr "ICC"
-
-msgid "press ctrl+space"
-msgstr "ctrl+boşluk tuşuna basın"
 
 msgid "Volume 200%"
 msgstr "Ses %200"
@@ -2995,8 +2881,22 @@ msgstr "Video filtresi"
 msgid "Audio filter"
 msgstr "Ses filtresi"
 
-msgid "Show {} filtered out items"
-msgstr "Filtrelenmiş {} öğeyi göster"
+msgid "No visible items"
+msgstr "Görünür öğe yok"
+
+msgid "Clear filters"
+msgstr "Filtreleri temizle"
+
+msgid "No items found"
+msgstr "Öğe bulunamadı"
+
+msgid "Looking for copies..."
+msgstr "Kopyalar aranıyor..."
+
+msgid "{count} item hidden by filters"
+msgid_plural "{count} items hidden by filters"
+msgstr[0] "Filtreler {count} öğeyi gizledi"
+msgstr[1] "Filtreler {count} öğeyi gizledi"
 
 msgid "The collection contains {} items created on {}."
 msgstr "Koleksiyon, {} öğe içeriyor; bunlar {} tarihinde oluşturuldu."
@@ -3027,9 +2927,6 @@ msgstr "Uzak"
 
 msgid "Status"
 msgstr "Durum"
-
-msgid "Message"
-msgstr "Mesaj"
 
 msgid "import"
 msgstr "içe aktar"
@@ -3086,11 +2983,6 @@ msgid_plural "{count} items will be renamed."
 msgstr[0] "{first-name} yeniden adlandırılacak."
 msgstr[1] "{count} öğe yeniden adlandırılacak."
 
-msgid "1 duplicate item"
-msgid_plural "{count} duplicate items"
-msgstr[0] "1 kopya öğe"
-msgstr[1] "{count} yinelenen öğe"
-
 msgid "{count} item here has copies in other folders"
 msgid_plural "{count} items here have copies in other folders"
 msgstr[0] "Buradaki {count} öğenin başka klasörlerde kopyaları var"
@@ -3098,11 +2990,6 @@ msgstr[1] "Buradaki {count} öğenin başka klasörlerde kopyaları var"
 
 msgid "Show all"
 msgstr "Tümünü göster"
-
-msgid "1 sidecar item"
-msgid_plural "{count} sidecar items"
-msgstr[0] "1 yan dosya öğesi"
-msgstr[1] "{count} yan dosya öğesi"
 
 msgid "{count} of 1 item was processed."
 msgid_plural "{count} of {total} items were processed."
@@ -3123,16 +3010,6 @@ msgid "{first-name} was ignored."
 msgid_plural "{count} items were ignored."
 msgstr[0] "{first-name} göz ardı edildi."
 msgstr[1] "{count} öğe yok sayıldı."
-
-msgid "{first-name} was ignored because it exists already in the destination location."
-msgid_plural "{count} items were ignored because they exist already in the destination location."
-msgstr[0] "{first-name} hedef konumda zaten mevcut olduğundan yok sayıldı."
-msgstr[1] "{count} öğe, hedef konumda zaten mevcut olduğundan yok sayıldı."
-
-msgid "{first-name} was ignored because it was previously imported."
-msgid_plural "{count} items were ignored because they were previously imported."
-msgstr[0] "{first-name} daha önce içe aktarıldığı için yok sayıldı."
-msgstr[1] "{count} öğe daha önce içe aktarıldıkları için yok sayıldı."
 
 msgid "1 item was imported but its created date could not be set."
 msgid_plural ""
@@ -3291,15 +3168,6 @@ msgstr "Yükseklik"
 msgid "GPS speed"
 msgstr "GPS hızı"
 
-msgid "In flight"
-msgstr "Uçuşta"
-
-msgid "{} m"
-msgstr "{} m"
-
-msgid "{} m underwater"
-msgstr "{} m su altında"
-
 msgid "Cancel was pressed after {}"
 msgstr "{} sonra İptal'e basıldı"
 
@@ -3411,12 +3279,6 @@ msgstr "Var olan {} hedef değiştirilecek."
 msgid "{} items will be given a new name to avoid a collision."
 msgstr "Çakışmayı önlemek için {} öğeye yeni ad verilecek."
 
-msgid "Distance: {}"
-msgstr "Mesafe: {}"
-
-msgid "Change how far from this place to search"
-msgstr "Bu yerden ne kadar uzakta arama yapılacağını değiştir"
-
 msgid "N,NE,E,SE,S,SW,W,NW"
 msgstr "K,KD,D,GD,G,GB,B,KB"
 
@@ -3459,17 +3321,11 @@ msgstr "{}, {} içinde"
 msgid "Search within {} of {}"
 msgstr "{} yarıçapında ara: {}"
 
-msgid "High altitude"
-msgstr "Yüksek irtifa"
-
 msgid "Timeline"
 msgstr "Zaman çizelgesi"
 
 msgid "Places"
 msgstr "Yerler"
-
-msgid "{} items"
-msgstr "{} öğe"
 
 msgid "Grouped by {}"
 msgstr "{} ölçütüne göre gruplandı"
@@ -3477,23 +3333,11 @@ msgstr "{} ölçütüne göre gruplandı"
 msgid "Grouped by {} - {}"
 msgstr "{} - {} ölçütüne göre gruplandı"
 
-msgid "Clear"
-msgstr "Temizle"
-
-msgid "From {} to {}"
-msgstr "{} - {}"
-
 msgid "Plays or pauses video and audio. Stops a running slideshow."
 msgstr "Videoyu ve sesi oynatır veya duraklatır. Çalışan bir slayt gösterisini durdurur."
 
 msgid "Replaces Reject"
 msgstr "Reddet'in yerini alır"
-
-msgid "Click to apply"
-msgstr "Uygulamak için tıklayın"
-
-msgid "Click to clear"
-msgstr "Temizlemek için tıklayın"
 
 msgid "Replaces the current label: {}"
 msgstr "Geçerli etiketin yerini alır: {}"
@@ -4253,9 +4097,6 @@ msgstr "Bu gruptaki tüm yüzleri incelemeden gizler. Gizlenenler bölümünde l
 msgid "Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back."
 msgstr "Buradaki her yüzü yüz değil olarak işaretler. Gizlenenler bölümünde Yüz olmayanlar altında listelenirler; Yeniden göster onları geri getirir."
 
-msgid "Move to {}"
-msgstr "{} grubuna taşı"
-
 msgid "This name comes from picture files. Renaming it changes those files."
 msgstr "Bu ad resim dosyalarından gelir. Adı değiştirmek bu dosyaları da değiştirir."
 
@@ -4265,14 +4106,8 @@ msgstr "Son yerleştirme: {} → {}."
 msgid "No people match this filter."
 msgstr "Bu filtreyle eşleşen kişi yok."
 
-msgid "Names in your photos"
-msgstr "Fotoğraflarınızdaki adlar"
-
 msgid "Comparing two files"
 msgstr "İki dosya karşılaştırılıyor"
-
-msgid "Selection summary"
-msgstr "Seçim özeti"
 
 msgid "Choose a date or trip to open its items."
 msgstr "İlgili öğeleri açmak için bir tarih veya gezi seçin."
@@ -4315,9 +4150,6 @@ msgstr "{} okunamadı: {}."
 
 msgid "Click to show their pictures."
 msgstr "Bu kişinin resimlerini göstermek için tıklayın."
-
-msgid "Show in face view"
-msgstr "Yüzler görünümünde göster"
 
 msgid "Name face"
 msgstr "Yüze ad ver"
@@ -4671,9 +4503,6 @@ msgstr "Yedekleme"
 msgid "Export face data saves the people you named and your decisions to a file. Import face data reads one back, on this PC or another."
 msgstr "Yüz verilerini dışa aktar, adlandırdığınız kişileri ve kararlarınızı bir dosyaya kaydeder. Yüz verilerini içe aktar, bu dosyayı bu bilgisayarda veya başka birinde geri okur."
 
-msgid "Names you confirm stay in Diffractor until you save them. Saving writes them into the photos, where other photo apps can read them."
-msgstr "Onayladığınız adlar, siz kaydedene kadar Diffractor'da kalır. Kaydetmek adları fotoğraflara yazar; böylece diğer fotoğraf uygulamaları da onları okuyabilir."
-
 msgid "Scan for faces to name people and review suggested matches."
 msgstr "Kişilere ad vermek ve önerileri incelemek için yüzleri tarayın."
 
@@ -4761,14 +4590,29 @@ msgstr "Seçimi başka bir monitörde tam ekran gösterir, bu pencere ise ayrın
 msgid "Shown on the other screen"
 msgstr "Diğer ekranda gösteriliyor"
 
-msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
-msgstr "Diğer ekranın gösterdiğini taşımak için çerçeveyi sürükleyin. Orada tekerlekle veya çift tıklayarak yakınlaştırın."
-
 msgid "cmd"
 msgstr "Cmd"
 
 msgid "Columns"
 msgstr "Sütunlar"
+
+msgid "Reset columns"
+msgstr "Sütunları sıfırla"
+
+msgid "Skip files that are not photos, videos or audio."
+msgstr "Fotoğraf, video veya ses olmayan dosyaları atla."
+
+msgid "not media"
+msgstr "medya değil"
+
+msgid "already in collection"
+msgstr "zaten koleksiyonda"
+
+msgid "To {}"
+msgstr "Hedef: {}"
+
+msgid "To {}, outside your collection"
+msgstr "Hedef: {}, koleksiyonunuzun dışında"
 
 msgid "The selected items differ"
 msgstr "Seçili öğeler farklı"

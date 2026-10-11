@@ -23,6 +23,7 @@
 #include "libdesktop/sys/transfer.h"
 #include "libdesktop/text/date.h"
 #include "libdesktop/text/strings.h"
+#include "model_items.h"
 #include "model_related.h"
 
 #include <stdio.h>
@@ -127,6 +128,8 @@ static const dd_string s_other_screen = DD_STR("other_screen");
 static const dd_string s_other_screen_name = DD_STR("other_screen_name");
 static const dd_string s_other_screen_captions = DD_STR("other_screen_captions");
 static const dd_string g_detail_items = DD_STR("detail_items");
+static const dd_string s_detail_columns = DD_STR("detail_columns");
+/* Before each type had columns of its own: read once, to start detail_columns. */
 static const dd_string s_hidden_detail_columns = DD_STR("hidden_detail_columns");
 static const dd_string s_large_font = DD_STR("large_font");
 static const dd_string s_use_gpu = DD_STR("use_gpu");
@@ -162,6 +165,7 @@ static const dd_string s_set_season = DD_STR("set_season");
 static const dd_string s_set_track = DD_STR("set_track");
 static const dd_string s_set_disk = DD_STR("set_disk");
 static const dd_string s_ignore_previous = DD_STR("ignore_previous");
+static const dd_string s_skip_non_media = DD_STR("skip_non_media");
 static const dd_string s_hidden = DD_STR("hidden");
 static const dd_string s_email = DD_STR("email");
 static const dd_string s_share = DD_STR("share");
@@ -181,6 +185,10 @@ static const dd_string s_show_favorite_searches = DD_STR("show_favorite_searches
 static const dd_string s_show_tags = DD_STR("show_tags");
 static const dd_string s_show_ratings = DD_STR("show_ratings");
 static const dd_string s_show_labels = DD_STR("show_labels");
+static const dd_string s_show_artists = DD_STR("show_artists");
+static const dd_string s_show_albums = DD_STR("show_albums");
+static const dd_string s_show_genres = DD_STR("show_genres");
+static const dd_string s_show_shows = DD_STR("show_shows");
 static const dd_string s_history_years = DD_STR("history_years");
 static const dd_string s_history_start_year = DD_STR("history_start_year");
 static const dd_string s_sidebar_width = DD_STR("width");
@@ -544,6 +552,7 @@ void df_settings_reset(void)
 	             dd_string_cstr(DF_DEFAULT_CUSTOM_FOLDER_STRUCTURE));
 	settings.import.is_move = false;
 	settings.import.set_created_date = true;
+	settings.import.skip_non_media = true;
 	settings.import.rename_different_attributes = true;
 	settings.import.collision = DF_COLLISION_SKIP;
 
@@ -612,6 +621,10 @@ void df_settings_reset(void)
 	settings.sidebar.show_tags = true;
 	settings.sidebar.show_ratings = true;
 	settings.sidebar.show_labels = true;
+	settings.sidebar.show_artists = false;
+	settings.sidebar.show_albums = false;
+	settings.sidebar.show_genres = false;
+	settings.sidebar.show_shows = false;
 	settings.sidebar.history_start_year = 0;
 	settings.explore.calendar = false;
 
@@ -674,6 +687,10 @@ void df_settings_reset_presentation(void)
 	s->sidebar.show_tags = true;
 	s->sidebar.show_ratings = true;
 	s->sidebar.show_labels = true;
+	s->sidebar.show_artists = false;
+	s->sidebar.show_albums = false;
+	s->sidebar.show_genres = false;
+	s->sidebar.show_shows = false;
 	s->sidebar.history_start_year = 0;
 	s->large_font = false;
 	s->show_debug_info = false;
@@ -685,7 +702,7 @@ void df_settings_reset_presentation(void)
 	memset(s->view_splitter_positions, 0, sizeof s->view_splitter_positions);
 	s->strip_splitter_pos = 0;
 	s->detail_items = DF_DEFAULT_DETAIL_ITEMS;
-	s->hidden_detail_columns[0] = 0;
+	s->detail_columns[0] = 0;
 
 	/* Not the defaults: a crash before the first frame is most often the graphics path, and the
 	   user cannot turn it off from a window that never appears. use_yuv is left alone: it is a
@@ -1029,7 +1046,12 @@ void df_settings_read(void)
 	read_text(store, root, s_other_screen_name, s->other_screen_name, sizeof s->other_screen_name);
 	sys_settings_get_bool(store, root, s_other_screen_captions, &s->other_screen_captions);
 	sys_settings_get_u32(store, root, g_detail_items, &s->detail_items);
-	read_text(store, root, s_hidden_detail_columns, s->hidden_detail_columns, sizeof s->hidden_detail_columns);
+	char hidden_columns[DF_LINE_CAP];
+	if (!read_text(store, root, s_detail_columns, s->detail_columns, sizeof s->detail_columns) &&
+	    read_text(store, root, s_hidden_detail_columns, hidden_columns, sizeof hidden_columns))
+	{
+		df_import_hidden_detail_columns(df_cs(hidden_columns));
+	}
 	sys_settings_get_i32(store, root, s_volume, &s->media_volume);
 	sys_settings_get_i32(store, root, s_quality, &s->jpeg_save_quality);
 	s->jpeg_save_quality = df_clamp_i32(s->jpeg_save_quality, 1, 100);
@@ -1148,6 +1170,7 @@ void df_settings_read(void)
 	sys_settings_get_bool(store, s_import, s_move, &s->import.is_move);
 	sys_settings_get_bool(store, s_import, s_set_created_date, &s->import.set_created_date);
 	sys_settings_get_bool(store, s_import, s_ignore_previous, &s->import.ignore_previous);
+	sys_settings_get_bool(store, s_import, s_skip_non_media, &s->import.skip_non_media);
 	read_text(store, s_import, s_custom_folder_structure, s->import.dest_folder_structure,
 	          sizeof s->import.dest_folder_structure);
 	sys_settings_get_bool(store, s_import, s_rename_different_attributes, &s->import.rename_different_attributes);
@@ -1322,6 +1345,10 @@ void df_settings_read(void)
 	sys_settings_get_bool(store, s_sidebar, s_show_tags, &s->sidebar.show_tags);
 	sys_settings_get_bool(store, s_sidebar, s_show_ratings, &s->sidebar.show_ratings);
 	sys_settings_get_bool(store, s_sidebar, s_show_labels, &s->sidebar.show_labels);
+	sys_settings_get_bool(store, s_sidebar, s_show_artists, &s->sidebar.show_artists);
+	sys_settings_get_bool(store, s_sidebar, s_show_albums, &s->sidebar.show_albums);
+	sys_settings_get_bool(store, s_sidebar, s_show_genres, &s->sidebar.show_genres);
+	sys_settings_get_bool(store, s_sidebar, s_show_shows, &s->sidebar.show_shows);
 	sys_settings_get_bool(store, s_sidebar, s_favorite_tags, &s->sidebar.show_favorite_tags_only);
 	if (!sys_settings_get_i32(store, s_sidebar, s_history_start_year, &s->sidebar.history_start_year))
 	{
@@ -1390,7 +1417,7 @@ void df_settings_write(void)
 	write_text(store, root, s_other_screen_name, s->other_screen_name, sizeof s->other_screen_name);
 	sys_settings_set_bool(store, root, s_other_screen_captions, s->other_screen_captions);
 	sys_settings_set_u32(store, root, g_detail_items, s->detail_items);
-	write_text(store, root, s_hidden_detail_columns, s->hidden_detail_columns, sizeof s->hidden_detail_columns);
+	write_text(store, root, s_detail_columns, s->detail_columns, sizeof s->detail_columns);
 	sys_settings_set_i32(store, root, s_volume, s->media_volume);
 	sys_settings_set_i32(store, root, s_quality, s->jpeg_save_quality);
 	sys_settings_set_i32(store, root, s_webp_quality, s->webp_quality);
@@ -1483,6 +1510,7 @@ void df_settings_write(void)
 	sys_settings_set_bool(store, s_import, s_move, s->import.is_move);
 	sys_settings_set_bool(store, s_import, s_set_created_date, s->import.set_created_date);
 	sys_settings_set_bool(store, s_import, s_ignore_previous, s->import.ignore_previous);
+	sys_settings_set_bool(store, s_import, s_skip_non_media, s->import.skip_non_media);
 	write_text(store, s_import, s_custom_folder_structure, s->import.dest_folder_structure,
 	           sizeof s->import.dest_folder_structure);
 	sys_settings_set_bool(store, s_import, s_rename_different_attributes, s->import.rename_different_attributes);
@@ -1601,6 +1629,10 @@ void df_settings_write(void)
 	sys_settings_set_bool(store, s_sidebar, s_show_tags, s->sidebar.show_tags);
 	sys_settings_set_bool(store, s_sidebar, s_show_ratings, s->sidebar.show_ratings);
 	sys_settings_set_bool(store, s_sidebar, s_show_labels, s->sidebar.show_labels);
+	sys_settings_set_bool(store, s_sidebar, s_show_artists, s->sidebar.show_artists);
+	sys_settings_set_bool(store, s_sidebar, s_show_albums, s->sidebar.show_albums);
+	sys_settings_set_bool(store, s_sidebar, s_show_genres, s->sidebar.show_genres);
+	sys_settings_set_bool(store, s_sidebar, s_show_shows, s->sidebar.show_shows);
 	sys_settings_set_bool(store, s_sidebar, s_favorite_tags, s->sidebar.show_favorite_tags_only);
 	sys_settings_set_i32(store, s_sidebar, s_history_start_year, s->sidebar.history_start_year);
 	sys_settings_set_i32(store, s_sidebar, s_sidebar_width, s->sidebar.width);

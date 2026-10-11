@@ -21,7 +21,10 @@
 #include "app_util.h"
 #include "app_version.h"
 #include "libdesktop/platform/audio.h"
+#include "libdesktop/platform/data.h"
+#include "libdesktop/platform/dialogs.h"
 #include "libdesktop/platform/shell.h"
+#include "libdesktop/platform/system.h"
 #include "libdesktop/sys/info.h"
 #include "libdesktop/sys/instance.h"
 #include "libdesktop/sys/known.h"
@@ -65,6 +68,7 @@ enum
 	OPT_ID_COL_LOCAL_DROPBOX,
 	OPT_ID_COL_MORE_LABEL,
 	OPT_ID_COL_MORE_EDIT,
+	OPT_ID_COL_ADD_FOLDER,
 	OPT_ID_COL_FOLDERS_TITLE,
 	OPT_ID_COL_FOLDERS_HELP,
 	OPT_ID_COL_FOLDERS_EMPTY,
@@ -193,6 +197,7 @@ typedef struct df_view_options_state
 	ui_label_state custom_title;
 	ui_label_state more_label;
 	ui_edit_state more_edit;
+	ui_button_state add_folder;
 	char more_buf[DF_TAGS_TEXT_CAP];
 	char more_undo[DF_TAGS_TEXT_CAP];
 	ui_label_state folders_title;
@@ -261,6 +266,7 @@ typedef struct df_view_options_state
 	df_settings stored_scratch;
 	ui_form_field encoding_fields[7];
 	bool has_edit;
+	uint32_t folder_session;
 	bool paused_media;
 	df_options_section section;
 	df_options_local_folders local;
@@ -270,8 +276,7 @@ typedef struct df_view_options_state
 	ui_form_choice language_choices[OPT_MAX_CHOICES];
 	uint32_t language_count;
 
-	char sound_ids[OPT_MAX_CHOICES][128];
-	char sound_names[OPT_MAX_CHOICES][128];
+	pf_audio_device sound_devices[OPT_MAX_CHOICES];
 	ui_form_choice sound_choices[OPT_MAX_CHOICES];
 	uint32_t sound_count;
 
@@ -279,7 +284,7 @@ typedef struct df_view_options_state
 	ui_form_choice screen_choices[OPT_MAX_CHOICES];
 	uint32_t screen_count;
 
-	ui_form_choice subtitle_lang_choices[26];
+	ui_form_choice subtitle_lang_choices[OPT_MAX_CHOICES];
 	uint32_t form_gen;
 	char title_buf[DF_LINE_CAP];
 } df_view_options_state;
@@ -370,7 +375,7 @@ static const ui_form_field sort_fields[] = {
      .size = sizeof(bool)},
 };
 
-static const ui_form_field playback_fields[] = {
+static ui_form_field playback_fields[] = {
 	{.label = DF_T_COMMAND_AUTOPLAY,
      .group = DF_T_OPTIONS_PLAYBACK_TITLE,
      .type = UI_TYPE_BOOL,
@@ -406,6 +411,14 @@ static const ui_form_field playback_fields[] = {
      .min = (double)DF_MIN_SEEK_STEP,
      .max = (double)DF_MAX_SEEK_STEP,
      .step = 1.0},
+	{.label = DF_T_AUDIO_OUTPUT_TITLE,
+     .type = UI_TYPE_U32,
+     .at = offsetof(opt_form_data, sound_device_idx),
+     .size = sizeof(uint32_t)},
+	{.label = DF_T_COMMAND_OTHER_SCREEN,
+     .type = UI_TYPE_U32,
+     .at = offsetof(opt_form_data, screen_idx),
+     .size = sizeof(uint32_t)},
 	{.label = DF_T_SUBTITLES_TITLE,
      .group = DF_T_SUBTITLES_TITLE,
      .type = UI_TYPE_U32,
@@ -413,6 +426,10 @@ static const ui_form_field playback_fields[] = {
      .size = sizeof(uint32_t),
      .choice_count = 3,
      .choices = subtitle_mode_choices},
+	{.label = DF_T_SUBTITLE_LANGUAGE_LABEL,
+     .type = UI_TYPE_U32,
+     .at = offsetof(opt_form_data, subtitle_language_idx),
+     .size = sizeof(uint32_t)},
 };
 
 static const ui_form_field on_this_day_fields[] = {
@@ -470,6 +487,22 @@ static const ui_form_field sidebar_fields[] = {
      .type = UI_TYPE_BOOL,
      .at = (uint32_t)offsetof(opt_form_data, settings.sidebar.show_labels),
      .size = sizeof(bool)},
+	{.label = DF_T_CUSTOMIZE_SHOW_ARTISTS,
+     .type = UI_TYPE_BOOL,
+     .at = (uint32_t)offsetof(opt_form_data, settings.sidebar.show_artists),
+     .size = sizeof(bool)},
+	{.label = DF_T_CUSTOMIZE_SHOW_ALBUMS,
+     .type = UI_TYPE_BOOL,
+     .at = (uint32_t)offsetof(opt_form_data, settings.sidebar.show_albums),
+     .size = sizeof(bool)},
+	{.label = DF_T_CUSTOMIZE_SHOW_GENRES,
+     .type = UI_TYPE_BOOL,
+     .at = (uint32_t)offsetof(opt_form_data, settings.sidebar.show_genres),
+     .size = sizeof(bool)},
+	{.label = DF_T_CUSTOMIZE_SHOW_SHOWS,
+     .type = UI_TYPE_BOOL,
+     .at = (uint32_t)offsetof(opt_form_data, settings.sidebar.show_shows),
+     .size = sizeof(bool)},
 	{.label = DF_T_CUSTOMIZE_HISTORY_START_YEAR,
      .type = UI_TYPE_I32,
      .at = (uint32_t)offsetof(opt_form_data, settings.sidebar.history_start_year),
@@ -479,7 +512,7 @@ static const ui_form_field sidebar_fields[] = {
      .step = 1.0},
 };
 
-static const ui_form_field editing_fields[] = {
+static ui_form_field editing_fields[] = {
 	{.label = DF_T_OPTIONS_CONFIRM_DEL,
      .group = DF_T_OPTIONS_CONFIRMATIONS_TITLE,
      .type = UI_TYPE_BOOL,
@@ -644,7 +677,7 @@ static const ui_def options_def[] = {
 	{.kind = UI_LABEL,
      .id = OPT_ID_COL_HEADER_DESC,
      .label = DF_T_COLLECTION_OPTIONS_INFO,
-     .flags = UI_WRAP,
+     .flags = UI_WRAP | UI_TOOLTIP,
      .state = offsetof(df_view_options_state, col_desc)},
 
 	OPT_CARDS(2),
@@ -767,7 +800,7 @@ static const ui_def options_def[] = {
 
 	OPT_STACK(2, 410, 2),
 	{.kind = UI_COLUMN,
-     .children = 5,
+     .children = 6,
      .gap = DF_GAP_CONTROL,
      .pad = 8,
      .flags = UI_PANEL,
@@ -792,6 +825,10 @@ static const ui_def options_def[] = {
      .capacity = sizeof(((df_view_options_state*)0)->more_buf),
      .extra = offsetof(df_view_options_state, more_undo),
      .extra_capacity = sizeof(((df_view_options_state*)0)->more_undo)},
+	{.kind = UI_BUTTON,
+     .id = OPT_ID_COL_ADD_FOLDER,
+     .label = DF_T_ADD_FOLDER,
+     .state = offsetof(df_view_options_state, add_folder)},
 	{.kind = UI_LABEL,
      .label = DF_T_COLLECTION_OPTIONS_CUSTOM_LOCATIONS_HELP,
      .flags = UI_WRAP,
@@ -845,6 +882,7 @@ static const ui_def options_def[] = {
 	{.kind = UI_ROW, .children = 2, .gap = 8, .flags = UI_WRAP, .align = UI_JUSTIFY_BETWEEN},
 	{.kind = UI_DROPDOWN,
      .id = OPT_ID_COL_FOLDER_KIND,
+     .label = DF_T_OPTIONS_LIBRARY_TYPES_TITLE,
      .width = 160,
      .children = 4,
      .state = offsetof(df_view_options_state, folder_rows) + offsetof(opt_folder_row, kind_dropdown)},
@@ -1577,6 +1615,10 @@ void df_apply_edited_options(const df_settings* from, df_settings* to)
 	to->sidebar.show_tags = from->sidebar.show_tags;
 	to->sidebar.show_ratings = from->sidebar.show_ratings;
 	to->sidebar.show_labels = from->sidebar.show_labels;
+	to->sidebar.show_artists = from->sidebar.show_artists;
+	to->sidebar.show_albums = from->sidebar.show_albums;
+	to->sidebar.show_genres = from->sidebar.show_genres;
+	to->sidebar.show_shows = from->sidebar.show_shows;
 	to->sidebar.show_favorite_tags_only = from->sidebar.show_favorite_tags_only;
 	to->sidebar.history_start_year = from->sidebar.history_start_year;
 	(void)df_array_copy(&to->favorite_searches, &from->favorite_searches);
@@ -1656,7 +1698,9 @@ bool df_edited_options_differ(const df_settings* a, const df_settings* b)
 	    a->sidebar.show_drives != b->sidebar.show_drives ||
 	    a->sidebar.show_favorite_searches != b->sidebar.show_favorite_searches ||
 	    a->sidebar.show_tags != b->sidebar.show_tags || a->sidebar.show_ratings != b->sidebar.show_ratings ||
-	    a->sidebar.show_labels != b->sidebar.show_labels ||
+	    a->sidebar.show_labels != b->sidebar.show_labels || a->sidebar.show_artists != b->sidebar.show_artists ||
+	    a->sidebar.show_albums != b->sidebar.show_albums || a->sidebar.show_genres != b->sidebar.show_genres ||
+	    a->sidebar.show_shows != b->sidebar.show_shows ||
 	    a->sidebar.show_favorite_tags_only != b->sidebar.show_favorite_tags_only ||
 	    a->sidebar.history_start_year != b->sidebar.history_start_year ||
 	    !favorite_searches_eq(&a->favorite_searches, &b->favorite_searches) ||
@@ -1742,6 +1786,102 @@ static void store_folder_rows(df_settings_index* collection)
 	}
 }
 
+static const char* const subtitle_codes[] = {"",   "en", "ar", "cs", "da", "de", "el", "es", "fi",
+                                             "fr", "he", "hi", "hu", "it", "ja", "ko", "nl", "no",
+                                             "pl", "pt", "ro", "ru", "sv", "tr", "uk", "zh"};
+
+static void playback_choices(const df_settings* s)
+{
+	_Static_assert(sizeof subtitle_codes / sizeof subtitle_codes[0] < OPT_MAX_CHOICES, "Reserve an unlisted language");
+	uint32_t languages = 1;
+	state.subtitle_lang_choices[0] = (ui_form_choice){.label = DF_T_SUBTITLE_LANGUAGE_APP};
+	for (; languages < sizeof subtitle_codes / sizeof subtitle_codes[0]; ++languages)
+	{
+		const char* code = subtitle_codes[languages];
+		state.subtitle_lang_choices[languages] = (ui_form_choice){.value = languages,
+		                                                          .text = df_language_name(df_cs(code))};
+		if (cstr_eq(s->subtitle_language, code)) state.form_data.subtitle_language_idx = languages;
+	}
+	// Preserve an unlisted language or disconnected device when saving unrelated changes.
+	if (s->subtitle_language[0] && !state.form_data.subtitle_language_idx)
+	{
+		state.subtitle_lang_choices[languages] = (ui_form_choice){.value = languages,
+		                                                          .text = df_cs(s->subtitle_language)};
+		state.form_data.subtitle_language_idx = languages++;
+	}
+
+	state.sound_choices[0] = (ui_form_choice){.label = DF_T_AUDIO_DEVICE_DEFAULT};
+	state.sound_count = 1;
+	size_t count = 0;
+	const dd_status audio = pf_audio_devices((pf_audio_device_slice){state.sound_devices + 1, OPT_MAX_CHOICES - 2},
+	                                         &count);
+	if (audio == DD_OK || audio == DD_TOO_SMALL)
+	{
+		for (uint32_t i = 1; i <= count && i < OPT_MAX_CHOICES - 1; ++i)
+		{
+			const pf_audio_device* device = &state.sound_devices[i];
+			state.sound_choices[i] = (ui_form_choice){.value = i, .text = df_cs(device->name)};
+			if (cstr_eq(s->sound_device, device->id)) state.form_data.sound_device_idx = i;
+			++state.sound_count;
+		}
+	}
+	else if (audio != DD_UNSUPPORTED) df_log(df_cs("Audio outputs"), dd_status_name(audio));
+	if (s->sound_device[0] && !state.form_data.sound_device_idx)
+	{
+		const uint32_t i = state.sound_count++;
+		state.sound_choices[i] = (ui_form_choice){.value = OPT_MAX_CHOICES, .text = df_cs(s->sound_device)};
+		state.form_data.sound_device_idx = OPT_MAX_CHOICES;
+	}
+
+	state.screen_choices[0] = (ui_form_choice){.label = DF_T_SCREEN_AUTOMATIC};
+	state.screen_count = 1;
+	pf_monitor monitors[16];
+	count = 0;
+	dd_status screens = pf_monitors((pf_monitor_slice){monitors, 16}, &count);
+	if (screens == DD_OK || screens == DD_TOO_SMALL)
+	{
+		df_array choices;
+		df_array_init(&choices, sizeof(df_options_screen_choice));
+		screens = df_screen_choices((pf_monitor_slice){monitors, count < 16 ? count : 16}, &choices);
+		for (size_t j = 0; j < choices.count; ++j)
+		{
+			const uint32_t i = state.screen_count++;
+			state.screen_items[i] = *(const df_options_screen_choice*)df_array_at(&choices, j);
+			state.screen_choices[i] = (ui_form_choice){.value = i, .text = df_cs(state.screen_items[i].name)};
+			if (cstr_eq(s->other_screen, state.screen_items[i].id)) state.form_data.screen_idx = i;
+		}
+		df_array_free(&choices);
+	}
+	if (screens != DD_OK && screens != DD_UNSUPPORTED) df_log(df_cs("Screens"), dd_status_name(screens));
+	if (s->other_screen[0] && !state.form_data.screen_idx)
+	{
+		const uint32_t i = state.screen_count++;
+		state.screen_choices[i] = (ui_form_choice){.value = OPT_MAX_CHOICES,
+		                                           .text = df_cs(s->other_screen_name[0] ? s->other_screen_name
+		                                                                                 : s->other_screen)};
+		state.form_data.screen_idx = OPT_MAX_CHOICES;
+	}
+	for (size_t i = 0; i < sizeof playback_fields / sizeof playback_fields[0]; ++i)
+	{
+		ui_form_field* field = &playback_fields[i];
+		if (field->label == DF_T_AUDIO_OUTPUT_TITLE)
+		{
+			field->choices = state.sound_choices;
+			field->choice_count = state.sound_count;
+		}
+		if (field->label == DF_T_COMMAND_OTHER_SCREEN)
+		{
+			field->choices = state.screen_choices;
+			field->choice_count = state.screen_count;
+		}
+		if (field->label == DF_T_SUBTITLE_LANGUAGE_LABEL)
+		{
+			field->choices = state.subtitle_lang_choices;
+			field->choice_count = languages;
+		}
+	}
+}
+
 static void build_stored_form(df_settings* out, const dd_allocator* alloc)
 {
 	sync_controls_to_form_data();
@@ -1751,6 +1891,20 @@ static void build_stored_form(df_settings* out, const dd_allocator* alloc)
 	store_folder_rows(&out->collection);
 
 	out->subtitles = (df_subtitle_mode)state.form_data.subtitles_mode;
+	const uint32_t language = state.form_data.subtitle_language_idx;
+	if (language < sizeof subtitle_codes / sizeof subtitle_codes[0])
+		df_text_copy(dd_slice_of(out->subtitle_language, sizeof out->subtitle_language),
+		             df_cs(subtitle_codes[language]));
+	const uint32_t sound = state.form_data.sound_device_idx;
+	if (sound < state.sound_count)
+		df_text_copy(dd_slice_of(out->sound_device, sizeof out->sound_device), df_cs(state.sound_devices[sound].id));
+	const uint32_t screen = state.form_data.screen_idx;
+	if (screen < state.screen_count && !cstr_eq(out->other_screen, state.screen_items[screen].id))
+	{
+		df_text_copy(dd_slice_of(out->other_screen, sizeof out->other_screen), df_cs(state.screen_items[screen].id));
+		df_text_copy(dd_slice_of(out->other_screen_name, sizeof out->other_screen_name),
+		             df_cs(state.screen_items[screen].name));
+	}
 	out->repeat = (df_repeat_mode)state.form_data.repeat_mode;
 	out->zoom_navigator = (df_zoom_navigator_mode)state.form_data.navigator_mode;
 
@@ -1922,6 +2076,7 @@ static void options_open(df_options_section section, const df_options_local_fold
 		return;
 	}
 
+	++state.folder_session;
 	if (local != NULL)
 	{
 		state.local = *local;
@@ -1954,6 +2109,8 @@ static void options_open(df_options_section section, const df_options_local_fold
 	                                  &fav_len);
 
 	state.form_data.subtitles_mode = (uint32_t)s->subtitles;
+	editing_fields[0].label = df_wastebasket_text(DF_T_OPTIONS_CONFIRM_DEL, DF_T_OPTIONS_CONFIRM_DEL_TRASH);
+	playback_choices(s);
 	state.form_data.repeat_mode = (uint32_t)s->repeat;
 	state.form_data.navigator_mode = (uint32_t)(s->zoom_navigator == DF_ZOOM_NAVIGATOR_MODE_OFF
 	                                                ? DF_ZOOM_NAVIGATOR_MODE_OFF
@@ -2057,6 +2214,7 @@ void df_view_options_save(void)
 	const bool collection_changed = memcmp(&edited->collection, &cur->collection, sizeof(df_settings_index)) != 0;
 	const bool language_changed = strcmp(edited->language, cur->language) != 0;
 	const bool sound_device_changed = strcmp(edited->sound_device, cur->sound_device) != 0;
+	const bool screen_changed = !cstr_eq(edited->other_screen, cur->other_screen);
 	const bool read_nfo_changed = edited->read_nfo != cur->read_nfo;
 	const bool fp = edited->faces.photos;
 	const bool fv = edited->faces.videos;
@@ -2068,6 +2226,7 @@ void df_view_options_save(void)
 	df_array_free(&edited->favorite_searches);
 
 	df_view_state* vs = df_view_state_instance();
+	if (screen_changed) df_frame_update_other_screen();
 	if (sound_device_changed)
 	{
 		df_view_state_change_audio_device(vs, dd_string_cstr(cur->sound_device));
@@ -2175,6 +2334,7 @@ static void options_activate(df_view_state* s, ld_size extent)
 		ui_show(&state.view, OPT_ID_COL_LOCAL_OD_VIDEO, state.local.onedrive_video.len > 0);
 		ui_show(&state.view, OPT_ID_COL_LOCAL_OD_MUSIC, state.local.onedrive_music.len > 0);
 		ui_show(&state.view, OPT_ID_COL_LOCAL_DROPBOX, state.local.dropbox_photos.len > 0);
+		ui_show(&state.view, OPT_ID_COL_ADD_FOLDER, (pf_capabilities() & PF_CAP_FILE_DIALOGS) != 0);
 		ui_show(&state.view, OPT_ID_COL_FOLDERS_EMPTY, state.folders_repeat.count == 0);
 		ui_show(&state.view, OPT_ID_COL_FOLDERS_REPEAT, state.folders_repeat.count > 0);
 		state.scroll.scroll.offset.y = 0.0;
@@ -2265,6 +2425,48 @@ static void on_delete_faces_done(void* ctx, bool deleted)
 	}
 }
 
+static uint64_t folder_token(void)
+{
+	return (UINT64_C(0x4F505446) << 32) | state.folder_session;
+}
+
+static dd_status append_folder(dd_string folder)
+{
+	const dd_string draft = df_cs(state.more_buf);
+	for (size_t pos = 0; pos < draft.len;)
+	{
+		size_t end = pos;
+		while (end < draft.len && draft.p[end] != '\r' && draft.p[end] != '\n')
+		{
+			++end;
+		}
+		if (txt_icmp(txt_str_trim((dd_string){draft.p + pos, end - pos}), folder) == 0)
+		{
+			return DD_OK;
+		}
+		pos = end + 1;
+	}
+	const bool separate = draft.len != 0 && draft.p[draft.len - 1] != '\r' && draft.p[draft.len - 1] != '\n';
+	char text[sizeof state.more_buf];
+	if (folder.len >= sizeof text - draft.len - (size_t)separate)
+	{
+		return DD_TOO_LARGE;
+	}
+	const dd_slice_u8 buf = dd_slice_of(text, sizeof text);
+	df_text_copy(buf, draft);
+	if (separate) df_text_append(buf, df_cs("\r"));
+	df_text_append(buf, folder);
+	const dd_status st = ui_set_text(&state.view, OPT_ID_COL_MORE_EDIT, df_cs(text));
+	if (st == DD_OK) refresh_folder_rows(true);
+	return st;
+}
+
+static void folder_error(dd_status st)
+{
+	df_log(df_cs("Options: add folder"), dd_status_name(st));
+	(void)df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_ADD_FOLDER), dd_status_name(st), NULL, NULL);
+}
+
 static uint32_t options_view_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
 	if (df_frame_task_event(view, e, DF_VIEW_TYPE_OPTIONS))
@@ -2273,8 +2475,27 @@ static uint32_t options_view_fn(void* app, ui_view* view, const ui_event* e, ui_
 	}
 	(void)app;
 
+	if (e->type == UI_EV_POSTED && e->in.posted.token == folder_token())
+	{
+		if (state.has_edit && e->in.posted.generation == view->generation)
+		{
+			const pf_paths_block* picked = pf_paths_check(e->in.posted.payload);
+			if (picked != NULL && (picked->flags & PF_PATHS_CANCELLED) == 0 && pf_paths_count(picked) != 0)
+			{
+				const dd_status st = append_folder(pf_paths_at(picked, 0));
+				if (st != DD_OK) folder_error(st);
+			}
+		}
+		return UI_DONE;
+	}
 	if (e->type == UI_Q_TOOLTIP)
 	{
+		if (e->id == OPT_ID_COL_HEADER_DESC)
+		{
+			(void)ui_reply_text(reply, df_tt(DF_T_COLLECTION_TITLE));
+			(void)ui_reply_detail(reply, df_tt(DF_T_COLLECTION_INFO));
+			return UI_ANSWERED;
+		}
 		if (e->id == OPT_ID_COL_FOLDER_PATH && e->item < state.folders_repeat.count)
 		{
 			(void)ui_reply_text(reply, state.folder_rows[e->item].folder);
@@ -2303,6 +2524,18 @@ static uint32_t options_view_fn(void* app, ui_view* view, const ui_event* e, ui_
 	}
 	if (e->type == UI_EV_PRESS)
 	{
+		if (e->id == OPT_ID_COL_ADD_FOLDER)
+		{
+			const pf_file_dialog dialog = {.kind = PF_DIALOG_FOLDER,
+			                               .window = DF_WINDOW_MAIN,
+			                               .view = view,
+			                               .token = folder_token(),
+			                               .generation = view->generation,
+			                               .title = df_tt(DF_T_ADD_FOLDER)};
+			const dd_status st = pf_file_dialog_show(&dialog);
+			if (st != DD_OK) folder_error(st);
+			return UI_DONE;
+		}
 		if (e->id == OPT_ID_COL_INFO_LINK)
 		{
 			df_view_options_help();
@@ -2381,6 +2614,11 @@ void df_view_options_set_favorite_searches_for_test(dd_string text)
 		df_text_copy(dd_slice_of((uint8_t*)state.form_data.favorite_searches, sizeof state.form_data.favorite_searches),
 		             text);
 	}
+}
+
+uint64_t df_view_options_folder_token_for_test(void)
+{
+	return folder_token();
 }
 
 void df_view_options_set_more_folders_for_test(dd_string text)

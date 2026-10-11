@@ -2770,17 +2770,17 @@ dd_string df_view_state_other_screen_caption(df_view_state* self, dd_slice_u8 ou
 	{
 		char place_buf[DF_LINE_CAP];
 		place_buf[0] = '\0';
-		if (md->location_place.len > 0)
+		if (df_interned_text(md->location_place).len > 0)
 		{
-			df_text_copy(dd_slice_of(place_buf, sizeof place_buf), md->location_place);
+			df_text_copy(dd_slice_of(place_buf, sizeof place_buf), df_interned_text(md->location_place));
 		}
-		else if (md->location_state.len > 0)
+		else if (df_interned_text(md->location_state).len > 0)
 		{
-			df_text_copy(dd_slice_of(place_buf, sizeof place_buf), md->location_state);
+			df_text_copy(dd_slice_of(place_buf, sizeof place_buf), df_interned_text(md->location_state));
 		}
-		else if (md->location_country.len > 0)
+		else if (df_interned_text(md->location_country).len > 0)
 		{
-			df_text_copy(dd_slice_of(place_buf, sizeof place_buf), md->location_country);
+			df_text_copy(dd_slice_of(place_buf, sizeof place_buf), df_interned_text(md->location_country));
 		}
 		else
 		{
@@ -2806,14 +2806,15 @@ dd_string df_view_state_other_screen_caption(df_view_state* self, dd_slice_u8 ou
 	size_t people_count = 0;
 
 	const df_overview* overview = df_faces_active_overview();
-	if (md != NULL && md->people.len > 0)
+	if (md != NULL && df_interned_text(md->people).len > 0)
 	{
 		size_t start = 0;
-		for (size_t i = 0; i <= md->people.len; ++i)
+		for (size_t i = 0; i <= df_interned_text(md->people).len; ++i)
 		{
-			if (i == md->people.len || md->people.p[i] == ';' || md->people.p[i] == ',')
+			if (i == df_interned_text(md->people).len || df_interned_text(md->people).p[i] == ';' ||
+			    df_interned_text(md->people).p[i] == ',')
 			{
-				dd_string name = txt_str_trim(dd_string_make(md->people.p + start, i - start));
+				dd_string name = txt_str_trim(dd_string_make(df_interned_text(md->people).p + start, i - start));
 				if (name.len > 0 &&
 				    (overview == NULL || !df_overview_file_name_contradicted(overview, item_path, name)))
 				{
@@ -3073,7 +3074,7 @@ void df_view_state_open_av_session(const df_view_state* self, struct df_display_
 	df_array_init(&subtitles.sidecars, sizeof(df_subtitle_offer));
 	if (item->file != NULL && item->file->has_metadata)
 	{
-		df_sidecar_subtitle_offers(path, item->file->metadata.sidecars, &subtitles.sidecars);
+		df_sidecar_subtitle_offers(path, df_interned_text(item->file->metadata.sidecars), &subtitles.sidecars);
 	}
 	subtitles.mode = s->subtitles;
 	subtitles.language = df_intern(s->subtitle_language[0] != '\0' ? df_cs(s->subtitle_language) : df_cs(s->language));
@@ -3176,7 +3177,8 @@ void df_view_state_start_c64(const df_view_state* self, size_t row)
 		return;
 	}
 	const df_item* item1 = df_listing_find(&self->listing, d->item1_key);
-	if (item1 == NULL || !df_file_type_has_trait(item1->ft, DF_FILE_TRAIT_COMMODORE))
+	if (item1 == NULL ||
+	    (d->c64_media == DF_C64_MEDIA_NONE && !df_file_type_has_trait(item1->ft, DF_FILE_TRAIT_COMMODORE)))
 	{
 		return;
 	}
@@ -3222,6 +3224,7 @@ void df_view_state_start_c64(const df_view_state* self, size_t row)
 	c64_session_config cfg;
 	memset(&cfg, 0, sizeof cfg);
 	cfg.path = path;
+	cfg.file = data; /* what was listed: the file may be packed, or in an archive */
 	cfg.entry = entry_name;
 	cfg.roms = c64_roms_builtin();
 	cfg.audio = true;

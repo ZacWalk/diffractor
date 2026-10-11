@@ -33,25 +33,25 @@
     },
     "libdesktop": {
       "url": "https://github.com/ZacWalk/libdesktop.git",
-      "commit": "c5aa4151a4a81dc2ce4db9e27ba952be3aa6a6c0",
+      "commit": "3ad677b5a1ffb64aad7495b7bae76e1b3086da75",
       "method": "application",
       "sibling": "../libdesktop"
     },
     "libfiles": {
       "url": "https://github.com/ZacWalk/libfiles.git",
-      "commit": "5093880708ad8d804cf3ffcdfc2dd8e29a3e3a5d",
+      "commit": "6a4e8d52f8c45f3e9fc033161b4a6e3365850953",
       "method": "application",
       "sibling": "../libfiles"
     },
     "lib64": {
       "url": "https://github.com/ZacWalk/lib64.git",
-      "commit": "9b319542ff417dc83d18867ad7b107dc664eb0c3",
+      "commit": "4a942159793e170bd8a19df65a9e2f786e98ead9",
       "method": "application",
       "sibling": "../lib64"
     },
     "libmug": {
       "url": "https://github.com/ZacWalk/libmug.git",
-      "commit": "c271bd8901eb8641be7081c7dcc87101815cea3a",
+      "commit": "aa0b9887b2571a5ab4804bf02399a4778368ad7f",
       "method": "application",
       "sibling": "../libmug"
     }

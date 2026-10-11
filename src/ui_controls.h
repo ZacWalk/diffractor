@@ -39,62 +39,25 @@ enum
 	DF_FACE_SIZE_SLIDER_MAX = DF_FACES_MAX_TILE_SIZE,
 	DF_RATING_STAR_COUNT = 5,
 	DF_RATING_EDIT_CELL_COUNT = 6,
-	DF_SCRUBBER_MIN_KEPT_MS = 100
+	DF_SCRUBBER_MIN_KEPT_MS = 100,
+	/* The text a completion list takes: past it libdesktop cuts a row short, and a row cut short must not be chosen. */
+	DF_COMPLETIONS_TEXT = 3600
 };
 
 /* ---- Address / search box (title bar) ------------------------------------------------------------------------ */
 
-typedef struct df_address_box_state
-{
-	ui_edit_state edit;
-	char text[DF_PATH_CAP];
-	char undo[DF_PATH_CAP];
-	char original_text[DF_PATH_CAP];
-	char typed_text[DF_PATH_CAP];
-	bool editing;
-	bool previewing;
-} df_address_box_state;
-
-typedef struct df_address_escape_result
-{
-	bool handled;
-	bool select_first_completion;
-	bool close_popup;
-	bool focus_view;
-} df_address_escape_result;
-
-typedef struct df_address_end_result
-{
-	bool set_edit_text;
-} df_address_end_result;
-
-/* Initializes an address box state to empty. Writes s. UI thread. */
-void df_address_box_init(df_address_box_state* s);
-
-/* Writes text into the address box buffer and updates control id on view. Writes s, view. UI thread. */
-void df_address_box_set_text(df_address_box_state* s, ui_view* view, uint32_t id, dd_string text);
-
-/* Records current_text as the original text when the address box gains focus or begins editing. Writes s. UI thread. */
-void df_address_box_begin_edit(df_address_box_state* s, dd_string current_text);
-
-/* Handles UI_EV_CHANGE from the address box. Writes s. UI thread. */
-void df_address_box_on_change(df_address_box_state* s, dd_string text);
-
-/* Handles UI_EV_COMMIT (Enter) from the address box: opens the search on vs and returns focus to the active view.
-   Writes s, vs. UI thread. */
-void df_address_box_on_commit(df_address_box_state* s, df_view_state* vs, ui_view* view, uint32_t id, dd_string text);
-
-/* Handles UI_EV_CANCEL (Escape): restores original_text into control id on view and returns focus to the active view.
-   Returns true if handled. Writes s, view. UI thread. */
-bool df_address_box_on_cancel(df_address_box_state* s, ui_view* view, uint32_t id);
-
-df_address_escape_result df_address_box_escape(df_address_box_state* s, ui_view* view, uint32_t id);
-df_address_end_result df_address_box_end(df_address_box_state* s, ui_view* view, uint32_t id);
-void df_address_box_accept(df_address_box_state* s, dd_string text);
-
 /* Answers UI_Q_COMPLETIONS into reply from app_match candidates. Returns DD_OK or DD_TOO_SMALL when reply is full.
    Reads candidates, writes reply. UI thread. */
 dd_status df_address_box_fill_completions(df_match_candidate_view candidates, ui_reply* reply);
+
+/* Lists what an edit completes to, once its answer arrives after the text was typed. Nothing happens unless the edit
+   has the keyboard. False where it has and lists nothing: nothing matches, or the view is answering another callback and
+   cannot be asked until that returns. UI thread. */
+bool df_edit_list_completions(ui_view* view, uint32_t id);
+
+/* Answers UI_Q_COMPLETIONS with the tags (dd_string) offered for the one being typed from start in text. Each choice is
+   the whole field with that tag in place, then after, so choosing one keeps what was typed before it. */
+void df_reply_tag_offers(ui_reply* reply, dd_string text, size_t start, const df_array* offers, dd_string after);
 
 /* Returns the address bar scope icon for search (recursive, folder, first term icon, or search). Reads search.
    Any thread. */

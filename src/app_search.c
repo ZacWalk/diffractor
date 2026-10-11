@@ -1504,7 +1504,7 @@ static void collect_portrait_jobs(const df_overview* overview, const df_array* f
 				{
 					memset(pj, 0, sizeof *pj);
 					pj->face = face;
-					pj->path = run->path;
+					pj->path = df_interned_text(run->path);
 					pj->area = df_face_entry_bounds(df_face_store_entry(overview->store, face));
 				}
 				break;
@@ -1580,11 +1580,7 @@ static void ac_deliver_ui(void* block)
 		}
 		df_overview_release(active);
 
-		ui_view* tv = df_toolbar_title_view();
-		if (tv != NULL && ui_view_shown(tv))
-		{
-			ui_update(tv, DF_TITLE_ADDRESS);
-		}
+		df_toolbar_list_completions();
 	}
 
 	ac_res_release(res);
@@ -1712,6 +1708,21 @@ uint32_t df_search_auto_complete_answer(ui_reply* reply)
 	const df_match_candidate_view view = {(const df_match_candidate*)state.candidates.p, state.candidates.count};
 	(void)df_address_box_fill_completions(view, reply);
 	return UI_ANSWERED;
+}
+
+dd_string df_search_auto_complete_chosen(uint64_t item, dd_string text, dd_slice_u8 out)
+{
+	if (state_initialized && item > 0 && item <= state.candidates.count)
+	{
+		const df_match_candidate* const row = (const df_match_candidate*)df_array_at(&state.candidates,
+		                                                                             (size_t)item - 1u);
+		if (row->label.len > 0 && dd_string_eq(row->label, text))
+		{
+			return df_auto_complete_edit_text(row->lead, row->is_folder ? row->folder : row->text, row->is_folder,
+			                                  row->raw_edit_text, out);
+		}
+	}
+	return text;
 }
 
 typedef struct sync_ac_args

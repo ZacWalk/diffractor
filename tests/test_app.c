@@ -71,8 +71,9 @@ static dd_string join_path(dd_string folder, dd_string child, dd_slice_u8 out)
 {
 	const char sep = is_windows_semantics() ? '\\' : '/';
 	char buf[DF_PATH_CAP];
-	const int n = snprintf(buf, sizeof buf, "%.*s%c%.*s", (int)folder.len, folder.p != NULL ? (const char*)folder.p : "",
-	                       sep, (int)child.len, child.p != NULL ? (const char*)child.p : "");
+	const int n = snprintf(buf, sizeof buf, "%.*s%c%.*s", (int)folder.len,
+	                       folder.p != NULL ? (const char*)folder.p : "", sep, (int)child.len,
+	                       child.p != NULL ? (const char*)child.p : "");
 	if (n <= 0 || (size_t)n >= sizeof buf)
 	{
 		return df_string_empty();
@@ -208,8 +209,8 @@ static bool load_item_into(df_index_state* index, dd_string path, bool load_thum
 	const df_validate_folder_result vr = df_index_state_validate_folder(index, folder_path, true, sys_utc_now());
 	if (vr.folder != NULL)
 	{
-		df_index_state_scan_item(index, vr.folder, path, load_thumb, load_thumb, false, false, df_item_key(path),
-		                         false, df_files_file_type_from_name(file_name), false, false, false, NULL, 0);
+		df_index_state_scan_item(index, vr.folder, path, load_thumb, load_thumb, false, false, df_item_key(path), false,
+		                         df_files_file_type_from_name(file_name), false, false, false, NULL, 0);
 		df_index_folder_release(vr.folder);
 	}
 	const df_index_folder* folder = df_index_items_find(&index->items, folder_path);
@@ -377,14 +378,14 @@ static df_folder_scan_item make_import_test_item(dd_string path, dd_string sidec
 	df_folder_scan_item item;
 	memset(&item, 0, sizeof item);
 	item.folder = df_intern(sys_path_folder(path));
-	item.item.name = df_intern(sys_path_file_name(path));
+	item.item.name = df_interned_of(sys_path_file_name(path));
 	item.item.file_modified = fi.modified;
 	item.item.file_created = fi.created;
 	item.item.size = fi.size;
 	if (sidecars.len > 0)
 	{
 		item.item.metadata = df_item_metadata_empty();
-		item.item.metadata.sidecars = df_intern(sidecars);
+		item.item.metadata.sidecars = df_interned_of(sidecars);
 		item.item.has_metadata = true;
 	}
 	return item;
@@ -416,7 +417,7 @@ static const df_item* find_item_n(const df_view_state* s, int32_t n)
 // the order they chose - which is exactly the user this release's migration just moved onto one.
 static void should_store_an_order_an_older_build_can_read(dd_test* t)
 {
-	const df_group_by known_orders[] = {DF_GROUP_BY_FILE_TYPE, DF_GROUP_BY_SIZE, DF_GROUP_BY_DATE_CREATED,
+	const df_group_by known_orders[] = {DF_GROUP_BY_FILE_TYPE,     DF_GROUP_BY_SIZE,   DF_GROUP_BY_DATE_CREATED,
 	                                    DF_GROUP_BY_DATE_MODIFIED, DF_GROUP_BY_CAMERA, DF_GROUP_BY_FOLDER};
 	for (size_t i = 0; i < sizeof known_orders / sizeof known_orders[0]; ++i)
 	{
@@ -434,16 +435,16 @@ static void should_store_an_order_an_older_build_can_read(dd_test* t)
 	                 "and the same for sorting", __FILE__, __LINE__);
 
 	// A round trip through both keys returns the real order, stand-in or not.
-	df_expect_i32_eq(
-		t, (int32_t)DF_GROUP_BY_DATE_ORIGINAL,
-		(int32_t)df_resolve_stored_group_order((uint32_t)df_group_order_older_builds_understand(DF_GROUP_BY_DATE_ORIGINAL),
-		                                       (uint32_t)DF_GROUP_BY_DATE_ORIGINAL, true),
-		"the true order survives its own stand-in", __FILE__, __LINE__);
-	df_expect_i32_eq(
-		t, (int32_t)DF_GROUP_BY_CAMERA,
-		(int32_t)df_resolve_stored_group_order((uint32_t)df_group_order_older_builds_understand(DF_GROUP_BY_CAMERA),
-		                                       (uint32_t)DF_GROUP_BY_CAMERA, true),
-		"and so does an order needing none", __FILE__, __LINE__);
+	df_expect_i32_eq(t, (int32_t)DF_GROUP_BY_DATE_ORIGINAL,
+	                 (int32_t)df_resolve_stored_group_order((uint32_t)df_group_order_older_builds_understand(
+																DF_GROUP_BY_DATE_ORIGINAL),
+	                                                        (uint32_t)DF_GROUP_BY_DATE_ORIGINAL, true),
+	                 "the true order survives its own stand-in", __FILE__, __LINE__);
+	df_expect_i32_eq(t, (int32_t)DF_GROUP_BY_CAMERA,
+	                 (int32_t)df_resolve_stored_group_order((uint32_t)df_group_order_older_builds_understand(
+																DF_GROUP_BY_CAMERA),
+	                                                        (uint32_t)DF_GROUP_BY_CAMERA, true),
+	                 "and so does an order needing none", __FILE__, __LINE__);
 
 	// An older build knows only the plain key. When it has written one, that is the newer choice and
 	// the stale extended value must not overrule it.
@@ -742,28 +743,26 @@ static void should_rename_episodes_with_padded_numbers(dd_test* t)
 	uint8_t buf[DF_LINE_CAP];
 
 	df_item_metadata episode = df_item_metadata_empty();
-	episode.show = df_intern(df_cs("Chernobyl"));
-	episode.title = df_intern(df_cs("Please Remain Calm"));
-	episode.season = 1;
-	episode.episode = df_number_pair(5, 0);
-	df_expect_text_ieq(
-		t, df_cs("Chernobyl.S01E05.Please Remain Calm"),
-		df_replace_tokens(df_cs("{show}.S{season}E{episode}.{title}"), &episode, df_cs("original"), 0,
-	                      dd_slice_of(buf, sizeof buf)),
-		"an episode", __FILE__, __LINE__);
+	df_test_set_detail(&episode, show, df_interned_of(df_cs("Chernobyl")));
+	episode.title = df_interned_of(df_cs("Please Remain Calm"));
+	df_test_set_detail(&episode, season, 1);
+	df_test_set_detail(&episode, episode, df_number_pair(5, 0));
+	df_expect_text_ieq(t, df_cs("Chernobyl.S01E05.Please Remain Calm"),
+	                   df_replace_tokens(df_cs("{show}.S{season}E{episode}.{title}"), &episode, df_cs("original"), 0,
+	                                     dd_slice_of(buf, sizeof buf)),
+	                   "an episode", __FILE__, __LINE__);
 
 	df_item_metadata special = episode;
-	special.season = 3;
-	special.episode = df_number_pair(0, 0);
+	df_test_set_detail(&special, season, 3);
+	df_test_set_detail(&special, episode, df_number_pair(0, 0));
 	special.is_special = true;
-	df_expect_text_ieq(
-		t, df_cs("Chernobyl.S03E00.Please Remain Calm"),
-		df_replace_tokens(df_cs("{show}.S{season}E{episode}.{title}"), &special, df_cs("original"), 0,
-	                      dd_slice_of(buf, sizeof buf)),
-		"a special", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Chernobyl.S03E00.Please Remain Calm"),
+	                   df_replace_tokens(df_cs("{show}.S{season}E{episode}.{title}"), &special, df_cs("original"), 0,
+	                                     dd_slice_of(buf, sizeof buf)),
+	                   "a special", __FILE__, __LINE__);
 
 	df_item_metadata film = df_item_metadata_empty();
-	film.title = df_intern(df_cs("Dont Look Up"));
+	film.title = df_interned_of(df_cs("Dont Look Up"));
 	film.year = 2021;
 	df_expect_text_ieq(t, df_cs("Dont Look Up (2021)"),
 	                   df_replace_tokens(df_cs("{title} ({year})"), &film, df_cs("original"), 0,
@@ -793,7 +792,8 @@ static void should_rename_name_token_without_extension(dd_test* t)
 		if (renames.count > 0)
 		{
 			const df_rename_item* r = (const df_rename_item*)df_array_at(&renames, 0);
-			df_expect_text_ieq(t, df_cs("Test-edited"), r->new_name, "name token excludes extension", __FILE__, __LINE__);
+			df_expect_text_ieq(t, df_cs("Test-edited"), r->new_name, "name token excludes extension", __FILE__,
+			                   __LINE__);
 		}
 	}
 
@@ -820,9 +820,9 @@ static void should_reject_unusable_rename_targets(dd_test* t)
 	df_array_init(&renames, sizeof(df_rename_item));
 
 	(void)df_calc_item_renames(&items, df_string_empty(), 1, DF_COLLISION_BLOCK_RUN, &renames);
-	df_expect_bool_eq(
-		t, false, df_can_rename_items((df_rename_item_view){(const df_rename_item*)renames.p, renames.count}),
-		"an empty template names nothing", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false,
+	                  df_can_rename_items((df_rename_item_view){(const df_rename_item*)renames.p, renames.count}),
+	                  "an empty template names nothing", __FILE__, __LINE__);
 	df_rename_items_free(&renames);
 
 	if (is_windows_semantics())
@@ -836,22 +836,22 @@ static void should_reject_unusable_rename_targets(dd_test* t)
 			df_expect_text_ieq(t, df_cs("photo "), r->new_name, "the preview shows the template result", __FILE__,
 			                   __LINE__);
 		}
-		df_expect_bool_eq(
-			t, false, df_can_rename_items((df_rename_item_view){(const df_rename_item*)renames.p, renames.count}),
-			"a trailing space is rejected", __FILE__, __LINE__);
+		df_expect_bool_eq(t, false,
+		                  df_can_rename_items((df_rename_item_view){(const df_rename_item*)renames.p, renames.count}),
+		                  "a trailing space is rejected", __FILE__, __LINE__);
 		df_rename_items_free(&renames);
 
 		(void)df_calc_item_renames(&items, df_cs("con"), 1, DF_COLLISION_BLOCK_RUN, &renames);
-		df_expect_bool_eq(
-			t, false, df_can_rename_items((df_rename_item_view){(const df_rename_item*)renames.p, renames.count}),
-			"a reserved device name is rejected", __FILE__, __LINE__);
+		df_expect_bool_eq(t, false,
+		                  df_can_rename_items((df_rename_item_view){(const df_rename_item*)renames.p, renames.count}),
+		                  "a reserved device name is rejected", __FILE__, __LINE__);
 		df_rename_items_free(&renames);
 	}
 
 	(void)df_calc_item_renames(&items, df_cs("photo"), 1, DF_COLLISION_BLOCK_RUN, &renames);
-	df_expect_bool_eq(
-		t, true, df_can_rename_items((df_rename_item_view){(const df_rename_item*)renames.p, renames.count}),
-		"an ordinary name is still accepted", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_can_rename_items((df_rename_item_view){(const df_rename_item*)renames.p, renames.count}),
+	                  "an ordinary name is still accepted", __FILE__, __LINE__);
 	df_rename_items_free(&renames);
 
 	df_item_set_free(&items);
@@ -890,9 +890,9 @@ static void should_reject_duplicate_rename_targets(dd_test* t)
 	df_array_init(&renames, sizeof(df_rename_item));
 	if (DD_EXPECT_OK(t, df_calc_item_renames(&items, df_cs("same"), 1, DF_COLLISION_BLOCK_RUN, &renames)))
 	{
-		df_expect_bool_eq(
-			t, false, df_can_rename_items((df_rename_item_view){(const df_rename_item*)renames.p, renames.count}),
-			"duplicate rename targets rejected", __FILE__, __LINE__);
+		df_expect_bool_eq(t, false,
+		                  df_can_rename_items((df_rename_item_view){(const df_rename_item*)renames.p, renames.count}),
+		                  "duplicate rename targets rejected", __FILE__, __LINE__);
 		if (renames.count >= 2)
 		{
 			const df_rename_item* first = (const df_rename_item*)df_array_at(&renames, 0);
@@ -957,9 +957,9 @@ static void should_plan_the_default_rename_template(dd_test* t)
 
 	df_array renames;
 	df_array_init(&renames, sizeof(df_rename_item));
-	if (DD_EXPECT_OK(t, df_calc_item_renames_from_sources(
-						   (df_rename_source_view){(const df_rename_source*)sources.p, sources.count},
-						   df_cs("Item ###"), 1, DF_COLLISION_BLOCK_RUN, &renames)))
+	if (DD_EXPECT_OK(t, df_calc_item_renames_from_sources((df_rename_source_view){(const df_rename_source*)sources.p,
+	                                                                              sources.count},
+	                                                      df_cs("Item ###"), 1, DF_COLLISION_BLOCK_RUN, &renames)))
 	{
 		df_expect_size_eq(t, 3, renames.count, "one row per item", __FILE__, __LINE__);
 		if (renames.count > 0)
@@ -970,9 +970,9 @@ static void should_plan_the_default_rename_template(dd_test* t)
 			df_expect_bool_eq(t, false, r0->collides, "a free destination does not collide", __FILE__, __LINE__);
 			df_expect_bool_eq(t, true, r0->valid, "a free destination is valid", __FILE__, __LINE__);
 		}
-		df_expect_bool_eq(
-			t, true, df_can_rename_items((df_rename_item_view){(const df_rename_item*)renames.p, renames.count}),
-			"the default template can run", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true,
+		                  df_can_rename_items((df_rename_item_view){(const df_rename_item*)renames.p, renames.count}),
+		                  "the default template can run", __FILE__, __LINE__);
 	}
 	df_rename_items_free(&renames);
 
@@ -1013,10 +1013,10 @@ static void should_plan_the_default_rename_template(dd_test* t)
 			const df_rename_item* r = (const df_rename_item*)df_array_at(&item_renames, i);
 			df_expect_bool_eq(t, true, r->valid, "indexed item is valid", __FILE__, __LINE__);
 		}
-		df_expect_bool_eq(
-			t, true,
-			df_can_rename_items((df_rename_item_view){(const df_rename_item*)item_renames.p, item_renames.count}),
-			"indexed items can run the default template", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true,
+		                  df_can_rename_items(
+							  (df_rename_item_view){(const df_rename_item*)item_renames.p, item_renames.count}),
+		                  "indexed items can run the default template", __FILE__, __LINE__);
 	}
 
 	df_rename_items_free(&item_renames);
@@ -1037,9 +1037,9 @@ static void should_rename_a_set_onto_names_it_is_vacating(dd_test* t)
 
 	df_array renames;
 	df_array_init(&renames, sizeof(df_rename_item));
-	if (DD_EXPECT_OK(t, df_calc_item_renames_from_sources(
-						   (df_rename_source_view){(const df_rename_source*)sources.p, sources.count},
-						   df_cs("Item ###"), 1, DF_COLLISION_BLOCK_RUN, &renames)))
+	if (DD_EXPECT_OK(t, df_calc_item_renames_from_sources((df_rename_source_view){(const df_rename_source*)sources.p,
+	                                                                              sources.count},
+	                                                      df_cs("Item ###"), 1, DF_COLLISION_BLOCK_RUN, &renames)))
 	{
 		const df_rename_item_view view = {(const df_rename_item*)renames.p, renames.count};
 		df_expect_bool_eq(t, true, df_can_rename_items(view), "a set may be renamed onto its own names", __FILE__,
@@ -1056,14 +1056,14 @@ static void should_rename_a_set_onto_names_it_is_vacating(dd_test* t)
 	make_rename_sources(root, only_name, 1, &shadowed);
 	df_array case_only;
 	df_array_init(&case_only, sizeof(df_rename_item));
-	if (DD_EXPECT_OK(t, df_calc_item_renames_from_sources(
-						   (df_rename_source_view){(const df_rename_source*)shadowed.p, shadowed.count}, df_cs("ONLY"),
-						   1, DF_COLLISION_BLOCK_RUN, &case_only)))
+	if (DD_EXPECT_OK(t, df_calc_item_renames_from_sources((df_rename_source_view){(const df_rename_source*)shadowed.p,
+	                                                                              shadowed.count},
+	                                                      df_cs("ONLY"), 1, DF_COLLISION_BLOCK_RUN, &case_only)))
 	{
-		df_expect_bool_eq(
-			t, true,
-			df_can_rename_items((df_rename_item_view){(const df_rename_item*)case_only.p, case_only.count}),
-			"a case-only rename is not a collision", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true,
+		                  df_can_rename_items(
+							  (df_rename_item_view){(const df_rename_item*)case_only.p, case_only.count}),
+		                  "a case-only rename is not a collision", __FILE__, __LINE__);
 	}
 	df_rename_items_free(&case_only);
 	df_rename_sources_free(&shadowed);
@@ -1088,9 +1088,9 @@ static void should_record_rename_identity(dd_test* t)
 
 	df_array renames;
 	df_array_init(&renames, sizeof(df_rename_item));
-	if (!DD_EXPECT_OK(t, df_calc_item_renames_from_sources(
-							 (df_rename_source_view){(const df_rename_source*)sources.p, sources.count},
-							 df_cs("renamed"), 1, DF_COLLISION_REPLACE, &renames)))
+	if (!DD_EXPECT_OK(t, df_calc_item_renames_from_sources((df_rename_source_view){(const df_rename_source*)sources.p,
+	                                                                               sources.count},
+	                                                       df_cs("renamed"), 1, DF_COLLISION_REPLACE, &renames)))
 	{
 		df_rename_items_free(&renames);
 		df_rename_sources_free(&sources);
@@ -1100,15 +1100,14 @@ static void should_record_rename_identity(dd_test* t)
 	if (renames.count > 0)
 	{
 		const df_rename_item* row = (const df_rename_item*)df_array_at(&renames, 0);
-		df_expect_bool_eq(t, true,
-		                  row->source_attributes.kind == SYS_KIND_FILE && row->source_attributes.size > 0,
+		df_expect_bool_eq(t, true, row->source_attributes.kind == SYS_KIND_FILE && row->source_attributes.size > 0,
 		                  "the source identity was recorded", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, row->destination_exists, "so was the destination the row will replace", __FILE__,
 		                  __LINE__);
-		df_expect_bool_eq(
-			t, true,
-			df_unchanged_since_analysis(row->source, row->source_attributes.modified, row->source_attributes.size),
-			"an untouched source still matches the review", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true,
+		                  df_unchanged_since_analysis(row->source, row->source_attributes.modified,
+		                                              row->source_attributes.size),
+		                  "an untouched source still matches the review", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true,
 		                  df_unchanged_since_analysis(row->destination, row->destination_attributes.modified,
 		                                              row->destination_attributes.size),
@@ -1123,10 +1122,10 @@ static void should_record_rename_identity(dd_test* t)
 
 		df_expect_bool_eq(t, true, path_exists(row->source), "the source path is still occupied", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, path_exists(row->destination), "and so is the destination path", __FILE__, __LINE__);
-		df_expect_bool_eq(
-			t, false,
-			df_unchanged_since_analysis(row->source, row->source_attributes.modified, row->source_attributes.size),
-			"a rewritten source no longer matches the review", __FILE__, __LINE__);
+		df_expect_bool_eq(t, false,
+		                  df_unchanged_since_analysis(row->source, row->source_attributes.modified,
+		                                              row->source_attributes.size),
+		                  "a rewritten source no longer matches the review", __FILE__, __LINE__);
 		df_expect_bool_eq(t, false,
 		                  df_unchanged_since_analysis(row->destination, row->destination_attributes.modified,
 		                                              row->destination_attributes.size),
@@ -1152,9 +1151,9 @@ static void should_cascade_skipped_rename_rows(dd_test* t)
 
 	df_array renames;
 	df_array_init(&renames, sizeof(df_rename_item));
-	if (DD_EXPECT_OK(t, df_calc_item_renames_from_sources(
-						   (df_rename_source_view){(const df_rename_source*)sources.p, sources.count},
-						   df_cs("Item ###"), 1, DF_COLLISION_SKIP, &renames)))
+	if (DD_EXPECT_OK(t, df_calc_item_renames_from_sources((df_rename_source_view){(const df_rename_source*)sources.p,
+	                                                                              sources.count},
+	                                                      df_cs("Item ###"), 1, DF_COLLISION_SKIP, &renames)))
 	{
 		if (renames.count >= 2)
 		{
@@ -1163,9 +1162,9 @@ static void should_cascade_skipped_rename_rows(dd_test* t)
 			df_expect_bool_eq(t, true, first->skipped, "the blocked row is skipped", __FILE__, __LINE__);
 			df_expect_bool_eq(t, true, last->skipped, "the row waiting on it is skipped too", __FILE__, __LINE__);
 		}
-		df_expect_bool_eq(
-			t, false, df_can_rename_items((df_rename_item_view){(const df_rename_item*)renames.p, renames.count}),
-			"a plan that would write nothing cannot run", __FILE__, __LINE__);
+		df_expect_bool_eq(t, false,
+		                  df_can_rename_items((df_rename_item_view){(const df_rename_item*)renames.p, renames.count}),
+		                  "a plan that would write nothing cannot run", __FILE__, __LINE__);
 	}
 
 	df_rename_items_free(&renames);
@@ -1217,9 +1216,9 @@ static void should_group_rename_sidecar_collisions(dd_test* t)
 	if (DD_EXPECT_OK(t, df_calc_item_renames_from_sources((df_rename_source_view){&item, 1}, df_cs("renamed"), 1,
 	                                                      DF_COLLISION_BLOCK_RUN, &blocked)))
 	{
-		df_expect_bool_eq(
-			t, false, df_can_rename_items((df_rename_item_view){(const df_rename_item*)blocked.p, blocked.count}),
-			"sidecar collision blocks whole rename", __FILE__, __LINE__);
+		df_expect_bool_eq(t, false,
+		                  df_can_rename_items((df_rename_item_view){(const df_rename_item*)blocked.p, blocked.count}),
+		                  "sidecar collision blocks whole rename", __FILE__, __LINE__);
 	}
 	df_rename_items_free(&blocked);
 
@@ -1228,9 +1227,9 @@ static void should_group_rename_sidecar_collisions(dd_test* t)
 	if (DD_EXPECT_OK(t, df_calc_item_renames_from_sources((df_rename_source_view){&item, 1}, df_cs("renamed"), 1,
 	                                                      DF_COLLISION_AUTO_RENAME, &renamed)))
 	{
-		df_expect_bool_eq(
-			t, true, df_can_rename_items((df_rename_item_view){(const df_rename_item*)renamed.p, renamed.count}),
-			"sidecar collision can auto-rename whole group", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true,
+		                  df_can_rename_items((df_rename_item_view){(const df_rename_item*)renamed.p, renamed.count}),
+		                  "sidecar collision can auto-rename whole group", __FILE__, __LINE__);
 		if (renamed.count > 0)
 		{
 			const df_rename_item* r = (const df_rename_item*)df_array_at(&renamed, 0);
@@ -1452,8 +1451,8 @@ static void should_plan_unique_convert_outputs(dd_test* t)
 			                   "first conversion keeps basename", __FILE__, __LINE__);
 			df_expect_text_ieq(t, df_cs("photo (2).webp"), sys_path_file_name(p1->destination),
 			                   "duplicate conversion basename is suffixed", __FILE__, __LINE__);
-			df_expect_bool_eq(t, false, df_text_ieq(p0->destination, p1->destination),
-			                  "conversion outputs are unique", __FILE__, __LINE__);
+			df_expect_bool_eq(t, false, df_text_ieq(p0->destination, p1->destination), "conversion outputs are unique",
+			                  __FILE__, __LINE__);
 		}
 	}
 	df_array_free(&plan);
@@ -1463,8 +1462,8 @@ static void should_plan_unique_convert_outputs(dd_test* t)
 // run wrote it enlarged to the limit - over the original, with Replace and an in-place destination.
 static void should_limit_only_converted_images_over_the_limit(dd_test* t)
 {
-	df_expect_i32_eq(t, 0, df_convert_max_side((ld_size){1000, 800}, 2000),
-	                 "an image within the limit keeps its size", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 0, df_convert_max_side((ld_size){1000, 800}, 2000), "an image within the limit keeps its size",
+	                 __FILE__, __LINE__);
 	df_expect_i32_eq(t, 0, df_convert_max_side((ld_size){2000, 1500}, 2000), "and one exactly at it", __FILE__,
 	                 __LINE__);
 	df_expect_i32_eq(t, 2000, df_convert_max_side((ld_size){4000, 3000}, 2000), "a larger one is reduced", __FILE__,
@@ -1504,8 +1503,8 @@ static void should_not_plan_a_convert_output_over_a_source(dd_test* t)
 
 	df_array plan;
 	df_array_init(&plan, sizeof(df_convert_item_plan));
-	if (DD_EXPECT_OK(t, df_plan_convert_outputs(write_dir, (df_convert_source_view){sources, 2},
-	                                            df_cs(".jpg"), DF_COLLISION_REPLACE, &plan)))
+	if (DD_EXPECT_OK(t, df_plan_convert_outputs(write_dir, (df_convert_source_view){sources, 2}, df_cs(".jpg"),
+	                                            DF_COLLISION_REPLACE, &plan)))
 	{
 		df_expect_size_eq(t, 2, plan.count, "both conversion sources planned", __FILE__, __LINE__);
 		for (size_t i = 0; i < plan.count; ++i)
@@ -1521,8 +1520,8 @@ static void should_not_plan_a_convert_output_over_a_source(dd_test* t)
 		{
 			const df_convert_item_plan* p0 = (const df_convert_item_plan*)df_array_at(&plan, 0);
 			const df_convert_item_plan* p1 = (const df_convert_item_plan*)df_array_at(&plan, 1);
-			df_expect_text_ieq(t, sources[0].path, p0->source.path,
-			                   "the row planned first is the one from elsewhere", __FILE__, __LINE__);
+			df_expect_text_ieq(t, sources[0].path, p0->source.path, "the row planned first is the one from elsewhere",
+			                   __FILE__, __LINE__);
 			df_expect_text_ieq(t, df_cs("photo (2).jpg"), sys_path_file_name(p0->destination),
 			                   "and it is moved off the other row's source", __FILE__, __LINE__);
 			df_expect_text_ieq(t, df_cs("photo (3).jpg"), sys_path_file_name(p1->destination),
@@ -1542,7 +1541,8 @@ static void should_keep_a_convert_source_through_a_folder_alias(dd_test* t)
 	{
 		return;
 	}
-	const df_convert_source source = {.path = df_intern(join_path(root, df_cs("photo.jpg"), dd_slice_of(buf, sizeof buf)))};
+	const df_convert_source source = {
+		.path = df_intern(join_path(root, df_cs("photo.jpg"), dd_slice_of(buf, sizeof buf)))};
 	if (!DD_EXPECT(t, df_test_write_file(source.path, dd_view_u8_make((const uint8_t*)"photo", 5))))
 	{
 		return;
@@ -1551,7 +1551,8 @@ static void should_keep_a_convert_source_through_a_folder_alias(dd_test* t)
 	df_array plan;
 	df_array_init(&plan, sizeof(df_convert_item_plan));
 	if (DD_EXPECT_OK(t, df_plan_convert_outputs(alias, (df_convert_source_view){&source, 1}, df_cs(".jpg"),
-	                                            DF_COLLISION_REPLACE, &plan)) && DD_EXPECT(t, plan.count == 1))
+	                                            DF_COLLISION_REPLACE, &plan)) &&
+	    DD_EXPECT(t, plan.count == 1))
 	{
 		const df_convert_item_plan* row = df_array_at(&plan, 0);
 		df_expect_text_ieq(t, df_cs("photo (2).jpg"), sys_path_file_name(row->destination),
@@ -1579,8 +1580,8 @@ static void should_plan_no_convert_output_without_a_folder(dd_test* t)
 		if (plan.count > 0)
 		{
 			const df_convert_item_plan* p0 = (const df_convert_item_plan*)df_array_at(&plan, 0);
-			df_expect_bool_eq(t, true, p0->destination.len == 0, "with no destination until a folder is given", __FILE__,
-			                  __LINE__);
+			df_expect_bool_eq(t, true, p0->destination.len == 0, "with no destination until a folder is given",
+			                  __FILE__, __LINE__);
 			df_expect_bool_eq(t, false, p0->collides, "which nothing collides with", __FILE__, __LINE__);
 		}
 	}
@@ -1602,8 +1603,8 @@ static bool dir_has_file(dd_string folder, dd_string file_path)
 	size_t count = 0;
 	for (; !found;)
 	{
-		const dd_status s =
-			sys_dir_next(&it, (sys_dir_entries){entries, 32}, dd_slice_of(names, sizeof names), &count, NULL);
+		const dd_status s = sys_dir_next(&it, (sys_dir_entries){entries, 32}, dd_slice_of(names, sizeof names), &count,
+		                                 NULL);
 		if (s != DD_OK || count == 0)
 		{
 			break;
@@ -1740,8 +1741,7 @@ static void should_prepare_shared_copies_under_their_own_names(dd_test* t)
 	df_array cur_src_bytes;
 	df_array_init(&cur_src_bytes, sizeof(uint8_t));
 	(void)df_test_read_file(s0, &cur_src_bytes);
-	df_expect_bool_eq(t, true,
-	                  dd_view_u8_eq(df_array_bytes(&cur_src_bytes), df_array_bytes(&source_bytes)),
+	df_expect_bool_eq(t, true, dd_view_u8_eq(df_array_bytes(&cur_src_bytes), df_array_bytes(&source_bytes)),
 	                  "the source is unchanged", __FILE__, __LINE__);
 	df_array_free(&cur_src_bytes);
 	df_array_free(&source_bytes);
@@ -1755,7 +1755,8 @@ static void should_prepare_shared_copies_under_their_own_names(dd_test* t)
 	if (fixture_scratch->zipped.paths.count > 0)
 	{
 		const dd_string zp = *(const dd_string*)df_array_at(&fixture_scratch->zipped.paths, 0);
-		df_expect_text_ieq(t, df_cs("items.zip"), sys_path_file_name(zp), "named for what it holds", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("items.zip"), sys_path_file_name(zp), "named for what it holds", __FILE__,
+		                   __LINE__);
 		dd_arena zip_arena;
 		dd_arena_init_growable(&zip_arena, df_alloc(), 4096);
 		df_array entries;
@@ -1873,8 +1874,8 @@ static void should_adjust_item_dates_from_snapshot(dd_test* t)
 	const int64_t offset = 10 * (int64_t)TXT_DATE_INTERVALS_PER_SECOND;
 	df_expect_date_eq(t, new_start + offset, df_adjusted_item_date(original_start + offset, new_start, original_start),
 	                  "dated item preserves offset", __FILE__, __LINE__);
-	df_expect_date_eq(t, new_start, df_adjusted_item_date(0, new_start, original_start),
-	                  "undated item uses new start", __FILE__, __LINE__);
+	df_expect_date_eq(t, new_start, df_adjusted_item_date(0, new_start, original_start), "undated item uses new start",
+	                  __FILE__, __LINE__);
 
 	// The row says which tag it is about to shift, so a selection whose files are dated by different
 	// things is visible before the run rather than after it.
@@ -2036,7 +2037,8 @@ static void should_revalidate_sync_deletes(dd_test* t)
 	write_test_text(remote_stale, df_cs("stale"));
 	write_test_text(remote_touched, df_cs("touched"));
 	const dd_string remote_appeared = join_path(remote, df_cs("appeared.txt"),
-	                                           dd_slice_of(fixture_scratch->appeared, sizeof fixture_scratch->appeared));
+	                                            dd_slice_of(fixture_scratch->appeared,
+	                                                        sizeof fixture_scratch->appeared));
 	write_test_text(remote_appeared, df_cs("unique remote version"));
 
 	df_index_roots_init(&fixture_scratch->roots);
@@ -2228,8 +2230,8 @@ static void should_resolve_sync_exclusions_across_multiple_roots(dd_test* t)
 	if (DD_EXPECT_OK(t, df_sync_analysis(&fixture_scratch->roots, remote, true, true, true, true, &df_test_cancel,
 	                                     df_test_cancel_gen, no_without, &disagreeing)))
 	{
-		df_expect_bool_eq(t, false, disagreeing.valid, "excluded and included roots disagreeing is ambiguous",
-		                  __FILE__, __LINE__);
+		df_expect_bool_eq(t, false, disagreeing.valid, "excluded and included roots disagreeing is ambiguous", __FILE__,
+		                  __LINE__);
 		df_expect_i32_eq(t, (int32_t)DF_SYNC_INVALID_AMBIGUOUS_LOCAL_ROOT, (int32_t)disagreeing.reason,
 		                 "the disagreement keeps the ambiguous-root refusal", __FILE__, __LINE__);
 	}
@@ -2885,8 +2887,8 @@ static void should_import_a_shared_sidecar_once(dd_test* t)
 		df_collision_policy policy;
 		bool move;
 	} cases[] = {
-		{DF_COLLISION_REPLACE, false},     {DF_COLLISION_REPLACE, true},     {DF_COLLISION_SKIP, false},
-		{DF_COLLISION_SKIP, true},        {DF_COLLISION_AUTO_RENAME, false}, {DF_COLLISION_AUTO_RENAME, true},
+		{DF_COLLISION_REPLACE, false}, {DF_COLLISION_REPLACE, true},      {DF_COLLISION_SKIP, false},
+		{DF_COLLISION_SKIP, true},     {DF_COLLISION_AUTO_RENAME, false}, {DF_COLLISION_AUTO_RENAME, true},
 	};
 
 	for (size_t ci = 0; ci < sizeof cases / sizeof cases[0]; ++ci)
@@ -3200,8 +3202,8 @@ static void should_preserve_shared_import_sidecars_after_auto_rename(dd_test* t)
 			                  path_exists(join_path(dest, df_cs("shot (2).xmp"),
 			                                        dd_slice_of(fixture_scratch->b5, sizeof fixture_scratch->b5))),
 			                  "no standalone companion is auto-renamed", __FILE__, __LINE__);
-			df_expect_size_eq(t, 2, df_count_imports(&analysis),
-			                  "automatic companions do not become independent rows", __FILE__, __LINE__);
+			df_expect_size_eq(t, 2, df_count_imports(&analysis), "automatic companions do not become independent rows",
+			                  __FILE__, __LINE__);
 			df_expect_size_eq(t, 2, imported.imports.items.count, "both primary imports are recorded", __FILE__,
 			                  __LINE__);
 			df_expect_i32_eq(t, (int32_t)DF_ITEM_SUCCESS, (int32_t)recording_status_of(&status, df_cs("shot.jpg")),
@@ -3345,17 +3347,15 @@ static void should_keep_shared_import_sidecars_for_unfinished_sources(dd_test* t
 			{
 				df_expect_i32_eq(t, (int32_t)DF_ITEM_FAIL, (int32_t)recording_status_of(&status, df_cs("shot.jpg")),
 				                 "the raced JPEG is refused", __FILE__, __LINE__);
-				df_expect_i32_eq(t, (int32_t)DF_ITEM_SUCCESS,
-				                 (int32_t)recording_status_of(&status, df_cs("shot.nef")),
+				df_expect_i32_eq(t, (int32_t)DF_ITEM_SUCCESS, (int32_t)recording_status_of(&status, df_cs("shot.nef")),
 				                 "the RAW still arrives whole", __FILE__, __LINE__);
 				df_expect_text_ieq(t, df_cs("jpeg"), read_test_text(src_jpg, &read_buf), "the refused primary stays",
 				                   __FILE__, __LINE__);
 			}
 			else
 			{
-				df_expect_i32_eq(t, (int32_t)DF_ITEM_SUCCESS,
-				                 (int32_t)recording_status_of(&status, df_cs("shot.jpg")), "the JPEG completed",
-				                 __FILE__, __LINE__);
+				df_expect_i32_eq(t, (int32_t)DF_ITEM_SUCCESS, (int32_t)recording_status_of(&status, df_cs("shot.jpg")),
+				                 "the JPEG completed", __FILE__, __LINE__);
 				df_expect_i32_eq(t, (int32_t)outcome, (int32_t)recording_status_of(&status, df_cs("shot.nef")),
 				                 "the RAW has the expected unfinished result", __FILE__, __LINE__);
 				df_expect_text_ieq(t, df_cs("raw"), read_test_text(src_nef, &read_buf), "the unfinished primary stays",
@@ -3465,7 +3465,8 @@ static bool change_source_after_copy(void* ctx, dd_string path, df_file_op_resul
 {
 	const dd_string source = *(const dd_string*)ctx;
 	result->code = copy_file_local(source, path, false) && write_test_text(source, df_cs("newer source metadata"))
-	                   ? DF_FILE_OP_OK : DF_FILE_OP_FAILED;
+	                   ? DF_FILE_OP_OK
+	                   : DF_FILE_OP_FAILED;
 	return true;
 }
 
@@ -3485,14 +3486,15 @@ static void should_keep_completed_import_move(dd_test* t)
 	df_import_analysis_result analysis;
 	df_import_analysis_result_init(&analysis);
 	if (DD_EXPECT_OK(t, df_import_analysis((df_folder_scan_item_view){&item, 1}, &options, NULL, &df_test_cancel,
-	                                     df_test_cancel_gen, &analysis)))
+	                                       df_test_cancel_gen, &analysis)))
 	{
 		recording_status status;
 		recording_status_init(&status);
 		df_import_result run;
 		df_import_result_init(&run);
 		df_test_import_sidecar_write_override(change_source_after_copy, &sidecar);
-		DD_EXPECT_OK(t, df_import_copy(NULL, &status.sink, &analysis, &options, &df_test_cancel, df_test_cancel_gen, &run));
+		DD_EXPECT_OK(t, df_import_copy(NULL, &status.sink, &analysis, &options, &df_test_cancel, df_test_cancel_gen,
+		                               &run));
 		df_test_import_sidecar_write_override(NULL, NULL);
 		DD_EXPECT(t, run.moved.count == 1 && run.created.count == 1 && run.failures.count == 0);
 		DD_EXPECT(t, run.sidecars_left == 1 && path_exists(sidecar) && !path_exists(source));
@@ -3525,7 +3527,7 @@ static void should_preserve_edited_import_sidecar(dd_test* t)
 	df_import_analysis_result analysis;
 	df_import_analysis_result_init(&analysis);
 	if (DD_EXPECT_OK(t, df_import_analysis((df_folder_scan_item_view){&item, 1}, &options, NULL, &df_test_cancel,
-	                                     df_test_cancel_gen, &analysis)))
+	                                       df_test_cancel_gen, &analysis)))
 	{
 		write_test_text(join_path(dest, df_cs("photo.jpg"), dd_slice_of(path, sizeof path)), df_cs("claimed"));
 		recording_status status;
@@ -3533,13 +3535,15 @@ static void should_preserve_edited_import_sidecar(dd_test* t)
 		df_import_result run;
 		df_import_result_init(&run);
 		df_test_before_import_rollback_cleanup(edit_import_sidecar, NULL);
-		DD_EXPECT_OK(t, df_import_copy(NULL, &status.sink, &analysis, &options, &df_test_cancel, df_test_cancel_gen, &run));
+		DD_EXPECT_OK(t, df_import_copy(NULL, &status.sink, &analysis, &options, &df_test_cancel, df_test_cancel_gen,
+		                               &run));
 		df_test_before_import_rollback_cleanup(NULL, NULL);
 		DD_EXPECT(t, run.failures.count == 1);
 		df_array bytes;
 		df_array_init(&bytes, sizeof(uint8_t));
 		const dd_string sidecar = join_path(dest, df_cs("photo.xmp"), dd_slice_of(path, sizeof path));
-		df_expect_text_ieq(t, df_cs("my edits"), read_test_text(sidecar, &bytes), "external edit survives", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("my edits"), read_test_text(sidecar, &bytes), "external edit survives", __FILE__,
+		                   __LINE__);
 		df_array_free(&bytes);
 		df_import_result_free(&run);
 		recording_status_free(&status);
@@ -4079,14 +4083,15 @@ static void should_offer_every_removable_drive_with_media_for_import(dd_test* t)
 {
 	const uint64_t card = UINT64_C(64000000000);
 	const test_drive_draft drives_arr[] = {
-		{df_cs("C:\\"), SYS_DRIVE_FIXED, card},     {df_cs("D:\\"), SYS_DRIVE_FIXED, card},
-		{df_cs("E:\\"), SYS_DRIVE_REMOVABLE, 0},    {df_cs("F:\\"), SYS_DRIVE_REMOVABLE, 0},
-		{df_cs("G:\\"), SYS_DRIVE_REMOVABLE, 0},    {df_cs("H:\\"), SYS_DRIVE_REMOVABLE, card},
+		{df_cs("C:\\"), SYS_DRIVE_FIXED, card},  {df_cs("D:\\"), SYS_DRIVE_FIXED, card},
+		{df_cs("E:\\"), SYS_DRIVE_REMOVABLE, 0}, {df_cs("F:\\"), SYS_DRIVE_REMOVABLE, 0},
+		{df_cs("G:\\"), SYS_DRIVE_REMOVABLE, 0}, {df_cs("H:\\"), SYS_DRIVE_REMOVABLE, card},
 	};
 	const test_drives_draft draft1 = {drives_arr, sizeof drives_arr / sizeof drives_arr[0]};
 	dd_pack pack1 = {.alloc = df_alloc()};
 	const dd_block* block1 = NULL;
-	if (DD_EXPECT_OK(t, dd_pack_make(layout_test_drives, &draft1, SYS_DRIVES_MAGIC, SYS_DRIVES_VERSION, &pack1, &block1)))
+	if (DD_EXPECT_OK(t,
+	                 dd_pack_make(layout_test_drives, &draft1, SYS_DRIVES_MAGIC, SYS_DRIVES_VERSION, &pack1, &block1)))
 	{
 		df_array offered;
 		df_array_init(&offered, sizeof(sys_drive));
@@ -4111,7 +4116,8 @@ static void should_offer_every_removable_drive_with_media_for_import(dd_test* t)
 	const test_drives_draft draft2 = {many_arr, sizeof many_arr / sizeof many_arr[0]};
 	dd_pack pack2 = {.alloc = df_alloc()};
 	const dd_block* block2 = NULL;
-	if (DD_EXPECT_OK(t, dd_pack_make(layout_test_drives, &draft2, SYS_DRIVES_MAGIC, SYS_DRIVES_VERSION, &pack2, &block2)))
+	if (DD_EXPECT_OK(t,
+	                 dd_pack_make(layout_test_drives, &draft2, SYS_DRIVES_MAGIC, SYS_DRIVES_VERSION, &pack2, &block2)))
 	{
 		df_array limited;
 		df_array_init(&limited, sizeof(sys_drive));
@@ -4339,8 +4345,8 @@ static void should_name_a_device_file_too_deep_to_stage(dd_test* t)
 		memset(fixture_scratch->folder + len, 'a', 900);
 		len += 900;
 	}
-	const df_portable_file deep = {df_cs("deep"), dd_string_make((const uint8_t*)fixture_scratch->folder, len),
-	                               df_cs("deep.jpg"), 10, 0, 0};
+	const df_portable_file deep =
+		{df_cs("deep"), dd_string_make((const uint8_t*)fixture_scratch->folder, len), df_cs("deep.jpg"), 10, 0, 0};
 
 	test_device_copier_ctx ctx;
 	ctx.test = t;
@@ -4354,8 +4360,8 @@ static void should_name_a_device_file_too_deep_to_stage(dd_test* t)
 	df_expect_size_eq(t, 1, staged.unreadable.count, "but named", __FILE__, __LINE__);
 	if (staged.unreadable.count > 0)
 	{
-		df_expect_text_ieq(t, df_cs("deep.jpg"), *(const dd_string*)df_array_at(&staged.unreadable, 0),
-		                   "by its name", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("deep.jpg"), *(const dd_string*)df_array_at(&staged.unreadable, 0), "by its name",
+		                   __FILE__, __LINE__);
 	}
 	const dd_string bare = join_path(staging, df_cs("deep.jpg"),
 	                                 dd_slice_of(fixture_scratch->bare_buf, sizeof fixture_scratch->bare_buf));
@@ -4417,12 +4423,13 @@ static void should_clear_only_abandoned_device_staging(dd_test* t)
 	}
 
 	uint8_t lock_buf[DF_NAME_CAP];
-	const dd_string lock_name = df_device_staging_lock_name(UINT32_C(4000000001), dd_slice_of(lock_buf, sizeof lock_buf));
+	const dd_string lock_name = df_device_staging_lock_name(UINT32_C(4000000001),
+	                                                        dd_slice_of(lock_buf, sizeof lock_buf));
 	sys_instance_lock lock = {0};
 	bool already_running = false;
 	const dd_status ls = sys_instance_lock_acquire(lock_name, &lock, &already_running, NULL);
-	df_expect_bool_eq(t, true, ls == DD_OK && !already_running && lock.native != 0,
-	                  "a running instance holds its lock", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, ls == DD_OK && !already_running && lock.native != 0, "a running instance holds its lock",
+	                  __FILE__, __LINE__);
 
 	df_clear_abandoned_device_staging(root);
 
@@ -4583,7 +4590,8 @@ static void should_import_a_folder_without_the_window_only_once(dd_test* t)
 	// Named as the user keeps a day's photos, the folder is no longer where the import put them.
 	const dd_string renamed_day = join_path(photos, df_cs("2012-09-14 Birthday"),
 	                                        dd_slice_of(fixture_scratch->bday_buf, sizeof fixture_scratch->bday_buf));
-	dd_test_expect_status(t, DD_OK, sys_path_rename(day, renamed_day, NULL), "the folder is renamed", __FILE__, __LINE__);
+	dd_test_expect_status(t, DD_OK, sys_path_rename(day, renamed_day, NULL), "the folder is renamed", __FILE__,
+	                      __LINE__);
 
 	df_import_batch_report_init(&fixture_scratch->second);
 	(void)run_batch_with_fresh_index(&fixture_scratch->options, ignore_printed_line, NULL, &fixture_scratch->second);
@@ -5076,11 +5084,12 @@ static void should_let_block_run_import_past_what_was_imported_before(dd_test* t
 	df_item_import_set_init(&previous);
 	for (size_t i = 0; i < 2; ++i)
 	{
-		const df_item_import imp = {fixture_scratch->items[i].item.name, fixture_scratch->items[i].item.file_modified,
-		                            fixture_scratch->items[i].item.size, 0};
+		const df_item_import imp = {df_interned_text(fixture_scratch->items[i].item.name),
+		                            fixture_scratch->items[i].item.file_modified, fixture_scratch->items[i].item.size,
+		                            0};
 		(void)df_item_import_set_add(&previous, &imp);
 		copy_file_local(photo,
-		                join_path(photos, fixture_scratch->items[i].item.name,
+		                join_path(photos, df_interned_text(fixture_scratch->items[i].item.name),
 		                          dd_slice_of(fixture_scratch->dp_buf, sizeof fixture_scratch->dp_buf)),
 		                false);
 	}
@@ -5134,6 +5143,167 @@ static void should_let_block_run_import_past_what_was_imported_before(dd_test* t
 	df_test_fixture_destroy(fx);
 	df_item_import_set_free(&previous);
 	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
+}
+
+// Skip non-media leaves what is not a photo, video or audio, before a name it would have taken blocks anything, while a
+// photo's own sidecar still travels with it.
+static void should_skip_what_is_not_media_when_importing(dd_test* t)
+{
+	struct
+	{
+		char root_buf[DF_PATH_CAP];
+		char card_buf[DF_PATH_CAP];
+		char photos_buf[DF_PATH_CAP];
+		char photo_buf[DF_PATH_CAP];
+		char sidecar_buf[DF_PATH_CAP];
+		char notes_buf[DF_PATH_CAP];
+		char taken_buf[DF_PATH_CAP];
+		df_folder_scan_item items[2];
+		df_import_options options;
+	}* sc = dd_alloc(t->alloc, sizeof *sc);
+	if (!DD_EXPECT(t, sc != NULL))
+	{
+		return;
+	}
+	const dd_string root = df_test_temps_next_folder(df_cs("import-not-media"),
+	                                                 dd_slice_of(sc->root_buf, sizeof sc->root_buf));
+	const dd_string card = join_path(root, df_cs("card"), dd_slice_of(sc->card_buf, sizeof sc->card_buf));
+	const dd_string photos = join_path(root, df_cs("photos"), dd_slice_of(sc->photos_buf, sizeof sc->photos_buf));
+	make_dir_recursive(card);
+	make_dir_recursive(photos);
+	const dd_string photo = join_path(card, df_cs("a.jpg"), dd_slice_of(sc->photo_buf, sizeof sc->photo_buf));
+	const dd_string notes = join_path(card, df_cs("notes.txt"), dd_slice_of(sc->notes_buf, sizeof sc->notes_buf));
+	write_test_text(photo, df_cs("photo"));
+	write_test_text(join_path(card, df_cs("a.xmp"), dd_slice_of(sc->sidecar_buf, sizeof sc->sidecar_buf)),
+	                df_cs("sidecar"));
+	write_test_text(notes, df_cs("notes"));
+	write_test_text(join_path(photos, df_cs("notes.txt"), dd_slice_of(sc->taken_buf, sizeof sc->taken_buf)),
+	                df_cs("other notes"));
+
+	sc->items[0] = make_import_test_item(photo, df_cs("a.xmp"));
+	sc->items[1] = make_import_test_item(notes, df_string_empty());
+	for (size_t i = 0; i < 2; ++i)
+	{
+		sc->items[i].item.ft = df_files_file_type_from_name(df_interned_text(sc->items[i].item.name));
+	}
+	memset(&sc->options, 0, sizeof sc->options);
+	sc->options.dest_folder = photos;
+	sc->options.collision = DF_COLLISION_BLOCK_RUN;
+
+	df_import_analysis_result taken;
+	df_import_analysis_result_init(&taken);
+	(void)df_import_analysis((df_folder_scan_item_view){sc->items, 2}, &sc->options, NULL, &df_test_cancel,
+	                         df_test_cancel_gen, &taken);
+	df_expect_size_eq(t, 1, df_count_import_collisions(&taken), "taken as well, the text file's name blocks the run",
+	                  __FILE__, __LINE__);
+	df_import_analysis_result_free(&taken);
+
+	sc->options.skip_non_media = true;
+	df_import_analysis_result skipped;
+	df_import_analysis_result_init(&skipped);
+	(void)df_import_analysis((df_folder_scan_item_view){sc->items, 2}, &sc->options, NULL, &df_test_cancel,
+	                         df_test_cancel_gen, &skipped);
+	df_expect_size_eq(t, 1, df_count_imports(&skipped), "only the photo is imported", __FILE__, __LINE__);
+	df_expect_size_eq(t, 0, df_count_import_collisions(&skipped), "and the skipped name blocks nothing", __FILE__,
+	                  __LINE__);
+
+	recording_status status;
+	recording_status_init(&status);
+	df_import_result run;
+	df_import_result_init(&run);
+	import_copy_with_fresh_index(&status.sink, &skipped, &sc->options, &run);
+	char dest_buf[DF_PATH_CAP];
+	df_expect_bool_eq(t, true, path_exists(join_path(photos, df_cs("a.xmp"), dd_slice_of(dest_buf, sizeof dest_buf))),
+	                  "the photo's sidecar goes with it", __FILE__, __LINE__);
+
+	df_import_result_free(&run);
+	recording_status_free(&status);
+	df_import_analysis_result_free(&skipped);
+	dd_free(t->alloc, sc, sizeof *sc);
+}
+
+// The review names where the files go before a run, says when that is outside the collection, and marks a file the
+// collection already holds under another name, though not one that only shares its size.
+static void should_say_where_an_import_goes_and_what_the_collection_has(dd_test* t)
+{
+	struct
+	{
+		char root_buf[DF_PATH_CAP];
+		char card_buf[DF_PATH_CAP];
+		char collection_buf[DF_PATH_CAP];
+		char outside_buf[DF_PATH_CAP];
+		char held_buf[DF_PATH_CAP];
+		char same_buf[DF_PATH_CAP];
+		char new_buf[DF_PATH_CAP];
+		char expected_buf[DF_LINE_CAP];
+		df_folder_scan_item items[3];
+		df_import_options options;
+	}* sc = dd_alloc(t->alloc, sizeof *sc);
+	if (!DD_EXPECT(t, sc != NULL))
+	{
+		return;
+	}
+	const dd_string root = df_test_temps_next_folder(df_cs("import-in-collection"),
+	                                                 dd_slice_of(sc->root_buf, sizeof sc->root_buf));
+	const dd_string card = join_path(root, df_cs("card"), dd_slice_of(sc->card_buf, sizeof sc->card_buf));
+	const dd_string collection = join_path(root, df_cs("collection"),
+	                                       dd_slice_of(sc->collection_buf, sizeof sc->collection_buf));
+	const dd_string outside = join_path(root, df_cs("outside"), dd_slice_of(sc->outside_buf, sizeof sc->outside_buf));
+	make_dir_recursive(card);
+	make_dir_recursive(collection);
+	make_dir_recursive(outside);
+	const dd_string held = join_path(collection, df_cs("2020-01.jpg"), dd_slice_of(sc->held_buf, sizeof sc->held_buf));
+	const dd_string same = join_path(card, df_cs("IMG_1.jpg"), dd_slice_of(sc->same_buf, sizeof sc->same_buf));
+	const dd_string fresh = join_path(card, df_cs("IMG_2.jpg"), dd_slice_of(sc->new_buf, sizeof sc->new_buf));
+	write_test_text(held, df_cs("first photo"));
+	write_test_text(same, df_cs("first photo"));
+	write_test_text(fresh, df_cs("other photo"));
+
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_INLINE);
+	if (!DD_EXPECT(t, fx != NULL))
+	{
+		dd_free(t->alloc, sc, sizeof *sc);
+		return;
+	}
+	df_index_roots roots;
+	df_index_roots_init(&roots);
+	*(dd_string*)df_array_push(&roots.folders) = df_intern(collection);
+	df_index_state_index_roots(&fx->index, &roots, (dd_view_string){NULL, 0});
+	df_index_state_index_folders(&fx->index, &df_test_cancel, df_test_cancel_gen, true);
+
+	sc->items[0] = make_import_test_item(same, df_string_empty());
+	sc->items[1] = make_import_test_item(fresh, df_string_empty());
+	sc->items[2] = make_import_test_item(held, df_string_empty()); /* a file is not a copy of itself */
+	memset(&sc->options, 0, sizeof sc->options);
+	df_import_reset();
+	for (size_t pass = 0; pass < 2; ++pass)
+	{
+		sc->options.dest_folder = pass == 0 ? outside : collection;
+		df_import_analysis_result analysis;
+		df_import_analysis_result_init(&analysis);
+		(void)df_import_analysis((df_folder_scan_item_view){sc->items, pass == 0 ? 3u : 2u}, &sc->options, NULL,
+		                         &df_test_cancel, df_test_cancel_gen, &analysis);
+		(void)DD_EXPECT_OK(t, df_import_mark_in_collection(&fx->index, &analysis, &df_test_cancel, df_test_cancel_gen));
+		df_expect_size_eq(t, 1, df_count_imports_in_collection(&analysis), "only the copy is marked", __FILE__,
+		                  __LINE__);
+		df_import_update_rows(&fx->state, &analysis, &sc->options);
+
+		const dd_string status = df_view_import_ops.status(&fx->state);
+		const dd_string expected = df_format1(df_tt(pass == 0 ? DF_T_IMPORT_TO_OUTSIDE_FMT : DF_T_IMPORT_TO_FMT),
+		                                      sc->options.dest_folder,
+		                                      dd_slice_of(sc->expected_buf, sizeof sc->expected_buf));
+		df_expect_bool_eq(t, true, txt_str_starts(status, expected), "the destination comes first", __FILE__, __LINE__);
+		df_expect_bool_eq(t, pass == 0, txt_contains(status, df_cs("outside your collection")),
+		                  "and only one outside the collection is said to be", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, txt_contains(status, df_cs("1 already in collection")),
+		                  "with how many the collection has", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, df_import_can_run(), "which stops nothing", __FILE__, __LINE__);
+	}
+
+	df_import_reset();
+	df_index_roots_free(&roots);
+	df_test_fixture_destroy(fx);
+	dd_free(t->alloc, sc, sizeof *sc);
 }
 
 // A run's own report reaches the list before the run hands back, and ends its processing; the hand-back asked for
@@ -5417,8 +5587,8 @@ static void should_reject_overlapping_sync_folders(dd_test* t)
 	                 "reports overlapping folders", __FILE__, __LINE__);
 	const dd_string msg = df_sync_invalid_message(&result, dd_slice_of(fixture_scratch->msg_buf,
 	                                                                   sizeof fixture_scratch->msg_buf));
-	df_expect_text_ineq(t, df_cs("Cannot continue."), msg,
-	                    "overlapping folders are not reported as an internal fault", __FILE__, __LINE__);
+	df_expect_text_ineq(t, df_cs("Cannot continue."), msg, "overlapping folders are not reported as an internal fault",
+	                    __FILE__, __LINE__);
 	df_sync_analysis_result_free(&result);
 	df_index_roots_free(&fixture_scratch->roots);
 
@@ -5818,8 +5988,8 @@ static void should_record_history_beyond_ten_years(dd_test* t)
 
 	df_expect_i32_eq(t, 1, h->dates.dates[0 * 12 + (3 - 1)].created, "this year recorded", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 1, h->dates.dates[9 * 12 + (6 - 1)].created, "9-year-old recorded", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 1, h->dates.dates[15 * 12 + (6 - 1)].created, "15-year-old recorded (beyond old cap)",
-	                 __FILE__, __LINE__);
+	df_expect_i32_eq(t, 1, h->dates.dates[15 * 12 + (6 - 1)].created, "15-year-old recorded (beyond old cap)", __FILE__,
+	                 __LINE__);
 	df_expect_i32_eq(t, 1, h->dates.dates[40 * 12 + (1 - 1)].created, "40-year-old recorded", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, DF_MAX_HISTORY_YEARS > 10, "history capacity beyond 10 years", __FILE__, __LINE__);
 
@@ -6035,17 +6205,17 @@ static void should_persist_media_filter(dd_test* t)
 	const dd_string serialized = df_media_filter_to_string(&filter, dd_slice_of(buf, sizeof buf));
 	const df_filter restored = df_media_filter_from_string(serialized);
 
-	df_expect_bool_eq(t, true, df_filter_has_group(&restored, &df_file_group_photo), "photo filter restored",
-	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_filter_has_group(&restored, &df_file_group_video), "video filter restored",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_filter_has_group(&restored, &df_file_group_photo), "photo filter restored", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, df_filter_has_group(&restored, &df_file_group_video), "video filter restored", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, false, df_filter_has_group(&restored, &df_file_group_audio), "audio filter stays off",
 	                  __FILE__, __LINE__);
 
 	df_filter empty_in;
 	df_filter_init(&empty_in);
-	const df_filter empty =
-		df_media_filter_from_string(df_media_filter_to_string(&empty_in, dd_slice_of(buf, sizeof buf)));
+	const df_filter empty = df_media_filter_from_string(
+		df_media_filter_to_string(&empty_in, dd_slice_of(buf, sizeof buf)));
 	df_expect_bool_eq(t, true, df_filter_is_empty(&empty), "empty filter round-trips to empty", __FILE__, __LINE__);
 
 	const df_filter bogus = df_media_filter_from_string(df_cs("photo,not_a_group"));
@@ -6107,9 +6277,9 @@ static void should_round_trip_tag_actions(dd_test* t)
 		df_expect_bool_eq(t, false, a[3].positive, "quoted '-' prefixed tag is a remove", __FILE__, __LINE__);
 	}
 
-	const dd_string text =
-		df_serialize_tag_actions((df_tag_action_view){(const df_tag_action*)actions.p, actions.count},
-	                             dd_slice_of(buf, sizeof buf));
+	const dd_string text = df_serialize_tag_actions((df_tag_action_view){(const df_tag_action*)actions.p,
+	                                                                     actions.count},
+	                                                dd_slice_of(buf, sizeof buf));
 	df_array reparsed;
 	df_array_init(&reparsed, sizeof(df_tag_action));
 	(void)df_parse_tag_actions(text, &reparsed);
@@ -6195,8 +6365,8 @@ static void should_round_trip_tag_actions(dd_test* t)
 
 	const df_tag_action or_act = {df_cs("or"), true};
 	df_array_clear(&actions);
-	(void)df_parse_tag_actions(
-		df_serialize_tag_actions((df_tag_action_view){&or_act, 1}, dd_slice_of(buf, sizeof buf)), &actions);
+	(void)df_parse_tag_actions(df_serialize_tag_actions((df_tag_action_view){&or_act, 1}, dd_slice_of(buf, sizeof buf)),
+	                           &actions);
 	if (actions.count > 0)
 	{
 		df_expect_text_eq(t, df_cs("or"), ((const df_tag_action*)actions.p)[0].tag,
@@ -6205,8 +6375,9 @@ static void should_round_trip_tag_actions(dd_test* t)
 
 	const df_tag_action lit_act = {df_cs("-literal"), true};
 	df_array_clear(&actions);
-	(void)df_parse_tag_actions(
-		df_serialize_tag_actions((df_tag_action_view){&lit_act, 1}, dd_slice_of(buf, sizeof buf)), &actions);
+	(void)df_parse_tag_actions(df_serialize_tag_actions((df_tag_action_view){&lit_act, 1},
+	                                                    dd_slice_of(buf, sizeof buf)),
+	                           &actions);
 	if (actions.count > 0)
 	{
 		df_expect_text_eq(t, df_cs("-literal"), ((const df_tag_action*)actions.p)[0].tag,
@@ -6253,9 +6424,9 @@ static void should_persist_detail_display_per_media_type(dd_test* t)
 	                  "video survives an unrelated clear", __FILE__, __LINE__);
 
 	static const df_group_key_type all[] = {
-		DF_GROUP_KEY_FOLDER, DF_GROUP_KEY_PHOTO,           DF_GROUP_KEY_VIDEO,  DF_GROUP_KEY_AUDIO,
-		DF_GROUP_KEY_GROUPED_VALUE, DF_GROUP_KEY_GROUPED_NO_VALUE, DF_GROUP_KEY_ARCHIVE, DF_GROUP_KEY_RETRO,
-		DF_GROUP_KEY_OTHER,
+		DF_GROUP_KEY_FOLDER,  DF_GROUP_KEY_PHOTO,         DF_GROUP_KEY_VIDEO,
+		DF_GROUP_KEY_AUDIO,   DF_GROUP_KEY_GROUPED_VALUE, DF_GROUP_KEY_GROUPED_NO_VALUE,
+		DF_GROUP_KEY_ARCHIVE, DF_GROUP_KEY_RETRO,         DF_GROUP_KEY_OTHER,
 	};
 
 	for (size_t i = 0; i < sizeof all / sizeof all[0]; ++i)
@@ -6372,8 +6543,8 @@ static void should_start_safe_only_after_repeated_failures(dd_test* t)
 	}
 
 	df_expect_bool_eq(t, false, df_should_start_safe(0), "a clean history starts normally", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_should_start_safe(1), "one unsettled start could be a kill or power loss",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_should_start_safe(1), "one unsettled start could be a kill or power loss", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, true, df_should_start_safe(2), "two in a row is a reproducible startup crash", __FILE__,
 	                  __LINE__);
 	df_expect_bool_eq(t, true, df_should_start_safe(7), "and it stays safe until one start settles", __FILE__,
@@ -6403,8 +6574,7 @@ static void should_start_safe_only_after_repeated_failures(dd_test* t)
 	df_expect_i32_eq(t, 0, s->sidebar.width, "sidebar width returns to auto", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, s->use_gpu, "hardware acceleration off, not merely defaulted", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, s->use_d3d11va, "hardware video decode off", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, s->use_yuv, "the yuv fault latch is not the safe start's to clear", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, s->use_yuv, "the yuv fault latch is not the safe start's to clear", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("c:\\keep-me"), df_cs(s->write_folder), "user paths survive", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("keep"), df_cs(s->favorite_tags), "favorite tags survive", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("de"), df_cs(s->language), "language survives", __FILE__, __LINE__);
@@ -6422,8 +6592,8 @@ static void should_hand_the_renderer_its_yuv_latch(dd_test* t)
 
 	s->use_yuv = false;
 	df_connect_yuv_latch();
-	df_expect_bool_eq(t, false, df_yuv_textures_allowed(),
-	                  "a driver that faulted in an earlier run keeps YUV off", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_yuv_textures_allowed(), "a driver that faulted in an earlier run keeps YUV off",
+	                  __FILE__, __LINE__);
 
 	s->use_yuv = true;
 	df_connect_yuv_latch();
@@ -6707,9 +6877,10 @@ static void should_step_back_into_the_view_a_search_was_opened_from(dd_test* t)
 	df_view_state_open_in_history(&fx->state, DF_VIEW_TYPE_EXPLORE, NULL);
 	df_expect_i32_eq(t, (int32_t)DF_VIEW_TYPE_EXPLORE, (int32_t)fx->state.view_mode, "Explore opens over it", __FILE__,
 	                 __LINE__);
-	df_expect_bool_eq(
-		t, true, df_view_state_can_browse_history(&fx->state) && df_history_state_can_browse_back(&fx->state.history),
-		"as a step Back takes back", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_view_state_can_browse_history(&fx->state) &&
+	                      df_history_state_can_browse_back(&fx->state.history),
+	                  "as a step Back takes back", __FILE__, __LINE__);
 
 	df_expect_bool_eq(t, true, df_view_state_open(&fx->state, &week, empty_sel), "a week opens", __FILE__, __LINE__);
 	df_view_state_set_view_mode(&fx->state, DF_VIEW_TYPE_ITEMS);
@@ -6741,16 +6912,17 @@ static void should_step_back_into_the_view_a_search_was_opened_from(dd_test* t)
 	                 "closed, the history stands on the listing Items shows", __FILE__, __LINE__);
 
 	const df_history_entry* next = NULL;
-	df_expect_bool_eq(
-		t, true, df_history_state_entry_at(&fx->state.history, 1, &next) && next->view == DF_VIEW_TYPE_EXPLORE,
-		"with Explore after it for Forward", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_history_state_entry_at(&fx->state.history, 1, &next) && next->view == DF_VIEW_TYPE_EXPLORE,
+	                  "with Explore after it for Forward", __FILE__, __LINE__);
 
 	df_view_state_open_in_history(&fx->state, DF_VIEW_TYPE_EXPLORE, NULL);
 	df_view_state_open_in_history(&fx->state, DF_VIEW_TYPE_FACES, NULL);
 	const df_history_entry* before = NULL;
-	df_expect_bool_eq(
-		t, true, df_history_state_entry_at(&fx->state.history, -1, &before) && before->view == DF_VIEW_TYPE_EXPLORE,
-		"Faces opened from Explore follows it", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_history_state_entry_at(&fx->state.history, -1, &before) &&
+	                      before->view == DF_VIEW_TYPE_EXPLORE,
+	                  "Faces opened from Explore follows it", __FILE__, __LINE__);
 
 	df_view_state_set_view_mode(&fx->state, DF_VIEW_TYPE_ITEMS);
 	df_view_state_set_view_mode(&fx->state, DF_VIEW_TYPE_TAGS);
@@ -6892,16 +7064,16 @@ static void should_reveal_an_external_file_without_bypassing_navigation_guards(d
 	                  __FILE__, __LINE__);
 	df_expect_i32_eq(t, (int32_t)DF_VIEW_TYPE_MEDIA, (int32_t)fx->state.view_mode,
 	                 "refusal leaves the current view intact", __FILE__, __LINE__);
-	df_expect_size_eq(t, 0, df_item_set_count(&fx->state.selected), "refusal does not select a hidden target",
-	                  __FILE__, __LINE__);
+	df_expect_size_eq(t, 0, df_item_set_count(&fx->state.selected), "refusal does not select a hidden target", __FILE__,
+	                  __LINE__);
 
 	df_search_init(&fixture_scratch->gate.vetoed_search);
-	df_expect_bool_eq(t, true, df_view_state_open_external_file(&fx->state, file),
-	                  "an accepted external open succeeds", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_view_state_open_external_file(&fx->state, file), "an accepted external open succeeds",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_filter_is_empty(&fx->state.filter),
 	                  "a listing filter cannot hide an explicit file request", __FILE__, __LINE__);
-	df_expect_i32_eq(t, (int32_t)DF_VIEW_TYPE_ITEMS, (int32_t)fx->state.view_mode,
-	                 "the preview and listing are shown", __FILE__, __LINE__);
+	df_expect_i32_eq(t, (int32_t)DF_VIEW_TYPE_ITEMS, (int32_t)fx->state.view_mode, "the preview and listing are shown",
+	                 __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_search_eq(&fx->state.search, &fixture_scratch->scope),
 	                  "the target's containing folder is opened", __FILE__, __LINE__);
 	df_expect_size_eq(t, 1, df_item_set_count(&fx->state.selected),
@@ -6913,7 +7085,8 @@ static void should_reveal_an_external_file_without_bypassing_navigation_guards(d
 		df_expect_text_ieq(t, file, sp, "the requested file is the selection", __FILE__, __LINE__);
 	}
 
-	const uint64_t held_key = df_item_set_count(&fx->state.selected) > 0 ? df_item_set_at(&fx->state.selected, 0)->key : 0;
+	const uint64_t held_key = df_item_set_count(&fx->state.selected) > 0 ? df_item_set_at(&fx->state.selected, 0)->key
+	                                                                     : 0;
 	fx->state.pin_item_key = held_key;
 	fixture_scratch->gate.vetoed_search = fixture_scratch->scope;
 	df_expect_bool_eq(t, false, df_view_state_open_external_file(&fx->state, other),
@@ -7045,7 +7218,8 @@ static void should_select_items(dd_test* t)
 			other = item;
 		}
 	}
-	df_expect_bool_eq(t, true, photo != NULL && other != NULL, "test has photo and non-photo items", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, photo != NULL && other != NULL, "test has photo and non-photo items", __FILE__,
+	                  __LINE__);
 	if (photo != NULL && other != NULL)
 	{
 		const uint64_t photo_key = photo->key;
@@ -7068,8 +7242,8 @@ static void should_select_items(dd_test* t)
 		df_filter_clear(&fx->state.filter);
 		df_view_state_update_item_groups(&fx->state);
 		df_view_state_update_selection(&fx->state);
-		df_expect_size_eq(t, 1, df_item_set_count(&fx->state.selected),
-		                  "filtered item does not reappear in selection", __FILE__, __LINE__);
+		df_expect_size_eq(t, 1, df_item_set_count(&fx->state.selected), "filtered item does not reappear in selection",
+		                  __FILE__, __LINE__);
 
 		df_view_state_select_item(&fx->state, other_key, false, false, false);
 		df_expect_u64_eq(t, other_key, fx->state.focus_key, "focus follows selection", __FILE__, __LINE__);
@@ -7361,8 +7535,7 @@ static void should_keep_runtime_state_across_regroup(dd_test* t)
 		if (guess_dims)
 		{
 			df_expect_u64_eq(t, 640u, after->width, "a regroup keeps the tile's measured width", __FILE__, __LINE__);
-			df_expect_u64_eq(t, 480u, after->height, "a regroup keeps the tile's measured height", __FILE__,
-			                 __LINE__);
+			df_expect_u64_eq(t, 480u, after->height, "a regroup keeps the tile's measured height", __FILE__, __LINE__);
 		}
 	}
 
@@ -7460,8 +7633,8 @@ static void should_run_database_tasks_only_between_its_hooks(dd_test* t)
 	df_expect_i32_eq(t, (int32_t)DD_OK, (int32_t)sys_event_wait(&db_hooks_seen.batch_done, 10000),
 	                 "and runs in a batch of its own", __FILE__, __LINE__);
 	df_async_stop();
-	df_expect_text_eq(t, df_cs("SabBcBE"), db_hooks_events(),
-	                  "opened first, a write after each batch, closed last", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("SabBcBE"), db_hooks_events(), "opened first, a write after each batch, closed last",
+	                  __FILE__, __LINE__);
 	df_expect_i32_eq(t, (int32_t)DD_CANCELLED,
 	                 (int32_t)df_async_post(DF_QUEUE_DATABASE, db_hooks_task, DF_PAYLOAD(third)),
 	                 "a stopped database takes no task", __FILE__, __LINE__);
@@ -7470,8 +7643,7 @@ static void should_run_database_tasks_only_between_its_hooks(dd_test* t)
 	sys_atomic_store_u32(&db_hooks_seen.count, 0);
 	if (DD_EXPECT(t, df_async_start(&error) == DD_OK))
 	{
-		df_expect_i32_eq(t, (int32_t)DD_OK,
-		                 (int32_t)df_async_post(DF_QUEUE_DATABASE, db_hooks_task, DF_PAYLOAD(first)),
+		df_expect_i32_eq(t, (int32_t)DD_OK, (int32_t)df_async_post(DF_QUEUE_DATABASE, db_hooks_task, DF_PAYLOAD(first)),
 		                 "a task waits for a database that is never served", __FILE__, __LINE__);
 		df_async_stop();
 		df_expect_text_eq(t, df_string_empty(), db_hooks_events(), "a database never served runs no task and no hook",
@@ -7663,14 +7835,14 @@ static void should_discard_pending_work_when_the_pool_stops(dd_test* t)
 		    DD_EXPECT_OK(t, sys_event_wait(&test.entered, 10000)))
 		{
 			DD_EXPECT_OK(t, df_async_post_with_discard(DF_QUEUE_WORK, run_pool_payload, DF_PAYLOAD(ctx),
-			                                          discard_pool_payload));
-			DD_EXPECT_OK(t, df_async_post_owned(DF_QUEUE_WORK, owned_block_task, owned_block_new(),
-			                                   owned_block_release));
+			                                           discard_pool_payload));
+			DD_EXPECT_OK(t,
+			             df_async_post_owned(DF_QUEUE_WORK, owned_block_task, owned_block_new(), owned_block_release));
 			df_async_stop_pool();
 			DD_EXPECT_OK(t, test.wait_status);
 			DD_EXPECT(t, test.post_while_stopping == DD_CANCELLED);
 			DD_EXPECT(t, df_async_post_with_discard(DF_QUEUE_WORK, run_pool_payload, DF_PAYLOAD(ctx),
-			                                      discard_pool_payload) == DD_CANCELLED);
+			                                        discard_pool_payload) == DD_CANCELLED);
 			df_expect_u32_eq(t, 0, test.ran, "the waiting payload never ran", __FILE__, __LINE__);
 			df_expect_u32_eq(t, 1, test.discarded, "only the accepted payload was discarded", __FILE__, __LINE__);
 			expect_owned_counts(t, 0, 1, "the accepted block was released once", __LINE__);
@@ -7680,6 +7852,51 @@ static void should_discard_pending_work_when_the_pool_stops(dd_test* t)
 			sys_event_set(&test.resume);
 		}
 		df_async_stop();
+	}
+	df_async_set_mode(prev_mode);
+	sys_event_destroy(&test.resume);
+	sys_event_destroy(&test.entered);
+}
+
+static void hold_until_web_cancel(dd_view_u8 payload)
+{
+	pool_discard_test* ctx = pool_discard_context(payload);
+	sys_event_set(&ctx->entered);
+	for (int32_t i = 0; i < 1000 && !sys_cancel_requested(df_async_web_cancel()); ++i)
+	{
+		(void)sys_event_wait(&ctx->resume, 10);
+	}
+	ctx->ran = sys_cancel_requested(df_async_web_cancel()) ? 1 : 0;
+}
+
+/* A request the server never answers would otherwise hold the close until it timed out. */
+static void should_cancel_web_requests_when_the_pool_stops(dd_test* t)
+{
+	pool_discard_test test = {0};
+	pool_discard_test* const ctx = &test;
+	dd_error error = {0};
+	if (!DD_EXPECT_OK(t, sys_event_init(&test.entered, false, false, &error)))
+	{
+		return;
+	}
+	if (!DD_EXPECT_OK(t, sys_event_init(&test.resume, false, false, &error)))
+	{
+		sys_event_destroy(&test.entered);
+		return;
+	}
+
+	const df_async_mode prev_mode = df_async_mode_now();
+	df_async_set_mode(DF_ASYNC_THREADS);
+	if (DD_EXPECT_OK(t, df_async_start(&error)))
+	{
+		DD_EXPECT(t, !sys_cancel_requested(df_async_web_cancel()));
+		if (DD_EXPECT_OK(t, df_async_post(DF_QUEUE_CRASH_REPORTS, hold_until_web_cancel, DF_PAYLOAD(ctx))))
+		{
+			DD_EXPECT_OK(t, sys_event_wait(&test.entered, 10000));
+		}
+		df_async_stop();
+		df_expect_u32_eq(t, 1, test.ran, "the task saw its request cancelled", __FILE__, __LINE__);
+		DD_EXPECT(t, !sys_cancel_requested(df_async_web_cancel()));
 	}
 	df_async_set_mode(prev_mode);
 	sys_event_destroy(&test.resume);
@@ -7785,10 +8002,11 @@ static void should_hand_a_texture_state_release_to_the_ui_thread(dd_test* t)
 	expect_ui_release_counts(t, 1, 3, 1, "the UI thread's own release runs at once", __LINE__);
 
 	sys_atomic_store_u32(&ui_release_seen.refuse_wake, 1);
-	const df_shared* refused[2] = {
-		df_shared_alloc(sizeof(df_shared), DF_SHARED_TEXTURE_STATE, ui_release_note_thread), NULL};
-	const df_shared* asked_again[2] = {
-		df_shared_alloc(sizeof(df_shared), DF_SHARED_TEXTURE_STATE, ui_release_note_thread), NULL};
+	const df_shared* refused[2] = {df_shared_alloc(sizeof(df_shared), DF_SHARED_TEXTURE_STATE, ui_release_note_thread),
+	                               NULL};
+	const df_shared* asked_again[2] = {df_shared_alloc(sizeof(df_shared), DF_SHARED_TEXTURE_STATE,
+	                                                   ui_release_note_thread),
+	                                   NULL};
 	if (DD_EXPECT(t, refused[0] != NULL && asked_again[0] != NULL) && release_off_ui(t, refused) &&
 	    release_off_ui(t, asked_again))
 	{
@@ -7818,7 +8036,7 @@ static const dd_test_case app_test_cases[] = {
 	{"Should group Rename sidecar collisions", should_group_rename_sidecar_collisions},
 	{"Should rename subtitles with their language", should_rename_subtitles_with_their_language},
 	{"Should rename a shared sidecar with the RAW that reads it",
-	 should_rename_a_shared_sidecar_with_the_raw_that_reads_it},
+     should_rename_a_shared_sidecar_with_the_raw_that_reads_it},
 	{"Should plan the default rename template", should_plan_the_default_rename_template},
 	{"Should rename a set onto names it is vacating", should_rename_a_set_onto_names_it_is_vacating},
 	{"Should cascade skipped rename rows", should_cascade_skipped_rename_rows},
@@ -7836,28 +8054,25 @@ static const dd_test_case app_test_cases[] = {
 	{"Should revalidate import rows", should_revalidate_import_rows},
 	{"Should revalidate import sidecars", should_revalidate_import_sidecars},
 	{"Should import a shared sidecar once", should_import_a_shared_sidecar_once},
-	{"Should take face marks with a picture an import moves",
-	 should_take_face_marks_with_a_picture_an_import_moves},
+	{"Should take face marks with a picture an import moves", should_take_face_marks_with_a_picture_an_import_moves},
 	// Release review: shared companions follow every resolved destination and every unfinished source.
 	{"Should preserve shared Import sidecars after Auto-rename",
-	 should_preserve_shared_import_sidecars_after_auto_rename},
+     should_preserve_shared_import_sidecars_after_auto_rename},
 	{"Should keep shared Import sidecars for unfinished sources",
-	 should_keep_shared_import_sidecars_for_unfinished_sources},
+     should_keep_shared_import_sidecars_for_unfinished_sources},
 	{"Should keep import bookkeeping when a folder fails", should_keep_import_bookkeeping_when_a_folder_fails},
-	{"Should set imported file created to when it was taken",
-	 should_set_imported_file_created_to_when_it_was_taken},
+	{"Should set imported file created to when it was taken", should_set_imported_file_created_to_when_it_was_taken},
 	{"Should revalidate replaced import destinations", should_revalidate_replaced_import_destinations},
 	{"Should restore replaced Import sidecars when primary write fails",
-	 should_restore_replaced_import_sidecars_when_primary_write_fails},
+     should_restore_replaced_import_sidecars_when_primary_write_fails},
 	{"Should delete free Import sidecar copy when primary write fails",
-	 should_delete_free_import_sidecar_copy_when_primary_write_fails},
-	{"Should keep Import success when rollback cleanup fails",
-	 should_delete_readonly_import_sidecar_rollback_copy},
+     should_delete_free_import_sidecar_copy_when_primary_write_fails},
+	{"Should keep Import success when rollback cleanup fails", should_delete_readonly_import_sidecar_rollback_copy},
 	{"Should restore Import destination sidecar after partial overwrite failure",
-	 should_restore_destination_sidecar_after_partial_overwrite_failure},
+     should_restore_destination_sidecar_after_partial_overwrite_failure},
 	{"Should prepare Import from the selection snapshot", should_prepare_import_from_the_selection_snapshot},
 	{"Should offer every removable drive with media for Import",
-	 should_offer_every_removable_drive_with_media_for_import},
+     should_offer_every_removable_drive_with_media_for_import},
 	{"Should stage a device's files to Import", should_stage_a_devices_files_to_import},
 	{"Should name a device file too deep to stage", should_name_a_device_file_too_deep_to_stage},
 	{"Should clear only abandoned device staging", should_clear_only_abandoned_device_staging},
@@ -7865,20 +8080,23 @@ static const dd_test_case app_test_cases[] = {
 	{"Should import a folder without the window only once", should_import_a_folder_without_the_window_only_once},
 	{"Should import without the window as Import is set", should_import_without_the_window_as_import_is_set},
 	{"Should stop an import without the window where Import would ask",
-	 should_stop_an_import_without_the_window_where_import_would_ask},
+     should_stop_an_import_without_the_window_where_import_would_ask},
 	{"Should fail an import without the window it cannot make",
-	 should_fail_an_import_without_the_window_it_cannot_make},
+     should_fail_an_import_without_the_window_it_cannot_make},
 	// Review of #199 - Block Run stopped every scheduled run after the first, and a folder that could not be listed
 	// was taken for an empty one.
 	{"Should run a scheduled import without the window under Block run",
-	 should_run_a_scheduled_import_without_the_window_under_block_run},
+     should_run_a_scheduled_import_without_the_window_under_block_run},
 	{"Should let Block run import past what was imported before",
-	 should_let_block_run_import_past_what_was_imported_before},
+     should_let_block_run_import_past_what_was_imported_before},
+	{"Should skip what is not media when importing", should_skip_what_is_not_media_when_importing},
+	{"Should say where an import goes and what the collection has",
+     should_say_where_an_import_goes_and_what_the_collection_has},
 	{"Should open the import destination when the run completes",
-	 should_open_the_import_destination_when_the_run_completes},
+     should_open_the_import_destination_when_the_run_completes},
 	{"Should stop analyzing when the analysis is dropped", should_stop_analyzing_when_the_analysis_is_dropped},
 	{"Should fail an import without the window over a folder it cannot list",
-	 should_fail_an_import_without_the_window_over_a_folder_it_cannot_list},
+     should_fail_an_import_without_the_window_over_a_folder_it_cannot_list},
 	{"Should reject missing sync folder", should_reject_missing_sync_folder},
 	{"Should reject overlapping sync folders", should_reject_overlapping_sync_folders},
 	{"Should reject ambiguous sync roots", should_reject_ambiguous_sync_roots},
@@ -7890,22 +8108,21 @@ static const dd_test_case app_test_cases[] = {
 	{"Should revalidate sync rows", should_revalidate_sync_rows},
 	{"Should revalidate sync deletes", should_revalidate_sync_deletes},
 	{"Should apply Sync full-path exclusions to remote counterparts",
-	 should_apply_sync_full_path_exclusions_to_remote_counterparts},
+     should_apply_sync_full_path_exclusions_to_remote_counterparts},
 	{"Should resolve Sync exclusions across multiple roots", should_resolve_sync_exclusions_across_multiple_roots},
 	// Issue #235 - Sync's collection side leaves out what the collection does.
-	{"Should sync a collection folder without its subfolders",
-	 should_sync_a_collection_folder_without_its_subfolders},
+	{"Should sync a collection folder without its subfolders", should_sync_a_collection_folder_without_its_subfolders},
 	{"Should offer every matching external tool", should_offer_every_matching_tool},
 	// APP-006 - configured external tools declare a singular {item-path} target.
 	{"Should offer configured tools only for one selected file",
-	 should_offer_configured_tools_only_for_one_selected_file},
+     should_offer_configured_tools_only_for_one_selected_file},
 	// Issue #175 - sidebar history chart span
 	{"Should record history beyond ten years", should_record_history_beyond_ten_years},
 	// Issue #175 - the chart and the search it runs must agree about which month an item is in
 	{"Should answer a timeline month with its own items", should_answer_a_timeline_month_with_its_own_items},
 	{"Should calculate history span from start year", should_calculate_history_span_from_start_year},
 	{"Should choose a history range that survives wrong dates",
-	 should_choose_a_history_range_that_survives_wrong_dates},
+     should_choose_a_history_range_that_survives_wrong_dates},
 	{"Should persist media filter", should_persist_media_filter},
 	// Issue #228 - the tag view's action field
 	{"Should round trip tag actions", should_round_trip_tag_actions},
@@ -7920,19 +8137,19 @@ static const dd_test_case app_test_cases[] = {
 	{"Should not count concurrent starts", should_not_count_concurrent_starts},
 	{"Should hand the renderer its YUV latch", should_hand_the_renderer_its_yuv_latch},
 	{"Should stop the thumbnail size at either end unless cycling",
-	 should_stop_the_thumbnail_size_at_either_end_unless_cycling},
+     should_stop_the_thumbnail_size_at_either_end_unless_cycling},
 	{"Should group a day as Today or Yesterday against the local day",
-	 should_group_a_day_as_today_or_yesterday_against_the_local_day},
+     should_group_a_day_as_today_or_yesterday_against_the_local_day},
 	{"Should restore history selection", should_restore_history_selection},
 	{"Should commit history navigation only after open is accepted",
-	 should_commit_history_navigation_only_after_open_is_accepted},
+     should_commit_history_navigation_only_after_open_is_accepted},
 	{"Should step back into the view a search was opened from",
-	 should_step_back_into_the_view_a_search_was_opened_from},
+     should_step_back_into_the_view_a_search_was_opened_from},
 	{"Should open an area found later without asking the view to give way",
-	 should_open_an_area_found_later_without_asking_the_view_to_give_way},
+     should_open_an_area_found_later_without_asking_the_view_to_give_way},
 	// Issue #267 - an external file open reuses normal navigation without hiding its target.
 	{"Should reveal an external file without bypassing navigation guards",
-	 should_reveal_an_external_file_without_bypassing_navigation_guards},
+     should_reveal_an_external_file_without_bypassing_navigation_guards},
 	// Selection and command enablement
 	{"Should select correctly", should_select_items},
 	{"Should toggle rating", should_toggle_rating},
@@ -7943,6 +8160,7 @@ static const dd_test_case app_test_cases[] = {
 	// Code review - a heap block posted to a task that never ran leaked, or was freed twice by poster and task.
 	{"Should release an owned block whose task will not run", should_release_an_owned_block_whose_task_will_not_run},
 	{"Should discard pending work when the pool stops", should_discard_pending_work_when_the_pool_stops},
+	{"Should cancel web requests when the pool stops", should_cancel_web_requests_when_the_pool_stops},
 	{"Should hand a texture state release to the UI thread", should_hand_a_texture_state_release_to_the_ui_thread},
 };
 
@@ -7951,6 +8169,3 @@ const dd_test_suite df_test_app_suite = {
 	app_test_cases,
 	sizeof app_test_cases / sizeof app_test_cases[0],
 };
-
-
-

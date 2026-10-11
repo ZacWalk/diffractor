@@ -61,6 +61,7 @@ typedef struct df_view_rename_state
 {
 	ui_view view;
 	ui_table_state table;
+	df_list_message list_message;
 	ui_scroll_state panel_scroll;
 	ui_split_state split;
 	ui_box_state header;
@@ -110,10 +111,8 @@ static const ui_def rename_def[] = {
      .style = UI_SPLIT_ROW,
      .flags = UI_SPLIT_RATIO,
      .min = 260.0},
-	{.kind = UI_TABLE,
-     .id = RENAME_ID_TABLE,
-     .flags = UI_SCROLL_SPLIT_RAIL,
-     .state = offsetof(df_view_rename_state, table)},
+	DF_LIST_TABLE_ROWS(RENAME_ID_TABLE, offsetof(df_view_rename_state, table),
+                       offsetof(df_view_rename_state, list_message)),
 	{.kind = UI_SCROLL,
      .id = RENAME_ID_PANEL,
      .pad = 8,
@@ -248,9 +247,8 @@ static void ensure_init(void)
 		return;
 	}
 	state_initialized = true;
-	df_view_list_init(&state.list, &state.view, RENAME_ID_TABLE, 3);
-	const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_OLD_NAME, DF_TEXT_EMPTY, DF_T_NEW_NAME, DF_TEXT_EMPTY,
-	                                             DF_TEXT_EMPTY};
+	df_view_list_init(&state.list, &state.view, RENAME_ID_TABLE, 2);
+	const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_OLD_NAME, DF_T_NEW_NAME};
 	df_view_list_set_columns(&state.list, titles, NULL, DF_T_NO_ITEMS_SELECTED_MESSAGE);
 	df_array_init(&state.renames, sizeof(df_rename_item));
 }
@@ -487,12 +485,8 @@ static void on_analyze_ui(void* block)
 				break;
 			}
 			df_text_copy(dd_slice_of(r->col[0], DF_LINE_CAP), items[i].original_name);
-			df_text_copy(dd_slice_of(r->col[2], DF_LINE_CAP), items[i].new_name);
-			r->text_color[2] = items[i].valid ? rename_text_color : error_text_color;
-			if (items[i].valid && !items[i].noop)
-			{
-				r->icons[1] = DF_ICON_NEXT;
-			}
+			df_text_copy(dd_slice_of(r->col[1], DF_LINE_CAP), items[i].new_name);
+			r->text_color[1] = items[i].valid ? rename_text_color : error_text_color;
 			r->work_index = (int32_t)i;
 		}
 
@@ -1535,6 +1529,11 @@ static dd_string rename_status(df_view_state* s)
 	return dd_string_cstr(state.list.status);
 }
 
+static df_view_list* rename_list(void)
+{
+	return &state.list;
+}
+
 static df_view_progress rename_progress(df_view_state* s)
 {
 	(void)s;
@@ -1615,6 +1614,7 @@ static uint32_t rename_view_fn(void* app, ui_view* view, const ui_event* e, ui_r
 			ui_choice ch;
 			memset(&ch, 0, sizeof ch);
 			ch.text = dd_string_cstr(presets[i]);
+			ch.item = (uint64_t)i + 1u;
 			ch.flags = UI_CHOICE_WHOLE;
 			(void)ui_reply_choice(reply, &ch);
 		}
@@ -1650,6 +1650,7 @@ const df_view_ops df_view_rename_ops = {
 	.title = rename_title,
 	.status = rename_status,
 	.progress = rename_progress,
+	.list = rename_list,
 	.reviewing = rename_reviewing,
 	.bars = rename_bars,
 	.context_menu = rename_context_menu,

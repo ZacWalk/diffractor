@@ -97,9 +97,6 @@ msgstr "archivi"
 msgid "audio"
 msgstr "audio"
 
-msgid "Audio"
-msgstr "Audio"
-
 msgid "AVIF - Small files, widely supported"
 msgstr "AVIF - File piccoli, ampiamente supportati"
 
@@ -115,20 +112,11 @@ msgstr "Masterizza"
 msgid "Analyze"
 msgstr "Analizza"
 
-msgid "&Analyze"
-msgstr "&Analizza"
-
 msgid "&Cancel"
 msgstr "&Annulla"
 
-msgid "Change..."
-msgstr "Cambia..."
-
 msgid "&Close"
 msgstr "&Chiudi"
-
-msgid "&Convert"
-msgstr "&Converti"
 
 msgid "&Delete"
 msgstr "&Elimina"
@@ -154,20 +142,11 @@ msgstr "&Invia"
 msgid "&Synchronize"
 msgstr "&Sincronizza"
 
-msgid "&Tag"
-msgstr "&Tag"
-
-msgid "&Update"
-msgstr "&Aggiorna"
-
 msgid "Donate"
 msgstr "Dona"
 
 msgid "Diffractor is free. Donations help fund development."
 msgstr "Diffractor è gratuito. Le donazioni aiutano a finanziarne lo sviluppo."
-
-msgid "Donate online."
-msgstr "Dona online."
 
 msgid "Changes"
 msgstr "Modifiche"
@@ -177,9 +156,6 @@ msgstr "Il mirino al centro della mappa indica la posizione che verrà scritta. 
 
 msgid "The collection contains {} {} ({})."
 msgstr "La collezione contiene {} {} ({})."
-
-msgid "The collection contains:"
-msgstr "La collezione contiene:"
 
 msgid "Items created {} {}"
 msgstr "Elementi creati {} {}"
@@ -484,9 +460,6 @@ msgstr "Salta avanti"
 msgid "Print"
 msgstr "Stampa"
 
-msgid "Rate"
-msgstr "Valuta"
-
 msgid "Remove rating"
 msgstr "Rimuovi valutazione"
 
@@ -688,9 +661,6 @@ msgstr "Duplicato"
 msgid "Copy to clipboard"
 msgstr "Copia negli appunti"
 
-msgid "to"
-msgstr "a"
-
 msgid "Creator"
 msgstr "Autore"
 
@@ -712,9 +682,6 @@ msgstr "Copyright"
 msgid "URL"
 msgstr "URL"
 
-msgid "Count"
-msgstr "Conteggio"
-
 msgid "Favorite Searches"
 msgstr "Ricerche preferite"
 
@@ -733,6 +700,30 @@ msgstr "Tag preferiti"
 msgid "Show labels"
 msgstr "Mostra etichette"
 
+msgid "Artists"
+msgstr "Artisti"
+
+msgid "Albums"
+msgstr "Album"
+
+msgid "Genres"
+msgstr "Generi"
+
+msgid "TV shows"
+msgstr "Programmi TV"
+
+msgid "Show artists"
+msgstr "Mostra artisti"
+
+msgid "Show albums"
+msgstr "Mostra album"
+
+msgid "Show genres"
+msgstr "Mostra generi"
+
+msgid "Show TV shows"
+msgstr "Mostra programmi TV"
+
 msgid "Show ratings"
 msgstr "Mostra valutazioni"
 
@@ -744,9 +735,6 @@ msgstr "Mostra grafico cronologia"
 
 msgid "Earliest year the history navigator offers. Empty works it out from your photos."
 msgstr "Anno più remoto offerto dal navigatore della cronologia. Vuoto viene ricavato dalle tue foto."
-
-msgid "Shows the eight years ending here."
-msgstr "Mostra gli otto anni che terminano qui."
 
 msgid "Show favorite searches"
 msgstr "Mostra ricerche preferite"
@@ -774,9 +762,6 @@ msgstr "File creato:"
 
 msgid "File modified:"
 msgstr "File modificato:"
-
-msgid "Metadata created:"
-msgstr "Metadati creati:"
 
 msgid "Dates"
 msgstr "Date"
@@ -829,20 +814,11 @@ msgstr "Elementi duplicati o simili nella collezione."
 msgid "Editing"
 msgstr "In modifica"
 
-msgid "Close without ejecting"
-msgstr "Chiudi senza espellere"
-
 msgid "Failed to eject {}."
 msgstr "Impossibile espellere {}."
 
 msgid "To avoid losing data, eject an external hard drive or USB drive before removing it."
 msgstr "Per evitare la perdita di dati, espelli il disco rigido esterno o l'unità USB prima di rimuoverli."
-
-msgid "Eject {}"
-msgstr "Espelli {}"
-
-msgid "Connecting to MAPI..."
-msgstr "Connessione a MAPI in corso..."
 
 msgid "Convert all photos to JPEG"
 msgstr "Converti tutte le foto in JPEG"
@@ -867,9 +843,6 @@ msgstr "Comprimi i file nell'e-mail"
 
 msgid "Empty"
 msgstr "Vuoto"
-
-msgid "Ending {}"
-msgstr "Termine {}"
 
 msgid "Could not connect to scanner"
 msgstr "Impossibile connettersi allo scanner"
@@ -1654,9 +1627,6 @@ msgstr "Non specificato"
 msgid "{} has modifications"
 msgstr "{} ha delle modifiche"
 
-msgid "Separate each artist with a comma ',' or slash '/'"
-msgstr "Separa ogni artista con una virgola ',' o una barra '/'"
-
 msgid "Help and support"
 msgstr "Guida e supporto"
 
@@ -1714,9 +1684,6 @@ msgstr "Indicizzazione dei volti"
 msgid "Diffractor is reading your collection so search, duplicates and totals stay complete. You can keep browsing while it works."
 msgstr "Diffractor sta leggendo la tua collezione affinché ricerca, duplicati e totali restino completi. Nel frattempo puoi continuare a navigare."
 
-msgid "invalid"
-msgstr "non valido"
-
 msgid "IPTC"
 msgstr "IPTC"
 
@@ -1740,9 +1707,6 @@ msgstr "JPEG - Migliore compressione per le foto"
 
 msgid "JPEG XL - Smallest files for photos"
 msgstr "JPEG XL - File più piccoli per le foto"
-
-msgid "Keyboard"
-msgstr "Tastiera"
 
 msgid "press"
 msgstr "premi"
@@ -1876,12 +1840,6 @@ msgstr "tab"
 msgid "up"
 msgstr "su"
 
-msgid "km from"
-msgstr "km da"
-
-msgid "Learn more at Diffractor.com"
-msgstr "Scopri di più su Diffractor.com"
-
 msgid "Lights"
 msgstr "Toni chiari"
 
@@ -1891,17 +1849,11 @@ msgstr "Limita l'output a una dimensione massima (in pixel)."
 msgid "Lossless compression"
 msgstr "Compressione senza perdita"
 
-msgid "List of keyboard accelerators"
-msgstr "Elenco degli acceleratori da tastiera"
-
 msgid "Loading..."
 msgstr "Caricamento in corso..."
 
 msgid "No location selected."
 msgstr "Nessuna posizione selezionata."
-
-msgid "Overwrite GPS coordinates when setting a location."
-msgstr "Sovrascrivi le coordinate GPS quando imposti una posizione."
 
 msgid "Location"
 msgstr "Posizione"
@@ -2002,9 +1954,6 @@ msgstr "set"
 msgid "Move source items."
 msgstr "Spostare gli elementi di origine."
 
-msgid "History"
-msgstr "Cronologia"
-
 msgid "No items are selected"
 msgstr "Nessun elemento selezionato"
 
@@ -2032,8 +1981,8 @@ msgstr "Diffractor può ruotare solo file immagine JPEG, PNG, WEBP, JPEG XL, HEI
 msgid "Nothing found."
 msgstr "Nessun risultato."
 
-msgid "Empty Folder"
-msgstr "Cartella vuota"
+msgid "This folder is empty"
+msgstr "Questa cartella è vuota"
 
 msgid "No item has both {} and {}."
 msgstr "Nessun elemento ha sia {} sia {}."
@@ -2065,23 +2014,14 @@ msgstr "di"
 msgid "Open destination folder afterwards"
 msgstr "Apri la cartella di destinazione al termine"
 
-msgid "Open in file browser"
-msgstr "Apri in Esplora file"
-
 msgid "Open Properties"
 msgstr "Apri proprietà"
 
 msgid "app"
 msgstr "app"
 
-msgid "Open with app or tool"
-msgstr "Apri con app o strumento"
-
 msgid "Failed to open selected items."
 msgstr "Apertura degli elementi selezionati non riuscita."
-
-msgid "Open with {}"
-msgstr "Apri con {}"
 
 msgid "tool"
 msgstr "strumento"
@@ -2341,9 +2281,6 @@ msgstr "Paese"
 msgid "Created"
 msgstr "Creato"
 
-msgid "Created exif"
-msgstr "EXIF creato"
-
 msgid "Description"
 msgstr "Descrizione"
 
@@ -2512,9 +2449,6 @@ msgstr "con"
 msgid "without"
 msgstr "senza"
 
-msgid "Rate selected items"
-msgstr "Valuta elementi selezionati"
-
 msgid "Number keys 0-5"
 msgstr "Tasti numerici 0-5"
 
@@ -2523,9 +2457,6 @@ msgstr "Clicca {} per rimuovere la valutazione"
 
 msgid "Raw"
 msgstr "RAW"
-
-msgid "Remove Metadata"
-msgstr "Rimuovi metadati"
 
 msgid "New name:"
 msgstr "Nuovo nome:"
@@ -2573,9 +2504,6 @@ msgstr ""
 msgid "Cleaning..."
 msgstr "Pulizia in corso..."
 
-msgid "retro"
-msgstr "retro"
-
 msgid "Saturation"
 msgstr "Saturazione"
 
@@ -2615,23 +2543,11 @@ msgstr "Ultimi 7 giorni"
 msgid "Searching..."
 msgstr "Ricerca in corso..."
 
-msgid "Select a location"
-msgstr "Seleziona una posizione"
-
-msgid "Selected items are in the date range:"
-msgstr "Gli elementi selezionati sono nell'intervallo di date:"
-
 msgid "Selected items [{}]"
 msgstr "Elementi selezionati [{}]"
 
-msgid "Always show RAW photos (slower)"
-msgstr "Mostra sempre foto RAW (più lento)"
-
 msgid "Show this RAW photo"
 msgstr "Mostra questa foto RAW"
-
-msgid "press R to view the items most closely related to this one"
-msgstr "premi R per vedere gli elementi più correlati a questo"
 
 msgid "Show verbose metadata"
 msgstr "Mostra metadati dettagliati"
@@ -2657,17 +2573,8 @@ msgstr "Risoluzione"
 msgid "Rating-Label"
 msgstr "Valutazione-Etichetta"
 
-msgid "Staring"
-msgstr "Interpreti"
-
 msgid "New Starting Date (local time):"
 msgstr "Nuova data di inizio (ora locale):"
-
-msgid "Starting {}"
-msgstr "Avvio di {}"
-
-msgid "Preparing to convert files..."
-msgstr "Preparazione della conversione dei file..."
 
 msgid "Preparing to import files..."
 msgstr "Preparazione dell'importazione dei file..."
@@ -2692,9 +2599,6 @@ msgstr "&Condividi"
 
 msgid "The files could not be shared."
 msgstr "Impossibile condividere i file."
-
-msgid "Preparing to synchronize files..."
-msgstr "Preparazione della sincronizzazione dei file..."
 
 msgid "Straighten"
 msgstr "Raddrizza"
@@ -2813,9 +2717,6 @@ msgstr "Tag da aggiungere o rimuovere:"
 msgid "Add or remove Tags"
 msgstr "Aggiungi o rimuovi Tag"
 
-msgid "Tag selected items"
-msgstr "Etichetta elementi selezionati"
-
 msgid "Common Tags"
 msgstr "Tag comuni"
 
@@ -2836,9 +2737,6 @@ msgstr "cartella:{}"
 
 msgid "rate"
 msgstr "valutazione"
-
-msgid "Updating..."
-msgstr "Aggiornamento in corso..."
 
 msgid "Reset color adjustments"
 msgstr "Reimposta regolazioni colore"
@@ -2882,9 +2780,6 @@ msgstr "Più opzioni e controlli"
 msgid "{} ({}) total items in {} folders."
 msgstr "{} ({}) elementi totali in {} cartelle."
 
-msgid "Truncated at 1MB"
-msgstr "Troncato a 1MB"
-
 msgid "Type to search"
 msgstr "Digita per cercare"
 
@@ -2894,14 +2789,8 @@ msgstr "Deseleziona {}"
 msgid "Update"
 msgstr "Aggiorna"
 
-msgid "Version {} of Diffractor is available."
-msgstr "È disponibile la versione {} di Diffractor."
-
 msgid "Update available"
 msgstr "Aggiornamento disponibile"
-
-msgid "You are currently using version {}."
-msgstr "Stai utilizzando la versione {}."
 
 msgid "Update failed."
 msgstr "Aggiornamento non riuscito."
@@ -2944,9 +2833,6 @@ msgstr "XMP"
 
 msgid "ICC"
 msgstr "ICC"
-
-msgid "press ctrl+space"
-msgstr "premi ctrl+spazio"
 
 msgid "Volume 200%"
 msgstr "Volume 200%"
@@ -2999,8 +2885,22 @@ msgstr "Filtro video"
 msgid "Audio filter"
 msgstr "Filtro audio"
 
-msgid "Show {} filtered out items"
-msgstr "Mostra {} elementi esclusi dal filtro"
+msgid "No visible items"
+msgstr "Nessun elemento visibile"
+
+msgid "Clear filters"
+msgstr "Rimuovi filtri"
+
+msgid "No items found"
+msgstr "Nessun elemento trovato"
+
+msgid "Looking for copies..."
+msgstr "Ricerca di copie..."
+
+msgid "{count} item hidden by filters"
+msgid_plural "{count} items hidden by filters"
+msgstr[0] "{count} elemento nascosto dai filtri"
+msgstr[1] "{count} elementi nascosti dai filtri"
 
 msgid "The collection contains {} items created on {}."
 msgstr "La collezione contiene {} elementi creati il {}."
@@ -3031,9 +2931,6 @@ msgstr "Remoto"
 
 msgid "Status"
 msgstr "Stato"
-
-msgid "Message"
-msgstr "Messaggio"
 
 msgid "import"
 msgstr "importa"
@@ -3090,11 +2987,6 @@ msgid_plural "{count} items will be renamed."
 msgstr[0] "{first-name} verrà rinominato."
 msgstr[1] "{count} elementi verranno rinominati."
 
-msgid "1 duplicate item"
-msgid_plural "{count} duplicate items"
-msgstr[0] "1 elemento duplicato"
-msgstr[1] "{count} elementi duplicati"
-
 msgid "{count} item here has copies in other folders"
 msgid_plural "{count} items here have copies in other folders"
 msgstr[0] "{count} elemento qui ha copie in altre cartelle"
@@ -3102,11 +2994,6 @@ msgstr[1] "{count} elementi qui hanno copie in altre cartelle"
 
 msgid "Show all"
 msgstr "Mostra tutto"
-
-msgid "1 sidecar item"
-msgid_plural "{count} sidecar items"
-msgstr[0] "1 elemento sidecar"
-msgstr[1] "{count} elementi sidecar"
 
 msgid "{count} of 1 item was processed."
 msgid_plural "{count} of {total} items were processed."
@@ -3127,16 +3014,6 @@ msgid "{first-name} was ignored."
 msgid_plural "{count} items were ignored."
 msgstr[0] "{first-name} è stato ignorato."
 msgstr[1] "{count} elementi sono stati ignorati."
-
-msgid "{first-name} was ignored because it exists already in the destination location."
-msgid_plural "{count} items were ignored because they exist already in the destination location."
-msgstr[0] "{first-name} è stato ignorato perché esiste già nella destinazione."
-msgstr[1] "{count} elementi sono stati ignorati perché esistono già nella destinazione."
-
-msgid "{first-name} was ignored because it was previously imported."
-msgid_plural "{count} items were ignored because they were previously imported."
-msgstr[0] "{first-name} è stato ignorato perché importato in precedenza."
-msgstr[1] "{count} elementi sono stati ignorati perché importati in precedenza."
 
 msgid "1 item was imported but its created date could not be set."
 msgid_plural ""
@@ -3295,15 +3172,6 @@ msgstr "Altitudine"
 msgid "GPS speed"
 msgstr "Velocità GPS"
 
-msgid "In flight"
-msgstr "In volo"
-
-msgid "{} m"
-msgstr "{} m"
-
-msgid "{} m underwater"
-msgstr "{} m sott'acqua"
-
 msgid "Cancel was pressed after {}"
 msgstr "Annulla è stato premuto dopo {}"
 
@@ -3415,12 +3283,6 @@ msgstr "{} destinazioni esistenti verranno sostituite."
 msgid "{} items will be given a new name to avoid a collision."
 msgstr "{} elementi riceveranno un nuovo nome per evitare una collisione."
 
-msgid "Distance: {}"
-msgstr "Distanza: {}"
-
-msgid "Change how far from this place to search"
-msgstr "Cambia a che distanza da questo luogo cercare"
-
 msgid "N,NE,E,SE,S,SW,W,NW"
 msgstr "N,NE,E,SE,S,SO,O,NO"
 
@@ -3463,17 +3325,11 @@ msgstr "{}, entro {}"
 msgid "Search within {} of {}"
 msgstr "Cerca entro {} da {}"
 
-msgid "High altitude"
-msgstr "Alta quota"
-
 msgid "Timeline"
 msgstr "Linea temporale"
 
 msgid "Places"
 msgstr "Luoghi"
-
-msgid "{} items"
-msgstr "{} elementi"
 
 msgid "Grouped by {}"
 msgstr "Raggruppato per {}"
@@ -3481,23 +3337,11 @@ msgstr "Raggruppato per {}"
 msgid "Grouped by {} - {}"
 msgstr "Raggruppato per {} - {}"
 
-msgid "Clear"
-msgstr "Cancella"
-
-msgid "From {} to {}"
-msgstr "Da {} a {}"
-
 msgid "Plays or pauses video and audio. Stops a running slideshow."
 msgstr "Riproduce o mette in pausa video e audio. Interrompe una presentazione in corso."
 
 msgid "Replaces Reject"
 msgstr "Sostituisce Rifiuta"
-
-msgid "Click to apply"
-msgstr "Fai clic per applicare"
-
-msgid "Click to clear"
-msgstr "Fai clic per cancellare"
 
 msgid "Replaces the current label: {}"
 msgstr "Sostituisce l'etichetta corrente: {}"
@@ -4257,9 +4101,6 @@ msgstr "Nasconde dalla revisione tutti i volti di questo gruppo. Nascosti li ele
 msgid "Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back."
 msgstr "Segna ogni volto qui come non volto. Nascosti li elenca sotto Non sono volti e Mostra di nuovo li ripristina."
 
-msgid "Move to {}"
-msgstr "Sposta in {}"
-
 msgid "This name comes from picture files. Renaming it changes those files."
 msgstr "Questo nome proviene dai file delle immagini. Se lo rinomini, questi file verranno modificati."
 
@@ -4269,14 +4110,8 @@ msgstr "Ultima assegnazione: {} in {}."
 msgid "No people match this filter."
 msgstr "Nessuna persona corrisponde a questo filtro."
 
-msgid "Names in your photos"
-msgstr "Nomi nelle tue foto"
-
 msgid "Comparing two files"
 msgstr "Confronto tra due file"
-
-msgid "Selection summary"
-msgstr "Riepilogo della selezione"
 
 msgid "Choose a date or trip to open its items."
 msgstr "Scegli una data o un viaggio per aprire gli elementi corrispondenti."
@@ -4319,9 +4154,6 @@ msgstr "Impossibile leggere {}: {}."
 
 msgid "Click to show their pictures."
 msgstr "Fai clic per mostrare le immagini di questa persona."
-
-msgid "Show in face view"
-msgstr "Mostra nella vista Volti"
 
 msgid "Name face"
 msgstr "Dai un nome al volto"
@@ -4675,9 +4507,6 @@ msgstr "Backup"
 msgid "Export face data saves the people you named and your decisions to a file. Import face data reads one back, on this PC or another."
 msgstr "Esporta i dati dei volti salva in un file le persone a cui hai dato un nome e le tue decisioni. Importa i dati dei volti le rilegge, su questo PC o su un altro."
 
-msgid "Names you confirm stay in Diffractor until you save them. Saving writes them into the photos, where other photo apps can read them."
-msgstr "I nomi che confermi restano in Diffractor finché non li salvi. Il salvataggio li scrive nelle foto, dove altre app per le foto possono leggerli."
-
 msgid "Scan for faces to name people and review suggested matches."
 msgstr "Cerca i volti per assegnare nomi alle persone e controllare i suggerimenti."
 
@@ -4765,14 +4594,29 @@ msgstr "Mostra la selezione a schermo intero su un altro monitor, mentre questa 
 msgid "Shown on the other screen"
 msgstr "Mostrato sull'altro schermo"
 
-msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
-msgstr "Trascina la cornice per spostare ciò che mostra l'altro schermo. Ingrandisci lì con la rotellina o un doppio clic."
-
 msgid "cmd"
 msgstr "cmd"
 
 msgid "Columns"
 msgstr "Colonne"
+
+msgid "Reset columns"
+msgstr "Reimposta colonne"
+
+msgid "Skip files that are not photos, videos or audio."
+msgstr "Salta i file che non sono foto, video o audio."
+
+msgid "not media"
+msgstr "non multimediale"
+
+msgid "already in collection"
+msgstr "già nella collezione"
+
+msgid "To {}"
+msgstr "In {}"
+
+msgid "To {}, outside your collection"
+msgstr "In {}, fuori dalla tua collezione"
 
 msgid "The selected items differ"
 msgstr "Gli elementi selezionati differiscono"

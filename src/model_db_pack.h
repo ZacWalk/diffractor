@@ -124,7 +124,7 @@ void df_metadata_unpacker_read_u16_widening(df_metadata_unpacker* self, uint16_t
 void df_metadata_unpacker_read_u64_widening(df_metadata_unpacker* self, uint64_t* v);
 void df_metadata_unpacker_skip_val(df_metadata_unpacker* self);
 bool df_metadata_unpacker_read_date_pack(df_metadata_unpacker* self, df_date_pack* dates);
-void df_metadata_unpacker_read_str(df_metadata_unpacker* self, dd_string* v);
+void df_metadata_unpacker_read_str(df_metadata_unpacker* self, df_interned* v);
 
 /* Unpacks all recognized properties from self into md (which must be initialized). */
 void df_metadata_unpacker_unpack(df_metadata_unpacker* self, df_item_metadata* md);

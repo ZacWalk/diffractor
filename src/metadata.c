@@ -308,6 +308,7 @@ static dd_string exif_date_text(int64_t date_val, dd_slice_u8 out)
 
 dd_status df_metadata_exif_make(const df_item_metadata* md, df_array* out, dd_error* error)
 {
+	const df_item_details* details = df_item_details_of(md);
 	static const uint8_t exif_sig[6] = {0x45, 0x78, 0x69, 0x66, 0x00, 0x00};
 	LD_CHECK(md != NULL && out != NULL);
 
@@ -345,33 +346,33 @@ dd_status df_metadata_exif_make(const df_item_metadata* md, df_array* out, dd_er
 		f.focal_length_35mm = md->focal_length_35mm_equivalent;
 	}
 
-	if (md->camera_manufacturer.len != 0)
+	if (df_interned_text(md->camera_manufacturer).len != 0)
 	{
-		f.camera_make = md->camera_manufacturer;
+		f.camera_make = df_interned_text(md->camera_manufacturer);
 	}
-	if (md->camera_model.len != 0)
+	if (df_interned_text(md->camera_model).len != 0)
 	{
-		f.camera_model = md->camera_model;
+		f.camera_model = df_interned_text(md->camera_model);
 	}
-	if (md->artist.len != 0)
+	if (df_interned_text(details->artist).len != 0)
 	{
-		f.artist = md->artist;
+		f.artist = df_interned_text(details->artist);
 	}
-	if (md->lens.len != 0)
+	if (df_interned_text(md->lens).len != 0)
 	{
-		f.lens = md->lens;
+		f.lens = df_interned_text(md->lens);
 	}
-	if (md->copyright_notice.len != 0)
+	if (df_interned_text(details->copyright_notice).len != 0)
 	{
-		f.copyright = md->copyright_notice;
+		f.copyright = df_interned_text(details->copyright_notice);
 	}
-	if (md->description.len != 0)
+	if (df_interned_text(md->description).len != 0)
 	{
-		f.description = md->description;
+		f.description = df_interned_text(md->description);
 	}
-	if (md->comment.len != 0)
+	if (df_interned_text(details->comment).len != 0)
 	{
-		f.comment = md->comment;
+		f.comment = df_interned_text(details->comment);
 	}
 
 	char orig_buf[32];
@@ -453,8 +454,9 @@ static const char* directory_title(uint32_t ifd)
 
 static uint16_t read_u16(const uint8_t* q, bool little)
 {
-	return little ? (uint16_t)((uint16_t)q[0] | ((uint16_t)q[1] << 8))
-	              : (uint16_t)(((uint16_t)q[0] << 8) | (uint16_t)q[1]);
+	const uint32_t first = q[0];
+	const uint32_t second = q[1];
+	return (uint16_t)(little ? first | (second << 8) : (first << 8) | second);
 }
 
 static uint32_t read_u32(const uint8_t* q, bool little)
@@ -762,7 +764,7 @@ static dd_status exif_listing_to_info(const lf_exif_listing* listing, df_metadat
 
 		df_metadata_kv derived[6];
 		char val_bufs[6][64];
-		char id_bufs[6][32];
+		char id_bufs[6][40];
 		size_t derived_count = 0;
 
 		if (crop > 0.0)
@@ -2502,6 +2504,7 @@ df_panorama_geometry df_metadata_xmp_panorama(dd_string path)
 
 static dd_status seed_from_shown(const df_item_metadata* shown, lf_xmp_meta* xmp, dd_error* error)
 {
+	const df_item_details* details = df_item_details_of(shown);
 	const dd_allocator* alloc = df_alloc();
 	df_metadata_edits* seed = dd_alloc(alloc, sizeof *seed);
 	if (seed == NULL)
@@ -2510,62 +2513,70 @@ static dd_status seed_from_shown(const df_item_metadata* shown, lf_xmp_meta* xmp
 	}
 	df_metadata_edits_init(seed);
 
-	if (!lf_xmp_get_property(xmp, LF_XMP_NS_DC, df_cs("title"), NULL, NULL) && shown->title.len != 0)
+	if (!lf_xmp_get_property(xmp, LF_XMP_NS_DC, df_cs("title"), NULL, NULL) && df_interned_text(shown->title).len != 0)
 	{
 		seed->has_title = true;
-		(void)df_text_copy(dd_slice_of((uint8_t*)seed->title, sizeof seed->title), shown->title);
+		(void)df_text_copy(dd_slice_of((uint8_t*)seed->title, sizeof seed->title), df_interned_text(shown->title));
 	}
-	if (!lf_xmp_get_property(xmp, LF_XMP_NS_DC, df_cs("description"), NULL, NULL) && shown->description.len != 0)
+	if (!lf_xmp_get_property(xmp, LF_XMP_NS_DC, df_cs("description"), NULL, NULL) &&
+	    df_interned_text(shown->description).len != 0)
 	{
 		seed->has_description = true;
-		(void)df_text_copy(dd_slice_of((uint8_t*)seed->description, sizeof seed->description), shown->description);
+		(void)df_text_copy(dd_slice_of((uint8_t*)seed->description, sizeof seed->description),
+		                   df_interned_text(shown->description));
 	}
-	if (!lf_xmp_get_property(xmp, LF_XMP_NS_DC, df_cs("rights"), NULL, NULL) && shown->copyright_notice.len != 0)
+	if (!lf_xmp_get_property(xmp, LF_XMP_NS_DC, df_cs("rights"), NULL, NULL) &&
+	    df_interned_text(details->copyright_notice).len != 0)
 	{
 		seed->has_copyright_notice = true;
 		(void)df_text_copy(dd_slice_of((uint8_t*)seed->copyright_notice, sizeof seed->copyright_notice),
-		                   shown->copyright_notice);
+		                   df_interned_text(details->copyright_notice));
 	}
-	if (!lf_xmp_get_property(xmp, LF_XMP_NS_DC, df_cs("creator"), NULL, NULL) && shown->copyright_creator.len != 0)
+	if (!lf_xmp_get_property(xmp, LF_XMP_NS_DC, df_cs("creator"), NULL, NULL) &&
+	    df_interned_text(details->copyright_creator).len != 0)
 	{
 		seed->has_copyright_creator = true;
 		(void)df_text_copy(dd_slice_of((uint8_t*)seed->copyright_creator, sizeof seed->copyright_creator),
-		                   shown->copyright_creator);
+		                   df_interned_text(details->copyright_creator));
 	}
-	if (!lf_xmp_get_property(xmp, LF_XMP_NS_PHOTOSHOP, df_cs("Credit"), NULL, NULL) && shown->copyright_credit.len != 0)
+	if (!lf_xmp_get_property(xmp, LF_XMP_NS_PHOTOSHOP, df_cs("Credit"), NULL, NULL) &&
+	    df_interned_text(details->copyright_credit).len != 0)
 	{
 		seed->has_copyright_credit = true;
 		(void)df_text_copy(dd_slice_of((uint8_t*)seed->copyright_credit, sizeof seed->copyright_credit),
-		                   shown->copyright_credit);
+		                   df_interned_text(details->copyright_credit));
 	}
-	if (!lf_xmp_get_property(xmp, LF_XMP_NS_PHOTOSHOP, df_cs("Source"), NULL, NULL) && shown->copyright_source.len != 0)
+	if (!lf_xmp_get_property(xmp, LF_XMP_NS_PHOTOSHOP, df_cs("Source"), NULL, NULL) &&
+	    df_interned_text(details->copyright_source).len != 0)
 	{
 		seed->has_copyright_source = true;
 		(void)df_text_copy(dd_slice_of((uint8_t*)seed->copyright_source, sizeof seed->copyright_source),
-		                   shown->copyright_source);
+		                   df_interned_text(details->copyright_source));
 	}
-	if (!lf_xmp_get_property(xmp, LF_XMP_NS_PHOTOSHOP, df_cs("City"), NULL, NULL) && shown->location_place.len != 0)
+	if (!lf_xmp_get_property(xmp, LF_XMP_NS_PHOTOSHOP, df_cs("City"), NULL, NULL) &&
+	    df_interned_text(shown->location_place).len != 0)
 	{
 		seed->has_location_place = true;
 		(void)df_text_copy(dd_slice_of((uint8_t*)seed->location_place, sizeof seed->location_place),
-		                   shown->location_place);
+		                   df_interned_text(shown->location_place));
 	}
-	if (!lf_xmp_get_property(xmp, LF_XMP_NS_PHOTOSHOP, df_cs("State"), NULL, NULL) && shown->location_state.len != 0)
+	if (!lf_xmp_get_property(xmp, LF_XMP_NS_PHOTOSHOP, df_cs("State"), NULL, NULL) &&
+	    df_interned_text(shown->location_state).len != 0)
 	{
 		seed->has_location_state = true;
 		(void)df_text_copy(dd_slice_of((uint8_t*)seed->location_state, sizeof seed->location_state),
-		                   shown->location_state);
+		                   df_interned_text(shown->location_state));
 	}
 	if (!lf_xmp_get_property(xmp, LF_XMP_NS_PHOTOSHOP, df_cs("Country"), NULL, NULL) &&
-	    shown->location_country.len != 0)
+	    df_interned_text(shown->location_country).len != 0)
 	{
 		seed->has_location_country = true;
 		(void)df_text_copy(dd_slice_of((uint8_t*)seed->location_country, sizeof seed->location_country),
-		                   shown->location_country);
+		                   df_interned_text(shown->location_country));
 	}
-	if (!lf_xmp_get_property(xmp, LF_XMP_NS_DC, df_cs("subject"), NULL, NULL) && shown->tags.len != 0)
+	if (!lf_xmp_get_property(xmp, LF_XMP_NS_DC, df_cs("subject"), NULL, NULL) && df_interned_text(shown->tags).len != 0)
 	{
-		(void)df_tag_set_parse(&seed->add_tags, shown->tags);
+		(void)df_tag_set_parse(&seed->add_tags, df_interned_text(shown->tags));
 	}
 
 	(void)df_metadata_edits_apply(seed, xmp, NULL);
@@ -2958,7 +2969,7 @@ static dd_status read_embedded_source(dd_string src_path, df_file_type_ref src_f
 
 		df_tag_set shown_tags;
 		df_tag_set_init(&shown_tags);
-		(void)df_tag_set_parse(&shown_tags, shown.tags);
+		(void)df_tag_set_parse(&shown_tags, df_interned_text(shown.tags));
 		for (size_t i = 0; i < df_tag_set_size(&shown_tags); ++i)
 		{
 			(void)lf_xmp_append_array_item(xmp, LF_XMP_NS_DC, df_cs("subject"), LF_XMP_VALUE_IS_ARRAY,

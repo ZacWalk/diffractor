@@ -89,6 +89,10 @@ enum
 	SIDE_DRIVES,
 	SIDE_RATINGS,
 	SIDE_LABELS,
+	SIDE_ARTISTS,
+	SIDE_ALBUMS,
+	SIDE_GENRES,
+	SIDE_SHOWS,
 	SIDE_TAGS,
 	SIDE_GROUPS,
 	ID_SIDE_TITLE = ID_SIDE_HEAD + SIDE_GROUPS,
@@ -342,7 +346,8 @@ typedef enum df_sidebar_sum_kind
 	DF_SUM_COUNT_MATCHES,
 	DF_SUM_TAG,
 	DF_SUM_RATING,
-	DF_SUM_LABEL
+	DF_SUM_LABEL,
+	DF_SUM_MEDIA
 } df_sidebar_sum_kind;
 
 typedef struct df_sidebar_row
@@ -367,7 +372,8 @@ typedef struct df_sidebar_row
 	df_sidebar_sum_kind sum_kind;
 	dd_string sum_arg; /* interned */
 	int32_t sum_rating;
-	df_search search;
+	df_index_media_kind sum_media;
+	const df_packed_search* search; /* retained */
 	df_file_group_histogram summary;
 	dd_string drive_name; /* interned */
 	dd_string drive_vol;  /* interned */
@@ -409,6 +415,18 @@ typedef struct df_sidebar_view_block
 } df_sidebar_view_block;
 
 // clang-format off
+/* A heading that folds the list below it. */
+#define SIDE_PLAIN_GROUP(group, text_id) \
+	{.kind = UI_COLUMN, .children = 2, .gap = DF_GAP_NOTE, .id = ID_SIDE_GROUP + (group), \
+	 .state = (uint32_t)offsetof(df_sidebar_view_block, groups[group])}, \
+	{.kind = UI_ROW, .children = 2}, \
+	{.kind = UI_BUTTON, .id = ID_SIDE_HEAD + (group), .style = UI_BUTTON_ICON, .icon = DF_ICON_DOWN, \
+	 .flags = UI_NO_FOCUS | UI_DECORATIVE, .width = 24, .state = (uint32_t)offsetof(df_sidebar_view_block, headings[group])}, \
+	{.kind = UI_LABEL, .id = ID_SIDE_TITLE + (group), .style = UI_TEXT_LINK, .grow = 1, .align = UI_ALIGN_STRETCH, \
+	 .flags = UI_FOCUSABLE, .label = (text_id), .state = (uint32_t)offsetof(df_sidebar_view_block, titles[group])}, \
+	{.kind = UI_LIST, .id = ID_SIDE_ROWS + (group), .tooltip_delay = 150, \
+	 .flags = UI_TOOLTIP | UI_LIST_LINKS | UI_SCROLL_CONTENT, .state = (uint32_t)offsetof(df_sidebar_view_block, rows[group])}
+
 static const ui_def sidebar_def[] = {
 	{.kind = UI_SCROLL, .children = 1, .id = ID_SIDE_SCROLL, .style = UI_SCROLL_VERTICAL,
 	 .flags = UI_SCROLL_SPLIT_RAIL,
@@ -489,6 +507,10 @@ static const ui_def sidebar_def[] = {
 	 .flags = UI_FOCUSABLE, .label = DF_T_SIDEBAR_LABELS, .state = (uint32_t)offsetof(df_sidebar_view_block, titles[SIDE_LABELS])},
 	{.kind = UI_LIST, .id = ID_SIDE_ROWS + SIDE_LABELS, .tooltip_delay = 150, .flags = UI_TOOLTIP | UI_LIST_LINKS | UI_SCROLL_CONTENT,
 	 .state = (uint32_t)offsetof(df_sidebar_view_block, rows[SIDE_LABELS])},
+	SIDE_PLAIN_GROUP(SIDE_ARTISTS, DF_T_SIDEBAR_ARTISTS),
+	SIDE_PLAIN_GROUP(SIDE_ALBUMS, DF_T_SIDEBAR_ALBUMS),
+	SIDE_PLAIN_GROUP(SIDE_GENRES, DF_T_SIDEBAR_GENRES),
+	SIDE_PLAIN_GROUP(SIDE_SHOWS, DF_T_SIDEBAR_SHOWS),
 	{.kind = UI_COLUMN, .children = 2, .gap = DF_GAP_NOTE, .id = ID_SIDE_GROUP + SIDE_TAGS,
 	 .state = (uint32_t)offsetof(df_sidebar_view_block, groups[SIDE_TAGS])},
 	{.kind = UI_ROW, .children = 4},
@@ -2756,16 +2778,17 @@ static void row_refresh_badge(df_sidebar_row* r)
 	r->badge = df_intern(s);
 }
 
-static df_file_group_histogram eval_row_sum(df_index_state* index, const df_sidebar_row* r, const df_cancel* cancel,
-                                            uint32_t cancel_gen)
+static df_file_group_histogram eval_row_sum(df_index_state* index, const df_sidebar_row* r, const df_search* search,
+                                            const df_cancel* cancel, uint32_t cancel_gen)
 {
 	switch (r->sum_kind)
 	{
 	case DF_SUM_COUNT_MATCHES:
-		return df_index_state_count_matches(index, &r->search, cancel, cancel_gen, DF_SEARCH_EXECUTION_AUTOMATIC);
+		return df_index_state_count_matches(index, search, cancel, cancel_gen, DF_SEARCH_EXECUTION_AUTOMATIC);
 	case DF_SUM_TAG: return df_index_state_tag_summary(index, r->sum_arg);
 	case DF_SUM_RATING: return df_index_state_rating_summary(index, r->sum_rating);
 	case DF_SUM_LABEL: return df_index_state_label_summary(index, r->sum_arg);
+	case DF_SUM_MEDIA: return df_index_state_media_summary(index, r->sum_media, r->sum_arg);
 	case DF_SUM_NONE: break;
 	}
 	df_file_group_histogram empty;
@@ -2773,17 +2796,17 @@ static df_file_group_histogram eval_row_sum(df_index_state* index, const df_side
 	return empty;
 }
 
-static void count_one_row(df_index_state* index, df_search_counter* counter, df_sidebar_row* r, const df_cancel* cancel,
-                          uint32_t cancel_gen, bool indexed)
+static void count_one_row(df_index_state* index, df_search_counter* counter, df_sidebar_row* r, const df_search* search,
+                          const df_cancel* cancel, uint32_t cancel_gen, bool indexed)
 {
-	if (indexed && !df_search_has_selector(&r->search) && !df_search_has_related(&r->search))
+	if (indexed && !df_search_has_selector(search) && !df_search_has_related(search))
 	{
-		r->summary = df_search_counter_count(counter, &r->search, cancel, cancel_gen);
+		r->summary = df_search_counter_count(counter, search, cancel, cancel_gen);
 		r->summary_known = true;
 	}
 	else if (!indexed && r->sum_is_cheap && r->sum_kind != DF_SUM_NONE)
 	{
-		r->summary = eval_row_sum(index, r, cancel, cancel_gen);
+		r->summary = eval_row_sum(index, r, search, cancel, cancel_gen);
 		r->summary_known = true;
 	}
 }
@@ -2810,13 +2833,37 @@ static void apply_existing_summary(df_sidebar_row* r, const df_array* existing)
 	}
 }
 
-static void init_sidebar_row(df_sidebar_row* r, dd_string key_str, const df_array* existing)
+/* Starts a row and the search it will open; push_row packs the search into the row. */
+static void init_sidebar_row(df_sidebar_row* r, df_search* search, dd_string key_str, const df_array* existing)
 {
 	memset(r, 0, sizeof *r);
-	df_search_init(&r->search);
+	df_search_init(search);
 	r->row_key = df_intern(key_str);
 	r->key = df_hash_string_nocase(r->row_key);
 	apply_existing_summary(r, existing);
+}
+
+/* Appends r, opening search, to rows. Refused, the row is left out. */
+static void push_row(df_array* rows, const df_sidebar_row* r, const df_search* search)
+{
+	const df_packed_search* packed = df_packed_search_create(df_alloc_for(DF_MEMORY_SIDEBAR), search);
+	df_sidebar_row* pushed = packed != NULL ? (df_sidebar_row*)df_array_push(rows) : NULL;
+	if (pushed == NULL)
+	{
+		df_packed_search_release(packed);
+		return;
+	}
+	*pushed = *r;
+	pushed->search = packed;
+}
+
+static void free_rows(df_array* rows)
+{
+	for (size_t i = 0; i < rows->count; ++i)
+	{
+		df_packed_search_release(((const df_sidebar_row*)df_array_at(rows, i))->search);
+	}
+	df_array_free(rows);
 }
 
 typedef struct df_sidebar_rebuild_job
@@ -2847,7 +2894,7 @@ static void free_rebuild_job(df_sidebar_rebuild_job* job)
 	df_array_free(&job->favorite_searches);
 	df_array_free(&job->existing);
 	df_array_free(&job->drives);
-	df_array_free(&job->rows);
+	free_rows(&job->rows);
 	df_array_free(&job->sections);
 	df_array_free(&job->top_people);
 	df_array_free(&job->root_totals);
@@ -2982,7 +3029,7 @@ static void sidebar_rebuild_done_ui(void* block)
 		sidebar_faces_changed(state.vs, true);
 		sidebar_compose_chrome();
 		sidebar_bind_rows(job);
-		df_array_free(&old_rows);
+		free_rows(&old_rows);
 		df_array_free(&old_sections);
 		df_array_free(&old_people);
 		df_sidebar_update_current_search(state.vs);
@@ -3063,6 +3110,419 @@ static void compact_text_summaries(df_array* entries)
 	entries->count = dst + 1;
 }
 
+/* Each row is counted again on every search, so a section keeps the names holding the most items. */
+enum
+{
+	SIDE_MEDIA_ROWS = 200
+};
+
+static void sidebar_add_media_rows(df_sidebar_rebuild_job* job, df_search_counter* counter, df_index_media_kind kind,
+                                   bool counted, bool indexed)
+{
+	static const struct
+	{
+		df_prop_id prop;
+		df_icon icon;
+		char prefix;
+	} media[DF_INDEX_MEDIA_KINDS] = {
+		[DF_INDEX_ARTISTS] = {DF_PROP_ARTIST, DF_ICON_PERSON, 'a'},
+		[DF_INDEX_ALBUMS] = {DF_PROP_ALBUM, DF_ICON_MUSIC_NOTE, 'b'},
+		[DF_INDEX_GENRES] = {DF_PROP_GENRE, DF_ICON_STAR, 'g'},
+		[DF_INDEX_SHOWS] = {DF_PROP_SHOW, DF_ICON_VIDEO, 'v'},
+	};
+	const df_cancel no_cancel = {0};
+	df_search search;
+	df_array entries;
+	df_array_init(&entries, sizeof(df_prop_text_summary_entry));
+	if (df_index_state_distinct_media(job->index, kind, SIDE_MEDIA_ROWS, &entries) != DD_OK)
+	{
+		df_log_once(df_cs("sidebar"), df_cs("Could not list artists, albums, genres or shows"));
+		entries.count = 0;
+	}
+	for (size_t i = 0; i < entries.count; ++i)
+	{
+		const df_prop_text_summary_entry* e = (const df_prop_text_summary_entry*)df_array_at(&entries, i);
+		char key[DF_NAME_CAP];
+		const int n = snprintf(key, sizeof key, "%c:%.*s", media[kind].prefix, (int)e->text.len,
+		                       (const char*)e->text.p);
+		if (n <= 0 || (size_t)n >= sizeof key)
+		{
+			continue;
+		}
+		df_sidebar_row r;
+		init_sidebar_row(&r, &search, (dd_string){(const uint8_t*)key, (size_t)n}, &job->existing);
+		if (df_search_add_prop_text(&search, media[kind].prop, e->text) != DD_OK)
+		{
+			continue;
+		}
+		r.icon = media[kind].icon;
+		r.tooltip_icon = r.icon;
+		r.title = e->text;
+		r.sum_kind = DF_SUM_MEDIA;
+		r.sum_media = kind;
+		r.sum_arg = e->text;
+		r.sum_is_cheap = true;
+		r.summary = e->counts;
+		if (counted)
+		{
+			count_one_row(job->index, counter, &r, &search, &no_cancel, 0, indexed);
+			if (r.summary_known && df_file_group_histogram_total_items(&r.summary).count == 0)
+			{
+				continue;
+			}
+		}
+		push_row(&job->rows, &r, &search);
+	}
+	df_array_free(&entries);
+}
+
+static void sidebar_add_favorite_rows(df_sidebar_rebuild_job* job, df_search_counter* counter, bool init_done,
+                                      bool indexed)
+{
+	df_index_state* idx = job->index;
+	df_search search;
+	const df_cancel dummy_cancel = {0};
+	dd_string cur_heading = df_string_empty();
+	bool has_heading = false;
+	uint32_t sec_first = (uint32_t)job->rows.count;
+
+	for (size_t i = 0; i < job->favorite_searches.count; ++i)
+	{
+		const df_favorite_search* fav = (const df_favorite_search*)df_array_at(&job->favorite_searches, i);
+		if (fav->heading)
+		{
+			const uint32_t cur_n = (uint32_t)job->rows.count - sec_first;
+			add_section_range(&job->sections, sec_first, cur_n, cur_heading, has_heading ? 0 : UI_SECTION_NO_HEADING);
+			has_heading = true;
+			sec_first = (uint32_t)job->rows.count;
+			char tbuf[DF_LINE_CAP];
+			const dd_string tr = df_translate_text(fav->title, df_string_empty(), dd_slice_of(tbuf, sizeof tbuf));
+			cur_heading = df_intern(tr);
+		}
+		else if (fav->title.len > 0 && fav->path.len > 0)
+		{
+			char kbuf[DF_PATH_CAP];
+			const int kn = snprintf(kbuf, sizeof kbuf, "s:%.*s", (int)fav->path.len, (const char*)fav->path.p);
+			if (kn <= 0)
+			{
+				continue;
+			}
+			df_sidebar_row r;
+			init_sidebar_row(&r, &search, (dd_string){(const uint8_t*)kbuf, (size_t)kn}, &job->existing);
+			(void)df_search_parse(fav->path, &search);
+			r.icon = df_search_has_selector(&search) ? DF_ICON_FOLDER : DF_ICON_SEARCH;
+			r.tooltip_icon = r.icon;
+			char tbuf[DF_LINE_CAP];
+			r.title = df_intern(df_translate_text(fav->title, df_string_empty(), dd_slice_of(tbuf, sizeof tbuf)));
+			r.sum_kind = DF_SUM_COUNT_MATCHES;
+			if (init_done)
+			{
+				count_one_row(idx, counter, &r, &search, &dummy_cancel, 0, indexed);
+			}
+			push_row(&job->rows, &r, &search);
+		}
+	}
+
+	if (has_heading)
+	{
+		add_section_range(&job->sections, sec_first, (uint32_t)job->rows.count - sec_first, cur_heading, 0);
+	}
+
+	/* @duplicates */
+	{
+		const uint32_t dup_first = (uint32_t)job->rows.count;
+		df_sidebar_row r;
+		init_sidebar_row(&r, &search, df_cs("@duplicates"), &job->existing);
+		(void)df_search_parse(df_cs("@duplicates"), &search);
+		r.icon = DF_ICON_COMPARE;
+		r.tooltip_icon = DF_ICON_COMPARE;
+		r.title = df_tt(DF_T_DUPLICATES);
+		r.tooltip_text = df_tt(DF_T_DUPLICATES_TOOLTIP);
+		r.sum_kind = DF_SUM_COUNT_MATCHES;
+		if (init_done)
+		{
+			count_one_row(idx, counter, &r, &search, &dummy_cancel, 0, indexed);
+		}
+		push_row(&job->rows, &r, &search);
+		if (has_heading)
+		{
+			add_section_range(&job->sections, dup_first, (uint32_t)job->rows.count - dup_first, df_string_empty(), 0);
+		}
+		else
+		{
+			add_row_section(job, sec_first);
+		}
+	}
+}
+
+static void sidebar_add_drive_rows(df_sidebar_rebuild_job* job)
+{
+	df_search search;
+	for (size_t i = 0; i < job->drives.count; ++i)
+	{
+		const df_sidebar_drive* d = (const df_sidebar_drive*)df_array_at(&job->drives, i);
+		char kbuf[DF_PATH_CAP];
+		const int kn = snprintf(kbuf, sizeof kbuf, "d:%.*s", (int)d->name.len, (const char*)d->name.p);
+		if (kn <= 0)
+		{
+			continue;
+		}
+		df_sidebar_row r;
+		init_sidebar_row(&r, &search, (dd_string){(const uint8_t*)kbuf, (size_t)kn}, &job->existing);
+		r.is_drive = true;
+		r.template_index = 1;
+		r.drive_name = d->name;
+		r.drive_vol = d->vol_name;
+		r.drive_fs = d->file_system;
+		r.drive_used = d->used;
+		r.drive_free = d->available;
+		r.drive_capacity = d->capacity;
+		r.bar_fraction = d->capacity != 0 ? (double)d->used / (double)d->capacity : 0.0;
+		r.drive_type = d->type;
+		r.icon = df_drive_icon((sys_drive_type)d->type);
+		r.tooltip_icon = r.icon;
+		if (d->vol_name.len > 0)
+		{
+			char tbuf[DF_NAME_CAP];
+			const int tn = snprintf(tbuf, sizeof tbuf, "%.*s (%.*s)", (int)d->name.len, (const char*)d->name.p,
+			                        (int)d->vol_name.len, (const char*)d->vol_name.p);
+			r.title = tn > 0 ? df_intern((dd_string){(const uint8_t*)tbuf, (size_t)tn}) : d->name;
+		}
+		else
+		{
+			r.title = d->name;
+		}
+		(void)df_search_parse(d->name, &search);
+		push_row(&job->rows, &r, &search);
+	}
+}
+
+static void sidebar_add_rating_rows(df_sidebar_rebuild_job* job, df_search_counter* counter, bool init_done,
+                                    bool indexed)
+{
+	df_index_state* idx = job->index;
+	df_search search;
+	const df_cancel dummy_cancel = {0};
+	for (int32_t rating = 5; rating >= 1; --rating)
+	{
+		char kbuf[32];
+		const int kn = snprintf(kbuf, sizeof kbuf, "rating:%d", rating);
+		df_sidebar_row r;
+		init_sidebar_row(&r, &search, (dd_string){(const uint8_t*)kbuf, (size_t)kn}, &job->existing);
+		(void)df_search_parse(r.row_key, &search);
+		df_search_set_raw_text(&search, r.row_key);
+		r.icon = DF_ICON_STAR_SOLID;
+		r.tooltip_icon = DF_ICON_STAR_SOLID;
+		r.rating = (uint8_t)rating;
+		r.template_index = 3;
+		r.color = UINT32_C(0xFF46BCFF);
+		r.sum_kind = DF_SUM_RATING;
+		r.sum_rating = rating;
+		r.sum_is_cheap = true;
+		r.summary = df_index_state_rating_summary(idx, rating);
+		if (init_done)
+		{
+			count_one_row(idx, counter, &r, &search, &dummy_cancel, 0, indexed);
+		}
+		push_row(&job->rows, &r, &search);
+	}
+	/* Rejected */
+	{
+		df_sidebar_row r;
+		init_sidebar_row(&r, &search, df_cs("rating:-1"), &job->existing);
+		(void)df_search_parse(r.row_key, &search);
+		df_search_set_raw_text(&search, r.row_key);
+		r.icon = DF_ICON_CANCEL;
+		r.tooltip_icon = DF_ICON_CANCEL;
+		r.color = DF_COLOR_RATE_REJECTED;
+		r.title = df_tt(DF_T_COMMAND_RATE_REJECTED);
+		r.sum_kind = DF_SUM_RATING;
+		r.sum_rating = -1;
+		r.sum_is_cheap = true;
+		r.summary = df_index_state_rating_summary(idx, -1);
+		if (init_done)
+		{
+			count_one_row(idx, counter, &r, &search, &dummy_cancel, 0, indexed);
+		}
+		push_row(&job->rows, &r, &search);
+	}
+}
+
+static void sidebar_add_label_rows(df_sidebar_rebuild_job* job, df_search_counter* counter, bool init_done,
+                                   bool indexed)
+{
+	df_index_state* idx = job->index;
+	df_search search;
+	const df_cancel dummy_cancel = {0};
+	df_array labels;
+	df_array_init(&labels, sizeof(df_prop_text_summary_entry));
+	(void)df_index_state_distinct_labels(idx, &labels);
+	static const char* const def_labels[] = {"select", "second", "approved", "review", "to do"};
+	for (size_t i = 0; i < 5; ++i)
+	{
+		df_prop_text_summary_entry* e = (df_prop_text_summary_entry*)df_array_push(&labels);
+		if (e != NULL)
+		{
+			memset(e, 0, sizeof *e);
+			e->text = df_intern(df_cs(def_labels[i]));
+		}
+	}
+	compact_text_summaries(&labels);
+
+	for (size_t i = 0; i < labels.count; ++i)
+	{
+		const df_prop_text_summary_entry* lab = (const df_prop_text_summary_entry*)df_array_at(&labels, i);
+		if (lab->text.len == 0)
+		{
+			continue;
+		}
+		char kbuf[DF_NAME_CAP];
+		const int kn = snprintf(kbuf, sizeof kbuf, "l:%.*s", (int)lab->text.len, (const char*)lab->text.p);
+		if (kn <= 0)
+		{
+			continue;
+		}
+		df_sidebar_row r;
+		init_sidebar_row(&r, &search, (dd_string){(const uint8_t*)kbuf, (size_t)kn}, &job->existing);
+		(void)df_search_add_prop_text(&search, DF_PROP_LABEL, lab->text);
+		const df_rate_label_def* def = df_find_rate_label_def(lab->text);
+		r.icon = def != NULL ? def->icon : DF_ICON_FLAG;
+		r.tooltip_icon = r.icon;
+		r.color = def != NULL ? def->clr : 0;
+		r.title = df_intern(df_format_label(lab->text));
+		r.sum_kind = DF_SUM_LABEL;
+		r.sum_arg = lab->text;
+		r.sum_is_cheap = true;
+		r.summary = lab->counts;
+		if (init_done)
+		{
+			count_one_row(idx, counter, &r, &search, &dummy_cancel, 0, indexed);
+			if (r.summary_known && df_file_group_histogram_total_items(&r.summary).count == 0)
+			{
+				continue;
+			}
+		}
+		push_row(&job->rows, &r, &search);
+	}
+	df_array_free(&labels);
+}
+
+static void sidebar_add_tag_rows(df_sidebar_rebuild_job* job, df_search_counter* counter, bool init_done, bool indexed)
+{
+	df_index_state* idx = job->index;
+	df_search search;
+	const df_cancel dummy_cancel = {0};
+	df_array tags;
+	df_array_init(&tags, sizeof(df_prop_text_summary_entry));
+	if (!job->cfg.show_favorite_tags_only)
+	{
+		(void)df_index_state_distinct_tags(idx, &tags);
+	}
+	df_tag_set fav_set;
+	df_tag_set_init(&fav_set);
+	(void)df_tag_set_parse(&fav_set,
+	                       df_text_of(dd_view_of((const uint8_t*)job->favorite_tags, sizeof job->favorite_tags)));
+	for (size_t i = 0; i < df_tag_set_size(&fav_set); ++i)
+	{
+		df_prop_text_summary_entry* e = (df_prop_text_summary_entry*)df_array_push(&tags);
+		if (e != NULL)
+		{
+			memset(e, 0, sizeof *e);
+			e->text = df_tag_set_at(&fav_set, i);
+		}
+	}
+	df_tag_set_free(&fav_set);
+	compact_text_summaries(&tags);
+
+	for (size_t i = 0; i < tags.count; ++i)
+	{
+		const df_prop_text_summary_entry* t = (const df_prop_text_summary_entry*)df_array_at(&tags, i);
+		if (t->text.len == 0)
+		{
+			continue;
+		}
+		char kbuf[DF_NAME_CAP];
+		const int kn = snprintf(kbuf, sizeof kbuf, "t:%.*s", (int)t->text.len, (const char*)t->text.p);
+		if (kn <= 0)
+		{
+			continue;
+		}
+		df_sidebar_row r;
+		init_sidebar_row(&r, &search, (dd_string){(const uint8_t*)kbuf, (size_t)kn}, &job->existing);
+		(void)df_search_add_prop_text(&search, DF_PROP_TAG, t->text);
+		r.icon = DF_ICON_TAG;
+		r.template_index = 2;
+		r.tooltip_icon = DF_ICON_TAG;
+		r.title = t->text;
+		r.sum_kind = DF_SUM_TAG;
+		r.sum_arg = t->text;
+		r.sum_is_cheap = true;
+		r.summary = t->counts;
+		if (init_done)
+		{
+			count_one_row(idx, counter, &r, &search, &dummy_cancel, 0, indexed);
+			if (r.summary_known && df_file_group_histogram_total_items(&r.summary).count == 0)
+			{
+				continue;
+			}
+		}
+		push_row(&job->rows, &r, &search);
+	}
+	df_array_free(&tags);
+}
+
+static void sidebar_collect_people(df_sidebar_rebuild_job* job)
+{
+	df_index_state* idx = job->index;
+	df_array people;
+	df_array_init(&people, sizeof(df_prop_text_summary_entry));
+	(void)df_index_state_distinct_people(idx, &people);
+
+	for (size_t i = 0; i < people.count && job->top_people.count < DF_FACE_ROW_CAP; ++i)
+	{
+		const df_prop_text_summary_entry* pe = (const df_prop_text_summary_entry*)df_array_at(&people, i);
+		if (pe->text.len == 0)
+		{
+			continue;
+		}
+		const uint64_t pictures = df_file_group_histogram_total_items(&pe->counts).count;
+		if (pictures != 0)
+		{
+			df_face_row_source* tp = (df_face_row_source*)df_array_push(&job->top_people);
+			if (tp != NULL)
+			{
+				memset(tp, 0, sizeof *tp);
+				tp->path = pe->counts.representative_path;
+				tp->name = pe->text;
+				tp->pictures = (uint32_t)pictures;
+				df_index_file item;
+				memset(&item, 0, sizeof item);
+				if (tp->path.len > 0 && df_index_state_find_item(idx, tp->path, &item) && item.has_metadata)
+				{
+					df_array regs;
+					df_array_init(&regs, sizeof(df_faces_named_region));
+					const ld_size dims = df_item_metadata_dimensions(&item.metadata);
+					if (df_faces_unpack_regions(df_interned_text(item.metadata.face_regions), dims,
+					                            item.metadata.orientation, &regs) == DD_OK)
+					{
+						for (size_t ri = 0; ri < regs.count; ++ri)
+						{
+							const df_faces_named_region* reg = (const df_faces_named_region*)df_array_at(&regs, ri);
+							if (reg->area.width > 0.0 && df_text_ieq(reg->name, tp->name) &&
+							    reg->area.width * reg->area.height > tp->area.width * tp->area.height)
+							{
+								tp->area = reg->area;
+							}
+						}
+					}
+					df_array_free(&regs);
+				}
+			}
+		}
+	}
+	df_array_free(&people);
+}
+
 static void sidebar_rebuild_worker(void* block)
 {
 	df_sidebar_rebuild_job* job = (df_sidebar_rebuild_job*)block;
@@ -3113,372 +3573,53 @@ static void sidebar_rebuild_worker(void* block)
 	df_search_counter_init(&counter, idx);
 	const bool init_done = df_index_state_is_init_complete(idx);
 	const bool indexed = df_search_counter_is_indexed(&counter);
-	const df_cancel dummy_cancel = {0};
 
 	if (job->cfg.show_favorite_searches)
 	{
-		dd_string cur_heading = df_string_empty();
-		bool has_heading = false;
-		uint32_t sec_first = (uint32_t)job->rows.count;
-
-		for (size_t i = 0; i < job->favorite_searches.count; ++i)
-		{
-			const df_favorite_search* fav = (const df_favorite_search*)df_array_at(&job->favorite_searches, i);
-			if (fav->heading)
-			{
-				const uint32_t cur_n = (uint32_t)job->rows.count - sec_first;
-				add_section_range(&job->sections, sec_first, cur_n, cur_heading,
-				                  has_heading ? 0 : UI_SECTION_NO_HEADING);
-				has_heading = true;
-				sec_first = (uint32_t)job->rows.count;
-				char tbuf[DF_LINE_CAP];
-				const dd_string tr = df_translate_text(fav->title, df_string_empty(), dd_slice_of(tbuf, sizeof tbuf));
-				cur_heading = df_intern(tr);
-			}
-			else if (fav->title.len > 0 && fav->path.len > 0)
-			{
-				char kbuf[DF_PATH_CAP];
-				const int kn = snprintf(kbuf, sizeof kbuf, "s:%.*s", (int)fav->path.len, (const char*)fav->path.p);
-				if (kn <= 0)
-				{
-					continue;
-				}
-				df_sidebar_row r;
-				init_sidebar_row(&r, (dd_string){(const uint8_t*)kbuf, (size_t)kn}, &job->existing);
-				(void)df_search_parse(fav->path, &r.search);
-				r.icon = df_search_has_selector(&r.search) ? DF_ICON_FOLDER : DF_ICON_SEARCH;
-				r.tooltip_icon = r.icon;
-				char tbuf[DF_LINE_CAP];
-				r.title = df_intern(df_translate_text(fav->title, df_string_empty(), dd_slice_of(tbuf, sizeof tbuf)));
-				r.sum_kind = DF_SUM_COUNT_MATCHES;
-				if (init_done)
-				{
-					count_one_row(idx, &counter, &r, &dummy_cancel, 0, indexed);
-				}
-				df_sidebar_row* pushed = (df_sidebar_row*)df_array_push(&job->rows);
-				if (pushed != NULL)
-				{
-					*pushed = r;
-				}
-			}
-		}
-
-		if (has_heading)
-		{
-			add_section_range(&job->sections, sec_first, (uint32_t)job->rows.count - sec_first, cur_heading, 0);
-		}
-
-		/* @duplicates */
-		{
-			const uint32_t dup_first = (uint32_t)job->rows.count;
-			df_sidebar_row r;
-			init_sidebar_row(&r, df_cs("@duplicates"), &job->existing);
-			(void)df_search_parse(df_cs("@duplicates"), &r.search);
-			r.icon = DF_ICON_COMPARE;
-			r.tooltip_icon = DF_ICON_COMPARE;
-			r.title = df_tt(DF_T_DUPLICATES);
-			r.tooltip_text = df_tt(DF_T_DUPLICATES_TOOLTIP);
-			r.sum_kind = DF_SUM_COUNT_MATCHES;
-			if (init_done)
-			{
-				count_one_row(idx, &counter, &r, &dummy_cancel, 0, indexed);
-			}
-			df_sidebar_row* pushed = (df_sidebar_row*)df_array_push(&job->rows);
-			if (pushed != NULL)
-			{
-				*pushed = r;
-			}
-			if (has_heading)
-			{
-				add_section_range(&job->sections, dup_first, (uint32_t)job->rows.count - dup_first, df_string_empty(),
-				                  0);
-			}
-			else
-			{
-				add_row_section(job, sec_first);
-			}
-		}
+		sidebar_add_favorite_rows(job, &counter, init_done, indexed);
 	}
 
 	job->first[SIDE_DRIVES] = (uint32_t)job->rows.count;
 	if (job->cfg.show_drives && job->drives.count > 0)
 	{
-		for (size_t i = 0; i < job->drives.count; ++i)
-		{
-			const df_sidebar_drive* d = (const df_sidebar_drive*)df_array_at(&job->drives, i);
-			char kbuf[DF_PATH_CAP];
-			const int kn = snprintf(kbuf, sizeof kbuf, "d:%.*s", (int)d->name.len, (const char*)d->name.p);
-			if (kn <= 0)
-			{
-				continue;
-			}
-			df_sidebar_row r;
-			init_sidebar_row(&r, (dd_string){(const uint8_t*)kbuf, (size_t)kn}, &job->existing);
-			r.is_drive = true;
-			r.template_index = 1;
-			r.drive_name = d->name;
-			r.drive_vol = d->vol_name;
-			r.drive_fs = d->file_system;
-			r.drive_used = d->used;
-			r.drive_free = d->available;
-			r.drive_capacity = d->capacity;
-			r.bar_fraction = d->capacity != 0 ? (double)d->used / (double)d->capacity : 0.0;
-			r.drive_type = d->type;
-			r.icon = df_drive_icon((sys_drive_type)d->type);
-			r.tooltip_icon = r.icon;
-			if (d->vol_name.len > 0)
-			{
-				char tbuf[DF_NAME_CAP];
-				const int tn = snprintf(tbuf, sizeof tbuf, "%.*s (%.*s)", (int)d->name.len, (const char*)d->name.p,
-				                        (int)d->vol_name.len, (const char*)d->vol_name.p);
-				r.title = tn > 0 ? df_intern((dd_string){(const uint8_t*)tbuf, (size_t)tn}) : d->name;
-			}
-			else
-			{
-				r.title = d->name;
-			}
-			(void)df_search_parse(d->name, &r.search);
-			df_sidebar_row* pushed = (df_sidebar_row*)df_array_push(&job->rows);
-			if (pushed != NULL)
-			{
-				*pushed = r;
-			}
-		}
+		sidebar_add_drive_rows(job);
 	}
 
 	job->first[SIDE_RATINGS] = (uint32_t)job->rows.count;
 	if (job->cfg.show_ratings)
 	{
-		for (int32_t rating = 5; rating >= 1; --rating)
-		{
-			char kbuf[32];
-			const int kn = snprintf(kbuf, sizeof kbuf, "rating:%d", rating);
-			df_sidebar_row r;
-			init_sidebar_row(&r, (dd_string){(const uint8_t*)kbuf, (size_t)kn}, &job->existing);
-			(void)df_search_parse(r.row_key, &r.search);
-			df_search_set_raw_text(&r.search, r.row_key);
-			r.icon = DF_ICON_STAR_SOLID;
-			r.tooltip_icon = DF_ICON_STAR_SOLID;
-			r.rating = (uint8_t)rating;
-			r.template_index = 3;
-			r.color = UINT32_C(0xFF46BCFF);
-			r.sum_kind = DF_SUM_RATING;
-			r.sum_rating = rating;
-			r.sum_is_cheap = true;
-			r.summary = df_index_state_rating_summary(idx, rating);
-			if (init_done)
-			{
-				count_one_row(idx, &counter, &r, &dummy_cancel, 0, indexed);
-			}
-			df_sidebar_row* pushed = (df_sidebar_row*)df_array_push(&job->rows);
-			if (pushed != NULL)
-			{
-				*pushed = r;
-			}
-		}
-		/* Rejected */
-		{
-			df_sidebar_row r;
-			init_sidebar_row(&r, df_cs("rating:-1"), &job->existing);
-			(void)df_search_parse(r.row_key, &r.search);
-			df_search_set_raw_text(&r.search, r.row_key);
-			r.icon = DF_ICON_CANCEL;
-			r.tooltip_icon = DF_ICON_CANCEL;
-			r.color = DF_COLOR_RATE_REJECTED;
-			r.title = df_tt(DF_T_COMMAND_RATE_REJECTED);
-			r.sum_kind = DF_SUM_RATING;
-			r.sum_rating = -1;
-			r.sum_is_cheap = true;
-			r.summary = df_index_state_rating_summary(idx, -1);
-			if (init_done)
-			{
-				count_one_row(idx, &counter, &r, &dummy_cancel, 0, indexed);
-			}
-			df_sidebar_row* pushed = (df_sidebar_row*)df_array_push(&job->rows);
-			if (pushed != NULL)
-			{
-				*pushed = r;
-			}
-		}
+		sidebar_add_rating_rows(job, &counter, init_done, indexed);
 	}
 
 	job->first[SIDE_LABELS] = (uint32_t)job->rows.count;
 	if (job->cfg.show_labels)
 	{
-		df_array labels;
-		df_array_init(&labels, sizeof(df_prop_text_summary_entry));
-		(void)df_index_state_distinct_labels(idx, &labels);
-		static const char* const def_labels[] = {"select", "second", "approved", "review", "to do"};
-		for (size_t i = 0; i < 5; ++i)
-		{
-			df_prop_text_summary_entry* e = (df_prop_text_summary_entry*)df_array_push(&labels);
-			if (e != NULL)
-			{
-				memset(e, 0, sizeof *e);
-				e->text = df_intern(df_cs(def_labels[i]));
-			}
-		}
-		compact_text_summaries(&labels);
+		sidebar_add_label_rows(job, &counter, init_done, indexed);
+	}
 
-		for (size_t i = 0; i < labels.count; ++i)
+	const bool show_media[DF_INDEX_MEDIA_KINDS] = {
+		[DF_INDEX_ARTISTS] = job->cfg.show_artists,
+		[DF_INDEX_ALBUMS] = job->cfg.show_albums,
+		[DF_INDEX_GENRES] = job->cfg.show_genres,
+		[DF_INDEX_SHOWS] = job->cfg.show_shows,
+	};
+	for (uint32_t kind = 0; kind < DF_INDEX_MEDIA_KINDS; ++kind)
+	{
+		job->first[SIDE_ARTISTS + kind] = (uint32_t)job->rows.count;
+		if (show_media[kind])
 		{
-			const df_prop_text_summary_entry* lab = (const df_prop_text_summary_entry*)df_array_at(&labels, i);
-			if (lab->text.len == 0)
-			{
-				continue;
-			}
-			char kbuf[DF_NAME_CAP];
-			const int kn = snprintf(kbuf, sizeof kbuf, "l:%.*s", (int)lab->text.len, (const char*)lab->text.p);
-			if (kn <= 0)
-			{
-				continue;
-			}
-			df_sidebar_row r;
-			init_sidebar_row(&r, (dd_string){(const uint8_t*)kbuf, (size_t)kn}, &job->existing);
-			(void)df_search_add_prop_text(&r.search, DF_PROP_LABEL, lab->text);
-			const df_rate_label_def* def = df_find_rate_label_def(lab->text);
-			r.icon = def != NULL ? def->icon : DF_ICON_FLAG;
-			r.tooltip_icon = r.icon;
-			r.color = def != NULL ? def->clr : 0;
-			r.title = df_intern(df_format_label(lab->text));
-			r.sum_kind = DF_SUM_LABEL;
-			r.sum_arg = lab->text;
-			r.sum_is_cheap = true;
-			r.summary = lab->counts;
-			if (init_done)
-			{
-				count_one_row(idx, &counter, &r, &dummy_cancel, 0, indexed);
-				if (r.summary_known && df_file_group_histogram_total_items(&r.summary).count == 0)
-				{
-					continue;
-				}
-			}
-			df_sidebar_row* pushed = (df_sidebar_row*)df_array_push(&job->rows);
-			if (pushed != NULL)
-			{
-				*pushed = r;
-			}
+			sidebar_add_media_rows(job, &counter, (df_index_media_kind)kind, init_done, indexed);
 		}
-		df_array_free(&labels);
 	}
 
 	job->first[SIDE_TAGS] = (uint32_t)job->rows.count;
 	if (job->cfg.show_tags)
 	{
-		df_array tags;
-		df_array_init(&tags, sizeof(df_prop_text_summary_entry));
-		if (!job->cfg.show_favorite_tags_only)
-		{
-			(void)df_index_state_distinct_tags(idx, &tags);
-		}
-		df_tag_set fav_set;
-		df_tag_set_init(&fav_set);
-		(void)df_tag_set_parse(&fav_set,
-		                       df_text_of(dd_view_of((const uint8_t*)job->favorite_tags, sizeof job->favorite_tags)));
-		for (size_t i = 0; i < df_tag_set_size(&fav_set); ++i)
-		{
-			df_prop_text_summary_entry* e = (df_prop_text_summary_entry*)df_array_push(&tags);
-			if (e != NULL)
-			{
-				memset(e, 0, sizeof *e);
-				e->text = df_tag_set_at(&fav_set, i);
-			}
-		}
-		df_tag_set_free(&fav_set);
-		compact_text_summaries(&tags);
-
-		for (size_t i = 0; i < tags.count; ++i)
-		{
-			const df_prop_text_summary_entry* t = (const df_prop_text_summary_entry*)df_array_at(&tags, i);
-			if (t->text.len == 0)
-			{
-				continue;
-			}
-			char kbuf[DF_NAME_CAP];
-			const int kn = snprintf(kbuf, sizeof kbuf, "t:%.*s", (int)t->text.len, (const char*)t->text.p);
-			if (kn <= 0)
-			{
-				continue;
-			}
-			df_sidebar_row r;
-			init_sidebar_row(&r, (dd_string){(const uint8_t*)kbuf, (size_t)kn}, &job->existing);
-			(void)df_search_add_prop_text(&r.search, DF_PROP_TAG, t->text);
-			r.icon = DF_ICON_TAG;
-			r.template_index = 2;
-			r.tooltip_icon = DF_ICON_TAG;
-			r.title = t->text;
-			r.sum_kind = DF_SUM_TAG;
-			r.sum_arg = t->text;
-			r.sum_is_cheap = true;
-			r.summary = t->counts;
-			if (init_done)
-			{
-				count_one_row(idx, &counter, &r, &dummy_cancel, 0, indexed);
-				if (r.summary_known && df_file_group_histogram_total_items(&r.summary).count == 0)
-				{
-					continue;
-				}
-			}
-			df_sidebar_row* pushed = (df_sidebar_row*)df_array_push(&job->rows);
-			if (pushed != NULL)
-			{
-				*pushed = r;
-			}
-		}
-		df_array_free(&tags);
+		sidebar_add_tag_rows(job, &counter, init_done, indexed);
 	}
 	job->first[SIDE_GROUPS] = (uint32_t)job->rows.count;
 
-	/* People */
-	{
-		df_array people;
-		df_array_init(&people, sizeof(df_prop_text_summary_entry));
-		(void)df_index_state_distinct_people(idx, &people);
-
-		for (size_t i = 0; i < people.count && job->top_people.count < DF_FACE_ROW_CAP; ++i)
-		{
-			const df_prop_text_summary_entry* pe = (const df_prop_text_summary_entry*)df_array_at(&people, i);
-			if (pe->text.len == 0)
-			{
-				continue;
-			}
-			const uint64_t pictures = df_file_group_histogram_total_items(&pe->counts).count;
-			if (pictures != 0)
-			{
-				df_face_row_source* tp = (df_face_row_source*)df_array_push(&job->top_people);
-				if (tp != NULL)
-				{
-					memset(tp, 0, sizeof *tp);
-					tp->path = pe->counts.representative_path;
-					tp->name = pe->text;
-					tp->pictures = (uint32_t)pictures;
-					df_index_file item;
-					memset(&item, 0, sizeof item);
-					if (tp->path.len > 0 && df_index_state_find_item(idx, tp->path, &item) && item.has_metadata)
-					{
-						df_array regs;
-						df_array_init(&regs, sizeof(df_faces_named_region));
-						const ld_size dims = df_item_metadata_dimensions(&item.metadata);
-						if (df_faces_unpack_regions(item.metadata.face_regions, dims, item.metadata.orientation,
-						                            &regs) == DD_OK)
-						{
-							for (size_t ri = 0; ri < regs.count; ++ri)
-							{
-								const df_faces_named_region* reg = (const df_faces_named_region*)df_array_at(&regs, ri);
-								if (reg->area.width > 0.0 && df_text_ieq(reg->name, tp->name) &&
-								    reg->area.width * reg->area.height > tp->area.width * tp->area.height)
-								{
-									tp->area = reg->area;
-								}
-							}
-						}
-						df_array_free(&regs);
-					}
-				}
-			}
-		}
-		df_array_free(&people);
-	}
+	sidebar_collect_people(job);
 
 	df_search_counter_free(&counter);
 
@@ -3490,9 +3631,9 @@ static void sidebar_rebuild_worker(void* block)
 
 typedef struct df_row_query_item
 {
-	uint64_t hash; /* the row's key */
-	dd_string key; /* interned */
-	df_search search;
+	uint64_t hash;                  /* the row's key */
+	dd_string key;                  /* interned */
+	const df_packed_search* search; /* retained */
 	df_sidebar_sum_kind sum_kind;
 	dd_string sum_arg; /* interned */
 	int32_t sum_rating;
@@ -3522,6 +3663,10 @@ static void free_counts_job(df_counts_job* job)
 	if (job == NULL)
 	{
 		return;
+	}
+	for (size_t i = 0; i < job->queries.count; ++i)
+	{
+		df_packed_search_release(((const df_row_query_item*)df_array_at(&job->queries, i))->search);
 	}
 	df_array_free(&job->queries);
 	df_array_free(&job->shown);
@@ -3592,6 +3737,7 @@ static void counts_worker(void* block)
 	df_counts_job* job = (df_counts_job*)block;
 
 	df_index_state* idx = job->index;
+	df_search search;
 	df_search_counter counter;
 	df_search_counter_init(&counter, idx);
 	const df_cancel dummy_cancel = {0};
@@ -3617,11 +3763,12 @@ static void counts_worker(void* block)
 			memset(res, 0, sizeof *res);
 			res->hash = q->hash;
 			res->key = q->key;
-			res->sum = df_search_counter_count(&counter, &q->search, &dummy_cancel, 0);
-			if (have_shown && !df_search_eq(&q->search, &job->current_search))
+			df_packed_search_read(q->search, &search);
+			res->sum = df_search_counter_count(&counter, &search, &dummy_cancel, 0);
+			if (have_shown && !df_search_eq(&search, &job->current_search))
 			{
 				uint64_t k = 0;
-				if (df_search_counter_count_kept(&counter, &q->search, &kept_items, &dummy_cancel, 0, &k))
+				if (df_search_counter_count_kept(&counter, &search, &kept_items, &dummy_cancel, 0, &k))
 				{
 					res->has_kept = true;
 					res->kept = k;
@@ -3645,7 +3792,6 @@ static void counts_worker(void* block)
 			}
 			df_sidebar_row tmp;
 			memset(&tmp, 0, sizeof tmp);
-			tmp.search = q->search;
 			tmp.sum_kind = q->sum_kind;
 			tmp.sum_arg = q->sum_arg;
 			tmp.sum_rating = q->sum_rating;
@@ -3656,7 +3802,8 @@ static void counts_worker(void* block)
 				memset(res, 0, sizeof *res);
 				res->hash = q->hash;
 				res->key = q->key;
-				res->sum = eval_row_sum(idx, &tmp, &dummy_cancel, 0);
+				df_packed_search_read(q->search, &search);
+				res->sum = eval_row_sum(idx, &tmp, &search, &dummy_cancel, 0);
 			}
 		}
 	}
@@ -3736,6 +3883,21 @@ static void drives_worker(void* job_block)
 }
 
 /* ---- View Callback (df_sidebar_fn) --------------------------------------------------------------------------- */
+
+/* Opens the row's search. Its own copy: opening may rebuild the rows. */
+static void open_row(const df_sidebar_row* r)
+{
+	df_search search;
+	df_packed_search_read(r->search, &search);
+	df_view_state_open(state.vs, &search, (dd_view_string){NULL, 0});
+}
+
+static dd_string row_search_text(const df_sidebar_row* r, dd_slice_u8 out)
+{
+	df_search search;
+	df_packed_search_read(r->search, &search);
+	return df_search_text(&search, out);
+}
 
 static const df_sidebar_row* find_row_by_key(uint64_t key)
 {
@@ -3903,13 +4065,12 @@ static uint32_t handle_row_tooltip(uint64_t item_key, ui_reply* reply)
 	}
 	else
 	{
-		(void)ui_reply_text(reply, df_search_text(&r->search, dd_slice_of((uint8_t*)title_b, sizeof title_b)));
+		(void)ui_reply_text(reply, row_search_text(r, dd_slice_of((uint8_t*)title_b, sizeof title_b)));
 	}
 
 	char detail_b[DF_LINE_CAP];
-	(void)ui_reply_detail(reply, r->tooltip_text.len > 0
-	                                 ? r->tooltip_text
-	                                 : df_search_text(&r->search, dd_slice_of(detail_b, sizeof detail_b)));
+	(void)ui_reply_detail(reply, r->tooltip_text.len > 0 ? r->tooltip_text
+	                                                     : row_search_text(r, dd_slice_of(detail_b, sizeof detail_b)));
 	tooltip_breakdown(reply, &r->summary);
 
 	if (r->has_scoped_count)
@@ -4156,18 +4317,18 @@ static uint32_t handle_history_tooltip(ui_reply* reply)
 	ui_reply_tooltip_anchor(reply, (ld_rectf){history.x + (float)left / scale, history.y + (float)month.top / scale,
 	                                          (float)df_max_i32(1, right - left) / scale,
 	                                          (float)(month.bottom - month.top) / scale});
-	char title_b[128];
-	snprintf(title_b, sizeof title_b, "%.*s %s", (int)mname.len, (const char*)mname.p, ybuf);
-	(void)ui_reply_text(reply, df_cs(title_b));
+	char line[256];
+	const dd_slice_u8 buf = dd_slice_of(line, sizeof line);
+	(void)ui_reply_text(reply, df_tt(DF_T_COLLECTION_TITLE));
 
 	char c1[64];
 	char c2[64];
 	const dd_string n1 = sidebar_format_count(dc.created, dd_slice_of(c1, sizeof c1));
 	const dd_string n2 = sidebar_format_count(dc.modified, dd_slice_of(c2, sizeof c2));
-	(void)ui_reply_detail(reply, df_tt(DF_T_PROP_NAME_CREATED));
+	(void)ui_reply_detail(reply, df_format2(df_tt(DF_T_ITEMS_CREATED_FMT), mname, df_cs(ybuf), buf));
 	(void)ui_reply_detail(reply, df_cs("\t"));
 	(void)ui_reply_detail(reply, n1);
-	tooltip_line(reply, df_tt(DF_T_PROP_NAME_MODIFIED));
+	tooltip_line(reply, df_format2(df_tt(DF_T_ITEMS_MODIFIED_FMT), mname, df_cs(ybuf), buf));
 	(void)ui_reply_detail(reply, df_cs("\t"));
 	(void)ui_reply_detail(reply, n2);
 	tooltip_line(reply, df_tt(DF_T_OPEN_CREATED_MODIFIED));
@@ -4273,7 +4434,7 @@ uint32_t df_sidebar_fn(void* app, ui_view* view, const ui_event* e, ui_reply* re
 			const df_sidebar_row* r = find_row_by_key(e->item);
 			if (r != NULL)
 			{
-				df_view_state_open(state.vs, &r->search, (dd_view_string){NULL, 0});
+				open_row(r);
 				return UI_DONE;
 			}
 		}
@@ -4304,9 +4465,9 @@ uint32_t df_sidebar_fn(void* app, ui_view* view, const ui_event* e, ui_reply* re
 			{
 				folder = r->drive_name;
 			}
-			else if (r->search.selector_count == 1)
+			else
 			{
-				folder = r->search.selectors[0].folder;
+				folder = df_packed_search_single_folder(r->search);
 			}
 
 			if (folder.len > 0)
@@ -4375,15 +4536,13 @@ uint32_t df_sidebar_fn(void* app, ui_view* view, const ui_event* e, ui_reply* re
 			{
 				return UI_DONE;
 			}
-			dd_string folder = r->is_drive ? r->drive_name
-			                               : (r->search.selector_count == 1 ? r->search.selectors[0].folder
-			                                                                : df_string_empty());
+			dd_string folder = r->is_drive ? r->drive_name : df_packed_search_single_folder(r->search);
 			switch (e->id)
 			{
 			case DF_SIDE_MENU_OPEN:
 				if (state.vs != NULL)
 				{
-					df_view_state_open(state.vs, &r->search, (dd_view_string){NULL, 0});
+					open_row(r);
 				}
 				break;
 			case DF_SIDE_MENU_REVIEW_FACES:
@@ -4963,7 +5122,7 @@ void df_sidebar_reset(void)
 	{
 		ui_unbind(&state.view.view, ID_SIDE_ROWS + i);
 	}
-	df_array_free(&state.rows);
+	free_rows(&state.rows);
 	df_array_free(&state.sections);
 	df_array_free(&state.drives);
 	df_array_free(&state.root_totals);
@@ -5114,6 +5273,7 @@ void df_sidebar_populate(df_view_state* s)
 	df_array_init(&job->drives, sizeof(df_sidebar_drive));
 	(void)df_array_copy(&job->drives, &state.drives);
 	df_array_init(&job->rows, sizeof(df_sidebar_row));
+	job->rows.alloc = df_alloc_for(DF_MEMORY_SIDEBAR);
 	df_array_init(&job->sections, sizeof(ui_section));
 	df_array_init(&job->top_people, sizeof(df_face_row_source));
 	df_array_init(&job->root_totals, sizeof(df_folder_total));
@@ -5169,6 +5329,8 @@ void df_sidebar_counts_changed(df_view_state* s)
 	job->request = counts_request;
 	job->current_search = s->search;
 	df_array_init(&job->queries, sizeof(df_row_query_item));
+	job->queries.alloc = df_alloc_for(DF_MEMORY_SIDEBAR);
+	(void)df_array_reserve(&job->queries, state.rows.count);
 	df_array_init(&job->shown, sizeof(dd_string));
 	df_array_init(&job->results, sizeof(df_row_count_result));
 
@@ -5180,7 +5342,7 @@ void df_sidebar_counts_changed(df_view_state* s)
 		{
 			q->hash = r->key;
 			q->key = r->row_key;
-			q->search = r->search;
+			q->search = df_packed_search_retain(r->search);
 			q->sum_kind = r->sum_kind;
 			q->sum_arg = r->sum_arg;
 			q->sum_rating = r->sum_rating;
@@ -5227,7 +5389,7 @@ void df_sidebar_update_current_search(df_view_state* s)
 	for (size_t i = 0; i < state.rows.count; ++i)
 	{
 		df_sidebar_row* r = (df_sidebar_row*)df_array_at(&state.rows, i);
-		const bool sel = df_search_eq(&r->search, &s->search);
+		const bool sel = df_packed_search_eq(r->search, &s->search);
 		const uint8_t next = sel ? (uint8_t)(r->ui_state | UI_ITEM_SELECTED)
 		                         : (uint8_t)(r->ui_state & (uint8_t)~UI_ITEM_SELECTED);
 		if (next != r->ui_state)
@@ -5291,7 +5453,7 @@ static void refresh_face_row_internal(df_view_state* s)
 			df_face_row_source* dst = (df_face_row_source*)df_array_push(&sources);
 			if (dst != NULL)
 			{
-				dst->path = run->path;
+				dst->path = df_interned_text(run->path);
 				dst->area = df_face_entry_bounds(fe);
 				dst->has_frame_ms = run->video;
 				dst->frame_ms = fe->time_ms;
@@ -6407,14 +6569,15 @@ dd_string df_sidebar_row_key_for_test(size_t i)
 	return r->row_key;
 }
 
-const struct df_search* df_sidebar_row_search_for_test(size_t i)
+bool df_sidebar_row_search_for_test(size_t i, struct df_search* out)
 {
 	if (i >= state.rows.count)
 	{
-		return NULL;
+		return false;
 	}
 	const df_sidebar_row* r = (const df_sidebar_row*)df_array_at(&state.rows, i);
-	return &r->search;
+	df_packed_search_read(r->search, out);
+	return true;
 }
 
 bool df_sidebar_row_scoped_count_for_test(size_t i, uint64_t* scoped)

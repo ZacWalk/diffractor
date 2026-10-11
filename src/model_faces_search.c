@@ -106,7 +106,9 @@ struct df_face_store
 	uint64_t generation;
 
 	sys_mutex paths_rw;
-	df_hash by_path;       /* df_item_key(path) -> uint32_t run */
+	uint32_t* path_slots; /* open addressing by df_item_key(path): run + 1, the last run each path had; 0 is empty */
+	size_t path_capacity; /* a power of two, or 0 */
+	size_t path_count;
 	df_array dismissed;    /* df_run_dismissed_entry */
 	df_hash dismissed_map; /* (run + 1) -> index in dismissed */
 	df_array seen;         /* df_run_seen_entry */
@@ -159,7 +161,10 @@ static void face_store_release_fn(df_shared* s)
 		alloc->free(alloc->ctx, store->run_blocks, DF_FACE_STORE_MAX_BLOCKS * sizeof(uintptr_t));
 	}
 
-	df_hash_free(&store->by_path);
+	if (store->path_slots != NULL)
+	{
+		alloc->free(alloc->ctx, store->path_slots, store->path_capacity * sizeof(uint32_t));
+	}
 	for (size_t i = 0; i < store->dismissed.count; ++i)
 	{
 		free_dismissed_entry((df_run_dismissed_entry*)df_array_at(&store->dismissed, i));
@@ -198,11 +203,12 @@ df_face_store* df_face_store_create(void)
 	df_array_init(&store->owned_faces, sizeof(df_face_block*));
 	df_array_init(&store->owned_runs, sizeof(df_run_block*));
 	store->generation = 1;
-	df_hash_init(&store->by_path);
 	df_array_init(&store->dismissed, sizeof(df_run_dismissed_entry));
 	df_hash_init(&store->dismissed_map);
 	df_array_init(&store->seen, sizeof(df_run_seen_entry));
 	df_hash_init(&store->seen_map);
+	store->owned_faces.alloc = alloc;
+	store->owned_runs.alloc = alloc;
 	return store;
 }
 
@@ -274,6 +280,56 @@ static df_picture_run* store_run_at_writer(df_face_store* store, uint32_t r)
 	return &rb->runs[r & (DF_FACE_STORE_BLOCK_SIZE - 1u)];
 }
 
+/* The slot of slots that holds key's run, or the empty one it would take. slots has room. */
+static size_t path_slot_of(const df_face_store* store, const uint32_t* slots, size_t capacity, uint64_t key)
+{
+	size_t i = (size_t)((key * UINT64_C(0x9E3779B97F4A7C15)) >> 32) & (capacity - 1u);
+	while (slots[i] != 0 && df_item_key(df_interned_text(df_face_store_run(store, slots[i] - 1u)->path)) != key)
+	{
+		i = (i + 1u) & (capacity - 1u);
+	}
+	return i;
+}
+
+/* Makes room for one more path. The writer alone changes the table, so it builds the larger one without the lock and
+   takes that only to swap them. */
+static bool store_reserve_path_slot(df_face_store* store)
+{
+	if ((store->path_count + 1u) * 4u <= store->path_capacity * 3u)
+	{
+		return true;
+	}
+	const dd_allocator* alloc = store->shared.alloc;
+	const size_t capacity = store->path_capacity == 0 ? 64u : store->path_capacity * 2u;
+	uint32_t* slots = (uint32_t*)alloc->alloc(alloc->ctx, capacity * sizeof(uint32_t));
+	if (slots == NULL)
+	{
+		return false;
+	}
+	memset(slots, 0, capacity * sizeof(uint32_t));
+	for (size_t i = 0; i < store->path_capacity; ++i)
+	{
+		const uint32_t run = store->path_slots[i];
+		if (run != 0)
+		{
+			const uint64_t key = df_item_key(df_interned_text(df_face_store_run(store, run - 1u)->path));
+			slots[path_slot_of(store, slots, capacity, key)] = run;
+		}
+	}
+
+	uint32_t* old = store->path_slots;
+	const size_t old_capacity = store->path_capacity;
+	sys_mutex_lock_exclusive(&store->paths_rw);
+	store->path_slots = slots;
+	store->path_capacity = capacity;
+	sys_mutex_unlock_exclusive(&store->paths_rw);
+	if (old != NULL)
+	{
+		alloc->free(alloc->ctx, old, old_capacity * sizeof(uint32_t));
+	}
+	return true;
+}
+
 bool df_face_store_add(df_face_store* store, dd_string path, const df_faces_record* record)
 {
 	const uint32_t first = sys_atomic_load_u32(&store->face_count);
@@ -321,18 +377,18 @@ bool df_face_store_add(df_face_store* store, dd_string path, const df_faces_reco
 	}
 
 	df_run_block* rblock = store_ensure_run_block(store, r);
-	if (rblock == NULL)
+	if (rblock == NULL || !store_reserve_path_slot(store))
 	{
 		return false;
 	}
 	df_picture_run* run = &rblock->runs[r & (DF_FACE_STORE_BLOCK_SIZE - 1u)];
-	run->path = df_intern(path);
+	run->path = df_interned_of(path);
 	run->first = first;
 	run->count = (uint16_t)count;
 	run->model = record->model;
 	run->stamp = record->stamp;
 	run->extent = record->extent;
-	run->status = record->status;
+	run->status = (uint8_t)record->status;
 	run->detection_revision = record->detection_revision;
 	run->video = record->video;
 	sys_atomic_store_u32(&run->retired, 0);
@@ -354,7 +410,7 @@ bool df_face_store_add(df_face_store* store, dd_string path, const df_faces_reco
 	sys_atomic_store_u32(&store->face_count, first + count);
 	sys_atomic_store_u32(&store->run_count, r + 1);
 
-	const uint64_t pk = df_item_key(run->path);
+	const uint64_t pk = df_item_key(df_interned_text(run->path));
 	bool has_replaced = false;
 	uint32_t replaced = 0;
 
@@ -400,15 +456,19 @@ bool df_face_store_add(df_face_store* store, dd_string path, const df_faces_reco
 		}
 	}
 
-	uint64_t prev_val = 0;
-	if (df_hash_get(&store->by_path, pk, &prev_val))
+	uint32_t* slot = &store->path_slots[path_slot_of(store, store->path_slots, store->path_capacity, pk)];
+	if (*slot == 0)
+	{
+		++store->path_count;
+	}
+	else
 	{
 		has_replaced = true;
-		replaced = (uint32_t)prev_val;
+		replaced = *slot - 1u;
 		(void)df_hash_remove(&store->dismissed_map, (uint64_t)replaced + 1);
 		(void)df_hash_remove(&store->seen_map, (uint64_t)replaced + 1);
 	}
-	(void)df_hash_put(&store->by_path, pk, (uint64_t)r);
+	*slot = r + 1u;
 	sys_mutex_unlock_exclusive(&store->paths_rw);
 
 	if (has_replaced)
@@ -420,26 +480,17 @@ bool df_face_store_add(df_face_store* store, dd_string path, const df_faces_reco
 
 void df_face_store_retire(df_face_store* store, dd_string path)
 {
-	const uint64_t pk = df_item_key(path);
-	bool has_removed = false;
-	uint32_t removed = 0;
-
+	uint32_t run = 0;
+	if (!df_face_store_find(store, path, &run))
+	{
+		return;
+	}
+	/* The path keeps its slot: a retired run answers as no run, and the path's next one takes the slot. */
 	sys_mutex_lock_exclusive(&store->paths_rw);
-	uint64_t val = 0;
-	if (df_hash_get(&store->by_path, pk, &val))
-	{
-		has_removed = true;
-		removed = (uint32_t)val;
-		(void)df_hash_remove(&store->by_path, pk);
-		(void)df_hash_remove(&store->dismissed_map, (uint64_t)removed + 1);
-		(void)df_hash_remove(&store->seen_map, (uint64_t)removed + 1);
-	}
+	(void)df_hash_remove(&store->dismissed_map, (uint64_t)run + 1);
+	(void)df_hash_remove(&store->seen_map, (uint64_t)run + 1);
+	sys_atomic_store_u32(&store_run_at_writer(store, run)->retired, 1);
 	sys_mutex_unlock_exclusive(&store->paths_rw);
-
-	if (has_removed)
-	{
-		sys_atomic_store_u32(&store_run_at_writer(store, removed)->retired, 1);
-	}
 }
 
 void df_face_store_publish(df_face_store* store)
@@ -571,12 +622,13 @@ bool df_face_store_find(const df_face_store* store, dd_string path, uint32_t* ou
 	df_face_store* s = (df_face_store*)(uintptr_t)store;
 	const uint64_t pk = df_item_key(path);
 	sys_mutex_lock_shared(&s->paths_rw);
-	uint64_t val = 0;
-	const bool found = df_hash_get(&s->by_path, pk, &val) && val < df_face_store_run_count(store);
+	const uint32_t slot = s->path_capacity == 0 ? 0
+	                                            : s->path_slots[path_slot_of(s, s->path_slots, s->path_capacity, pk)];
+	const bool found = slot != 0 && df_picture_run_is_current(df_face_store_run(store, slot - 1u));
 	sys_mutex_unlock_shared(&s->paths_rw);
 	if (found && out_run != NULL)
 	{
-		*out_run = (uint32_t)val;
+		*out_run = slot - 1u;
 	}
 	return found;
 }
@@ -594,7 +646,7 @@ bool df_face_store_record(const df_face_store* store, dd_string path, df_faces_r
 	out->model = run->model;
 	out->stamp = run->stamp;
 	out->extent = run->extent;
-	out->status = run->status;
+	out->status = (df_faces_record_status)run->status;
 	out->detection_revision = run->detection_revision;
 	out->video = run->video;
 	(void)df_array_reserve(&out->faces, run->count);
@@ -779,23 +831,19 @@ dd_status df_faces_people_in(dd_string path, df_array* out_names)
 	{
 		return DD_OK;
 	}
-	const df_array* pp = df_overview_find_picture_people(o, path);
-	if (pp != NULL)
+	const df_picture_people people = df_overview_find_picture_people(o, path);
+	for (size_t i = 0; i < people.count; ++i)
 	{
-		const df_picture_person* arr = (const df_picture_person*)pp->p;
-		for (size_t i = 0; i < pp->count; ++i)
+		if (people.p[i].confirmed)
 		{
-			if (arr[i].confirmed)
+			const df_face_person* fp = (const df_face_person*)df_array_at(&o->people, people.p[i].person);
+			dd_string* dst = (dd_string*)df_array_push(out_names);
+			if (dst == NULL)
 			{
-				const df_face_person* fp = (const df_face_person*)df_array_at(&o->people, arr[i].person);
-				dd_string* dst = (dd_string*)df_array_push(out_names);
-				if (dst == NULL)
-				{
-					df_overview_release(o);
-					return DD_NO_MEMORY;
-				}
-				*dst = fp->name;
+				df_overview_release(o);
+				return DD_NO_MEMORY;
 			}
+			*dst = fp->name;
 		}
 	}
 	df_overview_release(o);
@@ -1112,14 +1160,14 @@ dd_status df_faces_named(const df_face_store* store, const df_face_term* term, d
 		{
 			continue;
 		}
-		if (txt_icmp(sys_path_file_name(run->path), term_file) != 0)
+		if (txt_icmp(sys_path_file_name(df_interned_text(run->path)), term_file) != 0)
 		{
 			continue;
 		}
 		path_face_pair* p = (path_face_pair*)df_array_push(&found);
 		if (p != NULL)
 		{
-			p->path = run->path;
+			p->path = df_interned_text(run->path);
 			p->face = run->first + (uint32_t)(term->position - 1);
 		}
 	}
@@ -1232,7 +1280,7 @@ const df_face_picture_set* df_faces_pictures_like(dd_string text)
 			const df_scored_face* lp = (const df_scored_face*)likes.p;
 			for (size_t j = 0; j < likes.count; ++j)
 			{
-				const dd_string path = df_face_store_run_of_face(store, lp[j].face)->path;
+				const dd_string path = df_interned_text(df_face_store_run_of_face(store, lp[j].face)->path);
 				(void)df_hash_put(&pictures->keys, df_item_key(path), 1);
 			}
 		}
@@ -1536,6 +1584,7 @@ typedef struct face_worker_slot
 	df_files ff;
 	bool has_ff;
 	bool active;
+	bool busy; /* a task is using it, so it is not trimmed */
 } face_worker_slot;
 
 enum
@@ -1546,7 +1595,8 @@ enum
 static sys_mutex worker_slots_rw;
 static face_worker_slot worker_slots[DF_MAX_FACE_WORKER_SLOTS];
 
-static face_worker_slot* this_worker(void)
+/* The calling thread's slot, busy until end_worker; NULL when every slot is taken. */
+static face_worker_slot* begin_worker(void)
 {
 	const uint64_t tid = sys_thread_id();
 	sys_mutex_lock_exclusive(&worker_slots_rw);
@@ -1555,6 +1605,7 @@ static face_worker_slot* this_worker(void)
 	{
 		if (worker_slots[i].active && worker_slots[i].thread_id == tid)
 		{
+			worker_slots[i].busy = true;
 			sys_mutex_unlock_exclusive(&worker_slots_rw);
 			return &worker_slots[i];
 		}
@@ -1571,39 +1622,28 @@ static face_worker_slot* this_worker(void)
 		empty->embedder = df_faces_make_embedder();
 		df_faces_init_scratch(&empty->scratch);
 		empty->active = true;
+		empty->busy = true;
 	}
 	sys_mutex_unlock_exclusive(&worker_slots_rw);
 	return empty;
 }
 
-void df_face_search_trim_worker_memory(void)
+static void end_worker(face_worker_slot* w)
 {
-	const uint64_t tid = sys_thread_id();
-	sys_mutex_lock_exclusive(&worker_slots_rw);
-	for (size_t i = 0; i < DF_MAX_FACE_WORKER_SLOTS; ++i)
+	if (w != NULL)
 	{
-		if (worker_slots[i].active && worker_slots[i].thread_id == tid)
-		{
-			df_faces_destroy_detector(worker_slots[i].detector);
-			df_faces_destroy_embedder(worker_slots[i].embedder);
-			dd_arena_free(&worker_slots[i].scratch);
-			if (worker_slots[i].has_ff)
-			{
-				df_files_free(&worker_slots[i].ff);
-			}
-			memset(&worker_slots[i], 0, sizeof worker_slots[i]);
-			break;
-		}
+		sys_mutex_lock_exclusive(&worker_slots_rw);
+		w->busy = false;
+		sys_mutex_unlock_exclusive(&worker_slots_rw);
 	}
-	sys_mutex_unlock_exclusive(&worker_slots_rw);
 }
 
-void df_face_search_trim_all_workers(void)
+void df_face_search_trim_idle_workers(void)
 {
 	sys_mutex_lock_exclusive(&worker_slots_rw);
 	for (size_t i = 0; i < DF_MAX_FACE_WORKER_SLOTS; ++i)
 	{
-		if (worker_slots[i].active)
+		if (worker_slots[i].active && !worker_slots[i].busy)
 		{
 			df_faces_destroy_detector(worker_slots[i].detector);
 			df_faces_destroy_embedder(worker_slots[i].embedder);
@@ -2541,7 +2581,7 @@ static void read_one_worker_task(void* block)
 	df_face_search* fs = d->fs;
 	const int64_t byte_count = (int64_t)d->bytes.count;
 
-	face_worker_slot* w = this_worker();
+	face_worker_slot* w = begin_worker();
 	bool has_record = false;
 	df_faces_record record;
 	df_faces_record_init(&record);
@@ -2581,6 +2621,8 @@ static void read_one_worker_task(void* block)
 			}
 		}
 	}
+
+	end_worker(w);
 
 	add_result(fs, d->path, has_record, &record, d->session);
 	df_faces_record_free(&record);
@@ -2695,7 +2737,7 @@ static void video_frame_worker_task(void* block)
 	video_job* job = d->job;
 	df_face_search* fs = job->fs;
 
-	face_worker_slot* w = this_worker();
+	face_worker_slot* w = begin_worker();
 	df_faces_video_frame read;
 	read.time = d->frame.time;
 	df_faces_record_init(&read.found);
@@ -2720,6 +2762,8 @@ static void video_frame_worker_task(void* block)
 			}
 		}
 	}
+
+	end_worker(w);
 
 	sys_mutex_lock_exclusive(&job->rw);
 	df_faces_video_frame* dst = (df_faces_video_frame*)df_array_push(&job->frames);
@@ -3064,12 +3108,6 @@ static int32_t cmp_scan_candidate(void* vctx, const void* a, const void* b)
 	return txt_icmp(sys_path_file_name(ca->path), sys_path_file_name(cb->path));
 }
 
-static void trim_worker_task(dd_view_u8 payload)
-{
-	(void)payload;
-	df_face_search_trim_worker_memory();
-}
-
 static void scan_pass(df_face_search* fs, uint64_t session)
 {
 	const df_face_store* cstore = df_face_search_store(fs);
@@ -3189,11 +3227,12 @@ static void scan_pass(df_face_search* fs, uint64_t session)
 		}
 		const df_picture_run* run = df_face_store_run(store, r);
 		df_index_file existing;
-		if (!df_picture_run_is_current(run) || df_index_state_find_item(fs->index, run->path, &existing))
+		if (!df_picture_run_is_current(run) ||
+		    df_index_state_find_item(fs->index, df_interned_text(run->path), &existing))
 		{
 			continue;
 		}
-		df_face_store_retire(store, run->path);
+		df_face_store_retire(store, df_interned_text(run->path));
 		retired = true;
 	}
 	if (retired)
@@ -3383,8 +3422,9 @@ static void scan_pass(df_face_search* fs, uint64_t session)
 
 		if (file.has_metadata)
 		{
-			(void)df_faces_unpack_regions(file.metadata.face_regions, df_item_metadata_dimensions(&file.metadata),
-			                              file.metadata.orientation, &td->regions);
+			(void)df_faces_unpack_regions(df_interned_text(file.metadata.face_regions),
+			                              df_item_metadata_dimensions(&file.metadata), file.metadata.orientation,
+			                              &td->regions);
 		}
 		(void)df_files_read_thumbnail_source(c->path, file.ft, &td->bytes);
 
@@ -3432,12 +3472,7 @@ static void scan_pass(df_face_search* fs, uint64_t session)
 	fs->progress.running = false;
 	sys_mutex_unlock_exclusive(&fs->rw);
 
-	const int32_t workers = df_index_state_face_threads();
-	for (int32_t i = 0; i < workers; ++i)
-	{
-		/* plain data: a worker left untrimmed keeps its scratch until the next scan ends */
-		(void)df_async_post(DF_QUEUE_FACES_WORK, trim_worker_task, df_bytes_empty());
-	}
+	df_face_search_trim_idle_workers();
 
 	df_array_free(&candidates);
 	dd_arena_free(&scratch);
@@ -3779,9 +3814,9 @@ static void overview_regions_cb(void* vctx, dd_string path, df_picture_evidence*
 	const int64_t created = df_index_file_created(&item);
 	if (md != NULL)
 	{
-		(void)df_faces_unpack_regions(md->face_regions, df_item_metadata_dimensions(md), md->orientation,
-		                              &out->regions);
-		out->names = md->people;
+		(void)df_faces_unpack_regions(df_interned_text(md->face_regions), df_item_metadata_dimensions(md),
+		                              md->orientation, &out->regions);
+		out->names = df_interned_text(md->people);
 	}
 	if (df_date_is_valid(created))
 	{

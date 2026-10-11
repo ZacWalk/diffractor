@@ -67,7 +67,7 @@ void df_map_view_activate(df_map_view* self, ld_size extent);
 /* Deactivates the map, clears tile/texture caches, and resets pointer tracking. UI thread. */
 void df_map_view_deactivate(df_map_view* self);
 
-/* Updates the map extent (dips). UI thread. */
+/* Updates the map extent (dips), fetching the tiles a changed one shows. UI thread. */
 void df_map_view_resize(df_map_view* self, ld_size extent);
 
 /* Paints the map into p->rec. UI thread (UI_EV_PAINT). */

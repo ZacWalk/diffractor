@@ -179,16 +179,17 @@ typedef struct df_tracker_bank_row
 
 enum
 {
-	DF_TRACKER_BANK_FIELD_COUNT = 6
+	DF_TRACKER_BANK_NAME_FIELDS = 4,
+	DF_TRACKER_BANK_FIELD_COUNT = 7
 };
 
 extern const ui_field df_tracker_bank_fields[DF_TRACKER_BANK_FIELD_COUNT];
 
 typedef struct df_tracker_bank_table
 {
-	ui_table_state table;
 	df_array rows;  /* df_tracker_bank_row */
 	df_array order; /* uint32_t */
+	uint32_t field_count;
 	uint32_t sort_field;
 	bool descending;
 } df_tracker_bank_table;
@@ -205,7 +206,7 @@ void df_tracker_bank_init(df_tracker_bank_state* s);
 /* Frees arrays and unbinds if view != NULL. UI thread. */
 void df_tracker_bank_free(df_tracker_bank_state* s, ui_view* view, uint32_t samples_id, uint32_t instruments_id);
 
-/* Populates and binds the samples and instruments UI_TABLE controls from details. UI thread. */
+/* Populates and binds the samples and instruments UI_TABLE controls. Names borrow details until unbound. UI thread. */
 void df_tracker_bank_bind(df_tracker_bank_state* s, ui_view* view, uint32_t samples_id, uint32_t instruments_id,
                           const df_tracker_tune_details* details);
 

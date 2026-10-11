@@ -192,6 +192,7 @@ typedef struct df_faces_view_block
 	ui_label_state people_title;
 	ui_label_state people_subtitle;
 	ui_label_state no_matches;
+	char people_message[DF_LINE_CAP];
 	ui_button_state clear_filter;
 	ui_list_state people_list;
 	ui_box_state faces_col;
@@ -239,6 +240,7 @@ typedef struct df_view_faces_state
 	df_array cells;         /* df_face_cell */
 	df_array headings;      /* df_face_heading */
 	df_array sections;      /* ui_section over cells for UI_TILES */
+	uint64_t heading_base;  /* fresh action keys whenever a heading can acquire different faces */
 
 	df_array selected_row_keys;  /* dd_string (interned) */
 	dd_string focus_row_key;     /* interned */
@@ -516,7 +518,7 @@ df_faces_shown df_faces_shown_of(const df_face_store* store, uint32_t face)
 	const df_face_entry* entry = df_face_store_entry(store, face);
 	result.has_face = true;
 	result.face = face;
-	result.path = run->path;
+	result.path = df_interned_text(run->path);
 	result.area = df_face_entry_bounds(entry);
 	if (run->video)
 	{
@@ -650,7 +652,7 @@ void df_faces_view_model_limit_to(df_faces_view_model* m, df_faces_scope to)
 	for (uint32_t r = 0; r < runs; ++r)
 	{
 		const df_picture_run* run = df_face_store_run(m->store, r);
-		if (!df_picture_run_is_current(run) || !df_faces_scope_contains(m->scope, run->path))
+		if (!df_picture_run_is_current(run) || !df_faces_scope_contains(m->scope, df_interned_text(run->path)))
 		{
 			continue;
 		}
@@ -680,15 +682,17 @@ void df_faces_view_model_limit_to(df_faces_view_model* m, df_faces_scope to)
 	for (size_t wi = 0; wi < with_faces.count; ++wi)
 	{
 		const uint32_t r = wf[wi];
-		const df_array* pp = df_overview_find_picture_people(m->overview, df_face_store_run(m->store, r)->path);
-		if (pp == NULL)
+		const df_picture_people pp = df_overview_find_picture_people(m->overview,
+		                                                             df_interned_text(
+																		 df_face_store_run(m->store, r)->path));
+		if (pp.count == 0)
 		{
 			continue;
 		}
 		uint32_t counted[64];
 		size_t counted_n = 0;
-		const df_picture_person* entries = (const df_picture_person*)pp->p;
-		for (size_t pi = 0; pi < pp->count; ++pi)
+		const df_picture_person* entries = pp.p;
+		for (size_t pi = 0; pi < pp.count; ++pi)
 		{
 			if (!entries[pi].confirmed)
 			{
@@ -877,7 +881,7 @@ static void visit_collection_picture(void* raw_ctx, dd_string path, const df_ind
 			return;
 		}
 	}
-	if (!file->has_metadata || file->metadata.people.len == 0)
+	if (!file->has_metadata || df_interned_text(file->metadata.people).len == 0)
 	{
 		return;
 	}
@@ -890,7 +894,7 @@ static void visit_collection_picture(void* raw_ctx, dd_string path, const df_ind
 	clear_marks_scratch(&ctx->marks_scratch);
 	df_array_clear(&ctx->matched_scratch);
 
-	(void)df_faces_unpack_regions(md->face_regions, df_item_metadata_dimensions(md), md->orientation,
+	(void)df_faces_unpack_regions(df_interned_text(md->face_regions), df_item_metadata_dimensions(md), md->orientation,
 	                              &ctx->regions_scratch);
 	const df_faces_named_region* regions = (const df_faces_named_region*)ctx->regions_scratch.p;
 	const size_t region_count = ctx->regions_scratch.count;
@@ -925,7 +929,7 @@ static void visit_collection_picture(void* raw_ctx, dd_string path, const df_ind
 	df_array_init(&counted, sizeof(dd_string));
 	df_tag_set people_tags;
 	df_tag_set_init(&people_tags);
-	(void)df_tag_set_parse(&people_tags, md->people);
+	(void)df_tag_set_parse(&people_tags, df_interned_text(md->people));
 
 	const dd_string* tag_parts = (const dd_string*)people_tags.tags.p;
 	for (size_t pi = 0; pi < people_tags.tags.count; ++pi)
@@ -2892,7 +2896,8 @@ static void add_cell(const df_faces_shown* sh, df_member_kind kind, float score,
 	c->shown = *sh;
 	char kbuf[DF_CROP_KEY_CAP];
 	c->str_key = df_intern(df_faces_crop_key(sh, dd_slice_of(kbuf, sizeof kbuf)));
-	c->key = df_hash_string(c->str_key);
+	/* Keep the low section IDs and the high-bit heading actions out of the record namespace. */
+	c->key = (df_hash_string(c->str_key) & (UINT64_MAX >> 1)) | (UINT64_C(1) << 32);
 	df_text_copy(dd_slice_of(c->caption, sizeof c->caption), sys_path_file_name(sh->path));
 	c->member = kind;
 	c->score = score;
@@ -2926,6 +2931,30 @@ static void add_heading(dd_string text, dd_string label, size_t before, const df
 	h->key = df_intern(key);
 }
 
+static void invalidate_heading_actions(void)
+{
+	g_faces.heading_base = (UINT64_C(1) << 63) |
+	                       (g_faces.heading_base + 1 + (uint64_t)g_faces.headings.count * UI_SECTION_ACTIONS);
+}
+
+static df_face_heading_button* heading_button(uint64_t key, int32_t* heading)
+{
+	const uint64_t offset = key - g_faces.heading_base;
+	const uint64_t index = offset / UI_SECTION_ACTIONS;
+	const uint32_t slot = (uint32_t)(offset % UI_SECTION_ACTIONS);
+	if (index >= g_faces.headings.count)
+	{
+		return NULL;
+	}
+	df_face_heading* h = df_array_at(&g_faces.headings, (size_t)index);
+	if (slot >= h->button_count || h->buttons[slot].key != key)
+	{
+		return NULL;
+	}
+	*heading = (int32_t)index;
+	return &h->buttons[slot];
+}
+
 static void build_cells_internal(df_view_state* s, bool has_focus_face, uint32_t focus_face)
 {
 	if (g_faces.headings.count > 0 && g_faces.block.faces_tiles.items.scroll.offset.y > 0.0 &&
@@ -2951,6 +2980,7 @@ static void build_cells_internal(df_view_state* s, bool has_focus_face, uint32_t
 
 	df_array_clear(&g_faces.people_review);
 	df_array_clear(&g_faces.cells);
+	invalidate_heading_actions();
 	df_array_clear(&g_faces.headings);
 	df_array_clear(&g_faces.sections);
 	g_faces.faces_title[0] = '\0';
@@ -3418,7 +3448,7 @@ static void build_cells_internal(df_view_state* s, bool has_focus_face, uint32_t
 	}
 
 	/* Build ui_section array from headings for UI_TILES */
-	const df_face_heading* hp = (const df_face_heading*)g_faces.headings.p;
+	df_face_heading* hp = (df_face_heading*)g_faces.headings.p;
 	if (g_faces.headings.count > 0 && g_faces.cells.count > 0)
 	{
 		if (hp[0].before > 0)
@@ -3444,6 +3474,15 @@ static void build_cells_internal(df_view_state* s, bool has_focus_face, uint32_t
 					sec->count = (uint32_t)(next - hp[i].before);
 					sec->title = df_text_of(dd_view_of((const uint8_t*)hp[i].text, sizeof hp[i].text));
 					sec->key = (uint64_t)(i + 2);
+					for (uint32_t j = 0; j < hp[i].button_count; ++j)
+					{
+						df_face_heading_button* b = &hp[i].buttons[j];
+						b->key = g_faces.heading_base + i * UI_SECTION_ACTIONS + j;
+						sec->actions[j] = (ui_section_action){.key = b->key,
+						                                      .name = df_view_faces_heading_action_text(b->action),
+						                                      .icon = (uint32_t)df_view_faces_heading_action_icon(
+																  b->action)};
+					}
 				}
 			}
 		}
@@ -3451,6 +3490,16 @@ static void build_cells_internal(df_view_state* s, bool has_focus_face, uint32_t
 
 	apply_selection_to_records();
 	bind_collections();
+	if (g_faces.reveal_face)
+	{
+		const int32_t focus = df_view_faces_focus_cell();
+		if (focus >= 0)
+		{
+			const df_face_cell* cells = (const df_face_cell*)g_faces.cells.p;
+			ui_reveal(&g_faces.block.view, DF_FACES_ID_FACES_TILES, cells[focus].key);
+		}
+		g_faces.reveal_face = false;
+	}
 	update_bars_and_links(s);
 	df_view_faces_changed(s, true);
 }
@@ -3553,7 +3602,8 @@ static const ui_def faces_view_def[] = {
      .state = offsetof(df_faces_view_block, people_subtitle)},
 	{.kind = UI_LABEL,
      .id = DF_FACES_ID_NO_MATCHES,
-     .label = DF_T_FACES_NO_MATCHES,
+     .buffer = offsetof(df_faces_view_block, people_message),
+     .capacity = sizeof(((df_faces_view_block*)0)->people_message),
      .flags = UI_HIDDEN | UI_WRAP,
      .state = offsetof(df_faces_view_block, no_matches)},
 	{.kind = UI_BUTTON,
@@ -3579,7 +3629,7 @@ static const ui_def faces_view_def[] = {
      .id = DF_FACES_ID_FACES_TITLE_BTN,
      .style = UI_BUTTON_LINK,
      .icon = DF_ICON_RENAME,
-     .flags = UI_HIDDEN,
+     .flags = UI_HIDDEN | UI_TOOLTIP,
      .state = offsetof(df_faces_view_block, faces_title_btn),
      .buffer = offsetof(df_faces_view_block, faces_title_buf),
      .capacity = sizeof(((df_faces_view_block*)0)->faces_title_buf)},
@@ -3862,12 +3912,20 @@ static void update_bars_and_links(df_view_state* s)
 			break;
 		}
 	}
-	ui_show(&g_faces.block.view, DF_FACES_ID_NO_MATCHES, g_faces.model != NULL && has_filter && !any_named);
 	ui_show(&g_faces.block.view, DF_FACES_ID_CLEAR_FILTER, has_filter);
 
 	const bool faces_on = s != NULL && s->item_index != NULL && s->item_index->faces != NULL &&
 	                      df_face_search_is_enabled(s->item_index->faces);
 	ui_show(&g_faces.block.view, DF_FACES_ID_TURN_ON_BOX, !faces_on);
+	const bool show_message = g_faces.model != NULL && (has_filter ? !any_named : g_faces.rows.count == 0);
+	if (show_message)
+	{
+		const df_text_id message = has_filter ? DF_T_FACES_NO_MATCHES
+		                                      : (faces_on ? DF_T_FACES_NONE : DF_T_FACE_SEARCH_OFF);
+		df_text_copy(dd_slice_of(g_faces.block.people_message, sizeof g_faces.block.people_message), df_tt(message));
+		ui_update(&g_faces.block.view, DF_FACES_ID_NO_MATCHES);
+	}
+	ui_show(&g_faces.block.view, DF_FACES_ID_NO_MATCHES, show_message);
 
 	bool show_empty = false;
 	if (g_faces.model == NULL)
@@ -3982,6 +4040,16 @@ static uint32_t faces_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 		break;
 
 	case UI_EV_PRESS:
+		if (e->id == DF_FACES_ID_FACES_TILES)
+		{
+			int32_t heading;
+			const df_face_heading_button* b = heading_button(e->item, &heading);
+			if (b != NULL && g_faces.active)
+			{
+				df_view_faces_press_heading_button(s, heading, b->action);
+			}
+			return UI_DONE;
+		}
 		if (e->id == DF_FACES_ID_CLEAR_FILTER)
 		{
 			df_view_faces_filter_people(s, df_string_empty());
@@ -4162,6 +4230,11 @@ static uint32_t faces_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 		break;
 
 	case UI_Q_TOOLTIP:
+		if (e->id == DF_FACES_ID_FACES_TITLE_BTN)
+		{
+			(void)ui_reply_text(reply, df_tt(DF_T_FACES_RENAME_HINT));
+			return UI_ANSWERED;
+		}
 		if (e->id == DF_FACES_ID_PEOPLE_LIST)
 		{
 			const df_face_row* rows = (const df_face_row*)g_faces.rows.p;
@@ -4179,6 +4252,23 @@ static uint32_t faces_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 		}
 		else if (e->id == DF_FACES_ID_FACES_TILES)
 		{
+			int32_t heading;
+			const df_face_heading_button* b = heading_button(e->item, &heading);
+			if (b != NULL)
+			{
+				const df_face_heading* hp = (const df_face_heading*)g_faces.headings.p;
+				const size_t end = (size_t)heading + 1 < g_faces.headings.count ? hp[heading + 1].before
+				                                                                : g_faces.cells.count;
+				char count[DF_NAME_CAP];
+				char title[DF_LINE_CAP];
+				const dd_string label = df_view_faces_heading_action_text(b->action);
+				const dd_string faces = format_count_faces(end - hp[heading].before, dd_slice_of(count, sizeof count));
+				snprintf(title, sizeof title, "%.*s \xC2\xB7 %.*s", (int)label.len, (const char*)label.p,
+				         (int)faces.len, (const char*)faces.p);
+				(void)ui_reply_text(reply, df_cs(title));
+				(void)ui_reply_detail(reply, df_view_faces_heading_action_hint(b->action));
+				return UI_ANSWERED;
+			}
 			const df_face_cell* cells = (const df_face_cell*)g_faces.cells.p;
 			for (size_t i = 0; i < g_faces.cells.count; ++i)
 			{
@@ -4368,6 +4458,7 @@ static void faces_ops_deactivate(df_view_state* s)
 {
 	(void)s;
 	g_faces.active = false;
+	invalidate_heading_actions();
 	++g_faces.model_request;
 	g_faces.building = false;
 	g_faces.build_again = false;
@@ -4662,7 +4753,7 @@ void df_view_faces_open_at_face(df_view_state* s, uint32_t face)
 	{
 		const df_face_store* store = g_faces.model != NULL ? g_faces.model->store : NULL;
 		if (store == NULL || face >= df_face_store_face_count(store) ||
-		    !df_faces_scope_contains(g_faces.scope, df_face_store_run_of_face(store, face)->path))
+		    !df_faces_scope_contains(g_faces.scope, df_interned_text(df_face_store_run_of_face(store, face)->path)))
 		{
 			g_faces.scope.folder = df_string_empty();
 		}
@@ -5010,6 +5101,14 @@ void df_view_faces_sync_bounds_from_snapshot(const void* snap_ptr)
 	const float sc = view->scale > 0.0f ? view->scale : 1.0f;
 	const ui_snapshot_node_list nodes = ui_snapshot_nodes(snap);
 	df_face_cell* cp = (df_face_cell*)g_faces.cells.p;
+	df_face_heading* hp = (df_face_heading*)g_faces.headings.p;
+	for (size_t i = 0; i < g_faces.headings.count; ++i)
+	{
+		for (uint32_t j = 0; j < hp[i].button_count; ++j)
+		{
+			hp[i].buttons[j].bounds = (ld_rectf){0};
+		}
+	}
 	for (size_t ni = 0; ni < nodes.len; ++ni)
 	{
 		const ui_snapshot_node* n = &nodes.p[ni];
@@ -5017,6 +5116,13 @@ void df_view_faces_sync_bounds_from_snapshot(const void* snap_ptr)
 		{
 			const ld_rectf b = {(float)n->x / sc - view->bounds.x, (float)n->y / sc - view->bounds.y,
 			                    (float)n->width / sc, (float)n->height / sc};
+			int32_t heading;
+			df_face_heading_button* button = heading_button(n->key, &heading);
+			if (button != NULL)
+			{
+				button->bounds = b;
+				continue;
+			}
 			for (size_t ci = 0; ci < g_faces.cells.count; ++ci)
 			{
 				if (cp[ci].key == n->key)
@@ -5145,6 +5251,11 @@ const df_faces_view_model* df_view_faces_model(void)
 uint64_t df_view_faces_book_generation(void)
 {
 	return g_faces.book_generation;
+}
+
+uint64_t df_view_faces_grid_revision(void)
+{
+	return g_faces.heading_base;
 }
 
 bool df_view_faces_book_editable(const df_view_state* s)
@@ -5850,22 +5961,28 @@ dd_string df_view_faces_bubble_cell_for_tests(df_view_state* s, int32_t cell, dd
 			if (idx_file.has_metadata)
 			{
 				const df_item_metadata* md = &idx_file.metadata;
-				if (md->location_place.len > 0 && md->location_state.len > 0 && md->location_country.len > 0)
+				if (df_interned_text(md->location_place).len > 0 && df_interned_text(md->location_state).len > 0 &&
+				    df_interned_text(md->location_country).len > 0)
 				{
-					snprintf(place_buf, sizeof place_buf, "%.*s, %.*s, %.*s", (int)md->location_place.len,
-					         (const char*)md->location_place.p, (int)md->location_state.len,
-					         (const char*)md->location_state.p, (int)md->location_country.len,
-					         (const char*)md->location_country.p);
+					snprintf(place_buf, sizeof place_buf, "%.*s, %.*s, %.*s",
+					         (int)df_interned_text(md->location_place).len,
+					         (const char*)df_interned_text(md->location_place).p,
+					         (int)df_interned_text(md->location_state).len,
+					         (const char*)df_interned_text(md->location_state).p,
+					         (int)df_interned_text(md->location_country).len,
+					         (const char*)df_interned_text(md->location_country).p);
 				}
-				else if (md->location_place.len > 0 && md->location_country.len > 0)
+				else if (df_interned_text(md->location_place).len > 0 && df_interned_text(md->location_country).len > 0)
 				{
-					snprintf(place_buf, sizeof place_buf, "%.*s, %.*s", (int)md->location_place.len,
-					         (const char*)md->location_place.p, (int)md->location_country.len,
-					         (const char*)md->location_country.p);
+					snprintf(place_buf, sizeof place_buf, "%.*s, %.*s", (int)df_interned_text(md->location_place).len,
+					         (const char*)df_interned_text(md->location_place).p,
+					         (int)df_interned_text(md->location_country).len,
+					         (const char*)df_interned_text(md->location_country).p);
 				}
-				else if (md->location_place.len > 0)
+				else if (df_interned_text(md->location_place).len > 0)
 				{
-					(void)df_text_copy(dd_slice_of((uint8_t*)place_buf, sizeof place_buf), md->location_place);
+					(void)df_text_copy(dd_slice_of((uint8_t*)place_buf, sizeof place_buf),
+					                   df_interned_text(md->location_place));
 				}
 			}
 		}

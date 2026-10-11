@@ -35,6 +35,9 @@ dd_status df_zip_add_file(df_zip_file* z, dd_string path, dd_string name);
    in arena. */
 dd_status df_zip_list(dd_string zip_path, dd_arena* arena, df_array* out);
 
+/* Records a central-directory size, including a genuine zero, and its preview text. */
+void df_zip_set_compressed_size(df_archive_item* item, uint64_t bytes);
+
 /* Whether an entry starting at offset and holding size bytes needs ZIP64 headers. */
 bool df_zip_entry_needs_zip64(uint64_t offset, uint64_t size);
 

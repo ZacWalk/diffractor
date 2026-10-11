@@ -713,6 +713,31 @@ def window_lifetimes_session(exe, root, check):
         check(any(name.startswith("2|") for name in status_names()),
               "turning the filter off restores the unfiltered totals")
 
+        # The same recovery belongs above partial results and at the centre of an empty pane.
+        wait_click(click_control(status_command("filter_photos")))
+        settle()
+        partial = gallery_control("Clear filters", "link")
+        wait_click(click_control(partial))
+        settle()
+        check(not status_command("filter_photos").get("checked") and any(name.startswith("2|") for name in status_names()),
+              "the notice above partial results clears the media filter")
+        wait_click(click_control(status_command("filter_photos")))
+        settle()
+        call("ui_act", id="status/edit/filter", action="type", text="no-matching-name")
+        settle()
+        reveal = gallery_control("Clear filters", "link")
+        nodes = call("snapshot", view="items")["nodes"]
+        check(any(n.get("name") == "No visible items" for n in nodes)
+              and not any(n.get("name") == "Nothing found." for n in nodes)
+              and partial["bounds"][1] < reveal["bounds"][1] < 600,
+              "the empty pane explains the filters and moves recovery below the heading")
+        wait_click(click_control(reveal))
+        settle()
+        box = next(c for c in status_controls() if c["id"] == "status/edit/filter")
+        check(not box.get("text") and not status_command("filter_photos").get("checked")
+              and any(name.startswith("2|") for name in status_names()),
+              "showing filtered items clears both filters and restores the listing")
+
         call("select", names=["photo.png"])
         call("window", width=1000, height=700)
         settle()
@@ -1076,6 +1101,9 @@ def window_lifetimes_session(exe, root, check):
             playback_state(False)
         slider = next((n for n in call("snapshot", view="media").get("nodes", []) if n.get("role") == "slider"), None)
         check(slider is not None, "fullscreen WAV exposes its playback timeline")
+        unnamed = [n["id"] for n in call("snapshot", view="media").get("nodes", [])
+                   if n.get("role") in ("button", "slider", "edit") and not n.get("name")]
+        check(not unnamed, f"a screen reader has a name for every player control ({unnamed})")
         if slider is not None:
             call("act", view="media", id=slider["id"], action="set_value", value=400)
             settle()
@@ -1450,6 +1478,14 @@ def main(exe):
             check(run.get("isError") is True and not os.listdir(remote), "and running it needs write")
 
             session.call("command_run", {"command": "view_close"})
+
+            session.call("command_run", {"command": "tool_import"})
+            session.call("wait_until_idle", {"timeout_s": 60}, timeout=90)
+            chosen = text_of(session.call("task_set", {"checks": {"Other folder": True, "Replace": True}}))
+            check("[x] Other folder" in chosen and "[x] Replace" in chosen and "[ ] Block run" in chosen,
+                  "task_set chooses the radio button it names, in a group and in a row of its own")
+            session.call("command_run", {"command": "view_close"})
+
             pair = ["beach.png", "walk.png"]
             counts = [session.call("select", {"names": pair}).get("structuredContent", {}).get("selected")
                       for _ in range(2)]

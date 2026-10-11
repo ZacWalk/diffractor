@@ -517,9 +517,8 @@ static void release_test_view_model(df_shared* s)
 
 static df_faces_view_model* make_test_view_model(const df_face_store* store, const df_overview* overview)
 {
-	df_faces_view_model* m =
-		(df_faces_view_model*)df_shared_alloc(sizeof(df_faces_view_model), DF_SHARED_FACES_VIEW_MODEL,
-		                                      release_test_view_model);
+	df_faces_view_model* m = (df_faces_view_model*)df_shared_alloc(sizeof(df_faces_view_model),
+	                                                               DF_SHARED_FACES_VIEW_MODEL, release_test_view_model);
 	if (m == NULL)
 	{
 		return NULL;
@@ -677,8 +676,8 @@ static void people_on_axes(recognition_fixture* f, dd_view_string names, uint32_
 
 static void load_item_for_test(df_index_state* index, dd_string path)
 {
-	const df_validate_folder_result node =
-		df_index_state_validate_folder(index, sys_path_folder(path), true, sys_utc_now());
+	const df_validate_folder_result node = df_index_state_validate_folder(index, sys_path_folder(path), true,
+	                                                                      sys_utc_now());
 	if (node.folder != NULL)
 	{
 		df_index_state_scan_item(index, node.folder, path, false, false, false, false, 0, false,
@@ -873,9 +872,8 @@ static void should_leave_faces_marked_not_a_face_out_of_every_count_of_faces(dd_
 	df_face_mark_init(&smark);
 	const bool has_smark = df_face_book_signature_mark(&restored, &key, &smark);
 	df_expect_bool_eq(t, true,
-	                  txt_str_starts(csv, df_cs("Diffractor faces,5")) &&
-	                      txt_contains(csv, df_cs(",2,\r\n")) && res.ok && has_smark &&
-	                      smark.visibility == DF_FACE_VISIBILITY_NOT_A_FACE,
+	                  txt_str_starts(csv, df_cs("Diffractor faces,5")) && txt_contains(csv, df_cs(",2,\r\n")) &&
+	                      res.ok && has_smark && smark.visibility == DF_FACE_VISIBILITY_NOT_A_FACE,
 	                  "the CSV keeps not a face as a 2, and reads it back", __FILE__, __LINE__);
 	df_face_mark_free(&smark);
 
@@ -888,8 +886,8 @@ static void should_leave_faces_marked_not_a_face_out_of_every_count_of_faces(dd_
 	}
 	df_face_book v4_book;
 	df_face_book_init(&v4_book);
-	const df_face_import_result v4_res =
-		df_face_book_import_csv(&v4_book, (dd_string){(const uint8_t*)older_bytes.p, older_bytes.count});
+	const df_face_import_result v4_res = df_face_book_import_csv(&v4_book, (dd_string){(const uint8_t*)older_bytes.p,
+	                                                                                   older_bytes.count});
 	df_expect_bool_eq(t, false, v4_res.ok, "which no version 4 file holds", __FILE__, __LINE__);
 	df_face_book_free(&v4_book);
 	df_array_free(&older_bytes);
@@ -1089,8 +1087,8 @@ static void should_group_similar_unknown_faces_for_selection(dd_test* t)
 	df_array_init(&sel, sizeof(int32_t));
 	(void)df_view_faces_selected_cells(&sel);
 	const int32_t expected_sel[3] = {0, 1, 2};
-	df_expect_bool_eq(t, true, i32_array_eq(&sel, expected_sel, 3),
-	                  "the adjacent lookalikes can be range selected", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, i32_array_eq(&sel, expected_sel, 3), "the adjacent lookalikes can be range selected",
+	                  __FILE__, __LINE__);
 	df_array_free(&sel);
 
 	df_view_faces_reset();
@@ -1138,8 +1136,8 @@ static void should_make_the_same_overview_on_one_thread_as_on_several(dd_test* t
 
 	const df_overview* one = recognition_compare(&f);
 	int32_t nthreads = 4;
-	const df_overview* several =
-		recognition_compare_with(&f, no_regions, NULL, df_faces_defaults(), threads_for_run, &nthreads);
+	const df_overview* several = recognition_compare_with(&f, no_regions, NULL, df_faces_defaults(), threads_for_run,
+	                                                      &nthreads);
 
 	bool same = one->people.count == several->people.count;
 	size_t offers = 0;
@@ -1170,8 +1168,7 @@ static void should_make_the_same_overview_on_one_thread_as_on_several(dd_test* t
 	const df_array* u_one = df_overview_unknown_for_review(one);
 	const df_array* u_sev = df_overview_unknown_for_review(several);
 	df_expect_bool_eq(t, true,
-	                  u_one->count == u_sev->count &&
-	                      u32_array_eq(u_one, (const uint32_t*)u_sev->p, u_sev->count) &&
+	                  u_one->count == u_sev->count && u32_array_eq(u_one, (const uint32_t*)u_sev->p, u_sev->count) &&
 	                      one->unknown_runs.count == several->unknown_runs.count &&
 	                      u32_array_eq(&one->unknown_runs, (const uint32_t*)several->unknown_runs.p,
 	                                   several->unknown_runs.count) &&
@@ -1278,6 +1275,30 @@ static void should_keep_unclear_lookalikes_out_of_runs(dd_test* t)
 	recognition_fixture_free(&f);
 }
 
+// The heading model used to offer these actions without binding any buttons to the visible grid.
+static ui_event face_heading_press(dd_test* t, size_t section, uint32_t button, df_face_heading_action action)
+{
+	ui_view* view = df_view_faces_ops.view();
+	for (uint32_t i = 0; i < view->count; ++i)
+	{
+		if (view->def[i].kind != UI_TILES)
+		{
+			continue;
+		}
+		const uint32_t id = view->def[i].id;
+		const ui_tiles_state* tiles = ui_state(view, id);
+		if (DD_EXPECT(t, tiles != NULL && section < tiles->items.binding.section_count))
+		{
+			const ui_section_action* a = &tiles->items.binding.sections[section].actions[button];
+			DD_EXPECT(t, a->key != 0 && a->icon == (uint32_t)df_view_faces_heading_action_icon(action) &&
+			                 dd_string_eq(a->name, df_view_faces_heading_action_text(action)));
+			return (ui_event){.type = UI_EV_PRESS, .id = id, .item = a->key};
+		}
+	}
+	DD_EXPECT(t, false);
+	return (ui_event){.type = UI_EV_PRESS};
+}
+
 // docs/faces.md#91-people: a run's heading can name or hide every face under it, and the unique and the unclear faces'
 // headings can hide theirs; Hide all hides just those faces, with an Undo, and Name all selects its run to be named.
 // The scroll bar beside them is as wide as their widest word, not their widest name.
@@ -1326,13 +1347,15 @@ static void should_name_or_hide_a_whole_unknown_group_from_its_heading(dd_test* 
 	                  __LINE__);
 	df_expect_bool_eq(t, true,
 	                  headings[0].button_count == 2 && headings[0].buttons[0].action == DF_HEADING_ACTION_NAME &&
-	                      headings[0].buttons[1].action == DF_HEADING_ACTION_HIDE &&
-	                      headings[1].button_count == 1 && headings[1].buttons[0].action == DF_HEADING_ACTION_HIDE &&
-	                      headings[2].button_count == 1 && headings[2].buttons[0].action == DF_HEADING_ACTION_HIDE,
+	                      headings[0].buttons[1].action == DF_HEADING_ACTION_HIDE && headings[1].button_count == 1 &&
+	                      headings[1].buttons[0].action == DF_HEADING_ACTION_HIDE && headings[2].button_count == 1 &&
+	                      headings[2].buttons[0].action == DF_HEADING_ACTION_HIDE,
 	                  "a run can be named or hidden; the unique and unclear faces only hidden", __FILE__, __LINE__);
 
 	df_face_book* book = &fx->index.faces->book;
-	df_view_faces_press_heading_button(&fx->state, 2, DF_HEADING_ACTION_HIDE);
+	const ui_event hide = face_heading_press(t, 2, 0, DF_HEADING_ACTION_HIDE);
+	const ui_event old_run = face_heading_press(t, 0, 1, DF_HEADING_ACTION_HIDE);
+	DD_EXPECT(t, df_view_faces_ops.fn(NULL, df_view_faces_ops.view(), &hide, NULL) == UI_DONE);
 	df_array m_u1;
 	df_array m_u2;
 	df_array m_single;
@@ -1361,7 +1384,11 @@ static void should_name_or_hide_a_whole_unknown_group_from_its_heading(dd_test* 
 	df_array_free(&m_u2);
 	df_array_free(&m_single);
 
-	df_view_faces_press_heading_button(&fx->state, 0, DF_HEADING_ACTION_NAME);
+	const uint64_t generation = df_face_book_generation(book);
+	(void)df_view_faces_ops.fn(NULL, df_view_faces_ops.view(), &old_run, NULL);
+	DD_EXPECT(t, generation == df_face_book_generation(book));
+	const ui_event name = face_heading_press(t, 0, 0, DF_HEADING_ACTION_NAME);
+	DD_EXPECT(t, df_view_faces_ops.fn(NULL, df_view_faces_ops.view(), &name, NULL) == UI_DONE);
 	df_array sel;
 	df_array_init(&sel, sizeof(int32_t));
 	(void)df_view_faces_selected_cells(&sel);
@@ -1526,8 +1553,7 @@ static void should_list_hidden_faces_and_not_faces_apart_and_mark_not_faces_with
 	df_expect_bool_eq(t, true,
 	                  st_marks.count == 0 && hcount == 1 &&
 	                      dd_string_eq(dd_string_cstr(headings[0].text), df_tt(DF_T_FACES_HIDDEN_SECTION)),
-	                  "Show again makes it a face again, and Not faces goes with the last of them", __FILE__,
-	                  __LINE__);
+	                  "Show again makes it a face again, and Not faces goes with the last of them", __FILE__, __LINE__);
 	df_array_free(&st_marks);
 
 	faces_view_fixture_free(&v);
@@ -1732,8 +1758,7 @@ static void should_delete_the_pictures_of_the_selected_faces_through_the_delete_
 	                  dc.paths.count == 2 &&
 	                      df_text_ieq(*(const dd_string*)df_array_at(&dc.paths, 0),
 	                                  recognition_path(df_cs("one.jpg"))) &&
-	                      df_text_ieq(*(const dd_string*)df_array_at(&dc.paths, 1),
-	                                  recognition_path(df_cs("two.jpg"))),
+	                      df_text_ieq(*(const dd_string*)df_array_at(&dc.paths, 1), recognition_path(df_cs("two.jpg"))),
 	                  "which deletes those, each once, as Items' Delete does, and no other", __FILE__, __LINE__);
 	df_array_clear(&dc.paths);
 
@@ -1748,9 +1773,8 @@ static void should_delete_the_pictures_of_the_selected_faces_through_the_delete_
 	                   df_view_faces_delete_text(), "a video's face deletes the video", __FILE__, __LINE__);
 	df_view_faces_delete_pictures(&v.fx->state);
 	df_expect_bool_eq(t, true,
-	                  dc.paths.count == 1 &&
-	                      df_text_ieq(*(const dd_string*)df_array_at(&dc.paths, 0),
-	                                  recognition_path(df_cs("clip.mp4"))),
+	                  dc.paths.count == 1 && df_text_ieq(*(const dd_string*)df_array_at(&dc.paths, 0),
+	                                                     recognition_path(df_cs("clip.mp4"))),
 	                  "and nothing else", __FILE__, __LINE__);
 	df_array_clear(&dc.paths);
 
@@ -1854,7 +1878,8 @@ static void should_list_unknown_faces_like_one_marked_not_a_face_apart_as_probab
 	(void)df_face_book_marks(book, recognition_path(df_cs("statue-3.jpg")), &m3);
 	df_expect_bool_eq(t, true,
 	                  unk_row != NULL && dd_string_eq(dd_string_cstr(unk_row->detail), four) && hcount > 0 &&
-	                      dd_string_eq(dd_string_cstr(headings[hcount - 1].text), df_tt(DF_T_FACES_PROBABLY_NOT_FACES)) &&
+	                      dd_string_eq(dd_string_cstr(headings[hcount - 1].text),
+	                                   df_tt(DF_T_FACES_PROBABLY_NOT_FACES)) &&
 	                      df_face_heading_has(&headings[hcount - 1], DF_HEADING_ACTION_NOT_FACES) &&
 	                      like_cell != NULL && like_cell->probably_not_face && m2.count == 0 && m3.count == 0,
 	                  "Unknown counts them, and lists them under Probably not faces, marking nothing", __FILE__,
@@ -1866,8 +1891,7 @@ static void should_list_unknown_faces_like_one_marked_not_a_face_apart_as_probab
 	const size_t scount = df_view_faces_suggestion_buttons(faces_view_fixture_cell_of(like), shortcuts);
 	df_face_suggestion_button p_shortcuts[4];
 	const size_t p_scount = df_view_faces_suggestion_buttons(faces_view_fixture_cell_of(person), p_shortcuts);
-	df_expect_bool_eq(t, true,
-	                  scount == 1 && shortcuts[0].action == DF_SUGGESTION_ACTION_NOT_A_FACE && p_scount == 0,
+	df_expect_bool_eq(t, true, scount == 1 && shortcuts[0].action == DF_SUGGESTION_ACTION_NOT_A_FACE && p_scount == 0,
 	                  "each has a shortcut that says it is not a face", __FILE__, __LINE__);
 	if (scount > 0)
 	{
@@ -1880,8 +1904,7 @@ static void should_list_unknown_faces_like_one_marked_not_a_face_apart_as_probab
 		(void)df_face_book_marks(book, recognition_path(df_cs("statue-3.jpg")), &m3);
 		df_expect_bool_eq(t, true,
 		                  m2.count == 1 &&
-		                      ((const df_face_mark*)df_array_at(&m2, 0))->visibility ==
-		                          DF_FACE_VISIBILITY_NOT_A_FACE &&
+		                      ((const df_face_mark*)df_array_at(&m2, 0))->visibility == DF_FACE_VISIBILITY_NOT_A_FACE &&
 		                      m3.count == 0 && df_view_faces_can_undo_placement(&v.fx->state),
 		                  "marking that face alone, with an Undo", __FILE__, __LINE__);
 		for (size_t i = 0; i < m2.count; ++i)
@@ -1894,7 +1917,8 @@ static void should_list_unknown_faces_like_one_marked_not_a_face_apart_as_probab
 	}
 
 	headings = df_view_faces_headings(&hcount);
-	df_view_faces_press_heading_button(&v.fx->state, (int32_t)hcount - 1, DF_HEADING_ACTION_NOT_FACES);
+	const ui_event mark = face_heading_press(t, hcount - 1, 0, DF_HEADING_ACTION_NOT_FACES);
+	DD_EXPECT(t, df_view_faces_ops.fn(NULL, df_view_faces_ops.view(), &mark, NULL) == UI_DONE);
 	df_array mp;
 	df_array ms;
 	df_array_init(&m2, sizeof(df_face_mark));
@@ -1907,11 +1931,9 @@ static void should_list_unknown_faces_like_one_marked_not_a_face_apart_as_probab
 	(void)df_face_book_marks(book, recognition_path(df_cs("somewhat.jpg")), &ms);
 	df_expect_bool_eq(t, true,
 	                  m2.count == 1 &&
-	                      ((const df_face_mark*)df_array_at(&m2, 0))->visibility ==
-	                          DF_FACE_VISIBILITY_NOT_A_FACE &&
+	                      ((const df_face_mark*)df_array_at(&m2, 0))->visibility == DF_FACE_VISIBILITY_NOT_A_FACE &&
 	                      m3.count == 1 &&
-	                      ((const df_face_mark*)df_array_at(&m3, 0))->visibility ==
-	                          DF_FACE_VISIBILITY_NOT_A_FACE &&
+	                      ((const df_face_mark*)df_array_at(&m3, 0))->visibility == DF_FACE_VISIBILITY_NOT_A_FACE &&
 	                      mp.count == 0 && ms.count == 0,
 	                  "and the heading's button marks them all, and no other", __FILE__, __LINE__);
 	for (size_t i = 0; i < m2.count; ++i)
@@ -1959,8 +1981,8 @@ static void should_limit_unknown_faces_to_a_folder_and_show_all_of_them_again(dd
 	const uint32_t b1 = recognition_add_in(&f, anna, df_cs("b1.jpg"), (df_faces_found_face_view){&ff, 1});
 	df_faces_found_face_free(&ff);
 	ff = face_like(&va2, f.left, true);
-	const uint32_t a2 =
-		recognition_add_in(&f, df_cs("C:\\pictures\\anna\\2019"), df_cs("a2.jpg"), (df_faces_found_face_view){&ff, 1});
+	const uint32_t a2 = recognition_add_in(&f, df_cs("C:\\pictures\\anna\\2019"), df_cs("a2.jpg"),
+	                                       (df_faces_found_face_view){&ff, 1});
 	df_faces_found_face_free(&ff);
 	ff = face_like(&vs1, f.left, true);
 	const uint32_t single = recognition_add_in(&f, anna, df_cs("single.jpg"), (df_faces_found_face_view){&ff, 1});
@@ -1969,8 +1991,7 @@ static void should_limit_unknown_faces_to_a_folder_and_show_all_of_them_again(dd
 	const uint32_t unclear = recognition_add_in(&f, anna, df_cs("unclear.jpg"), (df_faces_found_face_view){&ff, 1});
 	df_faces_found_face_free(&ff);
 	ff = face_like(&va3, f.left, true);
-	(void)recognition_add_in(&f, df_cs("C:\\pictures\\annabel"), df_cs("a3.jpg"),
-	                         (df_faces_found_face_view){&ff, 1});
+	(void)recognition_add_in(&f, df_cs("C:\\pictures\\annabel"), df_cs("a3.jpg"), (df_faces_found_face_view){&ff, 1});
 	df_faces_found_face_free(&ff);
 	ff = face_like(&vb2, f.left, true);
 	const uint32_t b2 = recognition_add_in(&f, other, df_cs("b2.jpg"), (df_faces_found_face_view){&ff, 1});
@@ -2001,8 +2022,9 @@ static void should_limit_unknown_faces_to_a_folder_and_show_all_of_them_again(dd
 	df_array srows;
 	df_array_init(&srows, sizeof(int32_t));
 	(void)df_view_faces_selected_rows(&srows);
-	df_expect_bool_eq(t, true, srows.count == 1 && *(const int32_t*)df_array_at(&srows, 0) == 0 &&
-	                               rows[0].what == DF_FACE_ROW_UNKNOWN,
+	df_expect_bool_eq(t, true,
+	                  srows.count == 1 && *(const int32_t*)df_array_at(&srows, 0) == 0 &&
+	                      rows[0].what == DF_FACE_ROW_UNKNOWN,
 	                  "the folder's review opens on Unknown", __FILE__, __LINE__);
 	df_array_free(&srows);
 
@@ -2050,8 +2072,7 @@ static void should_limit_unknown_faces_to_a_folder_and_show_all_of_them_again(dd
 	rows = df_view_faces_rows(&rcount);
 	df_expect_bool_eq(t, true,
 	                  dd_string_eq(dd_string_cstr(rows[0].detail), c5) &&
-	                      dd_string_eq(df_view_faces_faces_detail(),
-	                                   (dd_string){d5buf, d5len > 0 ? (size_t)d5len : 0}),
+	                      dd_string_eq(df_view_faces_faces_detail(), (dd_string){d5buf, d5len > 0 ? (size_t)d5len : 0}),
 	                  "Unknown counts the faces it lists, and its header says where they are", __FILE__, __LINE__);
 
 	df_face_book* book = &fx->index.faces->book;
@@ -2095,20 +2116,20 @@ static void should_limit_unknown_faces_to_a_folder_and_show_all_of_them_again(dd
 	uint8_t d9buf[256];
 	const dd_string c9 = df_format_plural(DF_P_FACES_COUNT_FMT, 9, 0, dd_slice_of(c9buf, sizeof c9buf));
 	const int d9len = snprintf((char*)d9buf, sizeof d9buf, "%.*s \xC2\xB7 %.*s", (int)c9.len, (const char*)c9.p,
-	                          (int)ord.len, (const char*)ord.p);
+	                           (int)ord.len, (const char*)ord.p);
 	df_expect_bool_eq(t, true,
 	                  df_faces_scope_is_empty(df_view_faces_scope()) && ccount == 9 &&
 	                      dd_string_eq(dd_string_cstr(rows[0].detail), c9) &&
-	                      dd_string_eq(df_view_faces_faces_detail(),
-	                                   (dd_string){d9buf, d9len > 0 ? (size_t)d9len : 0}),
+	                      dd_string_eq(df_view_faces_faces_detail(), (dd_string){d9buf, d9len > 0 ? (size_t)d9len : 0}),
 	                  "All Unknown lists and counts every face of Unknown again, and says nothing of a folder",
 	                  __FILE__, __LINE__);
 
 	df_view_faces_review_folder(&fx->state, anna);
 	df_view_faces_open_at_face(&fx->state, a1);
 	cells = df_view_faces_cells(&ccount);
-	df_expect_bool_eq(t, true, df_view_faces_scope().folder.len > 0 && df_text_ieq(df_view_faces_scope().folder, anna) &&
-	                               ccount == 5,
+	df_expect_bool_eq(t, true,
+	                  df_view_faces_scope().folder.len > 0 && df_text_ieq(df_view_faces_scope().folder, anna) &&
+	                      ccount == 5,
 	                  "opened at a face in the folder, the review stays limited to it", __FILE__, __LINE__);
 	df_view_faces_open_at_face(&fx->state, b2);
 	df_expect_bool_eq(t, true, df_faces_scope_is_empty(df_view_faces_scope()),
@@ -2156,8 +2177,7 @@ static void should_offer_a_folders_name_for_the_one_group_of_faces_that_fills_it
 		(void)recognition_add_in(&f, anna, df_cs("5.jpg"), (df_faces_found_face_view){NULL, 0});
 		(void)recognition_add_in(&f, anna, df_cs("6.jpg"), (df_faces_found_face_view){NULL, 0});
 		ff = face_like(&vc6, f.left, true);
-		(void)recognition_add_in(&f, df_cs("C:\\pictures\\other"), df_cs("7.jpg"),
-		                         (df_faces_found_face_view){&ff, 1});
+		(void)recognition_add_in(&f, df_cs("C:\\pictures\\other"), df_cs("7.jpg"), (df_faces_found_face_view){&ff, 1});
 		df_faces_found_face_free(&ff);
 
 		const df_overview* overview = recognition_compare(&f);
@@ -2296,8 +2316,8 @@ static void should_offer_a_folders_name_for_the_one_group_of_faces_that_fills_it
 		const df_overview* pov = recognition_compare(&pair);
 		df_faces_view_model* pmodel = make_test_view_model(pair.store, pov);
 		df_faces_view_model_limit_to(pmodel, (df_faces_scope){df_intern(two_dir)});
-		df_expect_bool_eq(t, true, pmodel->named_by_folder.count == 0, "nor one in fewer than three pictures",
-		                  __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, pmodel->named_by_folder.count == 0, "nor one in fewer than three pictures", __FILE__,
+		                  __LINE__);
 		df_shared_release(&pmodel->shared);
 		df_overview_release(pov);
 		recognition_fixture_free(&pair);
@@ -2317,8 +2337,8 @@ static void should_offer_a_folders_name_for_the_one_group_of_faces_that_fills_it
 	                  pr.count == 3 && dd_string_eq(pr.names[0], df_cs("Anna")) &&
 	                      dd_string_eq(pr.first_label, new_anna) && dd_string_eq(pr.names[1], df_cs("Tom")) &&
 	                      dd_string_eq(pr.names[2], df_cs("Sam")) && !pr.auto_select_first,
-	                  "the folder's name leads the popup's list as a new person, and is not chosen by itself",
-	                  __FILE__, __LINE__);
+	                  "the folder's name leads the popup's list as a new person, and is not chosen by itself", __FILE__,
+	                  __LINE__);
 
 	df_view_faces_reset();
 	df_test_fixture_destroy(fx);
@@ -2412,8 +2432,7 @@ static void should_offer_the_one_face_of_a_picture_to_the_one_person_it_names(dd
 	                      a->confirmed_pictures == 1 && a->pictures == 2,
 	                  "a region still places its face, and the offer is counted apart from it", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  overview_person_of_face(o, two_faces) == NULL &&
-	                      overview_person_of_face(o, two_names) == NULL &&
+	                  overview_person_of_face(o, two_faces) == NULL && overview_person_of_face(o, two_names) == NULL &&
 	                      overview_person_of_face(o, rejected) == NULL,
 	                  "not where the picture has two faces or names two people, nor to a person rejected for the face",
 	                  __FILE__, __LINE__);
@@ -2591,7 +2610,8 @@ static void should_compare_and_show_different_looks_without_training_on_suggeste
 	intermediate.hash = df_faces_quantize(&v);
 	(void)recognition_add(&f, df_cs("intermediate.jpg"), (df_faces_found_face_view){&intermediate, 1});
 	df_faces_found_face bridge_ff = face_like(&va3, box, true);
-	const uint32_t bridge_only = recognition_add(&f, df_cs("bridge-only.jpg"), (df_faces_found_face_view){&bridge_ff, 1});
+	const uint32_t bridge_only = recognition_add(&f, df_cs("bridge-only.jpg"),
+	                                             (df_faces_found_face_view){&bridge_ff, 1});
 	df_faces_found_face_free(&bridge_ff);
 
 	df_faces_tuning tuning = *df_faces_defaults();
@@ -2625,8 +2645,7 @@ static void should_compare_and_show_different_looks_without_training_on_suggeste
 				sugg_sorted = false;
 			}
 		}
-		const float back_score =
-			((const df_person_member*)df_array_at(&p->confirmed, p->confirmed.count - 1))->score;
+		const float back_score = ((const df_person_member*)df_array_at(&p->confirmed, p->confirmed.count - 1))->score;
 		df_expect_bool_eq(t, true, back_score == DF_NOT_COMPARED && conf_sorted && sugg_sorted,
 		                  "best matches first in both sections, no invented score for a missing hash", __FILE__,
 		                  __LINE__);
@@ -2702,8 +2721,7 @@ static void should_offer_whom_a_face_most_likely_is_when_naming_it(dd_test* t)
 	                  suggested != NULL && dd_string_eq(suggested->name, df_cs("Amy")) &&
 	                      likely_names_eq(o, (dd_view_u32){&clear, 1}, dd_view_string_make(NULL, 0), exp_amy, 1),
 	                  "a clear likeness offers the one person it is suggested for", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true,
-	                  likely_names_eq(o, (dd_view_u32){&clear, 1}, (dd_view_string){leave_amy, 1}, exp_ben, 1),
+	df_expect_bool_eq(t, true, likely_names_eq(o, (dd_view_u32){&clear, 1}, (dd_view_string){leave_amy, 1}, exp_ben, 1),
 	                  "named as someone else, it offers the next most like it", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, likely_names_eq(o, (dd_view_u32){&stranger, 1}, dd_view_string_make(NULL, 0), NULL, 0),
 	                  "nobody it resembles less than similar", __FILE__, __LINE__);
@@ -2742,7 +2760,8 @@ static void should_not_offer_whom_a_face_cannot_be_when_naming_it(dd_test* t)
 		recognition_set_marks(&f, recognition_path(df_cs("not-amy.jpg")), (df_face_mark_view){&m, 1});
 		df_face_mark_free(&m);
 		const df_overview* o = recognition_compare(&f);
-		df_expect_bool_eq(t, true, likely_names_eq(o, (dd_view_u32){&face, 1}, dd_view_string_make(NULL, 0), exp_ben, 1),
+		df_expect_bool_eq(t, true,
+		                  likely_names_eq(o, (dd_view_u32){&face, 1}, dd_view_string_make(NULL, 0), exp_ben, 1),
 		                  "not a person it is ruled out for", __FILE__, __LINE__);
 		df_overview_release(o);
 		recognition_fixture_free(&f);
@@ -2799,7 +2818,8 @@ static void should_not_offer_whom_a_face_cannot_be_when_naming_it(dd_test* t)
 		const uint32_t face = recognition_add(&f, df_cs("like-not-ben.jpg"), (df_faces_found_face_view){&ff, 1});
 		df_faces_found_face_free(&ff);
 		const df_overview* o = recognition_compare(&f);
-		df_expect_bool_eq(t, true, likely_names_eq(o, (dd_view_u32){&face, 1}, dd_view_string_make(NULL, 0), exp_amy, 1),
+		df_expect_bool_eq(t, true,
+		                  likely_names_eq(o, (dd_view_u32){&face, 1}, dd_view_string_make(NULL, 0), exp_amy, 1),
 		                  "nor one it resembles no more than a face ruled out for them", __FILE__, __LINE__);
 		df_overview_release(o);
 		recognition_fixture_free(&f);
@@ -2814,10 +2834,8 @@ static void should_list_whom_to_name_a_face_most_likely_first(dd_test* t)
 {
 	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
 	const df_person_word collection[5] = {
-		{.text = df_intern(df_cs("Tom")), .occurrences = 210},
-		{.text = df_intern(df_cs("Sam")), .occurrences = 152},
-		{.text = df_intern(df_cs("Ella")), .occurrences = 98},
-		{.text = df_intern(df_cs("Grandma")), .occurrences = 64},
+		{.text = df_intern(df_cs("Tom")), .occurrences = 210}, {.text = df_intern(df_cs("Sam")), .occurrences = 152},
+		{.text = df_intern(df_cs("Ella")), .occurrences = 98}, {.text = df_intern(df_cs("Grandma")), .occurrences = 64},
 		{.text = df_intern(df_cs("Sara")), .occurrences = 12},
 	};
 	const dd_string likely[2] = {DD_STR("Sam"), DD_STR("Sara")};
@@ -2956,8 +2974,7 @@ static void should_collapse_surnames_independently(dd_test* t)
 
 	df_view_faces_filter_people(&fx->state, df_string_empty());
 	df_expect_bool_eq(t, true,
-	                  df_view_faces_surname_collapsed(df_cs("SMITH")) &&
-	                      df_view_faces_surname_collapsed(df_cs("Lane")),
+	                  df_view_faces_surname_collapsed(df_cs("SMITH")) && df_view_faces_surname_collapsed(df_cs("Lane")),
 	                  "clearing the filter restores each family's state", __FILE__, __LINE__);
 
 	df_view_faces_toggle_surname_for_tests(&fx->state, find_row_by_title(df_cs("Lane")));
@@ -3064,11 +3081,9 @@ static void should_review_name_and_undo_selected_faces(dd_test* t)
 	df_array_init(&o->unknown_runs, sizeof(uint32_t));
 	df_array_init(&o->probably_not_faces, sizeof(uint32_t));
 	df_array_init(&o->members, sizeof(df_face_membership));
-	df_hash_init(&o->members_by_face);
 	df_array_init(&o->ruled_out, sizeof(df_face_ruled_out));
 	df_hash_init(&o->ruled_out_by_face);
 	df_array_init(&o->picture_people, sizeof(df_picture_people_entry));
-	df_hash_init(&o->picture_people_by_path);
 	df_array_init(&o->contradicted, sizeof(df_contradicted_entry));
 	df_hash_init(&o->contradicted_by_path);
 	df_array_init(&o->count_adjustments, sizeof(df_count_adjustment));
@@ -3093,10 +3108,8 @@ static void should_review_name_and_undo_selected_faces(dd_test* t)
 		const bool confirmed = i < 3;
 		df_array* list = confirmed ? &p.confirmed : &p.suggested;
 		const df_face_membership mem = {i, 0, (uint32_t)list->count, confirmed};
-		(void)df_hash_put(&o->members_by_face, (uint64_t)i + 1u, o->members.count);
 		(void)df_array_append(&o->members, dd_view_of(&mem, sizeof mem));
-		const df_person_member pm = {i, 1.0f - (float)i * 0.05f,
-		                             confirmed ? DF_MEMBER_CONFIRMED : DF_MEMBER_SUGGESTED};
+		const df_person_member pm = {i, 1.0f - (float)i * 0.05f, confirmed ? DF_MEMBER_CONFIRMED : DF_MEMBER_SUGGESTED};
 		(void)df_array_append(list, dd_view_of(&pm, sizeof pm));
 	}
 	(void)df_array_append(&o->people, dd_view_of(&p, sizeof p));
@@ -3147,7 +3160,7 @@ static void should_review_name_and_undo_selected_faces(dd_test* t)
 
 		df_array marks;
 		df_array_init(&marks, sizeof(df_face_mark));
-		(void)df_face_book_marks(book, df_face_store_run_of_face(store, 3)->path, &marks);
+		(void)df_face_book_marks(book, df_interned_text(df_face_store_run_of_face(store, 3)->path), &marks);
 		const df_face_mark* mk = marks.count == 1 ? (const df_face_mark*)df_array_at(&marks, 0) : NULL;
 		df_expect_bool_eq(t, true,
 		                  mk != NULL && (confirm ? mk->person == ann
@@ -3166,8 +3179,8 @@ static void should_review_name_and_undo_selected_faces(dd_test* t)
 		df_expect_bool_eq(t, true, i32_array_eq(&sel, &c0, 1) && df_view_faces_can_undo_placement(&fx->state),
 		                  "unrelated selection survives hover review", __FILE__, __LINE__);
 		df_array_free(&sel);
-		df_expect_bool_eq(t, true, !txt_contains(df_view_faces_status(), df_cs("\n")),
-		                  "only the receipt is shown", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, !txt_contains(df_view_faces_status(), df_cs("\n")), "only the receipt is shown",
+		                  __FILE__, __LINE__);
 
 		const dd_string detail = df_view_faces_undo_detail();
 		df_expect_bool_eq(t, true,
@@ -3176,7 +3189,7 @@ static void should_review_name_and_undo_selected_faces(dd_test* t)
 		                  "Undo identifies the exact edit and photo", __FILE__, __LINE__);
 		df_view_faces_undo_placement(&fx->state);
 		df_array_init(&marks, sizeof(df_face_mark));
-		(void)df_face_book_marks(book, df_face_store_run_of_face(store, 3)->path, &marks);
+		(void)df_face_book_marks(book, df_interned_text(df_face_store_run_of_face(store, 3)->path), &marks);
 		df_expect_bool_eq(t, true, marks.count == 0, "the hover edit is reversible", __FILE__, __LINE__);
 		df_array_free(&marks);
 		df_view_faces_layout_for_tests(&fx->state, (ld_size){1200, 900});
@@ -3202,7 +3215,7 @@ static void should_review_name_and_undo_selected_faces(dd_test* t)
 		df_view_faces_review_suggestion(&fx->state, idx3, &target, df_cs("Ann Lane"), DF_SUGGESTION_ACTION_NAME);
 		df_array marks;
 		df_array_init(&marks, sizeof(df_face_mark));
-		(void)df_face_book_marks(book, df_face_store_run_of_face(store, 3)->path, &marks);
+		(void)df_face_book_marks(book, df_interned_text(df_face_store_run_of_face(store, 3)->path), &marks);
 		df_array sel;
 		df_array_init(&sel, sizeof(int32_t));
 		(void)df_view_faces_selected_cells(&sel);
@@ -3219,8 +3232,8 @@ static void should_review_name_and_undo_selected_faces(dd_test* t)
 		df_array_init(&sel, sizeof(int32_t));
 		(void)df_view_faces_selected_cells(&sel);
 		const int32_t exp_cs[3] = {0, 2, 3};
-		df_expect_bool_eq(t, true, i32_array_eq(&sel, exp_cs, 3),
-		                  "Ctrl+Shift adds the range from the anchor", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, i32_array_eq(&sel, exp_cs, 3), "Ctrl+Shift adds the range from the anchor", __FILE__,
+		                  __LINE__);
 		df_view_faces_model_arrived_for_tests(&fx->state, model);
 		df_view_faces_layout_for_tests(&fx->state, (ld_size){1200, 900});
 		(void)df_view_faces_selected_cells(&sel);
@@ -3239,10 +3252,9 @@ static void should_review_name_and_undo_selected_faces(dd_test* t)
 	df_view_faces_reject(&fx->state);
 	df_array rejected;
 	df_array_init(&rejected, sizeof(df_face_mark));
-	(void)df_face_book_marks(book, df_face_store_run_of_face(store, 3)->path, &rejected);
+	(void)df_face_book_marks(book, df_interned_text(df_face_store_run_of_face(store, 3)->path), &rejected);
 	df_expect_bool_eq(t, true,
-	                  rejected.count == 1 &&
-	                      ((const df_face_mark*)df_array_at(&rejected, 0))->rejected.count == 1 &&
+	                  rejected.count == 1 && ((const df_face_mark*)df_array_at(&rejected, 0))->rejected.count == 1 &&
 	                      *(const uint32_t*)df_array_at(&((const df_face_mark*)df_array_at(&rejected, 0))->rejected,
 	                                                    0) == ann &&
 	                      !df_face_mark_is_hidden((const df_face_mark*)df_array_at(&rejected, 0)),
@@ -3262,6 +3274,11 @@ static void should_review_name_and_undo_selected_faces(dd_test* t)
 	                  "rejection removes the offer immediately and links to Unknown", __FILE__, __LINE__);
 
 	df_view_faces_undo_placement(&fx->state);
+	// No dialog host in this fixture: a failed confirmation must never place the suggestions.
+	const ui_event confirm_all = face_heading_press(t, 1, 0, DF_HEADING_ACTION_CONFIRM_ALL);
+	const uint64_t before_confirm = df_face_book_generation(&fx->index.faces->book);
+	DD_EXPECT(t, df_view_faces_ops.fn(NULL, df_view_faces_ops.view(), &confirm_all, NULL) == UI_DONE);
+	DD_EXPECT(t, before_confirm == df_face_book_generation(&fx->index.faces->book));
 	df_view_faces_click_heading_for_tests(&fx->state, 1);
 	{
 		df_array sel;
@@ -3297,7 +3314,7 @@ static void should_review_name_and_undo_selected_faces(dd_test* t)
 	df_view_faces_move_cells_to_name(&fx->state, (dd_view_i32){&c0, 1}, df_cs("Jean Lake"));
 	df_array jmarks;
 	df_array_init(&jmarks, sizeof(df_face_mark));
-	(void)df_face_book_marks(book, df_face_store_run_of_face(store, 5)->path, &jmarks);
+	(void)df_face_book_marks(book, df_interned_text(df_face_store_run_of_face(store, 5)->path), &jmarks);
 	const df_roster* roster = df_face_book_people(book);
 	const df_kept_person* jean = df_roster_named(roster, df_cs("Jean Lake"));
 	df_expect_bool_eq(t, true,
@@ -3310,10 +3327,9 @@ static void should_review_name_and_undo_selected_faces(dd_test* t)
 		df_array m4;
 		df_array_init(&m3, sizeof(df_face_mark));
 		df_array_init(&m4, sizeof(df_face_mark));
-		(void)df_face_book_marks(book, df_face_store_run_of_face(store, 3)->path, &m3);
-		(void)df_face_book_marks(book, df_face_store_run_of_face(store, 4)->path, &m4);
-		df_expect_bool_eq(t, true, m3.count == 0 && m4.count == 0, "no neighbor has been assigned", __FILE__,
-		                  __LINE__);
+		(void)df_face_book_marks(book, df_interned_text(df_face_store_run_of_face(store, 3)->path), &m3);
+		(void)df_face_book_marks(book, df_interned_text(df_face_store_run_of_face(store, 4)->path), &m4);
+		df_expect_bool_eq(t, true, m3.count == 0 && m4.count == 0, "no neighbor has been assigned", __FILE__, __LINE__);
 		df_array_free(&m3);
 		df_array_free(&m4);
 	}
@@ -3328,7 +3344,7 @@ static void should_review_name_and_undo_selected_faces(dd_test* t)
 	roster = df_face_book_people(book);
 	cells = df_view_faces_cells(&ccount);
 	df_array_init(&jmarks, sizeof(df_face_mark));
-	(void)df_face_book_marks(book, df_face_store_run_of_face(store, 5)->path, &jmarks);
+	(void)df_face_book_marks(book, df_interned_text(df_face_store_run_of_face(store, 5)->path), &jmarks);
 	df_expect_bool_eq(t, true,
 	                  df_roster_named(roster, df_cs("Jean Lake")) == NULL && ccount == 1 && jmarks.count == 1 &&
 	                      df_face_mark_is_hidden((const df_face_mark*)df_array_at(&jmarks, 0)),
@@ -3344,8 +3360,8 @@ static void should_review_name_and_undo_selected_faces(dd_test* t)
 	df_view_faces_hide(&fx->state, false);
 	df_view_faces_select_rows(&fx->state, (dd_view_i32){&unk_row, 1});
 	cells = df_view_faces_cells(&ccount);
-	df_expect_size_eq(t, 1, ccount, "Show returns the unmatched face to Unknown, not its suggested neighbors",
-	                  __FILE__, __LINE__);
+	df_expect_size_eq(t, 1, ccount, "Show returns the unmatched face to Unknown, not its suggested neighbors", __FILE__,
+	                  __LINE__);
 
 	const int32_t c5_3 = faces_view_fixture_cell_of(5);
 	df_view_faces_move_cells_to_name(&fx->state, (dd_view_i32){&c5_3, 1}, df_cs("Ann Lane"));
@@ -3353,7 +3369,8 @@ static void should_review_name_and_undo_selected_faces(dd_test* t)
 	df_view_faces_filter_people(&fx->state, df_cs("does not match"));
 	df_expect_bool_eq(t, true,
 	                  !df_view_faces_can_undo_placement(&fx->state) &&
-	                      dd_string_eq(df_view_faces_placement_destination(&fx->state, dd_slice_of(pdbuf, sizeof pdbuf)),
+	                      dd_string_eq(df_view_faces_placement_destination(&fx->state,
+	                                                                       dd_slice_of(pdbuf, sizeof pdbuf)),
 	                                   df_cs("Ann Lane")),
 	                  "subsequent edits expire Undo, not the stable destination", __FILE__, __LINE__);
 	df_view_faces_follow_placement(&fx->state);
@@ -3376,11 +3393,9 @@ static void should_review_name_and_undo_selected_faces(dd_test* t)
 	df_array_free(&o->unknown_runs);
 	df_array_free(&o->probably_not_faces);
 	df_array_free(&o->members);
-	df_hash_free(&o->members_by_face);
 	df_array_free(&o->ruled_out);
 	df_hash_free(&o->ruled_out_by_face);
 	df_array_free(&o->picture_people);
-	df_hash_free(&o->picture_people_by_path);
 	df_array_free(&o->contradicted);
 	df_hash_free(&o->contradicted_by_path);
 	df_array_free(&o->count_adjustments);
@@ -3428,11 +3443,9 @@ static void should_keep_faces_scrolled_at_suggested_after_review(dd_test* t)
 	df_array_init(&ov1->unknown_runs, sizeof(uint32_t));
 	df_array_init(&ov1->probably_not_faces, sizeof(uint32_t));
 	df_array_init(&ov1->members, sizeof(df_face_membership));
-	df_hash_init(&ov1->members_by_face);
 	df_array_init(&ov1->ruled_out, sizeof(df_face_ruled_out));
 	df_hash_init(&ov1->ruled_out_by_face);
 	df_array_init(&ov1->picture_people, sizeof(df_picture_people_entry));
-	df_hash_init(&ov1->picture_people_by_path);
 	df_array_init(&ov1->contradicted, sizeof(df_contradicted_entry));
 	df_hash_init(&ov1->contradicted_by_path);
 	df_array_init(&ov1->count_adjustments, sizeof(df_count_adjustment));
@@ -3452,7 +3465,6 @@ static void should_keep_faces_scrolled_at_suggested_after_review(dd_test* t)
 		const bool held = i < 12;
 		df_array* list = held ? &p1.confirmed : &p1.suggested;
 		const df_face_membership mem = {i, 0, (uint32_t)list->count, held};
-		(void)df_hash_put(&ov1->members_by_face, (uint64_t)i + 1u, ov1->members.count);
 		(void)df_array_append(&ov1->members, dd_view_of(&mem, sizeof mem));
 		const df_person_member pm = {i, 1.0f - (float)i / 100.0f, held ? DF_MEMBER_CONFIRMED : DF_MEMBER_SUGGESTED};
 		(void)df_array_append(list, dd_view_of(&pm, sizeof pm));
@@ -3499,11 +3511,9 @@ static void should_keep_faces_scrolled_at_suggested_after_review(dd_test* t)
 	df_array_init(&ov2->unknown_runs, sizeof(uint32_t));
 	df_array_init(&ov2->probably_not_faces, sizeof(uint32_t));
 	df_array_init(&ov2->members, sizeof(df_face_membership));
-	df_hash_init(&ov2->members_by_face);
 	df_array_init(&ov2->ruled_out, sizeof(df_face_ruled_out));
 	df_hash_init(&ov2->ruled_out_by_face);
 	df_array_init(&ov2->picture_people, sizeof(df_picture_people_entry));
-	df_hash_init(&ov2->picture_people_by_path);
 	df_array_init(&ov2->contradicted, sizeof(df_contradicted_entry));
 	df_hash_init(&ov2->contradicted_by_path);
 	df_array_init(&ov2->count_adjustments, sizeof(df_count_adjustment));
@@ -3523,7 +3533,6 @@ static void should_keep_faces_scrolled_at_suggested_after_review(dd_test* t)
 		const bool held = i < 16;
 		df_array* list = held ? &p2.confirmed : &p2.suggested;
 		const df_face_membership mem = {i, 0, (uint32_t)list->count, held};
-		(void)df_hash_put(&ov2->members_by_face, (uint64_t)i + 1u, ov2->members.count);
 		(void)df_array_append(&ov2->members, dd_view_of(&mem, sizeof mem));
 		const df_person_member pm = {i, 1.0f - (float)i / 100.0f, held ? DF_MEMBER_CONFIRMED : DF_MEMBER_SUGGESTED};
 		(void)df_array_append(list, dd_view_of(&pm, sizeof pm));
@@ -3543,8 +3552,8 @@ static void should_keep_faces_scrolled_at_suggested_after_review(dd_test* t)
 	const int32_t r0 = 0;
 	df_view_faces_select_rows(&fx->state, (dd_view_i32){&r0, 1});
 	df_view_faces_layout_for_tests(&fx->state, (ld_size){720, 440});
-	df_expect_i32_eq(t, 0, df_view_faces_scroll_y_for_tests(), "switching to another page starts at its top",
-	                 __FILE__, __LINE__);
+	df_expect_i32_eq(t, 0, df_view_faces_scroll_y_for_tests(), "switching to another page starts at its top", __FILE__,
+	                 __LINE__);
 
 	df_shared_release(&m2->shared);
 	df_array_free(&p2.confirmed);
@@ -3560,11 +3569,9 @@ static void should_keep_faces_scrolled_at_suggested_after_review(dd_test* t)
 	df_array_free(&ov2->unknown_runs);
 	df_array_free(&ov2->probably_not_faces);
 	df_array_free(&ov2->members);
-	df_hash_free(&ov2->members_by_face);
 	df_array_free(&ov2->ruled_out);
 	df_hash_free(&ov2->ruled_out_by_face);
 	df_array_free(&ov2->picture_people);
-	df_hash_free(&ov2->picture_people_by_path);
 	df_array_free(&ov2->contradicted);
 	df_hash_free(&ov2->contradicted_by_path);
 	df_array_free(&ov2->count_adjustments);
@@ -3586,11 +3593,9 @@ static void should_keep_faces_scrolled_at_suggested_after_review(dd_test* t)
 	df_array_free(&ov1->unknown_runs);
 	df_array_free(&ov1->probably_not_faces);
 	df_array_free(&ov1->members);
-	df_hash_free(&ov1->members_by_face);
 	df_array_free(&ov1->ruled_out);
 	df_hash_free(&ov1->ruled_out_by_face);
 	df_array_free(&ov1->picture_people);
-	df_hash_free(&ov1->picture_people_by_path);
 	df_array_free(&ov1->contradicted);
 	df_hash_free(&ov1->contradicted_by_path);
 	df_array_free(&ov1->count_adjustments);
@@ -3603,9 +3608,9 @@ static void should_keep_faces_scrolled_at_suggested_after_review(dd_test* t)
 	df_test_fixture_destroy(fx);
 }
 
-static df_overview* make_unknown_overview(const df_face_store* store, uint64_t book_gen,
-                                          const uint32_t* const* runs, const uint32_t* run_lens, size_t run_count,
-                                          const uint32_t* alone, size_t alone_count)
+static df_overview* make_unknown_overview(const df_face_store* store, uint64_t book_gen, const uint32_t* const* runs,
+                                          const uint32_t* run_lens, size_t run_count, const uint32_t* alone,
+                                          size_t alone_count)
 {
 	df_overview* ov = (df_overview*)df_shared_alloc(sizeof(df_overview), DF_SHARED_FACE_OVERVIEW, NULL);
 	ov->store = df_face_store_retain(store);
@@ -3618,11 +3623,9 @@ static df_overview* make_unknown_overview(const df_face_store* store, uint64_t b
 	df_array_init(&ov->unknown_runs, sizeof(uint32_t));
 	df_array_init(&ov->probably_not_faces, sizeof(uint32_t));
 	df_array_init(&ov->members, sizeof(df_face_membership));
-	df_hash_init(&ov->members_by_face);
 	df_array_init(&ov->ruled_out, sizeof(df_face_ruled_out));
 	df_hash_init(&ov->ruled_out_by_face);
 	df_array_init(&ov->picture_people, sizeof(df_picture_people_entry));
-	df_hash_init(&ov->picture_people_by_path);
 	df_array_init(&ov->contradicted, sizeof(df_contradicted_entry));
 	df_hash_init(&ov->contradicted_by_path);
 	df_array_init(&ov->count_adjustments, sizeof(df_count_adjustment));
@@ -3655,11 +3658,9 @@ static void free_synthetic_overview(df_overview* ov)
 	df_array_free(&ov->unknown_runs);
 	df_array_free(&ov->probably_not_faces);
 	df_array_free(&ov->members);
-	df_hash_free(&ov->members_by_face);
 	df_array_free(&ov->ruled_out);
 	df_hash_free(&ov->ruled_out_by_face);
 	df_array_free(&ov->picture_people);
-	df_hash_free(&ov->picture_people_by_path);
 	df_array_free(&ov->contradicted);
 	df_hash_free(&ov->contradicted_by_path);
 	df_array_free(&ov->count_adjustments);
@@ -3759,8 +3760,8 @@ static void should_keep_unknown_in_place_as_its_faces_are_named(dd_test* t)
 		h10 = find_heading_by_key(df_cs("run:10"));
 		h19 = find_heading_by_key(df_cs("run:19"));
 		df_expect_bool_eq(t, true, h10 != NULL && (int32_t)h10->bounds.y - df_view_faces_scroll_y_for_tests() == 0,
-		                  "naming the faces at the top of the page leaves the run they were in where it was",
-		                  __FILE__, __LINE__);
+		                  "naming the faces at the top of the page leaves the run they were in where it was", __FILE__,
+		                  __LINE__);
 		df_expect_bool_eq(t, true, h19 != NULL && (int32_t)h19->bounds.y - df_view_faces_scroll_y_for_tests() < next_y,
 		                  "and the runs below close up into the room they left", __FILE__, __LINE__);
 	}
@@ -3772,14 +3773,13 @@ static void should_keep_unknown_in_place_as_its_faces_are_named(dd_test* t)
 	df_view_faces_model_arrived_for_tests(&fx->state, m2);
 	df_view_faces_layout_for_tests(&fx->state, (ld_size){720, 640});
 	headings = df_view_faces_headings(&hcount);
-	df_expect_bool_eq(t, true,
-	                  hcount == 5 && dd_string_eq(headings[0].key, df_cs("run:0")) &&
-	                      dd_string_eq(headings[1].key, df_cs("run:10")) &&
-	                      dd_string_eq(headings[2].key, df_cs("run:19")) &&
-	                      dd_string_eq(headings[3].key, df_cs("run:24")) &&
-	                      dd_string_eq(headings[4].key, df_cs("other")),
-	                  "the runs keep the order they were shown in, and their headings, though their first faces left them",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(
+		t, true,
+		hcount == 5 && dd_string_eq(headings[0].key, df_cs("run:0")) &&
+			dd_string_eq(headings[1].key, df_cs("run:10")) && dd_string_eq(headings[2].key, df_cs("run:19")) &&
+			dd_string_eq(headings[3].key, df_cs("run:24")) && dd_string_eq(headings[4].key, df_cs("other")),
+		"the runs keep the order they were shown in, and their headings, though their first faces left them", __FILE__,
+		__LINE__);
 	h10 = find_heading_by_key(df_cs("run:10"));
 	df_expect_bool_eq(t, true, h10 != NULL && (int32_t)h10->bounds.y - df_view_faces_scroll_y_for_tests() == 0,
 	                  "and the run at the top of the page stays there", __FILE__, __LINE__);
@@ -3834,8 +3834,8 @@ static void should_scroll_resize_and_mark_the_people_list(dd_test* t)
 	df_view_faces_filter_people(&fx->state, df_cs("Person 21"));
 	size_t rcount = 0;
 	(void)df_view_faces_rows(&rcount);
-	df_expect_bool_eq(t, true, find_row_by_title(df_cs("Person 21")) >= 0 && rcount == 3u,
-	                  "filtering shows Person 21", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, find_row_by_title(df_cs("Person 21")) >= 0 && rcount == 3u, "filtering shows Person 21",
+	                  __FILE__, __LINE__);
 	df_view_faces_select_rows(&fx->state, (dd_view_i32){NULL, 0});
 	df_array_init(&srows, sizeof(int32_t));
 	(void)df_view_faces_selected_rows(&srows);
@@ -3870,14 +3870,13 @@ static void should_end_a_name_too_long_for_the_people_list_in_an_ellipsis(dd_tes
 
 	uint8_t drawn_long[DF_NAME_CAP];
 	uint8_t drawn_short[DF_NAME_CAP];
-	const bool ok = df_view_faces_render_people_for_tests(
-		&fx->state, (ld_size){800, 400}, dd_slice_of(drawn_long, sizeof drawn_long),
-		dd_slice_of(drawn_short, sizeof drawn_short));
+	const bool ok = df_view_faces_render_people_for_tests(&fx->state, (ld_size){800, 400},
+	                                                      dd_slice_of(drawn_long, sizeof drawn_long),
+	                                                      dd_slice_of(drawn_short, sizeof drawn_short));
 	const dd_string sl = dd_string_cstr((const char*)drawn_long);
 	const dd_string ss = dd_string_cstr((const char*)drawn_short);
 	df_expect_bool_eq(t, true,
-	                  ok && txt_str_starts(sl, df_cs("Maximiliana")) &&
-	                      txt_str_ends(sl, df_cs("\xE2\x80\xA6")) &&
+	                  ok && txt_str_starts(sl, df_cs("Maximiliana")) && txt_str_ends(sl, df_cs("\xE2\x80\xA6")) &&
 	                      sl.len < dd_string_cstr(pnames[0]).len,
 	                  "the long name ends in an ellipsis within its line", __FILE__, __LINE__);
 	df_expect_text_eq(t, df_cs("Ann"), ss, "a short name is drawn whole", __FILE__, __LINE__);
@@ -3914,10 +3913,10 @@ static void should_say_when_and_where_a_faces_picture_was_taken(dd_test* t)
 		return;
 	}
 
-	const dd_string folder =
-		df_test_temps_next_folder(df_cs("faces-bubble"), dd_slice_of(storage->fbuf, sizeof storage->fbuf));
-	const dd_string path =
-		df_path_combine(folder, df_cs("test-bubble.jpg"), dd_slice_of(storage->pbuf, sizeof storage->pbuf));
+	const dd_string folder = df_test_temps_next_folder(df_cs("faces-bubble"),
+	                                                   dd_slice_of(storage->fbuf, sizeof storage->fbuf));
+	const dd_string path = df_path_combine(folder, df_cs("test-bubble.jpg"),
+	                                       dd_slice_of(storage->pbuf, sizeof storage->pbuf));
 	if (!df_expect_bool_eq(t, true, copy_test_jpg_to(path), "copy Test.jpg", __FILE__, __LINE__))
 	{
 		dd_free(t->alloc, storage, sizeof *storage);
@@ -3949,8 +3948,8 @@ static void should_say_when_and_where_a_faces_picture_was_taken(dd_test* t)
 	load_item_for_test(&fx->index, path);
 	df_index_roots_free(&roots);
 
-	const df_faces_view_model* model =
-		df_make_faces_view_model(&fx->index, NULL, NULL, never_cancel, NULL, (df_faces_scope){0});
+	const df_faces_view_model* model = df_make_faces_view_model(&fx->index, NULL, NULL, never_cancel, NULL,
+	                                                            (df_faces_scope){0});
 	df_view_faces_model_arrived_for_tests(&fx->state, model);
 	df_faces_view_model_release(model);
 
@@ -3966,8 +3965,7 @@ static void should_say_when_and_where_a_faces_picture_was_taken(dd_test* t)
 		uint8_t bbuf[512];
 		const dd_string bubble = df_view_faces_bubble_cell_for_tests(&fx->state, 0, dd_slice_of(bbuf, sizeof bbuf));
 		df_expect_bool_eq(t, true,
-		                  txt_contains(bubble, sys_path_file_name(path)) &&
-		                      txt_contains(bubble, df_cs("Ann")) &&
+		                  txt_contains(bubble, sys_path_file_name(path)) && txt_contains(bubble, df_cs("Ann")) &&
 		                      txt_contains(bubble, df_cs("Prague, Hlavn\xC3\xAD Mesto Praha, Czech Republic")),
 		                  "bubble shows person, picture name, date and place", __FILE__, __LINE__);
 	}
@@ -3990,8 +3988,8 @@ static void should_outline_the_hovered_face_on_an_upright_preview(dd_test* t)
 	{
 		ld_rect outline = {0};
 		uint32_t color = 0;
-		const ld_size size = df_surface_preview_outline_for_tests(
-			stored, (ld_size){600, 600}, areas[i], (ld_point){10, 20}, &outline, &color);
+		const ld_size size = df_surface_preview_outline_for_tests(stored, (ld_size){600, 600}, areas[i],
+		                                                          (ld_point){10, 20}, &outline, &color);
 		df_expect_bool_eq(t, true, size.width == 400 && size.height == 600,
 		                  "the rotated preview fits the whole photo, not a square crop", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true,
@@ -4114,8 +4112,8 @@ static void should_preview_face_search_targets_and_open_the_picture_in_its_folde
 
 	uint8_t tbuf[DF_LINE_CAP];
 	const dd_string ptip = df_view_faces_search_tooltip(DF_CMD_FACE_PERSON_SEARCH, dd_slice_of(tbuf, sizeof tbuf));
-	df_expect_bool_eq(t, true, txt_contains(ptip, df_cs("Ann Smith")),
-	                  "the bubble identifies the search target", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, txt_contains(ptip, df_cs("Ann Smith")), "the bubble identifies the search target",
+	                  __FILE__, __LINE__);
 
 	df_view_faces_search_person(&fx->state);
 	df_search_init(&storage->exp_person);
@@ -4161,13 +4159,12 @@ static void should_preview_face_search_targets_and_open_the_picture_in_its_folde
 	                      df_search_eq(&fx->state.search, &storage->folder_search),
 	                  "the face's folder is opened inside Items", __FILE__, __LINE__);
 	uint8_t sel_pbuf[DF_PATH_CAP];
-	df_expect_bool_eq(
-		t, true,
-		fx->state.selected.items.count == 1 &&
-			df_text_ieq(df_item_path((const df_item*)df_array_at(&fx->state.selected.items, 0),
-	                                 dd_slice_of(sel_pbuf, sizeof sel_pbuf)),
-	                    path),
-		"the picture is selected", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  fx->state.selected.items.count == 1 &&
+	                      df_text_ieq(df_item_path((const df_item*)df_array_at(&fx->state.selected.items, 0),
+	                                               dd_slice_of(sel_pbuf, sizeof sel_pbuf)),
+	                                  path),
+	                  "the picture is selected", __FILE__, __LINE__);
 	df_view_state_browse_back(&fx->state);
 	df_expect_bool_eq(t, true, fx->state.view_mode == DF_VIEW_TYPE_FACES && df_view_faces_is_cell_selected(0),
 	                  "Back returns to Faces even when opening the same folder", __FILE__, __LINE__);
@@ -4210,8 +4207,8 @@ static void should_lead_a_named_persons_page_to_their_years(dd_test* t)
 
 	const int32_t ann_row = find_row_by_title(df_cs("Ann Smith"));
 	df_view_faces_select_rows(&fx->state, (dd_view_i32){&ann_row, 1});
-	df_expect_text_eq(t, df_cs("Ann Smith"), df_view_faces_years_person(),
-	                  "a named person's page leads to their years", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("Ann Smith"), df_view_faces_years_person(), "a named person's page leads to their years",
+	                  __FILE__, __LINE__);
 
 	size_t rcount = 0;
 	const df_face_row* rows = df_view_faces_rows(&rcount);
@@ -4330,10 +4327,10 @@ static void should_list_each_person_a_picture_names(dd_test* t)
 		return;
 	}
 
-	const dd_string folder =
-		df_test_temps_next_folder(df_cs("faces-people"), dd_slice_of(storage->fbuf, sizeof storage->fbuf));
-	const dd_string path =
-		df_path_combine(folder, df_cs("test-people.jpg"), dd_slice_of(storage->pbuf, sizeof storage->pbuf));
+	const dd_string folder = df_test_temps_next_folder(df_cs("faces-people"),
+	                                                   dd_slice_of(storage->fbuf, sizeof storage->fbuf));
+	const dd_string path = df_path_combine(folder, df_cs("test-people.jpg"),
+	                                       dd_slice_of(storage->pbuf, sizeof storage->pbuf));
 	if (!df_expect_bool_eq(t, true, copy_test_jpg_to(path), "copy Test.jpg", __FILE__, __LINE__))
 	{
 		dd_free(t->alloc, storage, sizeof *storage);
@@ -4371,8 +4368,8 @@ static void should_list_each_person_a_picture_names(dd_test* t)
 	load_item_for_test(&fx->index, path);
 	df_index_roots_free(&roots);
 
-	const df_faces_view_model* model =
-		df_make_faces_view_model(&fx->index, NULL, NULL, never_cancel, NULL, (df_faces_scope){0});
+	const df_faces_view_model* model = df_make_faces_view_model(&fx->index, NULL, NULL, never_cancel, NULL,
+	                                                            (df_faces_scope){0});
 	df_expect_bool_eq(t, true, model != NULL, "the model is made", __FILE__, __LINE__);
 	if (model != NULL)
 	{
@@ -4405,15 +4402,15 @@ static void should_list_each_person_a_picture_names(dd_test* t)
 	df_face_book* book = &fx->index.faces->book;
 	df_book_edit cedit;
 	df_book_edit_init(&cedit);
-	const bool merged = df_face_book_combine(book, df_cs("Jane Doe"), df_cs("Ann"),
-	                                         df_face_book_generation(book), &cedit);
+	const bool merged = df_face_book_combine(book, df_cs("Jane Doe"), df_cs("Ann"), df_face_book_generation(book),
+	                                         &cedit);
 	df_expect_bool_eq(t, true, merged, "two people named only by the file can be combined locally", __FILE__, __LINE__);
 	df_book_edit_free(&cedit);
 
-	const df_faces_view_model* combined =
-		df_make_faces_view_model(&fx->index, NULL, NULL, never_cancel, NULL, (df_faces_scope){0});
-	const df_faces_view_person* ann_c =
-		combined != NULL ? df_faces_view_model_find_person(combined, df_cs("Ann")) : NULL;
+	const df_faces_view_model* combined = df_make_faces_view_model(&fx->index, NULL, NULL, never_cancel, NULL,
+	                                                               (df_faces_scope){0});
+	const df_faces_view_person* ann_c = combined != NULL ? df_faces_view_model_find_person(combined, df_cs("Ann"))
+	                                                     : NULL;
 	df_expect_bool_eq(t, true,
 	                  combined != NULL && combined->people.count == 1 && ann_c != NULL && ann_c->pictures == 1 &&
 	                      ann_c->named.count == 2,
@@ -4421,8 +4418,7 @@ static void should_list_each_person_a_picture_names(dd_test* t)
 	df_array after;
 	df_array_init(&after, sizeof(uint8_t));
 	(void)df_test_read_file(path, &after);
-	df_expect_bool_eq(t, true,
-	                  before.count == after.count && memcmp(before.p, after.p, before.count) == 0,
+	df_expect_bool_eq(t, true, before.count == after.count && memcmp(before.p, after.p, before.count) == 0,
 	                  "combining never edits the source picture", __FILE__, __LINE__);
 	df_array_free(&before);
 	df_array_free(&after);
@@ -4448,8 +4444,8 @@ static void should_list_each_person_a_picture_names(dd_test* t)
 			df_file_scan_result_to_props(&scan, &md);
 			df_array regions;
 			df_array_init(&regions, sizeof(df_faces_named_region));
-			DD_EXPECT_OK(t, df_faces_unpack_regions(md.face_regions, df_item_metadata_dimensions(&md), md.orientation,
-			                                       &regions));
+			DD_EXPECT_OK(t, df_faces_unpack_regions(df_interned_text(md.face_regions), df_item_metadata_dimensions(&md),
+			                                        md.orientation, &regions));
 			DD_EXPECT(t, regions.count == 2);
 			for (size_t i = 0; i < regions.count; ++i)
 			{
@@ -4498,8 +4494,8 @@ static void should_reject_hide_and_reassign_unmatched_file_metadata_face_region(
 
 	const dd_string folder = df_test_temps_next_folder(df_cs("faces-unmatched-file-region"),
 	                                                   dd_slice_of(storage->fbuf, sizeof storage->fbuf));
-	dd_string path =
-		df_path_combine(folder, df_cs("test-unmatched.jpg"), dd_slice_of(storage->pbuf, sizeof storage->pbuf));
+	dd_string path = df_path_combine(folder, df_cs("test-unmatched.jpg"),
+	                                 dd_slice_of(storage->pbuf, sizeof storage->pbuf));
 	if (!df_expect_bool_eq(t, true, copy_test_jpg_to(path), "copy Test.jpg", __FILE__, __LINE__))
 	{
 		dd_free(t->alloc, storage, sizeof *storage);
@@ -4540,8 +4536,8 @@ static void should_reject_hide_and_reassign_unmatched_file_metadata_face_region(
 	load_item_for_test(&v.fx->index, path);
 	df_index_roots_free(&roots);
 
-	const df_faces_view_model* model =
-		df_make_faces_view_model(&v.fx->index, NULL, NULL, never_cancel, NULL, (df_faces_scope){0});
+	const df_faces_view_model* model = df_make_faces_view_model(&v.fx->index, NULL, NULL, never_cancel, NULL,
+	                                                            (df_faces_scope){0});
 	df_view_faces_model_arrived_for_tests(&v.fx->state, model);
 	df_faces_view_model_release(model);
 
@@ -4561,8 +4557,8 @@ static void should_reject_hide_and_reassign_unmatched_file_metadata_face_region(
 	                  "unmatched file region enables reject, hide, not a face, and name", __FILE__, __LINE__);
 
 	df_view_faces_reject(&v.fx->state);
-	const df_faces_view_model* after_reject =
-		df_make_faces_view_model(&v.fx->index, NULL, NULL, never_cancel, NULL, (df_faces_scope){0});
+	const df_faces_view_model* after_reject = df_make_faces_view_model(&v.fx->index, NULL, NULL, never_cancel, NULL,
+	                                                                   (df_faces_scope){0});
 	df_expect_bool_eq(t, true, df_faces_view_model_find_person(after_reject, df_cs("Alice")) == NULL,
 	                  "rejecting removes it from Alice", __FILE__, __LINE__);
 	df_faces_view_model_release(after_reject);
@@ -4576,8 +4572,8 @@ static void should_reject_hide_and_reassign_unmatched_file_metadata_face_region(
 	df_expect_bool_eq(t, true, df_view_faces_can_undo_placement(&v.fx->state), "rejecting can be undone", __FILE__,
 	                  __LINE__);
 	df_view_faces_undo_placement(&v.fx->state);
-	const df_faces_view_model* after_undo =
-		df_make_faces_view_model(&v.fx->index, NULL, NULL, never_cancel, NULL, (df_faces_scope){0});
+	const df_faces_view_model* after_undo = df_make_faces_view_model(&v.fx->index, NULL, NULL, never_cancel, NULL,
+	                                                                 (df_faces_scope){0});
 	df_expect_bool_eq(t, true, df_faces_view_model_find_person(after_undo, df_cs("Alice")) != NULL,
 	                  "undo restores the region under Alice", __FILE__, __LINE__);
 
@@ -4586,8 +4582,8 @@ static void should_reject_hide_and_reassign_unmatched_file_metadata_face_region(
 	faces_view_fixture_select_row(&v, DF_FACE_ROW_FILE_PERSON);
 	df_view_faces_select_cells(&v.fx->state, (dd_view_i32){&c0, 1});
 	df_view_faces_mark_not_a_face(&v.fx->state);
-	const df_faces_view_model* after_not_face =
-		df_make_faces_view_model(&v.fx->index, NULL, NULL, never_cancel, NULL, (df_faces_scope){0});
+	const df_faces_view_model* after_not_face = df_make_faces_view_model(&v.fx->index, NULL, NULL, never_cancel, NULL,
+	                                                                     (df_faces_scope){0});
 	df_expect_bool_eq(t, true, df_faces_view_model_find_person(after_not_face, df_cs("Alice")) == NULL,
 	                  "marking not a face removes the unmatched file region from Alice", __FILE__, __LINE__);
 	df_view_faces_model_arrived_for_tests(&v.fx->state, after_not_face);
@@ -4599,8 +4595,8 @@ static void should_reject_hide_and_reassign_unmatched_file_metadata_face_region(
 		df_view_faces_select_cells(&v.fx->state, (dd_view_i32){&c0, 1});
 		DD_EXPECT(t, df_view_faces_can_show_again(&v.fx->state));
 		df_view_faces_hide(&v.fx->state, false);
-		const df_faces_view_model* restored =
-			df_make_faces_view_model(&v.fx->index, NULL, NULL, never_cancel, NULL, (df_faces_scope){0});
+		const df_faces_view_model* restored = df_make_faces_view_model(&v.fx->index, NULL, NULL, never_cancel, NULL,
+		                                                               (df_faces_scope){0});
 		DD_EXPECT(t, df_faces_view_model_find_person(restored, df_cs("Alice")) != NULL);
 		df_faces_view_model_release(restored);
 	}
@@ -4632,8 +4628,8 @@ static void should_reject_hide_and_reassign_unmatched_file_metadata_face_region(
 	const df_face_ref ref = {.path = df_intern(path), .box = e.area};
 	const uint32_t other = df_face_book_create(book, df_cs("Zoe"));
 	DD_EXPECT(t, edit_faces(book, (df_face_ref_view){&ref, 1}, DF_FACE_ACTION_ASSIGN, other));
-	const df_faces_view_model* reassigned =
-		df_make_faces_view_model(&v.fx->index, NULL, NULL, never_cancel, NULL, (df_faces_scope){0});
+	const df_faces_view_model* reassigned = df_make_faces_view_model(&v.fx->index, NULL, NULL, never_cancel, NULL,
+	                                                                 (df_faces_scope){0});
 	DD_EXPECT(t, reassigned != NULL && reassigned->people.count == 8 &&
 	                 df_faces_view_model_find_person(reassigned, df_cs("Zoe")) != NULL &&
 	                 df_faces_view_model_find_person(reassigned, df_cs("Person 6")) == NULL);
@@ -4743,7 +4739,7 @@ static bool face_term_matches(dd_string query, dd_string folder, dd_string name)
 	(void)df_search_matcher_init(&matcher, &search, now_days, NULL, NULL);
 	df_index_file item;
 	memset(&item, 0, sizeof item);
-	item.name = df_intern(name);
+	item.name = df_interned_of(name);
 	item.ft = df_files_file_type_from_name(name);
 	const df_search_result res = df_search_matcher_match_all_terms(&matcher, folder, &item);
 	df_search_matcher_free(&matcher);
@@ -4852,8 +4848,8 @@ static void should_search_for_faces_by_face_terms(dd_test* t)
 	                  "a file nobody has lists nothing", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, face_term_matches(df_cs("face:IMG_2.jpg:2"), here, df_cs("IMG_2.jpg")),
 	                  "nor a position past its faces", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, face_term_matches(df_cs("@face"), here, df_cs("IMG_2.jpg")),
-	                  "a picture with a face", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, face_term_matches(df_cs("@face"), here, df_cs("IMG_2.jpg")), "a picture with a face",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, face_term_matches(df_cs("@face"), there, df_cs("nobody.jpg")), "not one with none",
 	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, face_term_matches(df_cs("-@face"), there, df_cs("nobody.jpg")), "which -@face finds",
@@ -4862,8 +4858,8 @@ static void should_search_for_faces_by_face_terms(dd_test* t)
 	df_faces_set_active_store(NULL);
 	df_expect_bool_eq(t, false, face_term_matches(df_cs("@face"), here, df_cs("IMG_2.jpg")),
 	                  "with face search off, nothing", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, face_term_matches(df_cs("face:IMG_1.jpg"), here, df_cs("IMG_1.jpg")),
-	                  "for either term", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, face_term_matches(df_cs("face:IMG_1.jpg"), here, df_cs("IMG_1.jpg")), "for either term",
+	                  __FILE__, __LINE__);
 
 	df_faces_set_active_store(old_store);
 	df_face_store_release(old_store);
@@ -4893,8 +4889,8 @@ static bool spans_eq(dd_string query, dd_string path, const df_faces_time_span* 
 // a term names, those like a face: term's face, every face for @face - and nowhere a search found it by anything else.
 static void should_mark_where_a_video_shows_the_faces_a_search_found(dd_test* t)
 {
-	const dd_string folder =
-		sys_environment_facts_now().family == SYS_FAMILY_WINDOWS ? df_cs("C:\\videos") : df_cs("/videos");
+	const dd_string folder = sys_environment_facts_now().family == SYS_FAMILY_WINDOWS ? df_cs("C:\\videos")
+	                                                                                  : df_cs("/videos");
 	const dd_string clip = recognition_path_in(folder, df_cs("clip.mp4"));
 	const dd_string still = recognition_path_in(folder, df_cs("still.jpg"));
 
@@ -4935,8 +4931,7 @@ static void should_mark_where_a_video_shows_the_faces_a_search_found(dd_test* t)
 	df_face_book book;
 	df_face_book_init(&book);
 	const uint32_t ann = df_face_book_create(&book, df_cs("Ann Smith"));
-	const df_face_ref ref = {
-		clip, (df_rectd){0.1, 0.1, 0.2, 0.2}, 0, true, df_face_store_signature(store, 0)};
+	const df_face_ref ref = {clip, (df_rectd){0.1, 0.1, 0.2, 0.2}, 0, true, df_face_store_signature(store, 0)};
 	edit_faces(&book, (df_face_ref_view){&ref, 1}, DF_FACE_ACTION_ASSIGN, ann);
 
 	const df_face_store* old_store = df_faces_active_store();
@@ -4957,8 +4952,7 @@ static void should_mark_where_a_video_shows_the_faces_a_search_found(dd_test* t)
 	                  "every face for @face, parts that overlap made one", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, spans_eq(df_cs("face:still.jpg"), clip, exp_still, 1), "a face like a picture's",
 	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, true,
-	                  spans_eq(df_cs("clip"), clip, NULL, 0) && spans_eq(df_cs("-person:ann"), clip, NULL, 0),
+	df_expect_bool_eq(t, true, spans_eq(df_cs("clip"), clip, NULL, 0) && spans_eq(df_cs("-person:ann"), clip, NULL, 0),
 	                  "nothing where the search found it by its name, or by a face it does not hold", __FILE__,
 	                  __LINE__);
 	df_expect_bool_eq(t, true, spans_eq(df_cs("@face"), still, NULL, 0), "and nothing on a picture", __FILE__,
@@ -5011,10 +5005,8 @@ static const dd_test_case faces_2_cases[] = {
      should_offer_only_clear_face_matches_using_positive_and_negative_evidence},
 	{"Should compare and show different looks without training on suggested faces",
      should_compare_and_show_different_looks_without_training_on_suggested_faces},
-	{"Should offer whom a face most likely is when naming it",
-     should_offer_whom_a_face_most_likely_is_when_naming_it},
-	{"Should not offer whom a face cannot be when naming it",
-     should_not_offer_whom_a_face_cannot_be_when_naming_it},
+	{"Should offer whom a face most likely is when naming it", should_offer_whom_a_face_most_likely_is_when_naming_it},
+	{"Should not offer whom a face cannot be when naming it", should_not_offer_whom_a_face_cannot_be_when_naming_it},
 	{"Should list whom to name a face most likely first", should_list_whom_to_name_a_face_most_likely_first},
 	{"Should name the only face of a picture", should_name_the_only_face_of_a_picture},
 	{"Should keep faces below half similarity in Unknown", should_keep_faces_below_half_similarity_in_unknown},

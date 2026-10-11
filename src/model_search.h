@@ -653,6 +653,22 @@ bool df_search_has_type(const df_search* self);
 df_prop_id df_search_first_type(const df_search* self);
 bool df_search_eq(const df_search* a, const df_search* b);
 
+/* A search kept rather than worked with: one immutable block, a df_shared, holding only the selectors, terms and
+   scopes the search has. df_search is a fixed 7 KB whatever is in it, so what holds many of them holds these. */
+typedef struct df_packed_search df_packed_search;
+
+/* Packs search into a block from alloc, the caller holding its one reference. Null when refused. */
+const df_packed_search* df_packed_search_create(const dd_allocator* alloc, const df_search* search);
+/* Retain and release pass null through. Any thread. */
+const df_packed_search* df_packed_search_retain(const df_packed_search* packed);
+void df_packed_search_release(const df_packed_search* packed);
+/* Writes the search packed was made from to out, all of it. */
+void df_packed_search_read(const df_packed_search* packed, df_search* out);
+/* df_search_eq of the packed search and search, without unpacking it. */
+bool df_packed_search_eq(const df_packed_search* packed, const df_search* search);
+/* The folder of a search that has exactly one selector, or empty. Interned. */
+dd_string df_packed_search_single_folder(const df_packed_search* packed);
+
 /* Builders: return DD_OK or DD_LIMIT when a fixed array is full. */
 dd_status df_search_add_selector(df_search* self, const df_item_selector* sel);
 dd_status df_search_add_selector_text(df_search* self, dd_string sv);
@@ -729,7 +745,8 @@ dd_status df_combine_search_terms(const df_search_term* terms, size_t term_count
 
 typedef struct df_text_contains_field
 {
-	size_t offset; /* offsetof(df_item_metadata, ...) */
+	bool in_details; /* offset is in df_item_details, not df_item_metadata */
+	size_t offset;
 	df_prop_id key;
 } df_text_contains_field;
 
@@ -754,10 +771,20 @@ typedef struct df_text_format_field_view
 
 typedef struct df_text_split_field
 {
-	size_t offset; /* offsetof(df_item_metadata, ...) */
+	bool in_details; /* offset is in df_item_details, not df_item_metadata */
+	size_t offset;
 	df_prop_id key;
 	bool (*separator)(uint8_t c);
 } df_text_split_field;
+
+/* The text a field table's row names in md. */
+static inline dd_string df_text_field_at(const df_item_metadata* md, bool in_details, size_t offset)
+{
+	const uint8_t* base = in_details ? (const uint8_t*)df_item_details_of(md) : (const uint8_t*)md;
+	df_interned s;
+	memcpy(&s, base + offset, sizeof s);
+	return df_interned_text(s);
+}
 
 typedef struct df_text_split_field_view
 {

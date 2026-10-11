@@ -1135,14 +1135,17 @@ static void tool_task_set(void* ctx, ui_agent_call* call)
 						if (txt_icmp(ui_snapshot_string(snapshot, n->name), key) == 0)
 						{
 							const bool cur = (n->state & UI_STATE_CHECKED) != 0;
-							if (cur != want)
+							/* A UI_RADIO's choice is selected by its key, and goes off only when another is chosen. */
+							const bool choice = (n->actions & UI_CAN_TOGGLE) == 0;
+							if (cur != want && (want || !choice))
 							{
 								ui_action act;
 								memset(&act, 0, sizeof act);
-								act.kind = n->role == UI_ROLE_RADIO ? UI_DO_SELECT : UI_DO_TOGGLE;
+								act.kind = choice ? UI_DO_SELECT : UI_DO_TOGGLE;
 								act.via = UI_VIA_AGENT;
 								act.view = n->view;
 								act.id = n->id;
+								act.key = n->key;
 								act.number = want ? 1.0 : 0.0;
 								(void)ui_window_act(window, &act);
 								w->checks_changed = true;

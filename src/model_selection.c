@@ -328,13 +328,15 @@ static dd_status add_coding_rows(const df_item_metadata* md, df_search_result sr
 			return st;
 		}
 	}
-	return add_prop_link(DF_ICON_PHOTO, DF_PROP_COLOR_PROFILE, md->color_profile, sr, out_rows);
+	return add_prop_link(DF_ICON_PHOTO, DF_PROP_COLOR_PROFILE, df_interned_text(df_item_details_of(md)->color_profile),
+	                     sr, out_rows);
 }
 
 static dd_status add_camera_rows(const df_item_metadata* md, df_search_result sr, df_array* out_rows)
 {
 	char buf[DF_SHORT_TEXT_CAP];
-	dd_status st = add_prop_link(DF_ICON_CAMERA, DF_PROP_CAMERA_MODEL, md->camera_model, sr, out_rows);
+	dd_status st = add_prop_link(DF_ICON_CAMERA, DF_PROP_CAMERA_MODEL, df_interned_text(md->camera_model), sr,
+	                             out_rows);
 	if (st != DD_OK)
 	{
 		return st;
@@ -392,17 +394,18 @@ static dd_status add_camera_rows(const df_item_metadata* md, df_search_result sr
 			return st;
 		}
 	}
-	return add_prop_link(DF_ICON_CAMERA, DF_PROP_LENS, md->lens, sr, out_rows);
+	return add_prop_link(DF_ICON_CAMERA, DF_PROP_LENS, df_interned_text(md->lens), sr, out_rows);
 }
 
 static dd_status add_album_rows(const df_item_metadata* md, df_search_result sr, df_array* out_rows)
 {
-	dd_status st = add_prop_link(DF_ICON_DISK, DF_PROP_ALBUM, md->album, sr, out_rows);
+	const df_item_details* details = df_item_details_of(md);
+	dd_status st = add_prop_link(DF_ICON_DISK, DF_PROP_ALBUM, df_interned_text(details->album), sr, out_rows);
 	if (st != DD_OK)
 	{
 		return st;
 	}
-	st = add_prop_link(DF_ICON_DISK, DF_PROP_SHOW, md->show, sr, out_rows);
+	st = add_prop_link(DF_ICON_DISK, DF_PROP_SHOW, df_interned_text(details->show), sr, out_rows);
 	if (st != DD_OK)
 	{
 		return st;
@@ -422,32 +425,35 @@ static dd_status add_album_rows(const df_item_metadata* md, df_search_result sr,
 			return st;
 		}
 	}
-	return add_prop_link(DF_ICON_DISK, DF_PROP_GENRE, md->genre, sr, out_rows);
+	return add_prop_link(DF_ICON_DISK, DF_PROP_GENRE, df_interned_text(details->genre), sr, out_rows);
 }
 
 static dd_status add_artist_rows(const df_item_metadata* md, df_search_result sr, df_array* out_rows)
 {
-	dd_status st = add_prop_link(DF_ICON_PERSON, DF_PROP_ARTIST, md->artist, sr, out_rows);
+	const df_item_details* md_details = df_item_details_of(md);
+	dd_status st = add_prop_link(DF_ICON_PERSON, DF_PROP_ARTIST, df_interned_text(md_details->artist), sr, out_rows);
 	if (st != DD_OK)
 	{
 		return st;
 	}
-	return add_prop_link(DF_ICON_PERSON, DF_PROP_ALBUM_ARTIST, md->album_artist, sr, out_rows);
+	return add_prop_link(DF_ICON_PERSON, DF_PROP_ALBUM_ARTIST, df_interned_text(md_details->album_artist), sr,
+	                     out_rows);
 }
 
 static dd_status add_retro_rows(const df_item_metadata* md, df_search_result sr, df_array* out_rows)
 {
-	dd_status st = add_prop_link(DF_ICON_RETRO, DF_PROP_SYSTEM, md->system, sr, out_rows);
+	const df_item_details* md_details = df_item_details_of(md);
+	dd_status st = add_prop_link(DF_ICON_RETRO, DF_PROP_SYSTEM, df_interned_text(md_details->system), sr, out_rows);
 	if (st != DD_OK)
 	{
 		return st;
 	}
-	return add_prop_link(DF_ICON_RETRO, DF_PROP_GAME, md->game, sr, out_rows);
+	return add_prop_link(DF_ICON_RETRO, DF_PROP_GAME, df_interned_text(md_details->game), sr, out_rows);
 }
 
 static dd_status add_people_rows(const df_item_metadata* md, df_search_result sr, df_array* out_rows)
 {
-	if (md == NULL || md->people.len == 0)
+	if (md == NULL || df_interned_text(md->people).len == 0)
 	{
 		return DD_OK;
 	}
@@ -458,11 +464,12 @@ static dd_status add_people_rows(const df_item_metadata* md, df_search_result sr
 	size_t count = 0;
 	size_t more = 0;
 	size_t start = 0;
-	for (size_t i = 0; i <= md->people.len; ++i)
+	for (size_t i = 0; i <= df_interned_text(md->people).len; ++i)
 	{
-		if (i == md->people.len || md->people.p[i] == ';' || md->people.p[i] == ',' || md->people.p[i] == '\t')
+		if (i == df_interned_text(md->people).len || df_interned_text(md->people).p[i] == ';' ||
+		    df_interned_text(md->people).p[i] == ',' || df_interned_text(md->people).p[i] == '\t')
 		{
-			const dd_string name = txt_str_trim(dd_string_make(md->people.p + start, i - start));
+			const dd_string name = txt_str_trim(dd_string_make(df_interned_text(md->people).p + start, i - start));
 			start = i + 1;
 			if (name.len == 0)
 			{
@@ -513,12 +520,13 @@ static dd_status add_location_rows(df_view_state* self, const df_item_metadata* 
 	}
 	size_t added = 0;
 
-	if (md->location_place.len > 0)
+	if (df_interned_text(md->location_place).len > 0)
 	{
 		df_search link;
 		df_search_init(&link);
-		(void)df_search_add_location_name(&link, md->location_place, DF_LOCATION_LEVEL_PLACE);
-		const dd_status st = push_row(out_rows, DF_ICON_LOCATION, cmd, place_label, md->location_place, &link,
+		(void)df_search_add_location_name(&link, df_interned_text(md->location_place), DF_LOCATION_LEVEL_PLACE);
+		const dd_status st = push_row(out_rows, DF_ICON_LOCATION, cmd, place_label,
+		                              df_interned_text(md->location_place), &link,
 		                              search_result_is_match(sr, DF_PROP_LOCATION_PLACE));
 		if (st != DD_OK)
 		{
@@ -526,12 +534,13 @@ static dd_status add_location_rows(df_view_state* self, const df_item_metadata* 
 		}
 		++added;
 	}
-	if (md->location_state.len > 0)
+	if (df_interned_text(md->location_state).len > 0)
 	{
 		df_search link;
 		df_search_init(&link);
-		(void)df_search_add_location_name(&link, md->location_state, DF_LOCATION_LEVEL_STATE);
-		const dd_status st = push_row(out_rows, DF_ICON_LOCATION, cmd, state_label, md->location_state, &link,
+		(void)df_search_add_location_name(&link, df_interned_text(md->location_state), DF_LOCATION_LEVEL_STATE);
+		const dd_status st = push_row(out_rows, DF_ICON_LOCATION, cmd, state_label,
+		                              df_interned_text(md->location_state), &link,
 		                              search_result_is_match(sr, DF_PROP_LOCATION_STATE));
 		if (st != DD_OK)
 		{
@@ -539,12 +548,13 @@ static dd_status add_location_rows(df_view_state* self, const df_item_metadata* 
 		}
 		++added;
 	}
-	if (md->location_country.len > 0)
+	if (df_interned_text(md->location_country).len > 0)
 	{
 		df_search link;
 		df_search_init(&link);
-		(void)df_search_add_location_name(&link, md->location_country, DF_LOCATION_LEVEL_COUNTRY);
-		const dd_status st = push_row(out_rows, DF_ICON_LOCATION, cmd, country_label, md->location_country, &link,
+		(void)df_search_add_location_name(&link, df_interned_text(md->location_country), DF_LOCATION_LEVEL_COUNTRY);
+		const dd_status st = push_row(out_rows, DF_ICON_LOCATION, cmd, country_label,
+		                              df_interned_text(md->location_country), &link,
 		                              search_result_is_match(sr, DF_PROP_LOCATION_COUNTRY));
 		if (st != DD_OK)
 		{
@@ -608,38 +618,44 @@ static dd_status add_location_rows(df_view_state* self, const df_item_metadata* 
 
 static dd_status add_copyright_rows(const df_item_metadata* md, df_search_result sr, df_array* out_rows)
 {
-	dd_status st = add_prop_link(DF_ICON_COPYRIGHT, DF_PROP_COPYRIGHT_NOTICE, md->copyright_notice, sr, out_rows);
+	const df_item_details* md_details = df_item_details_of(md);
+	dd_status st = add_prop_link(DF_ICON_COPYRIGHT, DF_PROP_COPYRIGHT_NOTICE,
+	                             df_interned_text(md_details->copyright_notice), sr, out_rows);
 	if (st != DD_OK)
 	{
 		return st;
 	}
-	st = add_prop_link(DF_ICON_COPYRIGHT, DF_PROP_COPYRIGHT_CREATOR, md->copyright_creator, sr, out_rows);
+	st = add_prop_link(DF_ICON_COPYRIGHT, DF_PROP_COPYRIGHT_CREATOR, df_interned_text(md_details->copyright_creator),
+	                   sr, out_rows);
 	if (st != DD_OK)
 	{
 		return st;
 	}
-	st = add_prop_link(DF_ICON_COPYRIGHT, DF_PROP_COPYRIGHT_CREDIT, md->copyright_credit, sr, out_rows);
+	st = add_prop_link(DF_ICON_COPYRIGHT, DF_PROP_COPYRIGHT_CREDIT, df_interned_text(md_details->copyright_credit), sr,
+	                   out_rows);
 	if (st != DD_OK)
 	{
 		return st;
 	}
-	st = add_prop_link(DF_ICON_COPYRIGHT, DF_PROP_COPYRIGHT_SOURCE, md->copyright_source, sr, out_rows);
+	st = add_prop_link(DF_ICON_COPYRIGHT, DF_PROP_COPYRIGHT_SOURCE, df_interned_text(md_details->copyright_source), sr,
+	                   out_rows);
 	if (st != DD_OK)
 	{
 		return st;
 	}
-	return add_prop_link(DF_ICON_COPYRIGHT, DF_PROP_COPYRIGHT_URL, md->copyright_url, sr, out_rows);
+	return add_prop_link(DF_ICON_COPYRIGHT, DF_PROP_COPYRIGHT_URL, df_interned_text(md_details->copyright_url), sr,
+	                     out_rows);
 }
 
 static dd_status add_tag_rows(const df_item_metadata* md, df_search_result sr, bool bounded, df_array* out_rows)
 {
-	if (md == NULL || md->tags.len == 0)
+	if (md == NULL || df_interned_text(md->tags).len == 0)
 	{
 		return DD_OK;
 	}
 	df_tag_set tags;
 	df_tag_set_init(&tags);
-	if (df_tag_set_parse(&tags, md->tags) != DD_OK)
+	if (df_tag_set_parse(&tags, df_interned_text(md->tags)) != DD_OK)
 	{
 		df_tag_set_free(&tags);
 		return DD_NO_MEMORY;
@@ -690,39 +706,22 @@ dd_status df_view_state_populate_single_media_controls(df_view_state* self, cons
 
 	const df_file_type_ref ft = item->ft;
 	const df_item_metadata* md = df_item_metadata_of(item);
+	const df_item_details* md_details = df_item_details_of(md);
 	const df_av_media_info* info = &d->player_media_info;
 	const df_search_result sr = search_item_match(self, item);
-	const bool is_playable = df_file_type_has_trait(ft, DF_FILE_TRAIT_AV) && !d->av_open_failed;
 	dd_status st = DD_OK;
 
-	/* 1. Playback transport */
-	if (is_playable)
-	{
-		st = push_row(out_rows, DF_ICON_PLAY, DF_CMD_PLAY, df_cs(""), df_cs(""), NULL, false);
-		if (st != DD_OK)
-		{
-			return st;
-		}
-	}
-
-	/* 2. Identity */
+	/* 1. Identity */
 	const dd_string stem = df_path_stem(item->name);
-	const dd_string title_text = (md != NULL && md->title.len > 0) ? md->title : stem;
+	const dd_string title_text = (md != NULL && df_interned_text(md->title).len > 0) ? df_interned_text(md->title)
+	                                                                                 : stem;
 	st = push_row(out_rows, ft->icon, DF_CMD_NONE, df_tt(DF_T_SORT_BY_NAME), title_text, NULL, false);
 	if (st != DD_OK)
 	{
 		return st;
 	}
 
-	/* 3. Viewing controls */
-	if (is_playable)
-	{
-		st = push_row(out_rows, DF_ICON_NONE, DF_CMD_MENU_PLAYBACK, df_cs(""), df_cs(""), NULL, false);
-		if (st != DD_OK)
-		{
-			return st;
-		}
-	}
+	/* 2. Viewing controls; Play and Playback options stand on the transport */
 	st = push_row(out_rows, DF_ICON_NONE, DF_CMD_SLIDESHOW, df_cs(""), df_cs(""), NULL, false);
 	if (st != DD_OK)
 	{
@@ -752,7 +751,7 @@ dd_status df_view_state_populate_single_media_controls(df_view_state* self, cons
 		return st;
 	}
 
-	/* 4. Item actions */
+	/* 3. Item actions */
 	st = push_row(out_rows, DF_ICON_NONE, DF_CMD_TOOL_ROTATE_ANTICLOCKWISE, df_cs(""), df_cs(""), NULL, false);
 	if (st != DD_OK)
 	{
@@ -779,7 +778,7 @@ dd_status df_view_state_populate_single_media_controls(df_view_state* self, cons
 		return st;
 	}
 
-	/* 5. File facts */
+	/* 4. File facts */
 	if (compact)
 	{
 		const size_t time_first = out_rows->count;
@@ -834,7 +833,7 @@ dd_status df_view_state_populate_single_media_controls(df_view_state* self, cons
 		group_rows(out_rows, file_first);
 	}
 
-	/* 6. Media facts */
+	/* 5. Media facts */
 	if (md != NULL)
 	{
 		const bool overlay_is_presentation = !compact || df_file_type_has_trait(ft, DF_FILE_TRAIT_MUSIC_METADATA);
@@ -850,12 +849,14 @@ dd_status df_view_state_populate_single_media_controls(df_view_state* self, cons
 		}
 		else
 		{
-			const dd_string vcodec = info->video_codec.len > 0 ? info->video_codec : md->video_codec;
-			const dd_string pfmt = info->pixel_format.len > 0 ? info->pixel_format : md->pixel_format;
+			const dd_string vcodec = info->video_codec.len > 0 ? info->video_codec
+			                                                   : df_interned_text(md_details->video_codec);
+			const dd_string pfmt = info->pixel_format.len > 0 ? info->pixel_format
+			                                                  : df_interned_text(md_details->pixel_format);
 			char br_buf[DF_SHORT_TEXT_CAP];
 			const dd_string br = info->bitrate > 0
 			                         ? df_format_bit_rate(info->bitrate, dd_slice_of(br_buf, sizeof br_buf))
-			                         : md->bitrate;
+			                         : df_interned_text(md_details->bitrate);
 			st = add_prop_link(ft->icon, DF_PROP_VIDEO_CODEC, vcodec, sr, out_rows);
 			if (st != DD_OK)
 			{
@@ -880,12 +881,13 @@ dd_status df_view_state_populate_single_media_controls(df_view_state* self, cons
 
 			const size_t sound_first = out_rows->count;
 			const uint32_t sr_hz = info->audio_sample_rate != 0 ? (uint32_t)info->audio_sample_rate
-			                                                    : md->audio_sample_rate;
+			                                                    : md_details->audio_sample_rate;
 			const df_audio_sample_t s_type = info->audio_sample_type != DF_AUDIO_SAMPLE_NONE
 			                                     ? info->audio_sample_type
-			                                     : (df_audio_sample_t)md->audio_sample_type;
-			const int32_t ch = info->audio_channels != 0 ? info->audio_channels : md->audio_channels;
-			const dd_string acodec = info->audio_codec.len > 0 ? info->audio_codec : md->audio_codec;
+			                                     : (df_audio_sample_t)md_details->audio_sample_type;
+			const int32_t ch = info->audio_channels != 0 ? info->audio_channels : md_details->audio_channels;
+			const dd_string acodec = info->audio_codec.len > 0 ? info->audio_codec
+			                                                   : df_interned_text(md_details->audio_codec);
 			if (sr_hz != 0)
 			{
 				char sbuf[DF_SHORT_TEXT_CAP];
@@ -999,7 +1001,7 @@ dd_status df_view_state_populate_single_media_controls(df_view_state* self, cons
 		}
 	}
 
-	/* 7. Who, Where, Tags, Description */
+	/* 6. Who, Where, Tags, Description */
 	if (!compact)
 	{
 		if (md != NULL)
@@ -1032,7 +1034,7 @@ dd_status df_view_state_populate_single_media_controls(df_view_state* self, cons
 			return st;
 		}
 		group_rows(out_rows, tags_first);
-		if (md == NULL || md->description.len == 0)
+		if (md == NULL || df_interned_text(md->description).len == 0)
 		{
 			st = push_row(out_rows, DF_ICON_NONE, DF_CMD_TOOL_EDIT_DESCRIPTION, df_tt(DF_T_PROP_NAME_DESCRIPTION),
 			              df_cs(""), NULL, false);
@@ -1085,20 +1087,21 @@ dd_status df_view_state_populate_single_file_controls(df_view_state* self, const
 	}
 
 	const df_item_metadata* md = df_item_metadata_of(item);
+	const df_item_details* details = df_item_details_of(md);
 	if (md != NULL)
 	{
 		const size_t retro_first = out_rows->count;
-		st = add_prop_link(DF_ICON_RETRO, DF_PROP_TITLE, md->title, sr, out_rows);
+		st = add_prop_link(DF_ICON_RETRO, DF_PROP_TITLE, df_interned_text(md->title), sr, out_rows);
 		if (st != DD_OK)
 		{
 			return st;
 		}
-		st = add_prop_link(DF_ICON_RETRO, DF_PROP_SYSTEM, md->system, sr, out_rows);
+		st = add_prop_link(DF_ICON_RETRO, DF_PROP_SYSTEM, df_interned_text(details->system), sr, out_rows);
 		if (st != DD_OK)
 		{
 			return st;
 		}
-		if (md->contents.len > 0)
+		if (df_interned_text(details->contents).len > 0)
 		{
 			enum
 			{
@@ -1107,11 +1110,12 @@ dd_status df_view_state_populate_single_file_controls(df_view_state* self, const
 			size_t count = 0;
 			size_t more = 0;
 			size_t start = 0;
-			for (size_t i = 0; i <= md->contents.len; ++i)
+			for (size_t i = 0; i <= df_interned_text(details->contents).len; ++i)
 			{
-				if (i == md->contents.len || md->contents.p[i] == '\n')
+				if (i == df_interned_text(details->contents).len || df_interned_text(details->contents).p[i] == '\n')
 				{
-					const dd_string name = txt_str_trim(dd_string_make(md->contents.p + start, i - start));
+					const dd_string name = txt_str_trim(
+						dd_string_make(df_interned_text(details->contents).p + start, i - start));
 					start = i + 1;
 					if (name.len == 0)
 					{
@@ -1249,7 +1253,9 @@ dd_status df_view_state_populate_comparison_controls(df_view_state* self, const 
 
 	const df_item_metadata empty_md = {0};
 	const df_item_metadata* md1 = df_item_metadata_of(i1);
+	const df_item_details* md1_details = df_item_details_of(md1);
 	const df_item_metadata* md2 = df_item_metadata_of(i2);
+	const df_item_details* md2_details = df_item_details_of(md2);
 	md1 = md1 != NULL ? md1 : &empty_md;
 	md2 = md2 != NULL ? md2 : &empty_md;
 	const bool folders = !compact && (!is_shown_folder(&self->search, i1->folder->path) ||
@@ -1275,8 +1281,12 @@ dd_status df_view_state_populate_comparison_controls(df_view_state* self, const 
 	     i1->rating != 0 ? df_format_rating(i1->rating, dd_slice_of(rating1, sizeof rating1)) : df_string_empty(),
 	     i2->rating != 0 ? df_format_rating(i2->rating, dd_slice_of(rating2, sizeof rating2)) : df_string_empty(),
 	     false},
-		{DF_T_PROP_NAME_LABEL, md1->label.len != 0 ? df_format_label(md1->label) : df_string_empty(),
-	     md2->label.len != 0 ? df_format_label(md2->label) : df_string_empty(), false},
+		{DF_T_PROP_NAME_LABEL,
+	     df_interned_text(md1_details->label).len != 0 ? df_format_label(df_interned_text(md1_details->label))
+	                                                   : df_string_empty(),
+	     df_interned_text(md2_details->label).len != 0 ? df_format_label(df_interned_text(md2_details->label))
+	                                                   : df_string_empty(),
+	     false},
 		{DF_T_FOLDER_TITLE, folders ? i1->folder->path : df_string_empty(),
 	     folders ? i2->folder->path : df_string_empty(), false},
 		{DF_T_SIZE_TITLE, format_size_text(i1->size, dd_slice_of(size1, sizeof size1)),
@@ -1289,15 +1299,20 @@ dd_status df_view_state_populate_comparison_controls(df_view_state* self, const 
 		{DF_T_PROP_NAME_DURATION,
 	     md1->duration ? df_format_duration(md1->duration, dd_slice_of(time1, sizeof time1)) : df_string_empty(),
 	     md2->duration ? df_format_duration(md2->duration, dd_slice_of(time2, sizeof time2)) : df_string_empty(), true},
-		{DF_T_PROP_NAME_VIDEOCODEC, md1->video_codec, md2->video_codec, false},
-		{DF_T_PROP_NAME_AUDIOCODEC, md1->audio_codec, md2->audio_codec, false},
-		{DF_T_PROP_NAME_PIXELFORMAT, md1->pixel_format, md2->pixel_format, false},
-		{DF_T_PROP_NAME_PLACE, md1->location_place, md2->location_place, false},
-		{DF_T_PROP_NAME_STATE, md1->location_state, md2->location_state, false},
-		{DF_T_PROP_NAME_COUNTRY, md1->location_country, md2->location_country, false},
-		{DF_T_PROP_NAME_DESCRIPTION, md1->description, md2->description, false},
-		{DF_T_PROP_NAME_COMMENT, md1->comment, md2->comment, false},
-		{DF_T_PROP_NAME_SYNOPSIS, md1->synopsis, md2->synopsis, false},
+		{DF_T_PROP_NAME_VIDEOCODEC, df_interned_text(md1_details->video_codec),
+	     df_interned_text(md2_details->video_codec), false},
+		{DF_T_PROP_NAME_AUDIOCODEC, df_interned_text(md1_details->audio_codec),
+	     df_interned_text(md2_details->audio_codec), false},
+		{DF_T_PROP_NAME_PIXELFORMAT, df_interned_text(md1_details->pixel_format),
+	     df_interned_text(md2_details->pixel_format), false},
+		{DF_T_PROP_NAME_PLACE, df_interned_text(md1->location_place), df_interned_text(md2->location_place), false},
+		{DF_T_PROP_NAME_STATE, df_interned_text(md1->location_state), df_interned_text(md2->location_state), false},
+		{DF_T_PROP_NAME_COUNTRY, df_interned_text(md1->location_country), df_interned_text(md2->location_country),
+	     false},
+		{DF_T_PROP_NAME_DESCRIPTION, df_interned_text(md1->description), df_interned_text(md2->description), false},
+		{DF_T_PROP_NAME_COMMENT, df_interned_text(md1_details->comment), df_interned_text(md2_details->comment), false},
+		{DF_T_PROP_NAME_SYNOPSIS, df_interned_text(md1_details->synopsis), df_interned_text(md2_details->synopsis),
+	     false},
 	};
 	dd_status st = DD_OK;
 	for (size_t i = 0; i < sizeof facts / sizeof facts[0] && st == DD_OK; ++i)
@@ -1311,17 +1326,21 @@ dd_status df_view_state_populate_comparison_controls(df_view_state* self, const 
 		dd_string b;
 	} audio[] = {
 		{DF_PROP_AUDIO_SAMPLE_RATE,
-	     md1->audio_sample_rate ? df_format_audio_sample_rate(md1->audio_sample_rate, dd_slice_of(rate1, sizeof rate1))
-	                            : df_string_empty(),
-	     md2->audio_sample_rate ? df_format_audio_sample_rate(md2->audio_sample_rate, dd_slice_of(rate2, sizeof rate2))
-	                            : df_string_empty()},
+	     md1_details->audio_sample_rate
+	         ? df_format_audio_sample_rate(md1_details->audio_sample_rate, dd_slice_of(rate1, sizeof rate1))
+	         : df_string_empty(),
+	     md2_details->audio_sample_rate
+	         ? df_format_audio_sample_rate(md2_details->audio_sample_rate, dd_slice_of(rate2, sizeof rate2))
+	         : df_string_empty()},
 		{DF_PROP_AUDIO_CHANNELS,
-	     md1->audio_channels ? df_format_audio_channels(md1->audio_channels, dd_slice_of(channels1, sizeof channels1))
-	                         : df_string_empty(),
-	     md2->audio_channels ? df_format_audio_channels(md2->audio_channels, dd_slice_of(channels2, sizeof channels2))
-	                         : df_string_empty()},
-		{DF_PROP_AUDIO_SAMPLE_TYPE, df_format_audio_sample_type((df_audio_sample_t)md1->audio_sample_type),
-	     df_format_audio_sample_type((df_audio_sample_t)md2->audio_sample_type)},
+	     md1_details->audio_channels
+	         ? df_format_audio_channels(md1_details->audio_channels, dd_slice_of(channels1, sizeof channels1))
+	         : df_string_empty(),
+	     md2_details->audio_channels
+	         ? df_format_audio_channels(md2_details->audio_channels, dd_slice_of(channels2, sizeof channels2))
+	         : df_string_empty()},
+		{DF_PROP_AUDIO_SAMPLE_TYPE, df_format_audio_sample_type((df_audio_sample_t)md1_details->audio_sample_type),
+	     df_format_audio_sample_type((df_audio_sample_t)md2_details->audio_sample_type)},
 	};
 	for (size_t i = 0; i < sizeof audio / sizeof audio[0] && st == DD_OK; ++i)
 	{
@@ -2145,9 +2164,9 @@ void df_view_state_refresh_visits(df_view_state* self)
 		if (md != NULL)
 		{
 			s->coordinate = md->coordinate;
-			s->place = md->location_place;
-			s->state = md->location_state;
-			s->country = md->location_country;
+			s->place = df_interned_text(md->location_place);
+			s->state = df_interned_text(md->location_state);
+			s->country = df_interned_text(md->location_country);
 		}
 	}
 
@@ -2383,6 +2402,11 @@ bool df_view_state_escape(df_view_state* self)
 		if (d->c64 != NULL)
 		{
 			df_view_state_stop_c64(self);
+			return true;
+		}
+		if (d->c64_member != 0)
+		{
+			df_display_state_close_archive_member(d);
 			return true;
 		}
 		if (df_display_state_is_playing_slideshow(d))
@@ -3116,10 +3140,11 @@ typedef struct df_episode_key
 
 static df_episode_key episode_key_of(const df_item_metadata* m)
 {
-	const bool numbered = !m->is_special && m->episode.x != 0;
+	const df_item_details* details = df_item_details_of(m);
+	const bool numbered = !m->is_special && df_item_details_of(m)->episode.x != 0;
 	df_episode_key k;
-	k.season = m->season;
-	k.episode = m->is_special ? 0 : (int32_t)m->episode.x;
+	k.season = details->season;
+	k.episode = m->is_special ? 0 : (int32_t)details->episode.x;
 	k.created = numbered ? 0 : df_item_metadata_created(m);
 	return k;
 }
@@ -3148,7 +3173,7 @@ df_item* df_view_state_next_episode(const df_view_state* self, const df_item* cu
 		return NULL;
 	}
 	const df_item_metadata* md = df_item_metadata_of(current);
-	if (md == NULL || md->kind != DF_MEDIA_KIND_EPISODE || md->show.len == 0)
+	if (md == NULL || md->kind != DF_MEDIA_KIND_EPISODE || df_interned_text(df_item_details_of(md)->show).len == 0)
 	{
 		return NULL;
 	}
@@ -3164,7 +3189,9 @@ df_item* df_view_state_next_episode(const df_view_state* self, const df_item* cu
 			continue;
 		}
 		const df_item_metadata* other = df_item_metadata_of(it);
-		if (other == NULL || other->kind != DF_MEDIA_KIND_EPISODE || !df_text_ieq(other->show, md->show))
+		if (other == NULL || other->kind != DF_MEDIA_KIND_EPISODE ||
+		    !df_text_ieq(df_interned_text(df_item_details_of(other)->show),
+		                 df_interned_text(df_item_details_of(md)->show)))
 		{
 			continue;
 		}
@@ -3350,13 +3377,13 @@ dd_status df_view_state_selected_tags(const df_view_state* self, df_array* out_c
 	{
 		const df_item* item = df_item_set_at(&self->selected, i);
 		const df_item_metadata* md = df_item_metadata_of(item);
-		if (md == NULL || md->tags.len == 0)
+		if (md == NULL || df_interned_text(md->tags).len == 0)
 		{
 			continue;
 		}
 		df_tag_set tags;
 		df_tag_set_init(&tags);
-		if (df_tag_set_parse(&tags, md->tags) == DD_OK)
+		if (df_tag_set_parse(&tags, df_interned_text(md->tags)) == DD_OK)
 		{
 			for (size_t j = 0; j < df_tag_set_size(&tags); ++j)
 			{
@@ -3396,6 +3423,9 @@ typedef struct df_archive_list_msg
 	dd_string path;            /* interned */
 	df_array items;            /* df_archive_item */
 	dd_status status;
+	df_array c64; /* uint8_t: the C64 file the archive stands for */
+	df_c64_media c64_media;
+	dd_string c64_name; /* interned */
 } df_archive_list_msg;
 
 /* The listing's end, delivered or dropped: it lets go of the loading hold its post took, too. */
@@ -3403,6 +3433,7 @@ static void archive_list_msg_release(void* block)
 {
 	df_archive_list_msg* msg = (df_archive_list_msg*)block;
 	df_array_free(&msg->items);
+	df_array_free(&msg->c64);
 	df_loading_media_release();
 	df_display_state_release(msg->display);
 	df_alloc()->free(df_alloc()->ctx, msg, sizeof(df_archive_list_msg));
@@ -3417,6 +3448,10 @@ static void archive_list_ui(void* block)
 	d->archive_loaded = true;
 	d->preview_status = msg->status;
 	df_array_init(&msg->items, sizeof(df_archive_item)); /* moved out: the release skips it */
+	if (msg->c64_media != DF_C64_MEDIA_NONE)
+	{
+		df_display_state_set_archive_c64(d, &msg->c64, msg->c64_media, 0, msg->c64_name);
+	}
 	df_frame_invalidate_view(DF_VIEW_INVALID_MEDIA_ELEMENTS | DF_VIEW_INVALID_VIEW_LAYOUT);
 	archive_list_msg_release(msg);
 }
@@ -3425,7 +3460,15 @@ static void archive_list_worker(void* block)
 {
 	df_archive_list_msg* msg = (df_archive_list_msg*)block;
 	df_array_init(&msg->items, sizeof(df_archive_item));
+	df_array_init(&msg->c64, sizeof(uint8_t));
 	msg->status = df_files_list_archive(msg->path, &msg->items);
+	const df_c64_members c64 = msg->status == DD_OK ? df_c64_archive_sole(&msg->items) : (df_c64_members){0};
+	if (c64.count != 0)
+	{
+		msg->c64_name = df_intern(c64.name);
+		/* Not one after all, the archive is shown as its listing. */
+		(void)df_c64_read_archive(msg->path, &c64, &msg->c64, &msg->c64_media);
+	}
 	/* Refused, the listing is released: the UI cannot take it. */
 	(void)df_ui_post_owned(archive_list_ui, msg, archive_list_msg_release);
 }
@@ -3447,38 +3490,6 @@ typedef struct df_crc_msg
 	size_t count;
 } df_crc_msg;
 
-static uint32_t calc_file_crc32c(dd_string path)
-{
-	sys_file f;
-	memset(&f, 0, sizeof f);
-	const sys_open_mode mode = {SYS_ACCESS_READ, SYS_OPEN_EXISTING, SYS_SHARE_ALL, 0, true};
-	if (sys_file_open(path, mode, &f, NULL) != DD_OK)
-	{
-		return 0;
-	}
-	uint32_t crc = UINT32_C(0xFFFFFFFF);
-	uint64_t offset = 0;
-	uint8_t buf[8192];
-	bool ok = true;
-	for (;;)
-	{
-		size_t got = 0;
-		if (sys_file_read_at(&f, offset, dd_slice_of(buf, sizeof buf), &got, NULL) != DD_OK)
-		{
-			ok = false;
-			break;
-		}
-		if (got == 0)
-		{
-			break;
-		}
-		crc = txt_number_crc32c_update(crc, (dd_view_u8){buf, got});
-		offset += got;
-	}
-	sys_file_close(&f);
-	return ok ? (crc ^ UINT32_C(0xFFFFFFFF)) : 0;
-}
-
 static void crc_msg_release(void* block)
 {
 	df_crc_msg* msg = (df_crc_msg*)block;
@@ -3492,9 +3503,10 @@ static void crc_worker(void* block)
 	{
 		const df_crc_item_req* r = &msg->reqs[i];
 		df_loading_media_inc();
-		const uint32_t crc = calc_file_crc32c(r->path);
+		uint32_t crc = 0;
+		const bool read = df_file_crc32c_checked(r->path, NULL, 0, &crc);
 		df_loading_media_dec();
-		if (crc != 0)
+		if (read && crc != 0)
 		{
 			df_index_state_publish_crc(msg->index, r->key, r->path, r->size, r->modified, r->online_status,
 			                           r->existing_crc, crc);
@@ -3729,7 +3741,7 @@ void df_view_state_tick(df_view_state* self, double time_now)
 
 	if (is_slideshow || is_media_playing)
 	{
-		const int32_t slideshow_ticks = df_max_i32(1, df_setting()->slideshow_delay) * 60;
+		const double slideshow_seconds = (double)df_max_i32(1, df_setting()->slideshow_delay);
 		const df_item* display_item = d->item1_key != 0 ? df_listing_find(&self->listing, d->item1_key) : NULL;
 		const df_file_type_ref display_type = display_item != NULL ? display_item->ft : NULL;
 		const bool is_photo = display_type != NULL && df_file_type_has_trait(display_type, DF_FILE_TRAIT_BITMAP);
@@ -3749,12 +3761,16 @@ void df_view_state_tick(df_view_state* self, double time_now)
 			}
 			if (is_photo)
 			{
-				d->next_photo_tick += 1;
+				if (d->photo_shown_at > 0.0 && time_now > d->photo_shown_at)
+				{
+					d->photo_shown_seconds += time_now - d->photo_shown_at;
+				}
+				d->photo_shown_at = time_now;
 				df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_REDRAW);
 			}
 
 			const bool media_ended = !is_photo && session_ended;
-			const bool photo_ended = is_photo && d->next_photo_tick > slideshow_ticks;
+			const bool photo_ended = is_photo && d->photo_shown_seconds >= slideshow_seconds;
 			const bool held = g_menu_open_for_test && (media_ended || photo_ended);
 			const bool is_media_end = !held && media_ended && !d->media_end_handled;
 			if (!held)
@@ -3820,7 +3836,8 @@ void df_view_state_tick(df_view_state* self, double time_now)
 				case DF_PLAYBACK_STOP:
 				case DF_PLAYBACK_NONE: df_view_state_stop(self); break;
 				}
-				d->next_photo_tick = 0;
+				d->photo_shown_seconds = 0.0;
+				d->photo_shown_at = 0.0;
 			}
 		}
 	}
@@ -4293,7 +4310,7 @@ static void batch_modify_worker(void* block)
 		const dd_string path = df_intern(df_item_path(item, dd_slice_of(pbuf, sizeof pbuf)));
 		const dd_string name = sys_path_file_name(path);
 		const df_item_metadata* md = df_item_metadata_of(item);
-		const dd_string xmp_name = md != NULL ? md->xmp : df_cs("");
+		const dd_string xmp_name = md != NULL ? df_interned_text(md->xmp) : df_cs("");
 
 		if (sink.is_canceled != NULL && sink.is_canceled(sink.ctx))
 		{
@@ -4681,7 +4698,8 @@ static void tex_load_ui(void* block)
 {
 	df_tex_load_msg* msg = (df_tex_load_msg*)block;
 	df_texture_state_complete_load(msg->ts, &msg->loaded, msg->generation, msg->raw);
-	df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_LAYOUT | DF_VIEW_INVALID_IMAGE_COMPARE);
+	df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_LAYOUT | DF_VIEW_INVALID_IMAGE_COMPARE |
+	                         DF_VIEW_INVALID_COMMAND_STATE);
 	tex_load_msg_free(msg);
 }
 

@@ -86,10 +86,9 @@ static dd_string face_sample(dd_string name, dd_slice_u8 out)
 	uint8_t root_buf[DF_PATH_CAP];
 	const dd_string root = df_test_facedetection_folder(dd_slice_of(root_buf, sizeof root_buf));
 	const char sep = windows_path_semantics() ? '\\' : '/';
-	const int n = snprintf((char*)out.p, out.len,
-	                       "%.*s%cmobile%cAndroid%cFaceDetection%capp%csrc%cmain%cassets%c%.*s",
-	                       (int)root.len, (const char*)root.p, sep, sep, sep, sep, sep, sep, sep, sep,
-	                       (int)name.len, (const char*)name.p);
+	const int n = snprintf((char*)out.p, out.len, "%.*s%cmobile%cAndroid%cFaceDetection%capp%csrc%cmain%cassets%c%.*s",
+	                       (int)root.len, (const char*)root.p, sep, sep, sep, sep, sep, sep, sep, sep, (int)name.len,
+	                       (const char*)name.p);
 	if (n <= 0 || (size_t)n >= out.len)
 	{
 		return df_string_empty();
@@ -345,15 +344,14 @@ static void should_turn_face_regions_upright_and_back(dd_test* t)
 	                 "a half turn", 1e-6, __FILE__, __LINE__);
 
 	const dd_orientation orientations[] = {
-		DD_ORIENTATION_TOP_LEFT,     DD_ORIENTATION_TOP_RIGHT,   DD_ORIENTATION_BOTTOM_RIGHT,
-		DD_ORIENTATION_BOTTOM_LEFT,  DD_ORIENTATION_LEFT_TOP,    DD_ORIENTATION_RIGHT_TOP,
-		DD_ORIENTATION_RIGHT_BOTTOM, DD_ORIENTATION_LEFT_BOTTOM,
+		DD_ORIENTATION_TOP_LEFT, DD_ORIENTATION_TOP_RIGHT, DD_ORIENTATION_BOTTOM_RIGHT, DD_ORIENTATION_BOTTOM_LEFT,
+		DD_ORIENTATION_LEFT_TOP, DD_ORIENTATION_RIGHT_TOP, DD_ORIENTATION_RIGHT_BOTTOM, DD_ORIENTATION_LEFT_BOTTOM,
 	};
 	for (size_t i = 0; i < sizeof orientations / sizeof orientations[0]; ++i)
 	{
 		const df_rectd turned = df_faces_to_upright(stored, orientations[i]);
-		expect_same_area(t, stored, df_faces_to_stored(turned, orientations[i]),
-		                 "turning back finds the stored area", 1e-6, __FILE__, __LINE__);
+		expect_same_area(t, stored, df_faces_to_stored(turned, orientations[i]), "turning back finds the stored area",
+		                 1e-6, __FILE__, __LINE__);
 	}
 }
 
@@ -375,7 +373,7 @@ static void should_read_where_a_face_region_is_by_the_shape_it_was_measured_on(d
 	{
 		df_array_clear(&upright);
 		DD_EXPECT_OK(t, df_faces_upright_regions(stored_view, applied_sizes[i], landscape, DD_ORIENTATION_RIGHT_TOP,
-		                                          &upright));
+		                                         &upright));
 		if (df_expect_size_eq(t, 2, upright.count, "every region is kept", __FILE__, __LINE__))
 		{
 			const df_faces_named_region* r0 = df_array_at(&upright, 0);
@@ -391,7 +389,7 @@ static void should_read_where_a_face_region_is_by_the_shape_it_was_measured_on(d
 	/* Measured on the picture as it is shown, a quarter turn from the stored shape: already upright. */
 	df_array_clear(&upright);
 	DD_EXPECT_OK(t, df_faces_upright_regions(stored_view, (ld_size){3000, 4000}, landscape, DD_ORIENTATION_RIGHT_TOP,
-	                                          &upright));
+	                                         &upright));
 	if (upright.count >= 1)
 	{
 		const df_faces_named_region* r0 = df_array_at(&upright, 0);
@@ -402,7 +400,7 @@ static void should_read_where_a_face_region_is_by_the_shape_it_was_measured_on(d
 	/* Neither shape: the picture was cropped since, so the names stay and the areas go. */
 	df_array_clear(&upright);
 	DD_EXPECT_OK(t, df_faces_upright_regions(stored_view, (ld_size){4000, 2000}, landscape, DD_ORIENTATION_RIGHT_TOP,
-	                                          &upright));
+	                                         &upright));
 	if (upright.count >= 1)
 	{
 		const df_faces_named_region* r0 = df_array_at(&upright, 0);
@@ -414,7 +412,7 @@ static void should_read_where_a_face_region_is_by_the_shape_it_was_measured_on(d
 	/* A square picture cannot tell the two apart, and reads as stored. */
 	df_array_clear(&upright);
 	DD_EXPECT_OK(t, df_faces_upright_regions(stored_view, (ld_size){1000, 1000}, (ld_size){1000, 1000},
-	                                          DD_ORIENTATION_RIGHT_TOP, &upright));
+	                                         DD_ORIENTATION_RIGHT_TOP, &upright));
 	if (upright.count >= 1)
 	{
 		const df_faces_named_region* r0 = df_array_at(&upright, 0);
@@ -455,8 +453,8 @@ static void should_pack_face_regions_as_the_file_states_them(dd_test* t)
 			}
 		}
 		const df_faces_named_region* u3 = df_array_at(&unpacked, 3);
-		expect_same_area(t, (df_rectd){0.0, 0.9, 0.2, 0.1}, u3->area,
-		                 "an area past the picture is read to its edge", tolerance, __FILE__, __LINE__);
+		expect_same_area(t, (df_rectd){0.0, 0.9, 0.2, 0.1}, u3->area, "an area past the picture is read to its edge",
+		                 tolerance, __FILE__, __LINE__);
 	}
 
 	/* The judgment of a region's space is made as it is read, so the same packing read for a picture shown on its
@@ -466,19 +464,19 @@ static void should_pack_face_regions_as_the_file_states_them(dd_test* t)
 	if (unpacked.count >= 1)
 	{
 		const df_faces_named_region* u0 = df_array_at(&unpacked, 0);
-		expect_same_area(t, df_faces_to_upright((df_rectd){0.25, 0.5, 0.125, 0.25}, DD_ORIENTATION_RIGHT_TOP),
-		                 u0->area, "turned as the picture is shown", tolerance, __FILE__, __LINE__);
+		expect_same_area(t, df_faces_to_upright((df_rectd){0.25, 0.5, 0.125, 0.25}, DD_ORIENTATION_RIGHT_TOP), u0->area,
+		                 "turned as the picture is shown", tolerance, __FILE__, __LINE__);
 	}
 
 	df_array_clear(&unpacked);
 	DD_EXPECT_OK(t, df_faces_unpack_regions(df_faces_pack_regions(stated_view, (ld_size){4000, 2000}), landscape,
-	                                         DD_ORIENTATION_RIGHT_TOP, &unpacked));
+	                                        DD_ORIENTATION_RIGHT_TOP, &unpacked));
 	if (df_expect_bool_eq(t, true, unpacked.count >= 1, "stale has regions", __FILE__, __LINE__))
 	{
 		const df_faces_named_region* u0 = df_array_at(&unpacked, 0);
 		df_expect_text_ieq(t, df_cs("Jane Doe"), u0->name, "a cropped picture keeps its names", __FILE__, __LINE__);
-		df_expect_bool_eq(t, false, df_faces_named_region_has_area(u0), "but not areas that no longer fit it",
-		                  __FILE__, __LINE__);
+		df_expect_bool_eq(t, false, df_faces_named_region_has_area(u0), "but not areas that no longer fit it", __FILE__,
+		                  __LINE__);
 	}
 
 	/* A packing from before regions were kept as stated held them upright already, and reads as it is. */
@@ -491,7 +489,7 @@ static void should_pack_face_regions_as_the_file_states_them(dd_test* t)
 	}
 	df_array_clear(&unpacked);
 	DD_EXPECT_OK(t, df_faces_unpack_regions(df_intern(dd_string_make(upright_bytes, sizeof upright_bytes)), landscape,
-	                                         DD_ORIENTATION_RIGHT_TOP, &unpacked));
+	                                        DD_ORIENTATION_RIGHT_TOP, &unpacked));
 	if (df_expect_size_eq(t, 1, unpacked.count, "an earlier packing reads", __FILE__, __LINE__))
 	{
 		const df_faces_named_region* u0 = df_array_at(&unpacked, 0);
@@ -532,7 +530,7 @@ static void should_pack_face_regions_as_the_file_states_them(dd_test* t)
 	}
 	df_array_clear(&unpacked);
 	DD_EXPECT_OK(t, df_faces_unpack_regions(df_intern(dd_string_make(later.p, later.count)), landscape,
-	                                         DD_ORIENTATION_TOP_LEFT, &unpacked));
+	                                        DD_ORIENTATION_TOP_LEFT, &unpacked));
 	df_array_free(&later);
 	if (df_expect_size_eq(t, 4, unpacked.count, "a later packing reads", __FILE__, __LINE__))
 	{
@@ -553,7 +551,7 @@ static void should_pack_face_regions_as_the_file_states_them(dd_test* t)
 	const df_faces_stored_region_view long_view = {&long_reg, 1};
 	df_array_clear(&unpacked);
 	DD_EXPECT_OK(t, df_faces_unpack_regions(df_faces_pack_regions(long_view, (ld_size){0, 0}), (ld_size){0, 0},
-	                                         DD_ORIENTATION_TOP_LEFT, &unpacked));
+	                                        DD_ORIENTATION_TOP_LEFT, &unpacked));
 	if (df_expect_size_eq(t, 1, unpacked.count, "long name unpacked", __FILE__, __LINE__))
 	{
 		const df_faces_named_region* u0 = df_array_at(&unpacked, 0);
@@ -610,7 +608,7 @@ static void should_read_the_people_a_pictures_metadata_names(dd_test* t)
 
 	dd_string people[8];
 	size_t people_count = 0;
-	(void)txt_str_split(md.people, true, NULL, dd_slice_string_make(people, 8), &people_count);
+	(void)txt_str_split(df_interned_text(md.people), true, NULL, dd_slice_string_make(people, 8), &people_count);
 	if (df_expect_size_eq(t, 2, people_count, "both people are named", __FILE__, __LINE__))
 	{
 		df_expect_text_ieq(t, df_cs("Jane Doe"), people[0], "the region's name", __FILE__, __LINE__);
@@ -619,14 +617,14 @@ static void should_read_the_people_a_pictures_metadata_names(dd_test* t)
 
 	df_array regions;
 	df_array_init(&regions, sizeof(df_faces_named_region));
-	DD_EXPECT_OK(t, df_faces_unpack_regions(md.face_regions, df_item_metadata_dimensions(&md), md.orientation,
-	                                         &regions));
+	DD_EXPECT_OK(t, df_faces_unpack_regions(df_interned_text(md.face_regions), df_item_metadata_dimensions(&md),
+	                                        md.orientation, &regions));
 	if (df_expect_size_eq(t, 1, regions.count, "one face region", __FILE__, __LINE__))
 	{
 		const df_faces_named_region* r0 = df_array_at(&regions, 0);
 		expect_same_area(t, (df_rectd){0.7, 0.1, 0.1, 0.3}, r0->area,
-		                 "turned upright as it is read, against the picture's shape and orientation",
-		                 1.0 / 16384.0, __FILE__, __LINE__);
+		                 "turned upright as it is read, against the picture's shape and orientation", 1.0 / 16384.0,
+		                 __FILE__, __LINE__);
 	}
 
 	df_array_free(&regions);
@@ -697,7 +695,8 @@ static void should_detect_the_face_in_a_portrait(dd_test* t)
 		df_faces_set_free(&filtered);
 		df_faces_set_init(&filtered);
 		(void)df_faces_find(detector, &scratch, portrait, &large, &filtered);
-		df_expect_size_eq(t, 0, filtered.faces.count, "a face below the size floor is not reported", __FILE__, __LINE__);
+		df_expect_size_eq(t, 0, filtered.faces.count, "a face below the size floor is not reported", __FILE__,
+		                  __LINE__);
 		df_faces_set_free(&filtered);
 	}
 
@@ -801,8 +800,8 @@ static void should_detect_faces_alike_in_planar_and_packed_decodes(dd_test* t)
 static void should_detect_faces_in_a_picture_larger_than_the_detector_reads(dd_test* t)
 {
 	uint8_t sample_buf[DF_PATH_CAP];
-	df_image* group = decode_picture(face_sample(df_cs("test2.jpg"), dd_slice_of(sample_buf, sizeof sample_buf)),
-	                                 false, (ld_size){0, 0});
+	df_image* group = decode_picture(face_sample(df_cs("test2.jpg"), dd_slice_of(sample_buf, sizeof sample_buf)), false,
+	                                 (ld_size){0, 0});
 	if (!df_expect_bool_eq(t, true, group != NULL, "libfacedetection's group photograph decodes", __FILE__, __LINE__))
 	{
 		return;
@@ -845,8 +844,8 @@ static void should_detect_faces_in_a_picture_larger_than_the_detector_reads(dd_t
 
 	/* Reduced while still on its side and turned after, a stored quarter turn reads as nearly the same
 	   plane as the upright picture. */
-	df_image* stored =
-		transform_image(group, transform_inv_of_orientation(DD_ORIENTATION_RIGHT_TOP), DD_ORIENTATION_RIGHT_TOP);
+	df_image* stored = transform_image(group, transform_inv_of_orientation(DD_ORIENTATION_RIGHT_TOP),
+	                                   DD_ORIENTATION_RIGHT_TOP);
 	if (df_expect_bool_eq(t, true, stored != NULL, "the photograph is stored turned", __FILE__, __LINE__))
 	{
 		df_faces_set turned;
@@ -1000,6 +999,46 @@ static void should_embed_a_face_alike_whatever_the_decodes_orientation(dd_test* 
 	df_faces_destroy_embedder(embedder);
 }
 
+/* docs/faces.md#43-embedding: the networks are held while a detector or an embedder uses them, and loaded again for the
+   next, with the model id every stored record carries unchanged. */
+static void should_hold_the_face_networks_only_while_they_are_used(dd_test* t)
+{
+	const uint64_t before = df_memory_usage_now(DF_MEMORY_FACE_NETWORKS).live_bytes;
+	const uint32_t model = df_faces_model_id();
+	df_expect_u64_eq(t, before, df_memory_usage_now(DF_MEMORY_FACE_NETWORKS).live_bytes, "the model id holds nothing",
+	                 __FILE__, __LINE__);
+
+	dd_arena scratch;
+	df_faces_init_scratch(&scratch);
+	df_faces_vector vectors[2];
+	bool embedded = true;
+	for (size_t i = 0; i < 2; ++i)
+	{
+		mug_detector* detector = df_faces_make_detector();
+		mug_embedder* embedder = df_faces_make_embedder();
+		mug_embedder* other = df_faces_make_embedder();
+		df_expect_bool_eq(t, true, detector != NULL && embedder != NULL && other != NULL, "the networks load", __FILE__,
+		                  __LINE__);
+		df_expect_bool_eq(t, true, df_memory_usage_now(DF_MEMORY_FACE_NETWORKS).live_bytes > before, "and are held",
+		                  __FILE__, __LINE__);
+
+		df_faces_destroy_detector(detector);
+		df_faces_destroy_embedder(other);
+		embedded = embedded && embedder != NULL && embed_wave_face(embedder, &scratch, false, &vectors[i]);
+		df_faces_destroy_embedder(embedder);
+		df_expect_u64_eq(t, before, df_memory_usage_now(DF_MEMORY_FACE_NETWORKS).live_bytes, "the last use frees them",
+		                 __FILE__, __LINE__);
+	}
+	dd_arena_free(&scratch);
+
+	if (df_expect_bool_eq(t, true, embedded, "an embedder outlives the others", __FILE__, __LINE__))
+	{
+		df_expect_bool_eq(t, true, memcmp(&vectors[0], &vectors[1], sizeof vectors[0]) == 0,
+		                  "a network loaded again embeds the same", __FILE__, __LINE__);
+	}
+	df_expect_u32_eq(t, model, df_faces_model_id(), "under the same model id", __FILE__, __LINE__);
+}
+
 /* ---- Tests 11..25 -------------------------------------------------------------------------------------------- */
 
 static df_faces_vector make_random_unit_vector(test_rng* rng)
@@ -1092,10 +1131,10 @@ static void should_measure_how_square_on_a_face_is(dd_test* t)
 	const df_faces_quality q = df_faces_measure_quality(square_on);
 	df_expect_near(t, 60.0, q.eye_distance, 1e-9, "the eyes' distance", __FILE__, __LINE__);
 	df_expect_near(t, 1.0, q.frontal, 1e-9, "a nose between level eyes is square-on", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_faces_is_good(q, 95, df_faces_defaults()), "a large square-on face is good",
-	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_faces_is_good(q, 70, df_faces_defaults()), "unless the detector doubts it",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_faces_is_good(q, 95, df_faces_defaults()), "a large square-on face is good", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, false, df_faces_is_good(q, 70, df_faces_defaults()), "unless the detector doubts it", __FILE__,
+	                  __LINE__);
 
 	const df_faces_landmarks turned = {{{100, 100}, {160, 100}, {158, 130}, {110, 160}, {150, 160}}};
 	df_expect_bool_eq(t, true, df_faces_measure_quality(turned).frontal < 0.2,
@@ -1223,8 +1262,8 @@ static void should_pack_a_face_record_as_the_index_keeps_it(dd_test* t)
 	                         rejudged.faces.count == 2 &&
 	                         df_faces_found_face_is_good(df_array_at(&rejudged.faces, 0)) &&
 	                         !df_faces_found_face_is_good(df_array_at(&rejudged.faces, 1));
-	df_expect_bool_eq(t, true, rejudged_ok, "a face is good by its measures, whatever flag it was kept with",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, rejudged_ok, "a face is good by its measures, whatever flag it was kept with", __FILE__,
+	                  __LINE__);
 	df_faces_record_free(&rejudged);
 	df_array_free(&judged_packed);
 	df_faces_record_free(&judged);
@@ -1504,8 +1543,8 @@ static void should_read_a_video_at_the_first_key_frame_of_each_part(dd_test* t)
 
 	int32_t calls = 0;
 	(void)df_faces_read_video_slices(30.0, video_repeat_reader, &calls, DF_FACES_VIDEO_SLICES);
-	df_expect_bool_eq(t, true, calls <= DF_FACES_VIDEO_SLICES, "a reader that answers one time over and over still ends",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, calls <= DF_FACES_VIDEO_SLICES,
+	                  "a reader that answers one time over and over still ends", __FILE__, __LINE__);
 
 	df_array_free(&read);
 	df_array_free(&keys);
@@ -1571,9 +1610,12 @@ static void should_make_one_record_of_a_videos_frames(dd_test* t)
 	const df_faces_vector v300 = axis_vector(15, 0.05f, 300);
 	const df_faces_vector v301 = axis_vector(15, 0.05f, 301);
 	const df_faces_vector v302 = axis_vector(15, 0.05f, 302);
-	*(df_faces_found_face*)df_array_push(&frames[5].found.faces) = face_like(&v300, (df_rectd){0.4, 0.6, 0.1, 0.1}, true);
-	*(df_faces_found_face*)df_array_push(&frames[6].found.faces) = face_like(&v301, (df_rectd){0.4, 0.6, 0.1, 0.1}, true);
-	*(df_faces_found_face*)df_array_push(&frames[6].found.faces) = face_like(&v302, (df_rectd){0.1, 0.6, 0.1, 0.1}, true);
+	*(df_faces_found_face*)df_array_push(&frames[5].found.faces) = face_like(&v300, (df_rectd){0.4, 0.6, 0.1, 0.1},
+	                                                                         true);
+	*(df_faces_found_face*)df_array_push(&frames[6].found.faces) = face_like(&v301, (df_rectd){0.4, 0.6, 0.1, 0.1},
+	                                                                         true);
+	*(df_faces_found_face*)df_array_push(&frames[6].found.faces) = face_like(&v302, (df_rectd){0.1, 0.6, 0.1, 0.1},
+	                                                                         true);
 
 	df_faces_record merged;
 	df_faces_record_init(&merged);
@@ -1616,8 +1658,8 @@ static void should_make_one_record_of_a_videos_frames(dd_test* t)
 	}
 	df_expect_bool_eq(t, true, first != NULL, "the first by their clearest face, in frame 8", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  first != NULL && seen_equals_2(&first->seen, (df_faces_time_span){0, 4500},
-	                                                 (df_faces_time_span){6500, 10000}),
+	                  first != NULL &&
+	                      seen_equals_2(&first->seen, (df_faces_time_span){0, 4500}, (df_faces_time_span){6500, 10000}),
 	                  "seen until a frame read after the last with them, through one read without them, and again",
 	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, beside != NULL && seen_equals_1(&beside->seen, (df_faces_time_span){500, 8500}),
@@ -1676,7 +1718,8 @@ static void should_make_one_record_of_a_videos_frames(dd_test* t)
 	(void)df_faces_merge_video_frames((df_faces_video_frame_view){close_frames, 5}, 1.0, df_faces_defaults(),
 	                                  &glimpsed);
 	df_expect_bool_eq(t, true,
-	                  glimpsed.faces.count == 1 && rectd_eq(((df_faces_found_face*)df_array_at(&glimpsed.faces, 0))->box, right),
+	                  glimpsed.faces.count == 1 &&
+	                      rectd_eq(((df_faces_found_face*)df_array_at(&glimpsed.faces, 0))->box, right),
 	                  "an unclear face glimpsed once is left out, a clear one kept", __FILE__, __LINE__);
 	df_faces_record_free(&glimpsed);
 	for (int32_t i = 0; i < 5; ++i)
@@ -1741,15 +1784,14 @@ static void should_make_one_record_of_a_videos_frames(dd_test* t)
 	}
 	df_faces_record broken_merged;
 	df_faces_record_init(&broken_merged);
-	(void)df_faces_merge_video_frames((df_faces_video_frame_view){broken, 2}, 2.0, df_faces_defaults(),
-	                                  &broken_merged);
+	(void)df_faces_merge_video_frames((df_faces_video_frame_view){broken, 2}, 2.0, df_faces_defaults(), &broken_merged);
 	df_expect_bool_eq(t, true, broken_merged.status == DF_FACES_RECORD_UNDECODABLE,
 	                  "a video none of whose frames decoded is undecodable", __FILE__, __LINE__);
 	df_faces_record_free(&broken_merged);
 	df_faces_record_init(&broken_merged);
 	(void)df_faces_merge_video_frames((df_faces_video_frame_view){NULL, 0}, 2.0, df_faces_defaults(), &broken_merged);
-	df_expect_bool_eq(t, true, broken_merged.status == DF_FACES_RECORD_UNDECODABLE,
-	                  "as is one with no frame read", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, broken_merged.status == DF_FACES_RECORD_UNDECODABLE, "as is one with no frame read",
+	                  __FILE__, __LINE__);
 	df_faces_record_free(&broken_merged);
 	for (int32_t i = 0; i < 2; ++i)
 	{
@@ -1793,8 +1835,8 @@ static void should_read_a_pictures_faces_into_its_record(dd_test* t)
 		df_image* smaller = decode_picture(sample_path, false, (ld_size){160, 160});
 		df_faces_record again;
 		df_faces_record_init(&again);
-		DD_EXPECT_OK(
-			t, df_faces_read_record(detector, embedder, &scratch, smaller, no_reg, df_faces_defaults(), &again));
+		DD_EXPECT_OK(t,
+		             df_faces_read_record(detector, embedder, &scratch, smaller, no_reg, df_faces_defaults(), &again));
 		if (df_expect_size_eq(t, 1, again.faces.count, "found again", __FILE__, __LINE__))
 		{
 			const df_faces_found_face* af0 = df_array_at(&again.faces, 0);
@@ -1811,8 +1853,8 @@ static void should_read_a_pictures_faces_into_its_record(dd_test* t)
 		const df_faces_named_region_view reg_view = {regions, 1};
 		df_faces_record named;
 		df_faces_record_init(&named);
-		DD_EXPECT_OK(
-			t, df_faces_read_record(detector, embedder, &scratch, portrait, reg_view, df_faces_defaults(), &named));
+		DD_EXPECT_OK(t, df_faces_read_record(detector, embedder, &scratch, portrait, reg_view, df_faces_defaults(),
+		                                     &named));
 		df_expect_size_eq(t, 1, named.faces.count, "a region over a found face adds none", __FILE__, __LINE__);
 		df_array matched;
 		df_array_init(&matched, sizeof(int32_t));
@@ -1846,8 +1888,8 @@ static void should_read_a_pictures_faces_into_its_record(dd_test* t)
 static void should_recover_small_faces_without_replacing_primary_detections(dd_test* t)
 {
 	uint8_t sample_buf[DF_PATH_CAP];
-	df_image* group = decode_picture(face_sample(df_cs("test2.jpg"), dd_slice_of(sample_buf, sizeof sample_buf)),
-	                                 false, (ld_size){0, 0});
+	df_image* group = decode_picture(face_sample(df_cs("test2.jpg"), dd_slice_of(sample_buf, sizeof sample_buf)), false,
+	                                 (ld_size){0, 0});
 	if (!df_expect_bool_eq(t, true, group != NULL && draw_pixel_is_packed(group->pixels.format),
 	                       "the group photo decodes", __FILE__, __LINE__))
 	{
@@ -1900,8 +1942,8 @@ static void should_recover_small_faces_without_replacing_primary_detections(dd_t
 	{
 		const df_faces_face* f = df_array_at(&original.faces, i);
 		const df_rectd box = {(f->bounds.x + (double)x) / (double)extent.width,
-		                      (f->bounds.y + (double)y) / (double)extent.height,
-		                      f->bounds.width / (double)extent.width, f->bounds.height / (double)extent.height};
+		                      (f->bounds.y + (double)y) / (double)extent.height, f->bounds.width / (double)extent.width,
+		                      f->bounds.height / (double)extent.height};
 		bool found_match = false;
 		for (size_t j = 0; j < record.faces.count; ++j)
 		{
@@ -2016,6 +2058,86 @@ static void should_keep_faces_in_the_store_by_picture(dd_test* t)
 	df_faces_record_free(&r1);
 }
 
+static dd_string numbered_picture(uint32_t i)
+{
+	uint8_t buf[64];
+	const int len = snprintf((char*)buf, sizeof buf, "C:\\pictures\\%u.jpg", i);
+	return df_intern((dd_string){buf, (size_t)len});
+}
+
+static void should_find_each_pictures_latest_faces_as_the_store_grows(dd_test* t)
+{
+	enum
+	{
+		PICTURES = 1000
+	};
+	df_face_store* store = df_face_store_create();
+	df_faces_record record;
+	df_faces_record_init(&record);
+	uint32_t run = 0;
+	df_expect_bool_eq(t, false, df_face_store_find(store, numbered_picture(0), &run), "an empty store has no picture",
+	                  __FILE__, __LINE__);
+	for (uint32_t i = 0; i < PICTURES; ++i)
+	{
+		record.stamp = (int64_t)i;
+		(void)df_face_store_add(store, numbered_picture(i), &record);
+		if (i % 3u == 0)
+		{
+			df_face_store_retire(store, numbered_picture(i));
+		}
+		if (i % 6u == 0)
+		{
+			record.stamp = (int64_t)i + PICTURES;
+			(void)df_face_store_add(store, numbered_picture(i), &record);
+		}
+	}
+
+	uint32_t wrong = 0;
+	for (uint32_t i = 0; i < PICTURES; ++i)
+	{
+		const bool kept = i % 3u != 0 || i % 6u == 0;
+		const int64_t stamp = (int64_t)i + (i % 6u == 0 ? PICTURES : 0);
+		const bool found = df_face_store_find(store, numbered_picture(i), &run);
+		if (found != kept || (found && df_face_store_run(store, run)->stamp != stamp))
+		{
+			++wrong;
+		}
+	}
+	df_expect_u32_eq(t, 0u, wrong, "pictures answered with another's faces, or stale ones", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_face_store_find(store, numbered_picture(PICTURES), &run), "no picture never added",
+	                  __FILE__, __LINE__);
+	df_faces_record_free(&record);
+	df_face_store_release(store);
+}
+
+static void should_gather_the_people_of_each_picture(dd_test* t)
+{
+	df_overview* o = df_overview_create_for_test();
+	const dd_string one = df_cs("C:\\pictures\\one.jpg");
+	const dd_string two = df_cs("C:\\pictures\\two.jpg");
+	const dd_string three = df_cs("C:\\pictures\\three.jpg");
+	df_test_add_picture_person(o, one, 7, false);
+	df_test_add_picture_person(o, two, 2, true);
+	df_test_add_picture_person(o, one, 3, true);
+	df_test_add_picture_person(o, one, 7, true);
+	df_test_add_picture_person(o, one, 3, false);
+
+	df_picture_people people = df_overview_find_picture_people(o, one);
+	if (df_expect_size_eq(t, 2, people.count, "each person once", __FILE__, __LINE__))
+	{
+		df_expect_bool_eq(t, true, people.p[0].person == 3 && people.p[1].person == 7, "in people order", __FILE__,
+		                  __LINE__);
+		df_expect_bool_eq(t, true, people.p[0].confirmed && people.p[1].confirmed, "confirmed wins over suggested",
+		                  __FILE__, __LINE__);
+	}
+	people = df_overview_find_picture_people(o, two);
+	df_expect_bool_eq(t, true, people.count == 1 && people.p[0].person == 2, "the other picture's person", __FILE__,
+	                  __LINE__);
+	df_expect_size_eq(t, 0, df_overview_find_picture_people(o, three).count, "nobody in a picture not listed", __FILE__,
+	                  __LINE__);
+	df_overview_release(o);
+}
+
 static void pack_test_face_record(int64_t stamp, df_array* out_bytes)
 {
 	df_faces_record r;
@@ -2108,9 +2230,10 @@ static void should_put_away_the_faces_of_pictures_the_index_no_longer_holds(dd_t
    session that was put away, reads nothing; it must not forget the pass the new session asked for while it waited. */
 static void should_scan_for_a_kind_turned_on_while_a_pass_waits_to_run(dd_test* t)
 {
+	const uint64_t networks_before = df_memory_usage_now(DF_MEMORY_FACE_NETWORKS).live_bytes;
 	uint8_t folder_buf[DF_PATH_CAP];
-	const dd_string folder =
-		df_test_temps_next_folder(df_cs("faces-turn-on-again"), dd_slice_of(folder_buf, sizeof folder_buf));
+	const dd_string folder = df_test_temps_next_folder(df_cs("faces-turn-on-again"),
+	                                                   dd_slice_of(folder_buf, sizeof folder_buf));
 	const dd_string dst = intern_combine_path(folder, df_cs("Test.jpg"));
 	copy_fixture_file(t, df_cs("Test.jpg"), dst);
 
@@ -2150,6 +2273,8 @@ static void should_scan_for_a_kind_turned_on_while_a_pass_waits_to_run(dd_test* 
 	const df_scan_progress prog = df_face_search_progress(search);
 	df_expect_u32_eq(t, 1u, prog.eligible, "the collection's picture is counted", __FILE__, __LINE__);
 	df_expect_u32_eq(t, 1u, prog.done, "and read by the pass the new session asked for", __FILE__, __LINE__);
+	df_expect_u64_eq(t, networks_before, df_memory_usage_now(DF_MEMORY_FACE_NETWORKS).live_bytes,
+	                 "whose end frees the networks", __FILE__, __LINE__);
 
 	df_index_roots_free(&roots);
 	df_index_state_free(&index);
@@ -2198,8 +2323,8 @@ static void write_y4m(dd_test* t, dd_string path, const df_image* const* frames,
 					const double r = (double)p[2];
 					const double g = (double)p[1];
 					const double b = (double)p[0];
-					y[(size_t)row * (size_t)extent.width + (size_t)x] =
-						(uint8_t)llround(16.0 + (65.481 * r + 128.553 * g + 24.966 * b) / 255.0);
+					y[(size_t)row * (size_t)extent.width + (size_t)x] = (uint8_t)llround(
+						16.0 + (65.481 * r + 128.553 * g + 24.966 * b) / 255.0);
 				}
 			}
 
@@ -2268,8 +2393,8 @@ static void should_read_a_videos_faces_from_its_key_frames(dd_test* t)
 	const ld_size extent = {portrait->pixels.width & ~1, portrait->pixels.height & ~1};
 
 	uint8_t folder_buf[DF_PATH_CAP];
-	const dd_string folder =
-		df_test_temps_next_folder(df_cs("faces-video"), dd_slice_of(folder_buf, sizeof folder_buf));
+	const dd_string folder = df_test_temps_next_folder(df_cs("faces-video"),
+	                                                   dd_slice_of(folder_buf, sizeof folder_buf));
 	const dd_string path = intern_combine_path(folder, df_cs("clip.y4m"));
 	const df_image* const frames[] = {portrait, portrait, NULL, NULL, NULL, portrait, portrait, portrait};
 	write_y4m(t, path, frames, 8, extent);
@@ -2337,10 +2462,9 @@ static void should_read_a_videos_faces_from_its_key_frames(dd_test* t)
 				df_index_file item;
 				memset(&item, 0, sizeof item);
 				(void)df_index_state_find_item(&storage->index, path, &item);
-				const df_image* frame =
-					df_decode_face_source(&ff, path, item.ft, true, rf0->time_ms, (ld_size){160, 160});
-				const int32_t max_dim =
-					frame != NULL ? df_max_i32(frame->pixels.width, frame->pixels.height) : 0;
+				const df_image* frame = df_decode_face_source(&ff, path, item.ft, true, rf0->time_ms,
+				                                              (ld_size){160, 160});
+				const int32_t max_dim = frame != NULL ? df_max_i32(frame->pixels.width, frame->pixels.height) : 0;
 				df_expect_bool_eq(t, true, frame != NULL && max_dim == 160,
 				                  "the frame a face was found in is read again to cut it from", __FILE__, __LINE__);
 				df_image_release(frame);
@@ -2715,8 +2839,7 @@ static void persist_to_db_fn(void* ctx, df_book_write* write)
 static void should_round_trip_the_face_book_as_csv(dd_test* t)
 {
 	uint8_t folder_buf[DF_PATH_CAP];
-	const dd_string folder =
-		df_test_temps_next_folder(df_cs("faces-csv"), dd_slice_of(folder_buf, sizeof folder_buf));
+	const dd_string folder = df_test_temps_next_folder(df_cs("faces-csv"), dd_slice_of(folder_buf, sizeof folder_buf));
 	const dd_string path = intern_combine_path(folder, df_cs("one, two.jpg"));
 	const df_face_signature key = test_signature(7);
 	const df_face_ref refs[] = {{path, {0.123456789012345, 0.2, 0.3, 0.4}, 0, true, key}};
@@ -2760,8 +2883,7 @@ static void should_round_trip_the_face_book_as_csv(dd_test* t)
 	free_face_marks_array(&marks);
 
 	edit_faces_single(&book, refs, 1, DF_FACE_ACTION_HIDE, 0, NULL);
-	const df_face_ref legacy[] = {
-		{intern_combine_path(folder, df_cs("private.jpg")), refs[0].box, 0, false, {0}}};
+	const df_face_ref legacy[] = {{intern_combine_path(folder, df_cs("private.jpg")), refs[0].box, 0, false, {0}}};
 	edit_faces_single(&book, legacy, 1, DF_FACE_ACTION_HIDE, 0, NULL);
 
 	size_t omitted = 0;
@@ -2786,8 +2908,7 @@ static void should_round_trip_the_face_book_as_csv(dd_test* t)
 	(void)df_array_append(&bom_csv, df_array_bytes(&csv));
 	const df_face_import_result result = df_face_book_import_csv(&restored, dd_string_make(bom_csv.p, bom_csv.count));
 	df_array_free(&bom_csv);
-	df_expect_bool_eq(t, true,
-	                  result.ok && result.faces == 1 && result.people_added == 3 && result.people_joined == 1,
+	df_expect_bool_eq(t, true, result.ok && result.faces == 1 && result.people_added == 3 && result.people_joined == 1,
 	                  "CSV merges by name, not by another book's IDs", __FILE__, __LINE__);
 	if (!result.ok)
 	{
@@ -2932,12 +3053,8 @@ static void should_refuse_invalid_face_csv_without_changing_the_book(dd_test* t)
 	(void)snprintf(face_prefix, sizeof face_prefix, "face,,,%s,0.1,0.2,0.3,0.4,0,", path);
 
 	const char* const bad_rows[] = {
-		"person,10,Alice,,,,,,,,,\r\n",
-		"person,20,aLiCe,,,,,,,,,\r\n",
-		"group,10,2,,,,,,,,,\r\n",
-		"person,20,\"unterminated,,,,,,,,,\r\n",
-		"alias,99,Former,,,,,,,,,\r\n",
-		"alias,10,aLiCe,,,,,,,,,\r\n",
+		"person,10,Alice,,,,,,,,,\r\n",          "person,20,aLiCe,,,,,,,,,\r\n", "group,10,2,,,,,,,,,\r\n",
+		"person,20,\"unterminated,,,,,,,,,\r\n", "alias,99,Former,,,,,,,,,\r\n", "alias,10,aLiCe,,,,,,,,,\r\n",
 	};
 	char buf[1536];
 	for (size_t i = 0; i < sizeof bad_rows / sizeof bad_rows[0]; ++i)
@@ -2948,7 +3065,8 @@ static void should_refuse_invalid_face_csv_without_changing_the_book(dd_test* t)
 		                  __LINE__);
 	}
 
-	const char* const bad_face_tails[] = {"99,0,\r\n", ",0,99\r\n", "10,0,10\r\n", ",0,10 10\r\n", ",0,0\r\n", ",2,\r\n"};
+	const char* const bad_face_tails[] = {"99,0,\r\n",    ",0,99\r\n", "10,0,10\r\n",
+	                                      ",0,10 10\r\n", ",0,0\r\n",  ",2,\r\n"};
 	for (size_t i = 0; i < sizeof bad_face_tails / sizeof bad_face_tails[0]; ++i)
 	{
 		(void)snprintf(buf, sizeof buf, "%s%s%s", valid, face_prefix, bad_face_tails[i]);
@@ -3010,18 +3128,12 @@ static void should_refuse_invalid_face_csv_without_changing_the_book(dd_test* t)
 		const char* vals;
 		const char* state;
 	} bad_sigs[] = {
-		{"0", "3f800000", values, "10,0,"},
-		{"4294967296", "3f800000", values, "10,0,"},
-		{"5", "00000000", values, "10,0,"},
-		{"5", "bf800000", values, "10,0,"},
-		{"5", "7fc00000", values, "10,0,"},
-		{"5", "7f800000", values, "10,0,"},
-		{"5", "3f80000!", values, "10,0,"},
-		{"5", "3f800000", values_plus, "10,0,"},
-		{"5", "3f800000", values + 1, "10,0,"},
-		{"5", "3f800000", values_z, "10,0,"},
-		{"5", "3f800000", values, ",0,99"},
-		{"5", "3f800000", values, "10,0,10"},
+		{"0", "3f800000", values, "10,0,"},     {"4294967296", "3f800000", values, "10,0,"},
+		{"5", "00000000", values, "10,0,"},     {"5", "bf800000", values, "10,0,"},
+		{"5", "7fc00000", values, "10,0,"},     {"5", "7f800000", values, "10,0,"},
+		{"5", "3f80000!", values, "10,0,"},     {"5", "3f800000", values_plus, "10,0,"},
+		{"5", "3f800000", values + 1, "10,0,"}, {"5", "3f800000", values_z, "10,0,"},
+		{"5", "3f800000", values, ",0,99"},     {"5", "3f800000", values, "10,0,10"},
 	};
 	for (size_t i = 0; i < sizeof bad_sigs / sizeof bad_sigs[0]; ++i)
 	{
@@ -3031,8 +3143,8 @@ static void should_refuse_invalid_face_csv_without_changing_the_book(dd_test* t)
 		                  "invalid signature data refused atomically", __FILE__, __LINE__);
 	}
 
-	(void)snprintf(buf, sizeof buf, "%ssignature,,,5,3f800000,%s,10,0,\r\nsignature,,,5,3f800000,%s,,1,\r\n",
-	               v4_prefix, values, values);
+	(void)snprintf(buf, sizeof buf, "%ssignature,,,5,3f800000,%s,10,0,\r\nsignature,,,5,3f800000,%s,,1,\r\n", v4_prefix,
+	               values, values);
 	df_expect_bool_eq(t, false, df_face_book_import_csv(&book, df_cs(buf)).ok,
 	                  "conflicting signature rows refused atomically", __FILE__, __LINE__);
 
@@ -3097,8 +3209,7 @@ static void should_keep_marks_with_pictures_as_they_move_and_change(dd_test* t)
 	df_array_init(&ma, sizeof(df_face_mark));
 	(void)df_face_book_marks(&book, pa, &ma);
 	df_face_action ka = DF_FACE_ACTION_ASSIGN;
-	df_expect_bool_eq(t, true,
-	                  ma.count == 0 && book_kind_at(&book, pb, &ka) && ka == DF_FACE_ACTION_ASSIGN,
+	df_expect_bool_eq(t, true, ma.count == 0 && book_kind_at(&book, pb, &ka) && ka == DF_FACE_ACTION_ASSIGN,
 	                  "a picture renamed keeps its marks", __FILE__, __LINE__);
 	free_face_marks_array(&ma);
 	df_expect_size_eq(t, 2, ((const df_book_write*)df_array_last(&written))->pictures.count,
@@ -3127,8 +3238,9 @@ static void should_keep_marks_with_pictures_as_they_move_and_change(dd_test* t)
 	const dd_string f2019 = intern_combine_path(folder, df_cs("2019"));
 	const dd_string trip = intern_combine_path(f2019, df_cs("trip"));
 	const dd_string pd_old = intern_combine_path(trip, df_cs("d.jpg"));
-	const dd_string pd_new = intern_combine_path(
-		windows_path_semantics() ? df_cs("D:\\archive\\2019\\trip") : df_cs("/archive/2019/trip"), df_cs("d.jpg"));
+	const dd_string pd_new = intern_combine_path(windows_path_semantics() ? df_cs("D:\\archive\\2019\\trip")
+	                                                                      : df_cs("/archive/2019/trip"),
+	                                             df_cs("d.jpg"));
 	const df_face_ref ref_d = {pd_old, box, 0, false, {0}};
 	edit_faces_single(&book, &ref_d, 1, DF_FACE_ACTION_ASSIGN, jane, NULL);
 	const df_folder_move move_f[] = {
@@ -3138,12 +3250,11 @@ static void should_keep_marks_with_pictures_as_they_move_and_change(dd_test* t)
 	df_array_init(&md, sizeof(df_face_mark));
 	(void)df_face_book_marks(&book, pd_old, &md);
 	df_face_action kd = DF_FACE_ACTION_HIDE;
-	df_expect_bool_eq(t, true,
-	                  md.count == 0 && book_kind_at(&book, pd_new, &kd) && kd == DF_FACE_ACTION_ASSIGN,
+	df_expect_bool_eq(t, true, md.count == 0 && book_kind_at(&book, pd_new, &kd) && kd == DF_FACE_ACTION_ASSIGN,
 	                  "a folder moved takes the marks of the pictures in it", __FILE__, __LINE__);
 	free_face_marks_array(&md);
-	df_expect_bool_eq(t, true, book_kind_at(&book, pb, &kb) && kb == DF_FACE_ACTION_HIDE,
-	                  "and leaves those beside it", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, book_kind_at(&book, pb, &kb) && kb == DF_FACE_ACTION_HIDE, "and leaves those beside it",
+	                  __FILE__, __LINE__);
 
 	/* Turned by its declared orientation alone, a picture's marks turn with it, as its face record does. */
 	df_face_book_turned(&book, pb, DD_ORIENTATION_TOP_LEFT, DD_ORIENTATION_RIGHT_TOP);
@@ -3264,13 +3375,13 @@ static void should_keep_marks_with_pictures_as_they_move_and_change(dd_test* t)
 	edit_faces_single(&book, upright_face, 1, DF_FACE_ACTION_ASSIGN, jane, NULL);
 	const df_faces_vector v7 = axis_vector(1, 0.02f, 7);
 	const df_faces_found_face upright[] = {face_like(&v7, place_a, true)};
-	df_face_book_follow(&book, sideways, (df_faces_found_face_view){upright, 1},
-	                    (df_faces_found_face_view){NULL, 0}, df_faces_model_id());
+	df_face_book_follow(&book, sideways, (df_faces_found_face_view){upright, 1}, (df_faces_found_face_view){NULL, 0},
+	                    df_faces_model_id());
 	df_face_action ks = DF_FACE_ACTION_HIDE;
 	df_expect_bool_eq(t, true, book_kind_at(&book, sideways, &ks) && ks == DF_FACE_ACTION_ASSIGN,
 	                  "a mark waits while its face is lost", __FILE__, __LINE__);
-	df_face_book_follow(&book, sideways, (df_faces_found_face_view){NULL, 0},
-	                    (df_faces_found_face_view){upright, 1}, df_faces_model_id());
+	df_face_book_follow(&book, sideways, (df_faces_found_face_view){NULL, 0}, (df_faces_found_face_view){upright, 1},
+	                    df_faces_model_id());
 	df_array ms;
 	df_array_init(&ms, sizeof(df_face_mark));
 	(void)df_face_book_marks(&book, sideways, &ms);
@@ -3293,8 +3404,7 @@ static void should_keep_the_face_book_in_its_own_database(dd_test* t)
 	uint8_t db_buf[DF_PATH_CAP];
 	uint8_t folder_buf[DF_PATH_CAP];
 	const dd_string db_path = df_test_temps_next_path(df_cs(".db"), dd_slice_of(db_buf, sizeof db_buf));
-	const dd_string folder =
-		df_test_temps_next_folder(df_cs("faces-db"), dd_slice_of(folder_buf, sizeof folder_buf));
+	const dd_string folder = df_test_temps_next_folder(df_cs("faces-db"), dd_slice_of(folder_buf, sizeof folder_buf));
 	const dd_string path = intern_combine_path(folder, df_cs("One.jpg"));
 	const df_face_signature sig = test_signature(5);
 	const df_face_ref refs[] = {{path, {0.25, 0.5, 0.125, 0.25}, 1, true, sig}};
@@ -3307,8 +3417,8 @@ static void should_keep_the_face_book_in_its_own_database(dd_test* t)
 	{
 		df_face_database db;
 		df_face_database_init(&db);
-		df_expect_bool_eq(t, true, df_face_database_open(&db, db_path, DF_FACE_DB_WRITE),
-		                  "the face database opens", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, df_face_database_open(&db, db_path, DF_FACE_DB_WRITE), "the face database opens",
+		                  __FILE__, __LINE__);
 		df_face_book book;
 		df_face_book_init(&book);
 		db_persist_ctx pctx = {t, &db, 0, "write commits"};
@@ -3489,8 +3599,8 @@ static void should_backfill_face_signatures_without_choosing_between_conflicting
 	df_array_init(&all_disk, sizeof(df_picture_marks));
 	(void)df_face_book_all_marks(&disk, &all_disk);
 	df_expect_bool_eq(t, true,
-	                  df_face_book_mark_count(&book) == 0u && disk_loaded &&
-	                      df_face_book_mark_count(&disk) == 0u && all_disk.count == 0u,
+	                  df_face_book_mark_count(&book) == 0u && disk_loaded && df_face_book_mark_count(&disk) == 0u &&
+	                      all_disk.count == 0u,
 	                  "forget clears both kinds of evidence and links", __FILE__, __LINE__);
 	free_picture_marks_array(&all_disk);
 
@@ -3593,17 +3703,19 @@ static void should_undo_a_face_placement_as_one_book_edit(dd_test* t)
 
 	df_placed_faces again;
 	df_placed_faces_init(&again);
-	const bool again_ok =
-		df_face_book_place(&book, bview, DF_FACE_ACTION_ASSIGN, df_face_book_generation(&book), &again);
+	const bool again_ok = df_face_book_place(&book, bview, DF_FACE_ACTION_ASSIGN, df_face_book_generation(&book),
+	                                         &again);
 	df_expect_bool_eq(t, true, again_ok, "a fresh preview can move again", __FILE__, __LINE__);
 	if (again_ok && again.people.count >= 1)
 	{
 		const df_face_ref later = {df_intern(df_test_temps_next_path(df_cs(".jpg"), dd_slice_of(l_buf, sizeof l_buf))),
-		                           left.box, 0, false, {0}};
+		                           left.box,
+		                           0,
+		                           false,
+		                           {0}};
 		edit_faces_single(&book, &later, 1, DF_FACE_ACTION_ASSIGN, *(const uint32_t*)df_array_at(&again.people, 0),
 		                  NULL);
-		df_expect_bool_eq(t, false,
-		                  df_face_book_can_undo(&book, &again.edit) || df_face_book_undo(&book, &again.edit),
+		df_expect_bool_eq(t, false, df_face_book_can_undo(&book, &again.edit) || df_face_book_undo(&book, &again.edit),
 		                  "old inverse cannot delete a person now in use", __FILE__, __LINE__);
 	}
 
@@ -3680,8 +3792,7 @@ static void should_combine_face_people_and_undo_as_one_database_edit(dd_test* t)
 	df_book_edit edit;
 	df_book_edit_init(&edit);
 	const bool edit_ok = df_face_book_combine(&book, df_cs("a.s."), df_cs(" smITH "), started, &edit);
-	df_expect_bool_eq(t, true,
-	                  edit_ok && df_face_book_generation(&book) == started + 1u && pctx.writes == written + 1u,
+	df_expect_bool_eq(t, true, edit_ok && df_face_book_generation(&book) == started + 1u && pctx.writes == written + 1u,
 	                  "one change, even through two former names", __FILE__, __LINE__);
 	if (!edit_ok)
 	{
@@ -3715,13 +3826,13 @@ static void should_combine_face_people_and_undo_as_one_database_edit(dd_test* t)
 		const df_face_mark* p0 = df_array_at(&pair, 0);
 		const df_face_mark* p1 = df_array_at(&pair, 1);
 		const df_face_mark* o0 = df_array_at(&other, 0);
-		df_expect_bool_eq(t, true,
-		                  p0->person == target && p1->person == target && df_face_mark_is_hidden(p0) &&
-		                      !df_face_mark_is_hidden(p1) && rejected_eq_2(&p0->rejected, tom, zac) &&
-		                      rejected_eq_2(&p1->rejected, tom, zac) && df_face_mark_is_hidden(o0) && o0->person == 0u &&
-		                      rejected_eq_3(&o0->rejected, target, tom, zac),
-		                  "explicit confirmations take precedence in either direction; all other rejections and hiding stay",
-		                  __FILE__, __LINE__);
+		df_expect_bool_eq(
+			t, true,
+			p0->person == target && p1->person == target && df_face_mark_is_hidden(p0) && !df_face_mark_is_hidden(p1) &&
+				rejected_eq_2(&p0->rejected, tom, zac) && rejected_eq_2(&p1->rejected, tom, zac) &&
+				df_face_mark_is_hidden(o0) && o0->person == 0u && rejected_eq_3(&o0->rejected, target, tom, zac),
+			"explicit confirmations take precedence in either direction; all other rejections and hiding stay",
+			__FILE__, __LINE__);
 	}
 	else
 	{
@@ -3765,8 +3876,7 @@ static void should_combine_face_people_and_undo_as_one_database_edit(dd_test* t)
 
 	df_book_edit stale_edit;
 	df_book_edit_init(&stale_edit);
-	df_expect_bool_eq(t, false,
-	                  df_face_book_combine(&book, df_cs("Alex S"), df_cs("Alex Smith"), started, &stale_edit),
+	df_expect_bool_eq(t, false, df_face_book_combine(&book, df_cs("Alex S"), df_cs("Alex Smith"), started, &stale_edit),
 	                  "refuse a stale preview", __FILE__, __LINE__);
 	df_book_edit_free(&stale_edit);
 
@@ -3790,8 +3900,8 @@ static void should_combine_file_only_face_names(dd_test* t)
 
 	df_book_edit first;
 	df_book_edit_init(&first);
-	const bool first_ok =
-		df_face_book_combine(&book, df_cs("A."), df_cs("Alex"), df_face_book_generation(&book), &first);
+	const bool first_ok = df_face_book_combine(&book, df_cs("A."), df_cs("Alex"), df_face_book_generation(&book),
+	                                           &first);
 	const df_roster* r1 = df_face_book_people(&book);
 	df_expect_bool_eq(t, true,
 	                  first_ok && r1->people.count == 1u &&
@@ -3828,7 +3938,10 @@ static void should_combine_file_only_face_names(dd_test* t)
 
 	uint8_t p_buf[DF_PATH_CAP];
 	const df_face_ref ref = {df_intern(df_test_temps_next_path(df_cs(".jpg"), dd_slice_of(p_buf, sizeof p_buf))),
-	                         {0.1, 0.2, 0.3, 0.4}, 0, false, {0}};
+	                         {0.1, 0.2, 0.3, 0.4},
+	                         0,
+	                         false,
+	                         {0}};
 	df_placement_batch assignment;
 	assignment.person = 0;
 	assignment.name = df_cs("a.");
@@ -3839,7 +3952,8 @@ static void should_combine_file_only_face_names(dd_test* t)
 	const bool placed_ok = df_face_book_place(&book, (df_placement_batch_view){&assignment, 1}, DF_FACE_ACTION_ASSIGN,
 	                                          df_face_book_generation(&book), &placed);
 	df_expect_bool_eq(t, true,
-	                  placed_ok && placed.people.count == 1u && *(const uint32_t*)df_array_at(&placed.people, 0) == target &&
+	                  placed_ok && placed.people.count == 1u &&
+	                      *(const uint32_t*)df_array_at(&placed.people, 0) == target &&
 	                      !df_face_book_undo(&book, &next),
 	                  "assignment resolves the former name; intervening evidence expires combine undo", __FILE__,
 	                  __LINE__);
@@ -3875,9 +3989,12 @@ static void should_restore_combined_face_names_from_csv(dd_test* t)
 
 	uint8_t p1_buf[DF_PATH_CAP];
 	const df_face_signature sig = test_signature(1);
-	const df_face_ref confirmed = {
-		df_intern(df_test_temps_next_path(df_cs(".jpg"), dd_slice_of(p1_buf, sizeof p1_buf))),
-		{0.1, 0.2, 0.3, 0.4}, 0, true, sig};
+	const df_face_ref confirmed = {df_intern(
+									   df_test_temps_next_path(df_cs(".jpg"), dd_slice_of(p1_buf, sizeof p1_buf))),
+	                               {0.1, 0.2, 0.3, 0.4},
+	                               0,
+	                               true,
+	                               sig};
 	edit_faces_single(&kept, &confirmed, 1, DF_FACE_ACTION_ASSIGN, df_face_book_create(&kept, df_cs("Annie")), NULL);
 	edit_faces_single(&kept, &confirmed, 1, DF_FACE_ACTION_HIDE, 0, NULL);
 
@@ -3985,18 +4102,19 @@ static void should_migrate_an_older_face_database_without_losing_evidence(dd_tes
 		                 __LINE__);
 		const char* folder = windows_path_semantics() ? "C:\\Photos" : "/photos";
 		char fixture[1024];
-		(void)snprintf(fixture, sizeof fixture,
-		               "CREATE TABLE face_people (id INTEGER PRIMARY KEY CHECK(id BETWEEN 1 AND 4294967295), "
-		               "name TEXT NOT NULL CHECK(length(name) > 0));"
-		               "CREATE TABLE face_marks (id INTEGER PRIMARY KEY, folder TEXT NOT NULL, name TEXT NOT NULL, "
-		               "x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, position INTEGER NOT NULL, "
-		               "person INTEGER REFERENCES face_people(id), hidden INTEGER NOT NULL CHECK(hidden IN (0,1)));"
-		               "CREATE TABLE face_rejections (mark INTEGER NOT NULL REFERENCES face_marks(id) ON DELETE CASCADE, "
-		               "person INTEGER NOT NULL REFERENCES face_people(id), PRIMARY KEY(mark,person)) WITHOUT ROWID;"
-		               "INSERT INTO face_people VALUES (7,'Ann'),(15,'Zac'),(27,'Tom');"
-		               "INSERT INTO face_marks VALUES(5,'%s','one.jpg',0.1,0.2,0.3,0.4,2,7,1);"
-		               "INSERT INTO face_rejections VALUES(5,15),(5,27); PRAGMA user_version=%d;",
-		               folder, version);
+		(void)
+			snprintf(fixture, sizeof fixture,
+		             "CREATE TABLE face_people (id INTEGER PRIMARY KEY CHECK(id BETWEEN 1 AND 4294967295), "
+		             "name TEXT NOT NULL CHECK(length(name) > 0));"
+		             "CREATE TABLE face_marks (id INTEGER PRIMARY KEY, folder TEXT NOT NULL, name TEXT NOT NULL, "
+		             "x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, position INTEGER NOT NULL, "
+		             "person INTEGER REFERENCES face_people(id), hidden INTEGER NOT NULL CHECK(hidden IN (0,1)));"
+		             "CREATE TABLE face_rejections (mark INTEGER NOT NULL REFERENCES face_marks(id) ON DELETE CASCADE, "
+		             "person INTEGER NOT NULL REFERENCES face_people(id), PRIMARY KEY(mark,person)) WITHOUT ROWID;"
+		             "INSERT INTO face_people VALUES (7,'Ann'),(15,'Zac'),(27,'Tom');"
+		             "INSERT INTO face_marks VALUES(5,'%s','one.jpg',0.1,0.2,0.3,0.4,2,7,1);"
+		             "INSERT INTO face_rejections VALUES(5,15),(5,27); PRAGMA user_version=%d;",
+		             folder, version);
 		df_expect_i32_eq(t, SQLITE_OK, sqlite3_exec(raw, fixture, NULL, NULL, NULL), "populated older book", __FILE__,
 		                 __LINE__);
 		if (version == 3)
@@ -4025,8 +4143,7 @@ static void should_migrate_an_older_face_database_without_losing_evidence(dd_tes
 		df_array_init(&marks, sizeof(df_face_mark));
 		(void)df_face_book_marks(&book, pic, &marks);
 		const df_roster* roster = df_face_book_people(&book);
-		const bool alias_ok =
-			version == 2 || df_text_ieq(df_roster_canonical_name(roster, df_cs("A.")), df_cs("Ann"));
+		const bool alias_ok = version == 2 || df_text_ieq(df_roster_canonical_name(roster, df_cs("A.")), df_cs("Ann"));
 		df_expect_bool_eq(t, true,
 		                  roster->people.count == 3u && marks.count == 1u &&
 		                      ((const df_face_mark*)df_array_at(&marks, 0))->person == 7u &&
@@ -4043,16 +4160,15 @@ static void should_migrate_an_older_face_database_without_losing_evidence(dd_tes
 		df_face_book_persist_to(&book, persist_to_db_fn, &pctx);
 		df_book_edit edit;
 		df_book_edit_init(&edit);
-		const bool edit_ok = df_face_book_combine(&book, df_cs("Annie"), df_cs("Ann"),
-		                                          df_face_book_generation(&book), &edit);
+		const bool edit_ok = df_face_book_combine(&book, df_cs("Annie"), df_cs("Ann"), df_face_book_generation(&book),
+		                                          &edit);
 		df_face_book disk;
 		df_face_book_init(&disk);
 		df_array disk_csv;
 		df_array book_csv;
 		df_array_init(&disk_csv, sizeof(uint8_t));
 		df_array_init(&book_csv, sizeof(uint8_t));
-		const bool reopen_ok =
-			df_face_database_open(&db, path, DF_FACE_DB_WRITE) && df_face_database_load(&db, &disk);
+		const bool reopen_ok = df_face_database_open(&db, path, DF_FACE_DB_WRITE) && df_face_database_load(&db, &disk);
 		(void)df_face_book_to_csv(&disk, &disk_csv, NULL);
 		(void)df_face_book_to_csv(&book, &book_csv, NULL);
 		df_expect_bool_eq(t, true,
@@ -4234,9 +4350,12 @@ static void should_keep_every_mark_of_a_version_4_face_database_and_let_it_mark_
 	db_persist_ctx pctx = {t, &db, 0, "not a face is written"};
 	df_face_book_persist_to(&book, persist_to_db_fn, &pctx);
 	const df_face_ref ref1 = {picture, {0.1, 0.2, 0.3, 0.4}, 2, false, {0}};
-	const df_face_ref ref2 = {
-		df_intern(df_test_temps_next_path(df_cs(".jpg"), dd_slice_of(extra_buf, sizeof extra_buf))),
-		{0.1, 0.1, 0.2, 0.2}, 0, true, key};
+	const df_face_ref ref2 = {df_intern(
+								  df_test_temps_next_path(df_cs(".jpg"), dd_slice_of(extra_buf, sizeof extra_buf))),
+	                          {0.1, 0.1, 0.2, 0.2},
+	                          0,
+	                          true,
+	                          key};
 	edit_faces_single(&book, &ref1, 1, DF_FACE_ACTION_NOT_A_FACE, 0, NULL);
 	edit_faces_single(&book, &ref2, 1, DF_FACE_ACTION_NOT_A_FACE, 0, NULL);
 
@@ -4244,8 +4363,7 @@ static void should_keep_every_mark_of_a_version_4_face_database_and_let_it_mark_
 	df_face_database_init(&again);
 	df_face_book disk;
 	df_face_book_init(&disk);
-	const bool again_ok =
-		df_face_database_open(&again, path, DF_FACE_DB_READ) && df_face_database_load(&again, &disk);
+	const bool again_ok = df_face_database_open(&again, path, DF_FACE_DB_READ) && df_face_database_load(&again, &disk);
 	df_array disk_marks;
 	df_array_init(&disk_marks, sizeof(df_face_mark));
 	(void)df_face_book_marks(&disk, picture, &disk_marks);
@@ -4254,7 +4372,8 @@ static void should_keep_every_mark_of_a_version_4_face_database_and_let_it_mark_
 	const bool has_disk_sig = df_face_book_signature_mark(&disk, &key, &disk_sig);
 	df_expect_bool_eq(t, true,
 	                  again_ok && disk_marks.count > 0 &&
-	                      ((const df_face_mark*)df_array_at(&disk_marks, 0))->visibility == DF_FACE_VISIBILITY_NOT_A_FACE &&
+	                      ((const df_face_mark*)df_array_at(&disk_marks, 0))->visibility ==
+	                          DF_FACE_VISIBILITY_NOT_A_FACE &&
 	                      has_disk_sig && disk_sig.visibility == DF_FACE_VISIBILITY_NOT_A_FACE,
 	                  "by the window that widened it, and read back by another", __FILE__, __LINE__);
 	df_face_mark_free(&disk_sig);
@@ -4366,17 +4485,16 @@ static void should_roll_back_incomplete_face_data_deletion_and_allow_retry(dd_te
 	df_expect_i32_eq(t, SQLITE_OK, sqlite3_open(":memory:", &db.db), "private index", __FILE__, __LINE__);
 
 	/* Packed v1 properties: an unknown property, then a face. The last row starts out malformed. */
-	const char* fixture =
-		"PRAGMA foreign_keys=ON;"
-		"CREATE TABLE item_properties(properties BLOB);"
-		"WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<999)"
-		" INSERT INTO item_properties(rowid,properties) SELECT i,x'ff01fdff0142feff0143' FROM n;"
-		"INSERT INTO item_properties VALUES(x'ff01fe');"
-		"CREATE TABLE failure(mode INTEGER PRIMARY KEY); INSERT INTO failure VALUES(0);"
-		"CREATE TABLE deferred_check(id REFERENCES failure(mode) DEFERRABLE INITIALLY DEFERRED);"
-		"CREATE TRIGGER fault BEFORE UPDATE ON item_properties WHEN old.rowid=1000 BEGIN"
-		" SELECT RAISE(IGNORE) WHERE (SELECT mode FROM failure)=1;"
-		" INSERT INTO deferred_check SELECT -1 WHERE (SELECT mode FROM failure)=2; END;";
+	const char* fixture = "PRAGMA foreign_keys=ON;"
+						  "CREATE TABLE item_properties(properties BLOB);"
+						  "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<999)"
+						  " INSERT INTO item_properties(rowid,properties) SELECT i,x'ff01fdff0142feff0143' FROM n;"
+						  "INSERT INTO item_properties VALUES(x'ff01fe');"
+						  "CREATE TABLE failure(mode INTEGER PRIMARY KEY); INSERT INTO failure VALUES(0);"
+						  "CREATE TABLE deferred_check(id REFERENCES failure(mode) DEFERRABLE INITIALLY DEFERRED);"
+						  "CREATE TRIGGER fault BEFORE UPDATE ON item_properties WHEN old.rowid=1000 BEGIN"
+						  " SELECT RAISE(IGNORE) WHERE (SELECT mode FROM failure)=1;"
+						  " INSERT INTO deferred_check SELECT -1 WHERE (SELECT mode FROM failure)=2; END;";
 	df_expect_i32_eq(t, SQLITE_OK, sqlite3_exec(db.db, fixture, NULL, NULL, NULL), "seed the index", __FILE__,
 	                 __LINE__);
 
@@ -4451,8 +4569,8 @@ static void should_keep_writing_after_a_face_database_commit_fails(dd_test* t)
 	const dd_string path = df_test_temps_next_path(df_cs(".db"), dd_slice_of(db_buf, sizeof db_buf));
 	df_face_database db;
 	df_face_database_init(&db);
-	df_expect_bool_eq(t, true, df_face_database_open(&db, path, DF_FACE_DB_WRITE), "the face database opens",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_face_database_open(&db, path, DF_FACE_DB_WRITE), "the face database opens", __FILE__,
+	                  __LINE__);
 
 	df_book_write change;
 	df_book_write_init(&change);
@@ -4514,8 +4632,8 @@ static void should_let_one_window_write_the_face_book_and_hand_it_over(dd_test* 
 	}
 
 	uint8_t folder_buf[DF_PATH_CAP];
-	const dd_string folder =
-		df_test_temps_next_folder(df_cs("faces-two-windows"), dd_slice_of(folder_buf, sizeof folder_buf));
+	const dd_string folder = df_test_temps_next_folder(df_cs("faces-two-windows"),
+	                                                   dd_slice_of(folder_buf, sizeof folder_buf));
 	const dd_string path = intern_combine_path(folder, DF_FACE_DATABASE_FILE_NAME);
 
 	const df_async_mode prev_mode = df_async_mode_now();
@@ -4549,8 +4667,8 @@ static void should_let_one_window_write_the_face_book_and_hand_it_over(dd_test* 
 	df_database_perform_writes(first);
 	df_database_poll_faces(&second);
 	const df_roster* rr = df_face_book_people(&reader->book);
-	df_expect_bool_eq(t, true, df_roster_named(rr, df_cs("Ann")) != NULL,
-	                  "the reader sees what the writer changed", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_roster_named(rr, df_cs("Ann")) != NULL, "the reader sees what the writer changed",
+	                  __FILE__, __LINE__);
 	df_roster_release(rr);
 	df_expect_u32_eq(t, 0u, df_face_book_create(&reader->book, df_cs("Bob")), "and cannot change it", __FILE__,
 	                 __LINE__);
@@ -4575,7 +4693,8 @@ static void should_let_one_window_write_the_face_book_and_hand_it_over(dd_test* 
 	const bool check_ok = df_face_database_open(&check, path, DF_FACE_DB_READ) && df_face_database_load(&check, &disk);
 	const df_roster* dr = df_face_book_people(&disk);
 	df_expect_bool_eq(t, true,
-	                  check_ok && df_roster_named(dr, df_cs("Ann")) != NULL && df_roster_named(dr, df_cs("Bob")) != NULL,
+	                  check_ok && df_roster_named(dr, df_cs("Ann")) != NULL &&
+	                      df_roster_named(dr, df_cs("Bob")) != NULL,
 	                  "which it then writes", __FILE__, __LINE__);
 	df_roster_release(dr);
 	df_face_book_free(&disk);
@@ -4594,8 +4713,8 @@ static void should_let_one_window_write_the_face_book_and_hand_it_over(dd_test* 
 static void should_write_the_face_book_whole_after_a_write_fails(dd_test* t)
 {
 	uint8_t folder_buf[DF_PATH_CAP];
-	const dd_string folder =
-		df_test_temps_next_folder(df_cs("faces-unsaved"), dd_slice_of(folder_buf, sizeof folder_buf));
+	const dd_string folder = df_test_temps_next_folder(df_cs("faces-unsaved"),
+	                                                   dd_slice_of(folder_buf, sizeof folder_buf));
 	const dd_string path = intern_combine_path(folder, DF_FACE_DATABASE_FILE_NAME);
 
 	const df_async_mode prev_mode = df_async_mode_now();
@@ -4658,7 +4777,10 @@ static void should_refuse_changes_to_a_read_only_face_book(dd_test* t)
 	df_face_book_init(&book);
 	const uint32_t ann = df_face_book_create(&book, df_cs("Ann"));
 	const df_face_ref ref = {df_intern(df_test_temps_next_path(df_cs(".jpg"), dd_slice_of(p_buf, sizeof p_buf))),
-	                         {0.1, 0.1, 0.2, 0.2}, 0, true, test_signature(1)};
+	                         {0.1, 0.1, 0.2, 0.2},
+	                         0,
+	                         true,
+	                         test_signature(1)};
 	df_array csv;
 	df_array_init(&csv, sizeof(uint8_t));
 	DD_EXPECT_OK(t, df_face_book_to_csv(&book, &csv, NULL));
@@ -4722,20 +4844,24 @@ static void distinguish_regions_fn(void* ctx, dd_string path, df_picture_evidenc
 	const dd_string name = sys_path_file_name(path);
 	if (df_text_ieq(name, df_cs("two.jpg")))
 	{
-		*(df_faces_named_region*)df_array_push(&out->regions) = (df_faces_named_region){df_intern(df_cs("Zac")), c->left};
-		*(df_faces_named_region*)df_array_push(&out->regions) = (df_faces_named_region){df_intern(df_cs("Zac")), c->right};
+		*(df_faces_named_region*)df_array_push(&out->regions) = (df_faces_named_region){df_intern(df_cs("Zac")),
+		                                                                                c->left};
+		*(df_faces_named_region*)df_array_push(&out->regions) = (df_faces_named_region){df_intern(df_cs("Zac")),
+		                                                                                c->right};
 		out->year = 2001;
 		out->names = df_intern(df_cs("Zac"));
 	}
 	else if (df_text_ieq(name, df_cs("corrected.jpg")))
 	{
-		*(df_faces_named_region*)df_array_push(&out->regions) = (df_faces_named_region){df_intern(df_cs("Zac")), c->right};
+		*(df_faces_named_region*)df_array_push(&out->regions) = (df_faces_named_region){df_intern(df_cs("Zac")),
+		                                                                                c->right};
 		out->year = 2001;
 		out->names = df_intern(df_cs("Zac"));
 	}
 	else if (df_text_ieq(name, df_cs("named.jpg")))
 	{
-		*(df_faces_named_region*)df_array_push(&out->regions) = (df_faces_named_region){df_intern(df_cs("Zac")), c->left};
+		*(df_faces_named_region*)df_array_push(&out->regions) = (df_faces_named_region){df_intern(df_cs("Zac")),
+		                                                                                c->left};
 		out->year = 2001;
 		out->names = df_intern(df_cs("Zac"));
 	}
@@ -4949,6 +5075,9 @@ static const dd_test_case faces_cases[] = {
 	{"Should recover small faces without replacing primary detections",
      should_recover_small_faces_without_replacing_primary_detections},
 	{"Should keep faces in the store by picture", should_keep_faces_in_the_store_by_picture},
+	{"Should find each picture's latest faces as the store grows",
+     should_find_each_pictures_latest_faces_as_the_store_grows},
+	{"Should gather the people of each picture", should_gather_the_people_of_each_picture},
 	{"Should put away the faces of pictures the index no longer holds",
      should_put_away_the_faces_of_pictures_the_index_no_longer_holds},
 	{"Should scan for a kind turned on while a pass waits to run",
@@ -4975,19 +5104,17 @@ static const dd_test_case faces_cases[] = {
      should_backfill_face_signatures_without_choosing_between_conflicting_marks},
 	{"Should keep face marks with pictures as they move and change",
      should_keep_marks_with_pictures_as_they_move_and_change},
-	{"Should refuse an incompatible face database without changing it",
-     should_refuse_an_incompatible_face_database},
+	{"Should refuse an incompatible face database without changing it", should_refuse_an_incompatible_face_database},
 	{"Should let one window write the face book and hand it over",
      should_let_one_window_write_the_face_book_and_hand_it_over},
-	{"Should write the face book whole after a write fails",
-     should_write_the_face_book_whole_after_a_write_fails},
+	{"Should write the face book whole after a write fails", should_write_the_face_book_whole_after_a_write_fails},
 	{"Should refuse changes to a read-only face book", should_refuse_changes_to_a_read_only_face_book},
 	{"Should keep a former name when renaming someone files name in face data",
      should_keep_a_former_name_when_renaming_someone_files_name},
-	{"Should keep writing after a face database commit fails",
-     should_keep_writing_after_a_face_database_commit_fails},
+	{"Should keep writing after a face database commit fails", should_keep_writing_after_a_face_database_commit_fails},
 	{"Should embed a face alike whatever the decode's orientation",
      should_embed_a_face_alike_whatever_the_decodes_orientation},
+	{"Should hold the face networks only while they are used", should_hold_the_face_networks_only_while_they_are_used},
 	{"Should quantize face hashes closely", should_quantize_face_hashes_closely},
 	{"Should measure how square-on a face is", should_measure_how_square_on_a_face_is},
 	{"Should keep a face tile inside its picture", should_keep_a_face_tile_inside_its_picture},
@@ -4998,10 +5125,8 @@ static const dd_test_case faces_cases[] = {
 	{"Should read the people a picture's metadata names and their face regions",
      should_read_the_people_a_pictures_metadata_names},
 	{"Should detect the face in a portrait", should_detect_the_face_in_a_portrait},
-	{"Should detect faces whatever the picture's orientation",
-     should_detect_faces_whatever_the_pictures_orientation},
-	{"Should detect faces alike in planar and packed decodes",
-     should_detect_faces_alike_in_planar_and_packed_decodes},
+	{"Should detect faces whatever the picture's orientation", should_detect_faces_whatever_the_pictures_orientation},
+	{"Should detect faces alike in planar and packed decodes", should_detect_faces_alike_in_planar_and_packed_decodes},
 	{"Should detect faces in a picture larger than the detector reads",
      should_detect_faces_in_a_picture_larger_than_the_detector_reads},
 	{"Should detect no face where there is none", should_detect_no_face_where_there_is_none},
@@ -5014,6 +5139,3 @@ const dd_test_suite df_test_faces_suite = {
 	faces_cases,
 	sizeof faces_cases / sizeof faces_cases[0],
 };
-
-
-

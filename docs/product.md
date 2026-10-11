@@ -71,9 +71,9 @@ at a third of the window, with a 64-DIP minimum. Escape during either drag resto
 
 The title bar's left-panel icon shows or hides the sidebar. The ellipsis opens the main menu.
 The sidebar separates groups with a wider gap than the space below each muted, left-aligned title.
-Press the title or its chevron to fold or unfold Favorite Searches, Drives, Ratings, Labels or Tags. Each keeps
-its state through refreshes until the sidebar is reset. The gear opens sidebar options. The star beside Tags
-switches between favorites and all tags; the pencil edits favorites. Both work with Tags folded. People appear
+Press the title or its chevron to fold or unfold Favorite Searches, Drives, Ratings, Labels, Tags or the optional
+Artists, Albums, Genres and TV shows. Each keeps its state through refreshes until the sidebar is reset. The gear
+opens sidebar options. The star beside Tags switches between favorites and all tags; the pencil edits favorites. Both work with Tags folded. People appear
 only in the [face strip](faces.md#94-the-sidebars-faces). Rating bars compare counts with the most common star
 rating. Hover a row for a breakdown by type, with counts and sizes in separate columns.
 
@@ -109,6 +109,9 @@ pickers are unchanged.
 
 A task panel identifies the target before its settings, and its status bar holds the task's main command. A
 bar short of room prefers whole controls and a More menu to clipped icons.
+
+While a task analyzes or runs, its status bar says which, with a progress bar and the count done of the total once
+the total is known. A review list with no rows yet says the same in place of its empty message.
 
 ### Keyboard
 
@@ -190,7 +193,8 @@ Singular, Comparison, and Selection summary are panel forms selected by the curr
 
 Items is the windowed browser: compact rows of grouped thumbnails or details, optional media/metadata preview, and
 independent list/preview scrolling. Picture names overlay thumbnails on hover, selection, or keyboard focus; tiles
-without picture dimensions always show their names. Fullscreen reuses the same logical scope, query, filters,
+without picture dimensions always show their names. A tile with no picture to show - a folder, or a file whose
+thumbnail can't be made - shows its file-type icon; one still loading stays plain. Fullscreen reuses the same logical scope, query, filters,
 grouping, sorting, focus, selection, and media state. F11 and Ctrl+Shift+Space toggle Fullscreen, and Escape
 leaves it after temporary interactions, including in document, hex and archive previews. Leaving it restores
 Items without rebuilding the browsing context.
@@ -201,10 +205,25 @@ Each gallery group has a padded title and a trailing button that switches betwee
 **K** shows Details for every group, or returns to thumbnails if all groups already show Details.
 **Highlight large items in yellow** tints file names according to size within each group. The smallest files
 keep their file-type colour, as do all files in a group of equal sizes.
-Details shows the file-type icon in the thumbnail slot whenever there is no thumbnail ready to draw.
+Details shows each item's file-type icon, never a thumbnail. An item whose metadata has a title shows it above the
+file name, in a row two lines high. The track column's heading is **#**, so that it takes no more room than its numbers;
+a track tagged with a disc shows it first, as in 1:3, and the column sorts disc by disc.
 Its column headings stay visible while scrolling through that group. Select a heading to cycle its sort between
 the two directions and the default order, without changing other groups. Drag a Size, Dimensions, or Created
 divider to change that group's column width; double-click it to fit the contents again.
+The **Columns** button beside a Details group's title, or a right-click on its column headings, checks which of the
+available columns to show. Name stays visible, as does the date that the items are grouped by. Diffractor remembers the
+choice for each type of item across sessions, and **Reset columns** returns that group's types to their defaults:
+
+| Type | Columns shown by default, where an item has a value |
+| --- | --- |
+| Folders | Name, Items, Size, Modified |
+| Photos | Name, Label, Duplicates, Size, Dimensions, Created |
+| Videos | Episode, Year, Name, Label, Duplicates, Duration, Size, Dimensions, Created |
+| Audio | #, Name, Label, Duplicates, Duration, Size |
+| Other files | Name, Label, Size, Modified |
+
+A group of several types shows the columns of each. Sidecars counts the files that accompany each item.
 With the gallery focused, F2 edits a single selected item's name in place or opens the pattern-based Rename view for
 several selected items. Renaming a file in place keeps its original extension.
 The Folders heading also offers New Folder and Show Items in Subfolders. A linked group title narrows the
@@ -276,10 +295,15 @@ The item list owns its filters, recursion, grouping, sorting, density and size c
 thumbnail size, media type filters, recursion, totals and grouping sit in the status bar, in reach
 however far the list scrolls. Thumbnails resize as you drag the slider, without reloading the list.
 Media type buttons count the unfiltered results and show which filters are active;
-the totals to their right count only what is displayed. The final button names the current grouping and opens
+the totals to their right count only what is displayed. Above the results, a count says how many items the filters
+hide. **Clear filters** clears both text and media types without changing the search. When filters hide every result,
+the count and link sit under **No visible items** in the empty pane. If a search for a qualified place such as
+Portland, Oregon finds nothing, **Search all places named Portland** keeps the other search terms.
+Only copies elsewhere and their **Show all**
+link sit below the list. The final status bar button names the current grouping and opens
 the Group/Sort menu. Density is chosen per group. Optional query-specific rows head the results and only
 navigate or present: they change no grouping, sorting, focus or selection. The first of them, when there
-is one, says how a search was answered or that the collection is being read for the first time
+is one, says how a search was answered or that the collection is being read
 ([navigation and search](#navigation-and-search)). A captured control keeps its value and position while its
 result refresh is in flight.
 
@@ -315,7 +339,8 @@ a blue icon, its name and a short description. Ordinary dividers stay neutral; o
 need extra attention, such as deleting face data.
 
 1. **Your collection**: built-in and custom folders, library types and subfolders, index maintenance, and Faces.
-2. **Viewing and playback**: display and navigation, sort order, playback and subtitles, and On this day filters.
+2. **Viewing and playback**: display and navigation, sort order, audio output, the other screen, subtitle mode
+   and language, and On this day filters. A disconnected device stays selected until you choose another.
 3. **Sidebar**: what it shows, and the favorite searches and tags it lists.
 4. **Editing and saving**: the confirmations before a change, backup copies, and the quality files are
    saved at.
@@ -341,12 +366,16 @@ The Sidebar section writes the favorite searches a line each: the title in squar
 or folder in round ones, as `[Christmas](original:dec-25)`. A line of `#` and a space, with words after it or
 none, is a heading; a search or folder written alone is a favorite named after itself.
 
+The same section turns on the sidebar's Artists, Albums, Genres and TV shows, which are off by default. Each lists
+the collection's 200 commonest names in name order, and a name searches for its items. A section with no names is
+left out.
+
 The page edits a copy. Save options and close commits only what the page edits and returns to Items;
 Cancel discards the copy. Close, Escape, closing Diffractor and opening another folder or search discard
 it too when it holds no change - a change put back is none - and otherwise ask: save the changes, close
 without them, or stay. Media playing when the page opened pauses while it shows and resumes after.
-Other collection folders are typed one per line in a box as tall as the lines it holds, so dozens are read
-without scrolling inside it. Under **What each folder holds**, each path has its own line above its library
+Type other collection folders one per line or use **Add folder** to append a folder without replacing
+typed paths or exclusions. Under **What each folder holds**, each path has its own line above its library
 type and, for a collection root, a separate **Include subfolders** check. A folder appears as soon as it is
 ticked or typed, before it is first read. **Read .nfo metadata** has a separate explanation that wraps.
 Saving reads the collection again only when its folders, or what is set for any of them, changed. Index
@@ -395,10 +424,10 @@ name of the place an item was taken as a plain word is, so `bea*` finds everythi
 an artist or a number is matched whole and a person's name from the start of one of its words, as the word
 matches them, while `person:Jane*` is matched against the whole name.
 
-Address editing keeps a committed value, a typed draft, and an optional completion preview. Up/Down
-preview completions without replacing the draft. Tab accepts a previewed completion into the draft, and
-with none previewed moves on, as from any field; Enter commits; Escape first restores the draft from a
-preview, then the committed address. A refresh keeps the draft. Navigating to a different search, including
+Editing the address selects it, so typing replaces it. Suggestions list as you type, and Up/Down highlight
+one without replacing the draft. Enter or Tab opens the highlighted suggestion; a folder fills in instead
+and lists what is inside it. With none highlighted, Enter opens what was typed and Tab moves on, as from any
+field. Escape first closes the list, then restores the committed address. A refresh keeps the draft. Navigating to a different search, including
 from the sidebar, replaces both the draft and the address Escape restores.
 
 Each prediction shows how many items choosing it lists, and of two suggestions of one kind the one
@@ -409,8 +438,8 @@ waits for a count.
 
 After a search term, a space offers refinements drawn from the matching items - tags, media kinds,
 ratings, labels, cameras, lenses and albums - which the next term's first letters narrow: `#holiday cam`
-can offer `#holiday camera:"Canon EOS R5"` if that tag and camera occur together. Tab accepts the
-combination without opening it, so another term can follow.
+can offer `#holiday camera:"Canon EOS R5"` if that tag and camera occur together. Typing
+a space after a term, rather than choosing the combination, lets another term follow.
 
 `@` asks what kind of item to find. `@photo`, `@video`, `@audio`, `@archive` and `@commodore` (or
 `@c64`) name a media type. `@raw`, `@hdr` (PQ, HLG, or a photo carrying a gain map), `@animated`,
@@ -456,9 +485,11 @@ lists `christmas or original:christmas`.
 
 An orange **Indexing** button heads the sidebar while the collection is indexed. It shows the percentage
 once the total is known, explains indexing on hover and opens Options when pressed. It disappears when done.
-On the first read only, a lightly tinted line above Items counts progress: "Reading your collection -
-41,200 items so far. You can keep browsing." On later reads, an empty collection search shows a blue
-notice explaining that the collection is still being read rather than saying nothing was found. Only a search of the
+An empty Items pane centres one message slightly above halfway, with a muted icon, heading, explanation
+when needed and links below. **Searching...** waits 300 ms to avoid flashing during short searches.
+An empty folder is distinct from a search with no matches. While the collection is being read, progress
+appears in the centre of an empty collection search or on a lightly tinted line above visible results.
+The first read counts items so far. Only a search of the
 collection meets the collection's edge, so only its empty listing says that search covers the
 collection's folders and offers to add more. A search for copies that lists nothing while the collection
 is still being compared - its checksums and picture likenesses still being worked out - says copies are
@@ -626,6 +657,9 @@ Faces (F8), on the navigation toolbar, in the Navigate menu and in the sidebar, 
 
 ## Selection And Viewing
 
+Click the current star again to clear a rating. The number keys set ratings directly; 0 clears one.
+For a RAW preview, **Show this RAW photo** renders just that photo without changing the preview preference.
+
 A plain click selects just one item on release, even inside a larger selection. Ctrl-click (Cmd-click on macOS)
 toggles the item on release. Checkboxes only appear when at least two items are selected. They toggle items on
 press without starting a drag and disappear when the selection returns to one item. A plain click or toggle
@@ -743,12 +777,13 @@ shown, from the first; as the panel narrows each cell gives up its volume, then 
 channels too many for their notes alone are left out. Following playback, the pattern scrolls smoothly through a bar
 across its middle, the patterns before and after fainter above and below; paused, the playing row rests on the bar.
 Follow toggles that tracking; the wheel over the pattern browses its rows instead. Its song message shows as the
-module's comment, in its description.
+module's comment, in its description. In Items, sortable Samples and Instruments tables follow the selection
+panel when the module provides them. Fullscreen keeps the monitor without the tables.
 
 Other audio shows the visualizer as a panel of the stack: its bars ([rendering](rendering.md#backends) says how each
 renderer draws them).
 
-A Commodore 64 disk (D64, D71, D81), tape (T64) or program file (PRG, P00) shows its listing in the C64's blue and its
+A Commodore 64 disk (D64, D71, D81, G64), tape (T64, TAP), Lynx archive (LNX) or program file (PRG, P00) shows its listing in the C64's blue and its
 own characters, a directory's graphics among them, where media shows, above the item's panel, and a program file's
 listing, or a tape's that holds one program, has Start under it. A cartridge (CRT) is drawn as Commodore's own: a black
 shell in the original's proportions, standing as it goes in, with its grip ridges, its title on a silver label and the
@@ -757,6 +792,14 @@ the cartridge, or a runnable directory row to launch it. Items and Fullscreen sh
 stretching it. Back stops the program and returns to its media panel; Back remains available if the program fails to
 start. Before launch, Fullscreen shows a cartridge above the item's panel, but not a listing: Diffractor's mark stands
 in its place. In the item list a disk is drawn as a floppy and a cartridge as one.
+
+An archive that holds one C64 file, or the four parts of one Zipcode disk (`1!NAME` to `4!NAME`), beside nothing but
+notes and pictures is shown and started as that file. Any other archive keeps its table; double-click a C64 file in it,
+or select it and press Enter, to show that file, and Back beside Start, or Escape, returns to the table. Every part of a
+Zipcode disk opens the whole disk. Nothing is unpacked beside the archive, and a file of 8 MiB or more is not opened. A
+TAP loads as its own tape does, the emulator running as fast as it can and silent until it has. A `.tap`, `.lnx` or
+`.g64` that is not the C64's, such as a ZX Spectrum tape, is shown as any other file. Search finds a C64 file inside an
+archive by the archive's name only.
 
 Video thumbnail preview follows the pointer. While a frame decodes, only the newest waiting position is
 kept. A completed frame can show while the pointer is still over the same video, but only the result
@@ -848,6 +891,13 @@ duplicate search and Presence. Related results never become targets automaticall
 Metadata persists in media or sidecars; the index is a cache. [Metadata](metadata.md) owns format and
 tag support, and [File I/O](file-io.md) owns write safety and read-back.
 
+Outside Edit, rotating several items always asks before overwriting originals. For one item the confirmation
+can be turned off in the dialog or in Options. Cancel leaves both the files and the preference alone.
+In a folder, Paste saves a clipboard picture as a new PNG when there are no clipboard files. It keeps existing
+files and uses a numbered name if needed. On Windows, dropping a bitmap from another application into the
+Items grid also saves a new PNG in the current folder. The source is always copied, never moved.
+Before staging files for Windows Disc Burning, the confirmation names the item or shows the selection count and size.
+
 Edit holds photo adjustments as a draft: Save updates the file, Save As requires an unused name and opens the new file,
 Reset changes only the draft, and leaving a changed draft offers Save, Don’t Save, and Cancel.
 For photos and recordings, a change to the source's contents, size or timestamps stops the save. Reopen the file to
@@ -877,7 +927,9 @@ clear of the photo where there is room, compares the edit with the original: hel
 pointer, with the original left of it as the file shows it - whole, upright and in its own colour - and
 the photo right of it as the edit will save it - cropped, turned, straightened and coloured - each fitted
 to the view, so the two sides are a true before and after. The crop's frame and handles wait meanwhile;
-let go, the handle slides back and they return. Turn on **Preview** in the status bar to fit the original
+let go, the handle slides back and they return. Dragging inside the crop moves it at its own
+size, stopping at the photo's edges, and Escape takes a crop or compare drag back. Turn on **Preview**
+in the status bar to fit the original
 and the edited crop side by side, without the slider or crop handles. The checked button shows when
 Preview is on. The filmstrip sits below the pictures, leaving the controls the full height beside them.
 **Save & close** takes the same save and format decisions as **Save**, then returns to Items only after
@@ -931,7 +983,8 @@ in Description. A photo's title, description and comment go to Windows' own tags
 Explorer shows what Diffractor does, and where Windows' own tags hold other text the item's description
 lists it beside the item's own ([Metadata](metadata.md#windows-own-tags)). Date adjustment applies one shift
 while preserving relative offsets; items without a known date receive the chosen start. Rotation changes
-selected originals and is always reviewed for multiple items. Convert/Resize creates output and retains
+selected originals. Single-photo confirmation shows the thumbnail before and after the turn. Multiple
+items always get a summary for review. Convert/Resize creates output and retains
 sources. Even Replace gives a copy a numbered name rather than writing over a selected original.
 Run refuses a source whose size or modification time changed after review. The size limit
 reduces what is larger than the limit and never enlarges what is not, as its
@@ -945,6 +998,10 @@ selected set to an app chosen in the system share sheet, or to an email draft wh
 Files its options leave unchanged go as themselves; converted, resized or zipped copies are staged in a
 temporary folder and kept until the next share, since the receiving app may read them later, and a photo
 resized in a format Diffractor does not write goes as a JPEG. Sources are never changed.
+
+**Favorite Tags** offers selectable workflow tags alongside free text. Both edit the same draft until OK.
+Paired episode, track and disc numbers read as number **of** total. When numbers or dates differ,
+the hint is beside the checkbox rather than inside the value.
 
 The editor beneath **Tags to add or remove** completes the tag being typed at the end of the field -
 one being taken off, after its `-`, too. It offers matches from the collection's tags, the most used
@@ -1037,7 +1094,8 @@ Import, Sync, Convert, Metadata, Date, and batch Rename follow one state grammar
 1. Scope and destination.
 2. Complete visible target and count. Metadata, Tags, Date and Convert name a single target instead of counting it.
 3. Options, collision policy, and recovery.
-4. Analyze a snapshot.
+4. Analyze a snapshot. Import and Sync prompt for Analyze on the status line before a review,
+   never in place of a completed empty review, progress or an error.
 5. Review actions, overwrites, skips, and permanent effects.
 6. Revalidate and Run the approved snapshot.
 7. Retain per-item Succeeded, Failed, Skipped, and Canceled results.
@@ -1045,6 +1103,8 @@ Import, Sync, Convert, Metadata, Date, and batch Rename follow one state grammar
 A finished run keeps every row and column of its review and adds a Status column - Success, Failed,
 Skipped or Not run - dimming the rows that did nothing. Its status line says what it did, then why any
 rows did nothing, and keeps the review's status when it reports neither.
+
+The review's Action column in Import and Sync shows each action's icon before its word.
 
 Review rows are picked out as listing items are selected, by click and by the [keys every list
 shares](#keyboard), Ctrl+A picking out every row. Copy copies the rows picked out as text, a line a row
@@ -1077,7 +1137,14 @@ Import stops before copying or moving if it cannot list a source folder. Replace
 row's import. A complete run opens the destination; failures, skipped collisions and warnings keep the
 results visible. Selecting review rows in either view does not limit the run.
 
-Import's sources are the selection, the OneDrive camera roll, each removable drive holding media, each phone or camera a
+Import skips files that are not photos, videos or audio unless its check box is cleared; a photo's sidecars still go with
+it. The review's status names the destination first, and says when it is outside the collection. A file to import whose
+size and checksum match a file the collection index knows, under any name, is marked as already in the collection. The
+mark is a warning: the file is still imported, or moved where Move is on. Marking reads a file only where the sizes
+match and the index holds no checksum, and does not fetch an online-only collection file to compare it, so an unmarked
+file is not proven new. The windowless import does not mark such files.
+
+Import's sources are radio buttons, one chosen at a time: the selection, the OneDrive camera roll, each removable drive holding media, each phone or camera a
 cable connects as a device rather than a drive, and another folder. A device has no path to read, so Analyze first
 copies what its `DCIM`, `Pictures` and `Videos` folders hold into a staging folder of Diffractor's own, keeping the
 device's folders, names and times and showing how far it has got: what an import already took stays on the device, what
@@ -1089,7 +1156,7 @@ nothing. Import disables Move for devices, and removes the staged copies once a 
 choosing another source is done with them. Each running Diffractor stages in a folder of its own, and opening Import
 clears what instances since ended left there. A device offering nothing - locked, or asking whether to allow the
 computer in - is said to be so, with a request to unlock it. A device that will not open at all - on Linux, most often a
-phone the file manager has mounted - carries the platform's sentence for why under its check box, and Analyze shows it
+phone the file manager has mounted - carries the platform's sentence for why under its button, and Analyze shows it
 rather than finding nothing. Windows reaches such devices through Windows Portable Devices, Linux through libmtp.
 
 Import also runs without the window, as the `import_files` tool ([MCP](mcp.md)) a schedule

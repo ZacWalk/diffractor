@@ -23,6 +23,7 @@
 #include "model_location.h"
 #include "model_property.h"
 #include "model_tags.h"
+#include "util_zip.h"
 
 #include "lib64/listing.h"
 #include "lib64/roms.h"
@@ -41,6 +42,7 @@
 #include "libdesktop/sys/transfer.h"
 #include "libdesktop/text/compare.h"
 #include "libdesktop/text/date.h"
+#include "libdesktop/text/number.h"
 #include "libdesktop/text/strings.h"
 #include "libdesktop/text/utf.h"
 
@@ -59,6 +61,9 @@
 #include <archive.h>
 #include <archive_entry.h>
 #include <zlib.h>
+#include "mz.h"
+#include "mz_zip.h"
+#include "compat/unzip.h"
 
 #include <float.h>
 #include <math.h>
@@ -328,10 +333,18 @@ static void move_file_op_into(dd_string from, dd_string to, bool fail_if_exists,
 	}
 }
 
-bool df_file_crc32_checked(dd_string path, const df_cancel* cancel, uint32_t cancel_gen, uint32_t* out_crc)
+typedef uint32_t file_crc_update_fn(uint32_t crc, dd_view_u8 data);
+
+static uint32_t crc32_update(uint32_t crc, dd_view_u8 data)
+{
+	return (uint32_t)crc32(crc, data.p, (uInt)data.len);
+}
+
+static bool file_crc_checked(dd_string path, uint32_t share, uint32_t initial, file_crc_update_fn* update,
+                             const df_cancel* cancel, uint32_t cancel_gen, uint32_t* out_crc)
 {
 	sys_file f = {0};
-	const sys_open_mode mode = {SYS_ACCESS_READ, SYS_OPEN_EXISTING, SYS_SHARE_READ, 0, true};
+	const sys_open_mode mode = {SYS_ACCESS_READ, SYS_OPEN_EXISTING, share, 0, true};
 	if (sys_file_open(path, mode, &f, NULL) != DD_OK)
 	{
 		return false;
@@ -342,12 +355,12 @@ bool df_file_crc32_checked(dd_string path, const df_cancel* cancel, uint32_t can
 	uint8_t* buf = dd_alloc(alloc, capacity);
 	if (buf == NULL)
 	{
-		df_log(df_cs("file_crc32_checked"), dd_status_name(DD_NO_MEMORY));
+		df_log(df_cs("file_crc_checked"), dd_status_name(DD_NO_MEMORY));
 		sys_file_close(&f);
 		return false;
 	}
 	uint64_t offset = 0;
-	uint32_t crc = 0;
+	uint32_t crc = initial;
 	bool ok = true;
 	for (;;)
 	{
@@ -362,8 +375,7 @@ bool df_file_crc32_checked(dd_string path, const df_cancel* cancel, uint32_t can
 		{
 			break;
 		}
-		/* These checks are paired in memory, independent of the index's persisted CRC-32C. */
-		crc = (uint32_t)crc32(crc, buf, (uInt)got);
+		crc = update(crc, (dd_view_u8){buf, got});
 		offset += got;
 	}
 	sys_file_close(&f);
@@ -373,6 +385,24 @@ bool df_file_crc32_checked(dd_string path, const df_cancel* cancel, uint32_t can
 		*out_crc = crc;
 	}
 	return ok;
+}
+
+/* These checks are paired in memory, independent of the index's persisted CRC-32C. */
+bool df_file_crc32_checked(dd_string path, const df_cancel* cancel, uint32_t cancel_gen, uint32_t* out_crc)
+{
+	return file_crc_checked(path, SYS_SHARE_READ, 0, crc32_update, cancel, cancel_gen, out_crc);
+}
+
+bool df_file_crc32c_checked(dd_string path, const df_cancel* cancel, uint32_t cancel_gen, uint32_t* out_crc)
+{
+	uint32_t crc = 0;
+	if (!file_crc_checked(path, SYS_SHARE_ALL, TXT_NUMBER_CRC32C_INIT, txt_number_crc32c_update, cancel, cancel_gen,
+	                      &crc))
+	{
+		return false;
+	}
+	*out_crc = ~crc;
+	return true;
 }
 
 static bool file_still_matches(dd_string path, const sys_file_info* expected)
@@ -2399,6 +2429,24 @@ static int64_t archive_entry_modified(struct archive_entry* entry)
 	return (int64_t)((uint64_t)(seconds + epoch_seconds) * ticks + (uint64_t)nanos / 100);
 }
 
+/* Libarchive supplies names and times but not packed sizes. Walk the ZIP directory alongside it,
+   checking the local header's position as well as the name and size: order can differ, even for
+   duplicate names. Never infer the packed size from stream positions (headers and padding count). */
+static bool zip_preview_matches(const mz_zip_file* file, dd_string name, int64_t size, int64_t previous, int64_t data,
+                                int64_t directory)
+{
+	if (file == NULL || file->disk_number != 0 || file->disk_offset < previous || file->disk_offset > data ||
+	    data > directory || file->compressed_size < 0 || file->compressed_size > directory - data ||
+	    (file->compressed_size == 0 && size != 0) || file->uncompressed_size != size || file->filename == NULL ||
+	    file->filename_size != name.len || memcmp(file->filename, name.p, name.len) != 0)
+	{
+		return false;
+	}
+	const int64_t header = data - file->disk_offset;
+	const int64_t minimum = 30 + file->filename_size;
+	return header >= minimum && header <= minimum + UINT16_MAX;
+}
+
 dd_status df_files_list_archive(dd_string zip_file_path, df_array* out)
 {
 	char path_cstr[DF_PATH_CAP];
@@ -2421,6 +2469,9 @@ dd_status df_files_list_archive(dd_string zip_file_path, df_array* out)
 	{
 		result = DD_LIMIT;
 		struct archive_entry* entry = NULL;
+		unzFile zip = NULL;
+		int64_t directory = 0;
+		int64_t previous = 0;
 		for (size_t examined = 0; examined < DF_MAX_ARCHIVE_ENTRIES; ++examined)
 		{
 			const int status = archive_read_next_header(a, &entry);
@@ -2446,6 +2497,27 @@ dd_status df_files_list_archive(dd_string zip_file_path, df_array* out)
 				break;
 			}
 
+			mz_zip_file* packed = NULL;
+			if (examined == 0 && archive_format(a) == ARCHIVE_FORMAT_ZIP && archive_filter_count(a) == 1)
+			{
+				zip = unzOpen2_64(path_cstr, NULL);
+			}
+			if (zip != NULL)
+			{
+				const int next = examined == 0 ? unzGoToFirstFile(zip) : unzGoToNextFile(zip);
+				if (next != UNZ_OK || mz_zip_entry_get_info(unzGetHandle_MZ(zip), &packed) != MZ_OK)
+				{
+					unzClose(zip);
+					zip = NULL;
+				}
+				else if (examined == 0)
+				{
+					directory = mz_zip_get_entry(unzGetHandle_MZ(zip));
+				}
+			}
+			const int64_t data = zip != NULL ? archive_filter_bytes(a, 0) : 0;
+			const int64_t lower = previous;
+			previous = data;
 			const char* pathname = archive_entry_pathname_utf8(entry);
 			if (pathname == NULL)
 			{
@@ -2455,17 +2527,25 @@ dd_status df_files_list_archive(dd_string zip_file_path, df_array* out)
 			df_archive_item* item = (df_archive_item*)df_array_push(out);
 			if (item == NULL)
 			{
-				archive_read_close(a);
-				archive_read_free(a);
-				return DD_NO_MEMORY;
+				result = DD_NO_MEMORY;
+				break;
 			}
 			item->key = out->count;
 			item->ui_state = 0;
 			df_text_copy(dd_slice_of(item->filename, sizeof item->filename), df_cs(pathname));
 			const int64_t entry_size = (int64_t)archive_entry_size(entry);
 			item->uncompressed_size = entry_size > 0 ? (uint64_t)entry_size : 0;
+			if (archive_entry_size_is_set(entry) != 0 && entry_size >= 0 && lower >= 0 &&
+			    zip_preview_matches(packed, df_cs(pathname), entry_size, lower, data, directory))
+			{
+				df_zip_set_compressed_size(item, (uint64_t)packed->compressed_size);
+			}
 			item->modified = archive_entry_modified(entry);
 			item->modified_seconds = item->modified / 10000000 - 11644473600LL;
+		}
+		if (zip != NULL)
+		{
+			unzClose(zip);
 		}
 		archive_read_close(a);
 	}
@@ -2548,9 +2628,9 @@ static void split_language_suffix(dd_string key, dd_string* out_base, dd_string*
 	*out_lang = code;
 }
 
-static dd_string strip_and_intern(dd_string s)
+static df_interned strip_and_intern(dd_string s)
 {
-	return df_intern(txt_str_trim(s));
+	return df_interned_of(txt_str_trim(s));
 }
 
 static bool starts_with_nocase(dd_string s, dd_string prefix)
@@ -2593,8 +2673,9 @@ static int64_t parse_date_from_text(dd_string text)
 	return (int64_t)d.intervals;
 }
 
-static void parse_metadata_ffmpeg_kv(const df_file_scan_result* scan, df_item_metadata* result, df_array* out_keywords,
-                                     df_array* out_windows_categories, df_gps* out_gps)
+static void parse_metadata_ffmpeg_kv(const df_file_scan_result* scan, df_item_metadata* result,
+                                     df_item_details* details, df_array* out_keywords, df_array* out_windows_categories,
+                                     df_gps* out_gps)
 {
 	const dd_string ui_lang = df_cs(df_setting()->language);
 	int32_t comment_priority = 0;
@@ -2604,26 +2685,27 @@ static void parse_metadata_ffmpeg_kv(const df_file_scan_result* scan, df_item_me
 		dd_string key;
 		size_t offset;
 		size_t group;
+		bool in_details;
 	} text_key;
 
 	static const text_key text_keys[] = {
-		{DD_STR("album"), offsetof(df_item_metadata, album), 0},
-		{DD_STR("album_artist"), offsetof(df_item_metadata, album_artist), 1},
-		{DD_STR("artist"), offsetof(df_item_metadata, artist), 2},
-		{DD_STR("composer"), offsetof(df_item_metadata, composer), 3},
-		{DD_STR("copyright"), offsetof(df_item_metadata, copyright_notice), 4},
-		{DD_STR("description"), offsetof(df_item_metadata, description), 5},
-		{DD_STR("encoder"), offsetof(df_item_metadata, encoder), 6},
-		{DD_STR("encoded_by"), offsetof(df_item_metadata, encoder), 6},
-		{DD_STR("game"), offsetof(df_item_metadata, game), 7},
-		{DD_STR("genre"), offsetof(df_item_metadata, genre), 8},
-		{DD_STR("performer"), offsetof(df_item_metadata, performer), 9},
-		{DD_STR("publisher"), offsetof(df_item_metadata, publisher), 10},
-		{DD_STR("show"), offsetof(df_item_metadata, show), 11},
-		{DD_STR("programme"), offsetof(df_item_metadata, show), 11},
-		{DD_STR("synopsis"), offsetof(df_item_metadata, synopsis), 12},
-		{DD_STR("system"), offsetof(df_item_metadata, system), 13},
-		{DD_STR("title"), offsetof(df_item_metadata, title), 14},
+		{DD_STR("album"), offsetof(df_item_details, album), 0, true},
+		{DD_STR("album_artist"), offsetof(df_item_details, album_artist), 1, true},
+		{DD_STR("artist"), offsetof(df_item_details, artist), 2, true},
+		{DD_STR("composer"), offsetof(df_item_details, composer), 3, true},
+		{DD_STR("copyright"), offsetof(df_item_details, copyright_notice), 4, true},
+		{DD_STR("description"), offsetof(df_item_metadata, description), 5, false},
+		{DD_STR("encoder"), offsetof(df_item_details, encoder), 6, true},
+		{DD_STR("encoded_by"), offsetof(df_item_details, encoder), 6, true},
+		{DD_STR("game"), offsetof(df_item_details, game), 7, true},
+		{DD_STR("genre"), offsetof(df_item_details, genre), 8, true},
+		{DD_STR("performer"), offsetof(df_item_details, performer), 9, true},
+		{DD_STR("publisher"), offsetof(df_item_details, publisher), 10, true},
+		{DD_STR("show"), offsetof(df_item_details, show), 11, true},
+		{DD_STR("programme"), offsetof(df_item_details, show), 11, true},
+		{DD_STR("synopsis"), offsetof(df_item_details, synopsis), 12, true},
+		{DD_STR("system"), offsetof(df_item_details, system), 13, true},
+		{DD_STR("title"), offsetof(df_item_metadata, title), 14, false},
 	};
 
 	int32_t text_priority[15] = {0};
@@ -2644,7 +2726,9 @@ static void parse_metadata_ffmpeg_kv(const df_file_scan_result* scan, df_item_me
 				if (priority >= text_priority[text_keys[k].group])
 				{
 					text_priority[text_keys[k].group] = priority;
-					dd_string* field = (dd_string*)((uint8_t*)result + text_keys[k].offset);
+					df_interned* field = (df_interned*)((text_keys[k].in_details ? (uint8_t*)details
+					                                                             : (uint8_t*)result) +
+					                                    text_keys[k].offset);
 					*field = strip_and_intern(kv->value);
 				}
 				matched_text = true;
@@ -2665,7 +2749,7 @@ static void parse_metadata_ffmpeg_kv(const df_file_scan_result* scan, df_item_me
 			if (priority > comment_priority)
 			{
 				comment_priority = priority;
-				result->comment = strip_and_intern(kv->value);
+				details->comment = strip_and_intern(kv->value);
 			}
 		}
 		else if (df_text_ieq(kv->key, df_cs("creation_time")) || df_text_ieq(kv->key, df_cs("date")) ||
@@ -2740,29 +2824,29 @@ static void parse_metadata_ffmpeg_kv(const df_file_scan_result* scan, df_item_me
 		}
 		else if (df_text_ieq(kv->key, df_cs("disk")) || df_text_ieq(kv->key, df_cs("disc")))
 		{
-			result->disk = df_xy16_parse(kv->value);
+			details->disk = df_xy16_parse(kv->value);
 		}
 		else if (df_text_ieq(kv->key, df_cs("track")))
 		{
-			result->track = df_xy16_parse(kv->value);
+			details->track = df_xy16_parse(kv->value);
 		}
 		else if (df_text_ieq(kv->key, df_cs("variant_bitrate")))
 		{
-			result->bitrate = strip_and_intern(kv->value);
+			details->bitrate = strip_and_intern(kv->value);
 		}
 		else if (df_text_ieq(kv->key, df_cs("episode_sort")))
 		{
-			result->episode = df_xy16_parse(kv->value);
+			details->episode = df_xy16_parse(kv->value);
 		}
 		else if (df_text_ieq(kv->key, df_cs("season_number")))
 		{
 			int64_t s = 0;
 			if (parse_i64(kv->value, &s) && s >= 0 && s <= UINT16_MAX)
 			{
-				result->season = (uint16_t)s;
+				details->season = (uint16_t)s;
 			}
 		}
-		else if (df_text_ieq(kv->key, df_cs("song")) && result->title.len == 0)
+		else if (df_text_ieq(kv->key, df_cs("song")) && df_interned_text(result->title).len == 0)
 		{
 			result->title = strip_and_intern(kv->value);
 		}
@@ -2960,7 +3044,7 @@ static void add_dated(df_item_metadata* md, const lf_dated* d)
 	}
 }
 
-static dd_string combine_refs_to_tags(const dd_block* block, dd_span refs_span)
+static df_interned combine_refs_to_tags(const dd_block* block, dd_span refs_span)
 {
 	size_t count = 0;
 	const dd_ref* refs = (const dd_ref*)dd_block_array(block, refs_span, sizeof(dd_ref), 4, &count);
@@ -2976,12 +3060,12 @@ static dd_string combine_refs_to_tags(const dd_block* block, dd_span refs_span)
 	}
 	char buf[DF_MESSAGE_CAP];
 	const dd_string joined = df_tag_set_to_string(&ts, df_cs(" "), true, dd_slice_of(buf, sizeof buf));
-	const dd_string interned = df_intern(joined);
+	const df_interned interned = df_interned_of(joined);
 	df_tag_set_free(&ts);
 	return interned;
 }
 
-static dd_string face_regions_of(const dd_block* block, const lf_properties_data* data)
+static df_interned face_regions_of(const dd_block* block, const lf_properties_data* data)
 {
 	const lf_face_region_list faces = lf_block_face_regions(block, data->faces);
 	df_array stored;
@@ -3007,65 +3091,68 @@ static dd_string face_regions_of(const dd_block* block, const lf_properties_data
 	const ld_size applied_to = {(int32_t)data->faces_width, (int32_t)data->faces_height};
 	const dd_string packed = df_faces_pack_regions(view, applied_to);
 	df_array_free(&stored);
-	return packed;
+	return df_interned_of(packed);
 }
 
-void df_apply_properties(df_item_metadata* md, const dd_block* block, const lf_properties_data* data)
+static void apply_properties(df_item_metadata* md, df_item_details* details, const dd_block* block,
+                             const lf_properties_data* data)
 {
-	if (block == NULL || data == NULL)
-	{
-		return;
-	}
-
-	if (lf_properties_states(data, LF_PROPERTY_TITLE)) md->title = df_intern(dd_block_string(block, data->title));
-	if (lf_properties_states(data, LF_PROPERTY_ARTIST)) md->artist = df_intern(dd_block_string(block, data->artist));
-	if (lf_properties_states(data, LF_PROPERTY_ALBUM)) md->album = df_intern(dd_block_string(block, data->album));
+	if (lf_properties_states(data, LF_PROPERTY_TITLE)) md->title = df_interned_of(dd_block_string(block, data->title));
+	if (lf_properties_states(data, LF_PROPERTY_ARTIST))
+		details->artist = df_interned_of(dd_block_string(block, data->artist));
+	if (lf_properties_states(data, LF_PROPERTY_ALBUM))
+		details->album = df_interned_of(dd_block_string(block, data->album));
 	if (lf_properties_states(data, LF_PROPERTY_ALBUM_ARTIST))
-		md->album_artist = df_intern(dd_block_string(block, data->album_artist));
+		details->album_artist = df_interned_of(dd_block_string(block, data->album_artist));
 	if (lf_properties_states(data, LF_PROPERTY_COMPOSER))
-		md->composer = df_intern(dd_block_string(block, data->composer));
+		details->composer = df_interned_of(dd_block_string(block, data->composer));
 	if (lf_properties_states(data, LF_PROPERTY_PERFORMER))
-		md->performer = df_intern(dd_block_string(block, data->performer));
-	if (lf_properties_states(data, LF_PROPERTY_GENRE)) md->genre = df_intern(dd_block_string(block, data->genre));
+		details->performer = df_interned_of(dd_block_string(block, data->performer));
+	if (lf_properties_states(data, LF_PROPERTY_GENRE))
+		details->genre = df_interned_of(dd_block_string(block, data->genre));
 	if (lf_properties_states(data, LF_PROPERTY_PUBLISHER))
-		md->publisher = df_intern(dd_block_string(block, data->publisher));
+		details->publisher = df_interned_of(dd_block_string(block, data->publisher));
 	if (lf_properties_states(data, LF_PROPERTY_COPYRIGHT))
-		md->copyright_notice = df_intern(dd_block_string(block, data->copyright));
+		details->copyright_notice = df_interned_of(dd_block_string(block, data->copyright));
 	if (lf_properties_states(data, LF_PROPERTY_DESCRIPTION))
-		md->description = df_intern(dd_block_string(block, data->description));
+		md->description = df_interned_of(dd_block_string(block, data->description));
 	if (lf_properties_states(data, LF_PROPERTY_SYNOPSIS))
-		md->synopsis = df_intern(dd_block_string(block, data->synopsis));
-	if (lf_properties_states(data, LF_PROPERTY_SHOW)) md->show = df_intern(dd_block_string(block, data->show));
-	if (lf_properties_states(data, LF_PROPERTY_ENCODER)) md->encoder = df_intern(dd_block_string(block, data->encoder));
+		details->synopsis = df_interned_of(dd_block_string(block, data->synopsis));
+	if (lf_properties_states(data, LF_PROPERTY_SHOW))
+		details->show = df_interned_of(dd_block_string(block, data->show));
+	if (lf_properties_states(data, LF_PROPERTY_ENCODER))
+		details->encoder = df_interned_of(dd_block_string(block, data->encoder));
 	if (lf_properties_states(data, LF_PROPERTY_CAMERA_MAKE))
-		md->camera_manufacturer = df_intern(dd_block_string(block, data->camera_make));
+		md->camera_manufacturer = df_interned_of(dd_block_string(block, data->camera_make));
 	if (lf_properties_states(data, LF_PROPERTY_CAMERA_MODEL))
-		md->camera_model = df_intern(dd_block_string(block, data->camera_model));
-	if (lf_properties_states(data, LF_PROPERTY_LENS)) md->lens = df_intern(dd_block_string(block, data->lens));
+		md->camera_model = df_interned_of(dd_block_string(block, data->camera_model));
+	if (lf_properties_states(data, LF_PROPERTY_LENS)) md->lens = df_interned_of(dd_block_string(block, data->lens));
 	if (lf_properties_states(data, LF_PROPERTY_CITY))
-		md->location_place = df_intern(dd_block_string(block, data->city));
+		md->location_place = df_interned_of(dd_block_string(block, data->city));
 	if (lf_properties_states(data, LF_PROPERTY_STATE))
-		md->location_state = df_intern(dd_block_string(block, data->state));
+		md->location_state = df_interned_of(dd_block_string(block, data->state));
 	if (lf_properties_states(data, LF_PROPERTY_COUNTRY))
-		md->location_country = df_intern(dd_block_string(block, data->country));
+		md->location_country = df_interned_of(dd_block_string(block, data->country));
 	if (lf_properties_states(data, LF_PROPERTY_CREDIT))
-		md->copyright_credit = df_intern(dd_block_string(block, data->credit));
+		details->copyright_credit = df_interned_of(dd_block_string(block, data->credit));
 	if (lf_properties_states(data, LF_PROPERTY_SOURCE))
-		md->copyright_source = df_intern(dd_block_string(block, data->source));
+		details->copyright_source = df_interned_of(dd_block_string(block, data->source));
 	if (lf_properties_states(data, LF_PROPERTY_COPYRIGHT_URL))
-		md->copyright_url = df_intern(dd_block_string(block, data->copyright_url));
-	if (lf_properties_states(data, LF_PROPERTY_LABEL)) md->label = df_intern(dd_block_string(block, data->label));
+		details->copyright_url = df_interned_of(dd_block_string(block, data->copyright_url));
+	if (lf_properties_states(data, LF_PROPERTY_LABEL))
+		details->label = df_interned_of(dd_block_string(block, data->label));
 	if (lf_properties_states(data, LF_PROPERTY_RAW_FILE_NAME))
-		md->raw_file_name = df_intern(dd_block_string(block, data->raw_file_name));
+		details->raw_file_name = df_interned_of(dd_block_string(block, data->raw_file_name));
 
 	if (lf_properties_states(data, LF_PROPERTY_COMMENTS))
 	{
 		const lf_media_text_list comments = lf_block_media_texts(block, data->comments);
-		md->comment = (comments.len == 0) ? df_string_empty() : df_intern(dd_block_string(block, comments.p[0].text));
+		details->comment = (comments.len == 0) ? df_interned_empty()
+		                                       : df_interned_of(dd_block_string(block, comments.p[0].text));
 	}
 	if (lf_properties_states(data, LF_PROPERTY_CREATORS))
 	{
-		md->copyright_creator = combine_refs_to_tags(block, data->creators);
+		details->copyright_creator = combine_refs_to_tags(block, data->creators);
 	}
 	if (lf_properties_states(data, LF_PROPERTY_KEYWORDS))
 	{
@@ -3073,11 +3160,11 @@ void df_apply_properties(df_item_metadata* md, const dd_block* block, const lf_p
 	}
 	if (lf_properties_states(data, LF_PROPERTY_RATING) && data->has_rating) md->rating = (int16_t)data->rating;
 	if (lf_properties_states(data, LF_PROPERTY_YEAR)) md->year = (uint16_t)data->year;
-	if (lf_properties_states(data, LF_PROPERTY_TRACK)) md->track = df_number_pair(data->track, data->track_count);
-	if (lf_properties_states(data, LF_PROPERTY_DISC)) md->disk = df_number_pair(data->disc, data->disc_count);
+	if (lf_properties_states(data, LF_PROPERTY_TRACK)) details->track = df_number_pair(data->track, data->track_count);
+	if (lf_properties_states(data, LF_PROPERTY_DISC)) details->disk = df_number_pair(data->disc, data->disc_count);
 	if (lf_properties_states(data, LF_PROPERTY_EPISODE))
-		md->episode = df_number_pair(data->episode, data->episode_count);
-	if (lf_properties_states(data, LF_PROPERTY_SEASON)) md->season = (uint16_t)data->season;
+		details->episode = df_number_pair(data->episode, data->episode_count);
+	if (lf_properties_states(data, LF_PROPERTY_SEASON)) details->season = (uint16_t)data->season;
 	if (lf_properties_states(data, LF_PROPERTY_F_NUMBER)) md->f_number = (float)data->f_number;
 	if (lf_properties_states(data, LF_PROPERTY_EXPOSURE_TIME)) md->exposure_time = (float)data->exposure_time;
 	if (lf_properties_states(data, LF_PROPERTY_FOCAL_LENGTH)) md->focal_length = (float)data->focal_length;
@@ -3085,7 +3172,7 @@ void df_apply_properties(df_item_metadata* md, const dd_block* block, const lf_p
 		md->focal_length_35mm_equivalent = (uint16_t)data->focal_length_35mm;
 	if (lf_properties_states(data, LF_PROPERTY_ISO_SPEED)) md->iso_speed = (uint16_t)data->iso_speed;
 	if (lf_properties_states(data, LF_PROPERTY_ALTITUDE) && data->has_altitude) md->altitude = (float)data->altitude;
-	if (lf_properties_states(data, LF_PROPERTY_SPEED)) md->gps_speed = (float)data->speed;
+	if (lf_properties_states(data, LF_PROPERTY_SPEED)) details->gps_speed = (float)data->speed;
 	if (lf_properties_states(data, LF_PROPERTY_ORIENTATION) && data->has_orientation)
 		md->orientation = (dd_orientation)(uint8_t)data->orientation;
 	if (lf_properties_states(data, LF_PROPERTY_PANORAMA))
@@ -3113,11 +3200,22 @@ void df_apply_properties(df_item_metadata* md, const dd_block* block, const lf_p
 	}
 }
 
-static dd_string icc_profile_of(dd_view_u8 icc)
+void df_apply_properties(df_item_metadata* md, const dd_block* block, const lf_properties_data* data)
+{
+	if (block == NULL || data == NULL)
+	{
+		return;
+	}
+	df_item_details details = *df_item_details_of(md);
+	apply_properties(md, &details, block, data);
+	df_item_metadata_set_details(md, &details);
+}
+
+static df_interned icc_profile_of(dd_view_u8 icc)
 {
 	if (icc.len == 0)
 	{
-		return df_string_empty();
+		return df_interned_empty();
 	}
 	dd_arena scratch;
 	dd_arena_init_growable(&scratch, df_alloc(), 16 * 1024);
@@ -3125,7 +3223,7 @@ static dd_string icc_profile_of(dd_view_u8 icc)
 	pack.alloc = df_alloc();
 	const lf_icc_summary* summary = NULL;
 	dd_error err = {0};
-	dd_string out = df_string_empty();
+	df_interned out = df_interned_empty();
 	if (lf_summarize_icc(icc, &scratch, &pack, &summary, &err) == DD_OK && summary != NULL)
 	{
 		dd_string name = dd_block_string(&summary->block, summary->name);
@@ -3136,7 +3234,7 @@ static dd_string icc_profile_of(dd_view_u8 icc)
 		name = txt_str_trim(name);
 		if (name.len > 0)
 		{
-			out = df_intern(name);
+			out = df_interned_of(name);
 		}
 	}
 	if (pack.allocated && summary != NULL)
@@ -3148,26 +3246,26 @@ static dd_string icc_profile_of(dd_view_u8 icc)
 }
 
 static void parse_media_properties_into(const df_file_scan_result* scan, df_item_metadata* result,
-                                        df_array* out_keywords, df_gps* out_gps)
+                                        df_item_details* details, df_array* out_keywords, df_gps* out_gps)
 {
 	const dd_block* block = &scan->media->block;
 	const lf_properties_data* p = &scan->media->properties;
 
-	if (p->album.len != 0) result->album = strip_and_intern(dd_block_string(block, p->album));
-	if (p->show.len != 0) result->show = strip_and_intern(dd_block_string(block, p->show));
-	if (p->album_artist.len != 0) result->album_artist = strip_and_intern(dd_block_string(block, p->album_artist));
-	if (p->artist.len != 0) result->artist = strip_and_intern(dd_block_string(block, p->artist));
+	if (p->album.len != 0) details->album = strip_and_intern(dd_block_string(block, p->album));
+	if (p->show.len != 0) details->show = strip_and_intern(dd_block_string(block, p->show));
+	if (p->album_artist.len != 0) details->album_artist = strip_and_intern(dd_block_string(block, p->album_artist));
+	if (p->artist.len != 0) details->artist = strip_and_intern(dd_block_string(block, p->artist));
 	if (p->description.len != 0) result->description = strip_and_intern(dd_block_string(block, p->description));
-	if (p->composer.len != 0) result->composer = strip_and_intern(dd_block_string(block, p->composer));
-	if (p->copyright.len != 0) result->copyright_notice = strip_and_intern(dd_block_string(block, p->copyright));
-	if (p->encoder.len != 0) result->encoder = strip_and_intern(dd_block_string(block, p->encoder));
-	if (p->genre.len != 0) result->genre = strip_and_intern(dd_block_string(block, p->genre));
-	if (p->publisher.len != 0) result->publisher = strip_and_intern(dd_block_string(block, p->publisher));
-	if (p->synopsis.len != 0) result->synopsis = strip_and_intern(dd_block_string(block, p->synopsis));
+	if (p->composer.len != 0) details->composer = strip_and_intern(dd_block_string(block, p->composer));
+	if (p->copyright.len != 0) details->copyright_notice = strip_and_intern(dd_block_string(block, p->copyright));
+	if (p->encoder.len != 0) details->encoder = strip_and_intern(dd_block_string(block, p->encoder));
+	if (p->genre.len != 0) details->genre = strip_and_intern(dd_block_string(block, p->genre));
+	if (p->publisher.len != 0) details->publisher = strip_and_intern(dd_block_string(block, p->publisher));
+	if (p->synopsis.len != 0) details->synopsis = strip_and_intern(dd_block_string(block, p->synopsis));
 	if (p->title.len != 0) result->title = strip_and_intern(dd_block_string(block, p->title));
 	if (p->camera_make.len != 0) result->camera_manufacturer = strip_and_intern(dd_block_string(block, p->camera_make));
 	if (p->camera_model.len != 0) result->camera_model = strip_and_intern(dd_block_string(block, p->camera_model));
-	if (p->performer.len != 0) result->performer = strip_and_intern(dd_block_string(block, p->performer));
+	if (p->performer.len != 0) details->performer = strip_and_intern(dd_block_string(block, p->performer));
 
 	const dd_string ui_lang = df_cs(df_setting()->language);
 	int32_t comment_priority = 0;
@@ -3180,18 +3278,18 @@ static void parse_media_properties_into(const df_file_scan_result* scan, df_item
 		if (priority > comment_priority && text.len > 0)
 		{
 			comment_priority = priority;
-			result->comment = strip_and_intern(text);
+			details->comment = strip_and_intern(text);
 		}
 	}
 
 	if (p->year != 0) result->year = (uint16_t)p->year;
-	if (p->track != 0) result->track = df_number_pair((int32_t)p->track, (int32_t)p->track_count);
-	if (p->disc != 0) result->disk = df_number_pair((int32_t)p->disc, (int32_t)p->disc_count);
+	if (p->track != 0) details->track = df_number_pair((int32_t)p->track, (int32_t)p->track_count);
+	if (p->disc != 0) details->disk = df_number_pair((int32_t)p->disc, (int32_t)p->disc_count);
 
 	if (p->has_media_kind == 0 || p->media_kind != 9)
 	{
-		if (p->season != 0) result->season = (uint16_t)df_clamp_i32((int32_t)p->season, 0, 9999);
-		if (p->episode != 0) result->episode = df_number_pair((int32_t)p->episode, 0);
+		if (p->season != 0) details->season = (uint16_t)df_clamp_i32((int32_t)p->season, 0, 9999);
+		if (p->episode != 0) details->episode = df_number_pair((int32_t)p->episode, 0);
 	}
 
 	if (p->has_rating != 0) result->rating = (int16_t)df_clamp_i32(p->rating, 0, 5);
@@ -3397,9 +3495,12 @@ void df_file_scan_result_to_props_flags(const df_file_scan_result* r, uint32_t m
 	dd_arena_free(&scratch);
 }
 
+static void apply_nfo(df_item_metadata* md, df_item_details* details, const df_nfo_details* nfo);
+
 void df_file_scan_result_to_props(const df_file_scan_result* r, df_item_metadata* out)
 {
 	*out = df_item_metadata_empty();
+	df_item_details details = {0};
 
 	dd_arena scratch;
 	dd_arena_init_growable(&scratch, df_alloc(), 32 * 1024);
@@ -3477,7 +3578,7 @@ void df_file_scan_result_to_props(const df_file_scan_result* r, df_item_metadata
 
 	if (blocks != NULL)
 	{
-		df_apply_properties(out, &blocks->block, &blocks->values);
+		apply_properties(out, &details, &blocks->block, &blocks->values);
 	}
 
 	df_array extra_keywords;
@@ -3490,22 +3591,22 @@ void df_file_scan_result_to_props(const df_file_scan_result* r, df_item_metadata
 
 	if (r->ffmpeg_metadata.items.count > 0)
 	{
-		parse_metadata_ffmpeg_kv(r, out, &extra_keywords, &extra_win_cats, &extra_gps);
+		parse_metadata_ffmpeg_kv(r, out, &details, &extra_keywords, &extra_win_cats, &extra_gps);
 	}
 
 	if (r->media != NULL)
 	{
-		parse_media_properties_into(r, out, &extra_keywords, &extra_gps);
+		parse_media_properties_into(r, out, &details, &extra_keywords, &extra_gps);
 	}
 
 	if (r->nfo != NULL)
 	{
-		df_apply_nfo(out, r->nfo);
+		apply_nfo(out, &details, r->nfo);
 	}
 
 	if (packet != NULL)
 	{
-		df_apply_properties(out, &packet->block, &packet->values);
+		apply_properties(out, &details, &packet->block, &packet->values);
 	}
 
 	if (df_date_is_valid(r->created_local))
@@ -3520,19 +3621,21 @@ void df_file_scan_result_to_props(const df_file_scan_result* r, df_item_metadata
 	if (out->exposure_time == 0.0f) out->exposure_time = r->exposure_time;
 	if (out->f_number == 0.0f) out->f_number = r->f_number;
 	if (out->focal_length == 0.0f) out->focal_length = r->focal_length;
-	if (out->comment.len == 0) out->comment = r->comment;
-	if (out->artist.len == 0) out->artist = r->artist;
-	if (out->camera_model.len == 0) out->camera_model = r->camera_model;
-	if (out->camera_manufacturer.len == 0) out->camera_manufacturer = r->camera_manufacturer;
-	if (out->video_codec.len == 0) out->video_codec = r->video_codec;
-	if (out->copyright_notice.len == 0) out->copyright_notice = r->copyright_notice;
-	if (out->title.len == 0) out->title = r->title;
+	if (df_interned_text(details.comment).len == 0) details.comment = df_interned_of(r->comment);
+	if (df_interned_text(details.artist).len == 0) details.artist = df_interned_of(r->artist);
+	if (df_interned_text(out->camera_model).len == 0) out->camera_model = df_interned_of(r->camera_model);
+	if (df_interned_text(out->camera_manufacturer).len == 0)
+		out->camera_manufacturer = df_interned_of(r->camera_manufacturer);
+	if (df_interned_text(details.video_codec).len == 0) details.video_codec = df_interned_of(r->video_codec);
+	if (df_interned_text(details.copyright_notice).len == 0)
+		details.copyright_notice = df_interned_of(r->copyright_notice);
+	if (df_interned_text(out->title).len == 0) out->title = df_interned_of(r->title);
 	if (out->duration == 0) out->duration = (uint16_t)df_clamp_i32((int32_t)llround(r->duration), 0, UINT16_MAX);
-	if (out->audio_codec.len == 0) out->audio_codec = r->audio_codec;
-	if (out->audio_channels == 0) out->audio_channels = (uint16_t)df_clamp_i32(r->audio_channels, 0, UINT16_MAX);
-	if (out->audio_sample_type == 0) out->audio_sample_type = (uint16_t)r->audio_sample_type;
-	if (out->audio_sample_rate == 0 && r->audio_sample_rate > 0)
-		out->audio_sample_rate = (uint32_t)r->audio_sample_rate;
+	if (df_interned_text(details.audio_codec).len == 0) details.audio_codec = df_interned_of(r->audio_codec);
+	if (details.audio_channels == 0) details.audio_channels = (uint16_t)df_clamp_i32(r->audio_channels, 0, UINT16_MAX);
+	if (details.audio_sample_type == 0) details.audio_sample_type = (uint16_t)r->audio_sample_type;
+	if (details.audio_sample_rate == 0 && r->audio_sample_rate > 0)
+		details.audio_sample_rate = (uint32_t)r->audio_sample_rate;
 
 	if (!df_gps_is_valid(out->coordinate))
 	{
@@ -3540,14 +3643,14 @@ void df_file_scan_result_to_props(const df_file_scan_result* r, df_item_metadata
 	}
 
 	const bool packet_states_tags = (packet != NULL) && lf_properties_states(&packet->values, LF_PROPERTY_KEYWORDS);
-	if (out->tags.len > 0 || (extra_keywords.count > 0 && !packet_states_tags) ||
+	if (df_interned_text(out->tags).len > 0 || (extra_keywords.count > 0 && !packet_states_tags) ||
 	    (extra_win_cats.count > 0 && !packet_states_tags))
 	{
 		df_tag_set ts;
 		df_tag_set_init(&ts);
-		if (out->tags.len > 0)
+		if (df_interned_text(out->tags).len > 0)
 		{
-			(void)df_tag_set_parse(&ts, out->tags);
+			(void)df_tag_set_parse(&ts, df_interned_text(out->tags));
 		}
 		if (!packet_states_tags)
 		{
@@ -3564,13 +3667,13 @@ void df_file_scan_result_to_props(const df_file_scan_result* r, df_item_metadata
 		}
 		(void)df_tag_set_make_unique(&ts);
 		char tags_buf[DF_MESSAGE_CAP];
-		out->tags = df_intern(df_tag_set_to_string(&ts, df_cs(" "), true, dd_slice_of(tags_buf, sizeof tags_buf)));
+		out->tags = df_interned_of(df_tag_set_to_string(&ts, df_cs(" "), true, dd_slice_of(tags_buf, sizeof tags_buf)));
 		df_tag_set_free(&ts);
 	}
 
 	if (r->width != 0) out->width = (uint16_t)(r->width > UINT16_MAX ? UINT16_MAX : r->width);
 	if (r->height != 0) out->height = (uint16_t)(r->height > UINT16_MAX ? UINT16_MAX : r->height);
-	if (r->pixel_format.len != 0) out->pixel_format = r->pixel_format;
+	if (r->pixel_format.len != 0) details.pixel_format = df_interned_of(r->pixel_format);
 	if (r->orientation_applied || r->orientation != DD_ORIENTATION_TOP_LEFT)
 	{
 		out->orientation = r->orientation;
@@ -3581,12 +3684,13 @@ void df_file_scan_result_to_props(const df_file_scan_result* r, df_item_metadata
 	if (r->picture.alpha != 0) out->picture_flags |= DF_PICTURE_ALPHA;
 	if (r->gain_map) out->picture_flags |= DF_PICTURE_GAIN_MAP;
 	if (r->media != NULL && r->colour_primaries != 0) out->picture_flags |= DF_PICTURE_VIDEO;
-	out->icc_profile = icc_profile_of(df_file_scan_result_icc_bytes(r));
-	out->colour_primaries = r->colour_primaries;
-	out->colour_transfer = r->colour_transfer;
-	df_item_metadata_read_colour(out);
+	details.icc_profile = icc_profile_of(df_file_scan_result_icc_bytes(r));
+	details.colour_primaries = r->colour_primaries;
+	details.colour_transfer = r->colour_transfer;
+	df_item_metadata_read_colour(out, &details);
 	if (r->frame_rate > 0.0 && r->frame_rate < 100000.0) out->frame_rate = (float)r->frame_rate;
-	if (r->contents.len != 0) out->contents = r->contents;
+	if (r->contents.len != 0) details.contents = df_interned_of(r->contents);
+	df_item_metadata_set_details(out, &details);
 
 	df_array_free(&extra_win_cats);
 	df_array_free(&extra_keywords);
@@ -5480,23 +5584,23 @@ void df_read_video_nfo(dd_string video_path, df_nfo_details* out)
 	}
 }
 
-void df_apply_nfo(df_item_metadata* md, const df_nfo_details* nfo)
+static void apply_nfo(df_item_metadata* md, df_item_details* details, const df_nfo_details* nfo)
 {
 	if (df_nfo_details_is_empty(nfo) || nfo->type == DF_NFO_SHOW)
 	{
 		return;
 	}
 	if (nfo->title[0] != '\0') md->title = strip_and_intern(df_cs(nfo->title));
-	if (nfo->plot[0] != '\0') md->synopsis = strip_and_intern(df_cs(nfo->plot));
-	if (nfo->genre[0] != '\0') md->genre = strip_and_intern(df_cs(nfo->genre));
-	if (nfo->studio[0] != '\0') md->publisher = strip_and_intern(df_cs(nfo->studio));
+	if (nfo->plot[0] != '\0') details->synopsis = strip_and_intern(df_cs(nfo->plot));
+	if (nfo->genre[0] != '\0') details->genre = strip_and_intern(df_cs(nfo->genre));
+	if (nfo->studio[0] != '\0') details->publisher = strip_and_intern(df_cs(nfo->studio));
 	if (nfo->year != 0) md->year = (uint16_t)nfo->year;
 
 	if (nfo->type == DF_NFO_EPISODE)
 	{
-		if (nfo->show[0] != '\0') md->show = strip_and_intern(df_cs(nfo->show));
-		if (nfo->season >= 0) md->season = (uint16_t)nfo->season;
-		if (nfo->episode > 0) md->episode = df_number_pair(nfo->episode, 0);
+		if (nfo->show[0] != '\0') details->show = strip_and_intern(df_cs(nfo->show));
+		if (nfo->season >= 0) details->season = (uint16_t)nfo->season;
+		if (nfo->episode > 0) details->episode = df_number_pair(nfo->episode, 0);
 	}
 
 	if (nfo->type == DF_NFO_MUSIC_VIDEO)
@@ -5513,6 +5617,13 @@ void df_apply_nfo(df_item_metadata* md, const df_nfo_details* nfo)
 		const txt_date yd = txt_date_from_day((txt_day){nfo->year, 1, 1, 0, 0, 0});
 		df_date_pack_add(&md->dates, DF_DATE_SOURCE_MEDIA_MANAGER, (int64_t)yd.intervals, DF_DATE_PACK_NO_OFFSET);
 	}
+}
+
+void df_apply_nfo(df_item_metadata* md, const df_nfo_details* nfo)
+{
+	df_item_details details = *df_item_details_of(md);
+	apply_nfo(md, &details, nfo);
+	df_item_metadata_set_details(md, &details);
 }
 
 /* ---- JPEG lossless turn, gain maps, renditions, JPEG/PNG/WebP/PSD codecs ------------------------------------- */

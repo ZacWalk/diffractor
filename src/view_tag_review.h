@@ -78,6 +78,7 @@ dd_string df_tag_review_operation_name(void);
 dd_string df_tag_review_title(void);
 dd_string df_tag_review_status(void);
 df_view_progress df_tag_review_progress(void);
+struct df_view_list* df_tag_review_list(void);
 const df_view_bars* df_tag_review_bars(struct df_view_state* s);
 
 /* Resets module state (for tests). UI thread. */

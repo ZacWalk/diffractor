@@ -2,3 +2,6 @@
 cmake/vendored/**
 # Written by tools/fluent_icons.py from the font's mapping file.
 src/app_icons.h
+# dd.h and dd_test.h, vendored from the dd repository and checked against it by the dd-h test.
+include/dd.h
+tests/dd_test.h

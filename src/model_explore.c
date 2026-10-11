@@ -79,9 +79,9 @@ bool df_explore_sample_of(const struct df_index_file* file, dd_string path, df_e
 	if (md != NULL)
 	{
 		out->coordinate = md->coordinate;
-		out->place = md->location_place;
-		out->state = md->location_state;
-		out->country = md->location_country;
+		out->place = df_interned_text(md->location_place);
+		out->state = df_interned_text(md->location_state);
+		out->country = df_interned_text(md->location_country);
 	}
 
 	return true;
@@ -1809,6 +1809,16 @@ dd_status df_cluster_explore_model(const df_explore_model* model, int32_t level,
 	for (size_t i = 0; i < n; ++i)
 	{
 		of_loc_p[i] = renumbered[merged_into[cell_of_located[i]]];
+		df_explore_cluster* cluster = df_array_at(&out->clusters, of_loc_p[i]);
+		const uint32_t day = located[i].day;
+		if (day != 0 && (cluster->first_day == 0 || day < cluster->first_day))
+		{
+			cluster->first_day = day;
+		}
+		if (day > cluster->last_day)
+		{
+			cluster->last_day = day;
+		}
 	}
 
 	df_array_free(&order);

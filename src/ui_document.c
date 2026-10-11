@@ -14,6 +14,7 @@
 #include <stdio.h>
 
 #include "app_colors.h"
+#include "app_text.h"
 #include "libdesktop/platform/clipboard.h"
 #include "libdesktop/sys/launch.h"
 #include "libdesktop/text/compare.h"
@@ -570,8 +571,8 @@ void df_document_canvas_paint(df_document_canvas_state* self, const ui_paint_eve
 					const size_t need = txt_blocks_for_line(source.len);
 					if (df_array_reserve(&runs_arr, need) == DD_OK)
 					{
-						const uint32_t cookie = ((size_t)line < text->cookies.count)
-						                            ? *(const uint32_t*)df_array_at(&text->cookies, (size_t)line)
+						const uint64_t cookie = ((size_t)line < text->cookies.count)
+						                            ? *(const uint64_t*)df_array_at(&text->cookies, (size_t)line)
 						                            : 0u;
 						(void)txt_highlight_line(text->language, cookie, source,
 						                         (txt_block_slice){(txt_block*)runs_arr.p, need}, &run_count);
@@ -1124,16 +1125,22 @@ static dd_status preview_show(df_preview* p, ui_view* view)
 		      .type = UI_TYPE_CHARS,
 		      .at = offsetof(df_archive_item, filename),
 		      .size = DF_PATH_CAP,
-		      .text = DD_STR("Name")},
+		      .label = DF_T_SORT_BY_NAME},
 		     {.use = UI_USE_COLUMN,
 		      .type = UI_TYPE_BYTES,
 		      .at = offsetof(df_archive_item, uncompressed_size),
-		      .text = DD_STR("Size"),
+		      .label = DF_T_PROP_NAME_SIZE,
 		      .width = 88},
+		     {.use = UI_USE_COLUMN,
+		      .type = UI_TYPE_CHARS,
+		      .at = offsetof(df_archive_item, compressed_text),
+		      .size = sizeof(((df_archive_item*)0)->compressed_text),
+		      .label = DF_T_TABLE_COMPRESSED,
+		      .width = 104},
 		     {.use = UI_USE_COLUMN,
 		      .type = UI_TYPE_TIME,
 		      .at = offsetof(df_archive_item, modified_seconds),
-		      .text = DD_STR("Modified"),
+		      .label = DF_T_PROP_NAME_MODIFIED,
 		      .width = 144}};
 		return ui_bind(view, DF_PREVIEW_TABLE,
 		               (ui_binding){.fields = fields,
@@ -1163,15 +1170,32 @@ bool df_preview_press(df_preview* p, ui_view* view, uint32_t id)
 	return true;
 }
 
+bool df_preview_open(const df_preview* p, const df_view_state* s, uint32_t id, uint64_t row)
+{
+	df_display_state* d = p->display;
+	return id == DF_PREVIEW_TABLE && d != NULL && p->csv.columns == 0 && d->archive_loaded &&
+	       df_display_state_open_archive_member(d, s, row);
+}
+
 void df_preview_sync(df_preview* p, ui_view* view, df_display_state* d, dd_string name, bool archive)
 {
 	const bool ready = d != NULL && (archive ? d->archive_loaded : d->has_document);
-	if (p->display == d && p->ready == ready) return;
+	if (p->display == d && p->ready == ready)
+	{
+		if (d != NULL && p->failed_member != d->c64_failed_member)
+		{
+			p->failed_member = d->c64_failed_member;
+			snprintf(p->caption, sizeof p->caption, "Cannot read %.300s - %.*s", d->c64_name, (int)name.len, name.p);
+			ui_update(view, DF_PREVIEW_TITLE);
+		}
+		return;
+	}
 	df_preview_clear(p, view);
 	if (d == NULL) return;
 	(void)df_display_state_retain(d);
 	p->display = d;
 	p->ready = ready;
+	p->failed_member = 0;
 	memcpy(p->find, d->preview_find, sizeof p->find);
 	dd_status status = d->preview_status;
 	const size_t count = archive ? d->archive_items.count : d->selected_item_data.count;
@@ -1186,8 +1210,11 @@ void df_preview_sync(df_preview* p, ui_view* view, df_display_state* d, dd_strin
 			if (status == DD_OK) status = txt_buffer_set_text(d->preview_buffer, d->document.text.text);
 			if (status == DD_OK)
 			{
-				d->preview_mode = d->document.text.language == TXT_LANG_MARKDOWN ? 4u : 1u;
-				d->preview_wrap = d->document.text.language == TXT_LANG_PLAIN;
+				const txt_language lang = d->document.text.language;
+				d->preview_mode = lang == TXT_LANG_MARKDOWN ? 4u : 1u;
+				// Data and markup are often one long line.
+				d->preview_wrap = lang == TXT_LANG_PLAIN || lang == TXT_LANG_JSON || lang == TXT_LANG_XML ||
+				                  lang == TXT_LANG_HTML;
 			}
 		}
 	}

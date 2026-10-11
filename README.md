@@ -46,6 +46,8 @@ presets in `CMakePresets.json`, build with Ninja in `build/<preset>` and, on Win
 .\dd.ps1 release                                         # Release x64: exe\diffractor64.exe
 .\dd.ps1 test                                            # both builds; includes the MCP session test
 .\dd.ps1 asan                                           # isolated Debug ASan CTest, including the unit suite
+.\dd.ps1 asan-read C:\Photos --faces                      # ASan over a real collection, unable to change it
+.\dd.ps1 asan-write                                     # ASan over the checks that write, on their own files
 .\dd.ps1 test-release -L unit                            # the full unit suite and translation validator
 .\dd.ps1 run                                             # build Release and launch it
 .\dd.ps1 help                                            # list all build and packaging commands

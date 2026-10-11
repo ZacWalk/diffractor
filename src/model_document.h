@@ -80,7 +80,7 @@ typedef struct df_document_text
 	size_t text_cap;
 	const dd_allocator* alloc;
 	df_array lines;   /* df_document_line_span */
-	df_array cookies; /* uint32_t: highlighter state at start of each line; empty if stateless */
+	df_array cookies; /* uint64_t: highlighter state at start of each line; empty if stateless */
 } df_document_text;
 
 void df_document_text_init(df_document_text* self);

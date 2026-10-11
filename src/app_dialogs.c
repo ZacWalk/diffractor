@@ -79,27 +79,38 @@ dd_string df_update_installer_name(sys_machine_arch machine)
 	return machine == SYS_ARCH_X86 ? df_cs("diffractor-setup-x86.exe") : df_cs("diffractor-setup.exe");
 }
 
-typedef struct df_update_ctx
-{
-	df_cancel cancel;
-	/* Stops the installer's download where it waits: cleared as one starts, requested by the dialog's Cancel. */
-	sys_cancel download_stop;
-	bool active;
-} df_update_ctx;
+/* The stop of the update check or download the dialog waits for, and of the diagnostics report being sent; NULL when
+   there is none. Each is in its job's own block, which only the UI thread frees, so cancelling one job and starting
+   the next never touches the wrong one. A job whose stop is no longer here is stale. */
+static sys_cancel* update_stop;
+static sys_cancel* send_info_stop;
 
-static df_update_ctx update_state;
+static void stop_web_job(sys_cancel** stop)
+{
+	if (*stop != NULL)
+	{
+		sys_cancel_request(*stop);
+		*stop = NULL;
+	}
+}
+
+void df_dialogs_stop_web(void)
+{
+	stop_web_job(&update_stop);
+	stop_web_job(&send_info_stop);
+}
 
 typedef struct df_update_check_result
 {
 	df_ui_parcel parcel;
-	uint32_t gen;
+	sys_cancel stop;
 	char version[DF_SHORT_TEXT_CAP];
 } df_update_check_result;
 
 typedef struct df_update_dl_result
 {
 	df_ui_parcel parcel;
-	uint32_t gen;
+	sys_cancel stop;
 	bool ok;
 	char path[DF_PATH_CAP];
 } df_update_dl_result;
@@ -113,9 +124,7 @@ static void on_update_cancel(void* ctx, uint32_t button)
 {
 	(void)ctx;
 	(void)button;
-	update_state.active = false;
-	(void)df_cancel_begin(&update_state.cancel);
-	sys_cancel_request(&update_state.download_stop);
+	stop_web_job(&update_stop);
 }
 
 static void update_dl_result_release(void* block)
@@ -137,8 +146,8 @@ static void install_downloaded_update(dd_view_u8 path)
 	if (st != DD_OK || module_folder.len == 0)
 	{
 		char msg_buf[DF_MESSAGE_TEXT_CAP];
-		snprintf(msg_buf, sizeof msg_buf, "%.*s: %s", (int)df_tt(DF_T_UPDATE_FAILED).len,
-		         (const char*)df_tt(DF_T_UPDATE_FAILED).p, err.text);
+		snprintf(msg_buf, sizeof msg_buf, "%.*s%s%s", (int)df_tt(DF_T_UPDATE_FAILED).len,
+		         (const char*)df_tt(DF_T_UPDATE_FAILED).p, err.text[0] != 0 ? ": " : "", err.text);
 		(void)df_dialog_message(DF_ICON_ERROR, df_cs("Diffractor"), df_cs(msg_buf), NULL, NULL);
 	}
 }
@@ -147,7 +156,7 @@ static void update_download_done_ui(df_ui_parcel* parcel)
 {
 	df_update_dl_result* res = (df_update_dl_result*)parcel;
 
-	const bool stale = !update_state.active || df_cancelled(&update_state.cancel, res->gen);
+	const bool stale = update_stop != &res->stop;
 	const bool ok = res->ok;
 	/* res keeps the path until it is released, so the install reads it where it lies rather than from a copy. */
 	const dd_string path = df_text_of(dd_view_of(res->path, sizeof res->path));
@@ -158,7 +167,7 @@ static void update_download_done_ui(df_ui_parcel* parcel)
 		return;
 	}
 
-	update_state.active = false;
+	update_stop = NULL;
 	df_dialog_status_close();
 
 	if (!ok || path.len == 0)
@@ -175,7 +184,7 @@ static void update_download_done_ui(df_ui_parcel* parcel)
 static void update_download_worker(void* block)
 {
 	df_update_dl_result* res = block;
-	if (!df_cancelled(&update_state.cancel, res->gen) && df_network_allowed())
+	if (!sys_cancel_requested(&res->stop) && df_network_allowed())
 	{
 		const sys_environment_facts facts = sys_environment_facts_now();
 		const dd_string installer = df_update_installer_name((sys_machine_arch)facts.machine);
@@ -185,7 +194,7 @@ static void update_download_worker(void* block)
 			.file_name = installer,
 			.expected_signer = df_cs("Zachariah Walker"),
 			.app = &app_info,
-			.cancel = &update_state.download_stop,
+			.cancel = &res->stop,
 		};
 
 		uint8_t arena_buf[4096];
@@ -214,13 +223,11 @@ static void on_update_offer_button(void* ctx, uint32_t button)
 			(void)df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_UPDATE_TITLE), df_tt(DF_T_UPDATE_FAILED), NULL, NULL);
 			return;
 		}
-		update_state.active = true;
 		memset(res, 0, sizeof *res);
-		res->gen = df_cancel_begin(&update_state.cancel);
-		sys_atomic_store_u32(&update_state.download_stop.requested, 0u);
+		update_stop = &res->stop;
 		if (df_async_post_owned(DF_QUEUE_WEB, update_download_worker, res, update_dl_result_release) != DD_OK)
 		{
-			update_state.active = false;
+			update_stop = NULL;
 			df_dialog_status_close();
 			(void)df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_UPDATE_TITLE), df_tt(DF_T_UPDATE_FAILED), NULL, NULL);
 		}
@@ -229,6 +236,7 @@ static void on_update_offer_button(void* ctx, uint32_t button)
 	{
 		const int64_t days = sys_utc_now() / (INT64_C(86400) * INT64_C(10000000));
 		df_setting()->min_show_update_day = (int32_t)(days + 7);
+		df_frame_save_options(false);
 		df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_LAYOUT | DF_VIEW_INVALID_APP_LAYOUT);
 	}
 	else if (button == DF_DIALOG_CUSTOM3)
@@ -240,14 +248,15 @@ static void on_update_offer_button(void* ctx, uint32_t button)
 static void update_check_done_ui(df_ui_parcel* parcel)
 {
 	const df_update_check_result res = *(df_update_check_result*)parcel;
+	const bool stale = update_stop != &((df_update_check_result*)parcel)->stop;
 	update_check_release(parcel);
 
-	if (!update_state.active || df_cancelled(&update_state.cancel, res.gen))
+	if (stale)
 	{
 		return;
 	}
 
-	update_state.active = false;
+	update_stop = NULL;
 	df_dialog_status_close();
 
 	const dd_string title = df_tt(DF_T_UPDATE_TITLE);
@@ -284,6 +293,7 @@ static void update_check_done_ui(df_ui_parcel* parcel)
 		.icon = DF_ICON_LIGHTBULB,
 		.text = help_text,
 		.buttons = {DF_DIALOG_CUSTOM1, DF_DIALOG_CUSTOM2, DF_DIALOG_CUSTOM3, DF_DIALOG_CANCEL},
+		.button_tip = {DF_T_UPDATE_HELP, DF_T_UPDATE_NOT_NOW_HELP, DF_T_UPDATE_MORE_INFO_HELP},
 		.button_text = {df_tt(DF_T_UPDATE_INSTALL_NOW), df_tt(DF_T_UPDATE_NOT_NOW), df_tt(DF_T_UPDATE_MORE_INFO),
 	                    df_tt(DF_T_BUTTON_CLOSE)},
 		.default_button = DF_DIALOG_CUSTOM1,
@@ -295,7 +305,7 @@ static void update_check_done_ui(df_ui_parcel* parcel)
 static void update_check_worker(void* block)
 {
 	df_update_check_result* res = block;
-	if (!df_cancelled(&update_state.cancel, res->gen) && df_network_allowed())
+	if (!sys_cancel_requested(&res->stop) && df_network_allowed())
 	{
 		web_host* host = NULL;
 		const web_host_config hcfg = {.name = df_cs("diffractor.com")};
@@ -310,7 +320,9 @@ static void update_check_worker(void* block)
 				.verb = WEB_GET,
 				.path = df_cs("/ver"),
 				.max_response_bytes = 65536,
+				.total_timeout_ms = DF_UPDATE_CHECK_TIMEOUT_MS,
 				.query = {.p = qparams, .len = 3},
+				.cancel = &res->stop,
 			};
 			uint8_t scratch_buf[4096];
 			dd_arena scratch;
@@ -345,7 +357,7 @@ static void update_check_worker(void* block)
 
 void df_show_update_dialog(df_view_state* s)
 {
-	if (df_package_updates() || update_state.active)
+	if (df_package_updates() || update_stop != NULL)
 	{
 		return;
 	}
@@ -363,12 +375,11 @@ void df_show_update_dialog(df_view_state* s)
 		(void)df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_UPDATE_TITLE), df_tt(DF_T_UPDATE_CHECK_FAILED), NULL, NULL);
 		return;
 	}
-	update_state.active = true;
 	memset(res, 0, sizeof *res);
-	res->gen = df_cancel_begin(&update_state.cancel);
+	update_stop = &res->stop;
 	if (df_async_post_owned(DF_QUEUE_WEB, update_check_worker, res, update_check_release) != DD_OK)
 	{
-		update_state.active = false;
+		update_stop = NULL;
 		df_dialog_status_close();
 		(void)df_dialog_message(DF_ICON_ERROR, df_tt(DF_T_UPDATE_TITLE), df_tt(DF_T_UPDATE_CHECK_FAILED), NULL, NULL);
 	}
@@ -666,7 +677,8 @@ static void kb_build_reference(void)
 	const ui_command* close = ui_app_command(df_ui_app(), DF_CMD_VIEW_CLOSE);
 	if (close != NULL)
 	{
-		kb_add_row(ui_command_keys_text(close, dd_slice_of(close_keys, sizeof close_keys)), df_tt(DF_T_COMMAND_CLOSE));
+		kb_add_row(ui_command_keys_text(close, dd_slice_of(close_keys, sizeof close_keys)),
+		           df_tt(DF_T_KEYBOARD_CLOSE_DESC));
 	}
 	kb_add_row(df_cs("Left, Right"), df_tt(DF_T_KEYBOARD_LEFT_RIGHT_DESC));
 	kb_add_row(df_cs("Up, Down"), df_tt(DF_T_KEYBOARD_UP_DOWN_DESC));
@@ -870,8 +882,17 @@ void df_show_keyboard_reference(void)
 
 /* ---- Send diagnostics & About dialog ------------------------------------------------------------------------- */
 
+enum
+{
+	/* The longest a report may take in all, as a crash report's: its logs can be large, and the link slow. */
+	DF_SEND_INFO_TIMEOUT_MS = 5 * 60 * 1000
+};
+
 typedef struct df_send_info_payload
 {
+	df_ui_parcel parcel;
+	sys_cancel stop;
+	bool sent;
 	char info[DF_MESSAGE_CAP];
 } df_send_info_payload;
 
@@ -883,14 +904,8 @@ typedef struct df_send_info_paths
 	char copy[DF_PATH_CAP];
 } df_send_info_paths;
 
-static void send_info_done_ui(dd_view_u8 payload)
+static void show_send_info_result(bool sent)
 {
-	uint8_t sent = 0;
-	if (payload.len == sizeof sent)
-	{
-		memcpy(&sent, payload.p, sizeof sent);
-	}
-	df_dialog_status_close();
 	(void)df_dialog_message(sent ? DF_ICON_SUPPORT : DF_ICON_ERROR, df_tt(DF_T_SUPPORT),
 	                        df_tt(sent ? DF_T_DIAGNOSTICS_SENT : DF_T_DIAGNOSTICS_SEND_FAILED), NULL, NULL);
 }
@@ -908,13 +923,34 @@ static void send_info_payload_release(void* block)
 	dd_free(df_alloc(), p, sizeof *p);
 }
 
+static void send_info_done_ui(df_ui_parcel* parcel)
+{
+	df_send_info_payload* p = (df_send_info_payload*)parcel;
+	const bool stale = send_info_stop != &p->stop;
+	const bool sent = p->sent;
+	send_info_payload_release(p);
+	if (!stale)
+	{
+		send_info_stop = NULL;
+		df_dialog_status_close();
+		show_send_info_result(sent);
+	}
+}
+
+static void on_send_info_cancel(void* ctx, uint32_t button)
+{
+	(void)ctx;
+	(void)button;
+	stop_web_job(&send_info_stop);
+}
+
 static void send_info_worker(void* block)
 {
 	df_send_info_payload* p = (df_send_info_payload*)block;
 
-	uint8_t sent = 0;
 	const dd_allocator* alloc = df_alloc();
-	df_send_info_paths* paths = df_network_allowed() ? dd_alloc(alloc, sizeof *paths) : NULL;
+	const bool wanted = !sys_cancel_requested(&p->stop) && df_network_allowed();
+	df_send_info_paths* paths = wanted ? dd_alloc(alloc, sizeof *paths) : NULL;
 	if (paths != NULL)
 	{
 		memset(paths, 0, sizeof *paths);
@@ -923,14 +959,14 @@ static void send_info_worker(void* block)
 
 		if (pf_app_data_folder(dd_slice_of(folder_buf, sizeof folder_buf), &data_folder) == DD_OK)
 		{
-			snprintf(paths->log, sizeof paths->log, "%.*s\\diffractor.log", (int)data_folder.len,
-			         (const char*)data_folder.p);
-			snprintf(paths->previous, sizeof paths->previous, "%.*s\\diffractor.previous.log", (int)data_folder.len,
-			         (const char*)data_folder.p);
-			snprintf(paths->zip, sizeof paths->zip, "%.*s\\crash_send_%u.zip", (int)data_folder.len,
-			         (const char*)data_folder.p, sys_process_id());
-			snprintf(paths->copy, sizeof paths->copy, "%.*s\\log_copy_%u.log", (int)data_folder.len,
-			         (const char*)data_folder.p, sys_process_id());
+			char name[64];
+			(void)df_path_combine(data_folder, df_cs("diffractor.log"), dd_slice_of(paths->log, sizeof paths->log));
+			(void)df_path_combine(data_folder, df_cs("diffractor.previous.log"),
+			                      dd_slice_of(paths->previous, sizeof paths->previous));
+			snprintf(name, sizeof name, "crash_send_%u.zip", sys_process_id());
+			(void)df_path_combine(data_folder, df_cs(name), dd_slice_of(paths->zip, sizeof paths->zip));
+			snprintf(name, sizeof name, "log_copy_%u.log", sys_process_id());
+			(void)df_path_combine(data_folder, df_cs(name), dd_slice_of(paths->copy, sizeof paths->copy));
 		}
 
 		const dd_string log_s = df_cs(paths->log);
@@ -1001,6 +1037,8 @@ static void send_info_worker(void* block)
 					.path = df_cs("/crash"),
 					.headers = {.p = &hdr, .len = 1},
 					.body = fbody.body,
+					.total_timeout_ms = DF_SEND_INFO_TIMEOUT_MS,
+					.cancel = &p->stop,
 				};
 				uint8_t sbuf[4096];
 				dd_arena scratch;
@@ -1009,7 +1047,7 @@ static void send_info_worker(void* block)
 				const web_response* resp = NULL;
 				if (web_send(host, &req, &scratch, &pack, &resp, NULL) == DD_OK && resp != NULL)
 				{
-					sent = (resp->status >= 200 && resp->status < 300) ? 1 : 0;
+					p->sent = resp->status >= 200 && resp->status < 300;
 					if (pack.allocated)
 					{
 						dd_block_free(&resp->block, df_alloc());
@@ -1035,15 +1073,19 @@ static void send_info_worker(void* block)
 		dd_free(alloc, paths, sizeof *paths);
 	}
 
-	send_info_payload_release(p);
-	(void)df_ui_post(send_info_done_ui, DF_PAYLOAD(sent)); /* plain data: undelivered only with the window gone */
+	df_ui_post_parcel(&p->parcel, send_info_done_ui);
 }
 
 void df_send_info(const df_view_state* s)
 {
+	if (send_info_stop != NULL)
+	{
+		return;
+	}
 	df_send_info_payload* const p = (df_send_info_payload*)dd_alloc(df_alloc(), sizeof *p);
 	if (p == NULL)
 	{
+		show_send_info_result(false);
 		return;
 	}
 	memset(p, 0, sizeof *p);
@@ -1068,10 +1110,18 @@ void df_send_info(const df_view_state* s)
 		df_array_free(&pairs);
 	}
 
-	(void)df_dialog_status_show(DF_ICON_SUPPORT, df_tt(DF_T_SUPPORT), false, NULL, NULL);
+	if (df_dialog_status_show(DF_ICON_SUPPORT, df_tt(DF_T_SUPPORT), true, on_send_info_cancel, NULL) != DD_OK)
+	{
+		send_info_payload_release(p);
+		show_send_info_result(false);
+		return;
+	}
+	send_info_stop = &p->stop;
 	if (df_async_post_owned(DF_QUEUE_WEB, send_info_worker, p, send_info_payload_release) != DD_OK)
 	{
+		send_info_stop = NULL;
 		df_dialog_status_close();
+		show_send_info_result(false);
 	}
 }
 
@@ -1103,6 +1153,7 @@ typedef struct df_about_view_block
 	ui_icon_state doc_arrow;
 	ui_button_state docs_link;
 	ui_button_state releases_link;
+	ui_label_state about_info;
 	ui_icon_state kb_icon;
 	ui_icon_state kb_arrow;
 	ui_button_state kb_link;
@@ -1129,7 +1180,7 @@ static const ui_def df_about_def[] = {
      .gap = DF_GAP_GROUP,
      .flags = UI_CAPTION,
      .state = offsetof(df_about_view_block, root)},
-	DF_DIALOG_CONTENT(9, DF_GAP_SECTION),
+	DF_DIALOG_CONTENT(10, DF_GAP_SECTION),
 	{.kind = UI_ROW, .children = 3, .gap = 16, .pad_y = 8},
 	{.kind = UI_CANVAS,
      .id = DF_ABOUT_ID_LOGO,
@@ -1154,6 +1205,7 @@ static const ui_def df_about_def[] = {
      .align = UI_ALIGN_END,
      .style = UI_BUTTON_LINK,
      .state = offsetof(df_about_view_block, releases_link)},
+	{.kind = UI_LABEL, .label = DF_T_ABOUT_INFO, .flags = UI_WRAP, .state = offsetof(df_about_view_block, about_info)},
 	{.kind = UI_SEPARATOR, .state = offsetof(df_about_view_block, top_sep)},
 	{.kind = UI_COLUMN, .children = 3, .gap = DF_GAP_CONTROL},
 	{.kind = UI_ROW, .children = 3, .gap = 14, .height = 40},
@@ -2470,7 +2522,7 @@ static void wallpaper_worker(dd_view_u8 payload)
 }
 
 static const ui_form_field wallpaper_form_fields[] = {
-	{.text = DD_STR("Maximize"),
+	{.label = DF_T_MAXIMIZE_IMAGE,
      .type = UI_TYPE_BOOL,
      .at = offsetof(df_wallpaper_ctx, maximize_form),
      .size = sizeof(((df_wallpaper_ctx*)0)->maximize_form)},

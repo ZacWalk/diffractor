@@ -123,6 +123,8 @@ void df_zoom_nav_tick(df_zoom_nav* nav, ui_view* view, uint32_t viewer_id, ui_vi
 void df_zoom_nav_clear(df_zoom_nav* nav, ui_viewer_state* v);
 
 void df_view_items_paint_collage(const ui_paint_event* paint, df_view_state* state);
+void df_view_items_paint_rotation(const ui_paint_event* paint, df_view_state* s, ld_rect before, ld_rect after,
+                                  draw_simple_transform turn);
 bool df_display_has_verbose_metadata_for_test(const df_view_state* state, const struct df_display_state* display);
 
 /* ---- Search notice (docs/product.md#navigation-and-search) ---------------------------------------------------- */
@@ -185,6 +187,9 @@ void df_view_items_unbind_listing(const df_view_state* s);
 /* Applies the current thumbnail size without rebuilding the listing. UI thread. */
 void df_view_items_sync_thumbnail_size(void);
 
+/* Gives the keyboard to the list of files, empty or not, or to a running Commodore 64; false where it does not show. UI thread. */
+bool df_view_items_focus_list(void);
+
 /* Called by app.c's tick to advance first-read collection polling and thumbnail retries while Items
    is active. UI thread. */
 void df_view_items_tick(df_view_state* state, double time_now);
@@ -213,6 +218,7 @@ void df_media_update_timeline(const df_view_state* s, ui_view* view, df_media_cl
                               uint32_t duration_id, uint32_t scrubber_id);
 void df_media_timeline_pointer(df_view_state* s, ui_view* view, const ui_event* event);
 uint32_t df_media_timeline_tooltip(const df_view_state* s, const struct ui_slider_state* slider, ui_reply* reply);
+uint32_t df_media_options_tooltip(const df_view_state* s, ui_reply* reply);
 uint32_t df_view_items_reply_thumbnail(df_view_state* s, uint64_t key, ui_reply* reply, bool hover);
 
 const df_keyboard_region* df_view_items_keyboard_region(df_keyboard_area area);

@@ -104,6 +104,22 @@ uint32_t df_toolbar_status_fn(void* app, ui_view* view, const ui_event* e, ui_re
 /* Syncs both bars' blocks from s and the active view's df_view_bars, then calls ui_update. UI thread. */
 void df_toolbar_sync(struct df_view_state* s);
 
+/* Syncs only what the active view says it is doing: the status bar's text and progress. UI thread. */
+void df_toolbar_sync_status(struct df_view_state* s);
+
+/* Lists what the address box completes to, once the answer has arrived. Background work lands in the title view's own
+   callback, where that view cannot be asked for its completions: the list then waits for DF_POST_TOKEN_LIST_COMPLETIONS,
+   posted to the client view. UI thread. */
+void df_toolbar_list_completions(void);
+
+/* Lists the completions that wait, if any do. The client view's answer to DF_POST_TOKEN_LIST_COMPLETIONS. UI thread. */
+void df_toolbar_list_waiting_completions(void);
+
+enum
+{
+	DF_POST_TOKEN_LIST_COMPLETIONS = 0x44464C43 /* "DFLC" */
+};
+
 /* Focuses the address box or the active filter box (items or faces). UI thread. */
 void df_toolbar_focus_search(void);
 void df_toolbar_focus_filter(void);

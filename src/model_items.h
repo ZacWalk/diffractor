@@ -147,8 +147,7 @@ typedef enum df_item_group_display
 typedef enum df_detail_column
 {
 	DF_DETAIL_COLUMN_ICON,
-	DF_DETAIL_COLUMN_DISK,
-	DF_DETAIL_COLUMN_TRACK,
+	DF_DETAIL_COLUMN_TRACK, /* and its disc: "2:7" */
 	DF_DETAIL_COLUMN_EPISODE,
 	DF_DETAIL_COLUMN_YEAR,
 	DF_DETAIL_COLUMN_TITLE,
@@ -169,7 +168,27 @@ typedef enum df_detail_column
 
 enum
 {
-	DF_DETAIL_COLUMN_COUNT = 19
+	DF_DETAIL_COLUMN_COUNT = 18
+};
+
+static inline uint32_t df_detail_column_bit(df_detail_column c)
+{
+	return UINT32_C(1) << c;
+}
+
+/* The kinds of item that each show columns of their own. */
+typedef enum df_detail_type
+{
+	DF_DETAIL_TYPE_FOLDER,
+	DF_DETAIL_TYPE_PHOTO,
+	DF_DETAIL_TYPE_VIDEO,
+	DF_DETAIL_TYPE_AUDIO,
+	DF_DETAIL_TYPE_OTHER
+} df_detail_type;
+
+enum
+{
+	DF_DETAIL_TYPE_COUNT = 5
 };
 
 /* What the user has made of one detail group's headings for the session: the column its rows are sorted by (-1: the
@@ -280,7 +299,6 @@ enum
 typedef struct df_index_file
 {
 	df_item_metadata metadata;    /* meaningful where has_metadata */
-	df_phash_rotations phash;     /* the picture's four quarter turns, meaningful where has_phash */
 	df_file_type_ref ft;          /* files.h's static descriptor; never null once scanned */
 	uint64_t size;                /* bytes */
 	int64_t file_created;         /* sys time, UTC; 0: unknown */
@@ -291,10 +309,18 @@ typedef struct df_index_file
 	uint32_t crc32c; /* 0: not computed */
 	uint32_t flags;  /* DF_INDEX_ITEM_* */
 	df_search_presence_mask search_presence;
-	dd_string name; /* interned */
+	df_interned name;
+	df_interned phash; /* where has_phash, the picture's four quarter turns: df_index_file_phash reads them */
 	bool has_metadata;
 	bool has_phash; /* a set whose first entry is DF_PHASH_DECLINED means hashed and refused */
 } df_index_file;
+
+/* The file's four hashes, all 0 where it has none. */
+df_phash_rotations df_index_file_phash(const df_index_file* file);
+
+/* Gives the file its hashes: has_phash is set. */
+void df_index_file_set_phash(df_index_file* file, df_phash_rotations hashes);
+void df_index_file_clear_phash(df_index_file* file);
 
 /* What C++'s index_file_item::created() answered: the metadata's best date where it has one, else the file's creation
    converted to local time - a wall clock, compared with df_item's media_created. 0: none. */
@@ -391,6 +417,7 @@ typedef struct df_item
 	uint32_t layout_width; /* aspect-known, orientation-adjusted dimensions bound to UI_USE_ASPECT */
 	uint32_t layout_height;
 	uint32_t gallery_color;
+	uint32_t type_icon;       /* its details row's icon */
 	uint32_t flags;           /* DF_ITEM_* */
 	uint32_t thumbnail_state; /* DF_THUMBNAIL_* */
 	uint32_t shell_retry_count;
@@ -560,12 +587,20 @@ void df_index_roots_free(df_index_roots* r);
 /* Parses collection.more_folders into result, resolving volume labels against drives_block (a SYS_DRIVES_MAGIC block
    from sys_drives_scan, or NULL when none). */
 
-/* ---- Detail columns' hidden state ---------------------------------------------------------------------------- */
+/* ---- The columns details lists show -------------------------------------------------------------------------- */
 
-/* Whether every details list hides column c, as its headings' menu hides and shows it. Icon and title cannot be
-   hidden. Reads/writes df_setting()->hidden_detail_columns. UI thread. */
-bool df_is_detail_column_hidden(df_detail_column c);
-void df_hide_detail_column(df_detail_column c, bool hidden);
+df_detail_type df_item_detail_type(const df_item* item);
+
+/* Each type of item has default columns, and df_setting()->detail_columns holds what the user changed from them. types
+   is a set of 1 << df_detail_type, and a set of columns is made of df_detail_column_bit. UI thread. */
+
+/* The columns any of types shows. Title always is one. */
+uint32_t df_shown_detail_columns(uint32_t types);
+/* Shows or hides c for each of types. Icon and title cannot be hidden. */
+void df_show_detail_column(uint32_t types, df_detail_column c, bool shown);
+void df_reset_detail_columns(uint32_t types);
+/* Takes the names an earlier version hid from every type as df_setting()->detail_columns. */
+void df_import_hidden_detail_columns(dd_string hidden);
 
 /* ---- Index file & folder search-presence helpers ------------------------------------------------------------- */
 

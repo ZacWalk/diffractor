@@ -13,6 +13,7 @@
 
 #include "app.h"
 #include "app_commands.h"
+#include "app_search.h"
 #include "libdesktop/draw/surface.h"
 #include "libdesktop/sys/atomic.h"
 #include "libdesktop/sys/console.h"
@@ -333,8 +334,9 @@ size_t df_test_temps_delete_all(void)
 	if (errors > 0)
 	{
 		char msg[512];
-		const int n = snprintf(msg, sizeof msg, "  FAIL  temporary fixture cleanup\n        %zu path(s) could not be "
-		                                       "deleted\n",
+		const int n = snprintf(msg, sizeof msg,
+		                       "  FAIL  temporary fixture cleanup\n        %zu path(s) could not be "
+		                       "deleted\n",
 		                       errors);
 		if (n > 0)
 		{
@@ -585,6 +587,7 @@ void df_test_fixture_destroy(df_test_fixture* fx)
 	(void)df_cancel_begin(&fx->state.open_cancel);
 	(void)df_async_drain(1024);
 	df_selection_transfer_discard_at_shutdown(); /* one a test left waiting for its answer */
+	df_search_auto_complete_reset(); /* the address box's suggestions, which outlive the view state */
 	df_view_state_set_test_instance(NULL);
 	df_view_state_free(&fx->state);
 	if (fx->player != NULL)
@@ -738,15 +741,7 @@ dd_status df_make_test_c64_program(dd_string text, df_array* out_bytes)
 	const uint16_t basic_start = 0x0801;
 	const uint16_t next_line = (uint16_t)(basic_start + 9 + text.len);
 	const uint8_t prefix[9] = {
-		0x01,
-		0x08,
-		(uint8_t)next_line,
-		(uint8_t)(next_line >> 8),
-		10,
-		0,
-		0x99,
-		' ',
-		'"',
+		0x01, 0x08, (uint8_t)next_line, (uint8_t)(next_line >> 8), 10, 0, 0x99, ' ', '"',
 	};
 	const uint8_t suffix[4] = {'"', 0, 0, 0};
 	df_array_clear(out_bytes);
@@ -1016,8 +1011,8 @@ df_file_scan_result df_ff_scan_and_load_thumb(df_files* ff, dd_string path, dd_s
 {
 	const df_file_type_ref ft = df_files_file_type_from_name(path);
 	return df_files_scan_file(ff, path, true, ft, xmp_sidecar,
-	                          (ld_size){DF_TEST_THUMBNAIL_MAX_DIM, DF_TEST_THUMBNAIL_MAX_DIM},
-	                          LF_SCAN_INTENT_INDEX, false);
+	                          (ld_size){DF_TEST_THUMBNAIL_MAX_DIM, DF_TEST_THUMBNAIL_MAX_DIM}, LF_SCAN_INTENT_INDEX,
+	                          false);
 }
 
 static void prepare_turn(df_files* ff, dd_string path, draw_simple_transform t, df_metadata_edits* md,
@@ -1050,8 +1045,8 @@ df_file_update_result df_ff_turn(df_files* ff, dd_string path, draw_simple_trans
 	}
 	df_image_edits pic;
 	prepare_turn(ff, path, t, md, &pic);
-	df_file_update_result res =
-		df_files_update(ff, path, path, md, &pic, NULL, false, df_string_empty(), df_string_empty(), NULL, NULL);
+	df_file_update_result res = df_files_update(ff, path, path, md, &pic, NULL, false, df_string_empty(),
+	                                            df_string_empty(), NULL, NULL);
 	df_metadata_edits_free(md);
 	dd_free(alloc, md, sizeof *md);
 	return res;
@@ -1105,38 +1100,58 @@ void df_expect_metadata(dd_test* t, const df_item_metadata* expected, const df_i
                         const char* message, const char* file, int line)
 {
 	(void)message;
-	df_expect_text_ieq(t, expected->album, actual->album, "album", file, line);
-	df_expect_text_ieq(t, expected->album_artist, actual->album_artist, "album_artist", file, line);
-	df_expect_text_ieq(t, expected->artist, actual->artist, "artist", file, line);
-	df_expect_text_ieq(t, expected->audio_codec, actual->audio_codec, "audio_codec", file, line);
-	df_expect_u32_eq(t, expected->audio_sample_rate, actual->audio_sample_rate, "audio_sample_rate", file, line);
-	df_expect_u32_eq(t, expected->audio_sample_type, actual->audio_sample_type, "audio_sample_type", file, line);
-	df_expect_u32_eq(t, expected->audio_channels, actual->audio_channels, "audio_channels", file, line);
-	df_expect_text_ieq(t, expected->bitrate, actual->bitrate, "bitrate", file, line);
-	df_expect_text_ieq(t, expected->camera_manufacturer, actual->camera_manufacturer, "camera_manufacturer", file,
-	                   line);
-	df_expect_text_ieq(t, expected->camera_model, actual->camera_model, "camera_model", file, line);
-	df_expect_text_ieq(t, expected->comment, actual->comment, "comment", file, line);
-	df_expect_text_ieq(t, expected->composer, actual->composer, "composer", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->album),
+	                   df_interned_text(df_item_details_of(actual)->album), "album", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->album_artist),
+	                   df_interned_text(df_item_details_of(actual)->album_artist), "album_artist", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->artist),
+	                   df_interned_text(df_item_details_of(actual)->artist), "artist", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->audio_codec),
+	                   df_interned_text(df_item_details_of(actual)->audio_codec), "audio_codec", file, line);
+	df_expect_u32_eq(t, df_item_details_of(expected)->audio_sample_rate, df_item_details_of(actual)->audio_sample_rate,
+	                 "audio_sample_rate", file, line);
+	df_expect_u32_eq(t, df_item_details_of(expected)->audio_sample_type, df_item_details_of(actual)->audio_sample_type,
+	                 "audio_sample_type", file, line);
+	df_expect_u32_eq(t, df_item_details_of(expected)->audio_channels, df_item_details_of(actual)->audio_channels,
+	                 "audio_channels", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->bitrate),
+	                   df_interned_text(df_item_details_of(actual)->bitrate), "bitrate", file, line);
+	df_expect_text_ieq(t, df_interned_text(expected->camera_manufacturer),
+	                   df_interned_text(actual->camera_manufacturer), "camera_manufacturer", file, line);
+	df_expect_text_ieq(t, df_interned_text(expected->camera_model), df_interned_text(actual->camera_model),
+	                   "camera_model", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->comment),
+	                   df_interned_text(df_item_details_of(actual)->comment), "comment", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->composer),
+	                   df_interned_text(df_item_details_of(actual)->composer), "composer", file, line);
 	df_expect_gps_eq(t, expected->coordinate, actual->coordinate, "coordinate", file, line);
-	df_expect_text_ieq(t, expected->copyright_creator, actual->copyright_creator, "copyright_creator", file, line);
-	df_expect_text_ieq(t, expected->copyright_credit, actual->copyright_credit, "copyright_credit", file, line);
-	df_expect_text_ieq(t, expected->copyright_notice, actual->copyright_notice, "copyright_notice", file, line);
-	df_expect_text_ieq(t, expected->copyright_source, actual->copyright_source, "copyright_source", file, line);
-	df_expect_text_ieq(t, expected->copyright_url, actual->copyright_url, "copyright_url", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->copyright_creator),
+	                   df_interned_text(df_item_details_of(actual)->copyright_creator), "copyright_creator", file,
+	                   line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->copyright_credit),
+	                   df_interned_text(df_item_details_of(actual)->copyright_credit), "copyright_credit", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->copyright_notice),
+	                   df_interned_text(df_item_details_of(actual)->copyright_notice), "copyright_notice", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->copyright_source),
+	                   df_interned_text(df_item_details_of(actual)->copyright_source), "copyright_source", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->copyright_url),
+	                   df_interned_text(df_item_details_of(actual)->copyright_url), "copyright_url", file, line);
 	df_expect_date_eq(t, df_date_pack_original(&expected->dates), df_date_pack_original(&actual->dates),
 	                  "date original", file, line);
 	df_expect_date_eq(t, df_date_pack_created(&expected->dates), df_date_pack_created(&actual->dates), "date created",
 	                  file, line);
 	df_expect_date_eq(t, df_date_pack_modified(&expected->dates), df_date_pack_modified(&actual->dates),
 	                  "date modified", file, line);
-	df_expect_text_ieq(t, expected->description, actual->description, "description", file, line);
+	df_expect_text_ieq(t, df_interned_text(expected->description), df_interned_text(actual->description), "description",
+	                   file, line);
 	df_expect_u32_eq(t, expected->width, actual->width, "width", file, line);
 	df_expect_u32_eq(t, expected->height, actual->height, "height", file, line);
-	df_expect_xy16_eq(t, expected->disk, actual->disk, "disk", file, line);
+	df_expect_xy16_eq(t, df_item_details_of(expected)->disk, df_item_details_of(actual)->disk, "disk", file, line);
 	df_expect_u32_eq(t, expected->duration, actual->duration, "duration", file, line);
-	df_expect_text_ieq(t, expected->encoder, actual->encoder, "encoder", file, line);
-	df_expect_xy16_eq(t, expected->episode, actual->episode, "episode", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->encoder),
+	                   df_interned_text(df_item_details_of(actual)->encoder), "encoder", file, line);
+	df_expect_xy16_eq(t, df_item_details_of(expected)->episode, df_item_details_of(actual)->episode, "episode", file,
+	                  line);
 	{
 		uint8_t be[64];
 		uint8_t ba[64];
@@ -1146,27 +1161,37 @@ void df_expect_metadata(dd_test* t, const df_item_metadata* expected, const df_i
 		df_expect_text_ieq(t, df_format_f_num(expected->f_number, dd_slice_of(be, sizeof be)),
 		                   df_format_f_num(actual->f_number, dd_slice_of(ba, sizeof ba)), "f_number", file, line);
 	}
-	df_expect_text_ieq(t, expected->file_name, actual->file_name, "file_name", file, line);
+	df_expect_text_ieq(t, df_interned_text(expected->file_name), df_interned_text(actual->file_name), "file_name", file,
+	                   line);
 	df_expect_f64_eq(t, (double)expected->focal_length, (double)actual->focal_length, "focal_length", file, line);
 	df_expect_u32_eq(t, expected->focal_length_35mm_equivalent, actual->focal_length_35mm_equivalent,
 	                 "focal_length_35mm_equivalent", file, line);
-	df_expect_text_ieq(t, expected->genre, actual->genre, "genre", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->genre),
+	                   df_interned_text(df_item_details_of(actual)->genre), "genre", file, line);
 	df_expect_u32_eq(t, expected->iso_speed, actual->iso_speed, "iso_speed", file, line);
-	df_expect_text_ieq(t, expected->lens, actual->lens, "lens", file, line);
-	df_expect_text_ieq(t, expected->location_place, actual->location_place, "location_city", file, line);
-	df_expect_text_ieq(t, expected->location_country, actual->location_country, "location_country", file, line);
-	df_expect_text_ieq(t, expected->location_state, actual->location_state, "location_state", file, line);
+	df_expect_text_ieq(t, df_interned_text(expected->lens), df_interned_text(actual->lens), "lens", file, line);
+	df_expect_text_ieq(t, df_interned_text(expected->location_place), df_interned_text(actual->location_place),
+	                   "location_city", file, line);
+	df_expect_text_ieq(t, df_interned_text(expected->location_country), df_interned_text(actual->location_country),
+	                   "location_country", file, line);
+	df_expect_text_ieq(t, df_interned_text(expected->location_state), df_interned_text(actual->location_state),
+	                   "location_state", file, line);
 	df_expect_orientation_eq(t, expected->orientation, actual->orientation, "orientation", file, line);
-	df_expect_text_ieq(t, expected->performer, actual->performer, "performer", file, line);
-	df_expect_text_ieq(t, expected->publisher, actual->publisher, "publisher", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->performer),
+	                   df_interned_text(df_item_details_of(actual)->performer), "performer", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->publisher),
+	                   df_interned_text(df_item_details_of(actual)->publisher), "publisher", file, line);
 	df_expect_i32_eq(t, expected->rating, actual->rating, "rating", file, line);
-	df_expect_u32_eq(t, expected->season, actual->season, "season", file, line);
-	df_expect_text_ieq(t, expected->show, actual->show, "show", file, line);
-	df_expect_text_ieq(t, expected->synopsis, actual->synopsis, "synopsis", file, line);
-	df_expect_text_ieq(t, expected->tags, actual->tags, "tags", file, line);
-	df_expect_text_ieq(t, expected->title, actual->title, "title", file, line);
-	df_expect_xy16_eq(t, expected->track, actual->track, "track", file, line);
-	df_expect_text_ieq(t, expected->video_codec, actual->video_codec, "video_codec", file, line);
+	df_expect_u32_eq(t, df_item_details_of(expected)->season, df_item_details_of(actual)->season, "season", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->show),
+	                   df_interned_text(df_item_details_of(actual)->show), "show", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->synopsis),
+	                   df_interned_text(df_item_details_of(actual)->synopsis), "synopsis", file, line);
+	df_expect_text_ieq(t, df_interned_text(expected->tags), df_interned_text(actual->tags), "tags", file, line);
+	df_expect_text_ieq(t, df_interned_text(expected->title), df_interned_text(actual->title), "title", file, line);
+	df_expect_xy16_eq(t, df_item_details_of(expected)->track, df_item_details_of(actual)->track, "track", file, line);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(expected)->video_codec),
+	                   df_interned_text(df_item_details_of(actual)->video_codec), "video_codec", file, line);
 	df_expect_u32_eq(t, expected->year, actual->year, "year", file, line);
 }
 
@@ -1175,29 +1200,29 @@ df_item_metadata df_expected_test_jpg(void)
 	df_item_metadata r = df_item_metadata_empty();
 	r.f_number = 6.3f;
 	r.focal_length = 15.0f;
-	r.camera_manufacturer = df_intern(df_cs("Canon"));
-	r.camera_model = df_intern(df_cs("Canon EOS 7D"));
+	r.camera_manufacturer = df_interned_of(df_cs("Canon"));
+	r.camera_model = df_interned_of(df_cs("Canon EOS 7D"));
 	r.coordinate = df_gps_make(50.08806, 14.42083);
-	r.copyright_notice = df_intern(df_cs("Copyright"));
+	df_test_set_detail(&r, copyright_notice, df_interned_of(df_cs("Copyright")));
 	{
 		const int64_t dt = (int64_t)txt_date_from_day((txt_day){2012, 9, 14, 19, 21, 14}).intervals;
 		df_date_pack_add(&r.dates, DF_DATE_SOURCE_EXIF_DIGITIZED, dt, DF_DATE_PACK_NO_OFFSET);
 		df_date_pack_add(&r.dates, DF_DATE_SOURCE_EXIF_ORIGINAL, dt, DF_DATE_PACK_NO_OFFSET);
 		df_date_pack_add(&r.dates, DF_DATE_SOURCE_EXIF_DATETIME, dt, DF_DATE_PACK_NO_OFFSET);
 	}
-	r.description = df_intern(df_cs("Caption"));
+	r.description = df_interned_of(df_cs("Caption"));
 	r.exposure_time = 1.0f / 100.0f;
 	r.iso_speed = 100;
-	r.lens = df_intern(df_cs("EF-S15-85mm f/3.5-5.6 IS USM"));
-	r.location_place = df_intern(df_cs("Prague"));
-	r.location_country = df_intern(df_cs("Czech Republic"));
-	r.location_state = df_intern(df_cs("Hlavn\xc3\xad Mesto Praha"));
+	r.lens = df_interned_of(df_cs("EF-S15-85mm f/3.5-5.6 IS USM"));
+	r.location_place = df_interned_of(df_cs("Prague"));
+	r.location_country = df_interned_of(df_cs("Czech Republic"));
+	r.location_state = df_interned_of(df_cs("Hlavn\xc3\xad Mesto Praha"));
 	r.rating = 4;
-	r.tags = df_intern(df_cs("key1 key2 key3"));
-	r.title = df_intern(df_cs("Title"));
+	r.tags = df_interned_of(df_cs("key1 key2 key3"));
+	r.title = df_interned_of(df_cs("Title"));
 	r.width = 1024;
 	r.height = 683;
-	r.pixel_format = df_intern(df_cs("YCbCr"));
+	df_test_set_detail(&r, pixel_format, df_interned_of(df_cs("YCbCr")));
 	return r;
 }
 
@@ -1218,8 +1243,8 @@ df_item_metadata df_extract_properties(dd_string path, uint32_t meta_flags)
 
 bool df_metadata_from_cache(df_index_state* index, dd_string path, df_item_metadata* out)
 {
-	const df_validate_folder_result node =
-		df_index_state_validate_folder(index, sys_path_folder(path), true, sys_utc_now());
+	const df_validate_folder_result node = df_index_state_validate_folder(index, sys_path_folder(path), true,
+	                                                                      sys_utc_now());
 	if (node.folder == NULL)
 	{
 		return false;
@@ -1234,6 +1259,26 @@ bool df_metadata_from_cache(df_index_state* index, dd_string path, df_item_metad
 	*out = f.metadata;
 	df_shared_release(&node.folder->shared);
 	return f.has_metadata;
+}
+
+void df_test_add_picture_person(df_overview* o, dd_string path, uint32_t person, bool confirmed)
+{
+	df_array facts;
+	df_array_init(&facts, sizeof(df_picture_person_fact));
+	for (size_t i = 0; i < o->picture_people.count; ++i)
+	{
+		const df_picture_people_entry* e = (const df_picture_people_entry*)df_array_at(&o->picture_people, i);
+		const df_picture_people people = df_overview_picture_people_at(o, i);
+		for (size_t j = 0; j < people.count; ++j)
+		{
+			const df_picture_person_fact kept = {e->key, e->path, people.p[j].person, people.p[j].confirmed};
+			*(df_picture_person_fact*)df_array_push(&facts) = kept;
+		}
+	}
+	const df_picture_person_fact added = {df_item_key(path), df_interned_of(path), person, confirmed};
+	*(df_picture_person_fact*)df_array_push(&facts) = added;
+	(void)df_overview_set_picture_people(o, &facts);
+	df_array_free(&facts);
 }
 
 df_index_file df_make_index_file_info(int64_t date)

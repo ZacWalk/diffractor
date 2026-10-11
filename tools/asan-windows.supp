@@ -1,0 +1,5 @@
+# Windows' own faults, which AddressSanitizer reports because it watches the whole process.
+
+# Asked for a file's shell properties, ntshrui.dll (seen in 10.0.26100.8117) compares 72 bytes of a 32-byte block. A
+# program that only calls IShellItem2::GetPropertyStore does it too, for files in some folders and not others.
+interceptor_via_lib:ntshrui.dll

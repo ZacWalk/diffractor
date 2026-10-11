@@ -116,7 +116,7 @@ layout once. Keep horizontal gaps and line spacing independent.
 | A SID tune | The SID player (`src/ui_sid.c`) |
 | A tracker module | The tracker (`src/ui_tracker.c`), with its bank below unless fullscreen |
 | Other audio | The visualiser (`src/ui_music.c`) |
-| An archive | A scrollable table of entry paths, sizes and modification dates |
+| An archive | A scrollable table of entry paths, sizes and modification dates, or the C64 file it holds |
 | A running C64 program | The C64's screen, as a picture, with its controls |
 | A C64 cartridge | The cartridge (`src/ui_c64.c`) |
 | Other Commodore media | A scrollable blue directory with Start below the visible rows (`src/ui_c64.c`) |
@@ -185,6 +185,11 @@ the sidebar's tone and moves at an eighth of its speed. The toolbar steps it whi
 plasma is animated, busy, hovered or still active, and animates the faded plasma only while the window is drawn on
 the GPU with animations on. `df_app_logo_paint` draws it smoothed. The logo's hover highlight fades in and out, and
 changes at once with animations off (`df_app_logo_step_background`).
+
+**The logo's information** (`src/app_info_bubble.c`) opens as a table under the logo and name when the pointer has rested on the logo for half a
+second: the version, running time, memory, GPU, indexed items and jobs. After five seconds the complete table replaces
+it, and both are read again each second. `df_frame_calc_app_info` supplies the rows, here and to the support report
+and the agent's `diagnostics`. The bubble follows the tooltip setting. A click on the logo opens Help.
 
 ## Subtitles
 

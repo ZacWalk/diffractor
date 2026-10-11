@@ -13,6 +13,8 @@
 #include "app.h"
 #include "app_commands.h"
 #include "app_icons.h"
+#include "app_info_bubble.h"
+#include "app_search.h"
 #include "app_settings.h"
 #include "app_sidebar.h"
 #include "app_text.h"
@@ -20,6 +22,7 @@
 #include "app_version.h"
 #include "libdesktop/draw/text.h"
 #include "libdesktop/platform/app.h"
+#include "libdesktop/platform/post.h"
 #include "libdesktop/platform/system.h"
 #include "libdesktop/platform/window.h"
 #include "libdesktop/sys/time.h"
@@ -27,6 +30,7 @@
 #include "libdesktop/ui/controls.h"
 #include "model.h"
 #include "model_index.h"
+#include "ui_controls.h"
 #include "ui_elements.h"
 #include "ui_view.h"
 #include "util_interfaces.h"
@@ -89,6 +93,7 @@ typedef struct df_title_view
 	df_app_logo logo;
 	ui_label_state brand_name;
 	bool brand_shown;
+	bool brand_pressed;
 	ui_button_state sidebar;
 	ui_button_state new_version;
 	ui_button_state back;
@@ -113,6 +118,7 @@ typedef struct df_title_view
 	ui_button_state close;
 	ui_button_state close_view;
 	bool address_focused;
+	bool completions_waiting; /* answered inside the title view's callback, and listed once it returns */
 	char address_original[DF_PATH_CAP];
 } df_title_view;
 
@@ -211,7 +217,7 @@ static const ui_def title_def[] = {
 	{.kind = UI_ROW, .children = 6, .gap = DF_TITLE_NAV_GAP},
 	{.kind = UI_BUTTON, .id = DF_TITLE_FAVORITE, .width = DF_TITLE_NAV_BUTTON, .height = DF_TITLE_BUTTON_HEIGHT,
 	 .state = offsetof(df_title_view, favorite),
-	 .icon = DF_ICON_STAR, .command = DF_CMD_FAVORITE, .style = UI_BUTTON_ICON, .flags = UI_NO_FOCUS},
+	 .icon = DF_ICON_STAR, .command = DF_CMD_FAVORITE, .style = UI_BUTTON_ICON, .flags = UI_NO_FOCUS | UI_TOOLTIP},
 	{.kind = UI_BUTTON, .id = DF_TITLE_PREV_FOLDER, .width = DF_TITLE_NAV_BUTTON, .height = DF_TITLE_BUTTON_HEIGHT,
 	 .state = offsetof(df_title_view, prev_folder),
 	 .icon = DF_ICON_LEFT, .command = DF_CMD_BROWSE_PREVIOUS_FOLDER, .style = UI_BUTTON_ICON, .flags = UI_NO_FOCUS},
@@ -265,7 +271,7 @@ static const ui_def status_def[] = {
 	 .state = offsetof(df_status_view, leading)},
 	{.kind = UI_BUTTON, .id = DF_STATUS_OTHER_SCREEN, .state = offsetof(df_status_view, other_screen),
 	 .icon = DF_ICON_OTHER_SCREEN, .command = DF_CMD_VIEW_OTHER_SCREEN, .style = UI_BUTTON_ICON,
-	 .flags = UI_NO_FOCUS | UI_HIDDEN},
+	 .flags = UI_NO_FOCUS | UI_HIDDEN | UI_TOOLTIP},
 	{.kind = UI_BUTTON, .id = DF_STATUS_OPTIONS, .state = offsetof(df_status_view, options),
 	 .icon = DF_ICON_SETTINGS, .command = DF_CMD_OPTIONS, .style = UI_BUTTON_ICON, .flags = UI_NO_FOCUS},
 	{.kind = UI_BUTTON, .id = DF_STATUS_TOOLS, .state = offsetof(df_status_view, tools),
@@ -297,7 +303,7 @@ static const ui_def status_def[] = {
 	 .capacity = sizeof(((df_status_view*)0)->face_filter_text), .extra = offsetof(df_status_view, face_filter_undo),
 	 .extra_capacity = sizeof(((df_status_view*)0)->face_filter_undo), .label = DF_T_FACES_FILTER,
 	 .style = UI_EDIT_SEARCH, .flags = UI_HIDDEN},
-	{.kind = UI_SLIDER, .id = DF_STATUS_FACE_SIZE, .width = DF_STATUS_FACE_SIZE_WIDTH, .min_width = 56,
+	{.kind = UI_SLIDER, .id = DF_STATUS_FACE_SIZE, .label = DF_T_TOOLTIP_THUMBNAIL_SIZE, .width = DF_STATUS_FACE_SIZE_WIDTH, .min_width = 56,
 	 .state = offsetof(df_status_view, face_size), .style = UI_SLIDER_HORIZONTAL,
 	 .flags = UI_NO_FOCUS | UI_HIDDEN, .min = DF_FACES_MIN_TILE_SIZE, .max = DF_FACES_MAX_TILE_SIZE, .step = 4.0},
 	{.kind = UI_LABEL, .id = DF_STATUS_TEXT, .grow = 1, .state = offsetof(df_status_view, status),
@@ -306,8 +312,8 @@ static const ui_def status_def[] = {
 	{.kind = UI_PROGRESS, .id = DF_STATUS_PROGRESS, .width = DF_STATUS_PROGRESS_WIDTH, .state = offsetof(df_status_view, progress),
 	 .flags = UI_HIDDEN, .max = 1.0},
 	{.kind = UI_ROW, .children = 8, .id = DF_STATUS_ITEMS, .gap = DF_STATUS_TASK_GAP, .state = offsetof(df_status_view, items)},
-	{.kind = UI_SLIDER, .id = DF_STATUS_ITEM_SIZE, .width = DF_STATUS_SIZE_WIDTH, .state = offsetof(df_status_view, item_size),
-	 .style = UI_SLIDER_HORIZONTAL, .flags = UI_NO_FOCUS, .min = 0.0, .max = DF_ITEM_SCALE_POSITION_MAX, .step = 1.0},
+	{.kind = UI_SLIDER, .id = DF_STATUS_ITEM_SIZE, .label = DF_T_TOOLTIP_THUMBNAIL_SIZE, .width = DF_STATUS_SIZE_WIDTH, .state = offsetof(df_status_view, item_size),
+	 .style = UI_SLIDER_HORIZONTAL, .flags = UI_NO_FOCUS | UI_TOOLTIP, .min = 0.0, .max = DF_ITEM_SCALE_POSITION_MAX, .step = 1.0},
 	{.kind = UI_EDIT, .id = DF_STATUS_ITEM_FILTER, .width = DF_STATUS_FILTER_WIDTH, .min_width = 80,
 	 .state = offsetof(df_status_view, item_filter), .buffer = offsetof(df_status_view, item_filter_text),
 	 .capacity = sizeof(((df_status_view*)0)->item_filter_text), .extra = offsetof(df_status_view, item_filter_undo),
@@ -795,6 +801,56 @@ void df_toolbar_layout_for_test(const df_view_bars* bars, bool processing, float
 	status_layout(width);
 }
 
+/* Writes what the active view says it is doing to the status bar's block. */
+static void status_text_sync(df_view_state* s, const df_view_ops* ops)
+{
+	const df_view_progress prog = (ops != NULL && ops->progress != NULL) ? ops->progress(s) : (df_view_progress){0};
+	const bool processing = prog.shown;
+	status_state.progress_shown = processing;
+
+	if (ops != NULL && ops->status != NULL)
+	{
+		const dd_string st = ops->status(s);
+		if (processing && prog.total > 0)
+		{
+			char combined[DF_LINE_CAP];
+			(void)snprintf(combined, sizeof combined, "%.*s%s%" PRId64 " / %" PRId64, (int)st.len, (const char*)st.p,
+			               st.len > 0 ? "  " : "", prog.done, prog.total);
+			df_text_copy(dd_slice_of((uint8_t*)status_state.status_text, sizeof status_state.status_text),
+			             dd_string_cstr(combined));
+		}
+		else
+		{
+			df_text_copy(dd_slice_of((uint8_t*)status_state.status_text, sizeof status_state.status_text), st);
+		}
+	}
+	else
+	{
+		status_state.status_text[0] = '\0';
+	}
+
+	status_state.progress.indeterminate = (prog.shown && prog.total <= 0) ? 1u : 0u;
+	status_state.progress.value = (prog.total > 0) ? (double)prog.done / (double)prog.total : 0.0;
+}
+
+void df_toolbar_sync_status(df_view_state* s)
+{
+	if (s == NULL)
+	{
+		return;
+	}
+	const bool processing = status_state.progress_shown;
+	status_text_sync(s, df_frame_view_ops(s->view_mode));
+	if (ui_view_shown(&status_state.view))
+	{
+		if (processing != status_state.progress_shown)
+		{
+			status_layout(status_state.view.bounds.width);
+		}
+		ui_update(&status_state.view, 0);
+	}
+}
+
 void df_toolbar_sync(df_view_state* s)
 {
 	if (s == NULL)
@@ -853,34 +909,8 @@ void df_toolbar_sync(df_view_state* s)
 	}
 
 	/* ---- Status bar ---- */
-	const df_view_progress prog = (ops != NULL && ops->progress != NULL) ? ops->progress(s) : (df_view_progress){0};
-	const bool processing = prog.shown;
-	status_state.progress_shown = processing;
+	status_text_sync(s, ops);
 	status_state.bars = *bars;
-
-	if (ops != NULL && ops->status != NULL)
-	{
-		const dd_string st = ops->status(s);
-		if (processing && prog.total > 0)
-		{
-			char combined[DF_LINE_CAP];
-			(void)snprintf(combined, sizeof combined, "%.*s%s%" PRId64 " / %" PRId64, (int)st.len, (const char*)st.p,
-			               st.len > 0 ? "  " : "", prog.done, prog.total);
-			df_text_copy(dd_slice_of((uint8_t*)status_state.status_text, sizeof status_state.status_text),
-			             dd_string_cstr(combined));
-		}
-		else
-		{
-			df_text_copy(dd_slice_of((uint8_t*)status_state.status_text, sizeof status_state.status_text), st);
-		}
-	}
-	else
-	{
-		status_state.status_text[0] = '\0';
-	}
-
-	status_state.progress.indeterminate = (prog.shown && prog.total <= 0) ? 1u : 0u;
-	status_state.progress.value = (prog.total > 0) ? (double)prog.done / (double)prog.total : 0.0;
 
 	(void)df_format_items_totals(&s->summary_shown, df_index_state_is_init_complete(s->item_index),
 	                             dd_slice_of((uint8_t*)status_state.totals_text, sizeof status_state.totals_text));
@@ -919,9 +949,33 @@ void df_toolbar_sync(df_view_state* s)
 
 void df_toolbar_focus_search(void)
 {
-	if (ui_view_shown(&title_state.view))
+	if (ui_view_shown(&title_state.view) && ui_focus(&title_state.view, DF_TITLE_ADDRESS))
 	{
-		ui_focus(&title_state.view, DF_TITLE_ADDRESS);
+		/* What is typed next replaces the address, rather than following it. */
+		(void)ui_command_run(title_state.view.window, UI_CMD_SELECT_ALL, 0, UI_VIA_KEY);
+	}
+}
+
+void df_toolbar_list_completions(void)
+{
+	title_state.completions_waiting = !df_edit_list_completions(&title_state.view, DF_TITLE_ADDRESS);
+	if (title_state.completions_waiting)
+	{
+		ui_view* client = ui_window_view(title_state.view.window, DF_SLOT_CLIENT);
+		if (client != NULL)
+		{
+			/* Refused, the list waits for the next answer. */
+			(void)pf_post(client, DF_POST_TOKEN_LIST_COMPLETIONS, client->generation, df_bytes_empty());
+		}
+	}
+}
+
+void df_toolbar_list_waiting_completions(void)
+{
+	if (title_state.completions_waiting)
+	{
+		title_state.completions_waiting = false;
+		(void)df_edit_list_completions(&title_state.view, DF_TITLE_ADDRESS);
 	}
 }
 
@@ -981,14 +1035,29 @@ uint32_t df_toolbar_title_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 
 	switch (e->type)
 	{
+	case UI_Q_TOOLTIP:
+		if (e->id == DF_TITLE_FAVORITE && s)
+		{
+			char path[DF_PATH_CAP], tip[DF_PATH_CAP];
+			const dd_string search = df_search_text(&s->search, dd_slice_of(path, sizeof path));
+			(void)ui_reply_text(reply, df_format1(df_tt(s->search_is_favorite ? DF_T_FAVORITE_REMOVE_FMT
+			                                                                  : DF_T_FAVORITE_ADD_FMT),
+			                                      search, dd_slice_of(tip, sizeof tip)));
+			(void)ui_reply_detail(reply, df_tt(DF_T_FAVORITE_INFO));
+			return UI_ANSWERED;
+		}
+		break;
 	case UI_EV_OPENED:
 		df_app_logo_init(&title_state.logo, true, true, 1.0);
 		df_app_logo_set_text(&title_state.logo, (dd_string){0});
-		title_state.brand_icon.wants = UI_CANVAS_HOVER;
+		title_state.brand_icon.wants = UI_CANVAS_HOVER | UI_CANVAS_POINTER;
 		(void)ui_view_timer(view, DF_TITLE_TIMER_BRAND, DF_TITLE_BRAND_INTERVAL_MS);
 		break;
 
-	case UI_EV_CLOSED: df_app_logo_free_graphics_resources(&title_state.logo); break;
+	case UI_EV_CLOSED:
+		df_info_bubble_close();
+		df_app_logo_free_graphics_resources(&title_state.logo);
+		break;
 
 	case UI_EV_RESIZED:
 		title_navigation(e->in.size.width);
@@ -1010,7 +1079,20 @@ uint32_t df_toolbar_title_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 		{
 			if (df_app_logo_hover(&title_state.logo, e->in.input.kind == UI_IN_POINTER_MOVE))
 			{
+				title_state.brand_pressed = false;
+				df_info_bubble_hover(view, DF_TITLE_BRAND_ICON, title_state.logo.hover);
 				step_brand(view);
+			}
+			return UI_DONE;
+		}
+		if (e->id == DF_TITLE_BRAND_ICON && e->in.input.button == UI_POINTER_LEFT)
+		{
+			const bool clicked = e->in.input.kind == UI_IN_POINTER_UP && title_state.brand_pressed;
+			title_state.brand_pressed = e->in.input.kind == UI_IN_POINTER_DOWN;
+			df_info_bubble_close();
+			if (clicked)
+			{
+				df_frame_invoke(DF_CMD_VIEW_HELP);
 			}
 			return UI_DONE;
 		}
@@ -1020,6 +1102,7 @@ uint32_t df_toolbar_title_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 		if (e->id == DF_TITLE_TIMER_BRAND)
 		{
 			step_brand(view);
+			df_info_bubble_tick(df_now_ms());
 			return UI_DONE;
 		}
 		break;
@@ -1041,20 +1124,47 @@ uint32_t df_toolbar_title_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 				title_state.address_focused = true;
 				df_text_copy(dd_slice_of((uint8_t*)title_state.address_original, sizeof title_state.address_original),
 				             df_toolbar_address_text());
+				if (s != NULL)
+				{
+					/* The address in the box is a place, not a question: what is offered first is where to go. */
+					df_search_auto_complete_init(s);
+					df_search_auto_complete_request(s, (dd_string){0});
+				}
 			}
 			else
 			{
 				title_state.address_focused = false;
+				df_search_auto_complete_clear();
 			}
 			return UI_DONE;
+		}
+		break;
+
+	case UI_EV_CHANGE:
+		if (e->id == DF_TITLE_ADDRESS)
+		{
+			/* A completion chosen changes the text too, and is opened or completed on by what follows. */
+			df_search_auto_complete_request(s, e->in.text);
+			return UI_DONE;
+		}
+		break;
+
+	case UI_Q_COMPLETIONS:
+		if (e->id == DF_TITLE_ADDRESS)
+		{
+			return df_search_auto_complete_answer(reply);
 		}
 		break;
 
 	case UI_EV_COMMIT:
 		if (e->id == DF_TITLE_ADDRESS)
 		{
+			char chosen[DF_PATH_CAP];
+			const dd_string text = df_search_auto_complete_chosen(e->item, e->in.text,
+			                                                      dd_slice_of(chosen, sizeof chosen));
 			title_state.address_focused = false;
-			df_view_state_open_text(s, e->in.text);
+			df_search_auto_complete_clear();
+			df_view_state_open_text(s, text);
 			df_frame_focus_view();
 			return UI_DONE;
 		}
@@ -1064,6 +1174,7 @@ uint32_t df_toolbar_title_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 		if (e->id == DF_TITLE_ADDRESS)
 		{
 			title_state.address_focused = false;
+			df_search_auto_complete_clear();
 			df_toolbar_set_address_text(dd_string_cstr(title_state.address_original));
 			df_frame_focus_view();
 			return UI_DONE;
@@ -1208,9 +1319,23 @@ uint32_t df_toolbar_status_fn(void* app, ui_view* view, const ui_event* e, ui_re
 		break;
 
 	case UI_Q_TOOLTIP:
+		if (e->id == DF_STATUS_OTHER_SCREEN && df_frame_other_screen_shown())
+		{
+			(void)ui_reply_text(reply, df_tt(DF_T_OTHER_SCREEN_SHOWN));
+			(void)ui_reply_detail(reply, df_tt(DF_T_TOOLTIP_OTHER_SCREEN));
+			return UI_ANSWERED;
+		}
+		if (e->id == DF_STATUS_ITEM_SIZE)
+		{
+			(void)ui_reply_text(reply, df_tt(DF_T_TOOLTIP_THUMBNAIL_SIZE));
+			return UI_ANSWERED;
+		}
 		if (e->id == DF_STATUS_TOTALS)
 		{
 			(void)ui_reply_text(reply, dd_string_cstr(status_state.totals_text));
+			if (s && s->search.selector_count == 1 && df_search_is_showing_folder(&s->search))
+				(void)ui_reply_detail(reply,
+				                      df_tt(s->search_is_in_collection ? DF_T_COLLECTION_IN : DF_T_COLLECTION_NOT_IN));
 			return UI_ANSWERED;
 		}
 		if (e->id == DF_STATUS_TEXT)

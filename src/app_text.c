@@ -34,6 +34,8 @@ typedef int32_t (*df_plural_rule_fn)(int64_t n);
 
 typedef struct published_text_table
 {
+	/* The table this one replaced. Readers take no lock, so a replaced table is kept for the process. */
+	const struct published_text_table* previous;
 	dd_string texts[DF_TEXT_COUNT];
 	dd_string plural_one[DF_PLURAL_COUNT];
 	dd_string plural_other[DF_PLURAL_COUNT];
@@ -1394,6 +1396,7 @@ dd_status df_text_load_lang(const dd_string lang_code, const df_po_entry_view en
 	df_hash_free(&extra_map);
 
 	/* Publish immutable table atomically for any worker thread. */
+	next->previous = (const published_text_table*)sys_atomic_load_uptr(&state.published_ptr);
 	sys_atomic_store_uptr(&state.published_ptr, (uintptr_t)next);
 	ui_messages_install(&next->messages);
 

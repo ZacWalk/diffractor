@@ -61,12 +61,14 @@ typedef enum df_queue
 	/* C++'s queue_tile_db: a thread of its own, owning map-tiles-cache.db's connection. */
 	DF_QUEUE_TILE_DB,
 	/* C++'s queue_media_preview: the media preview's decoding. */
-	DF_QUEUE_MEDIA_PREVIEW
+	DF_QUEUE_MEDIA_PREVIEW,
+	/* Sends crash reports: its own strand, so a slow upload never holds up an update check. */
+	DF_QUEUE_CRASH_REPORTS
 } df_queue;
 
 enum
 {
-	DF_QUEUE_COUNT = 30,
+	DF_QUEUE_COUNT = 31,
 	/* The bytes a task's payload holds, copied at the post: sys's SYS_TASK_PAYLOAD. */
 	DF_TASK_PAYLOAD = 48
 };
@@ -268,6 +270,12 @@ typedef struct df_async_database_hooks
    opened. hooks must outlive df_async_stop. DD_INVALID_ARGUMENT for another queue, DD_EXISTS once served, DD_CANCELLED
    when the thread is not running or is stopping. Any thread. */
 dd_status df_async_serve_database(df_queue queue, const df_async_database_hooks* hooks);
+
+struct sys_cancel;
+
+/* Requested once df_async_stop_pool begins and clear again after df_async_stop: a web request nobody waits for takes it
+   as its cancel, so closing does not wait for the server. Any thread. */
+const struct sys_cancel* df_async_web_cancel(void);
 
 /* Stops the scheduler pool and face workers while keeping the database threads alive, so what the pool's last tasks
    posted to them is still run. UI thread. */

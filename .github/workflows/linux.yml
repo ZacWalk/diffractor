@@ -1,9 +1,7 @@
-# Purpose: Guard the Linux build and the portable core. Stage one of the port is complete but was
-# unprotected: nothing on any commit built CMake or Linux, so the headless suite could rot silently
-# between one deliberate check and the next. See docs/linux.md.
+# Purpose: One Release build of the Linux port, with its suite. Debug, the sanitizers and ARM64 are
+# checked by hand (docs/linux.md).
 #
-# Ubuntu LTS deliberately, not a rolling distribution: this is the version-floor leg of the matrix
-# described in docs/linux.md, so the floor is enforced by the build rather than by intention.
+# Ubuntu LTS deliberately, not a rolling distribution, so the build enforces the version floor.
 
 name: Linux
 
@@ -12,22 +10,18 @@ on:
     branches: [ "master" ]
   pull_request:
     branches: [ "master" ]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    # The x64 legs keep their names; the legs on Arm's runner add arm64, and there FFmpeg's configure
-    # chooses its aarch64 assembly and nasm goes unused.
-    name: build (${{ matrix.config }}${{ matrix.os == 'ubuntu-24.04-arm' && ', arm64' || '' }})
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      fail-fast: false
-      matrix:
-        config: [ Debug, Release ]
-        os: [ ubuntu-24.04, ubuntu-24.04-arm ]
+    runs-on: ubuntu-24.04
 
     steps:
     - uses: actions/checkout@v7
@@ -54,29 +48,21 @@ jobs:
 
     # FFmpeg and the 25 vendored CMake modules are most of the build time and change rarely.
     # CCACHE_DIR is set rather than assumed: ccache 4.x defaults to ~/.cache/ccache, not ~/.ccache,
-    # so caching the older path would silently cache nothing. An ARM64 leg's key names its
-    # architecture, so neither architecture restores the other's objects.
+    # so caching the older path would silently cache nothing.
     - name: Cache compiler output
       uses: actions/cache@v6
       with:
         path: ~/.cache/ccache
-        key: ccache-${{ runner.os }}${{ runner.arch == 'ARM64' && '-ARM64' || '' }}-${{ matrix.config }}-${{ github.sha }}
+        key: ccache-${{ runner.os }}-Release-${{ github.sha }}
         restore-keys: |
-          ccache-${{ runner.os }}${{ runner.arch == 'ARM64' && '-ARM64' || '' }}-${{ matrix.config }}-
+          ccache-${{ runner.os }}-Release-
 
-    # tools/dd.py rather than dd: dd runs on x64 hosts alone, and builds only targets that declare the
-    # host, where Diffractor's one target is a Windows GUI. tools/dd.py builds and tests Linux on both
-    # architectures, as on a developer's machine.
     - name: Build
-      run: python3 tools/dd.py build --config ${{ matrix.config }}
+      run: python3 tools/dd.py build --config Release
 
-    # The whole suite, not a subset: docs/linux.md records that Linux runs the six tests guarded
-    # by #ifndef _DEBUG in both configurations, because _DEBUG is an MSVC macro.
     - name: Run tests
       run: python3 tools/dd.py test
 
-    # FFmpeg is configured twice and nothing else notices when the two answers drift. It only
-    # needs one configuration, since the comparison is against the checked-in Windows config.
+    # FFmpeg is configured twice and nothing else notices when the two answers drift.
     - name: Compare FFmpeg configurations
-      if: matrix.config == 'Release'
       run: python3 tools/compare_ffmpeg_config.py

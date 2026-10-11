@@ -234,8 +234,7 @@ static bool apply_scan_success_cb(void* ctx, df_index_folder* clone, df_index_fi
 	if (ac->clear_existing_hashes)
 	{
 		file->crc32c = 0;
-		file->has_phash = false;
-		memset(&file->phash, 0, sizeof file->phash);
+		df_index_file_clear_phash(file);
 	}
 
 	if (file->has_metadata)
@@ -255,7 +254,7 @@ static bool apply_scan_success_cb(void* ctx, df_index_folder* clone, df_index_fi
 		}
 	}
 
-	ac->metadata.file_name = df_intern(sys_path_file_name(ac->file_path));
+	ac->metadata.file_name = df_interned_of(sys_path_file_name(ac->file_path));
 	file->metadata = ac->metadata;
 	file->has_metadata = true;
 	file->metadata_scanned = ac->now;
@@ -559,7 +558,8 @@ void df_index_state_scan_item(df_index_state* self, const df_index_folder* folde
 				{
 					df_files ff;
 					(void)df_files_init(&ff);
-					const dd_string xmp = found_file->has_metadata ? found_file->metadata.xmp : df_string_empty();
+					const dd_string xmp = found_file->has_metadata ? df_interned_text(found_file->metadata.xmp)
+					                                               : df_string_empty();
 					df_file_scan_result sr = df_files_scan_file(&ff, file_path, load_thumbnails, ft, xmp,
 					                                            df_setting()->thumbnail_max_dimension,
 					                                            LF_SCAN_INTENT_INDEX, false);
@@ -935,7 +935,8 @@ static bool save_sid_cb(void* ctx, df_index_folder* clone, df_index_file* file)
 	{
 		return false;
 	}
-	if ((sc->song != 0 && sc->song != file->metadata.track.x) || file->metadata.duration == sc->duration)
+	if ((sc->song != 0 && sc->song != df_item_details_of(&file->metadata)->track.x) ||
+	    file->metadata.duration == sc->duration)
 	{
 		return false;
 	}
@@ -963,20 +964,37 @@ static void sid_ui_task(dd_view_u8 payload)
 	}
 	df_sid_ui_payload p;
 	memcpy(&p, payload.p, sizeof p);
-	df_item* item = find_live_item(p.item_key);
+	df_listing* listing = NULL;
+	bool in_test_set = false;
+	df_item* item = find_live_item_ex(p.item_key, &listing, &in_test_set);
 	if (item == NULL || !item_matches_path(item, p.id))
 	{
 		return;
 	}
 
-	df_index_file current_info;
-	if (df_index_state_find_item(p.self, p.id, &current_info) &&
-	    dd_string_eq(current_info.name, sys_path_file_name(p.id)) && item->folder != NULL &&
-	    df_item_update(item, item->folder, &current_info))
+	const df_index_folder* folder = df_index_items_find(&p.self->items, sys_path_folder(p.id));
+	if (folder == NULL)
 	{
-		df_index_state_invalidate_view(p.self, DF_VIEW_INVALID_GROUP_LAYOUT | DF_VIEW_INVALID_VIEW_LAYOUT |
-		                                           DF_VIEW_INVALID_VIEW_REDRAW);
+		return;
 	}
+	const df_index_file* file = df_index_folder_find_file(folder, sys_path_file_name(p.id));
+	if (file != NULL && dd_string_eq(df_interned_text(file->name), sys_path_file_name(p.id)))
+	{
+		const bool updated = rebind_live_item(item, listing, in_test_set, folder, file);
+		df_view_state* vs = df_view_state_instance();
+		if (vs != NULL)
+		{
+			update_item_set_entry(&vs->selected, p.item_key, p.id, folder, file);
+			update_item_set_entry(&vs->search_items, p.item_key, p.id, folder, file);
+			update_item_set_entry(&vs->display_items, p.item_key, p.id, folder, file);
+		}
+		if (updated)
+		{
+			df_index_state_invalidate_view(p.self, DF_VIEW_INVALID_GROUP_LAYOUT | DF_VIEW_INVALID_VIEW_LAYOUT |
+			                                           DF_VIEW_INVALID_VIEW_REDRAW);
+		}
+	}
+	df_index_folder_release(folder);
 }
 
 void df_index_state_save_sid_tune_length(df_index_state* self, uint64_t item_key, dd_string id,
@@ -1077,8 +1095,7 @@ static bool save_phash_cb(void* ctx, df_index_folder* clone, df_index_file* file
 	{
 		return false;
 	}
-	file->phash = res->rotations;
-	file->has_phash = true;
+	df_index_file_set_phash(file, res->rotations);
 	return true;
 }
 
@@ -1357,8 +1374,9 @@ static bool rederive_file_cb(void* ctx, df_index_folder* clone, df_index_file* f
 	}
 	if (file->metadata.kind != rc->existing.kind || file->metadata.from_name != rc->existing.from_name ||
 	    file->metadata.year != rc->existing.year || !df_date_pack_equal(&file->metadata.dates, &rc->existing.dates) ||
-	    !dd_string_eq(file->metadata.title, rc->existing.title) ||
-	    !dd_string_eq(file->metadata.show, rc->existing.show))
+	    !dd_string_eq(df_interned_text(file->metadata.title), df_interned_text(rc->existing.title)) ||
+	    !dd_string_eq(df_interned_text(df_item_details_of(&file->metadata)->show),
+	                  df_interned_text(df_item_details_of(&rc->existing)->show)))
 	{
 		return false;
 	}
@@ -1411,16 +1429,20 @@ bool df_index_state_rederive_name_values(df_index_state* self, const df_cancel* 
 			df_rederive_ctx rc;
 			rc.existing = file->metadata;
 			rc.updated = file->metadata;
-			df_derive_name_values(&rc.updated, df_index_path_stem(file->name), folder_name, parent_name, library);
+			df_derive_name_values(&rc.updated, df_index_path_stem(df_interned_text(file->name)), folder_name,
+			                      parent_name, library);
 
 			if (rc.updated.kind == rc.existing.kind && df_date_pack_equal(&rc.updated.dates, &rc.existing.dates) &&
-			    rc.updated.from_name == rc.existing.from_name && dd_string_eq(rc.updated.title, rc.existing.title) &&
-			    dd_string_eq(rc.updated.show, rc.existing.show) && rc.updated.year == rc.existing.year)
+			    rc.updated.from_name == rc.existing.from_name &&
+			    dd_string_eq(df_interned_text(rc.updated.title), df_interned_text(rc.existing.title)) &&
+			    dd_string_eq(df_interned_text(df_item_details_of(&rc.updated)->show),
+			                 df_interned_text(df_item_details_of(&rc.existing)->show)) &&
+			    rc.updated.year == rc.existing.year)
 			{
 				continue;
 			}
 
-			const dd_string full_path = df_index_combine_interned(pair->path, file->name);
+			const dd_string full_path = df_index_combine_interned(pair->path, df_interned_text(file->name));
 			if (df_index_items_update_file(&self->items, full_path, rederive_file_cb, &rc, true))
 			{
 				any_changed = true;
@@ -1621,7 +1643,7 @@ void df_index_state_index_folders(df_index_state* self, const df_cancel* cancel,
 				if (histograms != NULL)
 				{
 					df_index_histograms_record(histograms, self->locations, file,
-					                           df_index_combine_interned(folder_path, file->name));
+					                           df_index_combine_interned(folder_path, df_interned_text(file->name)));
 				}
 
 				if (df_file_type_is_media(file->ft))
@@ -1763,7 +1785,7 @@ void df_index_state_index_folders(df_index_state* self, const df_cancel* cancel,
 			if (histograms != NULL)
 			{
 				df_index_histograms_record(histograms, self->locations, file,
-				                           df_index_combine_interned(cached->path, file->name));
+				                           df_index_combine_interned(cached->path, df_interned_text(file->name)));
 			}
 			if (df_file_type_is_media(file->ft))
 			{
@@ -2475,8 +2497,8 @@ void df_index_state_scan_folder(df_index_state* self, dd_string folder_path, con
 	for (size_t i = 0; i < folder->file_count; ++i)
 	{
 		const df_index_file* f = &folder->files[i];
-		df_index_state_scan_item(self, folder, df_index_combine_interned(folder_path, f->name), false, false, false,
-		                         false, 0, false, f->ft, false, true, true, NULL, 0);
+		df_index_state_scan_item(self, folder, df_index_combine_interned(folder_path, df_interned_text(f->name)), false,
+		                         false, false, false, 0, false, f->ft, false, true, true, NULL, 0);
 	}
 
 	for (size_t ci = 0; ci < folder->child_count; ++ci)
@@ -3782,6 +3804,7 @@ void df_index_state_publish_item_update(df_index_state* self, uint64_t item_key,
 
 typedef struct df_publish_thumb_fail_payload
 {
+	const df_index_state* self;
 	uint64_t item_key;
 	dd_string path;
 	uint64_t generation;
@@ -3806,14 +3829,15 @@ static void publish_thumb_fail_ui_task(dd_view_u8 payload)
 	}
 	df_thumbnail_perf()->load_failures++;
 	df_item_set_thumbnail_state(item, DF_THUMBNAIL_LOAD_FAILED, true);
+	/* The tile was waiting plain; now it shows its type. */
+	df_index_state_invalidate_view(p.self, DF_VIEW_INVALID_VIEW_REDRAW);
 }
 
 void df_index_state_publish_thumbnail_failure(const df_index_state* self, uint64_t item_key, dd_string path,
                                               uint64_t generation)
 {
-	(void)self;
-	df_publish_thumb_fail_payload p = {item_key, df_intern(path), generation};
-	(void)df_ui_post(publish_thumb_fail_ui_task, DF_PAYLOAD(p)); /* plain data: the tile stays unloaded */
+	df_publish_thumb_fail_payload p = {self, item_key, df_intern(path), generation};
+	(void)df_ui_post(publish_thumb_fail_ui_task, DF_PAYLOAD(p)); /* plain data: the tile stays plain */
 }
 
 typedef struct df_publish_crc_msg
@@ -4717,7 +4741,7 @@ static bool merge_folder_cb(void* ctx, df_index_folder* clone)
 	{
 		const df_cached_db_item* new_item = (const df_cached_db_item*)df_array_at(mc->prepared_items, file_i);
 		df_index_file* old_f = &old_files[old_i];
-		const int32_t d = txt_icmp(new_item->path, old_f->name);
+		const int32_t d = txt_icmp(new_item->path, df_interned_text(old_f->name));
 
 		if (d < 0)
 		{
@@ -4749,8 +4773,7 @@ static bool merge_folder_cb(void* ctx, df_index_folder* clone)
 				}
 				if (!old_f->has_phash && new_item->has_phash)
 				{
-					old_f->has_phash = true;
-					old_f->phash = new_item->phash;
+					df_index_file_set_phash(old_f, new_item->phash);
 				}
 			}
 			else if (new_item->crc32c != 0 || new_item->has_phash)
@@ -4758,7 +4781,7 @@ static bool merge_folder_cb(void* ctx, df_index_folder* clone)
 				dd_string* sh = (dd_string*)df_array_push(mc->stale_hashes);
 				if (sh != NULL)
 				{
-					*sh = df_index_combine_interned(mc->folder_path, old_f->name);
+					*sh = df_index_combine_interned(mc->folder_path, df_interned_text(old_f->name));
 				}
 			}
 
@@ -4855,13 +4878,15 @@ void df_index_state_merge_folder(df_index_state* self, dd_string folder_path, df
 			for (size_t i = 0; i < prepared_items.count; ++i)
 			{
 				const df_cached_db_item* prep = (const df_cached_db_item*)df_array_at(&prepared_items, i);
-				files_out[i].name = prep->path;
+				files_out[i].name = df_interned_of(prep->path);
 				files_out[i].ft = df_files_file_type_from_name(prep->path);
 				files_out[i].has_metadata = prep->has_metadata;
 				files_out[i].metadata = prep->metadata;
 				files_out[i].crc32c = prep->crc32c;
-				files_out[i].has_phash = prep->has_phash;
-				files_out[i].phash = prep->phash;
+				if (prep->has_phash)
+				{
+					df_index_file_set_phash(&files_out[i], prep->phash);
+				}
 				files_out[i].metadata_scanned = prep->metadata_scanned;
 				record_file_presence(&files_out[i]);
 			}

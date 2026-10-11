@@ -308,8 +308,8 @@ static void should_replace_tokens(dd_test* t)
 	/* #17: the stars and tags given in Diffractor can name a file too. */
 	df_item_metadata tagged = df_item_metadata_empty();
 	tagged.rating = 4;
-	tagged.title = df_intern(df_cs("Trip"));
-	tagged.tags = df_intern(df_cs("\"New York\" beach"));
+	tagged.title = df_interned_of(df_cs("Trip"));
+	tagged.tags = df_interned_of(df_cs("\"New York\" beach"));
 	df_expect_text_ieq(t, df_cs("4 Trip - beach, New York"),
 	                   df_replace_tokens(df_cs("{rating} {title} - {tags}"), &tagged, df_string_empty(), 0, out),
 	                   "{rating} {title} - {tags}", __FILE__, __LINE__);
@@ -330,12 +330,12 @@ static void should_scan_jpeg(dd_test* t)
 	const dd_string load_path = test_file_in(df_cs("Test.jpg"), dd_slice_of(path_buf, sizeof path_buf));
 
 	df_item_metadata expected_exif = df_item_metadata_empty();
-	expected_exif.camera_manufacturer = df_intern(df_cs("Canon"));
-	expected_exif.camera_model = df_intern(df_cs("Canon EOS 7D"));
-	expected_exif.lens = df_intern(df_cs("EF-S15-85mm f/3.5-5.6 IS USM"));
-	expected_exif.description = df_intern(df_cs("Caption"));
+	expected_exif.camera_manufacturer = df_interned_of(df_cs("Canon"));
+	expected_exif.camera_model = df_interned_of(df_cs("Canon EOS 7D"));
+	expected_exif.lens = df_interned_of(df_cs("EF-S15-85mm f/3.5-5.6 IS USM"));
+	expected_exif.description = df_interned_of(df_cs("Caption"));
 	expected_exif.coordinate = df_gps_make(50.08806, 14.42083);
-	expected_exif.copyright_notice = df_intern(df_cs("Copyright"));
+	df_test_set_detail(&expected_exif, copyright_notice, df_interned_of(df_cs("Copyright")));
 	expected_exif.f_number = 6.3f;
 	expected_exif.exposure_time = 1.0f / 100.0f;
 	expected_exif.iso_speed = 100;
@@ -352,13 +352,13 @@ static void should_scan_jpeg(dd_test* t)
 	df_expect_metadata(t, &expected_exif, &actual_exif, "EXIF", __FILE__, __LINE__);
 
 	df_item_metadata expected_iptc = df_item_metadata_empty();
-	expected_iptc.title = df_intern(df_cs("Title"));
-	expected_iptc.description = df_intern(df_cs("Caption"));
-	expected_iptc.tags = df_intern(df_cs("key1 key2 key3"));
-	expected_iptc.location_place = df_intern(df_cs("Prague"));
-	expected_iptc.location_state = df_intern(df_cs("Hlavní Mesto Praha"));
-	expected_iptc.location_country = df_intern(df_cs("Czech Republic"));
-	expected_iptc.copyright_notice = df_intern(df_cs("Copyright"));
+	expected_iptc.title = df_interned_of(df_cs("Title"));
+	expected_iptc.description = df_interned_of(df_cs("Caption"));
+	expected_iptc.tags = df_interned_of(df_cs("key1 key2 key3"));
+	expected_iptc.location_place = df_interned_of(df_cs("Prague"));
+	expected_iptc.location_state = df_interned_of(df_cs("Hlavní Mesto Praha"));
+	expected_iptc.location_country = df_interned_of(df_cs("Czech Republic"));
+	df_test_set_detail(&expected_iptc, copyright_notice, df_interned_of(df_cs("Copyright")));
 	expected_iptc.rating = 0;
 	/* 2:55 and 2:60, which agree with the EXIF original this file also carries. */
 	df_date_pack_add(&expected_iptc.dates, DF_DATE_SOURCE_IPTC_CREATED, make_date(2012, 9, 14, 19, 21, 14),
@@ -370,14 +370,14 @@ static void should_scan_jpeg(dd_test* t)
 	const df_item_metadata actual_xmp = df_extract_properties(load_path, DF_TEST_META_XMP);
 
 	df_item_metadata expected_xmp = df_item_metadata_empty();
-	expected_xmp.title = df_intern(df_cs("Title"));
-	expected_xmp.description = df_intern(df_cs("Caption"));
-	expected_xmp.tags = df_intern(df_cs("key1 key2 key3"));
-	expected_xmp.location_place = df_intern(df_cs("Prague"));
-	expected_xmp.location_state = df_intern(df_cs("Hlavní Mesto Praha"));
-	expected_xmp.location_country = df_intern(df_cs("Czech Republic"));
-	expected_xmp.lens = df_intern(df_cs("EF-S15-85mm f/3.5-5.6 IS USM"));
-	expected_xmp.copyright_notice = df_intern(df_cs("Copyright"));
+	expected_xmp.title = df_interned_of(df_cs("Title"));
+	expected_xmp.description = df_interned_of(df_cs("Caption"));
+	expected_xmp.tags = df_interned_of(df_cs("key1 key2 key3"));
+	expected_xmp.location_place = df_interned_of(df_cs("Prague"));
+	expected_xmp.location_state = df_interned_of(df_cs("Hlavní Mesto Praha"));
+	expected_xmp.location_country = df_interned_of(df_cs("Czech Republic"));
+	expected_xmp.lens = df_interned_of(df_cs("EF-S15-85mm f/3.5-5.6 IS USM"));
+	df_test_set_detail(&expected_xmp, copyright_notice, df_interned_of(df_cs("Copyright")));
 	expected_xmp.rating = 4;
 	df_date_pack_add(&expected_xmp.dates, DF_DATE_SOURCE_XMP_EXIF_DIGITIZED, make_date(2012, 9, 14, 19, 21, 14),
 	                 DF_DATE_PACK_NO_OFFSET);
@@ -401,20 +401,27 @@ static void should_parse_xmp(dd_test* t)
 	df_item_metadata actual = df_item_metadata_empty();
 	(void)df_metadata_xmp_parse(&actual, load_path, NULL);
 
-	df_expect_text_ieq(t, df_cs("Flower"), actual.title, "title", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Blomst"), actual.tags, "tags", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Følfod ( Tussilago farfara ) Lægeurt"), actual.description, "description", __FILE__,
+	df_expect_text_ieq(t, df_cs("Flower"), df_interned_text(actual.title), "title", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Blomst"), df_interned_text(actual.tags), "tags", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Følfod ( Tussilago farfara ) Lægeurt"), df_interned_text(actual.description),
+	                   "description", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Frank Aalestrup www.fdaa.dk"),
+	                   df_interned_text(df_item_details_of(&actual)->copyright_notice), "copyright_notice", __FILE__,
 	                   __LINE__);
-	df_expect_text_ieq(t, df_cs("Frank Aalestrup www.fdaa.dk"), actual.copyright_notice, "copyright_notice", __FILE__,
+	df_expect_text_ieq(t, df_cs("\"Frank Aalestrup.\nwww.fdaa.dk\""),
+	                   df_interned_text(df_item_details_of(&actual)->copyright_creator), "copyright_creator", __FILE__,
 	                   __LINE__);
-	df_expect_text_ieq(t, df_cs("\"Frank Aalestrup.\nwww.fdaa.dk\""), actual.copyright_creator, "copyright_creator",
-	                   __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("EF100mm f/2.8L Macro IS USM"), actual.lens, "lens", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("EF100mm f/2.8L Macro IS USM"), df_interned_text(actual.lens), "lens", __FILE__,
+	                   __LINE__);
 	df_expect_gps_eq(t, df_gps_make(56.19283, 9.88415), actual.coordinate, "coordinate", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Canon"), actual.camera_manufacturer, "camera_manufacturer", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Canon EOS 50D"), actual.camera_model, "camera_model", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("IMG_0604.CR2"), actual.raw_file_name, "raw_file_name", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Denmark"), actual.location_country, "location_country", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Canon"), df_interned_text(actual.camera_manufacturer), "camera_manufacturer", __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, df_cs("Canon EOS 50D"), df_interned_text(actual.camera_model), "camera_model", __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, df_cs("IMG_0604.CR2"), df_interned_text(df_item_details_of(&actual)->raw_file_name),
+	                   "raw_file_name", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Denmark"), df_interned_text(actual.location_country), "location_country", __FILE__,
+	                   __LINE__);
 	df_expect_bool_eq(t, false, df_item_metadata_is_panorama(&actual), "an ordinary photograph declares no panorama",
 	                  __FILE__, __LINE__);
 }
@@ -449,32 +456,34 @@ static void should_clear_tags_from_an_empty_xmp_subject(dd_test* t)
 	{
 		/* What the writer produces for an item whose tags the user removed. */
 		df_item_metadata md = df_item_metadata_empty();
-		md.tags = df_intern(df_cs("Holiday Portugal"));
+		md.tags = df_interned_of(df_cs("Holiday Portugal"));
 		const dd_string p = write_xmp_sidecar(dc_ns, df_cs("<dc:subject><rdf:Bag/></dc:subject>"),
 		                                      dd_slice_of(path_buf, sizeof path_buf));
 		(void)df_metadata_xmp_parse(&md, p, NULL);
-		df_expect_bool_eq(t, true, md.tags.len == 0, "an empty subject array clears the tags it supersedes", __FILE__,
-		                  __LINE__);
+		df_expect_bool_eq(t, true, df_interned_text(md.tags).len == 0,
+		                  "an empty subject array clears the tags it supersedes", __FILE__, __LINE__);
 	}
 
 	{
 		/* No dc:subject at all says nothing about tags, so what EXIF or IPTC gave must survive. */
 		df_item_metadata md = df_item_metadata_empty();
-		md.tags = df_intern(df_cs("Holiday Portugal"));
-		const dd_string p =
-			write_xmp_sidecar(dc_ns, df_cs("<dc:title>Lisbon</dc:title>"), dd_slice_of(path_buf, sizeof path_buf));
+		md.tags = df_interned_of(df_cs("Holiday Portugal"));
+		const dd_string p = write_xmp_sidecar(dc_ns, df_cs("<dc:title>Lisbon</dc:title>"),
+		                                      dd_slice_of(path_buf, sizeof path_buf));
 		(void)df_metadata_xmp_parse(&md, p, NULL);
-		df_expect_text_ieq(t, df_cs("Holiday Portugal"), md.tags, "an absent subject array leaves them alone", __FILE__,
-		                   __LINE__);
+		df_expect_text_ieq(t, df_cs("Holiday Portugal"), df_interned_text(md.tags),
+		                   "an absent subject array leaves them alone", __FILE__, __LINE__);
 	}
 
 	{
 		df_item_metadata md = df_item_metadata_empty();
-		md.tags = df_intern(df_cs("Holiday Portugal"));
-		const dd_string p = write_xmp_sidecar(dc_ns, df_cs("<dc:subject><rdf:Bag><rdf:li>Lisbon</rdf:li></rdf:Bag></dc:subject>"),
-		                                      dd_slice_of(path_buf, sizeof path_buf));
+		md.tags = df_interned_of(df_cs("Holiday Portugal"));
+		const dd_string p =
+			write_xmp_sidecar(dc_ns, df_cs("<dc:subject><rdf:Bag><rdf:li>Lisbon</rdf:li></rdf:Bag></dc:subject>"),
+		                      dd_slice_of(path_buf, sizeof path_buf));
 		(void)df_metadata_xmp_parse(&md, p, NULL);
-		df_expect_text_ieq(t, df_cs("Lisbon"), md.tags, "and a populated one replaces them", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("Lisbon"), df_interned_text(md.tags), "and a populated one replaces them", __FILE__,
+		                   __LINE__);
 	}
 }
 
@@ -484,10 +493,10 @@ static void assert_xmp_gps_rejected(dd_test* t, const char* latitude, const char
 	uint8_t path_buf[DF_PATH_CAP];
 	char body[512];
 	const int n = snprintf(body, sizeof body,
-	                       "<exif:GPSLatitude>%s</exif:GPSLatitude><exif:GPSLongitude>%s</exif:GPSLongitude>",
-	                       latitude, longitude);
-	const dd_string p =
-		write_xmp_sidecar(exif_ns, dd_string_make((const uint8_t*)body, (size_t)n), dd_slice_of(path_buf, sizeof path_buf));
+	                       "<exif:GPSLatitude>%s</exif:GPSLatitude><exif:GPSLongitude>%s</exif:GPSLongitude>", latitude,
+	                       longitude);
+	const dd_string p = write_xmp_sidecar(exif_ns, dd_string_make((const uint8_t*)body, (size_t)n),
+	                                      dd_slice_of(path_buf, sizeof path_buf));
 
 	df_item_metadata md = df_item_metadata_empty();
 	md.coordinate = df_gps_make(35.68, 139.69);
@@ -506,11 +515,10 @@ static void should_apply_xmp_gps_as_a_pair(dd_test* t)
 
 	{
 		df_item_metadata md = df_item_metadata_empty();
-		const dd_string p =
-			write_xmp_sidecar(exif_ns,
-			                  df_cs("<exif:GPSLatitude>51,30.852N</exif:GPSLatitude>"
-			                        "<exif:GPSLongitude>0,5.910W</exif:GPSLongitude>"),
-			                  dd_slice_of(path_buf, sizeof path_buf));
+		const dd_string p = write_xmp_sidecar(exif_ns,
+		                                      df_cs("<exif:GPSLatitude>51,30.852N</exif:GPSLatitude>"
+		                                            "<exif:GPSLongitude>0,5.910W</exif:GPSLongitude>"),
+		                                      dd_slice_of(path_buf, sizeof path_buf));
 		(void)df_metadata_xmp_parse(&md, p, NULL);
 		df_expect_bool_eq(t, true, df_gps_is_valid(md.coordinate), "a complete pair is read", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, fabs(md.coordinate.latitude - 51.5142) < 0.001, "latitude", __FILE__, __LINE__);
@@ -560,20 +568,20 @@ static void should_read_xmp_disc_number(dd_test* t)
 		const dd_string p = write_xmp_sidecar(dm_ns, df_cs("<xmpDM:discNumber>2/3</xmpDM:discNumber>"),
 		                                      dd_slice_of(path_buf, sizeof path_buf));
 		(void)df_metadata_xmp_parse(&md, p, NULL);
-		df_expect_i32_eq(t, 2, (int32_t)md.disk.x, "disc number", __FILE__, __LINE__);
-		df_expect_i32_eq(t, 3, (int32_t)md.disk.y, "disc total", __FILE__, __LINE__);
+		df_expect_i32_eq(t, 2, (int32_t)df_item_details_of(&md)->disk.x, "disc number", __FILE__, __LINE__);
+		df_expect_i32_eq(t, 3, (int32_t)df_item_details_of(&md)->disk.y, "disc total", __FILE__, __LINE__);
 	}
 
 	{
 		df_item_metadata md = df_item_metadata_empty();
-		md.disk = (df_xy16){1, 4};
+		df_test_set_detail(&md, disk, (df_xy16){1, 4});
 		const dd_string p = write_xmp_sidecar(dm_ns, df_cs("<xmpDM:discNumber>2/3</xmpDM:discNumber>"),
 		                                      dd_slice_of(path_buf, sizeof path_buf));
 		(void)df_metadata_xmp_parse(&md, p, NULL);
-		df_expect_i32_eq(t, 2, (int32_t)md.disk.x, "xmp disc number replaces lower priority value", __FILE__,
-		                 __LINE__);
-		df_expect_i32_eq(t, 3, (int32_t)md.disk.y, "xmp disc total replaces lower priority value", __FILE__,
-		                 __LINE__);
+		df_expect_i32_eq(t, 2, (int32_t)df_item_details_of(&md)->disk.x,
+		                 "xmp disc number replaces lower priority value", __FILE__, __LINE__);
+		df_expect_i32_eq(t, 3, (int32_t)df_item_details_of(&md)->disk.y, "xmp disc total replaces lower priority value",
+		                 __FILE__, __LINE__);
 	}
 
 	{
@@ -581,8 +589,10 @@ static void should_read_xmp_disc_number(dd_test* t)
 		const dd_string p = write_xmp_sidecar(dm_ns, df_cs("<xmpDM:discNumber>2</xmpDM:discNumber>"),
 		                                      dd_slice_of(path_buf, sizeof path_buf));
 		(void)df_metadata_xmp_parse(&md, p, NULL);
-		df_expect_i32_eq(t, 2, (int32_t)md.disk.x, "single disc number is parsed", __FILE__, __LINE__);
-		df_expect_i32_eq(t, 0, (int32_t)md.disk.y, "single disc total remains unspecified", __FILE__, __LINE__);
+		df_expect_i32_eq(t, 2, (int32_t)df_item_details_of(&md)->disk.x, "single disc number is parsed", __FILE__,
+		                 __LINE__);
+		df_expect_i32_eq(t, 0, (int32_t)df_item_details_of(&md)->disk.y, "single disc total remains unspecified",
+		                 __FILE__, __LINE__);
 	}
 }
 
@@ -624,7 +634,8 @@ static df_panorama_projection parse_gpano_projection(dd_string gpano_body)
 static void should_read_the_declared_panorama_projection(dd_test* t)
 {
 	df_expect_i32_eq(t, (int32_t)DF_PANORAMA_EQUIRECTANGULAR,
-	                 (int32_t)parse_gpano_projection(df_cs("<GPano:ProjectionType>equirectangular</GPano:ProjectionType>")),
+	                 (int32_t)parse_gpano_projection(
+						 df_cs("<GPano:ProjectionType>equirectangular</GPano:ProjectionType>")),
 	                 "a photo sphere", __FILE__, __LINE__);
 	df_expect_i32_eq(t, (int32_t)DF_PANORAMA_CYLINDRICAL,
 	                 (int32_t)parse_gpano_projection(df_cs("<GPano:ProjectionType>cylindrical</GPano:ProjectionType>")),
@@ -640,7 +651,8 @@ static void should_read_the_declared_panorama_projection(dd_test* t)
 	                 (int32_t)parse_gpano_projection(df_cs("<GPano:UsePanoramaViewer>True</GPano:UsePanoramaViewer>")),
 	                 "declared without a projection", __FILE__, __LINE__);
 	df_expect_i32_eq(t, (int32_t)DF_PANORAMA_UNSPECIFIED,
-	                 (int32_t)parse_gpano_projection(df_cs("<GPano:FullPanoWidthPixels>8192</GPano:FullPanoWidthPixels>")),
+	                 (int32_t)parse_gpano_projection(
+						 df_cs("<GPano:FullPanoWidthPixels>8192</GPano:FullPanoWidthPixels>")),
 	                 "declared by its full extent", __FILE__, __LINE__);
 
 	df_expect_i32_eq(t, (int32_t)DF_PANORAMA_NONE, (int32_t)parse_gpano_projection(df_string_empty()),
@@ -716,7 +728,7 @@ static void should_scan_tiff_camera_metadata(dd_test* t)
 		}
 		/* Replace the writer's resolution entries with a TIFF image's dimensions. */
 		const uint8_t entry[12] = {(uint8_t)(tag == 0x011a ? 0x00 : 0x01), 0x01, 0x03, 0, 1, 0, 0, 0,
-		                           (uint8_t)(tag == 0x011a ? 64 : 32), 0, 0, 0};
+		                           (uint8_t)(tag == 0x011a ? 64 : 32),     0,    0,    0};
 		memcpy(bytes.p + at, entry, sizeof entry);
 		++dimensions;
 	}
@@ -726,16 +738,16 @@ static void should_scan_tiff_camera_metadata(dd_test* t)
 	dd_view_file vf = {final_view};
 	const dd_file_reader reader = dd_view_file_reader(&vf);
 	df_file_scan_result scanned = df_scan_photo(&reader, LF_SCAN_INTENT_INDEX, false, NULL);
-	df_expect_bool_eq(t, true, scanned.success, "TIFF metadata is scanned without decoding pixels", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, scanned.success, "TIFF metadata is scanned without decoding pixels", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_file_scan_result_exif_bytes(&scanned).len == 0,
 	                  "the image is not copied into an EXIF block", __FILE__, __LINE__);
 
 	df_item_metadata md = df_item_metadata_empty();
 	df_file_scan_result_to_props(&scanned, &md);
-	df_expect_text_ieq(t, df_cs("Canon"), md.camera_manufacturer, "TIFF camera make", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("EOS R5"), md.camera_model, "TIFF camera model", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("RF 50mm F1.8"), md.lens, "TIFF lens", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Canon"), df_interned_text(md.camera_manufacturer), "TIFF camera make", __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, df_cs("EOS R5"), df_interned_text(md.camera_model), "TIFF camera model", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("RF 50mm F1.8"), df_interned_text(md.lens), "TIFF lens", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 400, (int32_t)md.iso_speed, "TIFF ISO", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, fabsf(md.f_number - 2.8f) < 0.0001f, "TIFF aperture", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, fabsf(md.exposure_time - 1.0f / 250.0f) < 0.000001f, "TIFF exposure", __FILE__,
@@ -763,7 +775,7 @@ static void should_scan_tiff_camera_metadata(dd_test* t)
 			scanned.has_xmp_packet = true;
 			df_item_metadata md_override = df_item_metadata_empty();
 			df_file_scan_result_to_props(&scanned, &md_override);
-			df_expect_text_ieq(t, df_cs("XMP camera"), md_override.camera_model,
+			df_expect_text_ieq(t, df_cs("XMP camera"), df_interned_text(md_override.camera_model),
 			                   "XMP still overrides native TIFF fields", __FILE__, __LINE__);
 		}
 		if (serialized != NULL && xmp_pack.allocated)
@@ -787,7 +799,8 @@ static dd_string panorama_packet(const df_panorama_geometry* g, dd_slice_u8 out)
 	                       "<rdf:Description rdf:about=\"\" xmlns:GPano=\"http://ns.google.com/photos/1.0/panorama/\" "
 	                       "GPano:ProjectionType=\"equirectangular\" GPano:FullPanoWidthPixels=\"%" PRId32 "\" "
 	                       "GPano:FullPanoHeightPixels=\"%" PRId32 "\" GPano:CroppedAreaLeftPixels=\"%" PRId32 "\" "
-	                       "GPano:CroppedAreaTopPixels=\"%" PRId32 "\" GPano:CroppedAreaImageWidthPixels=\"%" PRId32 "\" "
+	                       "GPano:CroppedAreaTopPixels=\"%" PRId32 "\" GPano:CroppedAreaImageWidthPixels=\"%" PRId32
+	                       "\" "
 	                       "GPano:CroppedAreaImageHeightPixels=\"%" PRId32 "\"/></rdf:RDF></x:xmpmeta>",
 	                       g->full_width, g->full_height, g->cropped_left, g->cropped_top, g->cropped_width,
 	                       g->cropped_height);
@@ -829,18 +842,17 @@ static dd_string write_panorama_fixture(dd_test* t, bool heif, dd_string packet,
 			memset(plane, 64, (size_t)stride * 2);
 		}
 		struct heif_encoder* encoder = NULL;
-		if (!df_expect_i32_eq(
-				t, heif_error_Ok,
-				heif_context_get_encoder_for_format(context, heif_compression_uncompressed, &encoder).code,
-				"HEIF encoder available", __FILE__, __LINE__))
+		if (!df_expect_i32_eq(t, heif_error_Ok,
+		                      heif_context_get_encoder_for_format(context, heif_compression_uncompressed, &encoder)
+		                          .code,
+		                      "HEIF encoder available", __FILE__, __LINE__))
 		{
 			heif_image_release(image);
 			heif_context_free(context);
 			return path;
 		}
 		struct heif_image_handle* handle = NULL;
-		if (!df_expect_i32_eq(t, heif_error_Ok,
-		                      heif_context_encode_image(context, image, encoder, NULL, &handle).code,
+		if (!df_expect_i32_eq(t, heif_error_Ok, heif_context_encode_image(context, image, encoder, NULL, &handle).code,
 		                      "HEIF fixture encoded", __FILE__, __LINE__))
 		{
 			heif_encoder_release(encoder);
@@ -862,7 +874,10 @@ static dd_string write_panorama_fixture(dd_test* t, bool heif, dd_string packet,
 	}
 	else
 	{
-		enum { ENCODED_CAP = 16384 };
+		enum
+		{
+			ENCODED_CAP = 16384
+		};
 		uint8_t* encoded = dd_alloc(t->alloc, ENCODED_CAP);
 		if (!DD_EXPECT(t, encoded != NULL))
 		{
@@ -897,8 +912,8 @@ static dd_string write_panorama_fixture(dd_test* t, bool heif, dd_string packet,
 		                 "GPano embedded in JPEG XL", __FILE__, __LINE__);
 		JxlEncoderFrameSettings* const settings = JxlEncoderFrameSettingsCreate(encoder, NULL);
 		df_expect_bool_eq(t, true, settings != NULL, "JPEG XL frame settings created", __FILE__, __LINE__);
-		df_expect_i32_eq(t, JXL_ENC_SUCCESS, JxlEncoderSetFrameLossless(settings, JXL_TRUE),
-		                 "lossless JPEG XL fixture", __FILE__, __LINE__);
+		df_expect_i32_eq(t, JXL_ENC_SUCCESS, JxlEncoderSetFrameLossless(settings, JXL_TRUE), "lossless JPEG XL fixture",
+		                 __FILE__, __LINE__);
 		df_expect_i32_eq(t, JXL_ENC_SUCCESS,
 		                 JxlEncoderFrameSettingsSetOption(settings, JXL_ENC_FRAME_SETTING_EFFORT, 1),
 		                 "fast fixture encoding", __FILE__, __LINE__);
@@ -922,8 +937,8 @@ static dd_string write_panorama_fixture(dd_test* t, bool heif, dd_string packet,
 			}
 		}
 		df_expect_bool_eq(t, compress, has_brob, "the fixture exercises compressed boxes", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true, df_test_write_file(path, dd_view_u8_make(encoded, size)),
-		                  "JPEG XL fixture written", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, df_test_write_file(path, dd_view_u8_make(encoded, size)), "JPEG XL fixture written",
+		                  __FILE__, __LINE__);
 		JxlEncoderDestroy(encoder);
 		dd_free(t->alloc, encoded, ENCODED_CAP);
 	}
@@ -938,7 +953,7 @@ static void should_read_embedded_panorama_geometry(dd_test* t)
 		uint8_t sidecar[DF_MESSAGE_CAP];
 		uint8_t path[DF_PATH_CAP];
 		uint8_t sidecar_path[DF_PATH_CAP];
-	} *fixture = dd_alloc(t->alloc, sizeof *fixture);
+	}* fixture = dd_alloc(t->alloc, sizeof *fixture);
 	if (!DD_EXPECT(t, fixture != NULL))
 	{
 		return;
@@ -961,8 +976,8 @@ static void should_read_embedded_panorama_geometry(dd_test* t)
 			}
 
 			const dd_string emb_pkt = panorama_packet(&embedded, dd_slice_of(fixture->packet, sizeof fixture->packet));
-			const dd_string path =
-				write_panorama_fixture(t, heif, emb_pkt, compress, dd_slice_of(fixture->path, sizeof fixture->path));
+			const dd_string path = write_panorama_fixture(t, heif, emb_pkt, compress,
+			                                              dd_slice_of(fixture->path, sizeof fixture->path));
 			if (path.len == 0)
 			{
 				dd_free(t->alloc, fixture, sizeof *fixture);
@@ -972,8 +987,9 @@ static void should_read_embedded_panorama_geometry(dd_test* t)
 			df_expect_bool_eq(t, true, df_panorama_geometry_equal(&got_emb, &embedded),
 			                  "embedded HEIF/JPEG XL GPano geometry", __FILE__, __LINE__);
 
-			const dd_string sidecar_path =
-				path_replace_extension(path, df_cs(".xmp"), dd_slice_of(fixture->sidecar_path, sizeof fixture->sidecar_path));
+			const dd_string sidecar_path = path_replace_extension(path, df_cs(".xmp"),
+			                                                      dd_slice_of(fixture->sidecar_path,
+			                                                                  sizeof fixture->sidecar_path));
 			const dd_string sc_pkt = panorama_packet(&sidecar, dd_slice_of(fixture->sidecar, sizeof fixture->sidecar));
 			df_expect_bool_eq(t, true, df_test_write_file(sidecar_path, dd_string_bytes(sc_pkt)),
 			                  "sidecar fixture written", __FILE__, __LINE__);
@@ -983,20 +999,22 @@ static void should_read_embedded_panorama_geometry(dd_test* t)
 
 			df_panorama_geometry incomplete = embedded;
 			incomplete.full_height = 0;
-			const dd_string inc_pkt = panorama_packet(&incomplete, dd_slice_of(fixture->packet, sizeof fixture->packet));
-			const dd_string fallback_path =
-				write_panorama_fixture(t, heif, inc_pkt, compress, dd_slice_of(fixture->path, sizeof fixture->path));
+			const dd_string inc_pkt = panorama_packet(&incomplete,
+			                                          dd_slice_of(fixture->packet, sizeof fixture->packet));
+			const dd_string fallback_path = write_panorama_fixture(t, heif, inc_pkt, compress,
+			                                                       dd_slice_of(fixture->path, sizeof fixture->path));
 			if (fallback_path.len == 0)
 			{
 				dd_free(t->alloc, fixture, sizeof *fixture);
 				return;
 			}
 			const df_panorama_geometry got_inc = df_metadata_xmp_panorama(fallback_path);
-			df_expect_bool_eq(t, false, df_panorama_geometry_is_valid(&got_inc),
-			                  "incomplete geometry is not projected", __FILE__, __LINE__);
+			df_expect_bool_eq(t, false, df_panorama_geometry_is_valid(&got_inc), "incomplete geometry is not projected",
+			                  __FILE__, __LINE__);
 
-			const dd_string fallback_sidecar =
-				path_replace_extension(fallback_path, df_cs(".xmp"), dd_slice_of(fixture->sidecar_path, sizeof fixture->sidecar_path));
+			const dd_string fallback_sidecar = path_replace_extension(fallback_path, df_cs(".xmp"),
+			                                                          dd_slice_of(fixture->sidecar_path,
+			                                                                      sizeof fixture->sidecar_path));
 			df_expect_bool_eq(t, true, df_test_write_file(fallback_sidecar, dd_string_bytes(sc_pkt)),
 			                  "fallback sidecar written", __FILE__, __LINE__);
 			const df_panorama_geometry got_fb = df_metadata_xmp_panorama(fallback_path);
@@ -1018,11 +1036,14 @@ static void should_merge_xmp_sidecar(dd_test* t)
 	df_item_metadata actual = df_extract_properties(cr2_path, DF_TEST_META_ALL);
 	(void)df_metadata_xmp_parse(&actual, xmp_path, NULL);
 
-	df_expect_text_ieq(t, df_cs("Canon"), actual.camera_manufacturer, "camera_manufacturer", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("United Kingdom"), actual.location_country, "location_country", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("© Mark Ridgwell"), actual.copyright_notice, "copyright_notice", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("\"Mark Ridgwell\""), actual.copyright_creator, "copyright_creator", __FILE__,
+	df_expect_text_ieq(t, df_cs("Canon"), df_interned_text(actual.camera_manufacturer), "camera_manufacturer", __FILE__,
 	                   __LINE__);
+	df_expect_text_ieq(t, df_cs("United Kingdom"), df_interned_text(actual.location_country), "location_country",
+	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("© Mark Ridgwell"), df_interned_text(df_item_details_of(&actual)->copyright_notice),
+	                   "copyright_notice", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("\"Mark Ridgwell\""), df_interned_text(df_item_details_of(&actual)->copyright_creator),
+	                   "copyright_creator", __FILE__, __LINE__);
 }
 
 static void should_scan_mp3(dd_test* t)
@@ -1041,20 +1062,20 @@ static void should_scan_mp3(dd_test* t)
 		df_file_scan_result_to_props(&actual, &actual_props);
 
 		df_item_metadata expected = df_item_metadata_empty();
-		expected.artist = df_intern(df_cs("Counting Crows"));
-		expected.album_artist = df_intern(df_cs("Counting Crows"));
-		expected.title = df_intern(df_cs("Colorblind"));
-		expected.album = df_intern(df_cs("This Desert Life"));
-		expected.comment = df_intern(df_cs("Comments"));
-		expected.composer = df_intern(df_cs("Adam Duritz/Charlie Gillingham"));
-		expected.publisher = df_intern(df_cs("Interscope"));
+		df_test_set_detail(&expected, artist, df_interned_of(df_cs("Counting Crows")));
+		df_test_set_detail(&expected, album_artist, df_interned_of(df_cs("Counting Crows")));
+		expected.title = df_interned_of(df_cs("Colorblind"));
+		df_test_set_detail(&expected, album, df_interned_of(df_cs("This Desert Life")));
+		df_test_set_detail(&expected, comment, df_interned_of(df_cs("Comments")));
+		df_test_set_detail(&expected, composer, df_interned_of(df_cs("Adam Duritz/Charlie Gillingham")));
+		df_test_set_detail(&expected, publisher, df_interned_of(df_cs("Interscope")));
 		expected.rating = 5;
-		expected.genre = df_intern(df_cs("Rock"));
+		df_test_set_detail(&expected, genre, df_interned_of(df_cs("Rock")));
 		expected.duration = 10;
-		expected.audio_sample_rate = 22050;
-		expected.audio_channels = 2;
-		expected.audio_codec = df_intern(df_cs("mp3"));
-		expected.track.x = 7;
+		df_test_set_detail(&expected, audio_sample_rate, 22050);
+		df_test_set_detail(&expected, audio_channels, 2);
+		df_test_set_detail(&expected, audio_codec, df_interned_of(df_cs("mp3")));
+		df_test_set_detail(&expected, track.x, 7);
 		expected.year = 1999;
 		/* Its tag gives only the year, which dates the track rather than leaving it to the day it was copied. */
 		df_date_pack_add(&expected.dates, DF_DATE_SOURCE_CONTAINER_CREATED, make_date(1999, 1, 1, 0, 0, 0),
@@ -1066,25 +1087,25 @@ static void should_scan_mp3(dd_test* t)
 
 	{
 		uint8_t path_buf[DF_PATH_CAP];
-		const dd_string load_path2 =
-			test_file_in(df_cs("Games Without Frontiers.mp3"), dd_slice_of(path_buf, sizeof path_buf));
+		const dd_string load_path2 = test_file_in(df_cs("Games Without Frontiers.mp3"),
+		                                          dd_slice_of(path_buf, sizeof path_buf));
 		df_file_scan_result actual2 = df_ff_scan_file(&ff, load_path2, df_string_empty());
 		df_item_metadata actual2_props = df_item_metadata_empty();
 		df_file_scan_result_to_props(&actual2, &actual2_props);
 
 		df_item_metadata expected2 = df_item_metadata_empty();
-		expected2.artist = df_intern(df_cs("Peter Gabriel"));
-		expected2.album = df_intern(df_cs("Hit"));
-		expected2.title = df_intern(df_cs("Games Without Frontiers"));
+		df_test_set_detail(&expected2, artist, df_interned_of(df_cs("Peter Gabriel")));
+		df_test_set_detail(&expected2, album, df_interned_of(df_cs("Hit")));
+		expected2.title = df_interned_of(df_cs("Games Without Frontiers"));
 		expected2.year = 2003;
-		expected2.genre = df_intern(df_cs("Rock"));
+		df_test_set_detail(&expected2, genre, df_interned_of(df_cs("Rock")));
 		expected2.duration = 10;
-		expected2.audio_sample_rate = 44100;
-		expected2.audio_channels = 2;
-		expected2.track.x = 5;
-		expected2.disk.x = 1;
-		expected2.encoder = df_intern(df_cs("Lavf51.12.1"));
-		expected2.audio_codec = df_intern(df_cs("mp3"));
+		df_test_set_detail(&expected2, audio_sample_rate, 44100);
+		df_test_set_detail(&expected2, audio_channels, 2);
+		df_test_set_detail(&expected2, track.x, 5);
+		df_test_set_detail(&expected2, disk.x, 1);
+		df_test_set_detail(&expected2, encoder, df_interned_of(df_cs("Lavf51.12.1")));
+		df_test_set_detail(&expected2, audio_codec, df_interned_of(df_cs("mp3")));
 		df_date_pack_add(&expected2.dates, DF_DATE_SOURCE_CONTAINER_CREATED, make_date(2003, 1, 1, 0, 0, 0),
 		                 DF_DATE_PACK_NO_OFFSET);
 
@@ -1094,27 +1115,27 @@ static void should_scan_mp3(dd_test* t)
 
 	{
 		uint8_t path_buf[DF_PATH_CAP];
-		const dd_string load_path3 =
-			test_file_in(df_cs("Is It Any Wonder.mp3"), dd_slice_of(path_buf, sizeof path_buf));
+		const dd_string load_path3 = test_file_in(df_cs("Is It Any Wonder.mp3"),
+		                                          dd_slice_of(path_buf, sizeof path_buf));
 		df_file_scan_result actual3 = df_ff_scan_file(&ff, load_path3, df_string_empty());
 		df_item_metadata actual3_props = df_item_metadata_empty();
 		df_file_scan_result_to_props(&actual3, &actual3_props);
 
 		df_item_metadata expected3 = df_item_metadata_empty();
-		expected3.artist = df_intern(df_cs("Keane"));
-		expected3.album = df_intern(df_cs("Under The Iron Sea"));
-		expected3.title = df_intern(df_cs("Is It Any Wonder?"));
+		df_test_set_detail(&expected3, artist, df_interned_of(df_cs("Keane")));
+		df_test_set_detail(&expected3, album, df_interned_of(df_cs("Under The Iron Sea")));
+		expected3.title = df_interned_of(df_cs("Is It Any Wonder?"));
 		expected3.year = 2006;
-		expected3.genre = df_intern(df_cs("Rock"));
+		df_test_set_detail(&expected3, genre, df_interned_of(df_cs("Rock")));
 		expected3.duration = 10;
-		expected3.audio_sample_rate = 44100;
-		expected3.audio_channels = 2;
-		expected3.track.x = 2;
-		expected3.audio_codec = df_intern(df_cs("mp3"));
+		df_test_set_detail(&expected3, audio_sample_rate, 44100);
+		df_test_set_detail(&expected3, audio_channels, 2);
+		df_test_set_detail(&expected3, track.x, 2);
+		df_test_set_detail(&expected3, audio_codec, df_interned_of(df_cs("mp3")));
 		/* TDRC "2006-06-20" names a calendar day, not an instant, so it is the day wherever it is shown. */
 		df_date_pack_add(&expected3.dates, DF_DATE_SOURCE_CONTAINER_CREATED, make_date(2006, 6, 20, 0, 0, 0),
 		                 DF_DATE_PACK_NO_OFFSET);
-		expected3.publisher = df_intern(df_cs("Interscope"));
+		df_test_set_detail(&expected3, publisher, df_interned_of(df_cs("Interscope")));
 
 		df_expect_metadata(t, &expected3, &actual3_props, "Is It Any Wonder.mp3", __FILE__, __LINE__);
 		df_file_scan_result_free(&actual3);
@@ -1139,12 +1160,12 @@ static void should_scan_mp4(dd_test* t)
 		df_file_scan_result_to_props(&actual, &actual_props);
 
 		df_item_metadata expected = df_item_metadata_empty();
-		expected.title = df_intern(df_cs("Title xxx"));
-		expected.comment = df_intern(df_cs("Comments xxx"));
-		expected.tags = df_intern(df_cs("gadget test"));
-		expected.audio_codec = df_intern(df_cs("aac"));
-		expected.audio_sample_rate = 48000;
-		expected.audio_channels = 1;
+		expected.title = df_interned_of(df_cs("Title xxx"));
+		df_test_set_detail(&expected, comment, df_interned_of(df_cs("Comments xxx")));
+		expected.tags = df_interned_of(df_cs("gadget test"));
+		df_test_set_detail(&expected, audio_codec, df_interned_of(df_cs("aac")));
+		df_test_set_detail(&expected, audio_sample_rate, 48000);
+		df_test_set_detail(&expected, audio_channels, 1);
 		expected.duration = 6;
 		expected.width = 560;
 		expected.height = 320;
@@ -1152,9 +1173,9 @@ static void should_scan_mp4(dd_test* t)
 		df_date_pack_add_utc(&expected.dates, DF_DATE_SOURCE_CONTAINER_CREATED, make_date(2010, 3, 20, 21, 29, 11));
 		df_date_pack_add_utc(&expected.dates, DF_DATE_SOURCE_XMP_MODIFY, make_date(2010, 3, 20, 21, 29, 12));
 		expected.year = 2010;
-		expected.video_codec = df_intern(df_cs("h264"));
-		expected.encoder = df_intern(df_cs("HandBrake 0.9.4 2009112300"));
-		expected.pixel_format = df_intern(df_cs("yuv420"));
+		df_test_set_detail(&expected, video_codec, df_interned_of(df_cs("h264")));
+		df_test_set_detail(&expected, encoder, df_interned_of(df_cs("HandBrake 0.9.4 2009112300")));
+		df_test_set_detail(&expected, pixel_format, df_interned_of(df_cs("yuv420")));
 
 		df_expect_metadata(t, &expected, &actual_props, "gizmo.mp4", __FILE__, __LINE__);
 		df_file_scan_result_free(&actual);
@@ -1162,31 +1183,33 @@ static void should_scan_mp4(dd_test* t)
 
 	{
 		uint8_t path_buf[DF_PATH_CAP];
-		const dd_string load_path2 = test_file_in(df_cs("This Year's Love.m4a"), dd_slice_of(path_buf, sizeof path_buf));
+		const dd_string load_path2 = test_file_in(df_cs("This Year's Love.m4a"),
+		                                          dd_slice_of(path_buf, sizeof path_buf));
 		df_file_scan_result actual2 = df_ff_scan_file(&ff, load_path2, df_string_empty());
 		df_item_metadata actual2_props = df_item_metadata_empty();
 		df_file_scan_result_to_props(&actual2, &actual2_props);
 
 		df_item_metadata expected2 = df_item_metadata_empty();
-		expected2.title = df_intern(df_cs("This Year's Love"));
-		expected2.artist = df_intern(df_cs("David Gray"));
-		expected2.album_artist = df_intern(df_cs("David Gray"));
-		expected2.composer = df_intern(df_cs("David Gray"));
-		expected2.album = df_intern(df_cs("David Gray: Greatest Hits"));
-		expected2.copyright_notice =
-			df_intern(df_cs("\u2117 2007 Iht Records Ltd under exclusive licence to Warner Music UK Ltd"));
+		expected2.title = df_interned_of(df_cs("This Year's Love"));
+		df_test_set_detail(&expected2, artist, df_interned_of(df_cs("David Gray")));
+		df_test_set_detail(&expected2, album_artist, df_interned_of(df_cs("David Gray")));
+		df_test_set_detail(&expected2, composer, df_interned_of(df_cs("David Gray")));
+		df_test_set_detail(&expected2, album, df_interned_of(df_cs("David Gray: Greatest Hits")));
+		df_test_set_detail(&expected2, copyright_notice,
+		                   df_interned_of(
+							   df_cs("\u2117 2007 Iht Records Ltd under exclusive licence to Warner Music UK Ltd")));
 		df_date_pack_add_utc(&expected2.dates, DF_DATE_SOURCE_CONTAINER_CREATED, make_date(2007, 11, 9, 8, 0, 0));
-		expected2.genre = df_intern(df_cs("Pop"));
+		df_test_set_detail(&expected2, genre, df_interned_of(df_cs("Pop")));
 		expected2.duration = 10;
-		expected2.audio_codec = df_intern(df_cs("aac"));
-		expected2.audio_sample_rate = 44100;
-		expected2.audio_channels = 2;
-		expected2.track = (df_xy16){7, 0};
+		df_test_set_detail(&expected2, audio_codec, df_interned_of(df_cs("aac")));
+		df_test_set_detail(&expected2, audio_sample_rate, 44100);
+		df_test_set_detail(&expected2, audio_channels, 2);
+		df_test_set_detail(&expected2, track, (df_xy16){7, 0});
 		expected2.width = 0;
 		expected2.height = 0;
-		expected2.disk = (df_xy16){0, 0};
+		df_test_set_detail(&expected2, disk, (df_xy16){0, 0});
 		expected2.year = 2007;
-		expected2.encoder = df_intern(df_cs("Lavf54.63.100"));
+		df_test_set_detail(&expected2, encoder, df_interned_of(df_cs("Lavf54.63.100")));
 
 		df_expect_metadata(t, &expected2, &actual2_props, "This Year's Love.m4a", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, df_encoded_image_is_empty(actual2.thumbnail_image), "m4a scan thumbnail", __FILE__,
@@ -1213,11 +1236,13 @@ static void should_preserve_high_audio_sample_rates(dd_test* t)
 	df_file_scan_result_to_props(&scanned, &props);
 
 	uint8_t rate_buf[64];
-	df_expect_u32_eq(t, 192000u, props.audio_sample_rate, "192 kHz stays exact in indexed metadata", __FILE__,
-	                 __LINE__);
-	df_expect_i32_eq(t, 6, (int32_t)props.audio_channels, "channel count still converts beside it", __FILE__, __LINE__);
+	df_expect_u32_eq(t, 192000u, df_item_details_of(&props)->audio_sample_rate,
+	                 "192 kHz stays exact in indexed metadata", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 6, (int32_t)df_item_details_of(&props)->audio_channels,
+	                 "channel count still converts beside it", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("192kHz"),
-	                   df_format_audio_sample_rate(props.audio_sample_rate, dd_slice_of(rate_buf, sizeof rate_buf)),
+	                   df_format_audio_sample_rate(df_item_details_of(&props)->audio_sample_rate,
+	                                               dd_slice_of(rate_buf, sizeof rate_buf)),
 	                   "high rate formats exactly", __FILE__, __LINE__);
 
 	df_file_scan_result_free(&scanned);
@@ -1244,8 +1269,8 @@ static const char FACE_REGIONS_PACKET[] =
 	"<Iptc4xmpExt:PersonInImage><rdf:Bag><rdf:li>Ann</rdf:li><rdf:li>Bob</rdf:li></rdf:Bag></Iptc4xmpExt:PersonInImage>"
 	"</rdf:Description></rdf:RDF></x:xmpmeta>";
 
-static dd_status apply_face_edits_to_packet(dd_test* t, const df_array* packet_in, const df_face_name_edit* items, size_t count,
-                                            ld_size stored, dd_orientation turned, df_array* packet_out)
+static dd_status apply_face_edits_to_packet(dd_test* t, const df_array* packet_in, const df_face_name_edit* items,
+                                            size_t count, ld_size stored, dd_orientation turned, df_array* packet_out)
 {
 	df_metadata_edits* edits = dd_alloc(t->alloc, sizeof *edits);
 	if (!DD_EXPECT(t, edits != NULL))
@@ -1321,8 +1346,8 @@ static bool has_person_name(const lf_properties_result* p, dd_string name)
 	return false;
 }
 
-static void set_face_edit(df_face_name_edit* e, df_face_name_edit_kind what, bool has_area, df_rectd area, const char* name,
-                                        const char* to)
+static void set_face_edit(df_face_name_edit* e, df_face_name_edit_kind what, bool has_area, df_rectd area,
+                          const char* name, const char* to)
 {
 	memset(e, 0, sizeof *e);
 	e->what = what;
@@ -1380,8 +1405,8 @@ static void should_write_face_names_into_their_regions(dd_test* t)
 	if (df_expect_bool_eq(t, true, p != NULL, "read edited packet", __FILE__, __LINE__))
 	{
 		const lf_face_region_list faces = lf_block_face_regions(&p->block, p->values.faces);
-		df_expect_i32_eq(t, 3, (int32_t)faces.len, "the unnamed face is named where it is, and Carl gets one",
-		                 __FILE__, __LINE__);
+		df_expect_i32_eq(t, 3, (int32_t)faces.len, "the unnamed face is named where it is, and Carl gets one", __FILE__,
+		                 __LINE__);
 		const lf_face_region* jane = find_face_named(p, df_cs("Jane"));
 		df_expect_bool_eq(t, true, jane != NULL && jane->has_area, "Jane's region", __FILE__, __LINE__);
 		if (jane != NULL)
@@ -1398,8 +1423,7 @@ static void should_write_face_names_into_their_regions(dd_test* t)
 			               __LINE__);
 		}
 		df_expect_i32_eq(t, 4000, p->values.faces_width, "on the stored picture", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true,
-		                  test_str_find(dd_string_make(pkt_out.p, pkt_out.count), df_cs("Rex")) != SIZE_MAX,
+		df_expect_bool_eq(t, true, test_str_find(dd_string_make(pkt_out.p, pkt_out.count), df_cs("Rex")) != SIZE_MAX,
 		                  "the pet's region stays", __FILE__, __LINE__);
 	}
 	free_packet_props(p, &pack);
@@ -1413,8 +1437,7 @@ static void should_write_face_names_into_their_regions(dd_test* t)
 		df_expect_bool_eq(t, true,
 		                  find_face_named(p, df_cs("Anne")) != NULL && find_face_named(p, df_cs("Ann")) == NULL,
 		                  "a renamed region", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true,
-		                  has_person_name(p, df_cs("Anne")) && !has_person_name(p, df_cs("Ann")),
+		df_expect_bool_eq(t, true, has_person_name(p, df_cs("Anne")) && !has_person_name(p, df_cs("Ann")),
 		                  "and the name stated without one", __FILE__, __LINE__);
 	}
 	free_packet_props(p, &pack);
@@ -1438,8 +1461,8 @@ static void should_write_face_names_into_their_regions(dd_test* t)
 	make_face_packet_with("2000", &pkt_in);
 	set_face_edit(&edits[0], DF_FACE_EDIT_NAME, true, face_upright(0.3, 0.6), "Carl", NULL);
 	const dd_status stale_status = apply_face_edits_to_packet(t, &pkt_in, edits, 1, stored, turned, &pkt_out);
-	df_expect_bool_eq(t, true, stale_status != DD_OK,
-	                  "a packet whose areas no longer fit its picture is not written", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, stale_status != DD_OK, "a packet whose areas no longer fit its picture is not written",
+	                  __FILE__, __LINE__);
 
 	/* A rename, or a name taken out with no face to find it by, places no face, so it still reaches such a picture. */
 	set_face_edit(&edits[0], DF_FACE_EDIT_RENAME, false, (df_rectd){0}, "Ann", "Anne");
@@ -1447,8 +1470,7 @@ static void should_write_face_names_into_their_regions(dd_test* t)
 	p = read_packet_props(&pkt_out, &pack);
 	if (df_expect_bool_eq(t, true, p != NULL, "read stale rename packet", __FILE__, __LINE__))
 	{
-		df_expect_bool_eq(t, true,
-		                  find_face_named(p, df_cs("Anne")) != NULL && has_person_name(p, df_cs("Anne")),
+		df_expect_bool_eq(t, true, find_face_named(p, df_cs("Anne")) != NULL && has_person_name(p, df_cs("Anne")),
 		                  "a rename reaches it", __FILE__, __LINE__);
 		df_expect_i32_eq(t, 2000, p->values.faces_height, "and leaves its areas as they were written", __FILE__,
 		                 __LINE__);
@@ -1464,7 +1486,8 @@ static void should_write_face_names_into_their_regions(dd_test* t)
 	{
 		(void)array_append_str(&twice, dd_string_make(pkt_str.p, u_pos));
 		(void)array_append_cstr(&twice, "<mwg-rs:Type>Face</mwg-rs:Type><mwg-rs:Name>Ann</mwg-rs:Name><mwg-rs:Area");
-		(void)array_append_str(&twice, dd_string_make(pkt_str.p + u_pos + unnamed.len, pkt_str.len - (u_pos + unnamed.len)));
+		(void)array_append_str(&twice,
+		                       dd_string_make(pkt_str.p + u_pos + unnamed.len, pkt_str.len - (u_pos + unnamed.len)));
 	}
 	set_face_edit(&edits[0], DF_FACE_EDIT_REMOVE, false, (df_rectd){0}, "Ann", NULL);
 	(void)apply_face_edits_to_packet(t, &twice, edits, 1, stored, turned, &pkt_out);
@@ -1472,10 +1495,8 @@ static void should_write_face_names_into_their_regions(dd_test* t)
 	if (df_expect_bool_eq(t, true, p != NULL, "read twice-removed packet", __FILE__, __LINE__))
 	{
 		const lf_face_region_list faces = lf_block_face_regions(&p->block, p->values.faces);
-		df_expect_bool_eq(t, true, faces.len == 0, "a removal takes every region stating the name", __FILE__,
-		                  __LINE__);
-		df_expect_bool_eq(t, true,
-		                  !has_person_name(p, df_cs("Ann")) && has_person_name(p, df_cs("Bob")),
+		df_expect_bool_eq(t, true, faces.len == 0, "a removal takes every region stating the name", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, !has_person_name(p, df_cs("Ann")) && has_person_name(p, df_cs("Bob")),
 		                  "and only that name", __FILE__, __LINE__);
 	}
 	free_packet_props(p, &pack);
@@ -1506,11 +1527,9 @@ static void should_write_face_names_into_their_regions(dd_test* t)
 		df_expect_bool_eq(t, true,
 		                  find_face_named(p, df_cs("Carol")) != NULL && find_face_named(p, df_cs("Ann")) == NULL,
 		                  "the face named is renamed in mwg-rs", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true,
-		                  find_face_named(p, df_cs("Bob")) == NULL && !has_person_name(p, df_cs("Bob")),
+		df_expect_bool_eq(t, true, find_face_named(p, df_cs("Bob")) == NULL && !has_person_name(p, df_cs("Bob")),
 		                  "the face taken out is not", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true,
-		                  test_str_find(dd_string_make(pkt_out.p, pkt_out.count), df_cs("Bob")) == SIZE_MAX,
+		df_expect_bool_eq(t, true, test_str_find(dd_string_make(pkt_out.p, pkt_out.count), df_cs("Bob")) == SIZE_MAX,
 		                  "nor left in Microsoft's regions", __FILE__, __LINE__);
 	}
 	free_packet_props(p, &pack);
@@ -1541,8 +1560,7 @@ static void should_not_resurrect_container_tags(dd_test* t)
 	}
 	df_metadata_edits_init(edits);
 	edits->has_title = true;
-	(void)df_text_copy(dd_slice_of((uint8_t*)edits->title, sizeof edits->title),
-	                   df_cs("unrelated xmp"));
+	(void)df_text_copy(dd_slice_of((uint8_t*)edits->title, sizeof edits->title), df_cs("unrelated xmp"));
 	df_array unrelated_xmp;
 	df_array_init(&unrelated_xmp, sizeof(uint8_t));
 	(void)df_metadata_xmp_update_buffer(df_string_empty(), edits, &unrelated_xmp, NULL);
@@ -1555,8 +1573,8 @@ static void should_not_resurrect_container_tags(dd_test* t)
 	absent_subject.has_xmp_packet = true;
 	df_item_metadata md_absent = df_item_metadata_empty();
 	df_file_scan_result_to_props(&absent_subject, &md_absent);
-	df_expect_text_ieq(t, df_cs("nativekey"), md_absent.tags, "unrelated xmp does not suppress native keywords",
-	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("nativekey"), df_interned_text(md_absent.tags),
+	                   "unrelated xmp does not suppress native keywords", __FILE__, __LINE__);
 	df_file_scan_result_free(&absent_subject);
 	df_array_free(&unrelated_xmp);
 
@@ -1576,8 +1594,8 @@ static void should_not_resurrect_container_tags(dd_test* t)
 	sr.has_xmp_packet = true;
 	df_item_metadata md = df_item_metadata_empty();
 	df_file_scan_result_to_props(&sr, &md);
-	df_expect_text_ieq(t, df_cs("keeptag"), md.tags, "xmp authoritative over stale container keyword", __FILE__,
-	                   __LINE__);
+	df_expect_text_ieq(t, df_cs("keeptag"), df_interned_text(md.tags), "xmp authoritative over stale container keyword",
+	                   __FILE__, __LINE__);
 	df_file_scan_result_free(&sr);
 	df_array_free(&xmp_buffer);
 
@@ -1603,8 +1621,8 @@ static void should_not_resurrect_container_tags(dd_test* t)
 	empty_subject.has_xmp_packet = true;
 	df_item_metadata md_empty = df_item_metadata_empty();
 	df_file_scan_result_to_props(&empty_subject, &md_empty);
-	df_expect_bool_eq(t, true, md_empty.tags.len == 0, "empty xmp subject suppresses native keywords", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, df_interned_text(md_empty.tags).len == 0, "empty xmp subject suppresses native keywords",
+	                  __FILE__, __LINE__);
 	df_file_scan_result_free(&empty_subject);
 	df_array_free(&cleared_xmp);
 	dd_free(t->alloc, edits, sizeof *edits);
@@ -1619,8 +1637,7 @@ static void should_apply_property_level_windows_metadata_precedence(dd_test* t)
 	}
 	df_metadata_edits_init(edits);
 	edits->has_title = true;
-	(void)df_text_copy(dd_slice_of((uint8_t*)edits->title, sizeof edits->title),
-	                   df_cs("unrelated xmp"));
+	(void)df_text_copy(dd_slice_of((uint8_t*)edits->title, sizeof edits->title), df_cs("unrelated xmp"));
 	df_array unrelated_xmp;
 	df_array_init(&unrelated_xmp, sizeof(uint8_t));
 	(void)df_metadata_xmp_update_buffer(df_string_empty(), edits, &unrelated_xmp, NULL);
@@ -1634,8 +1651,8 @@ static void should_apply_property_level_windows_metadata_precedence(dd_test* t)
 	fallback.has_xmp_packet = true;
 	df_item_metadata fallback_metadata = df_item_metadata_empty();
 	df_file_scan_result_to_props(&fallback, &fallback_metadata);
-	df_expect_text_ieq(t, df_cs("WindowsTag"), fallback_metadata.tags, "unrelated xmp allows windows tags", __FILE__,
-	                   __LINE__);
+	df_expect_text_ieq(t, df_cs("WindowsTag"), df_interned_text(fallback_metadata.tags),
+	                   "unrelated xmp allows windows tags", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 4, (int32_t)fallback_metadata.rating, "unrelated xmp allows windows rating", __FILE__,
 	                 __LINE__);
 	df_file_scan_result_free(&fallback);
@@ -1667,8 +1684,8 @@ static void should_apply_property_level_windows_metadata_precedence(dd_test* t)
 	cleared.has_xmp_packet = true;
 	df_item_metadata cleared_metadata = df_item_metadata_empty();
 	df_file_scan_result_to_props(&cleared, &cleared_metadata);
-	df_expect_bool_eq(t, true, cleared_metadata.tags.len == 0, "cleared xmp tags suppress stale windows tags",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_interned_text(cleared_metadata.tags).len == 0,
+	                  "cleared xmp tags suppress stale windows tags", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 0, (int32_t)cleared_metadata.rating, "cleared xmp rating suppresses stale windows rating",
 	                 __FILE__, __LINE__);
 	df_file_scan_result_free(&cleared);
@@ -1694,9 +1711,10 @@ static void should_read_language_suffixed_container_tags(dd_test* t)
 		add_ffmpeg_kv(&only_suffixed, "ARTIST-fra", "Artiste");
 		df_item_metadata suffixed = df_item_metadata_empty();
 		df_file_scan_result_to_props(&only_suffixed, &suffixed);
-		df_expect_text_ieq(t, df_cs("English title"), suffixed.title, "a title tagged only in a language is read",
-		                   __FILE__, __LINE__);
-		df_expect_text_ieq(t, df_cs("Artiste"), suffixed.artist, "and so is an artist", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("English title"), df_interned_text(suffixed.title),
+		                   "a title tagged only in a language is read", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("Artiste"), df_interned_text(df_item_details_of(&suffixed)->artist),
+		                   "and so is an artist", __FILE__, __LINE__);
 		df_file_scan_result_free(&only_suffixed);
 	}
 
@@ -1711,9 +1729,9 @@ static void should_read_language_suffixed_container_tags(dd_test* t)
 		add_ffmpeg_kv(&several, "ALBUM-fra", "Album en francais");
 		df_item_metadata languages = df_item_metadata_empty();
 		df_file_scan_result_to_props(&several, &languages);
-		df_expect_text_ieq(t, df_cs("Deutscher Titel"), languages.title,
+		df_expect_text_ieq(t, df_cs("Deutscher Titel"), df_interned_text(languages.title),
 		                   "the UI language is read before the others", __FILE__, __LINE__);
-		df_expect_text_ieq(t, df_cs("Plain album"), languages.album,
+		df_expect_text_ieq(t, df_cs("Plain album"), df_interned_text(df_item_details_of(&languages)->album),
 		                   "and the plain key before any language, whatever the order", __FILE__, __LINE__);
 		df_file_scan_result_free(&several);
 	}
@@ -1726,17 +1744,16 @@ static void should_read_language_suffixed_container_tags(dd_test* t)
 		add_ffmpeg_kv(&special, "title-sort", "Sort title");
 		df_item_metadata kept = df_item_metadata_empty();
 		df_file_scan_result_to_props(&special, &kept);
-		df_expect_text_ieq(t, df_cs("Camera"), kept.camera_model, "a suffixed model is still the camera model",
-		                   __FILE__, __LINE__);
-		df_expect_text_ieq(t, df_cs("Kommentar"), kept.comment,
+		df_expect_text_ieq(t, df_cs("Camera"), df_interned_text(kept.camera_model),
+		                   "a suffixed model is still the camera model", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("Kommentar"), df_interned_text(df_item_details_of(&kept)->comment),
 		                   "a Matroska comment in a language is read as the comment", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true, kept.title.len == 0, "and a sort key is not mistaken for a language", __FILE__,
-		                  __LINE__);
+		df_expect_bool_eq(t, true, df_interned_text(kept.title).len == 0,
+		                  "and a sort key is not mistaken for a language", __FILE__, __LINE__);
 		df_file_scan_result_free(&special);
 	}
 
-	(void)df_text_copy(dd_slice_of((uint8_t*)df_setting()->language, sizeof df_setting()->language),
-	                   df_cs(saved_lang));
+	(void)df_text_copy(dd_slice_of((uint8_t*)df_setting()->language, sizeof df_setting()->language), df_cs(saved_lang));
 }
 
 /* Matroska stores metadata as EBML SimpleTags, which FFmpeg surfaces verbatim - so the
@@ -1758,17 +1775,17 @@ static void should_scan_matroska(dd_test* t, const char* name, const char* video
 	df_file_scan_result_to_props(&actual, &actual_props);
 
 	df_item_metadata expected = df_item_metadata_empty();
-	expected.title = df_intern(df_cs("Matroska Test Title"));
-	expected.artist = df_intern(df_cs("Matroska Test Artist"));
-	expected.genre = df_intern(df_cs("TestGenre"));
-	expected.comment = df_intern(df_cs("matroska test comment"));
-	expected.tags = df_intern(df_cs("alpha beta"));
+	expected.title = df_interned_of(df_cs("Matroska Test Title"));
+	df_test_set_detail(&expected, artist, df_interned_of(df_cs("Matroska Test Artist")));
+	df_test_set_detail(&expected, genre, df_interned_of(df_cs("TestGenre")));
+	df_test_set_detail(&expected, comment, df_interned_of(df_cs("matroska test comment")));
+	expected.tags = df_interned_of(df_cs("alpha beta"));
 	expected.rating = 4;
 	expected.width = 16;
 	expected.height = 16;
 	expected.duration = 1;
-	expected.encoder = df_intern(df_cs("diffractor-test")); /* Matroska MuxingApp */
-	expected.video_codec = df_intern(df_cs(video_codec));
+	df_test_set_detail(&expected, encoder, df_interned_of(df_cs("diffractor-test"))); /* Matroska MuxingApp */
+	df_test_set_detail(&expected, video_codec, df_interned_of(df_cs(video_codec)));
 
 	df_expect_metadata(t, &expected, &actual_props, name, __FILE__, __LINE__);
 	df_file_scan_result_free(&actual);
@@ -1801,18 +1818,18 @@ static void should_scan_mov(dd_test* t)
 		df_file_scan_result_to_props(&actual, &actual_props);
 
 		df_item_metadata expected = df_item_metadata_empty();
-		expected.title = df_intern(df_cs("iPad Help"));
-		expected.tags = df_intern(df_cs("apple ipad ipod support"));
-		expected.comment = df_intern(df_cs("What to do if you ipad dies"));
-		expected.audio_codec = df_intern(df_cs("aac"));
-		expected.audio_sample_rate = 32000;
-		expected.audio_channels = 1;
-		expected.pixel_format = df_intern(df_cs("yuv420"));
+		expected.title = df_interned_of(df_cs("iPad Help"));
+		expected.tags = df_interned_of(df_cs("apple ipad ipod support"));
+		df_test_set_detail(&expected, comment, df_interned_of(df_cs("What to do if you ipad dies")));
+		df_test_set_detail(&expected, audio_codec, df_interned_of(df_cs("aac")));
+		df_test_set_detail(&expected, audio_sample_rate, 32000);
+		df_test_set_detail(&expected, audio_channels, 1);
+		df_test_set_detail(&expected, pixel_format, df_interned_of(df_cs("yuv420")));
 		expected.duration = 86;
 		expected.width = 640;
 		expected.height = 480;
 		expected.rating = 4;
-		expected.video_codec = df_intern(df_cs("mpeg4"));
+		df_test_set_detail(&expected, video_codec, df_interned_of(df_cs("mpeg4")));
 		df_date_pack_add_utc(&expected.dates, DF_DATE_SOURCE_CONTAINER_CREATED, make_date(2005, 10, 17, 22, 54, 32));
 		df_date_pack_add_utc(&expected.dates, DF_DATE_SOURCE_XMP_MODIFY, make_date(2005, 10, 17, 22, 56, 39));
 		expected.year = 2005;
@@ -1832,23 +1849,23 @@ static void should_scan_mov(dd_test* t)
 		/* Apple's creation date states the offset of the zone it was made in, so it is the time the camera's
 		   clock showed there, as a photo's EXIF time with its offset is. */
 		df_date_pack_add(&expected2.dates, DF_DATE_SOURCE_CONTAINER_CREATED, make_date(2011, 3, 13, 15, 13, 49), 0);
-		expected2.audio_codec = df_intern(df_cs("aac"));
+		df_test_set_detail(&expected2, audio_codec, df_interned_of(df_cs("aac")));
 		/* Issue #61: the QuickTime ISO6709 location tag must reach the coordinate, or the world map
 		   cannot plot the video. */
 		expected2.coordinate = df_gps_make(51.51420, -0.09850);
 		/* StPauls.MOV carries a Windows Explorer 'London' tag (WM/Category, no XMP),
 		   now surfaced by the FFmpeg 'Xtra' reader. (#123) */
-		expected2.tags = df_intern(df_cs("London"));
+		expected2.tags = df_interned_of(df_cs("London"));
 		expected2.width = 640;
 		expected2.height = 480;
 		expected2.duration = 10;
-		expected2.audio_sample_rate = 44100;
-		expected2.audio_channels = 1;
-		expected2.video_codec = df_intern(df_cs("h264"));
-		expected2.camera_manufacturer = df_intern(df_cs("Apple"));
-		expected2.camera_model = df_intern(df_cs("iPhone 3GS"));
-		expected2.encoder = df_intern(df_cs("4.3"));
-		expected2.pixel_format = df_intern(df_cs("yuv420"));
+		df_test_set_detail(&expected2, audio_sample_rate, 44100);
+		df_test_set_detail(&expected2, audio_channels, 1);
+		df_test_set_detail(&expected2, video_codec, df_interned_of(df_cs("h264")));
+		expected2.camera_manufacturer = df_interned_of(df_cs("Apple"));
+		expected2.camera_model = df_interned_of(df_cs("iPhone 3GS"));
+		df_test_set_detail(&expected2, encoder, df_interned_of(df_cs("4.3")));
+		df_test_set_detail(&expected2, pixel_format, df_interned_of(df_cs("yuv420")));
 		expected2.year = 2011;
 
 		df_expect_metadata(t, &expected2, &actual2_props, "StPauls.MOV", __FILE__, __LINE__);
@@ -1873,18 +1890,20 @@ static void should_scan_avi(dd_test* t)
 	df_file_scan_result_to_props(&actual, &actual_props);
 
 	df_item_metadata expected = df_item_metadata_empty();
-	expected.audio_codec = df_intern(df_cs("wmav2"));
-	expected.title = df_intern(df_cs("Byzantium"));
-	expected.comment = df_intern(df_cs(
-		"John Romer recreates the glory and history of Byzantium. From the Hagia Sophia in present-day Istanbul to the looted treasures of the empire now located in St. Marks in Venice."));
-	expected.audio_sample_rate = 48000;
-	expected.audio_channels = 2;
+	df_test_set_detail(&expected, audio_codec, df_interned_of(df_cs("wmav2")));
+	expected.title = df_interned_of(df_cs("Byzantium"));
+	df_test_set_detail(
+		&expected, comment,
+		df_interned_of(df_cs(
+			"John Romer recreates the glory and history of Byzantium. From the Hagia Sophia in present-day Istanbul to the looted treasures of the empire now located in St. Marks in Venice.")));
+	df_test_set_detail(&expected, audio_sample_rate, 48000);
+	df_test_set_detail(&expected, audio_channels, 2);
 	expected.duration = 12;
 	expected.width = 854;
 	expected.height = 480;
-	expected.video_codec = df_intern(df_cs("wmv3"));
-	expected.tags = df_intern(df_cs("Byzantium History Turkey"));
-	expected.pixel_format = df_intern(df_cs("yuv420"));
+	df_test_set_detail(&expected, video_codec, df_interned_of(df_cs("wmv3")));
+	expected.tags = df_interned_of(df_cs("Byzantium History Turkey"));
+	df_test_set_detail(&expected, pixel_format, df_interned_of(df_cs("yuv420")));
 
 	df_expect_metadata(t, &expected, &actual_props, "Byzantium.avi", __FILE__, __LINE__);
 	df_file_scan_result_free(&actual);
@@ -1904,27 +1923,27 @@ static void should_scan_raw(dd_test* t)
 	{
 		return;
 	}
-	const dd_string load_path =
-		test_subfile_in(df_cs("raw"), df_cs("Screws.CR2"), dd_slice_of(scratch->path_buf, sizeof scratch->path_buf));
+	const dd_string load_path = test_subfile_in(df_cs("raw"), df_cs("Screws.CR2"),
+	                                            dd_slice_of(scratch->path_buf, sizeof scratch->path_buf));
 
 	df_item_metadata* expected = &scratch->expected;
 	*expected = df_item_metadata_empty();
-	expected->file_name = df_intern(df_cs("Screws.CR2"));
-	expected->copyright_notice = df_intern(df_cs("Copyright"));
-	expected->tags = df_intern(df_cs("Desk Macro Screws"));
-	expected->title = df_intern(df_cs("Screws on Desk"));
-	expected->description = df_intern(df_cs("This is a Description"));
-	expected->comment = df_intern(df_cs("This is a Comment"));
+	expected->file_name = df_interned_of(df_cs("Screws.CR2"));
+	df_test_set_detail(expected, copyright_notice, df_interned_of(df_cs("Copyright")));
+	expected->tags = df_interned_of(df_cs("Desk Macro Screws"));
+	expected->title = df_interned_of(df_cs("Screws on Desk"));
+	expected->description = df_interned_of(df_cs("This is a Description"));
+	df_test_set_detail(expected, comment, df_interned_of(df_cs("This is a Comment")));
 	expected->rating = 4;
 	expected->width = 3522;
 	expected->height = 2348;
 	expected->f_number = 2.8f;
-	expected->camera_manufacturer = df_intern(df_cs("Canon"));
-	expected->camera_model = df_intern(df_cs("EOS-1D Mark II"));
+	expected->camera_manufacturer = df_interned_of(df_cs("Canon"));
+	expected->camera_model = df_interned_of(df_cs("EOS-1D Mark II"));
 	expected->exposure_time = 1.0f / 25.0f;
 	expected->focal_length = 100.0f;
 	expected->iso_speed = 100;
-	expected->pixel_format = df_intern(df_cs("RGBG"));
+	df_test_set_detail(expected, pixel_format, df_interned_of(df_cs("RGBG")));
 	df_date_pack_add(&expected->dates, DF_DATE_SOURCE_EMBEDDED_CREATED, make_date(2011, 9, 23, 23, 49, 16),
 	                 DF_DATE_PACK_NO_OFFSET);
 
@@ -1955,8 +1974,8 @@ static void should_scan_mod(dd_test* t)
 	{
 		return;
 	}
-	const dd_string load_path =
-		test_subfile_in(df_cs("retro"), df_cs(file_name), dd_slice_of(scratch->path_buf, sizeof scratch->path_buf));
+	const dd_string load_path = test_subfile_in(df_cs("retro"), df_cs(file_name),
+	                                            dd_slice_of(scratch->path_buf, sizeof scratch->path_buf));
 
 	df_files* ff = &scratch->ff;
 	if (!DD_EXPECT_OK(t, df_files_init(ff)))
@@ -1970,9 +1989,10 @@ static void should_scan_mod(dd_test* t)
 	*props = df_item_metadata_empty();
 	df_file_scan_result_to_props(actual, props);
 
-	df_expect_text_ieq(t, df_cs("giana!"), props->title, "title", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Generic ProTracker or compatible"), props->encoder, "encoder", __FILE__, __LINE__);
-	df_expect_u32_eq(t, 48000u, props->audio_sample_rate, "audio_sample_rate", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("giana!"), df_interned_text(props->title), "title", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Generic ProTracker or compatible"),
+	                   df_interned_text(df_item_details_of(props)->encoder), "encoder", __FILE__, __LINE__);
+	df_expect_u32_eq(t, 48000u, df_item_details_of(props)->audio_sample_rate, "audio_sample_rate", __FILE__, __LINE__);
 
 	df_file_scan_result_free(actual);
 	df_files_free(ff);
@@ -1996,7 +2016,8 @@ static void should_scan_heic(dd_test* t)
 
 	df_expect_u32_eq(t, 4000, props.width, "width", __FILE__, __LINE__);
 	df_expect_u32_eq(t, 2252, props.height, "height", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("yuv420"), props.pixel_format, "pixel_format", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("yuv420"), df_interned_text(df_item_details_of(&props)->pixel_format), "pixel_format",
+	                   __FILE__, __LINE__);
 
 	df_file_scan_result_free(&actual);
 	df_files_free(&ff);
@@ -2067,8 +2088,8 @@ static void should_not_double_apply_heif_rotation(dd_test* t)
 	   thumbnail must also be portrait once its own orientation is applied. */
 	const df_file_type_ref ft = df_files_file_type_from_name(load_path);
 	df_file_scan_result* with_thumb = &scratch->with_thumb;
-	*with_thumb = df_files_scan_file(ff, load_path, true, ft, df_string_empty(), (ld_size){0, 0},
-	                                 LF_SCAN_INTENT_INDEX, false);
+	*with_thumb = df_files_scan_file(ff, load_path, true, ft, df_string_empty(), (ld_size){0, 0}, LF_SCAN_INTENT_INDEX,
+	                                 false);
 	if (df_expect_bool_eq(t, true, with_thumb->thumbnail_surface != NULL, "thumbnail", __FILE__, __LINE__))
 	{
 		const ld_size thumb_extent = {with_thumb->thumbnail_surface->pixels.width,
@@ -2103,7 +2124,8 @@ static void should_scan_avif(dd_test* t)
 	df_expect_u32_eq(t, 2048, props.height, "height", __FILE__, __LINE__);
 	/* libheif 1.23 reports the file's native chroma (yuv420, per AV1 profile0) via
 	   heif_image_handle_get_preferred_decoding_colorspace; 1.18 returned yuv444. */
-	df_expect_text_ieq(t, df_cs("yuv420"), props.pixel_format, "pixel_format", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("yuv420"), df_interned_text(df_item_details_of(&props)->pixel_format), "pixel_format",
+	                   __FILE__, __LINE__);
 
 	df_file_scan_result_free(&actual);
 	df_files_free(&ff);
@@ -2240,8 +2262,8 @@ static void should_reject_incomplete_png_compressed_metadata(dd_test* t)
 		payload.count -= 2;
 	}
 	uint8_t path_buf[DF_PATH_CAP];
-	const dd_string path =
-		write_png_with_trailing_chunk(t, "iTXt", df_array_bytes(&payload), dd_slice_of(path_buf, sizeof path_buf));
+	const dd_string path = write_png_with_trailing_chunk(t, "iTXt", df_array_bytes(&payload),
+	                                                     dd_slice_of(path_buf, sizeof path_buf));
 	df_array_free(&payload);
 
 	df_files codecs;
@@ -2262,7 +2284,7 @@ static void should_read_png_metadata_after_idat(dd_test* t)
 	{
 		uint8_t before[DF_PATH_CAP];
 		uint8_t next[DF_PATH_CAP];
-	} *paths = dd_alloc(t->alloc, sizeof *paths);
+	}* paths = dd_alloc(t->alloc, sizeof *paths);
 	if (!DD_EXPECT(t, paths != NULL))
 	{
 		return;
@@ -2282,7 +2304,8 @@ static void should_read_png_metadata_after_idat(dd_test* t)
 		lf_embedded_metadata metadata = {0};
 		metadata.xmp = dd_string_bytes(xmp);
 		df_image* surface = make_png_metadata_surface();
-		const df_encoded_image* image = df_files_surface_to_image(&ff, surface, &metadata, NULL, DF_IMAGE_FORMAT_PNG, NULL);
+		const df_encoded_image* image = df_files_surface_to_image(&ff, surface, &metadata, NULL, DF_IMAGE_FORMAT_PNG,
+		                                                          NULL);
 		before_path = df_test_temps_next_path(df_cs(".png"), dd_slice_of(paths->before, sizeof paths->before));
 		if (image != NULL)
 		{
@@ -2317,8 +2340,8 @@ static void should_read_png_metadata_after_idat(dd_test* t)
 	df_array_init(&prefixed_exif, sizeof(uint8_t));
 	(void)df_array_append(&prefixed_exif, dd_view_u8_make((const uint8_t*)"Exif\0\0", 6));
 	(void)df_array_append(&prefixed_exif, dd_view_u8_make(ori_exif.bytes, sizeof ori_exif.bytes));
-	const dd_string prefixed_exif_path = write_png_with_trailing_chunk(
-		t, "eXIf", df_array_bytes(&prefixed_exif), dd_slice_of(paths->next, sizeof paths->next));
+	const dd_string prefixed_exif_path = write_png_with_trailing_chunk(t, "eXIf", df_array_bytes(&prefixed_exif),
+	                                                                   dd_slice_of(paths->next, sizeof paths->next));
 	df_file_scan_result sr_exif = df_ff_scan_file(&ff, prefixed_exif_path, df_string_empty());
 	df_expect_orientation_eq(t, DD_ORIENTATION_RIGHT_TOP, sr_exif.orientation,
 	                         "Exif-prefixed trailing eXIf orientation reads", __FILE__, __LINE__);
@@ -2337,7 +2360,8 @@ static void should_read_png_metadata_after_idat(dd_test* t)
 
 	{
 		df_image* surface = make_png_metadata_surface();
-		const df_encoded_image* bad_crc_image = df_files_surface_to_image(&ff, surface, NULL, NULL, DF_IMAGE_FORMAT_PNG, NULL);
+		const df_encoded_image* bad_crc_image = df_files_surface_to_image(&ff, surface, NULL, NULL, DF_IMAGE_FORMAT_PNG,
+		                                                                  NULL);
 		df_array bad_crc;
 		df_array_init(&bad_crc, sizeof(uint8_t));
 		if (bad_crc_image != NULL)
@@ -2347,8 +2371,8 @@ static void should_read_png_metadata_after_idat(dd_test* t)
 			make_png_text_chunk_payload(t, false, png_test_xmp(5, dd_slice_of(xmp5_buf, sizeof xmp5_buf)), &payload);
 			insert_png_chunk_before_iend(t, &bad_crc, "iTXt", df_array_bytes(&payload), false);
 		}
-		const dd_string bad_crc_path =
-			df_test_temps_next_path(df_cs(".png"), dd_slice_of(paths->next, sizeof paths->next));
+		const dd_string bad_crc_path = df_test_temps_next_path(df_cs(".png"),
+		                                                       dd_slice_of(paths->next, sizeof paths->next));
 		(void)df_test_write_file(bad_crc_path, df_array_bytes(&bad_crc));
 		df_file_scan_result sr_bad = df_ff_scan_file(&ff, bad_crc_path, df_string_empty());
 		df_item_metadata bad_md = df_item_metadata_empty();
@@ -2362,7 +2386,8 @@ static void should_read_png_metadata_after_idat(dd_test* t)
 
 	{
 		df_image* surface = make_png_metadata_surface();
-		const df_encoded_image* trunc_image = df_files_surface_to_image(&ff, surface, NULL, NULL, DF_IMAGE_FORMAT_PNG, NULL);
+		const df_encoded_image* trunc_image = df_files_surface_to_image(&ff, surface, NULL, NULL, DF_IMAGE_FORMAT_PNG,
+		                                                                NULL);
 		df_array truncated;
 		df_array_init(&truncated, sizeof(uint8_t));
 		if (trunc_image != NULL)
@@ -2375,8 +2400,8 @@ static void should_read_png_metadata_after_idat(dd_test* t)
 			(void)df_array_append(&truncated, dd_view_u8_make(itxt_type, sizeof itxt_type));
 			(void)df_array_append(&truncated, df_array_bytes(&payload));
 		}
-		const dd_string truncated_path =
-			df_test_temps_next_path(df_cs(".png"), dd_slice_of(paths->next, sizeof paths->next));
+		const dd_string truncated_path = df_test_temps_next_path(df_cs(".png"),
+		                                                         dd_slice_of(paths->next, sizeof paths->next));
 		(void)df_test_write_file(truncated_path, df_array_bytes(&truncated));
 		df_file_scan_result sr_trunc = df_ff_scan_file(&ff, truncated_path, df_string_empty());
 		df_item_metadata trunc_md = df_item_metadata_empty();
@@ -2410,7 +2435,8 @@ static void should_scan_webp(dd_test* t)
 
 	df_expect_u32_eq(t, 550, props.width, "width", __FILE__, __LINE__);
 	df_expect_u32_eq(t, 368, props.height, "height", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("yuv420"), props.pixel_format, "pixel_format", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("yuv420"), df_interned_text(df_item_details_of(&props)->pixel_format), "pixel_format",
+	                   __FILE__, __LINE__);
 
 	df_file_scan_result_free(&actual);
 	df_files_free(&ff);
@@ -2960,15 +2986,16 @@ static void should_present_embedded_thumbnail_as_an_image(dd_test* t)
 			{
 				const df_image* img = thumbnail->detail.image;
 				df_expect_bool_eq(t, true, img != NULL, "thumbnail surface", __FILE__, __LINE__);
-				df_expect_bool_eq(t, true, thumbnail->open_by_default, "thumbnail opens by default", __FILE__, __LINE__);
+				df_expect_bool_eq(t, true, thumbnail->open_by_default, "thumbnail opens by default", __FILE__,
+				                  __LINE__);
 				if (img != NULL)
 				{
 					df_expect_i32_eq(t, 160, img->pixels.width, "thumbnail width", __FILE__, __LINE__);
 					df_expect_i32_eq(t, 120, img->pixels.height, "thumbnail height", __FILE__, __LINE__);
 				}
 			}
-			df_expect_bool_eq(t, true, thumbnail->detail_kind != DF_META_DETAIL_BINARY,
-			                  "thumbnail is not a hex dump", __FILE__, __LINE__);
+			df_expect_bool_eq(t, true, thumbnail->detail_kind != DF_META_DETAIL_BINARY, "thumbnail is not a hex dump",
+			                  __FILE__, __LINE__);
 		}
 
 		int32_t binary_rows = 0;
@@ -2980,8 +3007,8 @@ static void should_present_embedded_thumbnail_as_an_image(dd_test* t)
 				continue;
 			}
 			++binary_rows;
-			df_expect_bool_eq(t, false, r->detail.binary.is_image, "undecoded payload is not marked an image",
-			                  __FILE__, __LINE__);
+			df_expect_bool_eq(t, false, r->detail.binary.is_image, "undecoded payload is not marked an image", __FILE__,
+			                  __LINE__);
 			df_expect_bool_eq(t, false, r->open_by_default, "hex dump stays closed", __FILE__, __LINE__);
 			df_expect_bool_eq(t, true, r->detail.binary.bytes.len <= TEST_MAX_HEX_DUMP_BYTES, "hex dump is bounded",
 			                  __FILE__, __LINE__);
@@ -3092,8 +3119,8 @@ static void should_present_jpeg_structure_block(dd_test* t)
 
 		df_expect_bool_eq(t, true, find_row_block(block, df_cs("Encoding")) != NULL, "structure encoding", __FILE__,
 		                  __LINE__);
-		df_expect_bool_eq(t, true, find_row_block(block, df_cs("Chroma subsampling")) != NULL,
-		                  "structure subsampling", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, find_row_block(block, df_cs("Chroma subsampling")) != NULL, "structure subsampling",
+		                  __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, find_row_block(block, df_cs("End of image marker")) != NULL, "structure eoi",
 		                  __FILE__, __LINE__);
 
@@ -3474,8 +3501,8 @@ static void should_read_icc_tags_that_share_a_region(dd_test* t)
 			put_be32_at(&profile, entry + 8, (uint32_t)curve_bytes);
 		}
 
-		df_expect_i32_eq(t, 3, count_icc_rows(&profile, "icc.tag."),
-		                 "every tone curve naming the shared curve is read", __FILE__, __LINE__);
+		df_expect_i32_eq(t, 3, count_icc_rows(&profile, "icc.tag."), "every tone curve naming the shared curve is read",
+		                 __FILE__, __LINE__);
 		df_expect_i32_eq(t, 0, count_icc_rows(&profile, "icc.unread"), "and none of them is refused", __FILE__,
 		                 __LINE__);
 	}
@@ -3724,15 +3751,15 @@ static void should_collect_descriptive_fields(dd_test* t)
 	df_expect_size_eq(t, 0, df_descriptive_fields(&none, out), "no prose fields", __FILE__, __LINE__);
 
 	df_item_metadata one = df_item_metadata_empty();
-	one.comment = df_intern(df_cs("A note"));
+	df_test_set_detail(&one, comment, df_interned_of(df_cs("A note")));
 	df_expect_size_eq(t, 1, df_descriptive_fields(&one, out), "single prose field", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("comment"), fields[0].id, "lone field keeps its own identity", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, fields[0].duplicate, "a lone field is never a repeat", __FILE__, __LINE__);
 
 	df_item_metadata all = df_item_metadata_empty();
-	all.comment = df_intern(df_cs("Same text"));
-	all.description = df_intern(df_cs("Same text"));
-	all.synopsis = df_intern(df_cs("Different text"));
+	df_test_set_detail(&all, comment, df_interned_of(df_cs("Same text")));
+	all.description = df_interned_of(df_cs("Same text"));
+	df_test_set_detail(&all, synopsis, df_interned_of(df_cs("Different text")));
 	df_expect_size_eq(t, 3, df_descriptive_fields(&all, out), "every populated field listed", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("description"), fields[0].id, "description leads", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("synopsis"), fields[1].id, "synopsis follows", __FILE__, __LINE__);
@@ -3748,23 +3775,23 @@ static void should_collect_descriptive_fields(dd_test* t)
 static void should_find_where_windows_shows_another_text(dd_test* t)
 {
 	df_item_metadata md = df_item_metadata_empty();
-	md.title = df_intern(df_cs("Interstellar"));
-	md.description = df_intern(df_cs("A poster\nof the film"));
-	md.comment = df_intern(df_cs("https://www.youtube.com/watch?v=zSWdZVtXT7E"));
+	md.title = df_interned_of(df_cs("Interstellar"));
+	md.description = df_interned_of(df_cs("A poster\nof the film"));
+	df_test_set_detail(&md, comment, df_interned_of(df_cs("https://www.youtube.com/watch?v=zSWdZVtXT7E")));
 
 	df_windows_difference diffs[3];
 	const df_windows_difference_slice out = {diffs, 3};
 
 	const df_windows_text same = {
 		.title = DD_STR("Interstellar"),
-		.comment = md.comment,
+		.comment = df_interned_text(df_item_details_of(&md)->comment),
 		.subject = DD_STR(" A poster\r\nof the film "),
 	};
 	const df_windows_text empty_win = {0};
 	df_expect_size_eq(t, 0, df_windows_differences(&md, &same, out), "the same texts are no difference", __FILE__,
 	                  __LINE__);
-	df_expect_size_eq(t, 0, df_windows_differences(&md, &empty_win, out), "nor is a file Windows has none in",
-	                  __FILE__, __LINE__);
+	df_expect_size_eq(t, 0, df_windows_differences(&md, &empty_win, out), "nor is a file Windows has none in", __FILE__,
+	                  __LINE__);
 
 	const df_windows_text other = {
 		.title = DD_STR("https://www.youtube.com/watch?v=zSWdZVtXT7E"),
@@ -3779,8 +3806,8 @@ static void should_find_where_windows_shows_another_text(dd_test* t)
 	df_expect_text_ieq(t, df_cs("windows_comment"), diffs[2].id, "and its comment", __FILE__, __LINE__);
 
 	const df_item_metadata untitled = df_item_metadata_empty();
-	df_expect_size_eq(t, 3, df_windows_differences(&untitled, &other, out),
-	                  "Windows' texts where the item shows none", __FILE__, __LINE__);
+	df_expect_size_eq(t, 3, df_windows_differences(&untitled, &other, out), "Windows' texts where the item shows none",
+	                  __FILE__, __LINE__);
 }
 
 typedef struct expected_media_name
@@ -3799,8 +3826,10 @@ typedef struct expected_media_name
 static void assert_name_props(dd_test* t, const char* name, const expected_media_name* expected)
 {
 	const df_media_name_props actual = df_scan_info_from_title(df_cs(name));
-	df_expect_text_ieq(t, df_cs(expected->show != NULL ? expected->show : ""), df_cs(actual.show), name, __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs(expected->title != NULL ? expected->title : ""), df_cs(actual.title), name, __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs(expected->show != NULL ? expected->show : ""), df_cs(actual.show), name, __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, df_cs(expected->title != NULL ? expected->title : ""), df_cs(actual.title), name, __FILE__,
+	                   __LINE__);
 	df_expect_i32_eq(t, expected->season, actual.season, name, __FILE__, __LINE__);
 	df_expect_i32_eq(t, expected->episode, actual.episode, name, __FILE__, __LINE__);
 	df_expect_i32_eq(t, expected->episode_of, actual.episode_of, name, __FILE__, __LINE__);
@@ -3813,7 +3842,10 @@ static void assert_name_props(dd_test* t, const char* name, const expected_media
 static void should_scan_info_from_title(dd_test* t)
 {
 	assert_name_props(t, "Game.of.Thrones.S02E06.HDTV.x264 - 2HD.mp4",
-	                  &(expected_media_name){.show = "Game of Thrones", .season = 2, .episode = 6, .has_episode = true});
+	                  &(expected_media_name){.show = "Game of Thrones",
+	                                         .season = 2,
+	                                         .episode = 6,
+	                                         .has_episode = true});
 	assert_name_props(t, "It's.a.Wonderful.Life.1946.720p.BluRay.x264.YIFY.mp4",
 	                  &(expected_media_name){.title = "It's a Wonderful Life", .year = 1946});
 	assert_name_props(t, "The.Show.S01E02.The.Beginning.2160p.WEB-DL.HEVC.HDR",
@@ -3840,8 +3872,9 @@ static void should_scan_info_from_title(dd_test* t)
 	assert_name_props(t, "Holiday.Video.1920x1080", &(expected_media_name){.title = "Holiday Video"});
 	assert_name_props(t, "Movie.Title.2024", &(expected_media_name){.title = "Movie Title", .year = 2024});
 	assert_name_props(t, "Movie.Title.(2024).2160p", &(expected_media_name){.title = "Movie Title", .year = 2024});
-	assert_name_props(t, "The.Show.(2020).S01E02.1080p",
-	                  &(expected_media_name){.show = "The Show", .season = 1, .episode = 2, .year = 2020, .has_episode = true});
+	assert_name_props(
+		t, "The.Show.(2020).S01E02.1080p",
+		&(expected_media_name){.show = "The Show", .season = 1, .episode = 2, .year = 2020, .has_episode = true});
 	assert_name_props(t, "The.Show.S01E02.[GROUP].Episode.Title.1080p",
 	                  &(expected_media_name){.show = "The Show",
 	                                         .title = "Episode Title",
@@ -3867,20 +3900,21 @@ static void should_scan_info_from_title(dd_test* t)
 	                  &(expected_media_name){.title = "Madame Web", .year = 2024});
 	assert_name_props(t, "Theater Camp (2023) (2160p MA WEB-DL H265 SDR DDP 5.1 English - HONE)",
 	                  &(expected_media_name){.title = "Theater Camp", .year = 2023});
-	assert_name_props(t, "Found.2023.S01E05.1080p.WEB.h264-GRP",
-	                  &(expected_media_name){.show = "Found", .season = 1, .episode = 5, .year = 2023, .has_episode = true});
-	assert_name_props(t, "Show.S01E01-E02.Title.720p.HDTV.x264-GRP",
-	                  &(expected_media_name){.show = "Show", .title = "Title", .season = 1, .episode = 1, .has_episode = true});
-	assert_name_props(t, "Show - S01E01-02 - Title",
-	                  &(expected_media_name){.show = "Show", .title = "Title", .season = 1, .episode = 1, .has_episode = true});
-	assert_name_props(t, "Show - S01E01 - S01E02 - Title",
-	                  &(expected_media_name){.show = "Show", .title = "Title", .season = 1, .episode = 1, .has_episode = true});
-	assert_name_props(t, "Show - S01E05 - 22 Minutes",
-	                  &(expected_media_name){.show = "Show",
-	                                         .title = "22 Minutes",
-	                                         .season = 1,
-	                                         .episode = 5,
-	                                         .has_episode = true});
+	assert_name_props(
+		t, "Found.2023.S01E05.1080p.WEB.h264-GRP",
+		&(expected_media_name){.show = "Found", .season = 1, .episode = 5, .year = 2023, .has_episode = true});
+	assert_name_props(
+		t, "Show.S01E01-E02.Title.720p.HDTV.x264-GRP",
+		&(expected_media_name){.show = "Show", .title = "Title", .season = 1, .episode = 1, .has_episode = true});
+	assert_name_props(
+		t, "Show - S01E01-02 - Title",
+		&(expected_media_name){.show = "Show", .title = "Title", .season = 1, .episode = 1, .has_episode = true});
+	assert_name_props(
+		t, "Show - S01E01 - S01E02 - Title",
+		&(expected_media_name){.show = "Show", .title = "Title", .season = 1, .episode = 1, .has_episode = true});
+	assert_name_props(
+		t, "Show - S01E05 - 22 Minutes",
+		&(expected_media_name){.show = "Show", .title = "22 Minutes", .season = 1, .episode = 5, .has_episode = true});
 	assert_name_props(t, "The Office (US) - S01E01 - Pilot",
 	                  &(expected_media_name){.show = "The Office (US)",
 	                                         .title = "Pilot",
@@ -3894,12 +3928,9 @@ static void should_scan_info_from_title(dd_test* t)
 	                                         .episode = 1,
 	                                         .year = 2019,
 	                                         .has_episode = true});
-	assert_name_props(t, "Show.S03E00.Special.720p.HDTV.x264-GRP",
-	                  &(expected_media_name){.show = "Show",
-	                                         .title = "Special",
-	                                         .season = 3,
-	                                         .episode = 0,
-	                                         .has_episode = true});
+	assert_name_props(
+		t, "Show.S03E00.Special.720p.HDTV.x264-GRP",
+		&(expected_media_name){.show = "Show", .title = "Special", .season = 3, .episode = 0, .has_episode = true});
 	assert_name_props(t, "Show.S10E21E22.720p.HDTV.x264-GRP",
 	                  &(expected_media_name){.show = "Show", .season = 10, .episode = 21, .has_episode = true});
 	assert_name_props(t, "Show.S235E09.720p.HDTV.x264-GRP",
@@ -3975,15 +4006,16 @@ static void should_read_show_and_season_from_folders(dd_test* t)
 	                                         .year = 2005});
 	assert_path_props(t, "Show.Name.S01E01.720p", "Other Folder", "Parent",
 	                  &(df_media_name_props){.show = "Show Name", .season = 1, .episode = 1});
-	assert_path_props(t, "Holiday 2019", "Season 1", "Family", &(df_media_name_props){.title = "Holiday", .year = 2019});
+	assert_path_props(t, "Holiday 2019", "Season 1", "Family",
+	                  &(df_media_name_props){.title = "Holiday", .year = 2019});
 }
 
 static dd_string title_after_derive(const char* title, const char* name)
 {
 	df_item_metadata md = df_item_metadata_empty();
-	md.title = df_intern(df_cs(title));
+	md.title = df_interned_of(df_cs(title));
 	df_derive_name_values(&md, df_cs(name), df_cs("Films"), df_cs("Video"), DF_LIBRARY_KIND_AUTOMATIC);
-	return md.title;
+	return df_interned_text(md.title);
 }
 
 /* What a video's tags leave out is read from its name, marked so it is never stored, and replaced whenever it is
@@ -3998,7 +4030,8 @@ static void should_derive_values_from_names(dd_test* t)
 	df_date_pack_add_utc(&film.dates, DF_DATE_SOURCE_FILE_CREATED, copied);
 	df_derive_name_values(&film, df_cs("Dont.Look.Up.2021.1080p.NF.WEBRip.x264-GalaxyRG"), df_cs("Films"),
 	                      df_cs("Video"), automatic);
-	df_expect_text_eq(t, df_cs("Dont Look Up"), film.title, "the title comes from the name", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("Dont Look Up"), df_interned_text(film.title), "the title comes from the name", __FILE__,
+	                  __LINE__);
 	df_expect_i32_eq(t, 2021, (int32_t)film.year, "and the year", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, (film.from_name & DF_FROM_NAME_TITLE) != 0, "marked as read from the name", __FILE__,
 	                  __LINE__);
@@ -4012,17 +4045,19 @@ static void should_derive_values_from_names(dd_test* t)
 	                  __LINE__);
 	df_expect_i32_eq(t, 2023, txt_date_to_day((txt_date){(uint64_t)df_item_metadata_created(&film)}).year,
 	                 "so it files under its own date again", __FILE__, __LINE__);
-	df_expect_text_eq(t, df_cs("Dont Look Up"), film.title, "and its title still comes from its name", __FILE__,
-	                  __LINE__);
+	df_expect_text_eq(t, df_cs("Dont Look Up"), df_interned_text(film.title), "and its title still comes from its name",
+	                  __FILE__, __LINE__);
 
 	/* A clean name is a film only where the folder says it holds films. */
 	df_item_metadata clean = df_item_metadata_empty();
 	df_derive_name_values(&clean, df_cs("Dont Look Up (2021)"), df_cs("Films"), df_cs("Video"), automatic);
-	df_expect_bool_eq(t, true, clean.kind == DF_MEDIA_KIND_NONE, "a clean name alone could be anyone's video",
-	                  __FILE__, __LINE__);
-	df_derive_name_values(&clean, df_cs("Dont Look Up (2021)"), df_cs("Films"), df_cs("Video"), DF_LIBRARY_KIND_FILMS_TV);
+	df_expect_bool_eq(t, true, clean.kind == DF_MEDIA_KIND_NONE, "a clean name alone could be anyone's video", __FILE__,
+	                  __LINE__);
+	df_derive_name_values(&clean, df_cs("Dont Look Up (2021)"), df_cs("Films"), df_cs("Video"),
+	                      DF_LIBRARY_KIND_FILMS_TV);
 	df_expect_bool_eq(t, true, clean.kind == DF_MEDIA_KIND_FILM, "in a films folder it is a film", __FILE__, __LINE__);
-	df_expect_text_eq(t, df_cs("Dont Look Up"), clean.title, "titled from its name", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("Dont Look Up"), df_interned_text(clean.title), "titled from its name", __FILE__,
+	                  __LINE__);
 
 	df_expect_text_eq(t, df_cs("Dont Look Up"),
 	                  title_after_derive("GalaxyRG - Dont.Look.Up.2021.1080p.NF.WEBRip.x264-GalaxyRG",
@@ -4035,7 +4070,8 @@ static void should_derive_values_from_names(dd_test* t)
 	                  title_after_derive("Equilibrium - YIFY", "Equilibrium.2002.720p.BrRip.x264.YIFY"),
 	                  "a title signed by the release group", __FILE__, __LINE__);
 	df_expect_text_eq(t, df_cs("The Occupation"),
-	                  title_after_derive("Star.Wars.Rebels.4x05.The.Occupation", "Star.Wars.Rebels.S04E05.The.Occupation"),
+	                  title_after_derive("Star.Wars.Rebels.4x05.The.Occupation",
+	                                     "Star.Wars.Rebels.S04E05.The.Occupation"),
 	                  "a scene name", __FILE__, __LINE__);
 	df_expect_text_eq(t, df_cs("The Proper Way"),
 	                  title_after_derive("The Proper Way", "The.Proper.Way.2019.1080p.WEB.x264-GRP"),
@@ -4050,32 +4086,35 @@ static void should_derive_values_from_names(dd_test* t)
 	                  "one repeating a release name gives way to what the name says", __FILE__, __LINE__);
 
 	df_item_metadata comment = df_item_metadata_empty();
-	comment.comment = df_intern(df_cs("https://www.yts.mx"));
+	df_test_set_detail(&comment, comment, df_interned_of(df_cs("https://www.yts.mx")));
 	df_derive_name_values(&comment, df_cs("Movie.2019.1080p.WEB.x264-GRP"), df_cs("Films"), df_cs("Video"), automatic);
-	df_expect_bool_eq(t, true, comment.comment.len == 0, "a website is no comment", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_interned_text(df_item_details_of(&comment)->comment).len == 0,
+	                  "a website is no comment", __FILE__, __LINE__);
 
 	/* Episodes: numbered, a special, and dated by the day they aired. */
 	df_item_metadata episode = df_item_metadata_empty();
 	df_derive_name_values(&episode, df_cs("The.Queens.Gambit.S01E03.720p.NF.WEBRip.x264-GalaxyTV"),
 	                      df_cs("The Queens Gambit"), df_cs("TV"), automatic);
-	df_expect_text_eq(t, df_cs("The Queens Gambit"), episode.show, "the show comes from the name", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 1, (int32_t)episode.season, "and the season", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 3, (int32_t)episode.episode.x, "and the episode", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("The Queens Gambit"), df_interned_text(df_item_details_of(&episode)->show),
+	                  "the show comes from the name", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 1, (int32_t)df_item_details_of(&episode)->season, "and the season", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 3, (int32_t)df_item_details_of(&episode)->episode.x, "and the episode", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, episode.kind == DF_MEDIA_KIND_EPISODE, "it is an episode", __FILE__, __LINE__);
 
 	df_item_metadata special = df_item_metadata_empty();
 	df_derive_name_values(&special, df_cs("Show.S03E00.Special.720p.HDTV.x264-GRP"), df_cs("Show"), df_cs("TV"),
 	                      automatic);
 	df_expect_bool_eq(t, true, special.is_special, "S03E00 is a special", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 3, (int32_t)special.season, "of season 3", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 3, (int32_t)df_item_details_of(&special)->season, "of season 3", __FILE__, __LINE__);
 
 	df_item_metadata dated = df_item_metadata_empty();
 	df_date_pack_add_utc(&dated.dates, DF_DATE_SOURCE_FILE_CREATED, copied);
-	df_derive_name_values(&dated, df_cs("NFL.2024.01.07.Bears.vs.Packers.720p.WEB.h264-GRP"), df_cs("NFL"),
-	                      df_cs("TV"), automatic);
-	df_expect_bool_eq(t, true, dated.kind == DF_MEDIA_KIND_EPISODE, "a dated release is an episode", __FILE__, __LINE__);
-	df_expect_date_eq(t, make_date(2024, 1, 7, 0, 0, 0), df_item_metadata_created(&dated), "filed under the day it aired",
-	                  __FILE__, __LINE__);
+	df_derive_name_values(&dated, df_cs("NFL.2024.01.07.Bears.vs.Packers.720p.WEB.h264-GRP"), df_cs("NFL"), df_cs("TV"),
+	                      automatic);
+	df_expect_bool_eq(t, true, dated.kind == DF_MEDIA_KIND_EPISODE, "a dated release is an episode", __FILE__,
+	                  __LINE__);
+	df_expect_date_eq(t, make_date(2024, 1, 7, 0, 0, 0), df_item_metadata_created(&dated),
+	                  "filed under the day it aired", __FILE__, __LINE__);
 	df_expect_text_eq(t, df_cs("2024-01-07"), df_episode_label(&dated), "and labelled by it", __FILE__, __LINE__);
 
 	/* A recording dated the day it aired names the day itself, so its name adds no date and the label reads its own. */
@@ -4088,12 +4127,14 @@ static void should_derive_values_from_names(dd_test* t)
 
 	/* The file's own tags win over its name, and are never marked as read from it. */
 	df_item_metadata tagged = df_item_metadata_empty();
-	tagged.title = df_intern(df_cs("The Real Title"));
-	tagged.show = df_intern(df_cs("The Real Show"));
+	tagged.title = df_interned_of(df_cs("The Real Title"));
+	df_test_set_detail(&tagged, show, df_interned_of(df_cs("The Real Show")));
 	df_derive_name_values(&tagged, df_cs("Other.Show.S02E04.Other.Title.720p.HDTV.x264-GRP"), df_cs("TV"),
 	                      df_cs("Video"), automatic);
-	df_expect_text_eq(t, df_cs("The Real Title"), tagged.title, "a tagged title stays", __FILE__, __LINE__);
-	df_expect_text_eq(t, df_cs("The Real Show"), tagged.show, "and a tagged show", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("The Real Title"), df_interned_text(tagged.title), "a tagged title stays", __FILE__,
+	                  __LINE__);
+	df_expect_text_eq(t, df_cs("The Real Show"), df_interned_text(df_item_details_of(&tagged)->show),
+	                  "and a tagged show", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 0, (int32_t)(tagged.from_name & (DF_FROM_NAME_TITLE | DF_FROM_NAME_SHOW)), "neither is marked",
 	                 __FILE__, __LINE__);
 
@@ -4101,7 +4142,8 @@ static void should_derive_values_from_names(dd_test* t)
 	df_item_metadata personal = df_item_metadata_empty();
 	df_date_pack_add_utc(&personal.dates, DF_DATE_SOURCE_FILE_CREATED, copied);
 	df_derive_name_values(&personal, df_cs("German holiday 2019"), df_cs("Holidays"), df_cs("Video"), automatic);
-	df_expect_text_eq(t, df_cs("German holiday"), personal.title, "titled as before", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("German holiday"), df_interned_text(personal.title), "titled as before", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, true, personal.kind == DF_MEDIA_KIND_NONE, "but no film", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 2023, txt_date_to_day((txt_date){(uint64_t)df_item_metadata_created(&personal)}).year,
 	                 "and dated by the file", __FILE__, __LINE__);
@@ -4212,12 +4254,14 @@ static void should_parse_exif_tags(dd_test* t)
 	apply_exif(&md, df_array_bytes(&buf));
 	df_array_free(&buf);
 
-	df_expect_text_ieq(t, df_cs("DiffractorApp"), md.encoder, "Software -> encoder", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Ansel Adams"), md.artist, "Artist -> artist (XPAuthor must not override)",
-	                   __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Winter"), md.title, "XPTitle -> title", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("\"alpha beta\""), md.tags, "XPKeywords -> tags", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("A subject"), md.description, "XPSubject -> description", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("DiffractorApp"), df_interned_text(df_item_details_of(&md)->encoder),
+	                   "Software -> encoder", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Ansel Adams"), df_interned_text(df_item_details_of(&md)->artist),
+	                   "Artist -> artist (XPAuthor must not override)", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Winter"), df_interned_text(md.title), "XPTitle -> title", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("\"alpha beta\""), df_interned_text(md.tags), "XPKeywords -> tags", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("A subject"), df_interned_text(md.description), "XPSubject -> description", __FILE__,
+	                   __LINE__);
 
 	uint8_t f_exp[32];
 	uint8_t f_act[32];
@@ -4278,10 +4322,13 @@ static void should_read_windows_xp_tags_as_written(dd_test* t)
 	apply_exif(&md, df_array_bytes(&buf));
 	df_array_free(&buf);
 
-	df_expect_text_ieq(t, df_cs("Winter"), md.title, "XPTitle -> title", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("alpha beta"), md.tags, "XPKeywords -> tags, one for each keyword", __FILE__,
-	                   __LINE__);
-	df_expect_text_ieq(t, df_cs("A subj\xc3\xa9" "ct"), md.description, "XPSubject -> description", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Winter"), df_interned_text(md.title), "XPTitle -> title", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("alpha beta"), df_interned_text(md.tags), "XPKeywords -> tags, one for each keyword",
+	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t,
+	                   df_cs("A subj\xc3\xa9"
+	                         "ct"),
+	                   df_interned_text(md.description), "XPSubject -> description", __FILE__, __LINE__);
 }
 
 static test_exif_entry make_gps_u8(uint16_t tag, uint8_t b0)
@@ -4388,7 +4435,8 @@ static void should_parse_exif_gps_height(dd_test* t)
 		apply_exif(&cruising, df_array_bytes(&buf));
 		df_array_free(&buf);
 		df_expect_f64_eq(t, 10668.0, (double)cruising.altitude, "GPSAltitude -> altitude", __FILE__, __LINE__);
-		df_expect_f64_eq(t, 900.0, (double)cruising.gps_speed, "GPSSpeed in km/h -> gps_speed", __FILE__, __LINE__);
+		df_expect_f64_eq(t, 900.0, (double)df_item_details_of(&cruising)->gps_speed, "GPSSpeed in km/h -> gps_speed",
+		                 __FILE__, __LINE__);
 	}
 
 	/* A dive: reference 1 means below sea level, so the stored positive magnitude is negated. */
@@ -4417,7 +4465,8 @@ static void should_parse_exif_gps_height(dd_test* t)
 		df_item_metadata knots = df_item_metadata_empty();
 		apply_exif(&knots, df_array_bytes(&buf));
 		df_array_free(&buf);
-		df_expect_f64_eq(t, 185.2, (double)knots.gps_speed, "GPSSpeed in knots -> km/h", __FILE__, __LINE__);
+		df_expect_f64_eq(t, 185.2, (double)df_item_details_of(&knots)->gps_speed, "GPSSpeed in knots -> km/h", __FILE__,
+		                 __LINE__);
 	}
 }
 
@@ -4442,8 +4491,8 @@ static void should_keep_gps_on_the_equator_and_meridian(dd_test* t)
 		df_array_free(&buf);
 		df_expect_bool_eq(t, true, df_gps_is_valid(equator.coordinate),
 		                  "a latitude of zero is a position, not an absence", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true, fabs(equator.coordinate.longitude - 37.0667) < 0.001,
-		                  "and it keeps its longitude", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, fabs(equator.coordinate.longitude - 37.0667) < 0.001, "and it keeps its longitude",
+		                  __FILE__, __LINE__);
 	}
 
 	/* Greenwich - zero longitude, well north of the equator. */
@@ -4461,8 +4510,8 @@ static void should_keep_gps_on_the_equator_and_meridian(dd_test* t)
 		df_array_free(&buf);
 		df_expect_bool_eq(t, true, df_gps_is_valid(meridian.coordinate), "a longitude of zero is a position too",
 		                  __FILE__, __LINE__);
-		df_expect_bool_eq(t, true, fabs(meridian.coordinate.latitude - 51.4778) < 0.001,
-		                  "and it keeps its latitude", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, fabs(meridian.coordinate.latitude - 51.4778) < 0.001, "and it keeps its latitude",
+		                  __FILE__, __LINE__);
 	}
 
 	/* Null Island is still refused: a receiver with no fix writes exactly this. */
@@ -4478,8 +4527,8 @@ static void should_keep_gps_on_the_equator_and_meridian(dd_test* t)
 		df_item_metadata no_fix = df_item_metadata_empty();
 		apply_exif(&no_fix, df_array_bytes(&buf));
 		df_array_free(&buf);
-		df_expect_bool_eq(t, false, df_gps_is_valid(no_fix.coordinate),
-		                  "but a zero pair is a receiver with no fix", __FILE__, __LINE__);
+		df_expect_bool_eq(t, false, df_gps_is_valid(no_fix.coordinate), "but a zero pair is a receiver with no fix",
+		                  __FILE__, __LINE__);
 	}
 
 	/* And a file carrying no coordinate at all still has none. */
@@ -4490,8 +4539,8 @@ static void should_keep_gps_on_the_equator_and_meridian(dd_test* t)
 		df_item_metadata none = df_item_metadata_empty();
 		apply_exif(&none, df_array_bytes(&buf));
 		df_array_free(&buf);
-		df_expect_bool_eq(t, false, df_gps_is_valid(none.coordinate), "and an absent coordinate stays absent",
-		                  __FILE__, __LINE__);
+		df_expect_bool_eq(t, false, df_gps_is_valid(none.coordinate), "and an absent coordinate stays absent", __FILE__,
+		                  __LINE__);
 	}
 }
 
@@ -4538,8 +4587,9 @@ static void should_parse_an_extended_length_iptc_dataset(dd_test* t)
 		df_item_metadata md = df_item_metadata_empty();
 		apply_iptc(&md, df_array_bytes(&block));
 		df_array_free(&block);
-		df_expect_text_ieq(t, df_cs("Lisbon"), md.title, "a two-octet size still reads", __FILE__, __LINE__);
-		df_expect_text_ieq(t, df_cs("Ada Lovelace"), md.copyright_notice,
+		df_expect_text_ieq(t, df_cs("Lisbon"), df_interned_text(md.title), "a two-octet size still reads", __FILE__,
+		                   __LINE__);
+		df_expect_text_ieq(t, df_cs("Ada Lovelace"), df_interned_text(df_item_details_of(&md)->copyright_notice),
 		                   "and the dataset after it is still found", __FILE__, __LINE__);
 	}
 
@@ -4552,8 +4602,9 @@ static void should_parse_an_extended_length_iptc_dataset(dd_test* t)
 		df_item_metadata md = df_item_metadata_empty();
 		apply_iptc(&md, df_array_bytes(&block));
 		df_array_free(&block);
-		df_expect_text_ieq(t, df_cs("Lisbon"), md.title, "an extended size reads its own payload", __FILE__, __LINE__);
-		df_expect_text_ieq(t, df_cs("Ada Lovelace"), md.copyright_notice,
+		df_expect_text_ieq(t, df_cs("Lisbon"), df_interned_text(md.title), "an extended size reads its own payload",
+		                   __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("Ada Lovelace"), df_interned_text(df_item_details_of(&md)->copyright_notice),
 		                   "and the walk stays aligned for what follows", __FILE__, __LINE__);
 	}
 }
@@ -4600,18 +4651,20 @@ static void should_drop_binary_exif_comment(dd_test* t)
 		df_item_metadata md = df_item_metadata_empty();
 		apply_exif(&md, df_array_bytes(&buf));
 		df_array_free(&buf);
-		df_expect_bool_eq(t, true, md.comment.len == 0, "binary Samsung comment dropped", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, df_interned_text(df_item_details_of(&md)->comment).len == 0,
+		                  "binary Samsung comment dropped", __FILE__, __LINE__);
 	}
 
 	{
-		const uint8_t samsung[] = {'A', 'S', 'C', 'I', 'I', 0,    0,    0,    0x0a, 0,    0,    0,
+		const uint8_t samsung[] = {'A', 'S', 'C', 'I', 'I',  0,    0,    0,    0x0a, 0,    0,    0,
 		                           'J', 'K', 'J', 'K', 0x27, 0x03, 0xab, 0x5c, 0x46, 0x0b, 0x01, 0x00};
 		df_array buf;
 		build_single_entry_exif(TAG_USER_COMMENT, FMT_UNDEFINED, dd_view_u8_make(samsung, sizeof samsung), &buf);
 		df_item_metadata md = df_item_metadata_empty();
 		apply_exif(&md, df_array_bytes(&buf));
 		df_array_free(&buf);
-		df_expect_bool_eq(t, true, md.comment.len == 0, "ASCII-prefixed binary comment dropped", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, df_interned_text(df_item_details_of(&md)->comment).len == 0,
+		                  "ASCII-prefixed binary comment dropped", __FILE__, __LINE__);
 	}
 
 	{
@@ -4621,7 +4674,8 @@ static void should_drop_binary_exif_comment(dd_test* t)
 		df_item_metadata md = df_item_metadata_empty();
 		apply_exif(&md, df_array_bytes(&buf));
 		df_array_free(&buf);
-		df_expect_text_ieq(t, df_cs("Hello"), md.comment, "valid ASCII comment preserved", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("Hello"), df_interned_text(df_item_details_of(&md)->comment),
+		                   "valid ASCII comment preserved", __FILE__, __LINE__);
 	}
 
 	{
@@ -4631,25 +4685,28 @@ static void should_drop_binary_exif_comment(dd_test* t)
 		df_item_metadata md = df_item_metadata_empty();
 		apply_exif(&md, df_array_bytes(&buf));
 		df_array_free(&buf);
-		df_expect_text_ieq(t, df_cs("Line\n2"), md.comment, "multi-line padded comment preserved", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("Line\n2"), df_interned_text(df_item_details_of(&md)->comment),
+		                   "multi-line padded comment preserved", __FILE__, __LINE__);
 	}
 }
 
 static void should_copy_preserve_properties(dd_test* t)
 {
 	df_item_metadata src = df_item_metadata_empty();
-	src.title = df_intern(df_cs("Test Title"));
+	src.title = df_interned_of(df_cs("Test Title"));
 	src.rating = 4;
 	src.media_position = 19.5;
 	src.iso_speed = 400;
-	src.artist = df_intern(df_cs("Test Artist"));
+	df_test_set_detail(&src, artist, df_interned_of(df_cs("Test Artist")));
 
 	const df_item_metadata dst = src;
 
-	df_expect_text_ieq(t, src.title, dst.title, "should copy title", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_interned_text(src.title), df_interned_text(dst.title), "should copy title", __FILE__,
+	                   __LINE__);
 	df_expect_i32_eq(t, (int32_t)src.rating, (int32_t)dst.rating, "should copy rating", __FILE__, __LINE__);
 	df_expect_i32_eq(t, (int32_t)src.iso_speed, (int32_t)dst.iso_speed, "should copy iso_speed", __FILE__, __LINE__);
-	df_expect_text_ieq(t, src.artist, dst.artist, "should copy artist", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_interned_text(df_item_details_of(&src)->artist),
+	                   df_interned_text(df_item_details_of(&dst)->artist), "should copy artist", __FILE__, __LINE__);
 }
 
 static void should_replace_item_metadata_without_resetting_playback_position(dd_test* t)
@@ -4662,11 +4719,11 @@ static void should_replace_item_metadata_without_resetting_playback_position(dd_
 	folder->path = df_intern(df_cs("c:"));
 	folder->name = df_intern(df_cs("c:"));
 	df_index_file* files = df_index_folder_files_to_fill(folder);
-	files[0].name = df_intern(df_cs("position.mp4"));
-	files[0].ft = df_files_file_type_from_name(files[0].name);
+	files[0].name = df_interned_of(df_cs("position.mp4"));
+	files[0].ft = df_files_file_type_from_name(df_interned_text(files[0].name));
 	files[0].has_metadata = true;
 	files[0].metadata = df_item_metadata_empty();
-	files[0].metadata.title = df_intern(df_cs("Initial"));
+	files[0].metadata.title = df_interned_of(df_cs("Initial"));
 	files[0].metadata.media_position = 12.0;
 
 	df_item item = {0};
@@ -4685,14 +4742,14 @@ static void should_replace_item_metadata_without_resetting_playback_position(dd_
 	if (df_expect_bool_eq(t, true, refreshed_folder != NULL, "refreshed folder allocated", __FILE__, __LINE__))
 	{
 		df_index_file* refreshed_files = df_index_folder_files_to_fill(refreshed_folder);
-		refreshed_files[0].metadata.title = df_intern(df_cs("Refreshed"));
+		refreshed_files[0].metadata.title = df_interned_of(df_cs("Refreshed"));
 		refreshed_files[0].metadata.media_position = 4.0;
 		(void)df_item_update(&item, refreshed_folder, &refreshed_files[0]);
 
-		df_expect_text_ieq(t, df_cs("Initial"), old_snapshot.title, "old metadata snapshot remains unchanged",
-		                   __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("Initial"), df_interned_text(old_snapshot.title),
+		                   "old metadata snapshot remains unchanged", __FILE__, __LINE__);
 		const df_item_metadata* cur = df_item_metadata_of(&item);
-		df_expect_text_ieq(t, df_cs("Refreshed"), cur != NULL ? cur->title : df_string_empty(),
+		df_expect_text_ieq(t, df_cs("Refreshed"), cur != NULL ? df_interned_text(cur->title) : df_string_empty(),
 		                   "item receives refreshed metadata snapshot", __FILE__, __LINE__);
 		df_expect_i32_eq(t, 24, (int32_t)item.media_position, "live playback position survives metadata refresh",
 		                 __FILE__, __LINE__);
@@ -4720,7 +4777,8 @@ static void should_remove_tags(dd_test* t)
 	const dd_string result = df_tag_set_to_string(&tags, df_cs(" "), true, dd_slice_of(buf, sizeof buf));
 	df_expect_bool_eq(t, true, test_str_find(result, df_cs("dog")) == SIZE_MAX, "dog should be gone", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, true, test_str_find(result, df_cs("cat")) != SIZE_MAX, "cat should remain", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, test_str_find(result, df_cs("cat")) != SIZE_MAX, "cat should remain", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, true, test_str_find(result, df_cs("bird")) != SIZE_MAX, "bird should remain", __FILE__,
 	                  __LINE__);
 	df_expect_bool_eq(t, true, test_str_find(result, df_cs("fish")) != SIZE_MAX, "fish should remain", __FILE__,
@@ -4825,7 +4883,8 @@ static void should_parse_korean_tags(dd_test* t)
 	                  __LINE__);
 	df_expect_bool_eq(t, true, test_str_find(result, df_cs(family)) != SIZE_MAX, "family tag remains", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, true, test_str_find(result, df_cs(photo)) != SIZE_MAX, "photo tag remains", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, test_str_find(result, df_cs(photo)) != SIZE_MAX, "photo tag remains", __FILE__,
+	                  __LINE__);
 
 	df_tag_set_free(&to_remove);
 	df_tag_set_free(&tags);
@@ -4838,8 +4897,7 @@ static void should_prefer_datetimeoriginal_for_created(dd_test* t)
 {
 	df_item_metadata md = df_item_metadata_empty();
 	df_date_pack_add_utc(&md.dates, DF_DATE_SOURCE_CONTAINER_CREATED, make_date(2020, 1, 1, 12, 0, 0));
-	df_date_pack_add(&md.dates, DF_DATE_SOURCE_EXIF_ORIGINAL, make_date(2005, 6, 15, 9, 30, 0),
-	                 DF_DATE_PACK_NO_OFFSET);
+	df_date_pack_add(&md.dates, DF_DATE_SOURCE_EXIF_ORIGINAL, make_date(2005, 6, 15, 9, 30, 0), DF_DATE_PACK_NO_OFFSET);
 	df_expect_date_eq(t, make_date(2005, 6, 15, 9, 30, 0), df_item_metadata_created(&md), "prefers DateTimeOriginal",
 	                  __FILE__, __LINE__);
 
@@ -4918,8 +4976,7 @@ static void should_collapse_sources_that_agree_to_the_second(dd_test* t)
 	df_date_pack_add(&pack, DF_DATE_SOURCE_EXIF_ORIGINAL, make_date(2025, 8, 16, 18, 11, 56), DF_DATE_PACK_NO_OFFSET);
 	df_date_pack_add(&pack, DF_DATE_SOURCE_EXIF_DIGITIZED, make_date(2025, 8, 16, 18, 11, 56), DF_DATE_PACK_NO_OFFSET);
 
-	const int64_t with_millis =
-		make_date(2025, 8, 16, 18, 11, 56) + 368 * (int64_t)(TEST_INTERVALS_PER_SECOND / 1000);
+	const int64_t with_millis = make_date(2025, 8, 16, 18, 11, 56) + 368 * (int64_t)(TEST_INTERVALS_PER_SECOND / 1000);
 	df_date_pack_add(&pack, DF_DATE_SOURCE_XMP_CREATE, with_millis, 60);
 
 	df_expect_i32_eq(t, 1, df_date_pack_group_count(&pack), "one value, not three", __FILE__, __LINE__);
@@ -4939,8 +4996,7 @@ static void should_rank_editor_rewritten_dates_below_the_shutter(dd_test* t)
 {
 	df_date_pack pack;
 	df_date_pack_clear(&pack);
-	df_date_pack_add(&pack, DF_DATE_SOURCE_PHOTOSHOP_CREATED, make_date(2026, 6, 2, 7, 22, 9),
-	                 DF_DATE_PACK_NO_OFFSET);
+	df_date_pack_add(&pack, DF_DATE_SOURCE_PHOTOSHOP_CREATED, make_date(2026, 6, 2, 7, 22, 9), DF_DATE_PACK_NO_OFFSET);
 	df_date_pack_add(&pack, DF_DATE_SOURCE_EXIF_ORIGINAL, make_date(2025, 8, 16, 18, 11, 56), DF_DATE_PACK_NO_OFFSET);
 
 	df_expect_date_eq(t, make_date(2025, 8, 16, 18, 11, 56), df_date_pack_original(&pack), "DateTimeOriginal wins",
@@ -5039,25 +5095,25 @@ static void should_not_repeat_a_filesystem_stamp_in_the_date_bubble(dd_test* t)
 	                 DF_DATE_PACK_NO_OFFSET);
 	df_date_pack_add(&unstamped, DF_DATE_SOURCE_XMP_MODIFY, make_date(2026, 8, 19, 21, 30, 0), DF_DATE_PACK_NO_OFFSET);
 
-	df_expect_bool_eq(
-		t, false,
-		df_shows_own_file_stamp_row(&unstamped, DF_DATE_SOURCE_FILE_MODIFIED, make_date(2026, 8, 19, 21, 30, 0)),
-		"the same instant under another tag is the same row", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true,
-		df_shows_own_file_stamp_row(&unstamped, DF_DATE_SOURCE_FILE_MODIFIED, make_date(2026, 8, 19, 21, 31, 0)),
-		"a minute apart is a different fact and says something", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true,
-		df_shows_own_file_stamp_row(&unstamped, DF_DATE_SOURCE_FILE_CREATED, make_date(2026, 8, 19, 22, 0, 0)),
-		"and a stamp nothing above matches keeps its row", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false,
+	                  df_shows_own_file_stamp_row(&unstamped, DF_DATE_SOURCE_FILE_MODIFIED,
+	                                              make_date(2026, 8, 19, 21, 30, 0)),
+	                  "the same instant under another tag is the same row", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_shows_own_file_stamp_row(&unstamped, DF_DATE_SOURCE_FILE_MODIFIED,
+	                                              make_date(2026, 8, 19, 21, 31, 0)),
+	                  "a minute apart is a different fact and says something", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_shows_own_file_stamp_row(&unstamped, DF_DATE_SOURCE_FILE_CREATED,
+	                                              make_date(2026, 8, 19, 22, 0, 0)),
+	                  "and a stamp nothing above matches keeps its row", __FILE__, __LINE__);
 }
 
 static void should_carry_the_zone_and_fraction_a_date_was_written_with(dd_test* t)
 {
 	df_expect_i32_eq(t, 120, (int32_t)df_parse_utc_offset(df_cs("+02:00")), "a bare EXIF offset", __FILE__, __LINE__);
-	df_expect_i32_eq(t, -450, (int32_t)df_parse_utc_offset(df_cs("-07:30")),
-	                 "west of Greenwich, and not a whole hour", __FILE__, __LINE__);
+	df_expect_i32_eq(t, -450, (int32_t)df_parse_utc_offset(df_cs("-07:30")), "west of Greenwich, and not a whole hour",
+	                 __FILE__, __LINE__);
 	df_expect_i32_eq(t, 120, (int32_t)df_parse_utc_offset(df_cs("2019-05-04T09:00:00+02:00")),
 	                 "the tail of an ISO timestamp", __FILE__, __LINE__);
 	df_expect_i32_eq(t, DF_DATE_PACK_UTC_INSTANT, (int32_t)df_parse_utc_offset(df_cs("2019-05-04T09:00:00Z")),
@@ -5089,8 +5145,7 @@ static void should_carry_the_zone_and_fraction_a_date_was_written_with(dd_test* 
 	df_date_pack_clear(&burst);
 	df_date_pack_add(&burst, DF_DATE_SOURCE_EXIF_ORIGINAL, make_date(2024, 6, 1, 12, 0, 0) + 2000000,
 	                 DF_DATE_PACK_NO_OFFSET);
-	df_date_pack_add(&burst, DF_DATE_SOURCE_XMP_EXIF_ORIGINAL, make_date(2024, 6, 1, 12, 0, 0),
-	                 DF_DATE_PACK_NO_OFFSET);
+	df_date_pack_add(&burst, DF_DATE_SOURCE_XMP_EXIF_ORIGINAL, make_date(2024, 6, 1, 12, 0, 0), DF_DATE_PACK_NO_OFFSET);
 	df_expect_i32_eq(t, 1, df_date_pack_group_count(&burst), "the same second is one group", __FILE__, __LINE__);
 	df_expect_i64_eq(t, INT64_C(2000000), df_date_pack_group_value(&burst, 0) % TEST_INTERVALS_PER_SECOND,
 	                 "and it keeps the more precise reading", __FILE__, __LINE__);
@@ -5267,8 +5322,8 @@ static void should_combine_and_deduplicate_tag_sets(dd_test* t)
 	(void)df_tag_set_make_unique(&tags);
 
 	uint8_t buf[DF_LINE_CAP];
-	df_expect_i32_eq(t, 3, (int32_t)df_tag_set_size(&tags), "a differently cased duplicate is not a new tag",
-	                 __FILE__, __LINE__);
+	df_expect_i32_eq(t, 3, (int32_t)df_tag_set_size(&tags), "a differently cased duplicate is not a new tag", __FILE__,
+	                 __LINE__);
 	df_expect_text_ieq(t, df_cs("beach holiday sunset"),
 	                   df_tag_set_to_string(&tags, df_cs(" "), false, dd_slice_of(buf, sizeof buf)),
 	                   "tags are held in name order", __FILE__, __LINE__);
@@ -5367,7 +5422,8 @@ static void xmp_dump(const lf_xmp_meta* meta, df_array* out)
 			(void)array_append_str(&raw, dd_block_string(&listing->block, p->path));
 			(void)array_push_u8(&raw, '|');
 			(void)array_append_str(&raw, dd_block_string(&listing->block, p->value));
-			const int hn = snprintf(hex_buf, sizeof hex_buf, "|%x\n", (unsigned int)(p->options & XMP_REPORTED_OPTIONS));
+			const int hn = snprintf(hex_buf, sizeof hex_buf, "|%x\n",
+			                        (unsigned int)(p->options & XMP_REPORTED_OPTIONS));
 			if (hn > 0)
 			{
 				(void)df_array_append(&raw, dd_view_u8_make((const uint8_t*)hex_buf, (size_t)hn));
@@ -5470,8 +5526,8 @@ static dd_string xmp_first_difference(dd_string expected, dd_string actual, dd_s
 		if (!dd_string_eq(el, al))
 		{
 			char buf[DF_LINE_CAP];
-			const int len = snprintf(buf, sizeof buf, "written '%.*s', reread '%.*s'", (int)el.len,
-			                         (const char*)el.p, (int)al.len, (const char*)al.p);
+			const int len = snprintf(buf, sizeof buf, "written '%.*s', reread '%.*s'", (int)el.len, (const char*)el.p,
+			                         (int)al.len, (const char*)al.p);
 			if (len > 0)
 			{
 				result = df_text_copy(out, dd_string_make((const uint8_t*)buf, (size_t)len));
@@ -5676,7 +5732,7 @@ static void collect_synthetic_packets(dd_arena* arena, df_array* packets)
 		"<dc:title><rdf:Alt><rdf:li xml:lang='de'>Kai</rdf:li><rdf:li xml:lang='x-default'>Quay</rdf:li></rdf:Alt></dc:title>",
 		"<dc:description><rdf:Bag><rdf:li>no lang</rdf:li><rdf:li/><rdf:li xml:lang='EN-us'>yes</rdf:li></rdf:Bag></dc:description>",
 		("<exif:UserComment>note</exif:UserComment><exif:GPSTimeStamp>T12:30:00Z</exif:GPSTimeStamp>"
-		 "<exif:DateTimeOriginal>2019-03-04T10:00:00.5+02:00</exif:DateTimeOriginal>"),
+	     "<exif:DateTimeOriginal>2019-03-04T10:00:00.5+02:00</exif:DateTimeOriginal>"),
 		"<xmpDM:copyright>(c) Ann</xmpDM:copyright><dc:rights><rdf:Alt><rdf:li xml:lang='fr'>Droits</rdf:li></rdf:Alt></dc:rights>",
 		"<dc:format rdf:parseType='Resource'><rdf:value xml:lang='en'>image/png</rdf:value><xmp:Label>q</xmp:Label></dc:format>",
 		"<exif:Flash><rdf:Description exif:Fired='True'><exif:Mode>2</exif:Mode></rdf:Description></exif:Flash>",
@@ -5723,16 +5779,14 @@ static void collect_synthetic_packets(dd_arena* arena, df_array* packets)
 	     "<rdf:Description xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmp:Rating='1'/></rdf:RDF>"
 	     "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>"
 	     "<rdf:Description xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmp:Rating='2'/></rdf:RDF></x:xmpmeta></doc>"},
-		{"synthetic prefix clash",
-	     "<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>"
-	     "<rdf:Description xmlns:dc='http://example.com/parity/' dc:thing='x'/></rdf:RDF>"},
+		{"synthetic prefix clash", "<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>"
+	                               "<rdf:Description xmlns:dc='http://example.com/parity/' dc:thing='x'/></rdf:RDF>"},
 		{"synthetic default namespace",
 	     "<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>"
 	     "<rdf:Description xmlns='http://example.com/parity-default/'><thing>x</thing></rdf:Description></rdf:RDF>"},
-		{"synthetic doctype",
-	     "<?xml version='1.0'?><!DOCTYPE x [<!ELEMENT x ANY>]>"
-	     "<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>"
-	     "<rdf:Description xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmp:Rating='1'/></rdf:RDF>"},
+		{"synthetic doctype", "<?xml version='1.0'?><!DOCTYPE x [<!ELEMENT x ANY>]>"
+	                          "<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>"
+	                          "<rdf:Description xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmp:Rating='1'/></rdf:RDF>"},
 		{"synthetic not xml", "plain text"},
 		{"synthetic empty", ""},
 	};
@@ -5815,22 +5869,51 @@ static void describe_props(const df_item_metadata* md, df_array* out)
 		"album_artist '%.*s' composer '%.*s' performer '%.*s' genre '%.*s' publisher '%.*s' show '%.*s' "
 		"encoder '%.*s' make '%.*s' model '%.*s' lens '%.*s' creator '%.*s' credit '%.*s' url '%.*s' "
 		"notice '%.*s' source '%.*s' place '%.*s' state '%.*s' country '%.*s' label '%.*s' raw '%.*s' tags '%.*s'",
-		(int)md->title.len, (const char*)md->title.p, (int)md->description.len, (const char*)md->description.p,
-		(int)md->comment.len, (const char*)md->comment.p, (int)md->synopsis.len, (const char*)md->synopsis.p,
-		(int)md->artist.len, (const char*)md->artist.p, (int)md->album.len, (const char*)md->album.p,
-		(int)md->album_artist.len, (const char*)md->album_artist.p, (int)md->composer.len,
-		(const char*)md->composer.p, (int)md->performer.len, (const char*)md->performer.p, (int)md->genre.len,
-		(const char*)md->genre.p, (int)md->publisher.len, (const char*)md->publisher.p, (int)md->show.len,
-		(const char*)md->show.p, (int)md->encoder.len, (const char*)md->encoder.p, (int)md->camera_manufacturer.len,
-		(const char*)md->camera_manufacturer.p, (int)md->camera_model.len, (const char*)md->camera_model.p,
-		(int)md->lens.len, (const char*)md->lens.p, (int)md->copyright_creator.len,
-		(const char*)md->copyright_creator.p, (int)md->copyright_credit.len, (const char*)md->copyright_credit.p,
-		(int)md->copyright_url.len, (const char*)md->copyright_url.p, (int)md->copyright_notice.len,
-		(const char*)md->copyright_notice.p, (int)md->copyright_source.len, (const char*)md->copyright_source.p,
-		(int)md->location_place.len, (const char*)md->location_place.p, (int)md->location_state.len,
-		(const char*)md->location_state.p, (int)md->location_country.len, (const char*)md->location_country.p,
-		(int)md->label.len, (const char*)md->label.p, (int)md->raw_file_name.len, (const char*)md->raw_file_name.p,
-		(int)md->tags.len, (const char*)md->tags.p);
+		(int)df_interned_text(md->title).len, (const char*)df_interned_text(md->title).p,
+		(int)df_interned_text(md->description).len, (const char*)df_interned_text(md->description).p,
+		(int)df_interned_text(df_item_details_of(md)->comment).len,
+		(const char*)df_interned_text(df_item_details_of(md)->comment).p,
+		(int)df_interned_text(df_item_details_of(md)->synopsis).len,
+		(const char*)df_interned_text(df_item_details_of(md)->synopsis).p,
+		(int)df_interned_text(df_item_details_of(md)->artist).len,
+		(const char*)df_interned_text(df_item_details_of(md)->artist).p,
+		(int)df_interned_text(df_item_details_of(md)->album).len,
+		(const char*)df_interned_text(df_item_details_of(md)->album).p,
+		(int)df_interned_text(df_item_details_of(md)->album_artist).len,
+		(const char*)df_interned_text(df_item_details_of(md)->album_artist).p,
+		(int)df_interned_text(df_item_details_of(md)->composer).len,
+		(const char*)df_interned_text(df_item_details_of(md)->composer).p,
+		(int)df_interned_text(df_item_details_of(md)->performer).len,
+		(const char*)df_interned_text(df_item_details_of(md)->performer).p,
+		(int)df_interned_text(df_item_details_of(md)->genre).len,
+		(const char*)df_interned_text(df_item_details_of(md)->genre).p,
+		(int)df_interned_text(df_item_details_of(md)->publisher).len,
+		(const char*)df_interned_text(df_item_details_of(md)->publisher).p,
+		(int)df_interned_text(df_item_details_of(md)->show).len,
+		(const char*)df_interned_text(df_item_details_of(md)->show).p,
+		(int)df_interned_text(df_item_details_of(md)->encoder).len,
+		(const char*)df_interned_text(df_item_details_of(md)->encoder).p,
+		(int)df_interned_text(md->camera_manufacturer).len, (const char*)df_interned_text(md->camera_manufacturer).p,
+		(int)df_interned_text(md->camera_model).len, (const char*)df_interned_text(md->camera_model).p,
+		(int)df_interned_text(md->lens).len, (const char*)df_interned_text(md->lens).p,
+		(int)df_interned_text(df_item_details_of(md)->copyright_creator).len,
+		(const char*)df_interned_text(df_item_details_of(md)->copyright_creator).p,
+		(int)df_interned_text(df_item_details_of(md)->copyright_credit).len,
+		(const char*)df_interned_text(df_item_details_of(md)->copyright_credit).p,
+		(int)df_interned_text(df_item_details_of(md)->copyright_url).len,
+		(const char*)df_interned_text(df_item_details_of(md)->copyright_url).p,
+		(int)df_interned_text(df_item_details_of(md)->copyright_notice).len,
+		(const char*)df_interned_text(df_item_details_of(md)->copyright_notice).p,
+		(int)df_interned_text(df_item_details_of(md)->copyright_source).len,
+		(const char*)df_interned_text(df_item_details_of(md)->copyright_source).p,
+		(int)df_interned_text(md->location_place).len, (const char*)df_interned_text(md->location_place).p,
+		(int)df_interned_text(md->location_state).len, (const char*)df_interned_text(md->location_state).p,
+		(int)df_interned_text(md->location_country).len, (const char*)df_interned_text(md->location_country).p,
+		(int)df_interned_text(df_item_details_of(md)->label).len,
+		(const char*)df_interned_text(df_item_details_of(md)->label).p,
+		(int)df_interned_text(df_item_details_of(md)->raw_file_name).len,
+		(const char*)df_interned_text(df_item_details_of(md)->raw_file_name).p, (int)df_interned_text(md->tags).len,
+		(const char*)df_interned_text(md->tags).p);
 	if (n1 > 0)
 	{
 		(void)df_array_append(out, dd_view_u8_make((const uint8_t*)buf, (size_t)n1));
@@ -5839,14 +5922,16 @@ static void describe_props(const df_item_metadata* md, df_array* out)
 	const int n2 = snprintf(
 		buf, sizeof buf,
 		" f %08x exposure %08x focal %08x focal35 %u iso %u rating %d orientation %d altitude %08x speed %08x "
-		"coordinate %s %016" PRIx64 " %016" PRIx64 " year %u season %u track %d/%d disc %d/%d episode %d/%d panorama %d",
+		"coordinate %s %016" PRIx64 " %016" PRIx64
+		" year %u season %u track %d/%d disc %d/%d episode %d/%d panorama %d",
 		float_bits(md->f_number), float_bits(md->exposure_time), float_bits(md->focal_length),
 		(unsigned int)md->focal_length_35mm_equivalent, (unsigned int)md->iso_speed, (int)md->rating,
-		(int)md->orientation, float_bits(md->altitude), float_bits(md->gps_speed),
+		(int)md->orientation, float_bits(md->altitude), float_bits(df_item_details_of(md)->gps_speed),
 		df_gps_is_valid(md->coordinate) ? "true" : "false", double_bits(md->coordinate.latitude),
-		double_bits(md->coordinate.longitude), (unsigned int)md->year, (unsigned int)md->season, (int)md->track.x,
-		(int)md->track.y, (int)md->disk.x, (int)md->disk.y, (int)md->episode.x, (int)md->episode.y,
-		(int)md->panorama);
+		double_bits(md->coordinate.longitude), (unsigned int)md->year, (unsigned int)df_item_details_of(md)->season,
+		(int)df_item_details_of(md)->track.x, (int)df_item_details_of(md)->track.y, (int)df_item_details_of(md)->disk.x,
+		(int)df_item_details_of(md)->disk.y, (int)df_item_details_of(md)->episode.x,
+		(int)df_item_details_of(md)->episode.y, (int)md->panorama);
 	if (n2 > 0)
 	{
 		(void)df_array_append(out, dd_view_u8_make((const uint8_t*)buf, (size_t)n2));
@@ -6203,8 +6288,8 @@ static void should_read_photo_properties_as_diffractors_readers_did(dd_test* t)
 		for (size_t i = cuts; i > 0; --i)
 		{
 			const dd_view_u8 cut = dd_view_u8_make(p->packet.p, p->packet.len * i / cuts);
-			const int wn1 =
-				snprintf(what_buf, sizeof what_buf, "%.*s cut %zu", (int)p->label.len, (const char*)p->label.p, i);
+			const int wn1 = snprintf(what_buf, sizeof what_buf, "%.*s cut %zu", (int)p->label.len,
+			                         (const char*)p->label.p, i);
 			sweep_read(dd_view_u8_make(NULL, 0), dd_view_u8_make(NULL, 0), cut, &outcome);
 			record_note(&record, &readings, dd_string_make((const uint8_t*)what_buf, (size_t)wn1), &outcome);
 
@@ -6316,14 +6401,15 @@ static void should_read_keywords_and_bylines_whole(dd_test* t)
 	df_item_metadata md = df_item_metadata_empty();
 	df_file_scan_result_to_props(&scanned, &md);
 
-	df_expect_text_ieq(t, df_cs("Holiday \"New York\" Paris"), md.tags,
+	df_expect_text_ieq(t, df_cs("Holiday \"New York\" Paris"), df_interned_text(md.tags),
 	                   "each keyword whole, a two-word one quoted", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Jane Doe; John Smith"), md.artist,
+	df_expect_text_ieq(t, df_cs("Jane Doe; John Smith"), df_interned_text(df_item_details_of(&md)->artist),
 	                   "each name whole and once, the by-lines after the EXIF Artist", __FILE__, __LINE__);
 
 	dd_string parts_out[16];
 	size_t split_count = 0;
-	(void)txt_str_split(md.artist, true, txt_str_is_artist_separator, (dd_slice_string){parts_out, 16}, &split_count);
+	(void)txt_str_split(df_interned_text(df_item_details_of(&md)->artist), true, txt_str_is_artist_separator,
+	                    (dd_slice_string){parts_out, 16}, &split_count);
 	df_expect_size_eq(t, 2, split_count, "the artist search splits the names apart", __FILE__, __LINE__);
 	if (split_count >= 2)
 	{
@@ -6468,8 +6554,7 @@ static const dd_test_case metadata_cases[] = {
 	{"Should read keywords and bylines whole", should_read_keywords_and_bylines_whole},
 	{"Should read back every xmp packet libfiles writes", should_read_back_every_xmp_packet_libfiles_writes},
 	{"Should collect descriptive fields", should_collect_descriptive_fields},
-	{"Should find where Windows shows another text in the metadata",
-     should_find_where_windows_shows_another_text},
+	{"Should find where Windows shows another text in the metadata", should_find_where_windows_shows_another_text},
 	{"Should scan info from title", should_scan_info_from_title},
 	{"Should read show and season from folders", should_read_show_and_season_from_folders},
 	{"Should derive values from names", should_derive_values_from_names},
@@ -6518,7 +6603,8 @@ static const dd_test_case metadata_cases[] = {
 	{"Should preserve high audio sample rates", should_preserve_high_audio_sample_rates},
 	{"Should not resurrect container tags", should_not_resurrect_container_tags},
 	{"Should write face names into their regions", should_write_face_names_into_their_regions},
-	{"Should apply property level Windows metadata precedence", should_apply_property_level_windows_metadata_precedence},
+	{"Should apply property level Windows metadata precedence",
+     should_apply_property_level_windows_metadata_precedence},
 	{"Should read language suffixed container tags", should_read_language_suffixed_container_tags},
 	{"Should scan raw metadata", should_scan_raw},
 	{"Should scan mod metadata", should_scan_mod},
@@ -6565,5 +6651,3 @@ const dd_test_suite df_test_metadata_suite = {
 	metadata_cases,
 	sizeof metadata_cases / sizeof metadata_cases[0],
 };
-
-

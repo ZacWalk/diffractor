@@ -77,7 +77,8 @@ enum
 	DF_DYN_MENU_PLAYBACK = 6,
 	DF_DYN_MENU_BAR_MORE = 7,
 	DF_DYN_MENU_DESCRIPTION_LINKS = 8,
-	DF_DYN_MENU_SIDEBAR_ROWS = 9
+	DF_DYN_MENU_SIDEBAR_ROWS = 9,
+	DF_DYN_MENU_GRADING = 10
 };
 
 /* The recent-changes row that opens the running bulk change; the session's changes are rows 1 to their count. */
@@ -121,11 +122,23 @@ uint32_t df_command_group_of(df_command id);
 bool df_commands_query_menu(uint32_t section, uint64_t item, ui_reply* reply);
 bool df_commands_query_why(df_command id, ui_reply* reply);
 
+/* Facts shared by every file in the Rate or Label menu's selection. */
+typedef struct df_grading_summary
+{
+	dd_string label;
+	bool all_starred;
+} df_grading_summary;
+
+df_grading_summary df_selection_grading(const df_item_set* selected);
+
 /* Stores the command list for DF_MENU_COMMANDS / DF_DYN_MENU_COMMANDS (called by df_frame_track_menu)
    and DF_MENU_BAR_MORE / DF_DYN_MENU_BAR_MORE (called by app_toolbar layout). UI thread. */
 void df_commands_set_track_list(df_command_list commands);
 void df_commands_set_overflow_list(df_command_list commands);
 df_command_list df_commands_overflow_list_for_test(void);
+
+/* Accepts external pictures only as copies into the current folder. */
+uint32_t df_picture_drop(const struct df_view_state* s, const ui_event* e);
 
 /* Runs a dynamic menu choice: its row carries the menu's command (DF_CMD_MENU_PLAYBACK, DF_CMD_MENU_ZOOM,
    DF_CMD_MENU_LANGUAGE, DF_CMD_MENU_RECENT_CHANGES) and its item, which df_commands_run hands here. UI thread. */

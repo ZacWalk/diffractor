@@ -320,7 +320,7 @@ static inline df_copy_grade df_dup_match_grade(const df_index_file* file, const 
 		return DF_COPY_GRADE_IDENTICAL;
 	}
 
-	const bool name_match = txt_icmp(file->name, other_file->name) == 0;
+	const bool name_match = txt_icmp(df_interned_text(file->name), df_interned_text(other_file->name)) == 0;
 
 	if (name_match && df_file_type_has_trait(file->ft, DF_FILE_TRAIT_AV) && file->size == other_file->size)
 	{
@@ -343,7 +343,7 @@ static inline df_copy_grade df_dup_match_grade_item(const df_index_file* file, c
 		return DF_COPY_GRADE_IDENTICAL;
 	}
 
-	const bool name_match = txt_icmp(file->name, other_file->name) == 0;
+	const bool name_match = txt_icmp(df_interned_text(file->name), other_file->name) == 0;
 
 	if (name_match && df_file_type_has_trait(file->ft, DF_FILE_TRAIT_AV) && file->size == other_file->size)
 	{
@@ -390,7 +390,7 @@ static inline df_dup_match_result df_dup_match(const df_related_info* file, cons
 		return r;
 	}
 
-	if (txt_icmp(file->name, other_file->name) == 0)
+	if (txt_icmp(file->name, df_interned_text(other_file->name)) == 0)
 	{
 		if (file->ft != NULL && df_file_type_has_trait(file->ft, DF_FILE_TRAIT_AV) && file->size != 0 &&
 		    other_file->size != 0 && file->size == other_file->size)
@@ -407,16 +407,17 @@ static inline df_dup_match_result df_dup_match(const df_related_info* file, cons
 		}
 	}
 
+	const df_phash_rotations other_hashes = df_index_file_phash(other_file);
 	if (file->ft != NULL && other_file->ft != NULL && df_file_type_has_trait(file->ft, DF_FILE_TRAIT_BITMAP) &&
 	    df_file_type_has_trait(other_file->ft, DF_FILE_TRAIT_BITMAP) &&
 	    df_related_info_created(file) == df_index_file_created(other_file) && df_phash_is_usable(file->phash.h[0]) &&
-	    other_file->has_phash && df_phash_is_usable(other_file->phash.h[0]) && !file->duplicate_crowded &&
+	    other_file->has_phash && df_phash_is_usable(other_hashes.h[0]) && !file->duplicate_crowded &&
 	    !other_dups.same_picture_crowded &&
 	    df_same_picture_shape(file->dimensions,
 	                          other_file->has_metadata ? df_item_metadata_dimensions(&other_file->metadata)
 	                                                   : (ld_size){0, 0},
 	                          true) &&
-	    df_phash_rotations_distance(file->phash.h[0], other_file->phash) <= DF_MAX_DUPLICATE_PHASH_DISTANCE)
+	    df_phash_rotations_distance(file->phash.h[0], other_hashes) <= DF_MAX_DUPLICATE_PHASH_DISTANCE)
 	{
 		df_dup_match_result r = {3, DF_COPY_GRADE_SAME_PICTURE};
 		return r;
@@ -498,25 +499,27 @@ typedef struct df_prop_text_summary
 	df_hash by_key;   /* df_hash_string_nocase(text) -> index in entries */
 } df_prop_text_summary;
 
-typedef struct df_prop_strings_entry
+/* What the sidebar can list of music, films and television. */
+typedef enum df_index_media_kind
 {
-	df_prop_id key;
-	df_array strings; /* dd_string (interned) */
-	df_hash by_key;
-} df_prop_strings_entry;
+	DF_INDEX_ARTISTS,
+	DF_INDEX_ALBUMS,
+	DF_INDEX_GENRES,
+	DF_INDEX_SHOWS,
+	DF_INDEX_MEDIA_KINDS
+} df_index_media_kind;
 
 typedef struct df_tag_companion_entry
 {
 	dd_string tag;   /* interned */
-	df_array counts; /* df_text_word_count or companion counts */
-	df_hash by_key;
+	df_array counts; /* df_tag_companion_count */
 } df_tag_companion_entry;
 
 typedef struct df_index_metadata_summary
 {
-	df_shared shared;       /* kind DF_SHARED_INDEX_METADATA_SUMMARY */
-	df_array distinct_text; /* df_prop_strings_entry */
-	df_hash distinct_text_by_id;
+	df_shared shared;         /* kind DF_SHARED_INDEX_METADATA_SUMMARY */
+	df_array distinct_genres; /* dd_string (interned) */
+	df_hash distinct_genres_by_key;
 	df_text_word_counts distinct_words;
 	df_array sorted_words; /* dd_string (interned), sorted by txt_icmp */
 	df_trigram_index word_trigrams;
@@ -527,6 +530,7 @@ typedef struct df_index_metadata_summary
 	df_prop_text_summary distinct_labels;
 	df_file_group_histogram distinct_ratings[6];
 	df_prop_text_summary distinct_people;
+	df_prop_text_summary distinct_media[DF_INDEX_MEDIA_KINDS];
 } df_index_metadata_summary;
 
 df_index_metadata_summary* df_index_metadata_summary_make(void);
@@ -914,6 +918,7 @@ bool df_index_state_find_scanned_item(df_index_state* self, dd_string id, df_ind
 
 df_file_group_histogram df_index_state_label_summary(df_index_state* self, dd_string label);
 df_file_group_histogram df_index_state_tag_summary(df_index_state* self, dd_string tag);
+df_file_group_histogram df_index_state_media_summary(df_index_state* self, df_index_media_kind kind, dd_string text);
 df_file_group_histogram df_index_state_rating_summary(df_index_state* self, int32_t rating);
 df_file_group_histogram df_index_state_person_summary(df_index_state* self, dd_string name);
 
@@ -1053,6 +1058,9 @@ df_file_group_histogram df_index_state_file_types(df_index_state* self);
 dd_status df_index_state_distinct_genres(df_index_state* self, df_array* out_genres);
 dd_status df_index_state_distinct_tags(df_index_state* self, df_array* out_entries);
 dd_status df_index_state_distinct_labels(df_index_state* self, df_array* out_entries);
+/* Appends the limit entries of kind holding the most items, in name order. */
+dd_status df_index_state_distinct_media(df_index_state* self, df_index_media_kind kind, size_t limit,
+                                        df_array* out_entries);
 dd_status df_index_state_distinct_people(df_index_state* self, df_array* out_entries);
 void df_index_state_distinct_ratings(df_index_state* self, df_file_group_histogram out[6]);
 

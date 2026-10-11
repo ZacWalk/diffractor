@@ -19,6 +19,7 @@
 #include "model.h"
 #include "model_index.h"
 #include "model_tokenizer.h"
+#include "ui_controls.h"
 #include "util_top.h"
 #include "view_tag_review.h"
 #include "libdesktop/text/compare.h"
@@ -88,6 +89,7 @@ typedef struct df_tags_view_block
 	ui_label_state help_1;
 	ui_label_state help_2;
 	ui_table_state table;
+	df_list_message list_message;
 } df_tags_view_block;
 
 static const ui_def tags_view_def[] = {
@@ -98,11 +100,7 @@ static const ui_def tags_view_def[] = {
      .style = UI_SPLIT_ROW,
      .flags = UI_SPLIT_RATIO,
      .min = 260.0},
-	{.kind = UI_TABLE,
-     .id = ID_TAGS_TABLE,
-     .grow = 1,
-     .flags = UI_SCROLL_SPLIT_RAIL,
-     .state = offsetof(df_tags_view_block, table)},
+	DF_LIST_TABLE_ROWS(ID_TAGS_TABLE, offsetof(df_tags_view_block, table), offsetof(df_tags_view_block, list_message)),
 	{.kind = UI_SCROLL,
      .children = 1,
      .id = ID_TAGS_SCROLL,
@@ -146,8 +144,8 @@ static const ui_def tags_view_def[] = {
      .state = offsetof(df_tags_view_block, add_remove_label)},
 	{.kind = UI_EDIT,
      .id = ID_TAGS_EDIT,
-     .style = UI_EDIT_MULTILINE,
-     .height = 110,
+     .label = DF_T_TAG_ADD_OR_REMOVE_LABEL,
+     .style = UI_EDIT_PATH,
      .state = offsetof(df_tags_view_block, edit),
      .buffer = offsetof(df_tags_view_block, tags_buf),
      .capacity = sizeof(((df_tags_view_block*)0)->tags_buf),
@@ -259,9 +257,8 @@ static void ensure_init(void)
 		return;
 	}
 	state_initialized = true;
-	df_view_list_init(&state.list, &state.block.view, ID_TAGS_TABLE, 3);
-	static const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_TAGS_COLUMN_ITEM, DF_TEXT_EMPTY, DF_T_TAGS_COLUMN_RESULT,
-	                                                    DF_TEXT_EMPTY, DF_TEXT_EMPTY};
+	df_view_list_init(&state.list, &state.block.view, ID_TAGS_TABLE, 2);
+	static const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_TAGS_COLUMN_ITEM, DF_T_TAGS_COLUMN_RESULT};
 	df_view_list_set_columns(&state.list, titles, NULL, DF_T_TAGS_VIEW_EMPTY_MESSAGE);
 	df_array_init(&state.adds, sizeof(dd_string));
 	df_array_init(&state.removes, sizeof(dd_string));
@@ -949,9 +946,9 @@ static void tags_refresh_inner(df_view_state* s)
 
 		df_tag_set result;
 		df_tag_set_init(&result);
-		if (md != NULL && md->tags.len > 0)
+		if (md != NULL && df_interned_text(md->tags).len > 0)
 		{
-			(void)df_tag_set_parse(&result, md->tags);
+			(void)df_tag_set_parse(&result, df_interned_text(md->tags));
 		}
 		dd_string before = df_tag_set_to_string(&result, df_cs(" "), false, dd_slice_of(before_buf, sizeof before_buf));
 
@@ -967,13 +964,9 @@ static void tags_refresh_inner(df_view_state* s)
 		{
 			memset(row, 0, sizeof *row);
 			(void)df_text_copy(dd_slice_of(row->col[0], sizeof row->col[0]), item->name);
-			(void)df_text_copy(dd_slice_of(row->col[2], sizeof row->col[2]),
+			(void)df_text_copy(dd_slice_of(row->col[1], sizeof row->col[1]),
 			                   changed ? after : df_tt(DF_T_TAGS_UNCHANGED));
-			row->text_color[2] = changed ? changed_color : unchanged_color;
-			if (changed)
-			{
-				row->icons[1] = DF_ICON_NEXT;
-			}
+			row->text_color[1] = changed ? changed_color : unchanged_color;
 			row->work_index = count++;
 		}
 
@@ -1181,11 +1174,7 @@ static uint32_t tags_view_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 			(void)df_complete_tag_at(e->in.text, caret,
 			                         (df_tag_vocab_view){(const df_tag_vocab_entry*)state.vocab.p, state.vocab.count},
 			                         &start, &offers);
-			for (size_t i = 0; i < offers.count; ++i)
-			{
-				ui_choice c = {.text = *(const dd_string*)df_array_at(&offers, i), .item = i + 1};
-				(void)ui_reply_choice(reply, &c);
-			}
+			df_reply_tag_offers(reply, e->in.text, start, &offers, df_cs(" "));
 			df_array_free(&offers);
 			return UI_ANSWERED;
 		}
@@ -1351,6 +1340,11 @@ static dd_string tags_status(df_view_state* s)
 	return df_cs(state.list.status);
 }
 
+static df_view_list* tags_list(void)
+{
+	return df_tag_review_is_open() ? df_tag_review_list() : &state.list;
+}
+
 static df_view_progress tags_progress(df_view_state* s)
 {
 	(void)s;
@@ -1405,6 +1399,7 @@ const df_view_ops df_view_tags_ops = {
 	.title = tags_title,
 	.status = tags_status,
 	.progress = tags_progress,
+	.list = tags_list,
 	.reviewing = tags_reviewing,
 	.bars = tags_bars,
 	.context_menu = tags_context_menu,

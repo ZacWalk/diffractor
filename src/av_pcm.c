@@ -251,7 +251,7 @@ size_t df_rendered_audio_stream_read_at(df_rendered_audio_stream* stream, uint64
 				const uint64_t at = skip + (uint64_t)i;
 				uint16_t bits = 0;
 				memcpy(&bits, stream->scratch.p + (size_t)(at / 2u) * 2u, 2u);
-				out.p[done + i] = (uint8_t)((bits >> ((at % 2u) * 8u)) & 0xFFu);
+				out.p[done + i] = (uint8_t)(((uint32_t)bits >> ((at % 2u) * 8u)) & 0xFFu);
 			}
 		}
 

@@ -57,18 +57,6 @@ typedef struct df_tag_companion_count
 	int32_t count;
 } df_tag_companion_count;
 
-typedef struct df_tag_companion_map
-{
-	df_array entries; /* df_tag_companion_entry */
-	df_hash by_key;   /* df_hash_string_nocase(tag) -> index */
-} df_tag_companion_map;
-
-typedef struct df_distinct_prop_strings
-{
-	df_array strings; /* dd_string (interned) */
-	df_hash seen;     /* df_hash_string_nocase(s) -> 1 */
-} df_distinct_prop_strings;
-
 /* Shared immutable list of unique interned folder paths. */
 typedef struct df_shared_folders
 {

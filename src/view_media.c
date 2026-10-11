@@ -349,6 +349,7 @@ static const ui_def media_def[] =
      {.kind = UI_ROW, .children = 6, .grow = 4, .gap = 4, .align = UI_ALIGN_CENTRE},
      {.kind = UI_BUTTON,
       .id = ID_PIC_PLAY_PAUSE,
+      .label = DF_T_COMMAND_PLAY,
       .motion = UI_MOTION_FADE,
       .width = 32,
       .style = UI_BUTTON_ICON,
@@ -363,6 +364,7 @@ static const ui_def media_def[] =
       .capacity = sizeof(((df_media_view_block*)0)->clocks.elapsed)},
      {.kind = UI_SLIDER,
       .id = ID_PIC_SCRUBBER,
+      .label = DF_T_TIMELINE_TITLE,
       .motion = UI_MOTION_FADE,
       .style = UI_SLIDER_TIMELINE,
       .flags = UI_TOOLTIP,
@@ -539,6 +541,7 @@ static const ui_def media_def[] =
      {.kind = UI_ROW, .children = 5, .gap = 4},
      {.kind = UI_BUTTON,
       .id = ID_OVERLAY_PLAY_PAUSE,
+      .label = DF_T_COMMAND_PLAY,
       .width = 28,
       .style = UI_BUTTON_ICON,
       .icon = DF_ICON_PLAY,
@@ -557,6 +560,7 @@ static const ui_def media_def[] =
       .capacity = sizeof(((df_media_view_block*)0)->clocks.elapsed)},
      {.kind = UI_SLIDER,
       .id = ID_OVERLAY_SCRUBBER,
+      .label = DF_T_TIMELINE_TITLE,
       .style = UI_SLIDER_TIMELINE,
       .flags = UI_HIDDEN | UI_TOOLTIP,
       .grow = 1,
@@ -1664,6 +1668,7 @@ static void sync_monitor(df_media_monitor_state* m, df_media_presentation_kind k
 		{
 			source = d->selected_item_data.p;
 			source_size = d->selected_item_data.count;
+			c64_generation = d->c64_request;
 			textures = kind == DF_MEDIA_PRES_C64_DISK ? s->textures : NULL;
 		}
 	}
@@ -2025,6 +2030,7 @@ static uint32_t media_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 
 	case UI_EV_SELECT:
 	case UI_EV_OPEN:
+		if (e->type == UI_EV_OPEN && df_preview_open(&media_state.block.preview, s, e->id, e->item)) return UI_DONE;
 		if (e->id == ID_OVERLAY_STRIP)
 		{
 			if (overlay_strip_is_current(s) && e->item != 0 && e->item != media_state.overlay_focus &&
@@ -2117,6 +2123,7 @@ static uint32_t media_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 		return UI_DEFAULT;
 
 	case UI_Q_TOOLTIP:
+		if (e->id == ID_PIC_OPTIONS || e->id == ID_OVERLAY_OPTIONS) return df_media_options_tooltip(s, reply);
 		if (e->id == ID_AUDIO_MONITOR && media_state.monitor.kind == DF_MEDIA_PRES_TRACKER)
 		{
 			return df_tracker_monitor_tooltip(&media_state.monitor.control.tracker, view->scale, e->in.point, reply);

@@ -77,12 +77,14 @@ Every block Diffractor allocates has one owner, and each kind of data keeps to o
 - **Two allocators.** `df_alloc()` answers the allocator for the calling thread's work: sys's heap in a run, and in a
   test the tally the runner installs with `df_alloc_use` around each test, on the test's thread
   ([dd's testing](../../dd/docs/testing.md#allocation)). A block records the allocator it came from and goes back to
-  it. `df_alloc_process()` is always sys's heap, and never counted.
-- **What lives for the process** comes from `df_alloc_process()`, so no test's tally counts what outlasts the test:
-  the intern pool, the translations, settings' favourite searches, the file formats' tables, the thumbnail store's
-  tables, the face networks, the gazetteer's tables, the crash-files list, the gallery's texture cache, the arrays of
-  Items, the media view and the strip, visits work, and the player's tone-map table, scalers and PCM streams. Callers
-  such as `df_view_state_instance` pass that allocator explicitly; app code does not swap the test allocator.
+  it. `df_alloc_process()` is always sys's heap, and never in a test's tally. `df_alloc_for(tag)` and
+  `df_alloc_process_for(tag)` are the same two, with their live bytes counted for the performance summary's Memory
+  rows: a large consumer allocates through its `df_memory_tag`.
+- **What lives for the process** comes from `df_alloc_process()`, so no test's tally counts what outlasts the test: the
+  intern pool, the translations, settings' favourite searches, the file formats' tables, the thumbnail store's tables,
+  the face networks (only while in use), the gazetteer's tables, the crash-files list, the gallery's texture cache, the
+  arrays of Items, the media view and the strip, visits work, and the player's tone-map table, scalers and PCM streams.
+  Callers such as `df_view_state_instance` pass that allocator explicitly; app code does not swap the test allocator.
 - **Caps.** Copied text has fixed caps: `DF_PATH_CAP` (4096 bytes), and the name, line and message caps beside it.
   `df_text_copy` cuts at a UTF-8 boundary. `df_path_copy` answers empty when a path does not fit, because a cut path
   names another file.
@@ -91,6 +93,15 @@ Every block Diffractor allocates has one owner, and each kind of data keeps to o
   reaches) with `DD_TOO_LARGE` and refused memory with `DD_NO_MEMORY`, answering empty for both. `df_intern` answers
   empty for over-long text, logged once, and stops the program when memory is refused, since an empty path in place
   of a real one could move or delete the wrong file. `df_is_interned` tells an interned string from another.
+  A record kept in number, as the index keeps its files, holds text as a `df_interned`: a 32-bit place in the pool, 0
+  for empty, equal exactly where the text is. Code reads and passes `dd_string`; `df_interned_of` and
+  `df_interned_text` convert, the second without a lock. A `df_interned` means nothing in another run and is never
+  written to disk. Records hold text as it was read, and it is translated as it is shown.
+- **Shared details.** What few files have, or many have alike (audio, video, copyright, colour and book fields), is a
+  `df_item_details`, interned whole: a file holds the 32-bit place of its combination. Each new combination stays for
+  the run, so code changes a copy and sets it once with `df_item_metadata_set_details`, never a field at a time.
+- **Kept searches.** A `df_search` is a fixed 7 KB, for working with. What keeps many, as the sidebar does, keeps
+  `df_packed_search`: an immutable shared block of only the parts the search has.
 
 ### Arrays and bindings
 

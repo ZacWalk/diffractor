@@ -415,8 +415,8 @@ static bool turned_jpeg_bytes(dd_test* t, dd_view_u8 jpeg, dd_orientation orient
 	const dd_file_writer writer = dd_memory_file_writer(&mf);
 	lf_lossless_turn turn;
 	memset(&turn, 0, sizeof turn);
-	const dd_status st =
-		lf_jpeg_transformer_turn(transformer, jpeg, encoder, orientation, UINT64_MAX, &writer, &turn, NULL);
+	const dd_status st = lf_jpeg_transformer_turn(transformer, jpeg, encoder, orientation, UINT64_MAX, &writer, &turn,
+	                                              NULL);
 	if (st == DD_OK)
 	{
 		(void)df_array_append(out_bytes, dd_memory_file_bytes(&mf));
@@ -664,8 +664,8 @@ static void should_fit_document_correction_to_controls(dd_test* t)
 	                  __LINE__);
 	df_expect_bool_eq(t, true, fabs(correction.perspective_horizontal - horizontal) < 0.01,
 	                  "recovers horizontal perspective", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, fabs(correction.perspective_vertical - vertical) < 0.01,
-	                  "recovers vertical perspective", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, fabs(correction.perspective_vertical - vertical) < 0.01, "recovers vertical perspective",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, fabs(correction.straighten) < 0.5, "rectified page needs no straighten", __FILE__,
 	                  __LINE__);
 
@@ -676,7 +676,8 @@ static void should_fit_document_correction_to_controls(dd_test* t)
 	edits.perspective_horizontal = correction.perspective_horizontal;
 	edits.perspective_vertical = correction.perspective_vertical;
 	edits.crop = correction.crop;
-	df_expect_bool_eq(t, true, fabs(df_quadd_angle(df_image_edits_crop_bounds(&edits, extent)) - correction.straighten) < 0.5,
+	df_expect_bool_eq(t, true,
+	                  fabs(df_quadd_angle(df_image_edits_crop_bounds(&edits, extent)) - correction.straighten) < 0.5,
 	                  "crop angle matches straighten", __FILE__, __LINE__);
 
 	const df_quadd effective = df_image_edits_effective_crop_bounds(&edits, extent);
@@ -752,11 +753,11 @@ static void should_detect_photographed_document(dd_test* t)
 		return;
 	}
 	uint8_t path_buf[DF_PATH_CAP];
-	const dd_string doc_path =
-		test_sub_file_path(df_cs("excluded1"), df_cs("document.png"), dd_slice_of(path_buf, sizeof path_buf));
+	const dd_string doc_path = test_sub_file_path(df_cs("excluded1"), df_cs("document.png"),
+	                                              dd_slice_of(path_buf, sizeof path_buf));
 	df_file_load_result loaded = df_files_load(&loader, doc_path, false, DF_DECODE_INTENT_DISPLAY);
-	const df_image* const surface =
-		df_file_load_result_to_surface(&loaded, (ld_size){768, 768}, false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* const surface = df_file_load_result_to_surface(&loaded, (ld_size){768, 768}, false, NULL, 0,
+	                                                               DF_DECODE_INTENT_DISPLAY);
 	const ld_size loaded_dims = df_file_load_result_dimensions(&loaded);
 	const df_document_detection_result detected = df_detect_document(surface, loaded_dims);
 
@@ -791,8 +792,8 @@ static void should_detect_document_at_image_edge(dd_test* t)
 		}
 	}
 
-	const df_document_detection_result detected =
-		df_detect_document(document, (ld_size){document->pixels.width, document->pixels.height});
+	const df_document_detection_result detected = df_detect_document(document, (ld_size){document->pixels.width,
+	                                                                                     document->pixels.height});
 	df_expect_bool_eq(t, true, df_document_detection_result_valid(&detected), "detects document touching image edge",
 	                  __FILE__, __LINE__);
 	df_image_release(document);
@@ -827,8 +828,8 @@ static void should_detect_low_contrast_document(dd_test* t)
 		}
 	}
 
-	const df_document_detection_result detected =
-		df_detect_document(document, (ld_size){document->pixels.width, document->pixels.height});
+	const df_document_detection_result detected = df_detect_document(document, (ld_size){document->pixels.width,
+	                                                                                     document->pixels.height});
 	df_expect_bool_eq(t, true, df_document_detection_result_valid(&detected), "detects low contrast document", __FILE__,
 	                  __LINE__);
 	df_expect_bool_eq(t, true, detected.extent.width > 140 && detected.extent.width < 210,
@@ -1057,13 +1058,12 @@ static void should_auto_colour_against_a_cast(dd_test* t)
 
 		df_auto_color_settings dim_settings = {0};
 		const bool measured_dim = df_analyze_auto_color(dim, &dim_settings);
-		draw_grade_set(&fixture_scratch->grade, dim_settings.vibrance, 0.0, dim_settings.darks,
-		               dim_settings.midtones, dim_settings.lights, dim_settings.contrast, dim_settings.brightness,
-		               dim_settings.temperature, dim_settings.tint);
+		draw_grade_set(&fixture_scratch->grade, dim_settings.vibrance, 0.0, dim_settings.darks, dim_settings.midtones,
+		               dim_settings.lights, dim_settings.contrast, dim_settings.brightness, dim_settings.temperature,
+		               dim_settings.tint);
 		df_image* const lifted = df_image_create(dim->pixels.format, dim->pixels.width, dim->pixels.height);
-		const bool graded_dim =
-			measured_dim && lifted != NULL &&
-			draw_grade_apply(&fixture_scratch->grade, df_image_view(dim), lifted->pixels) == DD_OK;
+		const bool graded_dim = measured_dim && lifted != NULL &&
+		                        draw_grade_apply(&fixture_scratch->grade, df_image_view(dim), lifted->pixels) == DD_OK;
 		double after_mean = 0.0;
 		if (graded_dim)
 		{
@@ -1074,8 +1074,8 @@ static void should_auto_colour_against_a_cast(dd_test* t)
 			after_mean /= 176.0;
 		}
 		df_expect_bool_eq(t, true, graded_dim && after_mean > before_mean + 24.0,
-		                  "auto colour lifts an underexposed picture without treating it as a flat cast",
-		                  __FILE__, __LINE__);
+		                  "auto colour lifts an underexposed picture without treating it as a flat cast", __FILE__,
+		                  __LINE__);
 		df_image_release(lifted);
 		df_image_release(dim);
 	}
@@ -1163,7 +1163,7 @@ static void assert_rotate_orientation(dd_test* t, dd_orientation orientation, co
 	df_image_edits edits;
 	df_image_edits_init(&edits);
 	edits.crop = df_rotate_command_crop_bounds((ld_size){source->pixels.width, source->pixels.height}, orientation,
-	                                          DRAW_SIMPLE_ROT_90, true);
+	                                           DRAW_SIMPLE_ROT_90, true);
 	const df_image* const actual = df_apply_image_edits(source, &edits, NULL, 0, NULL, df_bytes_empty());
 	df_image* const displayed = transform_image(source, draw_orientation_transform(orientation));
 	df_image* const expected = displayed != NULL ? transform_image(displayed, DRAW_SIMPLE_ROT_270) : NULL;
@@ -1209,8 +1209,9 @@ static void should_build_rotated_edit_preview_surface(dd_test* t)
 	const dd_string path = test_file_path(df_cs("Test.jpg"), dd_slice_of(path_buf, sizeof path_buf));
 	df_file_load_result loaded = df_files_load(&ff, path, false, DF_DECODE_INTENT_DISPLAY);
 	const ld_size source_dimensions = df_file_load_result_dimensions(&loaded);
-	const df_image* const source = df_file_load_result_to_surface(
-		&loaded, scale_dimensions_within(source_dimensions, 192), false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* const source = df_file_load_result_to_surface(&loaded,
+	                                                              scale_dimensions_within(source_dimensions, 192),
+	                                                              false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
 
 	df_image_edits edits;
 	df_image_edits_init(&edits);
@@ -1220,8 +1221,9 @@ static void should_build_rotated_edit_preview_surface(dd_test* t)
 	df_expect_bool_eq(t, true, preview != NULL, "rotated edit preview is valid", __FILE__, __LINE__);
 	if (preview != NULL && source != NULL)
 	{
-		const ld_size expected_dimensions =
-			scale_dimensions_within((ld_size){source->pixels.height, source->pixels.width}, 128);
+		const ld_size expected_dimensions = scale_dimensions_within((ld_size){source->pixels.height,
+		                                                                      source->pixels.width},
+		                                                            128);
 		df_expect_i32_eq(t, expected_dimensions.width, preview->pixels.width, "rotated edit preview width", __FILE__,
 		                 __LINE__);
 		df_expect_i32_eq(t, expected_dimensions.height, preview->pixels.height, "rotated edit preview height", __FILE__,
@@ -1257,7 +1259,8 @@ static void should_build_straightened_edit_preview_without_black_corners(dd_test
 		                  "straightened edit preview is bounded", __FILE__, __LINE__);
 		const uint32_t rgb_mask = UINT32_C(0x00FFFFFF);
 		const uint32_t white = UINT32_C(0x00FFFFFF);
-		df_expect_u32_eq(t, white, image_get_pixel(preview, preview->pixels.width / 2, preview->pixels.height / 2) & rgb_mask,
+		df_expect_u32_eq(t, white,
+		                 image_get_pixel(preview, preview->pixels.width / 2, preview->pixels.height / 2) & rgb_mask,
 		                 "straightened edit preview center", __FILE__, __LINE__);
 		df_expect_u32_eq(t, white, image_get_pixel(preview, 0, 0) & rgb_mask,
 		                 "straightened edit preview top-left corner", __FILE__, __LINE__);
@@ -1348,8 +1351,8 @@ static void should_save_oriented_edit_upright(dd_test* t)
 	// change, which forces a re-encode rather than a lossless transform.
 	df_image_edits edits;
 	df_image_edits_init(&edits);
-	edits.crop =
-		df_edit_view_state_initial_crop(df_file_load_result_dimensions(&loaded), df_file_load_result_orientation(&loaded));
+	edits.crop = df_edit_view_state_initial_crop(df_file_load_result_dimensions(&loaded),
+	                                             df_file_load_result_orientation(&loaded));
 	edits.brightness = 0.25;
 
 	df_edit_view_state_save_metadata_edits(&storage->md_edits, true, df_file_load_result_orientation(&loaded));
@@ -1414,7 +1417,8 @@ static void assert_gain_map_registers(dd_test* t, dd_string path, const char* me
 		df_array_free(&saved);
 		return;
 	}
-	df_image* const photo = df_files_bytes_to_surface(&ff, saved_view, (ld_size){0, 0}, false, DF_DECODE_INTENT_DISPLAY);
+	df_image* const photo = df_files_bytes_to_surface(&ff, saved_view, (ld_size){0, 0}, false,
+	                                                  DF_DECODE_INTENT_DISPLAY);
 	df_image* const map = df_files_bytes_to_surface(&ff, gain_map, (ld_size){0, 0}, false, DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, photo != NULL && map != NULL, message, __FILE__, __LINE__);
 	if (photo == NULL || map == NULL)
@@ -1429,7 +1433,8 @@ static void assert_gain_map_registers(dd_test* t, dd_string path, const char* me
 	const double photo_aspect = (double)photo->pixels.width / (double)photo->pixels.height;
 	const double map_aspect = (double)map->pixels.width / (double)map->pixels.height;
 	df_expect_bool_eq(t, true, fabs(photo_aspect - map_aspect) < 0.15, message, __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, map->pixels.width * 3 < photo->pixels.width && map->pixels.width * 5 > photo->pixels.width,
+	df_expect_bool_eq(t, true,
+	                  map->pixels.width * 3 < photo->pixels.width && map->pixels.width * 5 > photo->pixels.width,
 	                  message, __FILE__, __LINE__);
 
 	int32_t compared = 0;
@@ -1440,10 +1445,10 @@ static void assert_gain_map_registers(dd_test* t, dd_string path, const char* me
 		{
 			const double u = ((double)i + 0.5) / 8.0;
 			const double v = ((double)j + 0.5) / 8.0;
-			const uint32_t photo_px =
-				image_get_pixel(photo, (int32_t)(u * (double)photo->pixels.width), (int32_t)(v * (double)photo->pixels.height));
-			const uint32_t map_px =
-				image_get_pixel(map, (int32_t)(u * (double)map->pixels.width), (int32_t)(v * (double)map->pixels.height));
+			const uint32_t photo_px = image_get_pixel(photo, (int32_t)(u * (double)photo->pixels.width),
+			                                          (int32_t)(v * (double)photo->pixels.height));
+			const uint32_t map_px = image_get_pixel(map, (int32_t)(u * (double)map->pixels.width),
+			                                        (int32_t)(v * (double)map->pixels.height));
 			const uint32_t photo_level = (photo_px >> 8) & 0xFFu;
 			const uint32_t map_level = (map_px >> 8) & 0xFFu;
 			// Near the edge between the halves either may be mid grey.
@@ -1469,8 +1474,8 @@ static void assert_gain_map_registers(dd_test* t, dd_string path, const char* me
 			const dd_string container = df_cs("http://ns.google.com/photos/1.0/container/");
 			const dd_string hdrgm = df_cs("http://ns.adobe.com/hdr-gain-map/1.0/");
 			const dd_string container_prefix = lf_xmp_register_namespace(xmp, container, df_cs("Container"));
-			const dd_string item_prefix = lf_xmp_register_namespace(
-				xmp, df_cs("http://ns.google.com/photos/1.0/container/item/"), df_cs("Item"));
+			const dd_string item_prefix =
+				lf_xmp_register_namespace(xmp, df_cs("http://ns.google.com/photos/1.0/container/item/"), df_cs("Item"));
 			(void)lf_xmp_register_namespace(xmp, hdrgm, df_cs("hdrgm"));
 
 			char length_path_buf[256];
@@ -1480,13 +1485,14 @@ static void assert_gain_map_registers(dd_test* t, dd_string path, const char* me
 			dd_string length_val = df_string_empty();
 			if (path_n > 0)
 			{
-				(void)lf_xmp_get_property(xmp, container, dd_string_make((const uint8_t*)length_path_buf, (size_t)path_n),
-				                          &length_val, NULL);
+				(void)lf_xmp_get_property(xmp, container,
+				                          dd_string_make((const uint8_t*)length_path_buf, (size_t)path_n), &length_val,
+				                          NULL);
 			}
 			char expected_len_buf[32];
 			const int len_n = snprintf(expected_len_buf, sizeof expected_len_buf, "%zu", gain_map.len);
-			const dd_string expected_len =
-				len_n > 0 ? dd_string_make((const uint8_t*)expected_len_buf, (size_t)len_n) : df_string_empty();
+			const dd_string expected_len = len_n > 0 ? dd_string_make((const uint8_t*)expected_len_buf, (size_t)len_n)
+			                                         : df_string_empty();
 			df_expect_text_ieq(t, expected_len, length_val, "the photo's XMP gives the gain map's length", __FILE__,
 			                   __LINE__);
 			df_expect_bool_eq(t, true, lf_xmp_exists(xmp, hdrgm, df_cs("Version")),
@@ -1553,8 +1559,8 @@ static void should_keep_a_gain_map_through_an_edit(dd_test* t)
 
 	const dd_string source = df_test_temps_next_path(df_cs(".jpg"), dd_slice_of(fixture_scratch->source_buf,
 	                                                                            sizeof fixture_scratch->source_buf));
-	df_expect_bool_eq(t, true, df_test_write_file(source, df_array_bytes(&ultra_hdr)),
-	                  "the Ultra HDR JPEG is written", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_test_write_file(source, df_array_bytes(&ultra_hdr)), "the Ultra HDR JPEG is written",
+	                  __FILE__, __LINE__);
 	df_array_free(&ultra_hdr);
 	assert_gain_map_registers(t, source, "the source");
 
@@ -1682,8 +1688,7 @@ static void should_keep_sixteen_bits_through_an_edit(dd_test* t)
 	                                                                 NULL, 0, DF_DECODE_INTENT_EDIT);
 	const df_image* const disp_surf = df_file_load_result_to_surface(&fixture_scratch->loaded, (ld_size){0, 0}, false,
 	                                                                 NULL, 0, DF_DECODE_INTENT_DISPLAY);
-	df_expect_i32_eq(t, (int32_t)DD_PIXEL_RGBX16,
-	                 edit_surf != NULL ? (int32_t)edit_surf->pixels.format : -1,
+	df_expect_i32_eq(t, (int32_t)DD_PIXEL_RGBX16, edit_surf != NULL ? (int32_t)edit_surf->pixels.format : -1,
 	                 "an edit decodes it at sixteen bits", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, disp_surf != NULL && draw_pixel_is_wide(disp_surf->pixels.format),
 	                  "the display, at a byte", __FILE__, __LINE__);
@@ -1850,8 +1855,8 @@ static void should_keep_a_photos_bits_through_an_edit_saved_over_it(dd_test* t)
 		                                            : df_save_jxl(ramp, NULL, &params, DD_ORIENTATION_TOP_LEFT, NULL);
 		uint8_t path_buf[DF_PATH_CAP];
 		const dd_string path = df_test_temps_next_path(extension, dd_slice_of(path_buf, sizeof path_buf));
-		df_expect_bool_eq(t, true, encoded != NULL && df_test_write_file(path, df_encoded_image_data(encoded)),
-		                  message, __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, encoded != NULL && df_test_write_file(path, df_encoded_image_data(encoded)), message,
+		                  __FILE__, __LINE__);
 		df_encoded_image_release(encoded);
 		df_expect_i32_eq(t, bits, stored_bit_depth(t, path), message, __FILE__, __LINE__);
 
@@ -1863,15 +1868,15 @@ static void should_keep_a_photos_bits_through_an_edit_saved_over_it(dd_test* t)
 		{
 			continue;
 		}
-		df_file_update_result upd =
-			df_files_update_in_place(&ff, path, NULL, &cropped, NULL, false, df_string_empty(), NULL);
+		df_file_update_result upd = df_files_update_in_place(&ff, path, NULL, &cropped, NULL, false, df_string_empty(),
+		                                                     NULL);
 		df_expect_bool_eq(t, true, df_file_op_result_success(&upd.op), message, __FILE__, __LINE__);
 		df_file_update_result_free(&upd);
 		df_expect_i32_eq(t, bits, stored_bit_depth(t, path), message, __FILE__, __LINE__);
 
 		df_file_load_result edited_load = df_files_load(&ff, path, false, DF_DECODE_INTENT_EDIT);
-		const df_image* const edited =
-			df_file_load_result_to_surface(&edited_load, (ld_size){0, 0}, false, NULL, 0, DF_DECODE_INTENT_EDIT);
+		const df_image* const edited = df_file_load_result_to_surface(&edited_load, (ld_size){0, 0}, false, NULL, 0,
+		                                                              DF_DECODE_INTENT_EDIT);
 		df_expect_bool_eq(t, true, edited != NULL && edited->pixels.format == DD_PIXEL_RGBX16, message, __FILE__,
 		                  __LINE__);
 		if (edited != NULL)
@@ -1953,14 +1958,15 @@ static void should_keep_hdr_through_an_edit(dd_test* t)
 		params.hdr = hdr;
 		params.avif_bit_depth = 12;
 		params.jxl_lossless = true;
-		const df_encoded_image* const encoded =
-			dd_string_eq(extension, df_cs(".avif"))  ? df_save_avif(signal, NULL, &params, DD_ORIENTATION_TOP_LEFT, NULL)
-			: dd_string_eq(extension, df_cs(".jxl")) ? df_save_jxl(signal, NULL, &params, DD_ORIENTATION_TOP_LEFT, NULL)
-			                                         : df_save_png(signal, NULL, &hdr, NULL);
+		const df_encoded_image* const encoded = dd_string_eq(extension, df_cs(".avif"))
+		                                            ? df_save_avif(signal, NULL, &params, DD_ORIENTATION_TOP_LEFT, NULL)
+		                                        : dd_string_eq(extension, df_cs(".jxl"))
+		                                            ? df_save_jxl(signal, NULL, &params, DD_ORIENTATION_TOP_LEFT, NULL)
+		                                            : df_save_png(signal, NULL, &hdr, NULL);
 		const dd_string path = df_test_temps_next_path(extension, dd_slice_of(fixture_scratch->path_buf,
 		                                                                      sizeof fixture_scratch->path_buf));
-		df_expect_bool_eq(t, true, encoded != NULL && df_test_write_file(path, df_encoded_image_data(encoded)),
-		                  message, __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, encoded != NULL && df_test_write_file(path, df_encoded_image_data(encoded)), message,
+		                  __FILE__, __LINE__);
 		df_encoded_image_release(encoded);
 
 		if (!DD_EXPECT_OK(t, df_files_init(&fixture_scratch->ff)))
@@ -2045,8 +2051,8 @@ static void should_keep_hdr_through_an_edit(dd_test* t)
 	dd_arena_free(&scratch);
 	df_array_free(&jpeg_bytes);
 	df_expect_bool_eq(t, true, has_metadata, "the JPEG holds a gain map", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, has_metadata && metadata.alternate_headroom > 1.0,
-	                  "for the headroom the picture has", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, has_metadata && metadata.alternate_headroom > 1.0, "for the headroom the picture has",
+	                  __FILE__, __LINE__);
 
 	const dd_string webp = df_test_temps_next_path(df_cs(".webp"), dd_slice_of(fixture_scratch->webp_buf,
 	                                                                           sizeof fixture_scratch->webp_buf));
@@ -2226,7 +2232,8 @@ static void should_not_write_a_narrowed_hdr_photo_back_over_itself(dd_test* t)
 	df_file_encode_params params = df_file_encode_params_default();
 	params.has_hdr = true;
 	params.hdr = lf_hdr_description_default();
-	const df_encoded_image* const hdr = pq != NULL ? df_save_avif(pq, NULL, &params, DD_ORIENTATION_TOP_LEFT, NULL) : NULL;
+	const df_encoded_image* const hdr = pq != NULL ? df_save_avif(pq, NULL, &params, DD_ORIENTATION_TOP_LEFT, NULL)
+	                                               : NULL;
 	df_image_release(pq);
 	const dd_string hdr_path = df_test_temps_next_path(df_cs(".avif"), dd_slice_of(fixture_scratch->hdr_buf,
 	                                                                               sizeof fixture_scratch->hdr_buf));
@@ -2237,8 +2244,9 @@ static void should_not_write_a_narrowed_hdr_photo_back_over_itself(dd_test* t)
 	df_image* const ramp = deep_ramp(extent);
 	df_file_encode_params lossless = df_file_encode_params_default();
 	lossless.avif_lossless = true;
-	const df_encoded_image* const deep =
-		ramp != NULL ? df_save_avif(ramp, NULL, &lossless, DD_ORIENTATION_TOP_LEFT, NULL) : NULL;
+	const df_encoded_image* const deep = ramp != NULL
+	                                         ? df_save_avif(ramp, NULL, &lossless, DD_ORIENTATION_TOP_LEFT, NULL)
+	                                         : NULL;
 	df_image_release(ramp);
 	const dd_string deep_path = df_test_temps_next_path(df_cs(".avif"), dd_slice_of(fixture_scratch->deep_buf,
 	                                                                                sizeof fixture_scratch->deep_buf));
@@ -2396,14 +2404,15 @@ static void should_show_and_edit_a_wide_gamut_photo_as_srgb(dd_test* t)
 		const char* const message = (const char*)extension.p;
 		const bool jpeg = dd_string_eq(extension, df_cs(".jpg"));
 		const int32_t levels = jpeg ? 5 : 2;
-		const df_encoded_image* const encoded =
-			dd_string_eq(extension, df_cs(".png"))    ? df_save_png(photo, &metadata, NULL, NULL)
-			: dd_string_eq(extension, df_cs(".webp")) ? df_save_webp(photo, &metadata, &params, NULL)
-			                                          : df_save_jpeg(photo, &metadata, &params, NULL, NULL);
+		const df_encoded_image* const encoded = dd_string_eq(extension, df_cs(".png"))
+		                                            ? df_save_png(photo, &metadata, NULL, NULL)
+		                                        : dd_string_eq(extension, df_cs(".webp"))
+		                                            ? df_save_webp(photo, &metadata, &params, NULL)
+		                                            : df_save_jpeg(photo, &metadata, &params, NULL, NULL);
 		const dd_string path = df_test_temps_next_path(extension, dd_slice_of(fixture_scratch->path_buf,
 		                                                                      sizeof fixture_scratch->path_buf));
-		df_expect_bool_eq(t, true, encoded != NULL && df_test_write_file(path, df_encoded_image_data(encoded)),
-		                  message, __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, encoded != NULL && df_test_write_file(path, df_encoded_image_data(encoded)), message,
+		                  __FILE__, __LINE__);
 		df_encoded_image_release(encoded);
 
 		if (!DD_EXPECT_OK(t, df_files_init(&fixture_scratch->ff)))
@@ -2456,8 +2465,9 @@ static void should_show_and_edit_a_wide_gamut_photo_as_srgb(dd_test* t)
 		edits.brightness = 0.2;
 		edits.saturation = 0.5;
 		const df_image* const rend = df_profile_rendition(pixels, df_array_bytes(&profile), true);
-		const df_image* const expected_img =
-			rend != NULL ? df_apply_image_edits(rend, &edits, NULL, 0, NULL, df_bytes_empty()) : NULL;
+		const df_image* const expected_img = rend != NULL
+		                                         ? df_apply_image_edits(rend, &edits, NULL, 0, NULL, df_bytes_empty())
+		                                         : NULL;
 		int32_t exp_r = -1000;
 		int32_t exp_g = -1000;
 		int32_t exp_b = -1000;
@@ -2487,10 +2497,9 @@ static void should_show_and_edit_a_wide_gamut_photo_as_srgb(dd_test* t)
 		const lf_scan_parts* saved_scan = NULL;
 		if (scan_still_block_bytes(t, df_array_bytes(&saved), &saved_scan))
 		{
-			df_expect_bool_eq(
-				t, true,
-				dd_view_u8_eq(lf_scan_parts_bytes(saved_scan, LF_PART_ICC), df_array_bytes(&profile)),
-				message, __FILE__, __LINE__);
+			df_expect_bool_eq(t, true,
+			                  dd_view_u8_eq(lf_scan_parts_bytes(saved_scan, LF_PART_ICC), df_array_bytes(&profile)),
+			                  message, __FILE__, __LINE__);
 			dd_block_free(&saved_scan->block, t->alloc);
 		}
 		df_array_free(&saved);
@@ -2498,8 +2507,8 @@ static void should_show_and_edit_a_wide_gamut_photo_as_srgb(dd_test* t)
 		fixture_scratch->after_load = df_files_load(&fixture_scratch->ff, path, false, DF_DECODE_INTENT_DISPLAY);
 		const df_image* const after = df_file_load_result_to_surface(&fixture_scratch->after_load, (ld_size){0, 0},
 		                                                             false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
-		df_expect_bool_eq(t, true, exp_r > 210 && pixel_near_rgb(after, exp_r, exp_g, exp_b, levels), message,
-		                  __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, exp_r > 210 && pixel_near_rgb(after, exp_r, exp_g, exp_b, levels), message, __FILE__,
+		                  __LINE__);
 		df_image_release(after);
 		df_file_load_result_free(&fixture_scratch->after_load);
 		df_files_free(&fixture_scratch->ff);
@@ -2616,15 +2625,15 @@ static void should_show_a_wide_gamut_tiff_as_srgb(dd_test* t)
 	if (DD_EXPECT_OK(t, df_files_init(&ff)))
 	{
 		df_file_load_result loaded = df_files_load(&ff, path, false, DF_DECODE_INTENT_DISPLAY);
-		const df_image* const shown =
-			df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, true, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+		const df_image* const shown = df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, true, NULL, 0,
+		                                                             DF_DECODE_INTENT_DISPLAY);
 		df_expect_bool_eq(t, true, pixel_near_rgb(shown, 200, 100, 50, 2), "shown in sRGB's colours", __FILE__,
 		                  __LINE__);
 		df_image_release(shown);
 		df_file_load_result_free(&loaded);
 
-		df_image* const thumb =
-			df_files_bytes_to_surface(&ff, df_array_bytes(&tiff), (ld_size){16, 8}, false, DF_DECODE_INTENT_THUMBNAIL);
+		df_image* const thumb = df_files_bytes_to_surface(&ff, df_array_bytes(&tiff), (ld_size){16, 8}, false,
+		                                                  DF_DECODE_INTENT_THUMBNAIL);
 		df_expect_bool_eq(t, true, pixel_near_rgb(thumb, 200, 100, 50, 2), "and thumbnailed in them", __FILE__,
 		                  __LINE__);
 		df_image_release(thumb);
@@ -2784,7 +2793,9 @@ static void should_update_label(dd_test* t, dd_string name)
 		fixture_scratch->actual_scanned = df_ff_scan_after_update(&fixture_scratch->ff, &fixture_scratch->label_written,
 		                                                          save_path, sc);
 		df_file_scan_result_to_props(&fixture_scratch->actual_scanned, &fixture_scratch->ps);
-		df_expect_text_ieq(t, df_cs(DF_LABEL_APPROVED_TEXT), fixture_scratch->ps.label, "label", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs(DF_LABEL_APPROVED_TEXT),
+		                   df_interned_text(df_item_details_of(&fixture_scratch->ps)->label), "label", __FILE__,
+		                   __LINE__);
 		df_file_scan_result_free(&fixture_scratch->actual_scanned);
 	}
 	df_file_update_result_free(&fixture_scratch->label_written);
@@ -2804,7 +2815,8 @@ static void should_update_label(dd_test* t, dd_string name)
 		fixture_scratch->actual_scanned = df_ff_scan_after_update(&fixture_scratch->ff, &fixture_scratch->label_cleared,
 		                                                          save_path, sc);
 		df_file_scan_result_to_props(&fixture_scratch->actual_scanned, &fixture_scratch->ps);
-		df_expect_text_ieq(t, df_string_empty(), fixture_scratch->ps.label, "cleared label", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_string_empty(), df_interned_text(df_item_details_of(&fixture_scratch->ps)->label),
+		                   "cleared label", __FILE__, __LINE__);
 		df_file_scan_result_free(&fixture_scratch->actual_scanned);
 	}
 	df_file_update_result_free(&fixture_scratch->label_cleared);
@@ -2973,8 +2985,8 @@ static void should_carry_shown_metadata_into_a_converted_file(dd_test* t)
 	df_file_scan_result_to_props(&fixture_scratch->before, &fixture_scratch->before_props);
 	df_expect_bool_eq(t, true, df_file_scan_result_xmp_bytes(&fixture_scratch->before).len == 0,
 	                  "source holds no packet", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Converted title"), fixture_scratch->before_props.title, "source shows its IPTC title",
-	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Converted title"), df_interned_text(fixture_scratch->before_props.title),
+	                   "source shows its IPTC title", __FILE__, __LINE__);
 	df_file_scan_result_free(&fixture_scratch->before);
 
 	const dd_string destination = df_test_temps_next_path(df_cs(".png"), dd_slice_of(fixture_scratch->dst_buf,
@@ -2995,11 +3007,11 @@ static void should_carry_shown_metadata_into_a_converted_file(dd_test* t)
 
 	fixture_scratch->after = df_ff_scan_file(&fixture_scratch->ff, destination, df_string_empty());
 	df_file_scan_result_to_props(&fixture_scratch->after, &fixture_scratch->props);
-	df_expect_text_ieq(t, df_cs("Converted title"), fixture_scratch->props.title, "title carried into the packet",
-	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Converted title"), df_interned_text(fixture_scratch->props.title),
+	                   "title carried into the packet", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  str_contains(fixture_scratch->props.tags, df_cs("alpha")) &&
-	                      str_contains(fixture_scratch->props.tags, df_cs("beta")),
+	                  str_contains(df_interned_text(fixture_scratch->props.tags), df_cs("alpha")) &&
+	                      str_contains(df_interned_text(fixture_scratch->props.tags), df_cs("beta")),
 	                  "tags carried", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 3, (int32_t)fixture_scratch->props.rating, "the edit applied", __FILE__, __LINE__);
 	df_file_scan_result_free(&fixture_scratch->after);
@@ -3068,15 +3080,16 @@ static void should_carry_shown_metadata_into_a_jxl(dd_test* t)
 	                  __FILE__, __LINE__);
 
 	df_file_scan_result_to_props(&fixture_scratch->after, &fixture_scratch->props);
-	df_expect_text_ieq(t, df_cs("Converted title"), fixture_scratch->props.title, "title carried into the packet",
-	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Converted title"), df_interned_text(fixture_scratch->props.title),
+	                   "title carried into the packet", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  str_contains(fixture_scratch->props.tags, df_cs("alpha")) &&
-	                      str_contains(fixture_scratch->props.tags, df_cs("beta")),
+	                  str_contains(df_interned_text(fixture_scratch->props.tags), df_cs("alpha")) &&
+	                      str_contains(df_interned_text(fixture_scratch->props.tags), df_cs("beta")),
 	                  "tags carried", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 3, (int32_t)fixture_scratch->props.rating, "the edit applied", __FILE__, __LINE__);
-	df_expect_text_ieq(t, fixture_scratch->shown.camera_model, fixture_scratch->props.camera_model,
-	                   "camera carried in the EXIF", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_interned_text(fixture_scratch->shown.camera_model),
+	                   df_interned_text(fixture_scratch->props.camera_model), "camera carried in the EXIF", __FILE__,
+	                   __LINE__);
 	df_expect_date_eq(t, df_date_pack_original(&fixture_scratch->shown.dates),
 	                  df_date_pack_original(&fixture_scratch->props.dates), "capture date carried", __FILE__, __LINE__);
 	df_file_scan_result_free(&fixture_scratch->after);
@@ -3167,9 +3180,9 @@ static void should_repack_a_jpeg_as_a_lossless_jxl_that_gives_it_back(dd_test* t
 	df_array_init(&given_back, 1);
 	(void)given_back_jpeg_bytes(t, df_array_bytes(&repacked_bytes), &given_back);
 	df_expect_bool_eq(t, false, given_back.count == 0, "the JPEG XL gives a JPEG back", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true, dd_view_u8_eq(jpeg_scans(df_array_bytes(&source_bytes)), jpeg_scans(df_array_bytes(&given_back))),
-		"whose picture is the JPEG's, byte for byte", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  dd_view_u8_eq(jpeg_scans(df_array_bytes(&source_bytes)), jpeg_scans(df_array_bytes(&given_back))),
+	                  "whose picture is the JPEG's, byte for byte", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, repacked_bytes.count < source_bytes.count, "and the JPEG XL is the smaller", __FILE__,
 	                  __LINE__);
 	df_array_free(&given_back);
@@ -3178,15 +3191,16 @@ static void should_repack_a_jpeg_as_a_lossless_jxl_that_gives_it_back(dd_test* t
 	fixture_scratch->rep_scan = df_ff_scan_file(&fixture_scratch->ff, repacked, df_string_empty());
 	df_file_scan_result_to_props(&fixture_scratch->rep_scan, &fixture_scratch->props);
 	df_file_scan_result_free(&fixture_scratch->rep_scan);
-	df_expect_text_ieq(t, df_cs("Converted title"), fixture_scratch->props.title,
+	df_expect_text_ieq(t, df_cs("Converted title"), df_interned_text(fixture_scratch->props.title),
 	                   "the IPTC title carried into the packet", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  str_contains(fixture_scratch->props.tags, df_cs("alpha")) &&
-	                      str_contains(fixture_scratch->props.tags, df_cs("beta")),
+	                  str_contains(df_interned_text(fixture_scratch->props.tags), df_cs("alpha")) &&
+	                      str_contains(df_interned_text(fixture_scratch->props.tags), df_cs("beta")),
 	                  "and the keywords", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 3, (int32_t)fixture_scratch->props.rating, "the edit applied", __FILE__, __LINE__);
-	df_expect_text_ieq(t, fixture_scratch->shown.camera_model, fixture_scratch->props.camera_model,
-	                   "the camera in the EXIF", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_interned_text(fixture_scratch->shown.camera_model),
+	                   df_interned_text(fixture_scratch->props.camera_model), "the camera in the EXIF", __FILE__,
+	                   __LINE__);
 
 	const dd_string back = df_test_temps_next_path(df_cs(".jpg"), dd_slice_of(fixture_scratch->back_buf,
 	                                                                          sizeof fixture_scratch->back_buf));
@@ -3202,16 +3216,16 @@ static void should_repack_a_jpeg_as_a_lossless_jxl_that_gives_it_back(dd_test* t
 	df_array back_bytes;
 	df_array_init(&back_bytes, 1);
 	(void)df_test_read_file(back, &back_bytes);
-	df_expect_bool_eq(
-		t, true, dd_view_u8_eq(jpeg_scans(df_array_bytes(&source_bytes)), jpeg_scans(df_array_bytes(&back_bytes))),
-		"converted back, the picture is the JPEG's", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  dd_view_u8_eq(jpeg_scans(df_array_bytes(&source_bytes)), jpeg_scans(df_array_bytes(&back_bytes))),
+	                  "converted back, the picture is the JPEG's", __FILE__, __LINE__);
 	df_array_free(&back_bytes);
 
 	fixture_scratch->back_scan = df_ff_scan_file(&fixture_scratch->ff, back, df_string_empty());
 	df_file_scan_result_to_props(&fixture_scratch->back_scan, &fixture_scratch->back_props);
 	df_file_scan_result_free(&fixture_scratch->back_scan);
-	df_expect_text_ieq(t, df_cs("Converted title"), fixture_scratch->back_props.title, "with what the JPEG XL showed",
-	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Converted title"), df_interned_text(fixture_scratch->back_props.title),
+	                   "with what the JPEG XL showed", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 3, (int32_t)fixture_scratch->back_props.rating, "rating and all", __FILE__, __LINE__);
 
 	const dd_string lossy = df_test_temps_next_path(df_cs(".jxl"), dd_slice_of(fixture_scratch->lossy_buf,
@@ -3230,8 +3244,7 @@ static void should_repack_a_jpeg_as_a_lossless_jxl_that_gives_it_back(dd_test* t
 	df_array lossy_back;
 	df_array_init(&lossy_back, 1);
 	(void)given_back_jpeg_bytes(t, df_array_bytes(&lossy_bytes), &lossy_back);
-	df_expect_bool_eq(t, true, lossy_back.count == 0, "a lossy JPEG XL is encoded from the pixels", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, lossy_back.count == 0, "a lossy JPEG XL is encoded from the pixels", __FILE__, __LINE__);
 	df_array_free(&lossy_back);
 	df_array_free(&lossy_bytes);
 
@@ -3353,11 +3366,10 @@ static void should_turn_a_jxl_repacked_from_a_jpeg_as_the_jpeg_would_turn(dd_tes
 		(void)df_test_read_file(tagged_path, &file);
 		(void)given_back_jpeg_bytes(t, df_array_bytes(&file), &tagged_back);
 		df_array_free(&file);
-		df_expect_bool_eq(
-			t, true,
-			tagged_back.count > 0 &&
-				dd_view_u8_eq(jpeg_scans(df_array_bytes(&tagged_back)), jpeg_scans(df_array_bytes(&tagged))),
-			"giving back the JPEG it was", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true,
+		                  tagged_back.count > 0 && dd_view_u8_eq(jpeg_scans(df_array_bytes(&tagged_back)),
+		                                                         jpeg_scans(df_array_bytes(&tagged))),
+		                  "giving back the JPEG it was", __FILE__, __LINE__);
 		const lf_scan_parts* tagged_scan = NULL;
 		if (scan_still_block_bytes(t, df_array_bytes(&tagged_back), &tagged_scan))
 		{
@@ -3400,11 +3412,11 @@ static void should_turn_a_jxl_repacked_from_a_jpeg_as_the_jpeg_would_turn(dd_tes
 		(void)turned_jpeg_bytes(t, df_array_bytes(&plain), DD_ORIENTATION_RIGHT_TOP, &turned);
 		(void)df_test_read_file(plain_path, &file);
 		(void)given_back_jpeg_bytes(t, df_array_bytes(&file), &plain_back);
-		df_expect_bool_eq(
-			t, true,
-			turned.count > 0 && plain_back.count > 0 &&
-				dd_view_u8_eq(jpeg_scans(df_array_bytes(&plain_back)), jpeg_scans(df_array_bytes(&turned))),
-			"giving back the JPEG turned without loss", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true,
+		                  turned.count > 0 && plain_back.count > 0 &&
+		                      dd_view_u8_eq(jpeg_scans(df_array_bytes(&plain_back)),
+		                                    jpeg_scans(df_array_bytes(&turned))),
+		                  "giving back the JPEG turned without loss", __FILE__, __LINE__);
 		df_array_free(&plain_back);
 		df_array_free(&file);
 		df_array_free(&turned);
@@ -3529,12 +3541,12 @@ static void should_rate_and_tag_a_jxl(dd_test* t)
 	fixture_scratch->after = df_ff_scan_file(&fixture_scratch->ff, path, df_string_empty());
 	df_file_scan_result_to_props(&fixture_scratch->after, &fixture_scratch->props);
 	df_expect_i32_eq(t, 4, (int32_t)fixture_scratch->props.rating, "the rating reads back", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, str_contains(fixture_scratch->props.tags, df_cs("harbour")), "the tag reads back",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, str_contains(df_interned_text(fixture_scratch->props.tags), df_cs("harbour")),
+	                  "the tag reads back", __FILE__, __LINE__);
 	df_expect_u32_eq(t, fixture_scratch->before.width, fixture_scratch->after.width,
 	                 "the size is the codestream's still", __FILE__, __LINE__);
-	df_expect_text_ieq(t, fixture_scratch->before_props.camera_model, fixture_scratch->props.camera_model,
-	                   "the EXIF is kept", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_interned_text(fixture_scratch->before_props.camera_model),
+	                   df_interned_text(fixture_scratch->props.camera_model), "the EXIF is kept", __FILE__, __LINE__);
 	df_file_scan_result_free(&fixture_scratch->after);
 	df_file_scan_result_free(&fixture_scratch->before);
 
@@ -3643,14 +3655,14 @@ static void should_rate_and_tag_a_heif(dd_test* t, dd_string name)
 	fixture_scratch->after = df_ff_scan_file(&fixture_scratch->ff, path, df_string_empty());
 	df_file_scan_result_to_props(&fixture_scratch->after, &fixture_scratch->props);
 	df_expect_i32_eq(t, 4, (int32_t)fixture_scratch->props.rating, "the rating reads back", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, str_contains(fixture_scratch->props.tags, df_cs("harbour")), "the tag reads back",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, str_contains(df_interned_text(fixture_scratch->props.tags), df_cs("harbour")),
+	                  "the tag reads back", __FILE__, __LINE__);
 	df_expect_gps_eq(t, df_gps_make(50.0875, 14.4214), fixture_scratch->props.coordinate, "the place reads back",
 	                 __FILE__, __LINE__);
 	df_expect_u32_eq(t, fixture_scratch->before.width, fixture_scratch->after.width, "the size is the image's still",
 	                 __FILE__, __LINE__);
-	df_expect_text_ieq(t, fixture_scratch->before_props.camera_model, fixture_scratch->props.camera_model,
-	                   "the EXIF is kept", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_interned_text(fixture_scratch->before_props.camera_model),
+	                   df_interned_text(fixture_scratch->props.camera_model), "the EXIF is kept", __FILE__, __LINE__);
 	df_file_scan_result_free(&fixture_scratch->after);
 	df_file_scan_result_free(&fixture_scratch->before);
 
@@ -3763,11 +3775,10 @@ static void should_rate_a_bare_jxl(dd_test* t)
 	df_array boxed;
 	df_array_init(&boxed, 1);
 	(void)df_test_read_file(path, &boxed);
-	df_expect_bool_eq(t, true, boxed.count > 12 && boxed.p[3] == 0x0C && boxed.p[4] == 'J', "now a container",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, boxed.count > 12 && boxed.p[3] == 0x0C && boxed.p[4] == 'J', "now a container", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, true,
-	                  boxed.count > bare.count &&
-	                      memcmp(bare.p, boxed.p + (boxed.count - bare.count), bare.count) == 0,
+	                  boxed.count > bare.count && memcmp(bare.p, boxed.p + (boxed.count - bare.count), bare.count) == 0,
 	                  "the codestream is kept whole", __FILE__, __LINE__);
 	df_array_free(&boxed);
 	df_array_free(&bare);
@@ -3844,8 +3855,7 @@ static void should_write_a_sidecar_for_an_image_without_a_writer(dd_test* t, dd_
 		(void)lf_xmp_meta_parse(packet, dd_string_make(sidecar.p, sidecar.count));
 		int32_t rating = 0;
 		df_expect_bool_eq(t, true,
-		                  lf_xmp_get_property_int(packet, LF_XMP_NS_XMP, df_cs("Rating"), &rating, NULL) &&
-		                      rating == 3,
+		                  lf_xmp_get_property_int(packet, LF_XMP_NS_XMP, df_cs("Rating"), &rating, NULL) && rating == 3,
 		                  "rating in the sidecar", __FILE__, __LINE__);
 		lf_xmp_meta_destroy(packet, t->alloc);
 	}
@@ -3956,10 +3966,10 @@ static void should_roundtrip_xmp_disc_metadata(dd_test* t)
 	                                           dd_slice_of(fixture_scratch->xmp_buf, sizeof fixture_scratch->xmp_buf));
 	fixture_scratch->scanned = df_ff_scan_after_update(&fixture_scratch->ff, &fixture_scratch->result, path, sc);
 	df_file_scan_result_to_props(&fixture_scratch->scanned, &fixture_scratch->props);
-	df_expect_i32_eq(t, 2, (int32_t)fixture_scratch->props.disk.x, "disc number round trips from XMP", __FILE__,
-	                 __LINE__);
-	df_expect_i32_eq(t, 3, (int32_t)fixture_scratch->props.disk.y, "disc total round trips from XMP", __FILE__,
-	                 __LINE__);
+	df_expect_i32_eq(t, 2, (int32_t)df_item_details_of(&fixture_scratch->props)->disk.x,
+	                 "disc number round trips from XMP", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 3, (int32_t)df_item_details_of(&fixture_scratch->props)->disk.y,
+	                 "disc total round trips from XMP", __FILE__, __LINE__);
 	df_file_scan_result_free(&fixture_scratch->scanned);
 	df_file_update_result_free(&fixture_scratch->result);
 	df_files_free(&fixture_scratch->ff);
@@ -4024,7 +4034,8 @@ static void should_keep_video_rotation_through_a_metadata_write(dd_test* t)
 	                                           dd_slice_of(fixture_scratch->xmp_buf, sizeof fixture_scratch->xmp_buf));
 	fixture_scratch->scanned = df_ff_scan_after_update(&fixture_scratch->ff, &fixture_scratch->written, save_path, sc);
 	df_file_scan_result_to_props(&fixture_scratch->scanned, &fixture_scratch->ps);
-	df_expect_text_ieq(t, df_cs(DF_LABEL_APPROVED_TEXT), fixture_scratch->ps.label,
+	df_expect_text_ieq(t, df_cs(DF_LABEL_APPROVED_TEXT),
+	                   df_interned_text(df_item_details_of(&fixture_scratch->ps)->label),
 	                   "label written to the rotated video", __FILE__, __LINE__);
 	df_expect_orientation_eq(t, DD_ORIENTATION_RIGHT_TOP, fixture_scratch->ps.orientation,
 	                         "rotation survives a metadata write", __FILE__, __LINE__);
@@ -4123,7 +4134,8 @@ static void should_update_rating_and_label_for_emoji_filename(dd_test* t)
 		fixture_scratch->scanned = df_ff_scan_after_update(&fixture_scratch->ff, &fixture_scratch->labelled, save_path,
 		                                                   sc);
 		df_file_scan_result_to_props(&fixture_scratch->scanned, &fixture_scratch->ps);
-		df_expect_text_ieq(t, df_cs(DF_LABEL_APPROVED_TEXT), fixture_scratch->ps.label,
+		df_expect_text_ieq(t, df_cs(DF_LABEL_APPROVED_TEXT),
+		                   df_interned_text(df_item_details_of(&fixture_scratch->ps)->label),
 		                   "label written in place to emoji-named file", __FILE__, __LINE__);
 		df_expect_i32_eq(t, 3, (int32_t)fixture_scratch->ps.rating, "existing rating survives the in-place replacement",
 		                 __FILE__, __LINE__);
@@ -4148,8 +4160,8 @@ static void should_update_rating_and_label_for_emoji_filename(dd_test* t)
 		df_file_scan_result_to_props(&fixture_scratch->scanned, &fixture_scratch->ps);
 		df_expect_i32_eq(t, 0, (int32_t)fixture_scratch->ps.rating, "rating cleared from emoji-named file", __FILE__,
 		                 __LINE__);
-		df_expect_text_ieq(t, df_string_empty(), fixture_scratch->ps.label, "label cleared from emoji-named file",
-		                   __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_string_empty(), df_interned_text(df_item_details_of(&fixture_scratch->ps)->label),
+		                   "label cleared from emoji-named file", __FILE__, __LINE__);
 		df_file_scan_result_free(&fixture_scratch->scanned);
 	}
 	df_file_update_result_free(&fixture_scratch->cleared);
@@ -4448,7 +4460,7 @@ static void should_update_formatted_text(dd_test* t)
 	fixture_scratch->actual_scanned = df_ff_scan_after_update(&fixture_scratch->ff, &fixture_scratch->described,
 	                                                          save_path, df_string_empty());
 	df_file_scan_result_to_props(&fixture_scratch->actual_scanned, &fixture_scratch->ps);
-	df_expect_text_ieq(t, desc_text, fixture_scratch->ps.description, "to_props", __FILE__, __LINE__);
+	df_expect_text_ieq(t, desc_text, df_interned_text(fixture_scratch->ps.description), "to_props", __FILE__, __LINE__);
 	df_file_scan_result_free(&fixture_scratch->actual_scanned);
 	df_file_update_result_free(&fixture_scratch->described);
 	df_files_free(&fixture_scratch->ff);
@@ -4456,9 +4468,12 @@ static void should_update_formatted_text(dd_test* t)
 	fixture_scratch->actual_exif = df_extract_properties(save_path, DF_TEST_META_EXIF);
 	fixture_scratch->actual_iptc = df_extract_properties(save_path, DF_TEST_META_IPTC);
 	fixture_scratch->actual_xmp = df_extract_properties(save_path, DF_TEST_META_XMP);
-	df_expect_text_ieq(t, desc_text, fixture_scratch->actual_xmp.description, "XMP", __FILE__, __LINE__);
-	df_expect_text_ieq(t, desc_text, fixture_scratch->actual_exif.description, "exif", __FILE__, __LINE__);
-	df_expect_text_ieq(t, desc_text, fixture_scratch->actual_iptc.description, "IPTC", __FILE__, __LINE__);
+	df_expect_text_ieq(t, desc_text, df_interned_text(fixture_scratch->actual_xmp.description), "XMP", __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, desc_text, df_interned_text(fixture_scratch->actual_exif.description), "exif", __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, desc_text, df_interned_text(fixture_scratch->actual_iptc.description), "IPTC", __FILE__,
+	                   __LINE__);
 	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
 }
 
@@ -4510,13 +4525,15 @@ static void should_update_synopsis(dd_test* t)
 	fixture_scratch->actual_scanned = df_ff_scan_after_update(&fixture_scratch->ff, &fixture_scratch->written,
 	                                                          save_path, df_string_empty());
 	df_file_scan_result_to_props(&fixture_scratch->actual_scanned, &fixture_scratch->ps);
-	df_expect_text_ieq(t, synopsis_text, fixture_scratch->ps.synopsis, "to_props", __FILE__, __LINE__);
+	df_expect_text_ieq(t, synopsis_text, df_interned_text(df_item_details_of(&fixture_scratch->ps)->synopsis),
+	                   "to_props", __FILE__, __LINE__);
 	df_file_scan_result_free(&fixture_scratch->actual_scanned);
 	df_file_update_result_free(&fixture_scratch->written);
 	df_files_free(&fixture_scratch->ff);
 
 	fixture_scratch->actual_xmp = df_extract_properties(save_path, DF_TEST_META_XMP);
-	df_expect_text_ieq(t, synopsis_text, fixture_scratch->actual_xmp.synopsis, "XMP", __FILE__, __LINE__);
+	df_expect_text_ieq(t, synopsis_text, df_interned_text(df_item_details_of(&fixture_scratch->actual_xmp)->synopsis),
+	                   "XMP", __FILE__, __LINE__);
 	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
 }
 
@@ -4590,11 +4607,12 @@ static void should_update_metadata(dd_test* t, dd_string name)
 	df_file_scan_result_to_props(&fixture_scratch->sr_expected, &fixture_scratch->expected);
 	df_file_scan_result_to_props(&fixture_scratch->sr_actual, &fixture_scratch->actual);
 
-	fixture_scratch->expected.title = df_intern(df_cs("Title xx"));
-	fixture_scratch->expected.copyright_notice = df_intern(df_cs("Copyright xx"));
-	fixture_scratch->expected.description = df_intern(df_cs("Description xx"));
+	fixture_scratch->expected.title = df_interned_of(df_cs("Title xx"));
+	df_test_set_detail(&fixture_scratch->expected, copyright_notice, df_interned_of(df_cs("Copyright xx")));
+	fixture_scratch->expected.description = df_interned_of(df_cs("Description xx"));
 	fixture_scratch->expected.rating = 3;
-	fixture_scratch->expected.tags = make_unique_tags(fixture_scratch->expected.tags, &tags_to_add);
+	fixture_scratch->expected.tags = df_interned_of(
+		make_unique_tags(df_interned_text(fixture_scratch->expected.tags), &tags_to_add));
 
 	reconcile_write_mutable_dates(t, &fixture_scratch->expected, &fixture_scratch->actual, "metadata", __FILE__,
 	                              __LINE__);
@@ -4652,13 +4670,14 @@ static void assert_creator_round_trip(dd_test* t, df_files* ff, dd_string load_p
 	{
 		txt_str_join(&exp_out, creator_names.p[i], df_cs(" "), true);
 	}
-	df_expect_text_ieq(t, txt_str_out_text(&exp_out), fixture_scratch->props.copyright_creator,
+	df_expect_text_ieq(t, txt_str_out_text(&exp_out),
+	                   df_interned_text(df_item_details_of(&fixture_scratch->props)->copyright_creator),
 	                   "creator array read-back", __FILE__, __LINE__);
 
 	dd_string parts[16];
 	size_t part_count = 0;
-	(void)txt_str_split(fixture_scratch->props.copyright_creator, true, NULL, (dd_slice_string){parts, 16},
-	                    &part_count);
+	(void)txt_str_split(df_interned_text(df_item_details_of(&fixture_scratch->props)->copyright_creator), true, NULL,
+	                    (dd_slice_string){parts, 16}, &part_count);
 	df_expect_size_eq(t, creator_names.len, part_count, "creator array boundary count", __FILE__, __LINE__);
 	for (size_t i = 0; i < creator_names.len && i < part_count; ++i)
 	{
@@ -4687,8 +4706,7 @@ static void should_preserve_creator_names_with_apostrophes(dd_test* t)
 	const dd_string c5[1] = {DD_STR("Doe, Jane")};
 	const dd_string c6[3] = {DD_STR("Alex"), DD_STR("'Til Tuesday"), DD_STR("Bob")};
 
-	assert_creator_round_trip(t, &ff, load_path, df_cs("Jane O'Brien; Alex; \"Smith; Pat\""),
-	                          (dd_view_string){c1, 3});
+	assert_creator_round_trip(t, &ff, load_path, df_cs("Jane O'Brien; Alex; \"Smith; Pat\""), (dd_view_string){c1, 3});
 	assert_creator_round_trip(t, &ff, load_path, df_cs("\"Weird Al\" Yankovic; Madonna"), (dd_view_string){c2, 2});
 	assert_creator_round_trip(t, &ff, load_path, df_cs("\"Doe, Jane\" ; Alex"), (dd_view_string){c3, 2});
 	assert_creator_round_trip(t, &ff, load_path, df_cs("Jane Doe; 'Bud' Abbott; Lou Costello"),
@@ -4767,7 +4785,8 @@ static void should_add_remove_tags(dd_test* t, dd_string name)
 	df_file_scan_result_to_props(&fixture_scratch->sr_expected, &fixture_scratch->expected);
 	df_file_scan_result_to_props(&fixture_scratch->sr_actual, &fixture_scratch->actual);
 
-	fixture_scratch->expected.tags = make_unique_tags(fixture_scratch->expected.tags, &tags_to_add);
+	fixture_scratch->expected.tags = df_interned_of(
+		make_unique_tags(df_interned_text(fixture_scratch->expected.tags), &tags_to_add));
 	reconcile_write_mutable_dates(t, &fixture_scratch->expected, &fixture_scratch->actual, "tags added", __FILE__,
 	                              __LINE__);
 	df_expect_metadata(t, &fixture_scratch->expected, &fixture_scratch->actual, "added", __FILE__, __LINE__);
@@ -4788,9 +4807,9 @@ static void should_add_remove_tags(dd_test* t, dd_string name)
 
 	df_tag_set expected_tags;
 	df_tag_set_init(&expected_tags);
-	(void)df_tag_set_parse(&expected_tags, fixture_scratch->expected.tags);
+	(void)df_tag_set_parse(&expected_tags, df_interned_text(fixture_scratch->expected.tags));
 	(void)df_tag_set_remove(&expected_tags, &tags_to_remove);
-	fixture_scratch->expected.tags = df_intern(
+	fixture_scratch->expected.tags = df_interned_of(
 		df_tag_set_to_string(&expected_tags, df_cs(" "), true,
 	                         dd_slice_of(fixture_scratch->tags_buf, sizeof fixture_scratch->tags_buf)));
 	df_tag_set_free(&expected_tags);
@@ -4878,9 +4897,9 @@ static void should_update_location(dd_test* t, dd_string name)
 	df_file_scan_result_to_props(&fixture_scratch->sr_actual, &fixture_scratch->actual);
 
 	fixture_scratch->expected.coordinate = coordinate;
-	fixture_scratch->expected.location_place = df_intern(df_cs("Big Apple"));
-	fixture_scratch->expected.location_state = df_intern(df_cs("New York"));
-	fixture_scratch->expected.location_country = df_intern(df_cs("USA"));
+	fixture_scratch->expected.location_place = df_interned_of(df_cs("Big Apple"));
+	fixture_scratch->expected.location_state = df_interned_of(df_cs("New York"));
+	fixture_scratch->expected.location_country = df_interned_of(df_cs("USA"));
 
 	reconcile_write_mutable_dates(t, &fixture_scratch->expected, &fixture_scratch->actual, "location", __FILE__,
 	                              __LINE__);
@@ -4949,14 +4968,20 @@ static void should_update_gps_in_exif(dd_test* t)
 	fixture_scratch->actual_iptc = df_extract_properties(save_path, DF_TEST_META_IPTC);
 	fixture_scratch->actual_xmp = df_extract_properties(save_path, DF_TEST_META_XMP);
 
-	df_expect_text_ieq(t, df_cs("Big Apple"), fixture_scratch->actual_iptc.location_place, "IPTC", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("New York"), fixture_scratch->actual_iptc.location_state, "IPTC", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("USA"), fixture_scratch->actual_iptc.location_country, "IPTC", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Big Apple"), df_interned_text(fixture_scratch->actual_iptc.location_place), "IPTC",
+	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("New York"), df_interned_text(fixture_scratch->actual_iptc.location_state), "IPTC",
+	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("USA"), df_interned_text(fixture_scratch->actual_iptc.location_country), "IPTC",
+	                   __FILE__, __LINE__);
 	df_expect_gps_eq(t, coordinate, fixture_scratch->actual_exif.coordinate, "EXIF", __FILE__, __LINE__);
 
-	df_expect_text_ieq(t, df_cs("Big Apple"), fixture_scratch->actual_xmp.location_place, "XMP", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("New York"), fixture_scratch->actual_xmp.location_state, "XMP", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("USA"), fixture_scratch->actual_xmp.location_country, "XMP", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Big Apple"), df_interned_text(fixture_scratch->actual_xmp.location_place), "XMP",
+	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("New York"), df_interned_text(fixture_scratch->actual_xmp.location_state), "XMP",
+	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("USA"), df_interned_text(fixture_scratch->actual_xmp.location_country), "XMP", __FILE__,
+	                   __LINE__);
 	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
 }
 
@@ -4985,11 +5010,13 @@ static void should_handle_international_characters(dd_test* t)
 	                                                                               sizeof fixture_scratch->save_buf));
 	const dd_string load_path = test_file_path(df_cs("Test.jpg"), dd_slice_of(fixture_scratch->load_buf,
 	                                                                          sizeof fixture_scratch->load_buf));
-	const dd_string description = df_cs("In vollen Z\xC3\xBCgen genie\xC3\x9F" "en");
+	const dd_string description = df_cs("In vollen Z\xC3\xBCgen genie\xC3\x9F"
+	                                    "en");
 
 	df_tag_set tags;
 	df_tag_set_init(&tags);
-	(void)df_tag_set_add_one(&tags, df_cs("In vollen Z\xC3\xBCgen genie\xC3\x9F" "en"));
+	(void)df_tag_set_add_one(&tags, df_cs("In vollen Z\xC3\xBCgen genie\xC3\x9F"
+	                                      "en"));
 	(void)df_tag_set_add_one(&tags, df_cs("N\xC3\xA6ldens takvinge"));
 	(void)df_tag_set_add_one(&tags, df_cs("\xC5\xBDi\xC5\xBEkov"));
 
@@ -5025,20 +5052,26 @@ static void should_handle_international_characters(dd_test* t)
 	fixture_scratch->actual_iptc = df_extract_properties(save_path, DF_TEST_META_IPTC);
 	fixture_scratch->actual_xmp = df_extract_properties(save_path, DF_TEST_META_XMP);
 
-	df_expect_text_ieq(t, description, fixture_scratch->actual_xmp.description, "XMP", __FILE__, __LINE__);
-	df_expect_text_ieq(t, description, fixture_scratch->actual_exif.description, "EXIF", __FILE__, __LINE__);
-	df_expect_text_ieq(t, description, fixture_scratch->actual_iptc.description, "IPTC", __FILE__, __LINE__);
+	df_expect_text_ieq(t, description, df_interned_text(fixture_scratch->actual_xmp.description), "XMP", __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, description, df_interned_text(fixture_scratch->actual_exif.description), "EXIF", __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, description, df_interned_text(fixture_scratch->actual_iptc.description), "IPTC", __FILE__,
+	                   __LINE__);
 
 	const dd_string expected_tags = df_tag_set_to_string(&tags, df_cs(" "), true,
 	                                                     dd_slice_of(fixture_scratch->tags_buf,
 	                                                                 sizeof fixture_scratch->tags_buf));
-	df_expect_text_ieq(t, expected_tags, fixture_scratch->actual_xmp.tags, "XMP Tags", __FILE__, __LINE__);
-	df_expect_text_ieq(t, expected_tags, fixture_scratch->actual_iptc.tags, "IPTC Tags", __FILE__, __LINE__);
+	df_expect_text_ieq(t, expected_tags, df_interned_text(fixture_scratch->actual_xmp.tags), "XMP Tags", __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, expected_tags, df_interned_text(fixture_scratch->actual_iptc.tags), "IPTC Tags", __FILE__,
+	                   __LINE__);
 
 	fixture_scratch->sr = df_ff_scan_file(&fixture_scratch->ff, save_path, df_string_empty());
 	df_file_scan_result_to_props(&fixture_scratch->sr, &fixture_scratch->ps);
-	df_expect_text_ieq(t, description, fixture_scratch->ps.description, "description", __FILE__, __LINE__);
-	df_expect_text_ieq(t, expected_tags, fixture_scratch->ps.tags, "Tags", __FILE__, __LINE__);
+	df_expect_text_ieq(t, description, df_interned_text(fixture_scratch->ps.description), "description", __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, expected_tags, df_interned_text(fixture_scratch->ps.tags), "Tags", __FILE__, __LINE__);
 
 	df_file_scan_result_free(&fixture_scratch->sr);
 	df_files_free(&fixture_scratch->ff);
@@ -5073,8 +5106,8 @@ static void should_handle_korean_characters(dd_test* t)
 	const dd_string load_path = test_file_path(df_cs("Test.jpg"), dd_slice_of(fixture_scratch->load_buf,
 	                                                                          sizeof fixture_scratch->load_buf));
 	// "서울에서 찍은 사진" (a photo taken in Seoul)
-	const dd_string description =
-		df_cs("\xEC\x84\x9C\xEC\x9A\xB8\xEC\x97\x90\xEC\x84\x9C \xEC\xB0\x8D\xEC\x9D\x80 \xEC\x82\xAC\xEC\xA7\x84");
+	const dd_string description = df_cs(
+		"\xEC\x84\x9C\xEC\x9A\xB8\xEC\x97\x90\xEC\x84\x9C \xEC\xB0\x8D\xEC\x9D\x80 \xEC\x82\xAC\xEC\xA7\x84");
 
 	df_tag_set tags;
 	df_tag_set_init(&tags);
@@ -5114,20 +5147,25 @@ static void should_handle_korean_characters(dd_test* t)
 	fixture_scratch->actual_xmp = df_extract_properties(save_path, DF_TEST_META_XMP);
 	fixture_scratch->actual_iptc = df_extract_properties(save_path, DF_TEST_META_IPTC);
 
-	df_expect_text_ieq(t, description, fixture_scratch->actual_xmp.description, "XMP", __FILE__, __LINE__);
-	df_expect_text_ieq(t, description, fixture_scratch->actual_iptc.description, "IPTC", __FILE__, __LINE__);
+	df_expect_text_ieq(t, description, df_interned_text(fixture_scratch->actual_xmp.description), "XMP", __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, description, df_interned_text(fixture_scratch->actual_iptc.description), "IPTC", __FILE__,
+	                   __LINE__);
 
 	const dd_string expected_tags = df_tag_set_to_string(&tags, df_cs(" "), true,
 	                                                     dd_slice_of(fixture_scratch->tags_buf,
 	                                                                 sizeof fixture_scratch->tags_buf));
-	df_expect_text_ieq(t, expected_tags, fixture_scratch->actual_xmp.tags, "XMP Tags", __FILE__, __LINE__);
-	df_expect_text_ieq(t, expected_tags, fixture_scratch->actual_iptc.tags, "IPTC Tags", __FILE__, __LINE__);
+	df_expect_text_ieq(t, expected_tags, df_interned_text(fixture_scratch->actual_xmp.tags), "XMP Tags", __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, expected_tags, df_interned_text(fixture_scratch->actual_iptc.tags), "IPTC Tags", __FILE__,
+	                   __LINE__);
 
 	// Full scan (the path used by the index) must also read the Korean values.
 	fixture_scratch->sr = df_ff_scan_file(&fixture_scratch->ff, save_path, df_string_empty());
 	df_file_scan_result_to_props(&fixture_scratch->sr, &fixture_scratch->ps);
-	df_expect_text_ieq(t, description, fixture_scratch->ps.description, "scan description", __FILE__, __LINE__);
-	df_expect_text_ieq(t, expected_tags, fixture_scratch->ps.tags, "scan tags", __FILE__, __LINE__);
+	df_expect_text_ieq(t, description, df_interned_text(fixture_scratch->ps.description), "scan description", __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, expected_tags, df_interned_text(fixture_scratch->ps.tags), "scan tags", __FILE__, __LINE__);
 
 	df_file_scan_result_free(&fixture_scratch->sr);
 	df_files_free(&fixture_scratch->ff);
@@ -5498,7 +5536,7 @@ static void should_stage_an_edit_as_copying_and_updating_would(dd_test* t)
 		fixture_scratch->scanned = df_ff_scan_file(&fixture_scratch->ff, second_stage, df_string_empty());
 		df_file_scan_result_to_props(&fixture_scratch->scanned, &fixture_scratch->props);
 		df_expect_i32_eq(t, 4, (int32_t)fixture_scratch->props.rating, "the edit reads back", __FILE__, __LINE__);
-		df_expect_text_ieq(t, df_cs("Staged in one pass"), fixture_scratch->props.title,
+		df_expect_text_ieq(t, df_cs("Staged in one pass"), df_interned_text(fixture_scratch->props.title),
 		                   "with what the first edit wrote", __FILE__, __LINE__);
 		df_file_scan_result_free(&fixture_scratch->scanned);
 		df_files_free(&fixture_scratch->ff);
@@ -5782,10 +5820,10 @@ static void should_seed_first_raw_sidecar_from_embedded_xmp(dd_test* t)
 
 	fixture_scratch->sidecar = df_item_metadata_empty();
 	(void)df_metadata_xmp_parse(&fixture_scratch->sidecar, path_xmp, NULL);
-	df_expect_text_ieq(t, df_cs("Embedded title"), fixture_scratch->sidecar.title, "embedded title seeds sidecar",
-	                   __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("embedded-tag"), fixture_scratch->sidecar.tags, "embedded tags seed sidecar", __FILE__,
-	                   __LINE__);
+	df_expect_text_ieq(t, df_cs("Embedded title"), df_interned_text(fixture_scratch->sidecar.title),
+	                   "embedded title seeds sidecar", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("embedded-tag"), df_interned_text(fixture_scratch->sidecar.tags),
+	                   "embedded tags seed sidecar", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 4, (int32_t)fixture_scratch->sidecar.rating, "edit applied", __FILE__, __LINE__);
 	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
 }
@@ -5817,7 +5855,8 @@ static void should_use_existing_partial_raw_sidecar_as_source(dd_test* t)
 	                                                    sizeof fixture_scratch->raw_src_buf)),
 	                     path);
 	write_xmp_packet_body(
-		path_xmp, df_cs("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Sidecar title</rdf:li></rdf:Alt></dc:title>"));
+		path_xmp,
+		df_cs("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Sidecar title</rdf:li></rdf:Alt></dc:title>"));
 	set_raw_source_xmp(path);
 
 	df_metadata_edits_init(&fixture_scratch->edits);
@@ -5842,9 +5881,9 @@ static void should_use_existing_partial_raw_sidecar_as_source(dd_test* t)
 
 	fixture_scratch->sidecar = df_item_metadata_empty();
 	(void)df_metadata_xmp_parse(&fixture_scratch->sidecar, path_xmp, NULL);
-	df_expect_text_ieq(t, df_cs("Sidecar title"), fixture_scratch->sidecar.title, "existing sidecar title survives",
-	                   __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, fixture_scratch->sidecar.tags.len == 0,
+	df_expect_text_ieq(t, df_cs("Sidecar title"), df_interned_text(fixture_scratch->sidecar.title),
+	                   "existing sidecar title survives", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_interned_text(fixture_scratch->sidecar.tags).len == 0,
 	                  "partial sidecar remains authoritative over embedded tags", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 2, (int32_t)fixture_scratch->sidecar.rating, "edit applied", __FILE__, __LINE__);
 	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
@@ -5901,7 +5940,7 @@ static void should_keep_empty_raw_sidecar_subject_authoritative(dd_test* t)
 
 	fixture_scratch->sidecar = df_item_metadata_empty();
 	(void)df_metadata_xmp_parse(&fixture_scratch->sidecar, path_xmp, NULL);
-	df_expect_bool_eq(t, true, fixture_scratch->sidecar.tags.len == 0,
+	df_expect_bool_eq(t, true, df_interned_text(fixture_scratch->sidecar.tags).len == 0,
 	                  "explicit empty sidecar subject stays authoritative", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 1, (int32_t)fixture_scratch->sidecar.rating, "edit applied", __FILE__, __LINE__);
 	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
@@ -6079,8 +6118,10 @@ static void should_refuse_first_raw_sidecar_when_raw_source_is_unreadable(dd_tes
 
 	sys_file lock;
 	memset(&lock, 0, sizeof lock);
-	const dd_status open_st =
-		sys_file_open(path, (sys_open_mode){SYS_ACCESS_READ | SYS_ACCESS_WRITE, SYS_OPEN_EXISTING, 0, 0, false}, &lock, NULL);
+	const dd_status open_st = sys_file_open(path,
+	                                        (sys_open_mode){SYS_ACCESS_READ | SYS_ACCESS_WRITE, SYS_OPEN_EXISTING, 0, 0,
+	                                                        false},
+	                                        &lock, NULL);
 	df_expect_bool_eq(t, true, open_st == DD_OK, "raw locked", __FILE__, __LINE__);
 
 	df_xmp_update_result xmp_res;
@@ -6143,8 +6184,10 @@ static void should_refuse_to_write_an_unreadable_sidecar(dd_test* t)
 	{
 		sys_file lock;
 		memset(&lock, 0, sizeof lock);
-		const dd_status open_st = sys_file_open(
-			path_xmp, (sys_open_mode){SYS_ACCESS_READ | SYS_ACCESS_WRITE, SYS_OPEN_EXISTING, 0, 0, false}, &lock, NULL);
+		const dd_status open_st = sys_file_open(path_xmp,
+		                                        (sys_open_mode){SYS_ACCESS_READ | SYS_ACCESS_WRITE, SYS_OPEN_EXISTING,
+		                                                        0, 0, false},
+		                                        &lock, NULL);
 		df_expect_bool_eq(t, true, open_st == DD_OK, "sidecar locked", __FILE__, __LINE__);
 
 		df_xmp_update_result xmp_res;
@@ -6164,13 +6207,14 @@ static void should_refuse_to_write_an_unreadable_sidecar(dd_test* t)
 	const dd_status st = df_metadata_xmp_update(path, path, &fixture_scratch->edits, df_string_empty(), staged_path,
 	                                            false, false, df_string_empty(), &result, NULL);
 	df_metadata_edits_free(&fixture_scratch->edits);
-	df_expect_bool_eq(t, true, st == DD_OK && result.success, "staged once the sidecar can be read", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, st == DD_OK && result.success, "staged once the sidecar can be read", __FILE__,
+	                  __LINE__);
 
 	fixture_scratch->staged = df_item_metadata_empty();
 	(void)df_metadata_xmp_parse(&fixture_scratch->staged, staged_path, NULL);
 	df_expect_i32_eq(t, 5, (int32_t)fixture_scratch->staged.rating, "the edit is applied", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, fixture_scratch->staged.title.len == 0, "the properties already in the sidecar survive",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_interned_text(fixture_scratch->staged.title).len == 0,
+	                  "the properties already in the sidecar survive", __FILE__, __LINE__);
 	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
 }
 
@@ -6251,7 +6295,7 @@ static void should_save_as_with_distinct_xmp_sidecar(dd_test* t)
 	df_expect_bool_eq(t, true, path_exists(destination_xmp_path), "destination sidecar created", __FILE__, __LINE__);
 	fixture_scratch->destination_xmp = df_item_metadata_empty();
 	(void)df_metadata_xmp_parse(&fixture_scratch->destination_xmp, destination_xmp_path, NULL);
-	df_expect_text_ieq(t, df_cs("Saved as copy"), fixture_scratch->destination_xmp.title,
+	df_expect_text_ieq(t, df_cs("Saved as copy"), df_interned_text(fixture_scratch->destination_xmp.title),
 	                   "destination sidecar metadata", __FILE__, __LINE__);
 	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
 }
@@ -6346,7 +6390,7 @@ static void should_write_a_dng_sidecar_when_it_has_one(dd_test* t)
 		write_xmp_packet_body(
 			path_xmp,
 			df_cs("<xmp:Rating>1</xmp:Rating>"
-			      "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Sidecar title</rdf:li></rdf:Alt></dc:title>"));
+		          "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Sidecar title</rdf:li></rdf:Alt></dc:title>"));
 
 		df_array dng_before;
 		df_array_init(&dng_before, 1);
@@ -6386,8 +6430,8 @@ static void should_write_a_dng_sidecar_when_it_has_one(dd_test* t)
 		(void)df_metadata_xmp_parse(&fixture_scratch->sidecar, path_xmp, NULL);
 		df_expect_i32_eq(t, 4, (int32_t)fixture_scratch->sidecar.rating, "the rating is in the sidecar", __FILE__,
 		                 __LINE__);
-		df_expect_text_ieq(t, df_cs("Sidecar title"), fixture_scratch->sidecar.title, "beside what the sidecar held",
-		                   __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("Sidecar title"), df_interned_text(fixture_scratch->sidecar.title),
+		                   "beside what the sidecar held", __FILE__, __LINE__);
 		if (darktable_name)
 		{
 			df_expect_bool_eq(t, false,
@@ -6406,10 +6450,11 @@ static void should_write_a_dng_sidecar_when_it_has_one(dd_test* t)
 		                     converted);
 		df_xmp_update_result* conv_res = &fixture_scratch->conv_res;
 		memset(conv_res, 0, sizeof *conv_res);
-		const dd_status conv_st =
-			df_metadata_xmp_update(converted, path, NULL, sys_path_file_name(path_xmp), df_string_empty(), false, false,
-			                       df_string_empty(), conv_res, NULL);
-		df_expect_bool_eq(t, true, conv_st == DD_OK && conv_res->success, "a conversion is written", __FILE__, __LINE__);
+		const dd_status conv_st = df_metadata_xmp_update(converted, path, NULL, sys_path_file_name(path_xmp),
+		                                                 df_string_empty(), false, false, df_string_empty(), conv_res,
+		                                                 NULL);
+		df_expect_bool_eq(t, true, conv_st == DD_OK && conv_res->success, "a conversion is written", __FILE__,
+		                  __LINE__);
 		df_expect_i32_eq(t, 4, own_packet_rating(t, converted), "and carries the sidecar's rating", __FILE__, __LINE__);
 	}
 	dd_free(t->alloc, fixture_scratch, sizeof *fixture_scratch);
@@ -6597,37 +6642,35 @@ static void should_preserve_orientation(dd_test* t)
 		return;
 	}
 	df_file_load_result loaded = df_files_load(&ff, load_path, false, DF_DECODE_INTENT_DISPLAY);
-	const df_image* const surface =
-		df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* const surface = df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, false, NULL, 0,
+	                                                               DF_DECODE_INTENT_DISPLAY);
 	const dd_orientation loaded_orientation = loaded.i != NULL ? loaded.i->orientation : DD_ORIENTATION_NONE;
 
-	const df_encoded_image* const encoded_jpg =
-		df_files_surface_to_image(&ff, surface, NULL, NULL, DF_IMAGE_FORMAT_JPEG, NULL);
+	const df_encoded_image* const encoded_jpg = df_files_surface_to_image(&ff, surface, NULL, NULL,
+	                                                                      DF_IMAGE_FORMAT_JPEG, NULL);
 	df_expect_orientation_eq(t, loaded_orientation,
 	                         encoded_jpg != NULL ? encoded_jpg->orientation : DD_ORIENTATION_NONE,
 	                         "orientation for created jpg", __FILE__, __LINE__);
 
-	const df_encoded_image* const encoded_png =
-		df_files_surface_to_image(&ff, surface, NULL, NULL, DF_IMAGE_FORMAT_PNG, NULL);
+	const df_encoded_image* const encoded_png = df_files_surface_to_image(&ff, surface, NULL, NULL, DF_IMAGE_FORMAT_PNG,
+	                                                                      NULL);
 	df_expect_orientation_eq(t, loaded_orientation,
 	                         encoded_png != NULL ? encoded_png->orientation : DD_ORIENTATION_NONE,
 	                         "orientation for created png", __FILE__, __LINE__);
 
-	const df_encoded_image* const encoded_webp =
-		df_files_surface_to_image(&ff, surface, NULL, NULL, DF_IMAGE_FORMAT_WEBP, NULL);
+	const df_encoded_image* const encoded_webp = df_files_surface_to_image(&ff, surface, NULL, NULL,
+	                                                                       DF_IMAGE_FORMAT_WEBP, NULL);
 	df_expect_orientation_eq(t, loaded_orientation,
 	                         encoded_webp != NULL ? encoded_webp->orientation : DD_ORIENTATION_NONE,
 	                         "orientation for created webp", __FILE__, __LINE__);
 
 	const df_encoded_image* const loaded_jpg = df_load_image_file(df_encoded_image_data(encoded_jpg));
-	df_expect_orientation_eq(t, loaded_orientation,
-	                         loaded_jpg != NULL ? loaded_jpg->orientation : DD_ORIENTATION_NONE,
+	df_expect_orientation_eq(t, loaded_orientation, loaded_jpg != NULL ? loaded_jpg->orientation : DD_ORIENTATION_NONE,
 	                         "orientation for re-loaded jpg", __FILE__, __LINE__);
 	df_encoded_image_release(loaded_jpg);
 
 	const df_encoded_image* const loaded_png = df_load_image_file(df_encoded_image_data(encoded_png));
-	df_expect_orientation_eq(t, loaded_orientation,
-	                         loaded_png != NULL ? loaded_png->orientation : DD_ORIENTATION_NONE,
+	df_expect_orientation_eq(t, loaded_orientation, loaded_png != NULL ? loaded_png->orientation : DD_ORIENTATION_NONE,
 	                         "orientation for re-loaded png", __FILE__, __LINE__);
 	df_encoded_image_release(loaded_png);
 
@@ -6655,10 +6698,12 @@ static void should_roundtrip_small_icc(dd_test* t)
 		return;
 	}
 	uint8_t load_buf[DF_PATH_CAP];
-	df_file_load_result loaded = df_files_load(
-		&ff, test_file_path(df_cs("Test.jpg"), dd_slice_of(load_buf, sizeof load_buf)), false, DF_DECODE_INTENT_DISPLAY);
-	const df_image* const surface =
-		df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	df_file_load_result loaded = df_files_load(&ff,
+	                                           test_file_path(df_cs("Test.jpg"),
+	                                                          dd_slice_of(load_buf, sizeof load_buf)),
+	                                           false, DF_DECODE_INTENT_DISPLAY);
+	const df_image* const surface = df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, false, NULL, 0,
+	                                                               DF_DECODE_INTENT_DISPLAY);
 
 	df_array icc;
 	df_array_init(&icc, 1);
@@ -6673,8 +6718,8 @@ static void should_roundtrip_small_icc(dd_test* t)
 	memset(&metadata, 0, sizeof metadata);
 	metadata.icc = df_array_bytes(&icc);
 
-	const df_encoded_image* const encoded =
-		df_files_surface_to_image(&ff, surface, &metadata, NULL, DF_IMAGE_FORMAT_JPEG, NULL);
+	const df_encoded_image* const encoded = df_files_surface_to_image(&ff, surface, &metadata, NULL,
+	                                                                  DF_IMAGE_FORMAT_JPEG, NULL);
 
 	const dd_view_u8 enc_bytes = df_encoded_image_data(encoded);
 	dd_view_file mf = {.bytes = enc_bytes};
@@ -6704,10 +6749,12 @@ static void should_roundtrip_large_icc(dd_test* t)
 		return;
 	}
 	uint8_t load_buf[DF_PATH_CAP];
-	df_file_load_result loaded = df_files_load(
-		&ff, test_file_path(df_cs("Test.jpg"), dd_slice_of(load_buf, sizeof load_buf)), false, DF_DECODE_INTENT_DISPLAY);
-	const df_image* const surface =
-		df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	df_file_load_result loaded = df_files_load(&ff,
+	                                           test_file_path(df_cs("Test.jpg"),
+	                                                          dd_slice_of(load_buf, sizeof load_buf)),
+	                                           false, DF_DECODE_INTENT_DISPLAY);
+	const df_image* const surface = df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, false, NULL, 0,
+	                                                               DF_DECODE_INTENT_DISPLAY);
 
 	// 200 KB => 4 APP2 segments (each holds ~65519 profile bytes).
 	df_array icc;
@@ -6723,8 +6770,8 @@ static void should_roundtrip_large_icc(dd_test* t)
 	memset(&metadata, 0, sizeof metadata);
 	metadata.icc = df_array_bytes(&icc);
 
-	const df_encoded_image* const encoded =
-		df_files_surface_to_image(&ff, surface, &metadata, NULL, DF_IMAGE_FORMAT_JPEG, NULL);
+	const df_encoded_image* const encoded = df_files_surface_to_image(&ff, surface, &metadata, NULL,
+	                                                                  DF_IMAGE_FORMAT_JPEG, NULL);
 
 	const dd_view_u8 enc_bytes = df_encoded_image_data(encoded);
 	dd_view_file mf = {.bytes = enc_bytes};
@@ -6779,10 +6826,12 @@ static void should_roundtrip_largest_xmp(dd_test* t)
 		return;
 	}
 	uint8_t load_buf[DF_PATH_CAP];
-	df_file_load_result loaded = df_files_load(
-		&ff, test_file_path(df_cs("Test.jpg"), dd_slice_of(load_buf, sizeof load_buf)), false, DF_DECODE_INTENT_DISPLAY);
-	const df_image* const surface =
-		df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	df_file_load_result loaded = df_files_load(&ff,
+	                                           test_file_path(df_cs("Test.jpg"),
+	                                                          dd_slice_of(load_buf, sizeof load_buf)),
+	                                           false, DF_DECODE_INTENT_DISPLAY);
+	const df_image* const surface = df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, false, NULL, 0,
+	                                                               DF_DECODE_INTENT_DISPLAY);
 
 	df_array packet;
 	df_array_init(&packet, 1);
@@ -6791,8 +6840,8 @@ static void should_roundtrip_largest_xmp(dd_test* t)
 	memset(&metadata, 0, sizeof metadata);
 	metadata.xmp = df_array_bytes(&packet);
 
-	const df_encoded_image* const encoded =
-		df_files_surface_to_image(&ff, surface, &metadata, NULL, DF_IMAGE_FORMAT_JPEG, NULL);
+	const df_encoded_image* const encoded = df_files_surface_to_image(&ff, surface, &metadata, NULL,
+	                                                                  DF_IMAGE_FORMAT_JPEG, NULL);
 
 	const dd_view_u8 enc_bytes = df_encoded_image_data(encoded);
 	dd_view_file mf = {.bytes = enc_bytes};
@@ -6822,10 +6871,12 @@ static void should_report_oversized_xmp(dd_test* t)
 		return;
 	}
 	uint8_t load_buf[DF_PATH_CAP];
-	df_file_load_result loaded = df_files_load(
-		&ff, test_file_path(df_cs("Test.jpg"), dd_slice_of(load_buf, sizeof load_buf)), false, DF_DECODE_INTENT_DISPLAY);
-	const df_image* const surface =
-		df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	df_file_load_result loaded = df_files_load(&ff,
+	                                           test_file_path(df_cs("Test.jpg"),
+	                                                          dd_slice_of(load_buf, sizeof load_buf)),
+	                                           false, DF_DECODE_INTENT_DISPLAY);
+	const df_image* const surface = df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, false, NULL, 0,
+	                                                               DF_DECODE_INTENT_DISPLAY);
 
 	df_array oversized_packet;
 	df_array_init(&oversized_packet, 1);
@@ -6834,8 +6885,8 @@ static void should_report_oversized_xmp(dd_test* t)
 	memset(&oversized, 0, sizeof oversized);
 	oversized.xmp = df_array_bytes(&oversized_packet);
 
-	const df_encoded_image* const refused =
-		df_files_surface_to_image(&ff, surface, &oversized, NULL, DF_IMAGE_FORMAT_JPEG, NULL);
+	const df_encoded_image* const refused = df_files_surface_to_image(&ff, surface, &oversized, NULL,
+	                                                                  DF_IMAGE_FORMAT_JPEG, NULL);
 	df_expect_bool_eq(t, true, refused == NULL, "oversized xmp is reported rather than dropped", __FILE__, __LINE__);
 	df_encoded_image_release(refused);
 	df_array_free(&oversized_packet);
@@ -6847,8 +6898,8 @@ static void should_report_oversized_xmp(dd_test* t)
 	memset(&writable, 0, sizeof writable);
 	writable.xmp = df_array_bytes(&writable_packet);
 
-	const df_encoded_image* const encoded =
-		df_files_surface_to_image(&ff, surface, &writable, NULL, DF_IMAGE_FORMAT_JPEG, NULL);
+	const df_encoded_image* const encoded = df_files_surface_to_image(&ff, surface, &writable, NULL,
+	                                                                  DF_IMAGE_FORMAT_JPEG, NULL);
 	df_expect_bool_eq(t, true, df_encoded_image_is_valid(encoded), "encoder still usable after a rejected file",
 	                  __FILE__, __LINE__);
 
@@ -6929,7 +6980,7 @@ static void should_keep_metadata_through_a_lossless_edit(dd_test* t, dd_string n
 	df_metadata_edits_init(&fixture_scratch->carried);
 	fixture_scratch->carried.has_rating = true;
 	fixture_scratch->carried.rating = (int32_t)fixture_scratch->before.rating;
-	(void)df_tag_set_parse(&fixture_scratch->carried.add_tags, fixture_scratch->before.tags);
+	(void)df_tag_set_parse(&fixture_scratch->carried.add_tags, df_interned_text(fixture_scratch->before.tags));
 
 	df_cancel cancel;
 	memset(&cancel, 0, sizeof cancel);
@@ -6964,11 +7015,12 @@ static void should_keep_metadata_through_a_lossless_edit(dd_test* t, dd_string n
 	df_files_free(&fixture_scratch->ff);
 
 	df_expect_i32_eq(t, 4, (int32_t)fixture_scratch->after.rating, "the rating survives", __FILE__, __LINE__);
-	df_expect_text_ieq(t, fixture_scratch->before.tags, fixture_scratch->after.tags, "the tags survive", __FILE__,
-	                   __LINE__);
+	df_expect_text_ieq(t, df_interned_text(fixture_scratch->before.tags), df_interned_text(fixture_scratch->after.tags),
+	                   "the tags survive", __FILE__, __LINE__);
 	if (edits->remove_audio)
 	{
-		df_expect_bool_eq(t, true, fixture_scratch->after.audio_codec.len == 0, "no sound", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, df_interned_text(df_item_details_of(&fixture_scratch->after)->audio_codec).len == 0,
+		                  "no sound", __FILE__, __LINE__);
 	}
 
 	const dd_string ext = sys_path_extension(path);
@@ -7052,7 +7104,7 @@ static void should_remove_shell_written_tags(dd_test* t)
 	{
 		fixture_scratch->sr = df_ff_scan_file(&fixture_scratch->ff, save_path, df_string_empty());
 		df_file_scan_result_to_props(&fixture_scratch->sr, &fixture_scratch->ps);
-		(void)df_tag_set_parse(&baseline_tags, fixture_scratch->ps.tags);
+		(void)df_tag_set_parse(&baseline_tags, df_interned_text(fixture_scratch->ps.tags));
 		df_expect_bool_eq(t, true, df_tag_set_size(&baseline_tags) >= 3u, "diffractor read shell tags", __FILE__,
 		                  __LINE__);
 		df_file_scan_result_free(&fixture_scratch->sr);
@@ -7062,8 +7114,8 @@ static void should_remove_shell_written_tags(dd_test* t)
 	{
 		df_metadata_edits_init(&fixture_scratch->edits);
 		(void)df_tag_set_parse(&fixture_scratch->edits.remove_tags, df_cs("ShellTag2"));
-		update_in_place_into(&fixture_scratch->remove_result, &fixture_scratch->ff, save_path,
-		                     &fixture_scratch->edits, df_string_empty(), NULL);
+		update_in_place_into(&fixture_scratch->remove_result, &fixture_scratch->ff, save_path, &fixture_scratch->edits,
+		                     df_string_empty(), NULL);
 		df_metadata_edits_free(&fixture_scratch->edits);
 		df_expect_bool_eq(t, true, df_file_op_result_success(&fixture_scratch->remove_result.op),
 		                  fixture_scratch->remove_result.op.error_message, __FILE__, __LINE__);
@@ -7076,7 +7128,7 @@ static void should_remove_shell_written_tags(dd_test* t)
 		df_file_scan_result_to_props(&fixture_scratch->sr, &fixture_scratch->ps);
 		df_tag_set remaining;
 		df_tag_set_init(&remaining);
-		(void)df_tag_set_parse(&remaining, fixture_scratch->ps.tags);
+		(void)df_tag_set_parse(&remaining, df_interned_text(fixture_scratch->ps.tags));
 
 		df_tag_set expected;
 		df_tag_set_init(&expected);
@@ -7123,8 +7175,8 @@ static void should_remove_shell_written_tags(dd_test* t)
 	{
 		df_metadata_edits_init(&fixture_scratch->edits);
 		(void)df_tag_set_parse(&fixture_scratch->edits.remove_tags, df_cs("ShellTag1 ShellTag3"));
-		update_in_place_into(&fixture_scratch->remove_result, &fixture_scratch->ff, save_path,
-		                     &fixture_scratch->edits, df_string_empty(), NULL);
+		update_in_place_into(&fixture_scratch->remove_result, &fixture_scratch->ff, save_path, &fixture_scratch->edits,
+		                     df_string_empty(), NULL);
 		df_metadata_edits_free(&fixture_scratch->edits);
 		df_expect_bool_eq(t, true, df_file_op_result_success(&fixture_scratch->remove_result.op),
 		                  fixture_scratch->remove_result.op.error_message, __FILE__, __LINE__);
@@ -7144,7 +7196,7 @@ static void should_remove_shell_written_tags(dd_test* t)
 		(void)df_tag_set_copy(&expected, &baseline_tags);
 		(void)df_tag_set_parse(&rm_all, df_cs("ShellTag1 ShellTag2 ShellTag3"));
 		(void)df_tag_set_remove(&expected, &rm_all);
-		(void)df_tag_set_parse(&got, fixture_scratch->ps.tags);
+		(void)df_tag_set_parse(&got, df_interned_text(fixture_scratch->ps.tags));
 		df_expect_text_eq(t,
 		                  df_tag_set_to_string(&expected, df_cs(" "), false,
 		                                       dd_slice_of(fixture_scratch->exp_buf, sizeof fixture_scratch->exp_buf)),
@@ -7178,8 +7230,8 @@ static void should_read_mp4_xtra_metadata(dd_test* t, dd_string name, dd_string 
 		return;
 	}
 	uint8_t path_buf[DF_PATH_CAP];
-	df_file_scan_result sr =
-		df_ff_scan_file(&ff, test_file_path(name, dd_slice_of(path_buf, sizeof path_buf)), df_string_empty());
+	df_file_scan_result sr = df_ff_scan_file(&ff, test_file_path(name, dd_slice_of(path_buf, sizeof path_buf)),
+	                                         df_string_empty());
 	df_expect_bool_eq(t, true, sr.media != NULL, "libfiles read media", __FILE__, __LINE__);
 	if (sr.media == NULL)
 	{
@@ -7514,7 +7566,7 @@ DF_TEST_NOINLINE static bool texts_shown_contains(const df_file_scan_result* sca
 {
 	df_item_metadata md;
 	df_file_scan_result_to_props(scanned, &md);
-	if (dd_string_eq(md.title, wanted))
+	if (dd_string_eq(df_interned_text(md.title), wanted))
 	{
 		return true;
 	}
@@ -7642,7 +7694,7 @@ static void should_show_windows_the_metadata_written_to_a_photo(dd_test* t, dd_s
 	df_tag_set shell_ts;
 	df_tag_set_init(&shown_ts);
 	df_tag_set_init(&shell_ts);
-	(void)df_tag_set_parse(&shown_ts, fixture_scratch->shown.tags);
+	(void)df_tag_set_parse(&shown_ts, df_interned_text(fixture_scratch->shown.tags));
 	(void)df_tag_set_append(&shell_ts, (dd_view_string){(const dd_string*)fixture_scratch->shell.tags.p,
 	                                                    fixture_scratch->shell.tags.count});
 	df_expect_text_eq(t,
@@ -7748,17 +7800,21 @@ static void should_read_the_metadata_windows_writes_to_a_photo(dd_test* t, dd_st
 	fixture_scratch->scanned = df_ff_scan_file(&fixture_scratch->ff, path, df_string_empty());
 	df_file_scan_result_to_props(&fixture_scratch->scanned, &fixture_scratch->read);
 
-	df_expect_text_eq(t, fixture_scratch->windows.title, fixture_scratch->read.title, "the title", __FILE__, __LINE__);
-	df_expect_text_eq(t, fixture_scratch->windows.comment, fixture_scratch->read.comment, "the comment", __FILE__,
+	df_expect_text_eq(t, fixture_scratch->windows.title, df_interned_text(fixture_scratch->read.title), "the title",
+	                  __FILE__, __LINE__);
+	df_expect_text_eq(t, fixture_scratch->windows.comment,
+	                  df_interned_text(df_item_details_of(&fixture_scratch->read)->comment), "the comment", __FILE__,
 	                  __LINE__);
 	txt_str_out auth_out = txt_str_out_make(dd_slice_of(fixture_scratch->auth_buf, sizeof fixture_scratch->auth_buf));
 	for (size_t i = 0; i < fixture_scratch->windows.authors.count; ++i)
 	{
 		txt_str_join(&auth_out, *(const dd_string*)df_array_at(&fixture_scratch->windows.authors, i), df_cs(" "), true);
 	}
-	df_expect_text_eq(t, txt_str_out_text(&auth_out), fixture_scratch->read.copyright_creator,
+	df_expect_text_eq(t, txt_str_out_text(&auth_out),
+	                  df_interned_text(df_item_details_of(&fixture_scratch->read)->copyright_creator),
 	                  "the authors as its creators", __FILE__, __LINE__);
-	df_expect_text_eq(t, fixture_scratch->windows.copyright, fixture_scratch->read.copyright_notice, "the copyright",
+	df_expect_text_eq(t, fixture_scratch->windows.copyright,
+	                  df_interned_text(df_item_details_of(&fixture_scratch->read)->copyright_notice), "the copyright",
 	                  __FILE__, __LINE__);
 
 	df_tag_set exp_ts;
@@ -7766,7 +7822,7 @@ static void should_read_the_metadata_windows_writes_to_a_photo(dd_test* t, dd_st
 	df_tag_set_init(&exp_ts);
 	df_tag_set_init(&got_ts);
 	(void)df_tag_set_parse(&exp_ts, df_cs("Film Space"));
-	(void)df_tag_set_parse(&got_ts, fixture_scratch->read.tags);
+	(void)df_tag_set_parse(&got_ts, df_interned_text(fixture_scratch->read.tags));
 	df_expect_text_eq(t,
 	                  df_tag_set_to_string(&exp_ts, df_cs(" "), false,
 	                                       dd_slice_of(fixture_scratch->s1_buf, sizeof fixture_scratch->s1_buf)),
@@ -7847,10 +7903,11 @@ static void should_show_windows_the_metadata_of_a_title_moved_to_the_comment(dd_
 	{
 		fixture_scratch->before_sr = df_ff_scan_file(&fixture_scratch->ff, path, df_string_empty());
 		df_file_scan_result_to_props(&fixture_scratch->before_sr, &fixture_scratch->before);
-		df_expect_text_eq(t, link, fixture_scratch->before.title, "Diffractor reads the title Windows wrote", __FILE__,
-		                  __LINE__);
-		df_expect_text_eq(t, df_cs("Seen in 2022"), fixture_scratch->before.comment, "and its comment", __FILE__,
-		                  __LINE__);
+		df_expect_text_eq(t, link, df_interned_text(fixture_scratch->before.title),
+		                  "Diffractor reads the title Windows wrote", __FILE__, __LINE__);
+		df_expect_text_eq(t, df_cs("Seen in 2022"),
+		                  df_interned_text(df_item_details_of(&fixture_scratch->before)->comment), "and its comment",
+		                  __FILE__, __LINE__);
 		df_file_scan_result_free(&fixture_scratch->before_sr);
 	}
 
@@ -7878,8 +7935,10 @@ static void should_show_windows_the_metadata_of_a_title_moved_to_the_comment(dd_
 	fixture_scratch->after_sr = df_ff_scan_after_update(&fixture_scratch->ff, &fixture_scratch->written, path,
 	                                                    df_string_empty());
 	df_file_scan_result_to_props(&fixture_scratch->after_sr, &fixture_scratch->after);
-	df_expect_text_eq(t, df_string_empty(), fixture_scratch->after.title, "as Diffractor does", __FILE__, __LINE__);
-	df_expect_text_eq(t, link, fixture_scratch->after.comment, "link and all", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_string_empty(), df_interned_text(fixture_scratch->after.title), "as Diffractor does",
+	                  __FILE__, __LINE__);
+	df_expect_text_eq(t, link, df_interned_text(df_item_details_of(&fixture_scratch->after)->comment), "link and all",
+	                  __FILE__, __LINE__);
 	df_file_scan_result_free(&fixture_scratch->after_sr);
 	df_file_update_result_free(&fixture_scratch->written);
 
@@ -8231,8 +8290,8 @@ static dd_string bulk_folder_copy(const bulk_folder* bf, dd_string name, dd_stri
 		txt_str_out_add(&dsn, as_name);
 		txt_str_out_add(&dsn, df_cs(".xmp"));
 		uint8_t dst_sc_buf[DF_PATH_CAP];
-		(void)copy_test_file(
-			sidecar, path_combine_file(bf->folder, txt_str_out_text(&dsn), dd_slice_of(dst_sc_buf, sizeof dst_sc_buf)));
+		(void)copy_test_file(sidecar, path_combine_file(bf->folder, txt_str_out_text(&dsn),
+		                                                dd_slice_of(dst_sc_buf, sizeof dst_sc_buf)));
 	}
 	return path;
 }
@@ -8330,8 +8389,8 @@ static dd_string tags_on(dd_string path, dd_slice_u8 out)
 	}
 	uint8_t xmp_buf[DF_PATH_CAP];
 	df_item_metadata md = df_item_metadata_empty();
-	const bool ok = df_read_current_metadata(&ff, path, df_detect_xmp_sidecar(path, dd_slice_of(xmp_buf, sizeof xmp_buf)),
-	                                         &md);
+	const bool ok = df_read_current_metadata(&ff, path,
+	                                         df_detect_xmp_sidecar(path, dd_slice_of(xmp_buf, sizeof xmp_buf)), &md);
 	df_files_free(&ff);
 	if (!ok)
 	{
@@ -8339,7 +8398,7 @@ static dd_string tags_on(dd_string path, dd_slice_u8 out)
 	}
 	df_tag_set ts;
 	df_tag_set_init(&ts);
-	(void)df_tag_set_parse(&ts, md.tags);
+	(void)df_tag_set_parse(&ts, df_interned_text(md.tags));
 	const dd_string res = df_tag_set_to_string(&ts, df_cs(" "), true, out);
 	df_tag_set_free(&ts);
 	return res;
@@ -8468,11 +8527,11 @@ static void should_tell_whether_an_item_still_holds_what_an_edit_wrote(dd_test* 
 	}
 
 	fixture_scratch->md = df_item_metadata_empty();
-	fixture_scratch->md.tags = df_intern(df_cs("Beach Keep"));
+	fixture_scratch->md.tags = df_interned_of(df_cs("Beach Keep"));
 	fixture_scratch->md.rating = 3;
-	fixture_scratch->md.label = df_intern(df_cs("Review"));
+	df_test_set_detail(&fixture_scratch->md, label, df_interned_of(df_cs("Review")));
 	fixture_scratch->md.coordinate = df_gps_make(50.0870, 14.4207);
-	fixture_scratch->md.location_place = df_intern(df_cs("Prague"));
+	fixture_scratch->md.location_place = df_interned_of(df_cs("Prague"));
 
 	df_metadata_edits_init(&fixture_scratch->renamed);
 	(void)df_tag_set_parse(&fixture_scratch->renamed.remove_tags, df_cs("beach"));
@@ -8752,8 +8811,7 @@ static void should_skip_an_item_changed_since_its_bulk_change_was_reviewed(dd_te
 	                             dd_slice_of(fixture_scratch->exp_buf, sizeof fixture_scratch->exp_buf)),
 	                  tags_on(second, dd_slice_of(fixture_scratch->got_buf, sizeof fixture_scratch->got_buf)),
 	                  "and not given the new name", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true,
-	                  f.fx->state.bulk_change != NULL && f.fx->state.bulk_change->items.count == 1,
+	df_expect_bool_eq(t, true, f.fx->state.bulk_change != NULL && f.fx->state.bulk_change->items.count == 1,
 	                  "Undo would put back only what was written", __FILE__, __LINE__);
 
 	bulk_folder_free(&f);
@@ -8804,11 +8862,11 @@ static void should_follow_a_bulk_changes_items_when_they_move(dd_test* t)
 	const dd_string interned_to = df_intern(moved);
 	df_view_state_move_changed_files(&f.fx->state, (dd_view_string){&interned_from, 1},
 	                                 (dd_view_string){&interned_to, 1});
-	df_expect_bool_eq(t, true,
-	                  f.fx->state.bulk_change != NULL && f.fx->state.bulk_change->items.count > 0 &&
-	                      dd_string_eq(((const df_bulk_change_item*)df_array_at(&f.fx->state.bulk_change->items, 0))->path,
-	                                   moved),
-	                  "the change follows it", __FILE__, __LINE__);
+	df_expect_bool_eq(
+		t, true,
+		f.fx->state.bulk_change != NULL && f.fx->state.bulk_change->items.count > 0 &&
+			dd_string_eq(((const df_bulk_change_item*)df_array_at(&f.fx->state.bulk_change->items, 0))->path, moved),
+		"the change follows it", __FILE__, __LINE__);
 
 	bulk_folder_undo(&f, &fixture_scratch->undone);
 	df_expect_size_eq(t, 1, rec_count(&fixture_scratch->undone, DF_ITEM_SUCCESS), "Undo finds it where it went",
@@ -8914,8 +8972,8 @@ static void should_refuse_a_bulk_change_to_a_format_that_cannot_hold_it(dd_test*
 		return;
 	}
 	uint8_t path_buf[DF_PATH_CAP];
-	const dd_string path =
-		bulk_folder_copy(&f, df_cs("tagged.mkv"), df_cs("film"), dd_slice_of(path_buf, sizeof path_buf));
+	const dd_string path = bulk_folder_copy(&f, df_cs("tagged.mkv"), df_cs("film"),
+	                                        dd_slice_of(path_buf, sizeof path_buf));
 	df_array bytes;
 	df_array_init(&bytes, 1);
 	(void)df_test_read_file(path, &bytes);
@@ -9035,8 +9093,8 @@ static df_gps coordinate_on(dd_string path)
 	}
 	uint8_t xmp_buf[DF_PATH_CAP];
 	df_item_metadata md = df_item_metadata_empty();
-	const bool ok = df_read_current_metadata(&ff, path, df_detect_xmp_sidecar(path, dd_slice_of(xmp_buf, sizeof xmp_buf)),
-	                                         &md);
+	const bool ok = df_read_current_metadata(&ff, path,
+	                                         df_detect_xmp_sidecar(path, dd_slice_of(xmp_buf, sizeof xmp_buf)), &md);
 	df_files_free(&ff);
 	return ok ? md.coordinate : df_gps_empty();
 }
@@ -9194,10 +9252,9 @@ static void should_place_items_from_a_nearby_photo_and_undo_it(dd_test* t, dd_st
 	                  "the group's place is read back", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_gps_distance_km(coordinate_on(second), df_gps_make(40.75, 14.48)) < 0.1,
 	                  "the group's place is read back", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_gps_distance_km(coordinate_on(placed_since), own) < 0.001,
-	                  "the place it had is kept", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true,
-	                  f.fx->state.bulk_change != NULL && f.fx->state.bulk_change->items.count == 2,
+	df_expect_bool_eq(t, true, df_gps_distance_km(coordinate_on(placed_since), own) < 0.001, "the place it had is kept",
+	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, f.fx->state.bulk_change != NULL && f.fx->state.bulk_change->items.count == 2,
 	                  "Undo would take out only what was written", __FILE__, __LINE__);
 
 	bulk_folder_undo(&f, &fixture_scratch->undone);
@@ -10233,9 +10290,9 @@ static const dd_test_case media_edit_cases[] = {
 	{"Should carry shown metadata into a converted file", should_carry_shown_metadata_into_a_converted_file},
 	{"Should carry shown metadata into a JPEG XL", should_carry_shown_metadata_into_a_jxl},
 	{"Should repack a JPEG as a lossless JPEG XL that gives it back",
-	 should_repack_a_jpeg_as_a_lossless_jxl_that_gives_it_back},
+     should_repack_a_jpeg_as_a_lossless_jxl_that_gives_it_back},
 	{"Should turn a JPEG XL repacked from a JPEG as the JPEG would turn",
-	 should_turn_a_jxl_repacked_from_a_jpeg_as_the_jpeg_would_turn},
+     should_turn_a_jxl_repacked_from_a_jpeg_as_the_jpeg_would_turn},
 	{"Should rate and tag a JPEG XL", should_rate_and_tag_a_jxl},
 	{"Should rate a bare JPEG XL", should_rate_a_bare_jxl},
 	{"Should rate and tag a HEIC", case_rate_tag_heic},
@@ -10274,7 +10331,7 @@ static const dd_test_case media_edit_cases[] = {
 	{"Should revalidate folder after failed live date write", should_revalidate_folder_after_failed_live_date_write},
 	{"Should mark retry failure after live metadata mutation", should_mark_retry_failure_after_live_metadata_mutation},
 	{"Should refuse first raw sidecar when raw source is unreadable",
-	 should_refuse_first_raw_sidecar_when_raw_source_is_unreadable},
+     should_refuse_first_raw_sidecar_when_raw_source_is_unreadable},
 	{"Should refuse to write an unreadable sidecar", should_refuse_to_write_an_unreadable_sidecar},
 	{"Should save as with distinct xmp sidecar", should_save_as_with_distinct_xmp_sidecar},
 	{"Should write a DNG sidecar when it has one", should_write_a_dng_sidecar_when_it_has_one},
@@ -10289,7 +10346,7 @@ static const dd_test_case media_edit_cases[] = {
 
 	// Bulk changes, their undo, and the write gate before writing in bulk
 	{"Should tell whether an item still holds what an edit wrote",
-	 should_tell_whether_an_item_still_holds_what_an_edit_wrote},
+     should_tell_whether_an_item_still_holds_what_an_edit_wrote},
 	{"Should rename a tag in bulk and undo it Test.jpg", case_bulk_rename_test_jpg},
 	{"Should rename a tag in bulk and undo it melnik.heic", case_bulk_rename_melnik},
 	{"Should rename a tag in bulk and undo it engine.png", case_bulk_rename_engine},
@@ -10301,11 +10358,11 @@ static const dd_test_case media_edit_cases[] = {
 	{"Should rename a tag in bulk and undo it Gherkin.CR2", case_bulk_rename_gherkin},
 	{"Should undo a bulk change only where it still holds", should_undo_a_bulk_change_only_where_it_still_holds},
 	{"Should skip an item changed since its bulk change was reviewed",
-	 should_skip_an_item_changed_since_its_bulk_change_was_reviewed},
+     should_skip_an_item_changed_since_its_bulk_change_was_reviewed},
 	{"Should follow a bulk change's items when they move", should_follow_a_bulk_changes_items_when_they_move},
 	{"Should leave a read-only file as it was", should_leave_a_read_only_file_as_it_was},
 	{"Should refuse a bulk change to a format that cannot hold it",
-	 should_refuse_a_bulk_change_to_a_format_that_cannot_hold_it},
+     should_refuse_a_bulk_change_to_a_format_that_cannot_hold_it},
 	{"Should write one file again and again", should_write_one_file_again_and_again},
 	{"Should finish a partial nearby placement before offering Undo", should_finish_partial_nearby_placement},
 	{"Should place items from a nearby photo and undo it IMG_9340.JPG", case_bulk_place_img_9340},
@@ -10330,8 +10387,9 @@ static const dd_test_case media_edit_cases[] = {
 	{"Should show Windows the metadata written to a photo Small.tif", case_show_win_small_tif},
 	{"Should read the metadata Windows writes to a photo Small.tif", case_read_win_small_tif},
 	{"Should show Windows the metadata of a title moved to the comment",
-	 should_show_windows_the_metadata_of_a_title_moved_to_the_comment},
-	{"Should agree with Windows on the metadata as each edits a photo", should_agree_with_windows_as_each_edits_a_photo},
+     should_show_windows_the_metadata_of_a_title_moved_to_the_comment},
+	{"Should agree with Windows on the metadata as each edits a photo",
+     should_agree_with_windows_as_each_edits_a_photo},
 	{"Should handle unsupported shell tags Byzantium.avi", case_unsupported_shell_byzantium},
 	{"Should handle unsupported shell tags gen.mpg", case_unsupported_shell_gen_mpg},
 
@@ -10350,17 +10408,16 @@ static const dd_test_case media_edit_cases[] = {
 	{"Should rotate displayed oriented pixels clockwise", should_rotate_displayed_oriented_pixels_clockwise},
 	{"Should build rotated edit preview surface", should_build_rotated_edit_preview_surface},
 	{"Should build straightened edit preview without black corners",
-	 should_build_straightened_edit_preview_without_black_corners},
+     should_build_straightened_edit_preview_without_black_corners},
 	{"Should not treat initial orientation as an edit", should_not_treat_initial_orientation_as_an_edit},
 	{"Should save oriented edit upright", should_save_oriented_edit_upright},
 	{"Should keep a gain map through an edit", should_keep_a_gain_map_through_an_edit},
 	{"Should keep sixteen bits through an edit", should_keep_sixteen_bits_through_an_edit},
 	{"Should keep a photo's bits through an edit saved over it",
-	 should_keep_a_photos_bits_through_an_edit_saved_over_it},
+     should_keep_a_photos_bits_through_an_edit_saved_over_it},
 	{"Should keep HDR through an edit", should_keep_hdr_through_an_edit},
 	{"Should keep an AVIF gain map through an edit", should_keep_an_avif_gain_map_through_an_edit},
-	{"Should not write a narrowed HDR photo back over itself",
-	 should_not_write_a_narrowed_hdr_photo_back_over_itself},
+	{"Should not write a narrowed HDR photo back over itself", should_not_write_a_narrowed_hdr_photo_back_over_itself},
 	{"Should show and edit a wide-gamut photo as sRGB", should_show_and_edit_a_wide_gamut_photo_as_srgb},
 	{"Should show a wide-gamut TIFF as sRGB", should_show_a_wide_gamut_tiff_as_srgb},
 	{"Should develop a raw at sixteen bits for an edit", should_develop_a_raw_at_sixteen_bits_for_an_edit},
@@ -10375,8 +10432,3 @@ const dd_test_suite df_test_media_edit_suite = {
 	media_edit_cases,
 	sizeof media_edit_cases / sizeof media_edit_cases[0],
 };
-
-
-
-
-

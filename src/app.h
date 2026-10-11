@@ -217,9 +217,10 @@ typedef struct df_app_info_pair
 {
 	dd_string key;
 	char value[DF_LINE_CAP];
+	bool brief; /* one of the few the logo's bubble shows first */
 } df_app_info_pair;
 
-dd_status df_frame_calc_app_info(const struct df_index_state* index, bool include_state, df_array* out_pairs);
+dd_status df_frame_calc_app_info(struct df_index_state* index, bool include_state, df_array* out_pairs);
 
 void df_parse_more_folders(df_index_roots* result, dd_string more_folders);
 void df_parse_more_folders_with_drives(df_index_roots* result, dd_string more_folders, const df_array* drives);
@@ -300,6 +301,20 @@ typedef struct df_escape_routing_result
 	bool movie_closed;
 } df_escape_routing_result;
 df_escape_routing_result df_frame_test_escape_routing(void);
+/* What Enter did in a task view, and the keyboard coming back to a view that lost it. */
+typedef struct df_enter_routing_result
+{
+	bool field_ran;
+	bool ran_once;
+	bool disabled_left_alone;
+	bool completion_only_chosen;
+	bool leaving_only_commits;
+	bool choice_ran;
+	bool row_ran;
+	bool keyboard_returned;
+	bool escape_heard;
+} df_enter_routing_result;
+df_enter_routing_result df_frame_test_enter_routing(void);
 /* The bars a window shows around the view state's view: its slots after the frame places them. */
 typedef struct df_frame_bars_shown
 {

@@ -235,76 +235,93 @@ dd_status df_metadata_packer_write_date_pack(df_metadata_packer* self, uint16_t 
 
 dd_status df_metadata_packer_pack(df_metadata_packer* self, const df_item_metadata* md)
 {
+	const df_item_details* details = df_item_details_of(md);
 	dd_status st = df_metadata_packer_reset_to_header(self);
 	if (st != DD_OK)
 	{
 		return st;
 	}
 
-	if (md->album.len != 0) st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_ALBUM, md->album);
-	if (st == DD_OK && md->album_artist.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_ALBUM_ARTIST, md->album_artist);
-	if (st == DD_OK && md->artist.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_ARTIST, md->artist);
-	if (st == DD_OK && md->audio_codec.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_AUDIO_CODEC, md->audio_codec);
-	if (st == DD_OK && md->bitrate.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_BITRATE, md->bitrate);
-	if (st == DD_OK && md->camera_manufacturer.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_CAMERA_MANUFACTURER, md->camera_manufacturer);
-	if (st == DD_OK && md->camera_model.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_CAMERA_MODEL, md->camera_model);
-	if (st == DD_OK && md->location_place.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_LOCATION_PLACE, md->location_place);
-	if (st == DD_OK && md->comment.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COMMENT, md->comment);
-	if (st == DD_OK && md->copyright_creator.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COPYRIGHT_CREATOR, md->copyright_creator);
-	if (st == DD_OK && md->copyright_credit.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COPYRIGHT_CREDIT, md->copyright_credit);
-	if (st == DD_OK && md->copyright_notice.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COPYRIGHT_NOTICE, md->copyright_notice);
-	if (st == DD_OK && md->copyright_source.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COPYRIGHT_SOURCE, md->copyright_source);
-	if (st == DD_OK && md->copyright_url.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COPYRIGHT_URL, md->copyright_url);
-	if (st == DD_OK && md->location_country.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_LOCATION_COUNTRY, md->location_country);
-	if (st == DD_OK && md->description.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_DESCRIPTION, md->description);
-	if (st == DD_OK && md->file_name.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_FILE_NAME, md->file_name);
-	if (st == DD_OK && md->raw_file_name.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_RAW_FILE_NAME, md->raw_file_name);
-	if (st == DD_OK && md->genre.len != 0) st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_GENRE, md->genre);
-	if (st == DD_OK && md->lens.len != 0) st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_LENS, md->lens);
-	if (st == DD_OK && md->pixel_format.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_PIXEL_FORMAT, md->pixel_format);
-	if (st == DD_OK && md->show.len != 0 && (md->from_name & DF_FROM_NAME_SHOW) == 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_SHOW, md->show);
-	if (st == DD_OK && md->location_state.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_LOCATION_STATE, md->location_state);
-	if (st == DD_OK && md->synopsis.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_SYNOPSIS, md->synopsis);
-	if (st == DD_OK && md->composer.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COMPOSER, md->composer);
-	if (st == DD_OK && md->encoder.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_ENCODER, md->encoder);
-	if (st == DD_OK && md->publisher.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_PUBLISHER, md->publisher);
-	if (st == DD_OK && md->performer.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_PERFORMER, md->performer);
-	if (st == DD_OK && md->title.len != 0 && (md->from_name & DF_FROM_NAME_TITLE) == 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_TITLE, md->title);
-	if (st == DD_OK && md->tags.len != 0) st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_TAG, md->tags);
-	if (st == DD_OK && md->video_codec.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_VIDEO_CODEC, md->video_codec);
-	if (st == DD_OK && md->game.len != 0) st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_GAME, md->game);
-	if (st == DD_OK && md->system.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_SYSTEM, md->system);
-	if (st == DD_OK && md->label.len != 0) st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_LABEL, md->label);
-	if (st == DD_OK && md->doc_id.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_DOC_ID, md->doc_id);
+	if (df_interned_text(details->album).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_ALBUM, df_interned_text(details->album));
+	if (st == DD_OK && df_interned_text(details->album_artist).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_ALBUM_ARTIST,
+		                                  df_interned_text(details->album_artist));
+	if (st == DD_OK && df_interned_text(details->artist).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_ARTIST, df_interned_text(details->artist));
+	if (st == DD_OK && df_interned_text(details->audio_codec).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_AUDIO_CODEC, df_interned_text(details->audio_codec));
+	if (st == DD_OK && df_interned_text(details->bitrate).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_BITRATE, df_interned_text(details->bitrate));
+	if (st == DD_OK && df_interned_text(md->camera_manufacturer).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_CAMERA_MANUFACTURER,
+		                                  df_interned_text(md->camera_manufacturer));
+	if (st == DD_OK && df_interned_text(md->camera_model).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_CAMERA_MODEL, df_interned_text(md->camera_model));
+	if (st == DD_OK && df_interned_text(md->location_place).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_LOCATION_PLACE, df_interned_text(md->location_place));
+	if (st == DD_OK && df_interned_text(details->comment).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COMMENT, df_interned_text(details->comment));
+	if (st == DD_OK && df_interned_text(details->copyright_creator).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COPYRIGHT_CREATOR,
+		                                  df_interned_text(details->copyright_creator));
+	if (st == DD_OK && df_interned_text(details->copyright_credit).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COPYRIGHT_CREDIT,
+		                                  df_interned_text(details->copyright_credit));
+	if (st == DD_OK && df_interned_text(details->copyright_notice).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COPYRIGHT_NOTICE,
+		                                  df_interned_text(details->copyright_notice));
+	if (st == DD_OK && df_interned_text(details->copyright_source).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COPYRIGHT_SOURCE,
+		                                  df_interned_text(details->copyright_source));
+	if (st == DD_OK && df_interned_text(details->copyright_url).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COPYRIGHT_URL,
+		                                  df_interned_text(details->copyright_url));
+	if (st == DD_OK && df_interned_text(md->location_country).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_LOCATION_COUNTRY,
+		                                  df_interned_text(md->location_country));
+	if (st == DD_OK && df_interned_text(md->description).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_DESCRIPTION, df_interned_text(md->description));
+	if (st == DD_OK && df_interned_text(md->file_name).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_FILE_NAME, df_interned_text(md->file_name));
+	if (st == DD_OK && df_interned_text(details->raw_file_name).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_RAW_FILE_NAME,
+		                                  df_interned_text(details->raw_file_name));
+	if (st == DD_OK && df_interned_text(details->genre).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_GENRE, df_interned_text(details->genre));
+	if (st == DD_OK && df_interned_text(md->lens).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_LENS, df_interned_text(md->lens));
+	if (st == DD_OK && df_interned_text(details->pixel_format).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_PIXEL_FORMAT,
+		                                  df_interned_text(details->pixel_format));
+	if (st == DD_OK && df_interned_text(details->show).len != 0 && (md->from_name & DF_FROM_NAME_SHOW) == 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_SHOW, df_interned_text(details->show));
+	if (st == DD_OK && df_interned_text(md->location_state).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_LOCATION_STATE, df_interned_text(md->location_state));
+	if (st == DD_OK && df_interned_text(details->synopsis).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_SYNOPSIS, df_interned_text(details->synopsis));
+	if (st == DD_OK && df_interned_text(details->composer).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COMPOSER, df_interned_text(details->composer));
+	if (st == DD_OK && df_interned_text(details->encoder).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_ENCODER, df_interned_text(details->encoder));
+	if (st == DD_OK && df_interned_text(details->publisher).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_PUBLISHER, df_interned_text(details->publisher));
+	if (st == DD_OK && df_interned_text(details->performer).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_PERFORMER, df_interned_text(details->performer));
+	if (st == DD_OK && df_interned_text(md->title).len != 0 && (md->from_name & DF_FROM_NAME_TITLE) == 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_TITLE, df_interned_text(md->title));
+	if (st == DD_OK && df_interned_text(md->tags).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_TAG, df_interned_text(md->tags));
+	if (st == DD_OK && df_interned_text(details->video_codec).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_VIDEO_CODEC, df_interned_text(details->video_codec));
+	if (st == DD_OK && df_interned_text(details->game).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_GAME, df_interned_text(details->game));
+	if (st == DD_OK && df_interned_text(details->system).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_SYSTEM, df_interned_text(details->system));
+	if (st == DD_OK && df_interned_text(details->label).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_LABEL, df_interned_text(details->label));
+	if (st == DD_OK && df_interned_text(details->doc_id).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_DOC_ID, df_interned_text(details->doc_id));
 
 	if (st == DD_OK && (md->width != 0 || md->height != 0))
 	{
@@ -319,35 +336,35 @@ dd_status df_metadata_packer_pack(df_metadata_packer* self, const df_item_metada
 		st = df_metadata_packer_write_u16(self, (uint16_t)DF_PROP_FOCAL_LENGTH_35MM_EQUIVALENT,
 		                                  md->focal_length_35mm_equivalent);
 	if (st == DD_OK && md->rating != 0) st = df_metadata_packer_write_i16(self, (uint16_t)DF_PROP_RATING, md->rating);
-	if (st == DD_OK && md->audio_sample_rate != 0)
+	if (st == DD_OK && details->audio_sample_rate != 0)
 	{
-		const uint16_t sr16 = md->audio_sample_rate > (uint32_t)UINT16_MAX ? (uint16_t)UINT16_MAX
-		                                                                   : (uint16_t)md->audio_sample_rate;
+		const uint16_t sr16 = details->audio_sample_rate > (uint32_t)UINT16_MAX ? (uint16_t)UINT16_MAX
+		                                                                        : (uint16_t)details->audio_sample_rate;
 		st = df_metadata_packer_write_u16(self, (uint16_t)DF_PROP_AUDIO_SAMPLE_RATE, sr16);
 	}
-	if (st == DD_OK && md->audio_channels != 0)
-		st = df_metadata_packer_write_u16(self, (uint16_t)DF_PROP_AUDIO_CHANNELS, md->audio_channels);
-	if (st == DD_OK && md->audio_sample_type != 0)
-		st = df_metadata_packer_write_u16(self, (uint16_t)DF_PROP_AUDIO_SAMPLE_TYPE, md->audio_sample_type);
-	if (st == DD_OK && md->season != 0 && (md->from_name & DF_FROM_NAME_SEASON) == 0)
+	if (st == DD_OK && details->audio_channels != 0)
+		st = df_metadata_packer_write_u16(self, (uint16_t)DF_PROP_AUDIO_CHANNELS, details->audio_channels);
+	if (st == DD_OK && details->audio_sample_type != 0)
+		st = df_metadata_packer_write_u16(self, (uint16_t)DF_PROP_AUDIO_SAMPLE_TYPE, details->audio_sample_type);
+	if (st == DD_OK && details->season != 0 && (md->from_name & DF_FROM_NAME_SEASON) == 0)
 	{
-		if (md->season <= (uint16_t)UINT8_MAX)
+		if (details->season <= (uint16_t)UINT8_MAX)
 		{
-			st = df_metadata_packer_write_u8(self, (uint16_t)DF_PROP_SEASON, (uint8_t)md->season);
+			st = df_metadata_packer_write_u8(self, (uint16_t)DF_PROP_SEASON, (uint8_t)details->season);
 		}
 		else
 		{
-			st = df_metadata_packer_write_u16(self, (uint16_t)DF_PROP_SEASON, md->season);
+			st = df_metadata_packer_write_u16(self, (uint16_t)DF_PROP_SEASON, details->season);
 		}
 	}
-	if (st == DD_OK && !df_xy16_is_null(md->track))
-		st = df_metadata_packer_write_xy16(self, (uint16_t)DF_PROP_TRACK_NUM, md->track);
-	if (st == DD_OK && !df_xy16_is_null(md->disk))
-		st = df_metadata_packer_write_xy16(self, (uint16_t)DF_PROP_DISK_NUM, md->disk);
+	if (st == DD_OK && !df_xy16_is_null(details->track))
+		st = df_metadata_packer_write_xy16(self, (uint16_t)DF_PROP_TRACK_NUM, details->track);
+	if (st == DD_OK && !df_xy16_is_null(details->disk))
+		st = df_metadata_packer_write_xy16(self, (uint16_t)DF_PROP_DISK_NUM, details->disk);
 	if (st == DD_OK && md->duration != 0)
 		st = df_metadata_packer_write_u16(self, (uint16_t)DF_PROP_DURATION, md->duration);
-	if (st == DD_OK && !df_xy16_is_null(md->episode) && (md->from_name & DF_FROM_NAME_EPISODE) == 0)
-		st = df_metadata_packer_write_xy16(self, (uint16_t)DF_PROP_EPISODE, md->episode);
+	if (st == DD_OK && !df_xy16_is_null(details->episode) && (md->from_name & DF_FROM_NAME_EPISODE) == 0)
+		st = df_metadata_packer_write_xy16(self, (uint16_t)DF_PROP_EPISODE, details->episode);
 	if (st == DD_OK && md->exposure_time != 0.0f)
 		st = df_metadata_packer_write_f32(self, (uint16_t)DF_PROP_EXPOSURE_TIME, md->exposure_time);
 	if (st == DD_OK && md->f_number != 0.0f)
@@ -383,8 +400,8 @@ dd_status df_metadata_packer_pack(df_metadata_packer* self, const df_item_metada
 
 	if (st == DD_OK && md->altitude != 0.0f)
 		st = df_metadata_packer_write_f32(self, (uint16_t)DF_PROP_ALTITUDE, md->altitude);
-	if (st == DD_OK && md->gps_speed != 0.0f)
-		st = df_metadata_packer_write_f32(self, (uint16_t)DF_PROP_GPS_SPEED, md->gps_speed);
+	if (st == DD_OK && details->gps_speed != 0.0f)
+		st = df_metadata_packer_write_f32(self, (uint16_t)DF_PROP_GPS_SPEED, details->gps_speed);
 	if (st == DD_OK && !df_date_pack_is_empty(&dates))
 		st = df_metadata_packer_write_date_pack(self, (uint16_t)DF_PROP_DATES_PACKED, &dates);
 
@@ -392,28 +409,31 @@ dd_status df_metadata_packer_pack(df_metadata_packer* self, const df_item_metada
 	{
 		st = df_metadata_packer_write_u8(self, (uint16_t)DF_PROP_PANORAMA, (uint8_t)md->panorama);
 	}
-	if (st == DD_OK && md->audio_sample_rate != 0)
+	if (st == DD_OK && details->audio_sample_rate != 0)
 	{
-		st = df_metadata_packer_write_u32(self, (uint16_t)DF_PROP_AUDIO_SAMPLE_RATE_FULL, md->audio_sample_rate);
+		st = df_metadata_packer_write_u32(self, (uint16_t)DF_PROP_AUDIO_SAMPLE_RATE_FULL, details->audio_sample_rate);
 	}
 
-	if (st == DD_OK && df_item_metadata_has_stated_colour(md))
+	if (st == DD_OK && df_item_metadata_has_stated_colour(md, details))
 	{
-		if (md->icc_profile.len != 0)
+		if (df_interned_text(details->icc_profile).len != 0)
 		{
-			st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_ICC_PROFILE, md->icc_profile);
+			st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_ICC_PROFILE,
+			                                  df_interned_text(details->icc_profile));
 		}
-		if (st == DD_OK && (md->colour_primaries != 0 || md->colour_transfer != 0))
+		if (st == DD_OK && (details->colour_primaries != 0 || details->colour_transfer != 0))
 		{
-			const uint16_t coding = (uint16_t)((uint32_t)md->colour_primaries | ((uint32_t)md->colour_transfer << 8));
+			const uint16_t coding = (uint16_t)((uint32_t)details->colour_primaries |
+			                                   ((uint32_t)details->colour_transfer << 8));
 			st = df_metadata_packer_write_u16(self, (uint16_t)DF_PROP_COLOUR_CODING, coding);
 		}
 	}
 	else if (st == DD_OK)
 	{
-		if (md->color_profile.len != 0)
+		if (df_interned_text(details->color_profile).len != 0)
 		{
-			st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COLOR_PROFILE, md->color_profile);
+			st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_COLOR_PROFILE,
+			                                  df_interned_text(details->color_profile));
 		}
 		if (st == DD_OK && md->hdr != DF_HDR_NONE)
 		{
@@ -427,12 +447,12 @@ dd_status df_metadata_packer_pack(df_metadata_packer* self, const df_item_metada
 		st = df_metadata_packer_write_f32(self, (uint16_t)DF_PROP_FRAME_RATE, md->frame_rate);
 	if (st == DD_OK && md->picture_flags != 0)
 		st = df_metadata_packer_write_u8(self, (uint16_t)DF_PROP_PICTURE_FLAGS, md->picture_flags);
-	if (st == DD_OK && md->contents.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_CONTENTS, md->contents);
-	if (st == DD_OK && md->people.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_PERSON, md->people);
-	if (st == DD_OK && md->face_regions.len != 0)
-		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_FACE_REGIONS, md->face_regions);
+	if (st == DD_OK && df_interned_text(details->contents).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_CONTENTS, df_interned_text(details->contents));
+	if (st == DD_OK && df_interned_text(md->people).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_PERSON, df_interned_text(md->people));
+	if (st == DD_OK && df_interned_text(md->face_regions).len != 0)
+		st = df_metadata_packer_write_str(self, (uint16_t)DF_PROP_FACE_REGIONS, df_interned_text(md->face_regions));
 
 	return st;
 }
@@ -762,13 +782,13 @@ bool df_metadata_unpacker_read_date_pack(df_metadata_unpacker* self, df_date_pac
 	return df_date_pack_group_count(dates) > restored_before;
 }
 
-void df_metadata_unpacker_read_str(df_metadata_unpacker* self, dd_string* v)
+void df_metadata_unpacker_read_str(df_metadata_unpacker* self, df_interned* v)
 {
 	const size_t ser_len = df_metadata_unpacker_read_len(self);
 	if (df_metadata_unpacker_remaining(self) >= ser_len)
 	{
 		const dd_view_u8 b = dd_read_bytes(&self->reader, ser_len);
-		*v = df_intern(dd_string_make(b.p, b.len));
+		*v = df_interned_of(dd_string_make(b.p, b.len));
 	}
 	else
 	{
@@ -782,6 +802,7 @@ void df_metadata_unpacker_unpack(df_metadata_unpacker* self, df_item_metadata* m
 	int64_t legacy_created = 0;
 	int64_t legacy_digitized = 0;
 	bool has_date_pack = false;
+	df_item_details details = *df_item_details_of(md);
 
 	while (!df_metadata_unpacker_at_end(self))
 	{
@@ -791,22 +812,22 @@ void df_metadata_unpacker_unpack(df_metadata_unpacker* self, df_item_metadata* m
 		{
 		case DF_PROP_TITLE: df_metadata_unpacker_read_str(self, &md->title); break;
 		case DF_PROP_DESCRIPTION: df_metadata_unpacker_read_str(self, &md->description); break;
-		case DF_PROP_COMMENT: df_metadata_unpacker_read_str(self, &md->comment); break;
-		case DF_PROP_SYNOPSIS: df_metadata_unpacker_read_str(self, &md->synopsis); break;
-		case DF_PROP_COMPOSER: df_metadata_unpacker_read_str(self, &md->composer); break;
-		case DF_PROP_ENCODER: df_metadata_unpacker_read_str(self, &md->encoder); break;
-		case DF_PROP_PUBLISHER: df_metadata_unpacker_read_str(self, &md->publisher); break;
-		case DF_PROP_PERFORMER: df_metadata_unpacker_read_str(self, &md->performer); break;
-		case DF_PROP_GENRE: df_metadata_unpacker_read_str(self, &md->genre); break;
-		case DF_PROP_COPYRIGHT_CREDIT: df_metadata_unpacker_read_str(self, &md->copyright_credit); break;
-		case DF_PROP_COPYRIGHT_NOTICE: df_metadata_unpacker_read_str(self, &md->copyright_notice); break;
-		case DF_PROP_COPYRIGHT_CREATOR: df_metadata_unpacker_read_str(self, &md->copyright_creator); break;
-		case DF_PROP_COPYRIGHT_SOURCE: df_metadata_unpacker_read_str(self, &md->copyright_source); break;
-		case DF_PROP_COPYRIGHT_URL: df_metadata_unpacker_read_str(self, &md->copyright_url); break;
+		case DF_PROP_COMMENT: df_metadata_unpacker_read_str(self, &details.comment); break;
+		case DF_PROP_SYNOPSIS: df_metadata_unpacker_read_str(self, &details.synopsis); break;
+		case DF_PROP_COMPOSER: df_metadata_unpacker_read_str(self, &details.composer); break;
+		case DF_PROP_ENCODER: df_metadata_unpacker_read_str(self, &details.encoder); break;
+		case DF_PROP_PUBLISHER: df_metadata_unpacker_read_str(self, &details.publisher); break;
+		case DF_PROP_PERFORMER: df_metadata_unpacker_read_str(self, &details.performer); break;
+		case DF_PROP_GENRE: df_metadata_unpacker_read_str(self, &details.genre); break;
+		case DF_PROP_COPYRIGHT_CREDIT: df_metadata_unpacker_read_str(self, &details.copyright_credit); break;
+		case DF_PROP_COPYRIGHT_NOTICE: df_metadata_unpacker_read_str(self, &details.copyright_notice); break;
+		case DF_PROP_COPYRIGHT_CREATOR: df_metadata_unpacker_read_str(self, &details.copyright_creator); break;
+		case DF_PROP_COPYRIGHT_SOURCE: df_metadata_unpacker_read_str(self, &details.copyright_source); break;
+		case DF_PROP_COPYRIGHT_URL: df_metadata_unpacker_read_str(self, &details.copyright_url); break;
 		case DF_PROP_FILE_NAME: df_metadata_unpacker_read_str(self, &md->file_name); break;
-		case DF_PROP_RAW_FILE_NAME: df_metadata_unpacker_read_str(self, &md->raw_file_name); break;
-		case DF_PROP_PIXEL_FORMAT: df_metadata_unpacker_read_str(self, &md->pixel_format); break;
-		case DF_PROP_BITRATE: df_metadata_unpacker_read_str(self, &md->bitrate); break;
+		case DF_PROP_RAW_FILE_NAME: df_metadata_unpacker_read_str(self, &details.raw_file_name); break;
+		case DF_PROP_PIXEL_FORMAT: df_metadata_unpacker_read_str(self, &details.pixel_format); break;
+		case DF_PROP_BITRATE: df_metadata_unpacker_read_str(self, &details.bitrate); break;
 		case DF_PROP_ORIENTATION:
 		{
 			uint8_t val = 0;
@@ -830,14 +851,16 @@ void df_metadata_unpacker_unpack(df_metadata_unpacker* self, df_item_metadata* m
 				md->rating = 0;
 			}
 			break;
-		case DF_PROP_AUDIO_SAMPLE_RATE: df_metadata_unpacker_read_u32_compatible(self, &md->audio_sample_rate); break;
-		case DF_PROP_AUDIO_SAMPLE_RATE_FULL: df_metadata_unpacker_read_u32(self, &md->audio_sample_rate); break;
-		case DF_PROP_AUDIO_SAMPLE_TYPE: df_metadata_unpacker_read_u16(self, &md->audio_sample_type); break;
-		case DF_PROP_AUDIO_CHANNELS: df_metadata_unpacker_read_u16(self, &md->audio_channels); break;
-		case DF_PROP_SEASON: df_metadata_unpacker_read_u16_widening(self, &md->season); break;
-		case DF_PROP_EPISODE: df_metadata_unpacker_read_xy16(self, &md->episode); break;
-		case DF_PROP_DISK_NUM: df_metadata_unpacker_read_xy16(self, &md->disk); break;
-		case DF_PROP_TRACK_NUM: df_metadata_unpacker_read_xy16(self, &md->track); break;
+		case DF_PROP_AUDIO_SAMPLE_RATE:
+			df_metadata_unpacker_read_u32_compatible(self, &details.audio_sample_rate);
+			break;
+		case DF_PROP_AUDIO_SAMPLE_RATE_FULL: df_metadata_unpacker_read_u32(self, &details.audio_sample_rate); break;
+		case DF_PROP_AUDIO_SAMPLE_TYPE: df_metadata_unpacker_read_u16(self, &details.audio_sample_type); break;
+		case DF_PROP_AUDIO_CHANNELS: df_metadata_unpacker_read_u16(self, &details.audio_channels); break;
+		case DF_PROP_SEASON: df_metadata_unpacker_read_u16_widening(self, &details.season); break;
+		case DF_PROP_EPISODE: df_metadata_unpacker_read_xy16(self, &details.episode); break;
+		case DF_PROP_DISK_NUM: df_metadata_unpacker_read_xy16(self, &details.disk); break;
+		case DF_PROP_TRACK_NUM: df_metadata_unpacker_read_xy16(self, &details.track); break;
 		case DF_PROP_DURATION: df_metadata_unpacker_read_u16(self, &md->duration); break;
 		case DF_PROP_CREATED_UTC: df_metadata_unpacker_read_i64(self, &legacy_created); break;
 		case DF_PROP_CREATED_EXIF: df_metadata_unpacker_read_i64(self, &legacy_original); break;
@@ -861,25 +884,25 @@ void df_metadata_unpacker_unpack(df_metadata_unpacker* self, df_item_metadata* m
 		case DF_PROP_LATITUDE: df_metadata_unpacker_read_f64(self, &md->coordinate.latitude); break;
 		case DF_PROP_LONGITUDE: df_metadata_unpacker_read_f64(self, &md->coordinate.longitude); break;
 		case DF_PROP_ALTITUDE: df_metadata_unpacker_read_f32(self, &md->altitude); break;
-		case DF_PROP_GPS_SPEED: df_metadata_unpacker_read_f32(self, &md->gps_speed); break;
+		case DF_PROP_GPS_SPEED: df_metadata_unpacker_read_f32(self, &details.gps_speed); break;
 		case DF_PROP_LOCATION_COUNTRY: df_metadata_unpacker_read_str(self, &md->location_country); break;
 		case DF_PROP_LOCATION_STATE: df_metadata_unpacker_read_str(self, &md->location_state); break;
 		case DF_PROP_LOCATION_PLACE: df_metadata_unpacker_read_str(self, &md->location_place); break;
 		case DF_PROP_CAMERA_MANUFACTURER: df_metadata_unpacker_read_str(self, &md->camera_manufacturer); break;
 		case DF_PROP_CAMERA_MODEL: df_metadata_unpacker_read_str(self, &md->camera_model); break;
 		case DF_PROP_LENS: df_metadata_unpacker_read_str(self, &md->lens); break;
-		case DF_PROP_VIDEO_CODEC: df_metadata_unpacker_read_str(self, &md->video_codec); break;
-		case DF_PROP_AUDIO_CODEC: df_metadata_unpacker_read_str(self, &md->audio_codec); break;
-		case DF_PROP_ALBUM_ARTIST: df_metadata_unpacker_read_str(self, &md->album_artist); break;
-		case DF_PROP_ARTIST: df_metadata_unpacker_read_str(self, &md->artist); break;
-		case DF_PROP_ALBUM: df_metadata_unpacker_read_str(self, &md->album); break;
-		case DF_PROP_SHOW: df_metadata_unpacker_read_str(self, &md->show); break;
+		case DF_PROP_VIDEO_CODEC: df_metadata_unpacker_read_str(self, &details.video_codec); break;
+		case DF_PROP_AUDIO_CODEC: df_metadata_unpacker_read_str(self, &details.audio_codec); break;
+		case DF_PROP_ALBUM_ARTIST: df_metadata_unpacker_read_str(self, &details.album_artist); break;
+		case DF_PROP_ARTIST: df_metadata_unpacker_read_str(self, &details.artist); break;
+		case DF_PROP_ALBUM: df_metadata_unpacker_read_str(self, &details.album); break;
+		case DF_PROP_SHOW: df_metadata_unpacker_read_str(self, &details.show); break;
 		case DF_PROP_TAG: df_metadata_unpacker_read_str(self, &md->tags); break;
-		case DF_PROP_GAME: df_metadata_unpacker_read_str(self, &md->game); break;
-		case DF_PROP_SYSTEM: df_metadata_unpacker_read_str(self, &md->system); break;
-		case DF_PROP_LABEL: df_metadata_unpacker_read_str(self, &md->label); break;
-		case DF_PROP_DOC_ID: df_metadata_unpacker_read_str(self, &md->doc_id); break;
-		case DF_PROP_COLOR_PROFILE: df_metadata_unpacker_read_str(self, &md->color_profile); break;
+		case DF_PROP_GAME: df_metadata_unpacker_read_str(self, &details.game); break;
+		case DF_PROP_SYSTEM: df_metadata_unpacker_read_str(self, &details.system); break;
+		case DF_PROP_LABEL: df_metadata_unpacker_read_str(self, &details.label); break;
+		case DF_PROP_DOC_ID: df_metadata_unpacker_read_str(self, &details.doc_id); break;
+		case DF_PROP_COLOR_PROFILE: df_metadata_unpacker_read_str(self, &details.color_profile); break;
 		case DF_PROP_HDR:
 		{
 			uint8_t val = 0;
@@ -890,16 +913,16 @@ void df_metadata_unpacker_unpack(df_metadata_unpacker* self, df_item_metadata* m
 		case DF_PROP_BIT_DEPTH: df_metadata_unpacker_read_u8(self, &md->bit_depth); break;
 		case DF_PROP_FRAME_RATE: df_metadata_unpacker_read_f32(self, &md->frame_rate); break;
 		case DF_PROP_PICTURE_FLAGS: df_metadata_unpacker_read_u8(self, &md->picture_flags); break;
-		case DF_PROP_CONTENTS: df_metadata_unpacker_read_str(self, &md->contents); break;
+		case DF_PROP_CONTENTS: df_metadata_unpacker_read_str(self, &details.contents); break;
 		case DF_PROP_PERSON: df_metadata_unpacker_read_str(self, &md->people); break;
 		case DF_PROP_FACE_REGIONS: df_metadata_unpacker_read_str(self, &md->face_regions); break;
-		case DF_PROP_ICC_PROFILE: df_metadata_unpacker_read_str(self, &md->icc_profile); break;
+		case DF_PROP_ICC_PROFILE: df_metadata_unpacker_read_str(self, &details.icc_profile); break;
 		case DF_PROP_COLOUR_CODING:
 		{
 			uint64_t coding = 0;
 			df_metadata_unpacker_read_u64_widening(self, &coding);
-			md->colour_primaries = (uint8_t)(coding & 0xffu);
-			md->colour_transfer = (uint8_t)((coding >> 8) & 0xffu);
+			details.colour_primaries = (uint8_t)(coding & 0xffu);
+			details.colour_transfer = (uint8_t)((coding >> 8) & 0xffu);
 			break;
 		}
 		case DF_PROP_NONE:
@@ -914,10 +937,8 @@ void df_metadata_unpacker_unpack(df_metadata_unpacker* self, df_item_metadata* m
 		}
 	}
 
-	if (df_item_metadata_has_stated_colour(md))
-	{
-		df_item_metadata_read_colour(md);
-	}
+	df_item_metadata_read_colour(md, &details);
+	df_item_metadata_set_details(md, &details);
 
 	if (!has_date_pack)
 	{

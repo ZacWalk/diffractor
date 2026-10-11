@@ -208,6 +208,7 @@ set(DIFFRACTOR_SOURCES
         src/app_commands.c
         src/app_crash_report.c
         src/app_dialogs.c
+    src/app_info_bubble.c
         src/app_dup_report.c
         src/app_gen_docs.c
         src/app_import_batch.c
@@ -246,6 +247,7 @@ set(DIFFRACTOR_SOURCES
         src/crypto_sha.c
         src/df_base.c
         src/files.c
+        src/files_c64.c
         src/files_heif.c
         src/files_jxl.c
         src/files_raw.c
@@ -460,6 +462,10 @@ set(_diffractor_programs diffractor diffractor_tests)
 
 foreach (_target IN LISTS _diffractor_targets)
     dd_c_target(${_target})
+    if (DIFFRACTOR_SANITIZE AND NOT MSVC)
+        # The sanitizers' red zones enlarge every frame; the ordinary builds enforce dd's limit.
+        target_compile_options(${_target} PRIVATE -Wno-frame-larger-than)
+    endif ()
     target_include_directories(${_target} PRIVATE src include)
 endforeach ()
 target_include_directories(diffractor_tests PRIVATE tests)
@@ -699,7 +705,7 @@ if (BUILD_TESTING AND NOT WIN32)
         find_program(DIFFRACTOR_XVFB_RUN NAMES xvfb-run)
         find_program(DIFFRACTOR_XAUTH NAMES xauth)
         find_package(Python3 COMPONENTS Interpreter)
-        set(_linux_checks diffractor.unit)
+        set(_linux_checks diffractor.agent diffractor.unit)
         if (DIFFRACTOR_XVFB_RUN AND DIFFRACTOR_XAUTH AND Python3_Interpreter_FOUND)
             diffractor_add_check(agent-session "diffractor;headless" 900
                     "${DIFFRACTOR_XVFB_RUN}" -a "${Python3_EXECUTABLE}" -B
@@ -751,7 +757,22 @@ elseif (BUILD_TESTING)
         diffractor_add_check(agent-session "diffractor;headless" 300
                 ${_python} "${PROJECT_SOURCE_DIR}/tools/test_mcp_session.py" "$<TARGET_FILE:diffractor>"
                 "${libdesktop_SOURCE_DIR}/tools")
+        # Only Release links with /guard:cf, and the check reads x64 programs only.
+        if (CMAKE_BUILD_TYPE STREQUAL "Release" AND DIFFRACTOR_TARGET_ARCH STREQUAL "x64")
+            diffractor_add_check(cfg-targets "diffractor;headless" 120
+                    ${_python} "${PROJECT_SOURCE_DIR}/tools/check_cfg_targets.py" "$<TARGET_FILE:diffractor>")
+        endif ()
     else ()
-        message(WARNING "Python 3 was not found, so the translation and agent-session checks are not registered as tests")
+        message(WARNING "Python 3 was not found, so the checks written in Python are not registered as tests")
+    endif ()
+
+    if (DIFFRACTOR_SANITIZE)
+        # Quoted, for the drive's colon would end the option.
+        foreach (_check IN ITEMS unit agent agent-session)
+            if (TEST diffractor.${_check})
+                set_tests_properties(diffractor.${_check} PROPERTIES ENVIRONMENT_MODIFICATION
+                        "ASAN_OPTIONS=string_append::suppressions='${PROJECT_SOURCE_DIR}/tools/asan-windows.supp'")
+            endif ()
+        endforeach ()
     endif ()
 endif ()

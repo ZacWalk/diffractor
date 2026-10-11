@@ -20,6 +20,16 @@
 
 #include <stdio.h>
 
+/* One moment's memory, noted while the application still holds it. */
+typedef struct df_perf_memory
+{
+	sys_memory_usage process;
+	sys_heap_usage heap;
+	df_memory_usage tags[DF_MEMORY_TAG_COUNT];
+	uint64_t intern_bytes;
+	bool process_known;
+} df_perf_memory;
+
 typedef struct df_perf_state
 {
 	df_thumbnail_counters thumbnail;
@@ -30,6 +40,7 @@ typedef struct df_perf_state
 	df_index_counters index;
 	uint64_t start_ns;
 	sys_mutex lock;
+	df_perf_memory memory;
 } df_perf_state;
 
 static df_perf_state state;
@@ -67,6 +78,18 @@ df_index_counters* df_index_perf(void)
 void df_perf_start(void)
 {
 	state.start_ns = sys_monotonic_ns();
+}
+
+void df_perf_note_memory(void)
+{
+	df_perf_memory* m = &state.memory;
+	m->process_known = sys_memory_usage_now(&m->process);
+	m->heap = sys_heap_usage_now();
+	for (int i = 0; i < DF_MEMORY_TAG_COUNT; ++i)
+	{
+		m->tags[i] = df_memory_usage_now((df_memory_tag)i);
+	}
+	m->intern_bytes = df_intern_bytes();
 }
 
 static dd_string format_us(uint64_t us, dd_slice_u8 out)
@@ -186,6 +209,87 @@ static void append_row(txt_str_out* out, dd_string area, dd_string op, dd_string
 	txt_str_out_add(out, df_cs(" |\n"));
 }
 
+/* Always in megabytes, so the memory totals can be compared and added up. */
+static dd_string format_megabytes(uint64_t bytes, dd_slice_u8 out)
+{
+	const int n = snprintf((char*)out.p, out.len, "%.1f MB", (double)bytes / (1024.0 * 1024.0));
+	return (dd_string){out.p, n > 0 && (size_t)n < out.len ? (size_t)n : 0};
+}
+
+/* One consumer's share of the heap. blocks and peak are 0 where they are not counted. */
+static void append_heap_part(txt_str_out* out, dd_string name, uint64_t live, uint64_t blocks, uint64_t peak,
+                             uint64_t heap_live)
+{
+	char b1[48], b2[48], b3[48], b4[48], detail[64];
+	const dd_string dash = df_cs("-");
+	const int dn = snprintf(detail, sizeof detail, "heap-share=%.1f%%",
+	                        heap_live != 0 ? (double)live * 100.0 / (double)heap_live : 0.0);
+	append_row(out, df_cs("Memory"), name, blocks != 0 ? format_count(blocks, dd_slice_of(b1, sizeof b1)) : dash,
+	           format_megabytes(live, dd_slice_of(b2, sizeof b2)),
+	           blocks != 0 ? format_size_bytes(live / blocks, dd_slice_of(b3, sizeof b3)) : dash,
+	           peak != 0 ? format_megabytes(peak, dd_slice_of(b4, sizeof b4)) : dash,
+	           (dd_string){(const uint8_t*)detail, dn > 0 ? (size_t)dn : 0});
+}
+
+/* The memory noted by df_perf_note_memory: the process, its heap, and what holds the heap. */
+static void append_memory_rows(txt_str_out* out)
+{
+	const df_perf_memory* m = &state.memory;
+	char b1[48], b2[48], b3[48], b4[48], detail[256];
+
+	if (m->process_known)
+	{
+		const sys_memory_usage* p = &m->process;
+		int dn = 0;
+		detail[0] = 0;
+		/* Windows answers neither. */
+		if (p->private_working_set > 0 || p->shared_working_set > 0)
+		{
+			const dd_string priv = format_megabytes((uint64_t)p->private_working_set, dd_slice_of(b1, sizeof b1));
+			const dd_string shared = format_megabytes((uint64_t)p->shared_working_set, dd_slice_of(b2, sizeof b2));
+			dn = snprintf(detail, sizeof detail, "private=%.*s; shared=%.*s", (int)priv.len, (const char*)priv.p,
+			              (int)shared.len, (const char*)shared.p);
+		}
+		append_row(out, df_cs("Memory"), df_cs("Working set"), df_cs("-"),
+		           format_megabytes((uint64_t)p->working_set, dd_slice_of(b3, sizeof b3)), df_cs("-"),
+		           format_megabytes((uint64_t)p->peak_working_set, dd_slice_of(b4, sizeof b4)),
+		           (dd_string){(const uint8_t*)detail, dn > 0 ? (size_t)dn : 0});
+
+		const uint64_t commit = p->commit > 0 ? (uint64_t)p->commit : 0;
+		const uint64_t outside = commit > m->heap.live_bytes ? commit - m->heap.live_bytes : 0;
+		const dd_string out_text = format_megabytes(outside, dd_slice_of(b1, sizeof b1));
+		dn = snprintf(detail, sizeof detail, "outside-heap=%.*s (graphics driver; SQLite; stacks; free heap space)",
+		              (int)out_text.len, (const char*)out_text.p);
+		append_row(out, df_cs("Memory"), df_cs("Commit"), df_cs("-"),
+		           format_megabytes(commit, dd_slice_of(b2, sizeof b2)), df_cs("-"), df_cs("-"),
+		           (dd_string){(const uint8_t*)detail, dn > 0 ? (size_t)dn : 0});
+	}
+
+	const uint64_t live = m->heap.live_bytes;
+	{
+		const sys_heap_usage after = sys_heap_usage_now();
+		const dd_string left = format_megabytes(after.live_bytes, dd_slice_of(b4, sizeof b4));
+		const int dn = snprintf(detail, sizeof detail, "after-close=%.*s; refused=%" PRIu64, (int)left.len,
+		                        (const char*)left.p, after.refused);
+		append_row(out, df_cs("Memory"), df_cs("Heap"), format_count(m->heap.live_count, dd_slice_of(b1, sizeof b1)),
+		           format_megabytes(live, dd_slice_of(b2, sizeof b2)), df_cs("-"),
+		           format_megabytes(m->heap.peak_bytes, dd_slice_of(b3, sizeof b3)),
+		           (dd_string){(const uint8_t*)detail, dn > 0 ? (size_t)dn : 0});
+	}
+
+	uint64_t known = 0;
+	for (int i = 0; i < DF_MEMORY_TAG_COUNT; ++i)
+	{
+		const df_memory_usage* u = &m->tags[i];
+		append_heap_part(out, df_memory_tag_name((df_memory_tag)i), u->live_bytes, u->live_blocks, u->peak_bytes, live);
+		known += u->live_bytes;
+	}
+	append_heap_part(out, df_cs("Interned strings"), m->intern_bytes, 0, 0, live);
+	append_heap_part(out, df_cs("Search index"), state.index.search_index_bytes, 0, 0, live);
+	known += m->intern_bytes + state.index.search_index_bytes;
+	append_heap_part(out, df_cs("Other"), live > known ? live - known : 0, 0, 0, live);
+}
+
 void df_log_perf_summary(void)
 {
 	const df_thumbnail_counters* t = &state.thumbnail;
@@ -213,7 +317,7 @@ void df_log_perf_summary(void)
 	}
 
 	const dd_allocator* alloc = df_alloc();
-	const size_t report_cap = 16384u;
+	const size_t report_cap = 24576u;
 	uint8_t* report_buf = (uint8_t*)alloc->alloc(alloc->ctx, report_cap);
 	if (report_buf == NULL)
 	{
@@ -235,36 +339,7 @@ void df_log_perf_summary(void)
 	append_row(&out, df_cs("Session"), df_cs("Uptime"), df_cs("1"), format_us(uptime_us, dd_slice_of(b1, sizeof b1)),
 	           df_cs("-"), df_cs("-"), (dd_string){(const uint8_t*)detail, dn > 0 ? (size_t)dn : 0});
 
-	sys_memory_usage mem;
-	if (sys_memory_usage_now(&mem))
-	{
-		char p1[32], p2[32], p3[32];
-		const dd_string ws = format_size_bytes((uint64_t)(mem.working_set > 0 ? mem.working_set : 0),
-		                                       dd_slice_of(b1, sizeof b1));
-		const dd_string pws = format_size_bytes((uint64_t)(mem.peak_working_set > 0 ? mem.peak_working_set : 0),
-		                                        dd_slice_of(b2, sizeof b2));
-		const dd_string priv = format_size_bytes((uint64_t)(mem.private_working_set > 0 ? mem.private_working_set : 0),
-		                                         dd_slice_of(p1, sizeof p1));
-		const dd_string sh = format_size_bytes((uint64_t)(mem.shared_working_set > 0 ? mem.shared_working_set : 0),
-		                                       dd_slice_of(p2, sizeof p2));
-		const dd_string cmt = format_size_bytes((uint64_t)(mem.commit > 0 ? mem.commit : 0),
-		                                        dd_slice_of(p3, sizeof p3));
-		dn = snprintf(detail, sizeof detail, "private=%.*s; shared=%.*s; commit=%.*s", (int)priv.len,
-		              (const char*)priv.p, (int)sh.len, (const char*)sh.p, (int)cmt.len, (const char*)cmt.p);
-		append_row(&out, df_cs("Memory"), df_cs("Working set"), df_cs("-"), ws, df_cs("-"), pws,
-		           (dd_string){(const uint8_t*)detail, dn > 0 ? (size_t)dn : 0});
-	}
-
-	const sys_heap_usage heap = sys_heap_usage_now();
-	{
-		const dd_string live = format_size_bytes(heap.live_bytes, dd_slice_of(b1, sizeof b1));
-		const dd_string peak = format_size_bytes(heap.peak_bytes, dd_slice_of(b2, sizeof b2));
-		const dd_string cnt = format_count(heap.live_count, dd_slice_of(b3, sizeof b3));
-		dn = snprintf(detail, sizeof detail, "live-count=%.*s; refused=%" PRIu64, (int)cnt.len, (const char*)cnt.p,
-		              heap.refused);
-		append_row(&out, df_cs("Memory"), df_cs("Heap"), df_cs("-"), live, df_cs("-"), peak,
-		           (dd_string){(const uint8_t*)detail, dn > 0 ? (size_t)dn : 0});
-	}
+	append_memory_rows(&out);
 
 	for (uint32_t i = 0; i < (uint32_t)DF_QUEUE_COUNT; i++)
 	{

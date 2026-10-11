@@ -330,13 +330,13 @@ static dd_status record_cookies(df_document_text* doc)
 		return st;
 	}
 
-	uint32_t cookie = 0;
+	uint64_t cookie = 0;
 	bool carried = false;
 	size_t count = 0;
 
 	for (size_t i = 0; i < doc->lines.count; ++i)
 	{
-		uint32_t* slot = (uint32_t*)df_array_push(&doc->cookies);
+		uint64_t* slot = (uint64_t*)df_array_push(&doc->cookies);
 		if (slot == NULL)
 		{
 			return DD_NO_MEMORY;
@@ -371,7 +371,7 @@ void df_document_text_init(df_document_text* self)
 	LD_CHECK(self != NULL);
 	memset(self, 0, sizeof *self);
 	df_array_init(&self->lines, sizeof(df_document_line_span));
-	df_array_init(&self->cookies, sizeof(uint32_t));
+	df_array_init(&self->cookies, sizeof(uint64_t));
 }
 
 void df_document_text_free(df_document_text* self)

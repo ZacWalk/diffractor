@@ -14,8 +14,10 @@ Run from the repo root: `.\dd.ps1` in PowerShell or `./dd` on Linux. macOS is no
 | Headless checks **in isolation** | Windows `.\dd.ps1 test-debug` omits the long unit suite; `test-release` or `test` runs all checks |
 | Debug unit suite **in isolation** | `ctest --preset debug -R '^diffractor\.unit$'` |
 | Sanitizers **in isolation** | `.\dd.ps1 asan` |
+| ASan over a real collection, read only (hours, Windows) | `.\dd.ps1 asan-read <folder> --faces` |
+| ASan over everything that writes, confined (hours, Windows) | `.\dd.ps1 asan-write` |
 | Format / lint | `.\dd.ps1 fmt` / `pwsh -File tools/lint_repo.ps1` |
-| Linux as CI does | `python3 tools/dd.py build`, then `python3 tools/dd.py test` **in isolation** |
+| Linux as CI does | `python3 tools/dd.py build --config Release`, then `python3 tools/dd.py test` **in isolation** |
 | Agent session / sweep **in isolation** | `python -B tools\test_mcp_session.py exe\diffractor64-d.exe ..\libdesktop\tools` / `python tools\sweep_mcp.py exe\diffractor64.exe` |
 | Run (normal / software rendering) | `.\dd.ps1 run` / `.\dd.ps1 cpu` |
 
@@ -73,7 +75,8 @@ A green sibling build does not validate its pin; change each library in its own 
   public library header, dependency pin or sibling edit. Dependencies are not patched ([procedure](docs/third-party.md#upgrade-procedure)).
 - **Never:** Touch ImageWalker `src10`/`src2x` for parity; edit [vendored dd files](../dd/docs/dd-h.md#changing-it);
   use packaging verbs (`desktop`, `store`, `bump-build`, `bump-ver`) just to build; overwrite another person's work
-  or let a test/session touch their profile or collection.
+  or let a test/session touch their profile or collection. The one exception is `asan-read`, on the folder they name:
+  it [gives up the right to write there](docs/testing.md#the-long-asan-runs) before it starts.
 
 ## Before finishing
 
@@ -81,7 +84,10 @@ A green sibling build does not validate its pin; change each library in its own 
    Docs only: `pwsh -File tools/lint_repo.ps1`. Repeat ownership/thread tests under ASan.
 2. In an isolated environment run `.\dd.ps1 test` and verify agent/native rendering for UI changes. For shared
    behavior use [ImageWalker 3.0's checks](../imagewalker/AGENTS.md#commands).
-3. Report commands, failures and untested platforms/configurations, including Linux, macOS, x86 and Store.
+3. CI makes one Release build and test run on Windows x64 and Linux x64. Before a release, run locally what it does not:
+   `.\dd.ps1 asan`, x86 (`python tools/dd.py build --config Release --arch x86`), Store
+   (`python tools/dd.py build --winstore`), and the long ASan runs above.
+4. Report commands, failures and untested platforms/configurations, including Linux, macOS, x86 and Store.
 
 ## Where to look
 

@@ -38,7 +38,11 @@ enum
 	DF_DLG_ID_BTN_1,
 	DF_DLG_ID_BTN_2,
 	DF_DLG_ID_BTN_3,
-	DF_DLG_ID_CLOSE
+	DF_DLG_ID_CLOSE,
+	DF_DLG_ID_SUGGESTIONS,
+	DF_DLG_ID_WORDS,
+	DF_DLG_ID_WORD,
+	DF_DLG_ID_CAPTIONS
 };
 
 enum
@@ -59,6 +63,12 @@ enum
 
 /* ---- View blocks --------------------------------------------------------------------------------------------- */
 
+typedef struct df_dialog_word
+{
+	ui_button_state button;
+	char text[128];
+} df_dialog_word;
+
 typedef struct df_generic_dialog_block
 {
 	ui_view view;
@@ -75,6 +85,14 @@ typedef struct df_generic_dialog_block
 	char form_edit_buf[DF_DIALOG_FORM_BUF_CAP];
 	char form_undo_buf[DF_DIALOG_FORM_BUF_CAP];
 	ui_canvas_state extra_canvas;
+	ui_box_state suggestions;
+	uint32_t button_tip[4];
+	ui_label_state suggestions_title;
+	ui_repeat_state words;
+	df_dialog_word word[48];
+	ui_box_state captions;
+	ui_label_state before;
+	ui_label_state after;
 	ui_separator_state bottom_sep;
 	ui_button_state btn[4];
 	char btn_buf[4][DF_NAME_CAP];
@@ -115,7 +133,7 @@ static const ui_def df_generic_dialog_def[] = {
      .width = 24,
      .height = 24,
      .state = (uint32_t)offsetof(df_generic_dialog_block, icon)},
-	{.kind = UI_COLUMN, .children = 3, .grow = 1, .gap = DF_GAP_CONTROL},
+	{.kind = UI_COLUMN, .children = 5, .grow = 1, .gap = DF_GAP_CONTROL},
 	{.kind = UI_MARKDOWN,
      .id = DF_DLG_ID_TEXT,
      .state = (uint32_t)offsetof(df_generic_dialog_block, text),
@@ -130,6 +148,44 @@ static const ui_def df_generic_dialog_def[] = {
      .capacity = (uint32_t)sizeof(((df_generic_dialog_block*)0)->form_edit_buf),
      .extra = (uint32_t)offsetof(df_generic_dialog_block, form_undo_buf),
      .extra_capacity = (uint32_t)sizeof(((df_generic_dialog_block*)0)->form_undo_buf)},
+	{.kind = UI_COLUMN,
+     .id = DF_DLG_ID_SUGGESTIONS,
+     .children = 2,
+     .gap = 4,
+     .flags = UI_HIDDEN,
+     .state = offsetof(df_generic_dialog_block, suggestions)},
+	{.kind = UI_LABEL, .style = UI_TEXT_STRONG, .state = offsetof(df_generic_dialog_block, suggestions_title)},
+	{.kind = UI_REPEAT,
+     .children = 1,
+     .id = DF_DLG_ID_WORDS,
+     .style = UI_REPEAT_ROW,
+     .flags = UI_WRAP,
+     .gap = 4,
+     .state = offsetof(df_generic_dialog_block, words),
+     .extra = offsetof(df_generic_dialog_block, word),
+     .extra_capacity = sizeof(((df_generic_dialog_block*)0)->word),
+     .stride = sizeof(df_dialog_word)},
+	{.kind = UI_BUTTON,
+     .id = DF_DLG_ID_WORD,
+     .style = UI_BUTTON_TOGGLE,
+     .state = (uint32_t)offsetof(df_generic_dialog_block, word[0].button),
+     .buffer = (uint32_t)offsetof(df_generic_dialog_block, word[0].text),
+     .capacity = sizeof(((df_dialog_word*)0)->text)},
+	{.kind = UI_ROW,
+     .id = DF_DLG_ID_CAPTIONS,
+     .children = 2,
+     .flags = UI_HIDDEN,
+     .state = offsetof(df_generic_dialog_block, captions)},
+	{.kind = UI_LABEL,
+     .label = DF_T_BEFORE,
+     .grow = 1,
+     .align = UI_JUSTIFY_CENTRE,
+     .state = offsetof(df_generic_dialog_block, before)},
+	{.kind = UI_LABEL,
+     .label = DF_T_AFTER,
+     .grow = 1,
+     .align = UI_JUSTIFY_CENTRE,
+     .state = offsetof(df_generic_dialog_block, after)},
 	{.kind = UI_CANVAS,
      .id = DF_DLG_ID_EXTRA_CANVAS,
      .height = 120,
@@ -388,6 +444,7 @@ static void paint_extra_canvas(const ui_paint_event* p)
 			const draw_color raised = ui_color_draw(theme.raised);
 			draw_list_fill_rounded_rect(p->rec, left_r, radius, raised);
 			draw_list_fill_rounded_rect(p->rec, right_r, radius, raised);
+			if (row->data.before_after) row->data.before_after(p, left_r, right_r);
 			y += 180.0f * s;
 			break;
 		}
@@ -464,6 +521,68 @@ static uint32_t generic_escape_button(void)
 	return state.generic_button_count == 1 ? 0 : UINT32_MAX;
 }
 
+static bool next_word(dd_string text, size_t* at, dd_string* word)
+{
+	const char* separators = " \t\r\n,;";
+	while (*at < text.len && strchr(separators, text.p[*at])) ++*at;
+	const size_t start = *at;
+	while (*at < text.len && !strchr(separators, text.p[*at])) ++*at;
+	*word = (dd_string){text.p + start, *at - start};
+	return word->len != 0;
+}
+
+static void sync_words(void)
+{
+	df_generic_dialog_block* b = &state.generic;
+	const dd_string text = df_cs(b->form_edit_buf);
+	for (uint32_t i = 0; i < b->words.count; ++i)
+	{
+		size_t at = 0;
+		dd_string word;
+		b->word[i].button.checked = 0;
+		while (next_word(text, &at, &word))
+			if (df_text_ieq(word, df_cs(b->word[i].text)))
+			{
+				b->word[i].button.checked = 1;
+				break;
+			}
+	}
+	ui_update(&b->view, DF_DLG_ID_WORDS);
+}
+
+static void toggle_word(ui_view* view, dd_string choice)
+{
+	const dd_string text = df_cs(state.generic.form_edit_buf);
+	char draft[DF_DIALOG_FORM_BUF_CAP];
+	size_t at = 0, kept = 0, len = 0;
+	dd_string word;
+	while (next_word(text, &at, &word))
+	{
+		if (!df_text_ieq(word, choice)) continue;
+		const size_t start = at - word.len;
+		memcpy(draft + len, text.p + kept, start - kept);
+		len += start - kept;
+		kept = at;
+	}
+	memcpy(draft + len, text.p + kept, text.len - kept);
+	len += text.len - kept;
+	if (!kept)
+	{
+		if (len + (len != 0) + choice.len >= state.multiline_text.len)
+		{
+			df_log(df_cs("Favorite tags"), dd_status_name(DD_TOO_SMALL));
+			sync_words();
+			return;
+		}
+		if (len) draft[len++] = ' ';
+		memcpy(draft + len, choice.p, choice.len);
+		len += choice.len;
+	}
+	const dd_status st = ui_set_text(view, DF_DLG_ID_INPUT, dd_string_make((const uint8_t*)draft, len));
+	if (st != DD_OK) df_log(df_cs("Favorite tags"), dd_status_name(st));
+	sync_words();
+}
+
 static uint32_t generic_dialog_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
 	(void)app;
@@ -471,6 +590,27 @@ static uint32_t generic_dialog_fn(void* app, ui_view* view, const ui_event* e, u
 
 	switch (e->type)
 	{
+	case UI_Q_TOOLTIP:
+		if (e->id >= DF_DLG_ID_BTN_0 && e->id <= DF_DLG_ID_BTN_3)
+		{
+			const uint32_t tip = state.generic.button_tip[e->id - DF_DLG_ID_BTN_0];
+			if (tip)
+			{
+				(void)ui_reply_text(reply, df_tt(tip));
+				return UI_ANSWERED;
+			}
+		}
+		return UI_DEFAULT;
+	case UI_EV_CHANGE:
+		if (e->id == DF_DLG_ID_INPUT && state.generic.words.count) sync_words();
+		return UI_DEFAULT;
+	case UI_EV_TOGGLE:
+		if (e->id == DF_DLG_ID_WORD && e->item < state.generic.words.count)
+		{
+			toggle_word(view, df_cs(state.generic.word[e->item].text));
+			return UI_DONE;
+		}
+		return UI_DEFAULT;
 	case UI_EV_PRESS:
 	{
 		if (e->id == DF_DLG_ID_CLOSE)
@@ -704,6 +844,19 @@ static dd_status dialog_show_ex_in_window(ui_window* w, const df_dialog_spec* sp
 	{
 		state.extras[i] = extras.p[i];
 	}
+	const bool preview = state.extra_count && state.extras[0].kind == DF_DIALOG_EXTRA_BEFORE_AFTER;
+	for (uint32_t i = 0; i < state.generic.view.count; ++i)
+	{
+		ui_def* def = &state.generic_def[i];
+		if (def->id >= DF_DLG_ID_BTN_0 && def->id <= DF_DLG_ID_BTN_3)
+		{
+			const uint32_t button = def->id - DF_DLG_ID_BTN_0;
+			state.generic.button_tip[button] = spec->button_tip[button];
+			if (spec->button_tip[button]) def->flags |= UI_TOOLTIP;
+		}
+		if (def->state == offsetof(df_generic_dialog_block, suggestions_title)) def->label = spec->suggestions_label;
+		if (preview && def->id == DF_DLG_ID_EXTRA_CANVAS) def->height = (int16_t)calc_extra_canvas_height();
+	}
 
 	const ui_dialog_desc desc = {
 		.title = spec->title,
@@ -729,11 +882,27 @@ static dd_status dialog_show_ex_in_window(ui_window* w, const df_dialog_spec* sp
 	ui_show(&state.generic.view, DF_DLG_ID_INPUT,
 	        multiline || (spec->form_fields != NULL && spec->form_field_count > 0));
 	ui_show(&state.generic.view, DF_DLG_ID_EXTRA_CANVAS, state.extra_count > 0);
+	ui_show(&state.generic.view, DF_DLG_ID_CAPTIONS, preview);
+	if (multiline && spec->suggestions.len)
+	{
+		df_generic_dialog_block* b = &state.generic;
+		size_t at = 0;
+		dd_string word;
+		while (b->words.count < sizeof b->word / sizeof b->word[0] && next_word(spec->suggestions, &at, &word))
+		{
+			uint32_t i = 0;
+			while (i < b->words.count && !df_text_ieq(word, df_cs(b->word[i].text))) ++i;
+			if (i != b->words.count || word.len >= sizeof b->word[i].text) continue;
+			df_text_copy(dd_slice_of(b->word[i].text, sizeof b->word[i].text), word);
+			++b->words.count;
+		}
+		ui_show(&b->view, DF_DLG_ID_SUGGESTIONS, b->words.count != 0);
+		sync_words();
+	}
 
 	if (state.extra_count > 0)
 	{
 		state.generic.extra_canvas.wants = UI_CANVAS_POINTER;
-		(void)calc_extra_canvas_height();
 		ui_update(&state.generic.view, DF_DLG_ID_EXTRA_CANVAS);
 	}
 
@@ -831,6 +1000,26 @@ dd_status df_dialog_message(uint32_t icon, dd_string title, dd_string text, df_d
 		.width = 420.0f,
 	};
 	return df_dialog_show(&spec, fn, ctx);
+}
+
+void df_dialog_confirm_cancel(dd_string operation, df_dialog_fn* fn, void* ctx)
+{
+	char msg[DF_LINE_CAP];
+	const df_dialog_spec spec = {
+		.title = df_tt(DF_T_CANCEL_OPERATION_TITLE),
+		.icon = DF_ICON_QUESTION,
+		.text = df_format1(df_tt(DF_T_CANCEL_OPERATION_FMT), operation, dd_slice_of(msg, sizeof msg)),
+		.buttons = {DF_DIALOG_OK, DF_DIALOG_CANCEL},
+		.button_text = {df_tt(DF_T_BUTTON_CANCEL_OPERATION), df_tt(DF_T_BUTTON_KEEP_RUNNING)},
+		.default_button = DF_DIALOG_OK,
+		.width = 420.0f,
+	};
+	const dd_status status = df_dialog_show(&spec, fn, ctx);
+	if (status != DD_OK)
+	{
+		df_log(spec.title, dd_status_name(status));
+		if (fn) fn(ctx, DF_DIALOG_CANCEL);
+	}
 }
 
 dd_status df_dialog_confirm(uint32_t icon, dd_string title, dd_string text, dd_string ok_text, df_dialog_fn* fn,

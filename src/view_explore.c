@@ -5561,7 +5561,8 @@ static bool tooltip_text(uint8_t* title_buf, dd_slice_u8 detail_buf, dd_string* 
 		const df_map_location_area area = cluster_area(state.hover.index);
 		const dd_string area_name = df_text_of(dd_view_of(area.name, sizeof area.name));
 		const bool named = area_name.len > 0 && df_gps_is_valid(area.place_position);
-		title = named ? df_text_copy(dd_slice_of(tbuf, sizeof tbuf), area_name)
+		title = named ? df_format_plural_named(DF_P_EXPLORE_ITEMS_THERE_FMT, area_name, c->count, 0, 0,
+		                                       dd_slice_of(tbuf, sizeof tbuf))
 		              : df_format_plural(DF_P_MAP_ITEMS_HERE_FMT, (int64_t)c->count, 0, dd_slice_of(tbuf, sizeof tbuf));
 
 		uint8_t rbuf[64];
@@ -5570,6 +5571,20 @@ static bool tooltip_text(uint8_t* title_buf, dd_slice_u8 detail_buf, dd_string* 
 		                                             dd_slice_of(rbuf, sizeof rbuf));
 		const dd_string loc_str = named ? area_name : df_gps_str(area.position, dd_slice_of(pbuf, sizeof pbuf));
 		detail = df_format2(df_tt(DF_T_SEARCH_WITHIN_FMT), dist, loc_str, dd_slice_of(dbuf, sizeof dbuf));
+		if (c->first_day != 0)
+		{
+			const int32_t first = df_explore_date(c->first_day).year;
+			const int32_t last = df_explore_date(c->last_day).year;
+			char from[16], to[16], span[128];
+			(void)snprintf(from, sizeof from, "%d", first);
+			(void)snprintf(to, sizeof to, "%d", last);
+			const dd_slice_u8 buf = dd_slice_of(span, sizeof span);
+			const dd_string taken = first == last
+			                            ? df_format1(df_tt(DF_T_EXPLORE_TAKEN_IN_FMT), df_cs(from), buf)
+			                            : df_format2(df_tt(DF_T_EXPLORE_TAKEN_FMT), df_cs(from), df_cs(to), buf);
+			df_text_append(dd_slice_of(dbuf, sizeof dbuf), df_cs("\n"));
+			detail = df_text_append(dd_slice_of(dbuf, sizeof dbuf), taken);
+		}
 	}
 	else if (state.hover.kind == DF_EXPLORE_TARGET_TAIL_TOGGLE)
 	{
@@ -5715,6 +5730,24 @@ static bool tooltip_text(uint8_t* title_buf, dd_slice_u8 detail_buf, dd_string* 
 
 	(void)df_text_copy(dd_slice_of(title_buf, EXPLORE_TOOLTIP_CAP), title);
 	(void)df_text_copy(detail_buf, detail);
+	static const df_text_id hints[] = {
+		[DF_EXPLORE_TARGET_TAIL] = DF_T_EXPLORE_CLICK_YEARS,
+		[DF_EXPLORE_TARGET_CALENDAR_DAY] = DF_T_EXPLORE_CLICK_DAY,
+		[DF_EXPLORE_TARGET_CALENDAR_COLUMN] = DF_T_EXPLORE_CLICK_DATE,
+		[DF_EXPLORE_TARGET_YEAR] = DF_T_EXPLORE_CLICK_YEAR,
+		[DF_EXPLORE_TARGET_PERSON_YEAR] = DF_T_EXPLORE_CLICK_YEAR,
+		[DF_EXPLORE_TARGET_YEAR_PLACE] = DF_T_EXPLORE_CLICK_PLACE_YEAR,
+		[DF_EXPLORE_TARGET_MONTH] = DF_T_EXPLORE_CLICK_MONTH,
+		[DF_EXPLORE_TARGET_WEEK] = DF_T_EXPLORE_CLICK_WEEK,
+		[DF_EXPLORE_TARGET_WEEKS] = DF_T_EXPLORE_CLICK_WEEKS,
+		[DF_EXPLORE_TARGET_TRIP] = DF_T_EXPLORE_CLICK_TRIP,
+	};
+	const size_t kind = (size_t)state.hover.kind;
+	if (kind < sizeof hints / sizeof hints[0] && hints[kind] && !dd_string_eq(detail, df_tt(DF_T_EXPLORE_NONE_TAKEN)))
+	{
+		if (detail.len) df_text_append(detail_buf, df_cs("\n"));
+		df_text_append(detail_buf, df_tt(hints[kind]));
+	}
 	return title.len > 0;
 }
 

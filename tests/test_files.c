@@ -593,14 +593,14 @@ static void should_check_overwrite(dd_test* t)
 	folder->path = df_intern(dest_folder);
 	folder->name = df_intern(sys_path_file_name(dest_folder));
 	df_index_file* f = df_index_folder_files_to_fill(folder);
-	f->name = df_intern(df_cs("Test.jpg"));
-	f->ft = df_files_file_type_from_name(f->name);
+	f->name = df_interned_of(df_cs("Test.jpg"));
+	f->ft = df_files_file_type_from_name(df_interned_text(f->name));
 
 	df_item item = {0};
 	item.key = df_item_key(src_path);
 	item.folder = folder;
 	item.file = f;
-	item.name = f->name;
+	item.name = df_interned_text(f->name);
 	item.ft = f->ft;
 	(void)df_item_set_add(&items, &item);
 	df_index_folder_release(folder);
@@ -626,8 +626,8 @@ static void should_report_zip_create_failure(dd_test* t)
 	df_zip_file zip = {0};
 	uint8_t missing_buf[DF_PATH_CAP];
 	uint8_t path_buf[DF_PATH_CAP];
-	const dd_string missing_folder =
-		df_test_temps_next_folder(df_cs("missing-zip"), dd_slice_of(missing_buf, sizeof missing_buf));
+	const dd_string missing_folder = df_test_temps_next_folder(df_cs("missing-zip"),
+	                                                           dd_slice_of(missing_buf, sizeof missing_buf));
 	(void)sys_dir_remove(missing_folder, NULL);
 	const dd_string path = path_join(missing_folder, df_cs("items.zip"), dd_slice_of(path_buf, sizeof path_buf));
 
@@ -722,8 +722,8 @@ static void check_zip_entry_name(dd_test* t, dd_string source, size_t len, uint8
 		const df_archive_item* first = (const df_archive_item*)df_array_at(&listed, 0);
 		const dd_string listed_name = first->full_name.len > 0 ? first->full_name : df_cs(first->filename);
 		df_expect_size_eq(t, name.len, listed_name.len, "the complete entry name length is listed", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true, dd_string_eq(listed_name, name), "the complete entry name is listed exactly", __FILE__,
-		                  __LINE__);
+		df_expect_bool_eq(t, true, dd_string_eq(listed_name, name), "the complete entry name is listed exactly",
+		                  __FILE__, __LINE__);
 	}
 	df_array_free(&listed);
 	dd_arena_free(&arena);
@@ -813,8 +813,8 @@ static void should_write_utf8_zip_entries(dd_test* t)
 	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_zip_entry_needs_zip64(last_classic_offset + 1, 15), "an entry beyond it needs ZIP64",
 	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_zip_entry_needs_zip64(0, large_size - 1),
-	                  "a size with deflate headroom is classic", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_zip_entry_needs_zip64(0, large_size - 1), "a size with deflate headroom is classic",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_zip_entry_needs_zip64(0, large_size), "a size that could overflow needs ZIP64",
 	                  __FILE__, __LINE__);
 }
@@ -874,6 +874,8 @@ static void should_keep_archive_entries_after_warnings(dd_test* t)
 		const df_archive_item* last = (const df_archive_item*)df_array_at(&listed, listed.count - 1);
 		df_expect_text_ieq(t, df_cs("second.bin"), df_cs(last->filename), "listing continued beyond the warning",
 		                   __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, last->compressed_size_known && last->compressed_size > 0,
+		                  "the later entry still has its packed size", __FILE__, __LINE__);
 	}
 	df_array_free(&listed);
 }
@@ -923,6 +925,9 @@ static void should_convert_archive_unix_timestamps(dd_test* t)
 		const int64_t expected = (int64_t)txt_date_from_day((txt_day){2024, 1, 2, 3, 4, 5}).intervals + 1234567;
 		df_expect_i64_eq(t, expected, first->modified, "Unix epoch, seconds and fractional precision are converted",
 		                 __FILE__, __LINE__);
+		df_expect_bool_eq(t, false, first->compressed_size_known, "TAR has no per-entry packed size", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs(""), df_cs(first->compressed_text), "unknown packed size stays blank", __FILE__,
+		                   __LINE__);
 	}
 	df_array_free(&listed);
 }
@@ -946,17 +951,14 @@ static void should_round_trip_zip_entry_dates(dd_test* t)
 	(void)sys_local_to_utc((int64_t)txt_date_from_day((txt_day){1980, 1, 1, 0, 0, 0}).intervals, &epoch_1980_utc);
 
 	const int64_t expected[5] = {
-		dates[0],
-		dates[1],
-		dates[2],
-		epoch_1980_utc,
-		epoch_1980_utc,
+		dates[0], dates[1], dates[2], epoch_1980_utc, epoch_1980_utc,
 	};
 
 	uint8_t archive_buf[DF_PATH_CAP];
 	const dd_string archive = df_test_temps_next_path(df_cs(".zip"), dd_slice_of(archive_buf, sizeof archive_buf));
 	df_zip_file zip = {0};
-	df_expect_bool_eq(t, true, df_zip_create(&zip, archive) == DD_OK, "the date archive is created", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_zip_create(&zip, archive) == DD_OK, "the date archive is created", __FILE__,
+	                  __LINE__);
 
 	for (size_t i = 0; i < 5; ++i)
 	{
@@ -1007,8 +1009,7 @@ DF_TEST_NOINLINE static void store_file_update(df_file_update_result* out, df_fi
 }
 
 DF_TEST_NOINLINE static void store_file_update_in_place(df_file_update_result* out, df_files* files, dd_string path,
-                                                        const df_metadata_edits* metadata,
-                                                        const df_image_edits* edits,
+                                                        const df_metadata_edits* metadata, const df_image_edits* edits,
                                                         const df_file_encode_params* params, bool original,
                                                         dd_string xmp, const df_rescan_spec* rescan)
 {
@@ -1121,7 +1122,8 @@ static void should_report_move_or_copy_collision_paths(dd_test* t)
 
 	const dd_string source_file = path_join(source, df_cs("photo.txt"), dd_slice_of(sfile_buf, sizeof sfile_buf));
 	const dd_string occupied_file = path_join(target, df_cs("photo.txt"), dd_slice_of(ofile_buf, sizeof ofile_buf));
-	const dd_string inside_file = path_join(source_folder, df_cs("inside.txt"), dd_slice_of(inside_buf, sizeof inside_buf));
+	const dd_string inside_file = path_join(source_folder, df_cs("inside.txt"),
+	                                        dd_slice_of(inside_buf, sizeof inside_buf));
 	const uint8_t contents[1] = {1};
 	df_test_write_file(source_file, dd_view_u8_make(contents, 1));
 	df_test_write_file(occupied_file, dd_view_u8_make(contents, 1));
@@ -1232,15 +1234,15 @@ static void should_cleanup_failed_update_temps(dd_test* t)
 	uint8_t scratch_buf[DF_PATH_CAP];
 	uint8_t dest_buf[DF_PATH_CAP];
 	const dd_string src_path = test_file_in(df_cs("Test.jpg"), dd_slice_of(storage->src_buf, sizeof storage->src_buf));
-	const dd_string scratch =
-		df_test_temps_next_folder(df_cs("update-temps"), dd_slice_of(scratch_buf, sizeof scratch_buf));
+	const dd_string scratch = df_test_temps_next_folder(df_cs("update-temps"),
+	                                                    dd_slice_of(scratch_buf, sizeof scratch_buf));
 	const dd_string destination = path_join(scratch, df_cs("dest.jpg"), dd_slice_of(dest_buf, sizeof dest_buf));
 	copy_test_file(src_path, destination);
 
 	sys_file locked = {0};
 	const sys_open_mode mode = {SYS_ACCESS_READ | SYS_ACCESS_WRITE, SYS_OPEN_EXISTING, 0, 0, false};
-	df_expect_bool_eq(t, true, sys_file_open(destination, mode, &locked, NULL) == DD_OK, "destination locked",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, sys_file_open(destination, mode, &locked, NULL) == DD_OK, "destination locked", __FILE__,
+	                  __LINE__);
 
 	df_metadata_edits_init(&storage->edits);
 	storage->edits.has_rating = true;
@@ -1325,7 +1327,8 @@ static void should_write_a_read_only_source_to_another_path(dd_test* t)
 	(void)sys_path_info(source, &fi, NULL);
 	(void)sys_path_set_attributes(source, fi.attributes | SYS_ATTR_READ_ONLY, NULL);
 	(void)sys_path_info(source, &fi, NULL);
-	df_expect_bool_eq(t, true, (fi.attributes & SYS_ATTR_READ_ONLY) != 0, "the source is read-only", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, (fi.attributes & SYS_ATTR_READ_ONLY) != 0, "the source is read-only", __FILE__,
+	                  __LINE__);
 
 	df_metadata_edits_init(&storage->edits);
 	storage->edits.has_rating = true;
@@ -1439,8 +1442,8 @@ static void should_fail_webp_save_when_metadata_chunk_insertion_fails(dd_test* t
 		const lf_embedded_metadata empty_meta = {0};
 		df_files_test_fail_next_webp_chunk(df_cs("EXIF"));
 		saved = df_save_webp(rotated, &empty_meta, &params, NULL);
-		df_expect_bool_eq(t, false, df_encoded_image_is_valid(saved), "EXIF orientation insertion failure fails the save",
-		                  __FILE__, __LINE__);
+		df_expect_bool_eq(t, false, df_encoded_image_is_valid(saved),
+		                  "EXIF orientation insertion failure fails the save", __FILE__, __LINE__);
 		df_encoded_image_release(saved);
 		df_image_release(rotated);
 	}
@@ -1501,6 +1504,7 @@ static void should_scan_d64(dd_test* t)
 	dd_free(t->alloc, storage, sizeof *storage);
 }
 
+/* Archive previews must distinguish an empty stored ZIP member from an unavailable packed size. */
 static void should_scan_archive(dd_test* t)
 {
 	uint8_t load_buf[DF_PATH_CAP];
@@ -1516,6 +1520,37 @@ static void should_scan_archive(dd_test* t)
 		const df_archive_item* first = (const df_archive_item*)df_array_at(&contents, 0);
 		df_expect_text_ieq(t, df_cs("PXL_20240404_074316577.jpg"), df_cs(first->filename), "archive first entry",
 		                   __FILE__, __LINE__);
+		df_expect_u64_eq(t, 415205, first->uncompressed_size, "original size preserved", __FILE__, __LINE__);
+		df_expect_u64_eq(t, 413097, first->compressed_size, "first ZIP central directory size", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, first->compressed_size_known && first->compressed_text[0] != 0,
+		                  "the preview shows the packed size", __FILE__, __LINE__);
+	}
+	if (contents.count > 1)
+	{
+		const df_archive_item* second = df_array_at(&contents, 1);
+		df_expect_u64_eq(t, 242239, second->compressed_size, "second ZIP central directory size", __FILE__, __LINE__);
+	}
+
+	/* Python zipfile: a stored member named 'empty', length zero. */
+	static const uint8_t empty_zip[] = {
+	    80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0,
+	    'e', 'm', 'p', 't', 'y',
+	    80, 75, 1, 2, 20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0,
+	    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 1, 0, 0, 0, 0, 'e', 'm', 'p', 't', 'y',
+	    80, 75, 5, 6, 0, 0, 0, 0, 1, 0, 1, 0, 51, 0, 0, 0, 35, 0, 0, 0, 0, 0};
+	const dd_string path = df_test_temps_next_path(df_cs(".zip"), dd_slice_of(load_buf, sizeof load_buf));
+	df_expect_bool_eq(t, true, df_test_write_file(path, dd_view_u8_make(empty_zip, sizeof empty_zip)),
+	                  "empty entry fixture written", __FILE__, __LINE__);
+	const size_t before = contents.count;
+	df_expect_bool_eq(t, true, df_files_list_archive(path, &contents) == DD_OK, "empty member listed", __FILE__,
+	                  __LINE__);
+	df_expect_size_eq(t, before + 1, contents.count, "one empty member appended", __FILE__, __LINE__);
+	if (contents.count > before)
+	{
+		const df_archive_item* empty = df_array_at(&contents, before);
+		df_expect_bool_eq(t, true, empty->compressed_size_known, "a stored zero is known", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("0 bytes"), df_cs(empty->compressed_text), "real zero remains visible", __FILE__,
+		                   __LINE__);
 	}
 	df_array_free(&contents);
 }
@@ -1566,10 +1601,10 @@ static void should_register_every_still_format(dd_test* t)
 		lf_image_format format;
 		dd_view_u8 sig;
 	} signatures[] = {
-		{LF_IMAGE_FORMAT_PSD, {sig_psd, sizeof sig_psd}},   {LF_IMAGE_FORMAT_GIF, {sig_gif, sizeof sig_gif}},
-		{LF_IMAGE_FORMAT_JXL, {sig_jxl, sizeof sig_jxl}},   {LF_IMAGE_FORMAT_WEBP, {sig_webp, sizeof sig_webp}},
+		{LF_IMAGE_FORMAT_PSD, {sig_psd, sizeof sig_psd}},    {LF_IMAGE_FORMAT_GIF, {sig_gif, sizeof sig_gif}},
+		{LF_IMAGE_FORMAT_JXL, {sig_jxl, sizeof sig_jxl}},    {LF_IMAGE_FORMAT_WEBP, {sig_webp, sizeof sig_webp}},
 		{LF_IMAGE_FORMAT_JPEG, {sig_jpeg, sizeof sig_jpeg}}, {LF_IMAGE_FORMAT_BMP, {sig_bmp, sizeof sig_bmp}},
-		{LF_IMAGE_FORMAT_PNG, {sig_png, sizeof sig_png}},   {LF_IMAGE_FORMAT_TIFF, {sig_tiff, sizeof sig_tiff}},
+		{LF_IMAGE_FORMAT_PNG, {sig_png, sizeof sig_png}},    {LF_IMAGE_FORMAT_TIFF, {sig_tiff, sizeof sig_tiff}},
 		{LF_IMAGE_FORMAT_HEIF, {sig_heif, sizeof sig_heif}},
 	};
 
@@ -1600,8 +1635,7 @@ static void should_register_every_still_format(dd_test* t)
 		size_t pos = 0;
 		while (pos < still->extensions.len)
 		{
-			while (pos < still->extensions.len &&
-			       (still->extensions.p[pos] == ' ' || still->extensions.p[pos] == ','))
+			while (pos < still->extensions.len && (still->extensions.p[pos] == ' ' || still->extensions.p[pos] == ','))
 			{
 				pos += 1;
 			}
@@ -1635,19 +1669,19 @@ static void should_scan_and_load_bitmap_psd(dd_test* t)
 	/* A minimal uncompressed 1-bit-per-pixel bitmap-mode psd. Photoshop stores
 	   bitmap mode inverted, so a set bit is black and a clear bit is white. */
 	const uint8_t bitmap_psd[] = {
-		'8', 'B', 'P', 'S', 0, 1, /* signature and version */
-		0,   0,   0,   0,   0, 0, /* reserved */
-		0,   1,                   /* channels */
-		0,   0,   0,   2,         /* rows */
-		0,   0,   0,   16,        /* columns */
-		0,   1,                   /* depth */
-		0,   0,                   /* mode - bitmap */
-		0,   0,   0,   0,         /* colour mode data length */
-		0,   0,   0,   0,         /* image resource length */
-		0,   0,   0,   0,         /* layer and mask length */
-		0,   0,                   /* compression - none */
-		0xAA, 0x0F,               /* row 0: 10101010 00001111 */
-		0x00, 0xFF                /* row 1: 00000000 11111111 */
+		'8',  'B',  'P', 'S', 0, 1, /* signature and version */
+		0,    0,    0,   0,   0, 0, /* reserved */
+		0,    1,                    /* channels */
+		0,    0,    0,   2,         /* rows */
+		0,    0,    0,   16,        /* columns */
+		0,    1,                    /* depth */
+		0,    0,                    /* mode - bitmap */
+		0,    0,    0,   0,         /* colour mode data length */
+		0,    0,    0,   0,         /* image resource length */
+		0,    0,    0,   0,         /* layer and mask length */
+		0,    0,                    /* compression - none */
+		0xAA, 0x0F,                 /* row 0: 10101010 00001111 */
+		0x00, 0xFF                  /* row 1: 00000000 11111111 */
 	};
 
 	dd_view_file scan_stream_vf = {dd_view_u8_make(bitmap_psd, sizeof bitmap_psd)};
@@ -1671,16 +1705,12 @@ static void should_scan_and_load_bitmap_psd(dd_test* t)
 
 	const uint32_t black = 0x000000u;
 	const uint32_t white = 0xFFFFFFu;
-	df_expect_u32_eq(t, black, surface_pixel(surface, 0, 0) & 0xFFFFFFu, "bitmap psd 0,0 is black", __FILE__,
-	                 __LINE__);
-	df_expect_u32_eq(t, white, surface_pixel(surface, 1, 0) & 0xFFFFFFu, "bitmap psd 1,0 is white", __FILE__,
-	                 __LINE__);
-	df_expect_u32_eq(t, white, surface_pixel(surface, 8, 0) & 0xFFFFFFu, "bitmap psd 8,0 is white", __FILE__,
-	                 __LINE__);
+	df_expect_u32_eq(t, black, surface_pixel(surface, 0, 0) & 0xFFFFFFu, "bitmap psd 0,0 is black", __FILE__, __LINE__);
+	df_expect_u32_eq(t, white, surface_pixel(surface, 1, 0) & 0xFFFFFFu, "bitmap psd 1,0 is white", __FILE__, __LINE__);
+	df_expect_u32_eq(t, white, surface_pixel(surface, 8, 0) & 0xFFFFFFu, "bitmap psd 8,0 is white", __FILE__, __LINE__);
 	df_expect_u32_eq(t, black, surface_pixel(surface, 12, 0) & 0xFFFFFFu, "bitmap psd 12,0 is black", __FILE__,
 	                 __LINE__);
-	df_expect_u32_eq(t, white, surface_pixel(surface, 0, 1) & 0xFFFFFFu, "bitmap psd 0,1 is white", __FILE__,
-	                 __LINE__);
+	df_expect_u32_eq(t, white, surface_pixel(surface, 0, 1) & 0xFFFFFFu, "bitmap psd 0,1 is white", __FILE__, __LINE__);
 	df_expect_u32_eq(t, black, surface_pixel(surface, 15, 1) & 0xFFFFFFu, "bitmap psd 15,1 is black", __FILE__,
 	                 __LINE__);
 
@@ -1788,8 +1818,8 @@ static void should_bound_psd_resource_allocations(dd_test* t)
 	df_file_scan_result scanned = df_scan_photo(&reader, LF_SCAN_INTENT_INDEX, false, NULL);
 
 	df_expect_bool_eq(t, true, scanned.success, "oversized resource section is a bounded scan", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_file_scan_result_iptc_bytes(&scanned).len == 0,
-	                  "oversized resource is not published", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_file_scan_result_iptc_bytes(&scanned).len == 0, "oversized resource is not published",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, ctx.max_read < TEST_256K, "oversized resource bytes are skipped, not allocated",
 	                  __FILE__, __LINE__);
 
@@ -1848,9 +1878,9 @@ static void should_load_valid_psd_indexed_palette(dd_test* t)
 	palette[256 + 7] = 20;
 	palette[512 + 7] = 30;
 	(void)append_bytes(&psd, palette, sizeof palette);
-	append_be32(&psd, 0); /* resources length */
-	append_be32(&psd, 0); /* layer and mask length */
-	append_be16(&psd, 0); /* raw compression */
+	append_be32(&psd, 0);     /* resources length */
+	append_be32(&psd, 0);     /* layer and mask length */
+	append_be16(&psd, 0);     /* raw compression */
 	(void)append_u8(&psd, 7); /* palette index */
 
 	const df_image* surface = df_load_psd(df_array_bytes(&psd), NULL, false);
@@ -1874,11 +1904,9 @@ static void should_keep_dimensions_from_truncated_gif(dd_test* t)
 	   dimensions were read from the header before it and must survive it - otherwise the
 	   scan is recorded as a failure and the file is re-scanned on every index pass. */
 	const uint8_t truncated_gif[] = {
-		'G', 'I', 'F', '8', '9', 'a',
-		0x40, 0x00, /* width 64 */
-		0x20, 0x00, /* height 32 */
-		0x00, 0x00, 0x00,
-		0x21, 0xFF, 0x0B,
+		'G',  'I',  'F',  '8',  '9',  'a',  0x40, 0x00, /* width 64 */
+		0x20, 0x00,                                     /* height 32 */
+		0x00, 0x00, 0x00, 0x21, 0xFF, 0x0B,
 	};
 
 	dd_view_file stream_vf = {dd_view_u8_make(truncated_gif, sizeof truncated_gif)};
@@ -2114,8 +2142,8 @@ static void should_decode_heic_hevc_with_ffmpeg(dd_test* t)
 	uint8_t melnik_buf[DF_PATH_CAP];
 	uint8_t avif_buf[DF_PATH_CAP];
 	const dd_string melnik_path = test_file_in(df_cs("melnik.heic"), dd_slice_of(melnik_buf, sizeof melnik_buf));
-	const dd_string avif_path =
-		test_file_in(df_cs("hato.profile0.10bpc.yuv420.avif"), dd_slice_of(avif_buf, sizeof avif_buf));
+	const dd_string avif_path = test_file_in(df_cs("hato.profile0.10bpc.yuv420.avif"),
+	                                         dd_slice_of(avif_buf, sizeof avif_buf));
 
 	sys_file f_melnik = {0};
 	const sys_open_mode rmode = {SYS_ACCESS_READ, SYS_OPEN_EXISTING, SYS_SHARE_ALL, 0, false};
@@ -2175,13 +2203,13 @@ static void should_read_jpeg_orientation(dd_test* t)
 	df_files ff;
 	(void)df_files_init(&ff);
 	bool is_yuv = false;
-	const df_image* rotated =
-		df_files_test_decode_jpeg(&ff, df_array_bytes(&data), (ld_size){0, 0}, false, DF_DECODE_INTENT_DISPLAY, &is_yuv);
+	const df_image* rotated = df_files_test_decode_jpeg(&ff, df_array_bytes(&data), (ld_size){0, 0}, false,
+	                                                    DF_DECODE_INTENT_DISPLAY, &is_yuv);
 	df_expect_bool_eq(t, true, rotated != NULL, "decoded jpeg", __FILE__, __LINE__);
 	if (rotated != NULL)
 	{
-		df_expect_orientation_eq(t, DD_ORIENTATION_RIGHT_TOP, rotated->orientation,
-		                         "decoder recovers EXIF orientation", __FILE__, __LINE__);
+		df_expect_orientation_eq(t, DD_ORIENTATION_RIGHT_TOP, rotated->orientation, "decoder recovers EXIF orientation",
+		                         __FILE__, __LINE__);
 		df_image_release(rotated);
 	}
 
@@ -2283,8 +2311,8 @@ static void check_one_exif_orientation(dd_test* t, df_files* ff, const df_encode
 	(void)append_bytes(&carried, jpeg.p + 2, jpeg.len - 2);
 
 	bool is_yuv = false;
-	const df_image* decoded =
-		df_files_test_decode_jpeg(ff, df_array_bytes(&carried), (ld_size){0, 0}, false, DF_DECODE_INTENT_DISPLAY, &is_yuv);
+	const df_image* decoded = df_files_test_decode_jpeg(ff, df_array_bytes(&carried), (ld_size){0, 0}, false,
+	                                                    DF_DECODE_INTENT_DISPLAY, &is_yuv);
 	df_expect_bool_eq(t, true, decoded != NULL, what, __FILE__, __LINE__);
 	if (decoded != NULL)
 	{
@@ -2380,7 +2408,8 @@ static void should_parse_jpeg_photoshop_iptc_resources(dd_test* t)
 		}
 		dd_block_free(&fields->block, df_alloc());
 	}
-	df_expect_text_ieq(t, df_cs("resource caption"), md.description, "named IPTC resource parsed", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("resource caption"), df_interned_text(md.description), "named IPTC resource parsed",
+	                   __FILE__, __LINE__);
 	df_file_scan_result_free(&scanned);
 	df_array_free(&wrapped);
 
@@ -2391,7 +2420,7 @@ static void should_parse_jpeg_photoshop_iptc_resources(dd_test* t)
 	if (encoded != NULL)
 	{
 		dd_view_file encoded_stream_vf = {df_encoded_image_data(encoded)};
-	const dd_file_reader encoded_stream = dd_view_file_reader(&encoded_stream_vf);
+		const dd_file_reader encoded_stream = dd_view_file_reader(&encoded_stream_vf);
 		df_file_scan_result rescanned = df_scan_photo(&encoded_stream, LF_SCAN_INTENT_INDEX, false, NULL);
 		DD_EXPECT_BYTES(t, df_array_bytes(&iptc), df_file_scan_result_iptc_bytes(&rescanned));
 		df_file_scan_result_free(&rescanned);
@@ -2524,7 +2553,7 @@ static void should_preserve_non_iptc_jpeg_photoshop_resources(dd_test* t)
 	if (encoded != NULL)
 	{
 		dd_view_file out_stream_vf = {df_encoded_image_data(encoded)};
-	const dd_file_reader out_stream = dd_view_file_reader(&out_stream_vf);
+		const dd_file_reader out_stream = dd_view_file_reader(&out_stream_vf);
 		df_file_scan_result rescanned = df_scan_photo(&out_stream, LF_SCAN_INTENT_INDEX, false, NULL);
 		df_array expected;
 		df_array_init(&expected, 1);
@@ -2607,7 +2636,7 @@ static void should_roundtrip_split_jpeg_photoshop_resources(dd_test* t)
 	if (encoded != NULL)
 	{
 		dd_view_file out_stream_vf = {df_encoded_image_data(encoded)};
-	const dd_file_reader out_stream = dd_view_file_reader(&out_stream_vf);
+		const dd_file_reader out_stream = dd_view_file_reader(&out_stream_vf);
 		df_file_scan_result rescanned = df_scan_photo(&out_stream, LF_SCAN_INTENT_INDEX, false, NULL);
 		DD_EXPECT_BYTES(t, df_array_bytes(&expected), df_file_scan_result_photoshop_bytes(&rescanned));
 		df_file_scan_result_free(&rescanned);
@@ -2835,7 +2864,7 @@ static void should_use_thumbnail_orientation_only_when_primary_is_absent(dd_test
 		(void)append_bytes(&jpeg, source.p + 2, source.len - 2);
 
 		dd_view_file scan_stream_vf = {df_array_bytes(&jpeg)};
-	const dd_file_reader scan_stream = dd_view_file_reader(&scan_stream_vf);
+		const dd_file_reader scan_stream = dd_view_file_reader(&scan_stream_vf);
 		df_file_scan_result scanned = df_scan_photo(&scan_stream, LF_SCAN_INTENT_INDEX, false, NULL);
 
 		bool is_yuv = false;
@@ -2933,12 +2962,14 @@ static void should_reuse_source_jpeg_tables(dd_test* t)
 	df_file_encode_params matched = df_file_encode_params_default();
 	matched.jpeg_save_quality = 95;
 	matched.jpeg_source = df_encoded_image_data(source);
-	const df_encoded_image* re_encoded = df_files_surface_to_image(&ff, surface, NULL, &matched, DF_IMAGE_FORMAT_JPEG, NULL);
+	const df_encoded_image* re_encoded = df_files_surface_to_image(&ff, surface, NULL, &matched, DF_IMAGE_FORMAT_JPEG,
+	                                                               NULL);
 	DD_EXPECT_BYTES(t, source_dqt, first_dqt(df_encoded_image_data(re_encoded)));
 
 	df_file_encode_params unmatched = df_file_encode_params_default();
 	unmatched.jpeg_save_quality = 95;
-	const df_encoded_image* control = df_files_surface_to_image(&ff, surface, NULL, &unmatched, DF_IMAGE_FORMAT_JPEG, NULL);
+	const df_encoded_image* control = df_files_surface_to_image(&ff, surface, NULL, &unmatched, DF_IMAGE_FORMAT_JPEG,
+	                                                            NULL);
 	df_expect_bool_eq(t, false, dd_view_u8_eq(first_dqt(df_encoded_image_data(control)), source_dqt),
 	                  "quality still applies without a source", __FILE__, __LINE__);
 
@@ -2973,7 +3004,8 @@ static void should_convert_a_jpeg_at_the_quality_asked(dd_test* t)
 
 	df_file_encode_params fine = df_file_encode_params_default();
 	fine.jpeg_save_quality = 95;
-	const df_encoded_image* source_image = df_files_surface_to_image(&ff, surface, NULL, &fine, DF_IMAGE_FORMAT_JPEG, NULL);
+	const df_encoded_image* source_image = df_files_surface_to_image(&ff, surface, NULL, &fine, DF_IMAGE_FORMAT_JPEG,
+	                                                                 NULL);
 
 	uint8_t unresized_buf[DF_PATH_CAP];
 	uint8_t resized_buf[DF_PATH_CAP];
@@ -2988,12 +3020,12 @@ static void should_convert_a_jpeg_at_the_quality_asked(dd_test* t)
 	df_file_encode_params convert = df_file_encode_params_default();
 	convert.jpeg_save_quality = 30;
 	convert.reencode = true;
-	const df_encoded_image* expected_img =
-		df_files_surface_to_image(&ff, surface, NULL, &convert, DF_IMAGE_FORMAT_JPEG, NULL);
+	const df_encoded_image* expected_img = df_files_surface_to_image(&ff, surface, NULL, &convert, DF_IMAGE_FORMAT_JPEG,
+	                                                                 NULL);
 	const dd_view_u8 expected = first_dqt(df_encoded_image_data(expected_img));
 
-	const dd_string unresized =
-		path_join(scratch, df_cs("unresized.jpg"), dd_slice_of(unresized_buf, sizeof unresized_buf));
+	const dd_string unresized = path_join(scratch, df_cs("unresized.jpg"),
+	                                      dd_slice_of(unresized_buf, sizeof unresized_buf));
 	store_file_update(&storage->r1, &ff, source, unresized, NULL, NULL, &convert, false, df_string_empty(),
 	                  df_string_empty(), NULL, NULL);
 	df_expect_bool_eq(t, true, df_file_op_result_success(&storage->r1.op), "an unresized conversion", __FILE__,
@@ -3022,8 +3054,8 @@ static void should_convert_a_jpeg_at_the_quality_asked(dd_test* t)
 	df_array_free(&resized_bytes);
 
 	/* A limit supplied without index dimensions must never enlarge a smaller decoded photo. */
-	static const dd_string outputs[] = {DD_STR("copy.jpg"), DD_STR("copy.png"), DD_STR("copy.webp"),
-	                                    DD_STR("copy.jxl"), DD_STR("copy.avif")};
+	static const dd_string outputs[] = {DD_STR("copy.jpg"), DD_STR("copy.png"), DD_STR("copy.webp"), DD_STR("copy.jxl"),
+	                                    DD_STR("copy.avif")};
 	for (size_t i = 0; i < sizeof outputs / sizeof outputs[0]; ++i)
 	{
 		const dd_string copy = path_join(scratch, outputs[i], dd_slice_of(resized_buf, sizeof resized_buf));
@@ -3117,8 +3149,8 @@ static void should_save_over_a_source_jpeg_libjpeg_fails_on(dd_test* t)
 	const df_image* surface = make_gradient_surface(64, 64);
 	df_file_encode_params params = df_file_encode_params_default();
 	params.jpeg_save_quality = 95;
-	const df_encoded_image* expected_img =
-		df_files_surface_to_image(&ff, surface, NULL, &params, DF_IMAGE_FORMAT_JPEG, NULL);
+	const df_encoded_image* expected_img = df_files_surface_to_image(&ff, surface, NULL, &params, DF_IMAGE_FORMAT_JPEG,
+	                                                                 NULL);
 	const dd_view_u8 expected = first_dqt(df_encoded_image_data(expected_img));
 
 	const uint8_t not_jpeg[12] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0};
@@ -3134,7 +3166,8 @@ static void should_save_over_a_source_jpeg_libjpeg_fails_on(dd_test* t)
 		DD_EXPECT_BYTES(t, expected, first_dqt(df_encoded_image_data(saved)));
 		df_encoded_image_release(saved);
 
-		const df_encoded_image* stored = df_files_surface_to_image(&ff, surface, NULL, &params, DF_IMAGE_FORMAT_JPEG, NULL);
+		const df_encoded_image* stored = df_files_surface_to_image(&ff, surface, NULL, &params, DF_IMAGE_FORMAT_JPEG,
+		                                                           NULL);
 		DD_EXPECT_BYTES(t, expected, first_dqt(df_encoded_image_data(stored)));
 		df_encoded_image_release(stored);
 	}
@@ -3182,7 +3215,8 @@ static void should_refuse_imperfect_lossless_rotate(dd_test* t)
 	df_array_init(&out2, 1);
 	bool over2 = false;
 	const dd_status s2 = df_turn_jpeg_losslessly(unaligned_transformer, unaligned_encoder,
-	                                             df_encoded_image_data(unaligned), DRAW_SIMPLE_ROT_90, &out2, &over2, NULL);
+	                                             df_encoded_image_data(unaligned), DRAW_SIMPLE_ROT_90, &out2, &over2,
+	                                             NULL);
 	df_expect_bool_eq(t, true, s2 != DD_OK || out2.count == 0, "unaligned rotate refuses rather than trimming",
 	                  __FILE__, __LINE__);
 	df_array_free(&out2);
@@ -3212,9 +3246,9 @@ static void should_reuse_jpeg_encoder_after_abandoned_encode(dd_test* t)
 	dd_memory_file_growable(&mf_start, &arena);
 	const dd_file_writer w_start = dd_memory_file_writer(&mf_start);
 	dd_error start_error = {0};
-	const dd_status start_status =
-		lf_jpeg_encoder_start(encoder, (uint32_t)surface->pixels.width, (uint32_t)surface->pixels.height,
-		                      DD_ORIENTATION_TOP_LEFT, &none, &options, &w_start, NULL, &start_error);
+	const dd_status start_status = lf_jpeg_encoder_start(encoder, (uint32_t)surface->pixels.width,
+	                                                     (uint32_t)surface->pixels.height, DD_ORIENTATION_TOP_LEFT,
+	                                                     &none, &options, &w_start, NULL, &start_error);
 	df_expect_bool_eq(t, true, start_status == DD_OK, "encode started", __FILE__, __LINE__);
 
 	const dd_image_view view = df_image_view(surface);
@@ -3222,7 +3256,8 @@ static void should_reuse_jpeg_encoder_after_abandoned_encode(dd_test* t)
 	dd_memory_file_growable(&mf_out, &arena);
 	const dd_file_writer w_out = dd_memory_file_writer(&mf_out);
 	dd_error encode_error = {0};
-	const dd_status status = lf_jpeg_encoder_encode(encoder, &view, &none, &options, &arena, &w_out, NULL, &encode_error);
+	const dd_status status = lf_jpeg_encoder_encode(encoder, &view, &none, &options, &arena, &w_out, NULL,
+	                                                &encode_error);
 
 	df_expect_bool_eq(t, false, status != DD_OK || dd_memory_file_bytes(&mf_out).len == 0,
 	                  "encoder still usable after an abandoned encode", __FILE__, __LINE__);
@@ -3264,8 +3299,7 @@ static void should_survive_truncated_lossless_rotate(dd_test* t)
 	df_array out2;
 	df_array_init(&out2, 1);
 	bool over2 = false;
-	const dd_status s2 =
-		df_turn_jpeg_losslessly(transformer, encoder, data, DRAW_SIMPLE_ROT_90, &out2, &over2, NULL);
+	const dd_status s2 = df_turn_jpeg_losslessly(transformer, encoder, data, DRAW_SIMPLE_ROT_90, &out2, &over2, NULL);
 	df_expect_bool_eq(t, true, s2 == DD_OK && out2.count > 0, "transformer and encoder stay usable after the refusal",
 	                  __FILE__, __LINE__);
 	df_array_free(&out2);
@@ -3296,7 +3330,8 @@ static void should_refuse_an_over_budget_lossless_rotate(dd_test* t)
 	dd_error header_error = {0};
 
 	df_expect_bool_eq(t, true,
-	                  lf_jpeg_transformer_read_header(transformer, df_encoded_image_data(image), &header_error) == DD_OK,
+	                  lf_jpeg_transformer_read_header(transformer, df_encoded_image_data(image), &header_error) ==
+	                      DD_OK,
 	                  "header read", __FILE__, __LINE__);
 	df_expect_u64_eq(t, 0, jpeg_frame(df_encoded_image_data(image)).working_bytes,
 	                 "a baseline single-scan jpeg decodes a block at a time", __FILE__, __LINE__);
@@ -3312,8 +3347,8 @@ static void should_refuse_an_over_budget_lossless_rotate(dd_test* t)
 	df_array out1;
 	df_array_init(&out1, 1);
 	bool over_budget = false;
-	const dd_status s1 = df_turn_jpeg_losslessly(transformer, encoder, df_encoded_image_data(image),
-	                                             DRAW_SIMPLE_ROT_90, &out1, &over_budget, NULL);
+	const dd_status s1 = df_turn_jpeg_losslessly(transformer, encoder, df_encoded_image_data(image), DRAW_SIMPLE_ROT_90,
+	                                             &out1, &over_budget, NULL);
 	df_expect_bool_eq(t, true, s1 != DD_OK || out1.count == 0, "a rotate one byte over its workspace refuses", __FILE__,
 	                  __LINE__);
 	df_expect_bool_eq(t, true, over_budget, "and says the budget is why, which is not an imperfect rotate", __FILE__,
@@ -3323,10 +3358,10 @@ static void should_refuse_an_over_budget_lossless_rotate(dd_test* t)
 	df_render_set_max_decode_bytes(expected * 2);
 	df_array out2;
 	df_array_init(&out2, 1);
-	const dd_status s2 = df_turn_jpeg_losslessly(transformer, encoder, df_encoded_image_data(image),
-	                                             DRAW_SIMPLE_ROT_90, &out2, &over_budget, NULL);
-	df_expect_bool_eq(t, true, s2 == DD_OK && out2.count > 0, "the same rotate is taken when source and workspace both fit",
-	                  __FILE__, __LINE__);
+	const dd_status s2 = df_turn_jpeg_losslessly(transformer, encoder, df_encoded_image_data(image), DRAW_SIMPLE_ROT_90,
+	                                             &out2, &over_budget, NULL);
+	df_expect_bool_eq(t, true, s2 == DD_OK && out2.count > 0,
+	                  "the same rotate is taken when source and workspace both fit", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, over_budget, "and is not reported as over budget", __FILE__, __LINE__);
 	df_array_free(&out2);
 
@@ -3407,8 +3442,8 @@ static void should_charge_a_progressive_jpeg_for_its_coefficients(dd_test* t)
 	(void)df_files_init(&ff);
 
 	uint8_t prog_buf[DF_PATH_CAP];
-	const dd_string prog_path =
-		test_subfile_in(df_cs("excluded1"), df_cs("Progressive.jpg"), dd_slice_of(prog_buf, sizeof prog_buf));
+	const dd_string prog_path = test_subfile_in(df_cs("excluded1"), df_cs("Progressive.jpg"),
+	                                            dd_slice_of(prog_buf, sizeof prog_buf));
 	df_file_load_result progressive = df_files_load(&ff, prog_path, false, DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, df_encoded_image_is_valid(progressive.i), "the progressive fixture loads", __FILE__,
 	                  __LINE__);
@@ -3426,19 +3461,20 @@ static void should_charge_a_progressive_jpeg_for_its_coefficients(dd_test* t)
 	const int64_t restore_budget = df_render_max_decode_bytes();
 	df_render_set_max_decode_bytes(scaled_output_bytes + coefficient_bytes - 1);
 
-	const df_image* p1 =
-		df_files_image_to_surface(&ff, progressive.i, thumbnail, false, NULL, 0, DF_DECODE_INTENT_THUMBNAIL);
+	const df_image* p1 = df_files_image_to_surface(&ff, progressive.i, thumbnail, false, NULL, 0,
+	                                               DF_DECODE_INTENT_THUMBNAIL);
 	df_expect_bool_eq(t, false, p1 != NULL, "a progressive thumbnail one byte short of its coefficients is refused",
 	                  __FILE__, __LINE__);
 	df_image_release(p1);
 
-	const df_image* b1 = df_files_image_to_surface(&ff, baseline, thumbnail, false, NULL, 0, DF_DECODE_INTENT_THUMBNAIL);
+	const df_image* b1 = df_files_image_to_surface(&ff, baseline, thumbnail, false, NULL, 0,
+	                                               DF_DECODE_INTENT_THUMBNAIL);
 	df_expect_bool_eq(t, true, b1 != NULL, "a baseline thumbnail of the same picture is not", __FILE__, __LINE__);
 	df_image_release(b1);
 
 	df_render_set_max_decode_bytes(scaled_output_bytes + coefficient_bytes);
-	const df_image* p2 =
-		df_files_image_to_surface(&ff, progressive.i, thumbnail, false, NULL, 0, DF_DECODE_INTENT_THUMBNAIL);
+	const df_image* p2 = df_files_image_to_surface(&ff, progressive.i, thumbnail, false, NULL, 0,
+	                                               DF_DECODE_INTENT_THUMBNAIL);
 	df_expect_bool_eq(t, true, p2 != NULL, "and the progressive one is taken once its coefficients fit", __FILE__,
 	                  __LINE__);
 	df_image_release(p2);
@@ -3527,10 +3563,9 @@ static void should_rotate_lossless_exif_dimensions(dd_test* t)
 	}
 	(void)draw_surface_clear(surface->pixels, 0);
 
-	const uint8_t exif[] = {'E', 'x', 'i', 'f', 0, 0, 'I', 'I', 42, 0, 8, 0, 0, 0,
-	                        1,   0,   0x69, 0x87, 4, 0, 1, 0,   0,  0, 26, 0, 0, 0, 0, 0, 0, 0,
-	                        2,   0,   2,   0xa0, 4, 0, 1, 0,   0,  0, 32, 0, 0, 0,
-	                        3,   0xa0, 4,  0,    1, 0, 0, 0,   16, 0, 0,  0, 0, 0, 0, 0};
+	const uint8_t exif[] = {'E', 'x', 'i', 'f', 0, 0,    'I', 'I', 42, 0, 8, 0, 0,  0, 1,    0, 0x69, 0x87, 4, 0, 1,
+	                        0,   0,   0,   26,  0, 0,    0,   0,   0,  0, 0, 2, 0,  2, 0xa0, 4, 0,    1,    0, 0, 0,
+	                        32,  0,   0,   0,   3, 0xa0, 4,   0,   1,  0, 0, 0, 16, 0, 0,    0, 0,    0,    0, 0};
 
 	lf_embedded_metadata views = {0};
 	views.exif = dd_view_u8_make(exif, sizeof exif);
@@ -3669,16 +3704,17 @@ static void should_decode_scaled_422_jpeg_as_nv12(dd_test* t)
 	df_expect_bool_eq(t, true, df_encoded_image_is_valid(encoded), "encoded jpeg", __FILE__, __LINE__);
 
 	uint8_t enc_path_buf[DF_PATH_CAP];
-	const dd_string encoded_path = df_test_temps_next_path(df_cs(".jpg"), dd_slice_of(enc_path_buf, sizeof enc_path_buf));
+	const dd_string encoded_path = df_test_temps_next_path(df_cs(".jpg"),
+	                                                       dd_slice_of(enc_path_buf, sizeof enc_path_buf));
 	(void)df_test_write_file(encoded_path, df_encoded_image_data(encoded));
 	df_file_scan_result scan_422 = df_ff_scan_file(&ff, encoded_path, df_string_empty());
 	df_expect_text_ieq(t, df_cs("yuv422"), scan_422.pixel_format, "re-encoded as 4:2:2", __FILE__, __LINE__);
 	df_file_scan_result_free(&scan_422);
 
 	bool is_yuv = false;
-	const df_image* decoded =
-		df_files_test_decode_jpeg(&ff, df_encoded_image_data(encoded), (ld_size){extent / 8, extent / 8}, true,
-		                          DF_DECODE_INTENT_THUMBNAIL, &is_yuv);
+	const df_image* decoded = df_files_test_decode_jpeg(&ff, df_encoded_image_data(encoded),
+	                                                    (ld_size){extent / 8, extent / 8}, true,
+	                                                    DF_DECODE_INTENT_THUMBNAIL, &is_yuv);
 	df_expect_bool_eq(t, true, decoded != NULL, "decoded at 1:8", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, is_yuv, "scaled 4:2:2 renders as nv12", __FILE__, __LINE__);
 	if (decoded != NULL)
@@ -3719,8 +3755,8 @@ static void should_decode_bands(dd_test* t, const char* name, const int32_t expe
 	df_file_load_result loaded = df_files_load(&ff, path, false, DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, df_encoded_image_is_valid(loaded.i), "loaded band fixture", __FILE__, __LINE__);
 
-	const df_image* surface =
-		df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* surface = df_file_load_result_to_surface(&loaded, (ld_size){0, 0}, false, NULL, 0,
+	                                                         DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, surface != NULL, "decoded band fixture", __FILE__, __LINE__);
 	if (surface != NULL)
 	{
@@ -4014,8 +4050,8 @@ static void should_decode_associated_alpha_heif(dd_test* t)
 		df_expect_bool_eq(t, true, heif_image_handle_is_premultiplied_alpha(check_handle) != 0,
 		                  "fixture declares associated alpha", __FILE__, __LINE__);
 		struct heif_image* decoded_image = NULL;
-		const struct heif_error decoded =
-			heif_decode_image(check_handle, &decoded_image, heif_colorspace_RGB, heif_chroma_interleaved_RGBA, NULL);
+		const struct heif_error decoded = heif_decode_image(check_handle, &decoded_image, heif_colorspace_RGB,
+		                                                    heif_chroma_interleaved_RGBA, NULL);
 		df_expect_i32_eq(t, heif_error_Ok, decoded.code, "HEIF decoded", __FILE__, __LINE__);
 		heif_image_release(decoded_image);
 		heif_image_handle_release(check_handle);
@@ -4093,8 +4129,8 @@ static void should_read_png_orientation_after_idat(dd_test* t)
 	df_expect_bool_eq(t, true, loaded != NULL, "png loaded", __FILE__, __LINE__);
 	if (loaded != NULL)
 	{
-		df_expect_orientation_eq(t, DD_ORIENTATION_RIGHT_TOP, loaded->orientation, "trailing eXIf orientation", __FILE__,
-		                         __LINE__);
+		df_expect_orientation_eq(t, DD_ORIENTATION_RIGHT_TOP, loaded->orientation, "trailing eXIf orientation",
+		                         __FILE__, __LINE__);
 		df_image_release(loaded);
 	}
 }
@@ -4130,12 +4166,12 @@ static void decode_thin_case(dd_test* t, df_files* ff, int32_t cx, int32_t cy, l
 		return;
 	}
 
-	const df_image* packed =
-		df_files_image_to_surface(ff, encoded, target_extent, false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* packed = df_files_image_to_surface(ff, encoded, target_extent, false, NULL, 0,
+	                                                   DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, packed != NULL, name, __FILE__, __LINE__);
 
-	const df_image* planar_preferred =
-		df_files_image_to_surface(ff, encoded, target_extent, true, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* planar_preferred = df_files_image_to_surface(ff, encoded, target_extent, true, NULL, 0,
+	                                                             DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, planar_preferred != NULL, name, __FILE__, __LINE__);
 
 	if (packed != NULL && planar_preferred != NULL)
@@ -4552,8 +4588,8 @@ static void should_tag_webp_surface_alpha(dd_test* t)
 		df_expect_bool_eq(t, true, decoded != NULL, "alpha webp decoded", __FILE__, __LINE__);
 		if (decoded != NULL)
 		{
-			df_expect_bool_eq(t, true, decoded->pixels.format == DD_PIXEL_BGRA8, "alpha webp surface is bgra8", __FILE__,
-			                  __LINE__);
+			df_expect_bool_eq(t, true, decoded->pixels.format == DD_PIXEL_BGRA8, "alpha webp surface is bgra8",
+			                  __FILE__, __LINE__);
 			df_image_release(decoded);
 		}
 		df_encoded_image_release(encoded);
@@ -4597,8 +4633,8 @@ static void should_decode_webp_at_the_requested_size(dd_test* t)
 		df_expect_near(t, full_aspect, scaled_aspect, 0.02, "the reduced decode keeps the aspect ratio", __FILE__,
 		               __LINE__);
 
-		const df_image* larger =
-			df_load_webp(df_array_bytes(&data), false, (ld_size){native.width * 2, native.height * 2}, false);
+		const df_image* larger = df_load_webp(df_array_bytes(&data), false,
+		                                      (ld_size){native.width * 2, native.height * 2}, false);
 		if (larger != NULL)
 		{
 			df_expect_i32_eq(t, native.width, larger->pixels.width, "a larger target does not enlarge", __FILE__,
@@ -4664,8 +4700,7 @@ static void should_decode_opaque_lossy_webp_as_nv12(dd_test* t)
 	df_image* converted = NULL;
 	df_av_scaler* scaler = df_av_scaler_create();
 	df_expect_bool_eq(t, true,
-	                  df_av_scaler_convert_yuv_surface(scaler, nv12, NULL, DD_YUV_BT601, DD_CHROMA_CENTRE,
-	                                                   &converted),
+	                  df_av_scaler_convert_yuv_surface(scaler, nv12, NULL, DD_YUV_BT601, DD_CHROMA_CENTRE, &converted),
 	                  "webp NV12 converts for comparison", __FILE__, __LINE__);
 	df_av_scaler_destroy(scaler);
 
@@ -4686,9 +4721,8 @@ static void should_decode_opaque_lossy_webp_as_nv12(dd_test* t)
 	{
 		df_files planar_ff;
 		(void)df_files_init(&planar_ff);
-		const df_image* round_trip =
-			df_files_image_to_surface(&planar_ff, planar_encoded, (ld_size){0, 0}, false, NULL, 0,
-			                          DF_DECODE_INTENT_DISPLAY);
+		const df_image* round_trip = df_files_image_to_surface(&planar_ff, planar_encoded, (ld_size){0, 0}, false, NULL,
+		                                                       0, DF_DECODE_INTENT_DISPLAY);
 		df_expect_bool_eq(t, true, round_trip != NULL, "the planar webp decodes again", __FILE__, __LINE__);
 		if (round_trip != NULL)
 		{
@@ -4708,17 +4742,17 @@ static void should_decode_opaque_lossy_webp_as_nv12(dd_test* t)
 	df_files ff;
 	(void)df_files_init(&ff);
 	const ld_size dimensions = {rgb->pixels.width, rgb->pixels.height};
-	df_encoded_image* image =
-		df_encoded_image_make(df_array_bytes(&data), dimensions, DF_IMAGE_FORMAT_WEBP, DD_ORIENTATION_TOP_LEFT);
-	const df_image* dispatched =
-		df_files_image_to_surface(&ff, image, (ld_size){0, 0}, true, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	df_encoded_image* image = df_encoded_image_make(df_array_bytes(&data), dimensions, DF_IMAGE_FORMAT_WEBP,
+	                                                DD_ORIENTATION_TOP_LEFT);
+	const df_image* dispatched = df_files_image_to_surface(&ff, image, (ld_size){0, 0}, true, NULL, 0,
+	                                                       DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, dispatched != NULL && dispatched->pixels.format == DD_PIXEL_NV12,
 	                  "webp image dispatch preserves NV12", __FILE__, __LINE__);
 	df_image_release(dispatched);
 
 	const ld_size target_extent = {32, 32};
-	const df_image* scaled =
-		df_files_image_to_surface(&ff, image, target_extent, true, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* scaled = df_files_image_to_surface(&ff, image, target_extent, true, NULL, 0,
+	                                                   DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, scaled != NULL && scaled->pixels.format == DD_PIXEL_BGRX8,
 	                  "webp NV12 downscale produces target RGB", __FILE__, __LINE__);
 	if (scaled != NULL)
@@ -4750,13 +4784,13 @@ static void should_thumbnail_a_jpeg_without_leaving_yuv(dd_test* t)
 	df_expect_bool_eq(t, false, data.count == 0, "loaded jpeg bytes", __FILE__, __LINE__);
 
 	const ld_size ceiling = {256, 256};
-	const df_image* surface =
-		df_files_bytes_to_surface(&ff, df_array_bytes(&data), ceiling, true, DF_DECODE_INTENT_THUMBNAIL);
+	const df_image* surface = df_files_bytes_to_surface(&ff, df_array_bytes(&data), ceiling, true,
+	                                                    DF_DECODE_INTENT_THUMBNAIL);
 	df_expect_bool_eq(t, true, surface != NULL, "thumbnail decode produced a surface", __FILE__, __LINE__);
 	if (surface != NULL)
 	{
-		df_expect_bool_eq(t, true, surface->pixels.format == DD_PIXEL_NV12,
-		                  "a 4:2:0 jpeg stays planar to the encoder", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, surface->pixels.format == DD_PIXEL_NV12, "a 4:2:0 jpeg stays planar to the encoder",
+		                  __FILE__, __LINE__);
 		df_expect_bool_eq(t, false, surface->limited_range, "jpeg planes are full range", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, surface->pixels.width <= ceiling.width && surface->pixels.height <= ceiling.height,
 		                  "the planar reduction honours the ceiling", __FILE__, __LINE__);
@@ -4767,10 +4801,10 @@ static void should_thumbnail_a_jpeg_without_leaving_yuv(dd_test* t)
 		df_expect_bool_eq(t, true, df_encoded_image_is_valid(thumb) && thumb->format == DF_IMAGE_FORMAT_WEBP,
 		                  "the planar surface encodes as webp", __FILE__, __LINE__);
 
-		const df_image* packed =
-			df_files_bytes_to_surface(&ff, df_array_bytes(&data), ceiling, false, DF_DECODE_INTENT_THUMBNAIL);
-		const df_image* decoded =
-			df_files_image_to_surface(&ff, thumb, (ld_size){0, 0}, false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+		const df_image* packed = df_files_bytes_to_surface(&ff, df_array_bytes(&data), ceiling, false,
+		                                                   DF_DECODE_INTENT_THUMBNAIL);
+		const df_image* decoded = df_files_image_to_surface(&ff, thumb, (ld_size){0, 0}, false, NULL, 0,
+		                                                    DF_DECODE_INTENT_DISPLAY);
 		df_expect_bool_eq(t, true, packed != NULL && decoded != NULL, "both comparison surfaces decoded", __FILE__,
 		                  __LINE__);
 
@@ -4827,8 +4861,8 @@ static void should_let_the_caller_choose_the_decoded_pixel_format(dd_test* t)
 	df_expect_bool_eq(t, true, df_encoded_image_is_valid(jpeg.i), "loaded jpeg", __FILE__, __LINE__);
 
 	const df_image* webp_yuv = df_load_webp(df_array_bytes(&webp), true, (ld_size){0, 0}, false);
-	const df_image* jpeg_yuv =
-		df_file_load_result_to_surface(&jpeg, (ld_size){0, 0}, true, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* jpeg_yuv = df_file_load_result_to_surface(&jpeg, (ld_size){0, 0}, true, NULL, 0,
+	                                                          DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, webp_yuv != NULL && webp_yuv->pixels.format == DD_PIXEL_NV12,
 	                  "webp nv12 when the caller allows it", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, jpeg_yuv != NULL && jpeg_yuv->pixels.format == DD_PIXEL_NV12,
@@ -4837,8 +4871,8 @@ static void should_let_the_caller_choose_the_decoded_pixel_format(dd_test* t)
 	df_image_release(webp_yuv);
 
 	const df_image* webp_packed = df_load_webp(df_array_bytes(&webp), false, (ld_size){0, 0}, false);
-	const df_image* jpeg_packed =
-		df_file_load_result_to_surface(&jpeg, (ld_size){0, 0}, false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* jpeg_packed = df_file_load_result_to_surface(&jpeg, (ld_size){0, 0}, false, NULL, 0,
+	                                                             DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, webp_packed != NULL && webp_packed->pixels.format == DD_PIXEL_BGRX8,
 	                  "webp rgb when the caller refuses planar", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, jpeg_packed != NULL && jpeg_packed->pixels.format == DD_PIXEL_BGRX8,
@@ -4849,8 +4883,8 @@ static void should_let_the_caller_choose_the_decoded_pixel_format(dd_test* t)
 	df_setting()->use_yuv = false;
 	df_set_yuv_textures_allowed(false);
 	const df_image* webp_latched = df_load_webp(df_array_bytes(&webp), true, (ld_size){0, 0}, false);
-	const df_image* jpeg_latched =
-		df_file_load_result_to_surface(&jpeg, (ld_size){0, 0}, true, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* jpeg_latched = df_file_load_result_to_surface(&jpeg, (ld_size){0, 0}, true, NULL, 0,
+	                                                              DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, webp_latched != NULL && webp_latched->pixels.format == DD_PIXEL_NV12,
 	                  "webp still honours the caller with the fault latch set", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, jpeg_latched != NULL && jpeg_latched->pixels.format == DD_PIXEL_NV12,
@@ -4878,9 +4912,8 @@ static void should_decode_odd_sized_webp_as_nv12(dd_test* t)
 	{
 		for (int32_t x = 0; x < odd_extent.width; ++x)
 		{
-			const uint32_t c =
-				UINT32_C(0xFF000000) | ((uint32_t)(x & 0xff) << 16) | ((uint32_t)(y & 0xff) << 8) |
-				(uint32_t)((x + y) & 0xff);
+			const uint32_t c = UINT32_C(0xFF000000) | ((uint32_t)(x & 0xff) << 16) | ((uint32_t)(y & 0xff) << 8) |
+			                   (uint32_t)((x + y) & 0xff);
 			(void)draw_surface_set_pixel(surface->pixels, x, y, c);
 		}
 	}
@@ -4914,9 +4947,8 @@ static void should_keep_thumbnail_alpha_only_when_needed(dd_test* t)
 	const dd_string path = test_file_in(df_cs("Test.jpg"), dd_slice_of(path_buf, sizeof path_buf));
 	df_file_load_result loaded = df_files_load(&ff, path, false, DF_DECODE_INTENT_DISPLAY);
 	const ld_size max_dim = df_setting()->thumbnail_max_dimension;
-	const df_image* photo =
-		df_file_load_result_to_surface(&loaded, max_dim, false, NULL, 0,
-		                               DF_DECODE_INTENT_THUMBNAIL);
+	const df_image* photo = df_file_load_result_to_surface(&loaded, max_dim, false, NULL, 0,
+	                                                       DF_DECODE_INTENT_THUMBNAIL);
 	df_file_load_result_free(&loaded);
 	df_expect_bool_eq(t, true, photo != NULL, "loaded photo surface", __FILE__, __LINE__);
 	if (photo == NULL)
@@ -4950,19 +4982,20 @@ static void should_keep_thumbnail_alpha_only_when_needed(dd_test* t)
 	                  df_encoded_image_is_valid(translucent_thumb) && translucent_thumb->format == DF_IMAGE_FORMAT_WEBP,
 	                  "translucent thumbnail is stored as webp", __FILE__, __LINE__);
 
-	const df_image* opaque_surface =
-		df_files_image_to_surface(&ff, opaque_thumb, (ld_size){0, 0}, true, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* opaque_surface = df_files_image_to_surface(&ff, opaque_thumb, (ld_size){0, 0}, true, NULL, 0,
+	                                                           DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, opaque_surface != NULL && opaque_surface->pixels.format == DD_PIXEL_NV12,
 	                  "opaque thumbnail drops its alpha plane and decodes as nv12", __FILE__, __LINE__);
 	df_image_release(opaque_surface);
 
-	const df_image* translucent_surface =
-		df_files_image_to_surface(&ff, translucent_thumb, (ld_size){0, 0}, true, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* translucent_surface = df_files_image_to_surface(&ff, translucent_thumb, (ld_size){0, 0}, true, NULL,
+	                                                                0, DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, translucent_surface != NULL && translucent_surface->pixels.format == DD_PIXEL_BGRA8,
 	                  "translucent thumbnail keeps its alpha plane", __FILE__, __LINE__);
 	if (translucent_surface != NULL)
 	{
-		df_expect_bool_eq(t, true, (surface_pixel(translucent_surface, extent.width / 4, extent.height / 2) >> 24) < 128u,
+		df_expect_bool_eq(t, true,
+		                  (surface_pixel(translucent_surface, extent.width / 4, extent.height / 2) >> 24) < 128u,
 		                  "transparent half survives the thumbnail round trip", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true,
 		                  (surface_pixel(translucent_surface, extent.width * 3 / 4, extent.height / 2) >> 24) > 200u,
@@ -5104,9 +5137,11 @@ static void should_convert_raw_to_jpeg(dd_test* t)
 	df_file_scan_result_to_props(&sr_expected, &expected);
 	df_file_scan_result_to_props(&sr_actual, &actual);
 
-	df_expect_text_ieq(t, expected.tags, actual.tags, "tags", __FILE__, __LINE__);
-	df_expect_text_ieq(t, expected.title, actual.title, "title", __FILE__, __LINE__);
-	df_expect_text_ieq(t, expected.description, actual.description, "description", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_interned_text(expected.tags), df_interned_text(actual.tags), "tags", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_interned_text(expected.title), df_interned_text(actual.title), "title", __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, df_interned_text(expected.description), df_interned_text(actual.description), "description",
+	                   __FILE__, __LINE__);
 	df_expect_u32_eq(t, expected.width, actual.width, "width", __FILE__, __LINE__);
 	df_expect_u32_eq(t, expected.height, actual.height, "height", __FILE__, __LINE__);
 
@@ -5134,10 +5169,10 @@ static void should_decode_a_read_only_format(dd_test* t, const char* name)
 		if (!txt_str_ends(df_cs(name), df_cs(".pgm")))
 		{
 			const uint8_t* first = surface_line(surface, 0);
-			const uint8_t* last =
-				surface_line(surface, surface->pixels.height - 1) + (size_t)(surface->pixels.width - 1) * 4u;
-			df_expect_bool_eq(t, true, first[2] > 200u && first[1] < 60u && first[0] < 60u, "top left is the red corner",
-			                  __FILE__, __LINE__);
+			const uint8_t* last = surface_line(surface, surface->pixels.height - 1) +
+			                      (size_t)(surface->pixels.width - 1) * 4u;
+			df_expect_bool_eq(t, true, first[2] > 200u && first[1] < 60u && first[0] < 60u,
+			                  "top left is the red corner", __FILE__, __LINE__);
 			df_expect_bool_eq(t, true, last[0] > 100u && last[0] < 160u, "carries the blue channel", __FILE__,
 			                  __LINE__);
 		}
@@ -5335,8 +5370,8 @@ static void should_convert_a_turned_heif_upright(dd_test* t)
 	}
 
 	uint8_t load_buf[DF_PATH_CAP];
-	const dd_string load_path =
-		test_subfile_in(df_cs("excluded1"), df_cs("melnik-rotated.heic"), dd_slice_of(load_buf, sizeof load_buf));
+	const dd_string load_path = test_subfile_in(df_cs("excluded1"), df_cs("melnik-rotated.heic"),
+	                                            dd_slice_of(load_buf, sizeof load_buf));
 
 	df_files ff;
 	(void)df_files_init(&ff);
@@ -5356,7 +5391,8 @@ static void should_convert_a_turned_heif_upright(dd_test* t)
 				continue;
 			}
 			uint8_t save_buf[DF_PATH_CAP];
-			const dd_string save_path = df_test_temps_next_path(df_cs(exts[ei]), dd_slice_of(save_buf, sizeof save_buf));
+			const dd_string save_path = df_test_temps_next_path(df_cs(exts[ei]),
+			                                                    dd_slice_of(save_buf, sizeof save_buf));
 			df_image_edits edits;
 			df_image_edits_init(&edits);
 			if (sides[si] > 0)
@@ -5406,8 +5442,8 @@ static void should_turn_a_heif_and_a_jxl_where_they_keep_a_turn(dd_test* t)
 		uint8_t fix_buf[DF_PATH_CAP];
 		uint8_t path_buf[DF_PATH_CAP];
 		const dd_string fixture = test_file_in(df_cs(names[i]), dd_slice_of(fix_buf, sizeof fix_buf));
-		const dd_string path =
-			df_test_temps_next_path(sys_path_extension(fixture), dd_slice_of(path_buf, sizeof path_buf));
+		const dd_string path = df_test_temps_next_path(sys_path_extension(fixture),
+		                                               dd_slice_of(path_buf, sizeof path_buf));
 		copy_test_file(fixture, path);
 
 		df_files ff;
@@ -5421,8 +5457,8 @@ static void should_turn_a_heif_and_a_jxl_where_they_keep_a_turn(dd_test* t)
 		df_file_update_result_free(&storage->clockwise);
 
 		const uint64_t size_after = file_size_of(path);
-		df_expect_bool_eq(t, true, size_after >= size_before && size_after - size_before < 4096u,
-		                  "not encoded again", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, size_after >= size_before && size_after - size_before < 4096u, "not encoded again",
+		                  __FILE__, __LINE__);
 
 		const int32_t exp_w = before->pixels.height;
 		const int32_t exp_h = before->pixels.width;
@@ -5555,11 +5591,11 @@ static void should_honor_jxl_save_settings(dd_test* t)
 	df_expect_bool_eq(t, true, low_size > 0 && high_size > low_size, "a higher quality keeps more", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, lossless_size > high_size, "lossless keeps the most", __FILE__, __LINE__);
 
-	const df_image* expected =
-		df_file_load_result_to_surface(&source, (ld_size){0, 0}, false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* expected = df_file_load_result_to_surface(&source, (ld_size){0, 0}, false, NULL, 0,
+	                                                          DF_DECODE_INTENT_DISPLAY);
 	df_file_load_result ll_loaded = df_files_load(&ff, lossless_path, false, DF_DECODE_INTENT_DISPLAY);
-	const df_image* lossless =
-		df_file_load_result_to_surface(&ll_loaded, (ld_size){0, 0}, false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* lossless = df_file_load_result_to_surface(&ll_loaded, (ld_size){0, 0}, false, NULL, 0,
+	                                                          DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, expected != NULL && lossless != NULL, "both decoded", __FILE__, __LINE__);
 	if (expected != NULL && lossless != NULL)
 	{
@@ -5593,8 +5629,8 @@ static bool read_jxl_compression_of(dd_test* t, dd_string path, lf_jxl_compressi
 {
 	df_array bytes;
 	df_array_init(&bytes, 1);
-	const bool ok =
-		df_test_read_file(path, &bytes) == DD_OK && lf_read_jxl_compression(df_array_bytes(&bytes), t->alloc, out);
+	const bool ok = df_test_read_file(path, &bytes) == DD_OK &&
+	                lf_read_jxl_compression(df_array_bytes(&bytes), t->alloc, out);
 	df_array_free(&bytes);
 	return ok;
 }
@@ -5728,8 +5764,8 @@ static void should_save_a_turned_photo_as_a_turned_avif(dd_test* t)
 		df_file_scan_result_free(&saved);
 
 		const df_image* picture = df_ff_shown_picture(&ff, save_path);
-		df_expect_bool_eq(t, shown->pixels.width > shown->pixels.height,
-		                  picture->pixels.width > picture->pixels.height, "shows as the photo does", __FILE__, __LINE__);
+		df_expect_bool_eq(t, shown->pixels.width > shown->pixels.height, picture->pixels.width > picture->pixels.height,
+		                  "shows as the photo does", __FILE__, __LINE__);
 		if (sides[i] == 0)
 		{
 			const double mean = df_mean_channel_difference(shown, picture);
@@ -5813,11 +5849,11 @@ static void should_honor_avif_save_settings(dd_test* t)
 	df_expect_bool_eq(t, true, low_size > 0 && high_size > low_size, "a higher quality keeps more", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, lossless_size > high_size, "lossless keeps the most", __FILE__, __LINE__);
 
-	const df_image* expected =
-		df_file_load_result_to_surface(&source, (ld_size){0, 0}, false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* expected = df_file_load_result_to_surface(&source, (ld_size){0, 0}, false, NULL, 0,
+	                                                          DF_DECODE_INTENT_DISPLAY);
 	df_file_load_result ll_loaded = df_files_load(&ff, lossless_path, false, DF_DECODE_INTENT_DISPLAY);
-	const df_image* lossless =
-		df_file_load_result_to_surface(&ll_loaded, (ld_size){0, 0}, false, NULL, 0, DF_DECODE_INTENT_DISPLAY);
+	const df_image* lossless = df_file_load_result_to_surface(&ll_loaded, (ld_size){0, 0}, false, NULL, 0,
+	                                                          DF_DECODE_INTENT_DISPLAY);
 	df_expect_bool_eq(t, true, expected != NULL && lossless != NULL, "both decoded", __FILE__, __LINE__);
 	if (expected != NULL && lossless != NULL)
 	{
@@ -6121,7 +6157,7 @@ static void should_keep_file_handles_detached_until_last_operation(dd_test* t)
 /* ---- Decoder robustness -------------------------------------------------------------------------------------- */
 
 static df_file_scan_result scan_recorded_jpeg(df_files* ff, dd_view_u8 prefix, uint64_t reported_size,
-                                                bool load_thumbnail, recording_file_ctx* recorded)
+                                              bool load_thumbnail, recording_file_ctx* recorded)
 {
 	uint8_t path_buf[DF_PATH_CAP];
 	const dd_string path = df_test_temps_next_path(df_cs(".jpg"), dd_slice_of(path_buf, sizeof path_buf));
@@ -6147,8 +6183,8 @@ static void should_apply_encoded_ceiling_to_bitmap_thumbnail_scans(dd_test* t)
 	(void)df_files_init(&ff);
 
 	recording_file_ctx below = {0};
-	df_file_scan_result below_scan =
-		scan_recorded_jpeg(&ff, df_array_bytes(&source), (uint64_t)source.count, true, &below);
+	df_file_scan_result below_scan = scan_recorded_jpeg(&ff, df_array_bytes(&source), (uint64_t)source.count, true,
+	                                                    &below);
 	df_expect_bool_eq(t, true, below_scan.success, "below-ceiling thumbnail scan reads metadata", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_encoded_image_is_valid(below_scan.thumbnail_image),
 	                  "below-ceiling thumbnail is available", __FILE__, __LINE__);
@@ -6157,16 +6193,16 @@ static void should_apply_encoded_ceiling_to_bitmap_thumbnail_scans(dd_test* t)
 	df_file_scan_result_free(&below_scan);
 
 	recording_file_ctx at_ceiling = {0};
-	df_file_scan_result at_scan =
-		scan_recorded_jpeg(&ff, df_array_bytes(&source), TEST_MAX_BLOB_SIZE, true, &at_ceiling);
+	df_file_scan_result at_scan = scan_recorded_jpeg(&ff, df_array_bytes(&source), TEST_MAX_BLOB_SIZE, true,
+	                                                 &at_ceiling);
 	df_expect_bool_eq(t, true, at_scan.success, "at-ceiling thumbnail scan reads metadata", __FILE__, __LINE__);
-	df_expect_u64_eq(t, TEST_MAX_BLOB_SIZE, at_ceiling.max_read, "at-ceiling thumbnail read is still admitted", __FILE__,
-	                 __LINE__);
+	df_expect_u64_eq(t, TEST_MAX_BLOB_SIZE, at_ceiling.max_read, "at-ceiling thumbnail read is still admitted",
+	                 __FILE__, __LINE__);
 	df_file_scan_result_free(&at_scan);
 
 	recording_file_ctx above_thumbnail = {0};
-	df_file_scan_result above_scan =
-		scan_recorded_jpeg(&ff, df_array_bytes(&source), TEST_MAX_BLOB_SIZE + 1u, true, &above_thumbnail);
+	df_file_scan_result above_scan = scan_recorded_jpeg(&ff, df_array_bytes(&source), TEST_MAX_BLOB_SIZE + 1u, true,
+	                                                    &above_thumbnail);
 	df_expect_bool_eq(t, true, above_scan.success, "above-ceiling thumbnail scan keeps header metadata", __FILE__,
 	                  __LINE__);
 	df_expect_bool_eq(t, false, df_encoded_image_is_valid(above_scan.thumbnail_image),
@@ -6176,8 +6212,8 @@ static void should_apply_encoded_ceiling_to_bitmap_thumbnail_scans(dd_test* t)
 	df_file_scan_result_free(&above_scan);
 
 	recording_file_ctx above_metadata = {0};
-	df_file_scan_result metadata_scan =
-		scan_recorded_jpeg(&ff, df_array_bytes(&source), TEST_MAX_BLOB_SIZE + 1u, false, &above_metadata);
+	df_file_scan_result metadata_scan = scan_recorded_jpeg(&ff, df_array_bytes(&source), TEST_MAX_BLOB_SIZE + 1u, false,
+	                                                       &above_metadata);
 	df_expect_bool_eq(t, true, metadata_scan.success, "above-ceiling metadata-only scan still succeeds", __FILE__,
 	                  __LINE__);
 	df_expect_bool_eq(t, false, df_encoded_image_is_valid(metadata_scan.thumbnail_image),
@@ -6270,7 +6306,7 @@ static void should_not_crash(dd_test* t, const char* name)
 
 		df_item_metadata md = {0};
 		dd_view_file stream_vf = {df_array_bytes(&blob)};
-	const dd_file_reader stream = dd_view_file_reader(&stream_vf);
+		const dd_file_reader stream = dd_view_file_reader(&stream_vf);
 		df_file_scan_result info = df_scan_photo(&stream, LF_SCAN_INTENT_INDEX, false, NULL);
 
 		const lf_exif_metadata* exif = exif_of(df_file_scan_result_exif_bytes(&info));
@@ -6525,7 +6561,7 @@ static void scan_parity_compare_bytes(dd_test* t, dd_view_u8 data, bool thumbnai
 				continue;
 			}
 			dd_view_file resident_vf = {data};
-	const dd_file_reader resident = dd_view_file_reader(&resident_vf);
+			const dd_file_reader resident = dd_view_file_reader(&resident_vf);
 			streamed_memory_ctx sctx = {data, 0, 0};
 			const dd_file_reader streamed = {streamed_memory_size, streamed_memory_read_at, &sctx};
 			scan_parity_compare(t, &resident, &streamed, intents[ii], thumbnail, comparisons, differences);
@@ -6566,7 +6602,7 @@ static void should_scan_stills_alike_from_memory_and_streams(dd_test* t)
 		for (size_t ii = 0; ii < 2; ++ii)
 		{
 			dd_view_file resident_vf = {df_array_bytes(&bytes)};
-	const dd_file_reader resident = dd_view_file_reader(&resident_vf);
+			const dd_file_reader resident = dd_view_file_reader(&resident_vf);
 			sys_file disk = {0};
 			if (sys_file_open(path, rmode, &disk, NULL) == DD_OK)
 			{
@@ -6576,11 +6612,39 @@ static void should_scan_stills_alike_from_memory_and_streams(dd_test* t)
 			}
 		}
 
-		const size_t cuts[33] = {
-			16,    20,     24,     32,     48,     64,     100,    128,    200,
-			256,   300,    512,    700,    1000,   1024,   1500,   2048,   3000,
-			4096,  6000,   8192,   12000,  16384,  32768,  65536,  100000, 131072,
-			262144, bytes.count / 2u, bytes.count - 13u, bytes.count - 12u, bytes.count - 4u, bytes.count - 1u};
+		const size_t cuts[33] = {16,
+		                         20,
+		                         24,
+		                         32,
+		                         48,
+		                         64,
+		                         100,
+		                         128,
+		                         200,
+		                         256,
+		                         300,
+		                         512,
+		                         700,
+		                         1000,
+		                         1024,
+		                         1500,
+		                         2048,
+		                         3000,
+		                         4096,
+		                         6000,
+		                         8192,
+		                         12000,
+		                         16384,
+		                         32768,
+		                         65536,
+		                         100000,
+		                         131072,
+		                         262144,
+		                         bytes.count / 2u,
+		                         bytes.count - 13u,
+		                         bytes.count - 12u,
+		                         bytes.count - 4u,
+		                         bytes.count - 1u};
 		for (size_t ci = 0; ci < 33; ++ci)
 		{
 			if (cuts[ci] >= 16u && cuts[ci] < bytes.count)
@@ -6670,7 +6734,7 @@ static const dd_test_case df_test_files_cases[] = {
 	{"Should convert psd lab samples to lab coordinates", should_convert_psd_lab_samples_to_lab_coordinates},
 	{"Should bound psd resource allocations", should_bound_psd_resource_allocations},
 	{"Should read small psd metadata after large unused resource",
-	 should_read_small_psd_metadata_after_large_unused_resource},
+     should_read_small_psd_metadata_after_large_unused_resource},
 	{"Should load valid psd indexed palette", should_load_valid_psd_indexed_palette},
 	{"Should keep dimensions from truncated gif", should_keep_dimensions_from_truncated_gif},
 	{"Should reject absurd tiff dimensions", should_reject_absurd_tiff_dimensions},
@@ -6682,16 +6746,17 @@ static const dd_test_case df_test_files_cases[] = {
 	{"Should read one EXIF orientation everywhere", should_read_one_exif_orientation_everywhere},
 	{"Should parse jpeg photoshop iptc resources", should_parse_jpeg_photoshop_iptc_resources},
 	{"Should keep app13 from overriding jpeg app1 and app2 metadata",
-	 should_keep_app13_from_overriding_jpeg_app1_and_app2_metadata},
+     should_keep_app13_from_overriding_jpeg_app1_and_app2_metadata},
 	{"Should preserve non iptc jpeg photoshop resources", should_preserve_non_iptc_jpeg_photoshop_resources},
 	{"Should roundtrip split jpeg photoshop resources", should_roundtrip_split_jpeg_photoshop_resources},
 	{"Should join straddled jpeg photoshop resources", should_join_straddled_jpeg_photoshop_resources},
 	{"Should cap joined jpeg photoshop resources", should_cap_joined_jpeg_photoshop_resources},
-	{"Should prefer primary orientation over the thumbnail ifd", should_prefer_primary_orientation_over_the_thumbnail_ifd},
+	{"Should prefer primary orientation over the thumbnail ifd",
+     should_prefer_primary_orientation_over_the_thumbnail_ifd},
 	{"Should use thumbnail orientation only when primary is absent",
-	 should_use_thumbnail_orientation_only_when_primary_is_absent},
+     should_use_thumbnail_orientation_only_when_primary_is_absent},
 	{"Should prefer primary tiff orientation over the thumbnail ifd",
-	 should_prefer_primary_tiff_orientation_over_the_thumbnail_ifd},
+     should_prefer_primary_tiff_orientation_over_the_thumbnail_ifd},
 	{"Should reuse source jpeg tables", should_reuse_source_jpeg_tables},
 	{"Should convert a JPEG at the quality asked", should_convert_a_jpeg_at_the_quality_asked},
 	{"Should save over a source JPEG libjpeg fails on", should_save_over_a_source_jpeg_libjpeg_fails_on},
@@ -6725,7 +6790,7 @@ static const dd_test_case df_test_files_cases[] = {
 	{"Should refuse truncated webp decode", should_refuse_truncated_webp_decode},
 	{"Should preserve webp chunks on metadata save", should_preserve_webp_chunks_on_metadata_save},
 	{"Should fail webp save when metadata chunk insertion fails",
-	 should_fail_webp_save_when_metadata_chunk_insertion_fails},
+     should_fail_webp_save_when_metadata_chunk_insertion_fails},
 	{"Should convert raw to jpeg", should_convert_raw_to_jpeg},
 	{"Should refuse a file too large to hold", should_refuse_a_file_too_large_to_hold},
 	{"Should apply encoded ceiling to bitmap thumbnail scans", should_apply_encoded_ceiling_to_bitmap_thumbnail_scans},

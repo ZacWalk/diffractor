@@ -64,9 +64,11 @@ typedef struct df_import_batch_report
 	/* The files the source holds, and what became of them. */
 	size_t found;
 	size_t imported;
-	/* Left alone: taken by an earlier import, or with a file of their name at the destination already. */
+	/* Left alone: taken by an earlier import, with a file of their name at the destination already, or neither photo,
+	   video nor audio where Import skips those. */
 	size_t previously_imported;
 	size_t exists;
+	size_t not_media;
 	/* Imported, but without the created date asked for, which the file system refused. */
 	size_t dates_not_set;
 	/* Each folder imported into, and how many files arrived in it. */

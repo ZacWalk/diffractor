@@ -67,7 +67,7 @@ typedef struct df_list_row
 	char col[DF_LIST_MAX_COLS][DF_LINE_CAP];
 	int64_t sort_keys[DF_LIST_MAX_COLS]; /* numeric sort keys when has_sort_key[c] is true */
 	bool has_sort_key[DF_LIST_MAX_COLS];
-	df_icon icons[DF_LIST_MAX_COLS];
+	df_icon icon;                          /* drawn before the first column, where the list has row_icons */
 	uint32_t text_color[DF_LIST_MAX_COLS]; /* 0: theme default */
 	int32_t work_index;                    /* index into the run's work/plan array, or -1 */
 	int32_t result_index;                  /* 0-based review order index */
@@ -111,11 +111,12 @@ typedef struct df_view_list
 
 	df_array rows;  /* df_list_row */
 	df_array order; /* uint32_t indexes into rows */
-	ui_field fields[DF_LIST_MAX_COLS + 2];
+	ui_field fields[DF_LIST_MAX_COLS + 3];
 
 	int32_t sort_col; /* -1: review order */
 	bool sort_descending;
 	bool showing_results;
+	bool row_icons; /* the first column leaves room for a row's icon: the view's, set after df_view_list_init */
 	bool refresh_requested;
 
 	bool processing_active;
@@ -129,6 +130,47 @@ typedef struct df_view_list
 	char status[DF_LINE_CAP];
 	char review_status[DF_LINE_CAP];
 } df_view_list;
+
+/* What a list with no rows says in their place: a member of the view's block, laid over its table by
+   DF_LIST_TABLE_ROWS. */
+typedef struct df_list_message
+{
+	ui_box_state box;
+	ui_label_state label;
+	char text[DF_LINE_CAP];
+} df_list_message;
+
+enum
+{
+	DF_LIST_ID_MESSAGE = 0xFE01,
+	DF_LIST_ID_MESSAGE_TEXT = 0xFE02
+};
+
+/* The rows of a split's leading pane: a review table sharing the split's rail, under the list's message. message is
+   the offset of the block's df_list_message. */
+#define DF_LIST_TABLE_ROWS(table_id, table_state, message)                                                             \
+	{.kind = UI_DOCK, .children = 2, .grow = 1},                                                                       \
+		{.kind = UI_TABLE, .id = (table_id), .dock = UI_FILL, .flags = UI_SCROLL_SPLIT_RAIL, .state = (table_state)},  \
+		{.kind = UI_COLUMN,                                                                                            \
+	     .children = 3,                                                                                                \
+	     .id = DF_LIST_ID_MESSAGE,                                                                                     \
+	     .dock = UI_OVER,                                                                                              \
+	     .pad = 24,                                                                                                    \
+	     .flags = UI_HIDDEN,                                                                                           \
+	     .state = (message) + offsetof(df_list_message, box)},                                                         \
+		{.kind = UI_SPACER, .grow = 1},                                                                                \
+		{.kind = UI_LABEL,                                                                                             \
+	     .id = DF_LIST_ID_MESSAGE_TEXT,                                                                                \
+	     .flags = UI_WRAP,                                                                                             \
+	     .align = UI_ALIGN_CENTRE | UI_JUSTIFY_CENTRE,                                                                 \
+	     .state = (message) + offsetof(df_list_message, label),                                                        \
+	     .buffer = (message) + offsetof(df_list_message, text),                                                        \
+	     .capacity = DF_LINE_CAP},                                                                                     \
+		{.kind = UI_SPACER, .grow = 1}
+
+/* Shows the list's message while it has no rows: status during a run whose total is not known yet, else the list's
+   empty message. Reads status. UI thread. */
+void df_view_list_sync_message(df_view_list* list, dd_string status);
 
 /* Initializes list for view's UI_TABLE control table_id with col_count review columns (1..DF_LIST_MAX_COLS-1).
    UI thread. */

@@ -148,8 +148,8 @@ dd_status df_index_state_duplicate_list(df_index_state* self, uint32_t group, df
 					release_folder_items(&folders);
 					return DD_NO_MEMORY;
 				}
-				entry->path = df_intern(
-					combine_file_path(fitems[fi].path, file->name, dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
+				entry->path = df_intern(combine_file_path(fitems[fi].path, df_interned_text(file->name),
+				                                          dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
 				entry->file = *file;
 			}
 		}
@@ -353,8 +353,8 @@ static void update_predictions_work(struct df_index_state* self, const df_array*
 				cand->folder = folder_item;
 				cand->file = file;
 				cand->folder_path = fitems[fi].path;
-				cand->full_path = df_intern(
-					combine_file_path(fitems[fi].path, file->name, dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
+				cand->full_path = df_intern(combine_file_path(fitems[fi].path, df_interned_text(file->name),
+				                                              dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
 
 				if (file->crc32c != 0u)
 				{
@@ -377,7 +377,7 @@ static void update_predictions_work(struct df_index_state* self, const df_array*
 					if (e != NULL)
 					{
 						e->kind = DUP_EVIDENCE_AV_NAME_SIZE;
-						e->name = file->name;
+						e->name = df_interned_text(file->name);
 						e->first = file->size;
 						e->second = 0u;
 						e->index = file_index;
@@ -392,7 +392,7 @@ static void update_predictions_work(struct df_index_state* self, const df_array*
 					if (e != NULL)
 					{
 						e->kind = DUP_EVIDENCE_NAME_CREATED;
-						e->name = file->name;
+						e->name = df_interned_text(file->name);
 						e->first = (uint64_t)created;
 						e->second = 0u;
 						e->index = file_index;
@@ -408,7 +408,8 @@ static void update_predictions_work(struct df_index_state* self, const df_array*
 				if (folder_item->files[i].exact_duplicate_group != 0u)
 				{
 					char pbuf[DF_PATH_CAP];
-					const dd_string path = df_intern(combine_file_path(fitems[fi].path, folder_item->files[i].name,
+					const dd_string path = df_intern(combine_file_path(fitems[fi].path,
+					                                                   df_interned_text(folder_item->files[i].name),
 					                                                   dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
 					(void)df_index_state_set_exact_duplicate_group(self, path, 0u);
 				}
@@ -744,14 +745,15 @@ static void update_predictions_work(struct df_index_state* self, const df_array*
 			{
 				const size_t member = shaped_arr[si];
 				const df_index_file* mf = file_arr[member].file;
-				if (!mf->has_phash || !df_phash_is_usable(mf->phash.h[0]))
+				const df_phash_rotations hashes = df_index_file_phash(mf);
+				if (!mf->has_phash || !df_phash_is_usable(hashes.h[0]))
 				{
 					continue;
 				}
 				if (anchor == file_count || txt_icmp(file_arr[member].full_path, file_arr[anchor].full_path) < 0)
 				{
 					anchor = member;
-					anchor_hashes = mf->phash;
+					anchor_hashes = hashes;
 				}
 			}
 
@@ -779,11 +781,12 @@ static void update_predictions_work(struct df_index_state* self, const df_array*
 					continue;
 				}
 				const df_index_file* mf = file_arr[member].file;
-				if (!mf->has_phash || !df_phash_is_usable(mf->phash.h[0]))
+				const df_phash_rotations hashes = df_index_file_phash(mf);
+				if (!mf->has_phash || !df_phash_is_usable(hashes.h[0]))
 				{
 					continue;
 				}
-				if (df_phash_rotations_distance(anchor_hash, mf->phash) > DF_MAX_DUPLICATE_PHASH_DISTANCE)
+				if (df_phash_rotations_distance(anchor_hash, hashes) > DF_MAX_DUPLICATE_PHASH_DISTANCE)
 				{
 					continue;
 				}
@@ -792,7 +795,7 @@ static void update_predictions_work(struct df_index_state* self, const df_array*
 				{
 					*mslot = member;
 				}
-				if (df_phash_distance(anchor_hash, mf->phash.h[0]) <= DF_MAX_DUPLICATE_PHASH_DISTANCE)
+				if (df_phash_distance(anchor_hash, hashes.h[0]) <= DF_MAX_DUPLICATE_PHASH_DISTANCE)
 				{
 					++same_orientation_matches;
 				}
@@ -849,7 +852,8 @@ static void update_predictions_work(struct df_index_state* self, const df_array*
 			{
 				continue;
 			}
-			if (df_phash_is_usable(file_arr[i].file->phash.h[0]))
+			const df_phash_rotations hashes = df_index_file_phash(file_arr[i].file);
+			if (df_phash_is_usable(hashes.h[0]))
 			{
 				++usable_held;
 			}
@@ -1255,7 +1259,7 @@ static df_copy_grade dup_match_grade_req(const df_index_file* file, const presen
 	{
 		return DF_COPY_GRADE_IDENTICAL;
 	}
-	const bool name_match = txt_icmp(file->name, path_name_part(other->path)) == 0;
+	const bool name_match = txt_icmp(df_interned_text(file->name), path_name_part(other->path)) == 0;
 	if (name_match && df_file_type_has_trait(file->ft, DF_FILE_TRAIT_AV) && file->size != 0u && other->size != 0u &&
 	    file->size == other->size)
 	{
@@ -1766,7 +1770,7 @@ static void presence_task_fn(dd_view_u8 payload)
 						{
 							char pbuf[DF_PATH_CAP];
 							const dd_string fpath = df_intern(
-								combine_file_path(fitems[fi].path, file->name,
+								combine_file_path(fitems[fi].path, df_interned_text(file->name),
 							                      dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
 							const ld_size file_dims = file->has_metadata ? df_item_metadata_dimensions(&file->metadata)
 							                                             : (ld_size){0, 0};
@@ -1781,7 +1785,7 @@ static void presence_task_fn(dd_view_u8 payload)
 									{
 										sc->request_index = ri;
 										sc->path = fpath;
-										sc->phash = file->has_phash ? file->phash : (df_phash_rotations){{0, 0, 0, 0}};
+										sc->phash = df_index_file_phash(file);
 										sc->file_modified = file->file_modified;
 										sc->size = file->size;
 										sc->duplicates = file->duplicates;
@@ -1791,7 +1795,8 @@ static void presence_task_fn(dd_view_u8 payload)
 							}
 						}
 					}
-					items_possible_hashes_contains(matches, &possible, requests, file, txt_fnv1a_i(file->name));
+					items_possible_hashes_contains(matches, &possible, requests, file,
+					                               txt_fnv1a_i(df_interned_text(file->name)));
 				}
 			}
 		}
@@ -1921,4 +1926,102 @@ void df_index_state_queue_update_presence(struct df_index_state* self, const df_
 	   request is freed and presence stays as it was. */
 	(void)df_async_post_latest(DF_QUEUE_INDEX_PRESENCE_SINGLE, &self->presence_request, ctx, presence_task_ctx_free,
 	                           presence_task_fn, DF_PAYLOAD(self));
+}
+
+/* ---- Identical files ----------------------------------------------------------------------------------------- */
+
+static bool index_file_is_current(dd_string path, const df_index_file* file)
+{
+	sys_file_info info;
+	return sys_path_info(path, &info, NULL) == DD_OK && info.kind == SYS_KIND_FILE && info.size == file->size &&
+	       info.modified == file->file_modified;
+}
+
+static void match_identical(df_identical_request* requests, uint32_t first, dd_string folder, const df_index_file* file,
+                            const df_cancel* cancel, uint32_t cancel_gen)
+{
+	char path_buf[DF_PATH_CAP];
+	const dd_string path = combine_file_path(folder, df_interned_text(file->name),
+	                                         dd_slice_of(path_buf, sizeof path_buf));
+	uint32_t file_crc = file->crc32c;
+	bool current = false;
+
+	for (uint32_t at = first; at != 0; at = requests[at - 1u].next)
+	{
+		df_identical_request* req = &requests[at - 1u];
+		if (req->copy.len > 0 || (req->crc_tried && !req->crc_known) || df_text_ieq(req->path, path))
+		{
+			continue;
+		}
+		if (file_crc == 0 && ((file->flags & DF_INDEX_ITEM_IS_OFFLINE) != 0 ||
+		                      !df_file_crc32c_checked(path, cancel, cancel_gen, &file_crc) || file_crc == 0))
+		{
+			return;
+		}
+		if (!req->crc_tried)
+		{
+			req->crc_tried = true;
+			req->crc_known = df_file_crc32c_checked(req->path, cancel, cancel_gen, &req->crc32c);
+		}
+		if (!req->crc_known || req->crc32c != file_crc)
+		{
+			continue;
+		}
+		if (!current && !index_file_is_current(path, file))
+		{
+			return; /* changed or gone since it was indexed */
+		}
+		current = true;
+		req->copy = df_intern(path);
+	}
+}
+
+dd_status df_index_state_find_identical(df_index_state* self, df_identical_request* requests, size_t count,
+                                        const df_cancel* cancel, uint32_t cancel_gen)
+{
+	df_hash by_size; /* size -> 1-based first request */
+	df_hash_init(&by_size);
+	dd_status st = DD_OK;
+	for (size_t i = 0; i < count && st == DD_OK; ++i)
+	{
+		if (requests[i].size == 0)
+		{
+			continue; /* every empty file is alike: that says nothing */
+		}
+		uint64_t first = 0;
+		(void)df_hash_get(&by_size, requests[i].size, &first);
+		requests[i].next = (uint32_t)first;
+		st = df_hash_put(&by_size, requests[i].size, (uint64_t)i + 1u);
+	}
+
+	df_array folders;
+	df_array_init(&folders, sizeof(df_search_index_folder_item));
+	if (st == DD_OK && by_size.count > 0)
+	{
+		st = df_index_state_all_folders(self, &folders);
+	}
+	const df_search_index_folder_item* fitems = (const df_search_index_folder_item*)folders.p;
+	for (size_t fi = 0; st == DD_OK && fi < folders.count; ++fi)
+	{
+		if (cancel != NULL && df_cancelled(cancel, cancel_gen))
+		{
+			break;
+		}
+		const df_index_folder* folder = fitems[fi].node;
+		if (folder == NULL || !folder->is_in_collection)
+		{
+			continue;
+		}
+		for (size_t i = 0; i < folder->file_count; ++i)
+		{
+			uint64_t first = 0;
+			if (folder->files[i].size != 0 && df_hash_get(&by_size, folder->files[i].size, &first))
+			{
+				match_identical(requests, (uint32_t)first, fitems[fi].path, &folder->files[i], cancel, cancel_gen);
+			}
+		}
+	}
+	release_folder_items(&folders);
+	df_hash_free(&by_size);
+	return st;
 }

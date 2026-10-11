@@ -64,6 +64,7 @@ typedef struct df_preview
 	struct df_display_state* display;
 	uint32_t generation;
 	bool ready;
+	uint64_t failed_member; /* the archive's row whose failure the caption tells */
 } df_preview;
 
 enum
@@ -107,6 +108,9 @@ enum
 
 void df_preview_sync(df_preview* p, ui_view* view, struct df_display_state* display, dd_string name, bool archive);
 void df_preview_clear(df_preview* p, ui_view* view);
+/* The table's row was opened: true when it is a C64 file in the archive on display, which then loads. UI thread. */
+struct df_view_state;
+bool df_preview_open(const df_preview* p, const struct df_view_state* s, uint32_t id, uint64_t row);
 bool df_preview_press(df_preview* p, ui_view* view, uint32_t id);
 void df_preview_resize(df_preview* p, ui_view* view);
 

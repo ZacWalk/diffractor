@@ -16,11 +16,13 @@
 #include "app_command_status.h"
 #include "app_commands.h"
 #include "app_crash_report.h"
+#include "app_dialogs.h"
 #include "app_mcp.h"
 #include "app_perf.h"
 #include "app_record.h"
 #include "app_resources.h"
 #include "app_settings.h"
+#include "app_search.h"
 #include "app_sidebar.h"
 #include "app_text.h"
 #include "app_toolbar.h"
@@ -55,6 +57,7 @@
 #include "view_faces.h"
 #include "view_import.h"
 #include "view_items.h"
+#include "view_list.h"
 #include "view_locate.h"
 #include "view_media.h"
 #include "view_movie.h"
@@ -185,6 +188,8 @@ typedef struct df_app_state
 	char saved_current_search[DF_MESSAGE_CAP];
 
 	uint64_t full_screen_auto_selected;
+	df_view_type enter_task;         /* the task view whose run Enter asked for, until the pending events are done */
+	bool enter_spent;                /* Enter is held since it opened a view or ran a task: its repeats run nothing */
 	uint32_t full_screen_toggles;    /* asked for while no window was open: df_frame_full_screen_toggles */
 	uint32_t unavailable_reports;    /* asked for while no window was open: df_frame_unavailable_reports */
 	const df_overview* faces_listed; /* retained */
@@ -1288,7 +1293,11 @@ static void update_check_web_task(dd_view_u8 payload)
 	dd_arena_init_growable_over(&scratch, dd_slice_of(scratch_buf, sizeof scratch_buf), alloc, 8192);
 	dd_pack pack = {.alloc = alloc};
 	const web_response* resp = NULL;
-	const web_request req = {.max_response_bytes = 65536};
+	const web_request req = {
+		.max_response_bytes = 65536,
+		.total_timeout_ms = DF_UPDATE_CHECK_TIMEOUT_MS,
+		.cancel = df_async_web_cancel(),
+	};
 	if (web_fetch(df_cs(url_buf), &req, &scratch, &pack, &resp, NULL) != DD_OK || resp == NULL)
 	{
 		dd_arena_free(&scratch);
@@ -1344,7 +1353,7 @@ static void check_for_updates_and_location(void)
 {
 	if (!df_store_build())
 	{
-		const dd_status posted = df_async_post(DF_QUEUE_WEB, send_crash_reports_task, df_bytes_empty());
+		const dd_status posted = df_async_post(DF_QUEUE_CRASH_REPORTS, send_crash_reports_task, df_bytes_empty());
 		if (posted != DD_OK)
 		{
 			df_log(df_cs("queue crash reports"), dd_status_name(posted));
@@ -1548,140 +1557,112 @@ static void startup_work_task(dd_view_u8 payload)
 
 /* ---- App info ------------------------------------------------------------------------------------------------ */
 
-static void add_info_pair(df_array* out, const char* key, const char* fmt, ...)
+static uint64_t app_started_ms; /* df_now_ms at the start; 0 before it */
+
+static void add_info(df_array* out, bool brief, const char* key, dd_string value)
 {
-	(void)fmt;
 	df_app_info_pair* p = (df_app_info_pair*)df_array_push(out);
 	if (p != NULL)
 	{
 		p->key = df_cs(key);
-		p->value[0] = '\0';
+		p->brief = brief;
+		df_text_copy(dd_slice_of((uint8_t*)p->value, sizeof p->value), value);
 	}
 }
 
-dd_status df_frame_calc_app_info(const df_index_state* index, bool include_state, df_array* out_pairs)
+static void add_info_format(df_array* out, bool brief, const char* key, const char* fmt, const df_fmt_arg* args,
+                            size_t count)
+{
+	char text[256];
+	add_info(out, brief, key,
+	         df_format(df_cs(fmt), (df_fmt_args){args, count}, dd_slice_of((uint8_t*)text, sizeof text)));
+}
+
+static df_fmt_arg info_bytes(int64_t bytes)
+{
+	return df_arg_size(bytes > 0 ? (uint64_t)bytes : 0);
+}
+
+static dd_string info_yes_no(bool value)
+{
+	return value ? df_cs("Yes") : df_cs("No");
+}
+
+dd_status df_frame_calc_app_info(df_index_state* index, bool include_state, df_array* out_pairs)
 {
 	LD_CHECK(index != NULL && out_pairs != NULL);
-	const char* arch = sizeof(void*) == 8 ? "64-bit" : "32-bit";
-	const char* config = df_debug_build() ? "debug" : "release";
-	const dd_string os_desc = pf_system_description();
+	const df_index_statistic* stats = &index->stats;
+	char text[256];
+	const dd_slice_u8 out = dd_slice_of((uint8_t*)text, sizeof text);
 
-	df_app_info_pair* p = NULL;
-	char ver_buf[64];
-	const dd_string ver = df_format_version(true, dd_slice_of(ver_buf, sizeof ver_buf));
-
-	p = (df_app_info_pair*)df_array_push(out_pairs);
-	if (p == NULL)
+	add_info(out_pairs, true, "Version:", df_format_version(true, out));
+	if (out_pairs->count == 0)
 	{
 		return DD_NO_MEMORY;
 	}
-	p->key = df_cs("Version:");
-	df_text_copy(dd_slice_of(p->value, sizeof p->value), ver);
-
-	p = (df_app_info_pair*)df_array_push(out_pairs);
-	if (p == NULL)
+	if (app_started_ms != 0)
 	{
-		return DD_NO_MEMORY;
+		add_info(out_pairs, true,
+		         "Running for:", df_format_duration((int32_t)((df_now_ms() - app_started_ms) / 1000u), out));
 	}
-	p->key = df_cs("System:");
-	snprintf(p->value, sizeof p->value, "%.*s %s %s", (int)os_desc.len, (const char*)os_desc.p, arch, config);
 
 	sys_memory_usage mem;
 	memset(&mem, 0, sizeof mem);
-	if (sys_memory_usage_now(&mem))
+	const bool measured = sys_memory_usage_now(&mem);
+	if (measured)
 	{
-		char priv_buf[32];
-		char commit_buf[32];
-		char shared_buf[32];
-		char peak_buf[32];
-		const df_fmt_arg priv_arg = df_arg_size(mem.private_working_set > 0 ? (uint64_t)mem.private_working_set : 0);
-		const df_fmt_arg commit_arg = df_arg_size(mem.working_set > 0 ? (uint64_t)mem.working_set : 0);
-		const df_fmt_arg shared_arg = df_arg_size(mem.shared_working_set > 0 ? (uint64_t)mem.shared_working_set : 0);
-		const df_fmt_arg peak_arg = df_arg_size(mem.peak_working_set > 0 ? (uint64_t)mem.peak_working_set : 0);
-		const dd_string priv = df_format(df_cs("{}"), (df_fmt_args){&priv_arg, 1},
-		                                 dd_slice_of(priv_buf, sizeof priv_buf));
-		const dd_string commit = df_format(df_cs("{}"), (df_fmt_args){&commit_arg, 1},
-		                                   dd_slice_of(commit_buf, sizeof commit_buf));
-		const dd_string shared = df_format(df_cs("{}"), (df_fmt_args){&shared_arg, 1},
-		                                   dd_slice_of(shared_buf, sizeof shared_buf));
-		const dd_string peak = df_format(df_cs("{}"), (df_fmt_args){&peak_arg, 1},
-		                                 dd_slice_of(peak_buf, sizeof peak_buf));
-
-		p = (df_app_info_pair*)df_array_push(out_pairs);
-		if (p != NULL)
-		{
-			p->key = df_cs("Memory:");
-			snprintf(p->value, sizeof p->value, "%.*s (commit %.*s, shared %.*s)", (int)priv.len, (const char*)priv.p,
-			         (int)commit.len, (const char*)commit.p, (int)shared.len, (const char*)shared.p);
-		}
-		p = (df_app_info_pair*)df_array_push(out_pairs);
-		if (p != NULL)
-		{
-			p->key = df_cs("Peak memory:");
-			df_text_copy(dd_slice_of(p->value, sizeof p->value), peak);
-		}
+		const df_fmt_arg used = info_bytes((int64_t)mem.private_working_set);
+		add_info_format(out_pairs, true, "Memory:", "{}", &used, 1);
+	}
+	const dd_string gpu = pf_gpu_description();
+	add_info(out_pairs, true, "Graphics:", gpu.len > 0 ? gpu : df_cs("Software drawing"));
+	const df_fmt_arg items[] = {df_arg_count(stats->index_item_count), df_arg_count(stats->index_folder_count)};
+	add_info_format(out_pairs, true, "Indexed:", "{} items in {} folders", items, 2);
+	if (include_state)
+	{
+		const df_fmt_arg jobs = df_arg_count(df_jobs_running_read());
+		add_info_format(out_pairs, true, "Jobs running:", "{}", &jobs, 1);
 	}
 
-	p = (df_app_info_pair*)df_array_push(out_pairs);
-	if (p != NULL)
+	const dd_string system = pf_system_description();
+	snprintf(text, sizeof text, "%.*s %s %s", (int)system.len, (const char*)system.p,
+	         sizeof(void*) == 8 ? "64-bit" : "32-bit", df_debug_build() ? "debug" : "release");
+	add_info(out_pairs, false, "System:", df_cs(text));
+	const df_fmt_arg cores = df_arg_count(sys_cpu_count());
+	add_info_format(out_pairs, false, "Processor:", "{} cores", &cores, 1);
+	if (measured)
 	{
-		p->key = df_cs("Indexed items:");
-		snprintf(p->value, sizeof p->value, "%" PRId32, index->stats.index_item_count);
+		const df_fmt_arg commit = info_bytes((int64_t)mem.commit);
+		add_info_format(out_pairs, false, "Memory reserved:", "{}", &commit, 1);
+		const df_fmt_arg shared = info_bytes((int64_t)mem.shared_working_set);
+		add_info_format(out_pairs, false, "Memory shared:", "{}", &shared, 1);
+		const df_fmt_arg peak = info_bytes((int64_t)mem.peak_working_set);
+		add_info_format(out_pairs, false, "Peak memory:", "{}", &peak, 1);
 	}
 
-	p = (df_app_info_pair*)df_array_push(out_pairs);
-	if (p != NULL)
-	{
-		p->key = df_cs("Indexed folders:");
-		snprintf(p->value, sizeof p->value, "%" PRId32, index->stats.index_folder_count);
-	}
+	const df_fmt_arg duplicates[] = {df_arg_count(stats->indexed_dup_folder_count),
+	                                 df_arg_count(stats->indexed_max_compare_count)};
+	add_info_format(out_pairs, false, "Duplicates:", "{} groups, at most {} compared together", duplicates, 2);
+	const df_fmt_arg checksums = df_arg_count(stats->indexed_crc_count);
+	add_info_format(out_pairs, false, "File checksums:", "{}", &checksums, 1);
+	const df_fmt_arg looks[] = {df_arg_count(stats->indexed_phash_count),
+	                            df_arg_count(stats->indexed_phash_declined_count),
+	                            df_arg_count(stats->indexed_phash_uninvited_count)};
+	add_info_format(out_pairs, false, "Picture hashes:", "{} usable, {} declined, {} not needed", looks, 3);
 
-	p = (df_app_info_pair*)df_array_push(out_pairs);
-	if (p != NULL)
-	{
-		p->key = df_cs("Duplicates:");
-		snprintf(p->value, sizeof p->value, "g=%" PRId32 " mcomp=%" PRId32, index->stats.indexed_dup_folder_count,
-		         index->stats.indexed_max_compare_count);
-	}
-
-	p = (df_app_info_pair*)df_array_push(out_pairs);
-	if (p != NULL)
-	{
-		p->key = df_cs("Hashes:");
-		snprintf(p->value, sizeof p->value, "crc=%" PRId32 " phash=%" PRId32 " declined=%" PRId32 " uninvited=%" PRId32,
-		         index->stats.indexed_crc_count, index->stats.indexed_phash_count,
-		         index->stats.indexed_phash_declined_count, index->stats.indexed_phash_uninvited_count);
-	}
+	df_index_database_stats database_stats;
+	df_index_state_get_database_stats(index, &database_stats);
+	const df_fmt_arg database = df_arg_size(database_stats.size);
+	add_info_format(out_pairs, false, "Database:", "{}", &database, 1);
+	const df_fmt_arg load = df_arg_count(stats->index_load_ms);
+	add_info_format(out_pairs, false, "Index loaded in:", "{} ms", &load, 1);
 
 	if (include_state)
 	{
-		p = (df_app_info_pair*)df_array_push(out_pairs);
-		if (p != NULL)
-		{
-			p->key = df_cs("Jobs running:");
-			snprintf(p->value, sizeof p->value, "%" PRIu32, df_jobs_running_read());
-		}
-		p = (df_app_info_pair*)df_array_push(out_pairs);
-		if (p != NULL)
-		{
-			p->key = df_cs("Is indexing:");
-			snprintf(p->value, sizeof p->value, "%" PRIu32, sys_atomic_load_u32(&index->indexing));
-		}
-		p = (df_app_info_pair*)df_array_push(out_pairs);
-		if (p != NULL)
-		{
-			p->key = df_cs("Is searching:");
-			snprintf(p->value, sizeof p->value, "%" PRIu32, sys_atomic_load_u32(&index->searching));
-		}
-		p = (df_app_info_pair*)df_array_push(out_pairs);
-		if (p != NULL)
-		{
-			p->key = df_cs("Is closing:");
-			df_text_copy(dd_slice_of(p->value, sizeof p->value), df_app_is_closing() ? df_cs("true") : df_cs("false"));
-		}
+		add_info(out_pairs, false, "Indexing:", info_yes_no(sys_atomic_load_u32(&index->indexing) != 0));
+		add_info(out_pairs, false, "Searching:", info_yes_no(sys_atomic_load_u32(&index->searching) != 0));
+		add_info(out_pairs, false, "Closing:", info_yes_no(df_app_is_closing()));
 	}
-
-	(void)add_info_pair;
 	return DD_OK;
 }
 
@@ -1839,6 +1820,7 @@ void df_frame_view_changed(df_view_type view)
 		state.active_view = view;
 		return;
 	}
+	state.enter_spent = pf_key_down(UI_KEY_ENTER);
 
 	df_view_state* vs = df_view_state_instance();
 
@@ -2005,6 +1987,11 @@ void df_frame_focus_view(void)
 	const df_view_ops* ops = df_frame_view_ops(state.active_view);
 	if (ops != NULL && ops->view != NULL)
 	{
+		/* A view with no control in focus gives the keyboard to its first, which is a button: the list takes it. */
+		if (state.active_view == DF_VIEW_TYPE_ITEMS && ops->view()->focus == 0 && df_view_items_focus_list())
+		{
+			return;
+		}
 		ui_window_set_focus(w, ops->view());
 		if (state.active_view == DF_VIEW_TYPE_MOVIE)
 		{
@@ -3243,6 +3230,15 @@ static uint32_t view_panel_id(const ui_view* v)
 	return (v->count > 0 && v->def[0].state != 0) ? v->def[0].id : 0;
 }
 
+/* Says in a task's empty list what its run is reading, or why there is nothing there. */
+static void frame_sync_list_message(df_view_state* vs, const df_view_ops* ops)
+{
+	if (ops != NULL && ops->list != NULL)
+	{
+		df_view_list_sync_message(ops->list(), ops->status != NULL ? ops->status(vs) : df_string_empty());
+	}
+}
+
 static void frame_update_task_running(const df_view_ops* ops, bool task_running)
 {
 	if (state.task_running == task_running && (!task_running || state.task_running_view == state.active_view))
@@ -3276,6 +3272,63 @@ static void frame_update_task_running(const df_view_ops* ops, bool task_running)
 	df_view_selector_enable(!task_running);
 }
 
+static void (*test_command_probe)(df_command id) = NULL;
+
+/* Enter runs the task: later, once the events and the state they left stale are done. True if the view has a run
+   command, enabled or not, so Enter does nothing else there. */
+static bool ask_to_run_task(void)
+{
+	const df_view_state* vs = df_view_state_instance();
+	if (df_commands_task_view_run_command(vs) == DF_CMD_NONE)
+	{
+		return false;
+	}
+	if (!state.enter_spent)
+	{
+		state.enter_task = vs->view_mode;
+		state.enter_spent = pf_key_down(UI_KEY_ENTER);
+		df_frame_invalidate_view(DF_VIEW_INVALID_COMMAND_STATE);
+	}
+	return true;
+}
+
+static void run_asked_task(void)
+{
+	const df_view_type asked = state.enter_task;
+	state.enter_task = DF_VIEW_TYPE_NONE;
+	const df_view_state* vs = df_view_state_instance();
+	if (asked == DF_VIEW_TYPE_NONE || asked != vs->view_mode)
+	{
+		return;
+	}
+	const df_command run = df_commands_task_view_run_command(vs);
+	if (run == DF_CMD_NONE || !df_command_enabled(run))
+	{
+		return;
+	}
+	if (test_command_probe != NULL)
+	{
+		test_command_probe(run);
+		return;
+	}
+	(void)df_commands_run(run, 0);
+}
+
+/* Hiding or closing the view with the keyboard leaves it with nothing, or with a bar that has no control in focus, and
+   neither Enter nor Escape then reaches the task: the main view takes it. */
+static void keep_keyboard_in_view(void)
+{
+	const ui_window* w = df_frame_window();
+	const df_view_ops* ops = df_frame_view_ops(state.active_view);
+	const ui_view* focus = w != NULL ? ui_window_focus(w) : NULL;
+	const bool astray = focus == NULL || (focus->focus == 0 && (focus == ui_window_view(w, DF_SLOT_TITLE) ||
+	                                                            focus == ui_window_view(w, DF_SLOT_STATUS)));
+	if (w != NULL && astray && !df_dialog_is_open() && ops != NULL && ops->view != NULL && ops->view()->window == w)
+	{
+		df_frame_focus_view();
+	}
+}
+
 void df_frame_complete_pending_events(void)
 {
 	const uint32_t depth = sys_atomic_add_u32(&state.completing_pending_events, 1u) + 1u;
@@ -3298,10 +3351,8 @@ void df_frame_complete_pending_events(void)
 
 		if (pop_invalid_flag(DF_VIEW_INVALID_STATUS))
 		{
-			if (state.show_bars)
-			{
-				ui_update_view(df_toolbar_status_view());
-			}
+			df_toolbar_sync_status(vs);
+			frame_sync_list_message(vs, ops);
 			if (ops != NULL && ops->view != NULL)
 			{
 				ui_update_view(ops->view());
@@ -3544,6 +3595,7 @@ void df_frame_complete_pending_events(void)
 				frame_show_bars_on(mw, vs);
 			}
 			df_toolbar_sync(vs);
+			frame_sync_list_message(vs, ops);
 			df_frame_update_other_screen();
 		}
 
@@ -3555,6 +3607,7 @@ void df_frame_complete_pending_events(void)
 			}
 			ui_update_view(df_view_selector_view());
 			df_toolbar_sync(vs);
+			frame_sync_list_message(vs, ops);
 		}
 
 		{
@@ -3611,6 +3664,9 @@ void df_frame_complete_pending_events(void)
 
 		(void)pop_invalid_flag(DF_VIEW_INVALID_CONTROLLER);
 		(void)pop_invalid_flag(DF_VIEW_INVALID_TOOLTIP);
+
+		run_asked_task();
+		keep_keyboard_in_view();
 	}
 
 	if (depth == 1 && sys_atomic_exchange_u32(&state.pending_events_deferred, 0u) != 0)
@@ -3722,6 +3778,7 @@ static void tick(void)
 {
 	df_view_state* vs = df_view_state_instance();
 	const double now = df_av_now();
+	state.enter_spent = state.enter_spent && pf_key_down(UI_KEY_ENTER);
 
 	if (vs->display != NULL && vs->display->session != NULL)
 	{
@@ -4003,7 +4060,6 @@ static bool handle_items_navigation_key_down(uint16_t key, uint16_t mods)
 }
 
 static void (*test_view_key_probe)(uint16_t key) = NULL;
-static void (*test_command_probe)(df_command id) = NULL;
 
 static uint32_t handle_window_key(const ui_input* in)
 {
@@ -4033,6 +4089,11 @@ static uint32_t handle_window_key(const ui_input* in)
 	}
 
 	if (ops != NULL && ops->key_down != NULL && ops->key_down(vs, key, mods))
+	{
+		return UI_DONE;
+	}
+
+	if (key == UI_KEY_ENTER && mods == 0 && ask_to_run_task())
 	{
 		return UI_DONE;
 	}
@@ -4122,6 +4183,11 @@ static uint32_t handle_posted(const ui_posted* posted)
 		df_frame_complete_pending_events();
 		return UI_DONE;
 	}
+	if (posted->token == DF_POST_TOKEN_LIST_COMPLETIONS)
+	{
+		df_toolbar_list_waiting_completions();
+		return UI_DONE;
+	}
 	if (posted->token == DF_POST_TOKEN_OPEN_PENDING)
 	{
 		open_pending_instance_file_task(posted->payload);
@@ -4185,6 +4251,23 @@ static ui_theme task_theme(const ui_view* view)
 bool df_frame_task_event(ui_view* view, const ui_event* e, df_view_type type)
 {
 	const bool metadata = type == DF_VIEW_TYPE_BATCH && df_batch_mode() == DF_BATCH_MODE_METADATA;
+	if (e->via == UI_VIA_KEY && e->type == UI_EV_COMMIT && e->item == 0)
+	{
+		/* A field keeps Enter to commit, and still has the keyboard as it does; one losing it commits without. */
+		const ui_def* field = ui_def_find(view, e->id);
+		if (field != NULL && field->kind == UI_EDIT && field->style != UI_EDIT_MULTILINE)
+		{
+			const ui_edit_state* edit = ui_state(view, e->id);
+			if (edit != NULL && (edit->control.live & UI_FOCUSED) != 0)
+			{
+				(void)ask_to_run_task();
+			}
+		}
+	}
+	if (e->via == UI_VIA_KEY && e->type == UI_EV_OPEN && ask_to_run_task())
+	{
+		return true;
+	}
 	if (e->type == UI_EV_PAINT)
 	{
 		const ui_def* d = ui_def_find(view, e->id);
@@ -4216,8 +4299,10 @@ bool df_frame_task_event(ui_view* view, const ui_event* e, df_view_type type)
 	}
 	/* The split stores a leading fraction; remember the trailing width in dips, even across window resizes. */
 	const ui_theme theme = task_theme(view);
-	const float rail = (float)((view->def[1].flags & UI_SCROLL_SPLIT_RAIL) ? theme.metrics.scroll_bar
-	                                                                       : theme.metrics.splitter);
+	/* A list's table lies in a dock, under its message. */
+	const ui_def* const pane = &view->def[view->def[1].kind == UI_DOCK ? 2 : 1];
+	const float rail = (float)((pane->flags & UI_SCROLL_SPLIT_RAIL) ? theme.metrics.scroll_bar
+	                                                                : theme.metrics.splitter);
 	const float room = view->bounds.width - rail;
 	if (e->type == UI_EV_COMMIT)
 	{
@@ -4513,7 +4598,7 @@ dd_status df_frame_start_window(bool offscreen, dd_error* error)
 	desc.title = df_cs("Diffractor");
 	desc.kind = PF_WINDOW_APP;
 	desc.size = (ld_size){1280, 800};
-	desc.flags = PF_WINDOW_ACCEPTS_DROPS;
+	desc.flags = PF_WINDOW_ACCEPTS_DROPS | PF_WINDOW_DROP_IMAGES;
 	if ((pf_capabilities() & PF_CAP_DRAWN_CAPTION) != 0)
 	{
 		desc.flags |= PF_WINDOW_DRAWN_CAPTION;
@@ -4533,7 +4618,7 @@ dd_status df_frame_start_window(bool offscreen, dd_error* error)
 	{
 		if (error != NULL && error->text[0] == '\0')
 		{
-			dd_fail(error, st, df_cs("Failed to open main window"));
+			dd_fail(error, st, df_tt(DF_T_ERROR_CREATE_WINDOW_FAILED));
 		}
 		return st;
 	}
@@ -4701,7 +4786,7 @@ void df_app_config(pf_config* config, pf_app* app, df_app_test_fn* tests)
 	memset(config, 0, sizeof *config);
 	config->name = dd_string_cstr("Diffractor");
 	config->app_id = dd_string_cstr("com.diffractor.Diffractor");
-	config->alloc = df_alloc();
+	config->alloc = df_alloc_for(DF_MEMORY_PLATFORM);
 	config->ui = df_ui_app();
 	config->agent = df_mcp_app();
 	config->render = PF_RENDER_AUTO;
@@ -4729,6 +4814,7 @@ dd_status df_app_start(void* ctx, const pf_start* start)
 	df_work_progress_reports_init(&state.work_reports);
 
 	df_perf_start();
+	app_started_ms = df_now_ms();
 
 	char ver_buf[128];
 	df_log(df_cs("main"), df_format_version(false, dd_slice_of(ver_buf, sizeof ver_buf)));
@@ -4976,6 +5062,7 @@ void df_app_stop(void* ctx)
 		return;
 	}
 
+	df_perf_note_memory();
 	sys_atomic_store_u32(&state.closing, 1u);
 	(void)df_cancel_begin(&state.index_cancel);
 	df_mcp_cancel_jobs();
@@ -5022,6 +5109,7 @@ void df_app_stop(void* ctx)
 	df_view_state* vs = df_view_state_instance();
 	df_view_state_close(vs);
 	df_location_cache_request_stop(&state.locations);
+	df_dialogs_stop_web();
 	/* The pool first, so no task it runs can post to a database queue that has stopped; then the database workers,
 	   which write what is pending and close their databases on their own threads (database_stopping). */
 	df_async_stop_pool();
@@ -5054,6 +5142,7 @@ void df_app_stop(void* ctx)
 	df_location_cache_shutdown();
 
 	df_spell_reset();
+	df_search_auto_complete_reset();
 	df_log_perf_summary();
 	df_crash_files_shutdown();
 
@@ -5307,7 +5396,7 @@ static void post_crash_test_report(dd_string report_path)
 			ctx->policy = (web_crash_policy){.run_may_report = df_run_reports_to_diffractor(),
 			                                 .user_allows = df_setting()->send_crash_dumps};
 			/* Refused or dropped, the release frees the report unsent. */
-			(void)df_async_post_owned(DF_QUEUE_WEB, send_crash_test_task, ctx, send_crash_test_free);
+			(void)df_async_post_owned(DF_QUEUE_CRASH_REPORTS, send_crash_test_task, ctx, send_crash_test_free);
 		}
 	}
 	dd_arena_free(&sc);
@@ -7010,6 +7099,113 @@ df_escape_routing_result df_frame_test_escape_routing(void)
 	state.full_screen_toggles = saved_toggles;
 	sys_atomic_store_u32(&state.invalids, saved_invalids);
 	*close_state = saved_close_state;
+	return result;
+}
+
+static df_command s_test_ran = DF_CMD_NONE;
+
+static void frame_test_note_run(df_command id)
+{
+	s_test_ran = id;
+}
+
+/* The command the asked-for run reaches, once the pending events would be done. */
+static df_command frame_test_take_run(void)
+{
+	s_test_ran = DF_CMD_NONE;
+	run_asked_task();
+	return s_test_ran;
+}
+
+df_enter_routing_result df_frame_test_enter_routing(void)
+{
+	df_enter_routing_result result = {0};
+	frame_test_host_ctx hc;
+	ui_host host;
+	ui_window* w = NULL;
+	uint8_t* wmem = NULL;
+	size_t wsize = 0;
+	if (!frame_test_window_create(&hc, &host, (ld_size){1000, 700}, 1.0f, &w, &wmem, &wsize))
+	{
+		return result;
+	}
+	df_view_state* vs = df_view_state_instance();
+	const ui_app_def* tables = df_ui_app();
+	const ui_command* run = ui_app_command(tables, DF_CMD_TOOL_RUN);
+	LD_CHECK(run != NULL);
+	uint8_t* run_state = &tables->command_states[run - tables->commands];
+	const uint8_t saved_run_state = *run_state;
+	const uint32_t saved_invalids = sys_atomic_load_u32(&state.invalids);
+	const df_view_type saved_view = state.active_view;
+	const ui_input enter = {.kind = UI_IN_KEY_DOWN, .via = UI_VIA_KEY, .key = UI_KEY_ENTER};
+	const ui_input down = {.kind = UI_IN_KEY_DOWN, .via = UI_VIA_KEY, .key = UI_KEY_DOWN};
+	const ui_input esc = {.kind = UI_IN_KEY_DOWN, .via = UI_VIA_KEY, .key = UI_KEY_ESCAPE};
+	df_view_state_set_view_mode(vs, DF_VIEW_TYPE_RENAME);
+	state.active_view = DF_VIEW_TYPE_RENAME;
+	test_command_probe = frame_test_note_run;
+	ui_view* view = df_view_rename_ops.view();
+	uint32_t field = 0;
+	uint32_t choice = 0;
+	for (uint32_t i = 0; i < view->count; ++i)
+	{
+		field = field == 0 && view->def[i].kind == UI_EDIT ? view->def[i].id : field;
+		choice = choice == 0 && view->def[i].kind == UI_RADIO ? view->def[i].id : choice;
+	}
+	if (ui_window_set_view(w, DF_SLOT_CLIENT, view, df_view_rename_ops.fn, vs) == DD_OK && ui_focus(view, field))
+	{
+		*run_state = 0;
+		(void)ui_window_input(w, &enter);
+		result.field_ran = frame_test_take_run() == DF_CMD_TOOL_RUN;
+		result.ran_once = frame_test_take_run() == DF_CMD_NONE;
+
+		*run_state = UI_COMMAND_DISABLED;
+		(void)ui_window_input(w, &enter);
+		result.disabled_left_alone = frame_test_take_run() == DF_CMD_NONE && vs->view_mode == DF_VIEW_TYPE_RENAME;
+		*run_state = 0;
+
+		(void)ui_window_input(w, &down);
+		(void)ui_window_input(w, &down);
+		(void)ui_window_input(w, &enter);
+		result.completion_only_chosen = frame_test_take_run() == DF_CMD_NONE;
+
+		const ui_input typed = {.kind = UI_IN_TEXT, .via = UI_VIA_KEY, .text = DD_STR("x")};
+		(void)ui_window_input(w, &typed);
+		(void)ui_window_input(w, &esc);
+		(void)ui_focus(view, field);
+		(void)ui_window_input(w, &typed);
+		result.leaving_only_commits = ui_focus(view, choice) && frame_test_take_run() == DF_CMD_NONE;
+
+		(void)ui_window_input(w, &enter);
+		result.choice_ran = frame_test_take_run() == DF_CMD_TOOL_RUN;
+
+		const ui_event open = {.type = UI_EV_OPEN, .via = UI_VIA_KEY, .item = 1};
+		result.row_ran = df_frame_task_event(view, &open, DF_VIEW_TYPE_RENAME) &&
+		                 frame_test_take_run() == DF_CMD_TOOL_RUN;
+
+		/* With a bar shown, hiding the task's view gives the bar the keyboard, and showing it again leaves it there. */
+		frame_test_kbd_view bar = {0};
+		bar.base = (ui_view){.def = frame_test_kbd_def,
+		                     .count = sizeof frame_test_kbd_def / sizeof frame_test_kbd_def[0],
+		                     .size = sizeof bar};
+		(void)ui_window_set_view(w, DF_SLOT_STATUS, &bar.base, frame_test_common_fn, NULL);
+		ui_window_show_slot(w, DF_SLOT_CLIENT, false);
+		ui_window_show_slot(w, DF_SLOT_CLIENT, true);
+		const bool lost = ui_window_focus(w) != view;
+		s_test_window = w;
+		keep_keyboard_in_view();
+		result.keyboard_returned = lost && ui_window_focus(w) == view;
+		(void)ui_window_input(w, &esc);
+		s_test_window = NULL;
+		result.escape_heard = vs->view_mode == DF_VIEW_TYPE_ITEMS;
+		(void)ui_window_set_view(w, DF_SLOT_STATUS, NULL, NULL, NULL);
+	}
+	df_view_state_set_view_mode(vs, DF_VIEW_TYPE_ITEMS);
+	test_command_probe = NULL;
+	frame_test_window_destroy(&hc, w, wmem, wsize);
+	state.active_view = saved_view;
+	state.enter_task = DF_VIEW_TYPE_NONE;
+	sys_atomic_store_u32(&state.invalids, saved_invalids);
+	*run_state = saved_run_state;
 	return result;
 }
 

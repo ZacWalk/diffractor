@@ -224,8 +224,9 @@ dd_string df_sidebar_face_row_hint_for_test(ld_rectf bounds, ld_pointf pt, dd_sl
 size_t df_sidebar_row_count_for_test(void);
 dd_string df_sidebar_preview_for_test(dd_string path);
 dd_string df_sidebar_row_key_for_test(size_t i);
-/* The search row i opens; NULL past the rows. */
-const struct df_search* df_sidebar_row_search_for_test(size_t i);
+struct df_search;
+/* Writes the search row i opens to out. False past the rows. */
+bool df_sidebar_row_search_for_test(size_t i, struct df_search* out);
 /* Whether row i holds a count of the items shown, and that count in *scoped. */
 bool df_sidebar_row_scoped_count_for_test(size_t i, uint64_t* scoped);
 size_t df_sidebar_section_count_for_test(void);

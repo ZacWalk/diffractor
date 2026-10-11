@@ -17,6 +17,7 @@
 #include "av_player.h"
 #include "av_sid.h"
 #include "av_tracker.h"
+#include "files_c64.h"
 #include "lib64/host/session.h"
 #include "model.h"
 #include "model_document.h"
@@ -84,6 +85,13 @@ typedef struct df_display_state
 	bool has_document;
 	df_array archive_items; /* df_archive_item */
 	bool archive_loaded;
+	/* The Commodore 64 file an archive is shown as, its bytes in selected_item_data; NONE shows the archive's listing. */
+	df_c64_media c64_media;
+	uint64_t c64_member;        /* the listing's row the user opened; 0 when the archive stands for its only one */
+	uint64_t c64_failed_member; /* the row that could not be opened */
+	uint32_t c64_request;       /* counts the changes, so that only the last request's answer is taken */
+	char c64_name[DF_NAME_CAP];
+	bool c64_unlisted; /* a Commodore file lib64 cannot list, shown as its bytes */
 	dd_status preview_status;
 	uint64_t preview_size;
 	uint32_t preview_mode;
@@ -114,7 +122,8 @@ typedef struct df_display_state
 	int32_t scrubber_width;
 	int32_t hover_scrubber_pos;
 	int32_t time_width;
-	int32_t next_photo_tick;
+	double photo_shown_seconds; /* how long a slideshow has shown the photo */
+	double photo_shown_at;      /* when that was last counted; 0 before the first */
 	bool media_end_handled;
 
 	draw_pixel_difference pixel_difference;
@@ -342,6 +351,14 @@ void df_display_state_load_seek_preview(df_display_state* self, const df_view_st
 void df_display_state_update_av_session(df_display_state* self, const df_view_state* state, df_av_session* ses);
 bool df_display_state_publish_av_session(df_display_state* self, df_av_session* ses, uint32_t generation);
 void df_display_state_load_selected_item_data(df_display_state* self, const df_view_state* state);
+
+/* Shows the archive on display as the C64 file in data, which is moved out. UI thread. */
+void df_display_state_set_archive_c64(df_display_state* self, df_array* data, df_c64_media media, uint64_t member,
+                                      dd_string name);
+/* Opens the C64 file that a row of the archive's listing is; false when it is none. UI thread. */
+bool df_display_state_open_archive_member(df_display_state* self, const df_view_state* state, uint64_t key);
+/* Returns from the C64 file opened that way to the archive's listing. UI thread. */
+void df_display_state_close_archive_member(df_display_state* self);
 void df_display_state_load_xmp_sidecar(df_display_state* self, const df_view_state* state);
 void df_display_state_scan_media_info(df_display_state* self, const df_view_state* state);
 void df_display_state_refresh_media_info(df_display_state* self, const df_view_state* state);

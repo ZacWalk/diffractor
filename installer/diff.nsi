@@ -26,7 +26,7 @@
 !error "Define ARCH as x64 or x86."
 !endif
 !define PRODUCT_PUBLISHER "Diffractor"
-!define BUILD_NUM "1319"
+!define BUILD_NUM "1320"
 !define PRODUCT_VERSION "1.28.0"
 !define FILE_VERSION "1.28.0.${BUILD_NUM}"
 !define PRODUCT_WEB_SITE "https://www.diffractor.com/"

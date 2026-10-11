@@ -232,9 +232,10 @@ static int32_t sid_song_count(const df_sid_monitor_state* s)
 		const df_view_state* vs = df_view_state_instance();
 		const df_item* item1 = vs != NULL ? df_listing_find(&vs->listing, s->display->item1_key) : NULL;
 		const df_item_metadata* md = item1 != NULL ? df_item_metadata_of(item1) : NULL;
-		if (md != NULL && md->track.y > 1)
+		const df_item_details* details = df_item_details_of(md);
+		if (md != NULL && details->track.y > 1)
 		{
-			return (int32_t)md->track.y;
+			return (int32_t)details->track.y;
 		}
 	}
 	return 1;

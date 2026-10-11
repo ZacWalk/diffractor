@@ -78,8 +78,7 @@ _Static_assert((int32_t)DF_COL_NAME == DF_LOCATION_CACHE_DEFAULT_NAME_COL,
                "df_location_cache::place_name_col default must match the current layout");
 
 _Static_assert(sizeof(df_location_ngram) == 4, "ngram must be 4 bytes");
-_Static_assert(sizeof(df_location_ngram_and_offset) == 8, "ngram_and_offset must be 8 bytes");
-_Static_assert(sizeof(df_location_id_and_offset) == 8, "id_and_offset must be 8 bytes");
+_Static_assert(sizeof(df_location_ngram_run) == 8, "ngram_run must be 8 bytes");
 _Static_assert(sizeof(df_kd_coordinates) == 24, "kd_coordinates must be 24 bytes");
 _Static_assert(sizeof(df_kd_point) == 8, "kd_point must be 8 bytes");
 _Static_assert(sizeof(df_kd_payload) == 16, "kd_payload must be 16 bytes");
@@ -932,24 +931,28 @@ static inline int32_t ngram_cmp(df_location_ngram a, df_location_ngram b)
 	return r < 0 ? -1 : (r > 0 ? 1 : 0);
 }
 
-static int32_t cmp_id_and_offset(void* ctx, const void* a, const void* b)
+static int32_t cmp_place_id(void* ctx, const void* a, const void* b)
 {
-	(void)ctx;
-	const df_location_id_and_offset* la = (const df_location_id_and_offset*)a;
-	const df_location_id_and_offset* lb = (const df_location_id_and_offset*)b;
-	if (la->id != lb->id)
-	{
-		return la->id < lb->id ? -1 : 1;
-	}
-	return 0;
+	const df_kd_payload* payloads = (const df_kd_payload*)ctx;
+	const uint32_t ia = payloads[*(const uint32_t*)a].id;
+	const uint32_t ib = payloads[*(const uint32_t*)b].id;
+	return ia != ib ? (ia < ib ? -1 : 1) : 0;
 }
+
+/* One name's n-gram and its place while the place file is read; build_ngram_runs then groups them. */
+typedef struct ngram_and_offset
+{
+	df_location_ngram ngram;
+	uint32_t offset;
+} ngram_and_offset;
 
 static int32_t cmp_ngram_and_offset(void* ctx, const void* a, const void* b)
 {
 	(void)ctx;
-	const df_location_ngram_and_offset* na = (const df_location_ngram_and_offset*)a;
-	const df_location_ngram_and_offset* nb = (const df_location_ngram_and_offset*)b;
-	return ngram_cmp(na->ngram, nb->ngram);
+	const ngram_and_offset* na = (const ngram_and_offset*)a;
+	const ngram_and_offset* nb = (const ngram_and_offset*)b;
+	const int32_t order = ngram_cmp(na->ngram, nb->ngram);
+	return order != 0 ? order : (na->offset != nb->offset ? (na->offset < nb->offset ? -1 : 1) : 0);
 }
 
 static int32_t cmp_u32(void* ctx, const void* a, const void* b)
@@ -1519,9 +1522,21 @@ void df_location_cache_init(df_location_cache* self)
 	df_hash_init(&self->country_index);
 	df_array_init(&self->state_names, sizeof(dd_string));
 	df_hash_init(&self->state_index);
-	dd_arena_init_growable(&self->arena, df_alloc(), 16u * 1024u);
-	df_array_init(&self->locations_by_id, sizeof(df_location_id_and_offset));
-	df_array_init(&self->locations_by_ngram, sizeof(df_location_ngram_and_offset));
+	dd_arena_init_growable(&self->arena, df_alloc_for(DF_MEMORY_LOCATIONS), 16u * 1024u);
+	df_array_init(&self->locations_by_id, sizeof(uint32_t));
+	df_array_init(&self->ngram_runs, sizeof(df_location_ngram_run));
+	df_array_init(&self->ngram_places, sizeof(uint32_t));
+	const dd_allocator* alloc = df_alloc_for(DF_MEMORY_LOCATIONS);
+	self->tree.nodes.alloc = alloc;
+	self->coords.points.alloc = alloc;
+	self->coords.payloads.alloc = alloc;
+	self->countries.alloc = alloc;
+	self->country_index.alloc = alloc;
+	self->state_names.alloc = alloc;
+	self->state_index.alloc = alloc;
+	self->locations_by_id.alloc = alloc;
+	self->ngram_runs.alloc = alloc;
+	self->ngram_places.alloc = alloc;
 	self->place_name_col = DF_LOCATION_CACHE_DEFAULT_NAME_COL;
 
 	const dd_string path = df_probe_data_file(places_file_name,
@@ -1543,7 +1558,8 @@ void df_location_cache_free(df_location_cache* self)
 	df_hash_free(&self->state_index);
 	dd_arena_free(&self->arena);
 	df_array_free(&self->locations_by_id);
-	df_array_free(&self->locations_by_ngram);
+	df_array_free(&self->ngram_runs);
+	df_array_free(&self->ngram_places);
 	sys_mutex_unlock_exclusive(&self->rw);
 }
 
@@ -1591,6 +1607,94 @@ uint64_t df_location_cache_search_names_version(const df_location_cache* self)
 	return ((uint64_t)gen << 32) | (uint64_t)lang;
 }
 
+/* Frees a table's memory for the load to size again; the array keeps the allocator it is counted under. */
+static void release_table(df_array* table)
+{
+	const dd_allocator* alloc = table->alloc;
+	df_array_free(table);
+	table->alloc = alloc;
+}
+
+/* Groups the n-grams of every name into the runs a search reads. A place's names in several languages often start
+   alike, and those are one entry. Sizes both arrays exactly, as they are kept for the whole run. */
+static dd_status build_ngram_runs(df_location_cache* self, df_array* pairs)
+{
+	const size_t count = pairs->count;
+	if (count == 0)
+	{
+		return DD_OK;
+	}
+	dd_status st = df_array_sort(pairs, cmp_ngram_and_offset, NULL);
+	if (st != DD_OK)
+	{
+		return st;
+	}
+
+	const ngram_and_offset* items = (const ngram_and_offset*)pairs->p;
+	size_t run_count = 1;
+	size_t place_count = 1;
+	for (size_t i = 1; i < count; ++i)
+	{
+		const bool new_run = ngram_cmp(items[i].ngram, items[i - 1].ngram) != 0;
+		run_count += new_run ? 1u : 0u;
+		place_count += new_run || items[i].offset != items[i - 1].offset ? 1u : 0u;
+	}
+
+	st = df_array_reserve(&self->ngram_runs, run_count + 1u);
+	if (st == DD_OK)
+	{
+		st = df_array_reserve(&self->ngram_places, place_count);
+	}
+	if (st != DD_OK)
+	{
+		return st;
+	}
+
+	df_location_ngram_run* runs = (df_location_ngram_run*)self->ngram_runs.p;
+	uint32_t* places = (uint32_t*)self->ngram_places.p;
+	size_t run_i = 0;
+	size_t place_i = 0;
+	for (size_t i = 0; i < count; ++i)
+	{
+		const bool new_run = i == 0 || ngram_cmp(items[i].ngram, items[i - 1].ngram) != 0;
+		if (new_run)
+		{
+			runs[run_i++] = (df_location_ngram_run){items[i].ngram, (uint32_t)place_i};
+		}
+		if (new_run || items[i].offset != items[i - 1].offset)
+		{
+			places[place_i++] = items[i].offset;
+		}
+	}
+	runs[run_i] = (df_location_ngram_run){{{0}}, (uint32_t)place_i};
+	self->ngram_runs.count = run_count + 1u;
+	self->ngram_places.count = place_count;
+	return DD_OK;
+}
+
+/* Lists the places in id order. Runs after the tree is built, which is what settles their order in coords. */
+static dd_status build_places_by_id(df_location_cache* self)
+{
+	const size_t count = self->coords.payloads.count;
+	dd_status st = df_array_reserve(&self->locations_by_id, count);
+	if (st != DD_OK || count == 0)
+	{
+		return st;
+	}
+	uint32_t* indexes = (uint32_t*)self->locations_by_id.p;
+	for (size_t i = 0; i < count; ++i)
+	{
+		indexes[i] = (uint32_t)i;
+	}
+	self->locations_by_id.count = count;
+	st = df_array_sort(&self->locations_by_id, cmp_place_id, self->coords.payloads.p);
+	if (st != DD_OK)
+	{
+		df_array_clear(&self->locations_by_id);
+	}
+	return st;
+}
+
 void df_location_cache_load_index(df_location_cache* self)
 {
 	LD_CHECK(self != NULL);
@@ -1603,10 +1707,11 @@ void df_location_cache_load_index(df_location_cache* self)
 	/* The load appends, so a second call has to start from empty or it would index every record
 	   twice and leave lookups resolving to whichever duplicate sorted first. */
 	df_kd_points_clear(&self->coords);
-	df_array_clear(&self->locations_by_id);
-	df_array_clear(&self->locations_by_ngram);
+	release_table(&self->locations_by_id);
+	release_table(&self->ngram_runs);
+	release_table(&self->ngram_places);
 	dd_arena_free(&self->arena);
-	dd_arena_init_growable(&self->arena, df_alloc(), 16u * 1024u);
+	dd_arena_init_growable(&self->arena, df_alloc_for(DF_MEMORY_LOCATIONS), 16u * 1024u);
 
 	load_countries(self);
 	load_states(self);
@@ -1637,6 +1742,10 @@ void df_location_cache_load_index(df_location_cache* self)
 		}
 	}
 
+	df_array ngrams;
+	df_array_init(&ngrams, sizeof(ngram_and_offset));
+	ngrams.alloc = df_alloc_for(DF_MEMORY_LOCATIONS);
+
 	mapped_line_reader file;
 	mapped_line_reader_open(&file, loc_path);
 
@@ -1644,14 +1753,13 @@ void df_location_cache_load_index(df_location_cache* self)
 	{
 		const size_t record_count = count_records(loc_path);
 		(void)df_kd_points_reserve(&self->coords, record_count);
-		(void)df_array_reserve(&self->locations_by_id, record_count);
 
 		enum
 		{
 			MAX_NGRAM_RESERVE = 8u * 1024u * 1024u
 		};
 		const size_t capped = record_count < (MAX_NGRAM_RESERVE / 4u) ? record_count : (MAX_NGRAM_RESERVE / 4u);
-		(void)df_array_reserve(&self->locations_by_ngram, capped * 4u);
+		(void)df_array_reserve(&ngrams, capped * 4u);
 
 		csv_entry entries[MAX_LOCATION_COLS];
 		dd_string line = df_string_empty();
@@ -1707,15 +1815,6 @@ void df_location_cache_load_index(df_location_cache* self)
 				break;
 			}
 
-			df_location_id_and_offset* id_rec = (df_location_id_and_offset*)df_array_push(&self->locations_by_id);
-			if (id_rec == NULL)
-			{
-				abandoned = true;
-				break;
-			}
-			id_rec->id = id;
-			id_rec->offset = offset;
-
 			const int32_t name_entry_count = entry_count - self->place_name_col;
 			const csv_entry* const name_entries = entries + self->place_name_col;
 
@@ -1724,8 +1823,7 @@ void df_location_cache_load_index(df_location_cache* self)
 				const dd_string r = name_entries[i].s;
 				if (r.len > 0)
 				{
-					df_location_ngram_and_offset* ng_rec = (df_location_ngram_and_offset*)df_array_push(
-						&self->locations_by_ngram);
+					ngram_and_offset* ng_rec = (ngram_and_offset*)df_array_push(&ngrams);
 					if (ng_rec == NULL)
 					{
 						abandoned = true;
@@ -1744,8 +1842,7 @@ void df_location_cache_load_index(df_location_cache* self)
 
 		if (abandoned || !file.open || file.failed)
 		{
-			df_array_clear(&self->locations_by_id);
-			df_array_clear(&self->locations_by_ngram);
+			df_array_clear(&ngrams);
 			df_kd_points_clear(&self->coords);
 			sys_unmap(&places_map);
 		}
@@ -1761,10 +1858,14 @@ void df_location_cache_load_index(df_location_cache* self)
 
 	mapped_line_reader_close(&file);
 
-	(void)df_array_sort(&self->locations_by_id, cmp_id_and_offset, NULL);
-	(void)df_array_sort(&self->locations_by_ngram, cmp_ngram_and_offset, NULL);
-
+	const dd_status named = build_ngram_runs(self, &ngrams);
+	df_array_free(&ngrams);
 	(void)df_kd_tree_build(&self->tree, &self->coords);
+	const dd_status listed = build_places_by_id(self);
+	if (named != DD_OK || listed != DD_OK)
+	{
+		df_log(df_cs("df_location_cache_load_index"), df_cs("no memory for the place name or id table"));
+	}
 	sys_atomic_add_u32(&self->load_generation, 1u);
 	sys_atomic_store_u32(&self->index_loaded, !df_kd_tree_is_empty(&self->tree) ? 1u : 0u);
 
@@ -2162,14 +2263,15 @@ df_location df_location_cache_find_by_id(df_location_cache* self, uint32_t id)
 	sys_mutex_lock_shared(&self->rw);
 
 	df_location result = df_location_empty();
-	const df_location_id_and_offset* items = (const df_location_id_and_offset*)self->locations_by_id.p;
+	const df_kd_payload* payloads = (const df_kd_payload*)self->coords.payloads.p;
+	const uint32_t* items = (const uint32_t*)self->locations_by_id.p;
 	size_t lo = 0;
 	size_t hi = self->locations_by_id.count;
 
 	while (lo < hi)
 	{
 		const size_t mid = lo + (hi - lo) / 2u;
-		if (items[mid].id < id)
+		if (payloads[items[mid]].id < id)
 		{
 			lo = mid + 1u;
 		}
@@ -2179,9 +2281,9 @@ df_location df_location_cache_find_by_id(df_location_cache* self, uint32_t id)
 		}
 	}
 
-	if (lo < self->locations_by_id.count && items[lo].id == id)
+	if (lo < self->locations_by_id.count && payloads[items[lo]].id == id)
 	{
-		result = build_location_locked(self, items[lo].offset);
+		result = build_location_locked(self, payloads[items[lo]].offset);
 	}
 
 	sys_mutex_unlock_shared(&self->rw);
@@ -2190,14 +2292,20 @@ df_location df_location_cache_find_by_id(df_location_cache* self, uint32_t id)
 
 static void collect_ngram_matches_locked(const df_location_cache* self, df_location_ngram ngram, df_array* out_offsets)
 {
-	const df_location_ngram_and_offset* items = (const df_location_ngram_and_offset*)self->locations_by_ngram.p;
+	if (self->ngram_runs.count == 0)
+	{
+		return;
+	}
+	const df_location_ngram_run* runs = (const df_location_ngram_run*)self->ngram_runs.p;
+	const uint32_t* places = (const uint32_t*)self->ngram_places.p;
+	const size_t run_count = self->ngram_runs.count - 1u;
 	size_t lo = 0;
-	size_t hi = self->locations_by_ngram.count;
+	size_t hi = run_count;
 
 	while (lo < hi)
 	{
 		const size_t mid = lo + (hi - lo) / 2u;
-		if (ngram_cmp(items[mid].ngram, ngram) < 0)
+		if (ngram_cmp(runs[mid].ngram, ngram) < 0)
 		{
 			lo = mid + 1u;
 		}
@@ -2207,15 +2315,14 @@ static void collect_ngram_matches_locked(const df_location_cache* self, df_locat
 		}
 	}
 
-	for (size_t i = lo; i < self->locations_by_ngram.count && ngram_is_possible_match(items[i].ngram, ngram); ++i)
+	hi = lo;
+	while (hi < run_count && ngram_is_possible_match(runs[hi].ngram, ngram))
 	{
-		uint32_t* slot = (uint32_t*)df_array_push(out_offsets);
-		if (slot == NULL)
-		{
-			break;
-		}
-		*slot = items[i].offset;
+		++hi;
 	}
+	const size_t first = runs[lo].first;
+	const size_t last = runs[hi].first;
+	(void)df_array_append(out_offsets, dd_view_of((const uint8_t*)(places + first), (last - first) * sizeof *places));
 
 	sort_and_unique_u32(out_offsets);
 }

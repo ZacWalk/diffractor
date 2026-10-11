@@ -197,7 +197,8 @@ rounds to it, so `fps:30` finds 29.97 too.
 A disk, tape, cartridge or program image is described by what the C64 lists of it: the name it gives itself as its
 title - a disk's header, a tape's, a cartridge's - `Commodore 64` as its system, as a SID tune's is, and the names of
 the files it holds, one a line, as its contents. Search reads every name, and `contents:` asks for an image holding a
-file of one name; the vocabulary offers the first 64 names of each image.
+file of one name; the vocabulary offers the first 64 names of each image. A G64 or a Lynx archive is described by the
+disk it unpacks to, and a TAP by the first name its loader gives. An image inside an archive is not described.
 
 ## Films, Episodes And Music
 

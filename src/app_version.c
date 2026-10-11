@@ -21,7 +21,7 @@ dd_string df_app_version_text(void)
 
 dd_string df_app_build_text(void)
 {
-	return df_cs("1319");
+	return df_cs("1320");
 }
 
 df_app_version df_app_version_parse(dd_string text)

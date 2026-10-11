@@ -373,6 +373,8 @@ typedef struct df_explore_cluster
 {
 	df_gps centre;
 	uint32_t count;
+	uint32_t first_day;
+	uint32_t last_day;
 	double min_latitude;
 	double min_longitude;
 	double max_latitude;

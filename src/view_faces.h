@@ -267,6 +267,7 @@ typedef enum df_face_suggestion_action
 typedef struct df_face_heading_button
 {
 	df_face_heading_action action;
+	uint64_t key;
 	ld_rectf bounds; /* in view dips; empty if not laid out */
 } df_face_heading_button;
 
@@ -389,6 +390,7 @@ ld_rectf df_view_faces_suggestion_button_bounds(int32_t index, df_face_suggestio
 
 const df_faces_view_model* df_view_faces_model(void);
 uint64_t df_view_faces_book_generation(void);
+uint64_t df_view_faces_grid_revision(void);
 bool df_view_faces_book_editable(const df_view_state* s);
 df_face_pane df_view_faces_pane_now(void);
 void df_view_faces_set_pane(df_face_pane pane);
@@ -499,7 +501,6 @@ void df_view_faces_select_all(df_view_state* s);
 void df_view_faces_rename_to(df_view_state* s, int32_t row, dd_string name);
 void df_view_faces_move_cells_to_row(df_view_state* s, dd_view_i32 cells, int32_t row);
 void df_view_faces_move_cells_to_name(df_view_state* s, dd_view_i32 cells, dd_string name);
-void df_view_faces_place_all_under(df_view_state* s, int32_t heading);
 void df_view_faces_press_heading_button(df_view_state* s, int32_t heading, df_face_heading_action action);
 void df_view_faces_drop(df_view_state* s, df_face_pane from, dd_view_i32 items, df_face_drop_target target);
 void df_view_faces_review_suggestion(df_view_state* s, int32_t index, const df_faces_shown* target, dd_string person,
@@ -512,6 +513,7 @@ void df_view_faces_update_status(const df_view_state* s);
 void df_view_faces_update_selection(const df_view_state* s);
 
 dd_string df_view_faces_heading_action_text(df_face_heading_action action);
+dd_string df_view_faces_heading_action_hint(df_face_heading_action action);
 df_icon df_view_faces_heading_action_icon(df_face_heading_action action);
 dd_string df_view_faces_suggestion_action_text(df_face_suggestion_action action, dd_slice_u8 out);
 

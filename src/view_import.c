@@ -52,6 +52,7 @@ enum
 	ID_IMPORT_STRUCTURE_EDIT,
 	ID_IMPORT_TEMPLATE_LINK,
 	ID_IMPORT_IGNORE_PREV,
+	ID_IMPORT_SKIP_NON_MEDIA,
 	ID_IMPORT_COLLISION_RADIO,
 	ID_IMPORT_MOVE,
 	ID_IMPORT_SET_CREATED,
@@ -96,6 +97,7 @@ typedef struct df_import_view_block
 	char structure_buf[DF_LINE_CAP];
 	ui_button_state template_link;
 	ui_check_state ignore_prev;
+	ui_check_state skip_non_media;
 	ui_radio_state collision_radio;
 	ui_check_state move_check;
 	ui_check_state set_created_check;
@@ -103,6 +105,7 @@ typedef struct df_import_view_block
 	ui_separator_state sep2;
 	ui_separator_state sep3;
 	ui_table_state table;
+	df_list_message list_message;
 } df_import_view_block;
 
 static const ui_def import_view_def[] = {
@@ -113,17 +116,14 @@ static const ui_def import_view_def[] = {
      .style = UI_SPLIT_ROW,
      .flags = UI_SPLIT_RATIO,
      .min = 260.0},
-	{.kind = UI_TABLE,
-     .id = ID_IMPORT_TABLE,
-     .grow = 1,
-     .flags = UI_SCROLL_SPLIT_RAIL,
-     .state = offsetof(df_import_view_block, table)},
+	DF_LIST_TABLE_ROWS(ID_IMPORT_TABLE, offsetof(df_import_view_block, table),
+                       offsetof(df_import_view_block, list_message)),
 	{.kind = UI_SCROLL,
      .children = 1,
      .id = ID_IMPORT_SCROLL,
      .state = offsetof(df_import_view_block, scroll),
      .style = UI_SCROLL_VERTICAL},
-	{.kind = UI_COLUMN, .children = 17, .pad = 8, .gap = DF_GAP_CONTROL},
+	{.kind = UI_COLUMN, .children = 18, .pad = 8, .gap = DF_GAP_CONTROL},
 	{.kind = UI_COLUMN,
      .children = 2,
      .pad = 8,
@@ -166,6 +166,7 @@ static const ui_def import_view_def[] = {
 	{.kind = UI_COLUMN, .children = 2, .gap = DF_GAP_NOTE},
 	{.kind = UI_CHECK,
      .id = ID_IMPORT_SOURCE_CHECK,
+     .style = UI_CHECK_RADIO,
      .state = offsetof(df_import_view_block, source_rows) + offsetof(df_import_source_row, check),
      .buffer = offsetof(df_import_view_block, source_rows) + offsetof(df_import_source_row, label),
      .capacity = sizeof(((df_import_source_row*)0)->label)},
@@ -177,6 +178,7 @@ static const ui_def import_view_def[] = {
      .flags = UI_WRAP},
 	{.kind = UI_CHECK,
      .id = ID_IMPORT_OTHER_CHECK,
+     .style = UI_CHECK_RADIO,
      .label = DF_T_IMPORT_OTHER_FOLDER,
      .state = offsetof(df_import_view_block, other_check)},
 	{.kind = UI_ROW,
@@ -193,9 +195,11 @@ static const ui_def import_view_def[] = {
      .style = UI_EDIT_PATH},
 	{.kind = UI_BUTTON,
      .id = ID_IMPORT_SOURCE_BROWSE,
+     .label = DF_T_BROWSE_FOR_FOLDER,
      .icon = DF_ICON_FOLDER,
      .state = offsetof(df_import_view_block, source_browse),
-     .style = UI_BUTTON_ICON},
+     .style = UI_BUTTON_ICON,
+     .flags = UI_TOOLTIP},
 	{.kind = UI_SEPARATOR, .state = offsetof(df_import_view_block, sep2)},
 	{.kind = UI_LABEL,
      .label = DF_T_IMPORT_DEST_FOLDER,
@@ -212,9 +216,11 @@ static const ui_def import_view_def[] = {
      .style = UI_EDIT_PATH},
 	{.kind = UI_BUTTON,
      .id = ID_IMPORT_DEST_BROWSE,
+     .label = DF_T_BROWSE_FOR_FOLDER,
      .icon = DF_ICON_FOLDER,
      .state = offsetof(df_import_view_block, dest_browse),
-     .style = UI_BUTTON_ICON},
+     .style = UI_BUTTON_ICON,
+     .flags = UI_TOOLTIP},
 	{.kind = UI_LABEL,
      .label = DF_T_IMPORT_DEST_FOLDER_STRUCTURE,
      .flags = UI_WRAP,
@@ -234,6 +240,10 @@ static const ui_def import_view_def[] = {
      .id = ID_IMPORT_IGNORE_PREV,
      .label = DF_T_IMPORT_IGNORE_PREVIOUS,
      .state = offsetof(df_import_view_block, ignore_prev)},
+	{.kind = UI_CHECK,
+     .id = ID_IMPORT_SKIP_NON_MEDIA,
+     .label = DF_T_IMPORT_SKIP_NON_MEDIA,
+     .state = offsetof(df_import_view_block, skip_non_media)},
 	{.kind = UI_RADIO,
      .children = 4,
      .id = ID_IMPORT_COLLISION_RADIO,
@@ -334,6 +344,7 @@ static void import_controls_from_settings(void)
 	(void)df_text_copy(dd_slice_of(state.block.structure_buf, sizeof state.block.structure_buf),
 	                   df_cs(cfg->import.dest_folder_structure));
 	state.block.ignore_prev.value = cfg->import.ignore_previous ? UI_CHECK_ON : UI_CHECK_OFF;
+	state.block.skip_non_media.value = cfg->import.skip_non_media ? UI_CHECK_ON : UI_CHECK_OFF;
 	state.block.collision_radio.value = (uint32_t)cfg->import.collision + 1u;
 	import_move_control();
 	state.block.set_created_check.value = cfg->import.set_created_date ? UI_CHECK_ON : UI_CHECK_OFF;
@@ -394,9 +405,8 @@ static void import_sync_sources_ui(void)
 
 static void import_bind_columns(void)
 {
-	static const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_ACTION, DF_T_SOURCE, DF_TEXT_EMPTY, DF_T_DESTINATION,
-	                                                    DF_TEXT_EMPTY};
-	df_view_list_set_columns(&state.list, titles, NULL, DF_TEXT_EMPTY);
+	static const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_ACTION, DF_T_SOURCE, DF_T_DESTINATION};
+	df_view_list_set_columns(&state.list, titles, NULL, DF_T_VIEW_EMPTY_MESSAGE);
 	df_view_list_bind(&state.list);
 }
 
@@ -618,10 +628,20 @@ void df_import_show_progress(uint64_t generation, dd_string text)
 	df_frame_invalidate_view(DF_VIEW_INVALID_STATUS);
 }
 
+static void import_append_count(dd_slice_u8 status, size_t count, df_text_id what)
+{
+	if (count > 0)
+	{
+		const dd_string text = df_tt(what);
+		char part[256];
+		snprintf(part, sizeof part, "   %zu %.*s", count, (int)text.len, (const char*)text.p);
+		(void)df_text_append(status, df_cs(part));
+	}
+}
+
 void df_import_update_rows(df_view_state* s, const df_import_analysis_result* analysis_result,
                            const df_import_options* options)
 {
-	(void)s;
 	static const uint32_t gray_color = UINT32_C(0xFF888888);
 	static const uint32_t blue_color = UINT32_C(0xFFD47800);
 	static const uint32_t orange_color = UINT32_C(0xFF0080E0);
@@ -632,6 +652,7 @@ void df_import_update_rows(df_view_state* s, const df_import_analysis_result* an
 	int32_t imports = 0;
 	int32_t exists = 0;
 	int32_t already_imported = 0;
+	int32_t not_media = 0;
 	bool complete = true;
 	int32_t work_index = 0;
 
@@ -651,7 +672,7 @@ void df_import_update_rows(df_view_state* s, const df_import_analysis_result* an
 			row->work_index = -1;
 
 			(void)df_text_copy(dd_slice_of(row->col[1], sizeof row->col[1]), item->source);
-			(void)df_text_copy(dd_slice_of(row->col[3], sizeof row->col[3]), item->destination);
+			(void)df_text_copy(dd_slice_of(row->col[2], sizeof row->col[2]), item->destination);
 
 			switch (item->action)
 			{
@@ -685,7 +706,14 @@ void df_import_update_rows(df_view_state* s, const df_import_analysis_result* an
 					(void)df_text_copy(dd_slice_of(row->col[0], sizeof row->col[0]), verb);
 					row->text_color[0] = blue_color;
 				}
-				row->icons[2] = DF_ICON_NEXT;
+				if (item->in_collection)
+				{
+					(void)df_text_append(dd_slice_of(row->col[0], sizeof row->col[0]), df_cs(" - "));
+					(void)df_text_append(dd_slice_of(row->col[0], sizeof row->col[0]),
+					                     df_tt(DF_T_IMPORT_IN_COLLECTION));
+					row->text_color[0] = orange_color;
+				}
+				row->icon = DF_ICON_NEXT;
 				row->sort_keys[0] = 1;
 				row->has_sort_key[0] = true;
 				row->work_index = work_index++;
@@ -695,7 +723,7 @@ void df_import_update_rows(df_view_state* s, const df_import_analysis_result* an
 
 			case DF_IMPORT_ACTION_ALREADY_EXISTS:
 				row->text_color[1] = gray_color;
-				row->text_color[3] = gray_color;
+				row->text_color[2] = gray_color;
 				row->sort_keys[0] = 2;
 				row->has_sort_key[0] = true;
 				(void)df_text_copy(dd_slice_of(row->col[0], sizeof row->col[0]), df_tt(DF_T_RESULT_SKIPPED));
@@ -706,12 +734,23 @@ void df_import_update_rows(df_view_state* s, const df_import_analysis_result* an
 
 			case DF_IMPORT_ACTION_ALREADY_IMPORTED:
 				row->text_color[1] = gray_color;
-				row->text_color[3] = gray_color;
+				row->text_color[2] = gray_color;
 				row->text_color[0] = orange_color;
 				(void)df_text_copy(dd_slice_of(row->col[0], sizeof row->col[0]), df_tt(DF_T_PREVIOUSLY_IMPORTED));
 				row->sort_keys[0] = 3;
 				row->has_sort_key[0] = true;
 				++already_imported;
+				break;
+
+			case DF_IMPORT_ACTION_NOT_MEDIA:
+				row->text_color[1] = gray_color;
+				row->text_color[2] = gray_color;
+				(void)df_text_copy(dd_slice_of(row->col[0], sizeof row->col[0]), df_tt(DF_T_RESULT_SKIPPED));
+				(void)df_text_append(dd_slice_of(row->col[0], sizeof row->col[0]), df_cs(" - "));
+				(void)df_text_append(dd_slice_of(row->col[0], sizeof row->col[0]), df_tt(DF_T_IMPORT_NOT_MEDIA));
+				row->sort_keys[0] = 4;
+				row->has_sort_key[0] = true;
+				++not_media;
 				break;
 			}
 		}
@@ -741,12 +780,29 @@ void df_import_update_rows(df_view_state* s, const df_import_analysis_result* an
 	state.analysis_options.dest_structure = df_intern(options->dest_structure);
 	state.analysis_valid = true;
 
+	const dd_slice_u8 status = dd_slice_of(state.list.status, sizeof state.list.status);
+	if (imports > 0)
+	{
+		const bool in_collection = df_index_state_is_in_collection(s->item_index, options->dest_folder);
+		(void)df_format1(df_tt(in_collection ? DF_T_IMPORT_TO_FMT : DF_T_IMPORT_TO_OUTSIDE_FMT), options->dest_folder,
+		                 status);
+		(void)df_text_append(status, df_cs("   "));
+	}
+	else
+	{
+		state.list.status[0] = 0;
+	}
+
 	dd_string imp_str = df_tt(DF_T_IMPORT);
 	dd_string ex_str = df_tt(DF_T_EXISTS);
 	dd_string prev_str = df_tt(DF_T_PREVIOUSLY_IMPORTED);
-	snprintf(state.list.status, sizeof state.list.status, "%d %.*s   %d %.*s   %zu %.*s", imports, (int)imp_str.len,
-	         (const char*)imp_str.p, exists, (int)ex_str.len, (const char*)ex_str.p,
-	         (size_t)already_imported + state.left_on_device, (int)prev_str.len, (const char*)prev_str.p);
+	char counts[DF_LINE_CAP];
+	snprintf(counts, sizeof counts, "%d %.*s   %d %.*s   %zu %.*s", imports, (int)imp_str.len, (const char*)imp_str.p,
+	         exists, (int)ex_str.len, (const char*)ex_str.p, (size_t)already_imported + state.left_on_device,
+	         (int)prev_str.len, (const char*)prev_str.p);
+	(void)df_text_append(status, df_cs(counts));
+	import_append_count(status, (size_t)not_media, DF_T_IMPORT_NOT_MEDIA);
+	import_append_count(status, df_count_imports_in_collection(&state.analysis), DF_T_IMPORT_IN_COLLECTION);
 
 	size_t col_count = (options->collision == DF_COLLISION_REPLACE || options->collision == DF_COLLISION_AUTO_RENAME)
 	                       ? df_count_import_colliding_writes(&state.analysis)
@@ -1408,6 +1464,10 @@ static void import_analyze_work_worker(void* block)
 		                                                          scan_items.count},
 		                               &t->options, &t->previous_imported, t->cancel, t->cancel_gen,
 		                               &t->analysis_result);
+		if (t->status == DD_OK)
+		{
+			t->status = df_import_mark_in_collection(t->s->item_index, &t->analysis_result, t->cancel, t->cancel_gen);
+		}
 	}
 	if (t->status != DD_OK && t->error[0] == 0)
 	{
@@ -1564,6 +1624,17 @@ void df_import_analyze(df_view_state* s)
 
 /* ---- View Callbacks & Ops ------------------------------------------------------------------------------------ */
 
+/* A commit of the text already set, as Enter and leaving the field send, keeps the analysis made for it. */
+static bool import_edit_unchanged(const ui_event* e)
+{
+	const df_settings* cfg = df_setting();
+	const char* const held = e->id == ID_IMPORT_SOURCE_EDIT      ? cfg->import.source_path
+	                         : e->id == ID_IMPORT_DEST_EDIT      ? cfg->import.destination_path
+	                         : e->id == ID_IMPORT_STRUCTURE_EDIT ? cfg->import.dest_folder_structure
+	                                                             : NULL;
+	return e->type == UI_EV_COMMIT && held != NULL && dd_string_eq(e->in.text, dd_string_cstr(held));
+}
+
 static uint32_t import_view_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
 	if (df_frame_task_event(view, e, DF_VIEW_TYPE_IMPORT))
@@ -1601,14 +1672,11 @@ static uint32_t import_view_fn(void* app, ui_view* view, const ui_event* e, ui_r
 		}
 		if (e->id == ID_IMPORT_OTHER_CHECK)
 		{
-			state.select_other_folder = e->in.value != 0;
-			if (state.select_other_folder)
+			state.select_other_folder = true;
+			for (size_t i = 0; i < state.sources.count; ++i)
 			{
-				for (size_t i = 0; i < state.sources.count; ++i)
-				{
-					df_import_source* src = (df_import_source*)df_array_at(&state.sources, i);
-					src->selected = false;
-				}
+				df_import_source* src = (df_import_source*)df_array_at(&state.sources, i);
+				src->selected = false;
 			}
 			import_sync_sources_ui();
 			ui_update_view(view);
@@ -1618,6 +1686,12 @@ static uint32_t import_view_fn(void* app, ui_view* view, const ui_event* e, ui_r
 		if (e->id == ID_IMPORT_IGNORE_PREV)
 		{
 			cfg->import.ignore_previous = e->in.value != 0;
+			import_invalidate_analysis(s);
+			return UI_DONE;
+		}
+		if (e->id == ID_IMPORT_SKIP_NON_MEDIA)
+		{
+			cfg->import.skip_non_media = e->in.value != 0;
 			import_invalidate_analysis(s);
 			return UI_DONE;
 		}
@@ -1646,6 +1720,10 @@ static uint32_t import_view_fn(void* app, ui_view* view, const ui_event* e, ui_r
 
 	case UI_EV_CHANGE:
 	case UI_EV_COMMIT:
+		if (import_edit_unchanged(e))
+		{
+			return UI_DONE;
+		}
 		if (e->id == ID_IMPORT_SOURCE_EDIT)
 		{
 			(void)df_path_copy(dd_slice_of(cfg->import.source_path, sizeof cfg->import.source_path), e->in.text);
@@ -1765,7 +1843,8 @@ static void import_activate(df_view_state* s, ld_size extent)
 {
 	(void)s;
 	(void)extent;
-	df_view_list_init(&state.list, &state.block.view, ID_IMPORT_TABLE, 4);
+	df_view_list_init(&state.list, &state.block.view, ID_IMPORT_TABLE, 3);
+	state.list.row_icons = true;
 	df_view_list_activate(&state.list);
 
 	if (!state.has_staging_lock)
@@ -1887,7 +1966,15 @@ static dd_string import_title(df_view_state* s)
 static dd_string import_status(df_view_state* s)
 {
 	(void)s;
+	if (!state.analysis_valid && !state.list.processing_active && !state.list.showing_results &&
+	    !state.list.rows.count && !state.list.status[0])
+		return df_tt(state.list.empty_message);
 	return df_cs(state.list.status);
+}
+
+static df_view_list* import_list(void)
+{
+	return &state.list;
 }
 
 static df_view_progress import_progress(df_view_state* s)
@@ -1928,6 +2015,7 @@ const df_view_ops df_view_import_ops = {
 	.title = import_title,
 	.status = import_status,
 	.progress = import_progress,
+	.list = import_list,
 	.bars = import_bars,
 	.context_menu = import_context_menu,
 };

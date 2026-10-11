@@ -13,10 +13,13 @@
 #include "app_commands.h"
 #include "app_dialogs.h"
 #include "app_icons.h"
+#include "app_info_bubble.h"
 #include "app_settings.h"
 #include "app_sidebar.h"
 #include "app_text.h"
+#include "app_search.h"
 #include "app_toolbar.h"
+#include "app_version.h"
 #include "df_async.h"
 #include "df_base.h"
 #include "files.h"
@@ -440,6 +443,111 @@ static const ui_snapshot_node* sidebar_named_node(const ui_snapshot* snap, uint3
 	return NULL;
 }
 
+/* The bubble's row with this name, under its heading: its values are the labels to the right of the names, all in one column. */
+static bool info_row_shown(const ui_snapshot* snap, dd_string name, uint32_t* rows)
+{
+	const ui_snapshot_node_list nodes = ui_snapshot_nodes(snap);
+	bool found = false;
+	bool heading = false;
+	int32_t value_x = 0;
+	*rows = 0;
+	for (size_t i = 0; i + 1 < nodes.len; ++i)
+	{
+		const ui_snapshot_node* key = &nodes.p[i];
+		const ui_snapshot_node* value = &nodes.p[i + 1];
+		heading = heading || (key->surface != 0 && key->kind == UI_LABEL &&
+		                      (dd_string_eq(ui_snapshot_string(snap, key->name), df_cs("Diffractor")) ||
+		                       dd_string_eq(ui_snapshot_string(snap, key->text), df_cs("Diffractor"))));
+		if (key->surface == 0 || key->kind != UI_LABEL || value->kind != UI_LABEL || value->y != key->y)
+		{
+			continue;
+		}
+		if (*rows > 0 && value->x != value_x)
+		{
+			return false;
+		}
+		value_x = value->x;
+		*rows += 1;
+		if (value->x < key->x + key->width || value->width <= 0)
+		{
+			return false;
+		}
+		found = found || dd_string_eq(ui_snapshot_string(snap, key->name), name) ||
+		        dd_string_eq(ui_snapshot_string(snap, key->text), name);
+	}
+	return found && heading;
+}
+static void info_tick(dd_test* t, ui_window* w, test_ui_host_ctx* hc, uint64_t now_ms, bool* memory, bool* system,
+                      uint32_t* rows)
+{
+	df_info_bubble_tick(now_ms);
+	ui_frame frame;
+	(void)ui_window_frame(w, &hc->scratch, &frame);
+	dd_pack pack = {.alloc = t->alloc};
+	const ui_snapshot* snap = NULL;
+	*memory = false;
+	*system = false;
+	*rows = 0;
+	if (DD_EXPECT_OK(t, ui_window_snapshot(w, &pack, &snap)))
+	{
+		*memory = info_row_shown(snap, df_cs("Memory"), rows);
+		*system = info_row_shown(snap, df_cs("System"), rows);
+		dd_block_free(&snap->block, t->alloc);
+	}
+}
+
+/* Half a second on the logo shows the short table, five seconds the complete one, and leaving closes it. */
+static void should_show_app_information_over_the_logo(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_INLINE);
+	if (!DD_EXPECT(t, fx != NULL)) return;
+	test_ui_host_ctx hc;
+	ui_host host;
+	if (!DD_EXPECT(t, test_ui_host_create(t, &hc, &host)))
+	{
+		df_test_fixture_destroy(fx);
+		return;
+	}
+	df_settings_reset();
+	const ui_window_config cfg = {.host = &host, .tables = df_ui_app(), .scratch = &hc.scratch, .size = {1200, 800}};
+	const size_t wsize = ui_window_size(&cfg);
+	void* mem = dd_alloc(t->alloc, wsize);
+	ui_window* w = NULL;
+	if (DD_EXPECT_OK(t, ui_window_init(dd_slice_of(mem, wsize), &cfg, &w)))
+	{
+		const ui_slot slots[] = {{.slot = 1, .dock = UI_TOP}};
+		ui_window_set_slots(w, (ui_slot_list){slots, 1});
+		DD_EXPECT_OK(t, ui_window_set_view(w, 1, df_toolbar_title_view(), df_toolbar_title_fn, NULL));
+		df_toolbar_sync(&fx->state);
+		ui_frame frame;
+		(void)ui_window_frame(w, &hc.scratch, &frame);
+		ui_input move = {.kind = UI_IN_POINTER_MOVE, .at = {20.0f, 18.0f}};
+		(void)ui_window_input(w, &move);
+		bool memory;
+		bool system;
+		uint32_t rows;
+		uint32_t brief;
+		info_tick(t, w, &hc, 1000, &memory, &system, &rows);
+		DD_EXPECT(t, rows == 0);
+		info_tick(t, w, &hc, 1499, &memory, &system, &rows);
+		DD_EXPECT(t, rows == 0);
+		info_tick(t, w, &hc, 1500, &memory, &system, &brief);
+		DD_EXPECT(t, memory && !system && brief >= 4);
+		info_tick(t, w, &hc, 5999, &memory, &system, &rows);
+		DD_EXPECT(t, !system && rows == brief);
+		info_tick(t, w, &hc, 6000, &memory, &system, &rows);
+		DD_EXPECT(t, memory && system && rows > brief);
+		move.at = (ld_pointf){600.0f, 700.0f};
+		(void)ui_window_input(w, &move);
+		info_tick(t, w, &hc, 7000, &memory, &system, &rows);
+		DD_EXPECT(t, rows == 0);
+		ui_window_close(w);
+	}
+	dd_free(t->alloc, mem, wsize);
+	test_ui_host_destroy(t, &hc);
+	df_test_fixture_destroy(fx);
+	df_settings_reset();
+}
 static void should_open_the_live_sidebar_row_menu(dd_test* t)
 {
 	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_INLINE);
@@ -1698,8 +1806,8 @@ static df_index_folder* make_tile_paint_folder(dd_string path, df_item* out_item
 	folder->path = df_intern(folder_path);
 	folder->name = df_intern(sys_path_file_name(folder_path));
 	df_index_file* files = df_index_folder_files_to_fill(folder);
-	files[0].name = df_intern(sys_path_file_name(path));
-	files[0].ft = df_files_file_type_from_name(files[0].name);
+	files[0].name = df_interned_of(sys_path_file_name(path));
+	files[0].ft = df_files_file_type_from_name(df_interned_text(files[0].name));
 	files[0].file_created = 0;
 	files[0].file_modified = 0;
 	df_item_init_file(out_item, folder, &files[0]);
@@ -2039,11 +2147,11 @@ static void should_paint_turned_tiles_upright(dd_test* t)
 	df_setting()->show_rotated = show_rotated;
 }
 
-static draw_texture_ref expect_gallery_picture(dd_test* t, ui_window* window, test_ui_host_ctx* host,
-                                               const df_item* item, const draw_textures* textures, ld_size expected,
-                                               bool details)
+/* A tile waiting for its thumbnail stays empty, and one that has none shows its type's icon; a details row has the icon
+   and never a picture. */
+static void expect_gallery_type_icon(dd_test* t, ui_window* window, test_ui_host_ctx* host, const df_item* item,
+                                     bool details)
 {
-	draw_texture_ref drawn = {0};
 	ui_changed(df_view_items_ops.view(), df_view_items_tiles_id_for_tests(), 0);
 	ui_frame frame = {0};
 	(void)ui_window_frame(window, &host->scratch, &frame);
@@ -2051,7 +2159,7 @@ static draw_texture_ref expect_gallery_picture(dd_test* t, ui_window* window, te
 	const ui_snapshot* snapshot = NULL;
 	if (!DD_EXPECT_OK(t, ui_window_snapshot(window, &pack, &snapshot)))
 	{
-		return drawn;
+		return;
 	}
 	const ui_snapshot_node* row = sidebar_named_node(snapshot, UI_ROLE_LIST_ITEM, item->name);
 	if (DD_EXPECT(t, row != NULL && row->key == item->key && (details ? row->height == 28 : row->height > 28)))
@@ -2078,69 +2186,32 @@ static draw_texture_ref expect_gallery_picture(dd_test* t, ui_window* window, te
 					const draw_text_layout* text = draw_list_layout(list, cmd);
 					icons += text != NULL && text->glyphs.len == 1 && text->glyphs.p[0].glyph == icon ? 1 : 0;
 				}
-				if (cmd->op == DRAW_OP_IMAGE && cmd->p.image.dst.left >= slot.left &&
-				    cmd->p.image.dst.top >= slot.top && cmd->p.image.dst.right <= slot.right &&
-				    cmd->p.image.dst.bottom <= slot.bottom)
-				{
-					drawn = cmd->p.image.texture;
-					const dd_image_view* image = draw_textures_get(textures, drawn);
-					DD_EXPECT(t, expected.width > 0 && image != NULL && image->width == expected.width &&
-					                 image->height == expected.height);
-					++images;
-				}
+				images += cmd->op == DRAW_OP_IMAGE && cmd->p.image.dst.top >= slot.top &&
+				          cmd->p.image.dst.bottom <= slot.bottom;
 			}
 		}
-		df_expect_size_eq(t, details && expected.width == 0 ? 1 : 0, icons,
-		                  "file-type icon only in Details without a usable thumbnail", __FILE__, __LINE__);
-		df_expect_size_eq(t, expected.width == 0 ? 0 : 1, images, "usable thumbnail takes the same slot", __FILE__,
-		                  __LINE__);
+		const bool waiting = (item->thumbnail_state & DF_THUMBNAIL_LOADING) != 0;
+		df_expect_size_eq(t, details || !waiting ? 1 : 0, icons, "file-type icon unless waiting", __FILE__, __LINE__);
+		df_expect_size_eq(t, 0, images, "no picture", __FILE__, __LINE__);
 	}
 	dd_block_free(&snapshot->block, t->alloc);
-	return drawn;
 }
 
-static void check_details_picture_states(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* state,
-                                         df_item* item)
+static void check_details_icon(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* state,
+                               df_item* item)
 {
-	const ld_size none = {0, 0};
-	const ld_size poster_size = {16, 12};
-	const ld_size hover_size = {7, 9};
-	(void)expect_gallery_picture(t, window, host, item, NULL, none, true);
+	expect_gallery_type_icon(t, window, host, item, true);
 	const df_encoded_image* thumbnail = make_valid_test_image();
-	df_image* surface = make_test_surface(poster_size, DD_ORIENTATION_TOP_LEFT);
-	df_image* hover = make_test_surface(hover_size, DD_ORIENTATION_TOP_LEFT);
-	if (DD_EXPECT(t, thumbnail != NULL && surface != NULL && hover != NULL))
+	df_image* surface = make_test_surface((ld_size){16, 12}, DD_ORIENTATION_TOP_LEFT);
+	if (DD_EXPECT(t, thumbnail != NULL && surface != NULL))
 	{
 		df_item_set_thumbnail(item, thumbnail, NULL, item->modified);
-		if (DD_EXPECT(t, df_item_adopt_thumbnail_surface(item, surface)))
+		if (DD_EXPECT(t, df_item_adopt_thumbnail_surface(item, surface)) &&
+		    DD_EXPECT_OK(t, draw_textures_create(&(draw_textures_config){2, t->alloc}, t->alloc, &state->textures)))
 		{
-			(void)expect_gallery_picture(t, window, host, item, NULL, none, true);
-			if (DD_EXPECT_OK(t, draw_textures_create(&(draw_textures_config){2, t->alloc}, t->alloc, &state->textures)))
-			{
-				draw_textures* textures = state->textures;
-				const draw_texture_ref poster = expect_gallery_picture(t, window, host, item, textures, poster_size,
-				                                                       true);
-				df_view_items_show_hover_frame(state, item->key, item->modified, hover, false);
-				const draw_texture_ref preview = expect_gallery_picture(t, window, host, item, textures, hover_size,
-				                                                        true);
-				draw_textures_remove(textures, preview);
-				(void)expect_gallery_picture(t, window, host, item, textures, poster_size, true);
-
-				draw_textures_remove(textures, poster);
-				/* There is a decoded thumbnail, but neither its old texture nor space for a replacement. */
-				draw_texture_ref occupied[2] = {0};
-				for (size_t i = 0; i < sizeof occupied / sizeof occupied[0]; ++i)
-				{
-					DD_EXPECT_OK(t, draw_textures_put(textures, df_image_view(surface), &occupied[i]));
-				}
-				(void)expect_gallery_picture(t, window, host, item, textures, none, true);
-				draw_textures_remove(textures, occupied[0]);
-				(void)expect_gallery_picture(t, window, host, item, textures, poster_size, true);
-				draw_textures_remove(textures, occupied[1]);
-			}
+			expect_gallery_type_icon(t, window, host, item, true);
 		}
 	}
-	df_image_release(hover);
 	df_image_release(surface);
 	df_encoded_image_release(thumbnail);
 }
@@ -2249,16 +2320,19 @@ static void check_details_gallery(dd_test* t, ui_window* window, test_ui_host_ct
 	df_item_group* group = state->listing.groups.count == 1 ? df_array_at(&state->listing.groups, 0) : NULL;
 	if (DD_EXPECT(t, listed != NULL && group != NULL))
 	{
-		(void)expect_gallery_picture(t, window, host, listed, NULL, (ld_size){0, 0}, false);
+		listed->thumbnail_state = DF_THUMBNAIL_LOADING;
+		expect_gallery_type_icon(t, window, host, listed, false);
+		listed->thumbnail_state = DF_THUMBNAIL_LOAD_FAILED;
+		expect_gallery_type_icon(t, window, host, listed, false);
 		if (DD_EXPECT_OK(t, df_view_state_set_group_display(state, group, DF_ITEM_GROUP_DISPLAY_DETAIL)))
 		{
 			df_view_items_ops.items_changed(state, false);
-			check_details_picture_states(t, window, host, state, listed);
+			check_details_icon(t, window, host, state, listed);
 		}
 	}
 }
 
-static void should_show_a_file_icon_until_details_can_paint_its_thumbnail(dd_test* t)
+static void should_show_only_file_icons_in_details(dd_test* t)
 {
 	const dd_string paths[] = {df_cs("C:\\details-paint.jpg")};
 	with_detached_gallery(t, (dd_view_string){paths, 1}, false, DF_ITEM_SPLITTER_MAX, check_details_gallery, NULL);
@@ -2352,6 +2426,57 @@ static void check_gallery_display_commands(dd_test* t, ui_window* window, test_u
 	DD_EXPECT(t, df_commands_run(DF_CMD_OPTION_HIGHLIGHT_LARGE_ITEMS, 0));
 	df_view_items_ops.items_changed(state, false);
 	DD_EXPECT(t, large->gallery_color == normal);
+	// Never let the single-item preference bypass review of a batch of originals.
+	df_dialog_set_window_for_test(window);
+	df_item_set_clear(&state->selected);
+	DD_EXPECT_OK(t, df_item_set_add(&state->selected, large));
+	DD_EXPECT_EQ_I64(t, DF_PROCESS_RESULT_OK,
+	                 df_view_state_selection_process_result(state, DF_PROCESS_CAN_SAVE_PIXELS).code);
+	df_setting()->confirm_rotations = true;
+	const df_encoded_image* thumb = make_valid_test_image();
+	df_image* surface = make_test_surface((ld_size){16, 12}, DD_ORIENTATION_TOP_LEFT);
+	DD_EXPECT_OK(t, draw_textures_create(&(draw_textures_config){4, t->alloc}, t->alloc, &state->textures));
+	if (DD_EXPECT(t, thumb && surface))
+	{
+		df_item_set_thumbnail(large, thumb, NULL, large->modified);
+		DD_EXPECT(t, df_item_adopt_thumbnail_surface(large, surface));
+	}
+	df_image_release(surface);
+	df_encoded_image_release(thumb);
+	DD_EXPECT(t, df_commands_run(DF_CMD_TOOL_ROTATE_CLOCKWISE, 0));
+	DD_EXPECT(t, df_dialog_is_open());
+	const dd_arena_mark mark = dd_arena_save(&host->scratch);
+	ui_frame frame = {0};
+	(void)ui_window_frame(window, &host->scratch, &frame);
+	size_t previews = 0;
+	for (size_t i = 0; i < frame.layer_count; ++i)
+	{
+		const draw_list* list = frame.layers[i].list;
+		if (!list || !frame.layers[i].surface) continue;
+		const draw_cmd_view commands = draw_list_commands(list);
+		for (size_t j = 0; j < commands.len; ++j)
+		{
+			const draw_cmd* cmd = &commands.p[j];
+			if (cmd->op != DRAW_OP_IMAGE_QUAD) continue;
+			const draw_quad* q = draw_list_quad(list, cmd);
+			DD_EXPECT(t, q && (previews == 0 ? q->a.x < q->b.x : q->a.y < q->b.y));
+			++previews;
+		}
+	}
+	DD_EXPECT_EQ_I64(t, 2, (int64_t)previews);
+	dd_arena_restore(&host->scratch, mark);
+	const ui_input escape = {.kind = UI_IN_KEY_DOWN, .key = UI_KEY_ESCAPE};
+	(void)ui_window_input(window, &escape);
+	DD_EXPECT(t, !df_dialog_is_open());
+	df_setting()->confirm_rotations = false;
+	DD_EXPECT_OK(t, df_item_set_add(&state->selected, small));
+	DD_EXPECT_OK(t, df_item_set_add(&state->selected, medium));
+	DD_EXPECT_EQ_I64(t, 3, (int64_t)state->selected.items.count);
+	DD_EXPECT(t, df_commands_run(DF_CMD_TOOL_ROTATE_ANTICLOCKWISE, 0));
+	DD_EXPECT(t, df_dialog_is_open());
+	(void)ui_window_input(window, &escape);
+	DD_EXPECT(t, !df_dialog_is_open() && !df_setting()->confirm_rotations);
+	df_dialog_set_window_for_test(NULL);
 	df_view_state_set_test_instance(NULL);
 }
 
@@ -2765,6 +2890,281 @@ static void should_sort_and_resize_each_details_group_independently(dd_test* t)
 	}
 	with_detached_gallery(t, (dd_view_string){paths, sizeof paths / sizeof paths[0]}, false, DF_ITEM_SPLITTER_MAX / 2,
 	                      check_gallery_detail_headers, NULL);
+}
+
+static bool add_gallery_metadata(dd_test* t, df_view_state* state, dd_string title)
+{
+	df_index_folder* folder = df_index_folder_make(1, 0);
+	if (!DD_EXPECT(t, folder != NULL)) return false;
+	folder->path = df_intern(df_cs("C:\\gallery"));
+	folder->name = df_intern(df_cs("gallery"));
+	df_index_file* file = df_index_folder_files_to_fill(folder);
+	file->name = df_interned_of(df_cs("heat.jpg"));
+	file->ft = df_files_file_type_from_name(df_interned_text(file->name));
+	file->size = 3200;
+	file->has_metadata = true;
+	file->metadata = df_item_metadata_empty();
+	file->metadata.title = df_interned_of(title);
+	file->metadata.sidecars = df_interned_of(df_cs("heat.xmp heat.dop"));
+	df_item item;
+	df_item_init_file(&item, folder, file);
+	item.thumbnail_state = DF_THUMBNAIL_LOAD_FAILED;
+	item.crc32c = 1;
+	const dd_status result = df_item_set_add(&state->search_items, &item);
+	df_index_folder_release(folder);
+	if (!DD_EXPECT_OK(t, result)) return false;
+	df_view_state_update_item_groups(state);
+	return DD_EXPECT_EQ_U64(t, 1, state->listing.groups.count);
+}
+
+/* A hidden column must remain in the menu even though neither its heading nor its cells are bound. The first pass opens
+   the menu from a column's heading and shows Sidecars; the second opens it from the section's button and resets. */
+static void check_details_chooser(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* state,
+                                  const void* ctx)
+{
+	(void)ctx;
+	if (!add_gallery_metadata(t, state, df_cs("Heat"))) return;
+	df_item_group* group = df_array_at(&state->listing.groups, 0);
+	DD_EXPECT_OK(t, df_view_state_set_group_display(state, group, DF_ITEM_GROUP_DISPLAY_DETAIL));
+	df_view_items_ops.items_changed(state, false);
+	ui_frame frame = {0};
+	dd_pack pack = {.alloc = t->alloc};
+	for (int32_t pass = 0; pass < 3; ++pass)
+	{
+		(void)ui_window_frame(window, &host->scratch, &frame);
+		const ui_snapshot* snap = NULL;
+		if (!DD_EXPECT_OK(t, ui_window_snapshot(window, &pack, &snap))) return;
+		const ui_snapshot_node* size = sidebar_named_node(snap, UI_ROLE_COLUMN_HEADER, df_tt(DF_T_PROP_NAME_SIZE));
+		const ui_snapshot_node* sidecars = sidebar_named_node(snap, UI_ROLE_COLUMN_HEADER, df_tt(DF_T_TABLE_SIDECARS));
+		DD_EXPECT(t, (sidecars != NULL) == (pass == 1));
+		DD_EXPECT(t, sidebar_named_node(snap, UI_ROLE_COLUMN_HEADER, df_tt(DF_T_PROP_NAME_MODIFIED)) == NULL);
+		const ui_snapshot_node* button = sidebar_named_node(snap, UI_ROLE_BUTTON, df_tt(DF_T_DETAIL_COLUMNS_TITLE));
+		if (DD_EXPECT(t, size != NULL && button != NULL) && pass != 2)
+		{
+			if (pass == 0)
+			{
+				context_click(window, (ld_pointf){(float)size->x + 5, (float)size->y + 5});
+			}
+			else
+			{
+				const ui_action press = {.kind = UI_DO_PRESS,
+				                         .via = UI_VIA_TEST,
+				                         .view = button->view,
+				                         .id = button->id,
+				                         .key = button->key};
+				DD_EXPECT_OK(t, ui_window_act(window, &press));
+			}
+		}
+		dd_block_free(&snap->block, t->alloc);
+		if (pass == 2) break;
+		(void)ui_window_frame(window, &host->scratch, &frame);
+		const ui_snapshot* menu = NULL;
+		if (!DD_EXPECT_OK(t, ui_window_snapshot(window, &pack, &menu))) return;
+		const ui_snapshot_node* choice = sidebar_named_node(menu, UI_ROLE_MENU_ITEM, df_tt(DF_T_TABLE_SIDECARS));
+		DD_EXPECT(t, sidebar_named_node(menu, UI_ROLE_MENU_ITEM, df_tt(DF_T_SORT_BY_NAME)) == NULL);
+		DD_EXPECT(t, choice != NULL && ((choice->state & UI_STATE_CHECKED) != 0) == (pass == 1));
+		if (pass == 1) choice = sidebar_named_node(menu, UI_ROLE_MENU_ITEM, df_tt(DF_T_DETAIL_COLUMNS_RESET));
+		if (DD_EXPECT(t, choice != NULL))
+		{
+			const ui_action choose = {.kind = UI_DO_PRESS,
+			                          .via = UI_VIA_TEST,
+			                          .view = choice->view,
+			                          .id = choice->id,
+			                          .key = choice->key};
+			DD_EXPECT_OK(t, ui_window_act(window, &choose));
+			DD_EXPECT(t, dd_string_eq(df_cs(df_setting()->detail_columns), df_cs(pass == 0 ? "photo +sidecars" : "")));
+		}
+		dd_block_free(&menu->block, t->alloc);
+		df_view_items_ops.items_changed(state, false);
+	}
+}
+
+static void should_choose_sidecars_from_details_headings(dd_test* t)
+{
+	with_detached_gallery(t, (dd_view_string){0}, false, DF_ITEM_SPLITTER_MAX / 2, check_details_chooser, NULL);
+}
+
+static const ui_snapshot* snapshot_details(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* state)
+{
+	for (size_t i = 0; i < state->listing.groups.count; ++i)
+	{
+		DD_EXPECT_OK(t, df_view_state_set_group_display(state, df_array_at(&state->listing.groups, i),
+		                                                DF_ITEM_GROUP_DISPLAY_DETAIL));
+	}
+	df_view_items_ops.items_changed(state, false);
+	ui_frame frame = {0};
+	(void)ui_window_frame(window, &host->scratch, &frame);
+	dd_pack pack = {.alloc = t->alloc};
+	const ui_snapshot* snap = NULL;
+	(void)DD_EXPECT_OK(t, ui_window_snapshot(window, &pack, &snap));
+	return snap;
+}
+
+/* An album's tracks say their disc before the track and sort disc by disc; their covers' dimensions are not theirs. */
+static void check_details_tracks(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* state,
+                                 const void* ctx)
+{
+	(void)ctx;
+	static const struct
+	{
+		const char* name;
+		int16_t disk;
+		int16_t track;
+	} songs[] = {{"a.mp3", 2, 1}, {"b.mp3", 1, 3}, {"c.mp3", 0, 7}, {"d.mp3", 1, 0}};
+	for (size_t i = 0; i < sizeof songs / sizeof songs[0]; ++i)
+	{
+		df_index_folder* folder = df_index_folder_make(1, 0);
+		if (!DD_EXPECT(t, folder != NULL)) return;
+		folder->path = df_intern(df_cs("C:\\album"));
+		folder->name = df_intern(df_cs("album"));
+		df_index_file* file = df_index_folder_files_to_fill(folder);
+		file->name = df_interned_of(df_cs(songs[i].name));
+		file->ft = df_files_file_type_from_name(df_interned_text(file->name));
+		file->size = 3200;
+		file->file_modified = INT64_C(134000000000000000);
+		file->has_metadata = true;
+		file->metadata = df_item_metadata_empty();
+		file->metadata.width = 600;
+		file->metadata.height = 600;
+		df_item_details details = {0};
+		details.disk = (df_xy16){songs[i].disk, 0};
+		details.track = (df_xy16){songs[i].track, 0};
+		df_item_metadata_set_details(&file->metadata, &details);
+		df_item item;
+		df_item_init_file(&item, folder, file);
+		item.thumbnail_state = DF_THUMBNAIL_LOAD_FAILED;
+		item.crc32c = 1;
+		DD_EXPECT_OK(t, df_item_set_add(&state->search_items, &item));
+		df_index_folder_release(folder);
+	}
+	df_view_state_update_item_groups(state);
+	if (!DD_EXPECT_EQ_U64(t, 1, state->listing.groups.count)) return;
+
+	const ui_snapshot* snap = snapshot_details(t, window, host, state);
+	if (snap == NULL) return;
+	DD_EXPECT(t, sidebar_named_node(snap, UI_ROLE_COLUMN_HEADER, df_cs("#")) != NULL);
+	DD_EXPECT(t, sidebar_named_node(snap, UI_ROLE_COLUMN_HEADER, df_tt(DF_T_PROP_NAME_DISK)) == NULL);
+	DD_EXPECT(t, sidebar_named_node(snap, UI_ROLE_COLUMN_HEADER, df_tt(DF_T_PROP_NAME_DIMENSIONS)) == NULL);
+	DD_EXPECT(t, sidebar_named_node(snap, UI_ROLE_COLUMN_HEADER, df_tt(DF_T_PROP_NAME_MODIFIED)) == NULL);
+	dd_block_free(&snap->block, t->alloc);
+
+	uint8_t number[16];
+	DD_EXPECT_STR(t, "1:3", df_format_track(1, 3, dd_slice_of(number, sizeof number)));
+	DD_EXPECT_STR(t, "7", df_format_track(0, 7, dd_slice_of(number, sizeof number)));
+	DD_EXPECT_STR(t, "", df_format_track(1, 0, dd_slice_of(number, sizeof number)));
+
+	const df_group_key key = ((const df_item_group*)df_array_at(&state->listing.groups, 0))->key;
+	df_view_state_sort_detail_group(state, &key, DF_DETAIL_COLUMN_TRACK, true);
+	df_view_state_update_item_groups(state);
+	static const char* const sorted[] = {"c.mp3", "b.mp3", "a.mp3", "d.mp3"};
+	for (size_t i = 0; i < sizeof sorted / sizeof sorted[0]; ++i)
+	{
+		const df_item* item = df_listing_at_order(&state->listing, i);
+		if (DD_EXPECT(t, item != NULL)) DD_EXPECT_STR(t, sorted[i], item->name);
+	}
+
+	/* The date the groups are made by shows though songs hide it. */
+	df_view_state_set_group_order(state, true, DF_GROUP_BY_DATE_MODIFIED, true, DF_SORT_BY_NAME);
+	df_view_state_update_item_groups(state);
+	snap = snapshot_details(t, window, host, state);
+	if (snap == NULL) return;
+	DD_EXPECT(t, sidebar_named_node(snap, UI_ROLE_COLUMN_HEADER, df_tt(DF_T_PROP_NAME_MODIFIED)) != NULL);
+	dd_block_free(&snap->block, t->alloc);
+}
+
+static void should_number_details_tracks_with_their_disc(dd_test* t)
+{
+	with_detached_gallery(t, (dd_view_string){0}, false, DF_ITEM_SPLITTER_MAX / 2, check_details_tracks, NULL);
+}
+
+/* A titled file has its title above its name, in a row two lines high; without a title the name stands alone. */
+static void check_details_stack(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* state,
+                                const void* ctx)
+{
+	const bool titled = ctx != NULL;
+	if (!add_gallery_metadata(t, state, titled ? *(const dd_string*)ctx : (dd_string){0})) return;
+	df_item_group* group = df_array_at(&state->listing.groups, 0);
+	DD_EXPECT_OK(t, df_view_state_set_group_display(state, group, DF_ITEM_GROUP_DISPLAY_DETAIL));
+	df_view_items_ops.items_changed(state, false);
+	ui_frame frame = {0};
+	(void)ui_window_frame(window, &host->scratch, &frame);
+	dd_pack pack = {.alloc = t->alloc};
+	const ui_snapshot* snap = NULL;
+	if (!DD_EXPECT_OK(t, ui_window_snapshot(window, &pack, &snap))) return;
+	const ui_snapshot_node* row = sidebar_named_node(snap, UI_ROLE_LIST_ITEM, df_cs("heat.jpg"));
+	if (DD_EXPECT(t, row != NULL))
+	{
+		DD_EXPECT_EQ_I64(t, titled ? 44 : 28, row->height);
+		/* The lines at the left of the name's column, just past the icon. */
+		size_t lines = 0;
+		for (size_t l = 0; l < frame.layer_count; ++l)
+		{
+			const ui_layer* layer = &frame.layers[l];
+			if (layer->list == NULL) continue;
+			const draw_cmd_view cmds = draw_list_commands(layer->list);
+			for (size_t i = 0; i < cmds.len; ++i)
+			{
+				const draw_cmd* cmd = &cmds.p[i];
+				if (cmd->op != DRAW_OP_TEXT) continue;
+				const float x = (float)cmd->p.text.origin.x + (float)layer->bounds.left - (float)row->x;
+				const float y = (float)cmd->p.text.origin.y + (float)layer->bounds.top - (float)row->y;
+				lines += x > 28 && x < 60 && y >= 0 && y < (float)row->height;
+			}
+		}
+		DD_EXPECT_EQ_U64(t, titled ? 2 : 1, lines);
+	}
+	dd_block_free(&snap->block, t->alloc);
+}
+
+static void should_stack_a_title_above_the_file_name_in_details(dd_test* t)
+{
+	const dd_string title = df_cs("Heat");
+	with_detached_gallery(t, (dd_view_string){0}, false, DF_ITEM_SPLITTER_MAX / 2, check_details_stack, &title);
+	with_detached_gallery(t, (dd_view_string){0}, false, DF_ITEM_SPLITTER_MAX / 2, check_details_stack, NULL);
+}
+
+/* An address has its own clipboard action; the title's copy is not a second copy of the address. */
+static void check_title_link_menu(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* state,
+                                  const void* ctx)
+{
+	(void)ctx;
+	const dd_string title = df_cs("https://example.com/heat Heat");
+	if (!add_gallery_metadata(t, state, title)) return;
+	const df_item* item = df_listing_at_order(&state->listing, 0);
+	if (!DD_EXPECT(t, item != NULL && state->display != NULL)) return;
+	DD_EXPECT_OK(t, df_item_set_add(&state->selected, item));
+	state->display->is_one = true;
+	state->display->item1_key = item->key;
+	df_view_items_ops.items_changed(state, false);
+	df_view_items_ops.update_media_elements(state);
+	ui_frame frame = {0};
+	(void)ui_window_frame(window, &host->scratch, &frame);
+	dd_pack pack = {.alloc = t->alloc};
+	const ui_snapshot* snap = NULL;
+	if (!DD_EXPECT_OK(t, ui_window_snapshot(window, &pack, &snap))) return;
+	const ui_snapshot_node* heading = sidebar_named_node(snap, UI_ROLE_HEADING, title);
+	if (DD_EXPECT(t, heading != NULL))
+	{
+		context_click(window, (ld_pointf){(float)heading->x + 8, (float)heading->y + (float)heading->height * 0.5f});
+		(void)ui_window_frame(window, &host->scratch, &frame);
+		const ui_snapshot* menu = NULL;
+		if (DD_EXPECT_OK(t, ui_window_snapshot(window, &pack, &menu)))
+		{
+			const ui_snapshot_node* open = sidebar_named_node(menu, UI_ROLE_MENU_ITEM, df_tt(DF_T_OPEN_LINK));
+			const ui_snapshot_node* address = sidebar_named_node(menu, UI_ROLE_MENU_ITEM,
+			                                                     df_tt(DF_T_COPY_LINK_ADDRESS));
+			const ui_snapshot_node* copy = sidebar_named_node(menu, UI_ROLE_MENU_ITEM, df_tt(DF_T_COPY_TITLE));
+			DD_EXPECT(t, open != NULL && address != NULL && copy != NULL && open->y < address->y &&
+			                 address->y < copy->y && address->command != copy->command);
+			dd_block_free(&menu->block, t->alloc);
+		}
+	}
+	dd_block_free(&snap->block, t->alloc);
+}
+
+static void should_offer_copy_title_separately_from_copy_link_address(dd_test* t)
+{
+	with_detached_gallery(t, (dd_view_string){0}, false, DF_ITEM_SPLITTER_MAX / 2, check_title_link_menu, NULL);
 }
 
 static uint32_t expect_gallery_tip(dd_test* t, ui_window* window, test_ui_host_ctx* host, dd_string title,
@@ -4170,7 +4570,7 @@ static void should_record_the_state_each_document_line_starts_in(dd_test* t)
 	df_expect_i32_eq(t, 4, (int32_t)cpp.cookies.count, "a state for every line", __FILE__, __LINE__);
 	if (cpp.cookies.count == 4)
 	{
-		const uint32_t* c = (const uint32_t*)cpp.cookies.p;
+		const uint64_t* c = (const uint64_t*)cpp.cookies.p;
 		df_expect_bool_eq(t, true, c[0] == 0 && c[1] != 0 && c[2] != 0 && c[3] == 0, "inside the comment and out of it",
 		                  __FILE__, __LINE__);
 	}
@@ -4577,8 +4977,11 @@ static void should_draw_the_document_selection_behind_its_text(dd_test* t)
 			}
 			df_expect_size_eq(t, 0, rect_count, "nothing selected, nothing filled", __FILE__, __LINE__);
 			df_expect_size_eq(t, 2, text_count, "a call a row", __FILE__, __LINE__);
-			df_expect_bool_eq(t, true, row1_hl.len > 0 && row1_hl.p[0].offset == 0 && row1_hl.p[0].length == 3,
-			                  "the keyword is coloured", __FILE__, __LINE__);
+			// The blank after a word may share its run, which draws nothing; the name after it may not.
+			df_expect_bool_eq(t, true,
+			                  row1_hl.len == 1 && row1_hl.p[0].offset == 0 && row1_hl.p[0].length >= 3 &&
+			                      row1_hl.p[0].length <= 4,
+			                  "the keyword is coloured, and the name is not", __FILE__, __LINE__);
 			dd_arena_free(&draw_arena);
 
 			df_document_state_select(&doc, (df_document_position){0, 4}, (df_document_position){1, 3});
@@ -4616,8 +5019,8 @@ static void should_draw_the_document_selection_behind_its_text(dd_test* t)
 				df_expect_bool_eq(t, true, rects[1].left == 0 && rects[1].right > 0, "from the start of the second",
 				                  __FILE__, __LINE__);
 			}
-			df_expect_size_eq(t, 0, sel_row1_hl.len, "the selected keyword is drawn in the text colour", __FILE__,
-			                  __LINE__);
+			df_expect_bool_eq(t, true, sel_row1_hl.len == 0 || (sel_row1_hl.len == 1 && sel_row1_hl.p[0].offset >= 3),
+			                  "the selected keyword is drawn in the text colour", __FILE__, __LINE__);
 			dd_arena_free(&draw_arena);
 			df_document_canvas_free(&cs);
 
@@ -5218,9 +5621,8 @@ static void should_resize_list_columns_by_their_dividers(dd_test* t)
 
 	review_test_view_block block;
 	df_view_list list;
-	review_test_block_init(&block, &list, 4);
-	const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_ACTION, DF_T_SOURCE, DF_TEXT_EMPTY, DF_T_DESTINATION,
-	                                             DF_TEXT_EMPTY};
+	review_test_block_init(&block, &list, 3);
+	const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_ACTION, DF_T_SOURCE, DF_T_DESTINATION};
 	df_view_list_set_columns(&list, titles, NULL, DF_TEXT_EMPTY);
 	dd_test_expect_status(t, DD_OK, ui_window_set_view(w, 1, &block.view, review_test_view_fn, &list), "set view",
 	                      __FILE__, __LINE__);
@@ -5228,11 +5630,21 @@ static void should_resize_list_columns_by_their_dividers(dd_test* t)
 	df_list_row row;
 	memset(&row, 0, sizeof row);
 	memset(row.col[1], 'o', 60);
-	row.icons[2] = DF_ICON_NEXT;
-	memset(row.col[3], 'n', 60);
+	row.icon = DF_ICON_NEXT;
+	memset(row.col[2], 'n', 60);
 	dd_test_expect_status(t, DD_OK, df_view_list_review_rows(&list, (df_list_row_view){&row, 1}),
 	                      "review rows populated", __FILE__, __LINE__);
-	df_expect_u32_eq(t, 4, df_view_list_column_count(&list), "4 columns before results", __FILE__, __LINE__);
+	df_expect_u32_eq(t, 3, df_view_list_column_count(&list), "3 columns before results", __FILE__, __LINE__);
+
+	const uint32_t plain_fields = block.table.items.binding.field_count;
+	list.row_icons = true;
+	df_view_list_bind(&list);
+	const ui_binding* bound = &block.table.items.binding;
+	df_expect_bool_eq(t, true,
+	                  bound->field_count == plain_fields + 1u && bound->fields[plain_fields].use == UI_USE_ICON &&
+	                      bound->fields[plain_fields].at == (uint32_t)offsetof(df_list_row, icon),
+	                  "a list with row icons binds them for its first column, not a column of their own", __FILE__,
+	                  __LINE__);
 
 	ui_frame frame;
 	(void)ui_window_frame(w, &hc.scratch, &frame);
@@ -5249,7 +5661,7 @@ static void should_resize_list_columns_by_their_dividers(dd_test* t)
 
 	const float status_w = *table_width(&block.table, &list, 0);
 	const float left_x = block.table.control.bounds.x;
-	const float new_names_w = *table_width(&block.table, &list, 3);
+	const float new_names_w = *table_width(&block.table, &list, 2);
 
 	const ui_input press_at = {.kind = UI_IN_POINTER_DOWN, .button = UI_POINTER_LEFT, .at = {grab_x, grab_y}};
 	const ui_input release_at = {.kind = UI_IN_POINTER_UP, .button = UI_POINTER_LEFT, .at = {grab_x, grab_y}};
@@ -5271,7 +5683,7 @@ static void should_resize_list_columns_by_their_dividers(dd_test* t)
 	               "the columns before it stay as they were", __FILE__, __LINE__);
 	df_expect_near(t, (double)left_x, (double)block.table.control.bounds.x, 0.5, "and where they were", __FILE__,
 	               __LINE__);
-	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 3) <= new_names_w,
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 2) <= new_names_w,
 	                  "the column after it gives up the room", __FILE__, __LINE__);
 
 	const float dragged = *table_width(&block.table, &list, 1);
@@ -5316,9 +5728,8 @@ static void should_show_a_run_on_the_rows_it_ran(dd_test* t)
 		return;
 	}
 	review_test_view_block block;
-	review_test_block_init(&block, &storage->list, 4);
-	const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_ACTION, DF_T_SOURCE, DF_TEXT_EMPTY, DF_T_DESTINATION,
-	                                             DF_TEXT_EMPTY};
+	review_test_block_init(&block, &storage->list, 3);
+	const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_ACTION, DF_T_SOURCE, DF_T_DESTINATION};
 	df_view_list_set_columns(&storage->list, titles, NULL, DF_TEXT_EMPTY);
 
 	const char* names[3] = {"b-first", "a-second", "c-third"};
@@ -5327,7 +5738,7 @@ static void should_show_a_run_on_the_rows_it_ran(dd_test* t)
 	{
 		df_text_copy(dd_slice_of((uint8_t*)storage->rows[i].col[0], sizeof storage->rows[i].col[0]), df_cs("Copy"));
 		df_text_copy(dd_slice_of((uint8_t*)storage->rows[i].col[1], sizeof storage->rows[i].col[1]), df_cs(names[i]));
-		snprintf(storage->rows[i].col[3], sizeof storage->rows[i].col[3], "%s-destination", names[i]);
+		snprintf(storage->rows[i].col[2], sizeof storage->rows[i].col[2], "%s-destination", names[i]);
 	}
 
 	dd_test_expect_status(t, DD_OK, df_view_list_review_rows(&storage->list, (df_list_row_view){storage->rows, 3}),
@@ -5337,26 +5748,26 @@ static void should_show_a_run_on_the_rows_it_ran(dd_test* t)
 	const df_list_row* first_sorted = (const df_list_row*)df_array_at(&storage->list.rows, first_idx);
 	df_expect_text_eq(t, df_cs("a-second"), df_cs(first_sorted->col[1]), "a heading sorts the rows by its column",
 	                  __FILE__, __LINE__);
-	df_expect_u32_eq(t, 4, df_view_list_column_count(&storage->list), "the review shows its own columns", __FILE__,
+	df_expect_u32_eq(t, 3, df_view_list_column_count(&storage->list), "the review shows its own columns", __FILE__,
 	                 __LINE__);
 
 	const df_item_status statuses[2] = {DF_ITEM_SUCCESS, DF_ITEM_FAIL};
 	df_view_list_show_statuses(&storage->list, (df_item_status_view){statuses, 2});
-	df_expect_u32_eq(t, 5, df_view_list_column_count(&storage->list), "a finished run adds a Status column", __FILE__,
+	df_expect_u32_eq(t, 4, df_view_list_column_count(&storage->list), "a finished run adds a Status column", __FILE__,
 	                 __LINE__);
-	df_expect_text_eq(t, df_tt(DF_T_STATUS), df_tt(storage->list.col_titles[4]), "headed Status", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_tt(DF_T_STATUS), df_tt(storage->list.col_titles[3]), "headed Status", __FILE__, __LINE__);
 
 	const df_list_row* r_b = (const df_list_row*)df_array_at(&storage->list.rows, 0);
 	const df_list_row* r_a = (const df_list_row*)df_array_at(&storage->list.rows, 1);
 	const df_list_row* r_c = (const df_list_row*)df_array_at(&storage->list.rows, 2);
 
-	df_expect_text_ieq(t, df_tt(DF_T_RESULT_SUCCESS), df_cs(r_b->col[4]), "the first reported row succeeded", __FILE__,
+	df_expect_text_ieq(t, df_tt(DF_T_RESULT_SUCCESS), df_cs(r_b->col[3]), "the first reported row succeeded", __FILE__,
 	                   __LINE__);
-	df_expect_text_ieq(t, df_tt(DF_T_RESULT_FAILED), df_cs(r_a->col[4]), "the second failed, sorted first or not",
+	df_expect_text_ieq(t, df_tt(DF_T_RESULT_FAILED), df_cs(r_a->col[3]), "the second failed, sorted first or not",
 	                   __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_tt(DF_T_RESULT_NOT_RUN), df_cs(r_c->col[4]), "a row the run never reached was not run",
+	df_expect_text_ieq(t, df_tt(DF_T_RESULT_NOT_RUN), df_cs(r_c->col[3]), "a row the run never reached was not run",
 	                   __FILE__, __LINE__);
-	df_expect_text_eq(t, df_cs("a-second-destination"), df_cs(r_a->col[3]), "what the review said stays", __FILE__,
+	df_expect_text_eq(t, df_cs("a-second-destination"), df_cs(r_a->col[2]), "what the review said stays", __FILE__,
 	                  __LINE__);
 	df_expect_bool_eq(t, true, r_c->text_color[1] != 0, "a row that did nothing is dimmed", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, r_b->text_color[1] == 0, "and one that did something is not", __FILE__, __LINE__);
@@ -5368,7 +5779,7 @@ static void should_show_a_run_on_the_rows_it_ran(dd_test* t)
 // The review is a list the keyboard selects from while the view has it, as any list is: Down puts the cursor on the
 // first row and then a row on, Page Down a page on, End on the last and Home on the first, picking out the row it
 // reaches and scrolling to keep it in sight. Shift extends what is picked out and Ctrl moves the cursor alone; Ctrl+A
-// picks out every row and its text is a line a row, the arrows' column left out. Escape lets go of what is picked out
+// picks out every row. Escape lets go of what is picked out
 // before it closes the task, and a letter is left to the window.
 static void should_select_a_review_by_its_keys(dd_test* t)
 {
@@ -5401,9 +5812,8 @@ static void should_select_a_review_by_its_keys(dd_test* t)
 
 	review_test_view_block block;
 	df_view_list list;
-	review_test_block_init(&block, &list, 4);
-	const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_ACTION, DF_T_SOURCE, DF_TEXT_EMPTY, DF_T_DESTINATION,
-	                                             DF_TEXT_EMPTY};
+	review_test_block_init(&block, &list, 3);
+	const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_ACTION, DF_T_SOURCE, DF_T_DESTINATION};
 	df_view_list_set_columns(&list, titles, NULL, DF_TEXT_EMPTY);
 
 	dd_test_expect_status(t, DD_OK, ui_window_set_view(w, 1, &block.view, review_test_view_fn, &list), "set view",
@@ -5419,7 +5829,7 @@ static void should_select_a_review_by_its_keys(dd_test* t)
 		{
 			memset(r, 0, sizeof *r);
 			snprintf(r->col[1], sizeof r->col[1], "old-%" PRId32, i);
-			snprintf(r->col[3], sizeof r->col[3], "new-%" PRId32, i);
+			snprintf(r->col[2], sizeof r->col[2], "new-%" PRId32, i);
 		}
 	}
 	dd_test_expect_status(t, DD_OK,
@@ -5479,9 +5889,6 @@ static void should_select_a_review_by_its_keys(dd_test* t)
 	df_expect_bool_eq(t, true, ui_window_input(w, &ctrl_a), "Ctrl+A picks out every row", __FILE__, __LINE__);
 	df_expect_size_eq(t, 200, count_selected_review_rows(&list), "all of them", __FILE__, __LINE__);
 
-	df_expect_bool_eq(t, true, list.col_titles[2] == DF_TEXT_EMPTY && list.col_titles[4] == DF_TEXT_EMPTY,
-	                  "a line a row, each column parted by a tab and the arrows left out", __FILE__, __LINE__);
-
 	const ui_input letter_x = {.kind = UI_IN_KEY_DOWN, .key = 'X'};
 	df_expect_bool_eq(t, false, ui_window_input(w, &letter_x), "a letter is left to the window", __FILE__, __LINE__);
 
@@ -5498,8 +5905,8 @@ static void should_select_a_review_by_its_keys(dd_test* t)
 
 // A review's headings sort its rows as every headed table's do: a first click the column's own way - the first
 // column's too - a second the other way and a third back to the review's own order. Text sorts as it reads, numbers
-// in it by value, and a column the review gives keys sorts by them. A heading over arrows alone is no button, and a
-// press on a row picks it out as a click does in any list.
+// in it by value, and a column the review gives keys sorts by them. A press on a row picks it out as a click does in
+// any list.
 static void should_sort_a_review_from_its_headings(dd_test* t)
 {
 	struct
@@ -5512,9 +5919,8 @@ static void should_sort_a_review_from_its_headings(dd_test* t)
 		return;
 	}
 	review_test_view_block block;
-	review_test_block_init(&block, &storage->list, 4);
-	const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_ACTION, DF_T_SOURCE, DF_TEXT_EMPTY, DF_T_DESTINATION,
-	                                             DF_TEXT_EMPTY};
+	review_test_block_init(&block, &storage->list, 3);
+	const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_ACTION, DF_T_SOURCE, DF_T_DESTINATION};
 	df_view_list_set_columns(&storage->list, titles, NULL, DF_TEXT_EMPTY);
 
 	const char* actions[3] = {"Skip", "Copy", "Exists"};
@@ -5527,8 +5933,8 @@ static void should_sort_a_review_from_its_headings(dd_test* t)
 		storage->rows[i].sort_keys[0] = ranks[i];
 		storage->rows[i].has_sort_key[0] = true;
 		df_text_copy(dd_slice_of((uint8_t*)storage->rows[i].col[1], sizeof storage->rows[i].col[1]), df_cs(names[i]));
-		storage->rows[i].icons[2] = DF_ICON_NEXT;
-		snprintf(storage->rows[i].col[3], sizeof storage->rows[i].col[3], "%s-new", names[i]);
+		storage->rows[i].icon = DF_ICON_NEXT;
+		snprintf(storage->rows[i].col[2], sizeof storage->rows[i].col[2], "%s-new", names[i]);
 	}
 
 	dd_test_expect_status(t, DD_OK, df_view_list_review_rows(&storage->list, (df_list_row_view){storage->rows, 3}),
@@ -5547,8 +5953,6 @@ static void should_sort_a_review_from_its_headings(dd_test* t)
 
 	df_expect_bool_eq(t, true, (storage->list.fields[2 + 1].flags & UI_FIELD_SORT) != 0,
 	                  "the names' heading answers a click", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, (storage->list.fields[2 + 2].flags & UI_FIELD_SORT) != 0,
-	                  "a heading over arrows alone is no button", __FILE__, __LINE__);
 
 	df_view_list_click_heading(&storage->list, 3);
 	jlen = 0;
@@ -5677,9 +6081,8 @@ static void should_run_a_table_from_edge_to_edge(dd_test* t)
 
 	review_test_view_block block;
 	df_view_list list;
-	review_test_block_init(&block, &list, 4);
-	const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_ACTION, DF_T_SOURCE, DF_TEXT_EMPTY, DF_T_DESTINATION,
-	                                             DF_TEXT_EMPTY};
+	review_test_block_init(&block, &list, 3);
+	const df_text_id titles[DF_LIST_MAX_COLS] = {DF_T_ACTION, DF_T_SOURCE, DF_T_DESTINATION};
 	df_view_list_set_columns(&list, titles, NULL, DF_TEXT_EMPTY);
 	dd_test_expect_status(t, DD_OK, ui_window_set_view(w, 1, &block.view, review_test_view_fn, &list), "set view",
 	                      __FILE__, __LINE__);
@@ -5687,11 +6090,11 @@ static void should_run_a_table_from_edge_to_edge(dd_test* t)
 	df_list_row row;
 	memset(&row, 0, sizeof row);
 	df_text_copy(dd_slice_of((uint8_t*)row.col[1], sizeof row.col[1]), df_cs("abcdefghij"));
-	row.icons[2] = DF_ICON_NEXT;
-	df_text_copy(dd_slice_of((uint8_t*)row.col[3], sizeof row.col[3]), df_cs("klmnopqrst"));
+	row.icon = DF_ICON_NEXT;
+	df_text_copy(dd_slice_of((uint8_t*)row.col[2], sizeof row.col[2]), df_cs("klmnopqrst"));
 	dd_test_expect_status(t, DD_OK, df_view_list_review_rows(&list, (df_list_row_view){&row, 1}), "row added", __FILE__,
 	                      __LINE__);
-	df_expect_u32_eq(t, 4, df_view_list_column_count(&list), "table has 4 columns", __FILE__, __LINE__);
+	df_expect_u32_eq(t, 3, df_view_list_column_count(&list), "table has 4 columns", __FILE__, __LINE__);
 
 	ui_frame frame;
 	(void)ui_window_frame(w, &hc.scratch, &frame);
@@ -5709,7 +6112,7 @@ static void should_run_a_table_from_edge_to_edge(dd_test* t)
 
 	const float w0 = *table_width(&block.table, &list, 0);
 	const float w1 = *table_width(&block.table, &list, 1);
-	const float w3 = *table_width(&block.table, &list, 3);
+	const float w3 = *table_width(&block.table, &list, 2);
 	const float grab_x = table_left + 120.0f;
 	df_expect_bool_eq(t, true, grab_x > table_left, "the divider after the first name column can be grabbed", __FILE__,
 	                  __LINE__);
@@ -5722,7 +6125,7 @@ static void should_run_a_table_from_edge_to_edge(dd_test* t)
 	               __FILE__, __LINE__);
 	df_expect_near(t, (double)w0, (double)*table_width(&block.table, &list, 0), 0.5,
 	               "the column before it stays as it was", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 3) >= w3, "the last column takes the room", __FILE__,
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 2) >= w3, "the last column takes the room", __FILE__,
 	                  __LINE__);
 	df_expect_near(t, (double)table_right, (double)(block.table.control.bounds.x + block.table.control.bounds.width),
 	               1.0, "and the table still reaches the right edge", __FILE__, __LINE__);
@@ -5733,7 +6136,7 @@ static void should_run_a_table_from_edge_to_edge(dd_test* t)
 	                  __FILE__, __LINE__);
 	df_expect_near(t, 160.0, (double)*table_width(&block.table, &list, 1), 1.0, "with the divider under the pointer",
 	               __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 3) >= 0.0f, "and the last column makes the room",
+	df_expect_bool_eq(t, true, *table_width(&block.table, &list, 2) >= 0.0f, "and the last column makes the room",
 	                  __FILE__, __LINE__);
 	df_expect_near(t, (double)table_right, (double)(block.table.control.bounds.x + block.table.control.bounds.width),
 	               1.0, "the table ending where it did", __FILE__, __LINE__);
@@ -5743,7 +6146,7 @@ static void should_run_a_table_from_edge_to_edge(dd_test* t)
 	(void)ui_window_frame(w, &hc.scratch, &frame);
 	df_expect_near(t, (double)w1, (double)*table_width(&block.table, &list, 1), 1.0,
 	               "the next use of the view starts from columns that fit", __FILE__, __LINE__);
-	df_expect_near(t, (double)w3, (double)*table_width(&block.table, &list, 3), 1.0,
+	df_expect_near(t, (double)w3, (double)*table_width(&block.table, &list, 2), 1.0,
 	               "the last column filling the view again", __FILE__, __LINE__);
 
 	ui_window_close(w);
@@ -5767,7 +6170,7 @@ static void should_keep_the_processing_row_clear_of_the_view_chrome(dd_test* t)
 
 	review_test_view_block block;
 	df_view_list list;
-	review_test_block_init(&block, &list, 4);
+	review_test_block_init(&block, &list, 3);
 
 	df_array rows;
 	df_array_init(&rows, sizeof(df_list_row));
@@ -5880,7 +6283,7 @@ static void should_cancel_the_run_a_new_one_replaces(dd_test* t)
 {
 	review_test_view_block block;
 	df_view_list list;
-	review_test_block_init(&block, &list, 4);
+	review_test_block_init(&block, &list, 3);
 
 	df_view_list_begin_processing(&list, 1);
 	const uint32_t first_gen = list.processing_cancel_gen;
@@ -5924,6 +6327,23 @@ static void should_keep_placement_on_the_crosshair_after_capture_loss(dd_test* t
 	DD_EXPECT(t, df_gps_equal(placement, map.engine.location));
 	df_map_view_free(&map);
 	df_async_set_mode(mode);
+}
+
+// The map waited for a resize naming its canvas, which never comes, so it drew one tile in the corner.
+static void should_size_the_locate_map_to_its_canvas(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
+	if (!DD_EXPECT(t, fx != NULL))
+	{
+		return;
+	}
+	df_locate_view_reset();
+	ld_size size = df_locate_view_map_size_for_tests((ld_size){900, 700});
+	DD_EXPECT(t, size.width == 900 && size.height == 700);
+	size = df_locate_view_map_size_for_tests((ld_size){640, 480});
+	DD_EXPECT(t, size.width == 640 && size.height == 480);
+	df_locate_view_reset();
+	df_test_fixture_destroy(fx);
 }
 
 // A hidden selection was still written, and stepping did not wait for the file operation.
@@ -6058,6 +6478,296 @@ static void should_not_let_a_late_place_search_override_the_map(dd_test* t)
 
 	df_view_locate_ops.deactivate(&fx->state);
 	df_locate_view_reset();
+	df_test_fixture_destroy(fx);
+}
+
+typedef void (*typed_view_test)(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_test_fixture* fx);
+
+/* Shows view in a window of its own over the fixture's state, for a test that types into it. */
+static void with_typed_view(dd_test* t, df_test_fixture* fx, ui_view* view, ui_view_fn fn, typed_view_test run)
+{
+	test_ui_host_ctx hc;
+	ui_host host;
+	if (!DD_EXPECT(t, test_ui_host_create(t, &hc, &host)))
+	{
+		return;
+	}
+	const ui_window_config cfg = {.host = &host,
+	                              .tables = df_ui_app(),
+	                              .scratch = &hc.scratch,
+	                              .size = {900, 600},
+	                              .scale = 1.0f};
+	const size_t size = ui_window_size(&cfg);
+	void* mem = dd_alloc(t->alloc, size);
+	ui_window* window = NULL;
+	if (DD_EXPECT(t, mem != NULL) && DD_EXPECT_OK(t, ui_window_init(dd_slice_of(mem, size), &cfg, &window)))
+	{
+		static const ui_slot slots[] = {{.slot = 1, .dock = UI_FILL}};
+		ui_window_set_slots(window, (ui_slot_list){slots, 1});
+		if (DD_EXPECT_OK(t, ui_window_set_view(window, 1, view, fn, &fx->state)))
+		{
+			run(t, window, &hc, fx);
+		}
+		ui_window_close(window);
+	}
+	dd_free(t->alloc, mem, size);
+	test_ui_host_destroy(t, &hc);
+}
+
+static void press_key(ui_window* window, uint16_t key)
+{
+	const ui_input in = {.kind = UI_IN_KEY_DOWN, .via = UI_VIA_KEY, .key = key};
+	(void)ui_window_input(window, &in);
+}
+
+static void type_text(ui_window* window, dd_string text)
+{
+	const ui_input in = {.kind = UI_IN_TEXT, .via = UI_VIA_KEY, .text = text};
+	(void)ui_window_input(window, &in);
+}
+
+/* Whether the window lists a completion whose name begins with text. */
+static bool completion_listed(dd_test* t, ui_window* window, test_ui_host_ctx* host, dd_string text)
+{
+	const dd_arena_mark mark = dd_arena_save(&host->scratch);
+	ui_frame frame = {0};
+	(void)ui_window_frame(window, &host->scratch, &frame);
+	dd_pack pack = {.alloc = t->alloc};
+	const ui_snapshot* snap = NULL;
+	bool listed = false;
+	if (DD_EXPECT_OK(t, ui_window_snapshot(window, &pack, &snap)))
+	{
+		const ui_snapshot_node_list nodes = ui_snapshot_nodes(snap);
+		for (size_t i = 0; i < nodes.len; ++i)
+		{
+			listed = listed || (nodes.p[i].surface != 0 && nodes.p[i].role == UI_ROLE_MENU_ITEM &&
+			                    txt_str_starts(ui_snapshot_string(snap, nodes.p[i].name), text));
+		}
+		dd_block_free(&snap->block, t->alloc);
+	}
+	dd_arena_restore(&host->scratch, mark);
+	return listed;
+}
+
+/* Shows the title bar as a view with navigation has it, laid out, and puts the keyboard in its address box. */
+static bool focus_address(ui_window* window, test_ui_host_ctx* host)
+{
+	const df_view_bars bars = {.navigation = true};
+	df_toolbar_layout_for_test(&bars, false, 900);
+	const dd_arena_mark mark = dd_arena_save(&host->scratch);
+	ui_frame frame = {0};
+	(void)ui_window_frame(window, &host->scratch, &frame);
+	dd_arena_restore(&host->scratch, mark);
+	df_toolbar_focus_search();
+	return ui_window_focus(window) == df_toolbar_title_view() && df_toolbar_title_view()->focus == DF_TITLE_ADDRESS;
+}
+
+static void check_address_completions(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_test_fixture* fx)
+{
+	df_recent_state_add(&fx->state.recent_searches, df_cs("zebra crossing"));
+	DD_EXPECT(t, focus_address(window, host));
+	(void)df_async_drain(256);
+	DD_EXPECT(t, completion_listed(t, window, host, df_cs("zebra")));
+
+	/* The box opens with its address selected, so what is typed replaces it. */
+	type_text(window, df_cs("zeb"));
+	df_expect_text_eq(t, df_cs("zeb"), df_toolbar_address_text(), "typing replaces the address", __FILE__, __LINE__);
+	(void)df_async_drain(256);
+	DD_EXPECT(t, completion_listed(t, window, host, df_cs("loc:")));
+
+	/* Escape closes the list and keeps what was typed; the next leaves the box as it was. */
+	press_key(window, UI_KEY_ESCAPE);
+	DD_EXPECT(t, !completion_listed(t, window, host, df_cs("loc:")));
+	df_expect_text_eq(t, df_cs("zeb"), df_toolbar_address_text(), "the text typed is kept", __FILE__, __LINE__);
+
+	const ui_input all = {.kind = UI_IN_KEY_DOWN, .via = UI_VIA_KEY, .key = 'A', .mods = UI_MOD_CTRL};
+	(void)ui_window_input(window, &all);
+	type_text(window, df_cs("zeb"));
+	(void)df_async_drain(256);
+	/* What was typed is listed first. */
+	press_key(window, UI_KEY_DOWN);
+	press_key(window, UI_KEY_DOWN);
+	press_key(window, UI_KEY_ENTER);
+	DD_EXPECT(t, txt_str_starts(fx->state.search.raw, df_cs("loc:")));
+
+	/* With none chosen, Enter opens what was typed. */
+	DD_EXPECT(t, focus_address(window, host));
+	type_text(window, df_cs("zeb"));
+	(void)df_async_drain(256);
+	press_key(window, UI_KEY_ENTER);
+	df_expect_text_eq(t, df_cs("zeb"), fx->state.search.raw, "Enter opens the text typed", __FILE__, __LINE__);
+	DD_EXPECT(t, !completion_listed(t, window, host, df_cs("loc:")));
+	(void)df_async_drain(256);
+}
+
+// The completions were written and tested, and nothing showed them: the box never asked for any.
+static void should_list_completions_as_the_address_is_typed(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
+	if (!DD_EXPECT(t, fx != NULL))
+	{
+		return;
+	}
+	df_view_state_set_test_instance(&fx->state);
+	df_toolbar_sync(&fx->state);
+	with_typed_view(t, fx, df_toolbar_title_view(), df_toolbar_title_fn, check_address_completions);
+	df_search_auto_complete_reset();
+	df_view_state_set_test_instance(NULL);
+	df_test_fixture_destroy(fx);
+}
+
+enum
+{
+	TEST_POST_DRAIN = 0x7465
+};
+
+/* The title view as the application runs it: the view that background work is delivered through. */
+static uint32_t mailbox_title_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
+{
+	if (e->type == UI_EV_POSTED && e->in.posted.token == TEST_POST_DRAIN)
+	{
+		(void)df_async_drain(256);
+		return UI_DONE;
+	}
+	return df_toolbar_title_fn(app, view, e, reply);
+}
+
+static uint32_t plain_client_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
+{
+	(void)app;
+	return df_frame_common_event(view, e, reply);
+}
+
+static void check_mailbox_completions(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_test_fixture* fx)
+{
+	(void)fx;
+	static const ui_def client_def[] = {{.kind = UI_COLUMN}};
+	ui_view client = {.size = sizeof client, .def = client_def, .count = 1};
+	static const ui_slot slots[] = {{.slot = 1, .dock = UI_TOP}, {.slot = DF_SLOT_CLIENT, .dock = UI_FILL}};
+	ui_window_set_slots(window, (ui_slot_list){slots, 2});
+	if (!DD_EXPECT_OK(t, ui_window_set_view(window, DF_SLOT_CLIENT, &client, plain_client_fn, NULL)))
+	{
+		return;
+	}
+	ui_view* title = df_toolbar_title_view();
+	DD_EXPECT(t, focus_address(window, host));
+	type_text(window, df_cs("zeb"));
+	DD_EXPECT(t, ui_window_post(window, title, TEST_POST_DRAIN, df_bytes_empty(), title->generation));
+	DD_EXPECT(t, ui_window_post(window, &client, DF_POST_TOKEN_LIST_COMPLETIONS, df_bytes_empty(), client.generation));
+	DD_EXPECT(t, completion_listed(t, window, host, df_cs("loc:")));
+	(void)ui_window_set_view(window, DF_SLOT_CLIENT, NULL, NULL, NULL);
+}
+
+// The answers land in the title view's callback, where libdesktop does not ask that view anything: the box took them
+// and listed none, though a test that delivered them from outside it passed.
+static void should_list_completions_delivered_through_the_title_bar(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
+	if (!DD_EXPECT(t, fx != NULL))
+	{
+		return;
+	}
+	df_view_state_set_test_instance(&fx->state);
+	df_toolbar_sync(&fx->state);
+	with_typed_view(t, fx, df_toolbar_title_view(), mailbox_title_fn, check_mailbox_completions);
+	df_search_auto_complete_reset();
+	df_view_state_set_test_instance(NULL);
+	df_test_fixture_destroy(fx);
+}
+
+static bool located_near(double latitude, double longitude)
+{
+	const df_selected_location* at = df_locate_view_location();
+	return fabs(at->latitude - latitude) < 0.5 && fabs(at->longitude - longitude) < 0.5;
+}
+
+static void check_place_completions(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_test_fixture* fx)
+{
+	(void)fx;
+	ui_view* view = df_view_locate_ops.view();
+	uint32_t field = 0;
+	for (uint32_t i = 0; i < view->count && field == 0; ++i)
+	{
+		field = view->def[i].kind == UI_EDIT ? view->def[i].id : 0;
+	}
+	if (!DD_EXPECT(t, ui_focus(view, field)))
+	{
+		return;
+	}
+	const ui_input all = {.kind = UI_IN_KEY_DOWN, .via = UI_VIA_KEY, .key = 'A', .mods = UI_MOD_CTRL};
+	type_text(window, df_cs("Kyoto"));
+	(void)df_async_drain(256);
+	DD_EXPECT(t, completion_listed(t, window, host, df_cs("Kyoto")));
+	press_key(window, UI_KEY_ENTER);
+	DD_EXPECT(t, located_near(35.0, 135.75));
+
+	/* Enter before the answer waits for it, rather than leaving the map where it was. */
+	(void)ui_window_input(window, &all);
+	type_text(window, df_cs("Paris"));
+	press_key(window, UI_KEY_ENTER);
+	DD_EXPECT(t, located_near(35.0, 135.75));
+	(void)df_async_drain(256);
+	DD_EXPECT(t, located_near(48.86, 2.35));
+}
+
+// The places found were never listed, and choosing one did nothing: Add location then wrote wherever the map was.
+static void should_move_the_map_to_the_place_typed(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
+	if (!DD_EXPECT(t, fx != NULL))
+	{
+		return;
+	}
+	df_view_state_set_test_instance(&fx->state);
+	df_locate_view_reset();
+	df_view_locate_ops.activate(&fx->state, (ld_size){800, 600});
+	with_typed_view(t, fx, df_view_locate_ops.view(), df_view_locate_ops.fn, check_place_completions);
+	df_view_locate_ops.deactivate(&fx->state);
+	df_locate_view_reset();
+	df_view_state_set_test_instance(NULL);
+	df_test_fixture_destroy(fx);
+}
+
+static void check_tag_completions(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_test_fixture* fx)
+{
+	(void)fx;
+	ui_view* view = df_view_tags_ops.view();
+	const ui_def* edit = NULL;
+	for (uint32_t i = 0; i < view->count && edit == NULL; ++i)
+	{
+		edit = view->def[i].kind == UI_EDIT ? &view->def[i] : NULL;
+	}
+	if (!DD_EXPECT(t, edit != NULL && ui_focus(view, edit->id)))
+	{
+		return;
+	}
+	type_text(window, df_cs("Keep -zeb"));
+	DD_EXPECT(t, completion_listed(t, window, host, df_cs("Keep -zebra")));
+	press_key(window, UI_KEY_DOWN);
+	press_key(window, UI_KEY_ENTER);
+	df_expect_text_eq(t, df_cs("Keep -zebra "), df_cs((const char*)view + edit->buffer),
+	                  "the tag typed is completed in place", __FILE__, __LINE__);
+	DD_EXPECT(t, !completion_listed(t, window, host, df_cs("Keep")));
+}
+
+// Issue #157: the Tags editor worked out what to offer and its control never asked.
+static void should_list_the_tags_that_complete_what_is_typed(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
+	if (!DD_EXPECT(t, fx != NULL))
+	{
+		return;
+	}
+	char saved[DF_TAGS_TEXT_CAP];
+	memcpy(saved, df_setting()->favorite_tags, sizeof saved);
+	(void)snprintf(df_setting()->favorite_tags, sizeof df_setting()->favorite_tags, "zebra heron");
+	df_view_state_set_test_instance(&fx->state);
+	df_view_tags_ops.activate(&fx->state, (ld_size){800, 600});
+	with_typed_view(t, fx, df_view_tags_ops.view(), df_view_tags_ops.fn, check_tag_completions);
+	df_view_tags_ops.deactivate(&fx->state);
+	df_tags_reset();
+	df_view_state_set_test_instance(NULL);
+	memcpy(df_setting()->favorite_tags, saved, sizeof saved);
 	df_test_fixture_destroy(fx);
 }
 
@@ -6887,8 +7597,8 @@ static void should_keep_a_batch_s_status_after_its_caller_lets_go(dd_test* t)
 	fobj->path = df_intern(folder);
 	fobj->name = df_intern(sys_path_file_name(folder));
 	df_index_file* files = df_index_folder_files_to_fill(fobj);
-	files[0].name = df_intern(df_cs("Small.jpg"));
-	files[0].ft = df_files_file_type_from_name(files[0].name);
+	files[0].name = df_interned_of(df_cs("Small.jpg"));
+	files[0].ft = df_files_file_type_from_name(df_interned_text(files[0].name));
 	df_item item;
 	df_item_init_file(&item, fobj, &files[0]);
 	df_item_set items;
@@ -6954,8 +7664,8 @@ static void should_count_a_shown_photo_as_loading_until_it_reaches_the_window(dd
 	fobj->path = df_intern(folder);
 	fobj->name = df_intern(sys_path_file_name(folder));
 	df_index_file* files = df_index_folder_files_to_fill(fobj);
-	files[0].name = df_intern(df_cs("Small.jpg"));
-	files[0].ft = df_files_file_type_from_name(files[0].name);
+	files[0].name = df_interned_of(df_cs("Small.jpg"));
+	files[0].ft = df_files_file_type_from_name(df_interned_text(files[0].name));
 	files[0].file_created = 200;
 	files[0].file_modified = 200;
 	df_item item;
@@ -9004,6 +9714,80 @@ static void should_not_close_the_view_behind_a_dialog(dd_test* t)
 	df_test_fixture_destroy(fx);
 }
 
+/* Cancels the job start() began, whose worker has not run, and starts another: the first job's late end must not close
+   or answer the second's dialog. No request is made, since the network is refused. */
+static void expect_cancel_then_restart(dd_test* t, dlg_test_window* dw, void (*start)(void), dd_string failed)
+{
+	start();
+	DD_EXPECT(t, df_dialog_shows_work());
+	dlg_key(dw->w, UI_KEY_ESCAPE);
+	DD_EXPECT(t, !df_dialog_is_open());
+
+	start();
+	DD_EXPECT(t, df_dialog_shows_work());
+	DD_EXPECT(t, df_async_run_next(DF_QUEUE_WEB));
+	(void)df_async_drain_ui(16);
+	DD_EXPECT(t, df_dialog_shows_work());
+
+	DD_EXPECT(t, df_async_run_next(DF_QUEUE_WEB));
+	(void)df_async_drain_ui(16);
+	DD_EXPECT(t, df_dialog_is_open() && !df_dialog_shows_work());
+	const ui_snapshot* snap = NULL;
+	dd_pack pack = {.alloc = t->alloc};
+	if (DD_EXPECT_OK(t, ui_window_snapshot(dw->w, &pack, &snap)))
+	{
+		bool found = false;
+		const ui_snapshot_node_list nodes = ui_snapshot_nodes(snap);
+		for (size_t i = 0; i < nodes.len; ++i)
+		{
+			found = found || dd_string_eq(ui_snapshot_string(snap, nodes.p[i].text), failed) ||
+			        dd_string_eq(ui_snapshot_string(snap, nodes.p[i].name), failed);
+		}
+		DD_EXPECT(t, found);
+		dd_block_free(&snap->block, t->alloc);
+	}
+	df_dialog_reset();
+
+	df_async_refuse_queue_for_tests(DF_QUEUE_WEB, true);
+	start();
+	DD_EXPECT(t, df_dialog_is_open() && !df_dialog_shows_work());
+	df_async_refuse_queue_for_tests(DF_QUEUE_WEB, false);
+	df_dialog_reset();
+}
+
+static void start_update_check(void)
+{
+	df_show_update_dialog(NULL);
+}
+
+static void start_send_info(void)
+{
+	df_send_info(NULL);
+}
+
+static void should_cancel_an_update_check_or_a_diagnostics_report(dd_test* t)
+{
+	dlg_test_window dw;
+	if (!dlg_window_open_with_tables(t, &dw, df_ui_app()))
+	{
+		return;
+	}
+	const df_async_mode prev_mode = df_async_mode_now();
+	const bool saved_network = df_network_allowed();
+	df_async_set_mode(DF_ASYNC_DEFERRED);
+	df_set_network_allowed(false);
+
+	if (!df_package_updates())
+	{
+		expect_cancel_then_restart(t, &dw, start_update_check, df_tt(DF_T_UPDATE_CHECK_FAILED));
+	}
+	expect_cancel_then_restart(t, &dw, start_send_info, df_tt(DF_T_DIAGNOSTICS_SEND_FAILED));
+
+	df_set_network_allowed(saved_network);
+	df_async_set_mode(prev_mode);
+	dlg_window_close(t, &dw);
+}
+
 static void should_place_about_links_below_the_logo(dd_test* t)
 {
 	dlg_test_window dw;
@@ -9085,7 +9869,8 @@ static void should_show_the_add_or_remove_tags_editor_below_its_label(dd_test* t
 			const ui_snapshot_node* node = &nodes.p[i];
 			if (node->view == tags->index && node->width > 0 && node->height > 0)
 			{
-				if (dd_string_eq(ui_snapshot_string(snap, node->name), df_tt(DF_T_TAG_ADD_OR_REMOVE_LABEL)))
+				if (node->role != UI_ROLE_EDIT &&
+				    dd_string_eq(ui_snapshot_string(snap, node->name), df_tt(DF_T_TAG_ADD_OR_REMOVE_LABEL)))
 				{
 					label = node;
 				}
@@ -9100,6 +9885,7 @@ static void should_show_the_add_or_remove_tags_editor_below_its_label(dd_test* t
 		dd_block_free(&snap->block, t->alloc);
 	}
 	dlg_window_close(t, &dw);
+	df_tags_reset();
 }
 
 static void favorite_tags_paint(dlg_test_window* dw, const ui_theme* theme, bool* caret, bool* wrapped)
@@ -9205,13 +9991,28 @@ static void should_open_favorite_tags_in_a_wrapping_editor_with_a_blinking_caret
 	DD_EXPECT(t, df_dialog_is_open());
 	dlg_type(dw.w, "macro");
 	DD_EXPECT_STR(t, original, df_cs(settings->favorite_tags));
+	if (DD_EXPECT_OK(t, ui_window_snapshot(dw.w, &pack, &snap)))
+	{
+		const ui_snapshot_node* tag = sidebar_named_node(snap, UI_ROLE_TOGGLE_BUTTON, df_cs("Approved"));
+		if (DD_EXPECT(t, tag != NULL))
+		{
+			const ui_action press = {.kind = UI_DO_PRESS,
+			                         .via = UI_VIA_TEST,
+			                         .view = tag->view,
+			                         .id = tag->id,
+			                         .key = tag->key};
+			DD_EXPECT_OK(t, ui_window_act(dw.w, &press));
+			DD_EXPECT_STR(t, original, df_cs(settings->favorite_tags));
+		}
+		dd_block_free(&snap->block, t->alloc);
+	}
 	if (ok != 0)
 	{
 		dlg_press(dw.w, ok);
 	}
 	DD_EXPECT(t, !df_dialog_is_open());
-	char expected[sizeof original + sizeof "\nmacro"];
-	(void)snprintf(expected, sizeof expected, "%s\nmacro", original);
+	char expected[sizeof original + sizeof "\nmacro Approved"];
+	(void)snprintf(expected, sizeof expected, "%s\nmacro Approved", original);
 	DD_EXPECT_STR(t, expected, df_cs(settings->favorite_tags));
 
 	DD_EXPECT(t, df_commands_run(DF_CMD_FAVORITE_TAGS, 0));
@@ -9268,16 +10069,16 @@ static void should_show_and_apply_each_multiline_metadata_field_independently(dd
 	if (DD_EXPECT_OK(t, ui_window_set_view(dw.w, 1, view, df_view_batch_ops.fn, &fx->state)))
 	{
 		// Fixed-width cards left the long text fields cramped, even with a wide editor pane.
-			const ui_edit_state* areas[sizeof fields / sizeof fields[0]] = {0};
-			const ui_control* album = NULL;
-			for (uint32_t row = 0; row < view->count; ++row)
+		const ui_edit_state* areas[sizeof fields / sizeof fields[0]] = {0};
+		const ui_control* album = NULL;
+		for (uint32_t row = 0; row < view->count; ++row)
+		{
+			if (view->def[row].kind == UI_CHECK && view->def[row].label == DF_T_PROP_NAME_ALBUM)
 			{
-				if (view->def[row].kind == UI_CHECK && view->def[row].label == DF_T_PROP_NAME_ALBUM)
-				{
-					album = ui_state(view, view->def[row].id);
-					break;
-				}
+				album = ui_state(view, view->def[row].id);
+				break;
 			}
+		}
 		for (size_t i = 0; i < sizeof fields / sizeof fields[0]; ++i)
 		{
 			const ui_def* check = NULL;
@@ -9395,7 +10196,7 @@ static float paint_test_contrast(draw_color ink, draw_color ground)
 }
 
 static void expect_collection_notice_paint(dd_test* t, ui_window* window, test_ui_host_ctx* host, const ui_theme* theme,
-                                           dd_string text, dd_string absent, bool panel, bool wrap)
+                                           dd_string text, dd_string absent, bool searching)
 {
 	ui_view* const view = df_view_items_ops.view();
 	ui_update(view, 0);
@@ -9407,13 +10208,15 @@ static void expect_collection_notice_paint(dd_test* t, ui_window* window, test_u
 	{
 		return;
 	}
-	const ui_snapshot_node* const label = sidebar_named_node(snap, UI_ROLE_TEXT, text);
+	const ui_snapshot_node* const label = sidebar_named_node(snap, searching ? UI_ROLE_HEADING : UI_ROLE_TEXT, text);
 	DD_EXPECT(t, sidebar_named_node(snap, UI_ROLE_TEXT, absent) == NULL);
 	if (DD_EXPECT(t, label != NULL && label->width > 0 && label->height > 0))
 	{
-		ld_rect box = {0};
-		draw_color ground = ui_color_draw(theme->ground);
-		bool inset = false;
+		const ui_tiles_state* tiles = ui_state(view, df_view_items_tiles_id_for_tests());
+		const ld_rectf pane = tiles->control.bounds;
+		DD_EXPECT(t, fabsf((float)label->x + (float)label->width * 0.5f - pane.x - pane.width * 0.5f) < 2.0f);
+		DD_EXPECT(t, (float)label->y > pane.y + pane.height * 0.3f && (float)label->y < pane.y + pane.height * 0.6f);
+		DD_EXPECT(t, label->width <= 440 && (float)label->width <= pane.width);
 		bool painted = false;
 		for (size_t i = 0; i < frame.layer_count; ++i)
 		{
@@ -9432,13 +10235,8 @@ static void expect_collection_notice_paint(dd_test* t, ui_window* window, test_u
 					const ld_rect r = cmd->p.rect.rect;
 					const ld_rect fill = {r.left + layer->bounds.left, r.top + layer->bounds.top,
 					                      r.right + layer->bounds.left, r.bottom + layer->bounds.top};
-					if (tint.b > tint.g && tint.g > tint.r && fill.left <= label->x && fill.right > label->x &&
-					    fill.top <= label->y && fill.bottom > label->y)
-					{
-						inset = fill.left >= 8 && (float)fill.right <= view->bounds.width - 8.0f;
-						box = fill;
-						ground = draw_color_lerp(ui_color_draw(theme->ground), tint, tint.a);
-					}
+					DD_EXPECT(t, !(tint.b > tint.g && tint.g > tint.r && fill.left <= label->x &&
+					               fill.right > label->x && fill.top <= label->y && fill.bottom > label->y));
 				}
 				if (cmd->op == DRAW_OP_TEXT && label->x == cmd->p.text.origin.x + layer->bounds.left &&
 				    label->y == cmd->p.text.origin.y + layer->bounds.top)
@@ -9447,27 +10245,20 @@ static void expect_collection_notice_paint(dd_test* t, ui_window* window, test_u
 					if (layout != NULL && layout->glyphs.len > 0)
 					{
 						painted = true;
-						DD_EXPECT(t, !wrap || layout->lines.len > 1);
+						DD_EXPECT(t, layout->extent.width <= label->width && layout->extent.height <= label->height);
 						DD_EXPECT(t, layout->glyphs.p[layout->glyphs.len - 1].cluster == text.len - 1);
-						if (panel)
-						{
-							DD_EXPECT(t, label->x - box.left >= 8 && label->y - box.top >= 6 &&
-							                 box.right - (label->x + layout->extent.width) >= 8 &&
-							                 box.bottom - (label->y + layout->extent.height) >= 6);
-							DD_EXPECT(t, paint_test_contrast(cmd->p.text.colour, ground) >= 4.5f);
-						}
+						DD_EXPECT(t, paint_test_contrast(cmd->p.text.colour, ui_color_draw(theme->ground)) >= 4.5f);
 					}
 				}
 			}
 		}
 		DD_EXPECT(t, painted);
-		DD_EXPECT(t, panel ? inset : box.right == 0);
 	}
 	dd_block_free(&snap->block, t->alloc);
 }
 
-static void check_inset_collection_notices(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* s,
-                                           const void* ctx)
+static void check_collection_notices(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* s,
+                                     const void* ctx)
 {
 	(void)ctx;
 	df_index_roots roots;
@@ -9496,22 +10287,167 @@ static void check_inset_collection_notices(dd_test* t, ui_window* window, test_u
 		df_setting()->collection_read = false;
 		sys_atomic_store_u32(&s->item_index->searching, 0);
 		df_view_items_ops.items_changed(s, false);
-		expect_collection_notice_paint(t, window, host, &theme, first, later, true, true);
+		expect_collection_notice_paint(t, window, host, &theme, first, later, false);
 
 		df_setting()->collection_read = true;
 		df_view_items_ops.items_changed(s, false);
-		expect_collection_notice_paint(t, window, host, &theme, later, first, true, false);
+		expect_collection_notice_paint(t, window, host, &theme, later, first, false);
 
 		sys_atomic_store_u32(&s->item_index->searching, 1);
 		df_view_items_ops.items_changed(s, false);
-		expect_collection_notice_paint(t, window, host, &theme, searching, later, false, false);
+		ui_frame frame;
+		(void)ui_window_frame(window, &host->scratch, &frame);
+		dd_pack pack = {.alloc = t->alloc};
+		const ui_snapshot* snap = NULL;
+		if (DD_EXPECT_OK(t, ui_window_snapshot(window, &pack, &snap)))
+		{
+			DD_EXPECT(t, sidebar_named_node(snap, UI_ROLE_HEADING, searching) == NULL);
+			DD_EXPECT(t, sidebar_named_node(snap, UI_ROLE_TEXT, later) == NULL);
+			dd_block_free(&snap->block, t->alloc);
+		}
+		df_view_items_tick(s, (double)df_now_ms() / 1000.0 + 0.31);
+		expect_collection_notice_paint(t, window, host, &theme, searching, later, true);
 	}
 }
 
-// docs/product.md#navigation-and-search: reading progress is a padded notice, not an ordinary search message.
-static void should_show_collection_loading_notices_on_an_inset_panel_in_both_themes(dd_test* t)
+// docs/product.md#navigation-and-search: progress belongs in the empty pane, without a tinted panel.
+static void should_centre_collection_loading_notices_in_both_themes(dd_test* t)
 {
-	with_detached_gallery(t, (dd_view_string){0}, false, 240, check_inset_collection_notices, NULL);
+	with_detached_gallery(t, (dd_view_string){0}, false, 240, check_collection_notices, NULL);
+}
+
+// The recovery link used to focus the filter box instead of restoring the results.
+static void check_filter_notices(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* s,
+                                 const void* ctx)
+{
+	(void)ctx;
+	sys_atomic_store_u32(&s->item_index->searching, 0);
+	for (int hidden = 1; hidden <= 2; ++hidden)
+	{
+		df_filter_add_group(&s->filter, &df_file_group_photo);
+		df_filter_wildcard(&s->filter, hidden == 1 ? df_cs("first") : df_cs("missing"));
+		gallery_refresh_detail_order(s);
+		ui_frame frame;
+		(void)ui_window_frame(window, &host->scratch, &frame);
+		dd_pack pack = {.alloc = t->alloc};
+		const ui_snapshot* snap = NULL;
+		if (!DD_EXPECT_OK(t, ui_window_snapshot(window, &pack, &snap))) return;
+		const ui_tiles_state* tiles = ui_state(df_view_items_ops.view(), df_view_items_tiles_id_for_tests());
+		const ld_rectf pane = tiles->control.bounds;
+		const ui_snapshot_node* clear = sidebar_named_node(snap, UI_ROLE_LINK, df_tt(DF_T_CLEAR_FILTERS));
+		const ui_snapshot_node* heading = sidebar_named_node(snap, UI_ROLE_HEADING, df_tt(DF_T_NO_VISIBLE_ITEMS));
+		DD_EXPECT(t, (heading != NULL) == (hidden == 2));
+		char buf[128];
+		const dd_string count = df_format_plural(DF_P_ITEMS_HIDDEN_FMT, hidden, 0, dd_slice_of(buf, sizeof buf));
+		DD_EXPECT(t, sidebar_named_node(snap, UI_ROLE_TEXT, count) != NULL);
+		if (DD_EXPECT(t, clear != NULL))
+		{
+			const ld_pointf at = {(float)clear->x + (float)clear->width * 0.5f,
+			                      (float)clear->y + (float)clear->height * 0.5f};
+			DD_EXPECT(t, hidden == 1 ? at.y < pane.y
+			                         : fabsf(at.x - pane.x - pane.width * 0.5f) < 2.0f &&
+			                               at.y > pane.y + pane.height * 0.4f && at.y < pane.y + pane.height * 0.7f);
+			gallery_header_pointer(window, UI_IN_POINTER_DOWN, at, 1);
+			gallery_header_pointer(window, UI_IN_POINTER_UP, at, 0);
+			DD_EXPECT(t, df_filter_is_empty(&s->filter));
+			gallery_refresh_detail_order(s);
+			DD_EXPECT_EQ_U64(t, 2, s->listing.items.count);
+		}
+		dd_block_free(&snap->block, t->alloc);
+	}
+}
+
+// A qualified place that matches nothing should offer its namesakes without dropping other terms.
+static void check_place_recovery(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* s,
+                                 const void* ctx)
+{
+	(void)ctx;
+	sys_atomic_store_u32(&s->item_index->cache_items_loaded, 1);
+	sys_atomic_store_u32(&s->item_index->folders_indexed, 1);
+	sys_atomic_store_u32(&s->item_index->searching, 0);
+	DD_EXPECT_OK(t, df_search_add_text(&s->search, df_cs("beach")));
+	DD_EXPECT_OK(t, df_search_add_location_name(&s->search, df_cs("Portland , Oregon"), DF_LOCATION_LEVEL_PLACE));
+	df_view_items_ops.items_changed(s, false);
+	(void)df_async_drain(256);
+	ui_frame frame;
+	(void)ui_window_frame(window, &host->scratch, &frame);
+	dd_pack pack = {.alloc = t->alloc};
+	const ui_snapshot* snap = NULL;
+	if (!DD_EXPECT_OK(t, ui_window_snapshot(window, &pack, &snap))) return;
+	char buf[DF_LINE_CAP];
+	const dd_string label = df_format1(df_tt(DF_T_SEARCH_ALL_NAMED_FMT), df_cs("Portland"),
+	                                   dd_slice_of(buf, sizeof buf));
+	const ui_snapshot_node* link = sidebar_named_node(snap, UI_ROLE_LINK, label);
+	if (DD_EXPECT(t, link != NULL))
+	{
+		const ld_pointf at = {(float)link->x + (float)link->width * 0.5f, (float)link->y + (float)link->height * 0.5f};
+		gallery_header_pointer(window, UI_IN_POINTER_DOWN, at, 1);
+		gallery_header_pointer(window, UI_IN_POINTER_UP, at, 0);
+		(void)df_async_drain(256);
+		const df_search_term* place = df_search_single_place_term(&s->search);
+		DD_EXPECT(t, place && dd_string_eq(place->text, df_cs("Portland")));
+		DD_EXPECT_EQ_U64(t, 2, s->search.term_count);
+	}
+	dd_block_free(&snap->block, t->alloc);
+}
+
+// Bitmap paste must not overwrite a file or restore an obsolete selection after encoding.
+static void check_bitmap_paste(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_view_state* s, const void* ctx)
+{
+	(void)window;
+	(void)host;
+	(void)ctx;
+	char path[DF_PATH_CAP];
+	const dd_string folder = df_intern(df_test_temps_next_folder(df_cs("paste"), dd_slice_of(path, sizeof path)));
+	if (!DD_EXPECT(t, folder.len != 0)) return;
+	const df_item_selector sel = df_item_selector_make(folder, false, df_string_empty());
+	if (!DD_EXPECT_OK(t, df_search_add_selector(&s->search, &sel))) return;
+	char name[DF_NAME_CAP];
+	const dd_string stem = df_tt(DF_T_DROPPED_FILE_NAME);
+	snprintf(name, sizeof name, "%.*s.png", (int)stem.len, (const char*)stem.p);
+	const dd_string original = df_intern(df_path_combine(folder, df_cs(name), dd_slice_of(path, sizeof path)));
+	if (!DD_EXPECT(t, df_test_write_file(original, dd_view_of("keep", 4)))) return;
+	df_image* image = df_image_create(DD_PIXEL_BGRA8, 2, 1);
+	if (!DD_EXPECT(t, image != NULL)) return;
+	memset(image->pixels.pixels, 255, 8);
+	const df_async_mode previous = df_async_mode_now();
+	df_async_set_mode(DF_ASYNC_DEFERRED);
+	df_view_state_set_test_instance(s);
+	const dd_image_view pixels = df_image_view(image);
+	ui_event e = {.type = UI_Q_DROP, .in.drop = {.image = &pixels, .effects = UI_EFFECT_MOVE}};
+	DD_EXPECT_EQ_U64(t, UI_EFFECT_NONE, df_picture_drop(s, &e));
+	e.in.drop.effects = UI_EFFECT_COPY;
+	DD_EXPECT_EQ_U64(t, UI_EFFECT_COPY, df_picture_drop(s, &e));
+	e.type = UI_EV_DROP;
+	DD_EXPECT_EQ_U64(t, UI_EFFECT_COPY, df_picture_drop(s, &e));
+	df_image_release(image);
+	++s->selection_generation;
+	(void)df_async_drain(256);
+	DD_EXPECT_EQ_U64(t, 1, s->session_change_count);
+	DD_EXPECT_EQ_U64(t, 0, s->selected.items.count);
+	df_view_state_set_test_instance(NULL);
+	df_async_set_mode(previous);
+	df_array bytes;
+	df_array_init(&bytes, 1);
+	DD_EXPECT_OK(t, df_test_read_file(original, &bytes));
+	DD_EXPECT(t, bytes.count == 4 && memcmp(bytes.p, "keep", 4) == 0);
+	snprintf(name, sizeof name, "%.*s (2).png", (int)stem.len, (const char*)stem.p);
+	const dd_string copy = df_path_combine(folder, df_cs(name), dd_slice_of(path, sizeof path));
+	DD_EXPECT_OK(t, df_test_read_file(copy, &bytes));
+	DD_EXPECT(t, bytes.count > 24 && memcmp(bytes.p, "\x89PNG\r\n\x1a\n", 8) == 0);
+	df_array_free(&bytes);
+}
+
+static void should_paste_a_bitmap_without_overwriting(dd_test* t)
+{
+	with_detached_gallery(t, (dd_view_string){0}, false, DF_ITEM_SPLITTER_MAX, check_bitmap_paste, NULL);
+}
+
+static void should_clear_filters_in_items(dd_test* t)
+{
+	const dd_string paths[] = {df_cs("C:\\first.jpg"), df_cs("C:\\second.jpg")};
+	with_detached_gallery(t, (dd_view_string){paths, 2}, false, 240, check_filter_notices, NULL);
+	with_detached_gallery(t, (dd_view_string){0}, false, DF_ITEM_SPLITTER_MAX, check_place_recovery, NULL);
 }
 
 static void options_test_paint(dd_test* t, const ui_frame* frame, const ui_view* view, const ui_theme* theme,
@@ -9600,6 +10536,9 @@ static void should_fit_options_sections_and_keep_folder_choices_independent(dd_t
 	df_text_copy(dd_slice_of(settings->collection.without_subfolders, sizeof settings->collection.without_subfolders),
 	             df_cs(scans));
 	settings->read_nfo = false;
+	df_text_copy(dd_slice_of(settings->sound_device, sizeof settings->sound_device), df_cs("offline-audio"));
+	df_text_copy(dd_slice_of(settings->other_screen, sizeof settings->other_screen), df_cs("offline-screen"));
+	df_text_copy(dd_slice_of(settings->other_screen_name, sizeof settings->other_screen_name), df_cs("Projector"));
 	df_view_options_open_for_test();
 	ui_view* const view = df_view_options_ops.view();
 	const ld_size wide = {1440, 3200};
@@ -9665,7 +10604,8 @@ static void should_fit_options_sections_and_keep_folder_choices_independent(dd_t
 				DD_EXPECT_STR(t, "# Trips\n[Sea](tag:sea)", df_view_options_favorite_searches_for_test());
 			}
 			const ui_snapshot_node* root = options_test_node(snap, UI_ROLE_CHECK_BOX, include, 0);
-			const ui_snapshot_node* kind = options_test_node(snap, UI_ROLE_COMBO_BOX, df_string_empty(), 0);
+			const ui_snapshot_node* kind = options_test_node(snap, UI_ROLE_COMBO_BOX,
+			                                                 df_tt(DF_T_OPTIONS_LIBRARY_TYPES_TITLE), 0);
 			if (DD_EXPECT(t, local != NULL && custom != NULL && types != NULL && root != NULL && kind != NULL))
 			{
 				DD_EXPECT(t, local->x < custom->x && local->y == custom->y);
@@ -9678,6 +10618,36 @@ static void should_fit_options_sections_and_keep_folder_choices_independent(dd_t
 				DD_EXPECT(t, kind->x + kind->width <= root->x && kind->y < root->y + root->height &&
 				                 root->y < kind->y + kind->height);
 			}
+			// The subtitle mode survived the port but its independent language choice did not.
+			const ui_snapshot_node* language = options_test_node(snap, UI_ROLE_COMBO_BOX,
+			                                                     df_tt(DF_T_SUBTITLE_LANGUAGE_LABEL), 10);
+			if (DD_EXPECT(t, language != NULL && !settings->subtitle_language[0]))
+				DD_EXPECT(t, dd_string_eq(ui_snapshot_string(snap, language->text), df_tt(DF_T_SUBTITLE_LANGUAGE_APP)));
+			const ui_snapshot_node* audio = options_test_node(snap, UI_ROLE_COMBO_BOX, df_tt(DF_T_AUDIO_OUTPUT_TITLE),
+			                                                  7);
+			const ui_snapshot_node* screen = options_test_node(snap, UI_ROLE_COMBO_BOX,
+			                                                   df_tt_prep(df_tt(DF_T_COMMAND_OTHER_SCREEN)), 8);
+			if (DD_EXPECT(t, audio && screen && language))
+			{
+				DD_EXPECT_STR(t, "offline-audio", ui_snapshot_string(snap, audio->text));
+				DD_EXPECT_STR(t, "Projector", ui_snapshot_string(snap, screen->text));
+				DD_EXPECT_OK(t, ui_window_act(dw.w, &(ui_action){.kind = UI_DO_SELECT,
+				                                                 .via = UI_VIA_TEST,
+				                                                 .view = language->view,
+				                                                 .id = language->id,
+				                                                 .key = language->key,
+				                                                 .number = 1}));
+				DD_EXPECT_OK(t, ui_window_act(dw.w, &(ui_action){.kind = UI_DO_SELECT,
+				                                                 .via = UI_VIA_TEST,
+				                                                 .view = audio->view,
+				                                                 .id = audio->id,
+				                                                 .key = audio->key,
+				                                                 .number = 0}));
+			}
+			DD_EXPECT(t, options_test_node(snap, UI_ROLE_CHECK_BOX,
+			                               df_tt(df_wastebasket_text(DF_T_OPTIONS_CONFIRM_DEL,
+			                                                         DF_T_OPTIONS_CONFIRM_DEL_TRASH)),
+			                               1) != NULL);
 			const ui_snapshot_node* webp_quality = options_test_node(snap, UI_ROLE_SLIDER,
 			                                                         df_tt(DF_T_OPTIONS_WEBP_QUALITY), 2);
 			const ui_snapshot_node* webp_lossless = options_test_node(snap, UI_ROLE_CHECK_BOX,
@@ -9761,8 +10731,10 @@ static void should_fit_options_sections_and_keep_folder_choices_independent(dd_t
 				const ui_snapshot_node* const root = options_test_node(snap, UI_ROLE_CHECK_BOX, include, 0);
 				const ui_snapshot_node* const excluded = options_test_node(snap, UI_ROLE_CHECK_BOX, include, 1);
 				const ui_snapshot_node* const read_nfo = options_test_node(snap, UI_ROLE_CHECK_BOX, nfo, 0);
-				const ui_snapshot_node* const kind = options_test_node(snap, UI_ROLE_COMBO_BOX, df_string_empty(), 0);
-				const ui_snapshot_node* const typed_kind = options_test_node(snap, UI_ROLE_COMBO_BOX, df_string_empty(),
+				const ui_snapshot_node* const kind = options_test_node(snap, UI_ROLE_COMBO_BOX,
+				                                                       df_tt(DF_T_OPTIONS_LIBRARY_TYPES_TITLE), 0);
+				const ui_snapshot_node* const typed_kind = options_test_node(snap, UI_ROLE_COMBO_BOX,
+				                                                             df_tt(DF_T_OPTIONS_LIBRARY_TYPES_TITLE),
 				                                                             2);
 				DD_EXPECT(t, options_test_node(snap, UI_ROLE_CHECK_BOX, include, 2) == NULL);
 				if (DD_EXPECT(t, path != NULL && typed_path != NULL && root != NULL && excluded != NULL &&
@@ -9789,11 +10761,36 @@ static void should_fit_options_sections_and_keep_folder_choices_independent(dd_t
 			dd_block_free(&snap->block, t->alloc);
 		}
 		DD_EXPECT(t, df_view_options_has_changes());
+		const dd_string picked = df_cs(windows ? "E:\\New folder" : "/data/new folder");
+		const pf_paths_block* paths = NULL;
+		dd_pack picker_pack = dd_pack_alloc(t->alloc);
+		if (DD_EXPECT_OK(t, pf_paths_pack((dd_view_string){&picked, 1}, PF_PATHS_FILES, 0, 0, 0, &picker_pack, &paths)))
+		{
+			ui_event result = {.type = UI_EV_POSTED};
+			result.in.posted.token = df_view_options_folder_token_for_test();
+			result.in.posted.generation = view->generation + 1;
+			result.in.posted.payload = dd_view_u8_make((const uint8_t*)paths, paths->header.size);
+			bool included = false;
+			(void)df_view_options_ops.fn(&fx->state, view, &result, NULL);
+			DD_EXPECT(t, !df_view_options_folder_subfolders_for_test(picked, &included));
+			result.in.posted.generation = view->generation;
+			(void)df_view_options_ops.fn(&fx->state, view, &result, NULL);
+			(void)df_view_options_ops.fn(&fx->state, view, &result, NULL);
+			DD_EXPECT(t, df_view_options_folder_subfolders_for_test(picked, &included) && included);
+			dd_block_free(&paths->header, t->alloc);
+		}
 		df_view_options_save();
 		char expected[256];
+		(void)snprintf(expected, sizeof expected, "%s\n%s\n-proxy*\n%.*s", photos, scans, (int)picked.len,
+		               (const char*)picked.p);
+		DD_EXPECT_STR(t, expected, df_cs(settings->collection.more_folders));
 		(void)snprintf(expected, sizeof expected, "%s\n%s", photos, scans);
 		DD_EXPECT_STR(t, expected, df_cs(settings->collection.without_subfolders));
 		DD_EXPECT(t, settings->read_nfo);
+		DD_EXPECT_STR(t, "en", df_cs(settings->subtitle_language));
+		DD_EXPECT(t, !settings->sound_device[0]);
+		DD_EXPECT_STR(t, "offline-screen", df_cs(settings->other_screen));
+		DD_EXPECT_STR(t, "Projector", df_cs(settings->other_screen_name));
 		DD_EXPECT(t, strstr(settings->collection.more_folders, "-proxy*") != NULL);
 		(void)snprintf(expected, sizeof expected, "personal\t%s", typed);
 		DD_EXPECT(t, strstr(settings->collection.library_types, expected) != NULL);
@@ -9813,8 +10810,72 @@ static void should_fit_options_sections_and_keep_folder_choices_independent(dd_t
 }
 
 /* ---- Suite registration -------------------------------------------------------------------------------------- */
+static void check_typed_adjustment(dd_test* t, ui_window* window, test_ui_host_ctx* host, df_test_fixture* fx)
+{
+	(void)host;
+	(void)fx;
+	if (!DD_EXPECT(t, ui_focus(df_edit_panel_view(), df_edit_view_brightness_edit_id_for_tests())))
+	{
+		return;
+	}
+	static const struct
+	{
+		const char* keys;
+		const char* committed;
+		double value;
+	} cases[] = {{"0.5", "0.50", 0.5}, {"-0.25", "-0.25", -0.25}, {".1", "0.10", 0.1}};
+	for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i)
+	{
+		press_key(window, UI_KEY_END);
+		for (int32_t k = 0; k < 8; ++k)
+		{
+			press_key(window, UI_KEY_BACKSPACE);
+		}
+		for (const char* p = cases[i].keys; *p != 0; ++p)
+		{
+			type_text(window, (dd_string){(const uint8_t*)p, 1});
+		}
+		df_expect_text_eq(t, df_cs(cases[i].keys), df_cs(df_edit_view_brightness_text_for_tests()),
+		                  "what is typed is left as it is", __FILE__, __LINE__);
+		df_expect_f64_eq(t, cases[i].value, df_edit_view_brightness_for_tests(), "and is applied", __FILE__, __LINE__);
+		press_key(window, UI_KEY_ENTER);
+		df_expect_text_eq(t, df_cs(cases[i].committed), df_cs(df_edit_view_brightness_text_for_tests()),
+		                  "Enter sets it out", __FILE__, __LINE__);
+	}
+}
+
+// Each key typed in an adjustment's box rewrote the box as two decimal places, so 0.5 could not be typed.
+static void should_keep_an_adjustment_as_it_is_typed_until_it_is_committed(dd_test* t)
+{
+	uint8_t path_buf[DF_PATH_CAP];
+	const dd_slice_u8 buf = dd_slice_of(path_buf, sizeof path_buf);
+	const dd_string folder = df_intern(df_test_files_folder(buf));
+	const dd_string path = df_intern(df_path_combine(folder, df_cs("Test.jpg"), buf));
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
+	if (!DD_EXPECT(t, fx != NULL))
+	{
+		return;
+	}
+	df_item item = {0};
+	df_index_folder* index_folder = make_tile_paint_folder(path, &item);
+	df_item* listed = index_folder != NULL ? df_listing_add(&fx->state.listing, &item) : NULL;
+	df_index_folder_release(index_folder);
+	if (DD_EXPECT(t, listed != NULL))
+	{
+		df_view_state_select_item(&fx->state, listed->key, false, false, false);
+		df_view_state_update_selection(&fx->state);
+		df_view_edit_ops.activate(&fx->state, (ld_size){800, 600});
+		(void)df_async_drain(1024);
+		with_typed_view(t, fx, df_edit_panel_view(), df_view_edit_ops.fn, check_typed_adjustment);
+		df_view_edit_ops.deactivate(&fx->state);
+		df_edit_view_reset();
+	}
+	df_test_fixture_destroy(fx);
+}
 
 static const dd_test_case view_2_cases[] = {
+	{"Should keep an adjustment as it is typed until it is committed",
+     should_keep_an_adjustment_as_it_is_typed_until_it_is_committed},
 	{"Should keep video thumbnails clear of playback progress overlays",
      should_keep_video_thumbnails_clear_of_playback_progress_overlays},
 	{"Should ask the index for the strip's thumbnails", should_ask_the_index_for_the_strip_s_thumbnails},
@@ -9823,6 +10884,7 @@ static const dd_test_case view_2_cases[] = {
 	{"Should mark the selection on the items scroll bar", should_mark_the_selection_on_the_items_scroll_bar},
 	{"Should keep an items band until it is let go", should_keep_an_items_band_until_it_is_let_go},
 	{"Should not overwrite a file on folder drop", should_not_overwrite_a_file_on_folder_drop},
+	{"Should paste a bitmap without overwriting", should_paste_a_bitmap_without_overwriting},
 	{"Should offer either word when no item has both", should_offer_either_word_when_no_item_has_both},
 	{"Should offer the subfolders of a folder of folders", should_offer_the_subfolders_of_a_folder_of_folders},
 	{"Should say a folder outside the collection was searched without its subfolders",
@@ -9833,14 +10895,15 @@ static const dd_test_case view_2_cases[] = {
      should_not_say_there_is_none_while_the_collection_is_read},
 	{"Should say a new collection is read until its first read ends",
      should_say_a_new_collection_is_read_until_its_first_read_ends},
-	{"Should show collection loading notices on an inset panel in both themes",
-     should_show_collection_loading_notices_on_an_inset_panel_in_both_themes},
+	{"Should centre collection loading notices in both themes",
+     should_centre_collection_loading_notices_in_both_themes},
+	{"Should clear filters above results and in an empty pane", should_clear_filters_in_items},
 	{"Should let go of the gallery when its view state is freed",
      should_let_go_of_the_gallery_when_its_view_state_is_freed},
 	{"Should paint each tile from its surface's one texture", should_paint_each_tile_from_its_surface_s_one_texture},
 	{"Should show commands in the Items context menu", should_show_commands_in_the_items_context_menu},
-	{"Should show a file icon until Details can paint its thumbnail",
-     should_show_a_file_icon_until_details_can_paint_its_thumbnail},
+	{"Should show only file icons in Details", should_show_only_file_icons_in_details},
+	{"Should stack a title above the file name in Details", should_stack_a_title_above_the_file_name_in_details},
 	{"Should resize bound thumbnails from the status bar", should_resize_bound_thumbnails_from_the_status_bar},
 	{"Should apply display commands to current groups", should_apply_display_commands_to_current_groups},
 	{"Should refresh the search and its favorite row", should_refresh_the_search_and_its_favorite_row},
@@ -9849,6 +10912,10 @@ static const dd_test_case view_2_cases[] = {
 	{"Should color gallery names by kind", should_color_gallery_names_by_kind},
 	{"Should sort and resize each Details group independently",
      should_sort_and_resize_each_details_group_independently},
+	{"Should choose Sidecars from Details headings", should_choose_sidecars_from_details_headings},
+	{"Should number Details tracks with their disc", should_number_details_tracks_with_their_disc},
+	{"Should offer Copy title separately from Copy link address",
+     should_offer_copy_title_separately_from_copy_link_address},
 	{"Should show the current date group and thumbnail on the minimap",
      should_show_the_current_date_group_and_thumbnail_on_the_minimap},
 	{"Should rename one item inline and open the pattern for several",
@@ -9878,9 +10945,15 @@ static const dd_test_case view_2_cases[] = {
 	{"Should cancel the run a new one replaces", should_cancel_the_run_a_new_one_replaces},
 	{"Should keep placement on the crosshair after capture loss",
      should_keep_placement_on_the_crosshair_after_capture_loss},
+	{"Should size the Locate map to its canvas", should_size_the_locate_map_to_its_canvas},
 	{"Should place only offered photos and step after success",
      should_place_only_offered_photos_and_step_after_success},
 	{"Should not let a late place search override the map", should_not_let_a_late_place_search_override_the_map},
+	{"Should list completions as the address is typed", should_list_completions_as_the_address_is_typed},
+	{"Should list typed completions delivered through the title bar",
+     should_list_completions_delivered_through_the_title_bar},
+	{"Should move the map to the place typed", should_move_the_map_to_the_place_typed},
+	{"Should list the tags that complete what is typed", should_list_the_tags_that_complete_what_is_typed},
 	{"Should end a nearby search a queue refused", should_end_a_nearby_search_a_queue_refused},
 	{"Should leave a running sync alone on refresh", should_leave_a_running_sync_alone_on_refresh},
 	{"Should answer a null frame without side effects", should_answer_a_null_frame_without_side_effects},
@@ -9907,7 +10980,9 @@ static const dd_test_case view_2_cases[] = {
 	{"Should close choosers at top right", should_close_choosers_at_top_right},
 	{"Should filter keyboard shortcuts across categories", should_filter_keyboard_shortcuts_across_categories},
 	{"Should not close the view behind a dialog", should_not_close_the_view_behind_a_dialog},
+	{"Should show app information over the logo", should_show_app_information_over_the_logo},
 	{"Should place About links below the logo", should_place_about_links_below_the_logo},
+	{"Should cancel an update check or a diagnostics report", should_cancel_an_update_check_or_a_diagnostics_report},
 	{"Should show the add or remove tags editor below its label",
      should_show_the_add_or_remove_tags_editor_below_its_label},
 	{"Should open favorite tags in a wrapping editor with a blinking caret",

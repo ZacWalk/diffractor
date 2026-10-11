@@ -1585,13 +1585,14 @@ static void write_file_summary(ld_string_buf* b, dd_string path, df_file_type_re
 
 static void write_metadata(txt_json_writer* json, const df_item_metadata* md)
 {
+	const df_item_details* details = df_item_details_of(md);
 	txt_json_writer_key(json, df_cs("metadata"));
 	txt_json_writer_object(json);
-	df_mcp_write_text_if(json, df_cs("title"), md->title);
-	df_mcp_write_text_if(json, df_cs("description"), md->description);
-	df_mcp_write_text_if(json, df_cs("comment"), md->comment);
-	df_mcp_write_text_if(json, df_cs("tags"), md->tags);
-	df_mcp_write_text_if(json, df_cs("label"), md->label);
+	df_mcp_write_text_if(json, df_cs("title"), df_interned_text(md->title));
+	df_mcp_write_text_if(json, df_cs("description"), df_interned_text(md->description));
+	df_mcp_write_text_if(json, df_cs("comment"), df_interned_text(details->comment));
+	df_mcp_write_text_if(json, df_cs("tags"), df_interned_text(md->tags));
+	df_mcp_write_text_if(json, df_cs("label"), df_interned_text(details->label));
 	if (md->rating != 0)
 	{
 		txt_json_writer_member_integer(json, df_cs("rating"), (int64_t)md->rating);
@@ -1614,9 +1615,9 @@ static void write_metadata(txt_json_writer* json, const df_item_metadata* md)
 	{
 		txt_json_writer_member_boolean(json, df_cs("panorama"), true);
 	}
-	df_mcp_write_text_if(json, df_cs("camera_manufacturer"), md->camera_manufacturer);
-	df_mcp_write_text_if(json, df_cs("camera_model"), md->camera_model);
-	df_mcp_write_text_if(json, df_cs("lens"), md->lens);
+	df_mcp_write_text_if(json, df_cs("camera_manufacturer"), df_interned_text(md->camera_manufacturer));
+	df_mcp_write_text_if(json, df_cs("camera_model"), df_interned_text(md->camera_model));
+	df_mcp_write_text_if(json, df_cs("lens"), df_interned_text(md->lens));
 	if (md->iso_speed != 0)
 	{
 		txt_json_writer_member_integer(json, df_cs("iso"), (int64_t)md->iso_speed);
@@ -1633,19 +1634,19 @@ static void write_metadata(txt_json_writer* json, const df_item_metadata* md)
 	{
 		txt_json_writer_member_number(json, df_cs("focal_length_mm"), (double)md->focal_length);
 	}
-	df_mcp_write_text_if(json, df_cs("artist"), md->artist);
-	df_mcp_write_text_if(json, df_cs("album"), md->album);
-	df_mcp_write_text_if(json, df_cs("album_artist"), md->album_artist);
-	df_mcp_write_text_if(json, df_cs("genre"), md->genre);
-	df_mcp_write_text_if(json, df_cs("composer"), md->composer);
-	df_mcp_write_text_if(json, df_cs("show"), md->show);
+	df_mcp_write_text_if(json, df_cs("artist"), df_interned_text(details->artist));
+	df_mcp_write_text_if(json, df_cs("album"), df_interned_text(details->album));
+	df_mcp_write_text_if(json, df_cs("album_artist"), df_interned_text(details->album_artist));
+	df_mcp_write_text_if(json, df_cs("genre"), df_interned_text(details->genre));
+	df_mcp_write_text_if(json, df_cs("composer"), df_interned_text(details->composer));
+	df_mcp_write_text_if(json, df_cs("show"), df_interned_text(details->show));
 	if (md->year != 0)
 	{
 		txt_json_writer_member_integer(json, df_cs("year"), (int64_t)md->year);
 	}
-	df_mcp_write_text_if(json, df_cs("location_place"), md->location_place);
-	df_mcp_write_text_if(json, df_cs("location_state"), md->location_state);
-	df_mcp_write_text_if(json, df_cs("location_country"), md->location_country);
+	df_mcp_write_text_if(json, df_cs("location_place"), df_interned_text(md->location_place));
+	df_mcp_write_text_if(json, df_cs("location_state"), df_interned_text(md->location_state));
+	df_mcp_write_text_if(json, df_cs("location_country"), df_interned_text(md->location_country));
 
 	if (df_item_metadata_has_gps(md))
 	{
@@ -1660,17 +1661,17 @@ static void write_metadata(txt_json_writer* json, const df_item_metadata* md)
 		txt_json_writer_end_object(json);
 	}
 
-	df_mcp_write_text_if(json, df_cs("copyright_creator"), md->copyright_creator);
-	df_mcp_write_text_if(json, df_cs("copyright_notice"), md->copyright_notice);
-	df_mcp_write_text_if(json, df_cs("video_codec"), md->video_codec);
-	df_mcp_write_text_if(json, df_cs("audio_codec"), md->audio_codec);
-	if (md->audio_sample_rate != 0)
+	df_mcp_write_text_if(json, df_cs("copyright_creator"), df_interned_text(details->copyright_creator));
+	df_mcp_write_text_if(json, df_cs("copyright_notice"), df_interned_text(details->copyright_notice));
+	df_mcp_write_text_if(json, df_cs("video_codec"), df_interned_text(details->video_codec));
+	df_mcp_write_text_if(json, df_cs("audio_codec"), df_interned_text(details->audio_codec));
+	if (details->audio_sample_rate != 0)
 	{
-		txt_json_writer_member_integer(json, df_cs("audio_sample_rate"), (int64_t)md->audio_sample_rate);
+		txt_json_writer_member_integer(json, df_cs("audio_sample_rate"), (int64_t)details->audio_sample_rate);
 	}
-	if (md->audio_channels != 0)
+	if (details->audio_channels != 0)
 	{
-		txt_json_writer_member_integer(json, df_cs("audio_channels"), (int64_t)md->audio_channels);
+		txt_json_writer_member_integer(json, df_cs("audio_channels"), (int64_t)details->audio_channels);
 	}
 	if (md->frame_rate > 0.0f)
 	{
@@ -1680,7 +1681,7 @@ static void write_metadata(txt_json_writer* json, const df_item_metadata* md)
 	{
 		txt_json_writer_member_integer(json, df_cs("bit_depth"), (int64_t)md->bit_depth);
 	}
-	df_mcp_write_text_if(json, df_cs("color_profile"), md->color_profile);
+	df_mcp_write_text_if(json, df_cs("color_profile"), df_interned_text(details->color_profile));
 	if (df_item_metadata_is_hdr(md))
 	{
 		txt_json_writer_member_text(json, df_cs("hdr"), df_format_hdr(md->hdr));
@@ -1693,9 +1694,9 @@ static void write_metadata(txt_json_writer* json, const df_item_metadata* md)
 	{
 		txt_json_writer_member_boolean(json, df_cs("transparent"), true);
 	}
-	df_mcp_write_text_if(json, df_cs("game"), md->game);
-	df_mcp_write_text_if(json, df_cs("system"), md->system);
-	df_mcp_write_text_if(json, df_cs("contents"), md->contents);
+	df_mcp_write_text_if(json, df_cs("game"), df_interned_text(details->game));
+	df_mcp_write_text_if(json, df_cs("system"), df_interned_text(details->system));
+	df_mcp_write_text_if(json, df_cs("contents"), df_interned_text(details->contents));
 	txt_json_writer_end_object(json);
 }
 
@@ -1765,7 +1766,7 @@ static void write_file_json(txt_json_writer* json, dd_string path, const df_inde
 		{
 			txt_json_writer_member_integer(json, df_cs("rating"), (int64_t)md->rating);
 		}
-		df_mcp_write_text_if(json, df_cs("label"), md->label);
+		df_mcp_write_text_if(json, df_cs("label"), df_interned_text(df_item_details_of(md)->label));
 		if (with_metadata)
 		{
 			write_metadata(json, md);
@@ -2743,11 +2744,12 @@ static const ui_agent_tool engine_tools[] = {
 		.description = DD_STR(
 			"Imports the files a folder holds - a camera's card, a phone's synced folder, downloads - as the Import "
 			"view's Analyze and Run would, without the window: into Import's destination and folder structure, named "
-			"and dated as Import makes them, unless destination, structure, move or collision say otherwise. Copies "
+			"and dated as Import makes them, unless destination, structure, move or collision say otherwise. Leaves "
+			"files that are not photos, videos or audio unless Import's setting takes them. Copies "
 			"only what no import, the window's or this tool's, has taken before, so it can run on a schedule; and "
 			"nothing where Import would ask first: a file it would replace, or a name Block run finds taken. Answers "
-			"with how many files were imported and into which folders, how many were left as imported before or as "
-			"at the destination already, and each file that failed or folder it could not list, with why."),
+			"with how many files were imported and into which folders, how many were left as imported before, as "
+			"at the destination already or as not media, and each file that failed or folder it could not list, with why."),
 		.input_schema = DD_STR(
 			"{\"type\":\"object\",\"properties\":{\"source\":{\"type\":\"string\","
 			"\"description\":\"The full path of the folder to import from, with its subfolders\"},"

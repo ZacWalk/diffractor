@@ -97,9 +97,6 @@ msgstr "архіви"
 msgid "audio"
 msgstr "аудіо"
 
-msgid "Audio"
-msgstr "Аудіо"
-
 msgid "AVIF - Small files, widely supported"
 msgstr "AVIF - Невеликі файли, широка підтримка"
 
@@ -115,20 +112,11 @@ msgstr "Записати на диск"
 msgid "Analyze"
 msgstr "Аналізувати"
 
-msgid "&Analyze"
-msgstr "&Аналізувати"
-
 msgid "&Cancel"
 msgstr "&Скасувати"
 
-msgid "Change..."
-msgstr "Змінити..."
-
 msgid "&Close"
 msgstr "&Закрити"
-
-msgid "&Convert"
-msgstr "&Конвертувати"
 
 msgid "&Delete"
 msgstr "&Видалити"
@@ -154,20 +142,11 @@ msgstr "&Надіслати"
 msgid "&Synchronize"
 msgstr "&Синхронізувати"
 
-msgid "&Tag"
-msgstr "&Позначити"
-
-msgid "&Update"
-msgstr "&Оновити"
-
 msgid "Donate"
 msgstr "Пожертвуйте"
 
 msgid "Diffractor is free. Donations help fund development."
 msgstr "Diffractor безкоштовний. Пожертви допомагають фінансувати розробку."
-
-msgid "Donate online."
-msgstr "Пожертвуйте онлайн."
 
 msgid "Changes"
 msgstr "Зміни"
@@ -177,9 +156,6 @@ msgstr "Перехрестя в центрі карти позначає роз�
 
 msgid "The collection contains {} {} ({})."
 msgstr "Колекція містить {} {} ({})."
-
-msgid "The collection contains:"
-msgstr "Колекція містить:"
 
 msgid "Items created {} {}"
 msgstr "Створено елементи {} {}"
@@ -484,9 +460,6 @@ msgstr "Перейти вперед"
 msgid "Print"
 msgstr "Роздрукувати"
 
-msgid "Rate"
-msgstr "Оцінити"
-
 msgid "Remove rating"
 msgstr "Прибрати оцінку"
 
@@ -688,9 +661,6 @@ msgstr "Дублікат"
 msgid "Copy to clipboard"
 msgstr "Копіювати в буфер обміну"
 
-msgid "to"
-msgstr "до"
-
 msgid "Creator"
 msgstr "Автор"
 
@@ -712,9 +682,6 @@ msgstr "Авторське право"
 msgid "URL"
 msgstr "URL"
 
-msgid "Count"
-msgstr "Кількість"
-
 msgid "Favorite Searches"
 msgstr "Улюблені пошуки"
 
@@ -733,6 +700,30 @@ msgstr "Улюблені теги"
 msgid "Show labels"
 msgstr "Показати мітки"
 
+msgid "Artists"
+msgstr "Виконавці"
+
+msgid "Albums"
+msgstr "Альбоми"
+
+msgid "Genres"
+msgstr "Жанри"
+
+msgid "TV shows"
+msgstr "Телепередачі"
+
+msgid "Show artists"
+msgstr "Показати виконавців"
+
+msgid "Show albums"
+msgstr "Показати альбоми"
+
+msgid "Show genres"
+msgstr "Показати жанри"
+
+msgid "Show TV shows"
+msgstr "Показати телепередачі"
+
 msgid "Show ratings"
 msgstr "Показати оцінки"
 
@@ -744,9 +735,6 @@ msgstr "Показати діаграму історії"
 
 msgid "Earliest year the history navigator offers. Empty works it out from your photos."
 msgstr "Найраніший рік, який пропонує навігатор історії. Порожнє значення визначається за вашими фотографіями."
-
-msgid "Shows the eight years ending here."
-msgstr "Показує вісім років, що закінчуються тут."
 
 msgid "Show favorite searches"
 msgstr "Показати улюблені пошукові запити"
@@ -774,9 +762,6 @@ msgstr "Файл створено:"
 
 msgid "File modified:"
 msgstr "Файл змінено:"
-
-msgid "Metadata created:"
-msgstr "Створено метадані:"
 
 msgid "Dates"
 msgstr "Дати"
@@ -829,20 +814,11 @@ msgstr "Збіги або можливі копії елементів у кол
 msgid "Editing"
 msgstr "Редагування"
 
-msgid "Close without ejecting"
-msgstr "Закрити, не виймаючи"
-
 msgid "Failed to eject {}."
 msgstr "Не вдалося витягти {}."
 
 msgid "To avoid losing data, eject an external hard drive or USB drive before removing it."
 msgstr "Щоб уникнути втрати даних, вийміть зовнішній жорсткий диск або диск USB перед тим, як виймати його."
-
-msgid "Eject {}"
-msgstr "Витягти {}"
-
-msgid "Connecting to MAPI..."
-msgstr "Підключення до MAPI..."
 
 msgid "Convert all photos to JPEG"
 msgstr "Перетворювати всі фотографії на JPEG"
@@ -867,9 +843,6 @@ msgstr "Архівувати файли в ZIP"
 
 msgid "Empty"
 msgstr "Порожньо"
-
-msgid "Ending {}"
-msgstr "Закінчення {}"
 
 msgid "Could not connect to scanner"
 msgstr "Не вдалося підключитися до сканера"
@@ -1654,9 +1627,6 @@ msgstr "Не вказано"
 msgid "{} has modifications"
 msgstr "{} має модифікації"
 
-msgid "Separate each artist with a comma ',' or slash '/'"
-msgstr "Розділяйте кожного виконавця комою «,» або скісною рискою «/»"
-
 msgid "Help and support"
 msgstr "Довідка та підтримка"
 
@@ -1714,9 +1684,6 @@ msgstr "Індексація облич"
 msgid "Diffractor is reading your collection so search, duplicates and totals stay complete. You can keep browsing while it works."
 msgstr "Diffractor читає вашу колекцію, щоб пошук, дублікати та підсумки залишалися повними. Ви можете продовжувати перегляд."
 
-msgid "invalid"
-msgstr "недійсний"
-
 msgid "IPTC"
 msgstr "IPTC"
 
@@ -1740,9 +1707,6 @@ msgstr "JPEG - Найкраще стиснення для фотографій"
 
 msgid "JPEG XL - Smallest files for photos"
 msgstr "JPEG XL - Найменші файли для фотографій"
-
-msgid "Keyboard"
-msgstr "Клавіатура"
 
 msgid "press"
 msgstr "натисніть"
@@ -1876,12 +1840,6 @@ msgstr "Tab"
 msgid "up"
 msgstr "вгору"
 
-msgid "km from"
-msgstr "км від"
-
-msgid "Learn more at Diffractor.com"
-msgstr "Дізнайтесь більше на Diffractor.com"
-
 msgid "Lights"
 msgstr "Світлі тони"
 
@@ -1891,17 +1849,11 @@ msgstr "Обмежити вихід до максимального розмір
 msgid "Lossless compression"
 msgstr "Стиснення без втрат"
 
-msgid "List of keyboard accelerators"
-msgstr "Список прискорювачів клавіатури"
-
 msgid "Loading..."
 msgstr "Завантаження..."
 
 msgid "No location selected."
 msgstr "Розташування не вибрано."
-
-msgid "Overwrite GPS coordinates when setting a location."
-msgstr "Перезаписати координати GPS під час встановлення розташування."
 
 msgid "Location"
 msgstr "Розташування"
@@ -2002,9 +1954,6 @@ msgstr "вер"
 msgid "Move source items."
 msgstr "Перемістити вихідні елементи."
 
-msgid "History"
-msgstr "Історія"
-
 msgid "No items are selected"
 msgstr "Не вибрано жодного елемента"
 
@@ -2032,8 +1981,8 @@ msgstr "Diffractor може обертати лише файли зображе�
 msgid "Nothing found."
 msgstr "Нічого не знайдено."
 
-msgid "Empty Folder"
-msgstr "Порожня папка"
+msgid "This folder is empty"
+msgstr "Ця папка порожня"
 
 msgid "No item has both {} and {}."
 msgstr "Немає елементів, які мають і {}, і {}."
@@ -2065,23 +2014,14 @@ msgstr "з"
 msgid "Open destination folder afterwards"
 msgstr "Після цього відкрити папку призначення"
 
-msgid "Open in file browser"
-msgstr "Відкрити в браузері файлів"
-
 msgid "Open Properties"
 msgstr "Відкрити властивості"
 
 msgid "app"
 msgstr "додаток"
 
-msgid "Open with app or tool"
-msgstr "Відкрити за допомогою програми або інструменту"
-
 msgid "Failed to open selected items."
 msgstr "Не вдалося відкрити вибрані елементи."
-
-msgid "Open with {}"
-msgstr "Відкрити за допомогою {}"
 
 msgid "tool"
 msgstr "інструмент"
@@ -2341,9 +2281,6 @@ msgstr "Країна"
 msgid "Created"
 msgstr "Створено"
 
-msgid "Created exif"
-msgstr "Створено за exif"
-
 msgid "Description"
 msgstr "Опис"
 
@@ -2512,9 +2449,6 @@ msgstr "з"
 msgid "without"
 msgstr "без"
 
-msgid "Rate selected items"
-msgstr "Оцінити вибрані елементи"
-
 msgid "Number keys 0-5"
 msgstr "Цифрові клавіші 0-5"
 
@@ -2523,9 +2457,6 @@ msgstr "Натисніть {}, щоб видалити оцінку"
 
 msgid "Raw"
 msgstr "Raw"
-
-msgid "Remove Metadata"
-msgstr "Видалити метадані"
 
 msgid "New name:"
 msgstr "Нова назва:"
@@ -2569,9 +2500,6 @@ msgstr "Очистити базу даних і переіндексувати.\
 msgid "Cleaning..."
 msgstr "Очищення..."
 
-msgid "retro"
-msgstr "ретро"
-
 msgid "Saturation"
 msgstr "Насиченість"
 
@@ -2611,23 +2539,11 @@ msgstr "Останні 7 днів"
 msgid "Searching..."
 msgstr "Пошук..."
 
-msgid "Select a location"
-msgstr "Виберіть розташування"
-
-msgid "Selected items are in the date range:"
-msgstr "Вибрані елементи знаходяться в діапазоні дат:"
-
 msgid "Selected items [{}]"
 msgstr "Вибрані елементи [{}]"
 
-msgid "Always show RAW photos (slower)"
-msgstr "Завжди показувати фотографії RAW (повільніше)"
-
 msgid "Show this RAW photo"
 msgstr "Показати це фото RAW"
-
-msgid "press R to view the items most closely related to this one"
-msgstr "натисніть R, щоб показати елементи, найбільш пов'язані з цим"
 
 msgid "Show verbose metadata"
 msgstr "Показати детальні метадані"
@@ -2653,17 +2569,8 @@ msgstr "Роздільна здатність"
 msgid "Rating-Label"
 msgstr "Оцінка-мітка"
 
-msgid "Staring"
-msgstr "У ролях"
-
 msgid "New Starting Date (local time):"
 msgstr "Нова дата початку (місцевий час):"
-
-msgid "Starting {}"
-msgstr "Запуск {}"
-
-msgid "Preparing to convert files..."
-msgstr "Підготовка до перетворення файлів..."
 
 msgid "Preparing to import files..."
 msgstr "Підготовка до імпорту файлів..."
@@ -2688,9 +2595,6 @@ msgstr "&Поділитися"
 
 msgid "The files could not be shared."
 msgstr "Не вдалося поділитися файлами."
-
-msgid "Preparing to synchronize files..."
-msgstr "Підготовка до синхронізації файлів..."
 
 msgid "Straighten"
 msgstr "Вирівняти"
@@ -2809,9 +2713,6 @@ msgstr "Теги, які потрібно додати або видалити:"
 msgid "Add or remove Tags"
 msgstr "Додати або видалити теги"
 
-msgid "Tag selected items"
-msgstr "Позначте тегами вибрані елементи"
-
 msgid "Common Tags"
 msgstr "Загальні теги"
 
@@ -2832,9 +2733,6 @@ msgstr "папка: {}"
 
 msgid "rate"
 msgstr "оцінити"
-
-msgid "Updating..."
-msgstr "Оновлення..."
 
 msgid "Reset color adjustments"
 msgstr "Скинути налаштування кольору"
@@ -2878,9 +2776,6 @@ msgstr "Більше параметрів і елементів керуванн
 msgid "{} ({}) total items in {} folders."
 msgstr "Усього {} ({}) елементів у {} папках."
 
-msgid "Truncated at 1MB"
-msgstr "Скорочено до 1 МБ"
-
 msgid "Type to search"
 msgstr "Введіть для пошуку"
 
@@ -2890,14 +2785,8 @@ msgstr "Скасуйте вибір {}"
 msgid "Update"
 msgstr "Оновити"
 
-msgid "Version {} of Diffractor is available."
-msgstr "Доступна версія {} Diffractor."
-
 msgid "Update available"
 msgstr "Доступне оновлення"
-
-msgid "You are currently using version {}."
-msgstr "Зараз ви використовуєте версію {}."
 
 msgid "Update failed."
 msgstr "Помилка оновлення."
@@ -2940,9 +2829,6 @@ msgstr "XMP"
 
 msgid "ICC"
 msgstr "ICC"
-
-msgid "press ctrl+space"
-msgstr "натисніть ctrl+пробіл"
 
 msgid "Volume 200%"
 msgstr "Гучність 200%"
@@ -2995,8 +2881,24 @@ msgstr "Фільтр відео"
 msgid "Audio filter"
 msgstr "Аудіофільтр"
 
-msgid "Show {} filtered out items"
-msgstr "Показати {} відфільтрованих елементів"
+msgid "No visible items"
+msgstr "Немає видимих елементів"
+
+msgid "Clear filters"
+msgstr "Скинути фільтри"
+
+msgid "No items found"
+msgstr "Елементів не знайдено"
+
+msgid "Looking for copies..."
+msgstr "Пошук копій..."
+
+msgid "{count} item hidden by filters"
+msgid_plural "{count} items hidden by filters"
+msgstr[0] "Фільтри приховують {count} елемент"
+msgstr[1] "Фільтри приховують {count} елементи"
+msgstr[2] "Фільтри приховують {count} елементів"
+msgstr[3] "Фільтри приховують {count} елемента"
 
 msgid "The collection contains {} items created on {}."
 msgstr "Колекція містить {} елементів, створених {}."
@@ -3027,9 +2929,6 @@ msgstr "Віддалений"
 
 msgid "Status"
 msgstr "Статус"
-
-msgid "Message"
-msgstr "Повідомлення"
 
 msgid "import"
 msgstr "імпорт"
@@ -3101,13 +3000,6 @@ msgstr[1] "{count} елементи буде перейменовано."
 msgstr[2] "{count} елементів буде перейменовано."
 msgstr[3] "{count} елемента буде перейменовано."
 
-msgid "1 duplicate item"
-msgid_plural "{count} duplicate items"
-msgstr[0] "1 дублікат"
-msgstr[1] "{count} дублікати"
-msgstr[2] "{count} дублікатів"
-msgstr[3] "{count} дубліката"
-
 msgid "{count} item here has copies in other folders"
 msgid_plural "{count} items here have copies in other folders"
 msgstr[0] "{count} елемент тут має копії в інших папках"
@@ -3116,13 +3008,6 @@ msgstr[2] "{count} елементів тут мають копії в інших
 
 msgid "Show all"
 msgstr "Показати всі"
-
-msgid "1 sidecar item"
-msgid_plural "{count} sidecar items"
-msgstr[0] "1 супровідний елемент"
-msgstr[1] "{count} супровідні елементи"
-msgstr[2] "{count} супровідних елементів"
-msgstr[3] "{count} супровідного елемента"
 
 msgid "{count} of 1 item was processed."
 msgid_plural "{count} of {total} items were processed."
@@ -3151,20 +3036,6 @@ msgstr[0] "{first-name} пропущено."
 msgstr[1] "Пропущено {count} елементи."
 msgstr[2] "Пропущено {count} елементів."
 msgstr[3] "Пропущено {count} елемента."
-
-msgid "{first-name} was ignored because it exists already in the destination location."
-msgid_plural "{count} items were ignored because they exist already in the destination location."
-msgstr[0] "{first-name} пропущено, оскільки він уже існує в місці призначення."
-msgstr[1] "Пропущено {count} елементи, оскільки вони вже існують у місці призначення."
-msgstr[2] "Пропущено {count} елементів, оскільки вони вже існують у місці призначення."
-msgstr[3] "Пропущено {count} елемента, оскільки вони вже існують у місці призначення."
-
-msgid "{first-name} was ignored because it was previously imported."
-msgid_plural "{count} items were ignored because they were previously imported."
-msgstr[0] "{first-name} пропущено, оскільки його вже було імпортовано."
-msgstr[1] "Пропущено {count} елементи, оскільки їх уже було імпортовано."
-msgstr[2] "Пропущено {count} елементів, оскільки їх уже було імпортовано."
-msgstr[3] "Пропущено {count} елемента, оскільки їх уже було імпортовано."
 
 msgid "1 item was imported but its created date could not be set."
 msgid_plural ""
@@ -3361,15 +3232,6 @@ msgstr "Висота"
 msgid "GPS speed"
 msgstr "Швидкість GPS"
 
-msgid "In flight"
-msgstr "У польоті"
-
-msgid "{} m"
-msgstr "{} м"
-
-msgid "{} m underwater"
-msgstr "{} м під водою"
-
 msgid "Cancel was pressed after {}"
 msgstr "Скасування натиснуто через {}"
 
@@ -3481,12 +3343,6 @@ msgstr "{} наявних призначень буде замінено."
 msgid "{} items will be given a new name to avoid a collision."
 msgstr "{} елементів отримають нову назву, щоб уникнути конфлікту."
 
-msgid "Distance: {}"
-msgstr "Відстань: {}"
-
-msgid "Change how far from this place to search"
-msgstr "Змінити, як далеко від цього місця шукати"
-
 msgid "N,NE,E,SE,S,SW,W,NW"
 msgstr "Пн,ПнСх,Сх,ПдСх,Пд,ПдЗх,Зх,ПнЗх"
 
@@ -3529,17 +3385,11 @@ msgstr "{}, у межах {}"
 msgid "Search within {} of {}"
 msgstr "Шукати в радіусі {} від {}"
 
-msgid "High altitude"
-msgstr "Велика висота"
-
 msgid "Timeline"
 msgstr "Хронологія"
 
 msgid "Places"
 msgstr "Місця"
-
-msgid "{} items"
-msgstr "{} елементів"
 
 msgid "Grouped by {}"
 msgstr "Групування за {}"
@@ -3547,23 +3397,11 @@ msgstr "Групування за {}"
 msgid "Grouped by {} - {}"
 msgstr "Групування за {} - {}"
 
-msgid "Clear"
-msgstr "Очистити"
-
-msgid "From {} to {}"
-msgstr "З {} по {}"
-
 msgid "Plays or pauses video and audio. Stops a running slideshow."
 msgstr "Відтворює або призупиняє відео та аудіо. Зупиняє запущене слайд-шоу."
 
 msgid "Replaces Reject"
 msgstr "Замінює «Відхилити»"
-
-msgid "Click to apply"
-msgstr "Натисніть, щоб застосувати"
-
-msgid "Click to clear"
-msgstr "Натисніть, щоб очистити"
 
 msgid "Replaces the current label: {}"
 msgstr "Замінює поточну мітку: {}"
@@ -4337,9 +4175,6 @@ msgstr "Приховує всі обличчя цієї групи з перег
 msgid "Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back."
 msgstr "Позначає кожне обличчя тут як не обличчя. Їх видно в розділі «Приховані» під заголовком «Не обличчя», а «Показати знову» повертає їх."
 
-msgid "Move to {}"
-msgstr "Перемістити до {}"
-
 msgid "This name comes from picture files. Renaming it changes those files."
 msgstr "Це ім’я записане у файлах зображень. Перейменування змінить ці файли."
 
@@ -4349,14 +4184,8 @@ msgstr "Останнє розміщення: {} у групі {}."
 msgid "No people match this filter."
 msgstr "Жодна особа не відповідає цьому фільтру."
 
-msgid "Names in your photos"
-msgstr "Імена у ваших фотографіях"
-
 msgid "Comparing two files"
 msgstr "Порівняння двох файлів"
-
-msgid "Selection summary"
-msgstr "Підсумок вибраного"
 
 msgid "Choose a date or trip to open its items."
 msgstr "Виберіть дату або подорож, щоб відкрити відповідні елементи."
@@ -4399,9 +4228,6 @@ msgstr "Не вдалося прочитати {}: {}."
 
 msgid "Click to show their pictures."
 msgstr "Клацніть, щоб показати знімки цієї людини."
-
-msgid "Show in face view"
-msgstr "Показати в розділі «Обличчя»"
 
 msgid "Name face"
 msgstr "Указати ім’я"
@@ -4796,9 +4622,6 @@ msgstr "Резервна копія"
 msgid "Export face data saves the people you named and your decisions to a file. Import face data reads one back, on this PC or another."
 msgstr "«Експорт даних облич» зберігає у файл названих людей і ваші рішення. «Імпорт даних облич» завантажує їх назад — на цьому чи іншому комп’ютері."
 
-msgid "Names you confirm stay in Diffractor until you save them. Saving writes them into the photos, where other photo apps can read them."
-msgstr "Підтверджені імена зберігаються в Diffractor, доки ви їх не збережете. Під час збереження вони записуються у фотографії, де їх можуть прочитати інші програми для фото."
-
 msgid "Scan for faces to name people and review suggested matches."
 msgstr "Знайдіть обличчя, щоб дати людям імена та переглянути пропозиції."
 
@@ -4886,14 +4709,29 @@ msgstr "Показує вибране на весь екран іншого мо
 msgid "Shown on the other screen"
 msgstr "Показано на іншому екрані"
 
-msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
-msgstr "Перетягніть рамку, щоб зсунути те, що показує інший екран. Масштабуйте там коліщатком або подвійним клацанням."
-
 msgid "cmd"
 msgstr "Cmd"
 
 msgid "Columns"
 msgstr "Стовпці"
+
+msgid "Reset columns"
+msgstr "Скинути стовпці"
+
+msgid "Skip files that are not photos, videos or audio."
+msgstr "Пропускати файли, які не є фотографіями, відео або аудіо."
+
+msgid "not media"
+msgstr "не медіафайл"
+
+msgid "already in collection"
+msgstr "вже в колекції"
+
+msgid "To {}"
+msgstr "До {}"
+
+msgid "To {}, outside your collection"
+msgstr "До {}, поза вашою колекцією"
 
 msgid "The selected items differ"
 msgstr "Вибрані елементи відрізняються"

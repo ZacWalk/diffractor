@@ -31,6 +31,10 @@ FFmpeg nasm         Win32 pre-includes config-x86.asm and defines PREFIX; x64 pr
                     dropping it grew the x64 executable from 55.8 MB to 68.0 MB, and libmug's
                     kernels alone had run a tenth slower under it.
 
+ControlFlowGuard    On in Debug and off in Release. Release now compiles and links with /guard:cf,
+off in Release      libraries included, because the decoders read files from anywhere. It added
+                    0.3 MB to the x64 executable and no measurable time to decoding.
+
 STRICT              Win32 Release and WinStore only, and WIN32 itself was defined in every
 _WINSOCK_DEPRECATED configuration except those two. That is drift between configurations of one
 _NO_WARNINGS        product rather than a 32-bit requirement, so the CMake build states what the

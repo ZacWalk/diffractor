@@ -109,9 +109,6 @@ msgstr "archivy"
 msgid "audio"
 msgstr "zvuk"
 
-msgid "Audio"
-msgstr "Zvuk"
-
 msgid "AVIF - Small files, widely supported"
 msgstr "AVIF – Malé soubory se širokou podporou"
 
@@ -127,20 +124,11 @@ msgstr "Vypálit"
 msgid "Analyze"
 msgstr "Analyzovat"
 
-msgid "&Analyze"
-msgstr "&Analyzovat"
-
 msgid "&Cancel"
 msgstr "&Zrušit"
 
-msgid "Change..."
-msgstr "Změnit..."
-
 msgid "&Close"
 msgstr "&Zavřít"
-
-msgid "&Convert"
-msgstr "&Konvertovat"
 
 msgid "&Delete"
 msgstr "&Odstranit"
@@ -166,20 +154,11 @@ msgstr "&Poslat"
 msgid "&Synchronize"
 msgstr "&Synchronizovat"
 
-msgid "&Tag"
-msgstr "&Označit"
-
-msgid "&Update"
-msgstr "&Aktualizovat"
-
 msgid "Donate"
 msgstr "Darovat"
 
 msgid "Diffractor is free. Donations help fund development."
 msgstr "Diffractor je zdarma. Dary pomáhají financovat vývoj."
-
-msgid "Donate online."
-msgstr "Darujte online."
 
 msgid "Changes"
 msgstr "Změny"
@@ -189,9 +168,6 @@ msgstr "Nitkový kříž uprostřed mapy označuje umístění, které bude zaps
 
 msgid "The collection contains {} {} ({})."
 msgstr "Sbírka obsahuje {} {} ({})."
-
-msgid "The collection contains:"
-msgstr "Sbírka obsahuje:"
 
 msgid "Items created {} {}"
 msgstr "Položky vytvořené {} {}"
@@ -502,9 +478,6 @@ msgstr "Skočit vpřed"
 msgid "Print"
 msgstr "Tisk"
 
-msgid "Rate"
-msgstr "Ohodnotit"
-
 msgid "Remove rating"
 msgstr "Odebrat hodnocení"
 
@@ -706,9 +679,6 @@ msgstr "Duplikát"
 msgid "Copy to clipboard"
 msgstr "Kopírovat do schránky"
 
-msgid "to"
-msgstr "na"
-
 msgid "Creator"
 msgstr "Tvůrce"
 
@@ -730,9 +700,6 @@ msgstr "Autorská práva"
 msgid "URL"
 msgstr "URL"
 
-msgid "Count"
-msgstr "Počet"
-
 msgid "Favorite Searches"
 msgstr "Oblíbené vyhledávání"
 
@@ -753,6 +720,30 @@ msgstr "Oblíbené štítky"
 msgid "Show labels"
 msgstr "Zobrazit označení"
 
+msgid "Artists"
+msgstr "Interpreti"
+
+msgid "Albums"
+msgstr "Alba"
+
+msgid "Genres"
+msgstr "Žánry"
+
+msgid "TV shows"
+msgstr "Televizní pořady"
+
+msgid "Show artists"
+msgstr "Zobrazit interprety"
+
+msgid "Show albums"
+msgstr "Zobrazit alba"
+
+msgid "Show genres"
+msgstr "Zobrazit žánry"
+
+msgid "Show TV shows"
+msgstr "Zobrazit televizní pořady"
+
 msgid "Show ratings"
 msgstr "Zobrazit hodnocení"
 
@@ -764,9 +755,6 @@ msgstr "Zobrazit graf historie"
 
 msgid "Earliest year the history navigator offers. Empty works it out from your photos."
 msgstr "Nejstarší rok, který nabízí navigátor historie. Prázdné pole se odvodí z vašich fotografií."
-
-msgid "Shows the eight years ending here."
-msgstr "Zobrazí osm let končících zde."
 
 msgid "Show favorite searches"
 msgstr "Zobrazit oblíbená vyhledávání"
@@ -794,9 +782,6 @@ msgstr "Soubor vytvořen:"
 
 msgid "File modified:"
 msgstr "Soubor upraven:"
-
-msgid "Metadata created:"
-msgstr "Metadata vytvořena:"
 
 msgid "Dates"
 msgstr "Data"
@@ -853,9 +838,6 @@ msgstr "Duplicitní nebo podobné položky ve sbírce."
 msgid "Editing"
 msgstr "Editace"
 
-msgid "Close without ejecting"
-msgstr "Zavřít bez vysunutí"
-
 msgid "Failed to eject {}."
 msgstr "Nepodařilo se vysunout {}."
 
@@ -865,12 +847,6 @@ msgid ""
 msgstr ""
 "Abyste předešli ztrátě dat, před vyjmutím externího pevného disku nebo "
 "jednotky USB jej vysuňte."
-
-msgid "Eject {}"
-msgstr "Vysunout {}"
-
-msgid "Connecting to MAPI..."
-msgstr "Připojování k MAPI..."
 
 msgid "Convert all photos to JPEG"
 msgstr "Převést všechny fotografie do JPEG"
@@ -899,9 +875,6 @@ msgstr "ZIP soubory v e-mailu"
 
 msgid "Empty"
 msgstr "Prázdný"
-
-msgid "Ending {}"
-msgstr "Ukončuje se {}"
 
 msgid "Could not connect to scanner"
 msgstr "Nelze se připojit ke skeneru"
@@ -1686,9 +1659,6 @@ msgstr "Neuvedeno"
 msgid "{} has modifications"
 msgstr "{} má úpravy"
 
-msgid "Separate each artist with a comma ',' or slash '/'"
-msgstr "Jednotlivé interprety oddělte čárkou „,“ nebo lomítkem „/“"
-
 msgid "Help and support"
 msgstr "Nápověda a podpora"
 
@@ -1758,9 +1728,6 @@ msgstr "Indexování obličejů"
 msgid "Diffractor is reading your collection so search, duplicates and totals stay complete. You can keep browsing while it works."
 msgstr "Diffractor načítá vaši sbírku, aby vyhledávání, duplicity a součty zůstaly úplné. Mezitím můžete dál procházet."
 
-msgid "invalid"
-msgstr "neplatný"
-
 msgid "IPTC"
 msgstr "IPTC"
 
@@ -1785,9 +1752,6 @@ msgstr "JPEG – Nejlepší komprese pro fotografie"
 
 msgid "JPEG XL - Smallest files for photos"
 msgstr "JPEG XL – Nejmenší soubory pro fotografie"
-
-msgid "Keyboard"
-msgstr "Klávesnice"
 
 msgid "press"
 msgstr "stiskněte"
@@ -1921,12 +1885,6 @@ msgstr "Tabulátor"
 msgid "up"
 msgstr "Nahoru"
 
-msgid "km from"
-msgstr "km od"
-
-msgid "Learn more at Diffractor.com"
-msgstr "Více se dozvíte na Diffractor.com"
-
 msgid "Lights"
 msgstr "Světlé tóny"
 
@@ -1936,17 +1894,11 @@ msgstr "Omezte výstup na maximální rozměr (v pixelech)."
 msgid "Lossless compression"
 msgstr "Bezeztrátová komprese"
 
-msgid "List of keyboard accelerators"
-msgstr "Seznam klávesových akcelerátorů"
-
 msgid "Loading..."
 msgstr "Načítání..."
 
 msgid "No location selected."
 msgstr "Není vybráno žádné místo."
-
-msgid "Overwrite GPS coordinates when setting a location."
-msgstr "Při nastavování polohy přepište souřadnice GPS."
 
 msgid "Location"
 msgstr "Umístění"
@@ -2047,9 +1999,6 @@ msgstr "zář"
 msgid "Move source items."
 msgstr "Přesunout zdrojové položky."
 
-msgid "History"
-msgstr "Historie"
-
 msgid "No items are selected"
 msgstr "Nejsou vybrány žádné položky"
 
@@ -2077,8 +2026,8 @@ msgstr "Diffractor může otáčet pouze obrazové soubory JPEG, PNG, WEBP, JPEG
 msgid "Nothing found."
 msgstr "Nic nenalezeno."
 
-msgid "Empty Folder"
-msgstr "Prázdná složka"
+msgid "This folder is empty"
+msgstr "Tato složka je prázdná"
 
 msgid "No item has both {} and {}."
 msgstr "Žádná položka nemá zároveň {} a {}."
@@ -2110,23 +2059,14 @@ msgstr "z"
 msgid "Open destination folder afterwards"
 msgstr "Poté otevřít cílovou složku"
 
-msgid "Open in file browser"
-msgstr "Otevřít v prohlížeči souborů"
-
 msgid "Open Properties"
 msgstr "Otevřít vlastnosti"
 
 msgid "app"
 msgstr "aplikace"
 
-msgid "Open with app or tool"
-msgstr "Otevřít pomocí aplikace nebo nástroje"
-
 msgid "Failed to open selected items."
 msgstr "Vybrané položky se nepodařilo otevřít."
-
-msgid "Open with {}"
-msgstr "Otevřít pomocí {}"
 
 msgid "tool"
 msgstr "nástroj"
@@ -2399,9 +2339,6 @@ msgstr "Země"
 msgid "Created"
 msgstr "Vytvořeno"
 
-msgid "Created exif"
-msgstr "Vytvořeno exif"
-
 msgid "Description"
 msgstr "Popis"
 
@@ -2570,9 +2507,6 @@ msgstr "s"
 msgid "without"
 msgstr "bez"
 
-msgid "Rate selected items"
-msgstr "Ohodnotit vybrané položky"
-
 msgid "Number keys 0-5"
 msgstr "Číselné klávesy 0-5"
 
@@ -2581,9 +2515,6 @@ msgstr "Kliknutím na {} odeberete hodnocení"
 
 msgid "Raw"
 msgstr "RAW"
-
-msgid "Remove Metadata"
-msgstr "Odebrat metadata"
 
 msgid "New name:"
 msgstr "Nový název:"
@@ -2635,9 +2566,6 @@ msgstr ""
 msgid "Cleaning..."
 msgstr "Čištění..."
 
-msgid "retro"
-msgstr "Retro"
-
 msgid "Saturation"
 msgstr "Saturace"
 
@@ -2677,23 +2605,11 @@ msgstr "Posledních 7 dní"
 msgid "Searching..."
 msgstr "Hledání..."
 
-msgid "Select a location"
-msgstr "Vyberte umístění"
-
-msgid "Selected items are in the date range:"
-msgstr "Vybrané položky jsou v časovém období:"
-
 msgid "Selected items [{}]"
 msgstr "Vybrané položky [{}]"
 
-msgid "Always show RAW photos (slower)"
-msgstr "Vždy zobrazovat fotografie RAW (pomalejší)"
-
 msgid "Show this RAW photo"
 msgstr "Zobrazit tuto RAW fotografii"
-
-msgid "press R to view the items most closely related to this one"
-msgstr "stisknutím R zobrazíte položky nejvíce související s touto"
 
 msgid "Show verbose metadata"
 msgstr "Zobrazit podrobná metadata"
@@ -2719,17 +2635,8 @@ msgstr "Rozlišení"
 msgid "Rating-Label"
 msgstr "Hodnocení-označení"
 
-msgid "Staring"
-msgstr "Obsazení"
-
 msgid "New Starting Date (local time):"
 msgstr "Nové datum zahájení (místní čas):"
-
-msgid "Starting {}"
-msgstr "Počínaje {}"
-
-msgid "Preparing to convert files..."
-msgstr "Příprava převodu souborů..."
 
 msgid "Preparing to import files..."
 msgstr "Příprava importu souborů..."
@@ -2754,9 +2661,6 @@ msgstr "&Sdílet"
 
 msgid "The files could not be shared."
 msgstr "Soubory se nepodařilo sdílet."
-
-msgid "Preparing to synchronize files..."
-msgstr "Příprava synchronizace souborů..."
 
 msgid "Straighten"
 msgstr "Narovnat"
@@ -2875,9 +2779,6 @@ msgstr "Štítky k přidání nebo odebrání:"
 msgid "Add or remove Tags"
 msgstr "Přidat nebo odebrat štítky"
 
-msgid "Tag selected items"
-msgstr "Označit vybrané položky"
-
 msgid "Common Tags"
 msgstr "Společné štítky"
 
@@ -2898,9 +2799,6 @@ msgstr "složka:{}"
 
 msgid "rate"
 msgstr "hodnocení"
-
-msgid "Updating..."
-msgstr "Aktualizace..."
 
 msgid "Reset color adjustments"
 msgstr "Resetovat úpravy barev"
@@ -2951,9 +2849,6 @@ msgstr "Více možností a ovládacích prvků"
 msgid "{} ({}) total items in {} folders."
 msgstr "Celkem {} položek ({}) v {} složkách."
 
-msgid "Truncated at 1MB"
-msgstr "Zkráceno na 1 MB"
-
 msgid "Type to search"
 msgstr "Pište pro vyhledávání"
 
@@ -2963,14 +2858,8 @@ msgstr "Zrušit výběr {}"
 msgid "Update"
 msgstr "Aktualizovat"
 
-msgid "Version {} of Diffractor is available."
-msgstr "Je k dispozici verze {} aplikace Diffractor."
-
 msgid "Update available"
 msgstr "Aktualizace k dispozici"
-
-msgid "You are currently using version {}."
-msgstr "Momentálně používáte verzi {}."
 
 msgid "Update failed."
 msgstr "Aktualizace se nezdařila."
@@ -3018,9 +2907,6 @@ msgstr "XMP"
 
 msgid "ICC"
 msgstr "ICC"
-
-msgid "press ctrl+space"
-msgstr "stiskněte ctrl+mezera"
 
 msgid "Volume 200%"
 msgstr "Hlasitost 200 %"
@@ -3073,8 +2959,23 @@ msgstr "Videofiltr"
 msgid "Audio filter"
 msgstr "Zvukový filtr"
 
-msgid "Show {} filtered out items"
-msgstr "Zobrazit {} odfiltrovaných položek"
+msgid "No visible items"
+msgstr "Žádné viditelné položky"
+
+msgid "Clear filters"
+msgstr "Zrušit filtry"
+
+msgid "No items found"
+msgstr "Nenalezeny žádné položky"
+
+msgid "Looking for copies..."
+msgstr "Hledají se kopie..."
+
+msgid "{count} item hidden by filters"
+msgid_plural "{count} items hidden by filters"
+msgstr[0] "Filtry skryly {count} položku"
+msgstr[1] "Filtry skryly {count} položky"
+msgstr[2] "Filtry skryly {count} položek"
 
 msgid "The collection contains {} items created on {}."
 msgstr "Sbírka obsahuje {} položek vytvořených dne {}."
@@ -3105,9 +3006,6 @@ msgstr "Vzdálený"
 
 msgid "Status"
 msgstr "Stav"
-
-msgid "Message"
-msgstr "Zpráva"
 
 msgid "import"
 msgstr "importovat"
@@ -3172,12 +3070,6 @@ msgstr[0] "{first-name} bude přejmenováno."
 msgstr[1] "{count} položky budou přejmenovány."
 msgstr[2] "{count} položek bude přejmenováno."
 
-msgid "1 duplicate item"
-msgid_plural "{count} duplicate items"
-msgstr[0] "1 duplicitní položka"
-msgstr[1] "{count} duplicitní položky"
-msgstr[2] "{count} duplicitních položek"
-
 msgid "{count} item here has copies in other folders"
 msgid_plural "{count} items here have copies in other folders"
 msgstr[0] "{count} položka zde má kopie v jiných složkách"
@@ -3186,12 +3078,6 @@ msgstr[2] "{count} položek zde má kopie v jiných složkách"
 
 msgid "Show all"
 msgstr "Zobrazit vše"
-
-msgid "1 sidecar item"
-msgid_plural "{count} sidecar items"
-msgstr[0] "1 vedlejší soubor"
-msgstr[1] "{count} vedlejší soubory"
-msgstr[2] "{count} vedlejších souborů"
 
 msgid "{count} of 1 item was processed."
 msgid_plural "{count} of {total} items were processed."
@@ -3216,26 +3102,6 @@ msgid_plural "{count} items were ignored."
 msgstr[0] "{first-name} bylo ignorováno."
 msgstr[1] "{count} položky byly ignorovány."
 msgstr[2] "{count} položek bylo ignorováno."
-
-msgid ""
-"{first-name} was ignored because it exists already in the destination "
-"location."
-msgid_plural ""
-"{count} items were ignored because they exist already in the destination "
-"location."
-msgstr[0] ""
-"{first-name} bylo ignorováno, protože v cílovém umístění již existuje."
-msgstr[1] ""
-"{count} položky byly ignorovány, protože již v cílovém umístění existují."
-msgstr[2] ""
-"{count} položek bylo ignorováno, protože již v cílovém umístění existují."
-
-msgid "{first-name} was ignored because it was previously imported."
-msgid_plural ""
-"{count} items were ignored because they were previously imported."
-msgstr[0] "{first-name} bylo ignorováno, protože bylo dříve importováno."
-msgstr[1] "{count} položky byly ignorovány, protože byly dříve importovány."
-msgstr[2] "{count} položek bylo ignorováno, protože byly dříve importovány."
 
 msgid "1 item was imported but its created date could not be set."
 msgid_plural ""
@@ -3425,15 +3291,6 @@ msgstr "Nadmořská výška"
 msgid "GPS speed"
 msgstr "Rychlost GPS"
 
-msgid "In flight"
-msgstr "Za letu"
-
-msgid "{} m"
-msgstr "{} m"
-
-msgid "{} m underwater"
-msgstr "{} m pod vodou"
-
 msgid "Cancel was pressed after {}"
 msgstr "Zrušení bylo stisknuto po {}"
 
@@ -3545,12 +3402,6 @@ msgstr "{} existujících cílů bude nahrazeno."
 msgid "{} items will be given a new name to avoid a collision."
 msgstr "{} položek dostane nový název, aby se předešlo kolizi."
 
-msgid "Distance: {}"
-msgstr "Vzdálenost: {}"
-
-msgid "Change how far from this place to search"
-msgstr "Změnit, jak daleko od tohoto místa hledat"
-
 msgid "N,NE,E,SE,S,SW,W,NW"
 msgstr "S,SV,V,JV,J,JZ,Z,SZ"
 
@@ -3593,17 +3444,11 @@ msgstr "{}, do {}"
 msgid "Search within {} of {}"
 msgstr "Hledat v okruhu {} od {}"
 
-msgid "High altitude"
-msgstr "Velká výška"
-
 msgid "Timeline"
 msgstr "Časová osa"
 
 msgid "Places"
 msgstr "Místa"
-
-msgid "{} items"
-msgstr "{} položek"
 
 msgid "Grouped by {}"
 msgstr "Seskupeno podle {}"
@@ -3611,23 +3456,11 @@ msgstr "Seskupeno podle {}"
 msgid "Grouped by {} - {}"
 msgstr "Seskupeno podle {} - {}"
 
-msgid "Clear"
-msgstr "Vymazat"
-
-msgid "From {} to {}"
-msgstr "Od {} do {}"
-
 msgid "Plays or pauses video and audio. Stops a running slideshow."
 msgstr "Přehraje nebo pozastaví video a zvuk. Zastaví probíhající prezentaci."
 
 msgid "Replaces Reject"
 msgstr "Nahradí Odmítnout"
-
-msgid "Click to apply"
-msgstr "Kliknutím použijete"
-
-msgid "Click to clear"
-msgstr "Kliknutím vymažete"
 
 msgid "Replaces the current label: {}"
 msgstr "Nahradí aktuální označení: {}"
@@ -4397,9 +4230,6 @@ msgstr "Skryje všechny obličeje této skupiny z kontroly. Najdete je ve Skryt�
 msgid "Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back."
 msgstr "Označí každý obličej zde jako neobličej. Najdete je ve Skrytých pod Nejsou obličeje a příkaz Znovu zobrazit je vrátí."
 
-msgid "Move to {}"
-msgstr "Přesunout do {}"
-
 msgid "This name comes from picture files. Renaming it changes those files."
 msgstr "Toto jméno pochází ze souborů obrázků. Přejmenováním se tyto soubory změní."
 
@@ -4409,14 +4239,8 @@ msgstr "Poslední zařazení: {} ve skupině {}."
 msgid "No people match this filter."
 msgstr "Tomuto filtru neodpovídá žádná osoba."
 
-msgid "Names in your photos"
-msgstr "Jména ve vašich fotografiích"
-
 msgid "Comparing two files"
 msgstr "Porovnání dvou souborů"
-
-msgid "Selection summary"
-msgstr "Přehled výběru"
 
 msgid "Choose a date or trip to open its items."
 msgstr "Výběrem data nebo cesty otevřete příslušné položky."
@@ -4459,9 +4283,6 @@ msgstr "{} nelze načíst: {}."
 
 msgid "Click to show their pictures."
 msgstr "Kliknutím zobrazíte snímky této osoby."
-
-msgid "Show in face view"
-msgstr "Zobrazit v přehledu obličejů"
 
 msgid "Name face"
 msgstr "Pojmenovat obličej"
@@ -4838,9 +4659,6 @@ msgstr "Záloha"
 msgid "Export face data saves the people you named and your decisions to a file. Import face data reads one back, on this PC or another."
 msgstr "Export dat obličejů uloží pojmenované osoby a vaše rozhodnutí do souboru. Import dat obličejů je načte zpět, na tomto počítači nebo na jiném."
 
-msgid "Names you confirm stay in Diffractor until you save them. Saving writes them into the photos, where other photo apps can read them."
-msgstr "Potvrzená jména zůstávají v programu Diffractor, dokud je neuložíte. Uložením se zapíšou do fotografií, kde je mohou číst i jiné fotografické aplikace."
-
 msgid "Scan for faces to name people and review suggested matches."
 msgstr "Vyhledejte tváře, pojmenujte osoby a zkontrolujte návrhy."
 
@@ -4928,14 +4746,29 @@ msgstr "Zobrazí výběr na celé obrazovce jiného monitoru, zatímco toto okno
 msgid "Shown on the other screen"
 msgstr "Zobrazeno na druhé obrazovce"
 
-msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
-msgstr "Přetažením rámečku posunete, co druhá obrazovka zobrazuje. Přiblížíte ho kolečkem nebo poklepáním."
-
 msgid "cmd"
 msgstr "cmd"
 
 msgid "Columns"
 msgstr "Sloupce"
+
+msgid "Reset columns"
+msgstr "Resetovat sloupce"
+
+msgid "Skip files that are not photos, videos or audio."
+msgstr "Přeskočit soubory, které nejsou fotografie, videa ani zvuk."
+
+msgid "not media"
+msgstr "není médium"
+
+msgid "already in collection"
+msgstr "již ve sbírce"
+
+msgid "To {}"
+msgstr "Do {}"
+
+msgid "To {}, outside your collection"
+msgstr "Do {}, mimo vaši sbírku"
 
 msgid "The selected items differ"
 msgstr "Vybrané položky se liší"

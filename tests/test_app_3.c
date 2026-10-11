@@ -243,10 +243,8 @@ static void should_work_a_part_from_the_keyboard(dd_test* t)
 	int32_t rating = 0;
 	df_keyboard_part_state kb = {0};
 	const df_keyboard_part parts[5] = {
-		{.key = 0, .bounds = {0, 0, 20, 20}},
-		{.key = 1, .bounds = {20, 0, 20, 20}},
-		{.key = 2, .bounds = {40, 0, 20, 20}},
-		{.key = 3, .bounds = {60, 0, 20, 20}},
+		{.key = 0, .bounds = {0, 0, 20, 20}},  {.key = 1, .bounds = {20, 0, 20, 20}},
+		{.key = 2, .bounds = {40, 0, 20, 20}}, {.key = 3, .bounds = {60, 0, 20, 20}},
 		{.key = 4, .bounds = {80, 0, 20, 20}},
 	};
 	const df_keyboard_part_view parts_view = {parts, 5};
@@ -255,16 +253,16 @@ static void should_work_a_part_from_the_keyboard(dd_test* t)
 	df_expect_bool_eq(t, true, df_keyboard_part_key_down(&kb, parts_view, PF_KEY_RIGHT, 0, &rating),
 	                  "Right moves along the stars", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 2, kb.index, "to the next", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_keyboard_part_key_down(&kb, parts_view, PF_KEY_ENTER, 0, &rating),
-	                  "Enter presses it", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_keyboard_part_key_down(&kb, parts_view, PF_KEY_ENTER, 0, &rating), "Enter presses it",
+	                  __FILE__, __LINE__);
 	df_expect_i32_eq(t, 2, rating, "as a click on that star does", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_keyboard_part_key_down(&kb, parts_view, PF_KEY_ESCAPE, 0, &rating),
 	                  "Escape in a task's panel is the task's", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_keyboard_part_key_down(&kb, parts_view, PF_KEY_TAB, 0, &rating),
 	                  "and Tab the window's", __FILE__, __LINE__);
 
-	df_expect_bool_eq(t, true, df_keyboard_focused_part(&kb, parts_view) != NULL,
-	                  "the pressed star is still there", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_keyboard_focused_part(&kb, parts_view) != NULL, "the pressed star is still there",
+	                  __FILE__, __LINE__);
 	const df_keyboard_part* followed = df_keyboard_focused_part(&kb, parts_view);
 	df_expect_bool_eq(t, true, followed != NULL && followed->key == 2,
 	                  "a later rebuild keeps the keyboard on the part nearest", __FILE__, __LINE__);
@@ -281,20 +279,19 @@ static void should_work_a_part_from_the_keyboard(dd_test* t)
 // than playing. Enter on a check box still submits the task, as Enter in a dialog does; an edit has had its keys.
 static void should_leave_a_focused_control_its_own_keys(dd_test* t)
 {
-	df_expect_bool_eq(t, true, df_control_takes_key(UI_COMMANDS, PF_KEY_ENTER, 0),
-	                  "Enter presses a toolbar's button", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_control_takes_key(UI_BUTTON, PF_KEY_ENTER, 0),
-	                  "and a button", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_control_takes_key(UI_CHECK, PF_KEY_ENTER, 0),
-	                  "but submits a task from a check box", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_control_takes_key(UI_CHECK, PF_KEY_SPACE, 0),
-	                  "Space works any control", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_control_takes_key(UI_COMMANDS, PF_KEY_RIGHT, 0),
-	                  "the arrows move along a toolbar", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_control_takes_key(UI_EDIT, PF_KEY_SPACE, 0),
-	                  "an edit has had its keys already", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_control_takes_key(UI_BUTTON, 'A', PF_MOD_CTRL),
-	                  "and a shortcut is the window's", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_control_takes_key(UI_COMMANDS, PF_KEY_ENTER, 0), "Enter presses a toolbar's button",
+	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_control_takes_key(UI_BUTTON, PF_KEY_ENTER, 0), "and a button", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_control_takes_key(UI_CHECK, PF_KEY_ENTER, 0), "but submits a task from a check box",
+	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_control_takes_key(UI_CHECK, PF_KEY_SPACE, 0), "Space works any control", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, df_control_takes_key(UI_COMMANDS, PF_KEY_RIGHT, 0), "the arrows move along a toolbar",
+	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_control_takes_key(UI_EDIT, PF_KEY_SPACE, 0), "an edit has had its keys already",
+	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_control_takes_key(UI_BUTTON, 'A', PF_MOD_CTRL), "and a shortcut is the window's",
+	                  __FILE__, __LINE__);
 }
 
 // The links among Items' listing - those in a group's title among them - are a stop of the keyboard's of their own.
@@ -308,8 +305,8 @@ static void should_reach_the_links_among_the_listing(dd_test* t)
 
 	const df_keyboard_region* listing = df_view_items_keyboard_region(DF_KEYBOARD_AREA_LISTING);
 	df_expect_bool_eq(t, true, listing != NULL, "the listing's links are a group of their own", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, listing != NULL && listing->part_count >= 1,
-	                  "a group's title offers its link", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, listing != NULL && listing->part_count >= 1, "a group's title offers its link", __FILE__,
+	                  __LINE__);
 
 	df_test_fixture_destroy(fx);
 }
@@ -401,16 +398,15 @@ static void should_start_the_items_status_bar_with_one_toolbar(dd_test* t)
 	for (size_t i = 0; i < 4; ++i)
 	{
 		const ui_command* cmd = ui_app_command(app_def, ids[i]);
-		df_expect_bool_eq(t, true, cmd != NULL && df_command_icon(ids[i]) != DF_ICON_NONE,
-		                  "an icon", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, cmd != NULL && df_command_icon(ids[i]) != DF_ICON_NONE, "an icon", __FILE__,
+		                  __LINE__);
 		df_expect_text_eq(t, df_string_empty(), df_command_toolbar_text(ids[i]), "shown alone", __FILE__, __LINE__);
 	}
 
 	df_expect_bool_eq(t, true, ui_app_menu(app_def, DF_MENU_TOOLS) != NULL, "Tools drops down", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, ui_app_menu(app_def, DF_MENU_PLAYBACK) != NULL,
-	                  "so does Playback", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, ui_app_menu(app_def, DF_MENU_RECENT_CHANGES) != NULL,
-	                  "and Recent changes", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, ui_app_menu(app_def, DF_MENU_PLAYBACK) != NULL, "so does Playback", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, ui_app_menu(app_def, DF_MENU_RECENT_CHANGES) != NULL, "and Recent changes", __FILE__,
+	                  __LINE__);
 
 	df_expect_u32_eq(t, df_command_icon(DF_CMD_MENU_OPEN), df_command_icon(DF_CMD_MENU_OPEN_STATUS),
 	                 "Open in the status bar looks like Open", __FILE__, __LINE__);
@@ -431,8 +427,7 @@ static void should_relabel_the_faces_commands_in_the_status_bar(dd_test* t)
 
 	df_expect_text_ieq(t, df_tt(DF_T_FACE_SEARCH), df_command_toolbar_text(DF_CMD_FACE_SEARCH),
 	                   "Face search is the button for comparing faces", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_tt(DF_T_COMMAND_FACE_PERSON_SEARCH),
-	                   df_command_toolbar_text(DF_CMD_FACE_PERSON_SEARCH),
+	df_expect_text_ieq(t, df_tt(DF_T_COMMAND_FACE_PERSON_SEARCH), df_command_toolbar_text(DF_CMD_FACE_PERSON_SEARCH),
 	                   "Person search is a distinct command", __FILE__, __LINE__);
 
 	const dd_string confirm_text = df_format1(df_tt(DF_T_FACES_CONFIRM_PERSON_FMT), df_cs("Zac Walker"),
@@ -490,8 +485,7 @@ static void should_show_one_line_of_faces_status_text(dd_test* t)
 		                  bars->bottom_leading_count >= 2 &&
 		                      bars->bottom_leading[0].control == DF_BAR_CONTROL_FACE_FILTER &&
 		                      bars->bottom_leading[1].control == DF_BAR_CONTROL_FACE_SIZE,
-		                  "the filter and size slider lead, even when the action buttons overflow",
-		                  __FILE__, __LINE__);
+		                  "the filter and size slider lead, even when the action buttons overflow", __FILE__, __LINE__);
 		df_expect_bool_eq(t, false,
 		                  bar_contains_ctrl(bars->bottom, bars->bottom_count, DF_BAR_CONTROL_ITEM_FILTER) ||
 		                      bar_contains_ctrl(bars->bottom_leading, bars->bottom_leading_count,
@@ -502,8 +496,8 @@ static void should_show_one_line_of_faces_status_text(dd_test* t)
 	if (df_view_faces_ops.status != NULL)
 	{
 		const dd_string status = df_view_faces_ops.status(&fx->state);
-		df_expect_bool_eq(t, true, status.len > 0 || status.p != NULL, "faces status text available",
-		                  __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, status.len > 0 || status.p != NULL, "faces status text available", __FILE__,
+		                  __LINE__);
 	}
 
 	df_face_store* store = df_face_store_create();
@@ -525,8 +519,8 @@ static void should_show_one_line_of_faces_status_text(dd_test* t)
 			overview->store = df_face_store_retain(store);
 			const uint32_t zero = 0;
 			(void)df_array_append(&overview->unknown, dd_view_u8_make((const uint8_t*)&zero, sizeof zero));
-			df_faces_view_model* model = (df_faces_view_model*)df_shared_alloc(
-				sizeof(df_faces_view_model), DF_SHARED_FACES_VIEW_MODEL, NULL);
+			df_faces_view_model* model = (df_faces_view_model*)df_shared_alloc(sizeof(df_faces_view_model),
+			                                                                   DF_SHARED_FACES_VIEW_MODEL, NULL);
 			if (model != NULL)
 			{
 				model->store = df_face_store_retain(store);
@@ -578,8 +572,8 @@ static void should_invoke_link_commands_and_selection_shortcuts(dd_test* t)
 	df_expect_bool_eq(t, true, (df_frame_take_invalid_view() & DF_VIEW_INVALID_SIDEBAR) != 0,
 	                  "Show all tags rebuilds the sidebar's tags", __FILE__, __LINE__);
 	df_commands_run(DF_CMD_VIEW_FAVORITE_TAGS, 0);
-	df_expect_bool_eq(t, true, df_setting()->sidebar.show_favorite_tags_only,
-	                  "Favorite tags restores the restriction", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_setting()->sidebar.show_favorite_tags_only, "Favorite tags restores the restriction",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, (df_frame_take_invalid_view() & DF_VIEW_INVALID_SIDEBAR) != 0,
 	                  "Favorite tags rebuilds the sidebar's tags", __FILE__, __LINE__);
 
@@ -603,8 +597,8 @@ static void should_invoke_link_commands_and_selection_shortcuts(dd_test* t)
 	                  "the video link enables the filter", __FILE__, __LINE__);
 	df_view_state_update_item_groups(vs);
 
-	df_expect_bool_eq(t, true, df_commands_run(DF_CMD_SELECT_ALL, 0),
-	                  "the keyboard dispatcher handles Ctrl+A", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_commands_run(DF_CMD_SELECT_ALL, 0), "the keyboard dispatcher handles Ctrl+A",
+	                  __FILE__, __LINE__);
 	for (size_t i = 0; i < vs->listing.items.count; ++i)
 	{
 		const df_item* it = (const df_item*)df_array_at(&vs->listing.items, i);
@@ -617,13 +611,13 @@ static void should_invoke_link_commands_and_selection_shortcuts(dd_test* t)
 	df_expect_bool_eq(t, false, df_filter_has_group(&vs->filter, &df_file_group_video),
 	                  "the video link clears the filter", __FILE__, __LINE__);
 	df_view_state_update_item_groups(vs);
-	df_expect_bool_eq(t, true, df_commands_run(DF_CMD_SELECT_ALL, 0),
-	                  "Ctrl+A still works after clearing the filter", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_commands_run(DF_CMD_SELECT_ALL, 0), "Ctrl+A still works after clearing the filter",
+	                  __FILE__, __LINE__);
 	for (size_t i = 0; i < vs->listing.items.count; ++i)
 	{
 		const df_item* it = (const df_item*)df_array_at(&vs->listing.items, i);
-		df_expect_bool_eq(t, true, (it->ui_state & UI_ITEM_SELECTED) != 0,
-		                  "Ctrl+A selects every visible item", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, (it->ui_state & UI_ITEM_SELECTED) != 0, "Ctrl+A selects every visible item",
+		                  __FILE__, __LINE__);
 	}
 
 	df_item_set_free(&items);
@@ -681,8 +675,8 @@ static void should_move_through_items_by_the_common_keys(dd_test* t)
 	char sel[16];
 	df_view_state_select_item(&fx->state, keys[0], false, false, false);
 
-	df_expect_bool_eq(t, true, df_view_items_ops.key_down(&fx->state, PF_KEY_RIGHT, 0),
-	                  "Items takes the arrows", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_view_items_ops.key_down(&fx->state, PF_KEY_RIGHT, 0), "Items takes the arrows",
+	                  __FILE__, __LINE__);
 	collect_selected_digits(&fx->state, sel, sizeof sel);
 	df_expect_text_eq(t, df_cs("1"), df_cs(sel), "an arrow selects what it reaches", __FILE__, __LINE__);
 
@@ -693,8 +687,8 @@ static void should_move_through_items_by_the_common_keys(dd_test* t)
 
 	(void)df_view_items_ops.key_down(&fx->state, PF_KEY_SPACE, PF_MOD_CTRL);
 	collect_selected_digits(&fx->state, sel, sizeof sel);
-	df_expect_text_eq(t, df_cs("12"), df_cs(sel),
-	                  "Ctrl+Space puts the focused item in the selection", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("12"), df_cs(sel), "Ctrl+Space puts the focused item in the selection", __FILE__,
+	                  __LINE__);
 
 	(void)df_view_items_ops.key_down(&fx->state, PF_KEY_SPACE, PF_MOD_CTRL);
 	collect_selected_digits(&fx->state, sel, sizeof sel);
@@ -702,8 +696,7 @@ static void should_move_through_items_by_the_common_keys(dd_test* t)
 
 	(void)df_view_items_ops.key_down(&fx->state, PF_KEY_RIGHT, PF_MOD_CTRL | PF_MOD_SHIFT);
 	collect_selected_digits(&fx->state, sel, sizeof sel);
-	df_expect_text_eq(t, df_cs("123"), df_cs(sel),
-	                  "Ctrl with Shift adds the run from the anchor", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("123"), df_cs(sel), "Ctrl with Shift adds the run from the anchor", __FILE__, __LINE__);
 
 	(void)df_view_items_ops.key_down(&fx->state, PF_KEY_HOME, PF_MOD_CTRL);
 	collect_selected_digits(&fx->state, sel, sizeof sel);
@@ -750,16 +743,16 @@ static void should_route_focused_view_keyboard_commands(dd_test* t)
 	const df_focused_key_result r = df_frame_test_focused_key_routing();
 	df_expect_bool_eq(t, true, r.undo_handled, "a focused timeline receives its undo shortcut", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 1, r.view_keys_after_undo, "the view receives the key once", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, r.unhandled_reached_global, "an unhandled view key reaches global accelerators", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, r.unhandled_reached_global, "an unhandled view key reaches global accelerators",
+	                  __FILE__, __LINE__);
 	df_expect_i32_eq(t, 2, r.view_keys_after_unhandled, "the focused view has first refusal", __FILE__, __LINE__);
 
 	df_expect_bool_eq(t, false, r.unfocused_consumed, "an unfocused view cannot consume keys", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 2, r.view_keys_after_unfocused, "native control focus does not dispatch to the view", __FILE__,
-	                  __LINE__);
+	                 __LINE__);
 
-	df_expect_bool_eq(t, true, r.edit_blocked_global, "text editing does not fall through to global selection", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, r.edit_blocked_global, "text editing does not fall through to global selection",
+	                  __FILE__, __LINE__);
 	df_expect_i32_eq(t, 2, r.view_keys_after_edit, "text editing receives the key once", __FILE__, __LINE__);
 }
 
@@ -802,10 +795,9 @@ static void should_give_a_running_commodore_64_the_keyboard(dd_test* t)
 	c64_test_view_key_count = 0;
 	df_frame_set_view_key_probe_for_test(c64_test_view_key_probe);
 
-	df_expect_bool_eq(t, true, df_frame_test_key_down(UI_KEY_RIGHT, 0),
-	                  "the arrows go to the machine", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_frame_test_key_down('A', 0),
-	                  "and so do the C64's other keys", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_frame_test_key_down(UI_KEY_RIGHT, 0), "the arrows go to the machine", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, df_frame_test_key_down('A', 0), "and so do the C64's other keys", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 0, c64_test_view_key_count, "before the view sees them", __FILE__, __LINE__);
 
 	df_expect_bool_eq(t, true, df_frame_test_key_down(UI_KEY_ESCAPE, 0), "Escape is taken", __FILE__, __LINE__);
@@ -1013,13 +1005,12 @@ static void should_jump_through_what_plays_with_comma_and_period(dd_test* t)
 	df_display_state* saved_display = fx->state.display;
 	fx->state.display = sound;
 
-	df_expect_bool_eq(t, true, df_view_state_can_seek_steps(&fx->state),
-	                  "audio display can seek steps", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_view_state_can_seek_steps(&fx->state), "audio display can seek steps", __FILE__,
+	                  __LINE__);
 
 	const ui_command* seek_back = ui_app_command(df_ui_app(), DF_CMD_PLAYBACK_SEEK_BACK);
 	const ui_command* seek_fwd = ui_app_command(df_ui_app(), DF_CMD_PLAYBACK_SEEK_FORWARD);
-	df_expect_bool_eq(t, true, seek_back != NULL && seek_fwd != NULL,
-	                  "seek commands exist", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, seek_back != NULL && seek_fwd != NULL, "seek commands exist", __FILE__, __LINE__);
 	if (seek_back != NULL && seek_fwd != NULL)
 	{
 		df_expect_bool_eq(t, true, seek_back->keys[0] == PF_KEY_COMMA && seek_fwd->keys[0] == PF_KEY_PERIOD,
@@ -1041,7 +1032,8 @@ static void should_jump_through_what_plays_with_comma_and_period(dd_test* t)
 	df_expect_bool_eq(t, true, df_display_state_is_running_c64(sound), "so it jumps nothing", __FILE__, __LINE__);
 	(void)df_view_state_escape(&fx->state);
 
-	df_expect_bool_eq(t, true, sound->player_media_info.has_audio, "the transport has its scrubber", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, sound->player_media_info.has_audio, "the transport has its scrubber", __FILE__,
+	                  __LINE__);
 	if (seek_back != NULL && seek_fwd != NULL)
 	{
 		uint8_t b1[32], b2[32];
@@ -1098,10 +1090,8 @@ static void should_not_claim_one_key_for_two_commands(dd_test* t)
 		for (size_t k = 0; k < UI_COMMAND_KEYS && cmd->keys[k] != 0; ++k)
 		{
 			const uint16_t chord = cmd->keys[k];
-			df_expect_bool_eq(t, true, (chord & 0xFFu) != PF_KEY_NONE,
-			                  "every binding names a key", __FILE__, __LINE__);
-			df_expect_bool_eq(t, true, cmd->id != DF_CMD_NONE,
-			                  "every binding names a command", __FILE__, __LINE__);
+			df_expect_bool_eq(t, true, (chord & 0xFFu) != PF_KEY_NONE, "every binding names a key", __FILE__, __LINE__);
+			df_expect_bool_eq(t, true, cmd->id != DF_CMD_NONE, "every binding names a command", __FILE__, __LINE__);
 
 			bool found = false;
 			uint32_t prev_id = 0;
@@ -1129,11 +1119,10 @@ static void should_not_claim_one_key_for_two_commands(dd_test* t)
 			{
 				const uint32_t lo = prev_id < cmd->id ? prev_id : cmd->id;
 				const uint32_t hi = prev_id < cmd->id ? cmd->id : prev_id;
-				const bool allowed =
-					(lo == DF_CMD_BROWSE_BACK && hi == DF_CMD_EDIT_ITEM_SAVE_AND_PREV) ||
-					(lo == DF_CMD_BROWSE_FORWARD && hi == DF_CMD_EDIT_ITEM_SAVE_AND_NEXT) ||
-					(lo == DF_CMD_EDIT_ITEM_SAVE_AND_PREV && hi == DF_CMD_BROWSE_BACK) ||
-					(lo == DF_CMD_EDIT_ITEM_SAVE_AND_NEXT && hi == DF_CMD_BROWSE_FORWARD);
+				const bool allowed = (lo == DF_CMD_BROWSE_BACK && hi == DF_CMD_EDIT_ITEM_SAVE_AND_PREV) ||
+				                     (lo == DF_CMD_BROWSE_FORWARD && hi == DF_CMD_EDIT_ITEM_SAVE_AND_NEXT) ||
+				                     (lo == DF_CMD_EDIT_ITEM_SAVE_AND_PREV && hi == DF_CMD_BROWSE_BACK) ||
+				                     (lo == DF_CMD_EDIT_ITEM_SAVE_AND_NEXT && hi == DF_CMD_BROWSE_FORWARD);
 				df_expect_bool_eq(t, true, allowed, "key is claimed twice", __FILE__, __LINE__);
 			}
 		}
@@ -1144,8 +1133,7 @@ static void should_not_claim_one_key_for_two_commands(dd_test* t)
 	const ui_command* f5 = ui_app_command(app, DF_CMD_REFRESH);
 	df_expect_bool_eq(t, true, f5 != NULL && f5->keys[0] == PF_KEY_F1 + 4, "F5 refreshes", __FILE__, __LINE__);
 	const ui_command* f11 = ui_app_command(app, DF_CMD_VIEW_FULLSCREEN);
-	df_expect_bool_eq(t, true, f11 != NULL && f11->keys[0] == PF_KEY_F1 + 10,
-	                  "F11 is fullscreen", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, f11 != NULL && f11->keys[0] == PF_KEY_F1 + 10, "F11 is fullscreen", __FILE__, __LINE__);
 	const ui_command* sf11 = ui_app_command(app, DF_CMD_VIEW_OTHER_SCREEN);
 	df_expect_bool_eq(t, true, sf11 != NULL && sf11->keys[0] == (uint16_t)((PF_KEY_F1 + 10) | PF_MOD_SHIFT),
 	                  "Shift+F11 shows the selection on another screen", __FILE__, __LINE__);
@@ -1170,10 +1158,10 @@ static void should_spell_keyboard_accelerators(dd_test* t)
 	char buf[128];
 	const ui_messages* const m = ui_messages_text();
 
-	df_expect_text_eq(t, m->keyboard_f5, ui_key_text(PF_KEY_F1 + 4, dd_slice_of(buf, sizeof buf)),
-	                  "a named key", __FILE__, __LINE__);
-	df_expect_text_eq(t, m->keyboard_del, ui_key_text(PF_KEY_DELETE, dd_slice_of(buf, sizeof buf)),
-	                  "Delete has a name", __FILE__, __LINE__);
+	df_expect_text_eq(t, m->keyboard_f5, ui_key_text(PF_KEY_F1 + 4, dd_slice_of(buf, sizeof buf)), "a named key",
+	                  __FILE__, __LINE__);
+	df_expect_text_eq(t, m->keyboard_del, ui_key_text(PF_KEY_DELETE, dd_slice_of(buf, sizeof buf)), "Delete has a name",
+	                  __FILE__, __LINE__);
 	df_expect_text_eq(t, df_cs("alt+shift+A"),
 	                  ui_key_text((uint16_t)('A' | PF_MOD_ALT | PF_MOD_SHIFT), dd_slice_of(buf, sizeof buf)),
 	                  "modifiers lead in a fixed order", __FILE__, __LINE__);
@@ -1212,32 +1200,32 @@ static void should_label_grouping_and_sorting(dd_test* t)
 	// Shuffle names only itself; adding a sort order would claim an order it does not have.
 	const dd_string shuffled = df_format_items_summary(DF_GROUP_BY_SHUFFLE, DF_SORT_BY_NAME, &summary, true,
 	                                                   dd_slice_of(buf, sizeof buf));
-	df_expect_bool_eq(t, true, txt_contains(shuffled, df_tt(DF_T_SORT_BY_SHUFFLE)),
-	                  "shuffle is named", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, txt_contains(shuffled, df_tt(DF_T_SORT_BY_SHUFFLE)), "shuffle is named", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, false, txt_contains(shuffled, df_tt(DF_T_SORT_BY_NAME)),
 	                  "shuffle does not also claim a sort order", __FILE__, __LINE__);
 
 	// The default sort is not a choice worth naming either.
 	const dd_string defaulted = df_format_items_summary(DF_GROUP_BY_FILE_TYPE, DF_SORT_BY_DEF, &summary, true,
 	                                                    dd_slice_of(buf, sizeof buf));
-	df_expect_bool_eq(t, false, txt_contains(defaulted, df_tt(DF_T_SORT_BY_DEF)),
-	                  "the default order is not named", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, txt_contains(defaulted, df_tt(DF_T_SORT_BY_DEF)), "the default order is not named",
+	                  __FILE__, __LINE__);
 
 	// A real pairing names both.
 	char both_buf[DF_LINE_CAP];
 	const dd_string both = df_format_items_summary(DF_GROUP_BY_CAMERA, DF_SORT_BY_NAME, &summary, true,
 	                                               dd_slice_of(both_buf, sizeof both_buf));
-	df_expect_bool_eq(t, true, txt_contains(both, df_tt(DF_T_PROP_NAME_CAMERA)),
-	                  "the grouping is named", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, txt_contains(both, df_tt(DF_T_SORT_BY_NAME)),
-	                  "the sort order is named", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, txt_contains(both, df_tt(DF_T_PROP_NAME_CAMERA)), "the grouping is named", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, txt_contains(both, df_tt(DF_T_SORT_BY_NAME)), "the sort order is named", __FILE__,
+	                  __LINE__);
 
 	// Grouping and sorting by the same thing is said once, not twice.
 	char same_buf[DF_LINE_CAP];
 	const dd_string same = df_format_items_summary(DF_GROUP_BY_DATE_CREATED, DF_SORT_BY_DATE_CREATED, &summary, true,
 	                                               dd_slice_of(same_buf, sizeof same_buf));
-	df_expect_bool_eq(t, true, txt_contains(same, df_tt(DF_T_PROP_NAME_CREATED)),
-	                  "the shared name is present", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, txt_contains(same, df_tt(DF_T_PROP_NAME_CREATED)), "the shared name is present",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, both.len > same.len, "a shared name is not repeated", __FILE__, __LINE__);
 }
 
@@ -1262,8 +1250,8 @@ static void should_keep_the_items_controls_in_the_status_bar(dd_test* t)
 		return;
 	}
 
-	df_expect_bool_eq(t, true, declared->navigation,
-	                  "Items keeps the navigation bar as its title bar", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, declared->navigation, "Items keeps the navigation bar as its title bar", __FILE__,
+	                  __LINE__);
 	df_expect_u32_eq(t, 0, declared->top_count, "and adds nothing to it", __FILE__, __LINE__);
 
 	df_expect_bool_eq(t, true, bar_contains_ctrl(declared->bottom, declared->bottom_count, DF_BAR_CONTROL_ITEM_FILTER),
@@ -1293,12 +1281,12 @@ static void should_keep_the_items_controls_in_the_status_bar(dd_test* t)
 			break;
 		}
 	}
-	df_expect_bool_eq(t, true, totals_beside_grouping,
-	                  "the totals stand directly beside the grouping", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, totals_beside_grouping, "the totals stand directly beside the grouping", __FILE__,
+	                  __LINE__);
 
 	const uint32_t leading[6] = {
-		DF_CMD_VIEW_OTHER_SCREEN, DF_CMD_OPTIONS, DF_CMD_MENU_TOOLS,
-		DF_CMD_PLAYBACK_MENU, DF_CMD_MENU_RECENT_CHANGES, DF_CMD_MENU_OPEN_STATUS,
+		DF_CMD_VIEW_OTHER_SCREEN,   DF_CMD_OPTIONS,          DF_CMD_MENU_TOOLS, DF_CMD_PLAYBACK_MENU,
+		DF_CMD_MENU_RECENT_CHANGES, DF_CMD_MENU_OPEN_STATUS,
 	};
 	bool leading_match = declared->bottom_leading_count == 6;
 	for (uint32_t i = 0; i < 6 && leading_match; ++i)
@@ -1308,9 +1296,10 @@ static void should_keep_the_items_controls_in_the_status_bar(dd_test* t)
 			leading_match = false;
 		}
 	}
-	df_expect_bool_eq(t, true, leading_match,
-	                  "the status bar starts with Show on another screen, Options, Tools, Playback, Recent changes, Open",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(
+		t, true, leading_match,
+		"the status bar starts with Show on another screen, Options, Tools, Playback, Recent changes, Open", __FILE__,
+		__LINE__);
 
 	for (uint32_t i = 0; i < 6; ++i)
 	{
@@ -1321,6 +1310,25 @@ static void should_keep_the_items_controls_in_the_status_bar(dd_test* t)
 	df_test_fixture_destroy(fx);
 }
 
+static void should_warn_about_grading_replacements(dd_test* t)
+{
+	df_item_set items;
+	df_item_set_init(&items);
+	df_index_file file = {.has_metadata = true};
+	const df_item_details details = {.label = df_interned_of(df_cs("Review"))};
+	df_item_metadata_set_details(&file.metadata, &details);
+	const df_item first = {.key = 1, .file = &file, .rating = 3};
+	DD_EXPECT_OK(t, df_item_set_add(&items, &first));
+	DD_EXPECT_OK(t, df_item_set_add(&items, &(df_item){.key = 2, .file = &file, .rating = 5}));
+	const df_grading_summary shared = df_selection_grading(&items);
+	DD_EXPECT(t, shared.all_starred);
+	DD_EXPECT_STR(t, "Review", shared.label);
+	DD_EXPECT_OK(t, df_item_set_add(&items, &(df_item){.key = 3}));
+	const df_grading_summary mixed = df_selection_grading(&items);
+	DD_EXPECT(t, !mixed.all_starred && mixed.label.len == 0);
+	df_item_set_free(&items);
+}
+
 // A file browser's status bar says what is selected: how many, and how big, which is how Open in Items'
 // status bar is labelled. With nothing selected it says nothing, and Open shows its own name instead; a
 // count with no size to tell stands alone.
@@ -1329,8 +1337,7 @@ static void should_summarise_the_selection_for_the_status_bar(dd_test* t)
 	char buf[DF_LINE_CAP];
 	df_item_set empty;
 	df_item_set_init(&empty);
-	df_expect_text_eq(t, df_string_empty(),
-	                  df_format_selection_summary(&empty, dd_slice_of(buf, sizeof buf)),
+	df_expect_text_eq(t, df_string_empty(), df_format_selection_summary(&empty, dd_slice_of(buf, sizeof buf)),
 	                  "nothing selected says nothing", __FILE__, __LINE__);
 	df_item_set_free(&empty);
 
@@ -1356,11 +1363,11 @@ static void should_summarise_the_selection_for_the_status_bar(dd_test* t)
 	const dd_string count_str = df_format_plural(DF_P_TITLE_ITEM_COUNT_FMT, 2, 0,
 	                                             dd_slice_of(count_buf, sizeof count_buf));
 	const df_fmt_arg size_arg = df_arg_size(4000);
-	const dd_string size_str = df_format(df_cs("{}"), (df_fmt_args){&size_arg, 1}, dd_slice_of(size_buf, sizeof size_buf));
-	(void)snprintf(expected_buf, sizeof expected_buf, "%.*s \xC2\xB7 %.*s",
-	               (int)count_str.len, (const char*)count_str.p, (int)size_str.len, (const char*)size_str.p);
-	df_expect_text_eq(t, df_cs(expected_buf),
-	                  df_format_selection_summary(&two, dd_slice_of(buf, sizeof buf)),
+	const dd_string size_str = df_format(df_cs("{}"), (df_fmt_args){&size_arg, 1},
+	                                     dd_slice_of(size_buf, sizeof size_buf));
+	(void)snprintf(expected_buf, sizeof expected_buf, "%.*s \xC2\xB7 %.*s", (int)count_str.len,
+	               (const char*)count_str.p, (int)size_str.len, (const char*)size_str.p);
+	df_expect_text_eq(t, df_cs(expected_buf), df_format_selection_summary(&two, dd_slice_of(buf, sizeof buf)),
 	                  "two files read as their count and their total size", __FILE__, __LINE__);
 	df_item_set_free(&two);
 
@@ -1397,10 +1404,8 @@ static void should_put_task_commands_in_the_status_bar(dd_test* t)
 		const df_view_ops* ops;
 		uint32_t run;
 	} tasks[5] = {
-		{&df_view_rename_ops, DF_CMD_TOOL_RUN},
-		{&df_view_batch_ops, DF_CMD_TOOL_RUN},
-		{&df_view_import_ops, DF_CMD_IMPORT_RUN},
-		{&df_view_sync_ops, DF_CMD_SYNC_RUN},
+		{&df_view_rename_ops, DF_CMD_TOOL_RUN},   {&df_view_batch_ops, DF_CMD_TOOL_RUN},
+		{&df_view_import_ops, DF_CMD_IMPORT_RUN}, {&df_view_sync_ops, DF_CMD_SYNC_RUN},
 		{&df_view_tags_ops, DF_CMD_TAGS_RUN},
 	};
 
@@ -1448,8 +1453,7 @@ static void should_end_the_options_view_with_save(dd_test* t)
 	{
 		df_expect_bool_eq(t, false, declared->navigation, "Options has no address box", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true,
-		                  declared->bottom_count == 3 &&
-		                      declared->bottom[0].command == DF_CMD_OPTIONS_HELP &&
+		                  declared->bottom_count == 3 && declared->bottom[0].command == DF_CMD_OPTIONS_HELP &&
 		                      declared->bottom[1].command == DF_CMD_OPTIONS_CANCEL &&
 		                      declared->bottom[2].command == DF_CMD_OPTIONS_SAVE,
 		                  "Help, Cancel, then Save options and close", __FILE__, __LINE__);
@@ -1511,6 +1515,26 @@ static void should_unwind_one_layer_at_a_time_on_escape(dd_test* t)
 	}
 }
 
+// Enter is the run button of a task view wherever no control needs it, and never by accident.
+static void should_run_a_task_on_enter(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
+	if (DD_EXPECT(t, fx != NULL))
+	{
+		const df_enter_routing_result result = df_frame_test_enter_routing();
+		DD_EXPECT(t, result.field_ran);
+		DD_EXPECT(t, result.ran_once);
+		DD_EXPECT(t, result.disabled_left_alone);
+		DD_EXPECT(t, result.completion_only_chosen);
+		DD_EXPECT(t, result.leaving_only_commits);
+		DD_EXPECT(t, result.choice_ran);
+		DD_EXPECT(t, result.row_ran);
+		DD_EXPECT(t, result.keyboard_returned);
+		DD_EXPECT(t, result.escape_heard);
+		df_test_fixture_destroy(fx);
+	}
+}
+
 static void should_preserve_newer_window_reuse_preferences(dd_test* t)
 {
 	char folder_buf[DF_PATH_CAP];
@@ -1522,8 +1546,8 @@ static void should_preserve_newer_window_reuse_preferences(dd_test* t)
 
 	df_settings_reset();
 	df_settings_read();
-	df_expect_bool_eq(t, true, df_setting()->reuse_existing_window,
-	                  "a missing stored preference defaults to reuse", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_setting()->reuse_existing_window, "a missing stored preference defaults to reuse",
+	                  __FILE__, __LINE__);
 
 	df_setting()->reuse_existing_window = false;
 	df_settings_write();
@@ -1543,6 +1567,35 @@ static void should_preserve_newer_window_reuse_preferences(dd_test* t)
 	df_expect_bool_eq(t, false, df_setting()->reuse_existing_window,
 	                  "a deliberate later preference change still persists", __FILE__, __LINE__);
 
+	df_use_profile_folder(df_cs(saved_profile));
+	df_settings_reset();
+}
+
+// The columns an earlier version hid stay hidden for every type, until a reset that a restart does not undo.
+static void should_keep_hidden_details_columns_from_an_older_profile(dd_test* t)
+{
+	char folder_buf[DF_PATH_CAP];
+	char saved_profile[DF_PATH_CAP];
+	df_text_copy(dd_slice_of(saved_profile, sizeof saved_profile), df_cs(df_command_line_get()->profile_folder));
+	df_use_profile_folder(
+		df_test_temps_next_folder(df_cs("details-columns"), dd_slice_of(folder_buf, sizeof folder_buf)));
+	df_settings_reset();
+	const uint32_t all = (1u << DF_DETAIL_TYPE_COUNT) - 1u;
+	const uint32_t defaults = df_shown_detail_columns(all);
+	const uint32_t size = df_detail_column_bit(DF_DETAIL_COLUMN_FILE_SIZE);
+	sys_settings* store = df_settings_store();
+	if (DD_EXPECT(t, store != NULL))
+	{
+		DD_EXPECT(t, sys_settings_set_text(store, df_string_empty(), df_cs("hidden_detail_columns"),
+		                                   df_cs("disk size info")));
+		df_settings_read();
+		DD_EXPECT_EQ_U64(t, defaults & ~size, df_shown_detail_columns(all));
+
+		df_reset_detail_columns(all);
+		df_settings_write();
+		df_settings_read();
+		DD_EXPECT_EQ_U64(t, defaults, df_shown_detail_columns(all));
+	}
 	df_use_profile_folder(df_cs(saved_profile));
 	df_settings_reset();
 }
@@ -1656,12 +1709,12 @@ static void should_fetch_the_installer_for_the_windows_it_runs_on(dd_test* t)
 		dd_test_skip(t, "package updates enabled");
 		return;
 	}
-	df_expect_text_eq(t, df_cs("diffractor-setup.exe"), df_update_installer_name(SYS_ARCH_X64),
-	                  "64-bit Windows", __FILE__, __LINE__);
-	df_expect_text_eq(t, df_cs("diffractor-setup.exe"), df_update_installer_name(SYS_ARCH_ARM64),
-	                  "ARM64 Windows", __FILE__, __LINE__);
-	df_expect_text_eq(t, df_cs("diffractor-setup-x86.exe"), df_update_installer_name(SYS_ARCH_X86),
-	                  "32-bit Windows", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("diffractor-setup.exe"), df_update_installer_name(SYS_ARCH_X64), "64-bit Windows",
+	                  __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("diffractor-setup.exe"), df_update_installer_name(SYS_ARCH_ARM64), "ARM64 Windows",
+	                  __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("diffractor-setup-x86.exe"), df_update_installer_name(SYS_ARCH_X86), "32-bit Windows",
+	                  __FILE__, __LINE__);
 }
 
 // Options keeps how far , and . jump, in range, and the screen Show on another screen uses - by its id, with the name
@@ -1739,8 +1792,7 @@ static void should_name_the_screens_options_offers(dd_test* t)
 		                      dd_string_eq(df_cs(c0->name), df_cs("DELL U2719D (1)")),
 		                  "screens of one name are numbered from the left", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true,
-		                  dd_string_eq(df_cs(c1->id), df_cs("tv")) &&
-		                      dd_string_eq(df_cs(c1->name), df_cs("LG TV")),
+		                  dd_string_eq(df_cs(c1->id), df_cs("tv")) && dd_string_eq(df_cs(c1->name), df_cs("LG TV")),
 		                  "one of a name its own is named alone", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true,
 		                  dd_string_eq(df_cs(c2->id), df_cs("middle")) &&
@@ -1787,8 +1839,8 @@ static void should_pause_media_while_the_options_view_shows(dd_test* t)
 	df_view_options_set_media_pause_for_test(options_test_pause_fn, options_test_resume_fn, &counts);
 
 	df_view_options_open(DF_OPTIONS_SECTION_TOP);
-	df_expect_bool_eq(t, true, df_view_state_instance()->view_mode == DF_VIEW_TYPE_OPTIONS, "the page shows",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_view_state_instance()->view_mode == DF_VIEW_TYPE_OPTIONS, "the page shows", __FILE__,
+	                  __LINE__);
 	df_expect_i32_eq(t, 1, counts.pauses, "what is playing pauses as the page opens", __FILE__, __LINE__);
 
 	df_view_options_open(DF_OPTIONS_SECTION_SIDEBAR);
@@ -1852,12 +1904,12 @@ static void should_ask_before_leaving_options_with_changes(dd_test* t)
 	df_view_options_set_leave_prompt_for_test(options_test_leave_prompt);
 
 	df_view_options_open(DF_OPTIONS_SECTION_TOP);
-	df_expect_bool_eq(t, false, df_view_options_has_changes(),
-	                  "a page just opened holds no changes", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_view_options_has_changes(), "a page just opened holds no changes", __FILE__,
+	                  __LINE__);
 	df_view_options_ops.exit(df_view_state_instance());
 	df_expect_i32_eq(t, 0, options_test_asked, "so Close does not ask", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_view_state_instance()->view_mode == DF_VIEW_TYPE_ITEMS, "it just closes",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_view_state_instance()->view_mode == DF_VIEW_TYPE_ITEMS, "it just closes", __FILE__,
+	                  __LINE__);
 
 	df_view_options_open(DF_OPTIONS_SECTION_TOP);
 	df_view_options_editing_for_test()->show_hidden = !original;
@@ -1974,8 +2026,8 @@ static void should_offer_library_types_for_collection_folders(dd_test* t)
 	collection.pictures = true;
 	collection.video = true;
 	(void)snprintf(collection.more_folders, sizeof collection.more_folders, "%.*s\n%.*s\n-proxy*\nMyPassport\n%.*s\n",
-	               (int)share.len, (const char*)share.p, (int)excluded.len, (const char*)excluded.p,
-	               (int)videos.len, (const char*)videos.p);
+	               (int)share.len, (const char*)share.p, (int)excluded.len, (const char*)excluded.p, (int)videos.len,
+	               (const char*)videos.p);
 	(void)snprintf(collection.library_types, sizeof collection.library_types, "personal\t%.*s\nfilms_tv\t%.*s",
 	               (int)family.len, (const char*)family.p, (int)share.len, (const char*)share.p);
 
@@ -2037,9 +2089,10 @@ static void should_save_whether_a_collection_folder_takes_its_subfolders(dd_test
 	char expected_both[DF_PATH_CAP * 2];
 	(void)snprintf(expected_both, sizeof expected_both, "%.*s\n%.*s", (int)photos.len, (const char*)photos.p,
 	               (int)scans.len, (const char*)scans.p);
-	df_expect_text_eq(t, df_cs(expected_both), df_cs(df_setting()->collection.without_subfolders),
-	                  "the folders in the collection are saved without their subfolders, the one gone from it not at all",
-	                  __FILE__, __LINE__);
+	df_expect_text_eq(
+		t, df_cs(expected_both), df_cs(df_setting()->collection.without_subfolders),
+		"the folders in the collection are saved without their subfolders, the one gone from it not at all", __FILE__,
+		__LINE__);
 
 	df_view_options_open(DF_OPTIONS_SECTION_TOP);
 	df_view_options_set_more_folders_for_test(photos);
@@ -2117,166 +2170,6 @@ static void should_keep_a_short_status_bar_s_last_command(dd_test* t)
 	df_test_fixture_destroy(fx);
 }
 
-// product.md "Navigation and search" specifies the address box as an editing session with a
-// committed address, a typed draft and a previewed completion. The two-stage Escape is the part a
-// user notices: losing it either throws away what they typed or traps them in the popup.
-static void should_run_an_address_editing_session(dd_test* t)
-{
-	struct
-	{
-		df_address_box_state box;
-	}* storage = dd_alloc(t->alloc, sizeof *storage);
-	if (!DD_EXPECT(t, storage != NULL))
-	{
-		return;
-	}
-
-	df_address_box_init(&storage->box);
-	df_address_box_begin_edit(&storage->box, df_cs("c:\\photos"));
-
-	df_expect_text_eq(t, df_cs("c:\\photos"), df_cs(storage->box.original_text),
-	                  "focusing snapshots the committed address", __FILE__, __LINE__);
-	df_expect_text_eq(t, df_cs("c:\\photos"), df_cs(storage->box.text), "the draft starts at the committed address",
-	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, storage->box.previewing, "a new session previews nothing", __FILE__, __LINE__);
-
-	df_address_box_on_change(&storage->box, df_cs("bea"));
-	df_expect_text_eq(t, df_cs("bea"), df_cs(storage->box.text), "typing updates the draft", __FILE__, __LINE__);
-	df_expect_text_eq(t, df_cs("c:\\photos"), df_cs(storage->box.original_text),
-	                  "typing does not disturb the committed address", __FILE__, __LINE__);
-
-	storage->box.previewing = true;
-	df_expect_bool_eq(t, true, storage->box.previewing, "a highlighted completion is previewing", __FILE__, __LINE__);
-	df_expect_text_eq(t, df_cs("bea"), df_cs(storage->box.typed_text), "previewing leaves the draft alone", __FILE__,
-	                  __LINE__);
-
-	const df_address_escape_result first_esc = df_address_box_escape(&storage->box, NULL, DF_TITLE_ADDRESS);
-	df_expect_bool_eq(t, true, first_esc.handled, "escape is handled", __FILE__, __LINE__);
-	df_expect_text_eq(t, df_cs("bea"), df_cs(storage->box.text), "the first escape restores the typed draft", __FILE__,
-	                  __LINE__);
-	df_expect_bool_eq(t, true, first_esc.select_first_completion, "the first escape highlights the first completion",
-	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, first_esc.close_popup, "the first escape keeps the popup open", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, first_esc.focus_view, "the first escape keeps address focus", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, storage->box.previewing, "the first escape ends the preview", __FILE__, __LINE__);
-
-	const df_address_escape_result second_esc = df_address_box_escape(&storage->box, NULL, DF_TITLE_ADDRESS);
-	df_expect_text_eq(t, df_cs("c:\\photos"), df_cs(storage->box.text),
-	                  "the second escape restores the committed address", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, second_esc.close_popup, "the second escape closes the popup", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, second_esc.focus_view, "the second escape returns focus to the content view", __FILE__,
-	                  __LINE__);
-	df_expect_bool_eq(t, false, second_esc.select_first_completion, "the second escape highlights nothing", __FILE__,
-	                  __LINE__);
-
-	df_address_box_begin_edit(&storage->box, df_cs("c:\\photos"));
-	df_address_box_on_change(&storage->box, df_cs("bea"));
-	const df_address_escape_result direct = df_address_box_escape(&storage->box, NULL, DF_TITLE_ADDRESS);
-	df_expect_text_eq(t, df_cs("c:\\photos"), df_cs(storage->box.text),
-	                  "escape without a preview restores the committed address", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, direct.close_popup, "escape without a preview closes the popup", __FILE__, __LINE__);
-	dd_free(t->alloc, storage, sizeof *storage);
-}
-
-// product.md: "Plain Tab accepts the highlighted completion into the draft without running it,
-// refreshes completions, keeps the popup open, and retains address focus."
-static void should_accept_a_completion_without_running_it(dd_test* t)
-{
-	struct
-	{
-		df_address_box_state box;
-	}* storage = dd_alloc(t->alloc, sizeof *storage);
-	if (!DD_EXPECT(t, storage != NULL))
-	{
-		return;
-	}
-
-	df_address_box_init(&storage->box);
-	df_address_box_begin_edit(&storage->box, df_cs("c:\\photos"));
-	df_address_box_on_change(&storage->box, df_cs("bea"));
-	df_address_box_on_change(&storage->box, df_cs("beach "));
-
-	df_expect_text_eq(t, df_cs("beach "), df_cs(storage->box.text), "the accepted completion becomes the draft",
-	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, storage->box.previewing, "accepting ends the preview", __FILE__, __LINE__);
-	dd_free(t->alloc, storage, sizeof *storage);
-}
-
-// A preview is a suggestion the user is looking at, not one they chose. Ending the session left it
-// sitting in the address box, where the next Enter - and anything else that reads the box - takes
-// it for the address. The draft the user actually typed has to come back with them.
-static void should_restore_the_draft_when_a_previewing_session_ends(dd_test* t)
-{
-	struct
-	{
-		df_address_box_state box;
-		df_address_box_state typed_only;
-		df_address_box_state accepted;
-	}* storage = dd_alloc(t->alloc, sizeof *storage);
-	if (!DD_EXPECT(t, storage != NULL))
-	{
-		return;
-	}
-
-	df_address_box_init(&storage->box);
-	df_address_box_begin_edit(&storage->box, df_cs("c:\\photos"));
-	df_address_box_on_change(&storage->box, df_cs("bea"));
-	storage->box.previewing = true;
-
-	const df_address_end_result ended = df_address_box_end(&storage->box, NULL, DF_TITLE_ADDRESS);
-	df_expect_bool_eq(t, true, ended.set_edit_text, "ending while previewing puts the box back", __FILE__, __LINE__);
-	df_expect_text_eq(t, df_cs("bea"), df_cs(storage->box.text), "and what it puts back is the draft that was typed",
-	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, storage->box.previewing, "the preview is over", __FILE__, __LINE__);
-
-	df_address_box_init(&storage->typed_only);
-	df_address_box_begin_edit(&storage->typed_only, df_cs("c:\\photos"));
-	df_address_box_on_change(&storage->typed_only, df_cs("bea"));
-	df_expect_bool_eq(t, false, df_address_box_end(&storage->typed_only, NULL, DF_TITLE_ADDRESS).set_edit_text,
-	                  "ending without a preview leaves the box alone", __FILE__, __LINE__);
-
-	df_address_box_init(&storage->accepted);
-	df_address_box_begin_edit(&storage->accepted, df_cs("c:\\photos"));
-	df_address_box_on_change(&storage->accepted, df_cs("bea"));
-	storage->accepted.previewing = true;
-	df_address_box_accept(&storage->accepted, df_cs("beach "));
-	df_expect_bool_eq(t, false, df_address_box_end(&storage->accepted, NULL, DF_TITLE_ADDRESS).set_edit_text,
-	                  "an accepted completion is the draft and stays", __FILE__, __LINE__);
-	dd_free(t->alloc, storage, sizeof *storage);
-}
-
-// product.md: "Enter commits the highlighted completion when one is selected, otherwise it commits
-// the visible address."
-static void should_commit_the_highlighted_completion_or_the_visible_address(dd_test* t)
-{
-	struct
-	{
-		df_address_box_state box;
-	}* storage = dd_alloc(t->alloc, sizeof *storage);
-	if (!DD_EXPECT(t, storage != NULL))
-	{
-		return;
-	}
-
-	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_DEFERRED);
-	if (!df_expect_bool_eq(t, true, fx != NULL, "fixture created", __FILE__, __LINE__))
-	{
-		dd_free(t->alloc, storage, sizeof *storage);
-		return;
-	}
-
-	df_address_box_init(&storage->box);
-	df_address_box_begin_edit(&storage->box, df_cs("c:\\photos"));
-	df_address_box_on_change(&storage->box, df_cs("bea"));
-	df_address_box_on_commit(&storage->box, &fx->state, NULL, DF_TITLE_ADDRESS, df_cs("beach"));
-	df_expect_text_eq(t, df_cs("beach"), fx->state.search.raw,
-	                  "enter commits the visible address", __FILE__, __LINE__);
-
-	(void)df_async_drain(64);
-	df_test_fixture_destroy(fx);
-	dd_free(t->alloc, storage, sizeof *storage);
-}
-
 // product.md separates three named behaviors that all decide what happens when an item ends:
 // Slideshow, Continue with the next item, and Repeat. They interact, and the interaction is the
 // part a user reports as "it stopped" or "it played two at once".
@@ -2311,8 +2204,8 @@ static void should_decide_what_follows_an_item(dd_test* t)
 	{
 		df_playback_tick tick = photo_base;
 		tick.photo_delay_elapsed = true;
-		df_expect_bool_eq(t, true, df_calc_playback_advance(&tick) == DF_PLAYBACK_ADVANCE,
-		                  "an elapsed photo advances", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, df_calc_playback_advance(&tick) == DF_PLAYBACK_ADVANCE, "an elapsed photo advances",
+		                  __FILE__, __LINE__);
 	}
 
 	// product.md: "A slideshow always continues, because continuing is what the mode means" - even
@@ -2346,8 +2239,8 @@ static void should_decide_what_follows_an_item(dd_test* t)
 		tick.photo_delay_elapsed = true;
 		tick.repeat = DF_REPEAT_ONE;
 		tick.has_next = true;
-		df_expect_bool_eq(t, true, df_calc_playback_advance(&tick) == DF_PLAYBACK_HOLD,
-		                  "repeat one holds on the item", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, df_calc_playback_advance(&tick) == DF_PLAYBACK_HOLD, "repeat one holds on the item",
+		                  __FILE__, __LINE__);
 
 		tick.has_next = false;
 		df_expect_bool_eq(t, true, df_calc_playback_advance(&tick) == DF_PLAYBACK_HOLD,
@@ -2443,13 +2336,24 @@ static void should_hold_a_slideshow_while_a_menu_is_open(dd_test* t)
 
 	if (fx->state.display != NULL)
 	{
-		fx->state.display->next_photo_tick = 1000000;
+		/* However seldom the tick comes, a photo is shown for the seconds the setting says. */
+		const double start = (double)sys_utc_now() / 1e7;
+		const double delay = (double)df_setting()->slideshow_delay;
+		df_view_state_tick(&fx->state, start);
+		df_view_state_tick(&fx->state, start + delay * 0.5);
+		df_view_state_tick(&fx->state, start + delay - 0.25);
+		df_expect_u64_eq(t, first_key, fx->state.focus_key, "the photo stays for its delay", __FILE__, __LINE__);
+		df_view_state_tick(&fx->state, start + delay);
+		df_expect_bool_eq(t, true, fx->state.focus_key != 0 && fx->state.focus_key != first_key,
+		                  "and moves on when it is over", __FILE__, __LINE__);
+
+		first_key = fx->state.focus_key;
+		fx->state.display->photo_shown_seconds = 1000000.0;
 		df_view_state_set_menu_open_for_test(true);
 		df_view_state_tick(&fx->state, (double)sys_utc_now() / 1e7);
-		df_expect_u64_eq(t, first_key, fx->state.focus_key,
-		                 "the photo waits while a menu is open", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true, fx->state.common_display_state.is_slideshow,
-		                  "and the slideshow goes on", __FILE__, __LINE__);
+		df_expect_u64_eq(t, first_key, fx->state.focus_key, "the photo waits while a menu is open", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, fx->state.common_display_state.is_slideshow, "and the slideshow goes on", __FILE__,
+		                  __LINE__);
 		df_view_state_set_menu_open_for_test(false);
 
 		df_view_state_tick(&fx->state, (double)sys_utc_now() / 1e7);
@@ -2505,14 +2409,14 @@ static void should_stop_a_slideshow_when_a_view_that_hides_it_opens(dd_test* t)
 	if (fx->state.display != NULL)
 	{
 		df_view_state_set_view_mode(&fx->state, DF_VIEW_TYPE_MEDIA);
-		df_expect_bool_eq(t, true, fx->state.common_display_state.is_slideshow,
-		                  "Fullscreen shows it, so it goes on", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, fx->state.common_display_state.is_slideshow, "Fullscreen shows it, so it goes on",
+		                  __FILE__, __LINE__);
 
 		df_view_state_set_view_mode(&fx->state, DF_VIEW_TYPE_EXPLORE);
-		df_expect_bool_eq(t, false, fx->state.common_display_state.is_slideshow,
-		                  "Explore hides it, so it stops", __FILE__, __LINE__);
+		df_expect_bool_eq(t, false, fx->state.common_display_state.is_slideshow, "Explore hides it, so it stops",
+		                  __FILE__, __LINE__);
 
-		fx->state.display->next_photo_tick = 1000000;
+		fx->state.display->photo_shown_seconds = 1000000.0;
 		df_view_state_tick(&fx->state, (double)sys_utc_now() / 1e7);
 		df_expect_u64_eq(t, first_key, fx->state.focus_key, "and goes no further", __FILE__, __LINE__);
 	}
@@ -2566,7 +2470,8 @@ static void should_rank_address_completions(dd_test* t)
 		const df_match_candidate* first = (const df_match_candidate*)df_array_at(&results, 0);
 		char edit_buf[DF_PATH_CAP];
 		const dd_string edit_text = df_auto_complete_edit_text(first->lead, first->text, first->is_folder,
-		                                                       first->raw_edit_text, dd_slice_of(edit_buf, sizeof edit_buf));
+		                                                       first->raw_edit_text,
+		                                                       dd_slice_of(edit_buf, sizeof edit_buf));
 		df_expect_text_eq(t, df_cs("#key"), edit_text, "the typed query is offered first", __FILE__, __LINE__);
 	}
 
@@ -2574,7 +2479,8 @@ static void should_rank_address_completions(dd_test* t)
 	{
 		const df_match_candidate* prev = (const df_match_candidate*)df_array_at(&results, i - 1);
 		const df_match_candidate* curr = (const df_match_candidate*)df_array_at(&results, i);
-		df_expect_bool_eq(t, true, prev->weight >= curr->weight, "completions are ranked by weight", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, prev->weight >= curr->weight, "completions are ranked by weight", __FILE__,
+		                  __LINE__);
 	}
 
 	bool tag_suggested = false;
@@ -2596,7 +2502,8 @@ static void should_rank_address_completions(dd_test* t)
 			const df_match_candidate* prev = (const df_match_candidate*)df_array_at(&results, j);
 			char prev_buf[DF_PATH_CAP];
 			const dd_string pet = df_auto_complete_edit_text(prev->lead, prev->text, prev->is_folder,
-			                                                 prev->raw_edit_text, dd_slice_of(prev_buf, sizeof prev_buf));
+			                                                 prev->raw_edit_text,
+			                                                 dd_slice_of(prev_buf, sizeof prev_buf));
 			df_expect_bool_eq(t, false, df_text_ieq(et, pet), "is offered once", __FILE__, __LINE__);
 		}
 	}
@@ -2624,9 +2531,10 @@ static void should_rank_address_completions(dd_test* t)
 			const df_match_candidate* prev = (const df_match_candidate*)df_array_at(&results, j);
 			char prev_buf[DF_PATH_CAP];
 			const dd_string pet = df_auto_complete_edit_text(prev->lead, prev->text, prev->is_folder,
-			                                                 prev->raw_edit_text, dd_slice_of(prev_buf, sizeof prev_buf));
-			df_expect_bool_eq(t, false, df_text_ieq(et, pet),
-			                  "offered once for a query with several sources", __FILE__, __LINE__);
+			                                                 prev->raw_edit_text,
+			                                                 dd_slice_of(prev_buf, sizeof prev_buf));
+			df_expect_bool_eq(t, false, df_text_ieq(et, pet), "offered once for a query with several sources", __FILE__,
+			                  __LINE__);
 		}
 	}
 
@@ -2660,8 +2568,7 @@ static void should_offer_recent_searches_for_an_empty_address(dd_test* t)
 
 	const dd_string files_folder = df_test_files_folder(dd_slice_of(storage->files_buf, sizeof storage->files_buf));
 	char folder_query[DF_PATH_CAP];
-	(void)snprintf(folder_query, sizeof folder_query, "%.*s Test",
-	               (int)files_folder.len, (const char*)files_folder.p);
+	(void)snprintf(folder_query, sizeof folder_query, "%.*s Test", (int)files_folder.len, (const char*)files_folder.p);
 
 	df_recent_state_add(&fx->state.recent_searches, df_cs("@photo beach"));
 	df_recent_state_add(&fx->state.recent_searches, files_folder);
@@ -2697,8 +2604,8 @@ static void should_offer_recent_searches_for_an_empty_address(dd_test* t)
 
 	df_expect_bool_eq(t, true, has_photo, "a recent query is offered", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, has_folder, "a recent folder is offered", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, has_folder_query,
-	                  "a recent folder-scoped query keeps its separate search term", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, has_folder_query, "a recent folder-scoped query keeps its separate search term",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, has_quoted, "a recent query is not quoted as one folder", __FILE__, __LINE__);
 
 	df_search_auto_complete_reset();
@@ -2751,8 +2658,8 @@ static void should_offer_the_occasion_a_word_begins(dd_test* t)
 	if (christmas != NULL)
 	{
 		const dd_string days = df_tt(DF_T_OCCASION_CHRISTMAS_DAYS);
-		(void)snprintf(expected_label, sizeof expected_label, "Christmas \xC2\xB7 %.*s",
-		               (int)days.len, (const char*)days.p);
+		(void)snprintf(expected_label, sizeof expected_label, "Christmas \xC2\xB7 %.*s", (int)days.len,
+		               (const char*)days.p);
 		df_expect_text_eq(t, df_cs(expected_label), christmas->label, "saying what it covers", __FILE__, __LINE__);
 	}
 	(void)snprintf(qbuf, sizeof qbuf, "%.*s:\"christmas eve\"", (int)original.len, (const char*)original.p);
@@ -2768,8 +2675,8 @@ static void should_offer_the_occasion_a_word_begins(dd_test* t)
 	df_array_clear(&results);
 	df_search_auto_complete_run_sync(&fx->state, df_cs("#beach chri"), &results, &arena);
 	(void)snprintf(qbuf, sizeof qbuf, "#beach %.*s:christmas", (int)original.len, (const char*)original.p);
-	df_expect_bool_eq(t, true, find_completion_row(&results, df_cs(qbuf)) != NULL,
-	                  "after another term, beside it", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, find_completion_row(&results, df_cs(qbuf)) != NULL, "after another term, beside it",
+	                  __FILE__, __LINE__);
 
 	df_array_clear(&results);
 	df_search_auto_complete_run_sync(&fx->state, df_cs("taken:eas"), &results, &arena);
@@ -2797,8 +2704,7 @@ static void should_offer_the_occasion_a_word_begins(dd_test* t)
 			break;
 		}
 	}
-	df_expect_bool_eq(t, false, any_occasion,
-	                  "a word that begins no occasion's name offers none", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, any_occasion, "a word that begins no occasion's name offers none", __FILE__, __LINE__);
 
 	df_search_auto_complete_reset();
 	df_array_free(&results);
@@ -2825,8 +2731,8 @@ static void should_discard_a_superseded_completion(dd_test* t)
 	run_completion_worker(t);
 	run_completion_worker(t);
 	(void)df_async_drain(64);
-	df_expect_u32_eq(t, base + 1, df_search_auto_complete_deliveries_for_test(),
-	                 "the newest pass delivers once", __FILE__, __LINE__);
+	df_expect_u32_eq(t, base + 1, df_search_auto_complete_deliveries_for_test(), "the newest pass delivers once",
+	                 __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_search_auto_complete_deliveries_for_test() - base == 1,
 	                  "the superseded pass delivers nothing", __FILE__, __LINE__);
 
@@ -2959,8 +2865,8 @@ static void should_count_address_completions(dd_test* t)
 		char edit_buf[DF_PATH_CAP];
 		const dd_string et = df_auto_complete_edit_text(r->lead, r->text, r->is_folder, r->raw_edit_text,
 		                                                dd_slice_of(edit_buf, sizeof edit_buf));
-		df_expect_bool_eq(t, false, r->drop_when_empty && r->has_count && r->count == 0,
-		                  "leads somewhere", __FILE__, __LINE__);
+		df_expect_bool_eq(t, false, r->drop_when_empty && r->has_count && r->count == 0, "leads somewhere", __FILE__,
+		                  __LINE__);
 		if (r->has_count && !is_path_str(txt_str_trim(et)))
 		{
 			++counted;
@@ -2983,8 +2889,8 @@ static void should_count_address_completions(dd_test* t)
 	df_array_clear(&results);
 	df_search_auto_complete_run_sync(&storage->s, df_cs("2012-09-14 cam"), &results, &arena);
 	df_expect_bool_eq(t, true, find_completion_row(&results, df_cs("2012-09-14 camera:\"Canon EOS 7D\"")) != NULL,
-	                  "complete the camera carried by the pictures from that day, quoting its whole value",
-	                  __FILE__, __LINE__);
+	                  "complete the camera carried by the pictures from that day, quoting its whole value", __FILE__,
+	                  __LINE__);
 
 	df_array_clear(&results);
 	df_search_auto_complete_run_sync(&storage->s, df_cs("#key"), &results, &arena);
@@ -3140,7 +3046,7 @@ static void should_deliver_address_portraits_without_replacing_the_prediction(dd
 	df_placed_faces placed;
 	df_placed_faces_init(&placed);
 	(void)df_face_book_place(book, (df_placement_batch_view){&pb, 1}, DF_FACE_ACTION_ASSIGN,
-	                          df_face_book_generation(book), &placed);
+	                         df_face_book_generation(book), &placed);
 	df_placed_faces_free(&placed);
 	df_array_free(&pb.faces);
 
@@ -3211,10 +3117,10 @@ static void should_gate_application_alpha_effects(dd_test* t)
 
 	df_expect_near(t, 0.65, (double)df_command_progress_alpha(true, 0, 0), 0.001,
 	               "disabled indeterminate progress is stable", __FILE__, __LINE__);
-	df_expect_near(t, 0.65, (double)df_command_progress_alpha(true, 0, 600), 0.001,
-	               "disabled progress ignores time", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_command_progress_needs_animation(true, 0),
-	                  "disabled progress requests no cadence", __FILE__, __LINE__);
+	df_expect_near(t, 0.65, (double)df_command_progress_alpha(true, 0, 600), 0.001, "disabled progress ignores time",
+	               __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_command_progress_needs_animation(true, 0), "disabled progress requests no cadence",
+	                  __FILE__, __LINE__);
 
 	df_animate_alpha logo;
 	df_animate_alpha_reset(&logo, 0.8f, 0.0f);
@@ -3224,10 +3130,9 @@ static void should_gate_application_alpha_effects(dd_test* t)
 
 	df_render_enable_animations(true);
 	df_step_animations(log(2.0) / DF_ALPHA_FADE_RATE);
-	df_expect_bool_eq(t, true, df_command_progress_needs_animation(true, 0),
-	                  "enabled progress requests cadence", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true,
-	                  df_command_progress_alpha(true, 0, 0) != df_command_progress_alpha(true, 0, 300),
+	df_expect_bool_eq(t, true, df_command_progress_needs_animation(true, 0), "enabled progress requests cadence",
+	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_command_progress_alpha(true, 0, 0) != df_command_progress_alpha(true, 0, 300),
 	                  "enabled progress still pulses", __FILE__, __LINE__);
 
 	df_animate_alpha_reset(&logo, 0.8f, 0.0f);
@@ -3313,8 +3218,8 @@ static void should_keep_the_idle_logo_drifting_slowly(dd_test* t)
 	}
 	df_expect_f64_eq(t, 0.5, storage->p.phase, "faded, four seconds drift the field half a second of its busy speed",
 	                 __FILE__, __LINE__);
-	df_expect_i32_eq(t, 10, redraws,
-	                 "and it is redrawn only for the ten cosine indices that moved", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 10, redraws, "and it is redrawn only for the ten cosine indices that moved", __FILE__,
+	                 __LINE__);
 
 	for (int32_t i = 0; i < 16; ++i)
 	{
@@ -3342,16 +3247,15 @@ static void should_skip_stable_progress_repaints_when_animations_are_disabled(dd
 
 	df_expect_bool_eq(t, false, df_status_repaints(true, 0, false).status_bar,
 	                  "stable disabled progress does not repaint the status bar", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_status_repaints(true, 0, false).view,
-	                  "nor the view", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_status_repaints(true, 0, true).view,
-	                  "debug overlays keep their live repaint", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_status_repaints(true, 0, false).view, "nor the view", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_status_repaints(true, 0, true).view, "debug overlays keep their live repaint",
+	                  __FILE__, __LINE__);
 
 	df_render_enable_animations(true);
 	df_expect_bool_eq(t, true, df_status_repaints(true, 0, false).status_bar,
 	                  "enabled indeterminate progress still pulses", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_status_repaints(true, 0, false).view,
-	                  "in the status bar, not over the view", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_status_repaints(true, 0, false).view, "in the status bar, not over the view",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_status_repaints(true, 12, false).status_bar,
 	                  "counted progress repaints only as it counts", __FILE__, __LINE__);
 
@@ -3369,7 +3273,8 @@ static void should_clear_destination_completions_by_emptying_the_query(dd_test* 
 	df_recent_state_add(&fx->state.recent_folders, df_cs("C:\\Recent"));
 	df_array folders;
 	df_array_init(&folders, sizeof(df_folder_count));
-	df_destination_completer* completes = df_make_destination_folder_auto_complete_for_test(&fx->state, &folders, NULL, NULL);
+	df_destination_completer* completes = df_make_destination_folder_auto_complete_for_test(&fx->state, &folders, NULL,
+	                                                                                        NULL);
 
 	df_array beta_results;
 	df_array_init(&beta_results, sizeof(df_match_candidate));
@@ -3405,7 +3310,8 @@ static void should_choose_a_destination_folder_with_a_double_click(dd_test* t)
 	df_recent_state_add(&fx->state.recent_folders, df_cs("C:\\Recent"));
 	df_array folders;
 	df_array_init(&folders, sizeof(df_folder_count));
-	df_destination_completer* completes = df_make_destination_folder_auto_complete_for_test(&fx->state, &folders, NULL, NULL);
+	df_destination_completer* completes = df_make_destination_folder_auto_complete_for_test(&fx->state, &folders, NULL,
+	                                                                                        NULL);
 
 	df_array recents;
 	df_array_init(&recents, sizeof(df_match_candidate));
@@ -3440,8 +3346,8 @@ static void should_rank_destination_completions_after_combining_sources(dd_test*
 	const bool windows = sys_environment_facts_now().family == SYS_FAMILY_WINDOWS;
 	const dd_string parent = df_cs(windows ? "D:\\Photos" : "/photos");
 	char holiday_buf[DF_PATH_CAP];
-	(void)snprintf(holiday_buf, sizeof holiday_buf, "%.*s%sHolidays 2019",
-	               (int)parent.len, (const char*)parent.p, windows ? "\\" : "/");
+	(void)snprintf(holiday_buf, sizeof holiday_buf, "%.*s%sHolidays 2019", (int)parent.len, (const char*)parent.p,
+	               windows ? "\\" : "/");
 
 	df_array folders;
 	df_array_init(&folders, sizeof(df_folder_count));
@@ -3455,8 +3361,8 @@ static void should_rank_destination_completions_after_combining_sources(dd_test*
 	for (char suffix = 'A'; suffix <= 'L'; ++suffix)
 	{
 		char sub_buf[DF_PATH_CAP];
-		(void)snprintf(sub_buf, sizeof sub_buf, "%.*s%s2019%s%c",
-		               (int)parent.len, (const char*)parent.p, windows ? "\\" : "/", windows ? "\\" : "/", suffix);
+		(void)snprintf(sub_buf, sizeof sub_buf, "%.*s%s2019%s%c", (int)parent.len, (const char*)parent.p,
+		               windows ? "\\" : "/", windows ? "\\" : "/", suffix);
 		df_folder_count* fc = (df_folder_count*)df_array_push(&folders);
 		if (fc != NULL)
 		{
@@ -3466,9 +3372,9 @@ static void should_rank_destination_completions_after_combining_sources(dd_test*
 	}
 
 	dd_string holiday_interned = df_intern(df_cs(holiday_buf));
-	df_destination_completer* completes =
-		df_make_destination_folder_auto_complete_for_test(&fx->state, &folders, return_single_child_folder,
-		                                                  &holiday_interned);
+	df_destination_completer* completes = df_make_destination_folder_auto_complete_for_test(&fx->state, &folders,
+	                                                                                        return_single_child_folder,
+	                                                                                        &holiday_interned);
 	char query_buf[DF_PATH_CAP];
 	(void)snprintf(query_buf, sizeof query_buf, "%.*s 2019", (int)parent.len, (const char*)parent.p);
 	df_array results;
@@ -3477,8 +3383,8 @@ static void should_rank_destination_completions_after_combining_sources(dd_test*
 	run_destination_completion_worker(t);
 	(void)df_async_drain(64);
 
-	df_expect_bool_eq(t, true, results.count <= DF_SEARCH_MAX_PREDICTIONS,
-	                  "destination completions remain capped", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, results.count <= DF_SEARCH_MAX_PREDICTIONS, "destination completions remain capped",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, find_completion_row(&results, df_cs(holiday_buf)) != NULL,
 	                  "a disk child that is also known combines both weights before the cap", __FILE__, __LINE__);
 
@@ -3504,9 +3410,17 @@ static void dest_test_places_reader(void* ctx, bool show_hidden, df_array* out_p
 	dest_places_test_ctx* pc = (dest_places_test_ctx*)ctx;
 	++pc->reads;
 	df_folder_count* h = (df_folder_count*)df_array_push(out_places);
-	if (h != NULL) { h->folder = df_intern(pc->home); h->count = 2 << 8; }
+	if (h != NULL)
+	{
+		h->folder = df_intern(pc->home);
+		h->count = 2 << 8;
+	}
 	df_folder_count* d = (df_folder_count*)df_array_push(out_places);
-	if (d != NULL) { d->folder = df_intern(pc->desktop); d->count = 2 << 8; }
+	if (d != NULL)
+	{
+		d->folder = df_intern(pc->desktop);
+		d->count = 2 << 8;
+	}
 }
 
 static void dest_test_list_home_child(void* ctx, dd_string folder, df_array* out_folders)
@@ -3552,8 +3466,9 @@ static void should_find_a_destination_by_its_own_name(dd_test* t)
 	}
 
 	dest_places_test_ctx pctx = {home, desktop, 0};
-	df_destination_completer* completes =
-		df_make_destination_folder_auto_complete_for_test(&fx->state, &folders, dest_test_list_home_child, &pctx);
+	df_destination_completer* completes = df_make_destination_folder_auto_complete_for_test(&fx->state, &folders,
+	                                                                                        dest_test_list_home_child,
+	                                                                                        &pctx);
 	df_destination_completer_set_places_reader_for_test(completes, dest_test_places_reader, &pctx);
 
 	df_array results;
@@ -3609,8 +3524,9 @@ static void should_skip_stale_destination_completion_work(dd_test* t)
 	df_array folders;
 	df_array_init(&folders, sizeof(df_folder_count));
 	int32_t enumerations = 0;
-	df_destination_completer* completes =
-		df_make_destination_folder_auto_complete_for_test(&fx->state, &folders, count_dest_enum, &enumerations);
+	df_destination_completer* completes = df_make_destination_folder_auto_complete_for_test(&fx->state, &folders,
+	                                                                                        count_dest_enum,
+	                                                                                        &enumerations);
 
 	df_array stale_results;
 	df_array_init(&stale_results, sizeof(df_match_candidate));
@@ -3664,8 +3580,8 @@ static void should_stop_a_destination_completion_whose_completer_is_destroyed(dd
 	df_array folders;
 	df_array_init(&folders, sizeof(df_folder_count));
 	dest_destroying_lister lister = {0};
-	lister.completer =
-		df_make_destination_folder_auto_complete_for_test(&fx->state, &folders, list_and_destroy_completer, &lister);
+	lister.completer = df_make_destination_folder_auto_complete_for_test(&fx->state, &folders,
+	                                                                     list_and_destroy_completer, &lister);
 	if (!df_expect_bool_eq(t, true, lister.completer != NULL, "completer created", __FILE__, __LINE__))
 	{
 		df_array_free(&folders);
@@ -3717,8 +3633,8 @@ static void should_release_stale_destination_completion_callbacks_on_the_ui_thre
 	                  __LINE__);
 	(void)df_async_drain(64);
 	df_expect_bool_eq(t, true, released_on_ui, "the stale callback is released", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, released_on_ui,
-	                  "the stale callback capture is released on the UI thread", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, released_on_ui, "the stale callback capture is released on the UI thread", __FILE__,
+	                  __LINE__);
 
 	df_test_fixture_destroy(fx);
 }
@@ -3810,8 +3726,8 @@ static void should_migrate_the_ten_favourite_slots_in_order(dd_test* t)
 	{
 		const df_favorite_search* got = (const df_favorite_search*)df_array_at(&list, i);
 		df_expect_text_eq(t, expected[i].title, got->title, "in the slots' order", __FILE__, __LINE__);
-		df_expect_text_eq(t, expected[i].path, got->path,
-		                  "each search as it was, but the untouched Christmas", __FILE__, __LINE__);
+		df_expect_text_eq(t, expected[i].path, got->path, "each search as it was, but the untouched Christmas",
+		                  __FILE__, __LINE__);
 		df_expect_bool_eq(t, false, got->heading, "a slot was never a heading", __FILE__, __LINE__);
 	}
 
@@ -3855,8 +3771,7 @@ static void should_keep_favourite_searches_across_a_restart(dd_test* t)
 	{
 		const df_favorite_search* m0 = (const df_favorite_search*)df_array_at(&df_setting()->favorite_searches, 0);
 		const df_favorite_search* m1 = (const df_favorite_search*)df_array_at(&df_setting()->favorite_searches, 1);
-		migrated_ok = dd_string_eq(m0->title, df_cs("Christmas")) &&
-		              dd_string_eq(m0->path, christmas) &&
+		migrated_ok = dd_string_eq(m0->title, df_cs("Christmas")) && dd_string_eq(m0->path, christmas) &&
 		              dd_string_eq(m1->title, df_string_empty()) && dd_string_eq(m1->path, df_cs("tag:untitled"));
 	}
 	df_expect_bool_eq(t, true, migrated_ok,
@@ -3892,8 +3807,7 @@ static void should_keep_favourite_searches_across_a_restart(dd_test* t)
 	df_settings_write();
 	df_settings_read();
 	df_expect_bool_eq(t, true, df_setting()->favorite_searches.count >= 15,
-	                  "more than ten favourites and their headings come back as they were written",
-	                  __FILE__, __LINE__);
+	                  "more than ten favourites and their headings come back as they were written", __FILE__, __LINE__);
 	if (df_setting()->favorite_searches.count > 0)
 	{
 		const df_favorite_search* first = (const df_favorite_search*)df_array_at(&df_setting()->favorite_searches, 0);
@@ -4000,11 +3914,23 @@ static void should_list_favourite_searches_under_their_headings(dd_test* t)
 	df_setting()->sidebar.show_total_items = false;
 	df_array_clear(&df_setting()->favorite_searches);
 	df_favorite_search* r0 = (df_favorite_search*)df_array_push(&df_setting()->favorite_searches);
-	if (r0 != NULL) { r0->title = df_intern(df_cs("Recent")); r0->heading = true; }
+	if (r0 != NULL)
+	{
+		r0->title = df_intern(df_cs("Recent"));
+		r0->heading = true;
+	}
 	df_favorite_search* r1 = (df_favorite_search*)df_array_push(&df_setting()->favorite_searches);
-	if (r1 != NULL) { r1->title = df_intern(df_cs("Last 7 days")); r1->path = df_intern(df_cs("age: 7")); }
+	if (r1 != NULL)
+	{
+		r1->title = df_intern(df_cs("Last 7 days"));
+		r1->path = df_intern(df_cs("age: 7"));
+	}
 	df_favorite_search* r2 = (df_favorite_search*)df_array_push(&df_setting()->favorite_searches);
-	if (r2 != NULL) { r2->title = df_intern(df_cs("Trips")); r2->heading = true; }
+	if (r2 != NULL)
+	{
+		r2->title = df_intern(df_cs("Trips"));
+		r2->heading = true;
+	}
 	for (int32_t i = 0; i < 12; ++i)
 	{
 		char tbuf[64];
@@ -4012,20 +3938,30 @@ static void should_list_favourite_searches_under_their_headings(dd_test* t)
 		(void)snprintf(tbuf, sizeof tbuf, "Trip %d", i);
 		(void)snprintf(pbuf, sizeof pbuf, "tag:trip%d", i);
 		df_favorite_search* fs = (df_favorite_search*)df_array_push(&df_setting()->favorite_searches);
-		if (fs != NULL) { fs->title = df_intern(df_cs(tbuf)); fs->path = df_intern(df_cs(pbuf)); }
+		if (fs != NULL)
+		{
+			fs->title = df_intern(df_cs(tbuf));
+			fs->path = df_intern(df_cs(pbuf));
+		}
 	}
 	df_favorite_search* r3 = (df_favorite_search*)df_array_push(&df_setting()->favorite_searches);
-	if (r3 != NULL) { r3->path = df_intern(df_cs("tag:untitled")); }
+	if (r3 != NULL)
+	{
+		r3->path = df_intern(df_cs("tag:untitled"));
+	}
 	df_favorite_search* r4 = (df_favorite_search*)df_array_push(&df_setting()->favorite_searches);
-	if (r4 != NULL) { r4->title = df_intern(df_cs("Holidays")); }
+	if (r4 != NULL)
+	{
+		r4->title = df_intern(df_cs("Holidays"));
+	}
 
 	df_sidebar_init(&fx->state);
 	df_sidebar_populate(&fx->state);
 	(void)df_async_run_next(DF_QUEUE_SIDEBAR);
 	(void)df_async_drain(64);
 	const size_t rc = df_sidebar_row_count_for_test();
-	df_expect_size_eq(t, 14, rc, "a row for each favourite with a title and a search, past ten, and one more",
-	                  __FILE__, __LINE__);
+	df_expect_size_eq(t, 14, rc, "a row for each favourite with a title and a search, past ten, and one more", __FILE__,
+	                  __LINE__);
 	if (rc > 0)
 	{
 		df_expect_text_eq(t, df_cs("@duplicates"), df_sidebar_row_key_for_test(rc - 1), "Duplicates follows them",
@@ -4062,7 +3998,11 @@ static void should_list_favourite_searches_under_their_headings(dd_test* t)
 
 	df_array_clear(&df_setting()->favorite_searches);
 	df_favorite_search* single = (df_favorite_search*)df_array_push(&df_setting()->favorite_searches);
-	if (single != NULL) { single->title = df_intern(df_cs("Last 7 days")); single->path = df_intern(df_cs("age: 7")); }
+	if (single != NULL)
+	{
+		single->title = df_intern(df_cs("Last 7 days"));
+		single->path = df_intern(df_cs("age: 7"));
+	}
 	df_sidebar_populate(&fx->state);
 	(void)df_async_run_next(DF_QUEUE_SIDEBAR);
 	(void)df_async_drain(64);
@@ -4103,12 +4043,18 @@ static void should_list_christmas_photos_from_the_christmas_favourite(dd_test* t
 {
 	const dd_string christmas = default_christmas_search();
 
-	df_expect_bool_eq(t, true, search_matches_y_m_d(christmas, 2019, 12, 24, false), "Dec 24 matches", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, search_matches_y_m_d(christmas, 1998, 12, 25, false), "Dec 25 matches", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, search_matches_y_m_d(christmas, 2025, 12, 26, false), "Dec 26 matches", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, search_matches_y_m_d(christmas, 2019, 12, 23, false), "Dec 23 does not", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, search_matches_y_m_d(christmas, 2019, 12, 27, false), "Dec 27 does not", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, search_matches_y_m_d(christmas, 2019, 11, 25, false), "Nov 25 does not", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, search_matches_y_m_d(christmas, 2019, 12, 24, false), "Dec 24 matches", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, search_matches_y_m_d(christmas, 1998, 12, 25, false), "Dec 25 matches", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, search_matches_y_m_d(christmas, 2025, 12, 26, false), "Dec 26 matches", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, false, search_matches_y_m_d(christmas, 2019, 12, 23, false), "Dec 23 does not", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, false, search_matches_y_m_d(christmas, 2019, 12, 27, false), "Dec 27 does not", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, false, search_matches_y_m_d(christmas, 2019, 11, 25, false), "Nov 25 does not", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, true, search_matches_y_m_d(christmas, 2020, 12, 25, true),
 	                  "file created on Dec 25 with no taken date matches", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, search_matches_y_m_d(df_cs("created: dec.25"), 2020, 12, 25, true),
@@ -4129,11 +4075,21 @@ static void should_edit_the_sidebar_in_options(dd_test* t)
 	df_settings_reset();
 	df_array_clear(&df_setting()->favorite_searches);
 	df_favorite_search* a = (df_favorite_search*)df_array_push(&df_setting()->favorite_searches);
-	if (a != NULL) { a->title = df_intern(df_cs("Last 7 days")); a->path = df_intern(df_cs("age: 7")); }
+	if (a != NULL)
+	{
+		a->title = df_intern(df_cs("Last 7 days"));
+		a->path = df_intern(df_cs("age: 7"));
+	}
 	df_favorite_search* b = (df_favorite_search*)df_array_push(&df_setting()->favorite_searches);
-	if (b != NULL) { b->path = df_intern(df_cs("tag:untitled")); }
+	if (b != NULL)
+	{
+		b->path = df_intern(df_cs("tag:untitled"));
+	}
 	df_favorite_search* c = (df_favorite_search*)df_array_push(&df_setting()->favorite_searches);
-	if (c != NULL) { c->title = df_intern(df_cs("Holidays")); }
+	if (c != NULL)
+	{
+		c->title = df_intern(df_cs("Holidays"));
+	}
 
 	df_view_options_open(DF_OPTIONS_SECTION_SIDEBAR);
 	df_expect_bool_eq(t, false, df_view_options_has_changes(),
@@ -4151,10 +4107,8 @@ static void should_edit_the_sidebar_in_options(dd_test* t)
 	df_view_options_save();
 
 	const df_favorite_search expected[5] = {
-		{DD_STR("Last 7 days"), DD_STR("age: 7"), false},
-		{DD_STR(""), DD_STR("tag:untitled"), false},
-		{DD_STR("Holidays"), DD_STR(""), false},
-		{DD_STR("Trips"), DD_STR(""), true},
+		{DD_STR("Last 7 days"), DD_STR("age: 7"), false}, {DD_STR(""), DD_STR("tag:untitled"), false},
+		{DD_STR("Holidays"), DD_STR(""), false},          {DD_STR("Trips"), DD_STR(""), true},
 		{DD_STR("Rome"), DD_STR("loc:rome"), false},
 	};
 	bool fav_match = df_setting()->favorite_searches.count == 5;
@@ -4166,6 +4120,106 @@ static void should_edit_the_sidebar_in_options(dd_test* t)
 	}
 	df_expect_bool_eq(t, true, fav_match, "with the heading and the favourite typed after it", __FILE__, __LINE__);
 
+	df_test_fixture_destroy(fx);
+	df_settings_reset();
+}
+
+/* The media sections are off until asked for. A file counts once under each name it holds, and a row opens the files
+   it counted. */
+static void should_list_artists_albums_genres_and_shows_when_asked(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_INLINE);
+	if (!DD_EXPECT(t, fx != NULL))
+	{
+		return;
+	}
+	df_settings_reset();
+	df_settings_sidebar* sb = &df_setting()->sidebar;
+	DD_EXPECT(t, !sb->show_artists && !sb->show_albums && !sb->show_genres && !sb->show_shows);
+	sb->show_favorite_searches = false;
+	sb->show_tags = false;
+	sb->show_ratings = false;
+	sb->show_labels = false;
+	sb->show_drives = false;
+
+	uint8_t root_buf[DF_PATH_CAP];
+	const dd_string root = df_test_temps_next_folder(df_cs("sidebar-media"), dd_slice_of(root_buf, sizeof root_buf));
+	df_index_roots roots;
+	df_index_roots_init(&roots);
+	*(dd_string*)df_array_push(&roots.folders) = df_intern(root);
+	df_index_state_index_roots(&fx->index, &roots, (dd_view_string){NULL, 0});
+	df_index_state_index_folders(&fx->index, &df_test_cancel, df_test_cancel_gen, true);
+
+	static const struct
+	{
+		const char *name, *artist, *album, *genre, *show;
+	} files[] = {
+		{"one.mp3", "Ada; Bo; ada", "Red, Blue", "Rock", ""},
+		{"two.mp3", "ada", "Red, Blue", "rock; Folk", ""},
+		{"three.mp4", "", "", "", "Night Bus"},
+	};
+	df_db_item items[3];
+	memset(items, 0, sizeof items);
+	for (size_t i = 0; i < 3; ++i)
+	{
+		items[i].path = df_intern(df_cs(files[i].name));
+		items[i].has_metadata = true;
+		items[i].metadata.file_name = df_interned_of(items[i].path);
+		items[i].metadata_scanned = sys_utc_now();
+		df_test_set_detail(&items[i].metadata, artist, df_interned_of(df_cs(files[i].artist)));
+		df_test_set_detail(&items[i].metadata, album, df_interned_of(df_cs(files[i].album)));
+		df_test_set_detail(&items[i].metadata, genre, df_interned_of(df_cs(files[i].genre)));
+		df_test_set_detail(&items[i].metadata, show, df_interned_of(df_cs(files[i].show)));
+	}
+	df_index_state_merge_folder(&fx->index, root, (df_db_item_view){items, 3});
+	df_index_state_update_summary(&fx->index, 0);
+
+	df_array top;
+	df_array_init(&top, sizeof(df_prop_text_summary_entry));
+	DD_EXPECT_OK(t, df_index_state_distinct_media(&fx->index, DF_INDEX_ARTISTS, 1, &top));
+	if (DD_EXPECT_EQ_U64(t, 1, top.count))
+	{
+		df_expect_text_ieq(t, df_cs("Ada"), ((const df_prop_text_summary_entry*)top.p)->text,
+		                   "a full section keeps the busiest name", __FILE__, __LINE__);
+	}
+	df_array_free(&top);
+
+	df_sidebar_init(&fx->state);
+	df_sidebar_populate(&fx->state);
+	(void)df_async_drain(64);
+	DD_EXPECT_EQ_U64(t, 0, df_sidebar_row_count_for_test());
+
+	sb->show_artists = true;
+	sb->show_albums = true;
+	sb->show_genres = true;
+	sb->show_shows = true;
+	df_sidebar_populate(&fx->state);
+	(void)df_async_drain(64);
+	static const struct
+	{
+		const char* key;
+		int32_t count;
+	} expected[] = {{"a:Ada", 2}, {"a:Bo", 1}, {"b:Red, Blue", 2}, {"g:Folk", 1}, {"g:Rock", 2}, {"v:Night Bus", 1}};
+	const size_t want = sizeof expected / sizeof expected[0];
+	const size_t got = df_sidebar_row_count_for_test();
+	DD_EXPECT_EQ_U64(t, want, got);
+	const df_cancel no_cancel = {0};
+	for (size_t i = 0; i < got && i < want; ++i)
+	{
+		df_expect_text_ieq(t, df_cs(expected[i].key), df_sidebar_row_key_for_test(i), "a row in name order", __FILE__,
+		                   __LINE__);
+		df_search search;
+		if (DD_EXPECT(t, df_sidebar_row_search_for_test(i, &search)))
+		{
+			const df_file_group_histogram found = df_index_state_count_matches(&fx->index, &search, &no_cancel, 0,
+			                                                                   DF_SEARCH_EXECUTION_AUTOMATIC);
+			df_expect_i32_eq(t, expected[i].count, (int32_t)df_file_group_histogram_total_items(&found).count,
+			                 "a row opens what it counted", __FILE__, __LINE__);
+		}
+	}
+
+	df_sidebar_reset();
+	df_index_roots_free(&roots);
 	df_test_fixture_destroy(fx);
 	df_settings_reset();
 }
@@ -4292,16 +4346,16 @@ static void should_follow_sidebar_search_in_the_address_bar(dd_test* t)
 	df_setting()->sidebar = (df_settings_sidebar){.show_ratings = true};
 	df_sidebar_populate(&fx->state);
 	(void)df_async_drain(64);
-	const df_search* five = NULL;
+	bool five = false;
 	for (size_t i = 0; i < df_sidebar_row_count_for_test(); ++i)
 	{
 		if (dd_string_eq(df_sidebar_row_key_for_test(i), df_cs("rating:5")))
 		{
-			five = df_sidebar_row_search_for_test(i);
+			five = df_sidebar_row_search_for_test(i, &fx->state.search);
 			break;
 		}
 	}
-	if (DD_EXPECT(t, five != NULL)) fx->state.search = *five;
+	DD_EXPECT(t, five);
 	df_toolbar_sync(&fx->state);
 	df_expect_text_eq(t, df_cs("rating:5"), df_toolbar_address_text(), "sidebar navigation", __FILE__, __LINE__);
 	df_toolbar_set_address_text(df_cs("another draft"));
@@ -4334,8 +4388,8 @@ static void should_preview_only_the_current_sidebar_rating(dd_test* t)
 	df_index_file* files = df_index_folder_files_to_fill(folder);
 	for (size_t i = 0; i < 2; ++i)
 	{
-		files[i].name = df_intern(df_cs(i == 0 ? "Small.jpg" : "Test.jpg"));
-		files[i].ft = df_files_file_type_from_name(files[i].name);
+		files[i].name = df_interned_of(df_cs(i == 0 ? "Small.jpg" : "Test.jpg"));
+		files[i].ft = df_files_file_type_from_name(df_interned_text(files[i].name));
 		files[i].has_metadata = true;
 		files[i].metadata = df_item_metadata_empty();
 		files[i].metadata.rating = i == 0 ? 5 : 2;
@@ -4379,11 +4433,44 @@ static void collect_found_keys(void* ctx, df_array* items, bool complete)
 
 // A run of changes counts the sidebar's rows at most twice - the count out, then once more for what changed while it
 // was - and every row says how many of the items shown its search keeps, whatever rows were counted before it.
+static bool expect_favourite_count(dd_test* t, df_index_state* index, const df_view_state* state, df_search* search,
+                                   size_t r, uint64_t* kept_total)
+{
+	const dd_string key = df_sidebar_row_key_for_test(r);
+	if (!df_sidebar_row_search_for_test(r, search) || key.len < 2 || key.p[0] != 's' || key.p[1] != ':')
+	{
+		return false;
+	}
+	df_hash found;
+	df_hash_init(&found);
+	df_index_state_query_items(index, search, collect_found_keys, &found, &df_test_cancel, df_test_cancel_gen,
+	                           DF_SEARCH_EXECUTION_SCAN);
+	uint64_t expected = 0;
+	for (size_t i = 0; i < df_item_set_count(&state->display_items); ++i)
+	{
+		const df_item* item = df_item_set_at(&state->display_items, i);
+		if (!df_item_is_folder(item) && df_hash_get(&found, item->key, NULL))
+		{
+			expected += 1;
+		}
+	}
+	df_hash_free(&found);
+	char what[96];
+	(void)snprintf(what, sizeof what, "%.*s counts the items shown it keeps", (int)key.len, (const char*)key.p);
+	uint64_t scoped = 0;
+	df_expect_bool_eq(t, true, df_sidebar_row_scoped_count_for_test(r, &scoped), what, __FILE__, __LINE__);
+	df_expect_u64_eq(t, expected, scoped, what, __FILE__, __LINE__);
+	*kept_total += expected;
+	return true;
+}
+
 static void should_count_the_sidebar_once_for_a_run_of_changes(dd_test* t)
 {
 	struct
 	{
 		df_view_state s;
+		df_search shown;
+		df_search kept;
 	}* storage = dd_alloc(t->alloc, sizeof *storage);
 	if (!DD_EXPECT(t, storage != NULL))
 	{
@@ -4426,11 +4513,11 @@ static void should_count_the_sidebar_once_for_a_run_of_changes(dd_test* t)
 	df_view_state_set_test_instance(&storage->s);
 	df_view_selector_set_model_for_tests(&storage->s);
 	uint8_t folder_buf[DF_PATH_CAP];
-	df_search shown;
-	df_search_init(&shown);
-	(void)df_search_add_selector_text(&shown, df_test_files_folder(dd_slice_of(folder_buf, sizeof folder_buf)));
+	df_search_init(&storage->shown);
+	(void)df_search_add_selector_text(&storage->shown,
+	                                  df_test_files_folder(dd_slice_of(folder_buf, sizeof folder_buf)));
 	df_view_state_set_view_mode(&storage->s, DF_VIEW_TYPE_ITEMS);
-	(void)df_view_state_open(&storage->s, &shown, (dd_view_string){NULL, 0});
+	(void)df_view_state_open(&storage->s, &storage->shown, (dd_view_string){NULL, 0});
 	(void)df_async_drain(256);
 	df_view_state_update_item_groups(&storage->s);
 	df_expect_bool_eq(t, true, df_item_set_count(&storage->s.display_items) > 1, "the test folder's items are shown",
@@ -4458,34 +4545,7 @@ static void should_count_the_sidebar_once_for_a_run_of_changes(dd_test* t)
 	const size_t rc = df_sidebar_row_count_for_test();
 	for (size_t r = 0; r < rc; ++r)
 	{
-		const dd_string key = df_sidebar_row_key_for_test(r);
-		const df_search* search = df_sidebar_row_search_for_test(r);
-		if (search == NULL || key.len < 2 || key.p[0] != 's' || key.p[1] != ':')
-		{
-			continue;
-		}
-		df_hash found;
-		df_hash_init(&found);
-		df_index_state_query_items(&stc->test_index, search, collect_found_keys, &found, &df_test_cancel,
-		                           df_test_cancel_gen, DF_SEARCH_EXECUTION_SCAN);
-		uint64_t expected = 0;
-		for (size_t i = 0; i < df_item_set_count(&storage->s.display_items); ++i)
-		{
-			const df_item* item = df_item_set_at(&storage->s.display_items, i);
-			if (!df_item_is_folder(item) && df_hash_get(&found, item->key, NULL))
-			{
-				expected += 1;
-			}
-		}
-		df_hash_free(&found);
-
-		char what[96];
-		(void)snprintf(what, sizeof what, "%.*s counts the items shown it keeps", (int)key.len, (const char*)key.p);
-		uint64_t scoped = 0;
-		df_expect_bool_eq(t, true, df_sidebar_row_scoped_count_for_test(r, &scoped), what, __FILE__, __LINE__);
-		df_expect_u64_eq(t, expected, scoped, what, __FILE__, __LINE__);
-		kept_total += expected;
-		checked += 1;
+		checked += expect_favourite_count(t, &stc->test_index, &storage->s, &storage->kept, r, &kept_total) ? 1 : 0;
 	}
 	df_expect_size_eq(t, search_count, checked, "every favourite is counted", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, kept_total > 0, "the favourites keep some of the items shown", __FILE__, __LINE__);
@@ -4505,11 +4565,10 @@ static void should_count_the_sidebar_once_for_a_run_of_changes(dd_test* t)
 
 static void should_consume_cancelled_globe_release(dd_test* t)
 {
-	df_expect_bool_eq(t, true, df_sidebar_should_invoke_globe_release(true, false, true),
-	                  "a normal click invokes", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_sidebar_should_invoke_globe_release(false, false, true),
-	                  "a release whose press Escape let go of, or that never had one, is consumed",
+	df_expect_bool_eq(t, true, df_sidebar_should_invoke_globe_release(true, false, true), "a normal click invokes",
 	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_sidebar_should_invoke_globe_release(false, false, true),
+	                  "a release whose press Escape let go of, or that never had one, is consumed", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_sidebar_should_invoke_globe_release(true, true, true),
 	                  "an uncancelled drag is not a click", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_sidebar_should_invoke_globe_release(true, false, false),
@@ -4523,10 +4582,10 @@ static void should_offer_only_native_movie_project_dialogs(dd_test* t)
 	df_movie_project_filters(filters, pattern_buf);
 	df_expect_size_eq(t, 1, sizeof filters / sizeof filters[0], "Open and Save offer one project format", __FILE__,
 	                  __LINE__);
-	df_expect_text_eq(t, df_cs("*.dfv"), filters[0].patterns,
-	                  "the plain text project Movie writes", __FILE__, __LINE__);
-	df_expect_text_eq(t, df_tt(DF_T_MOVIE_PROJECT_FILES), filters[0].name,
-	                  "the filter is localized", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("*.dfv"), filters[0].patterns, "the plain text project Movie writes", __FILE__,
+	                  __LINE__);
+	df_expect_text_eq(t, df_tt(DF_T_MOVIE_PROJECT_FILES), filters[0].name, "the filter is localized", __FILE__,
+	                  __LINE__);
 }
 
 static void should_skip_existing_movie_batch_outputs(dd_test* t)
@@ -4580,8 +4639,7 @@ static void should_skip_existing_movie_batch_outputs(dd_test* t)
 		df_array read_bytes;
 		df_array_init(&read_bytes, 1);
 		(void)df_test_read_file(df_cs(out_file_buf), &read_bytes);
-		df_expect_text_eq(t, df_cs("existing output"),
-		                  dd_string_make(read_bytes.p, read_bytes.count),
+		df_expect_text_eq(t, df_cs("existing output"), dd_string_make(read_bytes.p, read_bytes.count),
 		                  "skipping preserves existing bytes", __FILE__, __LINE__);
 		df_array_free(&read_bytes);
 
@@ -4602,13 +4660,12 @@ static void should_skip_existing_movie_batch_outputs(dd_test* t)
 		const dd_string pub_err = df_write_movie_project_file(df_cs(out_file_buf), df_cs("unapproved replacement"),
 		                                                      true, dd_slice_of(err_buf, sizeof err_buf));
 		df_expect_bool_eq(t, false, pub_err.len == 0,
-		                  "staged publication also refuses an output that appears after the skip check",
-		                  __FILE__, __LINE__);
+		                  "staged publication also refuses an output that appears after the skip check", __FILE__,
+		                  __LINE__);
 
 		df_array_init(&read_bytes, 1);
 		(void)df_test_read_file(df_cs(out_file_buf), &read_bytes);
-		df_expect_text_eq(t, df_cs("existing output"),
-		                  dd_string_make(read_bytes.p, read_bytes.count),
+		df_expect_text_eq(t, df_cs("existing output"), dd_string_make(read_bytes.p, read_bytes.count),
 		                  "publication preserves the competing file", __FILE__, __LINE__);
 		df_array_free(&read_bytes);
 	}
@@ -4637,12 +4694,15 @@ static void should_render_a_movie_project_only_as_written(dd_test* t)
 	const dd_string files_dir = df_test_files_folder(dd_slice_of(storage->files_buf, sizeof storage->files_buf));
 	char small_buf[DF_PATH_CAP];
 	char mp3_buf[DF_PATH_CAP];
-	const dd_string small_jpg = df_path_combine(files_dir, df_cs("Small.jpg"), dd_slice_of((uint8_t*)small_buf, sizeof small_buf));
-	const dd_string colorblind_mp3 = df_path_combine(files_dir, df_cs("Colorblind.mp3"), dd_slice_of((uint8_t*)mp3_buf, sizeof mp3_buf));
+	const dd_string small_jpg = df_path_combine(files_dir, df_cs("Small.jpg"),
+	                                            dd_slice_of((uint8_t*)small_buf, sizeof small_buf));
+	const dd_string colorblind_mp3 = df_path_combine(files_dir, df_cs("Colorblind.mp3"),
+	                                                 dd_slice_of((uint8_t*)mp3_buf, sizeof mp3_buf));
 
 	(void)df_path_combine(root, df_cs("screens.dfv"), dd_slice_of((uint8_t*)p_buf, sizeof p_buf));
-	(void)df_test_write_file(df_cs(p_buf),
-	                         dd_view_u8_make((const uint8_t*)"# Diffractor video\nt 3 'Hiking to\\nEverest'\n\nt 2 'The End'\n", 59));
+	(void)df_test_write_file(
+		df_cs(p_buf),
+		dd_view_u8_make((const uint8_t*)"# Diffractor video\nt 3 'Hiking to\\nEverest'\n\nt 2 'The End'\n", 59));
 	df_expect_bool_eq(t, true, df_movie_batch_test_project_is_ready(df_cs(p_buf), false),
 	                  "a movie of text screens alone is ready", __FILE__, __LINE__);
 
@@ -4659,12 +4719,11 @@ static void should_render_a_movie_project_only_as_written(dd_test* t)
 	(void)df_test_write_file(df_cs(p_buf), dd_view_u8_make((const uint8_t*)storage->text_buf, (size_t)plen));
 	df_expect_bool_eq(t, false, df_movie_batch_test_project_is_ready(df_cs(p_buf), false),
 	                  "a missing clip stops the project", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_movie_batch_test_project_is_ready(df_cs(p_buf), true),
-	                  "unless it is left out", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_movie_batch_test_project_is_ready(df_cs(p_buf), true), "unless it is left out",
+	                  __FILE__, __LINE__);
 
 	(void)df_path_combine(root, df_cs("gone.dfv"), dd_slice_of((uint8_t*)p_buf, sizeof p_buf));
-	(void)df_test_write_file(df_cs(p_buf),
-	                         dd_view_u8_make((const uint8_t*)"t 3 'Trip'\nc - missing.mp4\n", 27));
+	(void)df_test_write_file(df_cs(p_buf), dd_view_u8_make((const uint8_t*)"t 3 'Trip'\nc - missing.mp4\n", 27));
 	df_expect_bool_eq(t, false, df_movie_batch_test_project_is_ready(df_cs(p_buf), true),
 	                  "and a project whose every clip is missing is not rendered as its titles", __FILE__, __LINE__);
 
@@ -4675,8 +4734,8 @@ static void should_render_a_movie_project_only_as_written(dd_test* t)
 	(void)df_test_write_file(df_cs(p_buf), dd_view_u8_make((const uint8_t*)storage->text_buf, (size_t)ulen));
 	df_expect_bool_eq(t, false, df_movie_batch_test_project_is_ready(df_cs(p_buf), false),
 	                  "a missing sound file stops the project", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_movie_batch_test_project_is_ready(df_cs(p_buf), true),
-	                  "unless its clip is left out", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_movie_batch_test_project_is_ready(df_cs(p_buf), true), "unless its clip is left out",
+	                  __FILE__, __LINE__);
 
 	(void)df_path_combine(root, df_cs("heard.dfv"), dd_slice_of((uint8_t*)p_buf, sizeof p_buf));
 	const int hlen = snprintf(storage->text_buf, sizeof storage->text_buf, "c -2 \"%.*s\" !\"%.*s\"\n",
@@ -4715,8 +4774,8 @@ static void should_report_movie_projects_as_json(dd_test* t)
 	int32_t printed = 0;
 	df_movie_batch_report report;
 	df_movie_batch_report_init(&report);
-	(void)df_run_movie_batch(&options, collect_movie_batch_line, &printed, &df_test_cancel, df_test_cancel_gen,
-	                         NULL, NULL, &report);
+	(void)df_run_movie_batch(&options, collect_movie_batch_line, &printed, &df_test_cancel, df_test_cancel_gen, NULL,
+	                         NULL, &report);
 
 	df_expect_bool_eq(t, false, report.succeeded, "a project that is not ready fails the check", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, printed > 0, "what it finds is printed as it goes", __FILE__, __LINE__);
@@ -4735,8 +4794,8 @@ static void should_report_movie_projects_as_json(dd_test* t)
 	if (doc != NULL)
 	{
 		const txt_json_node root_node = txt_json_root(doc);
-		df_expect_bool_eq(t, true, txt_json_kind_of(doc, root_node) == TXT_JSON_OBJECT,
-		                  "root is JSON object", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, txt_json_kind_of(doc, root_node) == TXT_JSON_OBJECT, "root is JSON object", __FILE__,
+		                  __LINE__);
 		df_expect_size_eq(t, 2, report.projects.count, "an entry a project", __FILE__, __LINE__);
 		if (report.projects.count == 2)
 		{
@@ -4744,8 +4803,8 @@ static void should_report_movie_projects_as_json(dd_test* t)
 			const df_movie_project_report* p1 = (const df_movie_project_report*)df_array_at(&report.projects, 1);
 			df_expect_text_eq(t, df_cs("ready"), p0->outcome, "text screens alone are ready", __FILE__, __LINE__);
 			df_expect_size_eq(t, 2, p0->text_screens, "and are counted", __FILE__, __LINE__);
-			df_expect_text_eq(t, df_cs("failed"), p1->outcome,
-			                  "a line it cannot use fails the project", __FILE__, __LINE__);
+			df_expect_text_eq(t, df_cs("failed"), p1->outcome, "a line it cannot use fails the project", __FILE__,
+			                  __LINE__);
 			df_expect_size_eq(t, 1, p1->unreadable_lines.count, "which names the line", __FILE__, __LINE__);
 			if (p1->unreadable_lines.count > 0)
 			{
@@ -4790,8 +4849,8 @@ static void should_wait_out_a_dialog_that_shows_work_under_way(dd_test* t)
 
 	df_dialog_untrack(&asking);
 	df_dialog_untrack(&saving);
-	df_expect_bool_eq(t, false, df_dialog_shows_work(), "the work is not waited on once its dialog has gone",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_dialog_shows_work(), "the work is not waited on once its dialog has gone", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, false, df_dialog_is_open(), "nor the question", __FILE__, __LINE__);
 
 	df_dialog_reset();
@@ -4810,14 +4869,14 @@ static void should_name_every_command(dd_test* t)
 		df_expect_bool_eq(t, true, name.len > 0, "every command has a name", __FILE__, __LINE__);
 		if (name.len > 0)
 		{
-			df_expect_u32_eq(t, cmd->id, df_command_from_name(name),
-			                 "a name calls its own command", __FILE__, __LINE__);
+			df_expect_u32_eq(t, cmd->id, df_command_from_name(name), "a name calls its own command", __FILE__,
+			                 __LINE__);
 			df_expect_text_eq(t, name, cmd->name, "the command carries its name as its id", __FILE__, __LINE__);
 		}
 		for (uint32_t j = i + 1; j < app->command_count; ++j)
 		{
-			df_expect_bool_eq(t, false, dd_string_eq(name, df_command_name(app->commands[j].id)),
-			                  "names are unique", __FILE__, __LINE__);
+			df_expect_bool_eq(t, false, dd_string_eq(name, df_command_name(app->commands[j].id)), "names are unique",
+			                  __FILE__, __LINE__);
 		}
 	}
 
@@ -4841,8 +4900,8 @@ static void should_glide_the_scripted_pointer_and_spread_a_ring_for_a_click(dd_t
 	df_recording_script_pointer(&script, true, (ld_point){100, 50}, 1.0, 2.0);
 	df_recording_script_view v1 = df_recording_script_current(&script);
 	const ld_point p_init = df_scripted_pointer_at(&v1.pointer, 2.0);
-	df_expect_bool_eq(t, true, p_init.x == 100 && p_init.y == 50,
-	                  "it appears where it is first sent", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, p_init.x == 100 && p_init.y == 50, "it appears where it is first sent", __FILE__,
+	                  __LINE__);
 
 	df_recording_script_pointer(&script, true, (ld_point){300, 150}, 1.0, 3.0);
 	df_recording_script_view view = df_recording_script_current(&script);
@@ -4852,12 +4911,12 @@ static void should_glide_the_scripted_pointer_and_spread_a_ring_for_a_click(dd_t
 	const ld_point p90 = df_scripted_pointer_at(&view.pointer, 9.0);
 	const ld_point p325 = df_scripted_pointer_at(&view.pointer, 3.25);
 	const ld_point p375 = df_scripted_pointer_at(&view.pointer, 3.75);
-	df_expect_bool_eq(t, true, p29.x == 100 && p29.y == 50,
-	                  "it stays where it was until it is sent", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, p35.x == 200 && p35.y == 100,
-	                  "and is half way when the glide is half done", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, p40.x == 300 && p40.y == 150,
-	                  "and where it was sent when it is done", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, p29.x == 100 && p29.y == 50, "it stays where it was until it is sent", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, p35.x == 200 && p35.y == 100, "and is half way when the glide is half done", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, p40.x == 300 && p40.y == 150, "and where it was sent when it is done", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, true, p90.x == 300 && p90.y == 150, "and stays", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, p325.x < 150 && p375.x > 250, "easing in and out", __FILE__, __LINE__);
 
@@ -4873,14 +4932,14 @@ static void should_glide_the_scripted_pointer_and_spread_a_ring_for_a_click(dd_t
 	df_expect_bool_eq(t, true, has_early && has_late, "it spreads a ring for a moment", __FILE__, __LINE__);
 	if (has_early && has_late)
 	{
-		df_expect_bool_eq(t, true, early.center.x == 300 && early.center.y == 150,
-		                  "from the pointer's tip", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, early.center.x == 300 && early.center.y == 150, "from the pointer's tip", __FILE__,
+		                  __LINE__);
 		df_expect_bool_eq(t, true, late.radius > early.radius, "wider as it goes", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true, late.opacity < early.opacity && late.opacity > 0.0,
-		                  "and fainter", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, late.opacity < early.opacity && late.opacity > 0.0, "and fainter", __FILE__,
+		                  __LINE__);
 		const ld_rect b = df_click_ring_bounds(&early);
-		df_expect_bool_eq(t, true, (double)(b.right - b.left) > early.radius * 2.0,
-		                  "the bounds hold the whole ring", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, (double)(b.right - b.left) > early.radius * 2.0, "the bounds hold the whole ring",
+		                  __FILE__, __LINE__);
 	}
 
 	df_expect_bool_eq(t, false, df_recording_script_ring(&clicked, 5.0 + DF_CLICK_RING_SECONDS, 48, &ring),
@@ -4888,8 +4947,8 @@ static void should_glide_the_scripted_pointer_and_spread_a_ring_for_a_click(dd_t
 
 	df_recording_script_pointer(&script, false, (ld_point){0, 0}, 0.0, 6.0);
 	df_recording_script_view hidden = df_recording_script_current(&script);
-	df_expect_bool_eq(t, false, df_recording_script_ring(&hidden, 5.1, 48, &ring),
-	                  "a hidden pointer makes no ring", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_recording_script_ring(&hidden, 5.1, 48, &ring), "a hidden pointer makes no ring",
+	                  __FILE__, __LINE__);
 
 	df_recording_script_free(&script);
 }
@@ -4927,8 +4986,8 @@ static void should_draw_the_scripted_pointer_and_a_click_ring_into_a_frame(dd_te
 	ring.thickness = 4.0;
 	ring.opacity = 1.0;
 	df_draw_click_ring(frame, &ring);
-	df_expect_bool_eq(t, true, sum_frame_rgb(frame, (ld_rect){118, 58, 124, 62}) > 0,
-	                  "the ring is drawn on its circle", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, sum_frame_rgb(frame, (ld_rect){118, 58, 124, 62}) > 0, "the ring is drawn on its circle",
+	                  __FILE__, __LINE__);
 	df_expect_i32_eq(t, 0, sum_frame_rgb(frame, (ld_rect){98, 58, 102, 62}), "and not inside it", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 0, sum_frame_rgb(frame, (ld_rect){0, 0, 40, 20}), "nor far from it", __FILE__, __LINE__);
 
@@ -4941,8 +5000,8 @@ static void should_draw_the_scripted_pointer_and_a_click_ring_into_a_frame(dd_te
 	const uint8_t g19 = frame->pixels.pixels[14 * frame->pixels.stride + 19 * 4 + 1];
 	df_expect_bool_eq(t, true, g22 > 200, "the arrow's body is white", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, g19 > 0 && g19 < 100, "with a dark edge round it", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 0, sum_frame_rgb(frame, (ld_rect){100, 80, 140, 110}),
-	                 "and nothing else is drawn", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 0, sum_frame_rgb(frame, (ld_rect){100, 80, 140, 110}), "and nothing else is drawn", __FILE__,
+	                 __LINE__);
 
 	df_draw_pointer_arrow(frame, (ld_point){-5, -5}, 48);
 	df_draw_pointer_arrow(frame, (ld_point){195, 115}, 48);
@@ -4962,16 +5021,16 @@ static void should_write_the_moments_a_script_names_beside_its_movie(dd_test* t)
 	char movie_buf[DF_PATH_CAP];
 	char markers_buf[DF_PATH_CAP];
 	const dd_string movie = df_test_temps_next_path(df_cs(".mp4"), dd_slice_of(movie_buf, sizeof movie_buf));
-	df_expect_bool_eq(t, true, df_recording_script_write_markers(&script, movie, 9.5),
-	                  "the markers are written", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_recording_script_write_markers(&script, movie, 9.5), "the markers are written",
+	                  __FILE__, __LINE__);
 
-	const dd_string markers_path = df_screen_recording_markers_path(movie, dd_slice_of(markers_buf, sizeof markers_buf));
+	const dd_string markers_path = df_screen_recording_markers_path(movie,
+	                                                                dd_slice_of(markers_buf, sizeof markers_buf));
 	df_array bytes;
 	df_array_init(&bytes, 1);
 	(void)df_test_read_file(markers_path, &bytes);
 	df_expect_text_eq(t, df_cs("0.000\tintro\n4.256\tthe second thing\n9.500\tend\n"),
-	                  dd_string_make(bytes.p, bytes.count),
-	                  "a line for each, and the end", __FILE__, __LINE__);
+	                  dd_string_make(bytes.p, bytes.count), "a line for each, and the end", __FILE__, __LINE__);
 
 	df_array_free(&bytes);
 	df_recording_script_free(&script);
@@ -5078,8 +5137,8 @@ static void should_render_a_clips_sound_file(dd_test* t)
 	const df_movie_sound_probe sp = df_probe_movie_sound(clip.sound_file);
 	clip = df_apply_movie_sound_probe(clip, &sp);
 
-	df_expect_bool_eq(t, true, clip.sound_file_is_probed && !clip.sound_file_is_missing,
-	                  "the sound file is found", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, clip.sound_file_is_probed && !clip.sound_file_is_missing, "the sound file is found",
+	                  __FILE__, __LINE__);
 	df_expect_near(t, 2.0, clip.sound_file_duration, 0.05, "and measured", __FILE__, __LINE__);
 
 	const df_movie_clip clips[2] = {df_make_movie_text(df_cs("Title"), 2.0), clip};
@@ -5091,8 +5150,8 @@ static void should_render_a_clips_sound_file(dd_test* t)
 
 	df_movie_render_control control;
 	df_movie_render_control_init(&control);
-	const df_movie_render_result result = df_render_movie_to_file(&request, NULL, NULL,
-	                                                              &df_test_cancel, df_test_cancel_gen, &control);
+	const df_movie_render_result result = df_render_movie_to_file(&request, NULL, NULL, &df_test_cancel,
+	                                                              df_test_cancel_gen, &control);
 	if (result.reason == DF_MOVIE_RENDER_ERR_NO_ENCODER)
 	{
 		dd_free(t->alloc, storage, sizeof *storage);
@@ -5104,7 +5163,8 @@ static void should_render_a_clips_sound_file(dd_test* t)
 	df_expect_bool_eq(t, true, written.found, "and the movie has a sound track", __FILE__, __LINE__);
 
 	df_av_format_decoder* dec = df_av_format_decoder_create();
-	df_expect_bool_eq(t, true, dec != NULL && df_av_format_decoder_open_path(dec, request.path, DF_MEDIA_INTENT_PLAYBACK),
+	df_expect_bool_eq(t, true,
+	                  dec != NULL && df_av_format_decoder_open_path(dec, request.path, DF_MEDIA_INTENT_PLAYBACK),
 	                  "the movie opens", __FILE__, __LINE__);
 	if (dec != NULL)
 	{
@@ -5154,12 +5214,13 @@ static void should_render_each_movie_item_as_a_short(dd_test* t)
 	(void)df_test_write_file(df_cs(storage->existing_buf), dd_view_u8_make((const uint8_t*)"a file already there", 20));
 
 	const df_movie_clip clips[3] = {df_make_movie_text(df_cs("Between"), 1.0), clip, clip};
-	df_movie_shorts_result made = df_render_movie_shorts((df_movie_clip_view){clips, 3}, folder,
-	                                                     NULL, NULL, &df_test_cancel, df_test_cancel_gen);
+	df_movie_shorts_result made = df_render_movie_shorts((df_movie_clip_view){clips, 3}, folder, NULL, NULL,
+	                                                     &df_test_cancel, df_test_cancel_gen);
 
 	if (made.last.reason == DF_MOVIE_RENDER_ERR_NO_ENCODER)
 	{
-		df_expect_bool_eq(t, true, made.made.count == 0 && dd_string_eq(df_cs(made.failed_name), df_cs("Small (2).mp4")),
+		df_expect_bool_eq(t, true,
+		                  made.made.count == 0 && dd_string_eq(df_cs(made.failed_name), df_cs("Small (2).mp4")),
 		                  "nothing is made, and the Short it stopped at is named after the file already there",
 		                  __FILE__, __LINE__);
 		df_movie_shorts_result_free(&made);
@@ -5167,8 +5228,8 @@ static void should_render_each_movie_item_as_a_short(dd_test* t)
 		return;
 	}
 
-	df_expect_bool_eq(t, true, made.last.ok && made.made.count == 2,
-	                  "each clip is made a Short of its own", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, made.last.ok && made.made.count == 2, "each clip is made a Short of its own", __FILE__,
+	                  __LINE__);
 	if (made.made.count == 2)
 	{
 		char s2_buf[DF_PATH_CAP];
@@ -5178,15 +5239,15 @@ static void should_render_each_movie_item_as_a_short(dd_test* t)
 		const dd_string* m0 = (const dd_string*)df_array_at(&made.made, 0);
 		const dd_string* m1 = (const dd_string*)df_array_at(&made.made, 1);
 		df_expect_bool_eq(t, true, df_text_ieq(*m0, df_cs(s2_buf)) && df_text_ieq(*m1, df_cs(s3_buf)),
-		                  "named for what it plays, after the file already there and the one before it",
-		                  __FILE__, __LINE__);
+		                  "named for what it plays, after the file already there and the one before it", __FILE__,
+		                  __LINE__);
 	}
 
 	df_array read_bytes;
 	df_array_init(&read_bytes, 1);
 	(void)df_test_read_file(df_cs(storage->existing_buf), &read_bytes);
-	df_expect_text_eq(t, df_cs("a file already there"),
-	                  dd_string_make(read_bytes.p, read_bytes.count), "which is left alone", __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("a file already there"), dd_string_make(read_bytes.p, read_bytes.count),
+	                  "which is left alone", __FILE__, __LINE__);
 	df_array_free(&read_bytes);
 
 	for (size_t i = 0; i < made.made.count; ++i)
@@ -5217,8 +5278,8 @@ static void should_render_each_movie_item_as_a_short(dd_test* t)
 	char stopped_buf[DF_PATH_CAP];
 	const dd_string stopped_dir = df_test_temps_next_folder(df_cs("stopped"),
 	                                                        dd_slice_of(stopped_buf, sizeof stopped_buf));
-	df_movie_shorts_result stopped = df_render_movie_shorts((df_movie_clip_view){&clip, 1}, stopped_dir,
-	                                                        NULL, NULL, &stop, gen);
+	df_movie_shorts_result stopped = df_render_movie_shorts((df_movie_clip_view){&clip, 1}, stopped_dir, NULL, NULL,
+	                                                        &stop, gen);
 	df_expect_bool_eq(t, true, stopped.last.cancelled && stopped.made.count == 0,
 	                  "a run asked to stop makes nothing more", __FILE__, __LINE__);
 	df_movie_shorts_result_free(&stopped);
@@ -5267,8 +5328,8 @@ static void should_cancel_a_movie_after_its_last_frame(dd_test* t)
 	const uint32_t gen = df_cancel_begin(&token);
 	df_movie_render_control control;
 	df_movie_render_control_init(&control);
-	const df_movie_render_result result = df_render_movie_to_file(&req, cancel_on_last_movie_frame, &token, &token,
-	                                                              gen, &control);
+	const df_movie_render_result result = df_render_movie_to_file(&req, cancel_on_last_movie_frame, &token, &token, gen,
+	                                                              &control);
 	if (result.reason == DF_MOVIE_RENDER_ERR_NO_ENCODER)
 	{
 		dd_test_skip(t, "No movie encoder");
@@ -5312,22 +5373,22 @@ static void should_refuse_a_movie_output_claimed_during_render(dd_test* t)
 	const df_movie_render_result result = df_render_movie_to_file(&request, claim_during_render_progress, &ctx,
 	                                                              &df_test_cancel, df_test_cancel_gen, &control);
 
-	df_expect_bool_eq(t, false, result.ok, "render never replaces a destination without permission", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, result.ok, "render never replaces a destination without permission", __FILE__,
+	                  __LINE__);
 	if (ctx.claimed)
 	{
 		df_array read_bytes;
 		df_array_init(&read_bytes, 1);
 		(void)df_test_read_file(request.path, &read_bytes);
-		df_expect_text_eq(t, df_cs("competing movie"),
-		                  dd_string_make(read_bytes.p, read_bytes.count),
+		df_expect_text_eq(t, df_cs("competing movie"), dd_string_make(read_bytes.p, read_bytes.count),
 		                  "the late destination survives publication", __FILE__, __LINE__);
 		df_array_free(&read_bytes);
 	}
 	else
 	{
 		df_expect_bool_eq(t, true, result.reason == DF_MOVIE_RENDER_ERR_NO_ENCODER,
-		                  "only an unavailable platform writer can prevent the publication race from running",
-		                  __FILE__, __LINE__);
+		                  "only an unavailable platform writer can prevent the publication race from running", __FILE__,
+		                  __LINE__);
 	}
 }
 
@@ -5396,8 +5457,8 @@ static void should_cancel_a_movie_render_whose_result_never_came_back(dd_test* t
 		df_movie_view_state_init(mvs);
 	}
 	const df_movie_clip screen = df_make_movie_text(df_cs("Trip"), 0.2);
-	df_expect_bool_eq(t, true, df_movie_project_append(mvs->project, &screen) == DD_OK, "a screen to render",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_movie_project_append(mvs->project, &screen) == DD_OK, "a screen to render", __FILE__,
+	                  __LINE__);
 
 	char dropped_buf[DF_PATH_CAP];
 	df_movie_view_render_to_for_tests(
@@ -5431,8 +5492,8 @@ static void should_cancel_a_movie_render_whose_result_never_came_back(dd_test* t
 	df_async_set_mode(DF_ASYNC_DEFERRED);
 	df_view_movie_ops.cancel_operation(&fx->state);
 	df_movie_view_reset();
-	df_expect_bool_eq(t, true, df_movie_view_can_render(), "cancelled and reset, the timeline renders again",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_movie_view_can_render(), "cancelled and reset, the timeline renders again", __FILE__,
+	                  __LINE__);
 
 	char out_buf[DF_PATH_CAP];
 	df_movie_view_render_to_for_tests(df_test_temps_next_path(df_cs(".mp4"), dd_slice_of(out_buf, sizeof out_buf)));
@@ -5472,8 +5533,8 @@ static void should_say_a_movie_render_that_never_started(dd_test* t)
 		df_movie_view_state_init(mvs);
 	}
 	const df_movie_clip screen = df_make_movie_text(df_cs("Trip"), 0.2);
-	df_expect_bool_eq(t, true, df_movie_project_append(mvs->project, &screen) == DD_OK, "a screen to render",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_movie_project_append(mvs->project, &screen) == DD_OK, "a screen to render", __FILE__,
+	                  __LINE__);
 
 	char out_buf[DF_PATH_CAP];
 	df_async_refuse_queue_for_tests(DF_QUEUE_WORK, true);
@@ -5482,8 +5543,8 @@ static void should_say_a_movie_render_that_never_started(dd_test* t)
 
 	df_expect_bool_eq(t, true, !df_view_movie_ops.progress(&fx->state).shown && df_movie_view_can_render(),
 	                  "a refused render leaves no progress, and the next may start", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_view_movie_ops.status(&fx->state).len > 0, "and the status says it failed",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_view_movie_ops.status(&fx->state).len > 0, "and the status says it failed", __FILE__,
+	                  __LINE__);
 
 	df_movie_view_reset();
 	if (make_movie)
@@ -5519,13 +5580,11 @@ static void should_embed_the_app_assets(dd_test* t)
 {
 	const dd_view_u8 sql = df_load_app_resource(DF_RESOURCE_SQL);
 	const dd_string schema = dd_string_make(sql.p, sql.len);
-	df_expect_bool_eq(t, true, txt_contains(schema, df_cs("CREATE TABLE")),
-	                  "the index's schema", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, txt_contains(schema, df_cs("CREATE TABLE")), "the index's schema", __FILE__, __LINE__);
 
 	const dd_view_u8 map = df_load_app_resource(DF_RESOURCE_MAP_PNG);
 	const uint8_t png_sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
-	df_expect_bool_eq(t, true, map.len > 8 && memcmp(map.p, png_sig, 8) == 0,
-	                  "and the world map", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, map.len > 8 && memcmp(map.p, png_sig, 8) == 0, "and the world map", __FILE__, __LINE__);
 }
 
 // Guards the drawn mark against silent drift. The same artwork is drawn independently by
@@ -5579,8 +5638,8 @@ static void should_draw_the_logo(dd_test* t)
 
 		df_expect_bool_eq(t, true, top_g > top_r && top_g > top_b, "logo top is green", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, bot_r > bot_g && bot_r > bot_b, "logo bottom is red", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true, left_r > 0x80 && left_g > 0x60 && left_b < 0x40,
-		                  "logo left is yellow", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, left_r > 0x80 && left_g > 0x60 && left_b < 0x40, "logo left is yellow", __FILE__,
+		                  __LINE__);
 		df_expect_bool_eq(t, true, right_b > right_r && right_b > right_g, "logo right is blue", __FILE__, __LINE__);
 
 		df_expect_u32_eq(t, 255u, (top >> 24) & 0xFFu, "logo square centres are opaque", __FILE__, __LINE__);
@@ -5594,85 +5653,80 @@ static void should_draw_the_logo(dd_test* t)
 
 static void should_read_a_tutorial_script(dd_test* t)
 {
-	df_tutorial_script script = df_parse_tutorial_script(df_cs(
-		"# a comment\n"
-		"open \"C:\\photos\"\n"
-		"say welcome 'The address box {address} opens folders.'\n"
-		"  point address\n"
-		"cue address\n"
-		"point month 2006-07 1.5\n"
-		"click ctrl\n"
-		"point tile 'it''s.jpg'\n"
-		"point tile 'b.jpg'\n"
-		"point tile 'v.mp4' 0.2 0.5 2\n"
-		"key ctrl+shift+f11\n"
-		"type 'sunset'\n"
-		"command rate-5\n"
-		"point at 0.25 0.75\n"
-		"tooltips on\n"
-		"say end 'Goodbye.'\n"));
+	df_tutorial_script script = df_parse_tutorial_script(
+		df_cs("# a comment\n"
+	          "open \"C:\\photos\"\n"
+	          "say welcome 'The address box {address} opens folders.'\n"
+	          "  point address\n"
+	          "cue address\n"
+	          "point month 2006-07 1.5\n"
+	          "click ctrl\n"
+	          "point tile 'it''s.jpg'\n"
+	          "point tile 'b.jpg'\n"
+	          "point tile 'v.mp4' 0.2 0.5 2\n"
+	          "key ctrl+shift+f11\n"
+	          "type 'sunset'\n"
+	          "command rate-5\n"
+	          "point at 0.25 0.75\n"
+	          "tooltips on\n"
+	          "say end 'Goodbye.'\n"));
 
 	df_expect_size_eq(t, 1, script.problems.count, "a quote run into what follows is a problem", __FILE__, __LINE__);
 	if (script.problems.count > 0)
 	{
 		const df_tutorial_line_msg* msg = (const df_tutorial_line_msg*)df_array_at(&script.problems, 0);
-		df_expect_bool_eq(t, true, txt_str_starts(df_cs(msg->text), df_cs("line 8:")),
-		                  "and names its line", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, txt_str_starts(df_cs(msg->text), df_cs("line 8:")), "and names its line", __FILE__,
+		                  __LINE__);
 	}
 	df_expect_size_eq(t, 1, script.scene.count, "a step before the first say sets the scene", __FILE__, __LINE__);
 	if (script.scene.count > 0)
 	{
 		const df_tutorial_step* s0 = (const df_tutorial_step*)df_array_at(&script.scene, 0);
-		df_expect_text_eq(t, df_cs("C:\\photos"), df_cs(s0->text),
-		                  "a double-quoted path keeps its backslash", __FILE__, __LINE__);
+		df_expect_text_eq(t, df_cs("C:\\photos"), df_cs(s0->text), "a double-quoted path keeps its backslash", __FILE__,
+		                  __LINE__);
 	}
 	df_expect_size_eq(t, 2, script.beats.count, "each say starts a beat", __FILE__, __LINE__);
 
 	if (script.beats.count > 0)
 	{
 		const df_tutorial_beat* b0 = (const df_tutorial_beat*)df_array_at(&script.beats, 0);
-		df_expect_size_eq(t, 11, b0->steps.count,
-		                  "the beat's steps, the unreadable line left out", __FILE__, __LINE__);
+		df_expect_size_eq(t, 11, b0->steps.count, "the beat's steps, the unreadable line left out", __FILE__, __LINE__);
 		if (b0->steps.count == 11)
 		{
 			const df_tutorial_step* steps = (const df_tutorial_step*)b0->steps.p;
-			df_expect_bool_eq(t, true, steps[0].anchor.kind == DF_TUTORIAL_ANCHOR_ADDRESS,
-			                  "an anchor", __FILE__, __LINE__);
-			df_expect_text_eq(t, df_cs("address"), df_cs(steps[1].text),
-			                  "a cue its narration has", __FILE__, __LINE__);
+			df_expect_bool_eq(t, true, steps[0].anchor.kind == DF_TUTORIAL_ANCHOR_ADDRESS, "an anchor", __FILE__,
+			                  __LINE__);
+			df_expect_text_eq(t, df_cs("address"), df_cs(steps[1].text), "a cue its narration has", __FILE__, __LINE__);
 			df_expect_bool_eq(t, true, steps[2].anchor.year == 2006 && steps[2].anchor.month == 7,
 			                  "a month of the calendar", __FILE__, __LINE__);
 			df_expect_f64_eq(t, 1.5, steps[2].seconds, "a glide of its own", __FILE__, __LINE__);
-			df_expect_bool_eq(t, true,
-			                  (steps[3].mods & PF_MOD_CTRL) != 0 && (steps[3].mods & PF_MOD_SHIFT) == 0,
+			df_expect_bool_eq(t, true, (steps[3].mods & PF_MOD_CTRL) != 0 && (steps[3].mods & PF_MOD_SHIFT) == 0,
 			                  "a click with ctrl held", __FILE__, __LINE__);
 			df_expect_text_eq(t, df_cs("b.jpg"), df_cs(steps[4].anchor.name), "a tile", __FILE__, __LINE__);
-			df_expect_bool_eq(t, true, steps[4].anchor.x == 0.5 && steps[4].anchor.y == 0.5,
-			                  "at its middle", __FILE__, __LINE__);
-			df_expect_bool_eq(t, true,
-			                  steps[5].anchor.x == 0.2 && steps[5].anchor.y == 0.5 && steps[5].seconds == 2.0,
+			df_expect_bool_eq(t, true, steps[4].anchor.x == 0.5 && steps[4].anchor.y == 0.5, "at its middle", __FILE__,
+			                  __LINE__);
+			df_expect_bool_eq(t, true, steps[5].anchor.x == 0.2 && steps[5].anchor.y == 0.5 && steps[5].seconds == 2.0,
 			                  "or across it, with a glide after", __FILE__, __LINE__);
 			df_expect_bool_eq(t, true,
 			                  steps[6].key == (PF_KEY_F1 + 10) && (steps[6].mods & PF_MOD_CTRL) != 0 &&
 			                      (steps[6].mods & PF_MOD_SHIFT) != 0,
 			                  "a key with its modifiers", __FILE__, __LINE__);
 			df_expect_u32_eq(t, DF_CMD_RATE_5, steps[8].command, "a command by name", __FILE__, __LINE__);
-			df_expect_bool_eq(t, true, steps[9].anchor.x == 0.25 && steps[9].anchor.y == 0.75,
-			                  "a point of the window", __FILE__, __LINE__);
+			df_expect_bool_eq(t, true, steps[9].anchor.x == 0.25 && steps[9].anchor.y == 0.75, "a point of the window",
+			                  __FILE__, __LINE__);
 			df_expect_bool_eq(t, true, steps[10].on, "tooltips on", __FILE__, __LINE__);
 		}
 	}
 	df_tutorial_script_free(&script);
 
-	df_tutorial_script broken = df_parse_tutorial_script(df_cs(
-		"cue early\n"
-		"say a 'Hello {there}.'\n"
-		"cue elsewhere\n"
-		"key hyper+x\n"
-		"command teleport\n"
-		"wait soon\n"
-		"say a 'Again.'\n"
-		"dance\n"));
+	df_tutorial_script broken = df_parse_tutorial_script(df_cs("cue early\n"
+	                                                           "say a 'Hello {there}.'\n"
+	                                                           "cue elsewhere\n"
+	                                                           "key hyper+x\n"
+	                                                           "command teleport\n"
+	                                                           "wait soon\n"
+	                                                           "say a 'Again.'\n"
+	                                                           "dance\n"));
 	df_expect_size_eq(t, 7, broken.problems.count, "each line that cannot be read is named", __FILE__, __LINE__);
 	df_tutorial_script_free(&broken);
 
@@ -5687,8 +5741,7 @@ static void should_read_a_tutorial_script(dd_test* t)
 	double half_sec = 0.0;
 	const bool has_half = df_tutorial_narration_cue(&guessed, df_cs("half"), &half_sec);
 	df_expect_bool_eq(t, true,
-	                  has_half && half_sec > 0.4 * (guessed.seconds - 0.4) &&
-	                      half_sec < 0.6 * (guessed.seconds - 0.4),
+	                  has_half && half_sec > 0.4 * (guessed.seconds - 0.4) && half_sec < 0.6 * (guessed.seconds - 0.4),
 	                  "a cue falls as far into the narration as it is written", __FILE__, __LINE__);
 	df_tutorial_narration_free(&guessed);
 
@@ -5713,26 +5766,23 @@ static void should_read_a_tutorial_script(dd_test* t)
 // into whatever has the keyboard.
 static void should_read_a_script_s_pointer_and_keyboard_steps(dd_test* t)
 {
-	df_tutorial_script script = df_parse_tutorial_script(df_cs(
-		"right-click shift\n"
-		"drag at 0.5 0.25 1.5\n"
-		"drag tile 'a.jpg'\n"
-		"wheel down 3\n"
-		"wheel up\n"
-		"text 'two\\nlines'\n"
-		"key insert\n"));
+	df_tutorial_script script = df_parse_tutorial_script(df_cs("right-click shift\n"
+	                                                           "drag at 0.5 0.25 1.5\n"
+	                                                           "drag tile 'a.jpg'\n"
+	                                                           "wheel down 3\n"
+	                                                           "wheel up\n"
+	                                                           "text 'two\\nlines'\n"
+	                                                           "key insert\n"));
 
 	df_expect_size_eq(t, 0, script.problems.count, "each is a step", __FILE__, __LINE__);
 	df_expect_size_eq(t, 7, script.scene.count, "of the scene", __FILE__, __LINE__);
 	if (script.scene.count == 7)
 	{
 		const df_tutorial_step* steps = (const df_tutorial_step*)script.scene.p;
-		df_expect_bool_eq(t, true,
-		                  steps[0].kind == DF_TUTORIAL_STEP_RIGHT_CLICK && (steps[0].mods & PF_MOD_SHIFT) != 0,
+		df_expect_bool_eq(t, true, steps[0].kind == DF_TUTORIAL_STEP_RIGHT_CLICK && (steps[0].mods & PF_MOD_SHIFT) != 0,
 		                  "a right-click with shift held", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true,
-		                  steps[1].kind == DF_TUTORIAL_STEP_DRAG &&
-		                      steps[1].anchor.kind == DF_TUTORIAL_ANCHOR_AT &&
+		                  steps[1].kind == DF_TUTORIAL_STEP_DRAG && steps[1].anchor.kind == DF_TUTORIAL_ANCHOR_AT &&
 		                      steps[1].anchor.y == 0.25 && steps[1].seconds == 1.5,
 		                  "a drag to a point of the window, with a glide of its own", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true,
@@ -5741,13 +5791,14 @@ static void should_read_a_script_s_pointer_and_keyboard_steps(dd_test* t)
 		                  "or to a tile", __FILE__, __LINE__);
 		df_expect_i32_eq(t, -3, steps[3].notches, "the wheel turned down three notches", __FILE__, __LINE__);
 		df_expect_i32_eq(t, 1, steps[4].notches, "or up one", __FILE__, __LINE__);
-		df_expect_text_eq(t, df_cs("two\nlines"), df_cs(steps[5].text),
-		                  "text, a new line read in it", __FILE__, __LINE__);
+		df_expect_text_eq(t, df_cs("two\nlines"), df_cs(steps[5].text), "text, a new line read in it", __FILE__,
+		                  __LINE__);
 		df_expect_u32_eq(t, PF_KEY_INSERT, steps[6].key, "a key by its name", __FILE__, __LINE__);
 	}
 	df_tutorial_script_free(&script);
 
-	df_tutorial_script broken = df_parse_tutorial_script(df_cs("wheel sideways\nwheel up 0\ndrag nowhere\ntext unquoted\n"));
+	df_tutorial_script broken = df_parse_tutorial_script(
+		df_cs("wheel sideways\nwheel up 0\ndrag nowhere\ntext unquoted\n"));
 	df_expect_size_eq(t, 4, broken.problems.count, "each line that cannot be read is named", __FILE__, __LINE__);
 	df_tutorial_script_free(&broken);
 }
@@ -5901,7 +5952,8 @@ static void mcp_job_end(dd_test* t, mcp_job_fixture* f)
 static bool mcp_job_call(mcp_job_fixture* f)
 {
 	const uint32_t before = f->lines;
-	ui_agent_line(f->agent, df_cs("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"test_job\"}}"));
+	ui_agent_line(f->agent,
+	              df_cs("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"test_job\"}}"));
 	return f->lines != before;
 }
 
@@ -5936,8 +5988,8 @@ static void should_answer_an_mcp_job_s_call_once_its_stage_answers(dd_test* t)
 		df_expect_bool_eq(t, false, mcp_job_tick(f), "nor before its stage runs", __FILE__, __LINE__);
 		(void)df_async_drain(64);
 		df_expect_u32_eq(t, 1, sys_atomic_load_u32(&f->stage_runs), "the stage runs once", __FILE__, __LINE__);
-		df_expect_u32_eq(t, 1, sys_atomic_load_u32(&f->extras_freed), "the extra is freed as the job retires",
-		                 __FILE__, __LINE__);
+		df_expect_u32_eq(t, 1, sys_atomic_load_u32(&f->extras_freed), "the extra is freed as the job retires", __FILE__,
+		                 __LINE__);
 		df_expect_bool_eq(t, true, mcp_job_tick(f), "then the call is answered", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, mcp_job_heard(f, "quick job done") && mcp_job_heard(f, "42"),
 		                  console != 0 ? "with -tool:'s answer, its words and its JSON"
@@ -6118,6 +6170,7 @@ static const dd_test_case cases[] = {
      should_keep_window_and_view_close_separate_in_the_chrome},
 	{"Should fit Photo Edit controls beside the filmstrip", should_fit_photo_edit_controls_beside_the_filmstrip},
 	{"Should unwind one layer at a time on Escape", should_unwind_one_layer_at_a_time_on_escape},
+	{"Should run a task on Enter", should_run_a_task_on_enter},
 	{"Should embed the app's assets", should_embed_the_app_assets},
 	{"Should draw the logo", should_draw_the_logo},
 	{"Should offer only native Movie project dialogs", should_offer_only_native_movie_project_dialogs},
@@ -6164,6 +6217,8 @@ static const dd_test_case cases[] = {
 	{"Should fetch the installer for the Windows it runs on", should_fetch_the_installer_for_the_windows_it_runs_on},
 	{"Should name the screens Options offers", should_name_the_screens_options_offers},
 	{"Should preserve newer window reuse preferences", should_preserve_newer_window_reuse_preferences},
+	{"Should keep hidden Details columns from an older profile",
+     should_keep_hidden_details_columns_from_an_older_profile},
 	{"Should pause media while the options view shows", should_pause_media_while_the_options_view_shows},
 	{"Should ask before leaving options with changes", should_ask_before_leaving_options_with_changes},
 	{"Should offer library types for collection folders", should_offer_library_types_for_collection_folders},
@@ -6171,12 +6226,7 @@ static const dd_test_case cases[] = {
      should_save_whether_a_collection_folder_takes_its_subfolders},
 	{"Should keep a short status bar's last command", should_keep_a_short_status_bar_s_last_command},
 	{"Should summarise the selection for the status bar", should_summarise_the_selection_for_the_status_bar},
-	{"Should run an address editing session", should_run_an_address_editing_session},
-	{"Should accept a completion without running it", should_accept_a_completion_without_running_it},
-	{"Should restore the draft when a previewing session ends",
-     should_restore_the_draft_when_a_previewing_session_ends},
-	{"Should commit the highlighted completion or the visible address",
-     should_commit_the_highlighted_completion_or_the_visible_address},
+	{"Should warn only about unambiguous grading replacements", should_warn_about_grading_replacements},
 	{"Should rank address completions", should_rank_address_completions},
 	{"Should offer recent searches for an empty address", should_offer_recent_searches_for_an_empty_address},
 	{"Should offer the occasion a word begins", should_offer_the_occasion_a_word_begins},
@@ -6206,6 +6256,8 @@ static const dd_test_case cases[] = {
      should_release_stale_destination_completion_callbacks_on_the_ui_thread},
 	{"Should hand the last ui-owned reference back to the UI thread",
      should_hand_the_last_ui_owned_reference_back_to_the_ui_thread},
+	{"Should list artists, albums, genres and shows when asked",
+     should_list_artists_albums_genres_and_shows_when_asked},
 	{"Should keep sidebar rebuild packets current", should_keep_sidebar_rebuild_packets_current},
 	{"Should count sidebar rows from the search index", should_count_sidebar_rows_from_the_search_index},
 	{"Should follow sidebar search in the address bar", should_follow_sidebar_search_in_the_address_bar},
@@ -6231,4 +6283,3 @@ static const dd_test_case cases[] = {
 };
 
 const dd_test_suite df_test_app_3_suite = {"app_3", cases, sizeof cases / sizeof cases[0]};
-

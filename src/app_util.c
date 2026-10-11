@@ -17,6 +17,7 @@
 #include "model.h"
 #include "model_dates.h"
 #include "model_index.h"
+#include "model_index_duplicates.h"
 #include "model_property.h"
 #include "platform_media_shell.h"
 #include "util_zip.h"
@@ -456,10 +457,10 @@ dd_status df_snapshot_rename_sources(const df_item_set* items, df_array* out_sou
 			src->metadata = df_item_metadata_empty();
 		}
 
-		if (!src->is_folder && md != NULL && md->sidecars.len > 0)
+		if (!src->is_folder && md != NULL && df_interned_text(md->sidecars).len > 0)
 		{
 			const dd_string folder = sys_path_folder(full_path);
-			const size_t sc_count = txt_str_split_count(md->sidecars, true, NULL);
+			const size_t sc_count = txt_str_split_count(df_interned_text(md->sidecars), true, NULL);
 			if (sc_count > 0)
 			{
 				dd_arena scratch;
@@ -467,8 +468,8 @@ dd_status df_snapshot_rename_sources(const df_item_set* items, df_array* out_sou
 				dd_string* parts = (dd_string*)dd_arena_alloc(&scratch, sc_count * sizeof(dd_string),
 				                                              _Alignof(dd_string));
 				size_t actual = 0;
-				if (parts != NULL &&
-				    txt_str_split(md->sidecars, true, NULL, (dd_slice_string){parts, sc_count}, &actual) == DD_OK)
+				if (parts != NULL && txt_str_split(df_interned_text(md->sidecars), true, NULL,
+				                                   (dd_slice_string){parts, sc_count}, &actual) == DD_OK)
 				{
 					for (size_t s = 0; s < actual; s++)
 					{
@@ -1122,6 +1123,7 @@ df_import_options df_make_import_options(dd_slice_u8 dest_structure_buf)
 	result.collision = s->import.collision;
 	result.set_created_date = s->import.set_created_date;
 	result.rename_different_attributes = s->import.rename_different_attributes;
+	result.skip_non_media = s->import.skip_non_media;
 	return result;
 }
 
@@ -1171,10 +1173,11 @@ dd_status df_import_analysis(df_folder_scan_item_view src_items, const df_import
 			return DD_OK;
 		}
 		const df_folder_scan_item* item = &src_items.p[idx];
-		if (item->item.has_metadata && item->item.metadata.sidecars.len > 0)
+		if (item->item.has_metadata && df_interned_text(item->item.metadata.sidecars).len > 0)
 		{
-			const dd_string primary = path_combine(item->folder, item->item.name, dd_slice_of(buf1, sizeof buf1));
-			const size_t sc_count = txt_str_split_count(item->item.metadata.sidecars, true, NULL);
+			const dd_string primary = path_combine(item->folder, df_interned_text(item->item.name),
+			                                       dd_slice_of(buf1, sizeof buf1));
+			const size_t sc_count = txt_str_split_count(df_interned_text(item->item.metadata.sidecars), true, NULL);
 			if (sc_count > 0)
 			{
 				dd_arena scratch;
@@ -1182,7 +1185,7 @@ dd_status df_import_analysis(df_folder_scan_item_view src_items, const df_import
 				dd_string* parts = (dd_string*)dd_arena_alloc(&scratch, sc_count * sizeof(dd_string),
 				                                              _Alignof(dd_string));
 				size_t actual = 0;
-				if (parts != NULL && txt_str_split(item->item.metadata.sidecars, true, NULL,
+				if (parts != NULL && txt_str_split(df_interned_text(item->item.metadata.sidecars), true, NULL,
 				                                   (dd_slice_string){parts, sc_count}, &actual) == DD_OK)
 				{
 					for (size_t s = 0; s < actual; s++)
@@ -1211,11 +1214,12 @@ dd_status df_import_analysis(df_folder_scan_item_view src_items, const df_import
 
 		const dd_string import_folder_out = df_replace_tokens(options->dest_structure,
 		                                                      item->item.has_metadata ? &item->item.metadata : NULL,
-		                                                      item->item.name, df_index_file_created(&item->item),
+		                                                      df_interned_text(item->item.name),
+		                                                      df_index_file_created(&item->item),
 		                                                      dd_slice_of(tok_buf, sizeof tok_buf));
 
 		const dd_string path_in = df_intern(
-			path_combine(item->folder, item->item.name, dd_slice_of(buf1, sizeof buf1)));
+			path_combine(item->folder, df_interned_text(item->item.name), dd_slice_of(buf1, sizeof buf1)));
 		if (unique_paths_contains(&attached_sidecars, path_in))
 		{
 			continue;
@@ -1223,15 +1227,17 @@ dd_status df_import_analysis(df_folder_scan_item_view src_items, const df_import
 
 		const dd_string dest_dir = path_combine(options->dest_folder, import_folder_out,
 		                                        dd_slice_of(buf2, sizeof buf2));
-		dd_string path_out = df_intern(path_combine(dest_dir, item->item.name, dd_slice_of(buf1, sizeof buf1)));
+		dd_string path_out = df_intern(
+			path_combine(dest_dir, df_interned_text(item->item.name), dd_slice_of(buf1, sizeof buf1)));
 
-		const df_item_import import_rec = {item->item.name, item->item.file_modified, item->item.size, now};
+		const df_item_import import_rec = {df_interned_text(item->item.name), item->item.file_modified, item->item.size,
+		                                   now};
 
 		df_array sidecar_paths_in;
 		df_array_init(&sidecar_paths_in, sizeof(dd_string));
-		if (item->item.has_metadata && item->item.metadata.sidecars.len > 0)
+		if (item->item.has_metadata && df_interned_text(item->item.metadata.sidecars).len > 0)
 		{
-			const size_t sc_count = txt_str_split_count(item->item.metadata.sidecars, true, NULL);
+			const size_t sc_count = txt_str_split_count(df_interned_text(item->item.metadata.sidecars), true, NULL);
 			if (sc_count > 0)
 			{
 				dd_arena scratch;
@@ -1239,7 +1245,7 @@ dd_status df_import_analysis(df_folder_scan_item_view src_items, const df_import
 				dd_string* parts = (dd_string*)dd_arena_alloc(&scratch, sc_count * sizeof(dd_string),
 				                                              _Alignof(dd_string));
 				size_t actual = 0;
-				if (parts != NULL && txt_str_split(item->item.metadata.sidecars, true, NULL,
+				if (parts != NULL && txt_str_split(df_interned_text(item->item.metadata.sidecars), true, NULL,
 				                                   (dd_slice_string){parts, sc_count}, &actual) == DD_OK)
 				{
 					for (size_t s = 0; s < actual; s++)
@@ -1355,11 +1361,19 @@ dd_status df_import_analysis(df_folder_scan_item_view src_items, const df_import
 			}
 		}
 
-		const df_import_action action = (previous_imported != NULL &&
-		                                 df_item_import_set_contains(previous_imported, &import_rec))
-		                                    ? DF_IMPORT_ACTION_ALREADY_IMPORTED
-		                                    : (blocked_by_collision ? DF_IMPORT_ACTION_ALREADY_EXISTS
-		                                                            : DF_IMPORT_ACTION_IMPORT);
+		df_import_action action = DF_IMPORT_ACTION_IMPORT;
+		if (options->skip_non_media && !df_file_type_is_media(item->item.ft))
+		{
+			action = DF_IMPORT_ACTION_NOT_MEDIA;
+		}
+		else if (previous_imported != NULL && df_item_import_set_contains(previous_imported, &import_rec))
+		{
+			action = DF_IMPORT_ACTION_ALREADY_IMPORTED;
+		}
+		else if (blocked_by_collision)
+		{
+			action = DF_IMPORT_ACTION_ALREADY_EXISTS;
+		}
 		const bool importing = (action == DF_IMPORT_ACTION_IMPORT);
 
 		df_import_analysis_group* grp = find_or_add_import_group(out, sys_path_folder(path_out));
@@ -1439,6 +1453,61 @@ dd_status df_import_analysis(df_folder_scan_item_view src_items, const df_import
 	df_hash_free(&attached_sidecars);
 	df_hash_free(&planned_destinations);
 	return DD_OK;
+}
+
+dd_status df_import_mark_in_collection(struct df_index_state* index, df_import_analysis_result* analysis,
+                                       const df_cancel* cancel, uint32_t cancel_gen)
+{
+	df_array requests;
+	df_array_init(&requests, sizeof(df_identical_request));
+	dd_status st = DD_OK;
+	for (size_t g = 0; g < analysis->groups.count && st == DD_OK; g++)
+	{
+		const df_import_analysis_group* grp = (const df_import_analysis_group*)df_array_at(&analysis->groups, g);
+		for (size_t i = 0; i < grp->items.count; i++)
+		{
+			const df_import_analysis_item* item = (const df_import_analysis_item*)df_array_at(&grp->items, i);
+			if (item->action != DF_IMPORT_ACTION_IMPORT || !item->source_exists)
+			{
+				continue;
+			}
+			df_identical_request* req = (df_identical_request*)df_array_push(&requests);
+			if (req == NULL)
+			{
+				st = DD_NO_MEMORY;
+				break;
+			}
+			memset(req, 0, sizeof *req);
+			req->path = item->source;
+			req->size = item->source_fi.size;
+		}
+	}
+
+	if (st == DD_OK)
+	{
+		st = df_index_state_find_identical(index, (df_identical_request*)requests.p, requests.count, cancel,
+		                                   cancel_gen);
+	}
+
+	if (st == DD_OK)
+	{
+		size_t next = 0;
+		for (size_t g = 0; g < analysis->groups.count; g++)
+		{
+			const df_import_analysis_group* grp = (const df_import_analysis_group*)df_array_at(&analysis->groups, g);
+			for (size_t i = 0; i < grp->items.count; i++)
+			{
+				df_import_analysis_item* item = (df_import_analysis_item*)df_array_at(&grp->items, i);
+				if (item->action == DF_IMPORT_ACTION_IMPORT && item->source_exists)
+				{
+					const df_identical_request* req = (const df_identical_request*)df_array_at(&requests, next++);
+					item->in_collection = req->copy.len > 0;
+				}
+			}
+		}
+	}
+	df_array_free(&requests);
+	return st;
 }
 
 typedef struct df_import_group_state
@@ -2103,6 +2172,23 @@ size_t df_count_imports(const df_import_analysis_result* items)
 	return result;
 }
 
+size_t df_count_imports_in_collection(const df_import_analysis_result* items)
+{
+	size_t result = 0;
+	for (size_t g = 0; g < items->groups.count; g++)
+	{
+		const df_import_analysis_group* grp = (const df_import_analysis_group*)df_array_at(&items->groups, g);
+		for (size_t i = 0; i < grp->items.count; i++)
+		{
+			if (((const df_import_analysis_item*)df_array_at(&grp->items, i))->in_collection)
+			{
+				result += 1;
+			}
+		}
+	}
+	return result;
+}
+
 size_t df_count_import_collisions(const df_import_analysis_result* items)
 {
 	size_t result = 0;
@@ -2112,7 +2198,8 @@ size_t df_count_import_collisions(const df_import_analysis_result* items)
 		for (size_t i = 0; i < grp->items.count; i++)
 		{
 			const df_import_analysis_item* item = (const df_import_analysis_item*)df_array_at(&grp->items, i);
-			if (item->already_exists && item->action != DF_IMPORT_ACTION_ALREADY_IMPORTED)
+			if (item->already_exists &&
+			    (item->action == DF_IMPORT_ACTION_IMPORT || item->action == DF_IMPORT_ACTION_ALREADY_EXISTS))
 			{
 				result += 1;
 			}

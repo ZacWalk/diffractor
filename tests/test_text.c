@@ -95,6 +95,25 @@ static void should_load_po(dd_test* t)
 	df_po_load_result_free(&po);
 }
 
+static void should_keep_interned_translations_across_languages(dd_test* t)
+{
+	const df_po_entry entries[] = {{.id = df_tt(DF_T_COMMAND_COPY), .str = df_cs("Übertragen")}};
+	const df_po_entry_view view = {entries, 1};
+	const df_interned english = df_interned_of(df_tt(DF_T_COMMAND_COPY));
+	if (DD_EXPECT_OK(t, df_text_load_lang(df_cs("de.po"), view, NULL)))
+	{
+		const df_interned german = df_interned_of(df_tt(DF_T_COMMAND_COPY));
+		df_expect_bool_eq(t, false, df_interned_eq(english, german), "a translation is its own text", __FILE__,
+		                  __LINE__);
+		(void)df_text_set_language(df_cs("en"), NULL);
+		df_expect_text_eq(t, df_cs("Übertragen"), df_interned_text(german), "held after the language changed", __FILE__,
+		                  __LINE__);
+		df_expect_bool_eq(t, true, df_interned_eq(english, df_interned_of(df_tt(DF_T_COMMAND_COPY))),
+		                  "English is English again", __FILE__, __LINE__);
+	}
+	(void)df_text_set_language(df_cs("en"), NULL);
+}
+
 static void should_word_platform_messages_for_the_application(dd_test* t)
 {
 	(void)df_text_set_language(df_cs("en"), NULL);
@@ -118,10 +137,9 @@ static void should_word_platform_messages_for_the_application(dd_test* t)
 		df_expect_text_eq(t, df_cs("Strg+Entf"),
 		                  ui_key_text(UI_MOD_CTRL | UI_KEY_DELETE, dd_slice_of(kbuf, sizeof kbuf)),
 		                  "translated key text", __FILE__, __LINE__);
-		df_expect_text_eq(t, df_cs("Rückgängig"), ui_messages_text()->menu_undo, "translated Undo", __FILE__,
+		df_expect_text_eq(t, df_cs("Rückgängig"), ui_messages_text()->menu_undo, "translated Undo", __FILE__, __LINE__);
+		df_expect_text_eq(t, df_cs("Copy"), ui_messages_text()->menu_copy, "untranslated field keeps English", __FILE__,
 		                  __LINE__);
-		df_expect_text_eq(t, df_cs("Copy"), ui_messages_text()->menu_copy, "untranslated field keeps English",
-		                  __FILE__, __LINE__);
 	}
 	(void)df_text_set_language(df_cs("en"), NULL);
 	df_expect_text_eq(t, df_cs("ctrl"), ui_messages_text()->keyboard_control, "restored English", __FILE__, __LINE__);
@@ -132,15 +150,15 @@ static void should_select_slavic_plural_forms(dd_test* t)
 	uint8_t path_buf[DF_PATH_CAP];
 	const dd_string path = df_test_temps_next_path(df_cs(".po"), dd_slice_of(path_buf, sizeof path_buf));
 	static const char po_text[] = "msgid \"one apple\"\n"
-	                              "msgid_plural \"{count} apples\"\n"
-	                              "msgstr[0] \"jedno jablko\"\n"
-	                              "msgstr[1] \"{count} jablka\"\n"
-	                              "msgstr[2] \"{count} jablek\"\n"
-	                              "msgid \"{count} item\"\n"
-	                              "msgid_plural \"{count} items\"\n"
-	                              "msgstr[0] \"{count} polozka\"\n"
-	                              "msgstr[1] \"{count} polozky\"\n"
-	                              "msgstr[2] \"{count} polozek\"\n";
+								  "msgid_plural \"{count} apples\"\n"
+								  "msgstr[0] \"jedno jablko\"\n"
+								  "msgstr[1] \"{count} jablka\"\n"
+								  "msgstr[2] \"{count} jablek\"\n"
+								  "msgid \"{count} item\"\n"
+								  "msgid_plural \"{count} items\"\n"
+								  "msgstr[0] \"{count} polozka\"\n"
+								  "msgstr[1] \"{count} polozky\"\n"
+								  "msgstr[2] \"{count} polozek\"\n";
 	if (!DD_EXPECT(t, df_test_write_file(path, dd_view_u8_make((const uint8_t*)po_text, sizeof po_text - 1))))
 	{
 		return;
@@ -234,8 +252,8 @@ static void should_clear_duplicate_text_instances(dd_test* t)
 
 	df_expect_text_ieq(t, df_cs("Print"), df_tt(DF_T_COMMAND_PRINT), "first Print instance returns to English",
 	                   __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Print"), df_tt(DF_T_PRINT_TITLE), "second Print instance returns to English",
-	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Print"), df_tt(DF_T_PRINT_TITLE), "second Print instance returns to English", __FILE__,
+	                   __LINE__);
 	df_expect_text_ieq(t, df_cs("{count} item"), df_plural_form(DF_P_TITLE_ITEM_COUNT_FMT, 1),
 	                   "plural singular form returns to English", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("{count} items"), df_plural_form(DF_P_TITLE_ITEM_COUNT_FMT, 2),
@@ -282,18 +300,14 @@ static void check_po_plural_case(dd_test* t, const char* indexed_line, bool expe
 
 static void should_reject_unsupported_plural_indices(dd_test* t)
 {
-	check_po_plural_case(t, "msgstr[2] \"{count} apples many\"", true, 1,
-	                     "highest supported plural index is accepted");
-	check_po_plural_case(t, "msgstr[3] \"{count} apples fourth\"", true, 2,
-	                     "shipped fourth plural index is accepted");
+	check_po_plural_case(t, "msgstr[2] \"{count} apples many\"", true, 1, "highest supported plural index is accepted");
+	check_po_plural_case(t, "msgstr[3] \"{count} apples fourth\"", true, 2, "shipped fourth plural index is accepted");
 	check_po_plural_case(t, "msgstr[4] \"{count} apples unsupported\"", false, 0,
 	                     "one beyond supported plural index is rejected");
 	check_po_plural_case(t, "msgstr[2147483647] \"{count} apples huge\"", false, 0,
 	                     "large plural index is rejected before allocation");
-	check_po_plural_case(t, "msgstr[-1] \"{count} apples negative\"", false, 0,
-	                     "negative plural index is rejected");
-	check_po_plural_case(t, "msgstr[2x] \"{count} apples malformed\"", false, 0,
-	                     "malformed plural index is rejected");
+	check_po_plural_case(t, "msgstr[-1] \"{count} apples negative\"", false, 0, "negative plural index is rejected");
+	check_po_plural_case(t, "msgstr[2x] \"{count} apples malformed\"", false, 0, "malformed plural index is rejected");
 }
 
 static void should_check_spelling(dd_test* t)
@@ -304,8 +318,8 @@ static void should_check_spelling(dd_test* t)
 
 	if (!df_spell_is_ready())
 	{
-		df_expect_bool_eq(t, true, df_spell_check(df_cs("qwertyuiopasdfgh")),
-		                  "no dictionary means no misspelling", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, df_spell_check(df_cs("qwertyuiopasdfgh")), "no dictionary means no misspelling",
+		                  __FILE__, __LINE__);
 		df_spell_reset();
 		return;
 	}
@@ -333,6 +347,7 @@ static const dd_test_case text_cases[] = {
 	{"Should format plural text", should_format_plural_text},
 	{"Should load po", should_load_po},
 	{"Should word platform messages for the application", should_word_platform_messages_for_the_application},
+	{"Should keep interned translations across languages", should_keep_interned_translations_across_languages},
 	{"Should select Slavic plural forms", should_select_slavic_plural_forms},
 	{"Should clear duplicate text instances", should_clear_duplicate_text_instances},
 	{"Should reject unsupported plural indices", should_reject_unsupported_plural_indices},

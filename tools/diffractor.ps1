@@ -520,9 +520,8 @@ function Add-ToSymbolStore {
 }
 
 function Clear-IncrementalLink {
-    # Release builds must ship a full link, so drop the incremental LTCG state (.iobj/.ipdb)
-    # and the previous binaries that let the linker patch instead of relink. /LTCG:incremental
-    # writes that state beside the output, which is exe/.
+    # Release builds must ship a full link, so drop the previous binaries, which let the linker patch
+    # instead of relink, and any .iobj/.ipdb an older build's /LTCG:incremental left beside them.
     param(
         [string[]]$Targets
     )
@@ -621,15 +620,16 @@ function Build-Desktop {
     $exe32 = Get-DiffractorExe -Configuration "Release" -Arch "x86"
     $exe64 = Get-DiffractorExe -Configuration "Release" -Arch "x64"
 
-    # Gate on the exact binary being shipped, before it is signed and packaged
+    # Gate on the build being shipped, before it is signed and packaged
     Invoke-Tests -Exe $exe64
 
     # The installers and the zips ship the 32-bit binary too, and a compiler can break that one alone: MSVC 19.51's x86
     # whole-program optimisation left FFmpeg's buffer references uninitialised while every x64 test passed.
     Write-Host ""
-    Write-Host "Running unit tests ($([System.IO.Path]::GetFileName($exe32)))..." -ForegroundColor Yellow
+    $unitTests32 = Get-TestProgram $exe32
+    Write-Host "Running unit tests ($([System.IO.Path]::GetFileName($unitTests32)))..." -ForegroundColor Yellow
     Write-Host ""
-    & $exe32 /test | Out-Host
+    & $unitTests32 /test | Out-Host
     if ($LASTEXITCODE -ne 0) {
         Write-Host "32-bit unit tests FAILED (exit code $LASTEXITCODE)." -ForegroundColor Red
         exit 1
@@ -829,7 +829,7 @@ function Build-Store {
     # Build the Store variant: Release plus the WINSTORE define
     Invoke-CMakeBuild -Configuration "Release" -Arch "x64" -WinStore
     
-    # Gate on the exact binary being shipped, before it is signed and packaged
+    # Gate on the build being shipped, before it is signed and packaged
     $storeExe = Get-DiffractorExe -Arch "x64" -WinStore
     Invoke-Tests -Exe $storeExe
 
@@ -1060,6 +1060,11 @@ function Build-App {
     return $exe
 }
 
+# The tests are a program of their own, built beside the application: diffractor64-tests.exe for diffractor64.exe.
+function Get-TestProgram([string]$Exe) {
+    $Exe -replace '(?<stem>diffractor(?:32|64|-arm64)?)(?<suffix>[^\\/]*\.exe)$', '${stem}-tests${suffix}'
+}
+
 function Invoke-Tests {
     param(
         [string]$TempPath,
@@ -1100,9 +1105,10 @@ function Invoke-Tests {
 
     # Run unit tests
     Write-Host ""
-    Write-Host "Running unit tests ($([System.IO.Path]::GetFileName($testExe)))..." -ForegroundColor Yellow
+    $unitTests = Get-TestProgram $testExe
+    Write-Host "Running unit tests ($([System.IO.Path]::GetFileName($unitTests)))..." -ForegroundColor Yellow
     Write-Host ""
-    & $testExe @testArgs | Out-Host
+    & $unitTests @testArgs | Out-Host
     $testResult = $LASTEXITCODE
 
     # Validate translation (.po) files

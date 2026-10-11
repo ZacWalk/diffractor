@@ -38,7 +38,7 @@ enum
 {
 	DF_FACE_STORE_BLOCK_BITS = 10,
 	DF_FACE_STORE_BLOCK_SIZE = 1u << 10,
-	DF_FACE_STORE_MAX_BLOCKS = 1u << 16
+	DF_FACE_STORE_MAX_BLOCKS = 1u << 14
 };
 
 /* ---- Picture run and face entry ------------------------------------------------------------------------------ */
@@ -46,16 +46,16 @@ enum
 /* One picture's faces in the store, which are consecutive: docs/faces.md#52-the-face-store. */
 typedef struct df_picture_run
 {
-	dd_string path; /* interned */
-	int64_t stamp;  /* UTC 100ns intervals since 1601 */
+	int64_t stamp; /* UTC 100ns intervals since 1601 */
 	ld_size extent;
+	df_interned path;
 	uint32_t first;
 	uint32_t model;
+	uint32_t retired; /* accessed atomically: 0 = current, 1 = retired */
 	uint16_t count;
-	df_faces_record_status status;
+	uint8_t status; /* df_faces_record_status */
 	uint8_t detection_revision;
 	bool video;
-	uint32_t retired; /* accessed atomically: 0 = current, 1 = retired */
 } df_picture_run;
 
 /* Whether run has not been replaced or retired. Any thread. */
@@ -347,9 +347,9 @@ bool df_face_search_reads_videos(const df_face_search* fs);
 bool df_face_search_is_paused(const df_face_search* fs);
 uint64_t df_face_search_session(const df_face_search* fs);
 
-/* Releases the calling face worker thread's detector, embedder, scratch arena and decoder buffers. */
-void df_face_search_trim_worker_memory(void);
-void df_face_search_trim_all_workers(void);
+/* Releases the detector, embedder, scratch arena and decoder buffers of every face worker thread not running a task,
+   and with the last of them the networks. Any thread. */
+void df_face_search_trim_idle_workers(void);
 
 const df_face_store* df_face_search_store(df_face_search* fs);
 const df_overview* df_face_search_current_overview(df_face_search* fs);

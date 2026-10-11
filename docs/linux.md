@@ -132,9 +132,9 @@ python3 tools/dd.py info     # the build directory, the binary and the tools fou
 
 tools/dd.py builds into `tmp/linux-build/`, or - for a checkout on a Windows drive under WSL, where a tree is slow and
 FetchContent cannot rename the folders it extracts - into `~/.cache/diffractor/<checkout path>/linux-build`
-(`$XDG_CACHE_HOME` where set). CI's [linux.yml](../.github/workflows/linux.yml) builds and tests Debug and Release with
-it on Ubuntu 24.04, x64 and Arm, and compares the two FFmpeg configurations with
-[compare_ffmpeg_config.py](../tools/compare_ffmpeg_config.py).
+(`$XDG_CACHE_HOME` where set). CI's [linux.yml](../.github/workflows/linux.yml) builds and tests Release with it on
+Ubuntu 24.04 x64, and compares the two FFmpeg configurations with
+[compare_ffmpeg_config.py](../tools/compare_ffmpeg_config.py). Debug, `./dd asan` and ARM64 are checked by hand.
 
 From Windows, `.\dd.ps1 linux` builds Release in WSL and starts it on WSLg's display; `--config Debug` builds the other,
 and the remaining arguments pass to Diffractor. It stops first if a package the build needs is missing -
@@ -257,5 +257,5 @@ second launch hands its files through, are in `$XDG_RUNTIME_DIR`.
   Flatpak manifest.
 - [tools/dd.py](../tools/dd.py), run by [dd](../dd), and from Windows by [diffractor.ps1](../tools/diffractor.ps1): the
   Linux build, `setup`, `linux`, `test`, `deb` and the build directory.
-- [linux.yml](../.github/workflows/linux.yml): the builds and suites CI runs; `platform-containment` and
+- [linux.yml](../.github/workflows/linux.yml): the build and suite CI runs; `platform-containment` and
   `one-build-description` in [lint_repo.ps1](../tools/lint_repo.ps1): the boundary's lint.

@@ -17,7 +17,8 @@ over the records it writes, from their default names, so a place is named alike 
 `df_qualified_name`, writes a place's name at its level, with the country's short common name.
 
 `df_location_cache` loads it once, on the location worker, indexing coordinates in a KD-tree and names for lookup and
-autocomplete; it resolves records, finds nearby or significant places in an area, and localizes names. The KD-tree
+autocomplete; it resolves records, finds nearby or significant places in an area, and localizes names. Every table names
+a place by its 32-bit number: the KD-tree, the ids, and the n-grams, each a run in one array of places. The KD-tree
 only accelerates candidates: nearest-place and attribution decisions use geodesic distance with wrapped bounds, so
 seams and poles stay correct.
 
@@ -121,7 +122,8 @@ Places gather into clusters, one per cell about 64 pixels across at the scale th
 splits clusters and zooming out merges them. Cells are square on the sphere, in bands of latitude, so each covers about
 the same ground anywhere, and grow with the display's scale as markers do; where a cell edge falls between places a
 marker apart, the larger cluster takes in its neighbour. A marker grows with its count. Markers are orange; those
-highlighted by the timeline are gold. Clicking a cluster opens its area, as below; a drag never does.
+highlighted by the timeline are gold. Hovering shows the item count, capture year or year range where known,
+and the search radius. Clicking a cluster opens its area, as below; a drag never does.
 
 ### Areas Become Places With A Radius
 

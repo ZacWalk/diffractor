@@ -24,6 +24,7 @@
 #include "libdesktop/sys/tasks.h"
 #include "libdesktop/sys/thread.h"
 #include "libdesktop/sys/time.h"
+#include "libdesktop/sys/transfer.h"
 
 #include <string.h>
 
@@ -91,6 +92,7 @@ typedef struct df_workers_state
 	uint32_t mode;          /* df_async_mode, atomic */
 	uint32_t stopping_pool; /* atomic */
 	uint32_t stopping;      /* atomic */
+	sys_cancel web_cancel;  /* requested while the pool stops, so no request holds up the close */
 	/* A post that has seen the pool open finishes before the pool is destroyed, and none enters it after it closes.
 	   Replacing queues carry no discard callbacks; destruction invokes these outside this gate. */
 	sys_mutex pool_gate;
@@ -146,7 +148,8 @@ static const dd_string queue_names[DF_QUEUE_COUNT] = {
 	DD_STR("locations"),            /* DF_QUEUE_LOCATION */
 	DD_STR("database"),             /* DF_QUEUE_DATABASE */
 	DD_STR("map_tile_db"),          /* DF_QUEUE_TILE_DB */
-	DD_STR("media_preview")         /* DF_QUEUE_MEDIA_PREVIEW */
+	DD_STR("media_preview"),        /* DF_QUEUE_MEDIA_PREVIEW */
+	DD_STR("crash_reports")         /* DF_QUEUE_CRASH_REPORTS */
 };
 
 static bool is_valid_queue(df_queue queue)
@@ -344,13 +347,17 @@ static void trampoline_29(void* ctx, dd_view_u8 p)
 {
 	run_queue_task(DF_QUEUE_MEDIA_PREVIEW, ctx, p);
 }
+static void trampoline_30(void* ctx, dd_view_u8 p)
+{
+	run_queue_task(DF_QUEUE_CRASH_REPORTS, ctx, p);
+}
 
 static const sys_task_fn queue_trampolines[DF_QUEUE_COUNT] =
-	{trampoline_0,  trampoline_1,  trampoline_2,  trampoline_3,  trampoline_4,  trampoline_5,
-     trampoline_6,  trampoline_7,  trampoline_8,  trampoline_9,  trampoline_10, trampoline_11,
-     trampoline_12, trampoline_13, trampoline_14, trampoline_15, trampoline_16, trampoline_17,
-     trampoline_18, trampoline_19, trampoline_20, trampoline_21, trampoline_22, trampoline_23,
-     trampoline_24, trampoline_25, trampoline_26, trampoline_27, trampoline_28, trampoline_29};
+	{trampoline_0,  trampoline_1,  trampoline_2,  trampoline_3,  trampoline_4,  trampoline_5,  trampoline_6,
+     trampoline_7,  trampoline_8,  trampoline_9,  trampoline_10, trampoline_11, trampoline_12, trampoline_13,
+     trampoline_14, trampoline_15, trampoline_16, trampoline_17, trampoline_18, trampoline_19, trampoline_20,
+     trampoline_21, trampoline_22, trampoline_23, trampoline_24, trampoline_25, trampoline_26, trampoline_27,
+     trampoline_28, trampoline_29, trampoline_30};
 
 /* ---- Owned posts --------------------------------------------------------------------------------------------- */
 
@@ -1460,6 +1467,7 @@ dd_status df_async_start(dd_error* error)
 		{DF_QUEUE_FACES_OVERVIEW, SYS_PRIORITY_BACKGROUND, 1},
 		{DF_QUEUE_LOCATION, SYS_PRIORITY_BACKGROUND, 1},
 		{DF_QUEUE_MEDIA_PREVIEW, SYS_PRIORITY_INTERACTIVE, 1},
+		{DF_QUEUE_CRASH_REPORTS, SYS_PRIORITY_BACKGROUND, 1},
 	};
 
 	for (size_t i = 0; i < sizeof(strand_specs) / sizeof(strand_specs[0]); i++)
@@ -1524,18 +1532,24 @@ dd_status df_async_serve_database(df_queue queue, const df_async_database_hooks*
 	return st;
 }
 
+const sys_cancel* df_async_web_cancel(void)
+{
+	return &state.web_cancel;
+}
+
 void df_async_stop_pool(void)
 {
 	sys_mutex_lock_exclusive(&state.pool_gate);
 	sys_atomic_store_u32(&state.stopping_pool, 1);
 	sys_mutex_unlock_exclusive(&state.pool_gate);
+	sys_cancel_request(&state.web_cancel);
 
 	if (state.scheduler != NULL)
 	{
 		sys_tasks_destroy(state.scheduler, df_alloc());
 		state.scheduler = NULL;
 	}
-	df_face_search_trim_all_workers();
+	df_face_search_trim_idle_workers();
 
 	memset(&state.disk_scan_strand, 0, sizeof state.disk_scan_strand);
 	memset(&state.index_compute_strand, 0, sizeof state.index_compute_strand);
@@ -1562,6 +1576,7 @@ void df_async_stop(void)
 	state.started = false;
 	sys_atomic_store_u32(&state.stopping, 0);
 	sys_atomic_store_u32(&state.stopping_pool, 0);
+	sys_atomic_store_u32(&state.web_cancel.requested, 0);
 	sys_mutex_unlock_exclusive(&state.pool_gate);
 }
 

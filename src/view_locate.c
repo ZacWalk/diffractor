@@ -36,6 +36,7 @@
 #include "model_bulk_change.h"
 #include "model_index.h"
 #include "model_items.h"
+#include "ui_controls.h"
 #include "ui_dialog.h"
 #include "ui_map_common.h"
 #include "ui_view.h"
@@ -247,6 +248,7 @@ static const ui_def locate_view_def_v2[] =
       .label = DF_T_TYPE_TO_SEARCH},
      {.kind = UI_EDIT,
       .id = DF_LOCATE_ID_SEARCH_EDIT,
+      .label = DF_T_TYPE_TO_SEARCH,
       .state = offsetof(df_locate_view_block_v2, search_edit),
       .buffer = offsetof(df_locate_view_block_v2, search_text_buf),
       .capacity = sizeof(((df_locate_view_block_v2*)0)->search_text_buf),
@@ -369,6 +371,8 @@ typedef struct df_locate_state_impl
 	uint64_t geocode_request_id;
 	uint64_t search_generation;
 	df_array completions; /* df_location_match */
+	bool searching_places;
+	bool choose_when_found; /* Enter came before the places: the best of them is taken as they arrive */
 
 	char place_label[DF_LINE_CAP];
 	char bearing[DF_LINE_CAP];
@@ -470,6 +474,8 @@ static void locate_clear_resolved_place(void)
 static void locate_supersede_place_search(void)
 {
 	++locate_state.search_generation;
+	locate_state.searching_places = false;
+	locate_state.choose_when_found = false;
 }
 
 static void locate_on_map_panned(void* ctx, df_gps new_center)
@@ -746,16 +752,51 @@ static void locate_search_res_release(void* block)
 	dd_free(df_alloc(), res, sizeof *res);
 }
 
+/* Moves the map to a place the search found. */
+static void locate_choose_place(size_t index)
+{
+	if (index < locate_state.completions.count)
+	{
+		const df_location_match found = *(const df_location_match*)df_array_at(&locate_state.completions, index);
+		df_array_clear(&locate_state.completions);
+		df_locate_view_update_location(&found.location);
+	}
+}
+
+/* Enter in the place search takes the best place found, or the first to arrive; false where there is nothing to look
+   for, when it runs the task as Enter in any field does. */
+static bool locate_enter_place(const ui_view* view, const ui_event* e)
+{
+	const ui_edit_state* const edit = &locate_state.block.search_edit;
+	if (view != &locate_state.block.view || e->type != UI_EV_COMMIT || e->id != DF_LOCATE_ID_SEARCH_EDIT ||
+	    e->item != 0 || e->via != UI_VIA_KEY || (edit->control.live & UI_FOCUSED) == 0)
+	{
+		return false;
+	}
+	if (locate_state.completions.count > 0)
+	{
+		locate_choose_place(0);
+		return true;
+	}
+	locate_state.choose_when_found = locate_state.searching_places;
+	return locate_state.searching_places;
+}
+
 static void locate_search_ui_task(void* block)
 {
 	df_locate_search_res* res = (df_locate_search_res*)block;
 
 	if (locate_state.initialized && res->generation == locate_state.search_generation)
 	{
+		locate_state.searching_places = false;
 		(void)df_array_copy(&locate_state.completions, &res->matches);
-		if (ui_view_shown(&locate_state.block.view))
+		if (locate_state.choose_when_found)
 		{
-			ui_update(&locate_state.block.view, DF_LOCATE_ID_SEARCH_EDIT);
+			locate_choose_place(0);
+		}
+		else
+		{
+			(void)df_edit_list_completions(&locate_state.block.view, DF_LOCATE_ID_SEARCH_EDIT);
 		}
 	}
 
@@ -794,9 +835,12 @@ static void locate_search_worker_task(void* block)
 static void locate_start_place_search(dd_string query)
 {
 	const uint64_t generation = ++locate_state.search_generation;
+	/* The places found for the text before are not offered for this one: Enter takes the first listed. */
+	df_array_clear(&locate_state.completions);
+	locate_state.searching_places = false;
+	locate_state.choose_when_found = false;
 	if (query.len == 0)
 	{
-		df_array_clear(&locate_state.completions);
 		return;
 	}
 
@@ -811,7 +855,8 @@ static void locate_start_place_search(dd_string query)
 	req->default_location = df_setting()->default_location;
 
 	/* Refused, the request is released: the completions are not updated. */
-	(void)df_async_post_owned(DF_QUEUE_LOCATION, locate_search_worker_task, req, locate_search_req_release);
+	locate_state.searching_places = df_async_post_owned(DF_QUEUE_LOCATION, locate_search_worker_task, req,
+	                                                    locate_search_req_release) == DD_OK;
 }
 
 /* ---- Marker building ----------------------------------------------------------------------------------------- */
@@ -2232,6 +2277,7 @@ static void locate_refresh(df_view_state* s)
 	{
 		size_t targets = 0;
 		size_t gps_count = 0;
+		dd_string first_target = df_string_empty();
 		dd_string first_gps = df_string_empty();
 		for (size_t i = 0; i < s->selected.items.count; ++i)
 		{
@@ -2239,6 +2285,10 @@ static void locate_refresh(df_view_state* s)
 			if (it == NULL)
 			{
 				continue;
+			}
+			if (targets == 0)
+			{
+				first_target = it->name;
 			}
 			++targets;
 			if (df_item_has_gps(it))
@@ -2250,9 +2300,9 @@ static void locate_refresh(df_view_state* s)
 				++gps_count;
 			}
 		}
-		(void)df_format_plural(DF_P_BE_UPDATED_FMT, (int64_t)targets, 0,
-		                       dd_slice_of((uint8_t*)locate_state.block.target_summary_buf,
-		                                   sizeof locate_state.block.target_summary_buf));
+		(void)df_format_plural_named(DF_P_BE_UPDATED_FMT, first_target, (int64_t)targets, 0, 0,
+		                             dd_slice_of((uint8_t*)locate_state.block.target_summary_buf,
+		                                         sizeof locate_state.block.target_summary_buf));
 		if (gps_count > 0)
 		{
 			(void)df_format_plural_named(DF_P_GPS_OVERWRITE_COUNT_FMT, first_gps, (int64_t)gps_count, 0, 0,
@@ -2419,10 +2469,18 @@ static void paint_nearby_photos(const ui_paint_event* p, size_t group_index)
 
 /* ---- View callback ------------------------------------------------------------------------------------------- */
 
+/* The map is sized from its canvas: a resize names only the view, and the panel can change the map's share without one. */
+static void locate_size_map(void)
+{
+	const ld_rectf b = locate_state.block.map_canvas.control.bounds;
+	df_map_view_resize(&locate_state.map,
+	                   (ld_size){(int32_t)lround((double)b.width), (int32_t)lround((double)b.height)});
+}
+
 static uint32_t locate_view_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply)
 {
 	(void)app;
-	if (df_frame_task_event(view, e, DF_VIEW_TYPE_LOCATE))
+	if (locate_enter_place(view, e) || df_frame_task_event(view, e, DF_VIEW_TYPE_LOCATE))
 	{
 		return UI_DONE;
 	}
@@ -2432,6 +2490,7 @@ static uint32_t locate_view_fn(void* app, ui_view* view, const ui_event* e, ui_r
 	case UI_EV_PAINT:
 		if (e->id == DF_LOCATE_ID_MAP)
 		{
+			locate_size_map();
 			df_map_view_paint(&locate_state.map, &e->in.paint);
 			return UI_DONE;
 		}
@@ -2455,13 +2514,7 @@ static uint32_t locate_view_fn(void* app, ui_view* view, const ui_event* e, ui_r
 		}
 		return UI_DEFAULT;
 
-	case UI_EV_RESIZED:
-		if (e->id == DF_LOCATE_ID_MAP)
-		{
-			const ld_size sz = {(int32_t)lround((double)e->in.size.width), (int32_t)lround((double)e->in.size.height)};
-			df_map_view_resize(&locate_state.map, sz);
-		}
-		return UI_DEFAULT;
+	case UI_EV_RESIZED: locate_size_map(); return UI_DEFAULT;
 
 	case UI_EV_PRESS:
 		if (e->id == DF_LOCATE_ID_NEARBY_LINK)
@@ -2528,20 +2581,24 @@ static uint32_t locate_view_fn(void* app, ui_view* view, const ui_event* e, ui_r
 			(void)df_text_copy(dd_slice_of((uint8_t*)locate_state.location.search_text,
 			                               sizeof locate_state.location.search_text),
 			                   e->in.text);
-			locate_start_place_search(e->in.text);
+			if (e->item == 0)
+			{
+				locate_start_place_search(e->in.text);
+			}
 			return UI_DONE;
 		}
 		return UI_DEFAULT;
 
-	case UI_EV_SELECT:
-		if (e->id == DF_LOCATE_ID_SEARCH_EDIT && e->item > 0 && e->item <= locate_state.completions.count)
+	case UI_EV_COMMIT:
+		if (e->id == DF_LOCATE_ID_SEARCH_EDIT)
 		{
-			const df_location_match* m = (const df_location_match*)df_array_at(&locate_state.completions,
-			                                                                   (size_t)(e->item - 1));
-			df_locate_view_update_location(&m->location);
+			if (e->item > 0)
+			{
+				locate_choose_place((size_t)(e->item - 1));
+			}
 			return UI_DONE;
 		}
-		return UI_DEFAULT;
+		return df_frame_common_event(view, e, reply);
 
 	case UI_Q_COMPLETIONS:
 		if (e->id == DF_LOCATE_ID_SEARCH_EDIT)
@@ -2574,7 +2631,7 @@ static uint32_t locate_view_fn(void* app, ui_view* view, const ui_event* e, ui_r
 				ch.text = df_cs(text_buf);
 				ch.detail = df_text_of((dd_view_u8){detail_buf, sizeof detail_buf});
 				ch.item = (uint64_t)(i + 1);
-				ch.flags = UI_CHOICE_WHOLE;
+				ch.flags = UI_CHOICE_WHOLE | (i == 0 ? UI_CHOICE_DEFAULT : 0u);
 				(void)ui_reply_choice(reply, &ch);
 			}
 			return UI_ANSWERED;
@@ -2636,7 +2693,7 @@ static uint32_t locate_view_fn(void* app, ui_view* view, const ui_event* e, ui_r
 		}
 		return UI_DEFAULT;
 
-	case UI_EV_COMMIT:
+	case UI_EV_SELECT:
 	case UI_EV_CANCEL:
 	case UI_EV_OPEN:
 	case UI_EV_EXPAND:
@@ -2719,4 +2776,13 @@ size_t df_locate_view_tick_all_for_tests(void)
 		count += g->items.count;
 	}
 	return count;
+}
+
+ld_size df_locate_view_map_size_for_tests(ld_size canvas)
+{
+	locate_ensure_init();
+	locate_state.block.map_canvas.control.bounds = (ld_rectf){0.0f, 0.0f, (float)canvas.width, (float)canvas.height};
+	const ui_event event = {.type = UI_EV_RESIZED};
+	(void)locate_view_fn(NULL, &locate_state.block.view, &event, NULL);
+	return locate_state.map.extent;
 }

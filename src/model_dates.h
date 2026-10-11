@@ -108,9 +108,9 @@ extern const df_date_source_info df_date_sources[DF_DATE_SOURCE_COUNT];
 typedef struct df_date_pack
 {
 	int64_t values[DF_DATE_PACK_MAX_GROUPS];
-	uint64_t sources[DF_DATE_PACK_MAX_GROUPS];
+	uint32_t sources[DF_DATE_PACK_MAX_GROUPS]; /* every df_date_source is below bit 32 */
 	int16_t offsets[DF_DATE_PACK_MAX_GROUPS];
-	uint64_t overflow;
+	uint32_t overflow;
 	uint8_t count;
 } df_date_pack;
 
@@ -170,7 +170,7 @@ static inline df_date_source df_date_pack_overflow(const df_date_pack* self)
 /* Only for restoring a stored pack. Writes self. */
 static inline void df_date_pack_restore_overflow(df_date_pack* self, df_date_source s)
 {
-	self->overflow |= s;
+	self->overflow |= (uint32_t)s;
 }
 
 /* All source bits recorded in groups and overflow. Reads self. */

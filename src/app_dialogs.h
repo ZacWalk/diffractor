@@ -23,6 +23,12 @@ extern "C"
 
 struct df_view_state;
 
+enum
+{
+	/* The longest an update check may take in all, asked for or daily. */
+	DF_UPDATE_CHECK_TIMEOUT_MS = 30 * 1000
+};
+
 /* The installer an update fetches from diffractor.com: the 32-bit build's on 32-bit Windows, the 64-bit build's on
    any other. Returns static text. */
 dd_string df_update_installer_name(sys_machine_arch machine);
@@ -39,9 +45,13 @@ void df_show_keyboard_reference(void);
    UI thread only. */
 void df_about_invoke(struct df_view_state* s);
 
-/* Gathers application diagnostics, zips the current and previous log files, and posts them to diffractor.com/crash.
-   UI thread only. */
+/* Gathers application diagnostics, zips the current and previous log files, and posts them to diffractor.com/crash,
+   behind a dialog that can cancel it. No-op while one is being sent. UI thread only. */
 void df_send_info(const struct df_view_state* s);
+
+/* Cancels the update check, download or diagnostics report under way, so closing does not wait for the server. Its
+   result is ignored. UI thread only. */
+void df_dialogs_stop_web(void);
 
 /* Checks the index database, then offers to defragment or reset it, each behind its own dialog. UI thread only. */
 void df_index_maintenance_invoke(const struct df_view_state* s);

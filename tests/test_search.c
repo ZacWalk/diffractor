@@ -158,7 +158,7 @@ static prop_test_ctx prop_test_init(void)
 static void prop_test_tag(prop_test_ctx* p, dd_string s)
 {
 	p->f.has_metadata = true;
-	p->f.metadata.tags = df_intern(s);
+	p->f.metadata.tags = df_interned_of(s);
 }
 
 static void prop_test_people(prop_test_ctx* p, dd_view_string names)
@@ -175,7 +175,7 @@ static void prop_test_people(prop_test_ctx* p, dd_view_string names)
 		txt_str_out_add(&out, df_quote_term_value(names.p[i], dd_slice_of((uint8_t*)qbuf, sizeof qbuf)));
 	}
 	p->f.has_metadata = true;
-	p->f.metadata.people = df_intern(txt_str_out_text(&out));
+	p->f.metadata.people = df_interned_of(txt_str_out_text(&out));
 }
 
 static void prop_test_date(prop_test_ctx* p, int32_t y, int32_t m, int32_t d)
@@ -202,13 +202,13 @@ static void prop_test_digitized(prop_test_ctx* p, int32_t y, int32_t m, int32_t 
 static void prop_test_desc(prop_test_ctx* p, dd_string s)
 {
 	p->f.has_metadata = true;
-	p->f.metadata.description = df_intern(s);
+	p->f.metadata.description = df_interned_of(s);
 }
 
 static void prop_test_genre(prop_test_ctx* p, dd_string s)
 {
 	p->f.has_metadata = true;
-	p->f.metadata.genre = df_intern(s);
+	df_test_set_detail(&p->f.metadata, genre, df_interned_of(s));
 }
 
 static void prop_test_rate(prop_test_ctx* p, int16_t n)
@@ -220,19 +220,19 @@ static void prop_test_rate(prop_test_ctx* p, int16_t n)
 static void prop_test_track(prop_test_ctx* p, int16_t n, int16_t of)
 {
 	p->f.has_metadata = true;
-	p->f.metadata.track = (df_xy16){n, of};
+	df_test_set_detail(&p->f.metadata, track, (df_xy16){n, of});
 }
 
 static void prop_test_disk(prop_test_ctx* p, int16_t n, int16_t of)
 {
 	p->f.has_metadata = true;
-	p->f.metadata.disk = (df_xy16){n, of};
+	df_test_set_detail(&p->f.metadata, disk, (df_xy16){n, of});
 }
 
 static void prop_test_episode(prop_test_ctx* p, int16_t n, int16_t of)
 {
 	p->f.has_metadata = true;
-	p->f.metadata.episode = (df_xy16){n, of};
+	df_test_set_detail(&p->f.metadata, episode, (df_xy16){n, of});
 }
 
 static void prop_test_kind(prop_test_ctx* p, df_media_kind k)
@@ -287,13 +287,13 @@ static void prop_test_exposure_time(prop_test_ctx* p, double s)
 static void prop_test_audio_sample_rate(prop_test_ctx* p, uint16_t hz)
 {
 	p->f.has_metadata = true;
-	p->f.metadata.audio_sample_rate = hz;
+	df_test_set_detail(&p->f.metadata, audio_sample_rate, hz);
 }
 
 static void prop_test_audio_channels(prop_test_ctx* p, uint8_t channels)
 {
 	p->f.has_metadata = true;
-	p->f.metadata.audio_channels = channels;
+	df_test_set_detail(&p->f.metadata, audio_channels, channels);
 }
 
 static void prop_test_media_type(prop_test_ctx* p, dd_string name)
@@ -332,7 +332,7 @@ static df_index_file make_related_candidate(dd_string name)
 	df_index_file result;
 	memset(&result, 0, sizeof result);
 	result.ft = df_files_file_type_from_name(name);
-	result.name = df_intern(name);
+	result.name = df_interned_of(name);
 	result.metadata = df_item_metadata_empty();
 	result.has_metadata = true;
 	return result;
@@ -446,7 +446,8 @@ static df_related_info make_related_anchor(void)
 	return anchor;
 }
 
-static df_search_result match_related(dd_test* t, const df_related_info* anchor, dd_string name, const df_index_file* candidate)
+static df_search_result match_related(dd_test* t, const df_related_info* anchor, dd_string name,
+                                      const df_index_file* candidate)
 {
 	struct
 	{
@@ -592,7 +593,7 @@ static void should_answer_a_date_group_header_with_its_own_items(dd_test* t)
 
 	const struct header_probe stamp_probes[] = {
 		{stamp_parts.month, stamp_parts.year, DF_DATE_PARTS_CREATED, true,
-		 "the Created header drawn from the stamp lists it"},
+	     "the Created header drawn from the stamp lists it"},
 		{5, 2019, DF_DATE_PARTS_ORIGINAL, true, "and its Original header lists it too"},
 		{5, 2019, DF_DATE_PARTS_CREATED, false, "while Created still does not reach the shutter time"},
 	};
@@ -662,8 +663,8 @@ static void should_update_duplicate_search_presence(dd_test* t)
 	files[0].duplicates = (df_duplicate_info){.group = 7, .count = 2};
 	df_index_file_calc_search_presence(&files[0]);
 	df_index_folder_recompute_presence_summary(folder);
-	df_expect_bool_eq(t, true, df_search_matcher_can_contain(&matcher, files[0].search_presence),
-	                  "added item presence", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_search_matcher_can_contain(&matcher, files[0].search_presence), "added item presence",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_search_matcher_can_contain(&matcher, folder->search_presence_summary),
 	                  "added folder presence", __FILE__, __LINE__);
 	const df_search_result r1 = df_search_matcher_match_item(&matcher, df_string_empty(), &files[0]);
@@ -700,9 +701,10 @@ static void should_read_a_folders_copies_back_as_itself(dd_test* t)
 	{
 		return;
 	}
-	const dd_string folder =
-		windows_path_semantics() ? df_cs("C:\\Pictures\\2020-07-10") : df_cs("/home/someone/2020-07-10");
-	const int tn = snprintf(storage->typed_buf, sizeof storage->typed_buf, "duplicates:\"%.*s\"", (int)folder.len, (const char*)folder.p);
+	const dd_string folder = windows_path_semantics() ? df_cs("C:\\Pictures\\2020-07-10")
+	                                                  : df_cs("/home/someone/2020-07-10");
+	const int tn = snprintf(storage->typed_buf, sizeof storage->typed_buf, "duplicates:\"%.*s\"", (int)folder.len,
+	                        (const char*)folder.p);
 	const dd_string typed = dd_string_make((const uint8_t*)storage->typed_buf, (size_t)tn);
 
 	storage->made = df_copies_elsewhere_search(folder);
@@ -712,14 +714,16 @@ static void should_read_a_folders_copies_back_as_itself(dd_test* t)
 
 	df_search_init(&storage->parsed);
 	(void)df_search_parse(typed, &storage->parsed);
-	df_expect_bool_eq(t, true, storage->parsed.term_count == 1 && storage->parsed.terms[0].type == DF_SEARCH_TERM_DUPLICATE,
+	df_expect_bool_eq(t, true,
+	                  storage->parsed.term_count == 1 && storage->parsed.terms[0].type == DF_SEARCH_TERM_DUPLICATE,
 	                  "one duplicates term", __FILE__, __LINE__);
 	if (storage->parsed.term_count >= 1)
 	{
 		df_expect_text_ieq(t, folder, storage->parsed.terms[0].text, "naming the folder", __FILE__, __LINE__);
 	}
 	char fmt_buf[DF_LINE_CAP];
-	df_expect_text_ieq(t, typed, df_search_format_terms(&storage->parsed, dd_slice_of((uint8_t*)fmt_buf, sizeof fmt_buf)),
+	df_expect_text_ieq(t, typed,
+	                   df_search_format_terms(&storage->parsed, dd_slice_of((uint8_t*)fmt_buf, sizeof fmt_buf)),
 	                   "which reads back as itself", __FILE__, __LINE__);
 
 	df_search_init(&storage->at_dups);
@@ -1088,11 +1092,14 @@ static void should_record_a_scope_it_does_not_know(dd_test* t)
 	df_search_init(&storage->year_only);
 	(void)df_search_parse(df_cs("abcdef:2019"), &storage->year);
 	(void)df_search_parse(df_cs("2019"), &storage->year_only);
-	df_expect_size_eq(t, 1, storage->year.unknown_scope_count, "a word read as a year keeps its scope too", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, search_terms_eq(&storage->year, &storage->year_only), "and is read as that year", __FILE__, __LINE__);
+	df_expect_size_eq(t, 1, storage->year.unknown_scope_count, "a word read as a year keeps its scope too", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, search_terms_eq(&storage->year, &storage->year_only), "and is read as that year",
+	                  __FILE__, __LINE__);
 
-	const char* known[] = {"beach",          "#beach", "title:beach", "camera:canon",  "with:not-a-property",
-	                       "without:not-a-property", "face:beach", "@hdrr",        "original:2019"};
+	const char* known[] =
+		{"beach",      "#beach", "title:beach",  "camera:canon", "with:not-a-property", "without:not-a-property",
+	     "face:beach", "@hdrr",  "original:2019"};
 	for (size_t i = 0; i < sizeof known / sizeof known[0]; ++i)
 	{
 		df_search_init(&storage->s);
@@ -1164,7 +1171,8 @@ static void should_name_no_search_scope_by_one_letter(dd_test* t)
 	}
 
 	df_search_init(&storage->drive);
-	(void)df_search_parse(as_platform_path(df_cs("c:\\photos"), dd_slice_of(storage->pbuf, sizeof storage->pbuf)), &storage->drive);
+	(void)df_search_parse(as_platform_path(df_cs("c:\\photos"), dd_slice_of(storage->pbuf, sizeof storage->pbuf)),
+	                      &storage->drive);
 	df_expect_bool_eq(t, true, df_search_has_selector(&storage->drive) && !df_search_has_terms(&storage->drive),
 	                  "a drive's path is a folder", __FILE__, __LINE__);
 	dd_free(t->alloc, storage, sizeof *storage);
@@ -1193,16 +1201,21 @@ static void should_search_the_folder_a_search_names_outside_the_collection(dd_te
 		return;
 	}
 	const dd_string tf = df_test_files_folder(dd_slice_of(storage->tf_buf, sizeof storage->tf_buf));
-	const dd_string source = combine_path(tf, df_cs("Test.jpg"), dd_slice_of(storage->src_buf, sizeof storage->src_buf));
-	const dd_string outside = df_test_temps_next_folder(df_cs("outside-named"), dd_slice_of(storage->out_buf, sizeof storage->out_buf));
-	const dd_string photos = combine_path(outside, df_cs("photos"), dd_slice_of(storage->ph_buf, sizeof storage->ph_buf));
+	const dd_string source = combine_path(tf, df_cs("Test.jpg"),
+	                                      dd_slice_of(storage->src_buf, sizeof storage->src_buf));
+	const dd_string outside = df_test_temps_next_folder(df_cs("outside-named"),
+	                                                    dd_slice_of(storage->out_buf, sizeof storage->out_buf));
+	const dd_string photos = combine_path(outside, df_cs("photos"),
+	                                      dd_slice_of(storage->ph_buf, sizeof storage->ph_buf));
 	(void)sys_dir_create(photos, NULL);
 
 	df_expect_bool_eq(t, true,
-	                  copy_file_test(source, combine_path(outside, df_cs("notes.jpg"), dd_slice_of(storage->d1_buf, sizeof storage->d1_buf))),
+	                  copy_file_test(source, combine_path(outside, df_cs("notes.jpg"),
+	                                                      dd_slice_of(storage->d1_buf, sizeof storage->d1_buf))),
 	                  "copy a photo into the folder", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
-	                  copy_file_test(source, combine_path(photos, df_cs("beach.jpg"), dd_slice_of(storage->d2_buf, sizeof storage->d2_buf))),
+	                  copy_file_test(source, combine_path(photos, df_cs("beach.jpg"),
+	                                                      dd_slice_of(storage->d2_buf, sizeof storage->d2_buf))),
 	                  "and one into its subfolder", __FILE__, __LINE__);
 
 	df_location_cache locations;
@@ -1211,20 +1224,26 @@ static void should_search_the_folder_a_search_names_outside_the_collection(dd_te
 	df_expect_bool_eq(t, false, df_index_state_is_in_collection(&storage->index, outside),
 	                  "the folder is outside the collection", __FILE__, __LINE__);
 
-	const int q1n = snprintf(storage->q1_buf, sizeof storage->q1_buf, "\"%.*s\" notes", (int)outside.len, (const char*)outside.p);
-	df_expect_i32_eq(t, 1, df_count_search_results_query(&storage->index, dd_string_make((const uint8_t*)storage->q1_buf, (size_t)q1n)),
+	const int q1n = snprintf(storage->q1_buf, sizeof storage->q1_buf, "\"%.*s\" notes", (int)outside.len,
+	                         (const char*)outside.p);
+	df_expect_i32_eq(t, 1,
+	                 df_count_search_results_query(&storage->index,
+	                                               dd_string_make((const uint8_t*)storage->q1_buf, (size_t)q1n)),
 	                 "the folder is read, though outside the collection", __FILE__, __LINE__);
 
-	const int q2n = snprintf(storage->q2_buf, sizeof storage->q2_buf, "\"%.*s\" beach", (int)outside.len, (const char*)outside.p);
-	df_expect_i32_eq(t, 0, df_count_search_results_query(&storage->index, dd_string_make((const uint8_t*)storage->q2_buf, (size_t)q2n)),
+	const int q2n = snprintf(storage->q2_buf, sizeof storage->q2_buf, "\"%.*s\" beach", (int)outside.len,
+	                         (const char*)outside.p);
+	df_expect_i32_eq(t, 0,
+	                 df_count_search_results_query(&storage->index,
+	                                               dd_string_make((const uint8_t*)storage->q2_buf, (size_t)q2n)),
 	                 "but only its own items: a match in its subfolder is not listed", __FILE__, __LINE__);
 
 	df_search_init(&storage->rec);
 	const df_item_selector sel = df_item_selector_make(outside, true, df_string_empty());
 	(void)df_search_add_selector(&storage->rec, &sel);
 	(void)df_search_add_text(&storage->rec, df_cs("beach"));
-	df_expect_i32_eq(t, 1, df_count_search_results(&storage->index, &storage->rec), "until its subfolders are included", __FILE__,
-	                 __LINE__);
+	df_expect_i32_eq(t, 1, df_count_search_results(&storage->index, &storage->rec), "until its subfolders are included",
+	                 __FILE__, __LINE__);
 
 	df_index_state_free(&storage->index);
 	df_location_cache_free(&locations);
@@ -1477,29 +1496,34 @@ static void should_preserve_and_auto_quote_search_input(dd_test* t)
 		df_search s;
 		df_search_init(&s);
 		(void)df_search_parse_from_input(&storage->base, df_cs("#a #b #a"), &s);
-		df_expect_text_ieq(t, df_cs("#a #b #a"), df_search_text(&s, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+		df_expect_text_ieq(t, df_cs("#a #b #a"),
+		                   df_search_text(&s, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 		                   "duplicate tags preserved in search bar text", __FILE__, __LINE__);
 	}
 	{
 		df_search s;
 		df_search_init(&s);
 		(void)df_search_parse_from_input(&storage->base, df_cs("\"aaa\""), &s);
-		df_expect_text_ieq(t, df_cs("\"aaa\""), df_search_text(&s, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+		df_expect_text_ieq(t, df_cs("\"aaa\""),
+		                   df_search_text(&s, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 		                   "quotes preserved in search bar text", __FILE__, __LINE__);
 	}
 
 	// #139: a bare path containing spaces is auto-quoted.
-	const dd_string my_photos = as_platform_path(df_cs("C:\\My Photos"), dd_slice_of(storage->mp_buf, sizeof storage->mp_buf));
+	const dd_string my_photos = as_platform_path(df_cs("C:\\My Photos"),
+	                                             dd_slice_of(storage->mp_buf, sizeof storage->mp_buf));
 	const dd_string photos = as_platform_path(df_cs("C:\\Photos"), dd_slice_of(storage->p_buf, sizeof storage->p_buf));
 
-	const int qmp_n = snprintf(storage->qmp_buf, sizeof storage->qmp_buf, "\"%.*s\"", (int)my_photos.len, (const char*)my_photos.p);
+	const int qmp_n = snprintf(storage->qmp_buf, sizeof storage->qmp_buf, "\"%.*s\"", (int)my_photos.len,
+	                           (const char*)my_photos.p);
 	const dd_string quoted_my_photos = dd_string_make((const uint8_t*)storage->qmp_buf, (size_t)qmp_n);
 
 	{
 		df_search s;
 		df_search_init(&s);
 		(void)df_search_parse_from_input(&storage->base, my_photos, &s);
-		df_expect_text_ieq(t, quoted_my_photos, df_search_text(&s, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+		df_expect_text_ieq(t, quoted_my_photos,
+		                   df_search_text(&s, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 		                   "path with spaces auto-quoted", __FILE__, __LINE__);
 	}
 	{
@@ -1513,7 +1537,8 @@ static void should_preserve_and_auto_quote_search_input(dd_test* t)
 		df_search s;
 		df_search_init(&s);
 		(void)df_search_parse_from_input(&storage->base, quoted_my_photos, &s);
-		df_expect_text_ieq(t, quoted_my_photos, df_search_text(&s, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+		df_expect_text_ieq(t, quoted_my_photos,
+		                   df_search_text(&s, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 		                   "already-quoted path not double-quoted", __FILE__, __LINE__);
 	}
 
@@ -1524,10 +1549,11 @@ static void should_preserve_and_auto_quote_search_input(dd_test* t)
 	df_search_init(&storage->scoped);
 	(void)df_search_parse_from_input(&storage->base, folder_query, &storage->scoped);
 	df_expect_size_eq(t, 1, storage->scoped.selector_count, "folder query has one selector", __FILE__, __LINE__);
-	df_expect_size_eq(t, 1, storage->scoped.term_count, "the filename term is separate from the folder", __FILE__, __LINE__);
-	const dd_string scoped_text = df_search_text(&storage->scoped, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf));
-	df_expect_text_ieq(t, folder_query, scoped_text, "the whole query is not quoted as one folder", __FILE__,
-	                   __LINE__);
+	df_expect_size_eq(t, 1, storage->scoped.term_count, "the filename term is separate from the folder", __FILE__,
+	                  __LINE__);
+	const dd_string scoped_text = df_search_text(&storage->scoped,
+	                                             dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf));
+	df_expect_text_ieq(t, folder_query, scoped_text, "the whole query is not quoted as one folder", __FILE__, __LINE__);
 
 	df_search_init(&storage->resubmitted);
 	(void)df_search_parse_from_input(&storage->base, scoped_text, &storage->resubmitted);
@@ -1579,7 +1605,8 @@ static void should_preserve_unavailable_path_scopes(dd_test* t)
 	const dd_string norm_root = storage->current.selector_count >= 1 ? storage->current.selectors[0].folder : root;
 	for (size_t ni = 0; ni < sizeof names / sizeof names[0]; ++ni)
 	{
-		const dd_string missing = combine_path(norm_root, df_cs(names[ni]), dd_slice_of(storage->m_buf, sizeof storage->m_buf));
+		const dd_string missing = combine_path(norm_root, df_cs(names[ni]),
+		                                       dd_slice_of(storage->m_buf, sizeof storage->m_buf));
 		const int n1 = snprintf(storage->v1, sizeof storage->v1, "%.*s%c", (int)missing.len, (const char*)missing.p,
 		                        (char)preferred_path_sep());
 		const int n2 = snprintf(storage->v2, sizeof storage->v2, "\"%.*s\"", (int)missing.len, (const char*)missing.p);
@@ -1607,8 +1634,8 @@ static void should_preserve_unavailable_path_scopes(dd_test* t)
 					df_expect_text_ieq(t, missing, search->selectors[0].folder, "the intended folder is retained",
 					                   __FILE__, __LINE__);
 				}
-				df_expect_bool_eq(t, true, !df_search_has_terms(search),
-				                  "a missing path is not a collection text term", __FILE__, __LINE__);
+				df_expect_bool_eq(t, true, !df_search_has_terms(search), "a missing path is not a collection text term",
+				                  __FILE__, __LINE__);
 				const uint32_t before = df_frame_unavailable_reports();
 				df_expect_bool_eq(t, false, df_view_state_open(&fx->state, search, dd_view_string_make(NULL, 0)),
 				                  "unavailable navigation is refused", __FILE__, __LINE__);
@@ -1664,10 +1691,10 @@ static void should_classify_search_scope(dd_test* t)
 	char fbuf[DF_LINE_CAP];
 
 	// A plain word / empty query is not scoped.
-	df_expect_bool_eq(t, true, classify_scope_kind(df_cs("hello")) == DF_SEARCH_SCOPE_NONE,
-	                  "plain word not scoped", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, classify_scope_kind(df_string_empty()) == DF_SEARCH_SCOPE_NONE,
-	                  "empty query not scoped", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, classify_scope_kind(df_cs("hello")) == DF_SEARCH_SCOPE_NONE, "plain word not scoped",
+	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, classify_scope_kind(df_string_empty()) == DF_SEARCH_SCOPE_NONE, "empty query not scoped",
+	                  __FILE__, __LINE__);
 
 	// '#' tag scope: completes from "#tag" vocabulary and keeps the '#' form.
 	{
@@ -1704,7 +1731,8 @@ static void should_classify_search_scope(dd_test* t)
 		                   df_search_scope_vocab_query(&storage->s, dd_slice_of((uint8_t*)vbuf, sizeof vbuf)),
 		                   "@ vocabulary query", __FILE__, __LINE__);
 		df_expect_text_ieq(t, df_cs("@video"),
-		                   df_search_scope_format(&storage->s, df_cs("@video"), dd_slice_of((uint8_t*)fbuf, sizeof fbuf)),
+		                   df_search_scope_format(&storage->s, df_cs("@video"),
+		                                          dd_slice_of((uint8_t*)fbuf, sizeof fbuf)),
 		                   "@ keeps the group form", __FILE__, __LINE__);
 	}
 
@@ -1716,13 +1744,15 @@ static void should_classify_search_scope(dd_test* t)
 		                   df_search_scope_vocab_query(&storage->sw, dd_slice_of((uint8_t*)vbuf, sizeof vbuf)),
 		                   "with: has no word vocabulary", __FILE__, __LINE__);
 		df_expect_text_ieq(t, df_cs("with:exposure"),
-		                   df_search_scope_format(&storage->sw, df_cs("exposure"), dd_slice_of((uint8_t*)fbuf, sizeof fbuf)),
+		                   df_search_scope_format(&storage->sw, df_cs("exposure"),
+		                                          dd_slice_of((uint8_t*)fbuf, sizeof fbuf)),
 		                   "with: formats the scope name", __FILE__, __LINE__);
 
 		read_search_scope(df_cs("without:ta"), &storage->swo);
 		df_expect_bool_eq(t, true, storage->swo.kind == DF_SEARCH_SCOPE_WITHOUT, "without: scope", __FILE__, __LINE__);
 		df_expect_text_ieq(t, df_cs("without:tag"),
-		                   df_search_scope_format(&storage->swo, df_cs("tag"), dd_slice_of((uint8_t*)fbuf, sizeof fbuf)),
+		                   df_search_scope_format(&storage->swo, df_cs("tag"),
+		                                          dd_slice_of((uint8_t*)fbuf, sizeof fbuf)),
 		                   "without: formats the scope name", __FILE__, __LINE__);
 	}
 
@@ -1732,24 +1762,26 @@ static void should_classify_search_scope(dd_test* t)
 		df_expect_bool_eq(t, true, storage->s.kind == DF_SEARCH_SCOPE_TAG, "last token classified", __FILE__, __LINE__);
 		df_expect_text_ieq(t, df_cs("beach "), storage->s.lead, "lead text preserved", __FILE__, __LINE__);
 		df_expect_text_ieq(t, df_cs("do"), storage->s.value, "value taken from last token", __FILE__, __LINE__);
-		const dd_string fmt = df_search_scope_format(&storage->s, df_cs("#dog"), dd_slice_of((uint8_t*)fbuf, sizeof fbuf));
+		const dd_string fmt = df_search_scope_format(&storage->s, df_cs("#dog"),
+		                                             dd_slice_of((uint8_t*)fbuf, sizeof fbuf));
 		char combined[DF_LINE_CAP];
-		const int cn = snprintf(combined, sizeof combined, "%.*s%.*s", (int)storage->s.lead.len, (const char*)storage->s.lead.p,
-		                        (int)fmt.len, (const char*)fmt.p);
+		const int cn = snprintf(combined, sizeof combined, "%.*s%.*s", (int)storage->s.lead.len,
+		                        (const char*)storage->s.lead.p, (int)fmt.len, (const char*)fmt.p);
 		df_expect_text_ieq(t, df_cs("beach tag:dog"), dd_string_make((const uint8_t*)combined, (size_t)cn),
 		                   "lead + formatted value", __FILE__, __LINE__);
 	}
 
 	// Scope prefixes are case-insensitive.
-	df_expect_bool_eq(t, true, classify_scope_kind(df_cs("TAG:do")) == DF_SEARCH_SCOPE_TAG,
-	                  "tag: is case-insensitive", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, classify_scope_kind(df_cs("TAG:do")) == DF_SEARCH_SCOPE_TAG, "tag: is case-insensitive",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, classify_scope_kind(df_cs("WITH:x")) == DF_SEARCH_SCOPE_WITH,
 	                  "with: is case-insensitive", __FILE__, __LINE__);
 
 	// An empty value (just the prefix) still classifies and yields a broad vocabulary query.
 	{
 		read_search_scope(df_cs("tag:"), &storage->s);
-		df_expect_bool_eq(t, true, storage->s.kind == DF_SEARCH_SCOPE_TAG, "bare tag: is a tag scope", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, storage->s.kind == DF_SEARCH_SCOPE_TAG, "bare tag: is a tag scope", __FILE__,
+		                  __LINE__);
 		df_expect_text_ieq(t, df_cs("#"),
 		                   df_search_scope_vocab_query(&storage->s, dd_slice_of((uint8_t*)vbuf, sizeof vbuf)),
 		                   "bare tag: matches all tags", __FILE__, __LINE__);
@@ -1761,7 +1793,8 @@ static void should_classify_search_scope(dd_test* t)
 		read_search_scope(df_cs("loc:lond"), &storage->loc);
 		df_expect_bool_eq(t, true, storage->loc.kind == DF_SEARCH_SCOPE_LOCATION, "loc: is a location scope", __FILE__,
 		                  __LINE__);
-		df_expect_bool_eq(t, true, storage->loc.level == DF_LOCATION_LEVEL_ANY, "loc: is unqualified", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, storage->loc.level == DF_LOCATION_LEVEL_ANY, "loc: is unqualified", __FILE__,
+		                  __LINE__);
 		df_expect_text_ieq(t, df_cs("lond"), storage->loc.value, "loc: value fragment", __FILE__, __LINE__);
 		df_expect_text_ieq(t, df_string_empty(),
 		                   df_search_scope_vocab_query(&storage->loc, dd_slice_of((uint8_t*)vbuf, sizeof vbuf)),
@@ -1788,7 +1821,8 @@ static void should_classify_search_scope(dd_test* t)
 
 		// Only the last token is scoped, and a bare prefix still classifies.
 		read_search_scope(df_cs("beach loc:lond"), &storage->lead);
-		df_expect_bool_eq(t, true, storage->lead.kind == DF_SEARCH_SCOPE_LOCATION, "last token classified", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, storage->lead.kind == DF_SEARCH_SCOPE_LOCATION, "last token classified", __FILE__,
+		                  __LINE__);
 		df_expect_text_ieq(t, df_cs("beach "), storage->lead.lead, "lead text preserved", __FILE__, __LINE__);
 		df_expect_text_ieq(t, df_string_empty(), df_classify_search_scope(df_cs("loc:")).value,
 		                   "bare loc: matches all places", __FILE__, __LINE__);
@@ -1833,16 +1867,17 @@ static void should_format_search_predictions(dd_test* t)
 
 	// Issue #139 - a completed path containing spaces reads as one term. Committing it after a lead
 	// term is the case the whole-input auto-quote cannot reach.
-	df_expect_text_ieq(
-		t, df_cs("london person:\"Zac Walker\""),
-		df_auto_complete_edit_text(df_cs("london "), df_cs("person:\"Zac Walker\""), false, false,
-	                               dd_slice_of((uint8_t*)ebuf, sizeof ebuf)),
-		"the separator is part of the drawn line", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("london person:\"Zac Walker\""),
+	                   df_auto_complete_edit_text(df_cs("london "), df_cs("person:\"Zac Walker\""), false, false,
+	                                              dd_slice_of((uint8_t*)ebuf, sizeof ebuf)),
+	                   "the separator is part of the drawn line", __FILE__, __LINE__);
 
-	const dd_string my_photos = as_platform_path(df_cs("C:\\My Photos"), dd_slice_of(storage->mp_buf, sizeof storage->mp_buf));
+	const dd_string my_photos = as_platform_path(df_cs("C:\\My Photos"),
+	                                             dd_slice_of(storage->mp_buf, sizeof storage->mp_buf));
 	const dd_string photos = as_platform_path(df_cs("C:\\Photos"), dd_slice_of(storage->p_buf, sizeof storage->p_buf));
 
-	const int qmp_n = snprintf(storage->qmp_buf, sizeof storage->qmp_buf, "\"%.*s\"", (int)my_photos.len, (const char*)my_photos.p);
+	const int qmp_n = snprintf(storage->qmp_buf, sizeof storage->qmp_buf, "\"%.*s\"", (int)my_photos.len,
+	                           (const char*)my_photos.p);
 	const dd_string quoted_my_photos = dd_string_make((const uint8_t*)storage->qmp_buf, (size_t)qmp_n);
 
 	const int hqmp_n = snprintf(storage->hqmp_buf, sizeof storage->hqmp_buf, "#holiday \"%.*s\"", (int)my_photos.len,
@@ -1926,8 +1961,8 @@ static void should_parse_file_size_terms(dd_test* t)
 	df_search_init(&storage->s1);
 	df_search_init(&storage->s2);
 	(void)df_search_parse(df_cs("size:1tb"), &storage->s1);
-	const dd_string formatted =
-		df_search_format_terms(&storage->s1, dd_slice_of((uint8_t*)storage->fbuf, sizeof storage->fbuf));
+	const dd_string formatted = df_search_format_terms(&storage->s1,
+	                                                   dd_slice_of((uint8_t*)storage->fbuf, sizeof storage->fbuf));
 	(void)df_search_parse(formatted, &storage->s2);
 	df_expect_size_eq(t, 1, storage->s2.term_count, "a formatted terabyte is still one term", __FILE__, __LINE__);
 	df_expect_u64_eq(t, tb, parse_size_of(formatted), "and still a terabyte", __FILE__, __LINE__);
@@ -1972,7 +2007,7 @@ static bool group_matches_name(dd_test* t, dd_string query, dd_string name)
 	}
 	const dd_string tf = df_test_files_folder(dd_slice_of(storage->tf_buf, sizeof storage->tf_buf));
 	memset(&storage->file, 0, sizeof storage->file);
-	storage->file.name = df_intern(name);
+	storage->file.name = df_interned_of(name);
 	storage->file.ft = df_files_file_type_from_name(name);
 	storage->file.has_metadata = true;
 
@@ -2000,10 +2035,10 @@ static bool group_matches_shot(dd_test* t, dd_string query, dd_string camera, fl
 	}
 	const dd_string tf = df_test_files_folder(dd_slice_of(storage->tf_buf, sizeof storage->tf_buf));
 	memset(&storage->file, 0, sizeof storage->file);
-	storage->file.name = df_intern(df_cs("shot.jpg"));
+	storage->file.name = df_interned_of(df_cs("shot.jpg"));
 	storage->file.ft = df_files_file_type_from_name(df_cs("shot.jpg"));
 	storage->file.has_metadata = true;
-	storage->file.metadata.camera_model = df_intern(camera);
+	storage->file.metadata.camera_model = df_interned_of(camera);
 	storage->file.metadata.f_number = aperture;
 	storage->file.metadata.iso_speed = iso;
 
@@ -2055,9 +2090,11 @@ static void should_group_search_terms(dd_test* t)
 	                  "and so does the term ored after it", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, group_matches_shot(t, grouped, df_cs("Canon"), 4.0f, 200),
 	                  "a group with its aperture unmet does not", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, group_matches_shot(t, df_cs("(f/2.8 camera:canon) or iso:100"), df_cs("Canon"), 2.8f, 200),
+	df_expect_bool_eq(t, true,
+	                  group_matches_shot(t, df_cs("(f/2.8 camera:canon) or iso:100"), df_cs("Canon"), 2.8f, 200),
 	                  "an f/N that opens a group keeps the group's and", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, group_matches_shot(t, df_cs("(f/2.8 camera:canon) or iso:100"), df_cs("Nikon"), 2.8f, 200),
+	df_expect_bool_eq(t, false,
+	                  group_matches_shot(t, df_cs("(f/2.8 camera:canon) or iso:100"), df_cs("Nikon"), 2.8f, 200),
 	                  "with the rest of its group", __FILE__, __LINE__);
 }
 
@@ -2104,7 +2141,8 @@ static void should_read_a_query_back_as_it_was_asked(dd_test* t)
 		(void)df_search_parse(df_cs("track:3/12"), &storage->track);
 		if (storage->track.term_count >= 1)
 		{
-			df_expect_i32_eq(t, 3, storage->track.terms[0].xy_val.x, "a track still reads its number", __FILE__, __LINE__);
+			df_expect_i32_eq(t, 3, storage->track.terms[0].xy_val.x, "a track still reads its number", __FILE__,
+			                 __LINE__);
 			df_expect_i32_eq(t, 12, storage->track.terms[0].xy_val.y, "and its total", __FILE__, __LINE__);
 		}
 	}
@@ -2126,7 +2164,8 @@ static void should_read_a_query_back_as_it_was_asked(dd_test* t)
 			df_expect_text_ieq(t, value, storage->reparsed.terms[0].text, delim_values[i], __FILE__, __LINE__);
 		}
 		char rbuf[DF_LINE_CAP];
-		df_expect_text_ieq(t, text, df_search_format_terms(&storage->reparsed, dd_slice_of((uint8_t*)rbuf, sizeof rbuf)),
+		df_expect_text_ieq(t, text,
+		                   df_search_format_terms(&storage->reparsed, dd_slice_of((uint8_t*)rbuf, sizeof rbuf)),
 		                   delim_values[i], __FILE__, __LINE__);
 	}
 
@@ -2142,7 +2181,8 @@ static void should_read_a_query_back_as_it_was_asked(dd_test* t)
 		(void)df_search_parse(text, &storage->reparsed);
 		if (storage->reparsed.term_count >= 1)
 		{
-			df_expect_f64_eq(t, 8.8, storage->reparsed.terms[0].float_val, "focal length operand survives", __FILE__, __LINE__);
+			df_expect_f64_eq(t, 8.8, storage->reparsed.terms[0].float_val, "focal length operand survives", __FILE__,
+			                 __LINE__);
 		}
 
 		{
@@ -2160,7 +2200,8 @@ static void should_read_a_query_back_as_it_was_asked(dd_test* t)
 		df_search_init(&storage->sub_mm_q);
 		(void)df_search_add_prop_double(&storage->sub_mm_q, DF_PROP_FOCAL_LENGTH, 0.8);
 		char sm_buf[DF_LINE_CAP];
-		const dd_string sub_mm = df_search_format_terms(&storage->sub_mm_q, dd_slice_of((uint8_t*)sm_buf, sizeof sm_buf));
+		const dd_string sub_mm = df_search_format_terms(&storage->sub_mm_q,
+		                                                dd_slice_of((uint8_t*)sm_buf, sizeof sm_buf));
 		df_expect_text_ieq(t, df_cs("focal.length: 0.8mm"), sub_mm, "sub-millimetre focal length text", __FILE__,
 		                   __LINE__);
 		{
@@ -2210,8 +2251,10 @@ static void should_read_a_query_back_as_it_was_asked(dd_test* t)
 		// Written back it has to stay quoted: format_terms is what the address box shows once the
 		// typed text is gone, and a bare "and" there reads back as the operator again.
 		char qbuf[DF_LINE_CAP];
-		(void)df_search_parse(df_search_format_terms(&storage->quoted, dd_slice_of((uint8_t*)qbuf, sizeof qbuf)), &storage->reread);
-		df_expect_size_eq(t, 3, storage->reread.term_count, "a quoted and survives being written back", __FILE__, __LINE__);
+		(void)df_search_parse(df_search_format_terms(&storage->quoted, dd_slice_of((uint8_t*)qbuf, sizeof qbuf)),
+		                      &storage->reread);
+		df_expect_size_eq(t, 3, storage->reread.term_count, "a quoted and survives being written back", __FILE__,
+		                  __LINE__);
 	}
 
 	// "-f/2.8" expands to a group matching either reading of the value: the text of a lens
@@ -2222,10 +2265,10 @@ static void should_read_a_query_back_as_it_was_asked(dd_test* t)
 	{
 		const dd_string tf = df_test_files_folder(dd_slice_of(storage->tf_buf, sizeof storage->tf_buf));
 		memset(&storage->file, 0, sizeof storage->file);
-		storage->file.name = df_intern(df_cs("shot.jpg"));
+		storage->file.name = df_interned_of(df_cs("shot.jpg"));
 		storage->file.ft = df_files_file_type_from_name(df_cs("shot.jpg"));
 		storage->file.has_metadata = true;
-		storage->file.metadata.lens = df_intern(df_cs("EF 24-105mm f/3.5-5.6 IS"));
+		storage->file.metadata.lens = df_interned_of(df_cs("EF 24-105mm f/3.5-5.6 IS"));
 		storage->file.metadata.f_number = 5.6f;
 
 		const struct
@@ -2287,8 +2330,8 @@ static void should_not_call_a_cancelled_query_complete(dd_test* t)
 	(void)df_search_add_selector_text(&search, tf);
 
 	cancel_query_counts counts = {0, 0};
-	df_index_state_query_items(&stc->test_index, &search, cancel_query_cb, &counts, &df_test_cancel,
-	                           df_test_cancel_gen, DF_SEARCH_EXECUTION_AUTOMATIC);
+	df_index_state_query_items(&stc->test_index, &search, cancel_query_cb, &counts, &df_test_cancel, df_test_cancel_gen,
+	                           DF_SEARCH_EXECUTION_AUTOMATIC);
 	df_expect_i32_eq(t, 1, counts.complete_runs, "a walk that ran to the end reports completion", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 0, counts.partial_runs, "and reports it once", __FILE__, __LINE__);
 
@@ -2349,8 +2392,10 @@ static void should_match_volume_label(dd_test* t)
 
 	const dd_string backup_photos = combine_path(backup_root, df_cs("photos/2024"),
 	                                             dd_slice_of(storage->b_photos, sizeof storage->b_photos));
-	const dd_string photos_sub = combine_path(photos_root, df_cs("photos"), dd_slice_of(storage->p_photos, sizeof storage->p_photos));
-	const dd_string system_sub = combine_path(system_root, df_cs("photos"), dd_slice_of(storage->s_photos, sizeof storage->s_photos));
+	const dd_string photos_sub = combine_path(photos_root, df_cs("photos"),
+	                                          dd_slice_of(storage->p_photos, sizeof storage->p_photos));
+	const dd_string system_sub = combine_path(system_root, df_cs("photos"),
+	                                          dd_slice_of(storage->s_photos, sizeof storage->s_photos));
 	const dd_string backup_x = combine_path(backup_root, df_cs("x"), dd_slice_of(storage->b_x, sizeof storage->b_x));
 
 	df_expect_bool_eq(t, true, match_vol(labels, backup_photos, "Backup"), "match on the drive", __FILE__, __LINE__);
@@ -2397,8 +2442,8 @@ static void should_match_date_case(dd_test* t, const char* query, int32_t year, 
 	memset(&storage->props_with_val, 0, sizeof storage->props_with_val);
 	storage->props_with_val.ft = df_files_file_type_from_name(df_cs("test.jpg"));
 	storage->props_with_val.has_metadata = true;
-	df_date_pack_add(&storage->props_with_val.metadata.dates, DF_DATE_SOURCE_EXIF_ORIGINAL, make_date_ymd(year, month, day),
-	                 DF_DATE_PACK_NO_OFFSET);
+	df_date_pack_add(&storage->props_with_val.metadata.dates, DF_DATE_SOURCE_EXIF_ORIGINAL,
+	                 make_date_ymd(year, month, day), DF_DATE_PACK_NO_OFFSET);
 
 	df_search_init(&storage->search);
 	(void)df_search_parse(df_cs(query), &storage->search);
@@ -2483,8 +2528,8 @@ static void should_detect_folder_browse(dd_test* t)
 		// is no folder.
 		df_search_init(&storage->unc_empty);
 		(void)df_search_parse(df_cs("\\\\"), &storage->unc_empty);
-		df_expect_bool_eq(t, true, df_search_is_empty(&storage->unc_empty), "a UNC prefix alone names nothing", __FILE__,
-		                  __LINE__);
+		df_expect_bool_eq(t, true, df_search_is_empty(&storage->unc_empty), "a UNC prefix alone names nothing",
+		                  __FILE__, __LINE__);
 
 		df_search_init(&storage->server);
 		const df_item_selector srv_sel = df_item_selector_make(df_cs("\\\\server"), false, df_string_empty());
@@ -2494,9 +2539,10 @@ static void should_detect_folder_browse(dd_test* t)
 		df_search_init(&storage->p2);
 		(void)df_search_parse(df_cs("\\\\server"), &storage->p1);
 		(void)df_search_parse(df_cs("\\\\server\\"), &storage->p2);
-		df_expect_bool_eq(t, true, df_search_eq(&storage->p1, &storage->server), "a server opens on its shares", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true, df_search_eq(&storage->p2, &storage->server), "with or without a closing separator", __FILE__,
-		                  __LINE__);
+		df_expect_bool_eq(t, true, df_search_eq(&storage->p1, &storage->server), "a server opens on its shares",
+		                  __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, df_search_eq(&storage->p2, &storage->server), "with or without a closing separator",
+		                  __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, df_search_is_folder(&storage->server), "browsed as a folder is", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, df_search_can_be_read_from(&storage->server, df_cs("\\\\server")),
 		                  "and read back from its text, as a favourite is", __FILE__, __LINE__);
@@ -2589,15 +2635,19 @@ static void should_read_a_favourite_without_the_file_system(dd_test* t)
 	}
 	const dd_string folder = df_test_files_folder(dd_slice_of(storage->tf_buf, sizeof storage->tf_buf));
 	const dd_string quoted = df_quote_path_term(folder, dd_slice_of(storage->q_buf, sizeof storage->q_buf));
-	const dd_string plain = df_test_temps_next_folder(df_cs("favourite"), dd_slice_of(storage->pl_buf, sizeof storage->pl_buf));
-	const dd_string spaced = df_test_temps_next_folder(df_cs("favourite place"), dd_slice_of(storage->sp_buf, sizeof storage->sp_buf));
+	const dd_string plain = df_test_temps_next_folder(df_cs("favourite"),
+	                                                  dd_slice_of(storage->pl_buf, sizeof storage->pl_buf));
+	const dd_string spaced = df_test_temps_next_folder(df_cs("favourite place"),
+	                                                   dd_slice_of(storage->sp_buf, sizeof storage->sp_buf));
 	const dd_string qspaced = df_quote_path_term(spaced, dd_slice_of(storage->qsp_buf, sizeof storage->qsp_buf));
 
 	const dd_string f_rec = combine_path(folder, df_cs("**"), dd_slice_of(storage->b_rec, sizeof storage->b_rec));
 	const dd_string f_jpg = combine_path(folder, df_cs("*.jpg"), dd_slice_of(storage->b_jpg, sizeof storage->b_jpg));
-	const int n_ph = snprintf(storage->b_ph, sizeof storage->b_ph, "%.*s @photo", (int)quoted.len, (const char*)quoted.p);
+	const int n_ph = snprintf(storage->b_ph, sizeof storage->b_ph, "%.*s @photo", (int)quoted.len,
+	                          (const char*)quoted.p);
 	const int n_yr = snprintf(storage->b_yr, sizeof storage->b_yr, "%.*s 2019", (int)quoted.len, (const char*)quoted.p);
-	const int n_syr = snprintf(storage->b_syr, sizeof storage->b_syr, "%.*s 2019", (int)qspaced.len, (const char*)qspaced.p);
+	const int n_syr = snprintf(storage->b_syr, sizeof storage->b_syr, "%.*s 2019", (int)qspaced.len,
+	                           (const char*)qspaced.p);
 
 	const dd_string typed_cases[] = {
 		folder,
@@ -2615,25 +2665,30 @@ static void should_read_a_favourite_without_the_file_system(dd_test* t)
 		df_search_init(&storage->search);
 		df_search_init(&storage->reparsed);
 		(void)df_search_parse(typed_cases[i], &storage->search);
-		const dd_string saved = df_search_text(&storage->search, dd_slice_of((uint8_t*)storage->sbuf, sizeof storage->sbuf));
+		const dd_string saved = df_search_text(&storage->search,
+		                                       dd_slice_of((uint8_t*)storage->sbuf, sizeof storage->sbuf));
 		(void)df_search_parse(saved, &storage->reparsed);
-		df_expect_bool_eq(t, true, df_search_eq(&storage->reparsed, &storage->search), "parses back as the star compared it", __FILE__,
-		                  __LINE__);
+		df_expect_bool_eq(t, true, df_search_eq(&storage->reparsed, &storage->search),
+		                  "parses back as the star compared it", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, df_search_can_be_read_from(&storage->search, saved), "reads back as saved", __FILE__,
 		                  __LINE__);
-		df_expect_bool_eq(t, true, df_search_can_be_read_from(&storage->search, typed_cases[i]), "reads back as typed", __FILE__,
-		                  __LINE__);
+		df_expect_bool_eq(t, true, df_search_can_be_read_from(&storage->search, typed_cases[i]), "reads back as typed",
+		                  __FILE__, __LINE__);
 	}
 
-	const dd_string file = combine_path(folder, df_cs("Test.jpg"), dd_slice_of(storage->file_buf, sizeof storage->file_buf));
+	const dd_string file = combine_path(folder, df_cs("Test.jpg"),
+	                                    dd_slice_of(storage->file_buf, sizeof storage->file_buf));
 	df_search_init(&storage->file_search);
 	(void)df_search_parse(file, &storage->file_search);
-	df_expect_size_eq(t, 1, storage->file_search.term_count, "a file parses as its folder and its name", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_search_can_be_read_from(&storage->file_search, file), "a file reads back", __FILE__, __LINE__);
+	df_expect_size_eq(t, 1, storage->file_search.term_count, "a file parses as its folder and its name", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, df_search_can_be_read_from(&storage->file_search, file), "a file reads back", __FILE__,
+	                  __LINE__);
 
 	// Without the file system a path and the words after it read either way: the folder named by all of
 	// it, or a folder and a year. Parsing picks the one that is there, as the place in view is.
-	const int amb_n = snprintf(storage->amb_buf, sizeof storage->amb_buf, "%.*s 2019", (int)plain.len, (const char*)plain.p);
+	const int amb_n = snprintf(storage->amb_buf, sizeof storage->amb_buf, "%.*s 2019", (int)plain.len,
+	                           (const char*)plain.p);
 	const dd_string ambiguous = dd_string_make((const uint8_t*)storage->amb_buf, (size_t)amb_n);
 	{
 		df_search s;
@@ -2658,16 +2713,20 @@ static void should_read_a_favourite_without_the_file_system(dd_test* t)
 	const df_item_selector away_sel = df_item_selector_parse(away);
 	(void)df_search_add_selector(&storage->away_search, &away_sel);
 	(void)df_search_parse(away, &storage->parsed_away);
-	df_expect_bool_eq(t, true, df_search_eq(&storage->parsed_away, &storage->away_search), "parsing keeps a place that is away", __FILE__,
-	                  __LINE__);
-	df_expect_bool_eq(t, true, df_search_can_be_read_from(&storage->away_search, away), "a place that is away reads back",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_search_eq(&storage->parsed_away, &storage->away_search),
+	                  "parsing keeps a place that is away", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_search_can_be_read_from(&storage->away_search, away),
+	                  "a place that is away reads back", __FILE__, __LINE__);
 
 	df_search_init(&storage->in_view);
 	(void)df_search_parse(folder, &storage->in_view);
-	df_expect_bool_eq(t, false, df_search_can_be_read_from(&storage->in_view, spaced), "another folder", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_search_can_be_read_from(&storage->in_view, f_rec), "the folder's tree", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_search_can_be_read_from(&storage->in_view, dd_string_make((const uint8_t*)storage->b_yr, (size_t)n_yr)),
+	df_expect_bool_eq(t, false, df_search_can_be_read_from(&storage->in_view, spaced), "another folder", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, false, df_search_can_be_read_from(&storage->in_view, f_rec), "the folder's tree", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, false,
+	                  df_search_can_be_read_from(&storage->in_view,
+	                                             dd_string_make((const uint8_t*)storage->b_yr, (size_t)n_yr)),
 	                  "the folder and a year", __FILE__, __LINE__);
 	{
 		df_search s;
@@ -2683,8 +2742,8 @@ static void should_read_a_favourite_without_the_file_system(dd_test* t)
 	}
 	{
 		df_search_init(&storage->empty);
-		df_expect_bool_eq(t, false, df_search_can_be_read_from(&storage->empty, df_string_empty()), "an empty search", __FILE__,
-		                  __LINE__);
+		df_expect_bool_eq(t, false, df_search_can_be_read_from(&storage->empty, df_string_empty()), "an empty search",
+		                  __FILE__, __LINE__);
 	}
 	dd_free(t->alloc, storage, sizeof *storage);
 }
@@ -2727,8 +2786,10 @@ static void should_star_a_favourite_search_in_view(dd_test* t)
 		}
 	}
 
-	const dd_string starred = df_test_temps_next_folder(df_cs("starred"), dd_slice_of(storage->st_buf, sizeof storage->st_buf));
-	const dd_string unstarred = df_test_temps_next_folder(df_cs("unstarred"), dd_slice_of(storage->un_buf, sizeof storage->un_buf));
+	const dd_string starred = df_test_temps_next_folder(df_cs("starred"),
+	                                                    dd_slice_of(storage->st_buf, sizeof storage->st_buf));
+	const dd_string unstarred = df_test_temps_next_folder(df_cs("unstarred"),
+	                                                      dd_slice_of(storage->un_buf, sizeof storage->un_buf));
 
 	df_search_init(&storage->folder);
 	df_search_init(&storage->filtered);
@@ -2739,10 +2800,12 @@ static void should_star_a_favourite_search_in_view(dd_test* t)
 	(void)df_search_parse(dd_string_make((const uint8_t*)storage->filt_buf, (size_t)fn), &storage->filtered);
 	(void)df_search_add_selector_text(&storage->other, unstarred);
 
-	const dd_string folder_text = df_intern(df_search_text(&storage->folder, dd_slice_of((uint8_t*)storage->folder_text_buf,
-	                                                                           sizeof storage->folder_text_buf)));
-	const dd_string filtered_text = df_intern(df_search_text(&storage->filtered, dd_slice_of((uint8_t*)storage->filtered_text_buf,
-	                                                                               sizeof storage->filtered_text_buf)));
+	const dd_string folder_text = df_intern(
+		df_search_text(&storage->folder,
+	                   dd_slice_of((uint8_t*)storage->folder_text_buf, sizeof storage->folder_text_buf)));
+	const dd_string filtered_text = df_intern(
+		df_search_text(&storage->filtered,
+	                   dd_slice_of((uint8_t*)storage->filtered_text_buf, sizeof storage->filtered_text_buf)));
 
 	// The heading holds the folder too, as a store edited by hand might: it is still no search.
 	df_array_clear(&df_setting()->favorite_searches);
@@ -2761,8 +2824,8 @@ static void should_star_a_favourite_search_in_view(dd_test* t)
 	                  "the favourite search opens", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, fx->state.search_is_favorite, "a favourite folder and year is starred", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, true, df_view_state_open(&fx->state, &storage->other, dd_view_string_make(NULL, 0)), "another folder opens",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_view_state_open(&fx->state, &storage->other, dd_view_string_make(NULL, 0)),
+	                  "another folder opens", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, fx->state.search_is_favorite, "another folder is not starred", __FILE__, __LINE__);
 
 	df_array_clear(&df_setting()->favorite_searches);
@@ -2770,8 +2833,8 @@ static void should_star_a_favourite_search_in_view(dd_test* t)
 	(void)test_array_push_copy(&df_setting()->favorite_searches, &f2);
 	df_expect_bool_eq(t, true, df_view_state_open(&fx->state, &storage->folder, dd_view_string_make(NULL, 0)),
 	                  "the folder opens again", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, fx->state.search_is_favorite, "a heading holding the folder does not star it",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, fx->state.search_is_favorite, "a heading holding the folder does not star it", __FILE__,
+	                  __LINE__);
 
 	df_array_clear(&df_setting()->favorite_searches);
 	for (size_t i = 0; i < saved_favs.count; ++i)
@@ -2923,18 +2986,22 @@ static void should_preserve_query_when_toggling_recursive_selectors(dd_test* t)
 
 	storage->recursive = storage->search;
 	df_search_set_recursive(&storage->recursive, true);
-	df_expect_bool_eq(t, true, df_search_has_recursive_selector(&storage->recursive), "selectors become recursive", __FILE__,
+	df_expect_bool_eq(t, true, df_search_has_recursive_selector(&storage->recursive), "selectors become recursive",
+	                  __FILE__, __LINE__);
+	df_expect_size_eq(t, storage->search.term_count, storage->recursive.term_count, "terms are preserved", __FILE__,
 	                  __LINE__);
-	df_expect_size_eq(t, storage->search.term_count, storage->recursive.term_count, "terms are preserved", __FILE__, __LINE__);
-	df_expect_size_eq(t, storage->search.selector_count, storage->recursive.selector_count, "selector count is preserved", __FILE__,
-	                  __LINE__);
+	df_expect_size_eq(t, storage->search.selector_count, storage->recursive.selector_count,
+	                  "selector count is preserved", __FILE__, __LINE__);
 	if (storage->recursive.selector_count >= 2)
 	{
-		df_expect_text_ieq(t, df_cs("*.jpg"), storage->recursive.selectors[storage->recursive.selector_count - 1].wildcard,
+		df_expect_text_ieq(t, df_cs("*.jpg"),
+		                   storage->recursive.selectors[storage->recursive.selector_count - 1].wildcard,
 		                   "selector wildcard is preserved", __FILE__, __LINE__);
 	}
-	df_expect_bool_eq(t, true, df_search_has_media_type(&storage->recursive), "media type is preserved", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 2020, df_search_find_date_parts(&storage->recursive).year, "date is preserved", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_search_has_media_type(&storage->recursive), "media type is preserved", __FILE__,
+	                  __LINE__);
+	df_expect_i32_eq(t, 2020, df_search_find_date_parts(&storage->recursive).year, "date is preserved", __FILE__,
+	                 __LINE__);
 
 	df_search_remove_recursive(&storage->recursive);
 	char f1[DF_LINE_CAP];
@@ -3102,9 +3169,9 @@ static void should_match_related_by_album(dd_test* t)
 	anchor.track = (df_xy16){3, 12};
 
 	df_index_file candidate = make_related_candidate(df_cs("track5.mp3"));
-	candidate.metadata.album = df_intern(df_cs("Album"));
-	candidate.metadata.disk = (df_xy16){1, 1};
-	candidate.metadata.track = (df_xy16){5, 12};
+	df_test_set_detail(&candidate.metadata, album, df_interned_of(df_cs("Album")));
+	df_test_set_detail(&candidate.metadata, disk, (df_xy16){1, 1});
+	df_test_set_detail(&candidate.metadata, track, (df_xy16){5, 12});
 
 	const df_search_result match = match_related(t, &anchor, df_cs("track5.mp3"), &candidate);
 	df_expect_bool_eq(t, true, df_search_result_is_match(&match), "same album is related", __FILE__, __LINE__);
@@ -3113,7 +3180,7 @@ static void should_match_related_by_album(dd_test* t)
 
 	// Two artists can both have a "Greatest Hits", so a named artist on each side has to agree.
 	anchor.album_artist = df_intern(df_cs("One"));
-	candidate.metadata.album_artist = df_intern(df_cs("Another"));
+	df_test_set_detail(&candidate.metadata, album_artist, df_interned_of(df_cs("Another")));
 	const df_search_result diff_artist = match_related(t, &anchor, df_cs("track5.mp3"), &candidate);
 	df_expect_bool_eq(t, false, df_search_result_is_match(&diff_artist),
 	                  "a different album artist is not the same album", __FILE__, __LINE__);
@@ -3127,16 +3194,16 @@ static void should_match_related_by_series(dd_test* t)
 	anchor.episode = (df_xy16){5, 10};
 
 	df_index_file candidate = make_related_candidate(df_cs("episode7.mkv"));
-	candidate.metadata.show = df_intern(df_cs("Show"));
-	candidate.metadata.season = 2;
-	candidate.metadata.episode = (df_xy16){7, 10};
+	df_test_set_detail(&candidate.metadata, show, df_interned_of(df_cs("Show")));
+	df_test_set_detail(&candidate.metadata, season, 2);
+	df_test_set_detail(&candidate.metadata, episode, (df_xy16){7, 10});
 
 	const df_search_result match = match_related(t, &anchor, df_cs("episode7.mkv"), &candidate);
 	df_expect_bool_eq(t, true, df_search_result_is_match(&match), "same series is related", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("series"), matched_axis(&match), "series axis", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 2, match.distance, "distance is the gap in episode order", __FILE__, __LINE__);
 
-	candidate.metadata.show = df_intern(df_cs("Other show"));
+	df_test_set_detail(&candidate.metadata, show, df_interned_of(df_cs("Other show")));
 	const df_search_result diff_show = match_related(t, &anchor, df_cs("episode7.mkv"), &candidate);
 	df_expect_bool_eq(t, false, df_search_result_is_match(&diff_show), "a different show is unrelated", __FILE__,
 	                  __LINE__);
@@ -3151,7 +3218,7 @@ static void should_match_related_by_film(dd_test* t)
 	anchor.kind = DF_MEDIA_KIND_FILM;
 
 	df_index_file candidate = make_related_candidate(df_cs("Dont.Look.Up.2021.720p.mkv"));
-	candidate.metadata.title = df_intern(df_cs("Dont Look Up"));
+	candidate.metadata.title = df_interned_of(df_cs("Dont Look Up"));
 	candidate.metadata.year = 2021;
 	candidate.metadata.kind = DF_MEDIA_KIND_FILM;
 
@@ -3242,12 +3309,12 @@ static void should_report_the_strongest_related_axis(dd_test* t)
 	df_date_pack_add(&candidate.metadata.dates, DF_DATE_SOURCE_EXIF_ORIGINAL, anchor.metadata_created,
 	                 DF_DATE_PACK_NO_OFFSET);
 	candidate.metadata.coordinate = anchor.gps;
-	candidate.metadata.album = df_intern(df_cs("Album"));
+	df_test_set_detail(&candidate.metadata, album, df_interned_of(df_cs("Album")));
 
 	const df_search_result r1 = match_related(t, &anchor, df_cs("everything.jpg"), &candidate);
 	df_expect_text_ieq(t, df_cs("album"), matched_axis(&r1), "album outranks time and place", __FILE__, __LINE__);
 
-	candidate.metadata.album = df_string_empty();
+	df_test_set_detail(&candidate.metadata, album, df_interned_empty());
 	const df_search_result r2 = match_related(t, &anchor, df_cs("everything.jpg"), &candidate);
 	df_expect_text_ieq(t, df_cs("time"), matched_axis(&r2), "time outranks place", __FILE__, __LINE__);
 
@@ -3261,13 +3328,13 @@ static df_index_file make_taken_item(int64_t d, dd_string person)
 	df_index_file item;
 	memset(&item, 0, sizeof item);
 	item.ft = df_files_file_type_from_name(df_cs("photo.jpg"));
-	item.name = df_intern(df_cs("photo.jpg"));
+	item.name = df_interned_of(df_cs("photo.jpg"));
 	item.has_metadata = true;
 	df_date_pack_add(&item.metadata.dates, DF_DATE_SOURCE_EXIF_ORIGINAL, d, DF_DATE_PACK_NO_OFFSET);
 	if (person.len > 0)
 	{
 		char qbuf[DF_LINE_CAP];
-		item.metadata.people = df_intern(df_quote_term_value(person, dd_slice_of((uint8_t*)qbuf, sizeof qbuf)));
+		item.metadata.people = df_interned_of(df_quote_term_value(person, dd_slice_of((uint8_t*)qbuf, sizeof qbuf)));
 	}
 	return item;
 }
@@ -3304,9 +3371,11 @@ static void should_find_a_day_and_month_in_every_year_with_on_this_day(dd_test* 
 		return;
 	}
 	const dd_string kept = as_platform_path(df_cs("c:\\photos\\kept"), dd_slice_of(storage->b1, sizeof storage->b1));
-	const dd_string left_out = as_platform_path(df_cs("c:\\photos\\left out"), dd_slice_of(storage->b2, sizeof storage->b2));
+	const dd_string left_out = as_platform_path(df_cs("c:\\photos\\left out"),
+	                                            dd_slice_of(storage->b2, sizeof storage->b2));
 	const dd_string deeper = combine_path(left_out, df_cs("deeper"), dd_slice_of(storage->b3, sizeof storage->b3));
-	const dd_string left_outside = as_platform_path(df_cs("c:\\photos\\left outside"), dd_slice_of(storage->b4, sizeof storage->b4));
+	const dd_string left_outside = as_platform_path(df_cs("c:\\photos\\left outside"),
+	                                                dd_slice_of(storage->b4, sizeof storage->b4));
 
 	df_search_init(&storage->christmas_eve);
 	(void)df_on_this_day_search(12, 24, NULL, &storage->christmas_eve);
@@ -3317,11 +3386,13 @@ static void should_find_a_day_and_month_in_every_year_with_on_this_day(dd_test* 
 	}
 	{
 		const df_index_file f = make_taken_item(make_date(2005, 12, 24, 18, 0, 0), df_string_empty());
-		df_expect_bool_eq(t, true, found_in_folder(&storage->christmas_eve, &f, kept), "in any year", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, found_in_folder(&storage->christmas_eve, &f, kept), "in any year", __FILE__,
+		                  __LINE__);
 	}
 	{
 		const df_index_file f = make_taken_item(make_date(2019, 12, 25, 10, 0, 0), df_string_empty());
-		df_expect_bool_eq(t, false, found_in_folder(&storage->christmas_eve, &f, kept), "and no other day", __FILE__, __LINE__);
+		df_expect_bool_eq(t, false, found_in_folder(&storage->christmas_eve, &f, kept), "and no other day", __FILE__,
+		                  __LINE__);
 	}
 
 	df_search_init(&storage->leap_day);
@@ -3338,7 +3409,8 @@ static void should_find_a_day_and_month_in_every_year_with_on_this_day(dd_test* 
 	}
 	{
 		const df_index_file f = make_taken_item(make_date(2021, 2, 28, 12, 0, 0), df_string_empty());
-		df_expect_bool_eq(t, false, found_in_folder(&storage->leap_day, &f, kept), "nor 28 February", __FILE__, __LINE__);
+		df_expect_bool_eq(t, false, found_in_folder(&storage->leap_day, &f, kept), "nor 28 February", __FILE__,
+		                  __LINE__);
 	}
 
 	const dd_string ex_folders[] = {left_out, df_cs("not a folder")};
@@ -3354,14 +3426,15 @@ static void should_find_a_day_and_month_in_every_year_with_on_this_day(dd_test* 
 
 	{
 		const df_index_file f = make_taken_item(christmas, df_cs("Ann Lee"));
-		df_expect_bool_eq(t, false, found_in_folder(&storage->without, &f, kept), "a person left out is left out", __FILE__,
-		                  __LINE__);
+		df_expect_bool_eq(t, false, found_in_folder(&storage->without, &f, kept), "a person left out is left out",
+		                  __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, found_in_folder(&storage->christmas_eve, &f, left_out),
 		                  "and what is left out is found by a search that does not say so", __FILE__, __LINE__);
 	}
 	{
 		const df_index_file f = make_taken_item(christmas, df_cs("Bob Lee"));
-		df_expect_bool_eq(t, true, found_in_folder(&storage->without, &f, kept), "and only that person", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, found_in_folder(&storage->without, &f, kept), "and only that person", __FILE__,
+		                  __LINE__);
 	}
 	{
 		const df_index_file f = make_taken_item(christmas, df_string_empty());
@@ -3386,9 +3459,10 @@ static void should_find_a_day_and_month_in_every_year_with_on_this_day(dd_test* 
 
 	// The search is the text the address box shows, so Back, a favorite or an agent finds the same items.
 	df_search_init(&storage->reparsed);
-	(void)df_search_parse(df_search_text(&storage->without, dd_slice_of((uint8_t*)storage->wbuf, sizeof storage->wbuf)), &storage->reparsed);
-	df_expect_bool_eq(t, true, search_terms_eq(&storage->reparsed, &storage->without), "it reads back as it is written", __FILE__,
-	                  __LINE__);
+	(void)df_search_parse(df_search_text(&storage->without, dd_slice_of((uint8_t*)storage->wbuf, sizeof storage->wbuf)),
+	                      &storage->reparsed);
+	df_expect_bool_eq(t, true, search_terms_eq(&storage->reparsed, &storage->without), "it reads back as it is written",
+	                  __FILE__, __LINE__);
 	dd_free(t->alloc, storage, sizeof *storage);
 }
 
@@ -3415,12 +3489,13 @@ static void should_relate_the_same_day_in_other_years_as_on_this_day(dd_test* t)
 
 	earlier.metadata.coordinate = anchor.gps;
 	const df_search_result r_place = match_related(t, &anchor, df_cs("christmas-2015.jpg"), &earlier);
-	df_expect_text_ieq(t, df_cs("on this day"), matched_axis(&r_place), "On this day outranks the same place",
-	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("on this day"), matched_axis(&r_place), "On this day outranks the same place", __FILE__,
+	                   __LINE__);
 
 	// Left out of On this day, it is found by its place as it was before there was a group for the day.
 	char pbuf[64];
-	earlier.metadata.people = df_intern(df_quote_term_value(df_cs("Ann Lee"), dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
+	earlier.metadata.people = df_interned_of(
+		df_quote_term_value(df_cs("Ann Lee"), dd_slice_of((uint8_t*)pbuf, sizeof pbuf)));
 	const dd_string ex_people[] = {df_cs("Ann Lee")};
 	df_set_on_this_day_exclusions(dd_view_string_make(NULL, 0), (dd_view_string){ex_people, 1});
 	const df_search_result r_excl = match_related(t, &anchor, df_cs("christmas-2015.jpg"), &earlier);
@@ -3437,7 +3512,7 @@ static void should_relate_the_same_day_in_other_years_as_on_this_day(dd_test* t)
 
 	// A file's own stamp says when it was copied, not when it was taken.
 	df_index_file copied = make_related_candidate(df_cs("copied.jpg"));
-	copied.metadata.title = df_intern(df_cs("Copied"));
+	copied.metadata.title = df_interned_of(df_cs("Copied"));
 	copied.file_created = make_date(2015, 12, 24, 12, 0, 0);
 	const df_search_result r_cop = match_related(t, &anchor, df_cs("copied.jpg"), &copied);
 	df_expect_bool_eq(t, false, df_search_result_is_match(&r_cop), "a file stamp alone is not On this day", __FILE__,
@@ -3508,7 +3583,8 @@ static void should_match_related(dd_test* t)
 	}
 	df_test_shared_context* stc = df_test_shared_context_get(t);
 	const dd_string tf = df_test_files_folder(dd_slice_of(storage->tf_buf, sizeof storage->tf_buf));
-	const dd_string path = combine_path(tf, df_cs("Test.jpg"), dd_slice_of(storage->path_buf, sizeof storage->path_buf));
+	const dd_string path = combine_path(tf, df_cs("Test.jpg"),
+	                                    dd_slice_of(storage->path_buf, sizeof storage->path_buf));
 
 	const df_index_folder* folder = df_index_items_find(&stc->test_index.items, tf);
 	df_index_state_scan_item(&stc->test_index, folder, path, true, false, false, false, 0, false,
@@ -3519,16 +3595,17 @@ static void should_match_related(dd_test* t)
 	}
 
 	memset(&storage->item_file, 0, sizeof storage->item_file);
-	if (!df_expect_bool_eq(t, true, df_index_state_find_item(&stc->test_index, path, &storage->item_file), "find Test.jpg",
-	                       __FILE__, __LINE__))
+	if (!df_expect_bool_eq(t, true, df_index_state_find_item(&stc->test_index, path, &storage->item_file),
+	                       "find Test.jpg", __FILE__, __LINE__))
 	{
 		dd_free(t->alloc, storage, sizeof *storage);
 		return;
 	}
 
 	const df_index_folder* scanned_folder = df_index_items_find(&stc->test_index.items, tf);
-	const df_index_file* scanned_file =
-		scanned_folder != NULL ? df_index_folder_find_file(scanned_folder, df_cs("Test.jpg")) : NULL;
+	const df_index_file* scanned_file = scanned_folder != NULL
+	                                        ? df_index_folder_find_file(scanned_folder, df_cs("Test.jpg"))
+	                                        : NULL;
 	df_item item;
 	memset(&item, 0, sizeof item);
 	if (scanned_folder != NULL && scanned_file != NULL)
@@ -3549,20 +3626,23 @@ static void should_match_related(dd_test* t)
 	char sum_buf[DF_LINE_CAP];
 	// The item the search started at, then the perceptual copies that duplicate search can also see.
 	df_expect_text_ieq(
-		t, df_cs("duplicate:Small.jpg duplicate:Test.jpg duplicate:Test180.jpg duplicate:Test270.jpg duplicate:Test90.jpg"),
+		t,
+		df_cs(
+			"duplicate:Small.jpg duplicate:Test.jpg duplicate:Test180.jpg duplicate:Test270.jpg duplicate:Test90.jpg"),
 		related_result_summary(&stc->test_index, &storage->rel_search, dd_slice_of((uint8_t*)sum_buf, sizeof sum_buf)),
 		"Related", __FILE__, __LINE__);
 
 	r.group = 0;
 	storage->different_size = storage->item_file;
-	storage->different_size.name = df_intern(df_cs("different-name.jpg"));
+	storage->different_size.name = df_interned_of(df_cs("different-name.jpg"));
 	storage->different_size.size += 1;
 	storage->different_size.has_phash = false;
 
 	df_search_init(&storage->related_search);
 	df_search_set_related(&storage->related_search, &r);
 	(void)df_search_matcher_init(&storage->matcher, &storage->related_search, 0, NULL, NULL);
-	const df_search_result res = df_search_matcher_match_item(&storage->matcher, df_string_empty(), &storage->different_size);
+	const df_search_result res = df_search_matcher_match_item(&storage->matcher, df_string_empty(),
+	                                                          &storage->different_size);
 
 	// Equal CRC is evidence of a copy only when the sizes agree, so a bumped size has to fall through
 	// the duplicate rules. It is still the same photo, so capture time catches it.
@@ -3595,22 +3675,21 @@ static void should_not_treat_anchored_perceptual_group_as_pairwise_duplicate(dd_
 
 	df_index_file candidate;
 	memset(&candidate, 0, sizeof candidate);
-	candidate.name = df_intern(df_cs("right.jpg"));
-	candidate.ft = df_files_file_type_from_name(candidate.name);
+	candidate.name = df_interned_of(df_cs("right.jpg"));
+	candidate.ft = df_files_file_type_from_name(df_interned_text(candidate.name));
 	candidate.has_metadata = true;
 	df_date_pack_add(&candidate.metadata.dates, DF_DATE_SOURCE_EXIF_ORIGINAL, related.metadata_created,
 	                 DF_DATE_PACK_NO_OFFSET);
 	candidate.metadata.width = 100;
 	candidate.metadata.height = 100;
-	candidate.phash = (df_phash_rotations){{right, 0, 0, 0}};
-	candidate.has_phash = true;
+	df_index_file_set_phash(&candidate, (df_phash_rotations){{right, 0, 0, 0}});
 	candidate.duplicates = (df_duplicate_info){.group = 7, .count = 3, .grade = DF_COPY_GRADE_SAME_PICTURE};
 
 	df_expect_i32_eq(t, 12, df_phash_distance(left, right), "non-anchor pair distance", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_dup_match_matched(df_dup_match(&related, &candidate)),
 	                  "sharing an anchored perceptual group is not pairwise duplicate evidence", __FILE__, __LINE__);
 
-	candidate.phash = (df_phash_rotations){{base, 0, 0, 0}};
+	df_index_file_set_phash(&candidate, (df_phash_rotations){{base, 0, 0, 0}});
 	df_expect_i32_eq(t, (int32_t)DF_COPY_GRADE_SAME_PICTURE, (int32_t)df_dup_match(&related, &candidate).grade,
 	                 "direct perceptual evidence against the queried item still matches", __FILE__, __LINE__);
 
@@ -3618,8 +3697,10 @@ static void should_not_treat_anchored_perceptual_group_as_pairwise_duplicate(dd_
 	df_expect_bool_eq(t, false, df_dup_match_matched(df_dup_match(&related, &candidate)),
 	                  "a crowd-declined burst frame is not a related duplicate", __FILE__, __LINE__);
 	related.duplicate_crowded = false;
-	candidate.duplicates = (df_duplicate_info){
-		.group = 7, .count = 3, .same_picture_crowded = 1, .grade = DF_COPY_GRADE_SAME_PICTURE};
+	candidate.duplicates = (df_duplicate_info){.group = 7,
+	                                           .count = 3,
+	                                           .same_picture_crowded = 1,
+	                                           .grade = DF_COPY_GRADE_SAME_PICTURE};
 	df_expect_bool_eq(t, false, df_dup_match_matched(df_dup_match(&related, &candidate)),
 	                  "a candidate from a crowd-declined burst is not a related duplicate", __FILE__, __LINE__);
 }
@@ -3647,15 +3728,14 @@ static void should_use_only_exact_groups_for_related_duplicate_shortcut(dd_test*
 
 	df_index_file candidate;
 	memset(&candidate, 0, sizeof candidate);
-	candidate.name = df_intern(df_cs("turned.jpg"));
-	candidate.ft = df_files_file_type_from_name(candidate.name);
+	candidate.name = df_interned_of(df_cs("turned.jpg"));
+	candidate.ft = df_files_file_type_from_name(df_interned_text(candidate.name));
 	candidate.has_metadata = true;
 	df_date_pack_add(&candidate.metadata.dates, DF_DATE_SOURCE_EXIF_ORIGINAL, related.metadata_created,
 	                 DF_DATE_PACK_NO_OFFSET);
 	candidate.metadata.width = 100;
 	candidate.metadata.height = 100;
-	candidate.phash = (df_phash_rotations){{turned, 0, 0, 0}};
-	candidate.has_phash = true;
+	df_index_file_set_phash(&candidate, (df_phash_rotations){{turned, 0, 0, 0}});
 	candidate.duplicates = (df_duplicate_info){.group = 11, .count = 4, .grade = DF_COPY_GRADE_IDENTICAL};
 	candidate.exact_duplicate_group = 2;
 
@@ -3693,12 +3773,18 @@ static void should_clear_exact_duplicate_shortcut_outside_collection(dd_test* t)
 	                                                       dd_slice_of(storage->r1_buf, sizeof storage->r1_buf));
 	const dd_string second_root = df_test_temps_next_folder(df_cs("outside-exact-second"),
 	                                                        dd_slice_of(storage->r2_buf, sizeof storage->r2_buf));
-	const dd_string first_a = combine_path(first_root, df_cs("first-a.jpg"), dd_slice_of(storage->fa_buf, sizeof storage->fa_buf));
-	const dd_string first_b = combine_path(first_root, df_cs("first-b.jpg"), dd_slice_of(storage->fb_buf, sizeof storage->fb_buf));
-	const dd_string second_a = combine_path(second_root, df_cs("second-a.jpg"), dd_slice_of(storage->sa_buf, sizeof storage->sa_buf));
-	const dd_string second_b = combine_path(second_root, df_cs("second-b.jpg"), dd_slice_of(storage->sb_buf, sizeof storage->sb_buf));
-	const dd_string test_jpg = combine_path(tf, df_cs("Test.jpg"), dd_slice_of(storage->tj_buf, sizeof storage->tj_buf));
-	const dd_string small_jpg = combine_path(tf, df_cs("Small.jpg"), dd_slice_of(storage->sj_buf, sizeof storage->sj_buf));
+	const dd_string first_a = combine_path(first_root, df_cs("first-a.jpg"),
+	                                       dd_slice_of(storage->fa_buf, sizeof storage->fa_buf));
+	const dd_string first_b = combine_path(first_root, df_cs("first-b.jpg"),
+	                                       dd_slice_of(storage->fb_buf, sizeof storage->fb_buf));
+	const dd_string second_a = combine_path(second_root, df_cs("second-a.jpg"),
+	                                        dd_slice_of(storage->sa_buf, sizeof storage->sa_buf));
+	const dd_string second_b = combine_path(second_root, df_cs("second-b.jpg"),
+	                                        dd_slice_of(storage->sb_buf, sizeof storage->sb_buf));
+	const dd_string test_jpg = combine_path(tf, df_cs("Test.jpg"),
+	                                        dd_slice_of(storage->tj_buf, sizeof storage->tj_buf));
+	const dd_string small_jpg = combine_path(tf, df_cs("Small.jpg"),
+	                                         dd_slice_of(storage->sj_buf, sizeof storage->sj_buf));
 
 	(void)copy_file_test(test_jpg, first_a);
 	(void)copy_file_test(test_jpg, first_b);
@@ -3721,8 +3807,8 @@ static void should_clear_exact_duplicate_shortcut_outside_collection(dd_test* t)
 
 	memset(&storage->fa_file, 0, sizeof storage->fa_file);
 	(void)df_index_state_find_item(&storage->index, first_a, &storage->fa_file);
-	df_expect_bool_eq(t, true, storage->fa_file.exact_duplicate_group != 0, "first collection earned an exact group", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, storage->fa_file.exact_duplicate_group != 0, "first collection earned an exact group",
+	                  __FILE__, __LINE__);
 
 	df_index_roots second_roots;
 	df_index_roots_init(&second_roots);
@@ -3748,8 +3834,8 @@ static void should_clear_exact_duplicate_shortcut_outside_collection(dd_test* t)
 	related.exact_group = storage->fa_file.exact_duplicate_group;
 	related.is_loaded = true;
 
-	df_expect_u32_eq(t, 0u, related.exact_group, "outside collection rows do not keep stale exact group ids",
-	                 __FILE__, __LINE__);
+	df_expect_u32_eq(t, 0u, related.exact_group, "outside collection rows do not keep stale exact group ids", __FILE__,
+	                 __LINE__);
 	df_expect_bool_eq(t, false, df_dup_match_matched(df_dup_match(&related, &storage->sa_file)),
 	                  "a stale outside exact id cannot match an unrelated current exact group", __FILE__, __LINE__);
 
@@ -3778,7 +3864,8 @@ static void should_match_related_from_text(dd_test* t)
 	}
 	df_test_shared_context* stc = df_test_shared_context_get(t);
 	const dd_string tf = df_test_files_folder(dd_slice_of(storage->tf_buf, sizeof storage->tf_buf));
-	const dd_string path = combine_path(tf, df_cs("Test.jpg"), dd_slice_of(storage->path_buf, sizeof storage->path_buf));
+	const dd_string path = combine_path(tf, df_cs("Test.jpg"),
+	                                    dd_slice_of(storage->path_buf, sizeof storage->path_buf));
 
 	const df_index_folder* folder = df_index_items_find(&stc->test_index.items, tf);
 	df_index_state_scan_item(&stc->test_index, folder, path, true, false, false, false, 0, false,
@@ -3789,8 +3876,9 @@ static void should_match_related_from_text(dd_test* t)
 	}
 
 	const df_index_folder* scanned_folder = df_index_items_find(&stc->test_index.items, tf);
-	const df_index_file* scanned_file =
-		scanned_folder != NULL ? df_index_folder_find_file(scanned_folder, df_cs("Test.jpg")) : NULL;
+	const df_index_file* scanned_file = scanned_folder != NULL
+	                                        ? df_index_folder_find_file(scanned_folder, df_cs("Test.jpg"))
+	                                        : NULL;
 	df_item item;
 	memset(&item, 0, sizeof item);
 	if (scanned_folder != NULL && scanned_file != NULL)
@@ -3809,10 +3897,12 @@ static void should_match_related_from_text(dd_test* t)
 	df_search_init(&storage->rel);
 	df_search_set_related(&storage->rel, &r);
 	df_search_init(&storage->reparsed);
-	(void)df_search_parse(df_search_format_terms(&storage->rel, dd_slice_of((uint8_t*)storage->fbuf, sizeof storage->fbuf)), &storage->reparsed);
+	(void)df_search_parse(df_search_format_terms(&storage->rel,
+	                                             dd_slice_of((uint8_t*)storage->fbuf, sizeof storage->fbuf)),
+	                      &storage->reparsed);
 
-	df_expect_bool_eq(t, true, df_search_has_related(&storage->reparsed), "related survives a text round trip", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, df_search_has_related(&storage->reparsed), "related survives a text round trip",
+	                  __FILE__, __LINE__);
 	df_expect_text_ieq(t, path, storage->reparsed.related.path, "related path", __FILE__, __LINE__);
 
 	// Every field the axes compare has to be recovered from the index, so a favorite answers with the
@@ -3820,7 +3910,8 @@ static void should_match_related_from_text(dd_test* t)
 	char s1[DF_LINE_CAP];
 	char s2[DF_LINE_CAP];
 	df_expect_text_ieq(t, related_result_summary(&stc->test_index, &storage->rel, dd_slice_of((uint8_t*)s1, sizeof s1)),
-	                   related_result_summary(&stc->test_index, &storage->reparsed, dd_slice_of((uint8_t*)s2, sizeof s2)),
+	                   related_result_summary(&stc->test_index, &storage->reparsed,
+	                                          dd_slice_of((uint8_t*)s2, sizeof s2)),
 	                   "related search from text", __FILE__, __LINE__);
 	dd_free(t->alloc, storage, sizeof *storage);
 }
@@ -3919,8 +4010,7 @@ static void should_parse_search(dd_test* t)
 	if (df_expect_i32_eq(t, 2, (int32_t)parts.count, "a coordinate tokenizes as two components", __FILE__, __LINE__))
 	{
 		const df_search_part* p = (const df_search_part*)parts.p;
-		df_expect_bool_eq(t, true, p[1].modifier.positive, "a longitude's sign is not a negation", __FILE__,
-		                  __LINE__);
+		df_expect_bool_eq(t, true, p[1].modifier.positive, "a longitude's sign is not a negation", __FILE__, __LINE__);
 		df_expect_text_ieq(t, df_cs("-0.0985"), p[1].term, "the sign stays with the longitude", __FILE__, __LINE__);
 	}
 
@@ -4092,9 +4182,8 @@ static void should_parse_search_input(dd_test* t)
 	                   "Parse aaa", __FILE__, __LINE__);
 
 	df_view_state_open_text(&fx->state, df_cs("\"aaa\""));
-	df_expect_text_ieq(t, df_cs("\"aaa\""),
-	                   df_search_text(&fx->state.search, dd_slice_of((uint8_t*)tbuf, sizeof tbuf)), "Parse \"aaa\"",
-	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("\"aaa\""), df_search_text(&fx->state.search, dd_slice_of((uint8_t*)tbuf, sizeof tbuf)),
+	                   "Parse \"aaa\"", __FILE__, __LINE__);
 
 	df_test_fixture_destroy(fx);
 }
@@ -4138,9 +4227,10 @@ static void should_parent(dd_test* t)
 	{
 		return;
 	}
-	const dd_string folder = as_platform_path(df_cs("c:\\windows\\system32"), dd_slice_of(storage->p1, sizeof storage->p1));
-	df_expect_text_ieq(t, as_platform_path(df_cs("c:\\windows"), dd_slice_of(storage->p2, sizeof storage->p2)), sys_path_folder(folder),
-	                   "parent test", __FILE__, __LINE__);
+	const dd_string folder = as_platform_path(df_cs("c:\\windows\\system32"),
+	                                          dd_slice_of(storage->p1, sizeof storage->p1));
+	df_expect_text_ieq(t, as_platform_path(df_cs("c:\\windows"), dd_slice_of(storage->p2, sizeof storage->p2)),
+	                   sys_path_folder(folder), "parent test", __FILE__, __LINE__);
 	df_expect_text_ieq(t, as_platform_path(df_cs("c:\\"), dd_slice_of(storage->p3, sizeof storage->p3)),
 	                   sys_path_folder(sys_path_folder(folder)), "parent test", __FILE__, __LINE__);
 	df_expect_text_ieq(t, as_platform_path(df_cs("c:\\"), dd_slice_of(storage->p3, sizeof storage->p3)),
@@ -4164,33 +4254,40 @@ static void should_parent(dd_test* t)
 	df_index_state_index_folders(&fx->index, &df_test_cancel, df_test_cancel_gen, true);
 	df_index_roots_free(&roots);
 
-
 	(void)snprintf(storage->qbuf, sizeof storage->qbuf, "%.*s test", (int)base_folder.len, (const char*)base_folder.p);
 	df_view_state_open_text(&fx->state, dd_string_cstr(storage->qbuf));
 	df_expect_text_ieq(t, base_folder,
-	                   df_search_text(&fx->state.parent_search.parent, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+	                   df_search_text(&fx->state.parent_search.parent,
+	                                  dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 	                   "parent test", __FILE__, __LINE__);
 
-	df_view_state_open_text(&fx->state, combine_path(base_folder, df_cs("raw"), dd_slice_of(storage->raw_buf, sizeof storage->raw_buf)));
+	df_view_state_open_text(&fx->state, combine_path(base_folder, df_cs("raw"),
+	                                                 dd_slice_of(storage->raw_buf, sizeof storage->raw_buf)));
 	df_expect_text_ieq(t, base_folder,
-	                   df_search_text(&fx->state.parent_search.parent, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+	                   df_search_text(&fx->state.parent_search.parent,
+	                                  dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 	                   "parent \\raw", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("raw"), fx->state.parent_search.name, "parent name \\raw", __FILE__, __LINE__);
 
-	df_view_state_open_text(&fx->state, combine_path(base_folder, df_cs("*.png"), dd_slice_of(storage->png_buf, sizeof storage->png_buf)));
+	df_view_state_open_text(&fx->state, combine_path(base_folder, df_cs("*.png"),
+	                                                 dd_slice_of(storage->png_buf, sizeof storage->png_buf)));
 	df_expect_text_ieq(t, base_folder,
-	                   df_search_text(&fx->state.parent_search.parent, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+	                   df_search_text(&fx->state.parent_search.parent,
+	                                  dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 	                   "parent *.png", __FILE__, __LINE__);
 
-	(void)snprintf(storage->qbuf, sizeof storage->qbuf, "%.*s @photo", (int)base_folder.len, (const char*)base_folder.p);
+	(void)snprintf(storage->qbuf, sizeof storage->qbuf, "%.*s @photo", (int)base_folder.len,
+	               (const char*)base_folder.p);
 	df_view_state_open_text(&fx->state, dd_string_cstr(storage->qbuf));
 	df_expect_text_ieq(t, base_folder,
-	                   df_search_text(&fx->state.parent_search.parent, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+	                   df_search_text(&fx->state.parent_search.parent,
+	                                  dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 	                   "parent @photo", __FILE__, __LINE__);
 
 	df_view_state_open_text(&fx->state, df_cs("@photo"));
 	df_expect_text_ieq(t, df_string_empty(),
-	                   df_search_text(&fx->state.parent_search.parent, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+	                   df_search_text(&fx->state.parent_search.parent,
+	                                  dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 	                   "parent @photo", __FILE__, __LINE__);
 
 	df_view_state_open_text(&fx->state, df_cs("@photo"));
@@ -4200,28 +4297,33 @@ static void should_parent(dd_test* t)
 	// Parent broadens the query. It must not switch to a folder taken from the selection -
 	// that would be a different scope, not a wider one.
 	df_expect_text_ieq(t, df_string_empty(),
-	                   df_search_text(&fx->state.parent_search.parent, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+	                   df_search_text(&fx->state.parent_search.parent,
+	                                  dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 	                   "parent @photo with selection", __FILE__, __LINE__);
 
 	// DATES
 	df_view_state_open_text(&fx->state, df_cs("1972-may-25"));
 	df_expect_text_ieq(t, df_cs("1972-may"),
-	                   df_search_text(&fx->state.parent_search.parent, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+	                   df_search_text(&fx->state.parent_search.parent,
+	                                  dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 	                   "parent", __FILE__, __LINE__);
 
 	df_view_state_open_text(&fx->state, df_cs("may-25"));
 	df_expect_text_ieq(t, df_cs("May"),
-	                   df_search_text(&fx->state.parent_search.parent, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+	                   df_search_text(&fx->state.parent_search.parent,
+	                                  dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 	                   "parent", __FILE__, __LINE__);
 
 	df_view_state_open_text(&fx->state, df_cs("1972-may"));
 	df_expect_text_ieq(t, df_cs("1972"),
-	                   df_search_text(&fx->state.parent_search.parent, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+	                   df_search_text(&fx->state.parent_search.parent,
+	                                  dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 	                   "parent", __FILE__, __LINE__);
 
 	df_view_state_open_text(&fx->state, df_cs("2009 December"));
 	df_expect_text_ieq(t, df_cs("2009"),
-	                   df_search_text(&fx->state.parent_search.parent, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+	                   df_search_text(&fx->state.parent_search.parent,
+	                                  dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 	                   "parent", __FILE__, __LINE__);
 
 	df_test_fixture_destroy(fx);
@@ -4239,22 +4341,29 @@ static void should_parent(dd_test* t)
 	// A wildcard or recursive scope at a root still broadens - to the plain root folder.
 	{
 		df_search_init(&storage->s);
-		(void)df_search_parse(as_platform_path(df_cs("c:\\*.png"), dd_slice_of(storage->rb, sizeof storage->rb)), &storage->s);
+		(void)df_search_parse(as_platform_path(df_cs("c:\\*.png"), dd_slice_of(storage->rb, sizeof storage->rb)),
+		                      &storage->s);
 		read_search_parent(&storage->s, &storage->root_parent_1);
-		df_expect_text_ieq(t, root, df_search_text(&storage->root_parent_1.parent, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+		df_expect_text_ieq(t, root,
+		                   df_search_text(&storage->root_parent_1.parent,
+		                                  dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 		                   "parent of root *.png", __FILE__, __LINE__);
 	}
 	{
 		df_search_init(&storage->s);
-		(void)df_search_parse(as_platform_path(df_cs("c:\\**"), dd_slice_of(storage->rb, sizeof storage->rb)), &storage->s);
+		(void)df_search_parse(as_platform_path(df_cs("c:\\**"), dd_slice_of(storage->rb, sizeof storage->rb)),
+		                      &storage->s);
 		read_search_parent(&storage->s, &storage->root_parent_2);
-		df_expect_text_ieq(t, root, df_search_text(&storage->root_parent_2.parent, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+		df_expect_text_ieq(t, root,
+		                   df_search_text(&storage->root_parent_2.parent,
+		                                  dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 		                   "parent of root **", __FILE__, __LINE__);
 	}
 
 	// Terms are dropped one at a time, dates first, whether or not a folder selector is present.
 	{
-		(void)snprintf(storage->qbuf, sizeof storage->qbuf, "%.*s @photo 1972-may", (int)base_folder.len, (const char*)base_folder.p);
+		(void)snprintf(storage->qbuf, sizeof storage->qbuf, "%.*s @photo 1972-may", (int)base_folder.len,
+		               (const char*)base_folder.p);
 		df_search_init(&storage->s);
 		(void)df_search_parse(dd_string_cstr(storage->qbuf), &storage->s);
 		read_parent_query(&storage->s, &storage->folder_photo_date);
@@ -4262,17 +4371,19 @@ static void should_parent(dd_test* t)
 		                  __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, df_search_has_selector(&storage->folder_photo_date), "parent keeps the folder scope",
 		                  __FILE__, __LINE__);
-		df_expect_i32_eq(t, 1972, df_search_find_date_parts(&storage->folder_photo_date).year, "parent steps the date first",
-		                 __FILE__, __LINE__);
-		df_expect_i32_eq(t, 0, df_search_find_date_parts(&storage->folder_photo_date).month, "parent steps the date first",
-		                 __FILE__, __LINE__);
+		df_expect_i32_eq(t, 1972, df_search_find_date_parts(&storage->folder_photo_date).year,
+		                 "parent steps the date first", __FILE__, __LINE__);
+		df_expect_i32_eq(t, 0, df_search_find_date_parts(&storage->folder_photo_date).month,
+		                 "parent steps the date first", __FILE__, __LINE__);
 	}
 	{
-		(void)snprintf(storage->qbuf, sizeof storage->qbuf, "%.*s @photo", (int)base_folder.len, (const char*)base_folder.p);
+		(void)snprintf(storage->qbuf, sizeof storage->qbuf, "%.*s @photo", (int)base_folder.len,
+		               (const char*)base_folder.p);
 		df_search_init(&storage->s);
 		(void)df_search_parse(dd_string_cstr(storage->qbuf), &storage->s);
 		read_parent_query(&storage->s, &storage->p);
-		df_expect_text_ieq(t, base_folder, df_search_text(&storage->p, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
+		df_expect_text_ieq(t, base_folder,
+		                   df_search_text(&storage->p, dd_slice_of((uint8_t*)storage->tbuf, sizeof storage->tbuf)),
 		                   "parent then drops the media type", __FILE__, __LINE__);
 	}
 
@@ -4283,7 +4394,8 @@ static void should_parent(dd_test* t)
 	(void)df_search_add_location_name(&storage->place, df_cs("England"), DF_LOCATION_LEVEL_STATE);
 	(void)df_search_add_location_name(&storage->place, df_cs("United Kingdom"), DF_LOCATION_LEVEL_COUNTRY);
 	read_parent_query(&storage->place, &storage->place_parent);
-	df_expect_i32_eq(t, 1, (int32_t)storage->place_parent.term_count, "parent keeps one location term", __FILE__, __LINE__);
+	df_expect_i32_eq(t, 1, (int32_t)storage->place_parent.term_count, "parent keeps one location term", __FILE__,
+	                 __LINE__);
 	if (storage->place_parent.term_count >= 1)
 	{
 		df_expect_text_ieq(t, df_cs("United Kingdom"), storage->place_parent.terms[0].text, "parent keeps the country",
@@ -4292,7 +4404,8 @@ static void should_parent(dd_test* t)
 
 	// The country is then the whole location, so the next step drops it.
 	read_search_parent(&storage->place_parent, &storage->pp);
-	df_expect_bool_eq(t, true, !df_search_has_terms(&storage->pp.parent), "parent of a country drops it", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, !df_search_has_terms(&storage->pp.parent), "parent of a country drops it", __FILE__,
+	                  __LINE__);
 	dd_free(t->alloc, storage, sizeof *storage);
 }
 
@@ -4322,8 +4435,8 @@ static void should_escape(dd_test* t)
 	const uint32_t toggles0 = df_frame_full_screen_toggles();
 	fx->state.is_full_screen = true;
 	df_expect_bool_eq(t, true, df_view_state_escape(&fx->state), "fullscreen escape handled", __FILE__, __LINE__);
-	df_expect_u32_eq(t, toggles0 + 1u, df_frame_full_screen_toggles(),
-	                 "fullscreen escape toggled fullscreen", __FILE__, __LINE__);
+	df_expect_u32_eq(t, toggles0 + 1u, df_frame_full_screen_toggles(), "fullscreen escape toggled fullscreen", __FILE__,
+	                 __LINE__);
 	char tbuf[DF_PATH_CAP];
 	df_expect_text_ieq(t, rec_path, df_search_text(&fx->state.search, dd_slice_of((uint8_t*)tbuf, sizeof tbuf)),
 	                   "fullscreen escape preserves search", __FILE__, __LINE__);
@@ -4342,7 +4455,7 @@ static bool test_is_remote(df_location_cache* locations, df_gps coord, dd_string
 	file.ft = df_files_file_type_from_name(df_cs("test.jpg"));
 	file.has_metadata = true;
 	file.metadata.coordinate = coord;
-	file.metadata.location_place = stored_place.len > 0 ? df_intern(stored_place) : df_string_empty();
+	file.metadata.location_place = stored_place.len > 0 ? df_interned_of(stored_place) : df_interned_empty();
 	df_index_file_calc_search_presence(&file);
 
 	df_search search;
@@ -4420,7 +4533,7 @@ static void should_search_cyrillic_text(dd_test* t)
 	memset(&info, 0, sizeof info);
 	info.ft = df_files_file_type_from_name(df_cs("test.jpg"));
 	info.has_metadata = true;
-	info.metadata.description = df_intern(df_cs(description_with_x));
+	info.metadata.description = df_interned_of(df_cs(description_with_x));
 
 	const df_search_result r = df_search_matcher_match_item(&matcher, df_string_empty(), &info);
 	df_expect_bool_eq(t, true, df_search_result_is_match(&r), "Cyrillic X search", __FILE__, __LINE__);
@@ -4497,10 +4610,10 @@ static bool fw_matches(dd_test* t, dd_string query, dd_string folder, dd_string 
 		return false;
 	}
 	memset(&storage->file, 0, sizeof storage->file);
-	storage->file.name = df_intern(df_cs("photo.jpg"));
+	storage->file.name = df_interned_of(df_cs("photo.jpg"));
 	storage->file.ft = df_files_file_type_from_name(df_cs("photo.jpg"));
 	storage->file.has_metadata = true;
-	storage->file.metadata.tags = tag.len > 0 ? df_intern(tag) : df_string_empty();
+	storage->file.metadata.tags = tag.len > 0 ? df_interned_of(tag) : df_interned_empty();
 	df_index_file_calc_search_presence(&storage->file);
 
 	const dd_string path = combine_path(folder, df_cs("photo.jpg"), dd_slice_of(storage->pbuf, sizeof storage->pbuf));
@@ -4520,9 +4633,11 @@ static void should_evaluate_folder_wildcards_inside_boolean_search(dd_test* t)
 	                  "a negated folder wildcard excludes its folder", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, fw_matches(t, df_cs("-**Private**"), df_cs("c:\\photos\\Public"), df_string_empty()),
 	                  "and leaves unrelated folders alone", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, fw_matches(t, df_cs("**Private** -#hidden"), df_cs("c:\\photos\\Private"), df_cs("hidden")),
+	df_expect_bool_eq(t, false,
+	                  fw_matches(t, df_cs("**Private** -#hidden"), df_cs("c:\\photos\\Private"), df_cs("hidden")),
 	                  "a positive folder wildcard does not bypass a later exclusion", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, fw_matches(t, df_cs("**Private** -#hidden"), df_cs("c:\\photos\\Private"), df_cs("shown")),
+	df_expect_bool_eq(t, true,
+	                  fw_matches(t, df_cs("**Private** -#hidden"), df_cs("c:\\photos\\Private"), df_cs("shown")),
 	                  "but still matches when the exclusion does not", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false,
 	                  fw_matches(t, df_cs("(**Private** or **Public**) -#hidden"), df_cs("c:\\photos\\Public"),
@@ -4538,10 +4653,10 @@ static bool left_out_finds(const df_search* search, dd_string folder, dd_string 
 {
 	df_index_file file;
 	memset(&file, 0, sizeof file);
-	file.name = df_intern(name);
+	file.name = df_interned_of(name);
 	file.ft = df_files_file_type_from_name(name);
 	file.has_metadata = true;
-	file.metadata.tags = df_intern(df_cs("beach"));
+	file.metadata.tags = df_interned_of(df_cs("beach"));
 	df_index_file_calc_search_presence(&file);
 
 	uint8_t pbuf[DF_PATH_CAP];
@@ -4596,24 +4711,35 @@ static void should_leave_out_a_folder_a_minus_names(dd_test* t)
 		return;
 	}
 
-	const dd_string collection = as_platform_path(df_cs("C:\\collection"), dd_slice_of(storage->b_col, sizeof storage->b_col));
-	const dd_string year = as_platform_path(df_cs("C:\\collection\\2020"), dd_slice_of(storage->b_yr, sizeof storage->b_yr));
-	const dd_string year_tree = as_platform_path(df_cs("C:\\collection\\2020\\**"), dd_slice_of(storage->b_yt, sizeof storage->b_yt));
-	const dd_string summer = as_platform_path(df_cs("C:\\collection\\2020\\summer"), dd_slice_of(storage->b_sum, sizeof storage->b_sum));
-	const dd_string spaced = as_platform_path(df_cs("C:\\my photos\\2020"), dd_slice_of(storage->b_sp, sizeof storage->b_sp));
-	const dd_string y2021 = as_platform_path(df_cs("C:\\collection\\2021"), dd_slice_of(storage->b_21, sizeof storage->b_21));
-	const dd_string y20201 = as_platform_path(df_cs("C:\\collection\\20201"), dd_slice_of(storage->b_201, sizeof storage->b_201));
-	const dd_string ytmp = as_platform_path(df_cs("C:\\collection\\2020\\*.tmp"), dd_slice_of(storage->b_tmp, sizeof storage->b_tmp));
+	const dd_string collection = as_platform_path(df_cs("C:\\collection"),
+	                                              dd_slice_of(storage->b_col, sizeof storage->b_col));
+	const dd_string year = as_platform_path(df_cs("C:\\collection\\2020"),
+	                                        dd_slice_of(storage->b_yr, sizeof storage->b_yr));
+	const dd_string year_tree = as_platform_path(df_cs("C:\\collection\\2020\\**"),
+	                                             dd_slice_of(storage->b_yt, sizeof storage->b_yt));
+	const dd_string summer = as_platform_path(df_cs("C:\\collection\\2020\\summer"),
+	                                          dd_slice_of(storage->b_sum, sizeof storage->b_sum));
+	const dd_string spaced = as_platform_path(df_cs("C:\\my photos\\2020"),
+	                                          dd_slice_of(storage->b_sp, sizeof storage->b_sp));
+	const dd_string y2021 = as_platform_path(df_cs("C:\\collection\\2021"),
+	                                         dd_slice_of(storage->b_21, sizeof storage->b_21));
+	const dd_string y20201 = as_platform_path(df_cs("C:\\collection\\20201"),
+	                                          dd_slice_of(storage->b_201, sizeof storage->b_201));
+	const dd_string ytmp = as_platform_path(df_cs("C:\\collection\\2020\\*.tmp"),
+	                                        dd_slice_of(storage->b_tmp, sizeof storage->b_tmp));
 
-
-	(void)snprintf(storage->q_tree, sizeof storage->q_tree, "#beach -%.*s", (int)year_tree.len, (const char*)year_tree.p);
-	(void)snprintf(storage->q_quoted, sizeof storage->q_quoted, "#beach -\"%.*s\"", (int)spaced.len, (const char*)spaced.p);
+	(void)snprintf(storage->q_tree, sizeof storage->q_tree, "#beach -%.*s", (int)year_tree.len,
+	               (const char*)year_tree.p);
+	(void)snprintf(storage->q_quoted, sizeof storage->q_quoted, "#beach -\"%.*s\"", (int)spaced.len,
+	               (const char*)spaced.p);
 	(void)snprintf(storage->q_bang, sizeof storage->q_bang, "!%.*s", (int)year.len, (const char*)year.p);
-	(void)snprintf(storage->q_col, sizeof storage->q_col, "%.*s #beach", (int)collection.len, (const char*)collection.p);
+	(void)snprintf(storage->q_col, sizeof storage->q_col, "%.*s #beach", (int)collection.len,
+	               (const char*)collection.p);
 	(void)snprintf(storage->q_alone, sizeof storage->q_alone, "#beach -%.*s", (int)year.len, (const char*)year.p);
 	(void)snprintf(storage->q_pat, sizeof storage->q_pat, "#beach -%.*s", (int)ytmp.len, (const char*)ytmp.p);
 	(void)snprintf(storage->q_only, sizeof storage->q_only, "-%.*s", (int)year_tree.len, (const char*)year_tree.p);
-	(void)snprintf(storage->q_either, sizeof storage->q_either, "#beach or -%.*s", (int)year_tree.len, (const char*)year_tree.p);
+	(void)snprintf(storage->q_either, sizeof storage->q_either, "#beach or -%.*s", (int)year_tree.len,
+	               (const char*)year_tree.p);
 
 	df_search_init(&storage->tree);
 	(void)df_search_parse(dd_string_cstr(storage->q_tree), &storage->tree);
@@ -4638,8 +4764,8 @@ static void should_leave_out_a_folder_a_minus_names(dd_test* t)
 	{
 		df_expect_text_ieq(t, spaced, storage->quoted.terms[storage->quoted.term_count - 1].folder_val.folder,
 		                   "the whole path, spaces and all", __FILE__, __LINE__);
-		df_expect_bool_eq(t, false, storage->quoted.terms[storage->quoted.term_count - 1].folder_val.recursive, "the folder alone",
-		                  __FILE__, __LINE__);
+		df_expect_bool_eq(t, false, storage->quoted.terms[storage->quoted.term_count - 1].folder_val.recursive,
+		                  "the folder alone", __FILE__, __LINE__);
 	}
 
 	df_search_init(&storage->bang);
@@ -4659,16 +4785,18 @@ static void should_leave_out_a_folder_a_minus_names(dd_test* t)
 	{
 		df_search_init(&storage->s);
 		(void)df_search_parse(rt_texts[i], &storage->s);
-		df_expect_text_ieq(t, rt_texts[i], df_search_format_terms(&storage->s, dd_slice_of((uint8_t*)storage->fbuf, sizeof storage->fbuf)),
+		df_expect_text_ieq(t, rt_texts[i],
+		                   df_search_format_terms(&storage->s,
+		                                          dd_slice_of((uint8_t*)storage->fbuf, sizeof storage->fbuf)),
 		                   "written back as it was read", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true, df_search_can_be_read_from(&storage->s, rt_texts[i]), "read alike with or without probing",
-		                  __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, df_search_can_be_read_from(&storage->s, rt_texts[i]),
+		                  "read alike with or without probing", __FILE__, __LINE__);
 	}
 
-	df_expect_bool_eq(t, false, left_out_finds(&storage->tree, year, df_cs("a.jpg")), "what the folder holds is left out",
+	df_expect_bool_eq(t, false, left_out_finds(&storage->tree, year, df_cs("a.jpg")),
+	                  "what the folder holds is left out", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, left_out_finds(&storage->tree, summer, df_cs("b.jpg")), "and what is under it",
 	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, left_out_finds(&storage->tree, summer, df_cs("b.jpg")), "and what is under it", __FILE__,
-	                  __LINE__);
 	df_expect_bool_eq(t, true, left_out_finds(&storage->tree, y2021, df_cs("c.jpg")), "another folder is not", __FILE__,
 	                  __LINE__);
 	df_expect_bool_eq(t, true, left_out_finds(&storage->tree, y20201, df_cs("d.jpg")),
@@ -4685,7 +4813,8 @@ static void should_leave_out_a_folder_a_minus_names(dd_test* t)
 	(void)df_search_parse(dd_string_cstr(storage->q_pat), &storage->pattern);
 	df_expect_bool_eq(t, false, left_out_finds(&storage->pattern, year, df_cs("x.tmp")),
 	                  "a file pattern leaves out the files it names", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, left_out_finds(&storage->pattern, year, df_cs("a.jpg")), "and only those", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, left_out_finds(&storage->pattern, year, df_cs("a.jpg")), "and only those", __FILE__,
+	                  __LINE__);
 
 	df_search_init(&storage->only);
 	(void)df_search_parse(dd_string_cstr(storage->q_only), &storage->only);
@@ -4739,11 +4868,14 @@ static void should_search_with_a_folder_left_out(dd_test* t)
 	const dd_string raw = combine_path(tf, df_cs("raw"), dd_slice_of(storage->raw_buf, sizeof storage->raw_buf));
 	const int32_t photos = df_count_search_results_query(&stc->test_index, df_cs("@photo"));
 
-	(void)snprintf(storage->q1, sizeof storage->q1, "@photo -\"%.*s%c**\"", (int)raw.len, (const char*)raw.p, (char)preferred_path_sep());
+	(void)snprintf(storage->q1, sizeof storage->q1, "@photo -\"%.*s%c**\"", (int)raw.len, (const char*)raw.p,
+	               (char)preferred_path_sep());
 	(void)snprintf(storage->q2, sizeof storage->q2, "@photo -\"%.*s\"", (int)raw.len, (const char*)raw.p);
-	(void)snprintf(storage->q3, sizeof storage->q3, "@photo -\"%.*s%c**\"", (int)tf.len, (const char*)tf.p, (char)preferred_path_sep());
-	(void)snprintf(storage->q4, sizeof storage->q4, "\"%.*s%c**\" @photo -excluded -\"%.*s%c**\"", (int)tf.len, (const char*)tf.p,
-	               (char)preferred_path_sep(), (int)raw.len, (const char*)raw.p, (char)preferred_path_sep());
+	(void)snprintf(storage->q3, sizeof storage->q3, "@photo -\"%.*s%c**\"", (int)tf.len, (const char*)tf.p,
+	               (char)preferred_path_sep());
+	(void)snprintf(storage->q4, sizeof storage->q4, "\"%.*s%c**\" @photo -excluded -\"%.*s%c**\"", (int)tf.len,
+	               (const char*)tf.p, (char)preferred_path_sep(), (int)raw.len, (const char*)raw.p,
+	               (char)preferred_path_sep());
 
 	// Screws.CR2 is the one photo in raw.
 	df_expect_i32_eq(t, photos - 1, df_count_search_results_query(&stc->test_index, dd_string_cstr(storage->q1)),
@@ -4768,11 +4900,11 @@ static void md_nothing(df_item_metadata* md)
 }
 static void md_described(df_item_metadata* md)
 {
-	md->description = df_intern(df_cs("At the beach"));
+	md->description = df_interned_of(df_cs("At the beach"));
 }
 static void md_tagged(df_item_metadata* md)
 {
-	md->tags = df_intern(df_cs("beach"));
+	md->tags = df_interned_of(df_cs("beach"));
 }
 static void md_placed(df_item_metadata* md)
 {
@@ -4794,7 +4926,7 @@ static bool wildcard_finds(dd_test* t, const char* query, const char* name, set_
 		return false;
 	}
 	memset(&storage->file, 0, sizeof storage->file);
-	storage->file.name = df_intern(df_cs(name));
+	storage->file.name = df_interned_of(df_cs(name));
 	storage->file.ft = df_files_file_type_from_name(df_cs(name));
 	storage->file.has_metadata = true;
 	set_md(&storage->file.metadata);
@@ -4805,8 +4937,8 @@ static bool wildcard_finds(dd_test* t, const char* query, const char* name, set_
 
 	df_search_init(&storage->search);
 	(void)df_search_parse(df_cs(query), &storage->search);
-	(void)df_search_matcher_init(&storage->matcher, &storage->search, txt_date_to_days((txt_date){(uint64_t)sys_utc_now()}),
-	                             df_test_locations(), NULL);
+	(void)df_search_matcher_init(&storage->matcher, &storage->search,
+	                             txt_date_to_days((txt_date){(uint64_t)sys_utc_now()}), df_test_locations(), NULL);
 	const df_search_result r = df_search_matcher_match_item(&storage->matcher, path, &storage->file);
 	df_search_matcher_free(&storage->matcher);
 	dd_free(t->alloc, storage, sizeof *storage);
@@ -4888,7 +5020,10 @@ static void should_find_an_occasion_in_every_year(dd_test* t)
 		prop_test_ctx p = prop_test_init();
 		prop_test_date(&p, 2019, 12, 24);
 		prop_test_is_match(t, &p, "original:\"christmas eve\"", __FILE__, __LINE__);
-		prop_test_is_match(t, &p, "original:\"\xC5\xA0t\xC4\x9B" "dr\xC3\xBD den\"", __FILE__, __LINE__);
+		prop_test_is_match(t, &p,
+		                   "original:\"\xC5\xA0t\xC4\x9B"
+		                   "dr\xC3\xBD den\"",
+		                   __FILE__, __LINE__);
 	}
 	{
 		prop_test_ctx p = prop_test_init();
@@ -5031,22 +5166,22 @@ static void should_work_out_easter_for_each_year(dd_test* t)
 	uint8_t b[32];
 	df_expect_text_ieq(t, df_cs("2008-03-23"), format_easter(2008, false, dd_slice_of(b, sizeof b)),
 	                   "the West's earliest in a lifetime", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("2019-04-21"), format_easter(2019, false, dd_slice_of(b, sizeof b)),
-	                   "the West, 2019", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("2024-03-31"), format_easter(2024, false, dd_slice_of(b, sizeof b)),
-	                   "the West, 2024", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("2025-04-20"), format_easter(2025, false, dd_slice_of(b, sizeof b)),
-	                   "the West, 2025", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("2019-04-21"), format_easter(2019, false, dd_slice_of(b, sizeof b)), "the West, 2019",
+	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("2024-03-31"), format_easter(2024, false, dd_slice_of(b, sizeof b)), "the West, 2024",
+	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("2025-04-20"), format_easter(2025, false, dd_slice_of(b, sizeof b)), "the West, 2025",
+	                   __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("2038-04-25"), format_easter(2038, false, dd_slice_of(b, sizeof b)),
 	                   "the West's latest", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("2019-04-28"), format_easter(2019, true, dd_slice_of(b, sizeof b)),
-	                   "the East, 2019", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("2021-05-02"), format_easter(2021, true, dd_slice_of(b, sizeof b)),
-	                   "the East, 2021", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("2024-05-05"), format_easter(2024, true, dd_slice_of(b, sizeof b)),
-	                   "the East, 2024", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("2025-04-20"), format_easter(2025, true, dd_slice_of(b, sizeof b)),
-	                   "the East, 2025", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("2019-04-28"), format_easter(2019, true, dd_slice_of(b, sizeof b)), "the East, 2019",
+	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("2021-05-02"), format_easter(2021, true, dd_slice_of(b, sizeof b)), "the East, 2021",
+	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("2024-05-05"), format_easter(2024, true, dd_slice_of(b, sizeof b)), "the East, 2024",
+	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("2025-04-20"), format_easter(2025, true, dd_slice_of(b, sizeof b)), "the East, 2025",
+	                   __FILE__, __LINE__);
 
 	df_expect_bool_eq(t, true, df_is_occasion_day(DF_OCCASION_EASTER, (txt_day){2024, 3, 29, 0, 0, 0}),
 	                  "Good Friday in March", __FILE__, __LINE__);
@@ -5117,10 +5252,10 @@ static void should_name_occasions_in_the_interface_language(dd_test* t)
 	                  "the interface's language names it", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, occasion_of_word("christmas", "cs", NULL) == DF_OCCASION_CHRISTMAS,
 	                  "and English still does", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true,
-		occasion_of_word("\xD0\xBF\xD0\xB0\xD1\x81\xD1\x85\xD0\xB0", "ru", NULL) == DF_OCCASION_ORTHODOX_EASTER,
-		"the Russian Easter is the Orthodox one", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  occasion_of_word("\xD0\xBF\xD0\xB0\xD1\x81\xD1\x85\xD0\xB0", "ru", NULL) ==
+	                      DF_OCCASION_ORTHODOX_EASTER,
+	                  "the Russian Easter is the Orthodox one", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_occasion_search_for_word_lang(df_cs("natal"), df_cs("en"), christmas),
 	                  "another language's name is no occasion to a plain word", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_occasion_search_for_word_lang(df_cs("beach"), df_cs("en"), christmas),
@@ -5141,8 +5276,7 @@ static void should_name_occasions_in_the_interface_language(dd_test* t)
 
 	df_expect_text_ieq(t, df_cs("V\xC3\xA1noce"), df_occasion_display_name(DF_OCCASION_CHRISTMAS, df_cs("cs")),
 	                   "named in the interface's language", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Orthodox Easter"),
-	                   df_occasion_display_name(DF_OCCASION_ORTHODOX_EASTER, df_cs("cs")),
+	df_expect_text_ieq(t, df_cs("Orthodox Easter"), df_occasion_display_name(DF_OCCASION_ORTHODOX_EASTER, df_cs("cs")),
 	                   "or in English where it has no name of its own", __FILE__, __LINE__);
 	dd_free(t->alloc, storage, sizeof *storage);
 }
@@ -5184,8 +5318,8 @@ static void should_exclude_specific_folder_name(dd_test* t)
 
 	df_expect_bool_eq(t, true, df_is_excluded(&roots, df_cs("c:\\photos\\Proxy")), "Proxy excluded", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, true, df_is_excluded(&roots, df_cs("c:\\videos\\Proxy")),
-	                  "Proxy in different parent excluded", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_is_excluded(&roots, df_cs("c:\\videos\\Proxy")), "Proxy in different parent excluded",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_is_excluded(&roots, df_cs("c:\\photos\\originals")), "originals not excluded",
 	                  __FILE__, __LINE__);
 
@@ -5293,7 +5427,7 @@ static void should_search_korean_description(dd_test* t)
 {
 	// "서울에서 찍은 사진"
 	const char* description = "\xEC\x84\x9C\xEC\x9A\xB8\xEC\x97\x90\xEC\x84\x9C \xEC\xB0\x8D\xEC\x9D\x80 "
-	                          "\xEC\x82\xAC\xEC\xA7\x84";
+							  "\xEC\x82\xAC\xEC\xA7\x84";
 	const char* seoul = "\xEC\x84\x9C\xEC\x9A\xB8";
 
 	df_search search;
@@ -5306,7 +5440,7 @@ static void should_search_korean_description(dd_test* t)
 	memset(&info, 0, sizeof info);
 	info.ft = df_files_file_type_from_name(df_cs("test.jpg"));
 	info.has_metadata = true;
-	info.metadata.description = df_intern(df_cs(description));
+	info.metadata.description = df_interned_of(df_cs(description));
 
 	const df_search_result r = df_search_matcher_match_item(&matcher, df_string_empty(), &info);
 	df_expect_bool_eq(t, true, df_search_result_is_match(&r), "Korean description search", __FILE__, __LINE__);
@@ -5527,8 +5661,8 @@ static void should_answer_every_offered_with_scope(dd_test* t)
 	df_prop_scope scopes[DF_PROP_KEY_COUNT + 2];
 	const size_t count = df_key_scopes((df_prop_scope_slice){scopes, DF_PROP_KEY_COUNT + 2});
 
-	df_expect_bool_eq(t, true, scope_offered(scopes, count, "orientation"),
-	                  "an answerable scope stays on the list", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, scope_offered(scopes, count, "orientation"), "an answerable scope stays on the list",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, scope_offered(scopes, count, "megapixels"), "megapixels answers and stays on the list",
 	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, scope_offered(scopes, count, "audio.channels"),
@@ -5539,8 +5673,7 @@ static void should_answer_every_offered_with_scope(dd_test* t)
 	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, scope_offered(scopes, count, "media.category"), "media.category is never stored",
 	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, scope_offered(scopes, count, "streams"), "streams is never stored", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, false, scope_offered(scopes, count, "streams"), "streams is never stored", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, scope_offered(scopes, count, "id"), "id is never stored", __FILE__, __LINE__);
 }
 
@@ -5583,8 +5716,8 @@ static void should_read_back_a_media_type_term(dd_test* t)
 
 	df_search_init(&storage->reparsed);
 	(void)df_search_parse(text, &storage->reparsed);
-	df_expect_bool_eq(t, true, df_search_has_media_type(&storage->reparsed), "a formatted media type survives a re-parse",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_search_has_media_type(&storage->reparsed),
+	                  "a formatted media type survives a re-parse", __FILE__, __LINE__);
 
 	{
 		prop_test_ctx p = prop_test_init();
@@ -5740,7 +5873,7 @@ static void should_match_how_a_picture_is_coded(dd_test* t)
 	{
 		prop_test_ctx p = prop_test_init();
 		p.f.has_metadata = true;
-		p.f.metadata.color_profile = df_intern(df_cs("Display P3"));
+		df_test_set_detail(&p.f.metadata, color_profile, df_interned_of(df_cs("Display P3")));
 		prop_test_is_match(t, &p, "color:\"Display P3\"", __FILE__, __LINE__);
 		prop_test_is_match(t, &p, "colour:'display p3'", __FILE__, __LINE__);
 		prop_test_is_match(t, &p, "p3", __FILE__, __LINE__);
@@ -5754,9 +5887,9 @@ static void should_match_what_a_disk_holds(dd_test* t)
 	prop_test_ctx disk = prop_test_init();
 	prop_test_media_type(&disk, df_cs("game.d64"));
 	disk.f.has_metadata = true;
-	disk.f.metadata.title = df_intern(df_cs("ASS PRESENTS:"));
-	disk.f.metadata.system = df_intern(df_cs("Commodore 64"));
-	disk.f.metadata.contents = df_intern(df_cs("ACE OF ACES+\nA1\nA2"));
+	disk.f.metadata.title = df_interned_of(df_cs("ASS PRESENTS:"));
+	df_test_set_detail(&disk.f.metadata, system, df_interned_of(df_cs("Commodore 64")));
+	df_test_set_detail(&disk.f.metadata, contents, df_interned_of(df_cs("ACE OF ACES+\nA1\nA2")));
 
 	prop_test_is_match(t, &disk, "@commodore", __FILE__, __LINE__);
 	prop_test_is_match(t, &disk, "@c64", __FILE__, __LINE__);
@@ -5857,20 +5990,21 @@ static void should_read_back_how_a_person_term_finds_a_name(dd_test* t)
 	}
 	df_search_init(&storage->typed);
 	(void)df_search_parse(df_cs("person:zac"), &storage->typed);
-	df_expect_bool_eq(t, true, storage->typed.term_count == 1 && storage->typed.terms[0].by_word_start, "typed unquoted, by word",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, storage->typed.term_count == 1 && storage->typed.terms[0].by_word_start,
+	                  "typed unquoted, by word", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, person_reads_back(&storage->typed), "and read back so", __FILE__, __LINE__);
 
 	df_search_init(&storage->quoted);
 	(void)df_search_parse(df_cs("person:\"Zac\""), &storage->quoted);
-	df_expect_bool_eq(t, true, storage->quoted.term_count == 1 && !storage->quoted.terms[0].by_word_start, "quoted, whole", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, true, storage->quoted.term_count == 1 && !storage->quoted.terms[0].by_word_start,
+	                  "quoted, whole", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, person_reads_back(&storage->quoted), "and read back so", __FILE__, __LINE__);
 
 	df_search_init(&storage->link);
 	(void)df_search_add_prop_text(&storage->link, DF_PROP_PERSON, df_cs("Ann"));
 	char lbuf[DF_LINE_CAP];
-	df_expect_text_ieq(t, df_cs("person: \"Ann\""), df_search_format_terms(&storage->link, dd_slice_of((uint8_t*)lbuf, sizeof lbuf)),
+	df_expect_text_ieq(t, df_cs("person: \"Ann\""),
+	                   df_search_format_terms(&storage->link, dd_slice_of((uint8_t*)lbuf, sizeof lbuf)),
 	                   "a link's term is written whole", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, person_reads_back(&storage->link), "and read back whole", __FILE__, __LINE__);
 	dd_free(t->alloc, storage, sizeof *storage);
@@ -5914,8 +6048,7 @@ static void should_highlight_the_actual_auto_complete_match_text(dd_test* t)
 	df_match_highlights m;
 
 	const dd_string accented[] = {df_cs("cafe")};
-	df_expect_bool_eq(t, true,
-	                  df_find_auto_complete((dd_view_string){accented, 1}, df_cs("caf\xc3\xa9X"), false, &m),
+	df_expect_bool_eq(t, true, df_find_auto_complete((dd_view_string){accented, 1}, df_cs("caf\xc3\xa9X"), false, &m),
 	                  "normalized query matches accented text", __FILE__, __LINE__);
 	if (df_expect_size_eq(t, 1, m.count, "one accented highlight", __FILE__, __LINE__))
 	{
@@ -5930,13 +6063,16 @@ static void should_highlight_the_actual_auto_complete_match_text(dd_test* t)
 	                  "normalized query matches decomposed text", __FILE__, __LINE__);
 	if (m.count >= 1)
 	{
-		df_expect_u32_eq(t, 4u, m.spans[0].length,
-		                 "the complete matched base text is highlighted without the suffix", __FILE__, __LINE__);
+		df_expect_u32_eq(t, 4u, m.spans[0].length, "the complete matched base text is highlighted without the suffix",
+		                 __FILE__, __LINE__);
 	}
 
 	const dd_string emoji[] = {df_cs("\xf0\x9f\x98\x80")};
 	df_expect_bool_eq(t, true,
-	                  df_find_auto_complete((dd_view_string){emoji, 1}, df_cs("A\xf0\x9f\x98\x80" "B"), false, &m),
+	                  df_find_auto_complete((dd_view_string){emoji, 1},
+	                                        df_cs("A\xf0\x9f\x98\x80"
+	                                              "B"),
+	                                        false, &m),
 	                  "supplementary characters match", __FILE__, __LINE__);
 	if (m.count >= 1)
 	{
@@ -5957,8 +6093,7 @@ static void should_measure_search_highlights_as_text_bytes(dd_test* t)
 	if (df_expect_size_eq(t, 1, res.count, "one cyrillic highlight", __FILE__, __LINE__))
 	{
 		df_expect_u32_eq(t, 6u, parts[0].offset, "cyrillic byte offset", __FILE__, __LINE__);
-		df_expect_u32_eq(t, 4u, parts[0].length, "cyrillic highlight covers both two-byte letters", __FILE__,
-		                 __LINE__);
+		df_expect_u32_eq(t, 4u, parts[0].length, "cyrillic highlight covers both two-byte letters", __FILE__, __LINE__);
 	}
 
 	df_expect_u32_eq(t, 8u, (uint32_t)txt_matched_text_byte_length(df_cs("M\xc3\xbcnchen"), 0, df_cs("m\xc3\xbcnchen")),
@@ -6079,10 +6214,10 @@ static void predict_completions_worker(void* arg)
 	predict_completions_ctx* c = (predict_completions_ctx*)arg;
 	const dd_string key1_tag[] = {df_cs("key1")};
 	(void)df_index_state_auto_complete_words(c->index, df_cs("#key"), 10, c->words);
-	(void)df_index_state_auto_complete_tag_companions(c->index, (dd_view_string){key1_tag, 1},
-	                                                   df_string_empty(), 10, c->companions);
-	(void)df_index_state_auto_complete_tag_companions(c->index, (dd_view_string){key1_tag, 1}, df_cs("key3"),
-	                                                   10, c->filtered);
+	(void)df_index_state_auto_complete_tag_companions(c->index, (dd_view_string){key1_tag, 1}, df_string_empty(), 10,
+	                                                  c->companions);
+	(void)df_index_state_auto_complete_tag_companions(c->index, (dd_view_string){key1_tag, 1}, df_cs("key3"), 10,
+	                                                  c->filtered);
 	(void)df_index_state_auto_complete_words(c->index, df_cs("@"), 64, c->kinds);
 }
 
@@ -6169,22 +6304,27 @@ static void should_broaden_one_narrowing_at_a_time(dd_test* t)
 		return;
 	}
 	const dd_string folder = df_test_files_folder(dd_slice_of(storage->tf_buf, sizeof storage->tf_buf));
-	(void)snprintf(storage->qbuf, sizeof storage->qbuf, "%.*s @photo beach 2019-06-15", (int)folder.len, (const char*)folder.p);
+	(void)snprintf(storage->qbuf, sizeof storage->qbuf, "%.*s @photo beach 2019-06-15", (int)folder.len,
+	               (const char*)folder.p);
 
 	df_search_init(&storage->search);
 	(void)df_search_parse(dd_string_cstr(storage->qbuf), &storage->search);
 
-	df_expect_bool_eq(t, true, df_search_has_date(&storage->search), "the query starts with a date", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_search_has_media_type(&storage->search), "the query starts with a media type", __FILE__,
+	df_expect_bool_eq(t, true, df_search_has_date(&storage->search), "the query starts with a date", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, true, df_search_has_terms(&storage->search), "the query starts with terms", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_search_has_selector(&storage->search), "the query starts with a folder", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_search_has_media_type(&storage->search), "the query starts with a media type",
+	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_search_has_terms(&storage->search), "the query starts with terms", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, df_search_has_selector(&storage->search), "the query starts with a folder", __FILE__,
+	                  __LINE__);
 
 	// 1. The date goes first, and it widens by one level rather than vanishing.
 	read_parent_query(&storage->search, &storage->parent);
-	df_expect_bool_eq(t, true, df_search_has_media_type(&storage->parent), "broadening a date keeps the media type", __FILE__,
+	df_expect_bool_eq(t, true, df_search_has_media_type(&storage->parent), "broadening a date keeps the media type",
+	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_search_has_terms(&storage->parent), "broadening a date keeps the terms", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, true, df_search_has_terms(&storage->parent), "broadening a date keeps the terms", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_search_has_selector(&storage->parent), "broadening a date keeps the folder", __FILE__,
 	                  __LINE__);
 
@@ -6193,33 +6333,35 @@ static void should_broaden_one_narrowing_at_a_time(dd_test* t)
 	while (df_search_has_date(&storage->parent) && ++guard < 8)
 	{
 		read_parent_query(&storage->parent, &storage->next);
-		df_expect_bool_eq(t, true, df_search_has_selector(&storage->next), "widening a date never leaves the folder", __FILE__,
-		                  __LINE__);
+		df_expect_bool_eq(t, true, df_search_has_selector(&storage->next), "widening a date never leaves the folder",
+		                  __FILE__, __LINE__);
 		storage->parent = storage->next;
 	}
-	df_expect_bool_eq(t, false, df_search_has_date(&storage->parent), "the date is fully broadened away", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_search_has_date(&storage->parent), "the date is fully broadened away", __FILE__,
+	                  __LINE__);
 
 	// 2. Then the media type.
 	read_parent_query(&storage->parent, &storage->parent);
-	df_expect_bool_eq(t, false, df_search_has_media_type(&storage->parent), "the media type goes after the date", __FILE__,
-	                  __LINE__);
-	df_expect_bool_eq(t, true, df_search_has_terms(&storage->parent), "dropping the media type keeps the terms", __FILE__,
-	                  __LINE__);
-	df_expect_bool_eq(t, true, df_search_has_selector(&storage->parent), "dropping the media type keeps the folder", __FILE__,
-	                  __LINE__);
+	df_expect_bool_eq(t, false, df_search_has_media_type(&storage->parent), "the media type goes after the date",
+	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_search_has_terms(&storage->parent), "dropping the media type keeps the terms",
+	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_search_has_selector(&storage->parent), "dropping the media type keeps the folder",
+	                  __FILE__, __LINE__);
 
 	// 3. Then the remaining terms.
 	read_parent_query(&storage->parent, &storage->parent);
-	df_expect_bool_eq(t, false, df_search_has_terms(&storage->parent), "the terms go after the media type", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_search_has_selector(&storage->parent), "dropping the terms keeps the folder", __FILE__,
+	df_expect_bool_eq(t, false, df_search_has_terms(&storage->parent), "the terms go after the media type", __FILE__,
 	                  __LINE__);
+	df_expect_bool_eq(t, true, df_search_has_selector(&storage->parent), "dropping the terms keeps the folder",
+	                  __FILE__, __LINE__);
 
 	// 4. Only then a folder level.
 	read_search_parent(&storage->parent, &storage->folder_parent);
-	df_expect_bool_eq(t, true, df_search_has_selector(&storage->folder_parent.parent), "the last step is one folder level",
-	                  __FILE__, __LINE__);
-	df_expect_text_ieq(t, sys_path_file_name(folder), storage->folder_parent.name, "the departed folder is named", __FILE__,
-	                   __LINE__);
+	df_expect_bool_eq(t, true, df_search_has_selector(&storage->folder_parent.parent),
+	                  "the last step is one folder level", __FILE__, __LINE__);
+	df_expect_text_ieq(t, sys_path_file_name(folder), storage->folder_parent.name, "the departed folder is named",
+	                   __FILE__, __LINE__);
 	if (storage->folder_parent.parent.selector_count >= 1)
 	{
 		df_expect_text_ieq(t, sys_path_folder(folder), storage->folder_parent.parent.selectors[0].folder,
@@ -6228,8 +6370,10 @@ static void should_broaden_one_narrowing_at_a_time(dd_test* t)
 
 	// product.md: "A scope with nothing wider to show, such as a drive root, reports no parent".
 	df_search_init(&storage->root);
-	const df_item_selector rsel = df_item_selector_make(
-		df_cs(sys_environment_facts_now().family == SYS_FAMILY_WINDOWS ? "c:\\" : "/"), false, df_string_empty());
+	const df_item_selector rsel = df_item_selector_make(df_cs(sys_environment_facts_now().family == SYS_FAMILY_WINDOWS
+	                                                              ? "c:\\"
+	                                                              : "/"),
+	                                                    false, df_string_empty());
 	(void)df_search_add_selector(&storage->root, &rsel);
 	read_search_parent(&storage->root, &storage->root_parent);
 	df_expect_bool_eq(t, true, df_search_is_empty(&storage->root_parent.parent), "a drive root has no parent", __FILE__,
@@ -6239,15 +6383,42 @@ static void should_broaden_one_narrowing_at_a_time(dd_test* t)
 
 /* ---- Parameterized date match cases -------------------------------------------------------------------------- */
 
-static void should_match_date_0(dd_test* t) { should_match_date_case(t, "2012-09-14", 2012, 9, 14); }
-static void should_match_date_1(dd_test* t) { should_match_date_case(t, "2012", 2012, 1, 14); }
-static void should_match_date_2(dd_test* t) { should_match_date_case(t, "2012|2013", 2012, 1, 14); }
-static void should_match_date_3(dd_test* t) { should_match_date_case(t, "(April or June) (2013 or 2015)", 2013, 4, 22); }
-static void should_match_date_4(dd_test* t) { should_match_date_case(t, "(April or June) (2013 or 2015)", 2015, 6, 7); }
-static void should_match_date_5(dd_test* t) { should_match_date_case(t, "age:4", 1999, 12, 30); }
-static void should_match_date_6(dd_test* t) { should_match_date_case(t, "august", 2019, 8, 3); }
-static void should_match_date_7(dd_test* t) { should_match_date_case(t, "original:august", 2019, 8, 3); }
-static void should_match_date_8(dd_test* t) { should_match_date_case(t, "taken:august", 2019, 8, 3); }
+static void should_match_date_0(dd_test* t)
+{
+	should_match_date_case(t, "2012-09-14", 2012, 9, 14);
+}
+static void should_match_date_1(dd_test* t)
+{
+	should_match_date_case(t, "2012", 2012, 1, 14);
+}
+static void should_match_date_2(dd_test* t)
+{
+	should_match_date_case(t, "2012|2013", 2012, 1, 14);
+}
+static void should_match_date_3(dd_test* t)
+{
+	should_match_date_case(t, "(April or June) (2013 or 2015)", 2013, 4, 22);
+}
+static void should_match_date_4(dd_test* t)
+{
+	should_match_date_case(t, "(April or June) (2013 or 2015)", 2015, 6, 7);
+}
+static void should_match_date_5(dd_test* t)
+{
+	should_match_date_case(t, "age:4", 1999, 12, 30);
+}
+static void should_match_date_6(dd_test* t)
+{
+	should_match_date_case(t, "august", 2019, 8, 3);
+}
+static void should_match_date_7(dd_test* t)
+{
+	should_match_date_case(t, "original:august", 2019, 8, 3);
+}
+static void should_match_date_8(dd_test* t)
+{
+	should_match_date_case(t, "taken:august", 2019, 8, 3);
+}
 
 /* ---- Parameterized format round-trip cases ------------------------------------------------------------------- */
 
@@ -6548,90 +6719,342 @@ static void should_roundtrip_numeric_gps_properties(dd_test* t)
 	assert_parse_query(t, "gps.speed:12.25", "gps.speed: 12.25");
 }
 
-static void should_parse_0(dd_test* t) { assert_parse_query(t, "2014 2015", NULL); }
-static void should_parse_1(dd_test* t) { assert_parse_query(t, "2014 @photo", NULL); }
-static void should_parse_2(dd_test* t) { assert_parse_query(t, "2014 -@video", NULL); }
-static void should_parse_3(dd_test* t) { assert_parse_query(t, "2014 @audio", NULL); }
-static void should_parse_4(dd_test* t) { assert_parse_query(t, "2014 or 2015", NULL); }
-static void should_parse_5(dd_test* t) { assert_parse_query(t, "Jana Alfie", NULL); }
-static void should_parse_6(dd_test* t) { assert_parse_query(t, "Jana or Alfie", NULL); }
-static void should_parse_7(dd_test* t) { assert_parse_query(t, "Jana -Alfie", NULL); }
-static void should_parse_8(dd_test* t) { assert_parse_query(t, "genre: Rock -artist: \"Counting Crows\"", NULL); }
-static void should_parse_9(dd_test* t) { assert_parse_query(t, "Created:7", NULL); }
-static void should_parse_10(dd_test* t) { assert_parse_query(t, "Modified:7", NULL); }
-static void should_parse_11(dd_test* t) { assert_parse_query(t, "(2014 or 2015) (May or June)", NULL); }
-static void should_parse_12(dd_test* t) { assert_parse_query(t, "Bertie or ((Jana or Alfie) or Amalka)", NULL); }
-static void should_parse_13(dd_test* t) { assert_parse_query(t, "(2013 or 2014 or 2015) (May or June or July)", NULL); }
-static void should_parse_14(dd_test* t) { assert_parse_query(t, "Rating:5", "rating: 5"); }
-static void should_parse_15(dd_test* t) { assert_parse_query(t, "dec-25", NULL); }
-static void should_parse_16(dd_test* t) { assert_parse_query(t, "2020-aug-16", NULL); }
-static void should_parse_17(dd_test* t) { assert_parse_query(t, "2020-aug", NULL); }
-static void should_parse_18(dd_test* t) { assert_parse_query(t, "modified:2020-aug", NULL); }
-static void should_parse_19(dd_test* t) { assert_parse_query(t, "modified:2020-aug-16", NULL); }
-static void should_parse_20(dd_test* t) { assert_parse_query(t, "modified:aug-16", NULL); }
-static void should_parse_21(dd_test* t) { assert_parse_query(t, "original:christmas", NULL); }
-static void should_parse_22(dd_test* t) { assert_parse_query(t, "original:\"new year\"", NULL); }
-static void should_parse_23(dd_test* t) { assert_parse_query(t, "-original:easter", NULL); }
-static void should_parse_24(dd_test* t) { assert_parse_query(t, "taken:V\xC3\xA1noce", "original:V\xC3\xA1noce"); }
-static void should_parse_25(dd_test* t) { assert_parse_query(t, "modified:christmas original:2019", NULL); }
-static void should_parse_26(dd_test* t) { assert_parse_query(t, "@duplicates", NULL); }
-static void should_parse_27(dd_test* t) { assert_parse_query(t, "@remote", NULL); }
-static void should_parse_28(dd_test* t) { assert_parse_query(t, "@panorama", NULL); }
-static void should_parse_29(dd_test* t) { assert_parse_query(t, "@pano", "@panorama"); }
-static void should_parse_30(dd_test* t) { assert_parse_query(t, "@movie", NULL); }
-static void should_parse_31(dd_test* t) { assert_parse_query(t, "@films", "@movie"); }
-static void should_parse_32(dd_test* t) { assert_parse_query(t, "@episode", NULL); }
-static void should_parse_33(dd_test* t) { assert_parse_query(t, "@tv", "@episode"); }
-static void should_parse_34(dd_test* t) { assert_parse_query(t, "@inprogress", NULL); }
-static void should_parse_35(dd_test* t) { assert_parse_query(t, "@watching", "@inprogress"); }
-static void should_parse_36(dd_test* t) { assert_parse_query(t, "@raw", NULL); }
-static void should_parse_37(dd_test* t) { assert_parse_query(t, "-@hdr", NULL); }
-static void should_parse_38(dd_test* t) { assert_parse_query(t, "@animated", NULL); }
-static void should_parse_39(dd_test* t) { assert_parse_query(t, "@alpha", "@transparent"); }
-static void should_parse_40(dd_test* t) { assert_parse_query(t, "@vertical", "@portrait"); }
-static void should_parse_41(dd_test* t) { assert_parse_query(t, "@landscape @square", NULL); }
-static void should_parse_42(dd_test* t) { assert_parse_query(t, "@panoramic", "@wide"); }
-static void should_parse_43(dd_test* t) { assert_parse_query(t, "@slowmotion", "@slowmo"); }
-static void should_parse_44(dd_test* t) { assert_parse_query(t, "@c64", "@commodore"); }
-static void should_parse_45(dd_test* t) { assert_parse_query(t, "@hdrr", "\"@hdrr\""); }
-static void should_parse_46(dd_test* t) { assert_parse_query(t, "fps:30", "frame.rate: 30"); }
-static void should_parse_47(dd_test* t) { assert_parse_query(t, "bits:10", "bit.depth: 10"); }
-static void should_parse_48(dd_test* t) { assert_parse_query(t, "hdr:hlg", "hdr: hlg"); }
-static void should_parse_49(dd_test* t) { assert_parse_query(t, "colour:\"Display P3\"", "color.profile: \"Display P3\""); }
-static void should_parse_50(dd_test* t) { assert_parse_query(t, "contents:A1", "contents: A1"); }
-static void should_parse_51(dd_test* t) { assert_parse_query(t, "loc:-30.515+151.66+5", "loc:-30.515,151.66,5km"); }
-static void should_parse_52(dd_test* t) { assert_parse_query(t, "loc:\"Boulder City\"", NULL); }
-static void should_parse_53(dd_test* t) { assert_parse_query(t, "place:London", NULL); }
-static void should_parse_54(dd_test* t) { assert_parse_query(t, "state:Nevada", NULL); }
-static void should_parse_55(dd_test* t) { assert_parse_query(t, "country:\"United Kingdom\"", NULL); }
-static void should_parse_56(dd_test* t) { assert_parse_query(t, "city:London", "place:London"); }
-static void should_parse_57(dd_test* t) { assert_parse_query(t, "countries:France", "country:France"); }
-static void should_parse_58(dd_test* t) { assert_parse_query(t, "near:London", "loc:London"); }
-static void should_parse_59(dd_test* t) { assert_parse_query(t, "loc:\"London, 10km\"", "loc:London, 10km"); }
-static void should_parse_60(dd_test* t) { assert_parse_query(t, "loc: 'London UK 5km'", "loc:\"London UK, 5km\""); }
-static void should_parse_61(dd_test* t) { assert_parse_query(t, "loc: London UK 5km", "loc:London, UK, 5km"); }
-static void should_parse_62(dd_test* t) { assert_parse_query(t, "loc: London, UK, 5km", "loc:London, UK, 5km"); }
-static void should_parse_63(dd_test* t) { assert_parse_query(t, "loc: London UK tag:travel", "loc:London, UK #travel"); }
-static void should_parse_64(dd_test* t) { assert_parse_query(t, "loc: London, Ontario, 5km", "loc:London, Ontario, 5km"); }
-static void should_parse_65(dd_test* t) { assert_parse_query(t, "loc: London sunset", "loc:London sunset"); }
-static void should_parse_66(dd_test* t) { assert_parse_query(t, "place:\"London, 2.5km\"", "place:London, 2.5km"); }
-static void should_parse_67(dd_test* t) { assert_parse_query(t, "loc:\"London, 500m\"", "loc:London, 500m"); }
-static void should_parse_68(dd_test* t) { assert_parse_query(t, "with:location", "with: location"); }
-static void should_parse_69(dd_test* t) { assert_parse_query(t, "without:location", "without: location"); }
-static void should_parse_70(dd_test* t) { assert_parse_query(t, "area:Brisbane", NULL); }
-static void should_parse_71(dd_test* t) { assert_parse_query(t, "size:1mb", "size: 1 MB"); }
-static void should_parse_72(dd_test* t) { assert_parse_query(t, "> size:1mb", "> size: 1 MB"); }
-static void should_parse_73(dd_test* t) { assert_parse_query(t, "ext:jpg", NULL); }
-static void should_parse_74(dd_test* t) { assert_parse_query(t, "volume:Backup", NULL); }
-static void should_parse_75(dd_test* t) { assert_parse_query(t, "with:tag", "with: tag"); }
-static void should_parse_76(dd_test* t) { assert_parse_query(t, "without:tag", "without: tag"); }
-static void should_parse_77(dd_test* t) { assert_parse_query(t, "c:\\windows", NULL); }
-static void should_parse_78(dd_test* t) { assert_parse_query(t, "c:\\windows with:tag", "c:\\windows with: tag"); }
-static void should_parse_79(dd_test* t) { assert_parse_query(t, "c:\\windows without:tag", "c:\\windows without: tag"); }
-static void should_parse_80(dd_test* t) { assert_parse_query(t, "@ photo", "@photo"); }
-static void should_parse_81(dd_test* t) { assert_parse_query(t, "# key1", "#key1"); }
-static void should_parse_82(dd_test* t) { assert_parse_query(t, "# \"tag with space\"", "#\"tag with space\""); }
-static void should_parse_83(dd_test* t) { assert_parse_query(t, "#'tag with space'", "#\"tag with space\""); }
+static void should_parse_0(dd_test* t)
+{
+	assert_parse_query(t, "2014 2015", NULL);
+}
+static void should_parse_1(dd_test* t)
+{
+	assert_parse_query(t, "2014 @photo", NULL);
+}
+static void should_parse_2(dd_test* t)
+{
+	assert_parse_query(t, "2014 -@video", NULL);
+}
+static void should_parse_3(dd_test* t)
+{
+	assert_parse_query(t, "2014 @audio", NULL);
+}
+static void should_parse_4(dd_test* t)
+{
+	assert_parse_query(t, "2014 or 2015", NULL);
+}
+static void should_parse_5(dd_test* t)
+{
+	assert_parse_query(t, "Jana Alfie", NULL);
+}
+static void should_parse_6(dd_test* t)
+{
+	assert_parse_query(t, "Jana or Alfie", NULL);
+}
+static void should_parse_7(dd_test* t)
+{
+	assert_parse_query(t, "Jana -Alfie", NULL);
+}
+static void should_parse_8(dd_test* t)
+{
+	assert_parse_query(t, "genre: Rock -artist: \"Counting Crows\"", NULL);
+}
+static void should_parse_9(dd_test* t)
+{
+	assert_parse_query(t, "Created:7", NULL);
+}
+static void should_parse_10(dd_test* t)
+{
+	assert_parse_query(t, "Modified:7", NULL);
+}
+static void should_parse_11(dd_test* t)
+{
+	assert_parse_query(t, "(2014 or 2015) (May or June)", NULL);
+}
+static void should_parse_12(dd_test* t)
+{
+	assert_parse_query(t, "Bertie or ((Jana or Alfie) or Amalka)", NULL);
+}
+static void should_parse_13(dd_test* t)
+{
+	assert_parse_query(t, "(2013 or 2014 or 2015) (May or June or July)", NULL);
+}
+static void should_parse_14(dd_test* t)
+{
+	assert_parse_query(t, "Rating:5", "rating: 5");
+}
+static void should_parse_15(dd_test* t)
+{
+	assert_parse_query(t, "dec-25", NULL);
+}
+static void should_parse_16(dd_test* t)
+{
+	assert_parse_query(t, "2020-aug-16", NULL);
+}
+static void should_parse_17(dd_test* t)
+{
+	assert_parse_query(t, "2020-aug", NULL);
+}
+static void should_parse_18(dd_test* t)
+{
+	assert_parse_query(t, "modified:2020-aug", NULL);
+}
+static void should_parse_19(dd_test* t)
+{
+	assert_parse_query(t, "modified:2020-aug-16", NULL);
+}
+static void should_parse_20(dd_test* t)
+{
+	assert_parse_query(t, "modified:aug-16", NULL);
+}
+static void should_parse_21(dd_test* t)
+{
+	assert_parse_query(t, "original:christmas", NULL);
+}
+static void should_parse_22(dd_test* t)
+{
+	assert_parse_query(t, "original:\"new year\"", NULL);
+}
+static void should_parse_23(dd_test* t)
+{
+	assert_parse_query(t, "-original:easter", NULL);
+}
+static void should_parse_24(dd_test* t)
+{
+	assert_parse_query(t, "taken:V\xC3\xA1noce", "original:V\xC3\xA1noce");
+}
+static void should_parse_25(dd_test* t)
+{
+	assert_parse_query(t, "modified:christmas original:2019", NULL);
+}
+static void should_parse_26(dd_test* t)
+{
+	assert_parse_query(t, "@duplicates", NULL);
+}
+static void should_parse_27(dd_test* t)
+{
+	assert_parse_query(t, "@remote", NULL);
+}
+static void should_parse_28(dd_test* t)
+{
+	assert_parse_query(t, "@panorama", NULL);
+}
+static void should_parse_29(dd_test* t)
+{
+	assert_parse_query(t, "@pano", "@panorama");
+}
+static void should_parse_30(dd_test* t)
+{
+	assert_parse_query(t, "@movie", NULL);
+}
+static void should_parse_31(dd_test* t)
+{
+	assert_parse_query(t, "@films", "@movie");
+}
+static void should_parse_32(dd_test* t)
+{
+	assert_parse_query(t, "@episode", NULL);
+}
+static void should_parse_33(dd_test* t)
+{
+	assert_parse_query(t, "@tv", "@episode");
+}
+static void should_parse_34(dd_test* t)
+{
+	assert_parse_query(t, "@inprogress", NULL);
+}
+static void should_parse_35(dd_test* t)
+{
+	assert_parse_query(t, "@watching", "@inprogress");
+}
+static void should_parse_36(dd_test* t)
+{
+	assert_parse_query(t, "@raw", NULL);
+}
+static void should_parse_37(dd_test* t)
+{
+	assert_parse_query(t, "-@hdr", NULL);
+}
+static void should_parse_38(dd_test* t)
+{
+	assert_parse_query(t, "@animated", NULL);
+}
+static void should_parse_39(dd_test* t)
+{
+	assert_parse_query(t, "@alpha", "@transparent");
+}
+static void should_parse_40(dd_test* t)
+{
+	assert_parse_query(t, "@vertical", "@portrait");
+}
+static void should_parse_41(dd_test* t)
+{
+	assert_parse_query(t, "@landscape @square", NULL);
+}
+static void should_parse_42(dd_test* t)
+{
+	assert_parse_query(t, "@panoramic", "@wide");
+}
+static void should_parse_43(dd_test* t)
+{
+	assert_parse_query(t, "@slowmotion", "@slowmo");
+}
+static void should_parse_44(dd_test* t)
+{
+	assert_parse_query(t, "@c64", "@commodore");
+}
+static void should_parse_45(dd_test* t)
+{
+	assert_parse_query(t, "@hdrr", "\"@hdrr\"");
+}
+static void should_parse_46(dd_test* t)
+{
+	assert_parse_query(t, "fps:30", "frame.rate: 30");
+}
+static void should_parse_47(dd_test* t)
+{
+	assert_parse_query(t, "bits:10", "bit.depth: 10");
+}
+static void should_parse_48(dd_test* t)
+{
+	assert_parse_query(t, "hdr:hlg", "hdr: hlg");
+}
+static void should_parse_49(dd_test* t)
+{
+	assert_parse_query(t, "colour:\"Display P3\"", "color.profile: \"Display P3\"");
+}
+static void should_parse_50(dd_test* t)
+{
+	assert_parse_query(t, "contents:A1", "contents: A1");
+}
+static void should_parse_51(dd_test* t)
+{
+	assert_parse_query(t, "loc:-30.515+151.66+5", "loc:-30.515,151.66,5km");
+}
+static void should_parse_52(dd_test* t)
+{
+	assert_parse_query(t, "loc:\"Boulder City\"", NULL);
+}
+static void should_parse_53(dd_test* t)
+{
+	assert_parse_query(t, "place:London", NULL);
+}
+static void should_parse_54(dd_test* t)
+{
+	assert_parse_query(t, "state:Nevada", NULL);
+}
+static void should_parse_55(dd_test* t)
+{
+	assert_parse_query(t, "country:\"United Kingdom\"", NULL);
+}
+static void should_parse_56(dd_test* t)
+{
+	assert_parse_query(t, "city:London", "place:London");
+}
+static void should_parse_57(dd_test* t)
+{
+	assert_parse_query(t, "countries:France", "country:France");
+}
+static void should_parse_58(dd_test* t)
+{
+	assert_parse_query(t, "near:London", "loc:London");
+}
+static void should_parse_59(dd_test* t)
+{
+	assert_parse_query(t, "loc:\"London, 10km\"", "loc:London, 10km");
+}
+static void should_parse_60(dd_test* t)
+{
+	assert_parse_query(t, "loc: 'London UK 5km'", "loc:\"London UK, 5km\"");
+}
+static void should_parse_61(dd_test* t)
+{
+	assert_parse_query(t, "loc: London UK 5km", "loc:London, UK, 5km");
+}
+static void should_parse_62(dd_test* t)
+{
+	assert_parse_query(t, "loc: London, UK, 5km", "loc:London, UK, 5km");
+}
+static void should_parse_63(dd_test* t)
+{
+	assert_parse_query(t, "loc: London UK tag:travel", "loc:London, UK #travel");
+}
+static void should_parse_64(dd_test* t)
+{
+	assert_parse_query(t, "loc: London, Ontario, 5km", "loc:London, Ontario, 5km");
+}
+static void should_parse_65(dd_test* t)
+{
+	assert_parse_query(t, "loc: London sunset", "loc:London sunset");
+}
+static void should_parse_66(dd_test* t)
+{
+	assert_parse_query(t, "place:\"London, 2.5km\"", "place:London, 2.5km");
+}
+static void should_parse_67(dd_test* t)
+{
+	assert_parse_query(t, "loc:\"London, 500m\"", "loc:London, 500m");
+}
+static void should_parse_68(dd_test* t)
+{
+	assert_parse_query(t, "with:location", "with: location");
+}
+static void should_parse_69(dd_test* t)
+{
+	assert_parse_query(t, "without:location", "without: location");
+}
+static void should_parse_70(dd_test* t)
+{
+	assert_parse_query(t, "area:Brisbane", NULL);
+}
+static void should_parse_71(dd_test* t)
+{
+	assert_parse_query(t, "size:1mb", "size: 1 MB");
+}
+static void should_parse_72(dd_test* t)
+{
+	assert_parse_query(t, "> size:1mb", "> size: 1 MB");
+}
+static void should_parse_73(dd_test* t)
+{
+	assert_parse_query(t, "ext:jpg", NULL);
+}
+static void should_parse_74(dd_test* t)
+{
+	assert_parse_query(t, "volume:Backup", NULL);
+}
+static void should_parse_75(dd_test* t)
+{
+	assert_parse_query(t, "with:tag", "with: tag");
+}
+static void should_parse_76(dd_test* t)
+{
+	assert_parse_query(t, "without:tag", "without: tag");
+}
+static void should_parse_77(dd_test* t)
+{
+	assert_parse_query(t, "c:\\windows", NULL);
+}
+static void should_parse_78(dd_test* t)
+{
+	assert_parse_query(t, "c:\\windows with:tag", "c:\\windows with: tag");
+}
+static void should_parse_79(dd_test* t)
+{
+	assert_parse_query(t, "c:\\windows without:tag", "c:\\windows without: tag");
+}
+static void should_parse_80(dd_test* t)
+{
+	assert_parse_query(t, "@ photo", "@photo");
+}
+static void should_parse_81(dd_test* t)
+{
+	assert_parse_query(t, "# key1", "#key1");
+}
+static void should_parse_82(dd_test* t)
+{
+	assert_parse_query(t, "# \"tag with space\"", "#\"tag with space\"");
+}
+static void should_parse_83(dd_test* t)
+{
+	assert_parse_query(t, "#'tag with space'", "#\"tag with space\"");
+}
 
 /* ---- Parameterized search execution cases -------------------------------------------------------------------- */
 
@@ -6639,8 +7062,8 @@ static void run_should_search(dd_test* t, const char* query, int32_t expected_in
                               int32_t expected_folder)
 {
 	df_test_shared_context* stc = df_test_shared_context_get(t);
-	df_expect_i32_eq(t, expected_index, df_count_search_results_query(&stc->test_index, df_cs(query)), query,
-	                 __FILE__, __LINE__);
+	df_expect_i32_eq(t, expected_index, df_count_search_results_query(&stc->test_index, df_cs(query)), query, __FILE__,
+	                 __LINE__);
 
 	uint8_t tf_buf[DF_PATH_CAP];
 	const dd_string tf = df_test_files_folder(dd_slice_of(tf_buf, sizeof tf_buf));
@@ -6661,113 +7084,474 @@ static void run_should_search(dd_test* t, const char* query, int32_t expected_in
 	df_expect_i32_eq(t, expected_folder, fol_count, fol_buf, __FILE__, __LINE__);
 }
 
-static void should_search_0(dd_test* t) { run_should_search(t, "2012-09-14", 5, 5, 5); }
-static void should_search_1(dd_test* t) { run_should_search(t, "Created:2012-09-14", 5, 5, 5); }
-static void should_search_2(dd_test* t) { run_should_search(t, "2010-05-25", 0, 0, 0); }
-static void should_search_3(dd_test* t) { run_should_search(t, "2010-5-25", 0, 0, 0); }
-static void should_search_4(dd_test* t) { run_should_search(t, "Created:2010-05-25", 0, 0, 0); }
-static void should_search_5(dd_test* t) { run_should_search(t, "2009-11-15", 1, 1, 1); }
-static void should_search_6(dd_test* t) { run_should_search(t, "@video", 14, 14, 14); }
-static void should_search_7(dd_test* t) { run_should_search(t, "@audio", 6, 6, 5); }
-static void should_search_8(dd_test* t) { run_should_search(t, "@commodore", 1, 1, 0); }
-static void should_search_9(dd_test* t) { run_should_search(t, "@c64", 1, 1, 0); }
-static void should_search_10(dd_test* t) { run_should_search(t, "presents", 1, 1, 0); }
-static void should_search_11(dd_test* t) { run_should_search(t, "contents:A1", 1, 1, 0); }
-static void should_search_12(dd_test* t) { run_should_search(t, "system:\"Commodore 64\"", 1, 1, 0); }
-static void should_search_13(dd_test* t) { run_should_search(t, "@animated", 2, 2, 2); }
-static void should_search_14(dd_test* t) { run_should_search(t, "@raw", 2, 2, 1); }
-static void should_search_15(dd_test* t) { run_should_search(t, "fps:15", 4, 4, 4); }
-static void should_search_16(dd_test* t) { run_should_search(t, "fps:23.98", 1, 1, 1); }
-static void should_search_17(dd_test* t) { run_should_search(t, "@slowmo", 0, 0, 0); }
-static void should_search_18(dd_test* t) { run_should_search(t, "@transparent", 3, 3, 3); }
-static void should_search_19(dd_test* t) { run_should_search(t, "@square", 4, 4, 4); }
-static void should_search_20(dd_test* t) { run_should_search(t, "bits:10", 1, 1, 1); }
-static void should_search_21(dd_test* t) { run_should_search(t, "@hdr", 0, 0, 0); }
-static void should_search_22(dd_test* t) { run_should_search(t, "@archive", 1, 1, 1); }
-static void should_search_23(dd_test* t) { run_should_search(t, "@photo", 29, 29, 28); }
-static void should_search_24(dd_test* t) { run_should_search(t, "@ photo", 29, 29, 28); }
-static void should_search_25(dd_test* t) { run_should_search(t, "@   photo", 29, 29, 28); }
-static void should_search_26(dd_test* t) { run_should_search(t, "key1", 4, 4, 4); }
-static void should_search_27(dd_test* t) { run_should_search(t, "Tag:key1", 4, 4, 4); }
-static void should_search_28(dd_test* t) { run_should_search(t, "Tag :key1", 4, 4, 4); }
-static void should_search_29(dd_test* t) { run_should_search(t, "Tag: key1", 4, 4, 4); }
-static void should_search_30(dd_test* t) { run_should_search(t, "#key1", 4, 4, 4); }
-static void should_search_31(dd_test* t) { run_should_search(t, "# key1", 4, 4, 4); }
-static void should_search_32(dd_test* t) { run_should_search(t, "Tag:dog Tag:london", 1, 1, 1); }
-static void should_search_33(dd_test* t) { run_should_search(t, "not_exist", 0, 0, 0); }
-static void should_search_34(dd_test* t) { run_should_search(t, "Tag:not_exist", 0, 0, 0); }
-static void should_search_35(dd_test* t) { run_should_search(t, "#ke*", 4, 4, 4); }
-static void should_search_36(dd_test* t) { run_should_search(t, "ke*", 8, 8, 7); }
-static void should_search_37(dd_test* t) { run_should_search(t, "Megapixels:1.6 dog", 1, 1, 1); }
-static void should_search_38(dd_test* t) { run_should_search(t, "Megapixels:1.6", 2, 2, 2); }
-static void should_search_39(dd_test* t) { run_should_search(t, "(< Megapixels:1.0 > Megapixels:0.5)", 8, 8, 8); }
-static void should_search_40(dd_test* t) { run_should_search(t, "Megapixels:2", 1, 1, 1); }
-static void should_search_41(dd_test* t) { run_should_search(t, "pixels:2", 1, 1, 1); }
-static void should_search_42(dd_test* t) { run_should_search(t, "> pixels:1", 11, 11, 10); }
-static void should_search_43(dd_test* t) { run_should_search(t, ">pixels:1", 11, 11, 10); }
-static void should_search_44(dd_test* t) { run_should_search(t, ">pixels :1", 11, 11, 10); }
-static void should_search_45(dd_test* t) { run_should_search(t, ">pixels: 1", 11, 11, 10); }
-static void should_search_46(dd_test* t) { run_should_search(t, "> pixels : 1", 11, 11, 10); }
-static void should_search_47(dd_test* t) { run_should_search(t, "2mp", 1, 1, 1); }
-static void should_search_48(dd_test* t) { run_should_search(t, "6000x4000", 1, 1, 1); }
-static void should_search_49(dd_test* t) { run_should_search(t, "Aperture:f/5", 1, 1, 1); }
-static void should_search_50(dd_test* t) { run_should_search(t, "f/3.5", 6, 6, 6); }
-static void should_search_51(dd_test* t) { run_should_search(t, "f/1.8", 0, 0, 0); }
-static void should_search_52(dd_test* t) { run_should_search(t, "f/4.0", 0, 0, 0); }
-static void should_search_53(dd_test* t) { run_should_search(t, "f/6.3", 5, 5, 5); }
-static void should_search_54(dd_test* t) { run_should_search(t, "with:Exposure @photo", 17, 17, 16); }
-static void should_search_55(dd_test* t) { run_should_search(t, "with: Exposure @ photo", 17, 17, 16); }
-static void should_search_56(dd_test* t) { run_should_search(t, "without:Exposure @photo", 12, 12, 12); }
-static void should_search_57(dd_test* t) { run_should_search(t, "without:Exposure", 35, 35, 33); }
-static void should_search_58(dd_test* t) { run_should_search(t, "with:Exposure", 18, 18, 17); }
-static void should_search_59(dd_test* t) { run_should_search(t, "with: Exposure", 18, 18, 17); }
-static void should_search_60(dd_test* t) { run_should_search(t, "ExposureTime:1/20s", 1, 1, 1); }
-static void should_search_61(dd_test* t) { run_should_search(t, "ExposureTime: 1/20s", 1, 1, 1); }
-static void should_search_62(dd_test* t) { run_should_search(t, "1/20s", 1, 1, 1); }
-static void should_search_63(dd_test* t) { run_should_search(t, "1/100s", 5, 5, 5); }
-static void should_search_64(dd_test* t) { run_should_search(t, "1/1000s", 0, 0, 0); }
-static void should_search_65(dd_test* t) { run_should_search(t, "iso400 @photo", 2, 2, 2); }
-static void should_search_66(dd_test* t) { run_should_search(t, "iso:400 @photo", 2, 2, 2); }
-static void should_search_67(dd_test* t) { run_should_search(t, "iso: 400 @photo", 2, 2, 2); }
-static void should_search_68(dd_test* t) { run_should_search(t, "iso : 400 @photo", 2, 2, 2); }
-static void should_search_69(dd_test* t) { run_should_search(t, ">= iso:400 @photo", 3, 3, 3); }
-static void should_search_70(dd_test* t) { run_should_search(t, "1:26", 1, 1, 1); }
-static void should_search_71(dd_test* t) { run_should_search(t, "0:10", 6, 6, 6); }
-static void should_search_72(dd_test* t) { run_should_search(t, "7:77", 0, 0, 0); }
-static void should_search_73(dd_test* t) { run_should_search(t, "10:00", 0, 0, 0); }
-static void should_search_74(dd_test* t) { run_should_search(t, "size:0.3mb", 5, 5, 5); }
-static void should_search_75(dd_test* t) { run_should_search(t, "size:14kb", 1, 1, 1); }
-static void should_search_76(dd_test* t) { run_should_search(t, "size:5.1mb", 1, 1, 1); }
-static void should_search_77(dd_test* t) { run_should_search(t, ">size:1mb", 11, 11, 10); }
-static void should_search_78(dd_test* t) { run_should_search(t, "dog london", 1, 1, 1); }
-static void should_search_79(dd_test* t) { run_should_search(t, "prague", 5, 5, 5); }
-static void should_search_80(dd_test* t) { run_should_search(t, "loc:prague", 5, 5, 5); }
-static void should_search_81(dd_test* t) { run_should_search(t, "ipad", 1, 1, 1); }
-static void should_search_82(dd_test* t) { run_should_search(t, "48kHz", 5, 5, 4); }
-static void should_search_83(dd_test* t) { run_should_search(t, "44.1kHz", 5, 5, 5); }
-static void should_search_84(dd_test* t) { run_should_search(t, "dog or london", 4, 4, 4); }
-static void should_search_85(dd_test* t) { run_should_search(t, "Rock", 3, 3, 3); }
-static void should_search_86(dd_test* t) { run_should_search(t, "canon @photo", 10, 10, 9); }
-static void should_search_87(dd_test* t) { run_should_search(t, "nikon d100", 1, 1, 1); }
-static void should_search_88(dd_test* t) { run_should_search(t, "ext:cr2", 2, 2, 1); }
-static void should_search_89(dd_test* t) { run_should_search(t, "ext:.cr2", 2, 2, 1); }
-static void should_search_90(dd_test* t) { run_should_search(t, "sony", 1, 1, 1); }
-static void should_search_91(dd_test* t) { run_should_search(t, "\"sony\"", 1, 1, 1); }
-static void should_search_92(dd_test* t) { run_should_search(t, "sony*", 1, 1, 1); }
-static void should_search_93(dd_test* t) { run_should_search(t, "*sony*", 1, 1, 1); }
-static void should_search_94(dd_test* t) { run_should_search(t, "screws", 1, 1, 0); }
-static void should_search_95(dd_test* t) { run_should_search(t, "\"screws\"", 1, 1, 0); }
-static void should_search_96(dd_test* t) { run_should_search(t, "screws*", 1, 1, 0); }
-static void should_search_97(dd_test* t) { run_should_search(t, "*screws*", 1, 1, 0); }
-static void should_search_98(dd_test* t) { run_should_search(t, "london", 4, 4, 4); }
-static void should_search_99(dd_test* t) { run_should_search(t, "\"london\"", 4, 4, 4); }
-static void should_search_100(dd_test* t) { run_should_search(t, "london*", 4, 4, 4); }
-static void should_search_101(dd_test* t) { run_should_search(t, "*london*", 4, 4, 4); }
-static void should_search_102(dd_test* t) { run_should_search(t, "d64", 1, 1, 0); }
-static void should_search_103(dd_test* t) { run_should_search(t, "ace -retro", 1, 1, 1); }
-static void should_search_104(dd_test* t) { run_should_search(t, "jpg", 15, 15, 15); }
-static void should_search_105(dd_test* t) { run_should_search(t, "-jpg", 41, 40, 39); }
-static void should_search_106(dd_test* t) { run_should_search(t, "-ext:jpg", 41, 40, 39); }
+static void should_search_0(dd_test* t)
+{
+	run_should_search(t, "2012-09-14", 5, 5, 5);
+}
+static void should_search_1(dd_test* t)
+{
+	run_should_search(t, "Created:2012-09-14", 5, 5, 5);
+}
+static void should_search_2(dd_test* t)
+{
+	run_should_search(t, "2010-05-25", 0, 0, 0);
+}
+static void should_search_3(dd_test* t)
+{
+	run_should_search(t, "2010-5-25", 0, 0, 0);
+}
+static void should_search_4(dd_test* t)
+{
+	run_should_search(t, "Created:2010-05-25", 0, 0, 0);
+}
+static void should_search_5(dd_test* t)
+{
+	run_should_search(t, "2009-11-15", 1, 1, 1);
+}
+static void should_search_6(dd_test* t)
+{
+	run_should_search(t, "@video", 14, 14, 14);
+}
+static void should_search_7(dd_test* t)
+{
+	run_should_search(t, "@audio", 6, 6, 5);
+}
+static void should_search_8(dd_test* t)
+{
+	run_should_search(t, "@commodore", 1, 1, 0);
+}
+static void should_search_9(dd_test* t)
+{
+	run_should_search(t, "@c64", 1, 1, 0);
+}
+static void should_search_10(dd_test* t)
+{
+	run_should_search(t, "presents", 1, 1, 0);
+}
+static void should_search_11(dd_test* t)
+{
+	run_should_search(t, "contents:A1", 1, 1, 0);
+}
+static void should_search_12(dd_test* t)
+{
+	run_should_search(t, "system:\"Commodore 64\"", 1, 1, 0);
+}
+static void should_search_13(dd_test* t)
+{
+	run_should_search(t, "@animated", 2, 2, 2);
+}
+static void should_search_14(dd_test* t)
+{
+	run_should_search(t, "@raw", 2, 2, 1);
+}
+static void should_search_15(dd_test* t)
+{
+	run_should_search(t, "fps:15", 4, 4, 4);
+}
+static void should_search_16(dd_test* t)
+{
+	run_should_search(t, "fps:23.98", 1, 1, 1);
+}
+static void should_search_17(dd_test* t)
+{
+	run_should_search(t, "@slowmo", 0, 0, 0);
+}
+static void should_search_18(dd_test* t)
+{
+	run_should_search(t, "@transparent", 3, 3, 3);
+}
+static void should_search_19(dd_test* t)
+{
+	run_should_search(t, "@square", 4, 4, 4);
+}
+static void should_search_20(dd_test* t)
+{
+	run_should_search(t, "bits:10", 1, 1, 1);
+}
+static void should_search_21(dd_test* t)
+{
+	run_should_search(t, "@hdr", 0, 0, 0);
+}
+static void should_search_22(dd_test* t)
+{
+	run_should_search(t, "@archive", 1, 1, 1);
+}
+static void should_search_23(dd_test* t)
+{
+	run_should_search(t, "@photo", 29, 29, 28);
+}
+static void should_search_24(dd_test* t)
+{
+	run_should_search(t, "@ photo", 29, 29, 28);
+}
+static void should_search_25(dd_test* t)
+{
+	run_should_search(t, "@   photo", 29, 29, 28);
+}
+static void should_search_26(dd_test* t)
+{
+	run_should_search(t, "key1", 4, 4, 4);
+}
+static void should_search_27(dd_test* t)
+{
+	run_should_search(t, "Tag:key1", 4, 4, 4);
+}
+static void should_search_28(dd_test* t)
+{
+	run_should_search(t, "Tag :key1", 4, 4, 4);
+}
+static void should_search_29(dd_test* t)
+{
+	run_should_search(t, "Tag: key1", 4, 4, 4);
+}
+static void should_search_30(dd_test* t)
+{
+	run_should_search(t, "#key1", 4, 4, 4);
+}
+static void should_search_31(dd_test* t)
+{
+	run_should_search(t, "# key1", 4, 4, 4);
+}
+static void should_search_32(dd_test* t)
+{
+	run_should_search(t, "Tag:dog Tag:london", 1, 1, 1);
+}
+static void should_search_33(dd_test* t)
+{
+	run_should_search(t, "not_exist", 0, 0, 0);
+}
+static void should_search_34(dd_test* t)
+{
+	run_should_search(t, "Tag:not_exist", 0, 0, 0);
+}
+static void should_search_35(dd_test* t)
+{
+	run_should_search(t, "#ke*", 4, 4, 4);
+}
+static void should_search_36(dd_test* t)
+{
+	run_should_search(t, "ke*", 8, 8, 7);
+}
+static void should_search_37(dd_test* t)
+{
+	run_should_search(t, "Megapixels:1.6 dog", 1, 1, 1);
+}
+static void should_search_38(dd_test* t)
+{
+	run_should_search(t, "Megapixels:1.6", 2, 2, 2);
+}
+static void should_search_39(dd_test* t)
+{
+	run_should_search(t, "(< Megapixels:1.0 > Megapixels:0.5)", 8, 8, 8);
+}
+static void should_search_40(dd_test* t)
+{
+	run_should_search(t, "Megapixels:2", 1, 1, 1);
+}
+static void should_search_41(dd_test* t)
+{
+	run_should_search(t, "pixels:2", 1, 1, 1);
+}
+static void should_search_42(dd_test* t)
+{
+	run_should_search(t, "> pixels:1", 11, 11, 10);
+}
+static void should_search_43(dd_test* t)
+{
+	run_should_search(t, ">pixels:1", 11, 11, 10);
+}
+static void should_search_44(dd_test* t)
+{
+	run_should_search(t, ">pixels :1", 11, 11, 10);
+}
+static void should_search_45(dd_test* t)
+{
+	run_should_search(t, ">pixels: 1", 11, 11, 10);
+}
+static void should_search_46(dd_test* t)
+{
+	run_should_search(t, "> pixels : 1", 11, 11, 10);
+}
+static void should_search_47(dd_test* t)
+{
+	run_should_search(t, "2mp", 1, 1, 1);
+}
+static void should_search_48(dd_test* t)
+{
+	run_should_search(t, "6000x4000", 1, 1, 1);
+}
+static void should_search_49(dd_test* t)
+{
+	run_should_search(t, "Aperture:f/5", 1, 1, 1);
+}
+static void should_search_50(dd_test* t)
+{
+	run_should_search(t, "f/3.5", 6, 6, 6);
+}
+static void should_search_51(dd_test* t)
+{
+	run_should_search(t, "f/1.8", 0, 0, 0);
+}
+static void should_search_52(dd_test* t)
+{
+	run_should_search(t, "f/4.0", 0, 0, 0);
+}
+static void should_search_53(dd_test* t)
+{
+	run_should_search(t, "f/6.3", 5, 5, 5);
+}
+static void should_search_54(dd_test* t)
+{
+	run_should_search(t, "with:Exposure @photo", 17, 17, 16);
+}
+static void should_search_55(dd_test* t)
+{
+	run_should_search(t, "with: Exposure @ photo", 17, 17, 16);
+}
+static void should_search_56(dd_test* t)
+{
+	run_should_search(t, "without:Exposure @photo", 12, 12, 12);
+}
+static void should_search_57(dd_test* t)
+{
+	run_should_search(t, "without:Exposure", 35, 35, 33);
+}
+static void should_search_58(dd_test* t)
+{
+	run_should_search(t, "with:Exposure", 18, 18, 17);
+}
+static void should_search_59(dd_test* t)
+{
+	run_should_search(t, "with: Exposure", 18, 18, 17);
+}
+static void should_search_60(dd_test* t)
+{
+	run_should_search(t, "ExposureTime:1/20s", 1, 1, 1);
+}
+static void should_search_61(dd_test* t)
+{
+	run_should_search(t, "ExposureTime: 1/20s", 1, 1, 1);
+}
+static void should_search_62(dd_test* t)
+{
+	run_should_search(t, "1/20s", 1, 1, 1);
+}
+static void should_search_63(dd_test* t)
+{
+	run_should_search(t, "1/100s", 5, 5, 5);
+}
+static void should_search_64(dd_test* t)
+{
+	run_should_search(t, "1/1000s", 0, 0, 0);
+}
+static void should_search_65(dd_test* t)
+{
+	run_should_search(t, "iso400 @photo", 2, 2, 2);
+}
+static void should_search_66(dd_test* t)
+{
+	run_should_search(t, "iso:400 @photo", 2, 2, 2);
+}
+static void should_search_67(dd_test* t)
+{
+	run_should_search(t, "iso: 400 @photo", 2, 2, 2);
+}
+static void should_search_68(dd_test* t)
+{
+	run_should_search(t, "iso : 400 @photo", 2, 2, 2);
+}
+static void should_search_69(dd_test* t)
+{
+	run_should_search(t, ">= iso:400 @photo", 3, 3, 3);
+}
+static void should_search_70(dd_test* t)
+{
+	run_should_search(t, "1:26", 1, 1, 1);
+}
+static void should_search_71(dd_test* t)
+{
+	run_should_search(t, "0:10", 6, 6, 6);
+}
+static void should_search_72(dd_test* t)
+{
+	run_should_search(t, "7:77", 0, 0, 0);
+}
+static void should_search_73(dd_test* t)
+{
+	run_should_search(t, "10:00", 0, 0, 0);
+}
+static void should_search_74(dd_test* t)
+{
+	run_should_search(t, "size:0.3mb", 5, 5, 5);
+}
+static void should_search_75(dd_test* t)
+{
+	run_should_search(t, "size:14kb", 1, 1, 1);
+}
+static void should_search_76(dd_test* t)
+{
+	run_should_search(t, "size:5.1mb", 1, 1, 1);
+}
+static void should_search_77(dd_test* t)
+{
+	run_should_search(t, ">size:1mb", 11, 11, 10);
+}
+static void should_search_78(dd_test* t)
+{
+	run_should_search(t, "dog london", 1, 1, 1);
+}
+static void should_search_79(dd_test* t)
+{
+	run_should_search(t, "prague", 5, 5, 5);
+}
+static void should_search_80(dd_test* t)
+{
+	run_should_search(t, "loc:prague", 5, 5, 5);
+}
+static void should_search_81(dd_test* t)
+{
+	run_should_search(t, "ipad", 1, 1, 1);
+}
+static void should_search_82(dd_test* t)
+{
+	run_should_search(t, "48kHz", 5, 5, 4);
+}
+static void should_search_83(dd_test* t)
+{
+	run_should_search(t, "44.1kHz", 5, 5, 5);
+}
+static void should_search_84(dd_test* t)
+{
+	run_should_search(t, "dog or london", 4, 4, 4);
+}
+static void should_search_85(dd_test* t)
+{
+	run_should_search(t, "Rock", 3, 3, 3);
+}
+static void should_search_86(dd_test* t)
+{
+	run_should_search(t, "canon @photo", 10, 10, 9);
+}
+static void should_search_87(dd_test* t)
+{
+	run_should_search(t, "nikon d100", 1, 1, 1);
+}
+static void should_search_88(dd_test* t)
+{
+	run_should_search(t, "ext:cr2", 2, 2, 1);
+}
+static void should_search_89(dd_test* t)
+{
+	run_should_search(t, "ext:.cr2", 2, 2, 1);
+}
+static void should_search_90(dd_test* t)
+{
+	run_should_search(t, "sony", 1, 1, 1);
+}
+static void should_search_91(dd_test* t)
+{
+	run_should_search(t, "\"sony\"", 1, 1, 1);
+}
+static void should_search_92(dd_test* t)
+{
+	run_should_search(t, "sony*", 1, 1, 1);
+}
+static void should_search_93(dd_test* t)
+{
+	run_should_search(t, "*sony*", 1, 1, 1);
+}
+static void should_search_94(dd_test* t)
+{
+	run_should_search(t, "screws", 1, 1, 0);
+}
+static void should_search_95(dd_test* t)
+{
+	run_should_search(t, "\"screws\"", 1, 1, 0);
+}
+static void should_search_96(dd_test* t)
+{
+	run_should_search(t, "screws*", 1, 1, 0);
+}
+static void should_search_97(dd_test* t)
+{
+	run_should_search(t, "*screws*", 1, 1, 0);
+}
+static void should_search_98(dd_test* t)
+{
+	run_should_search(t, "london", 4, 4, 4);
+}
+static void should_search_99(dd_test* t)
+{
+	run_should_search(t, "\"london\"", 4, 4, 4);
+}
+static void should_search_100(dd_test* t)
+{
+	run_should_search(t, "london*", 4, 4, 4);
+}
+static void should_pack_searches(dd_test* t)
+{
+	const char* const texts[] = {"", "rating:5",
+	                             "c:\\photos\\** canon -nikon (tag:a or tag:b) nosuchscope:42 iso:>400"};
+	for (size_t i = 0; i < sizeof texts / sizeof texts[0]; ++i)
+	{
+		for (int related = 0; related < 2; ++related)
+		{
+			df_search search;
+			df_search_init(&search);
+			(void)df_search_parse(df_cs(texts[i]), &search);
+			if (related != 0)
+			{
+				const df_related_info anchor = make_related_anchor();
+				df_search_set_related(&search, &anchor);
+			}
+			const df_packed_search* packed = df_packed_search_create(df_alloc(), &search);
+			if (!DD_EXPECT(t, packed != NULL))
+			{
+				return;
+			}
+			DD_EXPECT(t, df_packed_search_eq(packed, &search));
+			df_search back;
+			memset(&back, 0xa5, sizeof back);
+			df_packed_search_read(packed, &back);
+			DD_EXPECT(t, df_search_eq(&back, &search));
+			DD_EXPECT(t, back.related.crc32c == search.related.crc32c);
+			DD_EXPECT(t, df_gps_is_valid(back.related.gps) == df_gps_is_valid(search.related.gps));
+			DD_EXPECT(t, back.unknown_scope_count == search.unknown_scope_count);
+			for (size_t u = 0; u < search.unknown_scope_count; ++u)
+			{
+				DD_EXPECT(t, dd_string_eq(back.unknown_scopes[u].scope, search.unknown_scopes[u].scope));
+			}
+			DD_EXPECT(t, df_search_add_flag(&search, DF_SEARCH_TERM_DUPLICATE) == DD_OK);
+			DD_EXPECT(t, !df_packed_search_eq(packed, &search));
+			df_packed_search_release(packed);
+		}
+	}
+}
+
+static void should_search_101(dd_test* t)
+{
+	run_should_search(t, "*london*", 4, 4, 4);
+}
+static void should_search_102(dd_test* t)
+{
+	run_should_search(t, "d64", 1, 1, 0);
+}
+static void should_search_103(dd_test* t)
+{
+	run_should_search(t, "ace -retro", 1, 1, 1);
+}
+static void should_search_104(dd_test* t)
+{
+	run_should_search(t, "jpg", 15, 15, 15);
+}
+static void should_search_105(dd_test* t)
+{
+	run_should_search(t, "-jpg", 41, 40, 39);
+}
+static void should_search_106(dd_test* t)
+{
+	run_should_search(t, "-ext:jpg", 41, 40, 39);
+}
 
 /* ---- Suite registration -------------------------------------------------------------------------------------- */
 
@@ -6787,7 +7571,8 @@ static const dd_test_case search_cases[] = {
 	{"Should read a favourite without the file system", should_read_a_favourite_without_the_file_system},
 	{"Should star a favourite search in view", should_star_a_favourite_search_in_view},
 	{"Should select files", should_select_files},
-	{"Should preserve query when toggling recursive selectors", should_preserve_query_when_toggling_recursive_selectors},
+	{"Should preserve query when toggling recursive selectors",
+     should_preserve_query_when_toggling_recursive_selectors},
 	{"Should parent", should_parent},
 	{"Should broaden one narrowing at a time", should_broaden_one_narrowing_at_a_time},
 	{"Should escape", should_escape},
@@ -6801,16 +7586,16 @@ static const dd_test_case search_cases[] = {
 	{"Should record a scope it does not know", should_record_a_scope_it_does_not_know},
 	{"Should name no search scope by one letter", should_name_no_search_scope_by_one_letter},
 	{"Should search the folder a search names outside the collection",
-	 should_search_the_folder_a_search_names_outside_the_collection},
+     should_search_the_folder_a_search_names_outside_the_collection},
 	{"Should match parsed property values", should_match_parsed_property_values},
 	{"Should search Boolean presence terms", should_search_boolean_presence_terms},
 	{"Should match related", should_match_related},
 	{"Should not treat anchored perceptual group as pairwise duplicate",
-	 should_not_treat_anchored_perceptual_group_as_pairwise_duplicate},
+     should_not_treat_anchored_perceptual_group_as_pairwise_duplicate},
 	{"Should use only exact groups for related duplicate shortcut",
-	 should_use_only_exact_groups_for_related_duplicate_shortcut},
+     should_use_only_exact_groups_for_related_duplicate_shortcut},
 	{"Should clear exact duplicate shortcut outside collection",
-	 should_clear_exact_duplicate_shortcut_outside_collection},
+     should_clear_exact_duplicate_shortcut_outside_collection},
 	{"Should list an item once", should_list_an_item_once},
 	{"Should match related from text", should_match_related_from_text},
 	{"Should bound related results by closeness", should_bound_related_results_by_closeness},
@@ -6823,9 +7608,9 @@ static const dd_test_case search_cases[] = {
 	{"Should match related by capture place", should_match_related_by_capture_place},
 	{"Should report the strongest related axis", should_report_the_strongest_related_axis},
 	{"Should find a day and month in every year with On this day",
-	 should_find_a_day_and_month_in_every_year_with_on_this_day},
+     should_find_a_day_and_month_in_every_year_with_on_this_day},
 	{"Should relate the same day in other years as On this day",
-	 should_relate_the_same_day_in_other_years_as_on_this_day},
+     should_relate_the_same_day_in_other_years_as_on_this_day},
 	{"Should match volume label", should_match_volume_label},
 	{"Should match multi-value genre", should_match_multi_value_genre},
 	{"Should match quoted terms", should_match_quoted_terms},
@@ -7111,6 +7896,8 @@ static const dd_test_case search_cases[] = {
 	{"Should search -jpg", should_search_105},
 	{"Should search -ext:jpg", should_search_106},
 
+	{"Should pack a search and read all of it back", should_pack_searches},
+
 	/* Prediction and completion */
 	{"Should accelerate substring prediction", should_accelerate_substring_prediction},
 	{"Should predict search completions", should_predict_search_completions},
@@ -7121,11 +7908,3 @@ const dd_test_suite df_test_search_suite = {
 	search_cases,
 	sizeof search_cases / sizeof search_cases[0],
 };
-
-
-
-
-
-
-
-

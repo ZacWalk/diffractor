@@ -28,10 +28,11 @@ and Linux; "both" below means both of them.
 | `translation-checker` | Windows | 120 s | `tools/test_check_translations.py`, the translation check's proof |
 | `build-backend` | Windows | 120 s | `tools/test_dd_headless.py`: what `tools/dd.py test` runs |
 | `windows7-imports` | Windows | 120 s | `tools/test_check_windows7_imports.py`, the import check's own proof |
-| `translations` | Windows | 120 s | `tools/check_translations.py`: the text tables, then the `.po` catalogs |
+| `cfg-targets` | Windows x64 Release | 120 s | `tools/check_cfg_targets.py`: the Control Flow Guard table lists every function whose address the program stores and every place `longjmp` returns to. A call or jump to one it omits ends the program |
+| `translations` | Windows | 120 s | `tools/check_translations.py`: checks English text and plural keys against the `.po` catalogs. Keys absent from every catalog fail; `--strict` also fails on individual gaps. Use `--usage` to review production references by key in `tmp/translation_report.md`; computed lookups need manual review. |
 
 A check whose tools are missing is not registered, and CMake warns: without `pwsh`, the three PowerShell checks;
-without Python 3, the four Python checks and `agent-session`. The `agent` check needs Python 3.9, or CMake reports that
+without Python 3, the five Python checks and `agent-session`. The `agent` check needs Python 3.9, or CMake reports that
 there is no agent test. On Linux, `unit` runs with SDL's offscreen driver, and `agent-session` needs `xvfb-run`,
 `xauth` and Python 3: it runs under an X server of its own, so that even a native popup stays out of sight. A sanitized
 Linux build reads `tools/lsan-linux.supp`, which suppresses fontconfig's leaks.
@@ -73,6 +74,8 @@ or system settings, so run the normal suite and agent sessions only in an enviro
 **The Debug gate leaves out the suite on Windows.** The suite takes a quarter of an hour in Debug, so `debug-checks`
 excludes `diffractor.unit`, and `dd test` runs the suite once, in Release. `ctest --preset debug` runs it in Debug.
 Linux's `linux-debug` has no such filter, so `./dd test-debug` runs it, and the sanitizer presets run it everywhere.
+
+The two [long ASan runs](#the-long-asan-runs), `asan-read` and `asan-write`, are commands of their own.
 
 The macOS presets exist, but a macOS configure stops: Diffractor builds on Windows and Linux. `tools/dd.py test`
 ([linux.md](linux.md)) runs the `diffractor.*` checks in its own build tree; given arguments, it runs the test program
@@ -520,6 +523,39 @@ action counts, seconds, restarts and findings; the last session's distinct `comm
 known skips with reasons. Those counters do not include menu choices or input gestures and are not percentages of the
 app's features. The sweep exits 1 on any finding.
 
+## The long ASan runs
+
+Two AddressSanitizer runs are made by hand on Windows, before a release or after a change to decoding, indexing or
+saving. Each takes hours, and CI makes neither. [tools/asan_run.py](../tools/asan_run.py) is both:
+
+| Command | Does | Leaves |
+| --- | --- | --- |
+| `.\dd.ps1 asan-read <folder>` | indexes a real collection and views a sample of it, unable to change it | `tmp\asan-read` |
+| `.\dd.ps1 asan-write` | the unit suite, both agent checks and [the sweep](#the-sweep), on files they make | `tmp\asan-write` |
+
+**Windows keeps the promise, not Diffractor.** Before it starts anything, the script lowers its own process to low
+integrity, which every program it starts inherits. Windows then refuses them any write outside the run's folder under
+`tmp`: to the collection, the user's profile or the registry. A job object also takes the clipboard, the system's
+settings and ending the session from them, and ends whatever is left when the script ends. So neither run needs a
+machine of its own.
+
+`asan-read` then opens every file and folder of the collection for writing, which changes nothing, and starts only if
+Windows refuses each one. Windows doesn't enforce integrity on a network share, so one is turned away. Afterwards it
+compares every name, size, time and attribute with what they were. Reading can still move a file's last-access time.
+
+| `asan-read` option | Effect |
+| --- | --- |
+| `--per-folder N` | views N files of each type in each folder: 1 unless given, 0 for every file, -1 for none |
+| `--faces` | also looks for faces, which decodes every photo |
+| `--minutes N` | stops that long after indexing |
+
+A fault or a hang is recorded with the file it was at, and a new session carries on after it. `report.json` holds the
+findings, and `stderr-N.txt` each session's ASan report. Soon after indexing, Diffractor hashes the pictures for
+duplicates, one at a time; viewing waits for that, hours for a large collection, and past six it is a finding.
+`asan-write --only sweep` runs one of its checks. FFmpeg's own code isn't instrumented, so neither run finds a fault
+that stays inside it. `tools/asan-windows.supp` lists the faults known to be Windows' own, which neither run reports,
+nor `.\dd.ps1 asan`.
+
 ## The Windows 7 import check
 
 The installer edition - the Release `diffractor32.exe` and `diffractor64.exe`, and the DLLs shipped beside them - runs
@@ -568,5 +604,6 @@ check `windows7-imports` proves the script on canned dumpbin listings.
 | The lint and its proof | `tools/lint_repo.ps1`, `tools/lint_repo_selftest.ps1` |
 | The agent session check and the sweep | `tools/test_mcp_session.py`, `tools/sweep_mcp.py` |
 | The Windows 7 import check | `tools/check_windows7_imports.py`, `tools/windows7-exports.txt` |
+| The Control Flow Guard table check | `tools/check_cfg_targets.py` |
 | The format fixtures' writer | `tools/make_test_images.py` |
 | What static analysis reads | `.csa.psd1` |

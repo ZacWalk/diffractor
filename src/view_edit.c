@@ -2219,6 +2219,7 @@ typedef struct df_edit_view_module
 	df_edit_drag_kind drag_kind;
 	ld_pointf drag_start_pt;
 	df_rectd drag_start_rect;
+	df_quadd drag_start_crop;
 	bool slider_tracking;
 
 	/* Scrubber trim drag */
@@ -2372,6 +2373,19 @@ static double log_value_to_slider(double a, double max_val)
 	                             (a < 0.0 ? -(double)DF_EDIT_LOG_SLIDER_RANGE : (double)DF_EDIT_LOG_SLIDER_RANGE));
 }
 
+static void sync_log_slider_position(const df_log_slider_desc* d)
+{
+	const double cur_val = log_slider_to_value(d->slider->value, d->min_val, d->max_val);
+	if (!equiv_f64(*d->val, cur_val))
+	{
+		d->slider->value = log_value_to_slider(*d->val, d->max_val);
+		if (ui_view_shown(&g_edit.block.view))
+		{
+			ui_update(&g_edit.block.view, d->slider_id);
+		}
+	}
+}
+
 static void sync_log_slider_controls(const df_log_slider_desc* d)
 {
 	char expected[32];
@@ -2384,15 +2398,7 @@ static void sync_log_slider_controls(const df_log_slider_desc* d)
 			ui_update(&g_edit.block.view, d->edit_id);
 		}
 	}
-	const double cur_val = log_slider_to_value(d->slider->value, d->min_val, d->max_val);
-	if (!equiv_f64(*d->val, cur_val))
-	{
-		d->slider->value = log_value_to_slider(*d->val, d->max_val);
-		if (ui_view_shown(&g_edit.block.view))
-		{
-			ui_update(&g_edit.block.view, d->slider_id);
-		}
-	}
+	sync_log_slider_position(d);
 }
 
 /* ---- Queries ------------------------------------------------------------------------------------------------- */
@@ -4279,9 +4285,9 @@ static void edit_save_internal(dd_string src_path, dd_string dst_path, dd_string
 				task->metadata_edits.has_rating = true;
 				task->metadata_edits.rating = md->rating;
 			}
-			if (md->tags.len > 0)
+			if (df_interned_text(md->tags).len > 0)
 			{
-				df_tag_set_parse(&task->metadata_edits.add_tags, md->tags);
+				df_tag_set_parse(&task->metadata_edits.add_tags, df_interned_text(md->tags));
 			}
 		}
 	}
@@ -4992,12 +4998,53 @@ static ld_size edit_canvas_extent(void)
 	return (ld_size){(int32_t)b.width, (int32_t)b.height};
 }
 
-static df_quadd edit_original_quad(df_quadd image, df_pointd image_center, double fit_scale, df_pointd centre)
+/* The photo before its edits, turned upright as its stored orientation asks and fitted in room around centre. */
+static df_quadd edit_original_quad(ld_size dimensions, df_pointd room, df_pointd centre)
 {
-	df_affined tf = affined_translate(affined_identity(), -image_center.x, -image_center.y);
-	tf = affined_scale(tf, fit_scale);
+	const df_quadd image = df_quadd_from_size(dimensions);
+	const df_pointd middle = df_quadd_center_point(image);
+	const df_quadd upright = df_edit_view_state_initial_crop(dimensions,
+	                                                         df_file_load_result_orientation(&g_edit.loaded));
+	df_affined tf = affined_translate(affined_identity(), -middle.x, -middle.y);
+	tf = affined_rotate(tf, -df_quadd_angle(upright));
+	const df_rectd turned = df_quadd_bounding_rect(affined_quad(tf, image));
+	tf = affined_scale(tf, fmin(room.x / turned.width, room.y / turned.height));
 	tf = affined_translate(tf, centre.x, centre.y);
 	return affined_quad(tf, image);
+}
+
+/* What the canvas says where it has no photo to draw. */
+static dd_string edit_canvas_notice(void)
+{
+	if (g_edit.path.len == 0 || g_edit.mt == NULL || !df_file_type_has_trait(g_edit.mt, DF_FILE_TRAIT_BITMAP))
+	{
+		return (dd_string){NULL, 0};
+	}
+	if (!g_edit.source_loading && df_edit_view_can_edit_pixels())
+	{
+		return df_tt(g_edit.preview_source != NULL ? DF_T_IMAGE_DISPLAY_FAILED : DF_T_LOADING);
+	}
+	return df_edit_load_status_text(&g_edit.loaded, g_edit.source_loading);
+}
+
+static void edit_paint_notice(const ui_paint_event* p, draw_color color)
+{
+	const dd_string text = edit_canvas_notice();
+	if (text.len == 0 || p->text == NULL || p->scratch == NULL)
+	{
+		return;
+	}
+	const ld_rect b = p->pixels;
+	draw_font font = 0;
+	const draw_font_desc fd = {.family = DD_STR("Segoe UI"), .size = 13.0f * p->scale};
+	const draw_text_layout* layout = NULL;
+	if (draw_font_make(p->text, &fd, &font) == DD_OK &&
+	    draw_text_layout_build(p->text, p->scratch, font, DRAW_TEXT_SINGLE_LINE_CENTRE, text, b.right - b.left,
+	                           b.bottom - b.top, &layout) == DD_OK &&
+	    layout != NULL)
+	{
+		draw_list_text(p->rec, layout, (ld_point){b.left, b.top}, color, (draw_highlight_view){NULL, 0});
+	}
 }
 
 static void edit_draw_graded_photo(draw_recorder* rec, const draw_quad* quad, const draw_transform* grade)
@@ -5088,6 +5135,7 @@ static void edit_paint_canvas(const ui_paint_event* p)
 		if (g_edit.texture.generation == 0)
 		{
 			edit_clear_crop_interaction_bounds();
+			edit_paint_notice(p, ui_color_draw(theme.text));
 			return;
 		}
 
@@ -5110,9 +5158,7 @@ static void edit_paint_canvas(const ui_paint_event* p)
 
 		if (es->preview_mode)
 		{
-			const double original_scale = fmin((split - pad30) / (double)image_extent.width,
-			                                   (vh - pad30) / (double)image_extent.height);
-			const df_quadd original = edit_original_quad(image_bounds, img_center, original_scale,
+			const df_quadd original = edit_original_quad(image_extent, (df_pointd){split - pad30, vh - pad30},
 			                                             (df_pointd){split * 0.5, view_center.y});
 			const draw_quad original_draw = quadd_to_draw_quad(original, scale);
 			draw_list_image_quad(p->rec, g_edit.texture, &original_draw, src_empty, 1.0f, DRAW_SAMPLER_BICUBIC);
@@ -5140,9 +5186,8 @@ static void edit_paint_canvas(const ui_paint_event* p)
 
 		if (line_x > g_edit.compare_track.left)
 		{
-			const double orig_scale = fmin((vw - pad30) / (double)image_extent.width,
-			                               (vh - pad30) / (double)image_extent.height);
-			const df_quadd orig_view_bounds = edit_original_quad(image_bounds, img_center, orig_scale, view_center);
+			const df_quadd orig_view_bounds = edit_original_quad(image_extent, (df_pointd){vw - pad30, vh - pad30},
+			                                                     view_center);
 			const draw_quad orig_dq = quadd_to_draw_quad(orig_view_bounds, scale);
 			const int32_t line_px = (int32_t)((float)line_x * scale);
 
@@ -5222,9 +5267,11 @@ static void edit_paint_canvas(const ui_paint_event* p)
 
 		edit_draw_compare_overlay(p, picture, line_x, false);
 	}
-	else if (!df_file_load_result_is_empty(&g_edit.loaded))
+	else
 	{
-		if (g_edit.preview_source != NULL && edit_vs()->textures != NULL)
+		bool drawn = false;
+		if (!df_file_load_result_is_empty(&g_edit.loaded) && g_edit.preview_source != NULL &&
+		    edit_vs()->textures != NULL)
 		{
 			if (g_edit.texture.generation == 0)
 			{
@@ -5239,7 +5286,12 @@ static void edit_paint_canvas(const ui_paint_event* p)
 				const ld_rect dst = {dx, dy, dx + (int32_t)((float)dims.width * scale),
 				                     dy + (int32_t)((float)dims.height * scale)};
 				draw_list_image(p->rec, g_edit.texture, dst, (ld_rect){0, 0, 0, 0}, 0, 1.0f, DRAW_SAMPLER_BICUBIC);
+				drawn = true;
 			}
+		}
+		if (!drawn)
+		{
+			edit_paint_notice(p, ui_color_draw(theme.text));
 		}
 	}
 }
@@ -5374,6 +5426,88 @@ static void edit_finish_scrub(bool cancel)
 	df_edit_view_media_changed(false);
 }
 
+/* Takes back the drag in hand, as Escape or a lost capture does. Returns whether there was one. */
+static bool edit_cancel_drag(void)
+{
+	bool cancelled = false;
+	if (g_edit.scrubber_drag != 0)
+	{
+		edit_finish_scrub(true);
+		cancelled = true;
+	}
+	if (g_edit.drag_kind == DF_EDIT_DRAG_COMPARE)
+	{
+		g_edit.drag_kind = DF_EDIT_DRAG_NONE;
+		g_edit.comparing = false;
+		g_edit.compare_target = 0.0f;
+		edit_start_anim_timer();
+		cancelled = true;
+	}
+	else if (g_edit.drag_kind != DF_EDIT_DRAG_NONE)
+	{
+		g_edit.drag_kind = DF_EDIT_DRAG_NONE;
+		edit_es()->edits.crop = g_edit.drag_start_crop;
+		edit_changed();
+		cancelled = true;
+	}
+	if (g_edit.hist_held >= 0)
+	{
+		df_edit_view_state* es = edit_es();
+		double* ptrs[3] = {&es->darks, &es->midtones, &es->lights};
+		*ptrs[g_edit.hist_held] = g_edit.hist_start_val;
+		g_edit.hist_held = -1;
+		g_edit.block.histogram_canvas.cursor = g_edit.hist_hover >= 0 ? UI_CURSOR_SIZE_H : UI_CURSOR_ARROW;
+		edit_populate_controls();
+		edit_changed();
+		ui_update(&g_edit.block.view, ID_EDIT_HISTOGRAM);
+		cancelled = true;
+	}
+	return cancelled;
+}
+
+/* The file a drag was over has gone: nothing is put back, and the next one is not dragged. */
+static void edit_forget_drag(void)
+{
+	g_edit.drag_kind = DF_EDIT_DRAG_NONE;
+	g_edit.scrubber_drag = 0;
+	g_edit.hist_held = -1;
+}
+
+/* The part of the way from one crop to another, both in the view, that keeps every corner on the photo. */
+static df_rectd edit_limit_crop(df_affined to_photo, ld_size photo, df_rectd from, df_rectd to)
+{
+	const df_quadd a = affined_quad(to_photo, quadd_from_rectd(from));
+	const df_quadd b = affined_quad(to_photo, quadd_from_rectd(to));
+	double part = 1.0;
+	for (size_t i = 0; i < 4; ++i)
+	{
+		const double start[2] = {a.points[i].x, a.points[i].y};
+		const double end[2] = {b.points[i].x, b.points[i].y};
+		const double limit[2] = {(double)photo.width, (double)photo.height};
+		for (size_t axis = 0; axis < 2; ++axis)
+		{
+			const double step = end[axis] - start[axis];
+			if (step > 0.0 && end[axis] > limit[axis])
+			{
+				part = fmin(part, (limit[axis] - start[axis]) / step);
+			}
+			else if (step < 0.0 && end[axis] < 0.0)
+			{
+				part = fmin(part, -start[axis] / step);
+			}
+		}
+	}
+	part = fmax(part, 0.0);
+	return (df_rectd){from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part,
+	                  from.width + (to.width - from.width) * part, from.height + (to.height - from.height) * part};
+}
+
+/* A crop dragged to the photo's edge is on it exactly, so a crop put back to the whole photo is no edit. */
+static double edit_snap_to_edge(double v, double edge)
+{
+	return fabs(v) < 1e-6 ? 0.0 : fabs(v - edge) < 1e-6 ? edge : v;
+}
+
 static void edit_activate(df_view_state* s, ld_size extent)
 {
 	(void)extent;
@@ -5388,6 +5522,7 @@ static void edit_activate(df_view_state* s, ld_size extent)
 static void edit_deactivate(df_view_state* s)
 {
 	edit_finish_scrub(true);
+	edit_forget_drag();
 	df_cancel_begin(&g_edit_load_cancel);
 	df_cancel_begin(&g_edit_save_cancel);
 	g_edit.picker_token = 0;
@@ -5444,6 +5579,7 @@ static void edit_display_changed(df_view_state* s)
 {
 	df_cancel_begin(&g_edit_load_cancel);
 	g_edit.vs = s;
+	edit_forget_drag();
 	edit_clear_av_preview();
 	df_file_load_result_clear(&g_edit.loaded);
 	df_image_release(g_edit.preview_source);
@@ -5549,9 +5685,8 @@ static bool edit_can_exit(df_view_state* s)
 static bool edit_escape(df_view_state* s)
 {
 	(void)s;
-	if (g_edit.scrubber_drag != 0)
+	if (edit_cancel_drag())
 	{
-		edit_finish_scrub(true);
 		return true;
 	}
 	if (!edit_es()->preview_mode)
@@ -5749,6 +5884,12 @@ static uint32_t edit_view_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 		const int32_t px = (int32_t)in->at.x;
 		const int32_t py = (int32_t)in->at.y;
 
+		if (in->kind == UI_IN_CAPTURE_LOST && (e->id == ID_EDIT_CANVAS || e->id == ID_EDIT_HISTOGRAM))
+		{
+			(void)edit_cancel_drag();
+			return UI_DONE;
+		}
+
 		if (e->id == ID_EDIT_CANVAS && df_edit_view_is_photo() && !edit_es()->preview_mode)
 		{
 			if (in->kind == UI_IN_POINTER_DOWN && in->button == UI_POINTER_LEFT)
@@ -5785,6 +5926,7 @@ static uint32_t edit_view_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 				}
 				g_edit.drag_start_pt = in->at;
 				g_edit.drag_start_rect = g_edit.crop_bounds;
+				g_edit.drag_start_crop = edit_es()->edits.crop;
 				return UI_DONE;
 			}
 			if (in->kind == UI_IN_POINTER_MOVE && g_edit.drag_kind == DF_EDIT_DRAG_NONE)
@@ -5842,12 +5984,18 @@ static uint32_t edit_view_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 				case DF_EDIT_DRAG_NONE:
 				case DF_EDIT_DRAG_COMPARE: break;
 				}
-				const df_rectd r = {r_left, r_top, r_right - r_left, r_bottom - r_top};
 				const ld_size dims = df_file_load_result_dimensions(&g_edit.loaded);
-				const df_rectd lim = {0.0, 0.0, (double)dims.width, (double)dims.height};
-				const df_quadd sel = df_quadd_crop(affined_quad(affined_invert(g_edit.image_transform),
-				                                                quadd_from_rectd(r)),
-				                                   lim);
+				const df_affined to_photo = affined_invert(g_edit.image_transform);
+				/* Each way on its own, so a crop held at one edge still slides along it. */
+				df_rectd r = g_edit.drag_start_rect;
+				r = edit_limit_crop(to_photo, dims, r, (df_rectd){r_left, r.y, r_right - r_left, r.height});
+				r = edit_limit_crop(to_photo, dims, r, (df_rectd){r.x, r_top, r.width, r_bottom - r_top});
+				df_quadd sel = affined_quad(to_photo, quadd_from_rectd(r));
+				for (size_t i = 0; i < 4; ++i)
+				{
+					sel.points[i].x = edit_snap_to_edge(sel.points[i].x, (double)dims.width);
+					sel.points[i].y = edit_snap_to_edge(sel.points[i].y, (double)dims.height);
+				}
 				edit_es()->edits.crop = sel;
 				edit_changed();
 				return UI_DONE;
@@ -6007,29 +6155,27 @@ static uint32_t edit_view_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 	}
 
 	case UI_EV_KEY:
-		if (e->id == ID_EDIT_CANVAS && g_edit.drag_kind == DF_EDIT_DRAG_COMPARE && e->in.input.kind == UI_IN_KEY_DOWN &&
-		    e->in.input.key == UI_KEY_ESCAPE)
+		if ((e->id == ID_EDIT_CANVAS || e->id == ID_EDIT_HISTOGRAM) && e->in.input.kind == UI_IN_KEY_DOWN &&
+		    e->in.input.key == UI_KEY_ESCAPE && edit_cancel_drag())
 		{
-			g_edit.comparing = false;
-			g_edit.compare_target = 0.0f;
-			g_edit.drag_kind = DF_EDIT_DRAG_NONE;
-			edit_start_anim_timer();
-			return UI_DONE;
-		}
-		if (e->id == ID_EDIT_HISTOGRAM && g_edit.hist_held >= 0 && e->in.input.kind == UI_IN_KEY_DOWN &&
-		    e->in.input.key == UI_KEY_ESCAPE)
-		{
-			df_edit_view_state* es = edit_es();
-			double* ptrs[3] = {&es->darks, &es->midtones, &es->lights};
-			*ptrs[g_edit.hist_held] = g_edit.hist_start_val;
-			g_edit.hist_held = -1;
-			g_edit.block.histogram_canvas.cursor = g_edit.hist_hover >= 0 ? UI_CURSOR_SIZE_H : UI_CURSOR_ARROW;
-			edit_populate_controls();
-			edit_changed();
-			ui_update(&g_edit.block.view, ID_EDIT_HISTOGRAM);
 			return UI_DONE;
 		}
 		break;
+
+	case UI_EV_CANCEL:
+	{
+		df_log_slider_desc sliders[12];
+		edit_get_log_sliders(sliders);
+		for (int32_t i = 0; i < 12; ++i)
+		{
+			if (e->id == sliders[i].edit_id)
+			{
+				sync_log_slider_controls(&sliders[i]);
+				return UI_DONE;
+			}
+		}
+		break;
+	}
 
 	case UI_EV_CHANGE:
 	case UI_EV_COMMIT:
@@ -6052,7 +6198,15 @@ static uint32_t edit_view_fn(void* app, ui_view* view, const ui_event* e, ui_rep
 			if (e->id == sliders[i].edit_id)
 			{
 				*sliders[i].val = df_clamp_f64(txt_to_double(e->in.text), sliders[i].min_val, sliders[i].max_val);
-				sync_log_slider_controls(&sliders[i]);
+				if (e->type == UI_EV_COMMIT)
+				{
+					sync_log_slider_controls(&sliders[i]);
+				}
+				else
+				{
+					/* The text is still being typed: it is left as it is until it is committed. */
+					sync_log_slider_position(&sliders[i]);
+				}
 				edit_changed();
 				return UI_DONE;
 			}
@@ -6242,6 +6396,7 @@ static const ui_def edit_picture_def[] = {
 	{.kind = UI_ROW, .children = 2, .gap = 6},
 	{.kind = UI_BUTTON,
      .id = ID_EDIT_PLAY_BTN,
+     .label = DF_T_COMMAND_PLAY,
      .state = offsetof(df_edit_canvas_block, play_btn),
      .icon = DF_ICON_PLAY,
      .style = UI_BUTTON_ICON},
@@ -6856,6 +7011,37 @@ void df_edit_view_set_brightness_for_tests(double v)
 	edit_es()->brightness = v;
 	edit_es()->edits.brightness = v;
 	edit_changed();
+}
+
+void df_edit_view_set_straighten_for_tests(double v)
+{
+	edit_es()->straighten = v;
+	edit_changed();
+}
+
+uint32_t df_edit_view_brightness_edit_id_for_tests(void)
+{
+	return ID_EDIT_BRIGHTNESS_EDIT;
+}
+
+const char* df_edit_view_brightness_text_for_tests(void)
+{
+	return g_edit.block.brightness_buf;
+}
+
+double df_edit_view_brightness_for_tests(void)
+{
+	return edit_es()->brightness;
+}
+
+df_quadd df_edit_view_crop_for_tests(void)
+{
+	return edit_es()->edits.crop;
+}
+
+df_rectd df_edit_view_crop_bounds_for_tests(void)
+{
+	return g_edit.crop_bounds;
 }
 
 double df_edit_view_darks_for_tests(void)

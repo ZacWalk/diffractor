@@ -250,56 +250,70 @@ enum
 	DF_FROM_NAME_EPISODE = 1u << 4
 };
 
-/* Plain fixed struct holding all item metadata. Every string field is interned (df_intern); copied by value,
-   owning nothing. */
-typedef struct df_item_metadata
+/* What few files have, or what many files have alike: audio, video, copyright, colour and book fields. A collection
+   repeats each combination over and over, so the index keeps one copy of each in the interned strings and a file names
+   its copy (df_item_metadata.details). Its bytes are its identity, so it has no padding. Zeroed is empty. */
+typedef struct df_item_details
 {
+	df_interned album;
+	df_interned album_artist;
+	df_interned artist;
+	df_interned audio_codec;
+	df_interned bitrate;
+	df_interned comment;
+	df_interned composer;
+	df_interned copyright_creator;
+	df_interned copyright_credit;
+	df_interned copyright_url;
+	df_interned copyright_notice;
+	df_interned copyright_source;
+	df_interned encoder;
+	df_interned genre;
+	df_interned performer;
+	df_interned pixel_format;
+	df_interned publisher;
+	df_interned show;
+	df_interned synopsis;
+	df_interned video_codec;
+	df_interned raw_file_name;
+	df_interned game;
+	df_interned system;
+	df_interned label;
+	df_interned doc_id;
+	df_interned color_profile;
+	df_interned icc_profile;
+	df_interned contents;
+
 	df_xy16 disk;
 	df_xy16 episode;
 	df_xy16 track;
-
-	dd_string album;
-	dd_string album_artist;
-	dd_string artist;
-	dd_string audio_codec;
-	dd_string bitrate;
-	dd_string camera_manufacturer;
-	dd_string camera_model;
-	dd_string comment;
-	dd_string composer;
-	dd_string copyright_creator;
-	dd_string copyright_credit;
-	dd_string copyright_url;
-	dd_string copyright_notice;
-	dd_string copyright_source;
-	dd_string description;
-	dd_string encoder;
-	dd_string file_name;
-	dd_string genre;
-	dd_string lens;
-	dd_string location_place;
-	dd_string location_country;
-	dd_string location_state;
-	dd_string performer;
-	dd_string pixel_format;
-	dd_string publisher;
-	dd_string show;
-	dd_string synopsis;
-	dd_string title;
-	dd_string video_codec;
-	dd_string raw_file_name;
-	dd_string tags;
-	dd_string game;
-	dd_string system;
-	dd_string label;
-	dd_string doc_id;
-	dd_string color_profile;
-	dd_string icc_profile;
+	uint32_t audio_sample_rate;
+	float gps_speed;
+	uint16_t audio_channels;
+	uint16_t audio_sample_type;
+	uint16_t season;
 	uint8_t colour_primaries;
 	uint8_t colour_transfer;
-	dd_string contents;
-	dd_string people;
-	dd_string face_regions;
+} df_item_details;
+
+/* Plain fixed struct holding all item metadata; copied by value, owning nothing. The index holds one a file, and most
+   of its text is empty, so text is held as df_interned: read with df_interned_text, written with df_interned_of. */
+typedef struct df_item_metadata
+{
+	df_interned details; /* a df_item_details: df_item_details_of reads it */
+
+	df_interned camera_manufacturer;
+	df_interned camera_model;
+	df_interned description;
+	df_interned file_name;
+	df_interned lens;
+	df_interned location_place;
+	df_interned location_country;
+	df_interned location_state;
+	df_interned title;
+	df_interned tags;
+	df_interned people;
+	df_interned face_regions;
 
 	df_gps coordinate;
 	df_date_pack dates;
@@ -309,34 +323,36 @@ typedef struct df_item_metadata
 	float focal_length;
 	float frame_rate;
 	float altitude;
-	float gps_speed;
 
 	uint16_t duration;
 	uint16_t focal_length_35mm_equivalent;
 	uint16_t height;
 	uint16_t iso_speed;
 	int16_t rating;
-	uint16_t audio_channels;
-	uint32_t audio_sample_rate;
-	uint16_t audio_sample_type;
 	uint16_t width;
 	uint16_t year;
-	uint16_t season;
-	df_panorama_projection panorama;
+	uint8_t panorama; /* df_panorama_projection */
 	uint8_t bit_depth;
 	uint8_t picture_flags;
-	df_hdr_kind hdr;
-	dd_orientation orientation;
+	uint8_t hdr;         /* df_hdr_kind */
+	uint8_t orientation; /* dd_orientation */
 
 	uint8_t from_name;
-	df_media_kind kind;
+	uint8_t kind; /* df_media_kind */
 	bool is_special;
 
 	double media_position;
 
-	dd_string sidecars;
-	dd_string xmp;
+	df_interned sidecars;
+	df_interned xmp;
 } df_item_metadata;
+
+/* The details of md (NULL has none), never null: read-only, and good for the rest of the run. Any thread, without a lock. */
+const df_item_details* df_item_details_of(const df_item_metadata* md);
+
+/* Gives md these details. Each new combination stays in memory for the rest of the run, so change a copy and set it once
+   rather than a field at a time. */
+void df_item_metadata_set_details(df_item_metadata* md, const df_item_details* details);
 
 /* Returns an initialized empty df_item_metadata (coordinate = df_gps_empty(), orientation = TOP_LEFT). */
 df_item_metadata df_item_metadata_empty(void);
@@ -381,13 +397,15 @@ static inline bool df_item_metadata_has_alpha(const df_item_metadata* md)
 	return (md->picture_flags & DF_PICTURE_ALPHA) != 0;
 }
 
-static inline bool df_item_metadata_has_stated_colour(const df_item_metadata* md)
+static inline bool df_item_metadata_has_stated_colour(const df_item_metadata* md, const df_item_details* d)
 {
-	return md->icc_profile.len != 0 || md->colour_primaries != 0 || md->colour_transfer != 0 ||
+	return !df_interned_is_empty(d->icc_profile) || d->colour_primaries != 0 || d->colour_transfer != 0 ||
 	       (md->picture_flags & DF_PICTURE_GAIN_MAP) != 0;
 }
 
-void df_item_metadata_read_colour(df_item_metadata* md);
+/* Works out md's hdr and the details' color_profile from the stated colour. The details are the caller's copy, which it
+   sets afterwards. */
+void df_item_metadata_read_colour(df_item_metadata* md, df_item_details* details);
 
 static inline ld_size df_item_metadata_displayed_dimensions(const df_item_metadata* md)
 {
@@ -495,6 +513,8 @@ dd_string df_format_rating(int32_t i, dd_slice_u8 out);
 dd_string df_format_label(dd_string label);
 dd_string df_format_bit_rate(int64_t br, dd_slice_u8 out);
 dd_string df_format_dimensions(ld_size v, dd_slice_u8 out);
+/* "7", or "1:7" on a disc; empty without a track. */
+dd_string df_format_track(int32_t disk, int32_t track, dd_slice_u8 out);
 dd_string df_format_pixels(ld_size v, df_file_type_ref ft, dd_slice_u8 out);
 dd_string df_format_video_resolution(ld_size v);
 dd_string df_format_hdr(df_hdr_kind v);

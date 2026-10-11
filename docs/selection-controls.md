@@ -37,7 +37,7 @@ In Items the panel holds, from the top:
    Two videos compared show the times and timeline without Play and its menu button. The two frames share a
    fitted area reserved before either arrives, so seeking does not move the timeline.
 2. The title row keeps the item's name on the left and the last group of buttons on the right when they share a line.
-   The viewing buttons come first.
+   The viewing buttons come first. Play and Playback options stay on the playback row and are not repeated here.
    They are Slideshow, Pin, showing items rotated where an orientation other
    than upright is recorded, scaling items up, and Fullscreen.
 3. The [grading](#grading-controls), then Rotate anticlockwise, Rotate clockwise, Edit, Open and Tools. These
@@ -119,9 +119,13 @@ link that opens only with the launch tier ([MCP](mcp.md)).
 
 ## Grading Controls
 
+Right-click the selection title to copy it. A link in the title also offers Open link and Copy link address.
+The creation date's tooltip includes the collection's count for that day when available.
+
 One item's grading leads its actions in Items. Rate or Label opens its menu: one to five stars, Remove rating and
 Reject, then the labels Select, Second, Approved, Review and To Do, and No Label. Its icon is a cancel mark for a
-rejected item and a tag otherwise. For a file Diffractor can edit, five star buttons follow, solid up to the rating.
+rejected item and a tag otherwise. Reject warns when every selected file has stars; a different label warns when
+all selected files share one label. For a file Diffractor can edit, five star buttons follow, solid up to the rating.
 The comparison shows each file's rating and label as facts; select one file to grade it. Fullscreen shows no
 grading.
 
@@ -159,7 +163,7 @@ These dates, and the comparison's, are YYYY-MM-DD with the time unless it is mid
 facts.
 
 In Items a Commodore 64 disk's, tape's or program file's listing stands above the panel, where media does, and a
-cartridge is drawn there as one, its title on its label, with Start under it
+cartridge is drawn there as one, its title on its label, with Start under it. An archive that holds one shows it too
 ([product design](product.md#selection-and-viewing)).
 
 ## Comparison
@@ -211,7 +215,7 @@ and the description.
 | Other audio | The visualizer | The visualizer with playback overlay |
 | Cartridge | The cartridge, with Start | The stack: the cartridge |
 | Disk, tape, program file | Select a runnable row, then Start | The directory and Start |
-| Archive | Entry paths, sizes and dates | The same table |
+| Archive | Entry paths, sizes and dates; Compressed shows verified ZIP sizes and stays blank when unknown | The same table |
 | Document, other file | Text, Markdown, CSV or hex | The same reader |
 | A selection with a folder, two files that do not compare | - | The stack: Diffractor's mark |
 

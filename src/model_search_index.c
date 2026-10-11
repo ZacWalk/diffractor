@@ -964,16 +964,18 @@ static dd_status search_index_populate(df_search_index* index, build_ctx* bc, co
 			const df_index_file* file = &node->files[fi];
 			const uint32_t doc = (uint32_t)index->files.count;
 			const df_item_metadata* md = file->has_metadata ? &file->metadata : NULL;
+			const df_item_details* details = df_item_details_of(md);
 
-			status = bc_add_text(bc, file->name, doc);
+			status = bc_add_text(bc, df_interned_text(file->name), doc);
 			if (status != DD_OK)
 			{
 				return status;
 			}
 
 			const uint64_t rating_key = md != NULL ? ((uint64_t)(uint16_t)md->rating + 1u) : (uint64_t)DF_NO_METADATA;
-			const uint64_t label_key = (md != NULL && md->label.len > 0) ? (uint64_t)(uintptr_t)md->label.p
-			                                                             : (uint64_t)DF_NO_METADATA;
+			const uint64_t label_key = (md != NULL && df_interned_text(details->label).len > 0)
+			                               ? (uint64_t)(uintptr_t)df_interned_text(details->label).p
+			                               : (uint64_t)DF_NO_METADATA;
 
 			status = bc_group(&bc->rating_ids, &index->ratings.representatives, &bc->rating_docs, rating_key, doc);
 			if (status != DD_OK)
@@ -1080,8 +1082,9 @@ static dd_status search_index_populate(df_search_index* index, build_ctx* bc, co
 				if (locations != NULL)
 				{
 					const uint32_t parent_id = df_gps_search_names_parent_of(&bc->gps_names, locations,
-					                                                         md->location_place, md->location_state,
-					                                                         md->location_country);
+					                                                         df_interned_text(md->location_place),
+					                                                         df_interned_text(md->location_state),
+					                                                         df_interned_text(md->location_country));
 					if (parent_id != 0u)
 					{
 						const df_location loc = df_location_cache_find_by_id(locations, parent_id);
@@ -1094,10 +1097,11 @@ static dd_status search_index_populate(df_search_index* index, build_ctx* bc, co
 
 				for (size_t ci = 0; ci < contains_fields.len; ++ci)
 				{
-					const dd_string* val = (const dd_string*)((const uint8_t*)md + contains_fields.p[ci].offset);
-					if (val->len > 0)
+					const df_text_contains_field* field = &contains_fields.p[ci];
+					const dd_string val = df_text_field_at(md, field->in_details, field->offset);
+					if (val.len > 0)
 					{
-						if ((status = bc_add_text(bc, *val, doc)) != DD_OK)
+						if ((status = bc_add_text(bc, val, doc)) != DD_OK)
 						{
 							return status;
 						}
@@ -1142,13 +1146,13 @@ static dd_status search_index_populate(df_search_index* index, build_ctx* bc, co
 				for (size_t si = 0; si < split_fields.len; ++si)
 				{
 					const df_text_split_field* field = &split_fields.p[si];
-					const dd_string* val = (const dd_string*)((const uint8_t*)md + field->offset);
-					if (val->len == 0)
+					const dd_string val = df_text_field_at(md, field->in_details, field->offset);
+					if (val.len == 0)
 					{
 						continue;
 					}
 					id_vec_memo* memo = &((id_vec_memo*)bc->split_memos.p)[si];
-					const uint64_t mkey = (uint64_t)(uintptr_t)val->p;
+					const uint64_t mkey = (uint64_t)(uintptr_t)val.p;
 					uint64_t eidx = 0;
 					if (!df_hash_get(&memo->map, mkey, &eidx))
 					{
@@ -1164,7 +1168,7 @@ static dd_status search_index_populate(df_search_index* index, build_ctx* bc, co
 
 						dd_string stack_parts[64];
 						size_t part_count = 0;
-						dd_status sst = txt_str_split(*val, true, field->separator, (dd_slice_string){stack_parts, 64},
+						dd_status sst = txt_str_split(val, true, field->separator, (dd_slice_string){stack_parts, 64},
 						                              &part_count);
 						dd_string* parts_ptr = stack_parts;
 						df_array heap_parts;
@@ -1178,7 +1182,7 @@ static dd_status search_index_populate(df_search_index* index, build_ctx* bc, co
 							}
 							heap_parts.count = part_count;
 							parts_ptr = (dd_string*)heap_parts.p;
-							sst = txt_str_split(*val, true, field->separator, (dd_slice_string){parts_ptr, part_count},
+							sst = txt_str_split(val, true, field->separator, (dd_slice_string){parts_ptr, part_count},
 							                    &part_count);
 						}
 						for (size_t pi = 0; pi < part_count; ++pi)
@@ -1223,9 +1227,9 @@ static dd_status search_index_populate(df_search_index* index, build_ctx* bc, co
 					}
 				}
 
-				if (md->tags.len > 0)
+				if (df_interned_text(md->tags).len > 0)
 				{
-					const uint64_t mkey = (uint64_t)(uintptr_t)md->tags.p;
+					const uint64_t mkey = (uint64_t)(uintptr_t)df_interned_text(md->tags).p;
 					uint64_t eidx = 0;
 					if (!df_hash_get(&bc->tag_memo.map, mkey, &eidx))
 					{
@@ -1241,8 +1245,8 @@ static dd_status search_index_populate(df_search_index* index, build_ctx* bc, co
 
 						dd_string stack_parts[64];
 						size_t part_count = 0;
-						dd_status sst = txt_str_split(md->tags, true, NULL, (dd_slice_string){stack_parts, 64},
-						                              &part_count);
+						dd_status sst = txt_str_split(df_interned_text(md->tags), true, NULL,
+						                              (dd_slice_string){stack_parts, 64}, &part_count);
 						dd_string* parts_ptr = stack_parts;
 						df_array heap_parts;
 						df_array_init(&heap_parts, sizeof(dd_string));
@@ -1255,8 +1259,8 @@ static dd_status search_index_populate(df_search_index* index, build_ctx* bc, co
 							}
 							heap_parts.count = part_count;
 							parts_ptr = (dd_string*)heap_parts.p;
-							sst = txt_str_split(md->tags, true, NULL, (dd_slice_string){parts_ptr, part_count},
-							                    &part_count);
+							sst = txt_str_split(df_interned_text(md->tags), true, NULL,
+							                    (dd_slice_string){parts_ptr, part_count}, &part_count);
 						}
 						for (size_t pi = 0; pi < part_count; ++pi)
 						{
@@ -1301,9 +1305,9 @@ static dd_status search_index_populate(df_search_index* index, build_ctx* bc, co
 					}
 				}
 
-				if (md->people.len > 0)
+				if (df_interned_text(md->people).len > 0)
 				{
-					const uint64_t mkey = (uint64_t)(uintptr_t)md->people.p;
+					const uint64_t mkey = (uint64_t)(uintptr_t)df_interned_text(md->people).p;
 					uint64_t eidx = 0;
 					if (!df_hash_get(&bc->people_memo.map, mkey, &eidx))
 					{
@@ -1319,8 +1323,8 @@ static dd_status search_index_populate(df_search_index* index, build_ctx* bc, co
 
 						dd_string stack_parts[64];
 						size_t part_count = 0;
-						dd_status sst = txt_str_split(md->people, true, NULL, (dd_slice_string){stack_parts, 64},
-						                              &part_count);
+						dd_status sst = txt_str_split(df_interned_text(md->people), true, NULL,
+						                              (dd_slice_string){stack_parts, 64}, &part_count);
 						dd_string* parts_ptr = stack_parts;
 						df_array heap_parts;
 						df_array_init(&heap_parts, sizeof(dd_string));
@@ -1333,8 +1337,8 @@ static dd_status search_index_populate(df_search_index* index, build_ctx* bc, co
 							}
 							heap_parts.count = part_count;
 							parts_ptr = (dd_string*)heap_parts.p;
-							sst = txt_str_split(md->people, true, NULL, (dd_slice_string){parts_ptr, part_count},
-							                    &part_count);
+							sst = txt_str_split(df_interned_text(md->people), true, NULL,
+							                    (dd_slice_string){parts_ptr, part_count}, &part_count);
 						}
 						for (size_t pi = 0; pi < part_count; ++pi)
 						{
@@ -1640,7 +1644,7 @@ bool df_search_index_find_doc(const df_search_index* self, uint32_t folder, dd_s
 	while (lo < hi)
 	{
 		const uint32_t mid = lo + (hi - lo) / 2u;
-		if (txt_icmp(files[mid]->name, name) < 0)
+		if (txt_icmp(df_interned_text(files[mid]->name), name) < 0)
 		{
 			lo = mid + 1u;
 		}
@@ -1650,7 +1654,7 @@ bool df_search_index_find_doc(const df_search_index* self, uint32_t folder, dd_s
 		}
 	}
 
-	if (lo == entry->first_doc + entry->doc_count || txt_icmp(files[lo]->name, name) != 0)
+	if (lo == entry->first_doc + entry->doc_count || txt_icmp(df_interned_text(files[lo]->name), name) != 0)
 	{
 		return false;
 	}
@@ -1662,7 +1666,7 @@ dd_string df_search_index_path(const df_search_index* self, uint32_t doc, dd_sli
 {
 	const uint32_t folder_idx = df_search_index_doc_folder(self, doc);
 	const dd_string folder = ((const df_search_index_folder_entry*)self->folders.p)[folder_idx].path;
-	const dd_string name = df_search_index_file(self, doc)->name;
+	const dd_string name = df_interned_text(df_search_index_file(self, doc)->name);
 	return df_path_combine(folder, name, out);
 }
 
@@ -1880,7 +1884,7 @@ static void add_people(const df_search_index* self, df_doc_set* result, const df
 		{
 			const uint32_t doc = docs.p[di];
 			const dd_string folder_path = folders[df_search_index_doc_folder(self, doc)].path;
-			const dd_string file_name = df_search_index_file(self, doc)->name;
+			const dd_string file_name = df_interned_text(df_search_index_file(self, doc)->name);
 			if (df_search_matcher_file_name_allowed(matcher, folder_path, file_name, pnames[id]))
 			{
 				df_doc_set_set(result, doc);
@@ -2054,7 +2058,7 @@ static dd_status evaluate_folder(const df_search_index* self, const df_search_te
 		}
 		for (uint32_t doc = folders[i].first_doc; doc < folders[i].first_doc + folders[i].doc_count; ++doc)
 		{
-			if (df_folder_term_holds(term, folder_name, df_search_index_file(self, doc)->name))
+			if (df_folder_term_holds(term, folder_name, df_interned_text(df_search_index_file(self, doc)->name)))
 			{
 				df_doc_set_set(out_docs, doc);
 			}

@@ -12,6 +12,7 @@
 
 #include "model_faces.h"
 
+#include "libdesktop/sys/atomic.h"
 #include "libdesktop/sys/sync.h"
 #include "libdesktop/text/compare.h"
 #include "libdesktop/text/utf.h"
@@ -401,40 +402,68 @@ ld_size df_faces_upright_extent(ld_size extent, dd_orientation orientation)
 	return dd_orientation_swaps_axes(orientation) ? (ld_size){extent.height, extent.width} : extent;
 }
 
-static sys_mutex networks_mutex;
-static bool networks_initialized;
-static mug_network* shared_yunet;
-static mug_network* shared_sface;
-
-static void ensure_shared_networks(void)
+/* A network over the weights compiled into the program, held only while a detector or an embedder uses it
+   (docs/faces.md#43-embedding). */
+typedef struct shared_network
 {
-	sys_mutex_lock_exclusive(&networks_mutex);
-	if (!networks_initialized)
+	mug_network_model model;
+	mug_network* network;
+	uint32_t users;
+	bool failed;
+} shared_network;
+
+static sys_mutex networks_mutex;
+static shared_network shared_yunet = {.model = MUG_YUNET};
+static shared_network shared_sface = {.model = MUG_SFACE};
+static uint32_t shared_model_id; /* atomic; 0 until known */
+
+/* Needs networks_mutex. Answers NULL, and counts no user, when the network cannot be loaded. */
+static mug_network* take_network(shared_network* n)
+{
+	if (n->network == NULL && !n->failed)
 	{
-		networks_initialized = true;
+		const mug_network_config cfg = {n->model, mug_model_blob(n->model)};
 		dd_error err;
 		memset(&err, 0, sizeof err);
-
-		const dd_view_u8 yunet_weights = mug_model_blob(MUG_YUNET);
-		if (yunet_weights.len > 0)
+		if (cfg.weights.len > 0 &&
+		    mug_network_create(&cfg, df_alloc_process_for(DF_MEMORY_FACE_NETWORKS), &n->network, &err) != DD_OK)
 		{
-			const mug_network_config cfg = {MUG_YUNET, yunet_weights};
-			if (mug_network_create(&cfg, df_alloc_process(), &shared_yunet, &err) != DD_OK)
-			{
-				df_log(df_cs("ensure_shared_networks"), df_cs(err.text));
-			}
+			df_log(df_cs("take_network"), df_cs(err.text));
+			n->network = NULL;
 		}
-
-		const dd_view_u8 sface_weights = mug_model_blob(MUG_SFACE);
-		if (sface_weights.len > 0)
-		{
-			const mug_network_config cfg = {MUG_SFACE, sface_weights};
-			if (mug_network_create(&cfg, df_alloc_process(), &shared_sface, &err) != DD_OK)
-			{
-				df_log(df_cs("ensure_shared_networks"), df_cs(err.text));
-			}
-		}
+		/* The model id covers the networks that loaded, so one missing when it is worked out stays missing. */
+		n->failed = n->network == NULL && sys_atomic_load_u32(&shared_model_id) == 0;
 	}
+	if (n->network != NULL)
+	{
+		++n->users;
+	}
+	return n->network;
+}
+
+/* Needs networks_mutex. */
+static void give_back_network(shared_network* n)
+{
+	LD_CHECK(n->users > 0);
+	if (--n->users == 0)
+	{
+		mug_network_destroy(n->network, df_alloc_process_for(DF_MEMORY_FACE_NETWORKS));
+		n->network = NULL;
+	}
+}
+
+static mug_network* acquire_network(shared_network* n)
+{
+	sys_mutex_lock_exclusive(&networks_mutex);
+	mug_network* network = take_network(n);
+	sys_mutex_unlock_exclusive(&networks_mutex);
+	return network;
+}
+
+static void release_network(shared_network* n)
+{
+	sys_mutex_lock_exclusive(&networks_mutex);
+	give_back_network(n);
 	sys_mutex_unlock_exclusive(&networks_mutex);
 }
 
@@ -487,8 +516,8 @@ static bool libmug_view(const df_image* surface, bool luma_only, dd_image_view* 
 
 mug_detector* df_faces_make_detector(void)
 {
-	ensure_shared_networks();
-	if (shared_yunet == NULL)
+	const mug_network* network = acquire_network(&shared_yunet);
+	if (network == NULL)
 	{
 		return NULL;
 	}
@@ -496,9 +525,10 @@ mug_detector* df_faces_make_detector(void)
 	mug_detector* detector = NULL;
 	dd_error err;
 	memset(&err, 0, sizeof err);
-	if (mug_detector_create(&cfg, shared_yunet, df_alloc(), &detector, &err) != DD_OK)
+	if (mug_detector_create(&cfg, network, df_alloc(), &detector, &err) != DD_OK)
 	{
 		df_log(df_cs("df_faces_make_detector"), df_cs(err.text));
+		release_network(&shared_yunet);
 		return NULL;
 	}
 	return detector;
@@ -506,22 +536,27 @@ mug_detector* df_faces_make_detector(void)
 
 void df_faces_destroy_detector(mug_detector* detector)
 {
-	mug_detector_destroy(detector, df_alloc());
+	if (detector != NULL)
+	{
+		mug_detector_destroy(detector, df_alloc());
+		release_network(&shared_yunet);
+	}
 }
 
 mug_embedder* df_faces_make_embedder(void)
 {
-	ensure_shared_networks();
-	if (shared_sface == NULL)
+	const mug_network* network = acquire_network(&shared_sface);
+	if (network == NULL)
 	{
 		return NULL;
 	}
 	mug_embedder* embedder = NULL;
 	dd_error err;
 	memset(&err, 0, sizeof err);
-	if (mug_embedder_create(NULL, shared_sface, df_alloc(), &embedder, &err) != DD_OK)
+	if (mug_embedder_create(NULL, network, df_alloc(), &embedder, &err) != DD_OK)
 	{
 		df_log(df_cs("df_faces_make_embedder"), df_cs(err.text));
+		release_network(&shared_sface);
 		return NULL;
 	}
 	return embedder;
@@ -529,7 +564,11 @@ mug_embedder* df_faces_make_embedder(void)
 
 void df_faces_destroy_embedder(mug_embedder* embedder)
 {
-	mug_embedder_destroy(embedder, df_alloc());
+	if (embedder != NULL)
+	{
+		mug_embedder_destroy(embedder, df_alloc());
+		release_network(&shared_sface);
+	}
 }
 
 void df_faces_init_scratch(dd_arena* scratch)
@@ -659,10 +698,33 @@ bool df_faces_embed(const mug_embedder* embedder, dd_arena* scratch, const df_im
 
 uint32_t df_faces_model_id(void)
 {
-	ensure_shared_networks();
-	const uint32_t pipeline_version = 1;
-	const uint32_t id = mug_model_id(shared_yunet, shared_sface) ^ (pipeline_version * UINT32_C(0x9E3779B1));
-	return id == 0 ? 1u : id;
+	uint32_t id = sys_atomic_load_u32(&shared_model_id);
+	if (id != 0)
+	{
+		return id;
+	}
+
+	sys_mutex_lock_exclusive(&networks_mutex);
+	id = sys_atomic_load_u32(&shared_model_id);
+	if (id == 0)
+	{
+		const mug_network* yunet = take_network(&shared_yunet);
+		const mug_network* sface = take_network(&shared_sface);
+		const uint32_t pipeline_version = 1;
+		id = mug_model_id(yunet, sface) ^ (pipeline_version * UINT32_C(0x9E3779B1));
+		id = id == 0 ? 1u : id;
+		sys_atomic_store_u32(&shared_model_id, id);
+		if (yunet != NULL)
+		{
+			give_back_network(&shared_yunet);
+		}
+		if (sface != NULL)
+		{
+			give_back_network(&shared_sface);
+		}
+	}
+	sys_mutex_unlock_exclusive(&networks_mutex);
+	return id;
 }
 
 df_image* df_faces_cut_tile(const df_image* decoded, df_rectd upright_box, int32_t edge)

@@ -285,6 +285,12 @@ ld_rect df_edit_view_compare_handle_for_tests(void);
 void df_edit_view_settle_compare_for_tests(void);
 void df_edit_view_post_save_selection_for_tests(dd_view_u8 payload);
 void df_edit_view_set_brightness_for_tests(double v);
+void df_edit_view_set_straighten_for_tests(double v);
+uint32_t df_edit_view_brightness_edit_id_for_tests(void);
+const char* df_edit_view_brightness_text_for_tests(void);
+double df_edit_view_brightness_for_tests(void);
+df_quadd df_edit_view_crop_for_tests(void);
+df_rectd df_edit_view_crop_bounds_for_tests(void);
 double df_edit_view_darks_for_tests(void);
 double df_edit_view_edits_darks_for_tests(void);
 

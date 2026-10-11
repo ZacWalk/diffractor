@@ -66,8 +66,11 @@ typedef struct df_dialog_spec
 	void* form_struct;          /* the caller's, read and written by the form; lives until the callback */
 	dd_slice_u8 multiline_text; /* instead of a form: zero-terminated buffer updated only on OK; lives until callback */
 	uint32_t multiline_label;   /* string id */
-	uint32_t buttons[4];        /* df_dialog_button; 0 ends */
-	dd_string button_text[4];   /* empty: the button's own word */
+	uint32_t suggestions_label;
+	dd_string suggestions;    /* words toggled in the multiline draft */
+	uint32_t buttons[4];      /* df_dialog_button; 0 ends */
+	dd_string button_text[4]; /* empty: the button's own word */
+	uint32_t button_tip[4];
 	uint32_t default_button;
 	float width;     /* dips; 0: the theme's */
 	bool shows_work; /* a status of work under way, not a question: the agent waits it out */
@@ -89,6 +92,7 @@ dd_status df_dialog_message(uint32_t icon, dd_string title, dd_string text, df_d
 /* Shows an OK / Cancel confirmation dialog. ok_text empty uses the default OK word. UI thread only. */
 dd_status df_dialog_confirm(uint32_t icon, dd_string title, dd_string text, dd_string ok_text, df_dialog_fn* fn,
                             void* ctx);
+void df_dialog_confirm_cancel(dd_string operation, df_dialog_fn* fn, void* ctx);
 
 /* ---- Status dialog (work under way) -------------------------------------------------------------------------- */
 
@@ -129,7 +133,7 @@ void df_dialog_untrack(ui_view* view);
 typedef enum df_dialog_extra_kind
 {
 	DF_DIALOG_EXTRA_NONE = 0,
-	/* Two images side by side with Before / After labels (or one image with after_orientation transform). */
+	/* Two images side by side with Before / After labels. */
 	DF_DIALOG_EXTRA_BEFORE_AFTER,
 	/* Strip of up to 7 selection thumbnails + "+N" overflow badge. */
 	DF_DIALOG_EXTRA_THUMBNAILS,
@@ -150,12 +154,7 @@ typedef struct df_dialog_extra_row
 	dd_string label;
 	union
 	{
-		struct
-		{
-			const df_image* before;
-			const df_image* after;
-			dd_orientation after_orientation;
-		} before_after;
+		void (*before_after)(const ui_paint_event* paint, ld_rect before, ld_rect after);
 		struct
 		{
 			const df_image* const* images;

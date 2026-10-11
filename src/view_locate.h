@@ -88,6 +88,8 @@ size_t df_locate_view_completion_count_for_tests(void);
 /* Whether the nearby review still searches, showing Searching. */
 bool df_locate_view_finds_nearby_for_tests(void);
 size_t df_locate_view_tick_all_for_tests(void);
+/* Gives the map's canvas a size, tells the view it was resized, and returns the size the map then draws at. */
+ld_size df_locate_view_map_size_for_tests(ld_size canvas);
 
 #ifdef __cplusplus
 }

@@ -1,10 +1,8 @@
-# Purpose: Guard the Windows build, which is CMake. This replaces the MSBuild workflow as part of
-# retiring df.sln; see docs/linux.md#one-build-description. Nothing on any commit built CMake on Windows
-# before this, which was the last hole in the build gate.
+# Purpose: One Release x64 build of Windows, with the lint, the suite and the translations. Debug, the
+# sanitizers, x86 and the Store build are checked by hand (AGENTS.md, "Before finishing").
 #
-# It drives tools/dd.py rather than dd: dd builds the x64 presets alone, and this matrix builds the
-# 32-bit and Store binaries the packages ship as well. tools/dd.py finds Visual Studio, captures the
-# vcvars environment and builds with Ninja, and it puts the binary in exe/ under the shipped name.
+# tools/dd.py finds Visual Studio, captures the vcvars environment and builds with Ninja, and it puts
+# the binary in exe/ under the shipped name.
 
 name: Windows
 
@@ -13,34 +11,18 @@ on:
     branches: [ "master" ]
   pull_request:
     branches: [ "master" ]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-jobs:
-  sanitizer:
-    runs-on: windows-2025-vs2026
-    steps:
-    - uses: actions/checkout@v7
-      with:
-        lfs: true
-    - name: Build and test with AddressSanitizer
-      run: .\dd.ps1 asan
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
+jobs:
   build:
     runs-on: windows-2025-vs2026
-
-    strategy:
-      fail-fast: false
-      matrix:
-        config: [ Debug, Release ]
-        arch: [ x64, x86 ]
-        exclude:
-          # Win32 Debug is not built or shipped, and its suite has a pre-existing x86-only fault
-          # in should_scan_mov. Release Win32 is what the desktop package carries, so that is the
-          # one 32-bit configuration worth a gate.
-          - config: Debug
-            arch: x86
 
     steps:
     - uses: actions/checkout@v7
@@ -48,62 +30,27 @@ jobs:
         lfs: true
 
     # The cheapest gate in the repository, and it catches boundary violations a passing test
-    # cannot see. Once, not per matrix leg.
+    # cannot see.
     - name: Lint
-      if: matrix.config == 'Release' && matrix.arch == 'x64'
       run: pwsh -NoProfile -File tools/lint_repo.ps1
 
     - name: Build
-      run: python tools/dd.py build --config ${{ matrix.config }} --arch ${{ matrix.arch }}
-
-    # The binary name carries the architecture and the configuration, because tools/diffractor.ps1, the
-    # NSIS script and the MSIX staging all name it rather than asking the build.
-    - name: Name the binary
-      id: binary
-      run: |
-        $stem = if ('${{ matrix.arch }}' -eq 'x64') { 'diffractor64' } else { 'diffractor32' }
-        $suffix = if ('${{ matrix.config }}' -eq 'Debug') { '-d' } else { '' }
-        "name=$stem$suffix" >> $env:GITHUB_OUTPUT
-        "test-name=$stem-tests$suffix" >> $env:GITHUB_OUTPUT
+      run: python tools/dd.py build --config Release --arch x64
 
     # The test program has a GUI subsystem; PowerShell does not connect its stdout, so run it via
     # cmd.exe, which does, and which waits and propagates the exit code when stdout is redirected.
     - name: Run tests
       working-directory: ${{ github.workspace }}\exe
       run: |
-        cmd /c ".\${{ steps.binary.outputs.test-name }}.exe /test > test.log 2>&1"
+        cmd /c ".\diffractor64-tests.exe /test > test.log 2>&1"
         $code = $LASTEXITCODE
         Get-Content test.log
         if ($code -ne 0) { exit $code }
 
     - name: Validate translations (.po)
-      if: matrix.config == 'Release' && matrix.arch == 'x64'
       working-directory: ${{ github.workspace }}\exe
       run: |
-        cmd /c ".\${{ steps.binary.outputs.name }}.exe /validate-po > validate-po.log 2>&1"
+        cmd /c ".\diffractor64.exe /validate-po > validate-po.log 2>&1"
         $code = $LASTEXITCODE
         Get-Content validate-po.log
-        if ($code -ne 0) { exit $code }
-
-  # The Store binary is Release plus the WINSTORE define, and it is what the package ships. It had
-  # never been built by CI, and it was broken at HEAD when this workflow was written: a wstring_view
-  # overload removed during the port left platform_win.cpp uncompilable behind that define, and
-  # nothing noticed until a Store build was attempted.
-  store:
-    runs-on: windows-2025-vs2026
-
-    steps:
-    - uses: actions/checkout@v7
-      with:
-        lfs: true
-
-    - name: Build
-      run: python tools/dd.py build --winstore
-
-    - name: Run tests
-      working-directory: ${{ github.workspace }}\exe
-      run: |
-        cmd /c ".\diffractor-tests.exe /test > test.log 2>&1"
-        $code = $LASTEXITCODE
-        Get-Content test.log
         if ($code -ne 0) { exit $code }

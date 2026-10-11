@@ -154,22 +154,17 @@ typedef struct df_location_match
 	df_location location;
 } df_location_match;
 
-typedef struct df_location_id_and_offset
-{
-	uint32_t id;
-	uint32_t offset;
-} df_location_id_and_offset;
-
 typedef struct df_location_ngram
 {
 	uint8_t text[DF_LOCATION_NGRAM_DEPTH];
 } df_location_ngram;
 
-typedef struct df_location_ngram_and_offset
+/* One n-gram and where its places start in ngram_places; they end where the next run's start. */
+typedef struct df_location_ngram_run
 {
 	df_location_ngram ngram;
-	uint32_t offset;
-} df_location_ngram_and_offset;
+	uint32_t first;
+} df_location_ngram_run;
 
 /* Gazetteer cache. One instance owns its KD-tree, coordinate points, id/ngram indexes,
    country/state tables, arena, and read-only file mapping of location-places.txt.
@@ -180,14 +175,15 @@ typedef struct df_location_cache
 	sys_mutex rw;
 	df_kd_tree tree;
 	df_kd_points coords;
-	df_array countries;          /* df_country */
-	df_hash country_index;       /* uint64_t code2 -> index in countries */
-	df_array state_names;        /* dd_string (interned) */
-	df_hash state_index;         /* ((uint64_t)country_code2 << 32) | state_code2 | (1ULL << 63) -> index */
-	dd_arena arena;              /* owns country alt_names & localized string arrays */
-	df_array locations_by_id;    /* df_location_id_and_offset */
-	df_array locations_by_ngram; /* df_location_ngram_and_offset */
-	sys_mapping places_map;      /* read-only mapping of location-places.txt */
+	df_array countries;       /* df_country */
+	df_hash country_index;    /* uint64_t code2 -> index in countries */
+	df_array state_names;     /* dd_string (interned) */
+	df_hash state_index;      /* ((uint64_t)country_code2 << 32) | state_code2 | (1ULL << 63) -> index */
+	dd_arena arena;           /* owns country alt_names & localized string arrays */
+	df_array locations_by_id; /* uint32_t indexes into coords, in id order */
+	df_array ngram_runs;      /* df_location_ngram_run in n-gram order, then one that only ends the last */
+	df_array ngram_places;    /* uint32_t record offsets, each once a run, in offset order */
+	sys_mapping places_map;   /* read-only mapping of location-places.txt */
 	char locations_path[DF_PATH_CAP];
 	size_t locations_path_len;
 	uint32_t display_lang_bit; /* atomic via sys_atomic_*_u32; stored as (uint32_t)(bit + 1), 0 = -1 */

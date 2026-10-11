@@ -91,8 +91,8 @@ static void should_icmp_natural(dd_test* t)
 	                  __LINE__);
 	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("file99"), df_cs("file100")) < 0, "file99 < file100", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("file100"), df_cs("file1000")) < 0, "file100 < file1000",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("file100"), df_cs("file1000")) < 0, "file100 < file1000", __FILE__,
+	                  __LINE__);
 
 	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("file10"), df_cs("file9")) > 0, "file10 > file9", __FILE__,
 	                  __LINE__);
@@ -114,10 +114,10 @@ static void should_icmp_natural(dd_test* t)
 
 	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("file1-1"), df_cs("file1-2")) < 0, "file1-1 < file1-2", __FILE__,
 	                  __LINE__);
-	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("file1-9"), df_cs("file1-10")) < 0, "file1-9 < file1-10",
-	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("file1-10"), df_cs("file2-1")) < 0, "file1-10 < file2-1",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("file1-9"), df_cs("file1-10")) < 0, "file1-9 < file1-10", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("file1-10"), df_cs("file2-1")) < 0, "file1-10 < file2-1", __FILE__,
+	                  __LINE__);
 
 	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("file007"), df_cs("file7")) > 0,
 	                  "file007 > file7 (more leading zeros)", __FILE__, __LINE__);
@@ -133,21 +133,18 @@ static void should_icmp_natural(dd_test* t)
 
 	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("abc"), df_cs("abd")) < 0, "abc < abd", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("abc"), df_cs("abcd")) < 0, "abc < abcd", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 1, txt_natural_cmp(df_cs("abc"), df_cs("ABC")), "abc follows ABC on a tie", __FILE__,
-	                 __LINE__);
+	df_expect_i32_eq(t, 1, txt_natural_cmp(df_cs("abc"), df_cs("ABC")), "abc follows ABC on a tie", __FILE__, __LINE__);
 
 	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("DSC_0001.jpg"), df_cs("DSC_0002.jpg")) < 0, "DSC sequence",
 	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("DSC_0099.jpg"), df_cs("DSC_0100.jpg")) < 0,
-	                  "DSC sequence 99-100", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("DSC_0099.jpg"), df_cs("DSC_0100.jpg")) < 0, "DSC sequence 99-100",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("IMG_9999.png"), df_cs("IMG_10000.png")) < 0,
 	                  "IMG sequence overflow", __FILE__, __LINE__);
 
-	df_expect_bool_eq(t, true,
-	                  txt_natural_cmp(df_cs("id_99999999999999999999"), df_cs("id_100000000000000000000")) < 0,
+	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("id_99999999999999999999"), df_cs("id_100000000000000000000")) < 0,
 	                  "twenty digits beats twenty", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true,
-	                  txt_natural_cmp(df_cs("id_18446744073709551615"), df_cs("id_18446744073709551616")) < 0,
+	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("id_18446744073709551615"), df_cs("id_18446744073709551616")) < 0,
 	                  "one past the widest value a uint64 holds still orders after it", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, txt_natural_cmp(df_cs("id_9"), df_cs("id_99999999999999999999999999")) < 0,
 	                  "a short run orders before a very long one", __FILE__, __LINE__);
@@ -185,8 +182,8 @@ static void should_name_files_after_the_application(dd_test* t)
 	uint8_t exe_buf[DF_PATH_CAP], data_buf[DF_PATH_CAP], probe_buf[DF_PATH_CAP];
 	dd_string exe_folder = df_string_empty();
 	dd_string data_folder = df_string_empty();
-	if (DD_EXPECT_OK(t, sys_folder_path(SYS_FOLDER_EXECUTABLE, dd_slice_of(exe_buf, sizeof exe_buf), &exe_folder,
-	                                    NULL)) &&
+	if (DD_EXPECT_OK(t,
+	                 sys_folder_path(SYS_FOLDER_EXECUTABLE, dd_slice_of(exe_buf, sizeof exe_buf), &exe_folder, NULL)) &&
 	    DD_EXPECT_OK(t, pf_app_data_folder(dd_slice_of(data_buf, sizeof data_buf), &data_folder)))
 	{
 		const dd_string shipped = df_probe_data_file(df_cs("location-countries.txt"),
@@ -257,8 +254,8 @@ static void should_detect_utf16_either_way_round(dd_test* t)
 	                  "unmarked little-endian is recognised", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, txt_utf16_detect(dd_view_of(be_unmarked, sizeof be_unmarked)),
 	                  "and so is unmarked big-endian", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, txt_utf16_detect(dd_view_of(le_bom, 4)), "a little-endian mark is recognised",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, txt_utf16_detect(dd_view_of(le_bom, 4)), "a little-endian mark is recognised", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, true, txt_utf16_detect(dd_view_of(be_bom, 4)), "and so is a big-endian mark", __FILE__,
 	                  __LINE__);
 	df_expect_bool_eq(t, false, txt_utf16_detect(dd_view_of(utf32_bom, sizeof utf32_bom)),
@@ -327,6 +324,17 @@ static void should_cancel_superseded_tokens(dd_test* t)
 	df_expect_bool_eq(t, true, df_cancelled(&c, first_copy), "new generation cancels copies of previous token",
 	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_cancelled(&c, second), "new generation remains active", __FILE__, __LINE__);
+}
+
+static void should_reserve_an_empty_array_exactly(dd_test* t)
+{
+	df_array a;
+	df_array_init(&a, sizeof(uint32_t));
+	DD_EXPECT_OK(t, df_array_reserve(&a, 1000));
+	df_expect_bool_eq(t, true, a.capacity == 1000, "a known count takes no more room", __FILE__, __LINE__);
+	DD_EXPECT_OK(t, df_array_reserve(&a, 1001));
+	df_expect_bool_eq(t, true, a.capacity == 2000, "later growth doubles", __FILE__, __LINE__);
+	df_array_free(&a);
 }
 
 static void should_give_each_array_allocation_a_new_generation(dd_test* t)
@@ -411,12 +419,7 @@ static void should_group_elements_by_folder(dd_test* t)
 	const dd_string a_upper = df_cs(win ? "C:\\A" : "/A");
 
 	const folder_group_elem elements[6] = {
-		{a, 1, false},
-		{b, 2, false},
-		{a, 3, false},
-		{b, 4, true},
-		{a_upper, 5, false},
-		{c, 6, false},
+		{a, 1, false}, {b, 2, false}, {a, 3, false}, {b, 4, true}, {a_upper, 5, false}, {c, 6, false},
 	};
 	const size_t expected_groups = win ? 3 : 4;
 
@@ -557,28 +560,26 @@ static void should_move_paths_with_their_folders(dd_test* t)
 	uint8_t out[DF_PATH_CAP];
 	dd_string moved = df_string_empty();
 	const dd_string sub = df_cs(win ? "c:\\photos\\2024\\june\\a.jpg" : "/photos/2024/june/a.jpg");
-	const dd_string expected = df_cs(win ? "c:\\photos\\archive\\2024\\june\\a.jpg" : "/photos/archive/2024/june/a.jpg");
+	const dd_string expected = df_cs(win ? "c:\\photos\\archive\\2024\\june\\a.jpg"
+	                                     : "/photos/archive/2024/june/a.jpg");
 
 	df_expect_bool_eq(t, true, df_moved_with_folder(sub, moves, dd_slice_of(out, sizeof out), &moved),
 	                  "a picture beneath the folder moves with it", __FILE__, __LINE__);
 	df_expect_text_ieq(t, expected, moved, "moved path matches", __FILE__, __LINE__);
 
-	df_expect_bool_eq(
-		t, false,
-		df_moved_with_folder(df_cs(win ? "c:\\photos\\20245\\a.jpg" : "/photos/20245/a.jpg"), moves,
-	                         dd_slice_of(out, sizeof out), &moved),
-		"a folder whose name only begins the same stays", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false,
+	                  df_moved_with_folder(df_cs(win ? "c:\\photos\\20245\\a.jpg" : "/photos/20245/a.jpg"), moves,
+	                                       dd_slice_of(out, sizeof out), &moved),
+	                  "a folder whose name only begins the same stays", __FILE__, __LINE__);
 
-	df_expect_bool_eq(
-		t, false,
-		df_moved_with_folder(df_cs(win ? "c:\\photos\\2024.jpg" : "/photos/2024.jpg"), moves,
-	                         dd_slice_of(out, sizeof out), &moved),
-		"as does a file beside the folder", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false,
+	                  df_moved_with_folder(df_cs(win ? "c:\\photos\\2024.jpg" : "/photos/2024.jpg"), moves,
+	                                       dd_slice_of(out, sizeof out), &moved),
+	                  "as does a file beside the folder", __FILE__, __LINE__);
 
 	(void)root;
-	const bool case_match =
-		df_moved_with_folder(df_cs(win ? "C:\\PHOTOS\\2024\\b.jpg" : "/PHOTOS/2024/b.jpg"), moves,
-	                         dd_slice_of(out, sizeof out), &moved);
+	const bool case_match = df_moved_with_folder(df_cs(win ? "C:\\PHOTOS\\2024\\b.jpg" : "/PHOTOS/2024/b.jpg"), moves,
+	                                             dd_slice_of(out, sizeof out), &moved);
 	df_expect_bool_eq(t, win, case_match,
 	                  "a folder spelled in another case is the same folder only where the filesystem says so", __FILE__,
 	                  __LINE__);
@@ -597,8 +598,7 @@ static void should_parse_files_directly_under_the_root(dd_test* t)
 	                   __LINE__);
 	df_expect_text_ieq(t, df_cs(".jpg"), sys_path_extension(direct), "root child keeps its extension", __FILE__,
 	                   __LINE__);
-	df_expect_text_ieq(t, direct, combined, "root child packs without a trailing folder separator", __FILE__,
-	                   __LINE__);
+	df_expect_text_ieq(t, direct, combined, "root child packs without a trailing folder separator", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_text_ieq(direct, combined), "direct and combined root children are equal", __FILE__,
 	                  __LINE__);
 	df_expect_u64_eq(t, df_hash_string_nocase(combined), df_hash_string_nocase(direct),
@@ -628,7 +628,8 @@ static void should_not_combine_a_folder_with_an_empty_name(dd_test* t)
 	df_expect_bool_eq(t, true, joined.len == 0, "an empty name joins to nothing", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, buf[0] == 0, "and leaves the buffer empty", __FILE__, __LINE__);
 
-	df_expect_text_eq(t, df_cs("a.jpg"), df_path_combine(df_string_empty(), df_cs("a.jpg"), dd_slice_of(buf, sizeof buf)),
+	df_expect_text_eq(t, df_cs("a.jpg"),
+	                  df_path_combine(df_string_empty(), df_cs("a.jpg"), dd_slice_of(buf, sizeof buf)),
 	                  "an empty folder answers the name alone", __FILE__, __LINE__);
 }
 
@@ -655,7 +656,8 @@ static void should_copy_a_path_whole_or_not_at_all(dd_test* t)
 static void should_report_file_presence(dd_test* t)
 {
 	uint8_t scratch_buf[DF_PATH_CAP];
-	const dd_string scratch = df_test_temps_next_folder(df_cs("file-presence"), dd_slice_of(scratch_buf, sizeof scratch_buf));
+	const dd_string scratch = df_test_temps_next_folder(df_cs("file-presence"),
+	                                                    dd_slice_of(scratch_buf, sizeof scratch_buf));
 	if (!DD_EXPECT(t, scratch.len != 0))
 	{
 		return;
@@ -719,8 +721,8 @@ static void should_report_file_presence(dd_test* t)
 	dd_arena_free(&arena);
 
 	const sys_path_state unqueried = {0};
-	df_expect_bool_eq(t, false, unqueried.presence == SYS_PRESENCE_FOUND, "unqueried attributes do not exist",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, unqueried.presence == SYS_PRESENCE_FOUND, "unqueried attributes do not exist", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, false, unqueried.presence == SYS_PRESENCE_NOT_FOUND,
 	                  "unqueried attributes are not confirmed missing", __FILE__, __LINE__);
 }
@@ -728,7 +730,8 @@ static void should_report_file_presence(dd_test* t)
 static void should_map_files(dd_test* t)
 {
 	uint8_t scratch_buf[DF_PATH_CAP];
-	const dd_string scratch = df_test_temps_next_folder(df_cs("map-file"), dd_slice_of(scratch_buf, sizeof scratch_buf));
+	const dd_string scratch = df_test_temps_next_folder(df_cs("map-file"),
+	                                                    dd_slice_of(scratch_buf, sizeof scratch_buf));
 	if (!DD_EXPECT(t, scratch.len != 0))
 	{
 		return;
@@ -838,7 +841,8 @@ static void should_map_files(dd_test* t)
 static void should_save_a_blob_without_truncating_the_destination(dd_test* t)
 {
 	uint8_t scratch_buf[DF_PATH_CAP];
-	const dd_string scratch = df_test_temps_next_folder(df_cs("blob-save"), dd_slice_of(scratch_buf, sizeof scratch_buf));
+	const dd_string scratch = df_test_temps_next_folder(df_cs("blob-save"),
+	                                                    dd_slice_of(scratch_buf, sizeof scratch_buf));
 	char path_buf[DF_PATH_CAP];
 	(void)snprintf(path_buf, sizeof path_buf, "%.*s/payload.bin", (int)scratch.len, (const char*)scratch.p);
 	const dd_string path = df_cs(path_buf);
@@ -959,6 +963,50 @@ static void should_intern_strings(dd_test* t)
 	dd_free(t->alloc, ctxs, bytes);
 }
 
+static void should_hold_interned_text_in_32_bits(dd_test* t)
+{
+	const df_interned zeroed = {0};
+	df_expect_bool_eq(t, true, df_interned_text(zeroed).len == 0, "a zeroed record's text is empty", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, true, df_interned_is_empty(df_interned_of(df_cs(""))), "empty text is the zero reference",
+	                  __FILE__, __LINE__);
+
+	const df_interned a = df_interned_of(df_cs("Reference-Example"));
+	const dd_string text = df_interned_text(a);
+	df_expect_text_eq(t, df_cs("Reference-Example"), text, "round-trips content", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, text.p[text.len] == 0, "a zero follows the text", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_intern(df_cs("Reference-Example")).p == text.p, "df_intern answers the same bytes",
+	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_interned_eq(a, df_interned_of(text)), "equal text, equal references", __FILE__,
+	                  __LINE__);
+	df_expect_bool_eq(t, false, df_interned_eq(a, df_interned_of(df_cs("reference-example"))), "case is kept", __FILE__,
+	                  __LINE__);
+
+	/* The longest texts the pool keeps, enough of them to need several chunks: a reference must reach every chunk, and
+	   text answered before the pool grew must not move. */
+	const size_t len = (size_t)DF_INTERN_MAX;
+	uint8_t* big = (uint8_t*)dd_alloc(df_alloc(), len);
+	if (!DD_EXPECT(t, big != NULL))
+	{
+		return;
+	}
+	memset(big, 'r', len);
+	df_interned refs[6];
+	for (size_t i = 0; i < 6; ++i)
+	{
+		big[0] = (uint8_t)('0' + i);
+		refs[i] = df_interned_of(dd_string_make(big, len));
+	}
+	for (size_t i = 0; i < 6; ++i)
+	{
+		big[0] = (uint8_t)('0' + i);
+		df_expect_bool_eq(t, true, dd_string_eq(dd_string_make(big, len), df_interned_text(refs[i])),
+		                  "text in every chunk", __FILE__, __LINE__);
+	}
+	dd_free(df_alloc(), big, len);
+	df_expect_bool_eq(t, true, df_interned_text(a).p == text.p, "text stays where it was", __FILE__, __LINE__);
+}
+
 // The pool keeps what it is given for the whole run, and a file's metadata could hand it text of any length; such text
 // is refused with a status a caller can tell from empty text.
 static void should_refuse_text_too_long_to_intern(dd_test* t)
@@ -1007,8 +1055,7 @@ static void should_calc_hashes(dd_test* t)
 	                   __LINE__);
 
 	const dd_string crc_data = df_cs("hello world");
-	df_expect_u32_eq(t, 0xc99465aaU, df_crc32c(dd_view_u8_make(crc_data.p, crc_data.len)), "crc32", __FILE__,
-	                 __LINE__);
+	df_expect_u32_eq(t, 0xc99465aaU, df_crc32c(dd_view_u8_make(crc_data.p, crc_data.len)), "crc32", __FILE__, __LINE__);
 	df_expect_u32_eq(t, 0xe3069283U, df_crc32c(dd_view_u8_make((const uint8_t*)"123456789", 9)),
 	                 "crc32 standard vector", __FILE__, __LINE__);
 
@@ -1064,7 +1111,8 @@ static void should_calc_perceptual_hashes(dd_test* t)
 		const int32_t v = (int32_t)field[i] + 20;
 		brightened[i] = (uint8_t)(v > 255 ? 255 : v);
 	}
-	df_expect_bool_eq(t, true, df_phash_distance(hash, df_perceptual_hash(dd_view_of(brightened, sizeof brightened))) <= 6,
+	df_expect_bool_eq(t, true,
+	                  df_phash_distance(hash, df_perceptual_hash(dd_view_of(brightened, sizeof brightened))) <= 6,
 	                  "brightness does not change the picture", __FILE__, __LINE__);
 
 	uint8_t other[DF_PHASH_PIXELS];
@@ -1168,13 +1216,13 @@ static void should_recognise_a_rotated_picture(dd_test* t)
 	df_expect_bool_eq(t, true,
 	                  df_phash_rotations_distance(lossless, phash_rotations_of_file(df_cs("Lossless90.jpg"))) <= 6,
 	                  "a losslessly rotated copy matches", __FILE__, __LINE__);
-	df_expect_bool_eq(
-		t, true,
-		df_phash_rotations_distance(phash_of_file(df_cs("Test90.jpg")), phash_rotations_of_file(df_cs("Test.jpg"))) <= 6,
-		"the turned file recognises the upright original", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true,
+	                  df_phash_rotations_distance(phash_of_file(df_cs("Test90.jpg")),
+	                                              phash_rotations_of_file(df_cs("Test.jpg"))) <= 6,
+	                  "the turned file recognises the upright original", __FILE__, __LINE__);
 	const df_phash_rotations test = phash_rotations_of_file(df_cs("Test.jpg"));
-	df_expect_bool_eq(t, true, df_phash_is_usable(test.h[0]),
-	                  "the upright original keeps a usable set of turns", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_phash_is_usable(test.h[0]), "the upright original keeps a usable set of turns",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
 	                  df_phash_rotations_distance(original, phash_rotations_of_file(df_cs("IMG_0096.JPG"))) > 6,
 	                  "an unrelated photo stays clear in every orientation", __FILE__, __LINE__);
@@ -1188,7 +1236,8 @@ static void should_recognise_a_rotated_picture(dd_test* t)
 static void should_convert_utf8(dd_test* t)
 {
 	const char* strings[] = {
-		"In vollen Z\xc3\xbcgen genie\xc3\x9f" "en",
+		"In vollen Z\xc3\xbcgen genie\xc3\x9f"
+		"en",
 		"N\xc3\xa6ldens takvinge",
 		"\xf0\x9f\x92\x89\xf0\x9f\x92\x8e\xf0\x9f\x91\xa6\xf0\x9f\x8f\xbb\xf0\x9f\x91\x93\xe2\x9a\xa1",
 		"\xc5\xbdi\xc5\xbekov",
@@ -1222,17 +1271,19 @@ static void should_convert_utf8(dd_test* t)
 	const uint16_t icon_u16[1] = {(uint16_t)DF_ICON_FIT};
 	uint8_t icon_u8[8];
 	size_t icon_u8_len = 0;
-	if (DD_EXPECT_OK(t, txt_utf16_to_utf8((dd_view_u16){icon_u16, 1}, dd_slice_of(icon_u8, sizeof icon_u8), &icon_u8_len)))
+	if (DD_EXPECT_OK(t,
+	                 txt_utf16_to_utf8((dd_view_u16){icon_u16, 1}, dd_slice_of(icon_u8, sizeof icon_u8), &icon_u8_len)))
 	{
 		uint16_t icon_rt[4];
 		size_t icon_rt_len = 0;
-		if (DD_EXPECT_OK(t, txt_utf8_to_utf16(dd_string_make(icon_u8, icon_u8_len), (dd_slice_u16){icon_rt, 4}, &icon_rt_len)))
+		if (DD_EXPECT_OK(t, txt_utf8_to_utf16(dd_string_make(icon_u8, icon_u8_len), (dd_slice_u16){icon_rt, 4},
+		                                      &icon_rt_len)))
 		{
 			df_expect_bool_eq(t, true, icon_rt_len == 1 && icon_rt[0] == icon_u16[0], "icon to utf8", __FILE__,
 			                  __LINE__);
 		}
-		df_expect_text_eq(t, dd_string_make(icon_u8, icon_u8_len), dd_string_make(enc, n),
-		                  "char32_to_utf8 for icon", __FILE__, __LINE__);
+		df_expect_text_eq(t, dd_string_make(icon_u8, icon_u8_len), dd_string_make(enc, n), "char32_to_utf8 for icon",
+		                  __FILE__, __LINE__);
 	}
 }
 
@@ -1261,7 +1312,8 @@ static void should_split(dd_test* t)
 	df_expect_text_ieq(t, df_cs("ddd"), parts[2], "Split 3", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("ee ff "), parts[3], "Split 4", __FILE__, __LINE__);
 
-	const char* s3 = "\xd0\x94\xd0\xbe\xd0\xb1\xd1\x80\xd0\xbe\xd0\xb3\xd0\xbe \xd1\x80\xd0\xb0\xd0\xbd\xd0\xba\xd1\x83!";
+	const char* s3 =
+		"\xd0\x94\xd0\xbe\xd0\xb1\xd1\x80\xd0\xbe\xd0\xb3\xd0\xbe \xd1\x80\xd0\xb0\xd0\xbd\xd0\xba\xd1\x83!";
 	(void)txt_str_split(df_cs(s3), true, NULL, (dd_slice_string){parts, 16}, &count);
 	df_expect_text_ieq(t, df_cs("\xd1\x80\xd0\xb0\xd0\xbd\xd0\xba\xd1\x83!"), parts[1], "Split 5", __FILE__, __LINE__);
 
@@ -1279,11 +1331,11 @@ static void should_split(dd_test* t)
 	df_expect_text_eq(t, df_cs("Alex, Pat"), parts[1], "double-quoted separator", __FILE__, __LINE__);
 	df_expect_text_eq(t, df_cs("Sam"), parts[2], "unquoted tail", __FILE__, __LINE__);
 
-	(void)txt_str_split(df_cs("Jane; \"Smith; Pat\""), true, txt_str_is_artist_separator,
-	                    (dd_slice_string){parts, 16}, &count);
+	(void)txt_str_split(df_cs("Jane; \"Smith; Pat\""), true, txt_str_is_artist_separator, (dd_slice_string){parts, 16},
+	                    &count);
 	df_expect_size_eq(t, 2, count, "quote after separator whitespace wraps", __FILE__, __LINE__);
-	df_expect_text_eq(t, df_cs("Smith; Pat"), parts[1], "separator whitespace is outside the wrapping quote",
-	                  __FILE__, __LINE__);
+	df_expect_text_eq(t, df_cs("Smith; Pat"), parts[1], "separator whitespace is outside the wrapping quote", __FILE__,
+	                  __LINE__);
 
 	(void)txt_str_split(df_cs("\"Weird Al\" Yankovic; Madonna"), true, txt_str_is_artist_separator,
 	                    (dd_slice_string){parts, 16}, &count);
@@ -1291,8 +1343,8 @@ static void should_split(dd_test* t)
 	df_expect_text_eq(t, df_cs("\"Weird Al\" Yankovic"), parts[0], "quoted prefix stays literal", __FILE__, __LINE__);
 	df_expect_text_eq(t, df_cs(" Madonna"), parts[1], "quoted prefix tail splits", __FILE__, __LINE__);
 
-	(void)txt_str_split(df_cs("\"Doe, Jane\" ; Alex"), true, txt_str_is_artist_separator,
-	                    (dd_slice_string){parts, 16}, &count);
+	(void)txt_str_split(df_cs("\"Doe, Jane\" ; Alex"), true, txt_str_is_artist_separator, (dd_slice_string){parts, 16},
+	                    &count);
 	df_expect_size_eq(t, 2, count, "space before separator keeps wrapping quote", __FILE__, __LINE__);
 	df_expect_text_eq(t, df_cs("Doe, Jane"), parts[0], "wrapped token before spaced separator", __FILE__, __LINE__);
 	df_expect_text_eq(t, df_cs(" Alex"), parts[1], "spaced separator tail splits", __FILE__, __LINE__);
@@ -1419,8 +1471,8 @@ static void should_split_genre(dd_test* t)
 	dd_string parts[8];
 	size_t count = 0;
 
-	(void)txt_str_split(df_cs("Rock; Pop ; Hip Hop"), false, txt_str_is_genre_separator,
-	                    (dd_slice_string){parts, 8}, &count);
+	(void)txt_str_split(df_cs("Rock; Pop ; Hip Hop"), false, txt_str_is_genre_separator, (dd_slice_string){parts, 8},
+	                    &count);
 	df_expect_size_eq(t, 3, count, "genre part count", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("Rock"), txt_str_trim(parts[0]), "genre 1", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("Pop"), txt_str_trim(parts[1]), "genre 2", __FILE__, __LINE__);
@@ -1452,10 +1504,9 @@ static void should_parse_dates(dd_test* t)
 	                  __LINE__);
 	df_expect_i32_eq(t, 2006, txt_date_to_day(d).year, "EXIF year", __FILE__, __LINE__);
 
-	df_expect_bool_eq(t, true, txt_date_parse(&d, df_cs("2011-10-03T02:59:13.000000Z"), w),
-	                  "fractional seconds parse", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 13, txt_date_to_day(d).second, "fractional seconds truncate to the second", __FILE__,
-	                 __LINE__);
+	df_expect_bool_eq(t, true, txt_date_parse(&d, df_cs("2011-10-03T02:59:13.000000Z"), w), "fractional seconds parse",
+	                  __FILE__, __LINE__);
+	df_expect_i32_eq(t, 13, txt_date_to_day(d).second, "fractional seconds truncate to the second", __FILE__, __LINE__);
 
 	df_expect_bool_eq(t, false, txt_date_parse(&d, df_cs("2006-01-14 15:51:inf"), w), "infinite seconds is not a date",
 	                  __FILE__, __LINE__);
@@ -1467,15 +1518,15 @@ static void should_parse_dates(dd_test* t)
 	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, txt_date_parse(&d, df_cs("2006-01-14 15:51:99"), w),
 	                  "seconds past a leap second is not a date", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, txt_date_parse(&d, df_cs("2006-01-14 15:51:60"), w), "a leap second still is",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, txt_date_parse(&d, df_cs("2006-01-14 15:51:60"), w), "a leap second still is", __FILE__,
+	                  __LINE__);
 }
 
 static void should_convert_local_dates_with_date_specific_rules(dd_test* t)
 {
 	int64_t out = 0;
-	df_expect_bool_eq(t, true, sys_utc_to_local(SYS_TIME_UNSET, &out) != DD_OK, "an absent UTC timestamp remains absent",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, sys_utc_to_local(SYS_TIME_UNSET, &out) != DD_OK,
+	                  "an absent UTC timestamp remains absent", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, sys_local_to_utc(SYS_TIME_UNSET, &out) != DD_OK,
 	                  "an absent local timestamp remains absent", __FILE__, __LINE__);
 
@@ -1510,24 +1561,26 @@ static void should_extract_url(dd_test* t)
 	const dd_string input1 = df_cs("Visit my website at https://www.example.com for more info.");
 	const dd_string input2 = df_cs("Check out this article: http://anotherexample.org/article");
 	const dd_string input3 = df_cs("No URLs here.");
-	const dd_string input4 =
-		df_cs("Quite nice  <a href=\"http://bighugelabs.com/flickr/onblack.php?id=1397504988\"> On Black</a>");
+	const dd_string input4 = df_cs(
+		"Quite nice  <a href=\"http://bighugelabs.com/flickr/onblack.php?id=1397504988\"> On Black</a>");
 
 	df_expect_text_ieq(t, df_cs("https://www.example.com"), txt_str_url_extract(input1), "extract url", __FILE__,
 	                   __LINE__);
 	df_expect_text_ieq(t, df_cs("http://anotherexample.org/article"), txt_str_url_extract(input2), "extract url",
 	                   __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs(""), txt_str_url_extract(input3), "extract url", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("http://bighugelabs.com/flickr/onblack.php?id=1397504988"),
-	                   txt_str_url_extract(input4), "extract url", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("http://bighugelabs.com/flickr/onblack.php?id=1397504988"), txt_str_url_extract(input4),
+	                   "extract url", __FILE__, __LINE__);
 
 	dd_string links[8];
 	size_t count = 0;
-	const dd_string multi = df_cs("See https://example.com/a and https://example.com/b then https://example.com/a again.");
+	const dd_string multi = df_cs(
+		"See https://example.com/a and https://example.com/b then https://example.com/a again.");
 	if (DD_EXPECT_OK(t, txt_str_url_extract_all(multi, (dd_slice_string){links, 8}, &count)))
 	{
 		df_expect_size_eq(t, 2, count, "repeated url listed once", __FILE__, __LINE__);
-		df_expect_text_ieq(t, df_cs("https://example.com/a"), links[0], "first url in source order", __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_cs("https://example.com/a"), links[0], "first url in source order", __FILE__,
+		                   __LINE__);
 		df_expect_text_ieq(t, df_cs("https://example.com/b"), links[1], "second url in source order", __FILE__,
 		                   __LINE__);
 	}
@@ -1564,46 +1617,62 @@ static void should_match_wildcard(dd_test* t)
 
 	df_expect_i32_eq(
 		t, 0,
-		txt_icmp(df_cs("\xd0\x94\xd0\x9e\xd0\x91\xd0\xa0\xd0\x9e\xd0\x93\xd0\x9e \xd0\xa0\xd0\x90\xd0\x9d\xd0\x9a\xd0\xa3"),
-	             df_cs("\xd0\x94\xd0\xbe\xd0\xb1\xd1\x80\xd0\xbe\xd0\xb3\xd0\xbe \xd1\x80\xd0\xb0\xd0\xbd\xd0\xba\xd1\x83")),
+		txt_icmp(
+			df_cs("\xd0\x94\xd0\x9e\xd0\x91\xd0\xa0\xd0\x9e\xd0\x93\xd0\x9e \xd0\xa0\xd0\x90\xd0\x9d\xd0\x9a\xd0\xa3"),
+			df_cs("\xd0\x94\xd0\xbe\xd0\xb1\xd1\x80\xd0\xbe\xd0\xb3\xd0\xbe \xd1\x80\xd0\xb0\xd0\xbd\xd0\xba\xd1\x83")),
 		"Доброго ранку", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 0,
-	                 txt_icmp(df_cs("ARABIC \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 \xd8\xa7\xd9\x84\xd8\xb9\xd8\xa7\xd9\x84\xd9\x85"),
-	                          df_cs("Arabic \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 \xd8\xa7\xd9\x84\xd8\xb9\xd8\xa7\xd9\x84\xd9\x85")),
-	                 "Arabic مرحبا العالم", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 0,
-	                 txt_icmp(df_cs("JAPANESE \xe3\x81\x93\xe3\x82\x93\xe3\x81\xab\xe3\x81\xa1\xe3\x81\xaf\xe4\xb8\x96\xe7\x95\x8c"),
-	                          df_cs("Japanese \xe3\x81\x93\xe3\x82\x93\xe3\x81\xab\xe3\x81\xa1\xe3\x81\xaf\xe4\xb8\x96\xe7\x95\x8c")),
-	                 "Japanese こんにちは世界", __FILE__, __LINE__);
-	df_expect_i32_eq(t, 0,
-	                 txt_icmp(df_cs("\xf0\x9f\x92\x89\xf0\x9f\x92\x8e\xf0\x9f\x91\xa6\xf0\x9f\x8f\xbb\xf0\x9f\x91\x93\xe2\x9a\xa1"),
-	                          df_cs("\xf0\x9f\x92\x89\xf0\x9f\x92\x8e\xf0\x9f\x91\xa6\xf0\x9f\x8f\xbb\xf0\x9f\x91\x93\xe2\x9a\xa1")),
-	                 "💉💎👦🏻👓⚡", __FILE__, __LINE__);
+	df_expect_i32_eq(
+		t, 0,
+		txt_icmp(
+			df_cs("ARABIC \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 \xd8\xa7\xd9\x84\xd8\xb9\xd8\xa7\xd9\x84\xd9\x85"),
+			df_cs("Arabic \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 \xd8\xa7\xd9\x84\xd8\xb9\xd8\xa7\xd9\x84\xd9\x85")),
+		"Arabic مرحبا العالم", __FILE__, __LINE__);
+	df_expect_i32_eq(
+		t, 0,
+		txt_icmp(df_cs("JAPANESE \xe3\x81\x93\xe3\x82\x93\xe3\x81\xab\xe3\x81\xa1\xe3\x81\xaf\xe4\xb8\x96\xe7\x95\x8c"),
+	             df_cs(
+					 "Japanese \xe3\x81\x93\xe3\x82\x93\xe3\x81\xab\xe3\x81\xa1\xe3\x81\xaf\xe4\xb8\x96\xe7\x95\x8c")),
+		"Japanese こんにちは世界", __FILE__, __LINE__);
+	df_expect_i32_eq(
+		t, 0,
+		txt_icmp(df_cs("\xf0\x9f\x92\x89\xf0\x9f\x92\x8e\xf0\x9f\x91\xa6\xf0\x9f\x8f\xbb\xf0\x9f\x91\x93\xe2\x9a\xa1"),
+	             df_cs("\xf0\x9f\x92\x89\xf0\x9f\x92\x8e\xf0\x9f\x91\xa6\xf0\x9f\x8f\xbb\xf0\x9f\x91\x93\xe2\x9a\xa1")),
+		"💉💎👦🏻👓⚡", __FILE__, __LINE__);
 
-	df_expect_bool_eq(t, true,
-	                  txt_wildcard_icmp(df_cs("\xd0\x94\xd0\xbe\xd0\xb1\xd1\x80\xd0\xbe\xd0\xb3\xd0\xbe \xd1\x80\xd0\xb0\xd0\xbd\xd0\xba\xd1\x83"),
-	                                    df_cs("\xd0\x94\xd0\xbe\xd0\xb1\xd1\x80\xd0\xbe\xd0\xb3\xd0\xbe*")),
-	                  "Доброго*", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true,
-	                  txt_wildcard_icmp(df_cs("\xd0\x94\xd0\x9e\xd0\x91\xd0\xa0\xd0\x9e\xd0\x93\xd0\x9e \xd0\xa0\xd0\x90\xd0\x9d\xd0\x9a\xd0\xa3"),
-	                                    df_cs("\xd0\x94\xd0\xbe\xd0\xb1\xd1\x80\xd0\xbe\xd0\xb3\xd0\xbe*")),
-	                  "Доброго*", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true,
-	                  txt_wildcard_icmp(df_cs("\xd0\x94\xd0\x9e\xd0\x91\xd0\xa0\xd0\x9e\xd0\x93\xd0\x9e \xd0\xa0\xd0\x90\xd0\x9d\xd0\x9a\xd0\xa3"),
-	                                    df_cs("*\xd1\x80\xd0\xb0\xd0\xbd\xd0\xba\xd1\x83")),
-	                  "*ранку", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true,
-	                  txt_wildcard_icmp(df_cs("\xf0\x9f\x92\x89\xf0\x9f\x92\x8e\xf0\x9f\x91\xa6\xf0\x9f\x8f\xbb\xf0\x9f\x91\x93\xe2\x9a\xa1"),
-	                                    df_cs("*\xf0\x9f\x92\x8e*")),
-	                  "*💎*", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true,
-	                  txt_wildcard_icmp(df_cs("\xf0\x9f\x92\x89\xf0\x9f\x92\x8e\xf0\x9f\x91\xa6\xf0\x9f\x8f\xbb\xf0\x9f\x91\x93\xe2\x9a\xa1"),
-	                                    df_cs("\xf0\x9f\x92\x89*")),
-	                  "💉*", __FILE__, __LINE__);
+	df_expect_bool_eq(
+		t, true,
+		txt_wildcard_icmp(
+			df_cs("\xd0\x94\xd0\xbe\xd0\xb1\xd1\x80\xd0\xbe\xd0\xb3\xd0\xbe \xd1\x80\xd0\xb0\xd0\xbd\xd0\xba\xd1\x83"),
+			df_cs("\xd0\x94\xd0\xbe\xd0\xb1\xd1\x80\xd0\xbe\xd0\xb3\xd0\xbe*")),
+		"Доброго*", __FILE__, __LINE__);
+	df_expect_bool_eq(
+		t, true,
+		txt_wildcard_icmp(
+			df_cs("\xd0\x94\xd0\x9e\xd0\x91\xd0\xa0\xd0\x9e\xd0\x93\xd0\x9e \xd0\xa0\xd0\x90\xd0\x9d\xd0\x9a\xd0\xa3"),
+			df_cs("\xd0\x94\xd0\xbe\xd0\xb1\xd1\x80\xd0\xbe\xd0\xb3\xd0\xbe*")),
+		"Доброго*", __FILE__, __LINE__);
+	df_expect_bool_eq(
+		t, true,
+		txt_wildcard_icmp(
+			df_cs("\xd0\x94\xd0\x9e\xd0\x91\xd0\xa0\xd0\x9e\xd0\x93\xd0\x9e \xd0\xa0\xd0\x90\xd0\x9d\xd0\x9a\xd0\xa3"),
+			df_cs("*\xd1\x80\xd0\xb0\xd0\xbd\xd0\xba\xd1\x83")),
+		"*ранку", __FILE__, __LINE__);
+	df_expect_bool_eq(
+		t, true,
+		txt_wildcard_icmp(
+			df_cs("\xf0\x9f\x92\x89\xf0\x9f\x92\x8e\xf0\x9f\x91\xa6\xf0\x9f\x8f\xbb\xf0\x9f\x91\x93\xe2\x9a\xa1"),
+			df_cs("*\xf0\x9f\x92\x8e*")),
+		"*💎*", __FILE__, __LINE__);
+	df_expect_bool_eq(
+		t, true,
+		txt_wildcard_icmp(
+			df_cs("\xf0\x9f\x92\x89\xf0\x9f\x92\x8e\xf0\x9f\x91\xa6\xf0\x9f\x8f\xbb\xf0\x9f\x91\x93\xe2\x9a\xa1"),
+			df_cs("\xf0\x9f\x92\x89*")),
+		"💉*", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, txt_wildcard_icmp(df_cs("\xce\x9f\xce\xb4\xcf\x8c\xcf\x82"), df_cs("\xce\xbf\xce\xb4*")),
 	                  "οδ*", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, txt_wildcard_icmp(df_cs("\xce\x9f\xce\xb4\xcf\x8c\xcf\x82"), df_cs("sd*")),
-	                  "sd*", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, txt_wildcard_icmp(df_cs("\xce\x9f\xce\xb4\xcf\x8c\xcf\x82"), df_cs("sd*")), "sd*",
+	                  __FILE__, __LINE__);
 }
 
 static void should_detect_wildcard(dd_test* t)
@@ -1714,7 +1783,8 @@ static void should_parse_command_line(dd_test* t)
 	df_expect_bool_eq(t, false, cl->no_indexing, "no_indexing", __FILE__, __LINE__);
 
 	char path3_buf[DF_PATH_CAP];
-	const dd_string path3 = df_path_combine(test_dir, df_cs("Test.jpg"), dd_slice_of((uint8_t*)path3_buf, sizeof path3_buf));
+	const dd_string path3 = df_path_combine(test_dir, df_cs("Test.jpg"),
+	                                        dd_slice_of((uint8_t*)path3_buf, sizeof path3_buf));
 	(void)snprintf(cmd, DF_PATH_CAP, "%.*s -no-indexing", (int)path3.len, (const char*)path3.p);
 	df_command_line_reset(cl);
 	df_command_line_parse(cl, df_cs(cmd));
@@ -1733,20 +1803,21 @@ static void should_parse_command_line(dd_test* t)
 	df_expect_bool_eq(t, true, df_command_line_can_forward_file(cl), "a plain file launch can reuse the window",
 	                  __FILE__, __LINE__);
 	df_command_line_parse(cl, df_cs("-new-window"));
-	df_expect_bool_eq(t, false, df_command_line_can_forward_file(cl), "new-window bypasses forwarding",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_command_line_can_forward_file(cl), "new-window bypasses forwarding", __FILE__,
+	                  __LINE__);
 
 	(void)snprintf(cmd, DF_PATH_CAP, "-test \"%.*s\"", (int)path3.len, (const char*)path3.p);
 	df_command_line_parse(cl, df_cs(cmd));
-	df_expect_bool_eq(t, false, df_command_line_can_forward_file(cl),
-	                  "headless commands remain independent", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_command_line_can_forward_file(cl), "headless commands remain independent", __FILE__,
+	                  __LINE__);
 
 	df_command_line_parse(cl, test_dir);
 	df_expect_bool_eq(t, false, df_command_line_can_forward_file(cl),
 	                  "folder and blank launches keep their own windows", __FILE__, __LINE__);
 
 	uint8_t spaced_buf[DF_PATH_CAP];
-	const dd_string spaced = df_test_temps_next_folder(df_cs("program files"), dd_slice_of(spaced_buf, sizeof spaced_buf));
+	const dd_string spaced = df_test_temps_next_folder(df_cs("program files"),
+	                                                   dd_slice_of(spaced_buf, sizeof spaced_buf));
 	(void)snprintf(cmd, DF_PATH_CAP, "--no-gpu \"%.*s\"", (int)spaced.len, (const char*)spaced.p);
 	df_command_line_parse(cl, df_cs(cmd));
 	df_expect_bool_eq(t, true, cl->no_gpu, "no_gpu", __FILE__, __LINE__);
@@ -1755,16 +1826,15 @@ static void should_parse_command_line(dd_test* t)
 	df_command_line_parse(cl, df_cs("----- --no-gpu"));
 	df_expect_bool_eq(t, true, cl->no_gpu, "no_gpu", __FILE__, __LINE__);
 
-	const dd_string root_path =
-		is_windows_semantics() && test_dir.len >= 3 ? dd_string_make(test_dir.p, 3) : df_cs("/");
+	const dd_string root_path = is_windows_semantics() && test_dir.len >= 3 ? dd_string_make(test_dir.p, 3)
+	                                                                        : df_cs("/");
 	(void)snprintf(cmd, DF_PATH_CAP, "\"%.*s\" -no-gpu", (int)root_path.len, (const char*)root_path.p);
 	df_command_line_parse(cl, df_cs(cmd));
 	df_expect_bool_eq(t, true, cl->no_gpu, "quoted drive root no_gpu", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, cl->folder_path[0] == '\0', "quoted drive root folder path", __FILE__, __LINE__);
 
 	const char trailing_sep = is_windows_semantics() ? '\\' : '/';
-	(void)snprintf(cmd, DF_PATH_CAP, "\"%.*s%c\" -no-gpu", (int)spaced.len,
-	               (const char*)spaced.p, trailing_sep);
+	(void)snprintf(cmd, DF_PATH_CAP, "\"%.*s%c\" -no-gpu", (int)spaced.len, (const char*)spaced.p, trailing_sep);
 	df_command_line_parse(cl, df_cs(cmd));
 	df_expect_bool_eq(t, true, cl->no_gpu, "quoted trailing slash no_gpu", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, cl->folder_path[0] == '\0', "quoted trailing slash folder path", __FILE__, __LINE__);
@@ -1776,8 +1846,8 @@ static void should_parse_command_line(dd_test* t)
 	(void)snprintf(cmd, DF_PATH_CAP, "\"-collection:%.*s\" \"%.*s\"", (int)test_dir.len, (const char*)test_dir.p,
 	               (int)path3.len, (const char*)path3.p);
 	df_command_line_parse(cl, df_cs(cmd));
-	df_expect_bool_eq(t, false, df_command_line_can_forward_file(cl),
-	                  "an explicit collection is not lost to a handoff", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_command_line_can_forward_file(cl), "an explicit collection is not lost to a handoff",
+	                  __FILE__, __LINE__);
 
 	df_command_line_reset(cl);
 	df_command_line_parse(cl, df_cs("\"-collection:C:\\tutorial\\my collection\" -profile:C:\\tutorial\\profile"));
@@ -1786,32 +1856,32 @@ static void should_parse_command_line(dd_test* t)
 	df_expect_text_ieq(t, df_cs("C:\\tutorial\\profile"), df_cs(cl->profile_folder), "settings and caches kept apart",
 	                   __FILE__, __LINE__);
 
-	(void)snprintf(cmd, DF_PATH_CAP, "-mcp -mcp-ui:offscreen -MCP-ALLOW:write,capture \"%.*s\"",
-	               (int)path3.len, (const char*)path3.p);
+	(void)snprintf(cmd, DF_PATH_CAP, "-mcp -mcp-ui:offscreen -MCP-ALLOW:write,capture \"%.*s\"", (int)path3.len,
+	               (const char*)path3.p);
 	df_command_line_parse(cl, df_cs(cmd));
 	df_expect_bool_eq(t, true, cl->agent.session, "an agent session", __FILE__, __LINE__);
 	df_expect_text_eq(t, df_cs("offscreen"), cl->agent.ui, "where its window is", __FILE__, __LINE__);
-	df_expect_text_eq(t, df_cs("write,capture"),
-	                  cl->agent.allow_count > 0 ? cl->agent.allow[0] : df_string_empty(),
+	df_expect_text_eq(t, df_cs("write,capture"), cl->agent.allow_count > 0 ? cl->agent.allow[0] : df_string_empty(),
 	                  "what it may do beyond reading", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_command_line_can_forward_file(cl),
 	                  "an agent session is never handed to a running window", __FILE__, __LINE__);
 
 	df_command_line_reset(cl);
-	df_command_line_parse(cl, df_cs("-tool:movie_check \"projects=C:\\my movies\\trip.dfv\" skip_missing=true -no-gpu"));
+	df_command_line_parse(cl,
+	                      df_cs("-tool:movie_check \"projects=C:\\my movies\\trip.dfv\" skip_missing=true -no-gpu"));
 	df_expect_text_ieq(t, df_cs("movie_check"), cl->agent.tool, "a single tool call", __FILE__, __LINE__);
 	df_expect_u32_eq(t, 2, cl->agent.tool_argument_count, "its arguments are the parts after it", __FILE__, __LINE__);
 	df_expect_text_eq(t, df_cs("projects=C:\\my movies\\trip.dfv"),
 	                  cl->agent.tool_argument_count > 0 ? cl->agent.tool_arguments[0] : df_string_empty(),
 	                  "a quoted one keeps its space", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, cl->no_gpu, "and a switch among them still parses", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, cl->selection[0] == '\0',
-	                  "an argument naming a path is the tool's, not a file to open", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, cl->selection[0] == '\0', "an argument naming a path is the tool's, not a file to open",
+	                  __FILE__, __LINE__);
 
 	(void)snprintf(cmd, DF_PATH_CAP, "\"%.*s\" -tool:status", (int)path3.len, (const char*)path3.p);
 	df_command_line_parse(cl, df_cs(cmd));
-	df_expect_bool_eq(t, false, df_command_line_can_forward_file(cl),
-	                  "a tool call is never handed to a running window", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_command_line_can_forward_file(cl), "a tool call is never handed to a running window",
+	                  __FILE__, __LINE__);
 
 	df_command_line_reset(cl);
 	df_command_line_parse(cl, df_cs("-test:movie*"));
@@ -1824,14 +1894,12 @@ static void should_parse_command_line(dd_test* t)
 	df_expect_bool_eq(t, true, cl->folder_recursive, "a trailing ** opens the subfolders too", __FILE__, __LINE__);
 	df_expect_text_ieq(t, test_dir, df_cs(cl->folder_path), "of the named folder", __FILE__, __LINE__);
 
-	(void)snprintf(cmd, DF_PATH_CAP, "\"%.*s**\" -no-gpu", (int)root_path.len,
-	               (const char*)root_path.p);
+	(void)snprintf(cmd, DF_PATH_CAP, "\"%.*s**\" -no-gpu", (int)root_path.len, (const char*)root_path.p);
 	df_command_line_parse(cl, df_cs(cmd));
 	df_expect_bool_eq(t, true, cl->folder_recursive, "a drive root with ** is recursive", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, cl->no_gpu, "and the rest of the line still parses", __FILE__, __LINE__);
 
-	(void)snprintf(cmd, DF_PATH_CAP, "\"%.*s-missing%c**\"", (int)spaced.len,
-	               (const char*)spaced.p, sep);
+	(void)snprintf(cmd, DF_PATH_CAP, "\"%.*s-missing%c**\"", (int)spaced.len, (const char*)spaced.p, sep);
 	df_command_line_parse(cl, df_cs(cmd));
 	df_expect_bool_eq(t, true, cl->folder_path[0] == '\0', "a folder that does not exist opens nothing", __FILE__,
 	                  __LINE__);
@@ -1877,9 +1945,8 @@ static void should_format_text(dd_test* t)
 	                  "order", __FILE__, __LINE__);
 
 	const df_fmt_arg int_arg[1] = {df_arg_int(123)};
-	df_expect_text_eq(t, df_cs("123"),
-	                  df_format(df_cs("{}"), (df_fmt_args){int_arg, 1}, dd_slice_of(buf, sizeof buf)), "int", __FILE__,
-	                  __LINE__);
+	df_expect_text_eq(t, df_cs("123"), df_format(df_cs("{}"), (df_fmt_args){int_arg, 1}, dd_slice_of(buf, sizeof buf)),
+	                  "int", __FILE__, __LINE__);
 
 	const df_fmt_arg str_arg[1] = {df_arg_text(df_cs("test"))};
 	df_expect_text_eq(t, df_cs("-test-"),
@@ -1906,14 +1973,13 @@ static void should_format_text(dd_test* t)
 	df_expect_text_eq(t, df_cs("1001"), dd_string_make(buf, hex_len), "interior zero byte preserved", __FILE__,
 	                  __LINE__);
 	(void)txt_str_to_hex_u64(UINT64_C(0x100000000), true, dd_slice_of(buf, sizeof buf), &hex_len);
-	df_expect_text_eq(t, df_cs("100000000"), dd_string_make(buf, hex_len), "64-bit scalar width", __FILE__,
-	                  __LINE__);
+	df_expect_text_eq(t, df_cs("100000000"), dd_string_make(buf, hex_len), "64-bit scalar width", __FILE__, __LINE__);
 	(void)txt_str_to_hex_u32(0xF0u, true, dd_slice_of(buf, sizeof buf), &hex_len);
 	df_expect_text_eq(t, df_cs("F0"), dd_string_make(buf, hex_len), "trailing zero nibble preserved", __FILE__,
 	                  __LINE__);
 	(void)txt_str_to_hex_u32(0x1001u, true, dd_slice_of(buf, sizeof buf), &hex_len);
-	df_expect_u32_eq(t, 0x1001u, txt_str_hex_to_num(dd_string_make(buf, hex_len)), "scalar hex round-trips",
-	                 __FILE__, __LINE__);
+	df_expect_u32_eq(t, 0x1001u, txt_str_hex_to_num(dd_string_make(buf, hex_len)), "scalar hex round-trips", __FILE__,
+	                 __LINE__);
 
 	const uint8_t fixed_width[2] = {0x00, 0x10};
 	(void)txt_str_to_hex(dd_view_of(fixed_width, 2), false, false, dd_slice_of(buf, sizeof buf), &hex_len);
@@ -2041,8 +2107,9 @@ static void should_find_text(dd_test* t)
 	                 (txt_find_part_slice){parts, 8}, &res);
 	df_expect_bool_eq(t, true, res.found, "Greek case folds consistently", __FILE__, __LINE__);
 
-	(void)txt_ifind2(df_cs("cr\xc3\xa8me br\xc3\xbbl\xc3\xa9" "e"), df_cs("creme brulee"), 0,
-	                 (txt_find_part_slice){parts, 8}, &res);
+	(void)txt_ifind2(df_cs("cr\xc3\xa8me br\xc3\xbbl\xc3\xa9"
+	                       "e"),
+	                 df_cs("creme brulee"), 0, (txt_find_part_slice){parts, 8}, &res);
 	df_expect_bool_eq(t, true, res.found, "Latin accent folding remains intentional", __FILE__, __LINE__);
 
 	(void)txt_ifind2(df_cs("\xce\x9f\xce\xb4\xcf\x8c\xcf\x82"), df_cs("sd"), 0, (txt_find_part_slice){parts, 8}, &res);
@@ -2051,8 +2118,12 @@ static void should_find_text(dd_test* t)
 
 static void should_compare_versions(dd_test* t)
 {
-	const char* const replies[] = {"{\"current_version\":\"127.4\"}", "[]", "{}", "{\"current_version\":42}",
-	                              "{\"nested\":{\"current_version\":\"2.0.0\"}}", "{\"current_version\":\"1.29.bad\"}"};
+	const char* const replies[] = {"{\"current_version\":\"127.4\"}",
+	                               "[]",
+	                               "{}",
+	                               "{\"current_version\":42}",
+	                               "{\"nested\":{\"current_version\":\"2.0.0\"}}",
+	                               "{\"current_version\":\"1.29.bad\"}"};
 	dd_arena scratch;
 	dd_arena_init_growable(&scratch, df_alloc(), 8192);
 	for (size_t i = 0; i < sizeof replies / sizeof replies[0]; ++i)
@@ -2104,11 +2175,9 @@ static void should_compare_versions(dd_test* t)
 	                  df_app_version_compare(df_app_version_parse(df_cs("1.28.0")),
 	                                         df_app_version_parse(df_cs("127.9"))) > 0,
 	                  "the next line is newer", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true,
-	                  df_app_version_compare(df_app_version_parse(df_cs("1.27.4.1316")), v1_27_4) == 0,
+	df_expect_bool_eq(t, true, df_app_version_compare(df_app_version_parse(df_cs("1.27.4.1316")), v1_27_4) == 0,
 	                  "a build is not the version", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true,
-	                  df_app_version_compare(df_app_version_parse(df_cs("127.4.1316")), v1_27_4) == 0,
+	df_expect_bool_eq(t, true, df_app_version_compare(df_app_version_parse(df_cs("127.4.1316")), v1_27_4) == 0,
 	                  "nor in the two-part form", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 127, df_app_version_line(v1_27_4), "the release line", __FILE__, __LINE__);
 }
@@ -2269,8 +2338,8 @@ static void should_rotate_points(dd_test* t)
 	                  __FILE__, __LINE__);
 
 	const df_pointd quarter = rotate_point_rad((df_pointd){2.0, 0.0}, quarter_turn, origin);
-	df_expect_bool_eq(t, true, fabs(quarter.x - 0.0) < 1e-9 && fabs(quarter.y - 2.0) < 1e-9, "quarter turn",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, fabs(quarter.x - 0.0) < 1e-9 && fabs(quarter.y - 2.0) < 1e-9, "quarter turn", __FILE__,
+	                  __LINE__);
 
 	const df_pointd center = {10.0, 10.0};
 	const df_pointd full = rotate_point_rad(point, quarter_turn * 4.0, center);
@@ -2538,8 +2607,7 @@ static void should_rank_the_most_common_values(dd_test* t)
 	df_array_init(&top, sizeof(dd_string));
 	(void)df_top_strings(&counts, 2, &top);
 	df_expect_size_eq(t, 2, top.count, "the limit bounds the result", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("bravo"), *(const dd_string*)df_array_at(&top, 0), "first by name", __FILE__,
-	                   __LINE__);
+	df_expect_text_ieq(t, df_cs("bravo"), *(const dd_string*)df_array_at(&top, 0), "first by name", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("charlie"), *(const dd_string*)df_array_at(&top, 1), "second by name", __FILE__,
 	                   __LINE__);
 
@@ -2599,7 +2667,31 @@ static void should_rank_the_most_common_values(dd_test* t)
 	df_text_word_counts_free(&counts);
 }
 
+static void should_count_memory_by_consumer(dd_test* t)
+{
+	const dd_allocator* tagged = df_alloc_process_for(DF_MEMORY_SIDEBAR);
+	const df_memory_usage before = df_memory_usage_now(DF_MEMORY_SIDEBAR);
+	const size_t size = (size_t)before.peak_bytes + 4096u;
+	void* block = dd_alloc(tagged, size);
+	if (!df_expect_bool_eq(t, true, block != NULL, "a tagged block is made", __FILE__, __LINE__))
+	{
+		return;
+	}
+	const df_memory_usage held = df_memory_usage_now(DF_MEMORY_SIDEBAR);
+	dd_free(tagged, block, size);
+	const df_memory_usage after = df_memory_usage_now(DF_MEMORY_SIDEBAR);
+
+	df_expect_u64_eq(t, before.live_bytes + size, held.live_bytes, "the block's bytes are counted", __FILE__, __LINE__);
+	df_expect_u64_eq(t, before.live_blocks + 1, held.live_blocks, "the block is counted", __FILE__, __LINE__);
+	df_expect_u64_eq(t, before.live_bytes, after.live_bytes, "freeing takes the bytes back", __FILE__, __LINE__);
+	df_expect_u64_eq(t, before.live_blocks, after.live_blocks, "freeing takes the block back", __FILE__, __LINE__);
+	df_expect_u64_eq(t, held.live_bytes, after.peak_bytes, "the peak stays", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_alloc_for(DF_MEMORY_SIDEBAR) == t->alloc, "a test's tally is not bypassed", __FILE__,
+	                  __LINE__);
+}
+
 static const dd_test_case util_cases[] = {
+	{"Should count memory by consumer", should_count_memory_by_consumer},
 	{"Should natural compare", should_icmp_natural},
 	{"Should name files after the application", should_name_files_after_the_application},
 	{"Should keep the last file type opened", should_keep_the_last_file_type_opened},
@@ -2607,6 +2699,7 @@ static const dd_test_case util_cases[] = {
 	{"Should complete result scope", should_complete_result_scope},
 	{"Should abort result scope during exception", should_abort_result_scope_during_exception},
 	{"Should cancel superseded tokens", should_cancel_superseded_tokens},
+	{"Should reserve an empty array exactly", should_reserve_an_empty_array_exactly},
 	{"Should give each array allocation a new generation", should_give_each_array_allocation_a_new_generation},
 	{"Should group elements by folder", should_group_elements_by_folder},
 	{"Should follow the filesystem for path identity", should_follow_the_filesystem_for_path_identity},
@@ -2619,6 +2712,7 @@ static const dd_test_case util_cases[] = {
 	{"Should map files", should_map_files},
 	{"Should save a blob without truncating the destination", should_save_a_blob_without_truncating_the_destination},
 	{"Should intern strings", should_intern_strings},
+	{"Should hold interned text in 32 bits", should_hold_interned_text_in_32_bits},
 	{"Should refuse text too long to intern", should_refuse_text_too_long_to_intern},
 	{"Should round-trip base64", should_round_trip_base64},
 	{"Should rank the most common values", should_rank_the_most_common_values},

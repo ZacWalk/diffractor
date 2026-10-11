@@ -13,6 +13,7 @@
 #include "crypto.h"
 #include "df_base.h"
 #include "files.h"
+#include "files_c64.h"
 #include "files_internal.h"
 #include "lib64/listing.h"
 #include "libdesktop/draw/surface.h"
@@ -38,6 +39,7 @@
 #include "test_fixtures.h"
 #include "test_runner.h"
 #include "util_interfaces.h"
+#include "util_zip.h"
 
 #include <libheif/heif.h>
 #include <libheif/heif_items.h>
@@ -692,9 +694,9 @@ static void should_date_media_by_a_year_only_tag(dd_test* t)
 		const df_item_metadata from_year = props_of_itunes_items(t, items, 3);
 		const txt_day d = txt_date_to_day((txt_date){(uint64_t)df_item_metadata_created(&from_year)});
 		df_expect_i32_eq(t, 1998, d.year, "a year tag dates the file", __FILE__, __LINE__);
-		df_expect_i32_eq(t, 1001, (int32_t)from_year.episode.x, "an episode past 255 is kept whole", __FILE__,
-		                 __LINE__);
-		df_expect_i32_eq(t, 300, (int32_t)from_year.track.x, "and a track", __FILE__, __LINE__);
+		df_expect_i32_eq(t, 1001, (int32_t)df_item_details_of(&from_year)->episode.x,
+		                 "an episode past 255 is kept whole", __FILE__, __LINE__);
+		df_expect_i32_eq(t, 300, (int32_t)df_item_details_of(&from_year)->track.x, "and a track", __FILE__, __LINE__);
 	}
 
 	{
@@ -722,9 +724,9 @@ static void should_date_media_by_a_year_only_tag(dd_test* t)
 			{df_cs("stik"), 21, dd_view_u8_make(nine, 4)},
 		};
 		const df_item_metadata from_film = props_of_itunes_items(t, items, 3);
-		df_expect_bool_eq(t, true, df_xy16_is_null(from_film.episode), "a film's junk episode is ignored", __FILE__,
-		                  __LINE__);
-		df_expect_i32_eq(t, 0, (int32_t)from_film.season, "and its season", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, df_xy16_is_null(df_item_details_of(&from_film)->episode),
+		                  "a film's junk episode is ignored", __FILE__, __LINE__);
+		df_expect_i32_eq(t, 0, (int32_t)df_item_details_of(&from_film)->season, "and its season", __FILE__, __LINE__);
 	}
 }
 
@@ -876,8 +878,8 @@ static void should_set_nfo_details_over_container_tags(dd_test* t)
 		return;
 	}
 	df_item_metadata md = df_item_metadata_empty();
-	md.title = df_intern(df_cs("Dune.2021.1080p.WEBRip.x264-GRP"));
-	md.genre = df_intern(df_cs("Other"));
+	md.title = df_interned_of(df_cs("Dune.2021.1080p.WEBRip.x264-GRP"));
+	df_test_set_detail(&md, genre, df_interned_of(df_cs("Other")));
 
 	memset(details, 0, sizeof *details);
 	details->type = DF_NFO_FILM;
@@ -890,9 +892,12 @@ static void should_set_nfo_details_over_container_tags(dd_test* t)
 	(void)df_text_copy(dd_slice_of(details->genre, sizeof details->genre), df_cs("Science Fiction"));
 	df_apply_nfo(&md, details);
 
-	df_expect_text_ieq(t, df_cs("Dune"), md.title, "the .nfo's title over the container's", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Science Fiction"), md.genre, "and its genre", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("A desert planet."), md.synopsis, "its plot as the synopsis", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Dune"), df_interned_text(md.title), "the .nfo's title over the container's", __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, df_cs("Science Fiction"), df_interned_text(df_item_details_of(&md)->genre), "and its genre",
+	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("A desert planet."), df_interned_text(df_item_details_of(&md)->synopsis),
+	                   "its plot as the synopsis", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_date_pack_has_source(&md.dates, DF_DATE_SOURCE_MEDIA_MANAGER),
 	                  "its premiere as a date", __FILE__, __LINE__);
 
@@ -921,8 +926,10 @@ static void should_set_nfo_details_over_container_tags(dd_test* t)
 	df_apply_nfo(&ep, details);
 	df_derive_name_values(&ep, df_cs("sev-102"), df_cs("Season 1"), df_cs("Severance"), DF_LIBRARY_KIND_AUTOMATIC);
 
-	df_expect_text_ieq(t, df_cs("Severance"), ep.show, "the show", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, ep.season == 1 && ep.episode.x == 2, "season and episode", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Severance"), df_interned_text(df_item_details_of(&ep)->show), "the show", __FILE__,
+	                   __LINE__);
+	df_expect_bool_eq(t, true, df_item_details_of(&ep)->season == 1 && df_item_details_of(&ep)->episode.x == 2,
+	                  "season and episode", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, ep.kind == DF_MEDIA_KIND_EPISODE, "an episode, whatever its name", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 0, (int32_t)ep.from_name, "nothing taken from the name", __FILE__, __LINE__);
 
@@ -1046,15 +1053,18 @@ static void should_read_nfo_files_only_when_asked(dd_test* t)
 	const df_item_metadata unread = scan_props_no_thumb(&ff, video);
 	df_expect_bool_eq(t, false, df_date_pack_has_source(&unread.dates, DF_DATE_SOURCE_MEDIA_MANAGER),
 	                  "not read unless asked", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, df_text_ieq(unread.synopsis, df_cs("A test.")), "nothing of it", __FILE__, __LINE__);
+	df_expect_bool_eq(t, false, df_text_ieq(df_interned_text(df_item_details_of(&unread)->synopsis), df_cs("A test.")),
+	                  "nothing of it", __FILE__, __LINE__);
 
 	df_setting()->read_nfo = true;
 	const df_item_metadata md = scan_props_no_thumb(&ff, video);
-	df_expect_text_ieq(t, df_cs("A test."), md.synopsis, "its plot", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("A test."), df_interned_text(df_item_details_of(&md)->synopsis), "its plot", __FILE__,
+	                   __LINE__);
 	df_expect_bool_eq(t, true, df_date_pack_has_source(&md.dates, DF_DATE_SOURCE_MEDIA_MANAGER), "its premiere",
 	                  __FILE__, __LINE__);
 	/* The fixture's own XMP names it "Title xxx": what the user wrote into the file wins over a media manager. */
-	df_expect_text_ieq(t, unread.title, md.title, "the file's own XMP keeps its title", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_interned_text(unread.title), df_interned_text(md.title),
+	                   "the file's own XMP keeps its title", __FILE__, __LINE__);
 
 	df_files_free(&ff);
 	df_setting()->read_nfo = saved;
@@ -2024,7 +2034,7 @@ static void exif_sweep_describe(const df_item_metadata* md, const lf_exif_metada
 {
 	df_tag_set ts;
 	df_tag_set_init(&ts);
-	(void)df_tag_set_parse(&ts, md->tags);
+	(void)df_tag_set_parse(&ts, df_interned_text(md->tags));
 	(void)df_tag_set_make_unique(&ts);
 	uint8_t tags_buf[DF_MESSAGE_CAP];
 	const dd_string settled = df_tag_set_to_string(&ts, df_cs(" "), true, dd_slice_of(tags_buf, sizeof tags_buf));
@@ -2035,7 +2045,7 @@ static void exif_sweep_describe(const df_item_metadata* md, const lf_exif_metada
 	fmt_f32_bits(md->exposure_time, be);
 	fmt_f32_bits(md->focal_length, bfl);
 	fmt_f32_bits(md->altitude, ba);
-	fmt_f32_bits(md->gps_speed, bs);
+	fmt_f32_bits(df_item_details_of(md)->gps_speed, bs);
 	fmt_f64_bits(md->coordinate.latitude, blat);
 	fmt_f64_bits(md->coordinate.longitude, blon);
 
@@ -2045,15 +2055,15 @@ static void exif_sweep_describe(const df_item_metadata* md, const lf_exif_metada
 	{
 		buf_append_bytes(out, num_buf, (size_t)n);
 	}
-	buf_append_quoted(out, " make ", md->camera_manufacturer);
-	buf_append_quoted(out, " model ", md->camera_model);
-	buf_append_quoted(out, " lens ", md->lens);
-	buf_append_quoted(out, " encoder ", md->encoder);
-	buf_append_quoted(out, " artist ", md->artist);
-	buf_append_quoted(out, " copyright ", md->copyright_notice);
-	buf_append_quoted(out, " description ", md->description);
-	buf_append_quoted(out, " comment ", md->comment);
-	buf_append_quoted(out, " title ", md->title);
+	buf_append_quoted(out, " make ", df_interned_text(md->camera_manufacturer));
+	buf_append_quoted(out, " model ", df_interned_text(md->camera_model));
+	buf_append_quoted(out, " lens ", df_interned_text(md->lens));
+	buf_append_quoted(out, " encoder ", df_interned_text(df_item_details_of(md)->encoder));
+	buf_append_quoted(out, " artist ", df_interned_text(df_item_details_of(md)->artist));
+	buf_append_quoted(out, " copyright ", df_interned_text(df_item_details_of(md)->copyright_notice));
+	buf_append_quoted(out, " description ", df_interned_text(md->description));
+	buf_append_quoted(out, " comment ", df_interned_text(df_item_details_of(md)->comment));
+	buf_append_quoted(out, " title ", df_interned_text(md->title));
 	buf_append_quoted(out, " tags ", settled);
 
 	n = snprintf(num_buf, sizeof num_buf,
@@ -2360,13 +2370,13 @@ static void should_write_exif_as_libexif_did(dd_test* t)
 		md.iso_speed = isos[lcg_pick(&state, 4)];
 		md.focal_length = focals[lcg_pick(&state, 6)];
 		md.focal_length_35mm_equivalent = focal35s[lcg_pick(&state, 3)];
-		md.camera_manufacturer = df_intern(df_cs(texts[lcg_pick(&state, 11)]));
-		md.camera_model = df_intern(df_cs(texts[lcg_pick(&state, 11)]));
-		md.artist = df_intern(df_cs(texts[lcg_pick(&state, 11)]));
-		md.lens = df_intern(df_cs(texts[lcg_pick(&state, 11)]));
-		md.copyright_notice = df_intern(df_cs(texts[lcg_pick(&state, 11)]));
-		md.description = df_intern(df_cs(texts[lcg_pick(&state, 11)]));
-		md.comment = df_intern(df_cs(texts[lcg_pick(&state, 11)]));
+		md.camera_manufacturer = df_interned_of(df_cs(texts[lcg_pick(&state, 11)]));
+		md.camera_model = df_interned_of(df_cs(texts[lcg_pick(&state, 11)]));
+		df_test_set_detail(&md, artist, df_interned_of(df_cs(texts[lcg_pick(&state, 11)])));
+		md.lens = df_interned_of(df_cs(texts[lcg_pick(&state, 11)]));
+		df_test_set_detail(&md, copyright_notice, df_interned_of(df_cs(texts[lcg_pick(&state, 11)])));
+		md.description = df_interned_of(df_cs(texts[lcg_pick(&state, 11)]));
+		df_test_set_detail(&md, comment, df_interned_of(df_cs(texts[lcg_pick(&state, 11)])));
 
 		const dd_string dt1 = df_cs(date_texts[lcg_pick(&state, 4)]);
 		txt_date d1 = {0};
@@ -3295,15 +3305,20 @@ static void should_scan_a_sid_tune_header(dd_test* t)
 	df_file_scan_result_to_props(&result, &md);
 	df_file_scan_result_free(&result);
 
-	df_expect_text_ieq(t, df_cs("Diffractor Test Tune"), md.title, "title", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Test Author"), md.artist, "the composer as the artist", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("1987 Test Publisher"), md.copyright_notice,
+	df_expect_text_ieq(t, df_cs("Diffractor Test Tune"), df_interned_text(md.title), "title", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Test Author"), df_interned_text(df_item_details_of(&md)->artist),
+	                   "the composer as the artist", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("1987 Test Publisher"), df_interned_text(df_item_details_of(&md)->copyright_notice),
 	                   "the release field, as the copyright it was", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 1987, (int32_t)md.year, "the release's year", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Test Publisher"), md.publisher, "and its publisher", __FILE__, __LINE__);
-	df_expect_xy16_eq(t, (df_xy16){2, 3}, md.track, "the tune it starts on, of the tunes it holds", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Commodore 64"), md.system, "the machine", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("MOS 6581"), md.audio_codec, "the chip", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Test Publisher"), df_interned_text(df_item_details_of(&md)->publisher),
+	                   "and its publisher", __FILE__, __LINE__);
+	df_expect_xy16_eq(t, (df_xy16){2, 3}, df_item_details_of(&md)->track,
+	                  "the tune it starts on, of the tunes it holds", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Commodore 64"), df_interned_text(df_item_details_of(&md)->system), "the machine",
+	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("MOS 6581"), df_interned_text(df_item_details_of(&md)->audio_codec), "the chip",
+	                   __FILE__, __LINE__);
 	df_expect_i32_eq(t, 180, (int32_t)md.duration, "the span each tune plays for", __FILE__, __LINE__);
 
 	df_array broken;
@@ -3329,8 +3344,8 @@ static void should_scan_a_sid_tune_header(dd_test* t)
 	df_item_metadata accented_md = df_item_metadata_empty();
 	df_file_scan_result_to_props(&accented_res, &accented_md);
 	df_file_scan_result_free(&accented_res);
-	df_expect_text_ieq(t, df_cs("Chris H\xC3\xBClsbeck"), accented_md.artist, "a Latin-1 name reads as UTF-8", __FILE__,
-	                   __LINE__);
+	df_expect_text_ieq(t, df_cs("Chris H\xC3\xBClsbeck"), df_interned_text(df_item_details_of(&accented_md)->artist),
+	                   "a Latin-1 name reads as UTF-8", __FILE__, __LINE__);
 	buf_free(&accented);
 
 	df_files_free(&ff);
@@ -3365,10 +3380,12 @@ static void should_index_a_commodore_image_by_its_listing(dd_test* t)
 	df_file_scan_result_free(&result);
 	df_files_free(&ff);
 
-	df_expect_text_ieq(t, df_cs("ASS PRESENTS:"), md.title, "the name in the disk's header", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("Commodore 64"), md.system, "the machine, as a SID tune's", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("ACE OF ACES+\nA1\nA2\nA3"), md.contents, "each file the directory lists, in its order",
-	                   __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("ASS PRESENTS:"), df_interned_text(md.title), "the name in the disk's header", __FILE__,
+	                   __LINE__);
+	df_expect_text_ieq(t, df_cs("Commodore 64"), df_interned_text(df_item_details_of(&md)->system),
+	                   "the machine, as a SID tune's", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("ACE OF ACES+\nA1\nA2\nA3"), df_interned_text(df_item_details_of(&md)->contents),
+	                   "each file the directory lists, in its order", __FILE__, __LINE__);
 
 	/* A cartridge holds the one program its own name already says, so it lists nothing beside it. */
 	uint8_t crt[64];
@@ -3382,8 +3399,10 @@ static void should_index_a_commodore_image_by_its_listing(dd_test* t)
 	df_item_metadata crt_md = df_item_metadata_empty();
 	df_file_scan_result_to_props(&cartridge, &crt_md);
 	df_file_scan_result_free(&cartridge);
-	df_expect_text_ieq(t, df_cs("Test Cartridge"), crt_md.title, "by the name its header gives it", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, crt_md.contents.len == 0, "and nothing beside it", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("Test Cartridge"), df_interned_text(crt_md.title), "by the name its header gives it",
+	                   __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_interned_text(df_item_details_of(&crt_md)->contents).len == 0,
+	                  "and nothing beside it", __FILE__, __LINE__);
 
 	/* Too large for a program and no image's size or signature: nothing a C64 lists, so nothing is described. */
 	df_array unknown;
@@ -3397,6 +3416,121 @@ static void should_index_a_commodore_image_by_its_listing(dd_test* t)
 	df_file_scan_result_free(&unk_res);
 	buf_free(&unknown);
 	dd_free(t->alloc, paths, 3 * sizeof *paths);
+}
+
+static void add_member(df_array* items, const char* name)
+{
+	df_archive_item* item = df_array_push(items);
+	if (item != NULL)
+	{
+		(void)df_text_copy(dd_slice_of(item->filename, sizeof item->filename), df_cs(name));
+		item->key = items->count;
+	}
+}
+
+static size_t sole_parts(const char* const* names, size_t count)
+{
+	df_array items;
+	df_array_init(&items, sizeof(df_archive_item));
+	for (size_t i = 0; i < count; ++i)
+	{
+		add_member(&items, names[i]);
+	}
+	const size_t parts = df_c64_archive_sole(&items).count;
+	df_array_free(&items);
+	return parts;
+}
+
+/* The sectors of tracks [first, last] of disk, as a part of a Zipcode disk holds them unpacked. */
+static dd_status make_zipcode_part(dd_view_u8 disk, uint32_t first, uint32_t last, df_array* out)
+{
+	static const uint8_t opening[] = {0xFE, 0x03, 'A', 'B'};
+	static const uint8_t following[] = {0x00, 0x04};
+	dd_status status = df_array_append(out, first == 1 ? dd_view_u8_make(opening, sizeof opening)
+	                                                   : dd_view_u8_make(following, sizeof following));
+	size_t at = 0;
+	for (uint32_t track = 1; track <= last; ++track)
+	{
+		const uint32_t sectors = track < 18 ? 21 : track < 25 ? 19 : track < 31 ? 18 : 17;
+		for (uint32_t i = 0; track >= first && i < sectors && status == DD_OK; ++i)
+		{
+			const uint32_t sector = i < (sectors + 1) / 2 ? i * 2 : (i - (sectors + 1) / 2) * 2 + 1;
+			const uint8_t place[] = {(uint8_t)track, (uint8_t)sector};
+			(void)df_array_append(out, dd_view_u8_make(place, sizeof place));
+			status = df_array_append(out, dd_view_u8_make(disk.p + (at + sector) * 256, 256));
+		}
+		at += sectors;
+	}
+	return status;
+}
+
+// An archive is shown as a C64 file only when that is all it can stand for: one file, or the parts of one Zipcode disk,
+// beside nothing but notes and pictures. The parts are found by name, wherever the archive keeps them.
+static void should_find_the_commodore_file_an_archive_holds(dd_test* t)
+{
+	const char* const one[] = {"NOTES.NFO", "docs/", "docs/map.gif", "Game.D64"};
+	const char* const two[] = {"a.d64", "b.d64"};
+	const char* const mixed[] = {"game.prg", "setup.exe"};
+	const char* const none[] = {"readme.txt"};
+	const char* const zipcode[] = {"2!GAME", "1!GAME", "info.txt", "4!GAME", "3!GAME"};
+	const char* const sides[] = {"1!A", "2!A", "3!A", "4!A", "1!B", "2!B", "3!B", "4!B"};
+	DD_EXPECT(t, sole_parts(one, 4) == 1);
+	DD_EXPECT(t, sole_parts(two, 2) == 0);
+	DD_EXPECT(t, sole_parts(mixed, 2) == 0);
+	DD_EXPECT(t, sole_parts(none, 1) == 0);
+	DD_EXPECT(t, sole_parts(zipcode, 5) == 4);
+	DD_EXPECT(t, sole_parts(sides, 8) == 0);
+
+	df_array prg;
+	df_array disk;
+	df_array data;
+	df_array items;
+	df_array_init(&prg, sizeof(uint8_t));
+	df_array_init(&disk, sizeof(uint8_t));
+	df_array_init(&data, sizeof(uint8_t));
+	df_array_init(&items, sizeof(df_archive_item));
+	(void)df_make_test_c64_program(df_cs("HI"), &prg);
+	const df_test_c64_file file = {df_cs("HELLO"), 0x82, df_array_bytes(&prg)};
+	(void)df_make_test_d64((df_test_c64_file_view){&file, 1}, &disk);
+
+	char zip_buf[DF_PATH_CAP];
+	const dd_string zip_path = df_test_temps_next_path(df_cs(".zip"), dd_slice_of(zip_buf, sizeof zip_buf));
+	df_zip_file zip = {0};
+	DD_EXPECT_OK(t, df_zip_create(&zip, zip_path));
+	static const uint32_t firsts[] = {1, 9, 17, 26, 36};
+	static const uint8_t order[] = {2, 0, 3, 1};
+	for (size_t i = 0; i < 4; ++i)
+	{
+		df_array part;
+		df_array_init(&part, sizeof(uint8_t));
+		DD_EXPECT_OK(t, make_zipcode_part(df_array_bytes(&disk), firsts[order[i]], firsts[order[i] + 1] - 1, &part));
+		char part_buf[DF_PATH_CAP];
+		const dd_string part_path = df_test_temps_next_path(df_cs(".bin"), dd_slice_of(part_buf, sizeof part_buf));
+		DD_EXPECT(t, df_test_write_file(part_path, df_array_bytes(&part)));
+		char name[] = "1!GAME";
+		name[0] = (char)('1' + order[i]);
+		DD_EXPECT_OK(t, df_zip_add_file(&zip, part_path, df_cs(name)));
+		df_array_free(&part);
+	}
+	DD_EXPECT_OK(t, df_zip_close(&zip));
+
+	DD_EXPECT_OK(t, df_files_list_archive(zip_path, &items));
+	const df_c64_members members = df_c64_archive_member(&items, 3);
+	DD_EXPECT(t, members.count == 4);
+	df_c64_media media = DF_C64_MEDIA_NONE;
+	DD_EXPECT_OK(t, df_c64_read_archive(zip_path, &members, &data, &media));
+	DD_EXPECT(t, media == DF_C64_MEDIA_DISK && data.count == disk.count && memcmp(data.p, disk.p, disk.count) == 0);
+
+	/* A ZX Spectrum's tapes are .tap files too, and small enough to pass for a C64's program. */
+	const uint8_t spectrum[] = {0x13, 0x00, 0x00, 0x00, 'G', 'A', 'M', 'E', 0x20, 0x20};
+	const dd_view_u8 tape = dd_view_u8_make(spectrum, sizeof spectrum);
+	df_array_clear(&data);
+	DD_EXPECT_STATUS(t, DD_UNSUPPORTED, df_c64_open_parts(df_cs(".tap"), &tape, 1, &data, &media));
+
+	df_array_free(&items);
+	df_array_free(&data);
+	df_array_free(&disk);
+	df_array_free(&prg);
 }
 
 /* ---- PNG sweep ----------------------------------------------------------------------------------------------- */
@@ -3547,8 +3681,8 @@ static void png_make(const png_spec* s, uint32_t* seed, df_array* out)
 		memset(&colour, 0, sizeof colour);
 		if (s->color_type == TEST_PNG_COLOR_GRAY)
 		{
-			colour.gray = s->bit_depth == 16 ? (uint16_t)(((uint32_t)first[0] << 8) | first[1])
-			                                 : (uint16_t)(first[0] >> (8 - s->bit_depth));
+			colour.gray = (uint16_t)(s->bit_depth == 16 ? ((uint32_t)first[0] << 8) | first[1]
+			                                 : (uint16_t)(first[0] >> (8 - s->bit_depth)));
 		}
 		else if (s->bit_depth == 16)
 		{
@@ -3715,8 +3849,8 @@ static void should_decode_pngs_as_load_png_did(dd_test* t)
 					s.interlaced = il != 0;
 					s.gamma = gamma;
 					s.transparency = (n % 2) == 0;
-					s.exif_before = (n % 3) == 1 ? (uint16_t)(1 + n % 8) : 0;
-					s.exif_after = (n % 3) == 2 ? (uint16_t)(1 + (n + 3) % 8) : 0;
+					s.exif_before = (uint16_t)((n % 3) == 1 ? 1 + n % 8 : 0);
+					s.exif_after = (uint16_t)((n % 3) == 2 ? 1 + (n + 3) % 8 : 0);
 
 					sweep_entry* e = (sweep_entry*)df_array_push(&corpus);
 					if (e != NULL)
@@ -4594,7 +4728,7 @@ static void should_decode_heifs_as_load_heif_did(dd_test* t)
 				s.height = sizes[si].height;
 				s.alpha = al != 0;
 				s.orientation = turns[ti];
-				s.exif_orientation = (n % 3) == 0 ? 0 : (uint16_t)(1 + n % 8);
+				s.exif_orientation = (uint16_t)((n % 3) == 0 ? 0 : 1 + n % 8);
 				s.thumbnail = s.width > 1 && (n % 2) == 0;
 				s.thumbnail_orientation = (n % 4) == 0 ? heif_orientation_rotate_180 : heif_orientation_normal;
 
@@ -6441,6 +6575,7 @@ static const dd_test_case df_files_2_cases[] = {
 	{"Should list Commodore media as recorded", should_list_commodore_media_as_recorded},
 	{"Should scan a SID tune header", should_scan_a_sid_tune_header},
 	{"Should index a Commodore image by its listing", should_index_a_commodore_image_by_its_listing},
+	{"Should find the Commodore file an archive holds", should_find_the_commodore_file_an_archive_holds},
 	{"Should decode PNGs as load_png did", should_decode_pngs_as_load_png_did},
 	{"Should decode WebPs as load_webp did", should_decode_webps_as_load_webp_did},
 	{"Should show an animation and never write it back as one frame",

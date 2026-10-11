@@ -784,7 +784,7 @@ void df_word_prefix_range(dd_view_string sorted_terms, dd_string query, size_t* 
 
 static void load_related_index_facts(df_related_info* r, const df_index_file* found)
 {
-	r->name = found->name;
+	r->name = df_interned_text(found->name);
 	r->size = found->size;
 	r->file_created = found->file_created;
 	r->ft = found->ft;
@@ -794,24 +794,22 @@ static void load_related_index_facts(df_related_info* r, const df_index_file* fo
 	r->duplicate_grade = found->duplicates.grade;
 	r->duplicate_crowded = found->duplicates.same_picture_crowded != 0;
 
-	if (found->has_phash)
-	{
-		r->phash = found->phash;
-	}
+	r->phash = df_index_file_phash(found);
 
 	if (found->has_metadata)
 	{
 		const df_item_metadata* md = &found->metadata;
+		const df_item_details* details = df_item_details_of(md);
 		r->gps = md->coordinate;
 		r->metadata_created = df_item_metadata_created(md);
 		r->dimensions = df_item_metadata_dimensions(md);
-		r->album = md->album;
-		r->album_artist = md->album_artist;
-		r->show = md->show;
-		r->season = md->season;
-		r->episode = md->episode;
-		r->disk = md->disk;
-		r->track = md->track;
+		r->album = df_interned_text(details->album);
+		r->album_artist = df_interned_text(details->album_artist);
+		r->show = df_interned_text(details->show);
+		r->season = details->season;
+		r->episode = details->episode;
+		r->disk = details->disk;
+		r->track = details->track;
 	}
 }
 
@@ -1106,7 +1104,8 @@ static void iterate_items(const df_search* search_in, const df_iterate_sink* sin
 							{
 								break;
 							}
-							const dd_string fpath = combine_interned(current_folder, f->files[fi].name);
+							const dd_string fpath = combine_interned(current_folder,
+							                                         df_interned_text(f->files[fi].name));
 							df_index_state_scan_item(state, f, fpath, false, false, false, false, 0, false,
 							                         f->files[fi].ft, false, true, true, NULL, 0);
 						}
@@ -1127,11 +1126,11 @@ static void iterate_items(const df_search* search_in, const df_iterate_sink* sin
 								break;
 							}
 							const df_index_file* file = &f->files[fi];
-							if (!has_wildcard || txt_wildcard_icmp(file->name, wildcard))
+							if (!has_wildcard || txt_wildcard_icmp(df_interned_text(file->name), wildcard))
 							{
 								if ((file->flags & DF_INDEX_ITEM_IS_SIDECAR) == 0 || show_sidecars)
 								{
-									const dd_string id = combine_interned(current_folder, file->name);
+									const dd_string id = combine_interned(current_folder, df_interned_text(file->name));
 									const df_search_result match = df_search_matcher_match_item(&matcher, id, file);
 									if (df_search_result_is_match(&match))
 									{
@@ -1231,7 +1230,7 @@ static void iterate_items(const df_search* search_in, const df_iterate_sink* sin
 					const df_index_file* file = &fn->folder->files[fi];
 					if ((file->flags & DF_INDEX_ITEM_IS_SIDECAR) == 0 || show_sidecars)
 					{
-						const dd_string path = combine_interned(fn->path, file->name);
+						const dd_string path = combine_interned(fn->path, df_interned_text(file->name));
 						const df_search_result match = df_search_matcher_match_item(&matcher, path, file);
 						if (df_search_result_is_match(&match))
 						{
@@ -1286,7 +1285,7 @@ static void iterate_items(const df_search* search_in, const df_iterate_sink* sin
 							const df_index_file* file = &fn->folder->files[fi];
 							if ((file->flags & DF_INDEX_ITEM_IS_SIDECAR) == 0 || show_sidecars)
 							{
-								const dd_string path = combine_interned(fn->path, file->name);
+								const dd_string path = combine_interned(fn->path, df_interned_text(file->name));
 								const df_search_result match = df_search_matcher_match_item(&matcher, path, file);
 								if (df_search_result_is_match(&match))
 								{
@@ -1423,7 +1422,7 @@ static void query_sink_match_doc(void* ctx, const struct df_search_index* index,
 		{
 			memset(qi, 0, sizeof *qi);
 			qi->kind = DF_QUERY_ITEM_FILE;
-			qi->path = combine_interned(folder_path, file->name);
+			qi->path = combine_interned(folder_path, df_interned_text(file->name));
 			qi->file = *file;
 			qi->match = match;
 		}
@@ -1652,8 +1651,8 @@ static void populate_df_item_from_file(df_item* item, uint64_t key, const df_ind
 	else
 	{
 		item->file = file;
-		item->name = file->name;
-		item->ft = file->ft != NULL ? file->ft : df_files_file_type_from_name(file->name);
+		item->name = df_interned_text(file->name);
+		item->ft = file->ft != NULL ? file->ft : df_files_file_type_from_name(df_interned_text(file->name));
 		if (item->ft == NULL)
 		{
 			item->ft = &df_file_type_other;
@@ -2123,7 +2122,7 @@ void df_index_state_scope_explore_request(df_index_state* self, struct df_explor
 			{
 				continue;
 			}
-			const dd_string run_path = run->path;
+			const dd_string run_path = df_interned_text(run->path);
 			uint64_t day_val = 0;
 			if (!df_hash_get(&their_days, df_item_key(run_path), &day_val))
 			{
@@ -2173,13 +2172,13 @@ void df_index_state_scope_explore_request(df_index_state* self, struct df_explor
 			df_array_init(&hn->names, sizeof(dd_string));
 		}
 
-		if (has_file && file.has_metadata && file.metadata.people.len > 0 && hn != NULL)
+		if (has_file && file.has_metadata && df_interned_text(file.metadata.people).len > 0 && hn != NULL)
 		{
 			dd_string stack_parts[64];
 			dd_string* heap_parts = NULL;
 			dd_string* parts = stack_parts;
 			size_t count = 0;
-			dd_status st = txt_str_split(file.metadata.people, true, txt_str_is_separator,
+			dd_status st = txt_str_split(df_interned_text(file.metadata.people), true, txt_str_is_separator,
 			                             dd_slice_string_make(stack_parts, 64), &count);
 			if (st == DD_TOO_SMALL && count > 0)
 			{
@@ -2187,7 +2186,7 @@ void df_index_state_scope_explore_request(df_index_state* self, struct df_explor
 				if (heap_parts != NULL)
 				{
 					parts = heap_parts;
-					st = txt_str_split(file.metadata.people, true, txt_str_is_separator,
+					st = txt_str_split(df_interned_text(file.metadata.people), true, txt_str_is_separator,
 					                   dd_slice_string_make(heap_parts, count), &count);
 				}
 			}
@@ -2227,12 +2226,12 @@ void df_index_state_scope_explore_request(df_index_state* self, struct df_explor
 
 		if (overview != NULL && hn != NULL)
 		{
-			const df_array* pp = df_overview_find_picture_people(overview, path);
-			if (pp != NULL)
+			const df_picture_people pp = df_overview_find_picture_people(overview, path);
+			if (pp.count > 0)
 			{
-				for (size_t pi = 0; pi < pp->count; ++pi)
+				for (size_t pi = 0; pi < pp.count; ++pi)
 				{
-					const df_picture_person* p = (const df_picture_person*)df_array_at(pp, pi);
+					const df_picture_person* p = &pp.p[pi];
 					if (p->confirmed && p->person < overview->people.count)
 					{
 						const df_face_person* fp = (const df_face_person*)df_array_at(&overview->people, p->person);
@@ -2270,8 +2269,9 @@ void df_index_state_scope_explore_request(df_index_state* self, struct df_explor
 
 		df_array regions;
 		df_array_init(&regions, sizeof(df_faces_named_region));
-		if (df_faces_unpack_regions(file.metadata.face_regions, df_item_metadata_dimensions(&file.metadata),
-		                            file.metadata.orientation, &regions) == DD_OK)
+		if (df_faces_unpack_regions(df_interned_text(file.metadata.face_regions),
+		                            df_item_metadata_dimensions(&file.metadata), file.metadata.orientation,
+		                            &regions) == DD_OK)
 		{
 			for (size_t ri = 0; ri < regions.count; ++ri)
 			{
@@ -2947,26 +2947,30 @@ static void refinement_record_doc(void* ctx, uint32_t doc)
 	refinement_add_term(rc, &media_term);
 
 	const df_item_metadata* md = df_search_index_metadata(rc->index, doc);
+	const df_item_details* details = df_item_details_of(md);
 	if (md != NULL)
 	{
-		if (md->camera_model.len > 0)
+		if (df_interned_text(md->camera_model).len > 0)
 		{
-			const df_search_term t = df_search_term_make_prop_text(DF_PROP_CAMERA_MODEL, md->camera_model, positive);
+			const df_search_term t = df_search_term_make_prop_text(DF_PROP_CAMERA_MODEL,
+			                                                       df_interned_text(md->camera_model), positive);
 			refinement_add_term(rc, &t);
 		}
-		if (md->lens.len > 0)
+		if (df_interned_text(md->lens).len > 0)
 		{
-			const df_search_term t = df_search_term_make_prop_text(DF_PROP_LENS, md->lens, positive);
+			const df_search_term t = df_search_term_make_prop_text(DF_PROP_LENS, df_interned_text(md->lens), positive);
 			refinement_add_term(rc, &t);
 		}
-		if (md->album.len > 0)
+		if (df_interned_text(details->album).len > 0)
 		{
-			const df_search_term t = df_search_term_make_prop_text(DF_PROP_ALBUM, md->album, positive);
+			const df_search_term t = df_search_term_make_prop_text(DF_PROP_ALBUM, df_interned_text(details->album),
+			                                                       positive);
 			refinement_add_term(rc, &t);
 		}
-		if (md->label.len > 0)
+		if (df_interned_text(details->label).len > 0)
 		{
-			const df_search_term t = df_search_term_make_prop_text(DF_PROP_LABEL, md->label, positive);
+			const df_search_term t = df_search_term_make_prop_text(DF_PROP_LABEL, df_interned_text(details->label),
+			                                                       positive);
 			refinement_add_term(rc, &t);
 		}
 		if (md->rating != 0)
@@ -2975,7 +2979,7 @@ static void refinement_record_doc(void* ctx, uint32_t doc)
 			refinement_add_term(rc, &t);
 		}
 		uint32_t tags = 0;
-		dd_string rest = md->tags;
+		dd_string rest = df_interned_text(md->tags);
 		while (rest.len > 0 && tags < 8)
 		{
 			dd_string tag = rest;
@@ -3384,7 +3388,7 @@ void df_index_state_visit_collection_pictures(df_index_state* self, bool photos,
 			{
 				continue;
 			}
-			visit(ctx, combine_interned(pair->path, file->name), file, video);
+			visit(ctx, combine_interned(pair->path, df_interned_text(file->name)), file, video);
 		}
 	}
 
@@ -3499,148 +3503,6 @@ void df_index_state_init_item_index(df_index_state* self)
 		{
 			(void)df_text_count_ranges(&summary->distinct_words, dd_string_make((const uint8_t*)buf, (size_t)n2));
 		}
-	}
-
-	static const char* const default_genres[] = {"Abstract",
-	                                             "Action & Adventure",
-	                                             "Action",
-	                                             "Aerial",
-	                                             "Alternative",
-	                                             "Analog",
-	                                             "Animation",
-	                                             "Anime",
-	                                             "Architectural",
-	                                             "Aviation",
-	                                             "Blues",
-	                                             "Brazilian",
-	                                             "Candid",
-	                                             "Children's",
-	                                             "Christian & Gospel",
-	                                             "Classic",
-	                                             "Classical",
-	                                             "Close-up",
-	                                             "Cloudscape",
-	                                             "Comedy",
-	                                             "Conceptual",
-	                                             "Concert Films",
-	                                             "Concert",
-	                                             "Conservation",
-	                                             "Country",
-	                                             "Dance",
-	                                             "Documentary",
-	                                             "Drama",
-	                                             "Easy Listening",
-	                                             "Electronic",
-	                                             "Family",
-	                                             "Fashion",
-	                                             "Film Noir",
-	                                             "Film still",
-	                                             "Fine-art",
-	                                             "Fire",
-	                                             "Fireworks",
-	                                             "Fitness & Workout",
-	                                             "Food",
-	                                             "Foreign",
-	                                             "Forensic",
-	                                             "Geophotography",
-	                                             "Glamour",
-	                                             "High key",
-	                                             "High-speed",
-	                                             "Hip-Hop/Rap",
-	                                             "Holiday",
-	                                             "Horror",
-	                                             "Independent",
-	                                             "Instrumental",
-	                                             "Jazz",
-	                                             "Kids & Family",
-	                                             "Kids",
-	                                             "Kirlian",
-	                                             "Landscape",
-	                                             "Latin",
-	                                             "Lifestyle",
-	                                             "Lo-fi",
-	                                             "Lomography",
-	                                             "Long-exposure",
-	                                             "Low key",
-	                                             "Macro",
-	                                             "Medical",
-	                                             "Monochrome",
-	                                             "Music Documentaries",
-	                                             "Music Feature Films",
-	                                             "Musicals",
-	                                             "Narrative",
-	                                             "New Age",
-	                                             "Night",
-	                                             "Nonfiction",
-	                                             "Opera",
-	                                             "Panorama",
-	                                             "Panoramic",
-	                                             "Photo op",
-	                                             "Photobiography",
-	                                             "Photojournalism",
-	                                             "Photowalking",
-	                                             "Podcast",
-	                                             "Polaroid",
-	                                             "Pop",
-	                                             "Portrait",
-	                                             "R&B",
-	                                             "Reality TV",
-	                                             "Reggae",
-	                                             "Rock",
-	                                             "Romance",
-	                                             "Satellite",
-	                                             "Sci-Fi & Fantasy",
-	                                             "Short Films",
-	                                             "Singer/Songwriter",
-	                                             "Social",
-	                                             "Soft focus",
-	                                             "Soul",
-	                                             "Soundtrack",
-	                                             "Special Interest",
-	                                             "Sports",
-	                                             "Star trail",
-	                                             "Still life",
-	                                             "Stock",
-	                                             "Street",
-	                                             "Subminiature",
-	                                             "Teens",
-	                                             "Thriller",
-	                                             "Time-lapse",
-	                                             "Travel",
-	                                             "Ultraviolet",
-	                                             "Underwater",
-	                                             "Urban",
-	                                             "Vernacular",
-	                                             "Vintage",
-	                                             "Vocal",
-	                                             "War",
-	                                             "Western",
-	                                             "World"};
-
-	df_prop_strings_entry* genre_entry = (df_prop_strings_entry*)df_array_push(&summary->distinct_text);
-	if (genre_entry != NULL)
-	{
-		genre_entry->key = DF_PROP_GENRE;
-		df_array_init(&genre_entry->strings, sizeof(dd_string));
-		df_hash_init(&genre_entry->by_key);
-		const size_t gcount = sizeof(default_genres) / sizeof(default_genres[0]);
-		for (size_t i = 0; i < gcount; ++i)
-		{
-			const dd_string gs = df_intern(df_cs(default_genres[i]));
-			const uint64_t hk = df_hash_string_nocase(gs);
-			if (!df_hash_get(&genre_entry->by_key, hk, NULL))
-			{
-				const size_t idx = genre_entry->strings.count;
-				dd_string* slot = (dd_string*)df_array_push(&genre_entry->strings);
-				if (slot != NULL)
-				{
-					*slot = gs;
-					(void)df_hash_put(&genre_entry->by_key, hk, (uint64_t)idx);
-				}
-			}
-		}
-		(void)df_hash_put(&summary->distinct_text_by_id, (uint64_t)DF_PROP_GENRE,
-		                  (uint64_t)(summary->distinct_text.count - 1));
 	}
 
 	(void)df_index_state_rebuild_sorted_words(self, summary, 0);
@@ -3934,9 +3796,9 @@ void df_populate_file_info(df_index_file* file_node, const sys_entry* fd, dd_str
 	file_node->size = fd->size;
 
 	const dd_string interned_name = df_intern(name);
-	if (!dd_string_eq(file_node->name, interned_name))
+	if (!dd_string_eq(df_interned_text(file_node->name), interned_name))
 	{
-		file_node->name = interned_name;
+		file_node->name = df_interned_of(interned_name);
 		file_node->ft = df_files_file_type_from_name(interned_name);
 
 		if (cache_items_loaded && !file_node->has_metadata &&
@@ -3947,15 +3809,15 @@ void df_populate_file_info(df_index_file* file_node, const sys_entry* fd, dd_str
 			{
 				file_node->metadata = df_item_metadata_empty();
 				df_derive_name_values(&file_node->metadata, stem, names->folder, names->parent, names->library);
-				file_node->metadata.file_name = interned_name;
+				file_node->metadata.file_name = df_interned_of(interned_name);
 				file_node->has_metadata = true;
 			}
 		}
 	}
 
-	if (file_node->has_metadata && !dd_string_eq(file_node->metadata.file_name, interned_name))
+	if (file_node->has_metadata && !dd_string_eq(df_interned_text(file_node->metadata.file_name), interned_name))
 	{
-		file_node->metadata.file_name = interned_name;
+		file_node->metadata.file_name = df_interned_of(interned_name);
 	}
 
 	df_index_file_calc_search_presence(file_node);
@@ -3984,7 +3846,8 @@ static int32_t cmp_dd_string_nocase(void* ctx, const void* a, const void* b)
 static int32_t cmp_index_file_name(void* ctx, const void* a, const void* b)
 {
 	(void)ctx;
-	return txt_icmp(((const df_index_file*)a)->name, ((const df_index_file*)b)->name);
+	return txt_icmp(df_interned_text(((const df_index_file*)a)->name),
+	                df_interned_text(((const df_index_file*)b)->name));
 }
 
 typedef struct df_sidecar_pair
@@ -4223,7 +4086,7 @@ df_validate_folder_result df_index_state_validate_folder(df_index_state* self, d
 			{
 				const df_fs_entry* fe = (const df_fs_entry*)df_array_at(&fs_files, file_i);
 				const df_index_file* old_f = &existing_folder->files[old_i];
-				const int32_t d = txt_icmp(fe->name, old_f->name);
+				const int32_t d = txt_icmp(fe->name, df_interned_text(old_f->name));
 
 				if (d < 0)
 				{
@@ -4265,19 +4128,18 @@ df_validate_folder_result df_index_state_validate_folder(df_index_state* self, d
 							dd_string* sh = (dd_string*)df_array_push(&stale_hashes);
 							if (sh != NULL)
 							{
-								*sh = combine_interned(folder_path, info.name);
+								*sh = combine_interned(folder_path, df_interned_text(info.name));
 							}
 						}
 						info.crc32c = 0;
-						info.has_phash = false;
-						memset(&info.phash, 0, sizeof info.phash);
+						df_index_file_clear_phash(&info);
 					}
 
 					const bool was_offline = (old_f->flags & DF_INDEX_ITEM_IS_OFFLINE) != 0;
 					df_populate_file_info(&info, &fe->info, fe->name, cache_loaded, &names);
 					if (was_loaded_from_db)
 					{
-						(void)df_hash_put(&loaded_from_db, df_hash_string_nocase(info.name), 1);
+						(void)df_hash_put(&loaded_from_db, df_hash_string_nocase(df_interned_text(info.name)), 1);
 					}
 					const bool now_offline = (info.flags & DF_INDEX_ITEM_IS_OFFLINE) != 0;
 					if (was_offline != now_offline)
@@ -4292,12 +4154,11 @@ df_validate_folder_result df_index_state_validate_folder(df_index_state* self, d
 							dd_string* sh = (dd_string*)df_array_push(&stale_hashes);
 							if (sh != NULL)
 							{
-								*sh = combine_interned(folder_path, info.name);
+								*sh = combine_interned(folder_path, df_interned_text(info.name));
 							}
 						}
 						info.crc32c = 0;
-						info.has_phash = false;
-						memset(&info.phash, 0, sizeof info.phash);
+						df_index_file_clear_phash(&info);
 					}
 
 					df_index_file* slot = (df_index_file*)df_array_push(&updated_files);
@@ -4335,24 +4196,25 @@ df_validate_folder_result df_index_state_validate_folder(df_index_state* self, d
 			}
 			if (f->ft->sidecar_count > 0)
 			{
-				(void)df_hash_put(&owner_stems, df_hash_string_nocase(path_stem(f->name)), 1);
+				(void)df_hash_put(&owner_stems, df_hash_string_nocase(path_stem(df_interned_text(f->name))), 1);
 			}
 		}
 
 		for (size_t i = 0; i < updated_files.count; ++i)
 		{
 			df_index_file* f = (df_index_file*)df_array_at(&updated_files, i);
-			if ((f->flags & DF_INDEX_ITEM_IS_OFFLINE) == 0 && f->name.len > 0 && f->name.p[0] != '.')
+			if ((f->flags & DF_INDEX_ITEM_IS_OFFLINE) == 0 && df_interned_text(f->name).len > 0 &&
+			    df_interned_text(f->name).p[0] != '.')
 			{
-				dd_string ext = sys_path_extension(f->name);
+				dd_string ext = sys_path_extension(df_interned_text(f->name));
 				if (ext.len > 0 && ext.p[0] == '.')
 				{
 					ext = dd_string_make(ext.p + 1, ext.len - 1);
 				}
 				if (ext.len > 0 && df_hash_get(&sidecar_exts, df_hash_string_nocase(ext), NULL))
 				{
-					const dd_string without_ext = path_stem(f->name);
-					add_sidecar_pair(&sidecars, without_ext, f->name);
+					const dd_string without_ext = path_stem(df_interned_text(f->name));
+					add_sidecar_pair(&sidecars, without_ext, df_interned_text(f->name));
 
 					if (df_is_subtitle_extension(ext))
 					{
@@ -4366,7 +4228,7 @@ df_validate_folder_result df_index_state_validate_folder(df_index_state* self, d
 								break;
 							}
 							stem = dd_string_make(stem.p, stem.len - sub_ext.len);
-							add_sidecar_pair(&sidecars, stem, f->name);
+							add_sidecar_pair(&sidecars, stem, df_interned_text(f->name));
 						}
 					}
 
@@ -4379,14 +4241,17 @@ df_validate_folder_result df_index_state_validate_folder(df_index_state* self, d
 								f->metadata = df_item_metadata_empty();
 								f->has_metadata = true;
 							}
-							const dd_string path = combine_interned(folder_path, f->name);
+							const dd_string path = combine_interned(folder_path, df_interned_text(f->name));
 							(void)df_metadata_xmp_parse(&f->metadata, path, NULL);
 							f->metadata_scanned = timestamp;
 							changes_detected = true;
 						}
-						if (f->has_metadata && f->metadata.raw_file_name.len > 0)
+						if (f->has_metadata &&
+						    df_interned_text(df_item_details_of(&f->metadata)->raw_file_name).len > 0)
 						{
-							add_sidecar_pair(&sidecars, f->metadata.raw_file_name, f->name);
+							add_sidecar_pair(&sidecars,
+							                 df_interned_text(df_item_details_of(&f->metadata)->raw_file_name),
+							                 df_interned_text(f->name));
 						}
 					}
 				}
@@ -4400,14 +4265,14 @@ df_validate_folder_result df_index_state_validate_folder(df_index_state* self, d
 			{
 				continue;
 			}
-			const dd_string without_ext = path_stem(file->name);
+			const dd_string without_ext = path_stem(df_interned_text(file->name));
 
 			df_array matched_sc;
 			df_array_init(&matched_sc, sizeof(dd_string));
 			for (size_t si = 0; si < sidecars.count; ++si)
 			{
 				const df_sidecar_pair* sp = (const df_sidecar_pair*)df_array_at(&sidecars, si);
-				if (df_text_ieq(sp->stem, file->name) || df_text_ieq(sp->stem, without_ext))
+				if (df_text_ieq(sp->stem, df_interned_text(file->name)) || df_text_ieq(sp->stem, without_ext))
 				{
 					bool dup = false;
 					for (size_t mi = 0; mi < matched_sc.count; ++mi)
@@ -4451,7 +4316,7 @@ df_validate_folder_result df_index_state_validate_folder(df_index_state* self, d
 				for (size_t fi2 = 0; fi2 < updated_files.count; ++fi2)
 				{
 					df_index_file* sc_file = (df_index_file*)df_array_at(&updated_files, fi2);
-					if (df_text_ieq(sc_file->name, sc_name))
+					if (df_text_ieq(df_interned_text(sc_file->name), sc_name))
 					{
 						sc_file->flags |= DF_INDEX_ITEM_IS_SIDECAR;
 						break;
@@ -4461,19 +4326,21 @@ df_validate_folder_result df_index_state_validate_folder(df_index_state* self, d
 			df_array_free(&matched_sc);
 
 			const dd_string combined = df_text_of(dd_view_of((const uint8_t*)combined_buf, sizeof combined_buf));
-			const bool differs = file->has_metadata ? (!df_text_ieq(file->metadata.sidecars, combined) ||
-			                                           !df_text_ieq(file->metadata.xmp, xmp))
-			                                        : (combined.len > 0 || xmp.len > 0);
+			const bool differs = file->has_metadata
+			                         ? (!df_text_ieq(df_interned_text(file->metadata.sidecars), combined) ||
+			                            !df_text_ieq(df_interned_text(file->metadata.xmp), xmp))
+			                         : (combined.len > 0 || xmp.len > 0);
 			if (differs)
 			{
-				const bool was_loaded_from_db = df_hash_get(&loaded_from_db, df_hash_string_nocase(file->name), NULL);
+				const bool was_loaded_from_db = df_hash_get(&loaded_from_db,
+				                                            df_hash_string_nocase(df_interned_text(file->name)), NULL);
 				if (!file->has_metadata)
 				{
 					file->metadata = df_item_metadata_empty();
 					file->has_metadata = true;
 				}
-				file->metadata.sidecars = df_intern(combined);
-				file->metadata.xmp = xmp;
+				file->metadata.sidecars = df_interned_of(combined);
+				file->metadata.xmp = df_interned_of(xmp);
 				if (!was_loaded_from_db)
 				{
 					file->metadata_scanned = 0;
@@ -4652,9 +4519,9 @@ bool df_needs_scan_impl(const df_index_folder* f, const df_index_file* file, boo
 		{
 			return true;
 		}
-		if (file->has_metadata && file->metadata.xmp.len > 0)
+		if (file->has_metadata && df_interned_text(file->metadata.xmp).len > 0)
 		{
-			const df_index_file* xmp_file = df_index_folder_find_file(f, file->metadata.xmp);
+			const df_index_file* xmp_file = df_index_folder_find_file(f, df_interned_text(file->metadata.xmp));
 			if (xmp_file != NULL && file->metadata_scanned < xmp_file->file_modified)
 			{
 				return true;
@@ -4714,7 +4581,7 @@ void df_index_state_scan_uncached(df_index_state* self, const df_cancel* cancel,
 						dd_string* slot = (dd_string*)df_array_push(&uncached);
 						if (slot != NULL)
 						{
-							*slot = combine_interned(pair->path, file->name);
+							*slot = combine_interned(pair->path, df_interned_text(file->name));
 						}
 					}
 				}
@@ -4884,7 +4751,7 @@ dd_status df_index_state_scan_roots(df_index_state* self, const df_index_roots* 
 				break;
 			}
 			const df_index_file* file = &node.folder->files[i];
-			const dd_string fpath = combine_interned(folder_path, file->name);
+			const dd_string fpath = combine_interned(folder_path, df_interned_text(file->name));
 			df_index_state_scan_item(self, node.folder, fpath, false, false, false, scan_if_offline, 0, false, file->ft,
 			                         false, true, true, &writes, 0);
 		}
@@ -5011,21 +4878,23 @@ uint32_t df_read_cached_file_properties(dd_string path, df_item_metadata* proper
 		return result;
 	}
 
-	if (shell.has_album_artist) properties_out->album_artist = df_intern(shell.album_artist);
-	if (shell.has_artist) properties_out->artist = df_intern(shell.artist);
-	if (shell.has_title) properties_out->title = df_intern(shell.title);
-	if (shell.has_genre) properties_out->genre = df_intern(shell.genre);
-	if (shell.has_album) properties_out->album = df_intern(shell.album);
-	if (shell.has_comment) properties_out->comment = df_intern(shell.comment);
+	df_item_details details = *df_item_details_of(properties_out);
+	if (shell.has_album_artist) details.album_artist = df_interned_of(shell.album_artist);
+	if (shell.has_artist) details.artist = df_interned_of(shell.artist);
+	if (shell.has_title) properties_out->title = df_interned_of(shell.title);
+	if (shell.has_genre) details.genre = df_interned_of(shell.genre);
+	if (shell.has_album) details.album = df_interned_of(shell.album);
+	if (shell.has_comment) details.comment = df_interned_of(shell.comment);
 	if (shell.has_year) properties_out->year = (uint16_t)shell.year;
-	if (shell.has_track) properties_out->track.x = (int16_t)shell.track;
+	if (shell.has_track) details.track.x = (int16_t)shell.track;
 	if (shell.has_width) properties_out->width = (uint16_t)(shell.width > 0xffffu ? 0xffffu : shell.width);
 	if (shell.has_height) properties_out->height = (uint16_t)(shell.height > 0xffffu ? 0xffffu : shell.height);
 	if (shell.has_orientation) properties_out->orientation = (dd_orientation)shell.orientation;
+	df_item_metadata_set_details(properties_out, &details);
 	if (shell.has_date_taken && shell.date_taken <= INT64_MAX)
 		df_date_pack_add_utc(&properties_out->dates, DF_DATE_SOURCE_SHELL_DATE_TAKEN, (int64_t)shell.date_taken);
 
-	if (shell.keywords.count > 0 && properties_out->tags.len == 0)
+	if (shell.keywords.count > 0 && df_interned_text(properties_out->tags).len == 0)
 	{
 		char buf[DF_TAGS_TEXT_CAP];
 		buf[0] = '\0';
@@ -5037,7 +4906,7 @@ uint32_t df_read_cached_file_properties(dd_string path, df_item_metadata* proper
 			}
 			(void)df_text_append(dd_slice_of(buf, sizeof buf), *(const dd_string*)df_array_at(&shell.keywords, i));
 		}
-		properties_out->tags = df_intern(df_text_of(dd_view_of((const uint8_t*)buf, sizeof buf)));
+		properties_out->tags = df_interned_of(df_text_of(dd_view_of((const uint8_t*)buf, sizeof buf)));
 	}
 
 	if (shell.has_latitude && shell.has_longitude)
@@ -5141,12 +5010,12 @@ void df_index_state_scan_offline_item(df_index_state* self, const df_index_folde
 	const df_encoded_image* shell_thumbnail = NULL;
 	const uint32_t resp = df_read_cached_file_properties(file_path, &oc.metadata, &shell_thumbnail);
 
-	oc.metadata.file_name = df_intern(sys_path_file_name(file_path));
+	oc.metadata.file_name = df_interned_of(sys_path_file_name(file_path));
 	if (file->ft != NULL && df_file_type_has_trait(file->ft, DF_FILE_TRAIT_VIDEO_METADATA))
 	{
 		const dd_string folder_path = sys_path_folder(file_path);
-		df_derive_name_values(&oc.metadata, path_stem(oc.metadata.file_name), sys_path_file_name(folder_path),
-		                      sys_path_file_name(sys_path_folder(folder_path)),
+		df_derive_name_values(&oc.metadata, path_stem(df_interned_text(oc.metadata.file_name)),
+		                      sys_path_file_name(folder_path), sys_path_file_name(sys_path_folder(folder_path)),
 		                      df_index_state_library_kind_of(self, folder_path));
 	}
 
@@ -5499,7 +5368,7 @@ dd_status df_index_state_all_indexed_items(df_index_state* self, df_array* out_p
 				df_index_folder_pair_array_free(&folders);
 				return DD_NO_MEMORY;
 			}
-			*slot = combine_interned(pair->path, pair->folder->files[i].name);
+			*slot = combine_interned(pair->path, df_interned_text(pair->folder->files[i].name));
 		}
 	}
 	df_index_folder_pair_array_free(&folders);
@@ -5684,12 +5553,13 @@ bool df_index_state_is_sidecar_of(df_index_state* self, dd_string main_path, dd_
 		return false;
 	}
 	df_index_file file;
-	if (!df_index_state_find_item(self, main_path, &file) || !file.has_metadata || file.metadata.sidecars.len == 0)
+	if (!df_index_state_find_item(self, main_path, &file) || !file.has_metadata ||
+	    df_interned_text(file.metadata.sidecars).len == 0)
 	{
 		return false;
 	}
 	const dd_string target = sys_path_file_name(sidecar_path);
-	const size_t count = txt_str_split_count(file.metadata.sidecars, true, NULL);
+	const size_t count = txt_str_split_count(df_interned_text(file.metadata.sidecars), true, NULL);
 	if (count == 0)
 	{
 		return false;
@@ -5699,8 +5569,8 @@ bool df_index_state_is_sidecar_of(df_index_state* self, dd_string main_path, dd_
 	dd_string* parts = (dd_string*)dd_arena_alloc(&scratch, count * sizeof(dd_string), _Alignof(dd_string));
 	size_t actual = 0;
 	bool matched = false;
-	if (parts != NULL &&
-	    txt_str_split(file.metadata.sidecars, true, NULL, dd_slice_string_make(parts, count), &actual) == DD_OK)
+	if (parts != NULL && txt_str_split(df_interned_text(file.metadata.sidecars), true, NULL,
+	                                   dd_slice_string_make(parts, count), &actual) == DD_OK)
 	{
 		for (size_t i = 0; i < actual; ++i)
 		{
@@ -5724,7 +5594,7 @@ df_preview_key df_index_preview_key(df_index_state* index, dd_string path)
 	}
 	return (df_preview_key){.path = path,
 	                        .revision = df_index_file_revision_of(&file),
-	                        .xmp = file.has_metadata ? file.metadata.xmp : df_string_empty(),
+	                        .xmp = file.has_metadata ? df_interned_text(file.metadata.xmp) : df_string_empty(),
 	                        .ft = file.ft,
 	                        .orientation = file.has_metadata ? file.metadata.orientation : DD_ORIENTATION_TOP_LEFT,
 	                        .offline = (file.flags & DF_INDEX_ITEM_IS_OFFLINE) != 0,

@@ -269,7 +269,8 @@ void df_display_state_stop_slideshow(df_display_state* self)
 	if (self != NULL && self->common != NULL && self->common->is_slideshow)
 	{
 		self->common->is_slideshow = false;
-		self->next_photo_tick = 0;
+		self->photo_shown_seconds = 0.0;
+		self->photo_shown_at = 0.0;
 		df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_REDRAW | DF_VIEW_INVALID_COMMAND_STATE |
 		                         DF_VIEW_INVALID_SCREEN_SAVER);
 	}
@@ -292,7 +293,7 @@ int32_t df_display_state_slideshow_pos(const df_display_state* self)
 		return 0;
 	}
 	const int32_t delay = df_max_i32(1, df_setting()->slideshow_delay);
-	return (int32_t)(((int64_t)self->next_photo_tick * 1000) / ((int64_t)delay * 60));
+	return (int32_t)(self->photo_shown_seconds * 1000.0 / (double)delay);
 }
 
 void df_display_state_update_scrubber(df_display_state* self, bool controls_shown)
@@ -903,6 +904,8 @@ typedef struct df_load_item_data_msg
 	df_display_state* display; /* retained */
 	dd_string path;            /* interned */
 	bool text_allowed;
+	bool commodore;
+	bool c64_unlisted;
 	df_array data; /* uint8_t */
 	df_document_text text;
 	uint64_t size;
@@ -928,6 +931,7 @@ static void load_item_data_ui(void* block)
 	d->selected_item_data = msg->data;
 	d->preview_size = msg->size;
 	d->preview_status = msg->status;
+	d->c64_unlisted = msg->c64_unlisted;
 	df_array_init(&msg->data, sizeof(uint8_t)); /* moved out: the release skips it */
 	if (d->has_document)
 	{
@@ -955,7 +959,8 @@ static void load_item_data_worker(void* block)
 		msg->status = sys_file_size(&f, &msg->size, NULL);
 		if (msg->status == DD_OK && msg->size != 0)
 		{
-			const size_t to_read = msg->size > one_meg ? one_meg : (size_t)msg->size;
+			const uint64_t most = msg->commodore ? C64_SESSION_FILE_LIMIT - 1 : one_meg;
+			const size_t to_read = (size_t)(msg->size > most ? one_meg : msg->size);
 			msg->status = df_array_reserve(&msg->data, to_read);
 			if (msg->status == DD_OK)
 			{
@@ -970,6 +975,25 @@ static void load_item_data_worker(void* block)
 			}
 		}
 		sys_file_close(&f);
+	}
+
+	if (msg->commodore)
+	{
+		df_array unpacked;
+		df_array_init(&unpacked, sizeof(uint8_t));
+		df_c64_media media = DF_C64_MEDIA_NONE;
+		const dd_view_u8 file = df_array_bytes(&msg->data);
+		msg->c64_unlisted = msg->status != DD_OK || msg->size != file.len ||
+		                    df_c64_open_parts(sys_path_extension(msg->path), &file, 1, &unpacked, &media) != DD_OK;
+		if (unpacked.count != 0)
+		{
+			df_array_free(&msg->data);
+			msg->data = unpacked;
+		}
+		if (msg->c64_unlisted && msg->data.count > one_meg)
+		{
+			msg->data.count = one_meg; /* its bytes are shown as any other document's */
+		}
 	}
 
 	const dd_view_u8 bytes = df_array_bytes(&msg->data);
@@ -1008,11 +1032,123 @@ void df_display_state_load_selected_item_data(df_display_state* self, const df_v
 	(void)df_display_state_retain(self);
 	msg->display = self;
 	msg->path = df_intern(path);
-	msg->text_allowed = !df_file_type_has_trait(item->ft, DF_FILE_TRAIT_COMMODORE);
+	msg->commodore = df_file_type_has_trait(item->ft, DF_FILE_TRAIT_COMMODORE);
+	msg->text_allowed = !msg->commodore;
 	df_loading_media_hold();
 
 	/* Refused, the read is released with the hold. */
 	(void)df_async_post_owned(DF_QUEUE_LOAD, load_item_data_worker, msg, load_item_data_release);
+}
+
+/* ---- The Commodore 64 file in an archive --------------------------------------------------------------------- */
+
+void df_display_state_set_archive_c64(df_display_state* self, df_array* data, df_c64_media media, uint64_t member,
+                                      dd_string name)
+{
+	LD_CHECK(df_is_ui_thread());
+	df_array_free(&self->selected_item_data);
+	self->selected_item_data = *data;
+	df_array_init(data, sizeof(uint8_t));
+	self->c64_media = media;
+	self->c64_member = member;
+	self->c64_failed_member = 0;
+	++self->c64_request;
+	(void)df_text_copy(dd_slice_of(self->c64_name, sizeof self->c64_name), sys_path_file_name(name));
+	self->disk_first_row = 0;
+	self->disk_selection = 0;
+	df_frame_invalidate_view(DF_VIEW_INVALID_MEDIA_ELEMENTS | DF_VIEW_INVALID_VIEW_LAYOUT |
+	                         DF_VIEW_INVALID_COMMAND_STATE);
+}
+
+typedef struct df_open_member_msg
+{
+	df_display_state* display; /* retained */
+	dd_string path;            /* interned */
+	dd_string name;            /* interned */
+	df_c64_members members;
+	uint64_t key;
+	uint32_t request;
+	df_array data; /* uint8_t */
+	df_c64_media media;
+	dd_status status;
+} df_open_member_msg;
+
+static void open_member_release(void* block)
+{
+	df_open_member_msg* msg = (df_open_member_msg*)block;
+	df_array_free(&msg->data);
+	df_loading_media_release();
+	df_display_state_release(msg->display);
+	df_alloc()->free(df_alloc()->ctx, msg, sizeof *msg);
+}
+
+static void open_member_ui(void* block)
+{
+	df_open_member_msg* msg = (df_open_member_msg*)block;
+	df_display_state* d = msg->display;
+	if (d->c64_request == msg->request)
+	{
+		if (msg->status == DD_OK)
+		{
+			df_display_state_set_archive_c64(d, &msg->data, msg->media, msg->key, msg->name);
+		}
+		else
+		{
+			df_log(df_cs("C64 file in an archive"), dd_status_name(msg->status));
+			d->c64_failed_member = msg->key;
+			(void)df_text_copy(dd_slice_of(d->c64_name, sizeof d->c64_name), sys_path_file_name(msg->name));
+			df_frame_invalidate_view(DF_VIEW_INVALID_MEDIA_ELEMENTS | DF_VIEW_INVALID_VIEW_LAYOUT);
+		}
+	}
+	open_member_release(msg);
+}
+
+static void open_member_worker(void* block)
+{
+	df_open_member_msg* msg = (df_open_member_msg*)block;
+	msg->members.name = msg->name;
+	msg->status = df_c64_read_archive(msg->path, &msg->members, &msg->data, &msg->media);
+	(void)df_ui_post_owned(open_member_ui, msg, open_member_release);
+}
+
+bool df_display_state_open_archive_member(df_display_state* self, const df_view_state* state, uint64_t key)
+{
+	LD_CHECK(df_is_ui_thread());
+	if (self == NULL || state == NULL || self->c64_media != DF_C64_MEDIA_NONE)
+	{
+		return false;
+	}
+	const df_item* item = df_listing_find(&state->listing, self->item1_key);
+	const df_c64_members members = df_c64_archive_member(&self->archive_items, key);
+	if (item == NULL || members.count == 0)
+	{
+		return false;
+	}
+	df_open_member_msg* msg = (df_open_member_msg*)df_alloc()->alloc(df_alloc()->ctx, sizeof *msg);
+	if (msg == NULL)
+	{
+		return false;
+	}
+	memset(msg, 0, sizeof *msg);
+	df_array_init(&msg->data, sizeof(uint8_t));
+	char path[DF_PATH_CAP];
+	msg->path = df_intern(df_item_path(item, dd_slice_of(path, sizeof path)));
+	msg->name = df_intern(members.name);
+	msg->members = members;
+	msg->key = key;
+	msg->request = ++self->c64_request;
+	(void)df_display_state_retain(self);
+	msg->display = self;
+	df_loading_media_hold();
+	(void)df_async_post_owned(DF_QUEUE_LOAD, open_member_worker, msg, open_member_release);
+	return true;
+}
+
+void df_display_state_close_archive_member(df_display_state* self)
+{
+	df_array none;
+	df_array_init(&none, sizeof(uint8_t));
+	df_display_state_set_archive_c64(self, &none, DF_C64_MEDIA_NONE, 0, df_string_empty());
 }
 
 typedef struct df_load_xmp_msg
@@ -1106,7 +1242,7 @@ void df_display_state_load_xmp_sidecar(df_display_state* self, const df_view_sta
 		return;
 	}
 	const df_item_metadata* md = df_item_metadata_of(item);
-	const dd_string xmp_name = md != NULL ? md->xmp : df_cs("");
+	const dd_string xmp_name = md != NULL ? df_interned_text(md->xmp) : df_cs("");
 	if (xmp_name.len == 0)
 	{
 		return;
@@ -1232,7 +1368,7 @@ void df_display_state_scan_media_info(df_display_state* self, const df_view_stat
 	(void)df_display_state_retain(self);
 	msg->display = self;
 	msg->path = df_intern(path);
-	msg->xmp = md != NULL ? md->xmp : df_cs("");
+	msg->xmp = md != NULL ? df_interned_text(md->xmp) : df_cs("");
 	msg->ft = item->ft;
 	msg->generation = generation;
 	df_loading_media_hold();

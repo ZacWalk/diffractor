@@ -42,6 +42,12 @@ static void face_person_init(df_face_person* p)
 	df_array_init(&p->samples, sizeof(uint32_t));
 	df_array_init(&p->positive, sizeof(df_face_exemplar));
 	df_array_init(&p->negative, sizeof(df_face_exemplar));
+	const dd_allocator* alloc = df_alloc_for(DF_MEMORY_FACES);
+	p->confirmed.alloc = alloc;
+	p->suggested.alloc = alloc;
+	p->samples.alloc = alloc;
+	p->positive.alloc = alloc;
+	p->negative.alloc = alloc;
 }
 
 static void face_person_free(df_face_person* p)
@@ -70,7 +76,6 @@ static void overview_release_fn(df_shared* s)
 	df_array_free(&o->unknown_runs);
 	df_array_free(&o->probably_not_faces);
 	df_array_free(&o->members);
-	df_hash_free(&o->members_by_face);
 	for (size_t i = 0; i < o->ruled_out.count; i++)
 	{
 		df_face_ruled_out* ro = (df_face_ruled_out*)df_array_at(&o->ruled_out, i);
@@ -78,13 +83,8 @@ static void overview_release_fn(df_shared* s)
 	}
 	df_array_free(&o->ruled_out);
 	df_hash_free(&o->ruled_out_by_face);
-	for (size_t i = 0; i < o->picture_people.count; i++)
-	{
-		df_picture_people_entry* pe = (df_picture_people_entry*)df_array_at(&o->picture_people, i);
-		df_array_free(&pe->people);
-	}
 	df_array_free(&o->picture_people);
-	df_hash_free(&o->picture_people_by_path);
+	df_array_free(&o->people_in_pictures);
 	for (size_t i = 0; i < o->contradicted.count; i++)
 	{
 		df_contradicted_entry* ce = (df_contradicted_entry*)df_array_at(&o->contradicted, i);
@@ -142,12 +142,22 @@ const df_face_membership* df_overview_find_membership(const df_overview* o, uint
 	{
 		return NULL;
 	}
-	uint64_t idx = 0;
-	if (!df_hash_get(&o->members_by_face, (uint64_t)face + 1u, &idx))
+	const df_face_membership* members = (const df_face_membership*)o->members.p;
+	size_t lo = 0;
+	size_t hi = o->members.count;
+	while (lo < hi)
 	{
-		return NULL;
+		const size_t mid = lo + (hi - lo) / 2u;
+		if (members[mid].face <= face)
+		{
+			lo = mid + 1u;
+		}
+		else
+		{
+			hi = mid;
+		}
 	}
-	return (const df_face_membership*)df_array_at(&o->members, (size_t)idx);
+	return lo > 0 && members[lo - 1u].face == face ? &members[lo - 1u] : NULL;
 }
 
 const df_array* df_overview_find_ruled_out(const df_overview* o, uint32_t face)
@@ -165,19 +175,100 @@ const df_array* df_overview_find_ruled_out(const df_overview* o, uint32_t face)
 	return &ro->person_ids;
 }
 
-const df_array* df_overview_find_picture_people(const df_overview* o, dd_string path)
+df_picture_people df_overview_picture_people_at(const df_overview* o, size_t entry)
 {
-	if (o == NULL)
+	const df_picture_people_entry* entries = (const df_picture_people_entry*)o->picture_people.p;
+	const size_t first = entries[entry].first;
+	const size_t end = entry + 1u < o->picture_people.count ? entries[entry + 1u].first : o->people_in_pictures.count;
+	const df_picture_people result = {(const df_picture_person*)o->people_in_pictures.p + first, end - first};
+	return result;
+}
+
+df_picture_people df_overview_find_picture_people(const df_overview* o, dd_string path)
+{
+	const df_picture_people none = {0};
+	if (o == NULL || o->picture_people.count == 0)
 	{
-		return NULL;
+		return none;
 	}
-	uint64_t idx = 0;
-	if (!df_hash_get(&o->picture_people_by_path, df_item_key(path), &idx))
+	const uint64_t key = df_item_key(path);
+	const df_picture_people_entry* entries = (const df_picture_people_entry*)o->picture_people.p;
+	size_t lo = 0;
+	size_t hi = o->picture_people.count;
+	while (lo < hi)
 	{
-		return NULL;
+		const size_t mid = lo + (hi - lo) / 2u;
+		if (entries[mid].key < key)
+		{
+			lo = mid + 1u;
+		}
+		else
+		{
+			hi = mid;
+		}
 	}
-	const df_picture_people_entry* pe = (const df_picture_people_entry*)df_array_at(&o->picture_people, (size_t)idx);
-	return &pe->people;
+	return lo < o->picture_people.count && entries[lo].key == key ? df_overview_picture_people_at(o, lo) : none;
+}
+
+static int32_t cmp_picture_person_fact(void* ctx, const void* a, const void* b)
+{
+	(void)ctx;
+	const df_picture_person_fact* fa = (const df_picture_person_fact*)a;
+	const df_picture_person_fact* fb = (const df_picture_person_fact*)b;
+	if (fa->key != fb->key)
+	{
+		return fa->key < fb->key ? -1 : 1;
+	}
+	if (fa->person != fb->person)
+	{
+		return fa->person < fb->person ? -1 : 1;
+	}
+	return (int32_t)fb->confirmed - (int32_t)fa->confirmed;
+}
+
+dd_status df_overview_set_picture_people(df_overview* o, df_array* facts)
+{
+	df_array_clear(&o->picture_people);
+	df_array_clear(&o->people_in_pictures);
+	dd_status st = df_array_sort(facts, cmp_picture_person_fact, NULL);
+	if (st != DD_OK || facts->count == 0)
+	{
+		return st;
+	}
+
+	const df_picture_person_fact* f = (const df_picture_person_fact*)facts->p;
+	size_t pictures = 1;
+	size_t people = 1;
+	for (size_t i = 1; i < facts->count; i++)
+	{
+		pictures += f[i].key != f[i - 1].key ? 1u : 0u;
+		people += f[i].key != f[i - 1].key || f[i].person != f[i - 1].person ? 1u : 0u;
+	}
+	st = df_array_reserve(&o->picture_people, pictures);
+	if (st == DD_OK)
+	{
+		st = df_array_reserve(&o->people_in_pictures, people);
+	}
+	if (st != DD_OK)
+	{
+		return st;
+	}
+
+	for (size_t i = 0; i < facts->count; i++)
+	{
+		const bool new_picture = i == 0 || f[i].key != f[i - 1].key;
+		if (new_picture)
+		{
+			const df_picture_people_entry entry = {f[i].key, f[i].path, (uint32_t)o->people_in_pictures.count};
+			*(df_picture_people_entry*)df_array_push(&o->picture_people) = entry;
+		}
+		if (new_picture || f[i].person != f[i - 1].person)
+		{
+			const df_picture_person person = {f[i].person, f[i].confirmed};
+			*(df_picture_person*)df_array_push(&o->people_in_pictures) = person;
+		}
+	}
+	return DD_OK;
 }
 
 bool df_overview_file_name_contradicted(const df_overview* o, dd_string path, dd_string name)
@@ -568,8 +659,8 @@ static int32_t compare_earlier_face(const df_earlier_ctx* ctx, uint32_t fa, uint
 		{
 			return da < db ? -1 : 1;
 		}
-		const dd_string pa = df_face_store_run(ctx->store, ra)->path;
-		const dd_string pb = df_face_store_run(ctx->store, rb)->path;
+		const dd_string pa = df_interned_text(df_face_store_run(ctx->store, ra)->path);
+		const dd_string pb = df_interned_text(df_face_store_run(ctx->store, rb)->path);
 		const int32_t fc = txt_icmp(sys_path_folder(pa), sys_path_folder(pb));
 		if (fc != 0)
 		{
@@ -1191,6 +1282,41 @@ static bool mark_overrides_file_name(const df_overview* o, const df_hash* by_nam
 	return false;
 }
 
+static int32_t cmp_membership_face(void* ctx, const void* a, const void* b)
+{
+	(void)ctx;
+	const df_face_membership* ma = (const df_face_membership*)a;
+	const df_face_membership* mb = (const df_face_membership*)b;
+	if (ma->face != mb->face)
+	{
+		return ma->face < mb->face ? -1 : 1;
+	}
+	if (ma->person != mb->person)
+	{
+		return ma->person < mb->person ? -1 : 1;
+	}
+	return (int32_t)mb->confirmed - (int32_t)ma->confirmed;
+}
+
+/* Gives back the room a published array grew into. Keeps the array as it is when memory is refused. */
+static void fit_array(df_array* a)
+{
+	if (a->count == 0 || a->count == a->capacity)
+	{
+		return;
+	}
+	df_array fitted;
+	df_array_init(&fitted, a->stride);
+	fitted.alloc = a->alloc;
+	if (df_array_reserve(&fitted, a->count) != DD_OK || df_array_append(&fitted, df_array_bytes(a)) != DD_OK)
+	{
+		df_array_free(&fitted);
+		return;
+	}
+	df_array_free(a);
+	*a = fitted;
+}
+
 typedef struct df_spelling_count
 {
 	dd_string name;
@@ -1213,11 +1339,10 @@ df_overview* df_overview_create_for_test(void)
 	df_array_init(&o->unknown_runs, sizeof(uint32_t));
 	df_array_init(&o->probably_not_faces, sizeof(uint32_t));
 	df_array_init(&o->members, sizeof(df_face_membership));
-	df_hash_init(&o->members_by_face);
 	df_array_init(&o->ruled_out, sizeof(df_face_ruled_out));
 	df_hash_init(&o->ruled_out_by_face);
 	df_array_init(&o->picture_people, sizeof(df_picture_people_entry));
-	df_hash_init(&o->picture_people_by_path);
+	df_array_init(&o->people_in_pictures, sizeof(df_picture_person));
 	df_array_init(&o->contradicted, sizeof(df_contradicted_entry));
 	df_hash_init(&o->contradicted_by_path);
 	df_array_init(&o->count_adjustments, sizeof(df_count_adjustment));
@@ -1258,15 +1383,24 @@ const df_overview* df_faces_make_overview(const struct df_face_store* store, df_
 	df_array_init(&o->unknown_runs, sizeof(uint32_t));
 	df_array_init(&o->probably_not_faces, sizeof(uint32_t));
 	df_array_init(&o->members, sizeof(df_face_membership));
-	df_hash_init(&o->members_by_face);
 	df_array_init(&o->ruled_out, sizeof(df_face_ruled_out));
 	df_hash_init(&o->ruled_out_by_face);
 	df_array_init(&o->picture_people, sizeof(df_picture_people_entry));
-	df_hash_init(&o->picture_people_by_path);
+	df_array_init(&o->people_in_pictures, sizeof(df_picture_person));
 	df_array_init(&o->contradicted, sizeof(df_contradicted_entry));
 	df_hash_init(&o->contradicted_by_path);
 	df_array_init(&o->count_adjustments, sizeof(df_count_adjustment));
 	df_hash_init(&o->count_adjustments_by_name);
+	const dd_allocator* alloc = o->shared.alloc;
+	o->people.alloc = alloc;
+	o->unknown.alloc = alloc;
+	o->unknown_by_similarity.alloc = alloc;
+	o->unknown_runs.alloc = alloc;
+	o->members.alloc = alloc;
+	o->ruled_out.alloc = alloc;
+	o->ruled_out_by_face.alloc = alloc;
+	o->picture_people.alloc = alloc;
+	o->people_in_pictures.alloc = alloc;
 
 	df_array marks;
 	df_array_init(&marks, sizeof(df_picture_marks));
@@ -1378,7 +1512,7 @@ const df_overview* df_faces_make_overview(const struct df_face_store* store, df_
 		}
 		df_picture_evidence info;
 		df_picture_evidence_init(&info);
-		regions(regions_ctx, run->path, &info);
+		regions(regions_ctx, df_interned_text(run->path), &info);
 		years_p[r] = info.year;
 		taken_p[r] = info.taken;
 		fnames_p[r] = info.names;
@@ -1420,10 +1554,10 @@ const df_overview* df_faces_make_overview(const struct df_face_store* store, df_
 
 		uint64_t pic_idx64 = 0;
 		const df_picture_marks* picture = NULL;
-		if (df_hash_get(&marks_by_path, df_item_key(run->path), &pic_idx64))
+		if (df_hash_get(&marks_by_path, df_item_key(df_interned_text(run->path)), &pic_idx64))
 		{
 			picture = (const df_picture_marks*)df_array_at(&marks, (size_t)pic_idx64);
-			(void)df_hash_put(&visited_marked_paths, df_item_key(run->path), 1u);
+			(void)df_hash_put(&visited_marked_paths, df_item_key(df_interned_text(run->path)), 1u);
 		}
 
 		const int32_t* matched_p = (const int32_t*)matched.p;
@@ -1563,6 +1697,7 @@ const df_overview* df_faces_make_overview(const struct df_face_store* store, df_
 					df_face_ruled_out* ro = (df_face_ruled_out*)df_array_push(&o->ruled_out);
 					ro->face = f;
 					df_array_init(&ro->person_ids, sizeof(uint32_t));
+					ro->person_ids.alloc = o->shared.alloc;
 					(void)df_array_copy(&ro->person_ids, &mark->rejected);
 					(void)df_hash_put(&o->ruled_out_by_face, (uint64_t)f + 1u, (uint64_t)ro_idx);
 				}
@@ -1738,7 +1873,7 @@ const df_overview* df_faces_make_overview(const struct df_face_store* store, df_
 			const dd_string n = *(const dd_string*)df_array_at(&overridden, oi);
 			if (!contains_name(&retained, n))
 			{
-				add_contradicted_name(o, run->path, n);
+				add_contradicted_name(o, df_interned_text(run->path), n);
 			}
 		}
 		(void)df_array_sort(&retained, cmp_dd_string_exact, NULL);
@@ -2249,7 +2384,7 @@ const df_overview* df_faces_make_overview(const struct df_face_store* store, df_
 					size_t got = 0;
 					(void)txt_str_split(fnames_p[r], true, NULL, (dd_slice_string){(dd_string*)parts.p, part_count},
 					                    &got);
-					const dd_string rpath = df_face_store_run(store, r)->path;
+					const dd_string rpath = df_interned_text(df_face_store_run(store, r)->path);
 					for (size_t k = 0; k < got; k++)
 					{
 						const dd_string raw = txt_str_trim(((const dd_string*)parts.p)[k]);
@@ -2289,7 +2424,21 @@ const df_overview* df_faces_make_overview(const struct df_face_store* store, df_
 
 	(void)df_array_sort(&o->people, cmp_face_person_order, NULL);
 
-	for (uint32_t p = 0; p < (uint32_t)o->people.count; p++)
+	size_t member_count = 0;
+	for (size_t p = 0; p < o->people.count; p++)
+	{
+		df_face_person* fp = (df_face_person*)df_array_at(&o->people, p);
+		fit_array(&fp->confirmed);
+		fit_array(&fp->suggested);
+		member_count += fp->confirmed.count + fp->suggested.count;
+	}
+
+	df_array picture_facts;
+	df_array_init(&picture_facts, sizeof(df_picture_person_fact));
+	picture_facts.alloc = o->shared.alloc;
+	bool gathered = df_array_reserve(&o->members, member_count) == DD_OK &&
+	                df_array_reserve(&picture_facts, member_count) == DD_OK;
+	for (uint32_t p = 0; gathered && p < (uint32_t)o->people.count; p++)
 	{
 		const df_face_person* fp = (const df_face_person*)df_array_at(&o->people, p);
 		for (int pass = 0; pass < 2; pass++)
@@ -2299,38 +2448,24 @@ const df_overview* df_faces_make_overview(const struct df_face_store* store, df_
 			for (uint32_t i = 0; i < (uint32_t)section->count; i++)
 			{
 				const uint32_t f = ((const df_person_member*)df_array_at(section, i))->face;
-				const size_t midx = o->members.count;
-				df_face_membership* fm = (df_face_membership*)df_array_push(&o->members);
-				fm->face = f;
-				fm->person = p;
-				fm->offset = i;
-				fm->confirmed = confirmed;
-				(void)df_hash_put(&o->members_by_face, (uint64_t)f + 1u, (uint64_t)midx);
+				const df_face_membership member = {f, p, i, confirmed};
+				*(df_face_membership*)df_array_push(&o->members) = member;
 
-				const dd_string rpath = df_face_store_run_of_face(store, f)->path;
-				const uint64_t pk = df_item_key(rpath);
-				uint64_t pidx64 = 0;
-				df_picture_people_entry* pe = NULL;
-				if (df_hash_get(&o->picture_people_by_path, pk, &pidx64))
-				{
-					pe = (df_picture_people_entry*)df_array_at(&o->picture_people, (size_t)pidx64);
-				}
-				else
-				{
-					const size_t pidx = o->picture_people.count;
-					pe = (df_picture_people_entry*)df_array_push(&o->picture_people);
-					pe->path = rpath;
-					df_array_init(&pe->people, sizeof(df_picture_person));
-					(void)df_hash_put(&o->picture_people_by_path, pk, (uint64_t)pidx);
-				}
-				if (pe->people.count == 0 || ((const df_picture_person*)df_array_last(&pe->people))->person != p)
-				{
-					df_picture_person* pp = (df_picture_person*)df_array_push(&pe->people);
-					pp->person = p;
-					pp->confirmed = confirmed;
-				}
+				const df_interned path = df_face_store_run_of_face(store, f)->path;
+				const df_picture_person_fact fact = {df_item_key(df_interned_text(path)), path, p, confirmed};
+				*(df_picture_person_fact*)df_array_push(&picture_facts) = fact;
 			}
 		}
+	}
+	gathered = gathered && df_array_sort(&o->members, cmp_membership_face, NULL) == DD_OK &&
+	           df_overview_set_picture_people(o, &picture_facts) == DD_OK;
+	df_array_free(&picture_facts);
+	if (!gathered)
+	{
+		df_array_free(&like_not_a_face);
+		df_array_free(&taken_on);
+		df_overview_release(o);
+		return NULL;
 	}
 
 	const uint8_t* lnaf_p = (const uint8_t*)like_not_a_face.p;
@@ -2354,6 +2489,8 @@ const df_overview* df_faces_make_overview(const struct df_face_store* store, df_
 	order_unknown(store, &o->unknown, &o->probably_not_faces, &taken_on, t->confident, cancel, cancel_ctx, parallel,
 	              parallel_ctx, &o->unknown_by_similarity, &o->unknown_runs, &o->unclear_from);
 	df_array_free(&taken_on);
+	fit_array(&o->unknown);
+	fit_array(&o->unknown_by_similarity);
 
 	if (cancel != NULL && cancel(cancel_ctx))
 	{

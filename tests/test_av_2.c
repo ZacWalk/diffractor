@@ -263,8 +263,8 @@ static void should_walk_video_frames_forward(dd_test* t)
 			df_expect_bool_eq(t, true, stime >= previous, "a forward walk never goes backwards", __FILE__, __LINE__);
 			if (step > 0)
 			{
-				(void)snprintf(msg, sizeof msg, "a forward walk advances timestamps (previous %.2f, got %.2f)", previous,
-				               stime);
+				(void)snprintf(msg, sizeof msg, "a forward walk advances timestamps (previous %.2f, got %.2f)",
+				               previous, stime);
 				df_expect_bool_eq(t, true, stime > previous + 0.01, msg, __FILE__, __LINE__);
 			}
 			previous = stime;
@@ -467,8 +467,8 @@ static void should_extract_threaded_video_frames_sequentially_to_eof(dd_test* t)
 static void should_answer_with_the_last_frame_past_the_end_of_the_picture(dd_test* t)
 {
 	uint8_t path_buf[DF_PATH_CAP];
-	const dd_string path =
-		av2_test_subfile(df_cs("excluded1"), df_cs("h264-10bit.mp4"), dd_slice_of(path_buf, sizeof path_buf));
+	const dd_string path = av2_test_subfile(df_cs("excluded1"), df_cs("h264-10bit.mp4"),
+	                                        dd_slice_of(path_buf, sizeof path_buf));
 	const ld_size max_dim = {256, 256};
 
 	for (int pass = 0; pass < 2; ++pass)
@@ -573,8 +573,8 @@ static void should_measure_audio_peaks(dd_test* t)
 			}
 		}
 		df_expect_bool_eq(t, true, loudest > 0, "the stream registers a level somewhere", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true, loudest > quietest,
-		                  "the level varies across the stream rather than reading flat", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, loudest > quietest, "the level varies across the stream rather than reading flat",
+		                  __FILE__, __LINE__);
 	}
 
 	df_array_free(&peaks);
@@ -1371,13 +1371,8 @@ static void av2_float_fixture_release(void* ctx)
 static void should_preserve_floating_point_tracker_headroom(dd_test* t)
 {
 	static const df_pcm_render_ops ops = {
-		av2_float_fixture_load,
-		av2_float_fixture_format,
-		av2_float_fixture_sample_count,
-		av2_float_fixture_read,
-		av2_float_fixture_path,
-		av2_float_fixture_describe,
-		av2_float_fixture_release,
+		av2_float_fixture_load, av2_float_fixture_format,   av2_float_fixture_sample_count, av2_float_fixture_read,
+		av2_float_fixture_path, av2_float_fixture_describe, av2_float_fixture_release,
 	};
 	df_rendered_audio_stream* stream = df_rendered_audio_stream_create(&ops, NULL, DF_PCM_SAMPLE_F32);
 	if (!DD_EXPECT(t, stream != NULL))
@@ -1449,8 +1444,8 @@ static void should_play_tracker_modules_directly(dd_test* t)
 		return;
 	}
 
-	df_expect_bool_eq(t, true, df_rendered_audio_stream_size(stream) > 44, "the native renderer supplies PCM",
-	                  __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, df_rendered_audio_stream_size(stream) > 44, "the native renderer supplies PCM", __FILE__,
+	                  __LINE__);
 	const df_tracker_tune_details* details = df_tracker_tune_render_details(render);
 	df_expect_bool_eq(t, true, details != NULL, "module details are published whole", __FILE__, __LINE__);
 	if (details != NULL)
@@ -1572,18 +1567,17 @@ static void should_play_tracker_modules_directly(dd_test* t)
 		df_av_format_decoder_extract_metadata(decoder, &scanned, true);
 		df_item_metadata properties;
 		df_file_scan_result_to_props(&scanned, &properties);
-		df_expect_text_ieq(t, df_cs("Diffractor tracker"), properties.title,
+		df_expect_text_ieq(t, df_cs("Diffractor tracker"), df_interned_text(properties.title),
 		                   "indexing sees the native module title", __FILE__, __LINE__);
 		if (details != NULL)
 		{
-			df_expect_text_ieq(t, details->tracker, properties.encoder, "the original tracker encoder tag is preserved",
-			                   __FILE__, __LINE__);
+			df_expect_text_ieq(t, details->tracker, df_interned_text(df_item_details_of(&properties)->encoder),
+			                   "the original tracker encoder tag is preserved", __FILE__, __LINE__);
 		}
-		df_expect_bool_eq(
-			t, true, properties.comment.len == 0,
-			"a module with no song message has no comment: its sample names are listed under the monitor", __FILE__,
-			__LINE__);
-		df_expect_u32_eq(t, 48000u, (uint32_t)properties.audio_sample_rate,
+		df_expect_bool_eq(t, true, df_interned_text(df_item_details_of(&properties)->comment).len == 0,
+		                  "a module with no song message has no comment: its sample names are listed under the monitor",
+		                  __FILE__, __LINE__);
+		df_expect_u32_eq(t, 48000u, (uint32_t)df_item_details_of(&properties)->audio_sample_rate,
 		                 "native playback preserves the established tracker sample rate", __FILE__, __LINE__);
 		df_file_scan_result_free(&scanned);
 		df_av_format_decoder_destroy(decoder);
@@ -1709,9 +1703,11 @@ static void should_say_where_a_tracker_is_within_its_row(dd_test* t)
 			df_tracker_frame_state first;
 			df_tracker_frame_state_init(&first);
 			(void)df_tracker_tune_render_frame_at(render, 0.1, &first);
-			df_expect_bool_eq(
-				t, true, first.previous_pattern == NULL && first.next_pattern != NULL && first.next_pattern->index == 0,
-				"the first order has nothing before it, and its pattern again after it", __FILE__, __LINE__);
+			df_expect_bool_eq(t, true,
+			                  first.previous_pattern == NULL && first.next_pattern != NULL &&
+			                      first.next_pattern->index == 0,
+			                  "the first order has nothing before it, and its pattern again after it", __FILE__,
+			                  __LINE__);
 			df_tracker_frame_state_free(&first);
 		}
 	}
@@ -1911,8 +1907,8 @@ static void play_tracker_in_items(dd_test* t, dd_string path, const df_tracker_t
 	{
 		folder->path = sys_path_folder(path);
 		df_index_file* file = df_index_folder_files_to_fill(folder);
-		file->name = sys_path_file_name(path);
-		file->ft = df_files_file_type_from_name(file->name);
+		file->name = df_interned_of(sys_path_file_name(path));
+		file->ft = df_files_file_type_from_name(df_interned_text(file->name));
 
 		df_item item;
 		df_item_init_file(&item, folder, file);
@@ -2198,10 +2194,10 @@ static void should_play_a_sid_tune_through_its_wav_stream(dd_test* t)
 	                  "nothing past the end", __FILE__, __LINE__);
 
 	int16_t scope[512];
-	df_expect_size_eq(
-		t, 512,
-		c64_sid_render_samples_before(df_av_sid_render_handle(render), 1.0, dd_slice_i16_make(scope, 512)),
-		"the samples behind a playback position", __FILE__, __LINE__);
+	df_expect_size_eq(t, 512,
+	                  c64_sid_render_samples_before(df_av_sid_render_handle(render), 1.0,
+	                                                dd_slice_i16_make(scope, 512)),
+	                  "the samples behind a playback position", __FILE__, __LINE__);
 	size_t matching = 0;
 	for (size_t i = 0; i < 512; ++i)
 	{
@@ -2386,10 +2382,9 @@ static void should_find_where_a_sid_tune_ends(dd_test* t)
 	(void)df_make_test_sid_tune_playing(dd_view_u8_make(repeating_play, sizeof repeating_play), &repeating);
 	(void)df_make_test_sid_tune_playing(dd_view_u8_make(ending_play, sizeof ending_play), &ending);
 
-	const c64_sid_length repeats =
-		checked_sid_scan(t, df_array_bytes(&repeating), (double)C64_SID_SCAN_SECONDS);
-	df_expect_bool_eq(t, true, repeats.how == C64_SID_END_REPEAT, "a tune that goes round is found to repeat",
-	                  __FILE__, __LINE__);
+	const c64_sid_length repeats = checked_sid_scan(t, df_array_bytes(&repeating), (double)C64_SID_SCAN_SECONDS);
+	df_expect_bool_eq(t, true, repeats.how == C64_SID_END_REPEAT, "a tune that goes round is found to repeat", __FILE__,
+	                  __LINE__);
 	df_expect_bool_eq(t, true, repeats.seconds > 1.9 && repeats.seconds < 2.2, "from where it first starts again",
 	                  __FILE__, __LINE__);
 
@@ -2413,13 +2408,12 @@ static void should_find_where_a_sid_tune_ends(dd_test* t)
 	                         &looped, &looped_wav);
 	if (looped != NULL)
 	{
-		const size_t looped_end =
-			(size_t)(c64_sid_render_end_seconds(df_av_sid_render_handle(looped)) * (double)C64_SID_SAMPLE_RATE);
-		df_expect_bool_eq(
-			t, true,
-			av2_peak_of(&looped_wav, looped_end - 100, looped_end) * 20 <
-				av2_peak_of(&looped_wav, C64_SID_SAMPLE_RATE / 4, C64_SID_SAMPLE_RATE),
-			"a tune that repeats fades out as it starts again", __FILE__, __LINE__);
+		const size_t looped_end = (size_t)(c64_sid_render_end_seconds(df_av_sid_render_handle(looped)) *
+		                                   (double)C64_SID_SAMPLE_RATE);
+		df_expect_bool_eq(t, true,
+		                  av2_peak_of(&looped_wav, looped_end - 100, looped_end) * 20 <
+		                      av2_peak_of(&looped_wav, C64_SID_SAMPLE_RATE / 4, C64_SID_SAMPLE_RATE),
+		                  "a tune that repeats fades out as it starts again", __FILE__, __LINE__);
 		df_av_sid_render_release(looped);
 	}
 	df_array_free(&looped_wav);
@@ -2433,12 +2427,12 @@ static void should_not_end_a_sid_tune_part_way(dd_test* t)
 {
 	// A note, three seconds' pause, another note, then nothing: the counter stops at 255 so the notes come once.
 	static const uint8_t pausing_play[] = {
-		0xA5, 0xFB, 0xC9, 0xFF, 0xF0, 0x1F,                         /* LDA $FB, CMP #$FF, BEQ to the RTS */
-		0xE6, 0xFB, 0xA5, 0xFB,                                     /* INC $FB, LDA $FB */
-		0xC9, 0x32, 0xD0, 0x05, 0xA9, 0x20, 0x8D, 0x04, 0xD4,       /* at 50, gate off */
-		0xC9, 0xC8, 0xD0, 0x05, 0xA9, 0x21, 0x8D, 0x04, 0xD4,       /* at 200, gate on */
-		0xC9, 0xFA, 0xD0, 0x05, 0xA9, 0x20, 0x8D, 0x04, 0xD4,       /* at 250, gate off */
-		0x60,                                                       /* RTS */
+		0xA5, 0xFB, 0xC9, 0xFF, 0xF0, 0x1F,                   /* LDA $FB, CMP #$FF, BEQ to the RTS */
+		0xE6, 0xFB, 0xA5, 0xFB,                               /* INC $FB, LDA $FB */
+		0xC9, 0x32, 0xD0, 0x05, 0xA9, 0x20, 0x8D, 0x04, 0xD4, /* at 50, gate off */
+		0xC9, 0xC8, 0xD0, 0x05, 0xA9, 0x21, 0x8D, 0x04, 0xD4, /* at 200, gate on */
+		0xC9, 0xFA, 0xD0, 0x05, 0xA9, 0x20, 0x8D, 0x04, 0xD4, /* at 250, gate off */
+		0x60,                                                 /* RTS */
 	};
 	// Twenty seconds of a two-second phrase, twenty of notes that each come once, round and round: steps of 25
 	// frames counted in $FC, the first 40 playing the phrase from the table and the next 40 the step itself.
@@ -2455,11 +2449,11 @@ static void should_not_end_a_sid_tune_part_way(dd_test* t)
 	// No sustain, so a note dies away in a third of a second unless it is started again, as it is every ten frames by
 	// letting go of the gate and taking it again in one call; sixteen notes go round.
 	static const uint8_t restarting_play[] = {
-		0xA9, 0x08, 0x8D, 0x05, 0xD4,                                     /* LDA #$08, STA $D405: attack 0, decay 8 */
-		0xA9, 0x00, 0x8D, 0x06, 0xD4,                                     /* LDA #$00, STA $D406: sustain 0, release 0 */
-		0xE6, 0xFB, 0xA5, 0xFB, 0xC9, 0x0A, 0xD0, 0x19,                   /* INC $FB, LDA $FB, CMP #10, BNE to RTS */
-		0xA9, 0x00, 0x85, 0xFB,                                           /* LDA #0, STA $FB */
-		0xA9, 0x20, 0x8D, 0x04, 0xD4, 0xA9, 0x21, 0x8D, 0x04, 0xD4,       /* gate off, gate on */
+		0xA9, 0x08, 0x8D, 0x05, 0xD4,                               /* LDA #$08, STA $D405: attack 0, decay 8 */
+		0xA9, 0x00, 0x8D, 0x06, 0xD4,                               /* LDA #$00, STA $D406: sustain 0, release 0 */
+		0xE6, 0xFB, 0xA5, 0xFB, 0xC9, 0x0A, 0xD0, 0x19,             /* INC $FB, LDA $FB, CMP #10, BNE to RTS */
+		0xA9, 0x00, 0x85, 0xFB,                                     /* LDA #0, STA $FB */
+		0xA9, 0x20, 0x8D, 0x04, 0xD4, 0xA9, 0x21, 0x8D, 0x04, 0xD4, /* gate off, gate on */
 		0xE6, 0xFC, 0xA5, 0xFC, 0x29, 0x0F, 0x09, 0x10, 0x8D, 0x01, 0xD4, /* the next of sixteen notes */
 		0x60,                                                             /* RTS */
 	};
@@ -2622,7 +2616,8 @@ static void should_not_take_a_waveform_for_cover_art(dd_test* t)
 		df_array_init(&tag, sizeof(uint8_t));
 		av2_append_apic(&tag, 17, df_cs("image/jpeg"), df_array_bytes(&jpg));
 		uint8_t w_buf[DF_PATH_CAP];
-		const dd_string waveform = av2_write_id3_mp3(t, audio_tail, df_array_bytes(&tag), dd_slice_of(w_buf, sizeof w_buf));
+		const dd_string waveform = av2_write_id3_mp3(t, audio_tail, df_array_bytes(&tag),
+		                                             dd_slice_of(w_buf, sizeof w_buf));
 		df_array_free(&tag);
 
 		df_file_scan_result sr = df_ff_scan_file(&ff, waveform, df_string_empty());
@@ -2658,7 +2653,8 @@ static void should_not_take_a_waveform_for_cover_art(dd_test* t)
 		df_array_init(&tag, sizeof(uint8_t));
 		av2_append_apic(&tag, 0, df_cs("image/png"), df_array_bytes(&png));
 		uint8_t o_buf[DF_PATH_CAP];
-		const dd_string other = av2_write_id3_mp3(t, audio_tail, df_array_bytes(&tag), dd_slice_of(o_buf, sizeof o_buf));
+		const dd_string other = av2_write_id3_mp3(t, audio_tail, df_array_bytes(&tag),
+		                                          dd_slice_of(o_buf, sizeof o_buf));
 		df_array_free(&tag);
 
 		df_file_scan_result sr = df_ff_scan_file(&ff, other, df_string_empty());
@@ -2831,8 +2827,7 @@ static bool av2_run_c64_until(c64_session* session, c64_machine* m, dd_string te
 			return true;
 		}
 		size_t samples = 0;
-		(void)c64_session_frame(session, m, dd_slice_i16_make(pcm, C64_SESSION_FRAME_SAMPLES), (i % 8) == 0,
-		                        &samples);
+		(void)c64_session_frame(session, m, dd_slice_i16_make(pcm, C64_SESSION_FRAME_SAMPLES), (i % 8) == 0, &samples);
 	}
 	return av2_c64_screen_shows(m, text);
 }
@@ -2899,13 +2894,13 @@ static void should_run_a_commodore_64_disks_program(dd_test* t)
 
 		df_image* picture = df_image_create(DD_PIXEL_BGRX8, C64_FRAME_WIDTH, C64_FRAME_HEIGHT);
 		uint64_t number = 0;
-		const dd_status pic_st =
-			picture != NULL ? c64_session_read_picture(session, picture->pixels, &number) : DD_NO_MEMORY;
+		const dd_status pic_st = picture != NULL ? c64_session_read_picture(session, picture->pixels, &number)
+		                                         : DD_NO_MEMORY;
 		df_expect_bool_eq(t, true, pic_st == DD_OK && number > 0, "its pictures are published", __FILE__, __LINE__);
-		df_expect_bool_eq(
-			t, true,
-			picture != NULL && picture->pixels.width == C64_FRAME_WIDTH && picture->pixels.height == C64_FRAME_HEIGHT,
-			"each the whole of the screen and its border", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true,
+		                  picture != NULL && picture->pixels.width == C64_FRAME_WIDTH &&
+		                      picture->pixels.height == C64_FRAME_HEIGHT,
+		                  "each the whole of the screen and its border", __FILE__, __LINE__);
 		df_image_release(picture);
 	}
 	c64_machine_destroy(machine, df_alloc());
@@ -2942,8 +2937,8 @@ static void should_run_a_commodore_64_program_file_and_tape(dd_test* t)
 		df_array_init(&prg, sizeof(uint8_t));
 		(void)df_make_test_c64_program(df_cs("HI FROM THE FILE"), &prg);
 		uint8_t path_buf[DF_PATH_CAP];
-		const dd_string path =
-			av2_write_c64_test_file(t, df_array_bytes(&prg), df_cs(".prg"), dd_slice_of(path_buf, sizeof path_buf));
+		const dd_string path = av2_write_c64_test_file(t, df_array_bytes(&prg), df_cs(".prg"),
+		                                               dd_slice_of(path_buf, sizeof path_buf));
 		df_array_free(&prg);
 
 		c64_session* session = av2_create_c64_session(path, df_string_empty());
@@ -2975,8 +2970,8 @@ static void should_run_a_commodore_64_program_file_and_tape(dd_test* t)
 		df_array_free(&program);
 
 		uint8_t path_buf[DF_PATH_CAP];
-		const dd_string path =
-			av2_write_c64_test_file(t, df_array_bytes(&p00), df_cs(".p00"), dd_slice_of(path_buf, sizeof path_buf));
+		const dd_string path = av2_write_c64_test_file(t, df_array_bytes(&p00), df_cs(".p00"),
+		                                               dd_slice_of(path_buf, sizeof path_buf));
 		df_array_free(&p00);
 
 		c64_session* session = av2_create_c64_session(path, df_cs("my tape game"));
@@ -3035,13 +3030,12 @@ static void should_run_a_commodore_64_program_file_and_tape(dd_test* t)
 		}
 		for (size_t i = 0; i < 2; ++i)
 		{
-			(void)df_array_append(&t64,
-			                      dd_view_u8_make(files[i].bytes.p + 2, files[i].bytes.len - 2));
+			(void)df_array_append(&t64, dd_view_u8_make(files[i].bytes.p + 2, files[i].bytes.len - 2));
 		}
 
 		uint8_t path_buf[DF_PATH_CAP];
-		const dd_string path =
-			av2_write_c64_test_file(t, df_array_bytes(&t64), df_cs(".t64"), dd_slice_of(path_buf, sizeof path_buf));
+		const dd_string path = av2_write_c64_test_file(t, df_array_bytes(&t64), df_cs(".t64"),
+		                                               dd_slice_of(path_buf, sizeof path_buf));
 		df_array_free(&t64);
 		df_array_free(&tape_prg);
 		df_array_free(&wrong_prg);
@@ -3082,8 +3076,8 @@ static void should_drive_a_commodore_64_from_the_keyboard(dd_test* t)
 	df_array_init(&prg, sizeof(uint8_t));
 	(void)df_make_test_c64_program(df_cs("READY"), &prg);
 	uint8_t path_buf[DF_PATH_CAP];
-	const dd_string path =
-		av2_write_c64_test_file(t, df_array_bytes(&prg), df_cs(".prg"), dd_slice_of(path_buf, sizeof path_buf));
+	const dd_string path = av2_write_c64_test_file(t, df_array_bytes(&prg), df_cs(".prg"),
+	                                               dd_slice_of(path_buf, sizeof path_buf));
 	df_array_free(&prg);
 
 	c64_session* session = av2_create_c64_session(path, df_string_empty());
@@ -3153,14 +3147,15 @@ static void should_read_ass_script_headers(dd_test* t)
 	df_subtitle_script script;
 	df_subtitle_script_init(&script);
 	df_parse_ass_header(
-		df_cs("[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\n"
-	          "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
-	          "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
-	          "MarginL, MarginR, MarginV, Encoding\n"
-	          "Style: Default,Verdana,60,&H0000FFFF,&H000000FF,&H00101010,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,8,20,30,"
-	          "40,1\n"
-	          "Style: Sign,Arial,40,&H80FFFFFF,&H000000FF,&H00000000,&H00000000,0,-1,0,0,100,100,0,0,1,2,0,5,10,10,10,"
-	          "1\n"),
+		df_cs(
+			"[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\n"
+			"Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+			"Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
+			"MarginL, MarginR, MarginV, Encoding\n"
+			"Style: Default,Verdana,60,&H0000FFFF,&H000000FF,&H00101010,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,8,20,30,"
+			"40,1\n"
+			"Style: Sign,Arial,40,&H80FFFFFF,&H000000FF,&H00000000,&H00000000,0,-1,0,0,100,100,0,0,1,2,0,5,10,10,10,"
+			"1\n"),
 		&script);
 
 	df_expect_i32_eq(t, 1920, script.play_res_x, "canvas width", __FILE__, __LINE__);
@@ -3188,10 +3183,9 @@ static void should_read_ass_script_headers(dd_test* t)
 
 	df_subtitle_script legacy;
 	df_subtitle_script_init(&legacy);
-	df_parse_ass_header(
-		df_cs("[V4 Styles]\nFormat: Name, Fontname, Fontsize, Alignment\n"
-	          "Style: Default,Arial,20,6\nStyle: Mid,Arial,20,10\n"),
-		&legacy);
+	df_parse_ass_header(df_cs("[V4 Styles]\nFormat: Name, Fontname, Fontsize, Alignment\n"
+	                          "Style: Default,Arial,20,6\nStyle: Mid,Arial,20,10\n"),
+	                    &legacy);
 	df_expect_i32_eq(t, 8, df_subtitle_script_style(&legacy, df_cs("Default")).alignment, "SSA's 6 is the top centre",
 	                 __FILE__, __LINE__);
 	df_expect_i32_eq(t, 5, df_subtitle_script_style(&legacy, df_cs("Mid")).alignment, "SSA's 10 is the middle centre",
@@ -3228,15 +3222,15 @@ static void should_style_ass_dialogue(dd_test* t)
 	df_subtitle_text_init(&sign);
 	df_parse_ass_dialogue(df_cs("{\\an8\\pos(320,40)\\fad(200,200)}Sign{\\alpha&H80&} faded"), &style, &sign);
 	df_expect_i32_eq(t, 8, sign.alignment, "\\an", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, sign.has_position && df_av_equiv(sign.position.x, 320.0) && df_av_equiv(sign.position.y, 40.0),
+	df_expect_bool_eq(t, true,
+	                  sign.has_position && df_av_equiv(sign.position.x, 320.0) && df_av_equiv(sign.position.y, 40.0),
 	                  "\\pos", __FILE__, __LINE__);
 	if (sign.runs.count > 0)
 	{
 		const df_subtitle_run* last = (const df_subtitle_run*)df_array_last(&sign.runs);
 		df_expect_u32_eq(t, 0x7Fu, last->color >> 24, "\\alpha", __FILE__, __LINE__);
 	}
-	df_expect_text_ieq(t, df_cs("Sign faded"),
-	                   df_subtitle_text_plain(&sign, dd_slice_of(plain_buf, sizeof plain_buf)),
+	df_expect_text_ieq(t, df_cs("Sign faded"), df_subtitle_text_plain(&sign, dd_slice_of(plain_buf, sizeof plain_buf)),
 	                   "overrides it does not draw are dropped", __FILE__, __LINE__);
 	df_subtitle_text_free(&sign);
 
@@ -3255,7 +3249,9 @@ static void should_style_ass_dialogue(dd_test* t)
 
 	df_subtitle_text_init(&tmp);
 	df_parse_ass_dialogue(df_cs("a\\hb"), &style, &tmp);
-	df_expect_text_ieq(t, df_cs("a\xC2\xA0" "b"),
+	df_expect_text_ieq(t,
+	                   df_cs("a\xC2\xA0"
+	                         "b"),
 	                   df_subtitle_text_plain(&tmp, dd_slice_of(plain_buf, sizeof plain_buf)), "a hard space", __FILE__,
 	                   __LINE__);
 	df_subtitle_text_free(&tmp);
@@ -3373,10 +3369,10 @@ static void should_lay_subtitles_out_on_the_picture(dd_test* t)
 
 	df_array two_top;
 	df_array_init(&two_top, sizeof(df_subtitle_event));
-	*(df_subtitle_event*)df_array_push(&two_top) =
-		av2_make_bitmap_line(surface, 1, (df_rectd){760.0, 40.0, 400.0, 100.0});
-	*(df_subtitle_event*)df_array_push(&two_top) =
-		av2_make_bitmap_line(surface, 2, (df_rectd){760.0, 40.0, 400.0, 100.0});
+	*(df_subtitle_event*)df_array_push(&two_top) = av2_make_bitmap_line(surface, 1,
+	                                                                    (df_rectd){760.0, 40.0, 400.0, 100.0});
+	*(df_subtitle_event*)df_array_push(&two_top) = av2_make_bitmap_line(surface, 2,
+	                                                                    (df_rectd){760.0, 40.0, 400.0, 100.0});
 	df_array_clear(&placed);
 	df_place_subtitles_on_picture(&two_top, video, picture, 0, 0.0, 8, &placed);
 	df_expect_i32_eq(t, 120, av2_placed_top(&placed, 1), "and one at the top below it", __FILE__, __LINE__);
@@ -3734,8 +3730,7 @@ static void should_choose_subtitles_by_language_and_mode(dd_test* t)
 	                               german.choice.sidecar),
 	                  "a sidecar in the language", __FILE__, __LINE__);
 	{
-		const df_subtitle_choice es =
-			df_choose_subtitles(&offers, DF_SUBTITLE_MODE_ALWAYS, df_cs("es"), df_cs("en"));
+		const df_subtitle_choice es = df_choose_subtitles(&offers, DF_SUBTITLE_MODE_ALWAYS, df_cs("es"), df_cs("en"));
 		df_expect_bool_eq(t, true, df_subtitle_choice_is_none(&es), "no Spanish to show", __FILE__, __LINE__);
 	}
 	df_expect_i32_eq(t, 3, df_choose_subtitles(&offers, DF_SUBTITLE_MODE_FOREIGN, df_cs("en"), df_cs("")).stream,
@@ -3746,8 +3741,8 @@ static void should_choose_subtitles_by_language_and_mode(dd_test* t)
 	df_array_init(&one_full, sizeof(df_subtitle_offer));
 	*(df_subtitle_offer*)df_array_push(&one_full) = av2_make_offer(2, df_cs("eng"), false);
 	{
-		const df_subtitle_choice off_c =
-			df_choose_subtitles(&one_full, DF_SUBTITLE_MODE_OFF, df_cs("en"), df_cs("fre"));
+		const df_subtitle_choice off_c = df_choose_subtitles(&one_full, DF_SUBTITLE_MODE_OFF, df_cs("en"),
+		                                                     df_cs("fre"));
 		df_expect_bool_eq(t, true, df_subtitle_choice_is_none(&off_c), "off shows nothing else", __FILE__, __LINE__);
 	}
 	df_array_free(&one_full);
@@ -3768,8 +3763,8 @@ static void should_choose_subtitles_by_language_and_mode(dd_test* t)
 	df_expect_bool_eq(t, false, df_same_language(df_cs("en"), df_cs("de")), "two languages", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_same_language(df_cs(""), df_cs("en")), "no language is none", __FILE__, __LINE__);
 
-	const df_sidecar_subtitle_name read =
-		df_read_sidecar_subtitle_name(df_cs("Movie.2019.en.forced.srt"), df_cs("Movie.2019.mkv"));
+	const df_sidecar_subtitle_name read = df_read_sidecar_subtitle_name(df_cs("Movie.2019.en.forced.srt"),
+	                                                                    df_cs("Movie.2019.mkv"));
 	df_expect_text_ieq(t, df_cs("en"), read.language, "language after the video's name", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, read.forced, "forced", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("German"),
@@ -3780,8 +3775,7 @@ static void should_choose_subtitles_by_language_and_mode(dd_test* t)
 	df_expect_text_ieq(t, df_cs("en"),
 	                   df_read_sidecar_subtitle_name(df_cs("Movie.en.sdh.srt"), df_cs("Movie.mkv")).language,
 	                   "the first language", __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs(""),
-	                   df_read_sidecar_subtitle_name(df_cs("It.2017.srt"), df_cs("It.2017.mkv")).language,
+	df_expect_text_ieq(t, df_cs(""), df_read_sidecar_subtitle_name(df_cs("It.2017.srt"), df_cs("It.2017.mkv")).language,
 	                   "the video's own title names none", __FILE__, __LINE__);
 	df_expect_text_ieq(
 		t, df_cs("en"),
@@ -3795,18 +3789,19 @@ static void should_choose_subtitles_by_language_and_mode(dd_test* t)
 	const dd_string expected_sidecar = windows_paths ? df_cs("C:\\films\\Movie.en.srt") : df_cs("/films/Movie.en.srt");
 	df_array sidecars;
 	df_array_init(&sidecars, sizeof(df_subtitle_offer));
-	df_sidecar_subtitle_offers(
-		video, df_cs("Movie.en.srt Movie.nfo Movie.idx Movie.sub \"Movie.de forced.ass\" Other.sub"), &sidecars);
+	df_sidecar_subtitle_offers(video,
+	                           df_cs("Movie.en.srt Movie.nfo Movie.idx Movie.sub \"Movie.de forced.ass\" Other.sub"),
+	                           &sidecars);
 	df_expect_size_eq(t, 4, sidecars.count, "every subtitle but the .sub read through its .idx", __FILE__, __LINE__);
 	if (sidecars.count == 4)
 	{
 		const df_subtitle_offer* sc = (const df_subtitle_offer*)sidecars.p;
-		df_expect_bool_eq(t, true, dd_string_eq(sc[0].choice.sidecar, expected_sidecar),
-		                  "beside the video", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, dd_string_eq(sc[0].choice.sidecar, expected_sidecar), "beside the video", __FILE__,
+		                  __LINE__);
 		df_expect_text_ieq(t, df_cs("en"), sc[0].language, "its language", __FILE__, __LINE__);
 		df_expect_text_ieq(t, df_cs("Movie.idx"), sc[1].title, "a VobSub by its .idx", __FILE__, __LINE__);
-		df_expect_bool_eq(t, true, sc[2].forced && dd_string_eq(sc[2].language, df_cs("de")), "a quoted name",
-		                  __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, sc[2].forced && dd_string_eq(sc[2].language, df_cs("de")), "a quoted name", __FILE__,
+		                  __LINE__);
 		df_expect_text_ieq(t, df_cs("Other.sub"), sc[3].title, "a .sub that is no VobSub", __FILE__, __LINE__);
 	}
 	df_array_free(&sidecars);
@@ -3884,9 +3879,8 @@ static void should_decode_subtitle_sidecars(dd_test* t)
 
 	const dd_string srt = av2_path_join(folder, df_cs("Movie.srt"),
 	                                    dd_slice_of(storage->srt_buf, sizeof storage->srt_buf));
-	const dd_string srt_body =
-		df_cs("1\r\n00:00:01,000 --> 00:00:02,500\r\nHello <i>world</i>\r\n\r\n"
-	          "2\r\n00:00:03,000 --> 00:00:04,000\r\nSecond line\r\ncaf\xE9\r\n\r\n");
+	const dd_string srt_body = df_cs("1\r\n00:00:01,000 --> 00:00:02,500\r\nHello <i>world</i>\r\n\r\n"
+	                                 "2\r\n00:00:03,000 --> 00:00:04,000\r\nSecond line\r\ncaf\xE9\r\n\r\n");
 	(void)df_test_write_file(srt, dd_view_u8_make(srt_body.p, srt_body.len));
 
 	df_subtitle_file from_srt;
@@ -3899,16 +3893,18 @@ static void should_decode_subtitle_sidecars(dd_test* t)
 		df_expect_bool_eq(t, true, fabs(evs[0].start - 1.0) <= 0.001 && fabs(evs[0].end - 2.5) <= 0.001, "timed",
 		                  __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, evs[0].has_text, "text", __FILE__, __LINE__);
-		const dd_string p0 =
-			evs[0].has_text ? df_subtitle_text_plain(&evs[0].text, dd_slice_of(plain_buf, sizeof plain_buf)) : df_cs("");
+		const dd_string p0 = evs[0].has_text
+		                         ? df_subtitle_text_plain(&evs[0].text, dd_slice_of(plain_buf, sizeof plain_buf))
+		                         : df_cs("");
 		df_expect_text_ieq(t, df_cs("Hello world"), p0, "its tags read as styles", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true,
 		                  evs[0].has_text && evs[0].text.runs.count > 0 &&
 		                      ((const df_subtitle_run*)df_array_last(&evs[0].text.runs))->italic,
 		                  "italic", __FILE__, __LINE__);
 		df_expect_i32_eq(t, 0, evs[0].gen, "a sidecar's lines belong to no seek", __FILE__, __LINE__);
-		const dd_string p1 =
-			evs[1].has_text ? df_subtitle_text_plain(&evs[1].text, dd_slice_of(plain_buf, sizeof plain_buf)) : df_cs("");
+		const dd_string p1 = evs[1].has_text
+		                         ? df_subtitle_text_plain(&evs[1].text, dd_slice_of(plain_buf, sizeof plain_buf))
+		                         : df_cs("");
 		df_expect_text_eq(t, df_cs("Second line\ncaf\xC3\xA9"), p1, "two lines, in Windows-1252", __FILE__, __LINE__);
 	}
 	df_subtitle_file_free(&from_srt);
@@ -3924,8 +3920,9 @@ static void should_decode_subtitle_sidecars(dd_test* t)
 	if (from_vtt.events.count > 0)
 	{
 		const df_subtitle_event* ev0 = (const df_subtitle_event*)from_vtt.events.p;
-		const dd_string pv =
-			ev0->has_text ? df_subtitle_text_plain(&ev0->text, dd_slice_of(plain_buf, sizeof plain_buf)) : df_cs("");
+		const dd_string pv = ev0->has_text
+		                         ? df_subtitle_text_plain(&ev0->text, dd_slice_of(plain_buf, sizeof plain_buf))
+		                         : df_cs("");
 		df_expect_text_ieq(t, df_cs("Hello from WebVTT"), pv, "WebVTT text", __FILE__, __LINE__);
 	}
 	df_subtitle_file_free(&from_vtt);
@@ -3954,8 +3951,7 @@ static void should_decode_subtitle_sidecars(dd_test* t)
 		df_expect_text_ieq(t, df_cs("Sign text"),
 		                   df_subtitle_text_plain(&ev0->text, dd_slice_of(plain_buf, sizeof plain_buf)), "its text",
 		                   __FILE__, __LINE__);
-		df_expect_bool_eq(t, true,
-		                  ev0->text.runs.count > 0 && ((const df_subtitle_run*)ev0->text.runs.p)[0].bold,
+		df_expect_bool_eq(t, true, ev0->text.runs.count > 0 && ((const df_subtitle_run*)ev0->text.runs.p)[0].bold,
 		                  "and overrides", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, fabs(ev0->end - 3.0) <= 0.001, "its end", __FILE__, __LINE__);
 	}
@@ -4076,13 +4072,11 @@ static void should_read_picture_subtitles_from_a_sup_file(dd_test* t)
 		                  "each on the canvas its presentation states", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, second->canvas.width == 1920 && second->canvas.height == 1080, "which can change",
 		                  __FILE__, __LINE__);
-		const df_subtitle_image* img0 =
-			first->images.count == 1 ? (const df_subtitle_image*)first->images.p : NULL;
-		df_expect_bool_eq(
-			t, true,
-			img0 != NULL && img0->rect.left == 100 && img0->rect.top == 400 &&
-				(img0->rect.right - img0->rect.left) == 4 && (img0->rect.bottom - img0->rect.top) == 2,
-			"placed on it", __FILE__, __LINE__);
+		const df_subtitle_image* img0 = first->images.count == 1 ? (const df_subtitle_image*)first->images.p : NULL;
+		df_expect_bool_eq(t, true,
+		                  img0 != NULL && img0->rect.left == 100 && img0->rect.top == 400 &&
+		                      (img0->rect.right - img0->rect.left) == 4 && (img0->rect.bottom - img0->rect.top) == 2,
+		                  "placed on it", __FILE__, __LINE__);
 	}
 	df_subtitle_file_free(&file);
 }
@@ -4282,8 +4276,9 @@ static void should_decode_an_embedded_subtitle_track(dd_test* t)
 		df_expect_bool_eq(t, true, fabs(evs[0].start - 1.0) <= 0.001, "the first starts at its block", __FILE__,
 		                  __LINE__);
 		df_expect_bool_eq(t, true, fabs(evs[0].end - 2.5) <= 0.001, "and ends after its duration", __FILE__, __LINE__);
-		const dd_string p0 =
-			evs[0].has_text ? df_subtitle_text_plain(&evs[0].text, dd_slice_of(plain_buf, sizeof plain_buf)) : df_cs("");
+		const dd_string p0 = evs[0].has_text
+		                         ? df_subtitle_text_plain(&evs[0].text, dd_slice_of(plain_buf, sizeof plain_buf))
+		                         : df_cs("");
 		df_expect_text_ieq(t, df_cs("Hello there"), p0, "its text", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true,
 		                  evs[0].has_text && evs[0].text.runs.count > 0 &&
@@ -4460,9 +4455,9 @@ static void should_rebuild_the_scene_once_for_each_subtitle_change(dd_test* t)
 		df_expect_bool_eq(t, true, df_av_session_subtitles_key(ses, now) != 0, "a line is on show", __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, df_display_state_update_for_present(display, &fx->state, now) == DF_RENDER_INVALID,
 		                  "a line nothing has drawn yet rebuilds the scene", __FILE__, __LINE__);
-		df_expect_bool_eq(
-			t, true, df_display_state_update_for_present(display, &fx->state, now) == DF_RENDER_VALID,
-			"and asks once: a view that does not draw the picture is not repainted on every tick", __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, df_display_state_update_for_present(display, &fx->state, now) == DF_RENDER_VALID,
+		                  "and asks once: a view that does not draw the picture is not repainted on every tick",
+		                  __FILE__, __LINE__);
 	}
 
 	df_display_state_release(display);
@@ -4532,10 +4527,11 @@ static void should_trim_a_video_from_a_key_frame_without_reencoding(dd_test* t)
 		{
 			const dd_image_view va = df_image_view(actual);
 			const dd_image_view ve = df_image_view(expected);
-			(void)snprintf(msg, sizeof msg, "the copy starts on the start's own frame (source frame at %f, copy's at %f)",
+			(void)snprintf(msg, sizeof msg,
+			               "the copy starts on the start's own frame (source frame at %f, copy's at %f)",
 			               (double)expected->timestamp / 1000000.0, (double)actual->timestamp / 1000000.0);
-			df_expect_bool_eq(t, true, draw_surface_pixel_difference(&va, &ve) == DRAW_DIFFERENCE_EQUAL, msg,
-			                  __FILE__, __LINE__);
+			df_expect_bool_eq(t, true, draw_surface_pixel_difference(&va, &ve) == DRAW_DIFFERENCE_EQUAL, msg, __FILE__,
+			                  __LINE__);
 		}
 		df_image_release(actual);
 		df_image_release(expected);
@@ -4723,8 +4719,8 @@ static void should_keep_the_sound_with_the_picture_in_a_trim(dd_test* t)
 		double sound_least = 0.0;
 		double sound_most = 0.0;
 		size_t sounds = 0;
-		av2_compare_earlier(&copy.pic_entries, &original.pic_map, &original.pic_entries, &picture_least,
-		                    &picture_most, &pictures);
+		av2_compare_earlier(&copy.pic_entries, &original.pic_map, &original.pic_entries, &picture_least, &picture_most,
+		                    &pictures);
 		av2_compare_earlier(&copy.snd_entries, &original.snd_map, &original.snd_entries, &sound_least, &sound_most,
 		                    &sounds);
 
@@ -4780,7 +4776,7 @@ static int32_t av2_cmp_f64(void* ctx, const void* a, const void* b)
 #endif
 
 DF_TEST_NOINLINE static av2_two_picture_video av2_make_two_picture_video(dd_test* t, const char* muxer,
-                                                                          dd_string extension)
+                                                                         dd_string extension)
 {
 	struct
 	{
@@ -5047,8 +5043,8 @@ static void should_trim_every_picture_from_a_key_frame_of_its_own(dd_test* t)
 					(void)snprintf(msg, sizeof msg,
 					               "and starts on the frame shown at the start (source frame at %f, copy's at %f)",
 					               (double)expected->timestamp / 1000000.0, (double)actual->timestamp / 1000000.0);
-					df_expect_bool_eq(t, true, draw_surface_pixel_difference(&va, &ve) == DRAW_DIFFERENCE_EQUAL,
-					                  msg, __FILE__, __LINE__);
+					df_expect_bool_eq(t, true, draw_surface_pixel_difference(&va, &ve) == DRAW_DIFFERENCE_EQUAL, msg,
+					                  __FILE__, __LINE__);
 				}
 				df_image_release(actual);
 				df_image_release(expected);
@@ -5208,7 +5204,7 @@ static void should_turn_a_copied_video_by_its_track_matrix(dd_test* t)
 static void should_trim_each_container_edit_rewrites(dd_test* t)
 {
 	static const char* const names[] = {
-		"gizmo.mp4", "ipod.mov", "StPauls.MOV", "Byzantium.avi", "gen.asf",
+		"gizmo.mp4", "ipod.mov", "StPauls.MOV", "Byzantium.avi",  "gen.asf",
 		"gen.wmv",   "gen.flv",  "gen.wav",     "Colorblind.mp3", "This Year's Love.m4a",
 	};
 
@@ -5231,8 +5227,8 @@ static void should_trim_each_container_edit_rewrites(dd_test* t)
 		edits.start = plan.duration * 0.25;
 		edits.end = plan.duration * 0.75;
 
-		const dd_string path =
-			df_test_temps_next_path(sys_path_extension(source), dd_slice_of(dst_buf, sizeof dst_buf));
+		const dd_string path = df_test_temps_next_path(sys_path_extension(source),
+		                                               dd_slice_of(dst_buf, sizeof dst_buf));
 		const df_av_remux_result result = df_av_remux(source, path, &edits, &df_test_cancel, df_test_cancel_gen);
 		(void)snprintf(msg, sizeof msg, "%s: %s", names[i], result.error);
 		df_expect_bool_eq(t, true, result.status == DF_AV_REMUX_DONE, msg, __FILE__, __LINE__);
@@ -5273,13 +5269,13 @@ static void should_keep_the_tags_of_a_trimmed_sound_file(dd_test* t)
 
 		char msg[DF_LINE_CAP + 64];
 		(void)snprintf(msg, sizeof msg, "%s has a title", names[i]);
-		df_expect_bool_eq(t, true, before.title.len != 0, msg, __FILE__, __LINE__);
+		df_expect_bool_eq(t, true, df_interned_text(before.title).len != 0, msg, __FILE__, __LINE__);
 
 		df_av_edits edits = {0};
 		edits.start = 1.0;
 		edits.end = 3.0;
-		const dd_string path =
-			df_test_temps_next_path(sys_path_extension(source), dd_slice_of(dst_buf, sizeof dst_buf));
+		const dd_string path = df_test_temps_next_path(sys_path_extension(source),
+		                                               dd_slice_of(dst_buf, sizeof dst_buf));
 		const df_av_remux_result result = df_av_remux(source, path, &edits, &df_test_cancel, df_test_cancel_gen);
 		(void)snprintf(msg, sizeof msg, "%s: %s", names[i], result.error);
 		df_expect_bool_eq(t, true, result.status == DF_AV_REMUX_DONE, msg, __FILE__, __LINE__);
@@ -5288,9 +5284,10 @@ static void should_keep_the_tags_of_a_trimmed_sound_file(dd_test* t)
 		df_item_metadata after;
 		df_file_scan_result_to_props(&sr_after, &after);
 		(void)snprintf(msg, sizeof msg, "%s keeps its title", names[i]);
-		df_expect_text_ieq(t, before.title, after.title, msg, __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_interned_text(before.title), df_interned_text(after.title), msg, __FILE__, __LINE__);
 		(void)snprintf(msg, sizeof msg, "%s keeps its artist", names[i]);
-		df_expect_text_ieq(t, before.artist, after.artist, msg, __FILE__, __LINE__);
+		df_expect_text_ieq(t, df_interned_text(df_item_details_of(&before)->artist),
+		                   df_interned_text(df_item_details_of(&after)->artist), msg, __FILE__, __LINE__);
 
 		df_file_scan_result_free(&sr_after);
 		df_file_scan_result_free(&sr_before);
@@ -5300,8 +5297,8 @@ static void should_keep_the_tags_of_a_trimmed_sound_file(dd_test* t)
 
 static void should_plan_lossless_edits_by_format(dd_test* t)
 {
-	df_expect_text_ieq(t, df_cs("mpegts"), df_av_edit_muxer(df_cs(".MTS")),
-	                   "an AVCHD stream is written back as one", __FILE__, __LINE__);
+	df_expect_text_ieq(t, df_cs("mpegts"), df_av_edit_muxer(df_cs(".MTS")), "an AVCHD stream is written back as one",
+	                   __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("ipod"), df_av_edit_muxer(df_cs(".m4a")),
 	                   "an MPEG-4 audio file as the iPod muxer makes it", __FILE__, __LINE__);
 	df_expect_text_ieq(t, df_cs("mov"), df_av_edit_muxer(df_cs("mov")), "with or without its dot", __FILE__, __LINE__);
@@ -5481,8 +5478,8 @@ static dd_string av2_make_gizmo_in(dd_test* t, const char* muxer, dd_string exte
 			const int32_t mapped = *(const int32_t*)df_array_at(&mapping, (size_t)pkt->stream_index);
 			if (mapped >= 0)
 			{
-				const int64_t later =
-					av_rescale_q(llround(offset * AV_TIME_BASE), AV_TIME_BASE_Q, ic->streams[pkt->stream_index]->time_base);
+				const int64_t later = av_rescale_q(llround(offset * AV_TIME_BASE), AV_TIME_BASE_Q,
+				                                   ic->streams[pkt->stream_index]->time_base);
 				if (pkt->pts != AV_NOPTS_VALUE)
 				{
 					pkt->pts += later;
@@ -5581,12 +5578,14 @@ static void should_copy_a_video_into_an_mp4(dd_test* t)
 		df_av_edit_plan_init(&copy);
 		df_av_plan_edits(path, df_string_empty(), &copy);
 		(void)snprintf(msg, sizeof msg, "%s: the copy is an MP4 holding the same streams", vnames[i]);
-		df_expect_bool_eq(t, true, copy.readable && copy.has_video == plan.has_video && copy.has_audio == plan.has_audio,
-		                  msg, __FILE__, __LINE__);
+		df_expect_bool_eq(t, true,
+		                  copy.readable && copy.has_video == plan.has_video && copy.has_audio == plan.has_audio, msg,
+		                  __FILE__, __LINE__);
 		(void)snprintf(msg, sizeof msg, "%s: the copy lasts %f of %f", vnames[i], copy.duration, plan.duration);
 		df_expect_bool_eq(t, true, fabs(copy.duration - plan.duration) < 0.25, msg, __FILE__, __LINE__);
 		const double cstart = av2_container_start(path);
-		(void)snprintf(msg, sizeof msg, "%s: and starts at %f, not where the source's timeline does", vnames[i], cstart);
+		(void)snprintf(msg, sizeof msg, "%s: and starts at %f, not where the source's timeline does", vnames[i],
+		               cstart);
 		df_expect_bool_eq(t, true, fabs(cstart) < 0.1, msg, __FILE__, __LINE__);
 
 		df_av_edit_plan_free(&copy);
@@ -5604,7 +5603,8 @@ static void should_copy_a_video_into_an_mp4(dd_test* t)
 	const df_av_edits empty_edits = {0};
 	df_file_update_result r = df_files_update_av(&ff, sources[0], saved, &empty_edits, &storage->carried, false,
 	                                             df_string_empty(), df_string_empty(), NULL,
-	                                             &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
+	                                             &(df_file_update_publish){.cancel = &df_test_cancel,
+	                                                                       .cancel_gen = df_test_cancel_gen});
 	df_expect_bool_eq(t, true, df_file_op_result_success(&r.op), "a Matroska file is saved as an MP4", __FILE__,
 	                  __LINE__);
 	df_file_update_result_free(&r);
@@ -5644,8 +5644,8 @@ static void should_keep_no_more_than_a_short_trim(dd_test* t)
 		df_av_edits edits = {0};
 		edits.start = starts[i];
 		edits.end = ends[i];
-		const dd_string path =
-			df_test_temps_next_path(sys_path_extension(source), dd_slice_of(dst_buf, sizeof dst_buf));
+		const dd_string path = df_test_temps_next_path(sys_path_extension(source),
+		                                               dd_slice_of(dst_buf, sizeof dst_buf));
 		const df_av_remux_result result = df_av_remux(source, path, &edits, &df_test_cancel, df_test_cancel_gen);
 		(void)snprintf(msg, sizeof msg, "%s: %s", names[i], result.error);
 		df_expect_bool_eq(t, true, result.status == DF_AV_REMUX_DONE, msg, __FILE__, __LINE__);
@@ -5715,7 +5715,8 @@ static void should_fail_a_copy_whose_source_cannot_be_read_to_its_end(dd_test* t
 	df_metadata_edits_init(&storage->carried);
 	df_file_update_result saved = df_files_update_av(&ff, path, path, &edits, &storage->carried, false,
 	                                                 df_string_empty(), df_string_empty(), NULL,
-	                                                 &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
+	                                                 &(df_file_update_publish){.cancel = &df_test_cancel,
+	                                                                           .cancel_gen = df_test_cancel_gen});
 	df_av_set_test_remux_read_fails(NULL, NULL);
 
 	df_expect_bool_eq(t, false, df_file_op_result_success(&saved.op), "so does its save", __FILE__, __LINE__);
@@ -5927,8 +5928,8 @@ static void should_keep_a_cover_where_the_copy_can_hold_one(dd_test* t)
 	df_av_edit_plan plan;
 	df_av_edit_plan_init(&plan);
 	df_av_plan_edits(matroska, df_string_empty(), &plan);
-	df_expect_bool_eq(t, true, plan.can_edit && plan.has_audio && !plan.has_video,
-	                  "a Matroska sound file with a cover", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, plan.can_edit && plan.has_audio && !plan.has_video, "a Matroska sound file with a cover",
+	                  __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, plan.dropped.count == 0, "whose cover its copy keeps", __FILE__, __LINE__);
 	df_av_edit_plan_free(&plan);
 
@@ -5965,13 +5966,14 @@ static void should_keep_a_cover_where_the_copy_can_hold_one(dd_test* t)
 	df_av_edit_plan_free(&mp4_plan);
 	const dd_string mp4_copy = df_test_temps_next_path(df_cs(".mp4"), dd_slice_of(mp4_copy_buf, sizeof mp4_copy_buf));
 	df_expect_bool_eq(t, true,
-	                  df_av_remux(mp4, mp4_copy, &edits, &df_test_cancel, df_test_cancel_gen).status == DF_AV_REMUX_DONE,
+	                  df_av_remux(mp4, mp4_copy, &edits, &df_test_cancel, df_test_cancel_gen).status ==
+	                      DF_AV_REMUX_DONE,
 	                  "an MP4 is copied", __FILE__, __LINE__);
 	df_expect_i32_eq(t, 1, av2_find_cover_streams(mp4_copy).covers, "with its cover", __FILE__, __LINE__);
 
 	uint8_t mov_buf[DF_PATH_CAP];
-	const dd_string quicktime =
-		av2_make_sound_file_with_cover(t, "mp4", df_cs(".mov"), dd_slice_of(mov_buf, sizeof mov_buf));
+	const dd_string quicktime = av2_make_sound_file_with_cover(t, "mp4", df_cs(".mov"),
+	                                                           dd_slice_of(mov_buf, sizeof mov_buf));
 	df_av_edit_plan mov_plan;
 	df_av_edit_plan_init(&mov_plan);
 	df_av_plan_edits(quicktime, df_string_empty(), &mov_plan);
@@ -6074,7 +6076,8 @@ static void should_move_an_mp4s_index_before_its_media(dd_test* t)
 	df_expect_bool_eq(t, false, df_av_index_first(copy), "FFmpeg writes the index after the media", __FILE__, __LINE__);
 
 	const dd_string moved = df_test_temps_next_path(df_cs(".mp4"), dd_slice_of(moved_buf, sizeof moved_buf));
-	df_expect_bool_eq(t, true, df_av_move_index_first(copy, moved, &df_test_cancel, df_test_cancel_gen) == DF_AV_INDEX_MOVED,
+	df_expect_bool_eq(t, true,
+	                  df_av_move_index_first(copy, moved, &df_test_cancel, df_test_cancel_gen) == DF_AV_INDEX_MOVED,
 	                  "the index is moved", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true, df_av_index_first(moved), "before the media", __FILE__, __LINE__);
 
@@ -6140,7 +6143,9 @@ static void should_keep_an_mp4s_index_first_through_a_save(dd_test* t)
 	const dd_string plain = df_test_temps_next_path(df_cs(".mp4"),
 	                                                dd_slice_of(storage->plain_buf, sizeof storage->plain_buf));
 	storage->r_plain = df_files_update_av(&ff, source, plain, &edits, &storage->carried, false, df_string_empty(),
-	                                      df_string_empty(), NULL, &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
+	                                      df_string_empty(), NULL,
+	                                      &(df_file_update_publish){.cancel = &df_test_cancel,
+	                                                                .cancel_gen = df_test_cancel_gen});
 	df_expect_bool_eq(t, true, df_file_op_result_success(&storage->r_plain.op), "a trim is saved", __FILE__, __LINE__);
 	df_file_update_result_free(&storage->r_plain);
 	df_expect_bool_eq(t, false, df_av_index_first(plain), "with its index after its media, as its source had it",
@@ -6150,7 +6155,9 @@ static void should_keep_an_mp4s_index_first_through_a_save(dd_test* t)
 	const dd_string asked = df_test_temps_next_path(df_cs(".mp4"),
 	                                                dd_slice_of(storage->asked_buf, sizeof storage->asked_buf));
 	storage->r_asked = df_files_update_av(&ff, source, asked, &edits, &storage->carried, false, df_string_empty(),
-	                                      df_string_empty(), NULL, &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
+	                                      df_string_empty(), NULL,
+	                                      &(df_file_update_publish){.cancel = &df_test_cancel,
+	                                                                .cancel_gen = df_test_cancel_gen});
 	(void)snprintf(storage->msg, sizeof storage->msg, "a trim with its index first is saved: %s",
 	               storage->r_asked.op.error_message);
 	df_expect_bool_eq(t, true, df_file_op_result_success(&storage->r_asked.op), storage->msg, __FILE__, __LINE__);
@@ -6173,7 +6180,9 @@ static void should_keep_an_mp4s_index_first_through_a_save(dd_test* t)
 	const dd_string kept = df_test_temps_next_path(df_cs(".mp4"),
 	                                               dd_slice_of(storage->kept_buf, sizeof storage->kept_buf));
 	storage->r_kept = df_files_update_av(&ff, asked, kept, &edits, &storage->carried, false, df_string_empty(),
-	                                     df_string_empty(), NULL, &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
+	                                     df_string_empty(), NULL,
+	                                     &(df_file_update_publish){.cancel = &df_test_cancel,
+	                                                               .cancel_gen = df_test_cancel_gen});
 	(void)snprintf(storage->msg, sizeof storage->msg, "a copy of that is saved: %s", storage->r_kept.op.error_message);
 	df_expect_bool_eq(t, true, df_file_op_result_success(&storage->r_kept.op), storage->msg, __FILE__, __LINE__);
 	df_file_update_result_free(&storage->r_kept);
@@ -6240,7 +6249,9 @@ static void should_repair_a_copy_of_a_damaged_file(dd_test* t)
 
 	df_av_set_test_remux_read_fails(av2_damage_middle, &size);
 	storage->in_place = df_files_update_av(&ff, path, path, &edits, &storage->carried, false, df_string_empty(),
-	                                       df_string_empty(), NULL, &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
+	                                       df_string_empty(), NULL,
+	                                       &(df_file_update_publish){.cancel = &df_test_cancel,
+	                                                                 .cancel_gen = df_test_cancel_gen});
 	df_expect_bool_eq(t, true,
 	                  !df_file_op_result_success(&storage->in_place.op) && storage->in_place.repair_needs_backup,
 	                  "a repaired copy does not replace its file where no backup keeps it", __FILE__, __LINE__);
@@ -6268,7 +6279,8 @@ static void should_repair_a_copy_of_a_damaged_file(dd_test* t)
 	                                    df_test_temps_next_path(df_cs(".mov"), dd_slice_of(storage->other_buf,
 	                                                                                       sizeof storage->other_buf)),
 	                                    &edits, &storage->carried, false, df_string_empty(), df_string_empty(), NULL,
-	                                    &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
+	                                    &(df_file_update_publish){.cancel = &df_test_cancel,
+	                                                              .cancel_gen = df_test_cancel_gen});
 	df_av_set_test_remux_read_fails(NULL, NULL);
 
 	df_expect_bool_eq(t, true, df_file_op_result_success(&storage->saved.op), "saved under another name, it is kept",
@@ -6361,7 +6373,9 @@ static void should_refuse_a_copy_whose_timing_starts_again(dd_test* t)
 	(void)df_files_init(&ff);
 	df_metadata_edits_init(&storage->carried);
 	storage->saved = df_files_update_av(&ff, joined, joined, &edits, &storage->carried, false, df_string_empty(),
-	                                    df_string_empty(), NULL, &(df_file_update_publish){.cancel = &df_test_cancel, .cancel_gen = df_test_cancel_gen});
+	                                    df_string_empty(), NULL,
+	                                    &(df_file_update_publish){.cancel = &df_test_cancel,
+	                                                              .cancel_gen = df_test_cancel_gen});
 	df_expect_bool_eq(t, false, df_file_op_result_success(&storage->saved.op), "a save in place fails", __FILE__,
 	                  __LINE__);
 	df_file_update_result_free(&storage->saved);

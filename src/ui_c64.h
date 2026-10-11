@@ -31,6 +31,7 @@ enum
 {
 	DF_C64_DISK_NO_PART = -1,
 	DF_C64_DISK_START_PART = -2,
+	DF_C64_DISK_BACK_PART = -3, /* to the archive's listing */
 	DF_C64_CARTRIDGE_TITLE_CAP = 128
 };
 
@@ -65,6 +66,7 @@ typedef struct df_c64_disk_state
 	ld_rect bounds;
 	ld_rect listing_bounds;
 	ld_rect start_bounds;
+	ld_rect back_bounds;
 	double scale;
 	float layout_scale;
 
@@ -112,7 +114,8 @@ typedef enum df_c64_cartridge_part
 {
 	DF_C64_CART_PART_NONE = 0,
 	DF_C64_CART_PART_CARTRIDGE,
-	DF_C64_CART_PART_START
+	DF_C64_CART_PART_START,
+	DF_C64_CART_PART_BACK /* to the archive's listing */
 } df_c64_cartridge_part;
 
 typedef struct df_c64_cartridge_state
@@ -126,6 +129,7 @@ typedef struct df_c64_cartridge_state
 	ld_rect bounds;
 	ld_rect cartridge;
 	ld_rect start;
+	ld_rect back;
 	float layout_scale;
 
 	df_c64_cartridge_part hot;

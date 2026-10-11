@@ -9,7 +9,7 @@
 
 #include "model_dates.h"
 
-_Static_assert(sizeof(df_date_pack) == 81, "df_date_pack size is a per-indexed-file memory cost");
+_Static_assert(sizeof(df_date_pack) == 61, "df_date_pack size is a per-indexed-file memory cost");
 
 const df_date_source_info df_date_sources[DF_DATE_SOURCE_COUNT] = {
 	{UINT64_C(1) << 0, DF_DATE_CONCEPT_ORIGINAL, 1},  /* DF_DATE_SOURCE_EXIF_ORIGINAL */
@@ -91,7 +91,7 @@ df_date_pack df_date_pack_without(const df_date_pack* self, df_date_source sourc
 
 	for (uint8_t i = 0; i < self->count; ++i)
 	{
-		const uint64_t remaining = self->sources[i] & ~source;
+		const uint32_t remaining = self->sources[i] & ~(uint32_t)source;
 		if (remaining == 0)
 		{
 			continue;
@@ -103,7 +103,7 @@ df_date_pack df_date_pack_without(const df_date_pack* self, df_date_source sourc
 		++result.count;
 	}
 
-	result.overflow = self->overflow & ~source;
+	result.overflow = self->overflow & ~(uint32_t)source;
 	return result;
 }
 
@@ -127,7 +127,7 @@ void df_date_pack_add(df_date_pack* self, df_date_source source, int64_t value, 
 			continue;
 		}
 
-		self->sources[i] |= source;
+		self->sources[i] |= (uint32_t)source;
 
 		/* The same instant arrives whole-second from EXIF and with milliseconds from XMP.
 		   Keep the more precise reading; they are one date either way. */
@@ -147,7 +147,7 @@ void df_date_pack_add(df_date_pack* self, df_date_source source, int64_t value, 
 
 	if (self->count == DF_DATE_PACK_MAX_GROUPS)
 	{
-		self->overflow |= source;
+		self->overflow |= (uint32_t)source;
 		return;
 	}
 
@@ -161,7 +161,7 @@ void df_date_pack_add(df_date_pack* self, df_date_source source, int64_t value, 
 	}
 
 	self->values[at] = value;
-	self->sources[at] = source;
+	self->sources[at] = (uint32_t)source;
 	self->offsets[at] = utc_offset_mins;
 	++self->count;
 }

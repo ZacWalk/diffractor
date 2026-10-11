@@ -503,6 +503,29 @@ void df_duplicate_info2_record(df_duplicate_info2* self, int64_t modified, uint3
 
 /* ---- Index file & folder blocks ------------------------------------------------------------------------------ */
 
+df_phash_rotations df_index_file_phash(const df_index_file* file)
+{
+	df_phash_rotations hashes = {{0, 0, 0, 0}};
+	const dd_string bytes = df_interned_text(file->phash);
+	if (bytes.len == sizeof hashes)
+	{
+		memcpy(&hashes, bytes.p, sizeof hashes);
+	}
+	return hashes;
+}
+
+void df_index_file_set_phash(df_index_file* file, df_phash_rotations hashes)
+{
+	file->phash = df_interned_of(dd_string_make((const uint8_t*)&hashes, sizeof hashes));
+	file->has_phash = true;
+}
+
+void df_index_file_clear_phash(df_index_file* file)
+{
+	file->phash = df_interned_empty();
+	file->has_phash = false;
+}
+
 int64_t df_index_file_created(const df_index_file* file)
 {
 	LD_CHECK(file != NULL);
@@ -692,7 +715,7 @@ size_t df_index_folder_file_index(const df_index_folder* folder, dd_string name)
 	while (lo < hi)
 	{
 		const size_t mid = lo + (hi - lo) / 2;
-		const int32_t c = txt_icmp(folder->files[mid].name, name);
+		const int32_t c = txt_icmp(df_interned_text(folder->files[mid].name), name);
 		if (c < 0)
 		{
 			lo = mid + 1;
@@ -1123,13 +1146,43 @@ void df_index_roots_free(df_index_roots* r)
 	df_array_free(&r->exclude_wildcards);
 }
 
-/* ---- Detail columns' hidden state ---------------------------------------------------------------------------- */
+/* ---- The columns details lists show -------------------------------------------------------------------------- */
 
+#define COLUMN(name) (UINT32_C(1) << DF_DETAIL_COLUMN_##name)
+
+static const struct
+{
+	dd_string name;
+	uint32_t columns;
+} detail_types[DF_DETAIL_TYPE_COUNT] = {
+	[DF_DETAIL_TYPE_FOLDER] = {DD_STR("folder"), COLUMN(TITLE) | COLUMN(ITEMS) | COLUMN(FILE_SIZE) | COLUMN(MODIFIED)},
+	[DF_DETAIL_TYPE_PHOTO] = {DD_STR("photo"), COLUMN(TITLE) | COLUMN(FLAG) | COLUMN(PRESENCE) | COLUMN(FILE_SIZE) |
+                                                   COLUMN(DIMENSIONS) | COLUMN(CREATED)},
+	[DF_DETAIL_TYPE_VIDEO] = {DD_STR("video"), COLUMN(EPISODE) | COLUMN(YEAR) | COLUMN(TITLE) | COLUMN(FLAG) |
+                                                   COLUMN(PRESENCE) | COLUMN(DURATION) | COLUMN(FILE_SIZE) |
+                                                   COLUMN(DIMENSIONS) | COLUMN(CREATED)},
+	[DF_DETAIL_TYPE_AUDIO] = {DD_STR("audio"), COLUMN(TRACK) | COLUMN(TITLE) | COLUMN(FLAG) | COLUMN(PRESENCE) |
+                                                   COLUMN(DURATION) | COLUMN(FILE_SIZE)},
+	[DF_DETAIL_TYPE_OTHER] = {DD_STR("other"), COLUMN(TITLE) | COLUMN(FLAG) | COLUMN(FILE_SIZE) | COLUMN(MODIFIED)},
+};
+
+#undef COLUMN
+
+df_detail_type df_item_detail_type(const df_item* item)
+{
+	if (df_item_is_folder(item)) return DF_DETAIL_TYPE_FOLDER;
+	const df_file_group* group = item->ft != NULL ? item->ft->group : NULL;
+	if (group == &df_file_group_photo) return DF_DETAIL_TYPE_PHOTO;
+	if (group == &df_file_group_video) return DF_DETAIL_TYPE_VIDEO;
+	if (group == &df_file_group_audio) return DF_DETAIL_TYPE_AUDIO;
+	return DF_DETAIL_TYPE_OTHER;
+}
+
+/* The names the settings keep; empty for a column that cannot be hidden. */
 static dd_string detail_column_name(df_detail_column c)
 {
 	switch (c)
 	{
-	case DF_DETAIL_COLUMN_DISK: return df_cs("disk");
 	case DF_DETAIL_COLUMN_TRACK: return df_cs("track");
 	case DF_DETAIL_COLUMN_EPISODE: return df_cs("episode");
 	case DF_DETAIL_COLUMN_YEAR: return df_cs("year");
@@ -1152,55 +1205,120 @@ static dd_string detail_column_name(df_detail_column c)
 	return df_string_empty();
 }
 
-bool df_is_detail_column_hidden(df_detail_column c)
+static bool is_space(uint8_t c)
 {
-	const dd_string name = detail_column_name(c);
-	if (name.len == 0)
-	{
-		return false;
-	}
-	const dd_string hidden_str = df_text_of(dd_view_u8_make((const uint8_t*)df_setting()->hidden_detail_columns,
-	                                                        sizeof(df_setting()->hidden_detail_columns)));
-	dd_string parts[DF_DETAIL_COLUMN_COUNT + 8];
-	size_t count = 0;
-	if (txt_str_split(hidden_str, false, NULL, dd_slice_string_make(parts, sizeof(parts) / sizeof(parts[0])), &count) !=
-	    DD_OK)
-	{
-		count = count < sizeof(parts) / sizeof(parts[0]) ? count : sizeof(parts) / sizeof(parts[0]);
-	}
-	for (size_t i = 0; i < count; ++i)
-	{
-		if (dd_string_eq(parts[i], name))
-		{
-			return true;
-		}
-	}
-	return false;
+	return c == ' ';
 }
 
-void df_hide_detail_column(df_detail_column c, bool hidden)
+/* Each type's shown columns: its defaults, changed by "type +shown -hidden ..." in the settings. */
+static void read_detail_columns(uint32_t shown[DF_DETAIL_TYPE_COUNT])
 {
-	if (detail_column_name(c).len == 0 || df_is_detail_column_hidden(c) == hidden)
+	for (uint32_t i = 0; i < DF_DETAIL_TYPE_COUNT; ++i) shown[i] = detail_types[i].columns;
+
+	dd_string parts[DF_DETAIL_TYPE_COUNT * DF_DETAIL_COLUMN_COUNT];
+	size_t count = 0;
+	if (txt_str_split(df_cs(df_setting()->detail_columns), false, is_space,
+	                  dd_slice_string_make(parts, sizeof parts / sizeof parts[0]), &count) != DD_OK)
 	{
 		return;
 	}
-
-	char buf[DF_LINE_CAP];
-	txt_str_out out = txt_str_out_make(dd_slice_of(buf, sizeof(buf) - 1));
-
-	for (int32_t i = 0; i < DF_DETAIL_COLUMN_COUNT; ++i)
+	uint32_t* columns = NULL;
+	for (size_t i = 0; i < count; ++i)
 	{
-		const df_detail_column col = (df_detail_column)i;
-		const bool col_hidden = (col == c) ? hidden : df_is_detail_column_hidden(col);
-		if (!col_hidden)
+		const dd_string part = parts[i];
+		if (part.p[0] != '+' && part.p[0] != '-')
 		{
+			columns = NULL;
+			for (uint32_t type = 0; type < DF_DETAIL_TYPE_COUNT; ++type)
+			{
+				if (dd_string_eq(part, detail_types[type].name)) columns = &shown[type];
+			}
 			continue;
 		}
-		txt_str_join(&out, detail_column_name(col), df_cs(" "), false);
+		const dd_string name = dd_string_make(part.p + 1, part.len - 1);
+		for (int32_t c = 0; columns != NULL && name.len != 0 && c < DF_DETAIL_COLUMN_COUNT; ++c)
+		{
+			if (!dd_string_eq(name, detail_column_name((df_detail_column)c))) continue;
+			const uint32_t bit = df_detail_column_bit((df_detail_column)c);
+			*columns = part.p[0] == '+' ? *columns | bit : *columns & ~bit;
+		}
 	}
+}
 
-	df_text_copy(dd_slice_of(df_setting()->hidden_detail_columns, sizeof(df_setting()->hidden_detail_columns)),
-	             txt_str_out_text(&out));
+static void write_detail_columns(const uint32_t shown[DF_DETAIL_TYPE_COUNT])
+{
+	txt_str_out out = txt_str_out_make(
+		dd_slice_of(df_setting()->detail_columns, sizeof df_setting()->detail_columns - 1));
+	for (uint32_t type = 0; type < DF_DETAIL_TYPE_COUNT; ++type)
+	{
+		const uint32_t changed = shown[type] ^ detail_types[type].columns;
+		if (changed != 0) txt_str_join(&out, detail_types[type].name, df_cs(" "), false);
+		for (int32_t c = 0; c < DF_DETAIL_COLUMN_COUNT; ++c)
+		{
+			const uint32_t bit = df_detail_column_bit((df_detail_column)c);
+			if ((changed & bit) == 0) continue;
+			txt_str_out_add(&out, (shown[type] & bit) != 0 ? df_cs(" +") : df_cs(" -"));
+			txt_str_out_add(&out, detail_column_name((df_detail_column)c));
+		}
+	}
+	LD_CHECK(txt_str_out_fits(&out));
+	df_setting()->detail_columns[out.len] = 0;
+}
+
+uint32_t df_shown_detail_columns(uint32_t types)
+{
+	uint32_t shown[DF_DETAIL_TYPE_COUNT];
+	read_detail_columns(shown);
+	uint32_t result = df_detail_column_bit(DF_DETAIL_COLUMN_TITLE);
+	for (uint32_t i = 0; i < DF_DETAIL_TYPE_COUNT; ++i)
+	{
+		if ((types & (UINT32_C(1) << i)) != 0) result |= shown[i];
+	}
+	return result;
+}
+
+void df_show_detail_column(uint32_t types, df_detail_column c, bool show)
+{
+	if (detail_column_name(c).len == 0) return;
+	uint32_t shown[DF_DETAIL_TYPE_COUNT];
+	read_detail_columns(shown);
+	const uint32_t bit = df_detail_column_bit(c);
+	for (uint32_t i = 0; i < DF_DETAIL_TYPE_COUNT; ++i)
+	{
+		if ((types & (UINT32_C(1) << i)) != 0) shown[i] = show ? shown[i] | bit : shown[i] & ~bit;
+	}
+	write_detail_columns(shown);
+}
+
+void df_reset_detail_columns(uint32_t types)
+{
+	uint32_t shown[DF_DETAIL_TYPE_COUNT];
+	read_detail_columns(shown);
+	for (uint32_t i = 0; i < DF_DETAIL_TYPE_COUNT; ++i)
+	{
+		if ((types & (UINT32_C(1) << i)) != 0) shown[i] = detail_types[i].columns;
+	}
+	write_detail_columns(shown);
+}
+
+void df_import_hidden_detail_columns(dd_string hidden)
+{
+	df_setting()->detail_columns[0] = 0;
+	dd_string parts[DF_DETAIL_COLUMN_COUNT + 8];
+	size_t count = 0;
+	if (txt_str_split(hidden, false, is_space, dd_slice_string_make(parts, sizeof parts / sizeof parts[0]), &count) !=
+	    DD_OK)
+	{
+		return;
+	}
+	for (size_t i = 0; i < count; ++i)
+	{
+		for (int32_t c = 0; c < DF_DETAIL_COLUMN_COUNT; ++c)
+		{
+			if (dd_string_eq(parts[i], detail_column_name((df_detail_column)c)))
+				df_show_detail_column(UINT32_MAX, (df_detail_column)c, false);
+		}
+	}
 }
 
 /* ---- Histograms, date counts, history ranges and heat maps --------------------------------------------------- */
@@ -1564,7 +1682,7 @@ bool df_item_update(df_item* item, const df_index_folder* folder, const df_index
 	LD_CHECK(!df_item_is_folder(item));
 
 	uint8_t path_buf[DF_PATH_CAP];
-	const dd_string full_path = combine_folder_and_file(folder->path, file->name,
+	const dd_string full_path = combine_folder_and_file(folder->path, df_interned_text(file->name),
 	                                                    dd_slice_of(path_buf, sizeof path_buf));
 
 	const dd_string prev_name = item->name;
@@ -1586,7 +1704,7 @@ bool df_item_update(df_item* item, const df_index_folder* folder, const df_index
 
 	item->folder = folder;
 	item->file = file;
-	item->name = file->name;
+	item->name = df_interned_text(file->name);
 	if (full_path.len > 0)
 	{
 		item->key = df_item_key(full_path);
@@ -1739,13 +1857,13 @@ bool df_item_is_link(const df_item* item)
 bool df_item_has_title(const df_item* item)
 {
 	const df_item_metadata* md = df_item_metadata_of(item);
-	return md != NULL && md->title.len > 0;
+	return md != NULL && df_interned_text(md->title).len > 0;
 }
 
 dd_string df_item_title(const df_item* item)
 {
 	const df_item_metadata* md = df_item_metadata_of(item);
-	return (md == NULL || md->title.len == 0) ? item->name : md->title;
+	return (md == NULL || df_interned_text(md->title).len == 0) ? item->name : df_interned_text(md->title);
 }
 
 int32_t df_item_rating(const df_item* item)
@@ -1757,7 +1875,7 @@ int32_t df_item_rating(const df_item* item)
 dd_string df_item_label(const df_item* item)
 {
 	const df_item_metadata* md = df_item_metadata_of(item);
-	return md != NULL ? md->label : df_string_empty();
+	return md != NULL ? df_interned_text(df_item_details_of(md)->label) : df_string_empty();
 }
 
 bool df_item_has_gps(const df_item* item)
@@ -1796,13 +1914,13 @@ int64_t df_item_file_or_metadata_created(const df_item* item)
 dd_string df_item_sidecars(const df_item* item)
 {
 	const df_item_metadata* md = df_item_metadata_of(item);
-	return md != NULL ? md->sidecars : df_string_empty();
+	return md != NULL ? df_interned_text(md->sidecars) : df_string_empty();
 }
 
 dd_string df_item_xmp(const df_item* item)
 {
 	const df_item_metadata* md = df_item_metadata_of(item);
-	return md != NULL ? md->xmp : df_string_empty();
+	return md != NULL ? df_interned_text(md->xmp) : df_string_empty();
 }
 
 size_t df_item_sidecars_count(const df_item* item)
@@ -2083,27 +2201,28 @@ df_item_display_info df_item_populate_info(const df_item* item)
 		result.duplicates = item->file != NULL ? (int32_t)item->file->duplicates.count : 0;
 
 		const df_item_metadata* md = df_item_metadata_of(item);
+		const df_item_details* details = df_item_details_of(md);
 		if (md != NULL)
 		{
-			result.title = md->title;
+			result.title = df_interned_text(md->title);
 			result.caption = df_library_caption(md);
 			result.episode = df_episode_label(md);
 			if (md->kind == DF_MEDIA_KIND_FILM)
 			{
 				result.year = (int32_t)md->year;
 			}
-			result.track = (int32_t)md->track.x;
-			result.disk = (int32_t)md->disk.x;
+			result.track = (int32_t)details->track.x;
+			result.disk = (int32_t)details->disk.x;
 			result.duration = (int32_t)md->duration;
 			result.rating = (int32_t)md->rating;
-			result.label = md->label;
+			result.label = df_interned_text(details->label);
 			result.sidecars = (int32_t)df_item_sidecars_count(item);
-			result.bitrate = md->bitrate;
-			result.pixel_format = md->pixel_format;
+			result.bitrate = df_interned_text(details->bitrate);
+			result.pixel_format = df_interned_text(details->pixel_format);
 			result.dimensions = df_item_metadata_dimensions(md);
-			result.audio_channels = md->audio_channels;
-			result.audio_sample_rate = md->audio_sample_rate;
-			result.audio_sample_type = md->audio_sample_type;
+			result.audio_channels = details->audio_channels;
+			result.audio_sample_rate = details->audio_sample_rate;
+			result.audio_sample_type = details->audio_sample_type;
 		}
 
 		result.icon = mt->icon;
@@ -2349,11 +2468,11 @@ df_item_set_info df_item_set_get_info(const df_item_set* set)
 			}
 			if (df_item_is_media(item))
 			{
-				if (md->tags.len == 0)
+				if (df_interned_text(md->tags).len == 0)
 				{
 					result.untagged += 1;
 				}
-				if (md->location_country.len == 0)
+				if (df_interned_text(md->location_country).len == 0)
 				{
 					result.unlocated += 1;
 				}
@@ -2361,7 +2480,7 @@ df_item_set_info df_item_set_get_info(const df_item_set* set)
 				{
 					result.unrated += 1;
 				}
-				if (md->copyright_credit.len == 0)
+				if (df_interned_text(df_item_details_of(md)->copyright_credit).len == 0)
 				{
 					result.uncredited += 1;
 				}
@@ -2788,9 +2907,9 @@ static df_group_key location_group_key(const df_item* item, df_location_cache* l
 		return make_typed_group_key(DF_GROUP_KEY_GROUPED_NO_VALUE);
 	}
 
-	dd_string country = md->location_country;
-	dd_string state = md->location_state;
-	dd_string place = md->location_place;
+	dd_string country = df_interned_text(md->location_country);
+	dd_string state = df_interned_text(md->location_state);
+	dd_string place = df_interned_text(md->location_place);
 
 	if (locations != NULL && df_gps_is_valid(md->coordinate) && (country.len == 0 || state.len == 0 || place.len == 0))
 	{
@@ -2830,11 +2949,11 @@ static df_group_key camera_group_key(const df_item* item)
 		return make_typed_group_key((uint32_t)ft->group->key);
 	}
 	const df_item_metadata* md = df_item_metadata_of(item);
-	if (md != NULL && md->camera_manufacturer.len > 0)
+	if (md != NULL && df_interned_text(md->camera_manufacturer).len > 0)
 	{
 		df_group_key result = make_typed_group_key(DF_GROUP_KEY_GROUPED_VALUE);
-		result.text1 = md->camera_manufacturer;
-		result.text2 = md->camera_model;
+		result.text1 = df_interned_text(md->camera_manufacturer);
+		result.text2 = df_interned_text(md->camera_model);
 		return result;
 	}
 	return make_typed_group_key(DF_GROUP_KEY_GROUPED_NO_VALUE);
@@ -2848,37 +2967,39 @@ static df_group_key album_show_group_key(const df_item* item)
 		return make_typed_group_key((uint32_t)ft->group->key);
 	}
 	const df_item_metadata* md = df_item_metadata_of(item);
+	const df_item_details* details = df_item_details_of(md);
 	if (md == NULL)
 	{
 		return make_typed_group_key(DF_GROUP_KEY_GROUPED_NO_VALUE);
 	}
-	if (md->show.len > 0)
+	if (df_interned_text(details->show).len > 0)
 	{
 		df_group_key result = make_typed_group_key(DF_GROUP_KEY_GROUPED_VALUE);
-		result.text1 = md->show;
+		result.text1 = df_interned_text(details->show);
 		result.text1_prop_type = DF_PROP_SHOW;
-		if (md->season != 0)
+		if (details->season != 0)
 		{
-			result.order3 = (int32_t)md->season;
+			result.order3 = (int32_t)details->season;
 		}
 		return result;
 	}
-	if (md->album_artist.len > 0 || md->artist.len > 0 || md->album.len > 0)
+	if (df_interned_text(details->album_artist).len > 0 || df_interned_text(details->artist).len > 0 ||
+	    df_interned_text(details->album).len > 0)
 	{
 		df_group_key result = make_typed_group_key(DF_GROUP_KEY_GROUPED_VALUE);
-		if (md->album_artist.len > 0)
+		if (df_interned_text(details->album_artist).len > 0)
 		{
-			result.text1 = md->album_artist;
+			result.text1 = df_interned_text(details->album_artist);
 			result.text1_prop_type = DF_PROP_ALBUM_ARTIST;
 		}
-		else if (md->artist.len > 0)
+		else if (df_interned_text(details->artist).len > 0)
 		{
-			result.text1 = md->artist;
+			result.text1 = df_interned_text(details->artist);
 			result.text1_prop_type = DF_PROP_ARTIST;
 		}
-		if (md->album.len > 0)
+		if (df_interned_text(details->album).len > 0)
 		{
-			result.text2 = md->album;
+			result.text2 = df_interned_text(details->album);
 		}
 		return result;
 	}
@@ -2910,11 +3031,13 @@ static df_group_key artist_group_key(const df_item* item)
 		return make_typed_group_key((uint32_t)ft->group->key);
 	}
 	const df_item_metadata* md = df_item_metadata_of(item);
-	if (md != NULL && (md->artist.len > 0 || md->album_artist.len > 0))
+	const df_item_details* md_details = df_item_details_of(md);
+	if (md != NULL &&
+	    (df_interned_text(md_details->artist).len > 0 || df_interned_text(md_details->album_artist).len > 0))
 	{
-		const bool own = md->artist.len > 0;
+		const bool own = df_interned_text(md_details->artist).len > 0;
 		df_group_key result = make_typed_group_key(DF_GROUP_KEY_GROUPED_VALUE);
-		result.text1 = own ? md->artist : md->album_artist;
+		result.text1 = own ? df_interned_text(md_details->artist) : df_interned_text(md_details->album_artist);
 		result.text1_prop_type = own ? DF_PROP_ARTIST : DF_PROP_ALBUM_ARTIST;
 		return result;
 	}
@@ -2929,10 +3052,11 @@ static df_group_key genre_group_key(const df_item* item)
 		return make_typed_group_key((uint32_t)ft->group->key);
 	}
 	const df_item_metadata* md = df_item_metadata_of(item);
-	if (md != NULL && md->genre.len > 0)
+	const df_item_details* md_details = df_item_details_of(md);
+	if (md != NULL && df_interned_text(md_details->genre).len > 0)
 	{
 		df_group_key result = make_typed_group_key(DF_GROUP_KEY_GROUPED_VALUE);
-		result.text1 = md->genre;
+		result.text1 = df_interned_text(md_details->genre);
 		result.text1_prop_type = DF_PROP_GENRE;
 		return result;
 	}
@@ -2987,6 +3111,7 @@ static df_group_key rating_group_key(const df_item* item)
 		return make_typed_group_key((uint32_t)ft->group->key);
 	}
 	const df_item_metadata* md = df_item_metadata_of(item);
+	const df_item_details* md_details = df_item_details_of(md);
 	df_group_key result = make_typed_group_key(DF_GROUP_KEY_GROUPED_NO_VALUE);
 	if (md != NULL)
 	{
@@ -2995,9 +3120,9 @@ static df_group_key rating_group_key(const df_item* item)
 			result.type = DF_GROUP_KEY_GROUPED_VALUE;
 			result.order1 = md->rating == -1 ? DF_RATING_REJECT_NUM : DF_RATING_BASE_NUM - (int32_t)md->rating;
 		}
-		if (md->label.len > 0)
+		if (df_interned_text(md_details->label).len > 0)
 		{
-			result.text1 = md->label;
+			result.text1 = df_interned_text(md_details->label);
 			result.type = DF_GROUP_KEY_GROUPED_VALUE;
 		}
 	}
@@ -3268,6 +3393,7 @@ static int32_t cmp_u64_desc(uint64_t a, uint64_t b, dd_string na, dd_string nb)
 static void sequence_key_of(const df_item* item, int32_t out_i[3], int64_t* out_t)
 {
 	const df_item_metadata* md = df_item_metadata_of(item);
+	const df_item_details* details = df_item_details_of(md);
 	out_i[0] = 1;
 	out_i[1] = 0;
 	out_i[2] = 0;
@@ -3276,30 +3402,30 @@ static void sequence_key_of(const df_item* item, int32_t out_i[3], int64_t* out_
 	{
 		return;
 	}
-	if (md->show.len > 0)
+	if (df_interned_text(details->show).len > 0)
 	{
-		if (!df_xy16_is_null(md->episode) || md->is_special)
+		if (!df_xy16_is_null(details->episode) || md->is_special)
 		{
 			out_i[0] = 0;
-			out_i[1] = (int32_t)md->season;
-			out_i[2] = (int32_t)md->episode.x;
+			out_i[1] = (int32_t)details->season;
+			out_i[2] = (int32_t)details->episode.x;
 			return;
 		}
 		if (md->kind == DF_MEDIA_KIND_EPISODE)
 		{
 			out_i[0] = 0;
-			out_i[1] = (int32_t)md->season;
+			out_i[1] = (int32_t)details->season;
 			out_i[2] = 0;
 			*out_t = df_item_metadata_created(md);
 			return;
 		}
 		return;
 	}
-	if (!df_xy16_is_null(md->track))
+	if (!df_xy16_is_null(details->track))
 	{
 		out_i[0] = 0;
-		out_i[1] = (int32_t)md->disk.x;
-		out_i[2] = (int32_t)md->track.x;
+		out_i[1] = (int32_t)details->disk.x;
+		out_i[2] = (int32_t)details->track.x;
 	}
 }
 
@@ -3372,17 +3498,23 @@ static int32_t cmp_items_core(item_sort_kind kind, const df_item* l, const df_it
 	case SORT_KIND_ALBUM:
 	{
 		const df_item_metadata* lmd = df_item_metadata_of(l);
+		const df_item_details* lmd_details = df_item_details_of(lmd);
 		const df_item_metadata* rmd = df_item_metadata_of(r);
-		const dd_string la = lmd != NULL ? lmd->album : df_string_empty();
-		const dd_string ra = rmd != NULL ? rmd->album : df_string_empty();
+		const df_item_details* rmd_details = df_item_details_of(rmd);
+		const dd_string la = lmd != NULL ? df_interned_text(lmd_details->album) : df_string_empty();
+		const dd_string ra = rmd != NULL ? df_interned_text(rmd_details->album) : df_string_empty();
 		if ((la.len == 0) != (ra.len == 0))
 		{
 			return ra.len == 0 ? -1 : 1;
 		}
 		const dd_string l_artist = lmd == NULL ? df_string_empty()
-		                                       : (lmd->album_artist.len > 0 ? lmd->album_artist : lmd->artist);
+		                                       : (df_interned_text(lmd_details->album_artist).len > 0
+		                                              ? df_interned_text(lmd_details->album_artist)
+		                                              : df_interned_text(lmd_details->artist));
 		const dd_string r_artist = rmd == NULL ? df_string_empty()
-		                                       : (rmd->album_artist.len > 0 ? rmd->album_artist : rmd->artist);
+		                                       : (df_interned_text(rmd_details->album_artist).len > 0
+		                                              ? df_interned_text(rmd_details->album_artist)
+		                                              : df_interned_text(rmd_details->artist));
 		const int32_t ca = txt_icmp(l_artist, r_artist);
 		if (ca != 0)
 		{
@@ -3393,14 +3525,14 @@ static int32_t cmp_items_core(item_sort_kind kind, const df_item* l, const df_it
 		{
 			return cb;
 		}
-		const int32_t ld = lmd != NULL ? (int32_t)lmd->disk.x : 0;
-		const int32_t rd = rmd != NULL ? (int32_t)rmd->disk.x : 0;
+		const int32_t ld = lmd != NULL ? (int32_t)lmd_details->disk.x : 0;
+		const int32_t rd = rmd != NULL ? (int32_t)rmd_details->disk.x : 0;
 		if (ld != rd)
 		{
 			return ld < rd ? -1 : 1;
 		}
-		const int32_t ltk = lmd != NULL ? (int32_t)lmd->track.x : 0;
-		const int32_t rtk = rmd != NULL ? (int32_t)rmd->track.x : 0;
+		const int32_t ltk = lmd != NULL ? (int32_t)lmd_details->track.x : 0;
+		const int32_t rtk = rmd != NULL ? (int32_t)rmd_details->track.x : 0;
 		if (ltk != rtk)
 		{
 			return ltk < rtk ? -1 : 1;
@@ -3468,6 +3600,12 @@ static int32_t cmp_detail_str(dd_string a, dd_string b, bool ascending)
 	return ascending ? c : -c;
 }
 
+/* Orders an album's tracks disc by disc. */
+static int64_t disc_and_track(const df_item_display_info* info)
+{
+	return (int64_t)df_max_i32(info->disk, 0) * INT32_MAX + info->track;
+}
+
 static int32_t cmp_detail_cb(void* ctx_ptr, const void* a_ptr, const void* b_ptr)
 {
 	const detail_sort_ctx* ctx = (const detail_sort_ctx*)ctx_ptr;
@@ -3479,9 +3617,8 @@ static int32_t cmp_detail_cb(void* ctx_ptr, const void* a_ptr, const void* b_ptr
 
 	switch (ctx->column)
 	{
-	case DF_DETAIL_COLUMN_DISK: c = cmp_detail_i64(la.disk > 0, la.disk, rb.disk > 0, rb.disk, ctx->ascending); break;
 	case DF_DETAIL_COLUMN_TRACK:
-		c = cmp_detail_i64(la.track > 0, la.track, rb.track > 0, rb.track, ctx->ascending);
+		c = cmp_detail_i64(la.track > 0, disc_and_track(&la), rb.track > 0, disc_and_track(&rb), ctx->ascending);
 		break;
 	case DF_DETAIL_COLUMN_EPISODE: c = cmp_detail_str(la.episode, rb.episode, ctx->ascending); break;
 	case DF_DETAIL_COLUMN_YEAR: c = cmp_detail_i64(la.year > 0, la.year, rb.year > 0, rb.year, ctx->ascending); break;
@@ -4170,7 +4307,7 @@ static void rename_item(df_item* item, df_index_state* index, dd_string new_name
 		return;
 	}
 	memcpy(new_filename_buf, new_name.p, new_name.len);
-	memcpy(new_filename_buf + new_name.len, ext.p, ext.len);
+	if (ext.len != 0) memcpy(new_filename_buf + new_name.len, ext.p, ext.len);
 	new_filename_buf[fn_len] = 0;
 	const dd_string new_filename = dd_string_make(new_filename_buf, fn_len);
 

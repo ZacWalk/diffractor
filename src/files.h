@@ -728,6 +728,8 @@ void df_file_update_result_init(df_file_update_result* r);
 void df_file_update_result_free(df_file_update_result* r);
 
 bool df_file_crc32_checked(dd_string path, const df_cancel* cancel, uint32_t cancel_gen, uint32_t* out_crc);
+/* The checksum the index keeps as crc32c, which is a different polynomial from the one above. */
+bool df_file_crc32c_checked(dd_string path, const df_cancel* cancel, uint32_t cancel_gen, uint32_t* out_crc);
 
 typedef struct df_edit_source_revision
 {
@@ -1057,8 +1059,10 @@ typedef struct df_archive_item
 {
 	uint64_t key;
 	uint8_t ui_state;
+	bool compressed_size_known;
 	int64_t modified_seconds;
 	char filename[DF_PATH_CAP];
+	char compressed_text[32]; /* Blank when the format has no reliable per-entry size. */
 	dd_string full_name;
 	uint64_t uncompressed_size;
 	uint64_t compressed_size;

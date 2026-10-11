@@ -12,6 +12,8 @@ Commands:
   debug         Configure and build Debug
   release       Configure and build Release
   asan          Configure, build and run sanitizer CTest (including unit suite)
+  asan-read     Sanitizer run over a real collection, read only (tools/asan_run.py read)
+  asan-write    Sanitizer run of everything that writes, on generated files (tools/asan_run.py write)
   test          Build and run CTest for Debug and Release
   test-debug    Build and run CTest for Debug
   test-release  Build and run CTest for Release
@@ -103,6 +105,8 @@ try {
         'debug'        { Build-Config 'debug' $rest }
         'release'      { Build-Config 'release' $rest }
         'asan'         { Test-Config 'asan' 'asan' $rest }
+        'asan-read'    { Build-Config 'asan' @(); Invoke-Checked python (@('-B', (Join-Path $PSScriptRoot 'tools\asan_run.py'), 'read') + $rest) }
+        'asan-write'   { Build-Config 'asan' @(); Invoke-Checked python (@('-B', (Join-Path $PSScriptRoot 'tools\asan_run.py'), 'write') + $rest) }
         'test'         { Test-Config 'debug' 'debug-checks' $rest; Test-Config 'release' 'release' $rest }
         'test-debug'   { Test-Config 'debug' 'debug-checks' $rest }
         'test-release' { Test-Config 'release' 'release' $rest }

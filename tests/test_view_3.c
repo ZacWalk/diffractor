@@ -70,6 +70,7 @@
 #include "ui_sid.h"
 #include "ui_tracker.h"
 #include "ui_view.h"
+#include "util_zip.h"
 #include "view_explore.h"
 #include "view_faces.h"
 #include "view_items.h"
@@ -113,7 +114,7 @@ static dd_string scan_file_tags_str(df_files* ff, dd_string path, dd_slice_u8 ou
 	df_file_scan_result_to_props(&sr, &md);
 	df_tag_set ts;
 	df_tag_set_init(&ts);
-	(void)df_tag_set_parse(&ts, md.tags);
+	(void)df_tag_set_parse(&ts, df_interned_text(md.tags));
 	const dd_string res = df_tag_set_to_string(&ts, df_cs(" "), false, out);
 	df_tag_set_free(&ts);
 	df_file_scan_result_free(&sr);
@@ -142,8 +143,8 @@ static df_index_folder* make_single_file_folder(dd_string folder_path, dd_string
 	folder->path = df_intern(folder_path);
 	folder->name = df_intern(sys_path_file_name(folder_path));
 	df_index_file* files = df_index_folder_files_to_fill(folder);
-	files[0].name = df_intern(name);
-	files[0].ft = df_files_file_type_from_name(files[0].name);
+	files[0].name = df_interned_of(name);
+	files[0].ft = df_files_file_type_from_name(df_interned_text(files[0].name));
 	files[0].size = size;
 	if (md != NULL)
 	{
@@ -703,11 +704,14 @@ static void check_rename_tools(dd_test* t, ui_window* w, dd_arena* scratch)
 		if (DD_EXPECT(t, panel != NULL && fabsf(panel->bounds.width - 340.0f) < 0.1f))
 		{
 			DD_EXPECT(t, icon != NULL && title != NULL && text != NULL && icon->bounds.y < 24.0f &&
-			             icon->bounds.x + icon->bounds.width <= title->bounds.x &&
-			             text->bounds.y >= icon->bounds.y + icon->bounds.height && text->bounds.x == icon->bounds.x &&
-			             text->bounds.width > title->bounds.width);
-			ui_input in = {.kind = UI_IN_POINTER_DOWN, .via = UI_VIA_POINTER, .button = UI_POINTER_LEFT,
-			               .clicks = 1, .at = {panel->bounds.x - 2.0f, 20.0f}};
+			                 icon->bounds.x + icon->bounds.width <= title->bounds.x &&
+			                 text->bounds.y >= icon->bounds.y + icon->bounds.height &&
+			                 text->bounds.x == icon->bounds.x && text->bounds.width > title->bounds.width);
+			ui_input in = {.kind = UI_IN_POINTER_DOWN,
+			               .via = UI_VIA_POINTER,
+			               .button = UI_POINTER_LEFT,
+			               .clicks = 1,
+			               .at = {panel->bounds.x - 2.0f, 20.0f}};
 			(void)ui_window_input(w, &in);
 			in.kind = UI_IN_POINTER_MOVE;
 			in.at.x -= 60.0f;
@@ -1034,35 +1038,35 @@ static void should_order_shows_and_albums_by_number(dd_test* t)
 	df_item_metadata md;
 
 	memset(&md, 0, sizeof md);
-	md.show = df_intern(df_cs("Show"));
+	df_test_set_detail(&md, show, df_interned_of(df_cs("Show")));
 	(void)add_test_item_to_set(&shows, df_cs("c:"), df_cs("c.mkv"), &md, 0);
 
 	memset(&md, 0, sizeof md);
-	md.show = df_intern(df_cs("Show"));
-	md.season = 2;
-	md.episode = df_number_pair(1, 0);
+	df_test_set_detail(&md, show, df_interned_of(df_cs("Show")));
+	df_test_set_detail(&md, season, 2);
+	df_test_set_detail(&md, episode, df_number_pair(1, 0));
 	md.kind = DF_MEDIA_KIND_EPISODE;
 	(void)add_test_item_to_set(&shows, df_cs("c:"), df_cs("b.mkv"), &md, 0);
 
 	memset(&md, 0, sizeof md);
-	md.show = df_intern(df_cs("Show"));
-	md.season = 1;
-	md.episode = df_number_pair(2, 0);
+	df_test_set_detail(&md, show, df_interned_of(df_cs("Show")));
+	df_test_set_detail(&md, season, 1);
+	df_test_set_detail(&md, episode, df_number_pair(2, 0));
 	md.kind = DF_MEDIA_KIND_EPISODE;
 	(void)add_test_item_to_set(&shows, df_cs("c:"), df_cs("a.mkv"), &md, 0);
 
 	memset(&md, 0, sizeof md);
-	md.show = df_intern(df_cs("Show"));
-	md.season = 2;
-	md.episode = df_number_pair(0, 0);
+	df_test_set_detail(&md, show, df_interned_of(df_cs("Show")));
+	df_test_set_detail(&md, season, 2);
+	df_test_set_detail(&md, episode, df_number_pair(0, 0));
 	md.is_special = true;
 	md.kind = DF_MEDIA_KIND_EPISODE;
 	(void)add_test_item_to_set(&shows, df_cs("c:"), df_cs("m.mkv"), &md, 0);
 
 	memset(&md, 0, sizeof md);
-	md.show = df_intern(df_cs("Show"));
-	md.season = 1;
-	md.episode = df_number_pair(1, 0);
+	df_test_set_detail(&md, show, df_interned_of(df_cs("Show")));
+	df_test_set_detail(&md, season, 1);
+	df_test_set_detail(&md, episode, df_number_pair(1, 0));
 	md.kind = DF_MEDIA_KIND_EPISODE;
 	(void)add_test_item_to_set(&shows, df_cs("c:"), df_cs("z.mkv"), &md, 0);
 
@@ -1099,21 +1103,21 @@ static void should_order_shows_and_albums_by_number(dd_test* t)
 	df_item_set_init(&tracks);
 
 	memset(&md, 0, sizeof md);
-	md.album = df_intern(df_cs("Album"));
-	md.disk = df_number_pair(2, 0);
-	md.track = df_number_pair(1, 0);
+	df_test_set_detail(&md, album, df_interned_of(df_cs("Album")));
+	df_test_set_detail(&md, disk, df_number_pair(2, 0));
+	df_test_set_detail(&md, track, df_number_pair(1, 0));
 	(void)add_test_item_to_set(&tracks, df_cs("c:"), df_cs("Sun.mp3"), &md, 0);
 
 	memset(&md, 0, sizeof md);
-	md.album = df_intern(df_cs("Album"));
-	md.disk = df_number_pair(1, 0);
-	md.track = df_number_pair(2, 0);
+	df_test_set_detail(&md, album, df_interned_of(df_cs("Album")));
+	df_test_set_detail(&md, disk, df_number_pair(1, 0));
+	df_test_set_detail(&md, track, df_number_pair(2, 0));
 	(void)add_test_item_to_set(&tracks, df_cs("c:"), df_cs("Rain.mp3"), &md, 0);
 
 	memset(&md, 0, sizeof md);
-	md.album = df_intern(df_cs("Album"));
-	md.disk = df_number_pair(1, 0);
-	md.track = df_number_pair(1, 0);
+	df_test_set_detail(&md, album, df_interned_of(df_cs("Album")));
+	df_test_set_detail(&md, disk, df_number_pair(1, 0));
+	df_test_set_detail(&md, track, df_number_pair(1, 0));
 	(void)add_test_item_to_set(&tracks, df_cs("c:"), df_cs("Wind.mp3"), &md, 0);
 
 	dd_view_string empty_sel = {NULL, 0};
@@ -1269,19 +1273,19 @@ static void should_group_by_year_artist_and_genre(dd_test* t)
 	df_item_metadata md;
 
 	memset(&md, 0, sizeof md);
-	md.artist = df_intern(df_cs("Queen"));
-	md.genre = df_intern(df_cs("Rock; Pop"));
+	df_test_set_detail(&md, artist, df_interned_of(df_cs("Queen")));
+	df_test_set_detail(&md, genre, df_interned_of(df_cs("Rock; Pop")));
 	md.year = 1998;
 	(void)add_test_item_to_set(&items, df_cs("c:"), df_cs("one.mp3"), &md, 0);
 
 	memset(&md, 0, sizeof md);
-	md.album_artist = df_intern(df_cs("Queen"));
+	df_test_set_detail(&md, album_artist, df_interned_of(df_cs("Queen")));
 	md.year = 2005;
 	(void)add_test_item_to_set(&items, df_cs("c:"), df_cs("two.mp3"), &md, 0);
 
 	memset(&md, 0, sizeof md);
-	md.artist = df_intern(df_cs("ABBA"));
-	md.genre = df_intern(df_cs("Pop"));
+	df_test_set_detail(&md, artist, df_interned_of(df_cs("ABBA")));
+	df_test_set_detail(&md, genre, df_interned_of(df_cs("Pop")));
 	md.year = 2005;
 	(void)add_test_item_to_set(&items, df_cs("c:"), df_cs("three.mp3"), &md, 0);
 
@@ -1437,10 +1441,6 @@ static void should_sort_and_size_a_detail_group_from_its_headings(dd_test* t)
 	                   listing_order_names(&fx->state.listing, dd_slice_of(buf, sizeof buf)),
 	                   "the toolbar's order until a heading is clicked", __FILE__, __LINE__);
 
-	df_expect_bool_eq(t, false,
-	                  df_is_detail_column_hidden(DF_DETAIL_COLUMN_TITLE) ||
-	                      df_is_detail_column_hidden(DF_DETAIL_COLUMN_DURATION),
-	                  "a heading for the name and for each column the rows fill", __FILE__, __LINE__);
 	df_expect_bool_eq(t, false, df_view_state_take_items_scroll_hold(&fx->state),
 	                  "a rebuild keeps the middle row where it is", __FILE__, __LINE__);
 
@@ -1508,40 +1508,48 @@ static void should_sort_and_size_a_detail_group_from_its_headings(dd_test* t)
 }
 
 // docs/product.md#application-structure: a detail group's headings open a menu of its columns, each ticked while it is
-// shown; one hidden there leaves every details list until it is shown again (#275).
+// shown; one hidden there leaves every details list of that type until it is shown again or the columns are reset (#275).
 static void should_hide_a_details_column_from_its_headings(dd_test* t)
 {
-	char saved[DF_TAGS_TEXT_CAP];
-	df_text_copy(dd_slice_of((uint8_t*)saved, sizeof saved), df_cs(df_setting()->hidden_detail_columns));
-	df_setting()->hidden_detail_columns[0] = '\0';
+	char saved[DF_LINE_CAP];
+	df_text_copy(dd_slice_of(saved, sizeof saved), df_cs(df_setting()->detail_columns));
+	df_setting()->detail_columns[0] = '\0';
 
-	df_expect_bool_eq(t, true,
-	                  !df_is_detail_column_hidden(DF_DETAIL_COLUMN_FILE_SIZE) &&
-	                      !df_is_detail_column_hidden(DF_DETAIL_COLUMN_DURATION),
-	                  "the size and the length head their columns", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, !df_is_detail_column_hidden(DF_DETAIL_COLUMN_FILE_SIZE),
-	                  "the headings' menu offers Size, ticked as it is shown", __FILE__, __LINE__);
+	const uint32_t audio = 1u << DF_DETAIL_TYPE_AUDIO;
+	const uint32_t photo = 1u << DF_DETAIL_TYPE_PHOTO;
+	const uint32_t size = df_detail_column_bit(DF_DETAIL_COLUMN_FILE_SIZE);
+	const uint32_t bitrate = df_detail_column_bit(DF_DETAIL_COLUMN_BITRATE);
+	const uint32_t audio_default = df_shown_detail_columns(audio);
+	const uint32_t photo_default = df_shown_detail_columns(photo);
 
-	df_hide_detail_column(DF_DETAIL_COLUMN_FILE_SIZE, true);
-	df_expect_bool_eq(t, true, df_is_detail_column_hidden(DF_DETAIL_COLUMN_FILE_SIZE), "chosen, it hides the column",
-	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_is_detail_column_hidden(DF_DETAIL_COLUMN_FILE_SIZE), "and its values", __FILE__,
-	                  __LINE__);
-	df_expect_bool_eq(t, false, df_is_detail_column_hidden(DF_DETAIL_COLUMN_DURATION), "and that column alone",
-	                  __FILE__, __LINE__);
-	df_expect_text_ieq(t, df_cs("size"), df_cs(df_setting()->hidden_detail_columns),
-	                   "from every details list, kept with the settings", __FILE__, __LINE__);
-	df_expect_bool_eq(t, false, !df_is_detail_column_hidden(DF_DETAIL_COLUMN_FILE_SIZE), "offered again, unticked",
-	                  __FILE__, __LINE__);
+	df_show_detail_column(audio, DF_DETAIL_COLUMN_FILE_SIZE, false);
+	df_show_detail_column(audio, DF_DETAIL_COLUMN_BITRATE, true);
+	df_show_detail_column(audio, DF_DETAIL_COLUMN_TITLE, false);
+	DD_EXPECT_EQ_U64(t, (audio_default & ~size) | bitrate, df_shown_detail_columns(audio));
+	DD_EXPECT_EQ_U64(t, photo_default, df_shown_detail_columns(photo));
+	DD_EXPECT_EQ_U64(t, audio_default | bitrate | photo_default, df_shown_detail_columns(audio | photo));
+	DD_EXPECT_STR(t, "audio -size +bitrate", df_cs(df_setting()->detail_columns));
 
-	df_hide_detail_column(DF_DETAIL_COLUMN_FILE_SIZE, false);
-	df_expect_bool_eq(t, false, df_is_detail_column_hidden(DF_DETAIL_COLUMN_FILE_SIZE), "to show it", __FILE__,
-	                  __LINE__);
-	df_expect_text_ieq(t, df_cs(""), df_cs(df_setting()->hidden_detail_columns), "in every details list", __FILE__,
-	                   __LINE__);
+	df_show_detail_column(photo, DF_DETAIL_COLUMN_SIDECARS, true);
+	df_reset_detail_columns(audio);
+	DD_EXPECT_EQ_U64(t, audio_default, df_shown_detail_columns(audio));
+	DD_EXPECT_STR(t, "photo +sidecars", df_cs(df_setting()->detail_columns));
 
-	df_text_copy(dd_slice_of((uint8_t*)df_setting()->hidden_detail_columns, sizeof df_setting()->hidden_detail_columns),
-	             df_cs(saved));
+	/* The longest choice, every column of every type changed, fits the setting. */
+	for (uint32_t type = 0; type < DF_DETAIL_TYPE_COUNT; ++type)
+	{
+		df_reset_detail_columns(1u << type);
+		const uint32_t shown = df_shown_detail_columns(1u << type);
+		for (int32_t i = 0; i < DF_DETAIL_COLUMN_COUNT; ++i)
+		{
+			const df_detail_column column = (df_detail_column)i;
+			df_show_detail_column(1u << type, column, (shown & df_detail_column_bit(column)) == 0);
+		}
+	}
+	DD_EXPECT_EQ_U64(t, 0,
+	                 df_shown_detail_columns(audio) & audio_default & ~df_detail_column_bit(DF_DETAIL_COLUMN_TITLE));
+
+	df_text_copy(dd_slice_of(df_setting()->detail_columns, sizeof df_setting()->detail_columns), df_cs(saved));
 }
 
 // The item under the pointer is marked at once: a fade trails a pointer moving down a list.
@@ -1607,25 +1615,25 @@ static void should_play_on_to_the_next_episode(dd_test* t)
 	df_item_metadata md;
 
 	memset(&md, 0, sizeof md);
-	md.show = df_intern(df_cs("Show"));
-	md.season = 1;
-	md.episode = df_number_pair(5, 0);
+	df_test_set_detail(&md, show, df_interned_of(df_cs("Show")));
+	df_test_set_detail(&md, season, 1);
+	df_test_set_detail(&md, episode, df_number_pair(5, 0));
 	md.kind = DF_MEDIA_KIND_EPISODE;
 	df_date_pack_add_utc(&md.dates, DF_DATE_SOURCE_FILE_CREATED, make_utc_date(2020, 1, 1, 0, 0, 0));
 	(void)add_test_item_to_set(&items, df_cs("c:"), df_cs("Show.S01E05.720p.mkv"), &md, 0);
 
 	memset(&md, 0, sizeof md);
-	md.show = df_intern(df_cs("Show"));
-	md.season = 1;
-	md.episode = df_number_pair(5, 0);
+	df_test_set_detail(&md, show, df_interned_of(df_cs("Show")));
+	df_test_set_detail(&md, season, 1);
+	df_test_set_detail(&md, episode, df_number_pair(5, 0));
 	md.kind = DF_MEDIA_KIND_EPISODE;
 	df_date_pack_add_utc(&md.dates, DF_DATE_SOURCE_FILE_CREATED, make_utc_date(2021, 1, 1, 0, 0, 0));
 	(void)add_test_item_to_set(&items, df_cs("c:"), df_cs("Show.S01E05.1080p.mkv"), &md, 0);
 
 	memset(&md, 0, sizeof md);
-	md.show = df_intern(df_cs("Show"));
-	md.season = 1;
-	md.episode = df_number_pair(6, 0);
+	df_test_set_detail(&md, show, df_interned_of(df_cs("Show")));
+	df_test_set_detail(&md, season, 1);
+	df_test_set_detail(&md, episode, df_number_pair(6, 0));
 	md.kind = DF_MEDIA_KIND_EPISODE;
 	df_date_pack_add_utc(&md.dates, DF_DATE_SOURCE_FILE_CREATED, make_utc_date(2019, 1, 1, 0, 0, 0));
 	(void)add_test_item_to_set(&items, df_cs("c:"), df_cs("Show.S01E06.720p.mkv"), &md, 0);
@@ -3938,27 +3946,35 @@ static void should_keep_tracker_channel_headers_in_view(dd_test* t)
 	df_tracker_bank_bind(&fixture_scratch->bank, NULL, 1, 2, details);
 	df_expect_bool_eq(t, true, fixture_scratch->bank.samples.rows.count > 0, "the samples are a panel of the stack",
 	                  __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, fixture_scratch->bank.samples.rows.count > 0, "in the common table", __FILE__, __LINE__);
 	df_expect_bool_eq(t, true,
 	                  df_tracker_bank_fields[4].label == DF_T_TRACKER_NOTES &&
-	                      df_tracker_bank_fields[5].label == DF_T_TRACKER_RANGE,
+	                      df_tracker_bank_fields[5].label == DF_T_TRACKER_RANGE &&
+	                      df_tracker_bank_fields[6].label == DF_T_PROP_NAME_CHANNELS,
 	                  "under headings of their own", __FILE__, __LINE__);
 	const df_tracker_bank_row* r0 = (const df_tracker_bank_row*)df_array_at(&fixture_scratch->bank.samples.rows, 0);
-	df_expect_bool_eq(t, true, r0 != NULL && strlen(r0->notes_text) > 0 && strlen(r0->range_text) > 0,
-	                  "the sample's notes and their range are shown", __FILE__, __LINE__);
-	df_expect_bool_eq(t, true, df_tracker_bank_fields[3].label != 0 && df_tracker_bank_fields[5].label != 0,
-	                  "the bank's columns are headed", __FILE__, __LINE__);
+	df_expect_bool_eq(t, true, r0 != NULL && r0->notes_text[0] && r0->range_text[0] && r0->channels_text[0],
+	                  "the sample's notes, range and channel count are shown", __FILE__, __LINE__);
 	df_expect_u32_eq(t, UI_DONE,
 	                 df_tracker_bank_sort(&fixture_scratch->bank, NULL, 1, 1, 2,
-	                                      &(ui_sort){.field = 2, .descending = 0}),
+	                                      &(ui_sort){.field = 6, .descending = 1}),
 	                 "a heading answers a press", __FILE__, __LINE__);
-	df_expect_u32_eq(t, 2, fixture_scratch->bank.samples.sort_field, "and sorts the bank by its column", __FILE__,
+	df_expect_u32_eq(t, 6, fixture_scratch->bank.samples.sort_field, "and sorts the bank by its column", __FILE__,
 	                 __LINE__);
 	const bool sort_desc = fixture_scratch->bank.samples.descending;
 	df_tracker_bank_bind(&fixture_scratch->bank, NULL, 1, 2, details);
-	df_expect_u32_eq(t, 2, fixture_scratch->bank.samples.sort_field, "which the rebuilt bank keeps", __FILE__,
+	df_expect_u32_eq(t, 6, fixture_scratch->bank.samples.sort_field, "which the rebuilt bank keeps", __FILE__,
 	                 __LINE__);
 	df_expect_bool_eq(t, sort_desc, fixture_scratch->bank.samples.descending, "the same way round", __FILE__, __LINE__);
+	/* When a module plays instruments, the samples still have names but no usage columns. */
+	const df_tracker_tune_details instruments = {.samples = details->samples,
+	                                             .instruments = details->samples,
+	                                             .instrument_use = details->sample_use};
+	df_tracker_bank_bind(&fixture_scratch->bank, NULL, 1, 2, &instruments);
+	DD_EXPECT(t, fixture_scratch->bank.samples.field_count == DF_TRACKER_BANK_NAME_FIELDS);
+	DD_EXPECT(t, fixture_scratch->bank.instruments.field_count == DF_TRACKER_BANK_FIELD_COUNT);
+	DD_EXPECT(t, df_tracker_bank_sort(&fixture_scratch->bank, NULL, 2, 1, 2, &(ui_sort){.field = 6}) == UI_DONE);
+	DD_EXPECT(t, fixture_scratch->bank.instruments.order.count != 0 &&
+	                 *(const uint32_t*)fixture_scratch->bank.instruments.order.p == 0);
 	df_tracker_bank_free(&fixture_scratch->bank, NULL, 1, 2);
 
 	df_tracker_monitor_destroy(&fixture_scratch->monitor);
@@ -3999,6 +4015,15 @@ static void should_share_ordinary_media_transport_with_native_monitors(dd_test* 
 		                  names[i], __FILE__, __LINE__);
 		df_expect_bool_eq(t, true, rows.count > 0, "ordinary and native media use the same controls panel", __FILE__,
 		                  __LINE__);
+		/* docs/selection-controls.md#singular-media: Play and Playback options stand on the transport alone. */
+		bool repeats_transport = false;
+		for (size_t j = 0; j < rows.count; ++j)
+		{
+			const df_selection_row* r = (const df_selection_row*)df_array_at(&rows, j);
+			repeats_transport |= r->command == DF_CMD_PLAY || r->command == DF_CMD_MENU_PLAYBACK;
+		}
+		df_expect_bool_eq(t, false, repeats_transport, "the title row does not repeat the transport's buttons",
+		                  __FILE__, __LINE__);
 		df_array_free(&rows);
 
 		df_index_folder_release(folder);
@@ -4335,6 +4360,26 @@ static void exercise_monitor(dd_test* t, ui_window* w, test_ui_host_ctx* hc, con
 	ops->activate(s, (ld_size){1400, 720});
 	ui_frame frame = {0};
 	DD_EXPECT(t, ui_window_frame(w, &hc->scratch, &frame));
+	if (kind == DF_MEDIA_PRES_TRACKER)
+	{
+		/* The bank used to exist only in the monitor test, never in the Items stack. */
+		uint32_t banks = 0;
+		for (uint32_t i = 0; i < view->count; ++i)
+		{
+			if (view->def[i].kind != UI_TABLE) continue;
+			const uint32_t id = view->def[i].id;
+			const ui_table_state* table = ui_state(view, id);
+			const ui_binding* binding = &table->items.binding;
+			if (binding->fields != df_tracker_bank_fields) continue;
+			++banks;
+			DD_EXPECT(t, table->control.bounds.height > 0 && binding->count > 1);
+			const ui_event sort = {.type = UI_EV_SORT, .id = id, .in.sort = {.field = 2, .descending = 1}};
+			DD_EXPECT(t, ops->fn(s, view, &sort, NULL) == UI_DONE);
+			ops->update_media_elements(s);
+			DD_EXPECT(t, binding->order_count > 1 && binding->order[0] == binding->count - 1);
+		}
+		DD_EXPECT(t, banks == (ops->type == DF_VIEW_TYPE_ITEMS ? 1u : 0u));
+	}
 	if (kind == DF_MEDIA_PRES_DOCUMENT || kind == DF_MEDIA_PRES_ARCHIVE)
 	{
 		const ui_switch_state* modes = ui_state(view, DF_PREVIEW_MODES);
@@ -4413,7 +4458,8 @@ static void exercise_monitor(dd_test* t, ui_window* w, test_ui_host_ctx* hc, con
 		sid.drawn = small;
 		sid.layout_bounds = (ld_rect){0, 0, 220, 300};
 		sid.layout_songs = 200;
-		ui_input scroll = {.kind = UI_IN_WHEEL, .delta = {.y = 1.0f},
+		ui_input scroll = {.kind = UI_IN_WHEEL,
+		                   .delta = {.y = 1.0f},
 		                   .at = {(float)small.tune_chips[0].left, (float)small.tune_chips[0].top}};
 		DD_EXPECT(t, df_sid_monitor_pointer(&sid, NULL, &scroll) == UI_DONE && sid.first_tune == 1);
 		scroll.kind = UI_IN_POINTER_DOWN;
@@ -4439,8 +4485,8 @@ static void exercise_monitor(dd_test* t, ui_window* w, test_ui_host_ctx* hc, con
 		ui_paint_event short_paint = paint;
 		short_paint.pixels = (ld_rect){0, 0, 2400, 1600};
 		df_tracker_monitor_paint(&tracker, view, &short_paint);
-		DD_EXPECT(t, tracker.rows_visible == 33 && tracker.font_scale == paint.scale &&
-		                 tracker.status.left > 0 && tracker.status.top > 0);
+		DD_EXPECT(t, tracker.rows_visible == 33 && tracker.font_scale == paint.scale && tracker.status.left > 0 &&
+		                 tracker.status.top > 0);
 		short_paint.pixels = (ld_rect){0, 0, 1248, 150};
 		df_tracker_monitor_paint(&tracker, view, &short_paint);
 		DD_EXPECT(t, tracker.rows_visible > 0 && tracker.grid.bottom <= 150);
@@ -4465,7 +4511,7 @@ static void exercise_monitor(dd_test* t, ui_window* w, test_ui_host_ctx* hc, con
 		{
 			if (DD_EXPECT(t, s->display->c64 != NULL))
 			{
-				/* The missing file fails before audio opens. Back must remain available after that failure. */
+				/* A cartridge with no ROM, and a tape cut before its program, fail before audio opens. Back must remain available after that failure. */
 				for (uint32_t i = 0; i < 1000 && c64_session_state(s->display->c64) != C64_SESSION_FAILED; ++i)
 				{
 					sys_sleep_ms(1);
@@ -4496,6 +4542,7 @@ static void check_interactive_monitor(dd_test* t, ui_window* w, test_ui_host_ctx
 	struct
 	{
 		df_view_state s;
+		uint8_t path_buf[DF_PATH_CAP];
 	}* fixture_scratch = dd_alloc(t->alloc, sizeof *fixture_scratch);
 	if (!DD_EXPECT(t, fixture_scratch != NULL))
 	{
@@ -4530,7 +4577,21 @@ static void check_interactive_monitor(dd_test* t, ui_window* w, test_ui_host_ctx
 			fixture_scratch->s.display->is_one = true;
 			fixture_scratch->s.textures = textures;
 			df_display_state* display = fixture_scratch->s.display;
-			if (kind == DF_MEDIA_PRES_DOCUMENT)
+			if (kind == DF_MEDIA_PRES_TRACKER)
+			{
+				df_array module;
+				df_array_init(&module, sizeof(uint8_t));
+				const dd_string path = df_test_temps_next_path(df_cs(".mod"),
+				                                               dd_slice_of(fixture_scratch->path_buf, DF_PATH_CAP));
+				if (DD_EXPECT_OK(t, df_make_test_tracker_module(6, &module)) &&
+				    DD_EXPECT(t, df_test_write_file(path, df_array_bytes(&module))))
+				{
+					display->tracker = df_tracker_tune_render_create(path, NULL);
+					DD_EXPECT(t, display->tracker != NULL && df_tracker_tune_render_load(display->tracker));
+				}
+				df_array_free(&module);
+			}
+			else if (kind == DF_MEDIA_PRES_DOCUMENT)
 			{
 				df_document_text text;
 				DD_EXPECT_OK(t, df_decode_document(bytes, df_cs("c"), true, &text));
@@ -4604,7 +4665,17 @@ static void should_route_monitor_controls_in_items_and_fullscreen(dd_test* t)
 				uint8_t crt[64] = "C64 CARTRIDGE   ";
 				crt[0x13] = 0x40;
 				crt[0x14] = 1;
-				const uint8_t prg[] = {0x01, 0x08, 0, 0};
+				/* A tape that lists a program whose bytes are missing. */
+				uint8_t t64[96] = "C64 tape image file";
+				t64[0x22] = t64[0x24] = 1;
+				t64[0x40] = 1;
+				t64[0x41] = 0x82;
+				t64[0x42] = 0x01;
+				t64[0x43] = 0x08;
+				t64[0x44] = 0x10;
+				t64[0x45] = 0x08;
+				t64[0x48] = sizeof t64;
+				memset(t64 + 0x50, 'A', 16);
 				const df_view_ops* views[] = {&df_view_items_ops, &df_view_media_ops};
 				for (size_t i = 0; i < sizeof views / sizeof views[0]; ++i)
 				{
@@ -4617,10 +4688,10 @@ static void should_route_monitor_controls_in_items_and_fullscreen(dd_test* t)
 					                          DF_MEDIA_PRES_TRACKER, (dd_view_u8){0});
 					check_interactive_monitor(t, w, &fixture_scratch->hc, views[i], folder, df_cs("voice.sid"),
 					                          DF_MEDIA_PRES_SID, (dd_view_u8){0});
-					check_interactive_monitor(t, w, &fixture_scratch->hc, views[i], folder, df_cs("missing.crt"),
+					check_interactive_monitor(t, w, &fixture_scratch->hc, views[i], folder, df_cs("empty.crt"),
 					                          DF_MEDIA_PRES_C64_CARTRIDGE, dd_view_u8_make(crt, sizeof crt));
-					check_interactive_monitor(t, w, &fixture_scratch->hc, views[i], folder, df_cs("missing.prg"),
-					                          DF_MEDIA_PRES_C64_DISK, dd_view_u8_make(prg, sizeof prg));
+					check_interactive_monitor(t, w, &fixture_scratch->hc, views[i], folder, df_cs("cut.t64"),
+					                          DF_MEDIA_PRES_C64_DISK, dd_view_u8_make(t64, sizeof t64));
 				}
 			}
 			ui_window_close(w);
@@ -5165,8 +5236,8 @@ static void should_caption_a_picture_on_the_other_screen_once_chosen(dd_test* t)
 	memset(&md, 0, sizeof md);
 	df_date_pack_add(&md.dates, DF_DATE_SOURCE_EXIF_ORIGINAL, make_utc_date(2019, 12, 24, 15, 30, 0),
 	                 DF_DATE_PACK_NO_OFFSET);
-	md.location_place = df_intern(df_cs("Prague"));
-	md.people = df_intern(df_cs("Anna\tJan"));
+	md.location_place = df_interned_of(df_cs("Prague"));
+	md.people = df_interned_of(df_cs("Anna\tJan"));
 
 	df_display_state* display = df_display_state_create(&common);
 	display->is_one = true;
@@ -5620,7 +5691,7 @@ static ui_snapshot_node expect_playback_times(dd_test* t, const zoom_stage* st, 
 	char dur_buf[24];
 	const dd_string pos_text = df_format_duration(pos, dd_slice_of(pos_buf, sizeof pos_buf));
 	const dd_string dur_text = df_format_duration(duration, dd_slice_of(dur_buf, sizeof dur_buf));
-	const ui_snapshot_node timeline = playback_node(t, st, UI_ROLE_SLIDER, (dd_string){0});
+	const ui_snapshot_node timeline = playback_node(t, st, UI_ROLE_SLIDER, df_tt(DF_T_TIMELINE_TITLE));
 	const ui_snapshot_node elapsed = playback_node(t, st, UI_ROLE_TEXT, pos_text);
 	const ui_snapshot_node total = playback_node(t, st, UI_ROLE_TEXT, dur_text);
 	if (DD_EXPECT(t, elapsed.id != 0 && total.id != 0 && timeline.id != 0))
@@ -6154,6 +6225,7 @@ static void should_fit_items_monitors_and_separate_playback_times(dd_test* t)
 				DD_EXPECT(t, monitor.bottom - monitor.top >= narrow.height / 2 && monitor.bottom < narrow.height);
 			}
 			const ui_snapshot_node timeline = expect_playback_times(t, st, 30, 120);
+			DD_EXPECT(t, playback_node(t, st, UI_ROLE_BUTTON, df_tt(DF_T_COMMAND_PLAY)).id != 0);
 			DD_EXPECT(t, longer.width > timeline.width);
 			if (video && timeline.id != 0)
 			{
@@ -7505,7 +7577,7 @@ static void should_open_an_address_in_a_title(dd_test* t)
 
 	df_item_metadata md;
 	memset(&md, 0, sizeof md);
-	md.title = df_intern(df_cs("Heat https://example.com/heat"));
+	md.title = df_interned_of(df_cs("Heat https://example.com/heat"));
 
 	df_display_state* display = df_display_state_create(&common);
 	display->is_one = true;
@@ -7552,7 +7624,7 @@ static void should_name_the_people_in_a_picture(dd_test* t)
 
 	df_item_metadata md;
 	memset(&md, 0, sizeof md);
-	md.people = df_intern(df_cs("Jane Doe\tAnn Lee"));
+	md.people = df_interned_of(df_cs("Jane Doe\tAnn Lee"));
 
 	df_display_state* display = df_display_state_create(&common);
 	display->is_one = true;
@@ -7613,6 +7685,10 @@ static void should_link_on_this_day_beside_a_pictures_date(dd_test* t)
 	{
 		(void)df_array_append(&saved_people, dd_view_of(saved_ex->people.p, saved_ex->people.len * sizeof(dd_string)));
 	}
+	if (saved_ex != NULL)
+	{
+		df_shared_release(&saved_ex->shared);
+	}
 	df_set_on_this_day_exclusions((dd_view_string){NULL, 0}, (dd_view_string){NULL, 0});
 
 	const dd_string base = df_test_temps_next_folder(df_cs("on-this-day-panel-base"),
@@ -7646,7 +7722,7 @@ static void should_link_on_this_day_beside_a_pictures_date(dd_test* t)
 		rows[i].path = df_intern(df_cs(row_defs[i].name));
 		rows[i].metadata_scanned = make_utc_date(2026, 1, 1, 0, 0, 0);
 		rows[i].has_metadata = true;
-		rows[i].metadata.file_name = rows[i].path;
+		rows[i].metadata.file_name = df_interned_of(rows[i].path);
 		df_date_pack_add(&rows[i].metadata.dates, DF_DATE_SOURCE_EXIF_ORIGINAL,
 		                 make_utc_date(row_defs[i].year, row_defs[i].month, row_defs[i].day, row_defs[i].hour, 0, 0),
 		                 DF_DATE_PACK_NO_OFFSET);
@@ -8136,6 +8212,125 @@ static void should_run_a_commodore_disk_from_its_listing(dd_test* t)
 	df_c64_disk_free(&disk);
 	df_display_state_release(display);
 	set_test_display(fx, NULL);
+	df_common_display_state_free(&common);
+	df_test_fixture_destroy(fx);
+}
+
+static void press_disk(df_c64_disk_state* disk, ld_rect r)
+{
+	const ld_pointf at = {(float)((r.left + r.right) / 2 - disk->bounds.left),
+	                      (float)((r.top + r.bottom) / 2 - disk->bounds.top)};
+	const ui_input down = {.kind = UI_IN_POINTER_DOWN, .button = UI_POINTER_LEFT, .at = at};
+	const ui_input up = {.kind = UI_IN_POINTER_UP, .button = UI_POINTER_LEFT, .at = at};
+	(void)df_c64_disk_pointer(disk, NULL, &down);
+	(void)df_c64_disk_pointer(disk, NULL, &up);
+}
+
+static bool zip_test_files(dd_string zip_path, const df_test_c64_file* files, size_t count)
+{
+	char path_buf[DF_PATH_CAP];
+	const dd_string path = df_test_temps_next_path(df_cs(".bin"), dd_slice_of(path_buf, sizeof path_buf));
+	df_zip_file zip = {0};
+	bool ok = df_zip_create(&zip, zip_path) == DD_OK;
+	for (size_t i = 0; ok && i < count; ++i)
+	{
+		ok = df_test_write_file(path, files[i].bytes) && df_zip_add_file(&zip, path, files[i].name) == DD_OK;
+	}
+	return df_zip_close(&zip) == DD_OK && ok;
+}
+
+// Collections keep each game zipped, so an archive with one C64 file is shown as that file, and one with several lists
+// them for the user to open, with Back and Escape returning to the list. Nothing is written beside the archive.
+static void should_open_the_commodore_files_in_an_archive(dd_test* t)
+{
+	df_test_fixture* fx = df_test_fixture_create(t, DF_ASYNC_INLINE);
+	if (!DD_EXPECT(t, fx != NULL))
+	{
+		return;
+	}
+
+	df_array prg;
+	df_array_init(&prg, sizeof(uint8_t));
+	(void)df_make_test_c64_program(df_cs("HI"), &prg);
+	const df_test_c64_file on_disk[] = {{df_cs("HELLO"), 0x82, df_array_bytes(&prg)}};
+	df_array d64;
+	df_array_init(&d64, sizeof(uint8_t));
+	(void)df_make_test_d64((df_test_c64_file_view){on_disk, 1}, &d64);
+	const dd_view_u8 note = dd_string_bytes(df_cs("Side A first."));
+	const df_test_c64_file members[] = {{df_cs("readme.txt"), 0, note},
+	                                    {df_cs("side a.d64"), 0, df_array_bytes(&d64)},
+	                                    {df_cs("side b.d64"), 0, df_array_bytes(&d64)},
+	                                    {df_cs("bad.tap"), 0, note}};
+
+	char zip_buf[DF_PATH_CAP];
+	dd_string zip = df_test_temps_next_path(df_cs(".zip"), dd_slice_of(zip_buf, sizeof zip_buf));
+	DD_EXPECT(t, zip_test_files(zip, members, 2));
+	df_common_display_state common;
+	df_common_display_state_init(&common);
+	df_display_state* placeholder = df_display_state_create(&common);
+	select_new_test_item(fx, placeholder, sys_path_folder(zip), sys_path_file_name(zip), NULL, 0);
+	df_display_state* d = fx->state.display;
+	if (DD_EXPECT(t, d != NULL))
+	{
+		DD_EXPECT(t, d->c64_media == DF_C64_MEDIA_DISK && d->c64_member == 0);
+		DD_EXPECT(t, df_classify_media_presentation(&fx->state, d, false).kind == DF_MEDIA_PRES_C64_DISK);
+		df_view_state_start_c64(&fx->state, 0);
+		DD_EXPECT(t, d->c64 != NULL);
+		df_view_state_stop_c64(&fx->state);
+	}
+
+	zip = df_test_temps_next_path(df_cs(".zip"), dd_slice_of(zip_buf, sizeof zip_buf));
+	DD_EXPECT(t, zip_test_files(zip, members, 4));
+	select_new_test_item(fx, placeholder, sys_path_folder(zip), sys_path_file_name(zip), NULL, 0);
+	d = fx->state.display;
+	if (DD_EXPECT(t, d != NULL))
+	{
+		DD_EXPECT(t, d->archive_items.count == 4);
+		DD_EXPECT(t, df_classify_media_presentation(&fx->state, d, false).kind == DF_MEDIA_PRES_ARCHIVE);
+		DD_EXPECT(t, !df_display_state_open_archive_member(d, &fx->state, 1));
+		DD_EXPECT(t, df_display_state_open_archive_member(d, &fx->state, 4));
+		DD_EXPECT(t, d->c64_media == DF_C64_MEDIA_NONE && d->c64_failed_member == 4);
+
+		DD_EXPECT(t, df_display_state_open_archive_member(d, &fx->state, 3));
+		DD_EXPECT(t, d->c64_media == DF_C64_MEDIA_DISK && d->c64_member == 3);
+		df_expect_text_eq(t, df_cs("side b.d64"), df_cs(d->c64_name), "the row that was opened", __FILE__, __LINE__);
+		DD_EXPECT(t, df_classify_media_presentation(&fx->state, d, false).kind == DF_MEDIA_PRES_C64_DISK);
+
+		draw_text_host th;
+		draw_text_cache* tc = create_test_text_cache(t, &th);
+		df_c64_disk_state disk;
+		df_c64_disk_init(&disk, d, NULL);
+		dd_arena draw_arena;
+		dd_arena_init_growable(&draw_arena, t->alloc, 4096);
+		draw_list dlist;
+		draw_recorder rec = draw_list_begin(&dlist, &draw_arena);
+		const ui_paint_event pe = {.rec = &rec, .text = tc, .scale = 1.0f, .pixels = {0, 0, 400, 600}};
+		df_c64_disk_paint(&disk, &pe);
+		draw_list_end(&rec);
+		dd_arena_free(&draw_arena);
+		DD_EXPECT(t, disk.back_bounds.right > disk.back_bounds.left);
+		DD_EXPECT(t, disk.back_bounds.right < disk.start_bounds.left);
+
+		press_disk(&disk, disk.start_bounds);
+		DD_EXPECT(t, d->c64 != NULL);
+		DD_EXPECT(t, df_view_state_c64_key_down(&fx->state, PF_KEY_ESCAPE, 0));
+		DD_EXPECT(t, d->c64 == NULL && d->c64_member == 3);
+		press_disk(&disk, disk.back_bounds);
+		DD_EXPECT(t, d->c64_media == DF_C64_MEDIA_NONE && d->selected_item_data.count == 0);
+		DD_EXPECT(t, df_classify_media_presentation(&fx->state, d, false).kind == DF_MEDIA_PRES_ARCHIVE);
+		df_c64_disk_free(&disk);
+		draw_text_cache_destroy(tc, df_alloc());
+
+		DD_EXPECT(t, df_display_state_open_archive_member(d, &fx->state, 2));
+		DD_EXPECT(t, d->c64_member == 2);
+		DD_EXPECT(t, df_view_state_escape(&fx->state));
+		DD_EXPECT(t, d->c64_media == DF_C64_MEDIA_NONE);
+	}
+
+	df_array_free(&d64);
+	df_array_free(&prg);
+	set_test_display(fx, NULL);
+	df_display_state_release(placeholder);
 	df_common_display_state_free(&common);
 	df_test_fixture_destroy(fx);
 }
@@ -9647,6 +9842,7 @@ static void should_show_a_persons_years_in_explore(dd_test* t)
 		const dd_string suggestion = df_format_plural(DF_P_FACES_SUGGESTED_COUNT_FMT, 1, 0,
 		                                              dd_slice_of(nbuf, sizeof nbuf));
 		DD_EXPECT(t, txt_contains(detail, suggestion));
+		DD_EXPECT(t, txt_contains(detail, df_tt(DF_T_EXPLORE_CLICK_WEEK)));
 		DD_EXPECT(t, !txt_contains(detail, df_tt(DF_T_EXPLORE_NONE_TAKEN)));
 		df_explore_click_for_tests(&fx->state, week_pt);
 		const df_explore_week* wk = (const df_explore_week*)df_array_at(&model->weeks, week_target.index);
@@ -9777,6 +9973,7 @@ static const dd_test_case view_3_cases[] = {
 	{"Should draw a YouTube Short", should_draw_a_youtube_short},
 	{"Should toggle a SID voice after its monitor is rebuilt", should_toggle_a_sid_voice_after_its_monitor_is_rebuilt},
 	{"Should run a Commodore disk from its listing", should_run_a_commodore_disk_from_its_listing},
+	{"Should open the Commodore files in an archive", should_open_the_commodore_files_in_an_archive},
 	{"Should start a Commodore cartridge", should_start_a_commodore_cartridge},
 	{"Should keep a Commodore 64 running only where it is seen",
      should_keep_a_commodore_64_running_only_where_it_is_seen},

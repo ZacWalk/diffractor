@@ -97,9 +97,6 @@ msgstr "아카이브"
 msgid "audio"
 msgstr "오디오"
 
-msgid "Audio"
-msgstr "오디오"
-
 msgid "AVIF - Small files, widely supported"
 msgstr "AVIF - 작은 파일, 폭넓은 지원"
 
@@ -115,20 +112,11 @@ msgstr "디스크 굽기"
 msgid "Analyze"
 msgstr "분석"
 
-msgid "&Analyze"
-msgstr "분석(&A)"
-
 msgid "&Cancel"
 msgstr "취소(&C)"
 
-msgid "Change..."
-msgstr "변경..."
-
 msgid "&Close"
 msgstr "닫기(&C)"
-
-msgid "&Convert"
-msgstr "변환(&C)"
 
 msgid "&Delete"
 msgstr "삭제(&D)"
@@ -154,20 +142,11 @@ msgstr "보내기(&S)"
 msgid "&Synchronize"
 msgstr "동기화(&S)"
 
-msgid "&Tag"
-msgstr "태그(&T)"
-
-msgid "&Update"
-msgstr "업데이트(&U)"
-
 msgid "Donate"
 msgstr "기부"
 
 msgid "Diffractor is free. Donations help fund development."
 msgstr "Diffractor는 무료입니다. 후원금은 개발에 사용됩니다."
-
-msgid "Donate online."
-msgstr "온라인으로 기부하세요."
 
 msgid "Changes"
 msgstr "변경 사항"
@@ -177,9 +156,6 @@ msgstr "지도 중앙의 십자선은 기록될 위치를 나타냅니다. 지�
 
 msgid "The collection contains {} {} ({})."
 msgstr "컬렉션에는 {} {}({})가 포함되어 있습니다."
-
-msgid "The collection contains:"
-msgstr "컬렉션에는 다음이 포함됩니다:"
 
 msgid "Items created {} {}"
 msgstr "생성된 항목 {} {}"
@@ -484,9 +460,6 @@ msgstr "앞으로 건너뛰기"
 msgid "Print"
 msgstr "인쇄"
 
-msgid "Rate"
-msgstr "평가"
-
 msgid "Remove rating"
 msgstr "평가 삭제"
 
@@ -688,9 +661,6 @@ msgstr "중복"
 msgid "Copy to clipboard"
 msgstr "클립보드에 복사"
 
-msgid "to"
-msgstr "에"
-
 msgid "Creator"
 msgstr "작성자"
 
@@ -712,9 +682,6 @@ msgstr "저작권"
 msgid "URL"
 msgstr "URL"
 
-msgid "Count"
-msgstr "개수"
-
 msgid "Favorite Searches"
 msgstr "즐겨찾는 검색어"
 
@@ -733,6 +700,30 @@ msgstr "즐겨찾는 태그"
 msgid "Show labels"
 msgstr "라벨 표시"
 
+msgid "Artists"
+msgstr "아티스트"
+
+msgid "Albums"
+msgstr "앨범"
+
+msgid "Genres"
+msgstr "장르"
+
+msgid "TV shows"
+msgstr "TV 프로그램"
+
+msgid "Show artists"
+msgstr "아티스트 표시"
+
+msgid "Show albums"
+msgstr "앨범 표시"
+
+msgid "Show genres"
+msgstr "장르 표시"
+
+msgid "Show TV shows"
+msgstr "TV 프로그램 표시"
+
 msgid "Show ratings"
 msgstr "평점 표시"
 
@@ -744,9 +735,6 @@ msgstr "기록 차트 표시"
 
 msgid "Earliest year the history navigator offers. Empty works it out from your photos."
 msgstr "기록 탐색기가 제공하는 가장 이른 연도입니다. 비워 두면 사진에서 계산됩니다."
-
-msgid "Shows the eight years ending here."
-msgstr "여기서 끝나는 8년을 표시합니다."
 
 msgid "Show favorite searches"
 msgstr "즐겨찾는 검색어 표시"
@@ -774,9 +762,6 @@ msgstr "파일 생성일:"
 
 msgid "File modified:"
 msgstr "파일 수정일:"
-
-msgid "Metadata created:"
-msgstr "메타데이터 생성일:"
 
 msgid "Dates"
 msgstr "날짜"
@@ -829,20 +814,11 @@ msgstr "컬렉션의 일치하거나 가능한 복사 항목입니다."
 msgid "Editing"
 msgstr "편집"
 
-msgid "Close without ejecting"
-msgstr "꺼내지 않고 닫기"
-
 msgid "Failed to eject {}."
 msgstr "{}을 꺼내지 못했습니다."
 
 msgid "To avoid losing data, eject an external hard drive or USB drive before removing it."
 msgstr "데이터 손실을 방지하려면 외장 하드 드라이브나 USB 드라이브를 제거하기 전에 꺼내십시오."
-
-msgid "Eject {}"
-msgstr "{} 꺼내기"
-
-msgid "Connecting to MAPI..."
-msgstr "MAPI에 연결하는 중..."
 
 msgid "Convert all photos to JPEG"
 msgstr "모든 사진을 JPEG로 변환"
@@ -867,9 +843,6 @@ msgstr "이메일의 파일을 ZIP으로 압축"
 
 msgid "Empty"
 msgstr "비어 있음"
-
-msgid "Ending {}"
-msgstr "{} 종료"
 
 msgid "Could not connect to scanner"
 msgstr "스캐너에 연결할 수 없습니다"
@@ -1654,9 +1627,6 @@ msgstr "지정되지 않음"
 msgid "{} has modifications"
 msgstr "{}에 수정 사항이 있습니다"
 
-msgid "Separate each artist with a comma ',' or slash '/'"
-msgstr "각 아티스트를 쉼표 ',' 또는 슬래시 '/'로 구분하세요."
-
 msgid "Help and support"
 msgstr "도움말 및 지원"
 
@@ -1714,9 +1684,6 @@ msgstr "얼굴 인덱싱 중"
 msgid "Diffractor is reading your collection so search, duplicates and totals stay complete. You can keep browsing while it works."
 msgstr "검색, 중복, 합계를 완전하게 유지하기 위해 Diffractor가 컬렉션을 읽고 있습니다. 그동안에도 계속 탐색할 수 있습니다."
 
-msgid "invalid"
-msgstr "유효하지 않은"
-
 msgid "IPTC"
 msgstr "IPTC"
 
@@ -1740,9 +1707,6 @@ msgstr "JPEG - 최고의 사진 압축"
 
 msgid "JPEG XL - Smallest files for photos"
 msgstr "JPEG XL - 가장 작은 사진 파일"
-
-msgid "Keyboard"
-msgstr "키보드"
 
 msgid "press"
 msgstr "누르기"
@@ -1876,12 +1840,6 @@ msgstr "탭"
 msgid "up"
 msgstr "위로"
 
-msgid "km from"
-msgstr "킬로미터에서"
-
-msgid "Learn more at Diffractor.com"
-msgstr "Diffractor.com에서 자세히 알아보세요."
-
 msgid "Lights"
 msgstr "밝은 톤"
 
@@ -1891,17 +1849,11 @@ msgstr "출력을 최대 크기(픽셀 단위)로 제한합니다."
 msgid "Lossless compression"
 msgstr "무손실 압축"
 
-msgid "List of keyboard accelerators"
-msgstr "키보드 가속기 목록"
-
 msgid "Loading..."
 msgstr "로드 중..."
 
 msgid "No location selected."
 msgstr "선택한 위치가 없습니다."
-
-msgid "Overwrite GPS coordinates when setting a location."
-msgstr "위치 설정 시 GPS 좌표를 덮어씁니다."
 
 msgid "Location"
 msgstr "위치"
@@ -2002,9 +1954,6 @@ msgstr "9월"
 msgid "Move source items."
 msgstr "소스 항목을 이동합니다."
 
-msgid "History"
-msgstr "기록"
-
 msgid "No items are selected"
 msgstr "선택한 항목이 없습니다."
 
@@ -2032,8 +1981,8 @@ msgstr "Diffractor는 JPEG, PNG, WEBP, JPEG XL, HEIC 및 AVIF 이미지 파일�
 msgid "Nothing found."
 msgstr "아무것도 발견되지 않았습니다."
 
-msgid "Empty Folder"
-msgstr "빈 폴더"
+msgid "This folder is empty"
+msgstr "이 폴더는 비어 있습니다"
 
 msgid "No item has both {} and {}."
 msgstr "{}와(과) {}을(를) 모두 가진 항목이 없습니다."
@@ -2065,23 +2014,14 @@ msgstr "의"
 msgid "Open destination folder afterwards"
 msgstr "나중에 대상 폴더 열기"
 
-msgid "Open in file browser"
-msgstr "파일 브라우저에서 열기"
-
 msgid "Open Properties"
 msgstr "속성 열기"
 
 msgid "app"
 msgstr "앱"
 
-msgid "Open with app or tool"
-msgstr "앱이나 도구로 열기"
-
 msgid "Failed to open selected items."
 msgstr "선택한 항목을 열지 못했습니다."
-
-msgid "Open with {}"
-msgstr "{}로 열기"
 
 msgid "tool"
 msgstr "도구"
@@ -2339,9 +2279,6 @@ msgstr "국가"
 msgid "Created"
 msgstr "생성됨"
 
-msgid "Created exif"
-msgstr "EXIF 생성 시간"
-
 msgid "Description"
 msgstr "설명"
 
@@ -2510,9 +2447,6 @@ msgstr "와"
 msgid "without"
 msgstr "없이"
 
-msgid "Rate selected items"
-msgstr "선택한 항목 평가"
-
 msgid "Number keys 0-5"
 msgstr "숫자 키 0-5"
 
@@ -2521,9 +2455,6 @@ msgstr "평가를 제거하려면 {}를 클릭하세요."
 
 msgid "Raw"
 msgstr "RAW"
-
-msgid "Remove Metadata"
-msgstr "메타데이터 제거"
 
 msgid "New name:"
 msgstr "새 이름:"
@@ -2567,9 +2498,6 @@ msgstr "데이터베이스를 정리하고 다시 색인을 생성합니다.\n�
 msgid "Cleaning..."
 msgstr "정리 중..."
 
-msgid "retro"
-msgstr "복고풍"
-
 msgid "Saturation"
 msgstr "채도"
 
@@ -2609,23 +2537,11 @@ msgstr "지난 7일"
 msgid "Searching..."
 msgstr "검색 중..."
 
-msgid "Select a location"
-msgstr "위치를 선택하세요"
-
-msgid "Selected items are in the date range:"
-msgstr "선택한 항목이 다음 기간에 속합니다:"
-
 msgid "Selected items [{}]"
 msgstr "선택된 항목 [{}]"
 
-msgid "Always show RAW photos (slower)"
-msgstr "항상 RAW 사진 표시(느림)"
-
 msgid "Show this RAW photo"
 msgstr "이 RAW 사진 표시"
-
-msgid "press R to view the items most closely related to this one"
-msgstr "R 키를 누르면 이 항목과 가장 관련이 깊은 항목을 표시합니다"
 
 msgid "Show verbose metadata"
 msgstr "자세한 메타데이터 표시"
@@ -2651,17 +2567,8 @@ msgstr "해상도"
 msgid "Rating-Label"
 msgstr "등급 라벨"
 
-msgid "Staring"
-msgstr "출연"
-
 msgid "New Starting Date (local time):"
 msgstr "새로운 시작일(현지 시간):"
-
-msgid "Starting {}"
-msgstr "{} 시작 중"
-
-msgid "Preparing to convert files..."
-msgstr "파일 변환 준비 중..."
 
 msgid "Preparing to import files..."
 msgstr "파일 가져오기 준비 중..."
@@ -2686,9 +2593,6 @@ msgstr "공유(&S)"
 
 msgid "The files could not be shared."
 msgstr "파일을 공유하지 못했습니다."
-
-msgid "Preparing to synchronize files..."
-msgstr "파일 동기화 준비 중..."
 
 msgid "Straighten"
 msgstr "기울기 보정"
@@ -2807,9 +2711,6 @@ msgstr "추가하거나 제거할 태그:"
 msgid "Add or remove Tags"
 msgstr "태그 추가 또는 제거"
 
-msgid "Tag selected items"
-msgstr "선택한 항목에 태그 지정"
-
 msgid "Common Tags"
 msgstr "공통 태그"
 
@@ -2830,9 +2731,6 @@ msgstr "폴더:{}"
 
 msgid "rate"
 msgstr "평가"
-
-msgid "Updating..."
-msgstr "업데이트 중..."
 
 msgid "Reset color adjustments"
 msgstr "색상 조정 재설정"
@@ -2876,9 +2774,6 @@ msgstr "추가 옵션 및 컨트롤"
 msgid "{} ({}) total items in {} folders."
 msgstr "총 {}({})개 항목, {}개 폴더."
 
-msgid "Truncated at 1MB"
-msgstr "1MB에서 잘림"
-
 msgid "Type to search"
 msgstr "검색하려면 입력하세요."
 
@@ -2888,14 +2783,8 @@ msgstr "{} 선택 취소"
 msgid "Update"
 msgstr "업데이트"
 
-msgid "Version {} of Diffractor is available."
-msgstr "Diffractor 버전 {}을(를) 사용할 수 있습니다."
-
 msgid "Update available"
 msgstr "업데이트 가능"
-
-msgid "You are currently using version {}."
-msgstr "현재 {} 버전을 사용하고 있습니다."
 
 msgid "Update failed."
 msgstr "업데이트에 실패했습니다."
@@ -2938,9 +2827,6 @@ msgstr "XMP"
 
 msgid "ICC"
 msgstr "ICC"
-
-msgid "press ctrl+space"
-msgstr "ctrl+space 누르기"
 
 msgid "Volume 200%"
 msgstr "볼륨 200%"
@@ -2993,8 +2879,22 @@ msgstr "비디오 필터"
 msgid "Audio filter"
 msgstr "오디오 필터"
 
-msgid "Show {} filtered out items"
-msgstr "필터링된 항목 {}개 표시"
+msgid "No visible items"
+msgstr "표시할 항목이 없습니다"
+
+msgid "Clear filters"
+msgstr "필터 해제"
+
+msgid "No items found"
+msgstr "항목을 찾을 수 없습니다"
+
+msgid "Looking for copies..."
+msgstr "복사본 검색 중..."
+
+msgid "{count} item hidden by filters"
+msgid_plural "{count} items hidden by filters"
+msgstr[0] "필터로 항목 {count}개가 숨겨졌습니다"
+msgstr[1] "필터로 항목 {count}개가 숨겨졌습니다"
 
 msgid "The collection contains {} items created on {}."
 msgstr "컬렉션에는 {}개 항목이 있으며 {}에 생성되었습니다."
@@ -3025,9 +2925,6 @@ msgstr "원격"
 
 msgid "Status"
 msgstr "상태"
-
-msgid "Message"
-msgstr "메시지"
 
 msgid "import"
 msgstr "가져오기"
@@ -3084,11 +2981,6 @@ msgid_plural "{count} items will be renamed."
 msgstr[0] "{first-name}로 이름이 변경됩니다."
 msgstr[1] "항목 {count}개의 이름이 변경됩니다."
 
-msgid "1 duplicate item"
-msgid_plural "{count} duplicate items"
-msgstr[0] "중복 항목 1개"
-msgstr[1] "중복 항목 {count}개"
-
 msgid "{count} item here has copies in other folders"
 msgid_plural "{count} items here have copies in other folders"
 msgstr[0] "여기 있는 항목 {count}개에 다른 폴더의 복사본이 있습니다"
@@ -3096,11 +2988,6 @@ msgstr[1] "여기 있는 항목 {count}개에 다른 폴더의 복사본이 있�
 
 msgid "Show all"
 msgstr "모두 표시"
-
-msgid "1 sidecar item"
-msgid_plural "{count} sidecar items"
-msgstr[0] "사이드카 항목 1개"
-msgstr[1] "사이드카 항목 {count}개"
 
 msgid "{count} of 1 item was processed."
 msgid_plural "{count} of {total} items were processed."
@@ -3121,16 +3008,6 @@ msgid "{first-name} was ignored."
 msgid_plural "{count} items were ignored."
 msgstr[0] "{first-name}가 무시되었습니다."
 msgstr[1] "항목 {count}개가 무시되었습니다."
-
-msgid "{first-name} was ignored because it exists already in the destination location."
-msgid_plural "{count} items were ignored because they exist already in the destination location."
-msgstr[0] "{first-name}는 대상 위치에 이미 존재하므로 무시되었습니다."
-msgstr[1] "{count} 항목은 대상 위치에 이미 존재하므로 무시되었습니다."
-
-msgid "{first-name} was ignored because it was previously imported."
-msgid_plural "{count} items were ignored because they were previously imported."
-msgstr[0] "{first-name}는 이전에 가져왔기 때문에 무시되었습니다."
-msgstr[1] "{count} 항목은 이전에 가져왔기 때문에 무시되었습니다."
 
 msgid "1 item was imported but its created date could not be set."
 msgid_plural ""
@@ -3289,15 +3166,6 @@ msgstr "고도"
 msgid "GPS speed"
 msgstr "GPS 속도"
 
-msgid "In flight"
-msgstr "비행 중"
-
-msgid "{} m"
-msgstr "{} m"
-
-msgid "{} m underwater"
-msgstr "수심 {} m"
-
 msgid "Cancel was pressed after {}"
 msgstr "{} 후에 취소를 눌렀습니다"
 
@@ -3409,12 +3277,6 @@ msgstr "기존 대상 {}개가 대체됩니다."
 msgid "{} items will be given a new name to avoid a collision."
 msgstr "충돌을 피하기 위해 항목 {}개에 새 이름이 지정됩니다."
 
-msgid "Distance: {}"
-msgstr "거리: {}"
-
-msgid "Change how far from this place to search"
-msgstr "이 장소에서 얼마나 멀리까지 검색할지 변경합니다"
-
 msgid "N,NE,E,SE,S,SW,W,NW"
 msgstr "북,북동,동,남동,남,남서,서,북서"
 
@@ -3457,17 +3319,11 @@ msgstr "{}, {} 이내"
 msgid "Search within {} of {}"
 msgstr "{} 이내 검색 ({})"
 
-msgid "High altitude"
-msgstr "고고도"
-
 msgid "Timeline"
 msgstr "타임라인"
 
 msgid "Places"
 msgstr "장소"
-
-msgid "{} items"
-msgstr "{}개 항목"
 
 msgid "Grouped by {}"
 msgstr "{} 기준 그룹화"
@@ -3475,23 +3331,11 @@ msgstr "{} 기준 그룹화"
 msgid "Grouped by {} - {}"
 msgstr "{} - {} 기준 그룹화"
 
-msgid "Clear"
-msgstr "지우기"
-
-msgid "From {} to {}"
-msgstr "{} ~ {}"
-
 msgid "Plays or pauses video and audio. Stops a running slideshow."
 msgstr "비디오와 오디오를 재생하거나 일시 정지합니다. 실행 중인 슬라이드 쇼를 중지합니다."
 
 msgid "Replaces Reject"
 msgstr "거부를 대체합니다"
-
-msgid "Click to apply"
-msgstr "클릭하여 적용"
-
-msgid "Click to clear"
-msgstr "클릭하여 지우기"
 
 msgid "Replaces the current label: {}"
 msgstr "현재 라벨을 대체합니다: {}"
@@ -4251,9 +4095,6 @@ msgstr "이 그룹의 모든 얼굴을 검토에서 숨깁니다. 숨김에 표�
 msgid "Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back."
 msgstr "여기 있는 모든 얼굴을 얼굴 아님으로 표시합니다. 숨김의 얼굴 아님에 표시되며 다시 표시로 되돌릴 수 있습니다."
 
-msgid "Move to {}"
-msgstr "{}(으)로 이동"
-
 msgid "This name comes from picture files. Renaming it changes those files."
 msgstr "이 이름은 사진 파일에 기록되어 있습니다. 이름을 바꾸면 해당 파일도 변경됩니다."
 
@@ -4263,14 +4104,8 @@ msgstr "최근 배치: {} → {}."
 msgid "No people match this filter."
 msgstr "필터에 맞는 사람이 없습니다."
 
-msgid "Names in your photos"
-msgstr "사진 속 이름"
-
 msgid "Comparing two files"
 msgstr "두 파일 비교"
-
-msgid "Selection summary"
-msgstr "선택 항목 요약"
 
 msgid "Choose a date or trip to open its items."
 msgstr "날짜나 여행을 선택하면 해당 항목이 열립니다."
@@ -4313,9 +4148,6 @@ msgstr "{}을(를) 읽을 수 없습니다: {}."
 
 msgid "Click to show their pictures."
 msgstr "클릭하여 이 인물의 사진을 표시합니다."
-
-msgid "Show in face view"
-msgstr "얼굴 보기에서 표시"
 
 msgid "Name face"
 msgstr "얼굴에 이름 지정"
@@ -4669,9 +4501,6 @@ msgstr "백업"
 msgid "Export face data saves the people you named and your decisions to a file. Import face data reads one back, on this PC or another."
 msgstr "얼굴 데이터 내보내기는 이름을 지정한 인물과 결정 사항을 파일에 저장합니다. 얼굴 데이터 가져오기는 이 PC나 다른 PC에서 그 파일을 다시 읽어 옵니다."
 
-msgid "Names you confirm stay in Diffractor until you save them. Saving writes them into the photos, where other photo apps can read them."
-msgstr "확인한 이름은 저장할 때까지 Diffractor에만 보관됩니다. 저장하면 사진에 기록되어 다른 사진 앱에서도 읽을 수 있습니다."
-
 msgid "Scan for faces to name people and review suggested matches."
 msgstr "얼굴을 검색해 인물에 이름을 지정하고 추천을 검토하세요."
 
@@ -4759,14 +4588,29 @@ msgstr "선택 항목을 다른 모니터에 전체 화면으로 표시하고, �
 msgid "Shown on the other screen"
 msgstr "다른 화면에 표시됨"
 
-msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
-msgstr "프레임을 끌어 다른 화면에 표시되는 부분을 옮깁니다. 휠이나 두 번 클릭으로 그곳을 확대합니다."
-
 msgid "cmd"
 msgstr "Cmd"
 
 msgid "Columns"
 msgstr "열"
+
+msgid "Reset columns"
+msgstr "열 재설정"
+
+msgid "Skip files that are not photos, videos or audio."
+msgstr "사진, 비디오 또는 오디오가 아닌 파일을 건너뜁니다."
+
+msgid "not media"
+msgstr "미디어 아님"
+
+msgid "already in collection"
+msgstr "이미 컬렉션에 있음"
+
+msgid "To {}"
+msgstr "대상: {}"
+
+msgid "To {}, outside your collection"
+msgstr "대상: {}, 컬렉션 외부"
 
 msgid "The selected items differ"
 msgstr "선택한 항목의 값이 서로 다릅니다"

@@ -51,6 +51,41 @@ class RegistrationTests(unittest.TestCase):
     def test_valid_tables_pass(self):
         self.assertEqual([], self.write_tables())
 
+    def test_usage_ignores_declarations_and_comments_and_groups_shared_keys(self):
+        self.write_tables(text_ids=("DF_TEXT_EMPTY = 0", "DF_T_LOCAL = 1", "DF_T_ALIAS = 2"),
+                          text_count=3, text_english=("{0}", 'DD_STR("Local")', 'DD_STR("Local")'),
+                          text_names=("{0}", 'DD_STR("local")', 'DD_STR("alias")'))
+        (self.root / "app.c").write_text('/* DF_P_COUNT */ df_tt(DF_T_ALIAS); // DF_P_COUNT\n'
+                                         'const char *name = "DF_P_COUNT";\n', encoding="utf-8")
+        (self.root / "app_text.c").write_text('&next->words.month_january,\n', encoding="utf-8")
+        source, _ = checker.analyse({})
+        source["January"] = {"singular": "January", "plural": ""}
+        groups = checker.translation_usage(source)
+        self.assertEqual(["Local"], list(groups["Referenced by ID"]))
+        self.assertEqual(["January"], list(groups["Runtime keys"]))
+        self.assertEqual({"One": "DF_P_COUNT"}, groups["No reference found"])
+        (self.root / "view.h").write_text('DD_STR("Many")', encoding="utf-8")
+        self.assertIn("One", checker.translation_usage(source)["Literal only"])
+
+    def test_catalogues_cannot_hide_missing_app_strings(self):
+        self.write_tables()
+        po = self.root / "fr.po"
+        po.write_text('msgid "ctrl"\nmsgstr "Ctrl"\n', encoding="utf-8")
+        source, problems = checker.analyse({"fr": checker.load_po_file(po)})
+        self.assertEqual({"Local", "One", "ctrl"}, set(source))
+        self.assertEqual("Many", source["One"]["plural"])
+        self.assertEqual({"Local": {"fr": ["absent"]}, "One": {"fr": ["absent"]}}, dict(problems))
+
+    def test_plural_requires_the_current_english_key_and_a_translation(self):
+        self.write_tables()
+        po = self.root / "fr.po"
+        po.write_text('msgid "Local"\nmsgstr "Local"\n\nmsgid "One"\nmsgid_plural "Old"\n'
+                      'msgstr[0] "Un"\nmsgstr[1] ""\n', encoding="utf-8")
+        languages = {"fr": checker.load_po_file(po)}
+        source, problems = checker.analyse(languages)
+        self.assertIn("plural source mismatch", dict(problems)["One"]["fr"])
+        self.assertEqual(1, checker.compute_stats(languages, source, problems)["fr"]["missing"])
+
     def test_omitted_english_entry_fails(self):
         issues = self.write_tables(text_english=("{0}",))
         self.assertEqual(1, len(issues))

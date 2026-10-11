@@ -1338,20 +1338,28 @@ const ui_field df_tracker_bank_fields[DF_TRACKER_BANK_FIELD_COUNT] = {
      .type = UI_TYPE_STRING,
      .at = (uint32_t)offsetof(df_tracker_bank_row, name),
      .label = DF_T_SORT_BY_NAME,
+     .width = 180,
      .flags = UI_FIELD_SORT},
 	{.use = UI_USE_COLUMN,
      .type = UI_TYPE_CHARS,
      .at = (uint32_t)offsetof(df_tracker_bank_row, notes_text),
      .size = sizeof(((df_tracker_bank_row*)0)->notes_text),
      .label = DF_T_TRACKER_NOTES,
-     .width = 56,
+     .width = 72,
      .flags = UI_FIELD_RIGHT | UI_FIELD_SORT},
 	{.use = UI_USE_COLUMN,
      .type = UI_TYPE_CHARS,
      .at = (uint32_t)offsetof(df_tracker_bank_row, range_text),
      .size = sizeof(((df_tracker_bank_row*)0)->range_text),
      .label = DF_T_TRACKER_RANGE,
-     .width = 76,
+     .width = 92,
+     .flags = UI_FIELD_RIGHT | UI_FIELD_SORT},
+	{.use = UI_USE_COLUMN,
+     .type = UI_TYPE_CHARS,
+     .at = (uint32_t)offsetof(df_tracker_bank_row, channels_text),
+     .size = sizeof(((df_tracker_bank_row*)0)->channels_text),
+     .label = DF_T_PROP_NAME_CHANNELS,
+     .width = 96,
      .flags = UI_FIELD_RIGHT | UI_FIELD_SORT},
 };
 
@@ -1391,23 +1399,24 @@ void df_tracker_bank_free(df_tracker_bank_state* s, ui_view* view, uint32_t samp
 	df_array_free(&s->instruments.order);
 }
 
+static void sort_bank_table(df_tracker_bank_table* bt, uint32_t field, bool descending);
+
 static void populate_bank_table(df_tracker_bank_table* bt, const df_array* names, const df_array* use)
 {
 	df_array_clear(&bt->rows);
 	df_array_clear(&bt->order);
-	bt->sort_field = 2;
-	bt->descending = false;
 
 	const bool with_use = use != NULL && use->count == names->count;
+	bt->field_count = with_use ? DF_TRACKER_BANK_FIELD_COUNT : DF_TRACKER_BANK_NAME_FIELDS;
+	if (df_array_reserve(&bt->rows, names->count) != DD_OK || df_array_reserve(&bt->order, names->count) != DD_OK)
+	{
+		return;
+	}
 	for (size_t i = 0; i < names->count; ++i)
 	{
 		const dd_string* np = (const dd_string*)df_array_at(names, i);
 		df_tracker_bank_row* r = (df_tracker_bank_row*)df_array_push(&bt->rows);
 		uint32_t* ord = (uint32_t*)df_array_push(&bt->order);
-		if (r == NULL || ord == NULL)
-		{
-			break;
-		}
 		*ord = (uint32_t)i;
 		r->key = (uint64_t)(i + 1);
 		r->index = (int32_t)(i + 1);
@@ -1430,23 +1439,26 @@ static void populate_bank_table(df_tracker_bank_table* bt, const df_array* names
 			}
 		}
 	}
+	const uint32_t field = bt->sort_field;
+	const bool descending = bt->descending;
+	bt->sort_field = 2;
+	bt->descending = false;
+	if (field >= 2 && field < bt->field_count && (field != 2 || descending))
+	{
+		sort_bank_table(bt, field, descending);
+	}
 }
 
 static void bind_bank_table(df_tracker_bank_table* bt, ui_view* view, uint32_t id)
 {
-	if (view == NULL || id == 0)
+	if (view == NULL || id == 0 || bt->rows.count == 0)
 	{
-		return;
-	}
-	if (bt->rows.count == 0)
-	{
-		ui_unbind(view, id);
 		return;
 	}
 	ui_binding b;
 	memset(&b, 0, sizeof b);
 	b.fields = df_tracker_bank_fields;
-	b.field_count = DF_TRACKER_BANK_FIELD_COUNT;
+	b.field_count = bt->field_count;
 	b.records = bt->rows.p;
 	b.count = (uint32_t)bt->rows.count;
 	b.stride = (uint32_t)bt->rows.stride;
@@ -1454,6 +1466,9 @@ static void bind_bank_table(df_tracker_bank_table* bt, ui_view* view, uint32_t i
 	b.order_count = (uint32_t)bt->order.count;
 	b.tags[0] = df_array_tag(&bt->rows);
 	b.tags[1] = df_array_tag(&bt->order);
+	ui_table_state* table = ui_state(view, id);
+	table->sorted_by = b.fields[bt->sort_field].at + 1u;
+	table->descending = bt->descending;
 	const dd_status bind_st = ui_bind(view, id, b);
 	if (bind_st != DD_OK)
 	{
@@ -1468,18 +1483,18 @@ void df_tracker_bank_bind(df_tracker_bank_state* s, ui_view* view, uint32_t samp
 	{
 		return;
 	}
+	if (view != NULL && samples_id != 0 && s->samples.rows.count != 0) ui_unbind(view, samples_id);
+	if (view != NULL && instruments_id != 0 && s->instruments.rows.count != 0) ui_unbind(view, instruments_id);
 	if (details == NULL)
 	{
 		df_array_clear(&s->samples.rows);
 		df_array_clear(&s->samples.order);
 		df_array_clear(&s->instruments.rows);
 		df_array_clear(&s->instruments.order);
+		return;
 	}
-	else
-	{
-		populate_bank_table(&s->samples, &details->samples, &details->sample_use);
-		populate_bank_table(&s->instruments, &details->instruments, &details->instrument_use);
-	}
+	populate_bank_table(&s->samples, &details->samples, &details->sample_use);
+	populate_bank_table(&s->instruments, &details->instruments, &details->instrument_use);
 	bind_bank_table(&s->samples, view, samples_id);
 	bind_bank_table(&s->instruments, view, instruments_id);
 }
@@ -1541,7 +1556,24 @@ static int32_t cmp_bank_row(void* ctx, const void* pa, const void* pb)
 	}
 	case 4: /* Notes */ return cmp_i32_opt(a->notes, b->notes, sc->descending);
 	case 5: /* Range */ return cmp_i32_opt(a->lowest_note, b->lowest_note, sc->descending);
+	case 6: /* Channels */ return cmp_i32_opt(a->channels, b->channels, sc->descending);
 	default: return 0;
+	}
+}
+
+static void sort_bank_table(df_tracker_bank_table* bt, uint32_t field, bool descending)
+{
+	bank_sort_ctx ctx = {field, descending};
+	const dd_status st = df_sort_indexes(dd_slice_u32_make((uint32_t*)bt->order.p, bt->order.count),
+	                                     df_array_bytes(&bt->rows), bt->rows.stride, cmp_bank_row, &ctx);
+	if (st == DD_OK)
+	{
+		bt->sort_field = field;
+		bt->descending = descending;
+	}
+	else
+	{
+		df_log_once(df_cs("tracker sort"), dd_status_name(st));
 	}
 }
 
@@ -1561,16 +1593,12 @@ uint32_t df_tracker_bank_sort(df_tracker_bank_state* s, ui_view* view, uint32_t 
 	{
 		bt = &s->instruments;
 	}
-	if (bt == NULL || bt->rows.count == 0)
+	if (bt == NULL || bt->rows.count == 0 || sort->field < 2 || sort->field >= bt->field_count)
 	{
 		return UI_DEFAULT;
 	}
 
-	bt->sort_field = sort->field;
-	bt->descending = sort->descending != 0;
-	bank_sort_ctx ctx = {bt->sort_field, bt->descending};
-	(void)df_sort_indexes(dd_slice_u32_make((uint32_t*)bt->order.p, bt->order.count), df_array_bytes(&bt->rows),
-	                      bt->rows.stride, cmp_bank_row, &ctx);
+	sort_bank_table(bt, sort->field, sort->descending != 0);
 	bind_bank_table(bt, view, table_id);
 	return UI_DONE;
 }

@@ -1730,25 +1730,26 @@ void df_related_info_load(df_related_info* self, const df_item* item)
 		self->exact_group = item->file->exact_duplicate_group;
 		self->duplicate_grade = item->file->duplicates.grade;
 		self->duplicate_crowded = item->file->duplicates.same_picture_crowded != 0;
-		self->phash = item->file->phash;
+		self->phash = df_index_file_phash(item->file);
 	}
 
 	const df_item_metadata* md = df_item_metadata_of(item);
+	const df_item_details* details = df_item_details_of(md);
 	if (md != NULL)
 	{
 		self->gps = md->coordinate;
 		self->metadata_created = df_item_metadata_created(md);
 		self->dimensions = df_item_metadata_dimensions(md);
-		self->album = md->album;
-		self->album_artist = md->album_artist;
-		self->show = md->show;
-		self->title = md->title;
+		self->album = df_interned_text(details->album);
+		self->album_artist = df_interned_text(details->album_artist);
+		self->show = df_interned_text(details->show);
+		self->title = df_interned_text(md->title);
 		self->year = md->year;
 		self->kind = md->kind;
-		self->season = md->season;
-		self->episode = md->episode;
-		self->disk = md->disk;
-		self->track = md->track;
+		self->season = details->season;
+		self->episode = details->episode;
+		self->disk = details->disk;
+		self->track = details->track;
 	}
 
 	self->is_loaded = true;
@@ -2214,28 +2215,145 @@ df_prop_id df_search_first_type(const df_search* self)
 	return DF_PROP_NONE;
 }
 
-bool df_search_eq(const df_search* a, const df_search* b)
+static bool selectors_and_terms_eq(const df_search* a, const df_item_selector* selectors, const df_search_term* terms)
 {
-	if (a->selector_count != b->selector_count || a->term_count != b->term_count ||
-	    !df_related_info_eq(&a->related, &b->related) || !dd_string_eq(a->raw, b->raw))
-	{
-		return false;
-	}
 	for (size_t i = 0; i < a->selector_count; ++i)
 	{
-		if (!df_item_selector_eq(&a->selectors[i], &b->selectors[i]))
+		if (!df_item_selector_eq(&a->selectors[i], &selectors[i]))
 		{
 			return false;
 		}
 	}
 	for (size_t i = 0; i < a->term_count; ++i)
 	{
-		if (!df_search_term_eq(&a->terms[i], &b->terms[i]))
+		if (!df_search_term_eq(&a->terms[i], &terms[i]))
 		{
 			return false;
 		}
 	}
 	return true;
+}
+
+bool df_search_eq(const df_search* a, const df_search* b)
+{
+	return a->selector_count == b->selector_count && a->term_count == b->term_count &&
+	       df_related_info_eq(&a->related, &b->related) && dd_string_eq(a->raw, b->raw) &&
+	       selectors_and_terms_eq(a, b->selectors, b->terms);
+}
+
+/* ---- Packed search ------------------------------------------------------------------------------------------- */
+
+struct df_packed_search
+{
+	_Alignas(8) df_shared shared; /* kind DF_SHARED_PACKED_SEARCH */
+	dd_string raw;                /* interned */
+	uint32_t selector_count;
+	uint32_t term_count;
+	uint32_t unknown_scope_count;
+	bool has_related;
+	/* The terms, the related item when has_related, the selectors and the unknown scopes follow in that order. The
+	   parts that hold 64-bit values come first: in a 32-bit build the others are aligned to 4 bytes alone. */
+};
+
+_Static_assert(sizeof(df_packed_search) % 8 == 0 && sizeof(df_search_term) % 8 == 0 &&
+                   sizeof(df_related_info) % 8 == 0 && _Alignof(df_search_term) <= 8 &&
+                   _Alignof(df_related_info) <= 8 && _Alignof(df_item_selector) <= 8 &&
+                   sizeof(df_item_selector) % _Alignof(df_unknown_scope) == 0,
+               "a packed search's parts must follow each other aligned");
+
+static const df_search_term* packed_terms(const df_packed_search* packed)
+{
+	return (const df_search_term*)(const void*)(packed + 1);
+}
+
+/* Read only when has_related. */
+static const df_related_info* packed_related(const df_packed_search* packed)
+{
+	return (const df_related_info*)(const void*)(packed_terms(packed) + packed->term_count);
+}
+
+static const df_item_selector* packed_selectors(const df_packed_search* packed)
+{
+	const df_related_info* related = packed_related(packed);
+	return (const df_item_selector*)(const void*)(packed->has_related ? related + 1 : related);
+}
+
+static const df_unknown_scope* packed_unknown_scopes(const df_packed_search* packed)
+{
+	return (const df_unknown_scope*)(const void*)(packed_selectors(packed) + packed->selector_count);
+}
+
+const df_packed_search* df_packed_search_create(const dd_allocator* alloc, const df_search* search)
+{
+	const bool has_related = df_search_has_related(search);
+	const size_t size = sizeof(df_packed_search) + search->selector_count * sizeof(df_item_selector) +
+	                    search->term_count * sizeof(df_search_term) +
+	                    search->unknown_scope_count * sizeof(df_unknown_scope) +
+	                    (has_related ? sizeof(df_related_info) : 0);
+	df_packed_search* packed = (df_packed_search*)(void*)df_shared_alloc_in(alloc, size, DF_SHARED_PACKED_SEARCH, NULL);
+	if (packed == NULL)
+	{
+		return NULL;
+	}
+	packed->raw = search->raw;
+	packed->selector_count = (uint32_t)search->selector_count;
+	packed->term_count = (uint32_t)search->term_count;
+	packed->unknown_scope_count = (uint32_t)search->unknown_scope_count;
+	packed->has_related = has_related;
+	uint8_t* out = (uint8_t*)(packed + 1);
+	memcpy(out, search->terms, search->term_count * sizeof(df_search_term));
+	out += search->term_count * sizeof(df_search_term);
+	if (has_related)
+	{
+		memcpy(out, &search->related, sizeof search->related);
+		out += sizeof search->related;
+	}
+	memcpy(out, search->selectors, search->selector_count * sizeof(df_item_selector));
+	out += search->selector_count * sizeof(df_item_selector);
+	memcpy(out, search->unknown_scopes, search->unknown_scope_count * sizeof(df_unknown_scope));
+	return packed;
+}
+
+const df_packed_search* df_packed_search_retain(const df_packed_search* packed)
+{
+	return packed != NULL ? (const df_packed_search*)(const void*)df_shared_retain(&packed->shared) : NULL;
+}
+
+void df_packed_search_release(const df_packed_search* packed)
+{
+	if (packed != NULL)
+	{
+		df_shared_release(&packed->shared);
+	}
+}
+
+void df_packed_search_read(const df_packed_search* packed, df_search* out)
+{
+	df_search_init(out);
+	out->raw = packed->raw;
+	out->selector_count = packed->selector_count;
+	out->term_count = packed->term_count;
+	out->unknown_scope_count = packed->unknown_scope_count;
+	memcpy(out->selectors, packed_selectors(packed), out->selector_count * sizeof(df_item_selector));
+	memcpy(out->terms, packed_terms(packed), out->term_count * sizeof(df_search_term));
+	memcpy(out->unknown_scopes, packed_unknown_scopes(packed), out->unknown_scope_count * sizeof(df_unknown_scope));
+	if (packed->has_related)
+	{
+		out->related = *packed_related(packed);
+	}
+}
+
+bool df_packed_search_eq(const df_packed_search* packed, const df_search* search)
+{
+	const dd_string related = packed->has_related ? packed_related(packed)->path : df_string_empty();
+	return search->selector_count == packed->selector_count && search->term_count == packed->term_count &&
+	       dd_string_eq(search->related.path, related) && dd_string_eq(search->raw, packed->raw) &&
+	       selectors_and_terms_eq(search, packed_selectors(packed), packed_terms(packed));
+}
+
+dd_string df_packed_search_single_folder(const df_packed_search* packed)
+{
+	return packed->selector_count == 1 ? packed_selectors(packed)[0].folder : df_string_empty();
 }
 
 /* ---- Builders ------------------------------------------------------------------------------------------------ */
@@ -4735,13 +4853,6 @@ bool df_term_names_person(const df_search_term* term, dd_string name)
 
 /* ---- Text field tables --------------------------------------------------------------------------------------- */
 
-static inline dd_string md_string_at(const df_item_metadata* md, size_t offset)
-{
-	dd_string s;
-	memcpy(&s, (const uint8_t*)md + offset, sizeof s);
-	return s;
-}
-
 static inline uint32_t float_bits(float f)
 {
 	uint32_t u = 0;
@@ -4755,39 +4866,39 @@ static uint64_t pack_dimensions(const df_item_metadata* md)
 }
 
 static const df_text_contains_field g_text_contains_table[] = {
-	{offsetof(df_item_metadata, album), DF_PROP_ALBUM},
-	{offsetof(df_item_metadata, audio_codec), DF_PROP_AUDIO_CODEC},
-	{offsetof(df_item_metadata, bitrate), DF_PROP_BITRATE},
-	{offsetof(df_item_metadata, camera_manufacturer), DF_PROP_CAMERA_MANUFACTURER},
-	{offsetof(df_item_metadata, camera_model), DF_PROP_CAMERA_MODEL},
-	{offsetof(df_item_metadata, comment), DF_PROP_COMMENT},
-	{offsetof(df_item_metadata, composer), DF_PROP_COMPOSER},
-	{offsetof(df_item_metadata, copyright_creator), DF_PROP_COPYRIGHT_CREATOR},
-	{offsetof(df_item_metadata, copyright_credit), DF_PROP_COPYRIGHT_CREDIT},
-	{offsetof(df_item_metadata, copyright_notice), DF_PROP_COPYRIGHT_NOTICE},
-	{offsetof(df_item_metadata, copyright_source), DF_PROP_COPYRIGHT_SOURCE},
-	{offsetof(df_item_metadata, copyright_url), DF_PROP_COPYRIGHT_URL},
-	{offsetof(df_item_metadata, description), DF_PROP_DESCRIPTION},
-	{offsetof(df_item_metadata, encoder), DF_PROP_ENCODER},
-	{offsetof(df_item_metadata, file_name), DF_PROP_FILE_NAME},
-	{offsetof(df_item_metadata, genre), DF_PROP_GENRE},
-	{offsetof(df_item_metadata, lens), DF_PROP_LENS},
-	{offsetof(df_item_metadata, location_place), DF_PROP_LOCATION_PLACE},
-	{offsetof(df_item_metadata, location_country), DF_PROP_LOCATION_COUNTRY},
-	{offsetof(df_item_metadata, location_state), DF_PROP_LOCATION_STATE},
-	{offsetof(df_item_metadata, performer), DF_PROP_PERFORMER},
-	{offsetof(df_item_metadata, pixel_format), DF_PROP_PIXEL_FORMAT},
-	{offsetof(df_item_metadata, publisher), DF_PROP_PUBLISHER},
-	{offsetof(df_item_metadata, show), DF_PROP_SHOW},
-	{offsetof(df_item_metadata, synopsis), DF_PROP_SYNOPSIS},
-	{offsetof(df_item_metadata, title), DF_PROP_TITLE},
-	{offsetof(df_item_metadata, label), DF_PROP_LABEL},
-	{offsetof(df_item_metadata, video_codec), DF_PROP_VIDEO_CODEC},
-	{offsetof(df_item_metadata, raw_file_name), DF_PROP_RAW_FILE_NAME},
-	{offsetof(df_item_metadata, system), DF_PROP_SYSTEM},
-	{offsetof(df_item_metadata, game), DF_PROP_GAME},
-	{offsetof(df_item_metadata, color_profile), DF_PROP_COLOR_PROFILE},
-	{offsetof(df_item_metadata, contents), DF_PROP_CONTENTS},
+	{true, offsetof(df_item_details, album), DF_PROP_ALBUM},
+	{true, offsetof(df_item_details, audio_codec), DF_PROP_AUDIO_CODEC},
+	{true, offsetof(df_item_details, bitrate), DF_PROP_BITRATE},
+	{false, offsetof(df_item_metadata, camera_manufacturer), DF_PROP_CAMERA_MANUFACTURER},
+	{false, offsetof(df_item_metadata, camera_model), DF_PROP_CAMERA_MODEL},
+	{true, offsetof(df_item_details, comment), DF_PROP_COMMENT},
+	{true, offsetof(df_item_details, composer), DF_PROP_COMPOSER},
+	{true, offsetof(df_item_details, copyright_creator), DF_PROP_COPYRIGHT_CREATOR},
+	{true, offsetof(df_item_details, copyright_credit), DF_PROP_COPYRIGHT_CREDIT},
+	{true, offsetof(df_item_details, copyright_notice), DF_PROP_COPYRIGHT_NOTICE},
+	{true, offsetof(df_item_details, copyright_source), DF_PROP_COPYRIGHT_SOURCE},
+	{true, offsetof(df_item_details, copyright_url), DF_PROP_COPYRIGHT_URL},
+	{false, offsetof(df_item_metadata, description), DF_PROP_DESCRIPTION},
+	{true, offsetof(df_item_details, encoder), DF_PROP_ENCODER},
+	{false, offsetof(df_item_metadata, file_name), DF_PROP_FILE_NAME},
+	{true, offsetof(df_item_details, genre), DF_PROP_GENRE},
+	{false, offsetof(df_item_metadata, lens), DF_PROP_LENS},
+	{false, offsetof(df_item_metadata, location_place), DF_PROP_LOCATION_PLACE},
+	{false, offsetof(df_item_metadata, location_country), DF_PROP_LOCATION_COUNTRY},
+	{false, offsetof(df_item_metadata, location_state), DF_PROP_LOCATION_STATE},
+	{true, offsetof(df_item_details, performer), DF_PROP_PERFORMER},
+	{true, offsetof(df_item_details, pixel_format), DF_PROP_PIXEL_FORMAT},
+	{true, offsetof(df_item_details, publisher), DF_PROP_PUBLISHER},
+	{true, offsetof(df_item_details, show), DF_PROP_SHOW},
+	{true, offsetof(df_item_details, synopsis), DF_PROP_SYNOPSIS},
+	{false, offsetof(df_item_metadata, title), DF_PROP_TITLE},
+	{true, offsetof(df_item_details, label), DF_PROP_LABEL},
+	{true, offsetof(df_item_details, video_codec), DF_PROP_VIDEO_CODEC},
+	{true, offsetof(df_item_details, raw_file_name), DF_PROP_RAW_FILE_NAME},
+	{true, offsetof(df_item_details, system), DF_PROP_SYSTEM},
+	{true, offsetof(df_item_details, game), DF_PROP_GAME},
+	{true, offsetof(df_item_details, color_profile), DF_PROP_COLOR_PROFILE},
+	{true, offsetof(df_item_details, contents), DF_PROP_CONTENTS},
 };
 
 static dd_string fmt_dimensions(const df_item_metadata* md, df_file_type_ref ft, dd_slice_u8 out)
@@ -4876,37 +4987,37 @@ static uint64_t inp_iso(const df_item_metadata* md, df_file_type_ref ft)
 static dd_string fmt_channels(const df_item_metadata* md, df_file_type_ref ft, dd_slice_u8 out)
 {
 	(void)ft;
-	return df_format_audio_channels(md->audio_channels, out);
+	return df_format_audio_channels(df_item_details_of(md)->audio_channels, out);
 }
 
 static uint64_t inp_channels(const df_item_metadata* md, df_file_type_ref ft)
 {
 	(void)ft;
-	return (uint64_t)md->audio_channels;
+	return (uint64_t)df_item_details_of(md)->audio_channels;
 }
 
 static dd_string fmt_sample_rate(const df_item_metadata* md, df_file_type_ref ft, dd_slice_u8 out)
 {
 	(void)ft;
-	return df_format_audio_sample_rate(md->audio_sample_rate, out);
+	return df_format_audio_sample_rate(df_item_details_of(md)->audio_sample_rate, out);
 }
 
 static uint64_t inp_sample_rate(const df_item_metadata* md, df_file_type_ref ft)
 {
 	(void)ft;
-	return (uint64_t)md->audio_sample_rate;
+	return (uint64_t)df_item_details_of(md)->audio_sample_rate;
 }
 
 static dd_string fmt_sample_type(const df_item_metadata* md, df_file_type_ref ft, dd_slice_u8 out)
 {
 	(void)ft;
-	return df_text_copy(out, df_format_audio_sample_type((df_audio_sample_t)md->audio_sample_type));
+	return df_text_copy(out, df_format_audio_sample_type((df_audio_sample_t)df_item_details_of(md)->audio_sample_type));
 }
 
 static uint64_t inp_sample_type(const df_item_metadata* md, df_file_type_ref ft)
 {
 	(void)ft;
-	return (uint64_t)md->audio_sample_type;
+	return (uint64_t)df_item_details_of(md)->audio_sample_type;
 }
 
 static dd_string fmt_year(const df_item_metadata* md, df_file_type_ref ft, dd_slice_u8 out)
@@ -4977,9 +5088,9 @@ static const df_text_format_field g_text_format_table[] = {
 };
 
 static const df_text_split_field g_text_split_table[] = {
-	{offsetof(df_item_metadata, tags), DF_PROP_TAG, txt_str_is_separator},
-	{offsetof(df_item_metadata, artist), DF_PROP_ARTIST, txt_str_is_artist_separator},
-	{offsetof(df_item_metadata, album_artist), DF_PROP_ALBUM_ARTIST, txt_str_is_artist_separator},
+	{false, offsetof(df_item_metadata, tags), DF_PROP_TAG, txt_str_is_separator},
+	{true, offsetof(df_item_details, artist), DF_PROP_ARTIST, txt_str_is_artist_separator},
+	{true, offsetof(df_item_details, album_artist), DF_PROP_ALBUM_ARTIST, txt_str_is_artist_separator},
 };
 
 df_text_contains_field_view df_text_contains_fields(void)
@@ -5073,7 +5184,7 @@ static bool split_match_parts(dd_string value, txt_str_separator_fn sep, bool tr
 
 static df_search_result compare_text(const df_search_term* term, const df_index_file* file, const df_item_metadata* md)
 {
-	if (df_text_term_contains(term, file->name))
+	if (df_text_term_contains(term, df_interned_text(file->name)))
 	{
 		return df_search_result_make(DF_SEARCH_RESULT_MATCH_PROP, DF_PROP_FILE_NAME, df_string_empty());
 	}
@@ -5089,7 +5200,8 @@ static df_search_result compare_text(const df_search_term* term, const df_index_
 		const size_t nc = sizeof g_text_contains_table / sizeof g_text_contains_table[0];
 		for (size_t i = 0; i < nc; ++i)
 		{
-			if (df_text_term_contains(term, md_string_at(md, g_text_contains_table[i].offset)))
+			if (df_text_term_contains(term, df_text_field_at(md, g_text_contains_table[i].in_details,
+			                                                 g_text_contains_table[i].offset)))
 			{
 				return df_search_result_make(DF_SEARCH_RESULT_MATCH_PROP, g_text_contains_table[i].key,
 				                             df_string_empty());
@@ -5111,7 +5223,8 @@ static df_search_result compare_text(const df_search_term* term, const df_index_
 		const size_t ns = sizeof g_text_split_table / sizeof g_text_split_table[0];
 		for (size_t i = 0; i < ns; ++i)
 		{
-			const dd_string value = md_string_at(md, g_text_split_table[i].offset);
+			const dd_string value = df_text_field_at(md, g_text_split_table[i].in_details,
+			                                         g_text_split_table[i].offset);
 			compare_result cmp;
 			if (split_match_parts(value, g_text_split_table[i].separator, false, term, &cmp))
 			{
@@ -5130,6 +5243,7 @@ static bool is_newline_sep(uint8_t c)
 
 static compare_result compare_val(const df_search_term* term, const df_index_file* file, const df_item_metadata* md)
 {
+	const df_item_details* details = df_item_details_of(md);
 	const df_prop_id t = term->key;
 
 	if (t == DF_PROP_MODIFIED && file->file_modified != 0)
@@ -5147,47 +5261,63 @@ static compare_result compare_val(const df_search_term* term, const df_index_fil
 		    t == DF_PROP_CONTENTS)
 		{
 			compare_result cmp = {0};
-			if (t == DF_PROP_TAG) (void)split_match_parts(md->tags, txt_str_is_separator, true, term, &cmp);
+			if (t == DF_PROP_TAG)
+				(void)split_match_parts(df_interned_text(md->tags), txt_str_is_separator, true, term, &cmp);
 			else if (t == DF_PROP_ARTIST)
-				(void)split_match_parts(md->artist, txt_str_is_artist_separator, true, term, &cmp);
+				(void)split_match_parts(df_interned_text(details->artist), txt_str_is_artist_separator, true, term,
+				                        &cmp);
 			else if (t == DF_PROP_ALBUM_ARTIST)
-				(void)split_match_parts(md->album_artist, txt_str_is_artist_separator, true, term, &cmp);
+				(void)split_match_parts(df_interned_text(details->album_artist), txt_str_is_artist_separator, true,
+				                        term, &cmp);
 			else if (t == DF_PROP_GENRE)
-				(void)split_match_parts(md->genre, txt_str_is_genre_separator, true, term, &cmp);
-			else (void)split_match_parts(md->contents, is_newline_sep, true, term, &cmp);
+				(void)split_match_parts(df_interned_text(details->genre), txt_str_is_genre_separator, true, term, &cmp);
+			else (void)split_match_parts(df_interned_text(details->contents), is_newline_sep, true, term, &cmp);
 			return cmp;
 		}
 
-		if (t == DF_PROP_TITLE && md->title.len > 0) return compare_str_term(term, md->title);
-		if (t == DF_PROP_DESCRIPTION && md->description.len > 0) return compare_str_term(term, md->description);
-		if (t == DF_PROP_COMMENT && md->comment.len > 0) return compare_str_term(term, md->comment);
-		if (t == DF_PROP_SYNOPSIS && md->synopsis.len > 0) return compare_str_term(term, md->synopsis);
-		if (t == DF_PROP_COMPOSER && md->composer.len > 0) return compare_str_term(term, md->composer);
-		if (t == DF_PROP_ENCODER && md->encoder.len > 0) return compare_str_term(term, md->encoder);
-		if (t == DF_PROP_PUBLISHER && md->publisher.len > 0) return compare_str_term(term, md->publisher);
-		if (t == DF_PROP_PERFORMER && md->performer.len > 0) return compare_str_term(term, md->performer);
-		if (t == DF_PROP_COPYRIGHT_CREDIT && md->copyright_credit.len > 0)
-			return compare_str_term(term, md->copyright_credit);
-		if (t == DF_PROP_COPYRIGHT_NOTICE && md->copyright_notice.len > 0)
-			return compare_str_term(term, md->copyright_notice);
-		if (t == DF_PROP_COPYRIGHT_CREATOR && md->copyright_creator.len > 0)
-			return compare_str_term(term, md->copyright_creator);
-		if (t == DF_PROP_COPYRIGHT_SOURCE && md->copyright_source.len > 0)
-			return compare_str_term(term, md->copyright_source);
-		if (t == DF_PROP_COPYRIGHT_URL && md->copyright_url.len > 0) return compare_str_term(term, md->copyright_url);
-		if (t == DF_PROP_FILE_NAME && md->file_name.len > 0) return compare_str_term(term, md->file_name);
-		if (t == DF_PROP_RAW_FILE_NAME && md->raw_file_name.len > 0) return compare_str_term(term, md->raw_file_name);
-		if (t == DF_PROP_PIXEL_FORMAT && md->pixel_format.len > 0) return compare_str_term(term, md->pixel_format);
-		if (t == DF_PROP_BITRATE && md->bitrate.len > 0) return compare_str_term(term, md->bitrate);
+		if (t == DF_PROP_TITLE && df_interned_text(md->title).len > 0)
+			return compare_str_term(term, df_interned_text(md->title));
+		if (t == DF_PROP_DESCRIPTION && df_interned_text(md->description).len > 0)
+			return compare_str_term(term, df_interned_text(md->description));
+		if (t == DF_PROP_COMMENT && df_interned_text(details->comment).len > 0)
+			return compare_str_term(term, df_interned_text(details->comment));
+		if (t == DF_PROP_SYNOPSIS && df_interned_text(details->synopsis).len > 0)
+			return compare_str_term(term, df_interned_text(details->synopsis));
+		if (t == DF_PROP_COMPOSER && df_interned_text(details->composer).len > 0)
+			return compare_str_term(term, df_interned_text(details->composer));
+		if (t == DF_PROP_ENCODER && df_interned_text(details->encoder).len > 0)
+			return compare_str_term(term, df_interned_text(details->encoder));
+		if (t == DF_PROP_PUBLISHER && df_interned_text(details->publisher).len > 0)
+			return compare_str_term(term, df_interned_text(details->publisher));
+		if (t == DF_PROP_PERFORMER && df_interned_text(details->performer).len > 0)
+			return compare_str_term(term, df_interned_text(details->performer));
+		if (t == DF_PROP_COPYRIGHT_CREDIT && df_interned_text(details->copyright_credit).len > 0)
+			return compare_str_term(term, df_interned_text(details->copyright_credit));
+		if (t == DF_PROP_COPYRIGHT_NOTICE && df_interned_text(details->copyright_notice).len > 0)
+			return compare_str_term(term, df_interned_text(details->copyright_notice));
+		if (t == DF_PROP_COPYRIGHT_CREATOR && df_interned_text(details->copyright_creator).len > 0)
+			return compare_str_term(term, df_interned_text(details->copyright_creator));
+		if (t == DF_PROP_COPYRIGHT_SOURCE && df_interned_text(details->copyright_source).len > 0)
+			return compare_str_term(term, df_interned_text(details->copyright_source));
+		if (t == DF_PROP_COPYRIGHT_URL && df_interned_text(details->copyright_url).len > 0)
+			return compare_str_term(term, df_interned_text(details->copyright_url));
+		if (t == DF_PROP_FILE_NAME && df_interned_text(md->file_name).len > 0)
+			return compare_str_term(term, df_interned_text(md->file_name));
+		if (t == DF_PROP_RAW_FILE_NAME && df_interned_text(details->raw_file_name).len > 0)
+			return compare_str_term(term, df_interned_text(details->raw_file_name));
+		if (t == DF_PROP_PIXEL_FORMAT && df_interned_text(details->pixel_format).len > 0)
+			return compare_str_term(term, df_interned_text(details->pixel_format));
+		if (t == DF_PROP_BITRATE && df_interned_text(details->bitrate).len > 0)
+			return compare_str_term(term, df_interned_text(details->bitrate));
 		if (t == DF_PROP_ORIENTATION) return compare_int_term(term, (int32_t)md->orientation);
 		if (t == DF_PROP_DIMENSIONS) return compare_xy_term(term, (df_xy16){(int16_t)md->width, (int16_t)md->height});
 		if (t == DF_PROP_MEGAPIXELS) return compare_megapixels(term, md->width, md->height);
 		if (t == DF_PROP_YEAR && md->year != 0) return compare_int_term(term, (int32_t)md->year);
 		if (t == DF_PROP_RATING && md->rating != 0) return compare_int_term(term, (int32_t)md->rating);
-		if (t == DF_PROP_SEASON && md->season != 0) return compare_int_term(term, (int32_t)md->season);
-		if (t == DF_PROP_EPISODE && !df_xy16_is_null(md->episode)) return compare_xy_term(term, md->episode);
-		if (t == DF_PROP_DISK_NUM && !df_xy16_is_null(md->disk)) return compare_xy_term(term, md->disk);
-		if (t == DF_PROP_TRACK_NUM && !df_xy16_is_null(md->track)) return compare_xy_term(term, md->track);
+		if (t == DF_PROP_SEASON && details->season != 0) return compare_int_term(term, (int32_t)details->season);
+		if (t == DF_PROP_EPISODE && !df_xy16_is_null(details->episode)) return compare_xy_term(term, details->episode);
+		if (t == DF_PROP_DISK_NUM && !df_xy16_is_null(details->disk)) return compare_xy_term(term, details->disk);
+		if (t == DF_PROP_TRACK_NUM && !df_xy16_is_null(details->track)) return compare_xy_term(term, details->track);
 		if (t == DF_PROP_DURATION && md->duration != 0) return compare_int_term(term, (int32_t)md->duration);
 		if (t == DF_PROP_CREATED_UTC && df_date_pack_created(&md->dates) != 0)
 			return compare_date_term(term, df_date_pack_created(&md->dates));
@@ -5204,33 +5334,46 @@ static compare_result compare_val(const df_search_term* term, const df_index_fil
 			return compare_double_term(term, md->coordinate.latitude);
 		if (t == DF_PROP_LONGITUDE && df_gps_is_valid(md->coordinate))
 			return compare_double_term(term, md->coordinate.longitude);
-		if (t == DF_PROP_LOCATION_COUNTRY && md->location_country.len > 0)
-			return compare_str_term(term, md->location_country);
-		if (t == DF_PROP_LOCATION_STATE && md->location_state.len > 0)
-			return compare_str_term(term, md->location_state);
-		if (t == DF_PROP_LOCATION_PLACE && md->location_place.len > 0)
-			return compare_str_term(term, md->location_place);
-		if (t == DF_PROP_CAMERA_MANUFACTURER && md->camera_manufacturer.len > 0)
-			return compare_str_term(term, md->camera_manufacturer);
-		if (t == DF_PROP_CAMERA_MODEL && md->camera_model.len > 0) return compare_str_term(term, md->camera_model);
-		if (t == DF_PROP_LENS && md->lens.len > 0) return compare_str_term(term, md->lens);
-		if (t == DF_PROP_VIDEO_CODEC && md->video_codec.len > 0) return compare_str_term(term, md->video_codec);
-		if (t == DF_PROP_AUDIO_SAMPLE_TYPE && md->audio_sample_type != 0)
-			return compare_int_term(term, (int32_t)md->audio_sample_type);
-		if (t == DF_PROP_AUDIO_SAMPLE_RATE && md->audio_sample_rate != 0)
-			return compare_int_term(term, (int32_t)md->audio_sample_rate);
-		if (t == DF_PROP_AUDIO_CHANNELS && md->audio_channels != 0)
-			return compare_int_term(term, (int32_t)md->audio_channels);
-		if (t == DF_PROP_AUDIO_CODEC && md->audio_codec.len > 0) return compare_str_term(term, md->audio_codec);
-		if (t == DF_PROP_ALBUM_ARTIST && md->album_artist.len > 0) return compare_str_term(term, md->album_artist);
-		if (t == DF_PROP_ARTIST && md->artist.len > 0) return compare_str_term(term, md->artist);
-		if (t == DF_PROP_ALBUM && md->album.len > 0) return compare_str_term(term, md->album);
-		if (t == DF_PROP_SHOW && md->show.len > 0) return compare_str_term(term, md->show);
-		if (t == DF_PROP_GAME && md->game.len > 0) return compare_str_term(term, md->game);
-		if (t == DF_PROP_SYSTEM && md->system.len > 0) return compare_str_term(term, md->system);
-		if (t == DF_PROP_LABEL && md->label.len > 0) return compare_str_term(term, md->label);
-		if (t == DF_PROP_DOC_ID && md->doc_id.len > 0) return compare_str_term(term, md->doc_id);
-		if (t == DF_PROP_COLOR_PROFILE && md->color_profile.len > 0) return compare_str_term(term, md->color_profile);
+		if (t == DF_PROP_LOCATION_COUNTRY && df_interned_text(md->location_country).len > 0)
+			return compare_str_term(term, df_interned_text(md->location_country));
+		if (t == DF_PROP_LOCATION_STATE && df_interned_text(md->location_state).len > 0)
+			return compare_str_term(term, df_interned_text(md->location_state));
+		if (t == DF_PROP_LOCATION_PLACE && df_interned_text(md->location_place).len > 0)
+			return compare_str_term(term, df_interned_text(md->location_place));
+		if (t == DF_PROP_CAMERA_MANUFACTURER && df_interned_text(md->camera_manufacturer).len > 0)
+			return compare_str_term(term, df_interned_text(md->camera_manufacturer));
+		if (t == DF_PROP_CAMERA_MODEL && df_interned_text(md->camera_model).len > 0)
+			return compare_str_term(term, df_interned_text(md->camera_model));
+		if (t == DF_PROP_LENS && df_interned_text(md->lens).len > 0)
+			return compare_str_term(term, df_interned_text(md->lens));
+		if (t == DF_PROP_VIDEO_CODEC && df_interned_text(details->video_codec).len > 0)
+			return compare_str_term(term, df_interned_text(details->video_codec));
+		if (t == DF_PROP_AUDIO_SAMPLE_TYPE && details->audio_sample_type != 0)
+			return compare_int_term(term, (int32_t)details->audio_sample_type);
+		if (t == DF_PROP_AUDIO_SAMPLE_RATE && details->audio_sample_rate != 0)
+			return compare_int_term(term, (int32_t)details->audio_sample_rate);
+		if (t == DF_PROP_AUDIO_CHANNELS && details->audio_channels != 0)
+			return compare_int_term(term, (int32_t)details->audio_channels);
+		if (t == DF_PROP_AUDIO_CODEC && df_interned_text(details->audio_codec).len > 0)
+			return compare_str_term(term, df_interned_text(details->audio_codec));
+		if (t == DF_PROP_ALBUM_ARTIST && df_interned_text(details->album_artist).len > 0)
+			return compare_str_term(term, df_interned_text(details->album_artist));
+		if (t == DF_PROP_ARTIST && df_interned_text(details->artist).len > 0)
+			return compare_str_term(term, df_interned_text(details->artist));
+		if (t == DF_PROP_ALBUM && df_interned_text(details->album).len > 0)
+			return compare_str_term(term, df_interned_text(details->album));
+		if (t == DF_PROP_SHOW && df_interned_text(details->show).len > 0)
+			return compare_str_term(term, df_interned_text(details->show));
+		if (t == DF_PROP_GAME && df_interned_text(details->game).len > 0)
+			return compare_str_term(term, df_interned_text(details->game));
+		if (t == DF_PROP_SYSTEM && df_interned_text(details->system).len > 0)
+			return compare_str_term(term, df_interned_text(details->system));
+		if (t == DF_PROP_LABEL && df_interned_text(details->label).len > 0)
+			return compare_str_term(term, df_interned_text(details->label));
+		if (t == DF_PROP_DOC_ID && df_interned_text(details->doc_id).len > 0)
+			return compare_str_term(term, df_interned_text(details->doc_id));
+		if (t == DF_PROP_COLOR_PROFILE && df_interned_text(details->color_profile).len > 0)
+			return compare_str_term(term, df_interned_text(details->color_profile));
 		if (t == DF_PROP_HDR && df_item_metadata_is_hdr(md)) return compare_hdr(term, md->hdr);
 		if (t == DF_PROP_BIT_DEPTH && md->bit_depth != 0) return compare_int_term(term, (int32_t)md->bit_depth);
 		if (t == DF_PROP_FRAME_RATE && md->frame_rate > 0.0f) return compare_frame_rate(term, md->frame_rate);
@@ -5241,37 +5384,38 @@ static compare_result compare_val(const df_search_term* term, const df_index_fil
 
 static bool has_type_match(df_prop_id t, const df_index_file* file, const df_item_metadata* md)
 {
+	const df_item_details* details = df_item_details_of(md);
 	if (t == DF_PROP_MODIFIED) return file->file_modified != 0;
 	if (t == DF_PROP_FILE_SIZE) return file->size != 0;
 	if (md == NULL) return false;
 
-	if (t == DF_PROP_TITLE) return md->title.len > 0;
-	if (t == DF_PROP_DESCRIPTION) return md->description.len > 0;
-	if (t == DF_PROP_COMMENT) return md->comment.len > 0;
-	if (t == DF_PROP_SYNOPSIS) return md->synopsis.len > 0;
-	if (t == DF_PROP_COMPOSER) return md->composer.len > 0;
-	if (t == DF_PROP_ENCODER) return md->encoder.len > 0;
-	if (t == DF_PROP_PUBLISHER) return md->publisher.len > 0;
-	if (t == DF_PROP_PERFORMER) return md->performer.len > 0;
-	if (t == DF_PROP_GENRE) return md->genre.len > 0;
-	if (t == DF_PROP_COPYRIGHT_CREDIT) return md->copyright_credit.len > 0;
-	if (t == DF_PROP_COPYRIGHT_NOTICE) return md->copyright_notice.len > 0;
-	if (t == DF_PROP_COPYRIGHT_CREATOR) return md->copyright_creator.len > 0;
-	if (t == DF_PROP_COPYRIGHT_SOURCE) return md->copyright_source.len > 0;
-	if (t == DF_PROP_COPYRIGHT_URL) return md->copyright_url.len > 0;
-	if (t == DF_PROP_FILE_NAME) return md->file_name.len > 0;
-	if (t == DF_PROP_RAW_FILE_NAME) return md->raw_file_name.len > 0;
-	if (t == DF_PROP_PIXEL_FORMAT) return md->pixel_format.len > 0;
-	if (t == DF_PROP_BITRATE) return md->bitrate.len > 0;
+	if (t == DF_PROP_TITLE) return df_interned_text(md->title).len > 0;
+	if (t == DF_PROP_DESCRIPTION) return df_interned_text(md->description).len > 0;
+	if (t == DF_PROP_COMMENT) return df_interned_text(details->comment).len > 0;
+	if (t == DF_PROP_SYNOPSIS) return df_interned_text(details->synopsis).len > 0;
+	if (t == DF_PROP_COMPOSER) return df_interned_text(details->composer).len > 0;
+	if (t == DF_PROP_ENCODER) return df_interned_text(details->encoder).len > 0;
+	if (t == DF_PROP_PUBLISHER) return df_interned_text(details->publisher).len > 0;
+	if (t == DF_PROP_PERFORMER) return df_interned_text(details->performer).len > 0;
+	if (t == DF_PROP_GENRE) return df_interned_text(details->genre).len > 0;
+	if (t == DF_PROP_COPYRIGHT_CREDIT) return df_interned_text(details->copyright_credit).len > 0;
+	if (t == DF_PROP_COPYRIGHT_NOTICE) return df_interned_text(details->copyright_notice).len > 0;
+	if (t == DF_PROP_COPYRIGHT_CREATOR) return df_interned_text(details->copyright_creator).len > 0;
+	if (t == DF_PROP_COPYRIGHT_SOURCE) return df_interned_text(details->copyright_source).len > 0;
+	if (t == DF_PROP_COPYRIGHT_URL) return df_interned_text(details->copyright_url).len > 0;
+	if (t == DF_PROP_FILE_NAME) return df_interned_text(md->file_name).len > 0;
+	if (t == DF_PROP_RAW_FILE_NAME) return df_interned_text(details->raw_file_name).len > 0;
+	if (t == DF_PROP_PIXEL_FORMAT) return df_interned_text(details->pixel_format).len > 0;
+	if (t == DF_PROP_BITRATE) return df_interned_text(details->bitrate).len > 0;
 	if (t == DF_PROP_ORIENTATION)
 		return md->orientation != DD_ORIENTATION_TOP_LEFT && md->orientation != DD_ORIENTATION_NONE;
 	if (t == DF_PROP_DIMENSIONS || t == DF_PROP_MEGAPIXELS) return md->width != 0;
 	if (t == DF_PROP_YEAR) return md->year != 0;
 	if (t == DF_PROP_RATING) return md->rating != 0;
-	if (t == DF_PROP_SEASON) return md->season != 0;
-	if (t == DF_PROP_EPISODE) return !df_xy16_is_null(md->episode);
-	if (t == DF_PROP_DISK_NUM) return !df_xy16_is_null(md->disk);
-	if (t == DF_PROP_TRACK_NUM) return !df_xy16_is_null(md->track);
+	if (t == DF_PROP_SEASON) return details->season != 0;
+	if (t == DF_PROP_EPISODE) return !df_xy16_is_null(details->episode);
+	if (t == DF_PROP_DISK_NUM) return !df_xy16_is_null(details->disk);
+	if (t == DF_PROP_TRACK_NUM) return !df_xy16_is_null(details->track);
 	if (t == DF_PROP_DURATION) return md->duration != 0;
 	if (t == DF_PROP_CREATED_UTC) return df_date_pack_created(&md->dates) != 0;
 	if (t == DF_PROP_CREATED_EXIF) return df_date_pack_original(&md->dates) != 0;
@@ -5281,31 +5425,31 @@ static bool has_type_match(df_prop_id t, const df_index_file* file, const df_ite
 	if (t == DF_PROP_FOCAL_LENGTH_35MM_EQUIVALENT) return md->focal_length_35mm_equivalent != 0;
 	if (t == DF_PROP_ISO_SPEED) return md->iso_speed != 0;
 	if (t == DF_PROP_LATITUDE || t == DF_PROP_LONGITUDE) return df_gps_is_valid(md->coordinate);
-	if (t == DF_PROP_LOCATION_COUNTRY) return md->location_country.len > 0;
-	if (t == DF_PROP_LOCATION_STATE) return md->location_state.len > 0;
-	if (t == DF_PROP_LOCATION_PLACE) return md->location_place.len > 0;
-	if (t == DF_PROP_CAMERA_MANUFACTURER) return md->camera_manufacturer.len > 0;
-	if (t == DF_PROP_CAMERA_MODEL) return md->camera_model.len > 0;
-	if (t == DF_PROP_LENS) return md->lens.len > 0;
-	if (t == DF_PROP_VIDEO_CODEC) return md->video_codec.len > 0;
-	if (t == DF_PROP_AUDIO_SAMPLE_RATE) return md->audio_sample_rate != 0;
-	if (t == DF_PROP_AUDIO_SAMPLE_TYPE) return md->audio_sample_type != 0;
-	if (t == DF_PROP_AUDIO_CHANNELS) return md->audio_channels != 0;
-	if (t == DF_PROP_AUDIO_CODEC) return md->audio_codec.len > 0;
+	if (t == DF_PROP_LOCATION_COUNTRY) return df_interned_text(md->location_country).len > 0;
+	if (t == DF_PROP_LOCATION_STATE) return df_interned_text(md->location_state).len > 0;
+	if (t == DF_PROP_LOCATION_PLACE) return df_interned_text(md->location_place).len > 0;
+	if (t == DF_PROP_CAMERA_MANUFACTURER) return df_interned_text(md->camera_manufacturer).len > 0;
+	if (t == DF_PROP_CAMERA_MODEL) return df_interned_text(md->camera_model).len > 0;
+	if (t == DF_PROP_LENS) return df_interned_text(md->lens).len > 0;
+	if (t == DF_PROP_VIDEO_CODEC) return df_interned_text(details->video_codec).len > 0;
+	if (t == DF_PROP_AUDIO_SAMPLE_RATE) return details->audio_sample_rate != 0;
+	if (t == DF_PROP_AUDIO_SAMPLE_TYPE) return details->audio_sample_type != 0;
+	if (t == DF_PROP_AUDIO_CHANNELS) return details->audio_channels != 0;
+	if (t == DF_PROP_AUDIO_CODEC) return df_interned_text(details->audio_codec).len > 0;
 	if (t == DF_PROP_ALTITUDE) return md->altitude != 0.0f;
-	if (t == DF_PROP_GPS_SPEED) return md->gps_speed != 0.0f;
-	if (t == DF_PROP_DOC_ID) return md->doc_id.len > 0;
-	if (t == DF_PROP_ALBUM_ARTIST) return md->album_artist.len > 0;
-	if (t == DF_PROP_ARTIST) return md->artist.len > 0;
-	if (t == DF_PROP_ALBUM) return md->album.len > 0;
-	if (t == DF_PROP_SHOW) return md->show.len > 0;
-	if (t == DF_PROP_GAME) return md->game.len > 0;
-	if (t == DF_PROP_SYSTEM) return md->system.len > 0;
-	if (t == DF_PROP_TAG) return md->tags.len > 0;
-	if (t == DF_PROP_PERSON) return md->people.len > 0;
-	if (t == DF_PROP_LABEL) return md->label.len > 0;
-	if (t == DF_PROP_COLOR_PROFILE) return md->color_profile.len > 0;
-	if (t == DF_PROP_CONTENTS) return md->contents.len > 0;
+	if (t == DF_PROP_GPS_SPEED) return details->gps_speed != 0.0f;
+	if (t == DF_PROP_DOC_ID) return df_interned_text(details->doc_id).len > 0;
+	if (t == DF_PROP_ALBUM_ARTIST) return df_interned_text(details->album_artist).len > 0;
+	if (t == DF_PROP_ARTIST) return df_interned_text(details->artist).len > 0;
+	if (t == DF_PROP_ALBUM) return df_interned_text(details->album).len > 0;
+	if (t == DF_PROP_SHOW) return df_interned_text(details->show).len > 0;
+	if (t == DF_PROP_GAME) return df_interned_text(details->game).len > 0;
+	if (t == DF_PROP_SYSTEM) return df_interned_text(details->system).len > 0;
+	if (t == DF_PROP_TAG) return df_interned_text(md->tags).len > 0;
+	if (t == DF_PROP_PERSON) return df_interned_text(md->people).len > 0;
+	if (t == DF_PROP_LABEL) return df_interned_text(details->label).len > 0;
+	if (t == DF_PROP_COLOR_PROFILE) return df_interned_text(details->color_profile).len > 0;
+	if (t == DF_PROP_CONTENTS) return df_interned_text(details->contents).len > 0;
 	if (t == DF_PROP_HDR) return df_item_metadata_is_hdr(md);
 	if (t == DF_PROP_BIT_DEPTH) return md->bit_depth != 0;
 	if (t == DF_PROP_FRAME_RATE) return md->frame_rate > 0.0f;
@@ -5911,22 +6055,22 @@ static dd_string matching_person(const df_search_matcher* self, dd_string folder
                                  const df_item_metadata* md, const df_search_term* term)
 {
 	const bool any = term->type == DF_SEARCH_TERM_HAS_TYPE;
-	if (md != NULL && md->people.len > 0)
+	if (md != NULL && df_interned_text(md->people).len > 0)
 	{
 		dd_string stack_parts[64];
 		dd_string* heap_parts = NULL;
 		dd_string* parts = stack_parts;
 		size_t count = 0;
-		dd_status st = txt_str_split(md->people, true, txt_str_is_separator, dd_slice_string_make(stack_parts, 64),
-		                             &count);
+		dd_status st = txt_str_split(df_interned_text(md->people), true, txt_str_is_separator,
+		                             dd_slice_string_make(stack_parts, 64), &count);
 		if (st == DD_TOO_SMALL && count > 0)
 		{
 			heap_parts = (dd_string*)dd_alloc(df_alloc(), count * sizeof(dd_string));
 			if (heap_parts != NULL)
 			{
 				parts = heap_parts;
-				st = txt_str_split(md->people, true, txt_str_is_separator, dd_slice_string_make(heap_parts, count),
-				                   &count);
+				st = txt_str_split(df_interned_text(md->people), true, txt_str_is_separator,
+				                   dd_slice_string_make(heap_parts, count), &count);
 			}
 		}
 		dd_string found = df_string_empty();
@@ -5958,12 +6102,12 @@ static dd_string matching_person(const df_search_matcher* self, dd_string folder
 	{
 		char pbuf[DF_PATH_CAP];
 		const dd_string path = make_file_path_str(folder, file, dd_slice_of(pbuf, sizeof pbuf));
-		const df_array* people = df_overview_find_picture_people(self->face_people, path);
-		if (people != NULL)
+		const df_picture_people people = df_overview_find_picture_people(self->face_people, path);
+		if (people.count > 0)
 		{
-			for (size_t i = 0; i < people->count; ++i)
+			for (size_t i = 0; i < people.count; ++i)
 			{
-				const df_picture_person* pp = (const df_picture_person*)df_array_at(people, i);
+				const df_picture_person* pp = &people.p[i];
 				if ((any || term->confirmed_person) && !pp->confirmed)
 				{
 					continue;
@@ -6027,12 +6171,13 @@ void df_search_matcher_for_each_face_named(const df_search_matcher* self, const 
 		}
 		const df_picture_people_entry* entry = (const df_picture_people_entry*)
 			df_array_at(&self->face_people->picture_people, i);
-		for (size_t j = 0; j < entry->people.count; ++j)
+		const df_picture_people people = df_overview_picture_people_at(self->face_people, i);
+		for (size_t j = 0; j < people.count; ++j)
 		{
-			const df_picture_person* pp = (const df_picture_person*)df_array_at(&entry->people, j);
+			const df_picture_person* pp = &people.p[j];
 			if (pp->person < wanted.count && wanted_bits[pp->person] != 0 && (!term->confirmed_person || pp->confirmed))
 			{
-				found(ctx, entry->path);
+				found(ctx, df_interned_text(entry->path));
 				break;
 			}
 		}
@@ -6098,8 +6243,8 @@ df_search_result df_search_matcher_match_term_md(df_search_matcher* self, dd_str
 	}
 	else if (term->type == DF_SEARCH_TERM_EXTENSION)
 	{
-		const size_t ext_pos = str_find_ext(file->name);
-		const dd_string ext = str_from(file->name, ext_pos);
+		const size_t ext_pos = str_find_ext(df_interned_text(file->name));
+		const dd_string ext = str_from(df_interned_text(file->name), ext_pos);
 		if (eq_ext(term->text, ext) == term->modifiers.positive)
 		{
 			result.type = DF_SEARCH_RESULT_MATCH_EXT;
@@ -6115,7 +6260,7 @@ df_search_result df_search_matcher_match_term_md(df_search_matcher* self, dd_str
 	}
 	else if (term->type == DF_SEARCH_TERM_FOLDER)
 	{
-		if (df_folder_term_holds(term, folder_name, file->name) == term->modifiers.positive)
+		if (df_folder_term_holds(term, folder_name, df_interned_text(file->name)) == term->modifiers.positive)
 		{
 			result.type = DF_SEARCH_RESULT_MATCH_FOLDER;
 		}
@@ -6135,8 +6280,10 @@ df_search_result df_search_matcher_match_term_md(df_search_matcher* self, dd_str
 	}
 	else if (term->type == DF_SEARCH_TERM_HAS_LOCATION)
 	{
-		const bool has_loc = md != NULL && (df_gps_is_valid(md->coordinate) || md->location_place.len > 0 ||
-		                                    md->location_state.len > 0 || md->location_country.len > 0);
+		const bool has_loc = md != NULL &&
+		                     (df_gps_is_valid(md->coordinate) || df_interned_text(md->location_place).len > 0 ||
+		                      df_interned_text(md->location_state).len > 0 ||
+		                      df_interned_text(md->location_country).len > 0);
 		if (has_loc == term->modifiers.positive)
 		{
 			result.type = DF_SEARCH_RESULT_MATCH_LOCATION;
@@ -6158,9 +6305,9 @@ df_search_result df_search_matcher_match_term_md(df_search_matcher* self, dd_str
 		}
 		else if (md != NULL)
 		{
-			dd_string place = md->location_place;
-			dd_string state = md->location_state;
-			dd_string country_name = md->location_country;
+			dd_string place = df_interned_text(md->location_place);
+			dd_string state = df_interned_text(md->location_state);
+			dd_string country_name = df_interned_text(md->location_country);
 
 			if (self->locations != NULL && df_gps_is_valid(md->coordinate) &&
 			    (place.len == 0 || state.len == 0 || country_name.len == 0))
@@ -6191,8 +6338,10 @@ df_search_result df_search_matcher_match_term_md(df_search_matcher* self, dd_str
 				{
 					match_loc = (df_item_metadata_has_gps(md) &&
 					             matcher_attributed(self, md->coordinate).enclosing_city == wanted) ||
-					            df_gps_search_names_parent_of(&self->gps_names, self->locations, md->location_place,
-					                                          md->location_state, md->location_country) == wanted;
+					            df_gps_search_names_parent_of(&self->gps_names, self->locations,
+					                                          df_interned_text(md->location_place),
+					                                          df_interned_text(md->location_state),
+					                                          df_interned_text(md->location_country)) == wanted;
 				}
 			}
 		}
@@ -6228,7 +6377,8 @@ df_search_result df_search_matcher_match_term_md(df_search_matcher* self, dd_str
 	else if (term->type == DF_SEARCH_TERM_REMOTE)
 	{
 		const bool is_remote = self->locations != NULL && md != NULL && df_gps_is_valid(md->coordinate) &&
-		                       md->location_place.len == 0 && md->location_state.len == 0 &&
+		                       df_interned_text(md->location_place).len == 0 &&
+		                       df_interned_text(md->location_state).len == 0 &&
 		                       matcher_attributed(self, md->coordinate).attribution == DF_LOCATION_ATTR_REMOTE;
 		if (is_remote == term->modifiers.positive)
 		{
@@ -6271,7 +6421,8 @@ df_search_result df_search_matcher_match_term_md(df_search_matcher* self, dd_str
 	else if (term->type == DF_SEARCH_TERM_FACE_FOUND || term->type == DF_SEARCH_TERM_FACE)
 	{
 		char pbuf[DF_PATH_CAP];
-		const dd_string path = make_file_path_str(folder_name, file->name, dd_slice_of(pbuf, sizeof pbuf));
+		const dd_string path = make_file_path_str(folder_name, df_interned_text(file->name),
+		                                          dd_slice_of(pbuf, sizeof pbuf));
 		bool found = false;
 		if (term->type == DF_SEARCH_TERM_FACE_FOUND)
 		{
@@ -6313,7 +6464,7 @@ df_search_result df_search_matcher_match_term_md(df_search_matcher* self, dd_str
 
 			if (!df_search_result_is_match(&match_text))
 			{
-				const dd_string name = matching_person(self, folder_name, file->name, md, term);
+				const dd_string name = matching_person(self, folder_name, df_interned_text(file->name), md, term);
 				if (name.len > 0)
 				{
 					match_text = df_search_result_make(DF_SEARCH_RESULT_MATCH_PROP, DF_PROP_PERSON, name);
@@ -6338,8 +6489,10 @@ df_search_result df_search_matcher_match_term_md(df_search_matcher* self, dd_str
 
 			if (!df_search_result_is_match(&match_text) && self->locations != NULL && md != NULL)
 			{
-				const uint32_t id = df_gps_search_names_parent_of(&self->gps_names, self->locations, md->location_place,
-				                                                  md->location_state, md->location_country);
+				const uint32_t id = df_gps_search_names_parent_of(&self->gps_names, self->locations,
+				                                                  df_interned_text(md->location_place),
+				                                                  df_interned_text(md->location_state),
+				                                                  df_interned_text(md->location_country));
 				if (id != 0)
 				{
 					const df_location city = df_location_cache_find_by_id(self->locations, id);
@@ -6372,7 +6525,8 @@ df_search_result df_search_matcher_match_term_md(df_search_matcher* self, dd_str
 		if (file->ft != &df_file_type_folder)
 		{
 			const bool match_has_type = term->key == DF_PROP_PERSON
-			                                ? matching_person(self, folder_name, file->name, md, term).len > 0
+			                                ? matching_person(self, folder_name, df_interned_text(file->name), md, term)
+			                                          .len > 0
 			                                : has_type_match(term->key, file, md);
 			if (match_has_type == term->modifiers.positive)
 			{
@@ -6385,7 +6539,7 @@ df_search_result df_search_matcher_match_term_md(df_search_matcher* self, dd_str
 		compare_result cmp = {0};
 		if (term->key == DF_PROP_PERSON)
 		{
-			const dd_string name = matching_person(self, folder_name, file->name, md, term);
+			const dd_string name = matching_person(self, folder_name, df_interned_text(file->name), md, term);
 			if (name.len > 0)
 			{
 				cmp = (compare_result){true, 0, name};
@@ -6495,9 +6649,11 @@ bool df_search_matcher_evaluate_related(df_search_matcher* self, dd_string path,
 		return false;
 	}
 	const df_item_metadata* md = &file->metadata;
+	const df_item_details* details = df_item_details_of(md);
 
 	if (related->kind == DF_MEDIA_KIND_FILM && md->kind == DF_MEDIA_KIND_FILM && related->title.len > 0 &&
-	    same_title(md->title, related->title) && (related->year == 0 || md->year == 0 || related->year == md->year))
+	    same_title(df_interned_text(md->title), related->title) &&
+	    (related->year == 0 || md->year == 0 || related->year == md->year))
 	{
 		const bool year_agrees = related->year != 0 && related->year == md->year;
 		out_match->axis = DF_RELATED_AXIS_FILM;
@@ -6505,13 +6661,13 @@ bool df_search_matcher_evaluate_related(df_search_matcher* self, dd_string path,
 		return true;
 	}
 
-	if (related->album.len > 0 && txt_icmp(md->album, related->album) == 0)
+	if (related->album.len > 0 && txt_icmp(df_interned_text(details->album), related->album) == 0)
 	{
-		const bool artist_agrees = related->album_artist.len == 0 || md->album_artist.len == 0 ||
-		                           txt_icmp(md->album_artist, related->album_artist) == 0;
+		const bool artist_agrees = related->album_artist.len == 0 || df_interned_text(details->album_artist).len == 0 ||
+		                           txt_icmp(df_interned_text(details->album_artist), related->album_artist) == 0;
 		if (artist_agrees)
 		{
-			const int64_t ordinal = (int64_t)md->disk.x * 1000 + md->track.x;
+			const int64_t ordinal = (int64_t)details->disk.x * 1000 + details->track.x;
 			const int64_t rel_ord = df_related_info_track_ordinal(related);
 			out_match->axis = DF_RELATED_AXIS_ALBUM;
 			out_match->distance = ordinal > rel_ord ? ordinal - rel_ord : rel_ord - ordinal;
@@ -6519,9 +6675,9 @@ bool df_search_matcher_evaluate_related(df_search_matcher* self, dd_string path,
 		}
 	}
 
-	if (related->show.len > 0 && txt_icmp(md->show, related->show) == 0)
+	if (related->show.len > 0 && txt_icmp(df_interned_text(details->show), related->show) == 0)
 	{
-		const int64_t ordinal = (int64_t)md->season * 100000 + md->episode.x;
+		const int64_t ordinal = (int64_t)details->season * 100000 + details->episode.x;
 		const int64_t rel_ord = df_related_info_episode_ordinal(related);
 		out_match->axis = DF_RELATED_AXIS_SERIES;
 		out_match->distance = ordinal > rel_ord ? ordinal - rel_ord : rel_ord - ordinal;
@@ -6684,7 +6840,7 @@ df_search_result df_search_matcher_match_folder(df_search_matcher* self, dd_stri
 	}
 	df_index_file file;
 	memset(&file, 0, sizeof file);
-	file.name = df_intern(name);
+	file.name = df_interned_of(name);
 	file.ft = &df_file_type_folder;
 	return df_search_matcher_match_all_terms(self, folder_name, &file);
 }

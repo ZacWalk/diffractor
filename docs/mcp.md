@@ -246,8 +246,9 @@ destination and folder structure, moved or copied as its Move says and named as 
 call gives its own `destination`, `structure`, `move` or `collision` (`skip`, `auto_rename`, `replace` or `block_run`).
 It copies only what no import, the window's or its own, has taken before, so it can run on a schedule, and nothing where
 Import would ask first: a file it would replace, or a name Block run finds taken. It answers with how many files it
-imported and into which folders, how many it left as imported before or as at the destination already, and each file
-that failed or folder it could not list, with why.
+imported and into which folders, how many it left as imported before, as at the destination already or, where Import's
+Skip files that are not photos, videos or audio is on, as not media, and each file that failed or folder it could not
+list, with why.
 
 Locate proposes for the selection the place of the item in focus or, where that has none, of the item the window shows
 with a place taken nearest in time to it. `location_suggest` finds where that applies across a search: of the photos and

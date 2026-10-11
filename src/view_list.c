@@ -86,10 +86,7 @@ static void rebuild_fields(df_view_list* list)
 		if (c < list->col_count)
 		{
 			f->label = (uint32_t)list->col_titles[c];
-			if (list->col_titles[c] != DF_TEXT_EMPTY)
-			{
-				f->flags |= UI_FIELD_SORT;
-			}
+			f->flags |= UI_FIELD_SORT;
 		}
 		else if (c == list->col_count && list->showing_results)
 		{
@@ -102,6 +99,11 @@ static void rebuild_fields(df_view_list* list)
 			f->flags |= UI_FIELD_HIDDEN;
 		}
 	}
+
+	ui_field* icon = &list->fields[DF_LIST_MAX_COLS + 2];
+	icon->use = UI_USE_ICON;
+	icon->type = UI_TYPE_U32;
+	icon->at = (uint32_t)offsetof(df_list_row, icon);
 }
 
 /* ---- Lifecycle ----------------------------------------------------------------------------------------------- */
@@ -334,7 +336,7 @@ void df_view_list_bind(df_view_list* list)
 	ui_binding b;
 	memset(&b, 0, sizeof b);
 	b.fields = list->fields;
-	b.field_count = DF_LIST_MAX_COLS + 2;
+	b.field_count = DF_LIST_MAX_COLS + 2 + (list->row_icons ? 1u : 0u);
 	b.records = list->rows.p;
 	b.count = (uint32_t)list->rows.count;
 	b.stride = (uint32_t)sizeof(df_list_row);
@@ -482,7 +484,24 @@ void df_view_list_processing_work_item(df_view_list* list, size_t work_index, si
 		ui_changed(list->view, list->table_id, row->key);
 	}
 
-	df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_REDRAW);
+	df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_REDRAW | DF_VIEW_INVALID_STATUS);
+}
+
+void df_view_list_sync_message(df_view_list* list, dd_string status)
+{
+	df_list_message* message = list->view != NULL ? (df_list_message*)ui_state(list->view, DF_LIST_ID_MESSAGE) : NULL;
+	if (message == NULL)
+	{
+		return;
+	}
+	const bool reading = list->processing_active && list->progress_total == 0;
+	const dd_string text = reading ? status : df_tt(list->empty_message);
+	if (!dd_string_eq(text, df_cs(message->text)))
+	{
+		(void)df_text_copy(dd_slice_of(message->text, sizeof message->text), text);
+		ui_update(list->view, DF_LIST_ID_MESSAGE);
+	}
+	ui_show(list->view, DF_LIST_ID_MESSAGE, list->rows.count == 0 && text.len > 0);
 }
 
 void df_view_list_end_processing(df_view_list* list)
@@ -658,7 +677,6 @@ void df_view_list_show_statuses(df_view_list* list, df_item_status_view statuses
 		const int32_t idx = row->result_index;
 		const df_item_status st = (idx >= 0 && (size_t)idx < statuses.len) ? statuses.p[(size_t)idx] : DF_ITEM_CANCEL;
 
-		row->icons[status_col] = DF_ICON_NONE;
 		switch (st)
 		{
 		case DF_ITEM_SUCCESS:
@@ -743,14 +761,9 @@ bool df_view_list_copy_rows(const df_view_list* list)
 			(void)df_array_append(&text, (dd_view_u8){crlf, 2});
 		}
 
-		bool first = true;
 		for (uint32_t c = 0; c < columns; ++c)
 		{
-			if (c < list->col_count && list->col_titles[c] == DF_TEXT_EMPTY)
-			{
-				continue;
-			}
-			if (!first)
+			if (c > 0)
 			{
 				const uint8_t tab = '\t';
 				(void)df_array_append(&text, (dd_view_u8){&tab, 1});
@@ -760,7 +773,6 @@ bool df_view_list_copy_rows(const df_view_list* list)
 			{
 				(void)df_array_append(&text, (dd_view_u8){s.p, s.len});
 			}
-			first = false;
 		}
 	}
 
@@ -834,10 +846,7 @@ void df_view_list_confirm_exit_while_processing(df_view_list* list, dd_string op
 		return;
 	}
 
-	char msg[DF_LINE_CAP];
-	const dd_string text = df_format1(df_tt(DF_T_CANCEL_OPERATION_FMT), operation_title, dd_slice_of(msg, sizeof msg));
-	(void)df_dialog_confirm(DF_ICON_QUESTION, df_tt(DF_T_CANCEL_OPERATION_TITLE), text,
-	                        df_tt(DF_T_BUTTON_CANCEL_OPERATION), on_done, ctx);
+	df_dialog_confirm_cancel(operation_title, on_done, ctx);
 }
 
 /* ---- df_view_command_status ---------------------------------------------------------------------------------- */

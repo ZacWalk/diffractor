@@ -217,14 +217,17 @@ typedef struct df_batch_view_block
 	char modified_cur_buf[DF_LINE_CAP];
 	ui_check_state set_episode;
 	ui_number_state episode_x;
+	ui_label_state episode_of;
 	ui_number_state episode_y;
 	ui_check_state set_season;
 	ui_number_state season_num;
 	ui_check_state set_track;
 	ui_number_state track_x;
+	ui_label_state track_of;
 	ui_number_state track_y;
 	ui_check_state set_disk;
 	ui_number_state disk_x;
+	ui_label_state disk_of;
 	ui_number_state disk_y;
 	ui_check_state set_copy_notice;
 	ui_edit_state copy_notice_edit;
@@ -259,6 +262,7 @@ typedef struct df_batch_view_block
 
 	/* Review table */
 	ui_table_state table;
+	df_list_message list_message;
 } df_batch_view_block;
 
 #define BATCH_META_CARD(i, title_id, n)                                                                                \
@@ -273,7 +277,7 @@ typedef struct df_batch_view_block
 		.state = (uint32_t)offsetof(df_batch_view_block, meta_headings[i])                                             \
 	}
 
-static const ui_def batch_view_def[] = {
+static ui_def batch_view_def[] = {
 	{.kind = UI_SPLIT,
      .children = 2,
      .id = ID_BATCH_SPLIT,
@@ -281,11 +285,8 @@ static const ui_def batch_view_def[] = {
      .style = UI_SPLIT_ROW,
      .flags = UI_SPLIT_RATIO,
      .min = 260.0},
-	{.kind = UI_TABLE,
-     .id = ID_BATCH_TABLE,
-     .grow = 1,
-     .flags = UI_SCROLL_SPLIT_RAIL,
-     .state = offsetof(df_batch_view_block, table)},
+	DF_LIST_TABLE_ROWS(ID_BATCH_TABLE, offsetof(df_batch_view_block, table),
+                       offsetof(df_batch_view_block, list_message)),
 	{.kind = UI_SCROLL,
      .children = 1,
      .id = ID_BATCH_SCROLL,
@@ -336,9 +337,11 @@ static const ui_def batch_view_def[] = {
      .style = UI_EDIT_PATH},
 	{.kind = UI_BUTTON,
      .id = ID_BATCH_CONV_FOLDER_BROWSE,
+     .label = DF_T_BROWSE_FOR_FOLDER,
      .icon = DF_ICON_FOLDER,
      .state = offsetof(df_batch_view_block, conv_folder_browse),
-     .style = UI_BUTTON_ICON},
+     .style = UI_BUTTON_ICON,
+     .flags = UI_TOOLTIP},
 	{.kind = UI_RADIO,
      .children = 5,
      .id = ID_BATCH_CONV_FORMAT_RADIO,
@@ -718,7 +721,7 @@ static const ui_def batch_view_def[] = {
      .id = ID_BATCH_META_SET_EPISODE,
      .label = DF_T_PROP_NAME_EPISODE,
      .state = offsetof(df_batch_view_block, set_episode)},
-	{.kind = UI_ROW, .children = 2, .gap = 4},
+	{.kind = UI_ROW, .children = 3, .gap = 4, .align = UI_ALIGN_CENTRE},
 	{.kind = UI_NUMBER,
      .id = ID_BATCH_META_EPISODE_X,
      .width = 64,
@@ -726,6 +729,7 @@ static const ui_def batch_view_def[] = {
      .min = 0.0,
      .max = 9999.0,
      .step = 1.0},
+	{.kind = UI_LABEL, .label = DF_T_NUM_OF, .state = offsetof(df_batch_view_block, episode_of)},
 	{.kind = UI_NUMBER,
      .id = ID_BATCH_META_EPISODE_Y,
      .width = 64,
@@ -748,7 +752,7 @@ static const ui_def batch_view_def[] = {
      .id = ID_BATCH_META_SET_TRACK,
      .label = DF_T_PROP_NAME_TRACK,
      .state = offsetof(df_batch_view_block, set_track)},
-	{.kind = UI_ROW, .children = 2, .gap = 4},
+	{.kind = UI_ROW, .children = 3, .gap = 4, .align = UI_ALIGN_CENTRE},
 	{.kind = UI_NUMBER,
      .id = ID_BATCH_META_TRACK_X,
      .width = 64,
@@ -756,6 +760,7 @@ static const ui_def batch_view_def[] = {
      .min = 0.0,
      .max = 9999.0,
      .step = 1.0},
+	{.kind = UI_LABEL, .label = DF_T_NUM_OF, .state = offsetof(df_batch_view_block, track_of)},
 	{.kind = UI_NUMBER,
      .id = ID_BATCH_META_TRACK_Y,
      .width = 64,
@@ -767,7 +772,7 @@ static const ui_def batch_view_def[] = {
      .id = ID_BATCH_META_SET_DISK,
      .label = DF_T_PROP_NAME_DISK,
      .state = offsetof(df_batch_view_block, set_disk)},
-	{.kind = UI_ROW, .children = 2, .gap = 4},
+	{.kind = UI_ROW, .children = 3, .gap = 4, .align = UI_ALIGN_CENTRE},
 	{.kind = UI_NUMBER,
      .id = ID_BATCH_META_DISK_X,
      .width = 64,
@@ -775,6 +780,7 @@ static const ui_def batch_view_def[] = {
      .min = 0.0,
      .max = 9999.0,
      .step = 1.0},
+	{.kind = UI_LABEL, .label = DF_T_NUM_OF, .state = offsetof(df_batch_view_block, disk_of)},
 	{.kind = UI_NUMBER,
      .id = ID_BATCH_META_DISK_Y,
      .width = 64,
@@ -1288,22 +1294,23 @@ typedef enum df_meta_str_field
 
 static dd_string get_meta_str_of(const df_item_metadata* md, df_meta_str_field f)
 {
+	const df_item_details* details = df_item_details_of(md);
 	switch (f)
 	{
-	case DF_META_STR_TITLE: return md->title;
-	case DF_META_STR_COMMENT: return md->comment;
-	case DF_META_STR_SYNOPSIS: return md->synopsis;
-	case DF_META_STR_ARTIST: return md->artist;
-	case DF_META_STR_CAPTION: return md->description;
-	case DF_META_STR_ALBUM: return md->album;
-	case DF_META_STR_ALBUM_ARTIST: return md->album_artist;
-	case DF_META_STR_GENRE: return md->genre;
-	case DF_META_STR_SHOW: return md->show;
-	case DF_META_STR_COPY_NOTICE: return md->copyright_notice;
-	case DF_META_STR_COPY_CREATOR: return md->copyright_creator;
-	case DF_META_STR_COPY_SOURCE: return md->copyright_source;
-	case DF_META_STR_COPY_CREDIT: return md->copyright_credit;
-	case DF_META_STR_COPY_URL: return md->copyright_url;
+	case DF_META_STR_TITLE: return df_interned_text(md->title);
+	case DF_META_STR_COMMENT: return df_interned_text(details->comment);
+	case DF_META_STR_SYNOPSIS: return df_interned_text(details->synopsis);
+	case DF_META_STR_ARTIST: return df_interned_text(details->artist);
+	case DF_META_STR_CAPTION: return df_interned_text(md->description);
+	case DF_META_STR_ALBUM: return df_interned_text(details->album);
+	case DF_META_STR_ALBUM_ARTIST: return df_interned_text(details->album_artist);
+	case DF_META_STR_GENRE: return df_interned_text(details->genre);
+	case DF_META_STR_SHOW: return df_interned_text(details->show);
+	case DF_META_STR_COPY_NOTICE: return df_interned_text(details->copyright_notice);
+	case DF_META_STR_COPY_CREATOR: return df_interned_text(details->copyright_creator);
+	case DF_META_STR_COPY_SOURCE: return df_interned_text(details->copyright_source);
+	case DF_META_STR_COPY_CREDIT: return df_interned_text(details->copyright_credit);
+	case DF_META_STR_COPY_URL: return df_interned_text(details->copyright_url);
 	}
 	return (dd_string){NULL, 0};
 }
@@ -1342,11 +1349,50 @@ static bool seed_str_field(const df_item_set* items, bool opening, dd_slice_u8 v
 	(void)df_text_copy(val, chosen);
 	(void)df_text_copy(seeded, chosen);
 	*in_run = false;
+	static const uint32_t editors[] = {ID_BATCH_META_TITLE,        ID_BATCH_META_COMMENT,
+	                                   ID_BATCH_META_SYNOPSIS,     ID_BATCH_META_ARTIST,
+	                                   ID_BATCH_META_CAPTION,      ID_BATCH_META_ALBUM,
+	                                   ID_BATCH_META_ALBUM_ARTIST, ID_BATCH_META_GENRE,
+	                                   ID_BATCH_META_TV_SHOW,      ID_BATCH_META_COPY_NOTICE,
+	                                   ID_BATCH_META_COPY_CREATOR, ID_BATCH_META_COPY_SOURCE,
+	                                   ID_BATCH_META_COPY_CREDIT,  ID_BATCH_META_COPY_URL};
+	for (size_t i = 0; i < state.block.view.count; ++i)
+		if (batch_view_def[i].id == editors[field]) batch_view_def[i].label = differ ? DF_T_METADATA_ITEMS_DIFFER : 0;
 	return differ;
 }
 
+/* Number and date controls always display a value, so put the cue beside their checkboxes. */
+static void mixed_control(uint32_t id, bool differ)
+{
+	static const uint32_t checks[] = {ID_BATCH_META_SET_RATING,   ID_BATCH_META_SET_YEAR,   ID_BATCH_META_SET_SEASON,
+	                                  ID_BATCH_META_SET_EPISODE,  ID_BATCH_META_SET_TRACK,  ID_BATCH_META_SET_DISK,
+	                                  ID_BATCH_META_SET_ORIGINAL, ID_BATCH_META_SET_CREATED};
+	static char labels[sizeof checks / sizeof checks[0]][DF_NAME_CAP];
+	static uint32_t names[sizeof checks / sizeof checks[0]];
+	for (size_t k = 0; k < sizeof checks / sizeof checks[0]; ++k)
+	{
+		if (checks[k] != id) continue;
+		for (size_t i = 0; i < state.block.view.count; ++i)
+		{
+			ui_def* d = &batch_view_def[i];
+			if (d->id != id) continue;
+			if (d->label) names[k] = d->label;
+			d->label = differ ? 0 : names[k];
+			d->text = df_string_empty();
+			if (differ)
+			{
+				const dd_slice_u8 label = dd_slice_of(labels[k], sizeof labels[k]);
+				df_text_copy(label, df_tt(names[k]));
+				df_text_append(label, df_cs(" - "));
+				d->text = df_text_append(label, df_tt(DF_T_METADATA_ITEMS_DIFFER));
+			}
+			return;
+		}
+	}
+}
+
 static void seed_i32_field(const df_item_set* items, bool opening, int32_t* val, int32_t* seeded, bool* in_run,
-                           int32_t (*get)(const df_item_metadata*))
+                           int32_t (*get)(const df_item_metadata*), uint32_t id)
 {
 	if (!opening && *val != *seeded)
 	{
@@ -1373,13 +1419,14 @@ static void seed_i32_field(const df_item_set* items, bool opening, int32_t* val,
 		}
 	}
 
+	mixed_control(id, differ);
 	*val = (differ || !has_held) ? 0 : held;
 	*seeded = *val;
 	*in_run = false;
 }
 
 static void seed_xy16_field(const df_item_set* items, bool opening, df_xy16* val, df_xy16* seeded, bool* in_run,
-                            df_xy16 (*get)(const df_item_metadata*))
+                            df_xy16 (*get)(const df_item_metadata*), uint32_t id)
 {
 	if (!opening && (val->x != seeded->x || val->y != seeded->y))
 	{
@@ -1406,6 +1453,7 @@ static void seed_xy16_field(const df_item_set* items, bool opening, df_xy16* val
 		}
 	}
 
+	mixed_control(id, differ);
 	*val = (differ || !has_held) ? (df_xy16){0, 0} : held;
 	*seeded = *val;
 	*in_run = false;
@@ -1439,6 +1487,7 @@ static void seed_date_field(const df_item_set* items, bool opening, int64_t* val
 		}
 	}
 
+	mixed_control(kind == DF_DATE_CONCEPT_ORIGINAL ? ID_BATCH_META_SET_ORIGINAL : ID_BATCH_META_SET_CREATED, differ);
 	*val = (!differ && has_held && df_date_is_valid(held)) ? held : sys_utc_now();
 	*seeded = *val;
 	*in_run = false;
@@ -1454,19 +1503,19 @@ static int32_t get_year(const df_item_metadata* md)
 }
 static int32_t get_season(const df_item_metadata* md)
 {
-	return (int32_t)md->season;
+	return (int32_t)df_item_details_of(md)->season;
 }
 static df_xy16 get_episode(const df_item_metadata* md)
 {
-	return md->episode;
+	return df_item_details_of(md)->episode;
 }
 static df_xy16 get_track(const df_item_metadata* md)
 {
-	return md->track;
+	return df_item_details_of(md)->track;
 }
 static df_xy16 get_disk(const df_item_metadata* md)
 {
-	return md->disk;
+	return df_item_details_of(md)->disk;
 }
 
 static void batch_seed_metadata_fields(const df_view_state* s)
@@ -1554,12 +1603,16 @@ static void batch_seed_metadata_fields(const df_view_state* s)
 	                     dd_slice_of(sd->copyright_url, sizeof sd->copyright_url), &cfg->set_copyright_url,
 	                     DF_META_STR_COPY_URL);
 
-	seed_i32_field(items, opening, &state.metadata_rating, &sd->rating, &cfg->set_rating, get_rating);
-	seed_i32_field(items, opening, &state.metadata_year, &sd->year, &cfg->set_year, get_year);
-	seed_i32_field(items, opening, &state.metadata_season, &sd->season, &cfg->set_season, get_season);
-	seed_xy16_field(items, opening, &state.metadata_episode, &sd->episode, &cfg->set_episode, get_episode);
-	seed_xy16_field(items, opening, &state.metadata_track, &sd->track, &cfg->set_track, get_track);
-	seed_xy16_field(items, opening, &state.metadata_disk, &sd->disk, &cfg->set_disk, get_disk);
+	seed_i32_field(items, opening, &state.metadata_rating, &sd->rating, &cfg->set_rating, get_rating,
+	               ID_BATCH_META_SET_RATING);
+	seed_i32_field(items, opening, &state.metadata_year, &sd->year, &cfg->set_year, get_year, ID_BATCH_META_SET_YEAR);
+	seed_i32_field(items, opening, &state.metadata_season, &sd->season, &cfg->set_season, get_season,
+	               ID_BATCH_META_SET_SEASON);
+	seed_xy16_field(items, opening, &state.metadata_episode, &sd->episode, &cfg->set_episode, get_episode,
+	                ID_BATCH_META_SET_EPISODE);
+	seed_xy16_field(items, opening, &state.metadata_track, &sd->track, &cfg->set_track, get_track,
+	                ID_BATCH_META_SET_TRACK);
+	seed_xy16_field(items, opening, &state.metadata_disk, &sd->disk, &cfg->set_disk, get_disk, ID_BATCH_META_SET_DISK);
 	seed_date_field(items, opening, &state.metadata_date_original, &sd->date_original, &cfg->set_original,
 	                DF_DATE_CONCEPT_ORIGINAL);
 	seed_date_field(items, opening, &state.metadata_date_created, &sd->date_created, &cfg->set_created,
@@ -1706,6 +1759,16 @@ static void convert_plan_failed(dd_status status)
 	df_frame_invalidate_view(DF_VIEW_INVALID_VIEW_LAYOUT | DF_VIEW_INVALID_STATUS | DF_VIEW_INVALID_COMMAND_STATE);
 }
 
+/* A plan can be described before the view has ever been activated. */
+static void clear_row_names(void)
+{
+	if (state.row_names.stride == 0)
+	{
+		df_array_init(&state.row_names, sizeof(dd_string));
+	}
+	df_array_clear(&state.row_names);
+}
+
 static void describe_convert_plan(const df_view_state* s)
 {
 	const df_settings* cfg = df_setting();
@@ -1713,7 +1776,7 @@ static void describe_convert_plan(const df_view_state* s)
 
 	df_array rows;
 	df_array_init(&rows, sizeof(df_list_row));
-	df_array_clear(&state.row_names);
+	clear_row_names();
 	if (df_array_reserve(&rows, state.convert_plan.count) != DD_OK ||
 	    df_array_reserve(&state.row_names, state.convert_plan.count) != DD_OK)
 	{
@@ -2002,11 +2065,7 @@ static void refresh_metadata(const df_view_state* s)
 	df_array rows;
 	df_array_init(&rows, sizeof(df_list_row));
 	(void)df_array_reserve(&rows, items->items.count);
-	if (state.row_names.stride == 0)
-	{
-		df_array_init(&state.row_names, sizeof(dd_string));
-	}
-	df_array_clear(&state.row_names);
+	clear_row_names();
 
 	static const uint32_t warning_color = UINT32_C(0xFFF2B752);
 	int32_t order = 0;
@@ -2027,25 +2086,29 @@ static void refresh_metadata(const df_view_state* s)
 		(void)df_text_copy(dd_slice_of(row->col[1], sizeof row->col[1]), df_cs(field_text));
 
 		const df_item_metadata* md = df_item_metadata_of(item);
+		const df_item_details* details = df_item_details_of(md);
 		bool overwrites = md != NULL &&
-		                  ((cfg->set_title && md->title.len > 0) || (cfg->set_comment && md->comment.len > 0) ||
-		                   (cfg->set_synopsis && md->synopsis.len > 0) || (cfg->set_rating && md->rating != 0) ||
-		                   (cfg->set_year && md->year != 0) ||
+		                  ((cfg->set_title && df_interned_text(md->title).len > 0) ||
+		                   (cfg->set_comment && df_interned_text(details->comment).len > 0) ||
+		                   (cfg->set_synopsis && df_interned_text(details->synopsis).len > 0) ||
+		                   (cfg->set_rating && md->rating != 0) || (cfg->set_year && md->year != 0) ||
 		                   (cfg->set_original && df_date_is_valid(df_date_pack_original(&md->dates))) ||
 		                   (cfg->set_created && df_date_is_valid(df_date_pack_created(&md->dates))) ||
-		                   (cfg->set_episode && (md->episode.x != 0 || md->episode.y != 0)) ||
-		                   (cfg->set_season && md->season != 0) ||
-		                   (cfg->set_track && (md->track.x != 0 || md->track.y != 0)) ||
-		                   (cfg->set_disk && (md->disk.x != 0 || md->disk.y != 0)) ||
-		                   (cfg->set_artist && md->artist.len > 0) || (cfg->set_caption && md->description.len > 0) ||
-		                   (cfg->set_album && md->album.len > 0) ||
-		                   (cfg->set_album_artist && md->album_artist.len > 0) ||
-		                   (cfg->set_genre && md->genre.len > 0) || (cfg->set_tv_show && md->show.len > 0) ||
-		                   (cfg->set_copyright_notice && md->copyright_notice.len > 0) ||
-		                   (cfg->set_copyright_creator && md->copyright_creator.len > 0) ||
-		                   (cfg->set_copyright_source && md->copyright_source.len > 0) ||
-		                   (cfg->set_copyright_credit && md->copyright_credit.len > 0) ||
-		                   (cfg->set_copyright_url && md->copyright_url.len > 0));
+		                   (cfg->set_episode && (details->episode.x != 0 || details->episode.y != 0)) ||
+		                   (cfg->set_season && details->season != 0) ||
+		                   (cfg->set_track && (details->track.x != 0 || details->track.y != 0)) ||
+		                   (cfg->set_disk && (details->disk.x != 0 || details->disk.y != 0)) ||
+		                   (cfg->set_artist && df_interned_text(details->artist).len > 0) ||
+		                   (cfg->set_caption && df_interned_text(md->description).len > 0) ||
+		                   (cfg->set_album && df_interned_text(details->album).len > 0) ||
+		                   (cfg->set_album_artist && df_interned_text(details->album_artist).len > 0) ||
+		                   (cfg->set_genre && df_interned_text(details->genre).len > 0) ||
+		                   (cfg->set_tv_show && df_interned_text(details->show).len > 0) ||
+		                   (cfg->set_copyright_notice && df_interned_text(details->copyright_notice).len > 0) ||
+		                   (cfg->set_copyright_creator && df_interned_text(details->copyright_creator).len > 0) ||
+		                   (cfg->set_copyright_source && df_interned_text(details->copyright_source).len > 0) ||
+		                   (cfg->set_copyright_credit && df_interned_text(details->copyright_credit).len > 0) ||
+		                   (cfg->set_copyright_url && df_interned_text(details->copyright_url).len > 0));
 
 		(void)df_text_copy(dd_slice_of(row->col[2], sizeof row->col[2]),
 		                   df_tt(overwrites ? DF_T_COLLISION_REPLACE : DF_T_UPDATE));
@@ -2100,11 +2163,7 @@ static void refresh_dates(const df_view_state* s)
 	df_array rows;
 	df_array_init(&rows, sizeof(df_list_row));
 	(void)df_array_reserve(&rows, items->items.count);
-	if (state.row_names.stride == 0)
-	{
-		df_array_init(&state.row_names, sizeof(dd_string));
-	}
-	df_array_clear(&state.row_names);
+	clear_row_names();
 
 	int32_t order = 0;
 	for (size_t i = 0; i < items->items.count; ++i)
@@ -3105,6 +3164,11 @@ static uint32_t batch_view_fn(void* app, ui_view* view, const ui_event* e, ui_re
 		switch (e->id)
 		{
 		case ID_BATCH_CONV_FOLDER:
+			/* A commit of the folder already set, as Enter and leaving the field send, keeps its plan. */
+			if (e->type == UI_EV_COMMIT && dd_string_eq(e->in.text, df_cs(cfg->write_folder)))
+			{
+				return UI_DONE;
+			}
 			(void)df_path_copy(dd_slice_of(cfg->write_folder, sizeof cfg->write_folder), e->in.text);
 			batch_refresh_inner(s);
 			return UI_DONE;
@@ -3519,6 +3583,11 @@ static dd_string batch_status(df_view_state* s)
 	return df_cs(state.list.status);
 }
 
+static df_view_list* batch_list(void)
+{
+	return &state.list;
+}
+
 static df_view_progress batch_progress(df_view_state* s)
 {
 	(void)s;
@@ -3569,6 +3638,7 @@ const df_view_ops df_view_batch_ops = {
 	.title = batch_title,
 	.status = batch_status,
 	.progress = batch_progress,
+	.list = batch_list,
 	.reviewing = batch_reviewing,
 	.bars = batch_bars,
 	.context_menu = batch_context_menu,
