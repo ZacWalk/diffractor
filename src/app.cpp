@@ -6,16 +6,12 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: The application frame. Startup and shutdown, settings load and save, the frame layout and
-// the status bar it paints, draining view invalidation in dependency order, keyboard routing and the
-// order Tab visits the window in, switching views, update checks and crash reporting, and in a Debug build
-// the screenshot scenes and the window's recording. Command behavior, toolbars, workers and the address box
+// the status bar it paints, draining view invalidation in dependency order, what follows each command run, keyboard
+// routing and the order Tab visits the window in, switching views, update checks and crash reporting, and in a Debug
+// build the screenshot scenes and the window's recording. Command behavior, toolbars, workers and the address box
 // live in app_commands.cpp, app_toolbar.cpp, app_workers.cpp and app_search.cpp.
 
 #include "pch.h"
-
-#ifdef _WIN32
-#include "libdesktop/platform/win32.h"
-#endif
 
 #include "app_text.h"
 #include "util_zip.h"
@@ -26,12 +22,14 @@
 #include "model_faces_search.h"
 #include "model_index.h"
 #include "model.h"
-
+#include "model_bulk_change.h"
 #include "ui_dialog.h"
 #include "util_crash_files_db.h"
+#include "app_crash_report.h"
 #include "libdesktop/core/log.h"
 #include "files.h"
 #include "av_format.h"
+#include "av_movie_writer.h"
 #include "view_items.h"
 #include "view_edit.h"
 #include "view_movie.h"
@@ -46,10 +44,10 @@
 #include "view_batch.h"
 #include "view_sync.h"
 #include "view_tags.h"
+#include "view_tag_review.h"
 #include "view_options.h"
 #include "view_explore.h"
 #include "view_faces.h"
-
 #include "app_sidebar.h"
 #include "app_commands.h"
 #include "app_dialogs.h"
@@ -70,8 +68,8 @@ std::atomic_int df::dragging_items = 0;
 std::atomic_int df::handling_crash = 0;
 std::atomic<core::file_path> df::last_loaded_path;
 std::atomic_bool df::network_allowed = true;
-const std::string_view s_app_version = "127.4";
-const std::string_view g_app_build = "1316";
+const std::string_view s_app_version = "1.27.5";
+const std::string_view g_app_build = "1317";
 
 extern const unsigned char diffractor_resource_icon_font[];
 extern const unsigned long diffractor_resource_icon_font_size;
@@ -82,7 +80,33 @@ void register_diffractor_icon_font()
 }
 static constexpr auto s_search = "search";
 
-extern void start_worker(platform::task_queue& q, std::string_view name, bool background_work = true);
+df::app_version::app_version(const std::string_view text)
+{
+	const auto parts = core::split(text, true, [](const char c) { return c == '.'; });
+	const auto part = [&parts](const size_t i)
+	{
+		return i < parts.size() ? core::to_int(parts[i]) : 0;
+	};
+
+	// The two-part form folds the major into the minor, 127.4 being 1.27.4; no release has a major of 100.
+	if (part(0) >= 100)
+	{
+		major = part(0) / 100;
+		minor = part(0) % 100;
+		patch = part(1);
+	}
+	else
+	{
+		major = part(0);
+		minor = part(1);
+		patch = part(2);
+	}
+}
+
+std::string df::app_version::to_string() const
+{
+	return std::format("{}.{}.{}", major, minor, patch);
+}
 
 std::string df::format_version(const bool short_text)
 {
@@ -101,6 +125,7 @@ bool is_app_installed()
 	return running_folder == install_folder;
 }
 
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 struct app_updates_and_location_params
 {
 	gps_coordinate gps = setting.default_location;
@@ -141,6 +166,7 @@ static gps_coordinate parse_coordinates(const std::string_view text, const gps_c
 
 	return def_coords;
 }
+#endif
 
 // Runs on a shared worker thread (which already owns its own name and COM
 // initialisation) and only queues the actual network request, so it must not
@@ -149,12 +175,18 @@ static void check_for_updates_and_location([[maybe_unused]] const app_frame_ptr&
 {
 	log_func lf(__FUNCTION__);
 
+#ifndef WINSTORE
+	// What a crashed run left is sent, dropped or kept as this run's settings say, whether or not it can reach the
+	// network: a report the user has turned off is removed, not left to be asked again.
+	s.queue_async(async_queue::web, [] { df::send_collected_crash_reports(); });
+#endif
+
 	spell().configure_async(&s._async);
 
 	// An agent session reaches the network only where it was started with -mcp-allow:network.
 	if (platform::is_online() && df::network_allowed)
 	{
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 		if (setting.first_run_today && setting.check_for_updates)
 		{
 			s.queue_async(async_queue::web, [app, &s]
@@ -207,18 +239,15 @@ static void check_for_updates_and_location([[maybe_unused]] const app_frame_ptr&
 std::vector<std::pair<std::string_view, std::string>> calc_app_info(const index_state& index, const bool include_state)
 {
 	std::vector<std::pair<std::string_view, std::string>> result;
-	auto arch = "32-bit";
+	// The pointer's width, not a compiler's macro: one test named only MSVC's x64 and called every other build 32-bit.
+	const auto arch = sizeof(void*) == 8 ? "64-bit" : "32-bit";
 	auto config = "release";
-
-#ifdef _M_X64
-	arch = "64-bit";
-#endif
 
 #ifdef _DEBUG
 	config = "debug";
 #endif //_DEBUG
 
-	const auto seconds_running = core::utc_now().to_seconds() - ui::start_time.to_seconds();
+	const auto seconds_running = core::utc_now().to_seconds() - ui::session_start().to_seconds();
 
 	result.reserve(include_state ? 25_z : 19_z);
 	result.emplace_back("Version:", df::format_version(true));
@@ -266,8 +295,8 @@ std::vector<std::pair<std::string_view, std::string>> calc_app_info(const index_
 		result.emplace_back("Jobs running: ", core::to_string(df::jobs_running));
 		result.emplace_back("Is indexing: ", core::to_string(index.indexing));
 		result.emplace_back("Is searching: ", core::to_string(index.searching));
-		result.emplace_back("Is command active: ", core::to_string(ui::command_active));
-		result.emplace_back("Is closing: ", core::to_string(platform::is_closing));
+		result.emplace_back("Is command active: ", core::to_string(ui::is_command_active()));
+		result.emplace_back("Is closing: ", core::to_string(platform::is_closing()));
 		result.emplace_back("Rendering function: ",
 		                    core::utf8_cast(render::rendering_func.load(std::memory_order_relaxed)));
 	}
@@ -315,7 +344,7 @@ void app_frame::fail(const std::string_view message, const std::string_view more
 	auto more_text_s = std::string(more_text);
 
 	// A failure during startup has no window to parent a dialog and no message loop to run one:
-	// wWinMain returns as soon as init() fails, so a queued dialog would never be shown and the
+	// main returns as soon as init() fails, so a queued dialog would never be shown and the
 	// process would simply disappear. Say it synchronously instead. Restricted to the UI thread so
 	// a worker reporting a failure after the window has gone still just queues and is dropped.
 	if (!_app_frame && platform::is_ui_thread())
@@ -387,6 +416,106 @@ void media_view::update_media_elements()
 	}
 }
 
+void presentation_view::update_media_elements()
+{
+	core::assert_true(platform::is_ui_thread());
+	_display = _state.display_state();
+
+	// Fullscreen's presentation without its panel: the window beside it shows the panel.
+	auto presentation = make_media_presentation(_state, _display, _host, true, true);
+	_media_element = presentation.media;
+	_is_stack = _display && !presentation.picture;
+	_stack = _is_stack ? std::move(presentation.above) : std::vector<view_element_ptr>{};
+
+	// docs/design.md#another-screen: a photo or a video alone there has its line, where Options or the playback menu
+	// asks for one.
+	const auto picture = std::dynamic_pointer_cast<photo_control>(_media_element) ||
+	                     std::dynamic_pointer_cast<video_control>(_media_element);
+	_caption = setting.other_screen_captions && picture ? _state.other_screen_caption() : std::string{};
+}
+
+void app_frame::update_other_screen()
+{
+	update_other_screen(platform::monitors());
+}
+
+void app_frame::update_other_screen(const std::span<const platform::monitor> all)
+{
+	core::assert_true(platform::is_ui_thread());
+
+	// Full screen shows the picture already, on the screen the window is on.
+	const auto wanted = setting.show_other_screen && !_state.is_full_screen && _app_frame &&
+	                    !_app_frame->is_minimized();
+	const auto monitor = wanted ? platform::other_monitor(_app_frame->window_bounds(), all, setting.other_screen)
+	                            : std::nullopt;
+
+	if (!monitor)
+	{
+		if (_other_screen_frame)
+		{
+			_other_screen_frame->frame()->destroy();
+			_other_screen_frame.reset();
+			_other_screen_view.reset();
+			_other_screen_bounds = {};
+
+			// The picture need no longer be decoded for the other screen's size, nor its bars kept up to date, nor
+			// the window mark what it showed.
+			if (const auto display = _state.display_state())
+			{
+				for (const auto& texture : {display->_selected_texture1, display->_selected_texture2})
+					if (texture) texture->end_presentation();
+				display->_other_audio_verts.reset();
+				display->_other_sid_motion.reset();
+				display->end_other_zoom_layout();
+				invalidate_view(view_invalid::view_redraw);
+			}
+		}
+		return;
+	}
+
+	if (!_other_screen_frame)
+	{
+		_other_screen_frame = std::make_shared<view_frame>(_state);
+		_other_screen_view = std::make_shared<presentation_view>(_state, _other_screen_frame);
+		_other_screen_frame->view(_other_screen_view);
+		_other_screen_frame->init_presentation(_app_frame);
+		_other_screen_view->update_media_elements();
+	}
+
+	if (_other_screen_bounds != monitor->bounds)
+	{
+		_other_screen_bounds = monitor->bounds;
+		_other_screen_frame->frame()->window_bounds(monitor->bounds, true);
+		_other_screen_frame->layout();
+	}
+}
+
+void app_frame::update_other_screen_side(const std::span<const platform::monitor> all)
+{
+	if (!_app_frame) return;
+	const auto bounds = _app_frame->window_bounds();
+	const auto other = platform::other_monitor(bounds, all, setting.other_screen);
+	const auto left = other && other->bounds.center().x < platform::monitor_work_area(bounds).center().x;
+	if (left == _other_screen_left) return;
+	_other_screen_left = left;
+	invalidate_view(view_invalid::command_state);
+}
+
+float app_frame::other_screen_close_alpha() const
+{
+	return _other_screen_view ? _other_screen_view->close_alpha() : 0.0f;
+}
+
+std::optional<pointd> app_frame::other_screen_close_at() const
+{
+	if (!_other_screen_frame || !_other_screen_view) return std::nullopt;
+	const auto extent = _other_screen_frame->frame()->client_extent();
+	const auto close = _other_screen_view->close_bounds();
+	if (extent.cx < 1 || extent.cy < 1 || close.is_empty()) return std::nullopt;
+	const auto centre = close.center();
+	return pointd(centre.x / static_cast<double>(extent.cx), centre.y / static_cast<double>(extent.cy));
+}
+
 // Case-insensitive exact match for a switch name.
 static bool is_switch(const std::string_view op, const std::string_view name)
 {
@@ -416,16 +545,12 @@ void command_line_t::parse(const std::string_view command_line_text)
 			continue;
 		}
 
+		// -mcp, its options and -tool:, with the name=value arguments that follow it.
+		if (agent.read(part)) continue;
+
 		// A leading '/' introduces a switch only where it cannot begin an absolute path. Everywhere
 		// else '/home/zac' would be read as a switch and never reach the path branch below.
 		const auto starts_switch = part[0] == '-' || (core::windows_path_semantics && part[0] == '/');
-
-		// After -tool:<name>, what is not a switch is one of its arguments: name=value.
-		if (!tool.empty() && !starts_switch)
-		{
-			tool_arguments.emplace_back(part);
-			continue;
-		}
 
 		if (starts_switch && part.size() > 1)
 		{
@@ -443,10 +568,6 @@ void command_line_t::parse(const std::string_view command_line_text)
 			}
 			else if (switch_value(op, "test-temp:", value)) test_temp_folder = value;
 			else if (is_switch(op, "validate-po")) validate_po = true;
-			else if (is_switch(op, "mcp")) agent = true;
-			else if (switch_value(op, "mcp-ui:", value)) agent_ui = value;
-			else if (switch_value(op, "mcp-allow:", value)) agent_allow = value;
-			else if (switch_value(op, "tool:", value)) tool = value;
 			else if (switch_value(op, "profile:", value)) profile_folder = value;
 			else if (switch_value(op, "collection:", value)) collection_folder = value;
 		}
@@ -503,8 +624,8 @@ std::string command_line_t::format_restart_cmd_line() const
 
 bool command_line_t::can_forward_file() const
 {
-	return !new_window && !selection.is_empty() && !no_gpu && !no_indexing && !console_test && !validate_po && !agent &&
-	       tool.empty() && profile_folder.empty() && collection_folder.empty();
+	return !new_window && !selection.is_empty() && !no_gpu && !no_indexing && !console_test && !validate_po &&
+	       !agent.wanted() && profile_folder.empty() && collection_folder.empty();
 }
 
 void view_frame::update_status(const std::string_view title, const std::string_view text, const int padding)
@@ -605,22 +726,24 @@ namespace
 			draw_splitter_handle(dc, s.bounds, s.width, true, s.tracking);
 		}
 
-		void on_mouse_left_button_down(const pointi loc, const platform::key_state /*keys*/) override
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
+			if (e.button != platform::pointer_button::left) return;
 			_view->_splitter.tracking = true;
-			_view->drag_splitter(loc);
+			_view->drag_splitter(e.loc);
 		}
 
-		void on_mouse_move(const pointi loc) override
+		void on_pointer_move(const platform::pointer_event& e) override
 		{
-			if (_view->_splitter.tracking) _view->drag_splitter(loc);
+			if (_view->_splitter.tracking) _view->drag_splitter(e.loc);
 		}
 
-		void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
+			if (e.button != platform::pointer_button::left) return;
 			if (!_view->_splitter.tracking) return;
 
-			_view->drag_splitter(loc);
+			_view->drag_splitter(e.loc);
 			_view->_splitter.tracking = false;
 			_view->frame()->invalidate(_view->_splitter.bounds);
 			_view->invalidate_view(view_invalid::options_save);
@@ -895,12 +1018,16 @@ void view_frame::draw_keyboard_focus(render::draw_context& dc)
 	}
 }
 
-void view_frame::on_mouse_wheel(const pointi loc, const int delta, const platform::key_state keys, bool& was_handled)
+// The panel scrolls only up and down; the view takes either axis.
+bool view_frame::on_wheel(const platform::wheel_event& e)
 {
-	if (in_panel(loc)) _panel->on_mouse_wheel(loc, delta, keys, was_handled);
-	else if (in_view(loc))
-		was_handled = dispatch_wheel(loc, delta, keys, platform::wheel_axis::vertical, _wheel_vertical);
-	update_controller(loc);
+	const auto vertical = e.axis == platform::wheel_axis::vertical;
+	auto handled = false;
+	if (vertical && in_panel(e.loc)) handled = _panel->on_wheel(e);
+	else if (in_view(e.loc))
+		handled = dispatch_wheel(e.loc, e.delta, e.keys, e.axis, vertical ? _wheel_vertical : _wheel_horizontal);
+	update_controller(e.loc);
+	return handled;
 }
 
 void view_frame::focus_changed(const bool has_focus, const ui::control_ptr& child)
@@ -979,27 +1106,29 @@ bool bar_frame::is_caption_area(const pointi loc) const
 	return _kind == kind::title && !_app._title_bounds.contains(loc);
 }
 
-void bar_frame::on_mouse_move(const pointi loc, const bool /*is_tracking*/)
+void bar_frame::on_pointer_move(const platform::pointer_event& e)
 {
-	if (_kind == kind::title) _app.title_bar_mouse_move(loc);
-	else _app.update_status_hover(loc);
+	if (_kind == kind::title) _app.title_bar_mouse_move(e.loc);
+	else _app.update_status_hover(e.loc);
 }
 
-void bar_frame::on_mouse_leave(const pointi /*loc*/)
+void bar_frame::on_pointer_leave(const platform::pointer_event& /*e*/)
 {
 	if (_kind == kind::title) _app.title_bar_mouse_leave();
 	else _app.update_status_hover({-1, -1});
 }
 
-void bar_frame::on_mouse_left_button_down(const pointi /*loc*/, const platform::key_state /*keys*/)
+void bar_frame::on_pointer_down(const platform::pointer_event& e)
 {
+	if (e.button != platform::pointer_button::left) return;
 	_title_pressed = _kind == kind::title;
 }
 
 // The title is clicked only by a press it saw: the release after a press that closed a menu is not a click.
-void bar_frame::on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/)
+void bar_frame::on_pointer_up(const platform::pointer_event& e)
 {
-	if (std::exchange(_title_pressed, false)) _app.title_bar_click(loc);
+	if (e.button != platform::pointer_button::left) return;
+	if (std::exchange(_title_pressed, false)) _app.title_bar_click(e.loc);
 }
 
 void bar_frame::focus_changed(const bool has_focus, const ui::control_ptr& child)
@@ -1055,6 +1184,7 @@ app_frame::app_frame() :
 	_selector_frame = std::make_shared<view_frame>(_state);
 	_view_sync = std::make_shared<sync_view>(_state, _view_frame);
 	_view_tags = std::make_shared<tags_view>(_state, _view_frame);
+	_view_tag_review = std::make_shared<tag_review_view>(_state, _view_frame);
 	_view_options = std::make_shared<options_view>(_state, _view_frame,
 	                                               options_view_actions{[this](const std::string_view code)
 	{ select_language(code); }, [this] { index_maintenance_invoke(_state, _app_frame); }, [this] {
@@ -1085,12 +1215,12 @@ app_frame::app_frame() :
 
 app_frame::~app_frame()
 {
-	_threads.clear();
-	// Order matters: workers truncate their queues as they exit, and a truncated task holding the last
+	stop_workers();
+	// Order matters: workers drop what their queues hold as they stop, and a dropped task holding the last
 	// reference to UI-owned state hands it to _ui_queue rather than destroying it on the worker (see
-	// ui_owned_ptr). Joining first and draining second is what makes those hand-backs land here, on the
+	// ui_owned_ptr). Stopping first and draining second is what makes those hand-backs land here, on the
 	// UI thread, while the objects they reference are still alive.
-	(void)_ui_queue.dequeue_all();
+	(void)_ui_queue.take_all();
 	_state.close();
 
 	core::log(__FUNCTION__, "destruct");
@@ -1101,58 +1231,36 @@ void app_frame::frame_tick()
 	core::assert_true(platform::is_ui_thread());
 	core::bump(render::ui_perf.frame_prepares);
 
-	// An agent session's calls are answered from here, with a window or without one.
-	if (_mcp) _mcp->tick();
-
 	const auto vf = _view_frame;
 
 	// _view is only assigned by view_changed, which init() reaches after the frame exists.
-	if (!platform::is_closing && vf && _view)
+	if (!platform::is_closing() && vf && _view)
 	{
 		const auto time_now = core::now();
 		const auto display_frequency = platform::display_frequency();
 		const auto animation_delay_ms = 1000 / display_frequency;
 		constexpr auto idle_delay_ms = 1000 / render::default_ticks_per_second;
 
-		// Clamped so a stall, a breakpoint, or a first frame cannot snap every fade to its target.
+		// The library steps the registered animations, at the display's rate, whatever this frame delay is.
+		auto is_animating = false;
+		const auto animations = ui::animation_count();
+		core::record_peak(render::ui_perf.animations_peak, static_cast<uint32_t>(animations));
+		if (animations != 0) core::bump(render::ui_perf.prepares_registered_anim);
+
+		// The picture's fades step here instead, each frame closing the part its own length gives - held as the
+		// library holds its frames, so a stall, a breakpoint or a first frame cannot snap a fade to its target.
 		const auto prepare_us = core::now_us();
 		const auto elapsed_s = _last_prepare_us == 0
 		                           ? 1.0 / display_frequency
 		                           : std::clamp((prepare_us - _last_prepare_us) / 1'000'000.0, 1.0 / 240.0, 1.0 / 15.0);
 		_last_prepare_us = prepare_us;
-		ui::animation_step_factor = static_cast<float>(1.0 - std::exp(-ui::alpha_fade_rate * elapsed_s));
-
-		std::vector<void*> removals;
-		auto is_animating = false;
-		auto is_animating2 = false;
-
-		// NOLINTNEXTLINE(bugprone-nondeterministic-pointer-iteration-order): each animation steps on its own
-		for (const auto& i : ui::animations)
-		{
-			if (i.second())
-			{
-				is_animating2 = true;
-			}
-			else
-			{
-				removals.emplace_back(i.first);
-			}
-		}
-
-		for (const auto& i : removals)
-		{
-			ui::animations.erase(i);
-		}
-
-		core::record_peak(render::ui_perf.animations_peak, static_cast<uint32_t>(ui::animations.size()));
-		if (is_animating2) core::bump(render::ui_perf.prepares_registered_anim);
 
 		const auto display = _state.display_state();
 		auto frame_delay = idle_delay_ms;
 
 		if (display)
 		{
-			is_animating |= display->step();
+			is_animating |= display->step(ui::animation_step(elapsed_s));
 			if (is_animating) core::bump(render::ui_perf.prepares_display_anim);
 
 			// If a cloud-only item was hydrated by viewing it, rescan so its items-view
@@ -1166,14 +1274,17 @@ void app_frame::frame_tick()
 				if (prepare_result == render_valid::invalid) core::bump(render::ui_perf.prepares_display_invalid);
 				invalidate_status();
 				vf->frame()->invalidate();
+				if (_other_screen_frame) _other_screen_frame->frame()->invalidate();
 			}
 			else if (prepare_result == render_valid::present)
 			{
 				// Only what changed in place is shown again: the software renderer replays that region alone.
 				vf->frame()->redraw(display->present_bounds());
+				// Another screen shows the same picture, all of it.
+				if (_other_screen_frame) _other_screen_frame->frame()->redraw();
 			}
 
-			if (is_animating2 || is_animating || display->is_playing_media() || display->is_running_c64())
+			if (is_animating || display->is_playing_media() || display->is_running_c64())
 			{
 				frame_delay = std::min(frame_delay, animation_delay_ms);
 			}
@@ -1186,7 +1297,7 @@ void app_frame::frame_tick()
 			// Only the logo changed, so only the logo is invalidated - the title bar repaints that
 			// rectangle and nothing else does. Faded, it drifts on the idle timer's ticks, and only where
 			// animation is wanted and the window can be seen.
-			if (_app_logo->step_plasma(time_now, render::animations_enabled && !vf->is_occluded()))
+			if (_app_logo->step_plasma(time_now, render::animations_enabled() && !vf->is_occluded()))
 			{
 				_title_bar->frame()->invalidate(_app_logo->invalidate_bounds());
 			}
@@ -1219,13 +1330,13 @@ void app_frame::frame_tick()
 			frame_delay = std::min(frame_delay, animation_delay_ms);
 		}
 
-		if (vf->is_occluded())
+		if (vf->is_occluded() && !(_other_screen_frame && !_other_screen_frame->is_occluded()))
 		{
 			frame_delay = 200;
 		}
 
 		_frame_delay = frame_delay;
-		platform::set_frame_delay(frame_delay);
+		platform::set_frame_delay(std::chrono::milliseconds{frame_delay});
 	}
 }
 
@@ -1250,7 +1361,7 @@ void app_frame::update_overlay()
 			const auto display = _state.display_state();
 			const auto overlay_target = show_overlays ? 1.0f : 0.0f;
 
-			ui::animations[this] = [v = _view_media, fv = _view_frame, display, overlay_target]
+			ui::animate(this, [v = _view_media, fv = _view_frame, display, overlay_target]
 			{
 				// Gated and timed as animate_alpha is: under the CPU renderer the overlay takes its
 				// new state at once, and elsewhere the fade lasts as long at any refresh rate.
@@ -1258,7 +1369,7 @@ void app_frame::update_overlay()
 				{
 					const auto dd = target - value;
 					if (fabs(dd) <= 0.001f) return false;
-					value = render::animations_enabled ? value + dd * ui::animation_step_factor : target;
+					value = render::animations_enabled() ? value + dd * ui::animation_step() : target;
 					fv->invalidate_view(view_invalid::view_redraw);
 					return true;
 				};
@@ -1266,7 +1377,7 @@ void app_frame::update_overlay()
 				auto invalidate = approach(v->overlay_alpha, v->overlay_alpha_target);
 				if (display && approach(display->_zoom_overlay_alpha, overlay_target)) invalidate = true;
 				return invalidate;
-			};
+			});
 
 			if (!show_overlays && _bubble)
 			{
@@ -1302,6 +1413,12 @@ void app_frame::tick()
 
 		_state.tick(_view_frame, time_now);
 		_view_items->retry_visible_thumbnails(time_now);
+		_view_items->follow_first_read(time_now);
+		// The window can move to the screen the other one is on, and screens come and go: listed once for both.
+		const auto monitors = platform::monitors();
+		if (setting.show_other_screen) update_other_screen(monitors);
+		if (_other_screen_view) _other_screen_view->tick(time_now);
+		update_other_screen_side(monitors);
 		// The sidebar is embedded in the items view and shares its frame, so nothing else ticks it.
 		if (_view_items->sidebar_visible()) _view_items->sidebar()->tick();
 		_view_frame->tick();
@@ -1367,7 +1484,7 @@ void app_frame::tick()
 			_folder_change_time = 0.0;
 			// The notification only says something touched the folder. Refreshing re-opens the whole
 			// search, so let the index decide whether anything actually differs first.
-			_item_index.queue_validate_changed_folders(std::move(_folders_changed));
+			_item_index.queue_validate_changed_folders(_folders_changed);
 			_folders_changed.clear();
 		}
 	}
@@ -1410,14 +1527,16 @@ void app_frame::tick()
 void app_frame::apply_run_settings()
 {
 #ifndef WINSTORE
-	if (!command_line.profile_folder.empty() || (command_line.agent && !df::network_allowed))
+	if (!df::run_reports_to_diffractor())
 	{
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 		setting.check_for_updates = false;
+#endif
 		setting.send_crash_dumps = false;
 	}
 #endif
 
-	if (_mcp && !_mcp->is_console() && _mcp->options().presence != agent_presence::visible)
+	if (_mcp && !_mcp->is_console() && _mcp->options().presence != ui::agent_presence::visible)
 	{
 		setting.media_volume = 0;
 	}
@@ -1442,7 +1561,32 @@ std::string app_frame::start_recording(const screen_recording_request& request)
 	if (!core::is_path(request.path.str()))
 		return std::format("give the full path of the movie to write: {}", request.path);
 
-	_recording = start_screen_recording(request);
+	// A platform that records the window's own pixels cannot ask the desktop where the window is, nor where the
+	// pointer is over it: the frame is asked, on the UI thread, as each frame of the movie is captured. One that
+	// records the desktop asks it instead, and does not look at these.
+	auto launch = request;
+	const std::weak_ptr<ui::frame> window = _app_frame;
+
+	if (!launch.client_origin)
+	{
+		launch.client_origin = [window]
+		{
+			const auto frame = window.lock();
+			return frame ? frame->client_to_screen({}) : pointi{};
+		};
+	}
+
+	if (!launch.window_pointer)
+	{
+		launch.window_pointer = [window]() -> std::optional<pointi>
+		{
+			const auto frame = window.lock();
+			if (!frame) return {};
+			return frame->cursor_location();
+		};
+	}
+
+	_recording = start_screen_recording(launch);
 	if (!_recording) return "this platform cannot record its window";
 
 	core::log(__FUNCTION__, std::format("Recording {}", request.path));
@@ -1559,7 +1703,7 @@ void app_frame::save_options(const bool search_only)
 
 	if (_app_frame)
 	{
-		_app_frame->save_window_position(store);
+		_app_frame->save_placement(store);
 	}
 
 	if (!search_only)
@@ -1640,19 +1784,16 @@ static int bars_toolbar_height(render::measure_context& mc,
 
 int app_frame::title_bar_height(render::measure_context& mc)
 {
-	const auto cy_address = mc.text_line_height(render::font_face::dialog) + mc.padding2 * 2;
-	const auto content_height = std::max({_navigate1->measure_toolbar(mc, _extent.cx).cy,
-	                                      _navigate2->measure_toolbar(mc, _extent.cx).cy,
-	                                      _navigate3->measure_toolbar(mc, _extent.cx).cy, cy_address,
-	                                      bars_toolbar_height(mc, _bars, _extent.cx)}) +
-	                            mc.padding2;
-	return core::mul_div(content_height, 6, 5);
+	return ui::title_bar_height(mc, std::max({_navigate1->measure_toolbar(mc, _extent.cx).cy,
+	                                          _navigate2->measure_toolbar(mc, _extent.cx).cy,
+	                                          _navigate3->measure_toolbar(mc, _extent.cx).cy,
+	                                          bars_toolbar_height(mc, _bars, _extent.cx)}));
 }
 
 int app_frame::status_bar_height(render::measure_context& mc, const int width)
 {
 	const auto line_height = mc.text_line_height(render::font_face::dialog);
-	const auto height = std::max(bars_toolbar_height(mc, _bars, _extent.cx), line_height + mc.padding2) + mc.padding2;
+	const auto height = ui::status_bar_height(mc, bars_toolbar_height(mc, _bars, _extent.cx));
 	_status_text_row_height = 0;
 	if (!_view || _view != _view_faces) return height;
 
@@ -1678,7 +1819,7 @@ int app_frame::status_bar_height(render::measure_context& mc, const int width)
 // a line of the window's background is left round the edge, which is its border.
 void app_frame::layout(render::measure_context& mc)
 {
-	if (platform::is_closing || !_app_frame || !_view || !_navigate1 || !_search_edit || !_navigate2 || !_navigate3 ||
+	if (platform::is_closing() || !_app_frame || !_view || !_navigate1 || !_search_edit || !_navigate2 || !_navigate3 ||
 	    !_filter_edit || !_item_size || _extent.is_empty())
 	{
 		return;
@@ -1735,22 +1876,13 @@ void app_frame::layout_title_bar(render::measure_context& mc, const sizei extent
 
 	const auto declared = _view->bars();
 	const auto show_navigation = declared.navigation;
-	const auto scale300 = core::round(300 * mc.scale_factor);
-	const auto scale1000 = core::round(1000 * mc.scale_factor);
 	const auto area = recti(extent);
-
-	auto before_address = _navigate1;
-	auto after_address = _navigate2;
-	auto navigate1_extent = before_address->measure_toolbar(mc, extent.cx);
-	auto navigate2_extent = after_address->measure_toolbar(mc, extent.cx);
-	const auto navigate3_extent = _navigate3->measure_toolbar(mc, extent.cx);
 
 	// Bound to an lvalue, not a temporary: each bar lives in _bars, but a reference returned from a call
 	// that was handed a temporary reads as dangling to GCC.
 	static const std::vector<bar_entry> no_entries;
 	const auto& top_entries = declared.navigation ? no_entries : declared.top;
 	const auto& top_bar = bar(top_entries);
-	const auto cy_address = mc.text_line_height(render::font_face::dialog) + mc.padding2 * 2;
 	const auto cy_control = mc.text_line_height(render::font_face::dialog) + mc.padding2;
 	const auto top_slots = measure_bar(mc, top_bar, cy_control);
 	const auto center_y = [&area](const int height)
@@ -1758,46 +1890,21 @@ void app_frame::layout_title_bar(render::measure_context& mc, const sizei extent
 		return area.top + (area.height() - height) / 2;
 	};
 
-	const auto x_nav3 = area.right - mc.padding1 - navigate3_extent.cx;
-	const auto y_nav3 = center_y(navigate3_extent.cy);
-	const recti nav3_bounds(x_nav3, y_nav3, x_nav3 + navigate3_extent.cx, y_nav3 + navigate3_extent.cy);
-
-	const auto toolbar_widths = navigate1_extent.cx + navigate2_extent.cx + navigate3_extent.cx;
-	auto address_width = std::clamp((area.width() - toolbar_widths) / 2, scale300, scale1000);
-	const auto address_center = (area.left + area.right) / 2;
-	auto address_left = address_center - address_width / 2;
-	if (show_navigation && (address_left <= navigate1_extent.cx + mc.padding1 ||
-	                        address_left + address_width + navigate2_extent.cx + mc.padding1 >= x_nav3))
-	{
-		// Keep the main menu: it contains the destinations whose buttons no longer fit.
-		after_address = bar({commands::menu_main}).front().toolbar;
-		navigate2_extent = after_address->measure_toolbar(mc, extent.cx);
-		const auto right = x_nav3 - navigate2_extent.cx - 2 * mc.padding1;
-		const auto logo_room = mc.icon_cxy + 2 * mc.padding2;
-		if (right - logo_room - navigate1_extent.cx < scale300)
-		{
-			before_address = bar({commands::browse_back}).front().toolbar;
-			navigate1_extent = before_address->measure_toolbar(mc, extent.cx);
-		}
-		const auto left = logo_room + navigate1_extent.cx + mc.padding1;
-		address_width = std::min(address_width, std::max(0, right - left));
-		address_left = std::clamp(address_center - address_width / 2, left, std::max(left, right - address_width));
-	}
-	const auto address_right = address_center + address_width / 2;
-	const auto nav1_x = address_left - mc.padding1 - navigate1_extent.cx;
-	const auto nav1_y = center_y(navigate1_extent.cy);
-	const recti nav1_bounds(nav1_x, nav1_y, nav1_x + navigate1_extent.cx, nav1_y + navigate1_extent.cy);
-	const auto nav2_x = address_right + mc.padding1;
-	const auto nav2_y = center_y(navigate2_extent.cy);
-	const recti nav2_bounds(nav2_x, nav2_y, nav2_x + navigate2_extent.cx, nav2_y + navigate2_extent.cy);
-	const auto address_y = center_y(cy_address);
-	const recti search_bounds(address_left, address_y, address_right, address_y + cy_address);
+	// The address box and the toolbars round it are placed by the rules ImageWalker and Potato share; short of room the
+	// main menu keeps the destinations whose buttons no longer fit, and Back the history.
+	ui::title_bar_parts parts;
+	parts.leading = _navigate1;
+	parts.leading_compact = bar({commands::browse_back}).front().toolbar;
+	parts.trailing = _navigate2;
+	parts.trailing_compact = bar({commands::menu_main}).front().toolbar;
+	parts.caption = _navigate3;
+	const auto placed = ui::arrange_title_bar(mc, area, parts);
 
 	_app_logo->text(declared.navigation ? core::app_name() : _view->title());
 	const auto bar_left = area.left + mc.padding2;
 	const auto top_arrangement = arrange_bar(recti(bar_left, area.top, area.right - mc.padding2, area.bottom),
 	                                         top_slots, mc.padding1);
-	const auto title_limit = declared.navigation ? nav1_bounds.left - mc.padding1 : top_arrangement.remainder.right;
+	const auto title_limit = declared.navigation ? placed.title.right : top_arrangement.remainder.right;
 	const auto title_extent = _app_logo->measure(mc, std::max(0, title_limit - bar_left));
 	const auto title_top = center_y(title_extent.cy);
 	_title_bounds = recti(bar_left, title_top, bar_left + title_extent.cx, title_top + title_extent.cy);
@@ -1811,9 +1918,9 @@ void app_frame::layout_title_bar(render::measure_context& mc, const sizei extent
 		shown.emplace_back(c);
 	};
 
-	place(before_address, nav1_bounds, show_navigation && nav1_bounds.left > area.left && nav1_bounds.right < x_nav3);
-	place(_search_edit, search_bounds, show_navigation && !search_bounds.is_empty() && search_bounds.right < x_nav3);
-	place(after_address, nav2_bounds, show_navigation && nav2_bounds.right < x_nav3);
+	if (placed.leading) place(placed.leading, placed.leading_bounds, show_navigation);
+	place(_search_edit, placed.address, show_navigation && !placed.address.is_empty());
+	if (placed.trailing) place(placed.trailing, placed.trailing_bounds, show_navigation);
 
 	for (auto i = 0u; i < top_bar.size(); ++i)
 	{
@@ -1822,7 +1929,7 @@ void app_frame::layout_title_bar(render::measure_context& mc, const sizei extent
 	}
 
 	// A task view's own bar carries its window buttons, beside its Close.
-	place(_navigate3, nav3_bounds, show_navigation);
+	place(_navigate3, placed.caption, show_navigation);
 
 	// Focus left in a box the bar no longer shows would route every key somewhere the user cannot see,
 	// so the keyboard goes back to the view.
@@ -2127,13 +2234,13 @@ void app_frame::complete_pending_events()
 
 	try
 	{
-		if (!platform::is_closing && _app_frame)
+		if (!platform::is_closing() && _app_frame)
 		{
 			// Only the outermost pass is timed; a nested drain runs inside its parent's measurement.
 			std::optional<core::perf_timer> ui_busy;
 			if (_completing_pending_events == 1) ui_busy.emplace(render::ui_perf.idle_us, &render::ui_perf.idle_max_us);
 
-			const auto tasks = _ui_queue.dequeue_all();
+			const auto tasks = _ui_queue.take_all();
 			core::bump(render::ui_perf.idle_drains);
 			core::bump(render::ui_perf.idle_tasks, tasks.size());
 			core::record_peak(render::ui_perf.idle_batch_peak, static_cast<uint32_t>(tasks.size()));
@@ -2142,15 +2249,15 @@ void app_frame::complete_pending_events()
 			{
 				try
 				{
-					const auto wait_us = t.wait_us();
+					const auto wait_us = static_cast<uint64_t>(std::max<int64_t>(0, core::now_us() - t.queued_us));
 					core::bump(render::ui_perf.idle_wait_us, wait_us);
 					core::record_peak(render::ui_perf.idle_wait_max_us,
 					                  static_cast<uint32_t>(std::min<uint64_t>(wait_us, UINT32_MAX)));
-					t();
+					t.run();
 				}
 				catch (const std::exception& e)
 				{
-					// Per task, as start_worker does: the batch has already been dequeued, so letting one
+					// Per task, as a worker does: the batch has already been taken, so letting one
 					// failure reach the outer handler would silently discard every task queued behind it.
 					core::log(__FUNCTION__, e.what());
 				}
@@ -2158,7 +2265,7 @@ void app_frame::complete_pending_events()
 
 			// A task may have closed the window - a Debug build's screenshot scene or recording closes it from
 			// one - and on_window_destroy has then let go of the views the invalidations below reach.
-			if (platform::is_closing) return;
+			if (platform::is_closing()) return;
 
 			if (pop_invalid_flag(_invalids, view_invalid::font_size))
 			{
@@ -2246,7 +2353,7 @@ void app_frame::complete_pending_events()
 
 			if (pop_invalid_flag(_invalids, view_invalid::refresh_items))
 			{
-				if (df::file_handles_detached == 0 && ui::command_active == 0)
+				if (df::file_handles_detached == 0 && !ui::is_command_active())
 				{
 					_view->refresh_from_source();
 				}
@@ -2272,7 +2379,8 @@ void app_frame::complete_pending_events()
 				// is drawn again whichever view changed the selection.
 				if (selection_changed) _selector_frame->frame()->invalidate();
 
-				if (selection_changed && _state.view_mode() == view_type::tags)
+				// Tags reviewing a tag across the collection, or an undo, has a target of its own.
+				if (selection_changed && _state.view_mode() == view_type::tags && _view == _view_tags)
 				{
 					_view_tags->refresh();
 					view_changed(view_type::tags);
@@ -2365,12 +2473,15 @@ void app_frame::complete_pending_events()
 					if (_state.is_items_or_media_view() && _state.search().reads_faces())
 						invalidate_view(view_invalid::refresh_items);
 					invalidate_view(view_invalid::sidebar_counts);
+					// A person's years count what their searches list.
+					_view_explore->faces_changed();
 				}
 			}
 
 			if (pop_invalid_flag(_invalids, view_invalid::media_elements))
 			{
 				_view->update_media_elements();
+				if (_other_screen_view) _other_screen_view->update_media_elements();
 				invalidate_view(view_invalid::view_layout | view_invalid::view_redraw | view_invalid::controller);
 			}
 
@@ -2419,7 +2530,7 @@ void app_frame::complete_pending_events()
 				_state.update_search_is_favorite_or_collection_root();
 				if (_search_edit && !_search_edit->has_focus())
 				{
-					_search_edit->window_text(_state.search().text());
+					_search_edit->text(_state.search().text());
 				}
 				invalidate_view(view_invalid::command_state);
 			}
@@ -2427,6 +2538,7 @@ void app_frame::complete_pending_events()
 			if (pop_invalid_flag(_invalids, view_invalid::app_layout))
 			{
 				_app_frame->layout();
+				update_other_screen();
 			}
 
 			if (pop_invalid_flag(_invalids, view_invalid::view_layout))
@@ -2436,6 +2548,8 @@ void app_frame::complete_pending_events()
 					_view_frame->layout();
 					_selector_frame->layout();
 				}
+
+				if (_other_screen_frame) _other_screen_frame->layout();
 
 				// Every change of thumbnail size relays the view out, whichever control made it.
 				update_item_size_slider();
@@ -2461,6 +2575,7 @@ void app_frame::complete_pending_events()
 			if (pop_invalid_flag(_invalids, view_invalid::view_redraw))
 			{
 				_view_frame->frame()->invalidate();
+				if (_other_screen_frame) _other_screen_frame->frame()->invalidate();
 			}
 
 			if (pop_invalid_flag(_invalids, view_invalid::controller))
@@ -2495,10 +2610,10 @@ void app_frame::idle()
 {
 	update_overlay();
 	complete_pending_events();
-	if (_app_frame && _app_frame->is_visible() && !platform::is_closing)
+	if (_app_frame && _app_frame->is_visible() && !platform::is_closing())
 	{
 		const auto position = _app_frame->client_to_screen(_app_frame->cursor_location());
-		update_tooltip_visibility(core::tick_count64(), position, _app_frame->scale_factor());
+		update_tooltip_visibility(core::now_ms(), position, _app_frame->scale_factor());
 	}
 	else
 	{
@@ -2561,7 +2676,7 @@ bool app_frame::key_down(const char32_t key, const platform::key_state keys)
 	// becomes known - and the pointer may not move again before the user acts on it.
 	_view_frame->sync_modifier_cursor();
 
-	if (ui::command_active == 0)
+	if (!ui::is_command_active())
 	{
 		// The filter box is an edit, so it reaches here first only for the keys an edit hands up; the
 		// rest it handles itself.
@@ -2670,7 +2785,8 @@ bool app_frame::key_down(const char32_t key, const platform::key_state keys)
 		{
 			const auto target = close_shortcut_target();
 			if (target == commands::none) _state.escape(_view_frame);
-			else if (target == commands::exit && _mcp) core::log("key_down", agent_command_refusal(*_mcp, target));
+			else if (target == commands::exit && _mcp)
+				core::log("key_down", _mcp->command_refusal(agent_command_of(*this, target)));
 			else invoke(target);
 			return true;
 		}
@@ -2856,34 +2972,15 @@ bool app_frame::key_down(const char32_t key, const platform::key_state keys)
 			}
 		}
 
-		for (const auto& c : _commands)
+		// A zoomed picture keeps the keys but for those of its own commands and the grades.
+		const auto may_run = [this, zoom_mode](const ui::command& c)
 		{
-			const auto zoom_command = c.second->group == command_group::rate_flag || c.first == commands::view_zoom ||
-			                          c.first == commands::view_zoom_toggle_fit || c.first == commands::view_zoom_100 ||
-			                          c.first == commands::view_zoom_in || c.first == commands::view_zoom_out ||
-			                          c.first == commands::view_zoom_pane_flip || c.first == commands::view_fullscreen;
-			if (zoom_mode && !zoom_command) continue;
+			if (!zoom_mode) return true;
+			const auto id = command_from_name(c.id);
+			return id && runs_in_zoom_mode(*id);
+		};
 
-			for (const auto& ac : c.second->kba)
-			{
-				if (ac.key == normalized_key)
-				{
-					const auto key_state_match = ((ac.key_state & platform::keyboard_accelerator_t::control) != 0) ==
-					                                 keys.control &&
-					                             ((ac.key_state & platform::keyboard_accelerator_t::shift) != 0) ==
-					                                 keys.shift &&
-					                             ((ac.key_state & platform::keyboard_accelerator_t::alt) != 0) ==
-					                                 keys.alt;
-
-					if (key_state_match && c.second->enable)
-					{
-						invoke(c.second);
-						return true;
-					}
-				}
-			}
-		}
-
+		if (_command_set.key(key, keys, may_run)) return true;
 		if (zoom_mode) return true;
 	}
 
@@ -3013,12 +3110,6 @@ inline void app_frame::make_visible(const df::item_element_ptr& i)
 	_view_items->make_visible(i);
 }
 
-bool app_frame::is_command_checked(const commands id)
-{
-	const auto command = find_command(id);
-	return command && command->checked;
-}
-
 void app_frame::element_broadcast(const view_element_event& event)
 {
 	_view_items->broadcast_event(event);
@@ -3026,11 +3117,13 @@ void app_frame::element_broadcast(const view_element_event& event)
 	_view_edit->broadcast_event(event);
 	_view_movie->broadcast_event(event);
 	_view_media->broadcast_event(event);
+	if (_other_screen_view) _other_screen_view->broadcast_event(event);
 	_view_rename->broadcast_event(event);
 	_view_sync->broadcast_event(event);
 	_view_import->broadcast_event(event);
 	_view_locate->broadcast_event(event);
 	_view_tags->broadcast_event(event);
+	_view_tag_review->broadcast_event(event);
 	_view_explore->broadcast_event(event);
 	_view_faces->broadcast_event(event);
 }
@@ -3074,8 +3167,12 @@ app_frame::selector_strip app_frame::selector_strip_for_view(const view_type m) 
 	switch (m)
 	{
 	case view_type::edit: return selector_strip::edit;
+	// Places from nearby photos keeps the items it was opened on, which the strip would change.
 	case view_type::locate:
-	case view_type::tags: return selector_strip::metadata;
+		return _view_locate && _view_locate->reviews_nearby() ? selector_strip::none : selector_strip::metadata;
+	// The strip picks the selection, which Tags reviewing a tag across the collection, or an undo, does not act on.
+	case view_type::tags:
+		return _view_tag_review && _view_tag_review->is_open() ? selector_strip::none : selector_strip::metadata;
 	case view_type::batch:
 		return _view_batch->mode() == batch_tool_mode::metadata ? selector_strip::metadata : selector_strip::none;
 	// Movie draws its own strip. That strip is the document -- ordered, duplicable, and removing a
@@ -3134,7 +3231,7 @@ void app_frame::display_changed()
 {
 	core::assert_true(platform::is_ui_thread());
 
-	if (!platform::is_closing)
+	if (!platform::is_closing())
 	{
 		_view->display_changed();
 		_view_selector->display_changed();
@@ -3169,7 +3266,9 @@ void app_frame::view_changed(const view_type m)
 
 	// Opening Locate on items that already carry a location must not hide them. A selector strip
 	// that cannot show the item being placed reads as "nothing here" rather than as a live filter.
-	if (m == view_type::locate && setting.locate_only_without_location)
+	// Places from nearby photos shows no strip.
+	if (m == view_type::locate && setting.locate_only_without_location &&
+	    !(_view_locate && _view_locate->reviews_nearby()))
 	{
 		const auto& selected = _state.selected_items().items();
 		const auto focus = _state.focus_item();
@@ -3186,13 +3285,13 @@ void app_frame::view_changed(const view_type m)
 	{
 	case selector_strip::edit:
 		_view_selector->filter(can_edit_in_edit_view);
-		_view_selector->activate(_selector_frame->_extent);
+		_view_selector->activate(_selector_frame->extent());
 		break;
 
 	case selector_strip::metadata:
 		if (m == view_type::locate) _view_selector->filter(locate_offers);
 		else _view_selector->filter(can_edit_metadata_of);
-		_view_selector->activate(_selector_frame->_extent);
+		_view_selector->activate(_selector_frame->extent());
 		break;
 
 	case selector_strip::none:
@@ -3239,8 +3338,17 @@ void app_frame::view_changed(const view_type m)
 		vc = _view_locate->controls(_view_frame->frame());
 		break;
 	case view_type::tags:
-		v = _view_tags;
-		vc = _view_tags->controls(_view_frame->frame());
+		// Tags reviewing a tag across the collection, or an undo, shows that review in place of the selection's.
+		if (_view_tag_review->is_open())
+		{
+			v = _view_tag_review;
+			vc = _view_tag_review->controls(_view_frame->frame());
+		}
+		else
+		{
+			v = _view_tags;
+			vc = _view_tags->controls(_view_frame->frame());
+		}
 		break;
 	case view_type::explore: v = _view_explore; break;
 	case view_type::faces:
@@ -3319,23 +3427,25 @@ void app_frame::select_language(const std::string_view lang_code)
 	language_changed(lang_code);
 }
 
-void app_frame::invoke(const command_info_ptr& command)
+void app_frame::command_starting(const ui::command& c)
 {
-	try
-	{
-		if (command->enable)
-		{
-			core::log(__FUNCTION__, command->text);
+	core::log(__FUNCTION__, c.text.empty() ? c.id : c.text);
+}
 
-			core::scope_locked_inc sl(ui::command_active);
-			command->invoke();
-			invalidate_view(view_invalid::command_state);
-		}
-	}
-	catch (std::exception& e)
-	{
-		core::log(__FUNCTION__, e.what());
-	}
+void app_frame::command_ran(const ui::command& /*c*/)
+{
+	invalidate_view(view_invalid::command_state);
+}
+
+bool app_frame::runs_in_zoom_mode(const commands id) const
+{
+	if (const auto group = _command_groups.find(id);
+	    group != _command_groups.end() && group->second == command_group::rate_flag)
+		return true;
+
+	return id == commands::view_zoom || id == commands::view_zoom_toggle_fit || id == commands::view_zoom_100 ||
+	       id == commands::view_zoom_in || id == commands::view_zoom_out || id == commands::view_zoom_pane_flip ||
+	       id == commands::view_fullscreen;
 }
 
 void app_frame::track_menu(const ui::frame_ptr& parent, const recti bounds,
@@ -3351,12 +3461,7 @@ void app_frame::track_menu(const ui::frame_ptr& parent, const recti bounds,
 
 void app_frame::invoke(const commands id)
 {
-	const auto command = find_command(id);
-
-	if (command)
-	{
-		invoke(command);
-	}
+	ui::run_command(find_command(id));
 }
 
 void app_frame::report_scope_unavailable(const df::search_t& path)
@@ -3536,7 +3641,7 @@ void app_frame::draw_status_bar(render::draw_context& dc)
 		}
 		else
 		{
-			const auto alpha = command_progress_alpha(progress.active, progress.total, core::tick_count());
+			const auto alpha = command_progress_alpha(progress.active, progress.total, core::now_ms());
 			dc.draw_rounded_rect(pill, core::color(ui::style::colors.important_background, dc.colors.alpha * alpha),
 			                     dc.padding1);
 		}
@@ -3558,14 +3663,14 @@ void app_frame::title_bar_mouse_move(const pointi loc)
 
 	if (_app_logo->hover(logo_hover))
 	{
-		if (render::animations_enabled)
+		if (render::animations_enabled())
 		{
-			ui::animations[_app_logo.get()] = [logo = _app_logo, frame = _title_bar->frame()]
+			ui::animate(_app_logo.get(), [logo = _app_logo, frame = _title_bar->frame()]
 			{
 				const auto animating = logo->step_background();
 				if (animating) frame->invalidate(logo->invalidate_bounds());
 				return animating;
-			};
+			});
 			invalidate_view(view_invalid::animations);
 		}
 		else
@@ -3592,14 +3697,14 @@ void app_frame::title_bar_mouse_leave()
 
 	if (_app_logo->hover(false))
 	{
-		if (render::animations_enabled)
+		if (render::animations_enabled())
 		{
-			ui::animations[_app_logo.get()] = [logo = _app_logo, frame = _title_bar->frame()]
+			ui::animate(_app_logo.get(), [logo = _app_logo, frame = _title_bar->frame()]
 			{
 				const auto animating = logo->step_background();
 				if (animating) frame->invalidate(logo->invalidate_bounds());
 				return animating;
-			};
+			});
 			invalidate_view(view_invalid::animations);
 		}
 		else
@@ -3681,6 +3786,35 @@ void app_frame::search_text_changed(const std::string_view text)
 	}
 }
 
+// docs/design.md#a-tag-everywhere: a tag's row opens Tags on that tag across the collection, rather than the selection.
+void app_frame::open_tag_review(const std::string_view tag, const bool rename)
+{
+	if (_view && _view->progress().active) return;
+	_view_tag_review->review_tag(std::string(tag), rename);
+	if (_state.view_mode() != view_type::tags) _state.view_mode(view_type::tags);
+	else view_changed(view_type::tags);
+}
+
+// docs/design.md#undoing-a-bulk-change: the last bulk change opened again in the view that made it, with Undo ready.
+void app_frame::open_bulk_change()
+{
+	const auto& change = _state.last_bulk_change();
+
+	// docs/locations.md#places-from-nearby-photos: places written from nearby photos reopen in Locate's review.
+	if (change && change->view == view_type::locate && !(_view && _view->progress().active))
+	{
+		_view_locate->review_nearby_undo();
+		if (_state.view_mode() != view_type::locate) _state.view_mode(view_type::locate);
+		else view_changed(view_type::locate);
+		return;
+	}
+
+	if (!change || change->view != view_type::tags || (_view && _view->progress().active)) return;
+	_view_tag_review->review_undo();
+	if (_state.view_mode() != view_type::tags) _state.view_mode(view_type::tags);
+	else view_changed(view_type::tags);
+}
+
 void app_frame::delete_items(const df::item_set& items)
 {
 	const auto title = tt.command_delete;
@@ -3703,7 +3837,8 @@ void app_frame::delete_items(const df::item_set& items)
 		const auto item_count = (summary.total_items() + summary.total_folders()).count;
 		constexpr int64_t many_files_threshold = 50;
 
-		const auto& info_fmt = will_recycle ? tt.delete_info_fmt : tt.delete_info_permanent_fmt;
+		const auto& info_fmt = will_recycle ? wastebasket_text(tt.delete_info_fmt, tt.delete_info_trash_fmt)
+		                                    : tt.delete_info_permanent_fmt;
 
 		std::vector<view_element_ptr> controls;
 		auto title_control = std::make_shared<ui::title_control2>(dlg->_frame, icon_index::cancel, title,
@@ -3728,14 +3863,15 @@ void app_frame::delete_items(const df::item_set& items)
 
 		if (!will_recycle)
 		{
-			add_warning(tt.delete_no_recycle_warning);
+			add_warning(wastebasket_text(tt.delete_no_recycle_warning, tt.delete_no_trash_warning));
 		}
 
 		controls.emplace_back(std::make_shared<divider_element>());
 		controls.emplace_back(std::make_shared<ui::ok_cancel_control>(dlg->_frame, tt.button_delete));
 
-		// Skipping the application confirmation is a convenience for deletions that should recycle.
-		// The shell still owns the mandatory consent if that requested recycle would become permanent.
+		// Skipping the application confirmation is a convenience for deletions that should recycle. Windows
+		// still asks for its own consent if a requested recycle would become permanent; Linux asks nothing,
+		// and leaves what it cannot trash where it is.
 		const auto needs_confirmation = setting.confirm_deletions || !will_recycle;
 
 		if (!needs_confirmation || dlg->show_modal(controls) == ui::close_result::ok)
@@ -3760,9 +3896,9 @@ void app_frame::delete_items(const df::item_set& items)
 				detach_file_handles detach(_state);
 				shell_file_operation_ui processing(*_view_frame, _app_frame);
 
-				// Where Windows cannot recycle everything, the dialog above said so and was agreed to: Windows
-				// recycles what it can and is not asked to confirm the rest again, so a network delete is one
-				// question, not two.
+				// Where the platform cannot recycle everything, the dialog above said so and was agreed to: it
+				// recycles what it can and is not asked to confirm the rest again (Windows would otherwise ask a
+				// second time), so a network delete is one question, not two.
 				const auto mode = will_recycle ? platform::delete_mode::recycle
 				                               : platform::delete_mode::recycle_where_possible;
 				const auto res = platform::delete_items(items.file_paths(), items.folder_paths(), mode);
@@ -3773,7 +3909,7 @@ void app_frame::delete_items(const df::item_set& items)
 					// The display moves on with the cursor below rather than reopening a file that has gone.
 					if (_state.displays_one_of(items)) detach.keep_display_closed();
 				}
-				else if (res.code != platform::file_op_result_code::CANCELLED)
+				else if (res.code != platform::file_op_result_code::cancelled)
 				{
 					dlg->show_message(icon_index::error, title, res.format_error(tt.delete_error));
 				}
@@ -3783,7 +3919,7 @@ void app_frame::delete_items(const df::item_set& items)
 			}
 
 			if (deleted) _state.remove_items(_view_frame, items, next);
-			_state.item_index.queue_validate_changed_folders(std::move(touched));
+			_state.item_index.queue_validate_changed_folders(touched);
 		}
 	}
 }
@@ -3995,6 +4131,12 @@ bool app_frame::pre_init()
 	// (and read from disk) inside a faulting process.
 	(void)crash_files();
 
+#ifndef WINSTORE
+	// What a crash report says of this run, in case it is the one a fatal signal ends (a run that crashes in process
+	// has the whole of it in front of it, and needs none of this).
+	df::keep_crash_report_text();
+#endif
+
 	// The renderers scale and convert pictures with FFmpeg's swscale, as the decoder does.
 	render::make_surface_scaler = []() -> std::unique_ptr<render::surface_scaler>
 	{
@@ -4006,6 +4148,18 @@ bool app_frame::pre_init()
 
 int run_console_tests(std::string_view test_filter);
 int validate_po_files();
+
+void load_setting_language()
+{
+	if (setting.language == "en") return;
+
+	const auto lang_folder = known_path(platform::known_folder::running_app_folder).combine("languages");
+	const auto lang_path = lang_folder.combine_file_ext(setting.language, ".po");
+
+	const auto po_entries = load_po(lang_path);
+	tt.load_lang(lang_path.name(), po_entries);
+	register_file_group_spellings();
+}
 
 bool app_frame::parse_command_line(const std::string_view command_line_text)
 {
@@ -4023,19 +4177,21 @@ bool app_frame::parse_command_line(const std::string_view command_line_text)
 	if (!command_line.profile_folder.empty()) use_profile_folder(core::folder_path(command_line.profile_folder));
 
 	// A tool called once, or an agent session: each answers from the same tools (app_mcp.h).
-	if (!command_line.tool.empty() || command_line.agent)
+	if (command_line.agent.wanted())
 	{
-		const auto console = !command_line.tool.empty();
-		auto options = parse_agent_options(command_line.agent_ui, command_line.agent_allow);
-
-		// What a single call may do is what it was asked to do: the tool it names.
-		if (console) options.allow = {.write = true, .capture = true, .network = true, .dev = true, .launch = true};
-
+		const auto options = command_line.agent.options();
 		df::network_allowed = options.allow.network;
-		_mcp = std::make_shared<mcp_host>(*this, std::move(options), console);
+		_agent_hooks = std::make_unique<diffractor_agent>(*this);
+		_mcp = std::make_shared<ui::agent_host>(*_agent_hooks, options, !command_line.agent.tool.empty());
+		add_diffractor_tools(*_mcp, *this);
 	}
 
-	return command_line.console_test || command_line.validate_po || !command_line.tool.empty();
+#ifndef WINSTORE
+	// The run's profile and its session's network are known now, so what a crash report says of whether it reports.
+	df::keep_crash_report_text();
+#endif
+
+	return command_line.console_test || command_line.validate_po || !command_line.agent.tool.empty();
 }
 
 int app_frame::run_console_mode()
@@ -4044,19 +4200,19 @@ int app_frame::run_console_mode()
 	// -tool calls one tool and prints what it answers.
 	if (command_line.console_test) return run_console_tests(command_line.test_filter);
 	if (command_line.validate_po) return validate_po_files();
-	return run_tool_once(_mcp, command_line.tool, command_line.tool_arguments);
+	return _mcp->run_tool_once(command_line.agent.tool, command_line.agent.tool_arguments);
 }
 
 std::shared_ptr<core::mcp::server> app_frame::agent_server()
 {
-	return _mcp && !_mcp->is_console() ? _mcp->server() : nullptr;
+	return ui::agent_server(_mcp);
 }
 
 bool app_frame::wants_gpu() const
 {
 	// A window nobody sees is drawn by the software renderer: its pictures are the same, it never fades, and it
 	// leaves the graphics crash guards the user's next start reads alone.
-	if (_mcp && _mcp->options().presence != agent_presence::visible) return false;
+	if (_mcp && _mcp->options().presence != ui::agent_presence::visible) return false;
 	return setting.use_gpu && !command_line.no_gpu;
 }
 
@@ -4074,6 +4230,15 @@ bool app_frame::init(const std::string_view command_line_text)
 	log_func lf(__FUNCTION__);
 	core::log(__FUNCTION__, std::format("is_app_installed {}", is_app_installed()));
 
+#ifndef WINSTORE
+	// A run that was ended by a fatal signal left a report, which says what it had open: those files are skipped
+	// from here on, before anything scans, and the report is dealt with once the window is up (the settings it is
+	// dealt with by are this run's own, and are final by now). Linux's runs leave them; Windows reports in process.
+	df::collect_crash_reports(crash_files(), df::read_pending_crash_reports(),
+	                          {.run_may_report = df::run_reports_to_diffractor(),
+	                           .user_allows = setting.send_crash_dumps});
+#endif
+
 	// These files are skipped by the indexer for the rest of the session, so they are stated once
 	// rather than left as an unexplained absence of metadata and thumbnails.
 	if (const auto skipped = crash_files().skipped_file_count(); skipped > 0)
@@ -4086,8 +4251,10 @@ bool app_frame::init(const std::string_view command_line_text)
 	load_file_types();
 
 	// An agent session makes its window when a tool first needs one, unless it was started with it.
-	if (_mcp && _mcp->options().presence == agent_presence::none)
+	if (_mcp && _mcp->options().presence == ui::agent_presence::none)
 	{
+		// Until then its tools speak the user's language, and name what they make in it, as the window does.
+		load_setting_language();
 		_mcp->started();
 		return true;
 	}
@@ -4133,15 +4300,7 @@ bool app_frame::start_window(std::string& why)
 	// And so has a run's own -profile and -collection, and an agent session's, over what an earlier run saved.
 	apply_run_settings();
 
-	if (setting.language != "en")
-	{
-		const auto lang_folder = known_path(platform::known_folder::running_app_folder).combine("languages");
-		const auto lang_path = lang_folder.combine_file_ext(setting.language, ".po");
-
-		const auto po_entries = load_po(lang_path);
-		tt.load_lang(lang_path.name(), po_entries);
-		register_file_group_spellings();
-	}
+	load_setting_language();
 
 	update_font_size();
 	// Issue #227: only seed the default favorite tags on first run. After the user has
@@ -4163,7 +4322,7 @@ bool app_frame::start_window(std::string& why)
 	window_style.colors = {ui::style::colors.view_background, ui::style::colors.view_text,
 	                       ui::style::colors.view_selected_background};
 	// An agent session's window paints where nobody sees it, unless the session was started to show it.
-	window_style.offscreen = _mcp && _mcp->options().presence != agent_presence::visible;
+	window_style.offscreen = _mcp && _mcp->options().presence != ui::agent_presence::visible;
 	_app_frame = ui::create_app_frame(shared_from_this(), store, shared_from_this(), window_style);
 
 	if (!_app_frame)
@@ -4172,6 +4331,11 @@ bool app_frame::start_window(std::string& why)
 		if (!_mcp) fail(tt.error_create_window_failed, {});
 		return false;
 	}
+
+	// Each command the window runs - from a menu, a toolbar, a link, a key or an agent - runs through ui::run_command,
+	// which tells the frame as it starts and once it has, until the window goes (on_window_destroy).
+	ui::on_command_start([](const ui::command& c) { command_starting(c); });
+	ui::on_command_run([this](const ui::command& c) { command_ran(c); });
 
 	_title_bar->init(_app_frame);
 	_view_frame->init(_app_frame);
@@ -4196,12 +4360,12 @@ bool app_frame::start_window(std::string& why)
 	{
 		_state.filter().add_group(group);
 	}
-	_threads.start_if_running([&q = work_task_queue] { start_worker(q, "work"); });
+	serve_queue(work_task_queue, "work");
 
 	open_default_folder();
 	invalidate_view(view_invalid::address | view_invalid::sidebar_drives);
 
-	work_task_queue.enqueue([this, app = shared_from_this()]
+	work_task_queue.post([this, app = shared_from_this()]
 	{
 		start_workers();
 		check_for_updates_and_location(app, _state);
@@ -4213,7 +4377,7 @@ bool app_frame::start_window(std::string& why)
 
 		// Render is offered only where the machine can encode, and finding out is platform work the
 		// UI thread does not do. Asked once here; the answer is the platform's to cache.
-		const auto can_write_movies = platform::can_write_movies();
+		const auto can_write_movies = df::can_write_movies();
 		queue_ui([this, can_write_movies]
 		{
 			_can_write_movies = can_write_movies;
@@ -4240,6 +4404,8 @@ void app_frame::on_window_destroy()
 	log_func lf(__FUNCTION__);
 	_instance_ready = false;
 	_instance_receiver.reset();
+	ui::on_command_start({});
+	ui::on_command_run({});
 
 	// Before the window goes: the recording reads it until it stops, and its file is finished on the way out.
 	_tutorial.reset();
@@ -4311,7 +4477,7 @@ std::vector<ui::command_ptr> app_frame::context_menu(const view_menu& menu) cons
 view_menu app_frame::menu_at(const pointi screen)
 {
 	const auto loc = screen - _view_frame->frame()->client_to_screen({});
-	if (!recti(_view_frame->_extent).contains(loc)) return s_frame_menu;
+	if (!recti(_view_frame->extent()).contains(loc)) return s_frame_menu;
 	if (!_view_frame->in_view(loc)) return {};
 	auto menu = _view->context_menu(loc);
 	return menu.empty() ? s_frame_menu : menu;
@@ -4332,7 +4498,7 @@ void app_frame::exit()
 	log_func lf(__FUNCTION__);
 	_instance_ready = false;
 	_instance_receiver.reset();
-	_threads.clear();
+	stop_workers();
 }
 
 void app_frame::system_event(const platform::os_event_type ost)
@@ -4414,27 +4580,25 @@ static void register_diffractor_chrome_icons()
 	});
 }
 
-#ifdef _WIN32
-int APIENTRY wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
-{
-	// app_frame builds its views here, before platform::run, and they belong to this thread.
-	platform::set_ui_thread();
-	core::set_app_name("Diffractor");
-	register_diffractor_chrome_icons();
-	auto app = std::make_shared<app_frame>();
-	return platform::run(app, __argc, __argv);
-}
-#else
+// What a Linux desktop knows Diffractor by: the window's application ID, which the desktop file's name, the AppStream
+// metadata and the Flatpak in packaging/ repeat.
+static constexpr auto diffractor_app_id = "com.diffractor.Diffractor";
+
+// The one entry point: on Windows platform::run reads the command line as the system gives it, in UTF-16, and the
+// arguments here are not used.
 int main(int argc, char** argv)
 {
 	// app_frame builds its views here, before platform::run, and they belong to this thread.
 	platform::set_ui_thread();
 	core::set_app_name("Diffractor");
+	core::set_app_id(diffractor_app_id);
 	register_diffractor_chrome_icons();
+	// Diffractor puts data - programs, devices, tracks, spelling suggestions - into its menus as it is, so only a marker
+	// that starts a word is a mnemonic.
+	ui::set_mnemonic_rule(ui::mnemonic_rule::word_start);
 	auto app = std::make_shared<app_frame>();
 	return platform::run(app, argc, argv);
 }
-#endif
 
 void app_frame::crash(const core::file_path dump_file_path)
 {
@@ -4480,7 +4644,6 @@ void app_frame::crash(const core::file_path dump_file_path)
 
 			const auto log_file_path = platform::close_log();
 			const auto previous_log_path = platform::previous_log_path;
-			const auto crash_zip_path = platform::temp_file();
 
 			const auto now = core::utc_now();
 			const auto date = now.date();
@@ -4489,19 +4652,15 @@ void app_frame::crash(const core::file_path dump_file_path)
 			                              g_app_build, date.year, date.month, date.day, date.hour, date.minute,
 			                              date.second);
 
-			df::zip_file zip;
-			auto has_zip = false;
+			df::crash_submission submission;
+			submission.version = s_app_version;
+			submission.build = g_app_build;
 
-			if (zip.create(crash_zip_path))
-			{
-				if (!dump_file_path.is_empty()) zip.add(dump_file_path, name);
-				if (platform::exists(log_file_path)) zip.add(log_file_path);
-				if (platform::exists(previous_log_path)) zip.add(previous_log_path);
-				// Only an archive that closed is one to send. Finishing the central directory can fail
-				// - a full disk, a short write - and the partial file would reach the server as a
-				// corrupt upload while the dump it was meant to carry is deleted below.
-				has_zip = zip.close();
-			}
+			if (!dump_file_path.is_empty()) submission.files.emplace_back(dump_file_path, name);
+			if (platform::exists(log_file_path))
+				submission.files.emplace_back(log_file_path, std::string(log_file_path.name().sv()));
+			if (platform::exists(previous_log_path))
+				submission.files.emplace_back(previous_log_path, std::string(previous_log_path.name().sv()));
 
 			std::ostringstream message;
 
@@ -4510,29 +4669,8 @@ void app_frame::crash(const core::file_path dump_file_path)
 				message << i.first << " " << i.second << '\n';
 			}
 
-			platform::web_request req;
-			req.verb = platform::web_request_verb::POST;
-			req.path = "/crash";
-			req.form_data.emplace_back("message", message.str());
-			req.form_data.emplace_back("version", platform::OS());
-			req.form_data.emplace_back("diffractor", s_app_version);
-			req.form_data.emplace_back("build", g_app_build);
-			req.form_data.emplace_back("subject", "Diffractor CRASH report");
-			req.form_data.emplace_back("submit", "Send Report");
-
-			// temp_file() only reserves a name, so a failed zip would post a path that is not there.
-			// The report itself still carries the app info, which is the part worth keeping.
-			if (has_zip)
-			{
-				req.file_form_data_name = "ff";
-				req.file_name = "crash.zip";
-				req.file_path = crash_zip_path;
-			}
-
-			const auto con = platform::connect_to_host("diffractor.com");
-			send_request(con, req);
-
-			if (platform::exists(crash_zip_path)) platform::delete_file(crash_zip_path);
+			submission.message = message.str();
+			df::post_crash_report(submission);
 		}
 #endif
 
@@ -4593,14 +4731,10 @@ bool app_frame::load_settings(const platform::setting_file_ptr& store)
 {
 	// Called early in startup (before the graphics factories and UI are created) so the
 	// persisted preferences - notably use_gpu / use_d3d11va - are available in time to
-	// initialise rendering. The store is the single shared instance provided by the platform;
-	// it is retained for later load_options / save_options.
-	(void)store;
-
-	// The store of a -profile keeps a run's settings apart from the user's, and an agent session keeps what it changes
-	// to itself.
-	if (_mcp && !_mcp->is_console()) keep_settings_to_session();
-	_settings = app_settings_store();
+	// initialise rendering. The store is the process's one, platform::settings() - a -profile's folder keeps a run's
+	// settings apart from the user's, and an agent session's keeps what it changes to itself - and it is retained for
+	// later load_options / save_options.
+	_settings = store;
 
 	setting.read();
 	apply_run_settings();
@@ -4688,8 +4822,8 @@ bool app_frame::reuse_running_instance(const bool forward_file)
 
 bool app_frame::accept_instance_files(std::vector<core::file_path> files)
 {
-	if (!setting.reuse_existing_window || files.empty() || platform::is_closing ||
-	    (_instance_ready && (!_app_frame->is_enabled() || ui::command_active != 0 || !view_gives_way())))
+	if (!setting.reuse_existing_window || files.empty() || platform::is_closing() ||
+	    (_instance_ready && (!_app_frame->is_enabled() || ui::is_command_active() || !view_gives_way())))
 		return false;
 	_pending_instance_file = files.back();
 	if (_instance_ready) open_pending_instance_file();
@@ -4711,9 +4845,9 @@ void app_frame::open_pending_instance_file()
 	queue_ui([this]
 	{
 		_instance_open_queued = false;
-		if (!_instance_ready || platform::is_closing || _pending_instance_file.is_empty()) return;
+		if (!_instance_ready || platform::is_closing() || _pending_instance_file.is_empty()) return;
 		const auto file = std::exchange(_pending_instance_file, {});
-		_app_frame->sys_command(platform::sys_command_type::ACTIVATE);
+		_app_frame->sys_command(platform::sys_command_type::activate);
 		if (_state.open_external_file(_view_frame, file)) focus_view();
 	});
 }
@@ -4757,8 +4891,10 @@ void app_frame::free_graphics_resources(const bool items_only, const bool offscr
 			// ever rebuilt when null, so leaving the stale buffer here leaves the visualizer blank
 			// for the rest of the session after a device loss or a hardware/software downgrade.
 			d->_audio_verts.reset();
+			d->_other_audio_verts.reset();
 			// So do the SID monitor's, which it makes again when it next draws.
 			d->_sid_motion.reset();
+			d->_other_sid_motion.reset();
 
 			if (d->_session)
 			{

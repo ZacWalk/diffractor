@@ -19,7 +19,7 @@
 // libdesktop's panel_element draws, so they read as panels of the same stack.
 inline void draw_stack_panel(render::draw_context& dc, const recti r)
 {
-	static const auto shade = std::make_shared<ui::panel_element>()->_bg_color;
+	static const auto shade = std::make_shared<ui::panel_element>()->background_color;
 	auto c = shade;
 	c.a *= dc.colors.alpha;
 	dc.draw_rounded_rect(r, c, dc.padding1);

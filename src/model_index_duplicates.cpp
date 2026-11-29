@@ -170,7 +170,7 @@ void index_state::update_predictions()
 		{
 			for (const auto& file : ifn.second->files)
 			{
-				if (platform::is_closing) return;
+				if (platform::is_closing()) return;
 				const auto file_index = files.size();
 				files.push_back({ifn.second, &file, ifn.first});
 
@@ -258,7 +258,7 @@ void index_state::update_predictions()
 
 	for (auto i = 0u; i < dup_size; ++i)
 	{
-		if (platform::is_closing) return;
+		if (platform::is_closing()) return;
 
 		auto hi = i + 1;
 		while (hi < dup_size && cdups[hi].key() == cdups[i].key()) ++hi;
@@ -272,7 +272,7 @@ void index_state::update_predictions()
 
 			for (auto member = i; member < hi; ++member)
 			{
-				if (platform::is_closing) return;
+				if (platform::is_closing()) return;
 				unite(first, cdups[member].index);
 				record_grade(cdups[member].index, cdups[member].grade);
 			}
@@ -354,7 +354,7 @@ void index_state::update_predictions()
 
 		for (const auto& [created, members] : capture_times)
 		{
-			if (platform::is_closing) return;
+			if (platform::is_closing()) return;
 
 			// One photograph proves nothing, and past this a capture time is unambiguously continuous
 			// shooting. Presence applies the same bound, so neither surface can see a set the other
@@ -564,7 +564,7 @@ void index_state::update_predictions()
 
 	for (auto i = 0u; i < files.size(); ++i)
 	{
-		if (platform::is_closing) return;
+		if (platform::is_closing()) return;
 		const auto root = find_root(i);
 		const auto count = static_cast<uint32_t>(component_counts[root]);
 		const auto found_group = component_groups.find(root);
@@ -605,7 +605,7 @@ void index_state::update_predictions()
 		_async.invalidate_view(view_invalid::presence);
 	}
 
-	if (!phash_wanted.empty() && !platform::is_closing)
+	if (!phash_wanted.empty() && !platform::is_closing())
 	{
 		queue_calc_perceptual_hashes(std::move(phash_wanted));
 	}
@@ -631,7 +631,7 @@ void index_state::queue_calc_perceptual_hashes(std::vector<phash_request> reques
 
 		for (const auto& request : requests)
 		{
-			if (platform::is_closing) break;
+			if (platform::is_closing()) break;
 
 			const auto& path = request.path;
 			crypto::phash_rotations hash{};
@@ -877,7 +877,7 @@ static void resolve_similar_presence(index_state& index, const std::vector<prese
 
 	for (auto i = candidates.begin(); i != candidates.end();)
 	{
-		if (platform::is_closing) return;
+		if (platform::is_closing()) return;
 
 		auto group_end = i;
 		while (group_end != candidates.end() && group_end->request_index == i->request_index) ++group_end;

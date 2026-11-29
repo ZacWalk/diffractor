@@ -155,9 +155,13 @@ namespace faces
 		// docs/faces.md#91-people: Unknown in review order. Clear faces that look alike are runs, the largest first, so the
 		// people photographed most can be named first, a run at a time; then the single clear faces; then those too
 		// small or unclear to carry an identity, alike or not, which the scan finds in crowds and backgrounds and which
-		// are least worth a look.
-		unknown_order order_unknown(const face_store& store, const std::vector<uint32_t>& unknown, const float floor,
-		                            const std::function<bool()>& cancel, const parallel_for& parallel)
+		// are least worth a look; last those `apart`, very like a face marked not a face, which join no run. Each run,
+		// and each of the sections after them, is in the order its pictures were taken, so it reads as the pictures
+		// do: `taken` is each run of the store's date taken.
+		unknown_order order_unknown(const face_store& store, const std::vector<uint32_t>& unknown,
+		                            const std::vector<uint32_t>& apart, const std::vector<core::date_t>& taken,
+		                            const float floor, const std::function<bool()>& cancel,
+		                            const parallel_for& parallel)
 		{
 			constexpr size_t nearby = 24;
 			constexpr size_t exact_limit = nearby * 4;
@@ -184,7 +188,7 @@ namespace faces
 				// unclear faces however alike they look: the network finds blurred faces, pets and toys alike, and
 				// runs of them led Unknown, the largest run first.
 				const auto& entry = store.entry(unknown[i]);
-				if (!entry.has_hash || !entry.is_good()) continue;
+				if (!entry.has_hash || !entry.is_good() || std::ranges::binary_search(apart, unknown[i])) continue;
 				comparable.push_back(i);
 				const auto* values = store.values(unknown[i]);
 				auto& key = projections[i];
@@ -261,24 +265,49 @@ namespace faces
 			}
 			if (cancel()) return {};
 
-			// Each run in the order its faces were found, so a run reads as the pictures do; the runs largest first. A
-			// run's root is its first face, as a union always keeps the lower.
+			// docs/faces.md#91-people: by date taken, the oldest first and those not known last, then by where the
+			// picture is, then in its own order.
+			const auto earlier = [&store, &taken](const uint32_t a, const uint32_t b)
+			{
+				const auto ra = store.entry(a).run;
+				const auto rb = store.entry(b).run;
+				if (ra != rb)
+				{
+					const auto da = ra < taken.size() ? taken[ra] : core::date_t{};
+					const auto db = rb < taken.size() ? taken[rb] : core::date_t{};
+					if (da.is_valid() != db.is_valid()) return da.is_valid();
+					if (da != db) return da < db;
+					if (const auto c = store.run(ra).path.icmp(store.run(rb).path); c != 0) return c < 0;
+				}
+				return a < b;
+			};
+
+			// The runs largest first, and of two alike in size the one whose first picture was taken first.
 			std::vector<uint32_t> size(unknown.size());
-			for (size_t i = 0; i < unknown.size(); ++i) ++size[root(i)];
+			std::vector<size_t> first(unknown.size(), SIZE_MAX);
+			for (size_t i = 0; i < unknown.size(); ++i)
+			{
+				const auto r = root(i);
+				++size[r];
+				if (first[r] == SIZE_MAX || earlier(unknown[i], unknown[first[r]])) first[r] = i;
+			}
 			std::vector<size_t> runs;
-			std::vector<size_t> clear, unclear;
+			std::vector<uint32_t> clear, unclear, unlike;
 			for (size_t i = 0; i < unknown.size(); ++i)
 			{
 				if (root(i) != i) continue;
-				if (size[i] > 1) runs.push_back(i);
-				else
+				if (size[i] > 1)
 				{
-					const auto& e = store.entry(unknown[i]);
-					(e.has_hash && e.is_good() ? clear : unclear).push_back(i);
+					runs.push_back(i);
+					continue;
 				}
+				const auto f = unknown[i];
+				const auto& e = store.entry(f);
+				if (std::ranges::binary_search(apart, f)) unlike.push_back(f);
+				else (e.has_hash && e.is_good() ? clear : unclear).push_back(f);
 			}
-			std::ranges::sort(runs, [&size](const size_t a, const size_t b)
-			{ return size[a] != size[b] ? size[a] > size[b] : a < b; });
+			std::ranges::sort(runs, [&](const size_t a, const size_t b)
+			{ return size[a] != size[b] ? size[a] > size[b] : earlier(unknown[first[a]], unknown[first[b]]); });
 
 			unknown_order order;
 			order.faces.resize(unknown.size());
@@ -292,9 +321,21 @@ namespace faces
 			}
 			for (size_t i = 0; i < unknown.size(); ++i)
 				if (const auto r = root(i); size[r] > 1) order.faces[next[r]++] = unknown[i];
-			for (const auto i : clear) order.faces[at++] = unknown[i];
+			auto run_start = order.faces.begin();
+			for (const auto length : order.runs)
+			{
+				std::sort(run_start, run_start + length, earlier);
+				run_start += length;
+			}
+			const auto add = [&](std::vector<uint32_t>& section)
+			{
+				std::ranges::sort(section, earlier);
+				for (const auto f : section) order.faces[at++] = f;
+			};
+			add(clear);
 			order.unclear_from = at;
-			for (const auto i : unclear) order.faces[at++] = unknown[i];
+			add(unclear);
+			add(unlike);
 			return order;
 		}
 	}
@@ -330,8 +371,11 @@ namespace faces
 			if (!p.name.empty()) by_id[p.id] = person(p.name, p.id);
 
 		std::vector<int> years(runs);
+		std::vector<core::date_t> taken_on(runs);
 		std::vector<core::cached> file_names(runs);
 		core::hash_map<uint32_t, std::vector<face_exemplar>> negatives, positives;
+		// docs/faces.md#91-people: the faces marked not a face, which Unknown's faces very like are listed apart by.
+		std::vector<face_exemplar> unlike;
 		core::hash_map<uint32_t, std::vector<uint32_t>> never_offer;
 		std::set<face_signature> represented;
 		core::hash_map<uint32_t, std::vector<uint32_t>> occupied;
@@ -344,6 +388,7 @@ namespace faces
 			if (!run.is_current() || run.model != model || !run.count) continue;
 			const auto info = regions(run.path);
 			years[r] = info.year;
+			taken_on[r] = info.taken;
 			file_names[r] = info.names;
 
 			std::vector<found_face> found(run.count);
@@ -383,7 +428,10 @@ namespace faces
 					}
 				}
 				const auto* name = name_of[i];
-				const bool hidden = mark ? mark->hidden : store->entry(f).is_hidden();
+				const auto visibility = mark                          ? mark->visibility
+				                        : store->entry(f).is_hidden() ? face_visibility::hidden
+				                                                      : face_visibility::visible;
+				const bool hidden = visibility != face_visibility::visible;
 				std::optional<uint32_t> placed;
 				auto kind = member_kind::confirmed;
 				if (mark)
@@ -416,7 +464,15 @@ namespace faces
 						}
 					}
 				}
-				if (hidden) o->hidden.push_back(f);
+				if (hidden)
+				{
+					o->hidden.push_back(f);
+					if (visibility == face_visibility::not_a_face)
+					{
+						o->not_faces.push_back(f);
+						if (train) unlike.push_back({f, signature.hash, quality(store->entry(f))});
+					}
+				}
 				else if (placed)
 				{
 					people[*placed].confirmed.push_back({f, not_compared, kind});
@@ -472,12 +528,16 @@ namespace faces
 		// A portable sample with no picture here is reference evidence, never a displayable face.
 		for (const auto& [signature, evidence] : signatures)
 		{
-			if (signature.model != model || evidence.hidden || represented.contains(signature)) continue;
+			if (signature.model != model || represented.contains(signature)) continue;
 			const face_exemplar ref{UINT32_MAX, signature.hash, 0.0};
+			if (evidence.visibility == face_visibility::not_a_face) unlike.push_back(ref);
+			if (evidence.is_hidden()) continue;
 			if (const auto it = by_id.find(evidence.person); it != by_id.end()) positives[it->second].push_back(ref);
 			for (const auto id : evidence.rejected)
 				if (const auto it = by_id.find(id); it != by_id.end()) negatives[it->second].push_back(ref);
 		}
+		// Usually few, and bounded as a profile is, so listing faces like them apart costs a pass little.
+		unlike = exemplars(std::move(unlike), limit);
 		struct profile
 		{
 			uint32_t person;
@@ -514,9 +574,11 @@ namespace faces
 
 		// docs/faces.md#72-suggestions: every unknown face against every person is nearly all a pass costs, and each
 		// face's offers stand apart from every other's, so they are worked out first, on whatever threads `parallel`
-		// lends; then settled a photo at a time, in order, as before.
+		// lends; then settled a photo at a time, in order, as before. Each face is compared with the faces marked not a
+		// face as it is: docs/faces.md#91-people.
 		std::vector<std::vector<offer>> near(o->unknown.size());
-		if (!profiles.empty())
+		std::vector<uint8_t> like_not_a_face(o->unknown.size());
+		if (!profiles.empty() || !unlike.empty())
 		{
 			std::atomic_bool stopped = false;
 			const auto score = [&](const size_t begin, const size_t end)
@@ -532,6 +594,7 @@ namespace faces
 					const auto& e = store->entry(f);
 					if (!e.has_hash) continue;
 					const auto query = store->hash(f);
+					if (!unlike.empty()) like_not_a_face[u] = best_match(query, f, unlike) >= t.same_face;
 					const auto denied = never_offer.find(f);
 					const auto busy = occupied.find(e.run);
 					auto& offers = near[u];
@@ -667,9 +730,13 @@ namespace faces
 			index(people[p].confirmed, true);
 			index(people[p].suggested, false);
 		}
-		// Unknown is the remaining review work, not a second copy of every person's suggestions.
+		// Unknown is the remaining review work, not a second copy of every person's suggestions; of what remains, the
+		// faces very like one marked not a face are listed apart, and stay Unknown's.
+		for (size_t u = 0; u < o->unknown.size(); ++u)
+			if (like_not_a_face[u] && !o->members.contains(o->unknown[u]))
+				o->probably_not_faces.push_back(o->unknown[u]);
 		std::erase_if(o->unknown, [&](const uint32_t face) { return o->members.contains(face); });
-		auto review = order_unknown(*store, o->unknown, t.confident, cancel, parallel);
+		auto review = order_unknown(*store, o->unknown, o->probably_not_faces, taken_on, t.confident, cancel, parallel);
 		o->unknown_by_similarity = std::move(review.faces);
 		o->unknown_runs = std::move(review.runs);
 		o->unclear_from = review.unclear_from;

@@ -59,7 +59,8 @@ sid_monitor_layout fit_sid_monitor(recti bounds, double scale, int songs, render
 
 // How far the register grid's highlight has faded for each register: 1 for one written with a new value in
 // the frame shown, falling to 0 over the frames before it. frames are oldest first, the shown frame last.
-std::array<float, sid_register_count> sid_register_activity(const sid_frame_state* frames, size_t count);
+std::array<float, lib64::host::sid_register_count> sid_register_activity(const lib64::host::sid_frame_state* frames,
+                                                                         size_t count);
 
 // What of the monitor moves with the music - the voices' waveforms, meters and gates, the output scope, the
 // filter's meters and lamps, the volume and the register grid's highlight - drawn through a vertex buffer, so a
@@ -85,7 +86,7 @@ public:
 		recti resonance;
 		std::array<recti, 6> filter_lamps = {}; // LP, BP and HP, then V1, V2 and V3
 		std::array<recti, 15> volume = {};
-		std::array<recti, sid_register_count> registers = {};
+		std::array<recti, lib64::host::sid_register_count> registers = {};
 		int thickness = 2; // of the traces, in pixels
 		int column = 1;    // the width of a trace's columns
 		int inset = 1;     // between a lamp and the badge it lights
@@ -93,13 +94,13 @@ public:
 
 	// Called by the monitor as it draws: where the parts are now, what they show, and the frame the text
 	// it drew beside them came from.
-	void place(const parts& p, std::shared_ptr<sid_tune_render> sid, const sid_voice_mix& mix, float alpha,
-	           double position, const sid_frame_state& text_state, double time_now);
+	void place(const parts& p, std::shared_ptr<lib64::host::sid_tune_render> sid, const lib64::host::sid_voice_mix& mix,
+	           float alpha, double position, const lib64::host::sid_frame_state& text_state, double time_now);
 
 	// Brings the parts up to a playback position. present when they moved; invalid when the text beside them
 	// has fallen behind, or the tune is no longer the one placed, so the scene is due to be rebuilt; valid
 	// when there is nothing to do - which is also the answer once the monitor is no longer being drawn.
-	render_valid update(const std::shared_ptr<sid_tune_render>& sid, double position, double time_now);
+	render_valid update(const std::shared_ptr<lib64::host::sid_tune_render>& sid, double position, double time_now);
 
 	// The geometry for a playback position, as update hands it to the vertex buffer. Exposed for the tests.
 	const std::vector<render::vertex_rect>& build(double position);
@@ -108,14 +109,14 @@ public:
 
 private:
 	parts _parts;
-	std::shared_ptr<sid_tune_render> _sid;
-	sid_voice_mix _mix;
+	std::shared_ptr<lib64::host::sid_tune_render> _sid;
+	lib64::host::sid_voice_mix _mix;
 	float _alpha = 1.0f;
 	double _built_position = -1.0;
 	std::vector<render::vertex_rect> _rects;
 
 	// The frame the monitor's text was last drawn from, and when.
-	sid_frame_state _text_state;
+	lib64::host::sid_frame_state _text_state;
 	double _text_time = 0.0;
 };
 
@@ -125,7 +126,8 @@ class sid_monitor_control final :
 	public keyboard_parts_source
 {
 public:
-	sid_monitor_control(view_state& state, display_state_ptr display);
+	// other_screen draws it for what the window shows on another screen, with moving parts of its own; it only shows.
+	sid_monitor_control(view_state& state, display_state_ptr display, bool other_screen = false);
 	// Drawn apart from any view, as a frame of a movie is: it plays, picks and mixes nothing, so it shows no
 	// controls to do so.
 	explicit sid_monitor_control(display_state_ptr display);
@@ -150,6 +152,7 @@ private:
 	// Null for a monitor drawn apart from any view.
 	view_state* _state = nullptr;
 	display_state_ptr _display;
+	bool _other_screen = false;
 	bool _upright = false;
 	mutable view_elements_ptr _panels;
 	mutable recti _layout_bounds;

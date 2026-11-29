@@ -70,14 +70,16 @@ namespace
 
 		platform::cursor cursor() const override { return platform::cursor::link; }
 
-		void on_mouse_left_button_down(const pointi /*loc*/, const platform::key_state /*keys*/) override
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
+			if (e.button != platform::pointer_button::left) return;
 			_pressed = true;
 		}
 
-		void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
-			if (std::exchange(_pressed, false) && _bounds.contains(loc)) _invoke();
+			if (e.button != platform::pointer_button::left) return;
+			if (std::exchange(_pressed, false) && _bounds.contains(e.loc)) _invoke();
 		}
 
 		void popup_from_location(view_hover_element& hover) override

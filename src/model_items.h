@@ -42,7 +42,12 @@ enum class group_by
 	related,
 	// Appended rather than placed beside date_created: the order is persisted as an integer, so
 	// inserting here would silently change what an existing setting means.
-	date_original
+	date_original,
+	// A music or film collection's own tags, beside album and show, appended for the same reason: the Year a file
+	// states, its artist - else its album's - and its genre.
+	year,
+	artist,
+	genre
 };
 
 // The three orders whose headers are days. Anything offered for one of them - the date direction,
@@ -70,6 +75,8 @@ enum class sort_by
 // older build's "date created" resolved to, so it is the honest stand-in rather than a placeholder.
 constexpr group_by group_order_older_builds_understand(const group_by order)
 {
+	// A collection's own tags group most nearly as its albums and shows do.
+	if (order == group_by::year || order == group_by::artist || order == group_by::genre) return group_by::album_show;
 	return order == group_by::date_original ? group_by::date_created : order;
 }
 
@@ -971,8 +978,8 @@ namespace df
 		// then items_view restages visible items without rescanning their files or database rows.
 		// Workers publish encoded images through queue_ui. Encoded images remain atomic only while
 		// scan/database code still reads their status; decoded surfaces and textures are UI-owned.
-		core::const_image_ptr _thumbnail;
-		core::const_image_ptr _cover_art;
+		df::const_image_ptr _thumbnail;
+		df::const_image_ptr _cover_art;
 		mutable render::texture_ptr _texture;
 		mutable core::const_surface_ptr _thumbnail_surface;
 		mutable core::const_surface_ptr _cover_art_surface;
@@ -1158,21 +1165,21 @@ namespace df
 		bool has_thumb() const
 		{
 			core::assert_true(platform::is_ui_thread());
-			return core::is_valid(_thumbnail);
+			return df::is_valid(_thumbnail);
 		}
 
 		bool has_cover_art() const
 		{
 			core::assert_true(platform::is_ui_thread());
-			return core::is_valid(_cover_art);
+			return df::is_valid(_cover_art);
 		}
 
 		size_t thumbnail_blob_bytes() const
 		{
 			core::assert_true(platform::is_ui_thread());
 			size_t bytes = 0;
-			if (core::is_valid(_thumbnail)) bytes += _thumbnail->data().size();
-			if (core::is_valid(_cover_art)) bytes += _cover_art->data().size();
+			if (df::is_valid(_thumbnail)) bytes += _thumbnail->data().size();
+			if (df::is_valid(_cover_art)) bytes += _cover_art->data().size();
 			return bytes;
 		}
 
@@ -1201,13 +1208,13 @@ namespace df
 			return bytes;
 		}
 
-		core::const_image_ptr thumbnail() const
+		df::const_image_ptr thumbnail() const
 		{
 			core::assert_true(platform::is_ui_thread());
 			return _thumbnail;
 		}
 
-		core::const_image_ptr cover_art() const
+		df::const_image_ptr cover_art() const
 		{
 			core::assert_true(platform::is_ui_thread());
 			return _cover_art;
@@ -1289,15 +1296,15 @@ namespace df
 			return _layout_aspect_known;
 		}
 
-		void thumbnail(core::const_image_ptr i, core::const_image_ptr ca,
-		               const core::date_t timestamp = core::date_t::null, const bool fade_in = false)
+		void thumbnail(df::const_image_ptr i, df::const_image_ptr ca, const core::date_t timestamp = core::date_t::null,
+		               const bool fade_in = false)
 		{
 			core::assert_true(platform::is_ui_thread());
 			++_thumbnail_request_generation;
 			set_thumbnail_state(thumbnail_state::shell_pending, false);
 			_thumbnail_timestamp = timestamp;
-			const auto had_visual = core::is_valid(_thumbnail) || core::is_valid(_cover_art);
-			const auto has_visual = core::is_valid(i) || core::is_valid(ca);
+			const auto had_visual = df::is_valid(_thumbnail) || df::is_valid(_cover_art);
+			const auto has_visual = df::is_valid(i) || df::is_valid(ca);
 
 			_thumbnail = std::move(i);
 			_cover_art = std::move(ca);
@@ -1376,7 +1383,7 @@ namespace df
 		bool adopt_thumbnail_surface(core::const_surface_ptr surface)
 		{
 			core::assert_true(platform::is_ui_thread());
-			if (!core::is_valid(surface) || !core::is_valid(_thumbnail) || core::is_valid(_cover_art)) return false;
+			if (!core::is_valid(surface) || !df::is_valid(_thumbnail) || df::is_valid(_cover_art)) return false;
 
 			// Advanced as staging's own result is, so a decode still in flight for this thumbnail is discarded
 			// rather than replacing what is adopted here.
@@ -1546,7 +1553,7 @@ namespace df
 
 			if (_thumbnail_state && thumbnail_state::load_blocked) return false;
 
-			if (core::is_empty(_thumbnail)) return true;
+			if (df::is_empty(_thumbnail)) return true;
 
 			if (_thumbnail_timestamp != _modified) return true;
 
@@ -1578,7 +1585,7 @@ namespace df
 			if (_thumbnail_state && (thumbnail_state::load_blocked | thumbnail_state::shell_retry_pending))
 				return false;
 
-			return core::is_empty(_thumbnail);
+			return df::is_empty(_thumbnail);
 		}
 
 		void add_if_shell_thumbnail_needed(item_elements& items)
@@ -1977,8 +1984,8 @@ namespace df
 			return ft;
 		}
 
-		std::vector<core::const_image_ptr> thumbs(size_t max = core::max_thumbnails_to_display,
-		                                          const item_element_ptr& skip_this = nullptr) const;
+		std::vector<df::const_image_ptr> thumbs(size_t max = core::max_thumbnails_to_display,
+		                                        const item_element_ptr& skip_this = nullptr) const;
 		std::vector<core::const_surface_ptr> thumbnail_surfaces(size_t max = core::max_thumbnails_to_display,
 		                                                        const item_element_ptr& skip_this = nullptr) const;
 		void stage_thumbnail_surfaces(async_strategy& async, size_t max = core::max_thumbnails_to_display,
@@ -2414,6 +2421,19 @@ namespace df
 
 	std::shared_ptr<group_title_control> build_group_title(view_state& s, const view_host_base_ptr& view,
 	                                                       const item_group_ptr& g);
+
+	// docs/design.md#application-structure: how many of a folder's listed items have copies in other folders, and how
+	// many items those copy sets hold in all. Each item carries its set and the set's size across the collection, so a
+	// set holding more than the folder lists of it has a member elsewhere.
+	struct copies_elsewhere
+	{
+		uint32_t here = 0;
+		uint32_t total = 0;
+	};
+
+	copies_elsewhere count_copies_elsewhere(const item_set& items);
+	// The search that lists those copy sets whole: `duplicates:` and the folder.
+	search_t copies_elsewhere_search(core::folder_path folder);
 };
 
 // docs/design.md#application-structure: the totals affordance text. Defined next to the grouping label it was split

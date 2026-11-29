@@ -7,7 +7,8 @@
 
 // Purpose: SQLite database layer for persistent storage. Manages item thumbnails, metadata cache,
 // import history, and web service cache with efficient batch writes, and on the same thread the face
-// database the face book is kept in (model_db_faces.h).
+// database the face book is kept in (model_db_faces.h); and the import history alone, on a connection of its
+// own, for an import without the index.
 
 #pragma once
 
@@ -27,7 +28,7 @@ namespace faces
 	struct book_write;
 }
 
-using item_writes_t = platform::queue<item_db_write>;
+using item_writes_t = df::handoff_queue<item_db_write>;
 
 namespace database_test_seams
 {
@@ -77,6 +78,30 @@ struct item_import_eq
 };
 
 using item_import_set = core::hash_set<item_import, item_import_hash, item_import_eq>;
+
+// The index's database, in the profile's cache folder (app_cache_folder): its file's name, without the extension.
+constexpr std::string_view index_database_name = "diffractor-cache";
+
+// The import history alone, in the index's database: what an import without the index reads and adds to - the
+// import_files tool's (app_import_batch.h). A connection of its own, used on one thread, beside the index's own in this
+// process or another, so a scheduled import and the window's Import share one history.
+class import_history final : public core::no_copy
+{
+	sqlite3* _db = nullptr;
+
+	std::string last_error() const;
+
+public:
+	~import_history();
+
+	// Empty once open, made with the index's tables where the file is not there yet; otherwise why not.
+	std::string open(core::file_path path);
+	void close();
+	// What earlier imports took. Empty once read, otherwise why not.
+	std::string load(item_import_set& imports) const;
+	// Empty once added, otherwise why not.
+	std::string add(const item_import_set& imports) const;
+};
 
 class database final : public core::no_copy
 {
@@ -133,8 +158,8 @@ public:
 
 	struct db_thumbnail
 	{
-		core::const_image_ptr thumb;
-		core::const_image_ptr cover_art;
+		df::const_image_ptr thumb;
+		df::const_image_ptr cover_art;
 		core::date_t last_indexed;
 
 		db_thumbnail() noexcept = default;

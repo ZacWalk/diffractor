@@ -6,8 +6,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: The address box. Search editing, focus, Enter, Cancel and accepting a prediction, and
-// the auto-complete that ranks history, recent folders, tags, index vocabulary and scoped values
-// (tag:, with:, ...) on the auto-complete worker, counting what each finds through the search index,
+// the auto-complete that ranks history, recent folders, tags, index vocabulary, occasions and scoped values
+// (tag:, with:, original:, ...) on the auto-complete worker, counting what each finds through the search index,
 // before publishing them to the prediction list. Matching items supply next-term refinements;
 // person rows can receive a cached thumbnail crop after publication.
 
@@ -277,13 +277,105 @@ public:
 		return !found.empty();
 	}
 
+	// What an occasion covers, after its name: "taken 24-26 December".
+	static std::string_view occasion_days(const df::occasion_type occasion)
+	{
+		switch (occasion)
+		{
+		case df::occasion_type::christmas: return tt.occasion_christmas_days.sv();
+		case df::occasion_type::christmas_eve: return tt.occasion_christmas_eve_days.sv();
+		case df::occasion_type::new_year: return tt.occasion_new_year_days.sv();
+		case df::occasion_type::easter:
+		case df::occasion_type::orthodox_easter: return tt.occasion_easter_days.sv();
+		case df::occasion_type::none: break;
+		}
+
+		return {};
+	}
+
+	static constexpr int occasion_weight = 25;
+
+	// docs/design.md#navigation-and-search: the occasions whose names, in English or the interface's language, begin
+	// with what is being typed - a plain word of two letters or more, or the value after a date scope - each offered
+	// as a date term saying what it covers and how many years hold items taken then. Answers true when a date scope's
+	// value was completed, which nothing else is offered in place of.
+	bool add_occasion_completions(const std::string& query, const std::string& lead, const std::string& language,
+	                              ui::auto_complete_results& found, search_counter& counter,
+	                              const core::cancel_token& token)
+	{
+		const auto active = std::string_view(query).substr(std::min(lead.size(), query.size()));
+		auto scope = tt.query_original.sv();
+		auto row_lead = lead;
+		std::vector<df::occasion_name> occasions;
+		auto date_scoped = false;
+
+		if (const auto colon = active.find(':'); colon != std::string_view::npos)
+		{
+			const auto* const key = prop::from_prefix(active.substr(0, colon));
+			const auto is_date_scope = key == prop::created_exif || key == prop::created_utc || key == prop::modified;
+			if (!is_date_scope || core::is_path(active)) return false;
+
+			auto typed = active.substr(colon + 1);
+			// A name of two words is typed inside the quote it is written in.
+			if (!typed.empty() && (typed.front() == '"' || typed.front() == '\'')) typed.remove_prefix(1);
+			scope = active.substr(0, colon);
+			occasions = df::occasions_named_from(typed, language);
+			date_scoped = true;
+		}
+		else
+		{
+			// A space typed after a word starts the next term rather than finishing a name.
+			if (query.empty() || core::is_white_space(query.back())) return false;
+
+			const auto plain = [](const std::string_view text)
+			{
+				return text.size() >= 2 && text.find_first_of("#@-!\"'") == std::string_view::npos &&
+				       !core::is_path(text);
+			};
+
+			// The whole query first, so a name of two words is offered as it is typed: "new ye".
+			if (const auto whole = core::trim(query); plain(whole))
+			{
+				occasions = df::occasions_named_from(whole, language);
+				if (!occasions.empty()) row_lead.clear();
+			}
+
+			if (occasions.empty() && !lead.empty() && plain(active))
+			{
+				occasions = df::occasions_named_from(active, language);
+			}
+		}
+
+		for (const auto& occasion : occasions)
+		{
+			if (token.is_cancelled()) break;
+
+			auto row = vocabulary_match(df::format_occasion_term(scope, core::to_lower(occasion.name)), row_lead, {},
+			                            occasion_weight, icon_index::time);
+			auto label = std::format("{} \u00b7 {}", occasion.name, occasion_days(occasion.occasion));
+
+			if (const auto search = df::search_t::parse_without_probing(row->edit_text()); !search.is_empty())
+			{
+				if (const auto years = counter.try_count_years(search, token); years && *years > 0)
+				{
+					label = std::format("{} \u00b7 {}", label, format_plural_text(tt.occasion_years_fmt, *years));
+				}
+			}
+
+			row->label = row_lead.empty() ? std::move(label) : auto_complete_lead(row_lead) + label;
+			found.emplace_back(std::move(row));
+		}
+
+		return date_scoped && !occasions.empty();
+	}
+
 	struct portrait_job
 	{
 		uint32_t face;
 		core::file_path path;
 		rectd area;
 		std::weak_ptr<text_match> row;
-		core::const_image_ptr thumb;
+		df::const_image_ptr thumb;
 		core::const_surface_ptr tile;
 	};
 
@@ -386,10 +478,12 @@ public:
 		auto recents_snapshot = _state.recent_searches.items();
 		std::ranges::reverse(recents_snapshot);
 		const auto recents = std::make_shared<const std::vector<std::string>>(std::move(recents_snapshot));
+		// The language occasions are offered in, read where it is changed.
+		const auto language = setting.language;
 
 		_state._async.queue_async(async_queue::auto_complete,
 		                          [this, keep_alive = shared_from_this(), known, recents, current_search_text, query,
-		                           complete, search_generation, count_token]
+		                           complete, search_generation, count_token, language]
 		{
 			if (_search_generation != search_generation || count_token.is_cancelled()) return;
 			ui::auto_complete_results found;
@@ -434,6 +528,10 @@ public:
 			{
 				const auto scope = df::classify_search_scope(query);
 				scoped = add_scope_completions(scope, found);
+				if (!scoped)
+				{
+					scoped = add_occasion_completions(query, scope.lead, language, found, counter, count_token);
+				}
 				if (!core::trim(scope.lead).empty() && !core::is_path(trimmed_query))
 				{
 					const auto base = df::search_t::parse_without_probing(scope.lead);
@@ -720,7 +818,7 @@ void app_frame::focus_search(const bool has_focus)
 
 		if (_search_has_focus)
 		{
-			_search_session.begin(_search_edit->window_text());
+			_search_session.begin(_search_edit->text());
 			_search_completes->initialise([&p = _search_predictions_frame](const ui::auto_complete_results& results)
 			{ p->show_results(results); });
 			_search_predictions_frame->selected(nullptr, ui::complete_strategy_t::select_type::init);
@@ -740,7 +838,7 @@ void app_frame::search_enter()
 {
 	const auto selected = _search_completes ? _search_completes->selected() : nullptr;
 	const auto text = _search_session.commit(selected != nullptr, selected ? selected->edit_text() : std::string_view{},
-	                                         _search_edit->window_text());
+	                                         _search_edit->text());
 	_state.open(_view_frame, text);
 	focus_view();
 }
@@ -778,12 +876,12 @@ bool app_frame::search_accept_selected()
 
 void app_frame::set_search_edit_text(const std::string_view text)
 {
-	_search_edit->window_text(text);
+	_search_edit->text(text);
 }
 
 void app_frame::preview_search_prediction(const std::string& text)
 {
-	_search_session.preview(text);
+	_search_session.preview();
 	set_search_edit_text(text);
 }
 

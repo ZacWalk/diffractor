@@ -235,9 +235,9 @@ std::vector<search_part> df::coalesce_parts(std::vector<search_part> parts)
 	return results;
 }
 
-// The words of a search, a path among them read as a place. Probing asks the file system whether the
-// place is there, as typing does; without it each path reads as the place it names. A search of words
-// alone keeps the text it was read from, so it shows as typed.
+// The words of a search, a path among them read as a place - or, behind a minus, as a folder left out. Probing asks
+// the file system whether the place is there, as typing does; without it each path reads as the place it names. A
+// search of words alone keeps the text it was read from, so it shows as typed.
 static df::search_t parse_parts(const std::string_view text, const bool probe)
 {
 	const auto trimmed = core::trim(text);
@@ -249,7 +249,8 @@ static df::search_t parse_parts(const std::string_view text, const bool probe)
 
 	for (const auto& part : parts)
 	{
-		if (part.scope.empty() && (probe ? core::item_selector::can_iterate(part.term) : core::is_path(part.term)))
+		if (part.scope.empty() && part.modifier.positive &&
+		    (probe ? core::item_selector::can_iterate(part.term) : core::is_path(part.term)))
 		{
 			result.add_selector(core::item_selector(part.term));
 		}
@@ -265,7 +266,8 @@ static df::search_t parse_parts(const std::string_view text, const bool probe)
 	{
 		std::string_view path;
 		if (core::is_path(trimmed)) path = trimmed;
-		else if (parts.size() == 1 && parts.front().scope.empty() && core::is_path(parts.front().term))
+		else if (parts.size() == 1 && parts.front().scope.empty() && parts.front().modifier.positive &&
+		         core::is_path(parts.front().term))
 			path = parts.front().term;
 
 		if (!path.empty())
@@ -589,6 +591,16 @@ std::string df::format_term(const search_term& term)
 			result << '@';
 			result << term.fg_val->display_name(false);
 		}
+		else if (term.type == search_term_type::date && term.date_val.occasion != occasion_type::none)
+		{
+			// Only a date scope names an occasion, so one asked of any date is written as asked of the original one.
+			const auto scope = term.date_val.target == date_parts_prop::created    ? tt.query_created.sv()
+			                   : term.date_val.target == date_parts_prop::modified ? tt.query_modified.sv()
+			                                                                       : tt.query_original.sv();
+			const auto name = term.text.empty() ? core::to_lower(occasion_display_name(term.date_val.occasion, "en"))
+			                                    : term.text;
+			result << format_occasion_term(scope, name);
+		}
 		else if (term.type == search_term_type::date)
 		{
 			if (term.date_val.target == date_parts_prop::created)
@@ -693,8 +705,17 @@ std::string df::format_term(const search_term& term)
 		}
 		else if (term.type == search_term_type::duplicate)
 		{
-			result << "@";
-			result << sv_duplicates;
+			if (term.text.empty())
+			{
+				result << "@";
+				result << sv_duplicates;
+			}
+			else
+			{
+				// A folder's copies: its path quoted always, as a path reads back only so.
+				result << sv_duplicates << ":";
+				result << df::quote_term_value(term.text);
+			}
 		}
 		else if (term.type == search_term_type::remote)
 		{
@@ -738,6 +759,11 @@ std::string df::format_term(const search_term& term)
 			if (std::ranges::any_of(term.text, is_special_term_char)) result << quote_term_value(term.text);
 			else result << term.text;
 		}
+		else if (term.type == search_term_type::folder)
+		{
+			// The folder as its selector writes it, quoted where a space or a delimiter would split it.
+			result << term_quote(term.text);
+		}
 	}
 
 	return result.str();
@@ -762,6 +788,48 @@ df::search_t df::search_for_face(const std::string_view file, const int position
 {
 	return search_t().with(
 		search_term(search_term_type::face, faces::format_face_term(file, position), search_term_modifier(true)));
+}
+
+// What Options leaves out of On this day, as it last saved it: replaced whole, so a search reads one set whichever
+// thread it runs on.
+static std::atomic<std::shared_ptr<const df::on_this_day_exclusions>> s_on_this_day_exclusions;
+
+std::shared_ptr<const df::on_this_day_exclusions> df::current_on_this_day_exclusions()
+{
+	static const auto none = std::make_shared<const on_this_day_exclusions>();
+	auto current = s_on_this_day_exclusions.load();
+	return current ? current : none;
+}
+
+void df::set_on_this_day_exclusions(on_this_day_exclusions exclusions)
+{
+	s_on_this_day_exclusions.store(std::make_shared<const on_this_day_exclusions>(std::move(exclusions)));
+}
+
+df::search_t df::on_this_day_search(const int month, const int day, const on_this_day_exclusions& exclusions)
+{
+	// Each part is written as format_terms writes it and the whole read back, so the search is the text the address
+	// box shows: a folder left out with every folder in it, as `-c:\folder\**` leaves it out, and a person by their
+	// whole name. A line that names no folder by its path leaves nothing out, rather than every item whose text
+	// holds it.
+	auto text = format_term(search_t().day(day, month, 0, date_parts_prop::original).terms().front());
+
+	for (const auto& folder : exclusions.folders)
+	{
+		if (!core::is_path(folder)) continue;
+
+		text += ' ';
+		text += format_term(search_term::in_folder(core::item_selector(core::folder_path(folder), true),
+		                                           search_term_modifier(false)));
+	}
+
+	for (const auto& person : exclusions.people)
+	{
+		text += ' ';
+		text += format_term(search_term(prop::person, person, search_term_modifier(false)));
+	}
+
+	return search_t::parse_without_probing(text);
 }
 
 static void term_join(std::string& result, const std::string_view term)
@@ -837,7 +905,7 @@ df::date_parts df::search_t::find_date_parts() const
 
 	for (const auto& t : _terms)
 	{
-		if (t.type == search_term_type::date && t.no_modifiers())
+		if (t.type == search_term_type::date && t.no_modifiers() && t.date_val.occasion == occasion_type::none)
 		{
 			if (t.date_val.age) result.age = t.date_val.age;
 			if (t.date_val.day) result.day = t.date_val.day;
@@ -853,6 +921,14 @@ df::date_parts df::search_t::find_date_parts() const
 void df::search_t::next_date(const bool forward)
 {
 	auto parts = find_date_parts();
+
+	// An occasion stays as the date beside it steps: Christmas 2019 steps to Christmas 2020.
+	const auto clear_stepped_dates = [this]
+	{
+		std::erase_if(_terms, [](const search_term& t)
+		{ return t.is_date() && t.date_val.occasion == occasion_type::none; });
+		_raw.clear();
+	};
 
 	if (parts.day && parts.month)
 	{
@@ -902,7 +978,7 @@ void df::search_t::next_date(const bool forward)
 			}
 		}
 
-		clear_date_properties();
+		clear_stepped_dates();
 		day(parts.day, parts.month, parts.year, parts.target);
 	}
 	else if (parts.year && parts.month)
@@ -928,13 +1004,13 @@ void df::search_t::next_date(const bool forward)
 			}
 		}
 
-		clear_date_properties();
+		clear_stepped_dates();
 		day(0, parts.month, parts.year, parts.target);
 	}
 	else if (parts.year)
 	{
 		parts.year += forward ? 1 : -1;
-		clear_date_properties();
+		clear_stepped_dates();
 		year(parts.year, parts.target);
 	}
 	else if (parts.month)
@@ -958,7 +1034,7 @@ void df::search_t::next_date(const bool forward)
 			}
 		}
 
-		clear_date_properties();
+		clear_stepped_dates();
 		month(parts.month, parts.target);
 	}
 }
@@ -1031,6 +1107,16 @@ df::date_parts month_and_day(const std::string_view s)
 	return result;
 }
 
+// A month by its number, with or without its leading zero - the 05 or 5 of 2022-05 - or 0 for anything else.
+static int month_number(const std::string_view s)
+{
+	if (s.empty() || s.size() > 2 || !std::ranges::all_of(s, [](const char c) { return c >= '0' && c <= '9'; }))
+		return 0;
+
+	const auto n = core::to_int(s);
+	return n >= 1 && n <= 12 ? n : 0;
+}
+
 df::date_parts year_and_month(const std::string_view s)
 {
 	df::date_parts result;
@@ -1038,7 +1124,11 @@ df::date_parts year_and_month(const std::string_view s)
 
 	if (parts.size() == 2)
 	{
-		const auto month = core::month(parts[1]);
+		// docs/design.md#navigation-and-search: a month is read by its name, or after a dash by its number, so 2022-05
+		// is May 2022 as 2022-may is.
+		auto month = core::month(parts[1]);
+		const auto dashed = s.size() == parts[0].size() + 1 + parts[1].size() && s[parts[0].size()] == '-';
+		if (month == 0 && dashed) month = month_number(parts[1]);
 
 		if (month != 0 && core::is_num(parts[0]))
 		{
@@ -1053,6 +1143,220 @@ df::date_parts year_and_month(const std::string_view s)
 	}
 
 	return result;
+}
+
+// docs/design.md#navigation-and-search: the occasions' names, in English and in each language the interface is shown
+// in. A date scope reads every one of them, so a search typed in one language still reads in another; completion and
+// the results line offer English and the interface's own. The Russian and Ukrainian Easter is the Orthodox one.
+static constexpr df::occasion_name occasion_names[] = {
+	{df::occasion_type::christmas, "en", "Christmas"},
+	{df::occasion_type::christmas_eve, "en", "Christmas Eve"},
+	{df::occasion_type::new_year, "en", "New Year"},
+	{df::occasion_type::easter, "en", "Easter"},
+	{df::occasion_type::orthodox_easter, "en", "Orthodox Easter"},
+	{df::occasion_type::christmas, "cs", "Vánoce"},
+	{df::occasion_type::christmas_eve, "cs", "Štědrý den"},
+	{df::occasion_type::new_year, "cs", "Nový rok"},
+	{df::occasion_type::easter, "cs", "Velikonoce"},
+	{df::occasion_type::christmas, "de", "Weihnachten"},
+	{df::occasion_type::christmas_eve, "de", "Heiligabend"},
+	{df::occasion_type::new_year, "de", "Neujahr"},
+	{df::occasion_type::easter, "de", "Ostern"},
+	{df::occasion_type::christmas, "es", "Navidad"},
+	{df::occasion_type::christmas_eve, "es", "Nochebuena"},
+	{df::occasion_type::new_year, "es", "Año Nuevo"},
+	{df::occasion_type::easter, "es", "Pascua"},
+	{df::occasion_type::christmas, "fr", "Noël"},
+	{df::occasion_type::christmas_eve, "fr", "Veille de Noël"},
+	{df::occasion_type::new_year, "fr", "Nouvel An"},
+	{df::occasion_type::easter, "fr", "Pâques"},
+	{df::occasion_type::christmas, "it", "Natale"},
+	{df::occasion_type::christmas_eve, "it", "Vigilia di Natale"},
+	{df::occasion_type::new_year, "it", "Capodanno"},
+	{df::occasion_type::easter, "it", "Pasqua"},
+	{df::occasion_type::christmas, "ja", "クリスマス"},
+	{df::occasion_type::christmas_eve, "ja", "クリスマスイブ"},
+	{df::occasion_type::new_year, "ja", "お正月"},
+	{df::occasion_type::easter, "ja", "イースター"},
+	{df::occasion_type::christmas, "ko", "크리스마스"},
+	{df::occasion_type::christmas_eve, "ko", "크리스마스 이브"},
+	{df::occasion_type::new_year, "ko", "새해"},
+	{df::occasion_type::easter, "ko", "부활절"},
+	{df::occasion_type::christmas, "pl", "Boże Narodzenie"},
+	{df::occasion_type::christmas_eve, "pl", "Wigilia"},
+	{df::occasion_type::new_year, "pl", "Nowy Rok"},
+	{df::occasion_type::easter, "pl", "Wielkanoc"},
+	{df::occasion_type::christmas, "pt", "Natal"},
+	{df::occasion_type::christmas_eve, "pt", "Véspera de Natal"},
+	{df::occasion_type::new_year, "pt", "Ano Novo"},
+	{df::occasion_type::easter, "pt", "Páscoa"},
+	{df::occasion_type::christmas, "ru", "Рождество"},
+	{df::occasion_type::new_year, "ru", "Новый год"},
+	{df::occasion_type::orthodox_easter, "ru", "Пасха"},
+	{df::occasion_type::christmas, "tr", "Noel"},
+	{df::occasion_type::christmas_eve, "tr", "Noel Arifesi"},
+	{df::occasion_type::new_year, "tr", "Yılbaşı"},
+	{df::occasion_type::easter, "tr", "Paskalya"},
+	{df::occasion_type::christmas, "uk", "Різдво"},
+	{df::occasion_type::christmas_eve, "uk", "Святвечір"},
+	{df::occasion_type::new_year, "uk", "Новий рік"},
+	{df::occasion_type::orthodox_easter, "uk", "Великдень"},
+	{df::occasion_type::christmas, "zh", "圣诞节"},
+	{df::occasion_type::christmas_eve, "zh", "平安夜"},
+	{df::occasion_type::new_year, "zh", "元旦"},
+	{df::occasion_type::easter, "zh", "复活节"},
+};
+
+// A name as typed, in the form the table is compared in: NFC, trimmed.
+static std::string_view typed_occasion_name(const std::string_view typed, std::string& buffer)
+{
+	buffer = df::nfc_for_match(typed);
+	return core::trim(buffer.empty() ? typed : std::string_view(buffer));
+}
+
+// One name, case and accents aside, as search compares words.
+static bool is_occasion_named(const df::occasion_name& occasion, const std::string_view typed)
+{
+	return !typed.empty() && core::wildcard_icmp(typed, occasion.name);
+}
+
+df::occasion_type df::find_occasion(const std::string_view name)
+{
+	std::string buffer;
+	const auto typed = typed_occasion_name(name, buffer);
+	const auto found = std::ranges::find_if(occasion_names, [typed](const occasion_name& o)
+	{ return is_occasion_named(o, typed); });
+	return found != std::end(occasion_names) ? found->occasion : occasion_type::none;
+}
+
+std::string_view df::occasion_display_name(const occasion_type occasion, const std::string_view language)
+{
+	std::string_view english;
+
+	for (const auto& o : occasion_names)
+	{
+		if (o.occasion != occasion) continue;
+		if (o.language == language) return o.name;
+		if (english.empty() && o.language == "en") english = o.name;
+	}
+
+	return english;
+}
+
+std::vector<df::occasion_name> df::occasions_named_from(const std::string_view prefix, const std::string_view language)
+{
+	std::string buffer;
+	const auto typed = typed_occasion_name(prefix, buffer);
+	std::vector<occasion_name> result;
+
+	const auto add = [typed, &result](const std::string_view from)
+	{
+		for (const auto& o : occasion_names)
+		{
+			if (o.language != from || (!typed.empty() && !core::starts(o.name, typed))) continue;
+			if (std::ranges::none_of(result, [&o](const occasion_name& r) { return r.occasion == o.occasion; }))
+			{
+				result.emplace_back(o);
+			}
+		}
+	};
+
+	if (language != "en") add(language);
+	add("en");
+	return result;
+}
+
+std::string df::format_occasion_term(const std::string_view scope, const std::string_view name)
+{
+	return std::format("{}:{}", scope, term_quote(name));
+}
+
+std::optional<df::search_t> df::occasion_search_for_word(const std::string_view word, const std::string_view language)
+{
+	std::string buffer;
+	const auto typed = typed_occasion_name(word, buffer);
+
+	for (const auto& o : occasion_names)
+	{
+		if ((o.language == "en" || o.language == language) && is_occasion_named(o, typed))
+		{
+			search_t result;
+			result.occasion(o.occasion, date_parts_prop::original, core::to_lower(typed));
+			return result;
+		}
+	}
+
+	return std::nullopt;
+}
+
+std::optional<df::search_t> df::occasion_search_for_word(const std::string_view word)
+{
+	return occasion_search_for_word(word, setting.language);
+}
+
+core::day_t df::easter_sunday(const int year, const bool orthodox)
+{
+	if (orthodox)
+	{
+		// Meeus' Julian algorithm, then the days the Julian calendar has fallen behind the Gregorian: 13 from 1900 to
+		// 2099. The date it gives is in March or April, so adding them can only reach into the next month.
+		const auto a = year % 4;
+		const auto b = year % 7;
+		const auto c = year % 19;
+		const auto d = (19 * c + 15) % 30;
+		const auto e = (2 * a + 4 * b - d + 34) % 7;
+		auto month = (d + e + 114) / 31;
+		auto day = (d + e + 114) % 31 + 1 + (year / 100 - year / 400 - 2);
+		const auto month_days = month == 3 ? 31 : 30;
+
+		if (day > month_days)
+		{
+			day -= month_days;
+			month += 1;
+		}
+
+		return {year, month, day};
+	}
+
+	// The anonymous Gregorian algorithm (Meeus, Jones and Butcher).
+	const auto a = year % 19;
+	const auto b = year / 100;
+	const auto c = year % 100;
+	const auto d = b / 4;
+	const auto e = b % 4;
+	const auto f = (b + 8) / 25;
+	const auto g = (b - f + 1) / 3;
+	const auto h = (19 * a + b - d - g + 15) % 30;
+	const auto i = c / 4;
+	const auto k = c % 4;
+	const auto l = (32 + 2 * e + 2 * i - h - k) % 7;
+	const auto m = (a + 11 * h + 22 * l) / 451;
+	return {year, (h + l - 7 * m + 114) / 31, (h + l - 7 * m + 114) % 31 + 1};
+}
+
+bool df::is_occasion_day(const occasion_type occasion, const core::day_t& day)
+{
+	switch (occasion)
+	{
+	case occasion_type::christmas: return day.month == 12 && day.day >= 24 && day.day <= 26;
+	case occasion_type::christmas_eve: return day.month == 12 && day.day == 24;
+	case occasion_type::new_year: return (day.month == 12 && day.day == 31) || (day.month == 1 && day.day == 1);
+	case occasion_type::easter:
+	case occasion_type::orthodox_easter:
+	{
+		// Good Friday to Easter Monday, which never leave March, April and May, so a day's place among those months
+		// is enough to count days by.
+		const auto spring_day = [](const core::day_t& d) { return (d.month - 3) * 31 - (d.month > 4 ? 1 : 0) + d.day; };
+		if (day.month < 3 || day.month > 5) return false;
+
+		const auto sunday = easter_sunday(day.year, occasion == occasion_type::orthodox_easter);
+		const auto from_sunday = spring_day(day) - spring_day(sunday);
+		return from_sunday >= -2 && from_sunday <= 1;
+	}
+	case occasion_type::none: break;
+	}
+
+	return false;
 }
 
 namespace
@@ -1154,6 +1458,14 @@ void df::search_t::parse_part(const search_part& part)
 {
 	const auto* type = prop::from_prefix(part.scope);
 
+	// docs/design.md#navigation-and-search: a minus before a folder's path leaves the folder out, quoted or not, and
+	// whether it is there or not, since leaving out what is not there asks nothing of the file system.
+	if (part.scope.empty() && !part.modifier.positive && !part.confirmed_person && core::is_path(part.term))
+	{
+		_terms.emplace_back(search_term::in_folder(core::item_selector(part.term), part.modifier));
+		return;
+	}
+
 	if (part.confirmed_person)
 	{
 		auto& person = _terms.emplace_back(prop::person, part.term, part.modifier);
@@ -1215,6 +1527,20 @@ void df::search_t::parse_part(const search_part& part)
 		if (core::icmp(part.scope, "related") == 0 || core::icmp(part.scope, tt.query_related) == 0)
 		{
 			_related.path = file_path(part.term);
+			return;
+		}
+
+		// docs/design.md#navigation-and-search: a folder's copies - each copy set with a member in it and one in
+		// another folder, whole - by the words @duplicates takes.
+		const auto names_duplicates = core::icmp(part.scope, sv_duplicates) == 0 ||
+		                              core::icmp(part.scope, "duplicate") == 0 || core::icmp(part.scope, "dups") == 0 ||
+		                              core::icmp(part.scope, tt.query_duplicates) == 0 ||
+		                              core::icmp(part.scope, tt.query_duplicates_alt1) == 0 ||
+		                              core::icmp(part.scope, tt.query_duplicates_alt2) == 0;
+
+		if (names_duplicates && !part.term.empty())
+		{
+			_terms.emplace_back(search_term_type::duplicate, part.term, part.modifier);
 			return;
 		}
 	}
@@ -1343,6 +1669,16 @@ void df::search_t::parse_part(const search_part& part)
 	// if no property type try to guess one
 	else if (type == prop::null)
 	{
+		// Issue #178: the word is read below as though no scope had been typed, so an unknown scope is recorded
+		// for the listing to say so. With:, without: and face: are known scopes whose value was not understood.
+		if (!part.scope.empty() && !part.term.empty() && core::icmp(part.scope, "with") != 0 &&
+		    core::icmp(part.scope, tt.query_with) != 0 && core::icmp(part.scope, "without") != 0 &&
+		    core::icmp(part.scope, tt.query_without) != 0 && core::icmp(part.scope, "face") != 0 &&
+		    core::icmp(part.scope, "@face") != 0)
+		{
+			_unknown_scopes.push_back({part.scope, part.term});
+		}
+
 		if (_snscanf_s(std::bit_cast<const char*>(part.term.data()), part.term.size(), "%d:%d", &n1, &n2) == 2)
 		{
 			result = search_term(prop::duration, core::round(n1 * 60.0 + n2), part.modifier);
@@ -1417,7 +1753,17 @@ void df::search_t::parse_part(const search_part& part)
 		if (type == prop::created_utc) target = date_parts_prop::created;
 		if (type == prop::created_exif) target = date_parts_prop::original;
 
-		if (is_num)
+		// docs/design.md#navigation-and-search: an occasion's name is a date term for its days in every year, kept as
+		// typed so it is written back in the same words.
+		if (const auto occasion = find_occasion(part.term); occasion != occasion_type::none)
+		{
+			date_parts dd;
+			dd.occasion = occasion;
+			dd.target = target;
+			result = search_term(search_term_type::date, dd, part.modifier);
+			result.text = part.term;
+		}
+		else if (is_num)
 		{
 			if (is_num && n >= 1800 && n <= 2100)
 			{
@@ -2007,6 +2353,59 @@ static compare_result compare_term(const df::search_term& term, const core::xy16
 	return {true, res};
 }
 
+// Whether a wildcard pattern matches the start of `text` - `*` standing for any run of characters, and whatever follows
+// the pattern's end in the text taken in - or, `anywhere`, matches from any point of it. Characters compare as
+// core::wildcard_icmp compares them. A word is found inside a value, so a wildcard is too: `bea*` finds what `beach`
+// finds, in Long Beach as in beach.jpg.
+static bool wildcard_finds(const std::string_view text_in, const std::string_view pattern_in, const bool anywhere)
+{
+	auto text = text_in.begin();
+	auto pattern = pattern_in.begin();
+	const auto text_end = text_in.end();
+	const auto pattern_end = pattern_in.end();
+
+	// Where to try again from when a '*' - or, anywhere, the start - has to take in one more character.
+	auto star_pattern = pattern;
+	auto star_text = text;
+	auto seen_star = anywhere;
+
+	while (pattern < pattern_end)
+	{
+		auto next_pattern = pattern;
+		const auto p = core::normalize_for_compare(core::pop_utf8_char(next_pattern, pattern_end));
+
+		if (p == '*')
+		{
+			pattern = next_pattern;
+			star_pattern = next_pattern;
+			star_text = text;
+			seen_star = true;
+			continue;
+		}
+
+		if (text < text_end)
+		{
+			auto next_text = text;
+			const auto t = core::normalize_for_compare(core::pop_utf8_char(next_text, text_end));
+
+			if (t == p)
+			{
+				text = next_text;
+				pattern = next_pattern;
+				continue;
+			}
+		}
+
+		if (!seen_star || star_text >= text_end) return false;
+
+		pattern = star_pattern;
+		core::pop_utf8_char(star_text, text_end);
+		text = star_text;
+	}
+
+	return true;
+}
+
 inline bool contains_term(const std::string_view text, const df::search_term& term)
 {
 	std::string tb;
@@ -2015,7 +2414,7 @@ inline bool contains_term(const std::string_view text, const df::search_term& te
 
 	if (term._is_wildcard)
 	{
-		return core::wildcard_icmp(t, q);
+		return wildcard_finds(t, q, true);
 	}
 
 	return core::contains(t, q);
@@ -2055,14 +2454,27 @@ size_t df::find_name_word(const std::string_view name, const std::string_view qu
 	return std::string_view::npos;
 }
 
-// docs/faces.md#8-searching: whether a term finds a person by this name. A wildcard is matched against the whole name;
-// otherwise the name is found by the start of any of its words, or only whole.
+// docs/faces.md#8-searching: whether a term finds a person by this name. A person: wildcard is matched against the
+// whole name; free text's, from the start of any of its words, as free text finds a name without one. Otherwise the
+// name is found by the start of any of its words, or only whole.
 static bool names_person(const df::search_term& term, const std::string_view name, const bool by_word_start)
 {
 	std::string nb;
 	const auto q = nfc_query(term);
 	const auto n = nfc_view(core::trim(name), nb);
-	if (term._is_wildcard) return core::wildcard_icmp(n, q);
+
+	if (term._is_wildcard)
+	{
+		if (term.type != df::search_term_type::text) return core::wildcard_icmp(n, q);
+
+		for (size_t i = 0; i < n.size(); ++i)
+		{
+			if ((i == 0 || is_name_word_gap(n[i - 1])) && wildcard_finds(n.substr(i), q, false)) return true;
+		}
+
+		return false;
+	}
+
 	return by_word_start ? df::find_name_word(n, q) != std::string_view::npos : core::icmp(q, n) == 0;
 }
 
@@ -2271,7 +2683,9 @@ std::vector<faces::time_span> df::face_spans_found(const search_t& search, const
 
 		if (term.type == search_term_type::face_found)
 		{
-			found.assign(run.count, true);
+			// docs/faces.md#62-marks: every face but those the user says are not faces.
+			for (uint32_t i = 0; i < run.count; ++i)
+				if (!o->is_not_a_face(run.first + i)) found[i] = true;
 		}
 		else if (term.type == search_term_type::face)
 		{
@@ -2590,6 +3004,14 @@ static bool is_date_match(const df::date_parts& term, const core::date_t d, cons
 	}
 
 	const auto parts = d.date();
+
+	if (term.occasion != df::occasion_type::none)
+	{
+		// An occasion has days but no order, so only a term asking for equality - alone or with `=` - finds them.
+		if ((modifiers.greater_than || modifiers.less_than) && !modifiers.equals) return false;
+		return (term.year == 0 || term.year == parts.year) && df::is_occasion_day(term.occasion, parts);
+	}
+
 	int term_total = 0;
 	int date_total = 0;
 
@@ -2820,21 +3242,27 @@ static bool matches_qualified_name(const std::string_view query, const core::cac
 	}
 }
 
-bool df::match_volume_label(const std::string_view folder_name, const hash_map<char, core::cached>& drive_labels,
-                            const search_term& term)
+df::drive_labels_t df::labelled_drives(const platform::drives& drives)
 {
-	if (folder_name.size() >= 2 && folder_name[1] == ':')
-	{
-		const auto drive_letter = static_cast<char>(core::to_upper(static_cast<unsigned char>(folder_name[0])));
-		const auto found = drive_labels.find(drive_letter);
+	drive_labels_t result;
 
-		if (found != drive_labels.end())
-		{
-			return same_term(found->second.sv(), term);
-		}
+	for (const auto& d : drives)
+	{
+		if (!d.name.empty() && !core::is_empty(d.vol_name)) result.emplace_back(d.name, core::cache(d.vol_name));
 	}
 
-	return false;
+	std::ranges::stable_sort(result, [](const auto& left, const auto& right)
+	{ return left.first.size() > right.first.size(); });
+	return result;
+}
+
+bool df::match_volume_label(const std::string_view folder_name, const drive_labels_t& drive_labels,
+                            const search_term& term)
+{
+	const auto drive = std::ranges::find_if(drive_labels, [folder_name](const auto& labelled)
+	{ return core::folder_contains(labelled.first, folder_name); });
+
+	return drive != drive_labels.end() && same_term(drive->second.sv(), term);
 }
 
 df::search_result df::search_matcher::match_term(const core::cached folder_name, const index_file_item& file,
@@ -2917,6 +3345,35 @@ bool df::search_matcher::text_term_matches_folder(const search_term& term, const
 	return can_match_folder && core::contains(term.text, "**") && core::wildcard_icmp(folder_name.sv(), term.text);
 }
 
+bool df::folder_term_holds(const search_term& term, const core::cached folder_name, const core::cached name)
+{
+	const auto& folder = term.folder_val;
+	const auto root = folder.folder().text();
+	const auto in_folder = folder.is_recursive() ? core::folder_contains(root.sv(), folder_name.sv())
+	                                             : core::compare_path_text(root, folder_name) == 0;
+
+	return in_folder && (!folder.has_wildcard() || core::wildcard_icmp(name.sv(), folder.wildcard()));
+}
+
+bool df::search_matcher::leaves_out_tree(const core::cached folder_name) const
+{
+	const auto& terms = _search.terms();
+
+	// Under an OR, or inside a group, another term can still find what the folder holds.
+	const auto all_must_hold = std::ranges::none_of(terms, [](const search_term& t)
+	{
+		return t.modifiers.logical_op == search_term_modifier_bool::m_or || t.modifiers.begin_group != 0 ||
+		       t.modifiers.end_group != 0;
+	});
+
+	return all_must_hold && std::ranges::any_of(terms, [folder_name](const search_term& t)
+	{
+		const auto& folder = t.folder_val;
+		return t.type == search_term_type::folder && !t.modifiers.positive && folder.is_recursive() &&
+		       !folder.has_wildcard() && core::folder_contains(folder.folder().text().sv(), folder_name.sv());
+	});
+}
+
 df::search_result df::search_matcher::match_term(const core::cached folder_name, const index_file_item& file,
                                                  const prop::item_metadata* const md, const search_term& term) const
 {
@@ -2950,6 +3407,13 @@ df::search_result df::search_matcher::match_term(const core::cached folder_name,
 		if (match_vol == term.modifiers.positive)
 		{
 			result.type = search_result_type::match_volume;
+		}
+	}
+	else if (term.type == search_term_type::folder)
+	{
+		if (folder_term_holds(term, folder_name, file.name) == term.modifiers.positive)
+		{
+			result.type = search_result_type::match_folder;
 		}
 	}
 	else if (term.type == search_term_type::area)
@@ -3043,7 +3507,16 @@ df::search_result df::search_matcher::match_term(const core::cached folder_name,
 	}
 	else if (term.type == search_term_type::duplicate)
 	{
-		const bool has_dups = file.duplicates.load().count > 1;
+		const auto duplicates = file.duplicates.load();
+		auto has_dups = duplicates.count > 1;
+
+		// A folder's copies: the sets the index found it shares with another folder.
+		if (!term.text.empty())
+		{
+			const auto found = _copy_groups.find(term.text);
+			has_dups = has_dups && found != _copy_groups.end() && found->second.contains(duplicates.group);
+		}
+
 		if (has_dups == term.modifiers.positive)
 		{
 			result.type = search_result_type::similar;
@@ -3256,6 +3729,61 @@ static bool same_title(const std::string_view a, const std::string_view b)
 	}
 }
 
+struct df::search_matcher::on_this_day_relation
+{
+	search_t search;
+	std::unique_ptr<search_matcher> matcher;
+	int month = 0;
+	int day = 0;
+	int year = 0;
+	int64_t seconds_into_day = 0;
+};
+
+static int64_t seconds_into_day(const core::date_t d)
+{
+	return static_cast<int64_t>(d.to_int64() % core::date_t::intervals_per_day / core::date_t::intervals_per_second);
+}
+
+// Capture time, as the time axis compares, and never a file's own stamp: a collection copied in one pass would
+// otherwise share its day with every year it was copied in.
+void df::search_matcher::relate_on_this_day()
+{
+	const auto taken = _search.related().metadata_created;
+	if (!taken.is_valid()) return;
+
+	const auto day = taken.date();
+	auto relation = std::make_shared<on_this_day_relation>();
+	relation->search = on_this_day_search(day.month, day.day, *current_on_this_day_exclusions());
+	relation->matcher = std::make_unique<search_matcher>(relation->search, _now_days, _locations, _face_roster);
+	relation->month = day.month;
+	relation->day = day.day;
+	relation->year = day.year;
+	relation->seconds_into_day = seconds_into_day(taken);
+	_on_this_day = std::move(relation);
+}
+
+std::optional<df::related_match> df::search_matcher::on_this_day_match(const file_path path,
+                                                                       const index_file_item& file,
+                                                                       const prop::item_metadata* const md) const
+{
+	if (!_on_this_day || !md) return {};
+
+	const auto taken = md->created();
+	if (!taken.is_valid()) return {};
+
+	// Another year's day: the item's own day is the same time's. The day itself, and what Options leaves out, are
+	// the search's to say, as they are when the panel's link opens it.
+	const auto& relation = *_on_this_day;
+	const auto day = taken.date();
+	if (day.month != relation.month || day.day != relation.day || day.year == relation.year) return {};
+	if (!relation.matcher->match_item(path, file).is_match()) return {};
+
+	// The nearer years first, and in a year the nearer time of day, so a full group keeps the years closest to it.
+	const auto years_apart = int64_t{std::abs(day.year - relation.year)};
+	const auto time_apart = std::abs(seconds_into_day(taken) - relation.seconds_into_day);
+	return related_match{related_axis::on_this_day, years_apart * 24 * 60 * 60 + time_apart};
+}
+
 // The axes are tried in priority order, so an item that qualifies several ways is reported once
 // under its strongest relation and appears in exactly one group.
 std::optional<df::related_match> df::search_matcher::evaluate_related(const file_path path,
@@ -3326,6 +3854,11 @@ std::optional<df::related_match> df::search_matcher::evaluate_related(const file
 		{
 			return related_match{related_axis::time, delta};
 		}
+	}
+
+	if (const auto on_this_day = on_this_day_match(path, file, md.get()))
+	{
+		return on_this_day;
 	}
 
 	if (related.gps.is_valid() && md->coordinate.is_valid())

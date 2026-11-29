@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -330,9 +330,8 @@ core::const_surface_ptr apply_image_edits(const core::const_surface_ptr& source,
 
 			const auto view = [](const core::surface& s)
 			{
-				return libfiles::image_view{s.pixels(), s.stride(), s.width(), s.height(),
-				                            core::has_alpha(s.format()) ? libfiles::pixel_format::rgba16
-				                                                        : libfiles::pixel_format::rgbx16};
+				return libfiles_view(s, core::has_alpha(s.format()) ? libfiles::pixel_format::rgba16
+				                                                    : libfiles::pixel_format::rgbx16);
 			};
 
 			if (!libfiles::carry_sdr_edit(view(*surface_result), *hdr, view(*before), view(*after),

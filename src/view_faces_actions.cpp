@@ -5,9 +5,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: People review commands, the popup that names faces, undoable face placements, saving names to files, CSV,
-// and scan controls.
-// Owned by docs/faces.md#9-the-faces-view.
+// Purpose: People review commands, the popup that names faces, undoable face placements, deleting the pictures
+// faces are in, saving names to files, CSV, scan controls, and opening Faces on a folder's faces with the folder's
+// name it can offer. Owned by docs/faces.md#9-the-faces-view.
 
 #include "pch.h"
 #include "view_faces.h"
@@ -154,11 +154,12 @@ namespace
 			return;
 		}
 
-		state.queue_async(async_queue::thumbnail_decode, [&state, spots = std::move(spots), edge,
-		                                                  tiles = std::move(tiles), done = std::move(done)]() mutable
+		state.queue_async(async_queue::thumbnail_decode,
+		                  [&state, spots = std::move(spots), edge, tiles = std::move(tiles), done = std::move(done),
+		                   function = __FUNCTION__]() mutable
 		{
 			files ff;
-			for (size_t i = 0; i < spots.size() && !platform::is_closing; ++i)
+			for (size_t i = 0; i < spots.size() && !platform::is_closing(); ++i)
 			{
 				const auto& s = spots[i];
 				if (tiles[i] || s.area.Width <= 0.0) continue;
@@ -177,7 +178,7 @@ namespace
 				}
 				catch (const std::exception& e)
 				{
-					core::log(__FUNCTION__, e.what());
+					core::log(function, e.what());
 				}
 			}
 
@@ -197,12 +198,13 @@ namespace
 	}
 
 	// docs/faces.md#95-naming-a-face: whom faces are, picked as Copy to folder picks a folder. Empty, it lists the people
-	// the faces most likely are, then the names given this session, then the people in the most pictures; typed, the
-	// names that match in that order, and a new person where nobody is called what was typed. A double-click answers.
+	// the faces most likely are, then the name a folder offers them, then the names given this session, then the people
+	// in the most pictures; typed, the names that match in that order, and a new person where nobody is called what was
+	// typed. A double-click answers.
 	class person_picker final : public ui::complete_strategy_t, public std::enable_shared_from_this<person_picker>
 	{
 		view_state& _state;
-		ui::frame_ptr _dialog;
+		ui::dialog_frame_ptr _dialog;
 		std::weak_ptr<ui::search_control> _search;
 		std::vector<std::string> _likely;
 		std::vector<std::string> _recent;
@@ -211,6 +213,9 @@ namespace
 		person_vocabulary _people;
 		std::function<bool(std::string_view)> _known;
 		faces::overview_ptr _overview;
+		// docs/faces.md#96-a-folders-faces: the folder's name, offered after the likely people and never chosen at the
+		// start; empty for none.
+		std::string _offer;
 		ui::auto_complete_match_ptr _selected;
 		uint64_t _generation = 0;
 
@@ -219,7 +224,8 @@ namespace
 			return std::ranges::any_of(_leave_out, [name](const std::string& n) { return core::icmp(n, name) == 0; });
 		}
 
-		// Where a name comes in the list: the people the faces most likely are, then the names given this session.
+		// Where a name comes in the list: the people the faces most likely are, then the name a folder offers, then the
+		// names given this session.
 		size_t rank(const std::string_view name) const
 		{
 			const auto in = [name](const std::vector<std::string>& names)
@@ -229,8 +235,9 @@ namespace
 				}) - names.begin());
 			};
 			if (const auto at = in(_likely); at < _likely.size()) return at;
-			if (const auto at = in(_recent); at < _recent.size()) return _likely.size() + at;
-			return _likely.size() + _recent.size();
+			if (!_offer.empty() && core::icmp(_offer, name) == 0) return _likely.size();
+			if (const auto at = in(_recent); at < _recent.size()) return _likely.size() + 1 + at;
+			return _likely.size() + 1 + _recent.size();
 		}
 
 		void load_portraits(const ui::auto_complete_results& rows)
@@ -264,13 +271,13 @@ namespace
 		}
 
 	public:
-		person_picker(view_state& state, ui::frame_ptr dialog, std::vector<std::string> likely,
+		person_picker(view_state& state, ui::dialog_frame_ptr dialog, std::vector<std::string> likely,
 		              std::vector<std::string> recent, std::vector<std::string> leave_out, const bool preselect,
 		              person_vocabulary people, std::function<bool(std::string_view)> known,
-		              faces::overview_ptr overview) :
+		              faces::overview_ptr overview, std::string offer = {}) :
 			_state(state), _dialog(std::move(dialog)), _likely(std::move(likely)), _recent(std::move(recent)),
 			_leave_out(std::move(leave_out)), _preselect(preselect), _people(std::move(people)),
-			_known(std::move(known)), _overview(std::move(overview))
+			_known(std::move(known)), _overview(std::move(overview)), _offer(std::move(offer))
 		{
 			resize_to_show_results = false;
 			max_predictions = 9u;
@@ -307,6 +314,23 @@ namespace
 				row->person_name = w.text;
 				if (w.occurrences > 0) row->count = static_cast<uint64_t>(w.occurrences);
 				rows.push_back(std::move(row));
+			}
+
+			// docs/faces.md#96-a-folders-faces: before anything is typed, the name a folder offers follows the people the
+			// faces most likely are - whoever is called so, or else a new person.
+			if (typed.empty() && !_offer.empty() && !left_out(_offer) &&
+			    std::ranges::none_of(rows, [this](const ui::auto_complete_match_ptr& r)
+			{ return core::icmp(r->edit_text(), _offer) == 0; }))
+			{
+				const auto known = _known && _known(_offer);
+				auto row = std::make_shared<text_match>(*this, _offer, std::string{}, ui::match_highlights{},
+				                                        known ? 1 : 0, known ? icon_index::person : icon_index::add);
+				if (known) row->person_name = _offer;
+				else row->label = str_format(tt.faces_new_person_fmt, _offer);
+				const auto after = std::ranges::count_if(rows, [this](const ui::auto_complete_match_ptr& r)
+				{ return rank(r->edit_text()) < _likely.size(); });
+				rows.insert(rows.begin() + after, std::move(row));
+				if (rows.size() > max_predictions) rows.pop_back();
 			}
 
 			// A name nobody is called yet, which naming the faces makes a person of: last, so a name being typed
@@ -353,8 +377,9 @@ namespace
 		ui::auto_complete_match_ptr selected() const override { return _selected; }
 	};
 
-	// What naming faces asks: the title, what it says beneath it and the faces it shows, the people offered first,
-	// whom never to offer, whether the most likely starts chosen, and whether to offer going on to the next picture.
+	// What naming faces asks: the title, what it says beneath it and the faces it shows, the people offered first, the
+	// name a folder offers, whom never to offer, whether the most likely starts chosen, and whether to offer going on to
+	// the next picture.
 	struct face_naming
 	{
 		std::string title;
@@ -362,6 +387,7 @@ namespace
 		std::vector<face_spot> faces;
 		size_t count = 0;
 		std::vector<std::string> likely;
+		std::string offer;
 		std::vector<std::string> leave_out;
 		bool preselect = true;
 		bool offer_next = false;
@@ -376,6 +402,7 @@ namespace
 	std::vector<std::string> names_of(const std::vector<faces::likely_person>& likely)
 	{
 		std::vector<std::string> names;
+		names.reserve(likely.size());
 		for (const auto& p : likely) names.push_back(p.name);
 		return names;
 	}
@@ -398,7 +425,7 @@ namespace
 			return words;
 		},
 		                                                    [&faces](const std::string_view name)
-		{ return !name.empty() && faces.book().people()->named(name) != nullptr; }, faces.current_overview());
+		{ return !name.empty() && faces.book().people()->named(name) != nullptr; }, faces.current_overview(), n.offer);
 		const auto search = std::make_shared<ui::search_control>(frame, text, picker);
 		picker->bind(search);
 
@@ -610,7 +637,11 @@ faces_view::moved_face faces_view::placement_of(const uint32_t face) const
 		where.kind = member.kind;
 		where.score = member.score;
 	}
-	else if (std::ranges::binary_search(o.hidden, face)) where.row_key = "hidden";
+	else if (std::ranges::binary_search(o.hidden, face))
+	{
+		where.row_key = "hidden";
+		where.not_a_face = o.is_not_a_face(face);
+	}
 	return where;
 }
 
@@ -627,7 +658,8 @@ void faces_view::apply_placement(const std::vector<int>& cells, const faces::fac
 	{
 		if (i < 0 || i >= static_cast<int>(_cells.size())) continue;
 		const auto& c = _cells[i];
-		if (!c.shown.face || (action == action_t::hide && c.hidden) || (action == action_t::unhide && !c.hidden))
+		if (!c.shown.face || (action == action_t::hide && c.hidden) || (action == action_t::unhide && !c.hidden) ||
+		    (action == action_t::not_a_face && c.not_a_face))
 			continue;
 		if (before.emplace(*c.shown.face, placement_of(*c.shown.face)).second) batch.faces.push_back(ref_of(c.shown));
 	}
@@ -636,12 +668,15 @@ void faces_view::apply_placement(const std::vector<int>& cells, const faces::fac
 	if (!edit) return;
 	_before_placement = std::move(before);
 	const auto assigned = action == action_t::assign ? edit->people.front() : 0;
-	const auto key = assigned ? std::format("p:{}", assigned) : action == action_t::hide ? "hidden" : "unknown";
+	// docs/faces.md#62-marks: what is not a face is hidden too, and listed apart there.
+	const auto hides = action == action_t::hide || action == action_t::not_a_face;
+	const auto key = assigned ? std::format("p:{}", assigned) : hides ? "hidden" : "unknown";
 	for (const auto& [face, was] : _before_placement)
 	{
 		moved_face now;
 		now.generation = edit->generation;
 		now.row_key = key;
+		now.not_a_face = action == action_t::not_a_face;
 		if (assigned)
 		{
 			now.kind = faces::member_kind::confirmed;
@@ -661,9 +696,9 @@ void faces_view::apply_placement(const std::vector<int>& cells, const faces::fac
 		}
 		_moved[face] = std::move(now);
 	}
-	const auto destination = assigned                   ? edit->after->person(assigned)->name
-	                         : action == action_t::hide ? std::string(tt.faces_hidden_section)
-	                                                    : std::string(tt.unknown);
+	const auto destination = assigned ? edit->after->person(assigned)->name
+	                         : hides  ? std::string(tt.faces_hidden_section)
+	                                  : std::string(tt.unknown);
 	const auto n = count_faces(batch.faces.size());
 	const auto affected = batch.faces.size() == 1 ? batch.faces.front().path.name().sv() : std::string_view(n);
 	if (action == action_t::assign || action == action_t::reject)
@@ -674,8 +709,9 @@ void faces_view::apply_placement(const std::vector<int>& cells, const faces::fac
 		                           affected);
 	else
 		_undo_detail = std::format("{}: {}",
-		                           action == action_t::hide ? tt.command_face_hide.sv()
-		                                                    : tt.command_face_show_again.sv(),
+		                           action == action_t::hide         ? tt.command_face_hide.sv()
+		                           : action == action_t::not_a_face ? tt.command_face_not_a_face.sv()
+		                                                            : tt.command_face_show_again.sv(),
 		                           affected);
 	if (action == action_t::unhide)
 	{
@@ -686,7 +722,13 @@ void faces_view::apply_placement(const std::vector<int>& cells, const faces::fac
 	else
 	{
 		_destination = {destination, key, assigned, edit->generation};
-		_last_placement = str_format(tt.faces_last_placement_fmt, n, destination);
+		// What is marked not a face is counted as none.
+		_last_placement = str_format(tt.faces_last_placement_fmt,
+		                             action == action_t::not_a_face
+		                                 ? format_plural_text(tt.faces_not_faces_fmt,
+		                                                      static_cast<int64_t>(batch.faces.size()))
+		                                 : n,
+		                             destination);
 		if (action == faces::face_action::reject)
 			_last_placement += " " + str_format(tt.faces_not_person_fmt, batch.name);
 	}
@@ -887,14 +929,35 @@ picture_face_target only_face_on_picture(view_state& state, const core::file_pat
 	return {shown.front().face, {}};
 }
 
-std::shared_ptr<ui::complete_strategy_t> make_person_picker_for_test(view_state& state, ui::frame_ptr dialog,
+std::shared_ptr<ui::complete_strategy_t> make_person_picker_for_test(view_state& state, ui::dialog_frame_ptr dialog,
                                                                      std::vector<std::string> likely,
                                                                      std::vector<std::string> recent,
                                                                      std::vector<std::string> leave_out,
-                                                                     const bool preselect, person_vocabulary people)
+                                                                     const bool preselect, person_vocabulary people,
+                                                                     std::string offer)
 {
 	return std::make_shared<person_picker>(state, std::move(dialog), std::move(likely), std::move(recent),
-	                                       std::move(leave_out), preselect, std::move(people), nullptr, nullptr);
+	                                       std::move(leave_out), preselect, std::move(people), nullptr, nullptr,
+	                                       std::move(offer));
+}
+
+void review_faces_in(view_state& state, const core::folder_path folder)
+{
+	state._pending_faces_folder = folder;
+	state.invoke(commands::faces);
+	state._pending_faces_folder.reset();
+}
+
+ui::command_ptr make_review_faces_command(view_state& state, const core::folder_path folder)
+{
+	auto c = std::make_shared<ui::command>();
+	c->icon = icon_index::album_artist;
+	c->text = tt.command_review_faces.sv();
+	c->invoke = [&state, folder]
+	{
+		review_faces_in(state, folder);
+	};
+	return c;
 }
 
 bool review_picture_face(view_state& state, const uint32_t face, const bool confirm)
@@ -931,6 +994,11 @@ std::string_view faces_view::remove_text() const
 	return _remove_label.empty() ? tt.faces_reject.sv() : std::string_view(_remove_label);
 }
 
+std::string_view faces_view::delete_text() const
+{
+	return _delete_label.empty() ? tt.command_delete.sv() : std::string_view(_delete_label);
+}
+
 bool faces_view::can_rename() const
 {
 	const auto rows = selected_rows();
@@ -947,6 +1015,19 @@ bool faces_view::can_show_again() const
 {
 	return faces_targeted() && book_editable() &&
 	       std::ranges::any_of(selected_cells(), [this](int c) { return _cells[c].shown.face && _cells[c].hidden; });
+}
+
+bool faces_view::can_mark_not_a_face() const
+{
+	return faces_targeted() && book_editable() && std::ranges::any_of(selected_cells(), [this](int c) {
+		return _cells[c].shown.face && !_cells[c].not_a_face;
+	});
+}
+
+bool faces_view::can_delete_pictures() const
+{
+	return faces_targeted() &&
+	       std::ranges::any_of(selected_cells(), [this](int c) { return !_cells[c].shown.path.is_empty(); });
 }
 
 bool faces_view::can_name_faces() const
@@ -1056,18 +1137,18 @@ bool faces_view::offer_combine(const std::string_view from, const std::string_vi
 	                              str_format(tt.faces_combine_fmt, source, target), tt.button_ok))
 		return true;
 	_combining = true;
-	_state.queue_async(async_queue::work,
-	                   [weak = weak_from_this(), &book, &async = _state._async, generation, source, target]
+	_state.queue_async(async_queue::work, [weak = weak_from_this(), &book, &async = _state._async, generation, source,
+	                                       target, function = __FUNCTION__]
 	{
 		auto edit = book.combine(source, target, generation);
-		async.queue_ui([weak, source, target, edit = std::move(edit)]() mutable
+		async.queue_ui([weak, source, target, edit = std::move(edit), function]() mutable
 		{
 			const auto self = weak.lock();
 			if (!self) return;
 			self->_combining = false;
 			if (!edit)
 			{
-				core::log(__FUNCTION__, "Combine cancelled: person identities changed");
+				core::log(function, "Combine cancelled: person identities changed");
 				if (self->_active && self->_host)
 					make_dlg(self->_host->owner())
 						->show_message(icon_index::person, tt.faces_combine_title, tt.faces_combine_changed);
@@ -1128,19 +1209,19 @@ void faces_view::rename_to(const int i, const std::string_view name)
 			set_margin(
 				std::make_shared<ui::title_control2>(frame, icon_index::rename, tt.command_face_rename_person, text)),
 			std::make_shared<divider_element>(),
-			std::make_shared<ui::button_row>(std::vector<ui::control_ptr>{ui::make_button(tt.face_rename_files,
+			std::make_shared<ui::button_row>(std::vector<ui::control_ptr>{ui::push_button(tt.face_rename_files,
 		                                                                                  [frame, &choice]
 		{
 			choice = in_files::yes;
 			frame->close(false);
-		}, true),
-		                                                                  ui::make_button(tt.face_rename_book_only,
+		}, ui::button_role::primary),
+		                                                                  ui::push_button(tt.face_rename_book_only,
 		                                                                                  [frame, &choice]
 		{
 			choice = in_files::no;
 			frame->close(false);
 		}),
-		                                                                  ui::make_button(tt.button_cancel, [frame]
+		                                                                  ui::push_button(tt.button_cancel, [frame]
 		{ frame->close(true); })},
 		                                     ui::button_row_fit::wrap),
 		};
@@ -1208,16 +1289,35 @@ void faces_view::name_cells(const std::vector<int>& cells, const bool one_face)
 	n.faces = std::move(spots);
 	n.count = faces.size();
 	n.likely = o ? names_of(faces::likely_people(*o, faces, shown_as)) : std::vector<std::string>{};
+	n.offer = folder_name_offered(cells);
 	n.leave_out = std::move(shown_as);
 	n.preselect = !renaming;
 	if (const auto answer = ask_face_name(_state, _host->owner(), n); answer && hold.book_unchanged("Name faces"))
 		move_cells_to_name(cells, answer->name);
 }
 
+std::string faces_view::folder_name_offered(const std::vector<int>& cells) const
+{
+	if (_scope.is_empty() || !scope_ready() || !showing_unknown() || _model->named_by_folder.empty()) return {};
+	auto any = false;
+	for (const auto c : cells)
+	{
+		if (c < 0 || c >= static_cast<int>(_cells.size()) || !_cells[c].shown.face) continue;
+		if (!std::ranges::binary_search(_model->named_by_folder, *_cells[c].shown.face)) return {};
+		any = true;
+	}
+	return any ? std::string(_scope.folder.name().sv()) : std::string{};
+}
+
 void faces_view::hide(const bool hidden)
 {
 	if (!faces_targeted()) return;
 	apply_placement(selected_cells(), hidden ? faces::face_action::hide : faces::face_action::unhide);
+}
+
+void faces_view::mark_not_a_face()
+{
+	if (can_mark_not_a_face()) apply_placement(selected_cells(), faces::face_action::not_a_face);
 }
 
 void faces_view::confirm()
@@ -1239,6 +1339,7 @@ std::string_view faces_view::heading_action_text(const heading_action action) co
 	{
 	case heading_action::name: return tt.faces_name_all.sv();
 	case heading_action::hide: return tt.faces_hide_all.sv();
+	case heading_action::not_faces: return tt.faces_all_not_faces.sv();
 	case heading_action::confirm_all: break;
 	}
 	return tt.faces_confirm_all.sv();
@@ -1250,6 +1351,7 @@ icon_index faces_view::heading_action_icon(const heading_action action)
 	{
 	case heading_action::name: return icon_index::person;
 	case heading_action::hide: return icon_index::cancel;
+	case heading_action::not_faces: return icon_index::block;
 	case heading_action::confirm_all: break;
 	}
 	return icon_index::check;
@@ -1288,9 +1390,10 @@ void faces_view::press_heading_button(const int heading, const heading_action ac
 	}
 
 	// The faces under the heading are selected, as a click on it selects them, so naming them asks as F2 does and
-	// hiding them leaves the receipt H leaves, with its Undo.
+	// hiding them, or marking them not faces, leaves the receipt H or N leaves, with its Undo.
 	select_cells(cells_under(heading));
 	if (action == heading_action::name) name_faces();
+	else if (action == heading_action::not_faces) mark_not_a_face();
 	else hide(true);
 }
 
@@ -1322,6 +1425,32 @@ void faces_view::open_in_folder()
 {
 	if (const auto* const selected = single_selected_face(); selected && !selected->path.is_empty())
 		open_picture_in_folder(selected->path);
+}
+
+void faces_view::delete_pictures()
+{
+	if (!can_delete_pictures()) return;
+
+	std::vector<core::file_path> paths;
+	core::hash_set<core::file_path, core::ihash, core::ieq> seen;
+	for (const auto c : selected_cells())
+		if (const auto& path = _cells[c].shown.path; !path.is_empty() && seen.insert(path).second)
+			paths.push_back(path);
+
+	// The items Items lists, where it lists them, so they leave its listing as they go.
+	core::hash_map<core::file_path, df::item_element_ptr, core::ihash, core::ieq> listed;
+	for (const auto& i : _state.search_items().items())
+		if (!i->is_folder() && seen.contains(i->path())) listed.emplace(i->path(), i);
+
+	df::item_set items;
+	items.reserve(paths.size());
+	for (const auto& path : paths)
+	{
+		const auto found = listed.find(path);
+		items.add(found != listed.end() ? found->second
+		                                : std::make_shared<df::item_element>(path, _state.item_index.find_item(path)));
+	}
+	_state._events.delete_items(items);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1379,7 +1508,7 @@ face_name_plan plan_name_writes(const index_state& index, const faces::face_book
 			for (size_t k = 0; k < regions.size(); ++k)
 				if (matched[k] == static_cast<int>(m)) current = regions[k].name;
 
-			if (mark.hidden) continue;
+			if (mark.is_hidden()) continue;
 			std::optional<std::string> wanted;
 			if (const auto* person = roster->person(mark.person)) wanted = person->name;
 			else if (const auto* named = roster->named(current);
@@ -1600,7 +1729,7 @@ void export_face_book(view_state& state, const core::file_path path, std::functi
 					continue;
 				}
 				auto& evidence = signatures[key];
-				if (!evidence.person && !evidence.hidden && !std::ranges::binary_search(evidence.rejected, id))
+				if (!evidence.person && !evidence.is_hidden() && !std::ranges::binary_search(evidence.rejected, id))
 					evidence.person = id;
 			}
 		}
@@ -1693,11 +1822,12 @@ void faces_view::update_status()
 	else if (progress.eligible > 0 && progress.left() > 0)
 	{
 		text = str_format(tt.face_search_progress_fmt, progress.done, count_read(faces, progress.eligible),
-		                  count_faces(progress.faces), about_how_long(progress.left(), 0, progress.rate));
+		                  count_faces(faces.faces_found()), about_how_long(progress.left(), 0, progress.rate));
 	}
 	else if (progress.eligible > 0)
 	{
-		text = str_format(tt.face_search_done_fmt, count_read(faces, progress.eligible), count_faces(progress.faces));
+		text = str_format(tt.face_search_done_fmt, count_read(faces, progress.eligible),
+		                  count_faces(faces.faces_found()));
 	}
 	else
 	{
@@ -1724,7 +1854,7 @@ void faces_view::update_status()
 	if (const auto check = _videos_check.lock()) check->checked(faces.reads_videos());
 	else _scan_videos = faces.reads_videos();
 	if (_progress_text) _progress_text->text(text);
-	if (_pause_button) _pause_button->window_text(faces.is_paused() ? tt.face_search_resume : tt.face_search_pause);
+	if (_pause_button) _pause_button->text(faces.is_paused() ? tt.face_search_resume : tt.face_search_pause);
 	if (_book_text)
 	{
 		switch (faces.book_state())
@@ -1835,8 +1965,9 @@ namespace
 			controls.emplace_back(std::make_shared<divider_element>());
 		}
 		controls.emplace_back(std::make_shared<ui::button_row>(
-			std::vector<ui::control_ptr>{ui::make_button(action, [frame] { frame->close(false); }),
-		                                 ui::make_button(tt.button_cancel, [frame] { frame->close(true); }, true)}));
+			std::vector<ui::control_ptr>{ui::push_button(action, [frame] { frame->close(false); }),
+		                                 ui::push_button(tt.button_cancel, [frame] { frame->close(true); },
+		                                                 ui::button_role::primary)}));
 		return dlg->show_modal(controls) == ui::close_result::ok;
 	}
 }
@@ -1884,6 +2015,7 @@ void faces_view::update_selection()
 {
 	_confirm_label.clear();
 	_remove_label.clear();
+	_delete_label.clear();
 	_selection_detail = tt.faces_review_hint;
 	if (faces_targeted())
 	{
@@ -1893,6 +2025,19 @@ void faces_view::update_selection()
 			_confirm_label = str_format(tt.faces_confirm_person_fmt, _review_person);
 			_remove_label = str_format(tt.faces_not_person_fmt, _review_person);
 		}
+		// docs/faces.md#92-faces: Delete names what it deletes, each file once - a video for a video's face.
+		size_t photos = 0, videos = 0;
+		core::hash_set<core::file_path, core::ihash, core::ieq> files;
+		for (const auto c : selected_cells())
+		{
+			const auto& shown = _cells[c].shown;
+			if (shown.path.is_empty() || !files.insert(shown.path).second) continue;
+			++(shown.frame_ms ? videos : photos);
+		}
+		const auto& deletes = !videos   ? tt.faces_delete_pictures_fmt
+		                      : !photos ? tt.faces_delete_videos_fmt
+		                                : tt.faces_delete_items_fmt;
+		if (photos + videos) _delete_label = format_plural_text(deletes, static_cast<int64_t>(photos + videos));
 	}
 	else
 	{
@@ -1916,7 +2061,7 @@ view_controls_host_ptr faces_view::controls(const ui::frame_ptr& owner)
 
 	_progress_text = std::make_shared<text_element>(std::string_view{});
 	_book_text = std::make_shared<text_element>(std::string_view{});
-	_pause_button = ui::make_button(tt.face_search_pause, [this]
+	_pause_button = ui::push_button(tt.face_search_pause, [this]
 	{
 		pause_face_search(_state, !_state.item_index.faces().is_paused());
 		update_status();
@@ -1926,7 +2071,7 @@ view_controls_host_ptr faces_view::controls(const ui::frame_ptr& owner)
 	_panel_commands.clear();
 	const auto command_button = [this](const commands id, const std::string_view label)
 	{
-		auto button = ui::make_button(label, [this, id] { _state.invoke(id); });
+		auto button = ui::push_button(label, [this, id] { _state.invoke(id); });
 		_panel_commands.emplace_back(id, button);
 		return button;
 	};
@@ -1964,7 +2109,7 @@ view_controls_host_ptr faces_view::controls(const ui::frame_ptr& owner)
 	controls.emplace_back(set_margin(std::make_shared<text_element>(tt.faces_export_privacy)));
 	controls.emplace_back(set_margin(_book_text));
 	controls.emplace_back(std::make_shared<divider_element>());
-	_delete_button = ui::make_button(tt.face_search_delete, [this, owner]
+	_delete_button = ui::push_button(tt.face_search_delete, [this, owner]
 	{
 		delete_face_data(_state, owner);
 		update_status();

@@ -419,7 +419,7 @@ static void should_scan_tiff_camera_metadata()
 
 	libfiles::xmp::meta xmp;
 	xmp.set_property(libfiles::xmp::ns::tiff, "Model", "XMP camera");
-	const auto packet = xmp.serialize();
+	const auto packet = *xmp.serialize();
 	scanned.metadata.xmp.assign(packet.begin(), packet.end());
 	assert_equal("XMP camera"sv, scanned.to_props()->camera_model.sv(), "XMP still overrides native TIFF fields");
 }
@@ -1201,7 +1201,7 @@ static void should_scan_avif()
 static core::surface_ptr make_png_metadata_surface()
 {
 	auto surface = std::make_shared<core::surface>();
-	surface->alloc(4, 4, core::texture_format::RGB);
+	surface->alloc(4, 4, core::pixel_format::bgrx8);
 
 	for (auto y = 0; y < 4; ++y)
 	{
@@ -1275,7 +1275,7 @@ static core::blob make_png_text_chunk_payload(const bool compressed, const std::
 static core::file_path write_png_with_trailing_chunk(const std::string_view type, const core::blob& data)
 {
 	files ff;
-	const auto image = ff.surface_to_image(make_png_metadata_surface(), {}, {}, core::image_format::PNG);
+	const auto image = ff.surface_to_image(make_png_metadata_surface(), {}, {}, df::image_format::PNG);
 	const auto& encoded = image->data();
 	core::blob png(encoded.data(), encoded.data() + encoded.size());
 
@@ -1319,7 +1319,7 @@ static void should_read_png_metadata_after_idat()
 		libfiles::metadata_blocks metadata;
 		const auto xmp = png_test_xmp(3);
 		metadata.xmp.assign(xmp.begin(), xmp.end());
-		const auto image = ff.surface_to_image(make_png_metadata_surface(), metadata, {}, core::image_format::PNG);
+		const auto image = ff.surface_to_image(make_png_metadata_surface(), metadata, {}, df::image_format::PNG);
 		const auto path = test_temps.next_path(".png");
 		platform::blob_save_to_file(image->data(), path);
 		return path;
@@ -1345,7 +1345,7 @@ static void should_read_png_metadata_after_idat()
 	                                                           make_png_text_chunk_payload(true, png_test_xmp(4)));
 	assert_equal(4, ff_scan_file(ff, compressed_path).to_props()->rating, "compressed trailing XMP reads");
 
-	const auto bad_crc_image = ff.surface_to_image(make_png_metadata_surface(), {}, {}, core::image_format::PNG);
+	const auto bad_crc_image = ff.surface_to_image(make_png_metadata_surface(), {}, {}, df::image_format::PNG);
 	const auto& bad_crc_encoded = bad_crc_image->data();
 	core::blob bad_crc(bad_crc_encoded.data(), bad_crc_encoded.data() + bad_crc_encoded.size());
 	const auto bad = make_png_text_chunk_payload(false, png_test_xmp(5));
@@ -1354,7 +1354,7 @@ static void should_read_png_metadata_after_idat()
 	platform::blob_save_to_file(bad_crc, bad_crc_path);
 	assert_equal(0, ff_scan_file(ff, bad_crc_path).to_props()->rating, "bad CRC metadata is ignored");
 
-	const auto truncated_image = ff.surface_to_image(make_png_metadata_surface(), {}, {}, core::image_format::PNG);
+	const auto truncated_image = ff.surface_to_image(make_png_metadata_surface(), {}, {}, df::image_format::PNG);
 	const auto& truncated_encoded = truncated_image->data();
 	core::blob truncated(truncated_encoded.data(), truncated_encoded.data() + truncated_encoded.size());
 	const auto payload = make_png_text_chunk_payload(false, png_test_xmp(5));
@@ -3837,7 +3837,7 @@ namespace xmp_corpus
 		std::string dump;
 	};
 
-	// A packet parses, or libfiles refuses it with its own error; anything else escaping is a fault.
+	// A packet parses, or libfiles refuses it with its own error; anything escaping is a fault.
 	outcome parse(const std::string_view packet)
 	{
 		outcome result;
@@ -3845,12 +3845,8 @@ namespace xmp_corpus
 		try
 		{
 			libfiles::xmp::meta meta;
-			meta.parse(packet);
-			result.dump = dump(meta);
-		}
-		catch (const libfiles::xmp::error&)
-		{
-			result.refused = true;
+			if (meta.parse(packet)) result.dump = dump(meta);
+			else result.refused = true;
 		}
 		catch (const std::exception& e)
 		{
@@ -3914,17 +3910,7 @@ namespace xmp_corpus
 
 	std::string environment_variable(const char* const name)
 	{
-#ifdef _MSC_VER
-		char* value = nullptr;
-		size_t size = 0;
-		if (_dupenv_s(&value, &size, name) != 0 || !value) return {};
-		std::string result(value);
-		free(value);
-		return result;
-#else
-		const auto* const value = std::getenv(name);
-		return value ? value : "";
-#endif
+		return platform::environment_variable(name).value_or("");
 	}
 
 	std::vector<core::file_path> corpus_files()
@@ -3970,7 +3956,7 @@ namespace xmp_corpus
 			{
 				if (const auto f = open_file(path, platform::file_open_mode::read))
 				{
-					platform_file_stream stream(f);
+					platform::file_stream<libfiles::stream> stream(f);
 					libfiles::reader r(stream);
 					auto read = libfiles::read_packet(r);
 					if (!read.packet.empty()) packets.push_back({name + " (read)", std::move(read.packet)});
@@ -4377,37 +4363,27 @@ static void should_read_back_every_xmp_packet_libfiles_writes()
 	for (const auto& p : packets)
 	{
 		libfiles::xmp::meta meta;
-
-		try
-		{
-			meta.parse(p.packet);
-		}
-		catch (...)
-		{
-			continue;
-		}
+		if (!meta.parse(p.packet)) continue;
 
 		const auto written = xmp_corpus::dump(meta);
 
 		for (const auto& f : forms)
 		{
-			std::string text;
+			auto serialized = meta.serialize(f.options);
 
-			try
-			{
-				text = meta.serialize(f.options);
-			}
-			catch (const libfiles::xmp::error& e)
+			if (!serialized)
 			{
 				// A packet larger than the exact length cannot be written at it.
 				if (!f.options.exact_packet_length)
 				{
-					differences.push_back(std::format("{} ({}): not written: {}", p.label, f.name, e.what()));
+					differences.push_back(
+						std::format("{} ({}): not written: {}", p.label, f.name, serialized.message()));
 				}
 
 				continue;
 			}
 
+			const auto text = std::move(*serialized);
 			++compared;
 			const auto reread = xmp_corpus::parse(text);
 

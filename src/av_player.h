@@ -259,15 +259,15 @@ class av_session final : public std::enable_shared_from_this<av_session>
 	av_host& _host;
 	std::function<void(core::file_path, double)> _save_media_position;
 
-	// The player's video decode event, set when the presenter takes frames: the only point at which the
+	// Wakes the player's video decode thread, called when the presenter takes frames: the only point at which the
 	// frame queue has room again. Without it a stream with nothing else waking the decoder - one with no
 	// audio, whose interleaved packets would - waited out the decoder's poll with its queue running dry.
-	// Null for a session no player decodes for.
-	std::shared_ptr<const core::thread_event> _decode_wake;
+	// Empty for a session no player decodes for.
+	std::function<void()> _decode_wake;
 
 public:
 	av_session(av_host& host, std::function<void(core::file_path, double)> save_media_position,
-	           std::shared_ptr<const core::thread_event> decode_wake = {}) :
+	           std::function<void()> decode_wake = {}) :
 		_host(host), _save_media_position(std::move(save_media_position)), _decode_wake(std::move(decode_wake))
 	{
 	}
@@ -591,7 +591,7 @@ public:
 	// is asked for more as soon as there is room, but what is already queued is decoded rather than waited
 	// on: stopping after each packet left a stalled read - a network share, a cloud file - throttling decode
 	// to one packet per wake with a backlog sitting in the queue.
-	bool process_video(const core::thread_event& read_event, const int max_packets = max_loop_iteration)
+	bool process_video(const std::function<void()>& wake_reader, const int max_packets = max_loop_iteration)
 	{
 		if (!_has_video) return false;
 
@@ -601,7 +601,7 @@ public:
 
 		while (_video_frames.should_receive() && !_video_packets.is_empty())
 		{
-			if (_state == av_play_state::closed || platform::is_closing) break;
+			if (_state == av_play_state::closed || platform::is_closing()) break;
 
 			if (decoded >= max_packets)
 			{
@@ -618,16 +618,17 @@ public:
 
 			if (!asked_for_packets && _video_packets.should_receive())
 			{
-				read_event.set();
+				wake_reader();
 				asked_for_packets = true;
 			}
 		}
 
-		if (!asked_for_packets && _video_packets.should_receive()) read_event.set();
+		if (!asked_for_packets && _video_packets.should_receive()) wake_reader();
 		return work_left;
 	}
 
-	void process_audio(audio_buffer& playback_buffer, audio_buffer& vis_buffer, const core::thread_event& read_event)
+	void process_audio(audio_buffer& playback_buffer, audio_buffer& vis_buffer,
+	                   const std::function<void()>& wake_reader)
 	{
 		auto loop_iteration = 0;
 
@@ -740,11 +741,11 @@ public:
 
 				if (_audio_packets.should_receive())
 				{
-					read_event.set();
+					wake_reader();
 					break;
 				}
 
-				if (_state == av_play_state::closed || platform::is_closing || ++loop_iteration > max_loop_iteration)
+				if (_state == av_play_state::closed || platform::is_closing() || ++loop_iteration > max_loop_iteration)
 				{
 					break;
 				}
@@ -752,7 +753,7 @@ public:
 		}
 	}
 
-	void discard_audio_while_output_unavailable(const core::thread_event& read_event)
+	void discard_audio_while_output_unavailable(const std::function<void()>& wake_reader)
 	{
 		auto loop_iteration = 0;
 
@@ -775,10 +776,10 @@ public:
 
 				if (_audio_packets.should_receive())
 				{
-					read_event.set();
+					wake_reader();
 				}
 
-				if (_state == av_play_state::closed || platform::is_closing || ++loop_iteration > max_loop_iteration)
+				if (_state == av_play_state::closed || platform::is_closing() || ++loop_iteration > max_loop_iteration)
 				{
 					break;
 				}
@@ -786,7 +787,7 @@ public:
 		}
 	}
 
-	void process_io(const core::thread_event& video_event, const core::thread_event& audio_event);
+	void process_io(const std::function<void()>& wake_video, const std::function<void()>& wake_audio);
 
 	bool has_ended(const double time_now) const
 	{
@@ -908,7 +909,7 @@ public:
 		};
 		const core::scope_exit wake_decoder([this, &taken]
 		{
-			if (taken && _decode_wake) _decode_wake->set();
+			if (taken && _decode_wake) _decode_wake();
 		});
 
 		// Consume stale frames and current-generation end-of-stream markers before distance
@@ -1135,11 +1136,6 @@ public:
 
 class av_player final : public std::enable_shared_from_this<av_player>
 {
-	// Shared with every session the player opens, which sets it when the presenter takes frames.
-	const std::shared_ptr<core::thread_event> _video_event = std::make_shared<core::thread_event>(false, false);
-	mutable core::thread_event _audio_event;
-	mutable core::thread_event _read_event;
-
 	core::mutex _queue_mutex;
 	core::mutex _thread_mutex;
 	std::atomic<std::shared_ptr<av_session>> _thread_session;
@@ -1158,11 +1154,53 @@ class av_player final : public std::enable_shared_from_this<av_player>
 	av_host& _host;
 	std::function<void(core::file_path, double)> _save_media_position;
 
+	// Each of the read, video and audio threads' loops while it runs, which a wake reaches. None before the loop
+	// begins, whose first pass takes up what was asked of it meanwhile.
+	mutable std::atomic<platform::worker_thread*> _reader = nullptr;
+	mutable std::atomic<platform::worker_thread*> _video_decoder = nullptr;
+	mutable std::atomic<platform::worker_thread*> _audio_player = nullptr;
+	// The threads, once start has made them.
+	platform::worker_thread_ptr _read_thread;
+	platform::worker_thread_ptr _video_thread;
+	platform::worker_thread_ptr _audio_thread;
+
 public:
 	av_player(av_host& host, std::function<void(core::file_path, double)> save_media_position = {}) :
-		_audio_event(false, false), _read_event(false, false), _host(host),
-		_save_media_position(std::move(save_media_position))
+		_host(host), _save_media_position(std::move(save_media_position))
 	{
+	}
+
+	~av_player() { stop(); }
+
+	av_player(const av_player&) = delete;
+	av_player& operator=(const av_player&) = delete;
+
+	// Starts the read, video and audio threads, once.
+	void start()
+	{
+		if (_read_thread) return;
+
+		_video_thread = platform::start_thread("media decode_video", [this](platform::worker_thread& self)
+		{ decode_video(self); }, platform::thread_purpose::shell);
+
+		_audio_thread = platform::start_thread("media decode_audio", [this](platform::worker_thread& self)
+		{
+			const platform::media_thread_priority audio_priority;
+			decode_audio(self);
+		}, platform::thread_purpose::shell);
+
+		_read_thread = platform::start_thread("media read", [this](platform::worker_thread& self) { reading(self); },
+		                                      platform::thread_purpose::shell);
+	}
+
+	// Stops the threads, each finishing what it is doing first. Every one is stopped before any is let go, since each
+	// wakes the others.
+	void stop()
+	{
+		for (const auto* const thread : {&_read_thread, &_video_thread, &_audio_thread})
+		{
+			if (*thread) (*thread)->stop();
+		}
 	}
 
 	void queue(std::function<void(std::shared_ptr<av_player>)> f)
@@ -1172,7 +1210,7 @@ public:
 			_q.emplace_back(std::move(f));
 		}
 
-		_read_event.set();
+		wake_reader();
 	}
 
 	// A drag posts a seek for every step it lands on. Only the latest of those still waiting is made: on slow
@@ -1268,8 +1306,8 @@ public:
 			if (ses) ses->close(false);
 			if (p->_frame_sessions[slot].load() == ses) p->_frame_sessions[slot].store(nullptr);
 
-			p->_read_event.set();
-			p->_video_event->set();
+			p->wake_reader();
+			p->wake_video();
 		});
 	}
 
@@ -1288,9 +1326,9 @@ private:
 	{
 		ses->seek(pos, scrubbing);
 
-		_read_event.set();
-		_video_event->set();
-		_audio_event.set();
+		wake_reader();
+		wake_video();
+		wake_audio();
 	}
 
 	std::shared_ptr<av_session> open_impl(const core::file_path path, const file_type_ref file_type,
@@ -1305,7 +1343,7 @@ private:
 		// session, rather than the exception ending the read thread, which would terminate the process.
 		try
 		{
-			const auto ses = std::make_shared<av_session>(_host, _save_media_position, _video_event);
+			const auto ses = std::make_shared<av_session>(_host, _save_media_position, decode_wake());
 
 			if (ses->open(path, file_type, starting_position, auto_play, video_track, audio_track, can_use_hw,
 			              use_last_played_pos, true, video_only, file, subtitles))
@@ -1325,9 +1363,9 @@ private:
 			_thread_session.store(result);
 		}
 
-		_read_event.set();
-		_audio_event.set();
-		_video_event->set();
+		wake_reader();
+		wake_audio();
+		wake_video();
 
 		return result;
 	}
@@ -1344,9 +1382,9 @@ private:
 			_thread_session.store(nullptr);
 		}
 
-		_read_event.set();
-		_audio_event.set();
-		_video_event->set();
+		wake_reader();
+		wake_audio();
+		wake_video();
 
 		if (cb)
 		{
@@ -1361,7 +1399,7 @@ private:
 		// nothing is looking at for as long as the new one takes to open.
 		if (const auto previous = _frame_sessions[slot].exchange(nullptr)) previous->close(false);
 
-		auto ses = std::make_shared<av_session>(_host, _save_media_position, _video_event);
+		auto ses = std::make_shared<av_session>(_host, _save_media_position, decode_wake());
 
 		// Paused, not playing: the caller decides when the picture moves, because it is composing a
 		// timeline and its playhead is not this file's. A throw is a failed open, as in open_impl.
@@ -1383,8 +1421,8 @@ private:
 
 		_frame_sessions[slot].store(ses);
 
-		_read_event.set();
-		_video_event->set();
+		wake_reader();
+		wake_video();
 
 		return ses;
 	}
@@ -1394,7 +1432,7 @@ public:
 	{
 		core::exclusive_lock lock(_thread_mutex);
 		_audio_device_id = id;
-		_audio_event.set();
+		wake_audio();
 	}
 
 	std::string audio_device_id() const
@@ -1407,7 +1445,7 @@ public:
 	{
 		core::exclusive_lock lock(_thread_mutex);
 		_play_audio_device_id = id;
-		_audio_event.set();
+		wake_audio();
 	}
 
 	std::string play_audio_device_id() const
@@ -1417,33 +1455,66 @@ public:
 	}
 
 	// True while any session needs the threads: the playing one or a frame source. With none, the read and
-	// decode threads wait without a timeout, since every open, close, seek and command sets their events.
+	// decode threads wait without a timeout, since every open, close, seek and command wakes them.
 	bool has_open_sessions() const
 	{
 		return _thread_session.load() != nullptr ||
 		       std::ranges::any_of(_frame_sessions, [](const auto& slot) { return slot.load() != nullptr; });
 	}
 
-	// The poll a thread with an open session keeps as a backstop to its events.
-	static constexpr uint32_t session_poll_ms = 50;
+	// The poll a thread with an open session keeps as a backstop to its wakes.
+	static constexpr auto session_poll = std::chrono::milliseconds(50);
 
-	uint32_t thread_wait_ms() const
+	std::chrono::milliseconds thread_wait() const
 	{
-		return has_open_sessions() ? session_poll_ms : std::numeric_limits<uint32_t>::max();
+		return has_open_sessions() ? session_poll : std::chrono::milliseconds::max();
 	}
 
-	void decode_video() const
+private:
+	void wake_reader() const
 	{
-		const std::vector<std::reference_wrapper<core::thread_event>> events = {platform::event_exit, *_video_event};
+		if (auto* const thread = _reader.load()) thread->wake();
+	}
+
+	void wake_video() const
+	{
+		if (auto* const thread = _video_decoder.load()) thread->wake();
+	}
+
+	void wake_audio() const
+	{
+		if (auto* const thread = _audio_player.load()) thread->wake();
+	}
+
+	// What a session calls when its presenter takes a frame: the video thread is woken while the player lasts.
+	std::function<void()> decode_wake()
+	{
+		return [player = weak_from_this()]
+		{
+			if (const auto p = player.lock()) p->wake_video();
+		};
+	}
+
+	// A loop begins by making itself the one its wakes reach, and wakes itself once, so its first pass takes up what
+	// was asked of it before.
+	static void attach(std::atomic<platform::worker_thread*>& wakes, platform::worker_thread& self)
+	{
+		wakes.store(&self);
+		self.wake();
+	}
+
+	void decode_video(platform::worker_thread& self) const
+	{
+		attach(_video_decoder, self);
 
 		// Packets a session decodes before the next has its turn: each now decodes its whole backlog, and the
 		// frame sources share this thread, so a turn is bounded rather than the queue.
 		constexpr int packets_per_turn = 4;
 		auto work_left = false;
 
-		while (!platform::is_closing)
+		while (!self.stopping())
 		{
-			if (!work_left) platform::wait_for(events, thread_wait_ms(), false);
+			if (!work_left) self.wait(thread_wait());
 
 			work_left = false;
 
@@ -1464,17 +1535,17 @@ public:
 
 	// The audio thread. A fault closes the session it was playing and starts the loop again from a clean
 	// device and empty buffers; session survives the restart, so the closed session is not taken up again.
-	void decode_audio() const
+	void decode_audio(platform::worker_thread& self) const
 	{
-		const std::vector<std::reference_wrapper<core::thread_event>> exit_only = {platform::event_exit};
+		attach(_audio_player, self);
 		std::shared_ptr<av_session> session;
 
-		while (!platform::is_closing)
+		while (!self.stopping())
 		{
 			try
 			{
-				// Returns only once the application is closing.
-				play_audio(session);
+				// Returns only once the thread is stopping.
+				play_audio(self, session);
 				return;
 			}
 			catch (const std::exception& e)
@@ -1487,12 +1558,11 @@ public:
 			}
 
 			// A fault that recurs before the loop waits on anything would otherwise spin.
-			platform::wait_for(exit_only, fault_backoff_ms, false);
+			self.wait(fault_backoff);
 		}
 	}
 
-private:
-	static constexpr uint32_t fault_backoff_ms = 100;
+	static constexpr auto fault_backoff = std::chrono::milliseconds(100);
 
 	static void on_audio_fault(const std::shared_ptr<av_session>& session, const std::string_view what) noexcept
 	{
@@ -1500,7 +1570,7 @@ private:
 		else log_fault(what);
 	}
 
-	void play_audio(std::shared_ptr<av_session>& session) const
+	void play_audio(platform::worker_thread& self, std::shared_ptr<av_session>& session) const
 	{
 		std::string device_id;
 		platform::audio_output_ptr ds;
@@ -1514,8 +1584,6 @@ private:
 
 		vis_buffer.init(vis_format);
 
-		const std::vector<std::reference_wrapper<core::thread_event>> events = {platform::event_exit, _audio_event};
-
 		auto has_audio = false;
 		auto base_time = 0.0;
 		auto playback_gen = 0;
@@ -1523,19 +1591,21 @@ private:
 		auto pending_fade_in = false;
 		auto need_create_device = false;
 
-		while (!platform::is_closing)
+		while (!self.stopping())
 		{
 			const auto device_is_playing = ds && has_audio && session && session->_state == av_play_state::playing &&
 			                               !session->_scrubbing && !ds->is_stopped();
 
 			if (device_is_playing)
 			{
-				ds->wait_for_buffer(_audio_event, 50);
+				// The thread's wake ends the wait for room in the device too. Only the thread's own wait clears it, so
+				// it is taken here, and the next wait for room waits.
+				ds->wait_for_buffer(self.wake_event(), std::chrono::milliseconds{50});
+				self.wait({});
 			}
 			else
 			{
-				const auto idle_timeout = need_create_device ? 1000u : std::numeric_limits<uint32_t>::max();
-				platform::wait_for(events, idle_timeout, false);
+				self.wait(need_create_device ? std::chrono::milliseconds(1000) : std::chrono::milliseconds::max());
 			}
 
 			if (audio_device_id() != device_id)
@@ -1602,7 +1672,7 @@ private:
 					if (recovered_audio)
 					{
 						session->request_audio_recovery_seek();
-						_read_event.set();
+						wake_reader();
 						playback_buffer.clear();
 						vis_buffer.clear();
 					}
@@ -1641,7 +1711,7 @@ private:
 						ds->stop();
 					}
 
-					session->process_audio(playback_buffer, vis_buffer, _read_event);
+					session->process_audio(playback_buffer, vis_buffer, [this] { wake_reader(); });
 
 					// process_audio can run long enough for the session to be paused -
 					// notably at end of stream, where the view pauses AND seeks back to
@@ -1742,7 +1812,7 @@ private:
 					{
 						// Device volume is 0.0-1.0; anything above 100% is applied as a
 						// software gain on the decoded samples (see set_gain above).
-						ds->volume(std::min(session->_volume.load(), 1000) / 1000.0);
+						ds->set_volume(static_cast<float>(std::min(session->_volume.load(), 1000)) / 1000.0f);
 					}
 
 					if (ds->is_device_lost())
@@ -1765,20 +1835,19 @@ private:
 				}
 				else
 				{
-					session->discard_audio_while_output_unavailable(_read_event);
+					session->discard_audio_while_output_unavailable([this] { wake_reader(); });
 				}
 			}
 		}
 	}
 
-public:
-	void reading()
+	void reading(platform::worker_thread& self)
 	{
-		const std::vector<std::reference_wrapper<core::thread_event>> events = {platform::event_exit, _read_event};
+		attach(_reader, self);
 
-		while (!platform::is_closing)
+		while (!self.stopping())
 		{
-			platform::wait_for(events, thread_wait_ms(), false);
+			self.wait(thread_wait());
 
 			if (!run_queued_commands()) return;
 
@@ -1791,13 +1860,14 @@ public:
 		}
 	}
 
+public:
 	void pause_impl(const std::shared_ptr<av_session>& ses) const
 	{
 		if (ses->_state == av_play_state::playing)
 		{
 			ses->state(av_play_state::paused);
-			_audio_event.set();
-			_video_event->set();
+			wake_audio();
+			wake_video();
 		}
 	}
 
@@ -1814,8 +1884,8 @@ public:
 		// and playback appears stuck on resume.
 		ses->_reset_time_offset = !ses->_has_audio;
 		ses->state(av_play_state::playing);
-		_audio_event.set();
-		_video_event->set();
+		wake_audio();
+		wake_video();
 	}
 
 	void capture(const std::shared_ptr<av_session>& ses, const std::function<void(file_load_result)>& cb)
@@ -1859,7 +1929,7 @@ public:
 
 		while (dequeue(f))
 		{
-			if (platform::is_closing) return false;
+			if (platform::is_closing()) return false;
 
 			// A command that throws is dropped and the rest still run: nothing above the read thread
 			// could catch it, and an exception leaving a thread terminates the process.
@@ -1913,7 +1983,7 @@ private:
 	{
 		try
 		{
-			return session->process_video(_read_event, max_packets);
+			return session->process_video([this] { wake_reader(); }, max_packets);
 		}
 		catch (const std::exception& e)
 		{
@@ -1932,7 +2002,7 @@ private:
 		try
 		{
 			session->process_pending_forced_seek();
-			session->process_io(*_video_event, _audio_event);
+			session->process_io([this] { wake_video(); }, [this] { wake_audio(); });
 		}
 		catch (const std::exception& e)
 		{

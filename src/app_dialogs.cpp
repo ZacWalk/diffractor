@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -30,7 +30,7 @@ static constexpr auto releases_url = "https://www.diffractor.com/releases";
 static constexpr auto support_url = "https://github.com/ZacWalk/diffractor/issues";
 static constexpr auto donate_url = "https://www.paypal.com/donate/?hosted_button_id=HX5NRS9JGKLRL";
 
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 void show_update_dialog(view_state& s, const ui::frame_ptr& parent)
 {
 	const auto title = tt.update_title;
@@ -104,7 +104,7 @@ void show_update_dialog(view_state& s, const ui::frame_ptr& parent)
 
 	// Phase 2. Being up to date is news, not a decision, so it is reported as a message rather
 	// than as a list of choices; only the upgrade path offers buttons.
-	if (core::version(s_app_version) >= core::version(setting.available_version))
+	if (df::app_version(s_app_version) >= df::app_version(setting.available_version))
 	{
 		dlg->show_message(icon_index::lightbulb, title, str_format(tt.update_up_to_date_fmt.sv(), s_app_version));
 		return;
@@ -112,8 +112,8 @@ void show_update_dialog(view_state& s, const ui::frame_ptr& parent)
 
 	controls.clear();
 	controls.emplace_back(set_margin(std::make_shared<ui::title_control>(icon_index::lightbulb, title)));
-	controls.emplace_back(set_margin(
-		std::make_shared<text_element>(str_format(tt.update_help_fmt.sv(), setting.available_version, s_app_version))));
+	controls.emplace_back(set_margin(std::make_shared<text_element>(
+		str_format(tt.update_help_fmt.sv(), df::app_version(setting.available_version).to_string(), s_app_version))));
 
 	controls.emplace_back(std::make_shared<ui::button_control>(dlg->_frame, icon_index::import, tt.update_install_now,
 	                                                           tt.update_help, [f = dlg->_frame] { f->close(); }));
@@ -212,13 +212,14 @@ struct keyboard_ref_section
 // The dialog and the clipboard text are both rendered from this one collection so that they
 // cannot drift apart.
 static void add_keyboard_section(std::vector<keyboard_ref_section>& sections, const commands_map& commands,
-                                 const command_group group, const std::string_view title)
+                                 const command_groups& groups, const command_group group, const std::string_view title)
 {
 	std::vector<command_info_ptr> items;
 
 	for (const auto& c : commands)
 	{
-		if (c.second->group == group && !c.second->kba.empty())
+		const auto found = groups.find(c.first);
+		if (found != groups.end() && found->second == group && !c.second->accelerators.empty())
 		{
 			items.emplace_back(c.second);
 		}
@@ -235,7 +236,7 @@ static void add_keyboard_section(std::vector<keyboard_ref_section>& sections, co
 
 	for (const auto& c : items)
 	{
-		section.rows.emplace_back(c->keyboard_accelerator_text, c->text);
+		section.rows.emplace_back(ui::accelerator_text(*c), c->text);
 	}
 
 	sections.emplace_back(std::move(section));
@@ -243,7 +244,8 @@ static void add_keyboard_section(std::vector<keyboard_ref_section>& sections, co
 
 // The keyboard reference is read top to bottom, so the sections follow the order a user meets
 // them rather than the column packing the old layout needed.
-static std::vector<keyboard_ref_section> build_keyboard_reference(const commands_map& commands)
+static std::vector<keyboard_ref_section> build_keyboard_reference(const commands_map& commands,
+                                                                  const command_groups& groups)
 {
 	std::vector<keyboard_ref_section> sections;
 
@@ -285,19 +287,20 @@ static std::vector<keyboard_ref_section> build_keyboard_reference(const commands
 	sections.emplace_back(std::move(basics));
 
 	const auto& c = commands;
+	const auto& g = groups;
 
-	add_keyboard_section(sections, c, command_group::navigation, tt.keyboard_navigation_title);
-	add_keyboard_section(sections, c, command_group::selection, tt.keyboard_selection_title);
-	add_keyboard_section(sections, c, command_group::open, tt.keyboard_open_title);
-	add_keyboard_section(sections, c, command_group::file_management, tt.keyboard_file_management_title);
-	add_keyboard_section(sections, c, command_group::edit_item, tt.keyboard_edit_title);
-	add_keyboard_section(sections, c, command_group::media_playback, tt.keyboard_playback_title);
-	add_keyboard_section(sections, c, command_group::rate_flag, tt.keyboard_rate_label_title);
-	add_keyboard_section(sections, c, command_group::group_by, tt.keyboard_group_title);
-	add_keyboard_section(sections, c, command_group::sort_by, tt.command_view_sort);
-	add_keyboard_section(sections, c, command_group::tools, tt.keyboard_tools_title);
-	add_keyboard_section(sections, c, command_group::options, tt.options_title);
-	add_keyboard_section(sections, c, command_group::help, tt.keyboard_help_title);
+	add_keyboard_section(sections, c, g, command_group::navigation, tt.keyboard_navigation_title);
+	add_keyboard_section(sections, c, g, command_group::selection, tt.keyboard_selection_title);
+	add_keyboard_section(sections, c, g, command_group::open, tt.keyboard_open_title);
+	add_keyboard_section(sections, c, g, command_group::file_management, tt.keyboard_file_management_title);
+	add_keyboard_section(sections, c, g, command_group::edit_item, tt.keyboard_edit_title);
+	add_keyboard_section(sections, c, g, command_group::media_playback, tt.keyboard_playback_title);
+	add_keyboard_section(sections, c, g, command_group::rate_flag, tt.keyboard_rate_label_title);
+	add_keyboard_section(sections, c, g, command_group::group_by, tt.keyboard_group_title);
+	add_keyboard_section(sections, c, g, command_group::sort_by, tt.command_view_sort);
+	add_keyboard_section(sections, c, g, command_group::tools, tt.keyboard_tools_title);
+	add_keyboard_section(sections, c, g, command_group::options, tt.options_title);
+	add_keyboard_section(sections, c, g, command_group::help, tt.keyboard_help_title);
 
 	return sections;
 }
@@ -329,10 +332,11 @@ static std::string format_keyboard_reference(const std::vector<keyboard_ref_sect
 	return result;
 }
 
-void show_keyboard_reference(view_state& s, const ui::frame_ptr& parent, const commands_map& commands)
+void show_keyboard_reference(view_state& s, const ui::frame_ptr& parent, const commands_map& commands,
+                             const command_groups& groups)
 {
 	const auto dlg = make_dlg(parent);
-	const auto sections = build_keyboard_reference(commands);
+	const auto sections = build_keyboard_reference(commands, groups);
 
 	std::vector<view_element_ptr> controls;
 	controls.emplace_back(set_margin(std::make_shared<ui::title_control>(icon_index::keyboard, tt.keyboard_ref_title)));
@@ -359,10 +363,11 @@ void show_keyboard_reference(view_state& s, const ui::frame_ptr& parent, const c
 	}
 
 	controls.emplace_back(std::make_shared<divider_element>());
-	controls.emplace_back(std::make_shared<ui::button_row>(
-		std::vector<ui::control_ptr>{ui::make_button(tt.copy_to_clipboard, [&sections]
-	{ platform::set_clipboard(format_keyboard_reference(sections)); }),
-	                                 ui::make_button(tt.button_close, [h = dlg->_frame] { h->close(false); }, true)}));
+	const auto copy_button = ui::push_button(tt.copy_to_clipboard, [&sections]
+	{ platform::set_clipboard(format_keyboard_reference(sections)); });
+	const auto close_button = ui::push_button(tt.button_close, [h = dlg->_frame] { h->close(false); },
+	                                          ui::button_role::primary);
+	controls.emplace_back(std::make_shared<ui::button_row>(std::vector<ui::control_ptr>{copy_button, close_button}));
 
 	pause_media pause(s);
 	// Title above and actions below stay put; only the key list scrolls.
@@ -418,7 +423,7 @@ void send_info(const view_state& s, const ui::frame_ptr& parent)
 		}
 
 		platform::web_request req;
-		req.verb = platform::web_request_verb::POST;
+		req.verb = platform::web_request_verb::post;
 		req.path = "/crash";
 		req.form_data.emplace_back("message", info);
 		req.form_data.emplace_back("version", platform::OS());
@@ -457,7 +462,7 @@ void send_info(const view_state& s, const ui::frame_ptr& parent)
 	results->wait_for_complete();
 }
 
-void about_invoke(view_state& s, const ui::frame_ptr& parent, commands_map& commands)
+void about_invoke(view_state& s, const ui::frame_ptr& parent, commands_map& commands, const command_groups& groups)
 {
 	const auto dlg = make_dlg(parent);
 	auto dlg_parent = dlg->_frame;
@@ -476,8 +481,8 @@ void about_invoke(view_state& s, const ui::frame_ptr& parent, commands_map& comm
 	learn->add(std::make_shared<link_element>(tt.learn_more_diffractor_com, [] { platform::open(docs_url); }));
 	learn->add(std::make_shared<link_element>(tt.releases, [] { platform::open(releases_url); }));
 	learn->add(std::make_shared<ui::title_control>(icon_index::keyboard, tt.keyboard));
-	learn->add(std::make_shared<link_element>(tt.list_of_accelerators, [&s, dlg_parent, &c = commands]
-	{ show_keyboard_reference(s, dlg_parent, c); }));
+	learn->add(std::make_shared<link_element>(tt.list_of_accelerators, [&s, dlg_parent, &c = commands, &g = groups]
+	{ show_keyboard_reference(s, dlg_parent, c, g); }));
 
 	const auto support = std::make_shared<ui::group_control>();
 	support->add(std::make_shared<ui::title_control>(icon_index::buy, tt.donate));
@@ -485,7 +490,8 @@ void about_invoke(view_state& s, const ui::frame_ptr& parent, commands_map& comm
 	support->add(std::make_shared<link_element>(tt.donate_link, [] { platform::open(donate_url); }));
 	support->add(std::make_shared<ui::title_control>(icon_index::support, tt.support));
 	support->add(std::make_shared<link_element>(tt.help_more_info, [] { platform::open(support_url); }));
-	support->add(ui::make_button(tt.help_send_info, [&s, dlg_parent] { send_info(s, dlg_parent); }));
+	const auto send = ui::push_button(tt.help_send_info, [&s, dlg_parent] { send_info(s, dlg_parent); });
+	support->add(send);
 
 	cols->add(set_margin(learn, 8, 8));
 	cols->add(set_margin(support, 8, 8));
@@ -671,7 +677,7 @@ void index_maintenance_invoke(const view_state& s, const ui::frame_ptr& parent)
 		// rather than for the window: Escape leaves the busy window up until the work is done. A
 		// dialog that could not create its window answers every wait at once, so waiting on it in a
 		// loop would spin the UI thread on a completion only a pumping wait can deliver.
-		platform::wait_for({*finished, platform::event_exit}, 0, false);
+		platform::wait_for({*finished});
 
 		// Only an application closing underneath the wait leaves the result unreported.
 		if (!maintenance_result->complete) return;
@@ -731,13 +737,13 @@ static void email_outgoing_files(view_state& s, const item_results_ptr& results,
 			// The second hop exists so the message above paints before MAPI blocks.
 			s.queue_ui([&s, attachments, results, staging, wrote_copies]
 			{
-				const auto send_result = platform::mapi_send({}, {}, {}, attachments);
+				const auto send_result = platform::send_mail({}, {}, {}, attachments);
 
-				if (send_result == platform::mapi_send_result::sent)
+				if (send_result == platform::mail_result::sent)
 				{
 					results->complete();
 				}
-				else if (send_result == platform::mapi_send_result::canceled)
+				else if (send_result == platform::mail_result::canceled)
 				{
 					results->complete(tt.email_canceled);
 				}

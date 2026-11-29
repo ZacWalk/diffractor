@@ -28,8 +28,81 @@ const faces_view_model::person* faces_view_model::find_person(const std::string_
 	return found != people.end() ? &*found : nullptr;
 }
 
+bool faces_view_model::in_scope(const uint32_t face) const
+{
+	if (scope.is_empty()) return true;
+	if (!store || face >= store->face_count()) return false;
+	const auto run = store->entry(face).run;
+	return run < scoped_runs.size() && scoped_runs[run];
+}
+
+// docs/faces.md#96-a-folders-faces: the pictures and videos in the folder or below it, and the one group that appears in
+// at least three of those with faces found and in most of them. A group is one of Unknown's runs of lookalikes, or a
+// person held there - confirmed or named - so a folder whose person is named already offers nobody else its name.
+void faces_view_model::limit_to(faces_scope to)
+{
+	scope = std::move(to);
+	scoped_runs.clear();
+	named_by_folder.clear();
+	if (scope.is_empty() || !store) return;
+
+	const auto runs = store->run_count();
+	const auto model = faces::model_id();
+	scoped_runs.assign(runs, false);
+	std::vector<uint32_t> with_faces;
+	for (uint32_t r = 0; r < runs; ++r)
+	{
+		const auto& run = store->run(r);
+		if (!run.is_current() || !scope.contains(run.path)) continue;
+		scoped_runs[r] = true;
+		if (run.model == model && faces::holds_faces(*store, overview.get(), run)) with_faces.push_back(r);
+	}
+	if (!overview || scope.folder.is_root()) return;
+
+	const auto fills = [items = with_faces.size()](const size_t n) { return n >= 3 && n * 2 > items; };
+	size_t groups = 0;
+
+	core::hash_map<uint32_t, size_t> held;
+	for (const auto r : with_faces)
+	{
+		const auto found = overview->picture_people.find(store->run(r).path);
+		if (found == overview->picture_people.end()) continue;
+		std::vector<uint32_t> counted;
+		for (const auto& p : found->second)
+		{
+			if (!p.confirmed || std::ranges::find(counted, p.person) != counted.end()) continue;
+			counted.push_back(p.person);
+			++held[p.person];
+		}
+	}
+	for (const auto& [person, pictures] : held)
+		if (fills(pictures)) ++groups;
+
+	const auto& list = overview->unknown_for_review();
+	std::vector<uint32_t> group;
+	size_t at = 0;
+	for (const auto length : overview->unknown_runs)
+	{
+		const auto end = std::min(list.size(), at + length);
+		std::vector<uint32_t> faces;
+		core::hash_set<uint32_t> pictures;
+		for (auto i = at; i < end; ++i)
+		{
+			if (!in_scope(list[i])) continue;
+			faces.push_back(list[i]);
+			pictures.insert(store->entry(list[i]).run);
+		}
+		if (fills(pictures.size()) && ++groups == 1) group = std::move(faces);
+		at = end;
+	}
+	if (groups != 1 || group.empty()) return;
+	std::ranges::sort(group);
+	named_by_folder = std::move(group);
+}
+
 faces_view_model_ptr make_faces_view_model(const index_state& index, faces::face_store_const_ptr store,
-                                           faces::overview_ptr overview, const std::function<bool()>& cancel)
+                                           faces::overview_ptr overview, const std::function<bool()>& cancel,
+                                           const faces_scope& scope)
 {
 	auto result = std::make_shared<faces_view_model>();
 	result->store = std::move(store);
@@ -164,6 +237,7 @@ faces_view_model_ptr make_faces_view_model(const index_state& index, faces::face
 		return core::icmp(a.name, b.name) < 0;
 	});
 
+	result->limit_to(scope);
 	return result;
 }
 
@@ -288,7 +362,7 @@ private:
 			uint64_t generation = 0;
 			{
 				core::exclusive_lock lock(_rw);
-				if (_jobs.empty() || platform::is_closing)
+				if (_jobs.empty() || platform::is_closing())
 				{
 					--_workers;
 					return;
@@ -403,32 +477,33 @@ namespace
 			return platform::cursor::link;
 		}
 
-		void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
-			view_controller::on_mouse_left_button_down(loc, keys);
+			if (e.button != platform::pointer_button::left) return;
+			view_controller::on_pointer_down(e);
 			_cancel_action = false;
 			_pressed = true;
 			_view->hold_rows();
-			_on_title = _title.contains(loc);
+			_on_title = _title.contains(e.loc);
 		}
 
-		void on_mouse_move(const pointi loc) override
+		void on_pointer_move(const platform::pointer_event& e) override
 		{
 			if (!_pressed) return;
-			_last = loc;
+			_last = e.loc;
 			if (_review_action)
 			{
-				if (ui::is_drag(_start_loc, loc)) _cancel_action = true;
+				if (ui::is_drag(_start_loc, e.loc)) _cancel_action = true;
 				return;
 			}
 
-			if (!_dragging && ui::is_drag(_start_loc, loc))
+			if (!_dragging && ui::is_drag(_start_loc, e.loc))
 			{
 				_dragging = true;
-				_view->begin_drag(_pane, _index, loc);
+				_view->begin_drag(_pane, _index, e.loc);
 			}
 
-			if (_dragging) _view->drag_to(loc);
+			if (_dragging) _view->drag_to(e.loc);
 		}
 
 		// A drag held still near the top or bottom of the People pane goes on carrying it.
@@ -437,8 +512,9 @@ namespace
 			if (_dragging) _view->drag_to(_last);
 		}
 
-		void on_mouse_left_button_up(const pointi loc, const platform::key_state keys) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
+			if (e.button != platform::pointer_button::left) return;
 			const auto pressed = std::exchange(_pressed, false);
 			const core::scope_exit release([&]
 			{
@@ -447,22 +523,24 @@ namespace
 
 			if (std::exchange(_dragging, false))
 			{
-				_view->end_drag(loc);
+				_view->end_drag(e.loc);
 				return;
 			}
 
-			if (!pressed || !_bounds.contains(loc)) return;
-			if (_review_action && !keys.control && !keys.shift)
+			if (!pressed || !_bounds.contains(e.loc)) return;
+			if (_review_action && !e.keys.control && !e.keys.shift)
 			{
 				if (!_cancel_action) _view->review_suggestion(_index, _face, _person, *_review_action);
 				return;
 			}
-			if (_pane == faces_view::pane::groups) _view->click_row(_index, keys, _on_title && _title.contains(loc));
-			else _view->click_cell(_index, keys);
+			if (_pane == faces_view::pane::groups)
+				_view->click_row(_index, e.keys, _on_title && _title.contains(e.loc));
+			else _view->click_cell(_index, e.keys);
 		}
 
-		void on_mouse_left_button_double_click(const pointi /*loc*/, const platform::key_state /*keys*/) override
+		void on_double_click(const platform::pointer_event& e) override
 		{
+			if (e.button != platform::pointer_button::left) return;
 			if (_review_action) return;
 			if (_pane == faces_view::pane::groups) _view->double_click_row(_index);
 			else _view->double_click_cell(_index);
@@ -485,9 +563,10 @@ namespace
 				using action = faces_view::suggestion_action;
 				const auto what = *_review_action;
 				hover.elements->add(std::make_shared<text_element>(_view->suggestion_action_text(what)));
-				const auto hint = what == action::confirm  ? tt.faces_confirm_hint
-				                  : what == action::reject ? tt.faces_reject_hint
-				                                           : tt.faces_name_someone_else_hint;
+				const auto hint = what == action::confirm      ? tt.faces_confirm_hint
+				                  : what == action::reject     ? tt.faces_reject_hint
+				                  : what == action::not_a_face ? tt.faces_not_a_face_hint
+				                                               : tt.faces_name_someone_else_hint;
 				hover.elements->add(std::make_shared<text_element>(hint, render::font_face::dialog,
 				                                                   render::text_style::multiline, flex_item::new_line));
 				hover.active_bounds = hover.window_bounds = _bounds;
@@ -511,15 +590,17 @@ namespace
 
 		platform::cursor cursor() const override { return platform::cursor::link; }
 
-		void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
-			view_controller::on_mouse_left_button_down(loc, keys);
+			if (e.button != platform::pointer_button::left) return;
+			view_controller::on_pointer_down(e);
 			_pressed = true;
 		}
 
-		void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
-			if (std::exchange(_pressed, false) && _bounds.contains(loc)) _invoke();
+			if (e.button != platform::pointer_button::left) return;
+			if (std::exchange(_pressed, false) && _bounds.contains(e.loc)) _invoke();
 		}
 
 		bool escape() override { return std::exchange(_pressed, false); }
@@ -546,15 +627,17 @@ namespace
 
 		platform::cursor cursor() const override { return platform::cursor::link; }
 
-		void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
-			view_controller::on_mouse_left_button_down(loc, keys);
+			if (e.button != platform::pointer_button::left) return;
+			view_controller::on_pointer_down(e);
 			_pressed = true;
 		}
 
-		void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
-			if (!std::exchange(_pressed, false) || !_bounds.contains(loc)) return;
+			if (e.button != platform::pointer_button::left) return;
+			if (!std::exchange(_pressed, false) || !_bounds.contains(e.loc)) return;
 			const auto& headings = _view->headings();
 			if (_heading >= static_cast<int>(headings.size()) ||
 			    _button >= static_cast<int>(headings[_heading].buttons.size()))
@@ -604,35 +687,37 @@ namespace
 			return _heading >= 0 ? platform::cursor::link : platform::cursor::normal;
 		}
 
-		void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
-			view_controller::on_mouse_left_button_down(loc, keys);
+			if (e.button != platform::pointer_button::left) return;
+			view_controller::on_pointer_down(e);
 			_pressed = true;
 			_view->hold_rows();
-			_toggle = keys.control;
-			_last = loc;
+			_toggle = e.keys.control;
+			_last = e.loc;
 		}
 
-		void on_mouse_move(const pointi loc) override
+		void on_pointer_move(const platform::pointer_event& e) override
 		{
 			if (!_pressed) return;
-			_last = loc;
+			_last = e.loc;
 
 			// The distance every press goes before it is a drag, so a click with a shaky hand stays a click.
-			if (!_banding && ui::is_drag(_start_loc, loc))
+			if (!_banding && ui::is_drag(_start_loc, e.loc))
 			{
 				_banding = true;
 				_view->begin_marquee(_start_loc, _toggle);
 			}
 
-			if (_banding) _view->marquee_scroll(loc);
+			if (_banding) _view->marquee_scroll(e.loc);
 		}
 
-		void on_mouse_left_button_up(const pointi loc, const platform::key_state keys) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
+			if (e.button != platform::pointer_button::left) return;
 			if (!std::exchange(_pressed, false)) return;
-			if (std::exchange(_banding, false)) _view->end_marquee(loc);
-			else if (_heading >= 0 && _bounds.contains(loc)) _view->click_heading(_heading, keys);
+			if (std::exchange(_banding, false)) _view->end_marquee(e.loc);
+			else if (_heading >= 0 && _bounds.contains(e.loc)) _view->click_heading(_heading, e.keys);
 			_view->release_rows();
 		}
 
@@ -670,22 +755,24 @@ namespace
 		platform::cursor cursor() const override { return platform::cursor::left_right; }
 		bool tracking() const { return _tracking; }
 
-		void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
-			view_controller::on_mouse_left_button_down(loc, keys);
+			if (e.button != platform::pointer_button::left) return;
+			view_controller::on_pointer_down(e);
 			_tracking = true;
 			_host->frame()->invalidate(_bounds);
 		}
 
-		void on_mouse_move(const pointi loc) override
+		void on_pointer_move(const platform::pointer_event& e) override
 		{
-			if (_tracking) _view->groups_width(_bounds.right + loc.x - _start_loc.x);
+			if (_tracking) _view->groups_width(_bounds.right + e.loc.x - _start_loc.x);
 		}
 
-		void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
+			if (e.button != platform::pointer_button::left) return;
 			if (!_tracking) return;
-			on_mouse_move(loc);
+			on_pointer_move({.loc = e.loc});
 			_tracking = false;
 			_view->finish_groups_resize(true);
 		}
@@ -707,6 +794,14 @@ namespace
 	std::string count_faces(const size_t n)
 	{
 		return format_plural_text(tt.faces_count_fmt, static_cast<int64_t>(n));
+	}
+
+	// docs/faces.md#91-people: the faces Hidden lists, and apart from them what is marked not a face, which is none.
+	std::string count_hidden(const size_t faces, const size_t not_faces)
+	{
+		if (!not_faces) return count_faces(faces);
+		const auto others = format_plural_text(tt.faces_not_faces_fmt, static_cast<int64_t>(not_faces));
+		return faces ? std::format("{} \u00b7 {}", count_faces(faces), others) : others;
 	}
 
 	// docs/faces.md#91-people: the pictures a person is confirmed in, and how many faces wait for them to review.
@@ -779,6 +874,13 @@ faces_view::faces_view(view_state& state, view_host_ptr host) : _state(state), _
 {
 	_clear_filter_link = std::make_shared<link_element>(tt.faces_clear_filter, [this] { filter_people({}); });
 	_clear_filter_link->is_visible(false);
+	_all_unknown_link = std::make_shared<link_element>(tt.faces_all_unknown, [this] { show_all_unknown(); },
+	                                                   render::font_face::dialog, render::text_style::single_line);
+	_all_unknown_link->is_visible(false);
+	_years_link = std::make_shared<link_element>(tt.command_face_person_years,
+	                                             [this] { _state.invoke(commands::face_person_years); },
+	                                             render::font_face::dialog, render::text_style::single_line);
+	_years_link->is_visible(false);
 	_groups_scroller.changed_func = [this]
 	{
 		if (_active) request_crops();
@@ -813,10 +915,47 @@ void faces_view::open(const std::string_view person)
 
 void faces_view::open_at_face(const uint32_t face)
 {
+	// docs/faces.md#96-a-folders-faces: a face outside the folder Unknown is limited to is shown among all of Unknown.
+	if (!_scope.is_empty())
+	{
+		const auto store = _model ? _model->store : nullptr;
+		if (!store || face >= store->face_count() || !_scope.contains(store->run_of_face(face).path)) _scope = {};
+	}
 	_open_face = face;
 	_filter.clear();
 	if (_active && _model) build_rows();
 	_state.open_in_history(view_type::faces);
+}
+
+void faces_view::review_folder(const core::folder_path folder)
+{
+	_scope = {folder};
+	_open_face.reset();
+	_open_person.clear();
+	_people_selection.clear();
+	_people_selection.click("unknown", false, false, {});
+	_pane = pane::groups;
+	_face_selection.clear();
+	_unknown_order = {};
+	_reveal_face = false;
+	_pending_faces_anchor.reset();
+	_faces_scroller.reset();
+	// Until a model made for the folder arrives, Unknown lists nothing rather than faces from elsewhere.
+	if (_model) build_rows();
+	if (_active) request_model();
+	_state.open_in_history(view_type::faces);
+}
+
+void faces_view::show_all_unknown()
+{
+	if (_scope.is_empty()) return;
+	_scope = {};
+	_face_selection.clear();
+	_unknown_order = {};
+	_reveal_face = false;
+	_pending_faces_anchor.reset();
+	_faces_scroller.reset();
+	build_rows();
 }
 
 void faces_view::filter_people(const std::string_view text)
@@ -893,9 +1032,10 @@ void faces_view::request_model()
 
 	_state.queue_async(async_queue::sidebar,
 	                   [view = ui_owned(_state._async, shared_from_this()), &index = _state.item_index,
-	                    &async = _state._async, store = std::move(store), overview = std::move(overview), request]
+	                    &async = _state._async, store = std::move(store), overview = std::move(overview), request,
+	                    scope = _scope]
 	{
-		auto model = make_faces_view_model(index, store, overview, [] { return platform::is_closing.load(); });
+		auto model = make_faces_view_model(index, store, overview, [] { return platform::is_closing(); }, scope);
 		async.queue_ui([view, model = std::move(model), request]() mutable
 		{ view->model_built(std::move(model), request); });
 	});
@@ -938,7 +1078,9 @@ void faces_view::faces_changed()
 	if (!_active) return;
 
 	const auto& faces = _state.item_index.faces();
-	if (!_model || _model->store != faces.store() || _model->overview != faces.current_overview()) request_model();
+	if (!_model || _model->store != faces.store() || _model->overview != faces.current_overview() ||
+	    (!scope_ready() && !_building))
+		request_model();
 	if (_model && _book_generation != faces.book().generation()) build_rows();
 	_state.invalidate_view(view_invalid::view_layout | view_invalid::view_redraw | view_invalid::command_state |
 	                       view_invalid::status);
@@ -948,7 +1090,24 @@ bool faces_view::is_current() const
 {
 	const auto& faces = _state.item_index.faces();
 	return !_combining && !_building && !_build_again && !_pending_model && _model && _model->store == faces.store() &&
-	       _model->overview == faces.current_overview() && _book_generation == faces.book().generation();
+	       _model->overview == faces.current_overview() && _book_generation == faces.book().generation() &&
+	       scope_ready();
+}
+
+bool faces_view::scope_ready() const
+{
+	return _scope.is_empty() || (_model && _model->scope == _scope);
+}
+
+bool faces_view::in_scope(const uint32_t face) const
+{
+	return _scope.is_empty() || (scope_ready() && _model->in_scope(face));
+}
+
+bool faces_view::showing_unknown() const
+{
+	const auto rows = selected_rows();
+	return rows.size() == 1 && _rows[rows.front()].what == row::kind::unknown;
 }
 
 void faces_view::changed(const bool layout)
@@ -1040,27 +1199,40 @@ void faces_view::build_rows()
 		r.what = hidden ? row::kind::hidden_faces : row::kind::unknown;
 		r.title = hidden ? tt.faces_hidden_section : tt.unknown;
 		r.key = hidden ? "hidden" : "unknown";
+		// docs/faces.md#96-a-folders-faces: limited to a folder, Unknown counts and shows only the faces there, and
+		// counts nothing until it can tell which those are.
+		const auto kept = [&](const uint32_t f) { return hidden || in_scope(f); };
 		size_t n = 0;
+		// docs/faces.md#62-marks: Hidden counts what is marked not a face apart from its faces.
+		size_t not_faces = 0;
 		if (o)
 		{
 			const auto& list = hidden ? o->hidden : o->unknown;
-			n = list.size();
+			n = hidden || _scope.is_empty() ? list.size() : static_cast<size_t>(std::ranges::count_if(list, kept));
+			if (hidden)
+			{
+				not_faces = o->not_faces.size();
+				n -= not_faces;
+			}
 			for (const auto f : hidden ? list : o->unknown_for_review())
 			{
+				if (!kept(f)) continue;
 				if (const auto it = _moved.find(f); it == _moved.end() || it->second.row_key == r.key)
 					preview(r, shown(f));
 				if (r.previews.size() == 3) break;
 			}
 			for (const auto& [f, m] : _moved)
 			{
+				if (!kept(f)) continue;
 				const auto was = std::ranges::binary_search(list, f);
 				const auto now = m.row_key == r.key;
-				if (was && !now) --n;
-				if (!was && now) ++n;
+				const auto was_not_a_face = was && hidden && o->is_not_a_face(f);
+				if (was) --(was_not_a_face ? not_faces : n);
+				if (now) ++(hidden && m.not_a_face ? not_faces : n);
 				if (now) preview(r, shown(f));
 			}
 		}
-		r.detail = count_faces(n);
+		r.detail = hidden ? count_hidden(n, not_faces) : scope_ready() ? count_faces(n) : std::string{};
 		_rows.push_back(std::move(r));
 	};
 	inbox(false);
@@ -1176,6 +1348,7 @@ void faces_view::build_rows()
 		_people_selection.click(open, false, false, {});
 	}
 	std::vector<std::string> keys;
+	keys.reserve(_rows.size());
 	for (const auto& r : _rows) keys.push_back(r.key);
 	const auto selected = _people_selection.size();
 	_people_selection.retain(keys);
@@ -1191,7 +1364,7 @@ void faces_view::build_rows()
 	layout_rows(nullptr);
 	if (!open.empty()) ensure_row_visible(focus_row());
 	else if (const auto at = find_row(standing_row); at >= 0 && !_rows[at].bounds.is_empty())
-		_groups_scroller._offset.y = _rows[at].bounds.top - standing_y;
+		_groups_scroller.scroll_offset({_groups_scroller.scroll_offset().x, _rows[at].bounds.top - standing_y});
 	build_cells(focus_face);
 }
 
@@ -1229,7 +1402,8 @@ void faces_view::build_people_review(const std::vector<int>& rows)
 
 std::vector<std::string> faces_view::unknown_order::arrange(std::vector<std::vector<uint32_t>>& runs,
                                                             std::vector<uint32_t>& others,
-                                                            std::vector<uint32_t>& unclear)
+                                                            std::vector<uint32_t>& unclear,
+                                                            std::vector<uint32_t>& unlike)
 {
 	constexpr auto unseen = std::numeric_limits<uint32_t>::max();
 	const auto place_of = [this](const uint32_t f)
@@ -1253,6 +1427,7 @@ std::vector<std::string> faces_view::unknown_order::arrange(std::vector<std::vec
 		for (auto& faces : runs) settle(faces);
 		settle(others);
 		settle(unclear);
+		settle(unlike);
 
 		// Each run where its first face was: one re-formed from faces shown alone comes after the runs shown, and one
 		// of faces new to the list after those, largest first.
@@ -1287,6 +1462,7 @@ std::vector<std::string> faces_view::unknown_order::arrange(std::vector<std::vec
 	}
 	remember(others);
 	remember(unclear);
+	remember(unlike);
 	return keys;
 }
 
@@ -1302,6 +1478,8 @@ void faces_view::build_cells(const std::optional<uint32_t> focus_face)
 	_headings.clear();
 	_faces_title.clear();
 	_faces_detail.clear();
+	_all_unknown_link->is_visible(false);
+	_years_link->is_visible(false);
 	_review_person.clear();
 	const auto rows = selected_rows();
 	if (rows.size() > 1) build_people_review(rows);
@@ -1310,6 +1488,8 @@ void faces_view::build_cells(const std::optional<uint32_t> focus_face)
 		const auto& r = _rows[rows.front()];
 		_faces_title = r.title;
 		if (r.named()) _review_person = r.title;
+		// docs/faces.md#92-faces: a named person's page leads to their years.
+		_years_link->is_visible(r.named());
 		const auto o = _model ? _model->overview : nullptr;
 		const auto store = _model ? _model->store : nullptr;
 		const auto add = [&](const faces_view_model::shown& s, const faces::member_kind kind, const float score)
@@ -1325,6 +1505,8 @@ void faces_view::build_cells(const std::optional<uint32_t> focus_face)
 		{
 			add(faces_view_model::shown::of(*store, f), kind, score);
 		};
+		// docs/faces.md#62-marks: on Hidden, what is marked not a face, which its count leaves out of the faces.
+		size_t not_faces_listed = 0;
 		if (r.named())
 		{
 			for (const auto i : r.overview_people)
@@ -1359,41 +1541,53 @@ void faces_view::build_cells(const std::optional<uint32_t> focus_face)
 		}
 		else if (o && store && r.what == row::kind::unknown)
 		{
-			// docs/faces.md#91-people: each run of lookalikes under a heading of its own, which selects them to be named
-			// together, then the single faces, then the small or unclear ones. A face moved here since the overview was
-			// made joins the single faces, and while Unknown stays selected what was shown keeps its order. Where the
-			// face book can be changed, a run's heading can name or hide all of it, and the others' can hide theirs: a
-			// person is in one run, never in a list of faces alike in nothing.
+			// docs/faces.md#91-people: each run of lookalikes under a heading of its own, which selects them to be
+			// named together, then the single faces, then the small or unclear ones, and last those very like a face
+			// marked not a face. A face moved here since the overview was made joins the single faces, and while
+			// Unknown stays selected what was shown keeps its order. Where the face book can be changed, a run's
+			// heading can name or hide all of it, and the others' can hide theirs: a person is in one run, never in a
+			// list of faces alike in nothing. The last can mark them all not faces.
 			const auto editable = book_editable();
 			const auto buttons = [editable](const bool name)
 			{
 				std::vector<heading_button> result;
+				// Room for both: GCC 13 takes the growth a second push_back may need for a write through null.
+				result.reserve(2);
 				if (editable && name) result.push_back({heading_action::name});
 				if (editable) result.push_back({heading_action::hide});
 				return result;
 			};
 			const auto& list = o->unknown_for_review();
 			const auto unclear_from = o->unknown_by_similarity.empty() ? list.size() : o->unclear_from;
+			// docs/faces.md#96-a-folders-faces: limited to a folder, Unknown holds back the faces elsewhere and keeps the
+			// order of the rest; a run left with one face there is listed with the single faces, ahead of them.
+			const auto kept = [&](const uint32_t f) { return in_scope(f) && !_moved.contains(f); };
 			std::vector<std::vector<uint32_t>> runs;
+			std::vector<uint32_t> others, unclear, unlike;
 			size_t at = 0;
 			for (const auto length : o->unknown_runs)
 			{
 				const auto run_end = std::min(list.size(), at + length);
 				std::vector<uint32_t> run;
+				size_t here = 0;
 				for (auto i = at; i < run_end; ++i)
+				{
+					if (!in_scope(list[i])) continue;
+					++here;
 					if (!_moved.contains(list[i])) run.push_back(list[i]);
-				if (!run.empty()) runs.push_back(std::move(run));
+				}
+				if (here == 1) others.insert(others.end(), run.begin(), run.end());
+				else if (!run.empty()) runs.push_back(std::move(run));
 				at = run_end;
 			}
-			std::vector<uint32_t> others, unclear;
 			for (auto i = at; i < std::min(unclear_from, list.size()); ++i)
-				if (!_moved.contains(list[i])) others.push_back(list[i]);
+				if (kept(list[i])) (o->is_probably_not_a_face(list[i]) ? unlike : others).push_back(list[i]);
 			for (const auto& [f, m] : _moved)
-				if (m.row_key == r.key) others.push_back(f);
+				if (m.row_key == r.key && in_scope(f)) (o->is_probably_not_a_face(f) ? unlike : others).push_back(f);
 			for (auto i = std::max(at, unclear_from); i < list.size(); ++i)
-				if (!_moved.contains(list[i])) unclear.push_back(list[i]);
+				if (kept(list[i])) (o->is_probably_not_a_face(list[i]) ? unlike : unclear).push_back(list[i]);
 
-			const auto keys = _unknown_order.arrange(runs, others, unclear);
+			const auto keys = _unknown_order.arrange(runs, others, unclear, unlike);
 			for (size_t k = 0; k < runs.size(); ++k)
 			{
 				const auto heading = _cells.size();
@@ -1414,15 +1608,62 @@ void faces_view::build_cells(const std::optional<uint32_t> focus_face)
 			for (const auto f : unclear) face(f, faces::member_kind::unknown, 0);
 			if (_cells.size() > unclear_at)
 				_headings.push_back({std::string(tt.faces_unclear), {}, unclear_at, buttons(false), {}, "unclear"});
+			const auto unlike_at = _cells.size();
+			for (const auto f : unlike)
+			{
+				face(f, faces::member_kind::unknown, 0);
+				_cells.back().probably_not_face = true;
+			}
+			if (_cells.size() > unlike_at)
+			{
+				std::vector<heading_button> mark;
+				if (editable) mark.push_back({heading_action::not_faces});
+				_headings.push_back({std::string(tt.faces_probably_not_faces),
+				                     {},
+				                     unlike_at,
+				                     std::move(mark),
+				                     {},
+				                     "probably_not_faces"});
+			}
 		}
 		else if (o && store)
 		{
+			// docs/faces.md#91-people: the faces hidden, then what is marked not a face, each under a heading of its
+			// own where it has any.
+			std::vector<uint32_t> hidden, not_faces;
 			for (const auto f : o->hidden)
-				if (!_moved.contains(f)) face(f, faces::member_kind::unknown, 0);
+				if (!_moved.contains(f)) (o->is_not_a_face(f) ? not_faces : hidden).push_back(f);
 			for (const auto& [f, m] : _moved)
-				if (m.row_key == r.key) face(f, faces::member_kind::unknown, 0);
+				if (m.row_key == r.key) (m.not_a_face ? not_faces : hidden).push_back(f);
+			const auto section = [&](const std::vector<uint32_t>& listed, const std::string_view title,
+			                         const std::string_view key, const bool not_a_face)
+			{
+				if (listed.empty()) return;
+				_headings.push_back({std::string(title), {}, _cells.size(), {}, {}, std::string(key)});
+				for (const auto f : listed)
+				{
+					face(f, faces::member_kind::unknown, 0);
+					_cells.back().not_a_face = not_a_face;
+				}
+			};
+			section(hidden, tt.faces_hidden_section, "hidden", false);
+			section(not_faces, tt.faces_not_faces_section, "not_faces", true);
+			not_faces_listed = not_faces.size();
 		}
-		_faces_detail = count_faces(_cells.size());
+		_faces_detail = r.what == row::kind::hidden_faces
+		                    ? count_hidden(_cells.size() - not_faces_listed, not_faces_listed)
+		                    : count_faces(_cells.size());
+		// docs/faces.md#96-a-folders-faces: limited to a folder, Unknown's header says so - its count left out until it
+		// can tell which faces are there - and ends in All Unknown.
+		if (r.what == row::kind::unknown && !_scope.is_empty())
+		{
+			const auto where = str_format(tt.faces_in_folder_fmt, _scope.folder.text().sv());
+			_faces_detail = scope_ready() ? std::format("{} \u00b7 {}", _faces_detail, where) : where;
+			_all_unknown_link->is_visible(true);
+		}
+		// docs/faces.md#91-people: and how it is ordered.
+		if (r.what == row::kind::unknown && !_cells.empty())
+			_faces_detail = std::format("{} \u00b7 {}", _faces_detail, tt.faces_unknown_order);
 	}
 	for (const auto& c : _cells) _cell_keys.push_back(crop_key(c.shown));
 	_face_selection.retain(_cell_keys);
@@ -1508,7 +1749,7 @@ faces_view::face_scroll_anchor faces_view::capture_faces_anchor() const
 	const auto scroll_y = _faces_scroller.scroll_offset().y;
 	const auto height = _faces_scroller.client_bounds().height();
 	anchor.offset = scroll_y;
-	anchor.range = std::max(0, _faces_scroller._scroll_extent.cy - height);
+	anchor.range = std::max(0, _faces_scroller.scroll_extent().cy - height);
 	if (height <= 0) return anchor;
 
 	// docs/faces.md#92-faces: Unknown and Hidden only lose faces while they are shown, so the page closes up below its
@@ -1637,7 +1878,8 @@ void faces_view::layout(render::measure_context& mc, const sizei extent)
 	const auto left = _groups_width;
 	const auto faces_scroll_left = std::max(left, extent.cx - _faces_rail_width);
 	const recti faces_client{left, _title_height, faces_scroll_left, extent.cy};
-	_faces_scroller._offset.y = restore_faces_anchor(anchor, faces_client.height());
+	_faces_scroller.scroll_offset(
+		{_faces_scroller.scroll_offset().x, restore_faces_anchor(anchor, faces_client.height())});
 	_faces_scroller.layout({faces_client.width(), _faces_content_height}, faces_client,
 	                       recti{faces_scroll_left, _title_height, extent.cx, extent.cy});
 	_faces_scroller.sections_from_runs(faces_runs(), _faces_content_height);
@@ -1656,6 +1898,28 @@ void faces_view::layout(render::measure_context& mc, const sizei extent)
 		_faces_title_bounds = recti(left + pad, top, left + pad + text.cx + mc.icon_cxy + mc.padding2, top + text.cy)
 		                          .intersection(recti(left, top, extent.cx - pad, top + title_line));
 	}
+
+	// docs/faces.md#96-a-folders-faces: All Unknown follows the line under the title saying what Unknown is limited to,
+	// which ends in an ellipsis where the pane is too narrow for both; and docs/faces.md#92-faces: Their years follows
+	// the line under a named person's name so.
+	const auto place_header_link = [&](link_element& link, const std::string_view text)
+	{
+		const auto pad = core::round(12 * _scale_factor);
+		const auto sub_top = _title_height - mc.padding2 - _line_height;
+		const auto right = std::max(left + pad, extent.cx - pad);
+		link.text(text);
+		// Measured as the line it ends is, so it has its place even where no text layout can be made for it.
+		const auto size = mc.measure_text(text, render::font_face::dialog, render::text_style::single_line,
+		                                  std::max(1, right - left - pad));
+		const auto said = mc.measure_text(_faces_detail, render::font_face::dialog, render::text_style::single_line,
+		                                  std::numeric_limits<int>::max() / 4)
+		                      .cx;
+		const auto x = std::max(left + pad, std::min(left + pad + said + mc.padding2 * 2, right - size.cx));
+		link.bounds = recti(x, sub_top, x + size.cx, sub_top + _line_height);
+	};
+
+	if (_all_unknown_link->is_visible()) place_header_link(*_all_unknown_link, tt.faces_all_unknown);
+	if (_years_link->is_visible()) place_header_link(*_years_link, tt.command_face_person_years);
 
 	if (_active) request_crops();
 }
@@ -2065,7 +2329,20 @@ void faces_view::render(render::draw_context& dc, view_controller_ptr controller
 	const auto left = _groups_width;
 	const recti title_bounds{left + pad, dc.padding2, std::max(left + pad, _extent.cx - pad), sub_top};
 
-	if (!_faces_detail.empty())
+	// docs/faces.md#96-a-folders-faces: what Unknown is limited to, ending in an ellipsis short of All Unknown; and
+	// docs/faces.md#92-faces: how many faces a named person's page lists, short of Their years.
+	const auto& header_link = _all_unknown_link->is_visible() ? _all_unknown_link : _years_link;
+
+	if (header_link->is_visible())
+	{
+		const recti line(title_bounds.left, sub_top,
+		                 std::max(title_bounds.left, header_link->bounds.left - dc.padding2 * 2),
+		                 sub_top + _line_height);
+		dc.draw_text(ui::table_layout::fit_text(dc, _faces_detail, line.width()), line, render::font_face::dialog,
+		             render::text_style::single_line, dim_clr, {});
+		header_link->render(dc, {});
+	}
+	else if (!_faces_detail.empty())
 	{
 		dc.draw_text(_faces_detail, recti(title_bounds.left, sub_top, title_bounds.right, sub_top + _line_height),
 		             render::font_face::dialog, render::text_style::single_line, dim_clr, {});
@@ -2222,14 +2499,51 @@ void faces_view::draw_rows(render::draw_context& dc) const
 	if (_clear_filter_link->is_visible()) _clear_filter_link->render(dc, offset);
 }
 
+namespace
+{
+	// The People pane's links, drawn in its scrolled content, beside the links the view draws where it is: one stop for
+	// the keyboard, whose parts sit where each is drawn.
+	class pane_links final : public view_element
+	{
+		std::vector<view_element_ptr> _links;
+		pointi _offset;
+
+	public:
+		pane_links(std::vector<view_element_ptr> links, const pointi offset) : _links(std::move(links)), _offset(offset)
+		{
+		}
+
+		void visit_children(const std::function<void(const view_element_ptr&)>& visit) const override
+		{
+			for (const auto& link : _links) visit(link);
+		}
+
+		pointi children_offset() const override { return _offset; }
+	};
+}
+
+// The links of the People pane - Clear filter, which scrolls with its people - and of the faces pane's header - All
+// Unknown (docs/faces.md#96-a-folders-faces) or Their years (docs/faces.md#92-faces), which stay where they are - are
+// one stop, in the order they read.
 std::vector<keyboard_region> faces_view::keyboard_regions()
 {
-	if (!_clear_filter_link->is_visible()) return {};
-	return {{keyboard_area::listing,
-	         {_clear_filter_link},
-	         groups_offset(),
-	         groups_pane(),
-	         [this](const recti r) { scroll_into_view(_groups_scroller, _host, r); }}};
+	const auto reveal_people = [this](const recti r) { scroll_into_view(_groups_scroller, _host, r); };
+	const auto& header_link = _all_unknown_link->is_visible() ? _all_unknown_link : _years_link;
+	if (!header_link->is_visible())
+	{
+		if (!_clear_filter_link->is_visible()) return {};
+		return {{keyboard_area::listing, {_clear_filter_link}, groups_offset(), groups_pane(), reveal_people}};
+	}
+
+	std::vector<view_element_ptr> roots;
+	if (_clear_filter_link->is_visible())
+		roots.push_back(
+			std::make_shared<pane_links>(std::vector<view_element_ptr>{_clear_filter_link}, groups_offset()));
+	roots.push_back(header_link);
+	return {{keyboard_area::listing, std::move(roots), {}, recti(_extent), [this, reveal_people](const recti r)
+	{
+		if (r.left < _groups_width) reveal_people(r);
+	}}};
 }
 
 void faces_view::draw_cells(render::draw_context& dc) const
@@ -2303,6 +2617,11 @@ void faces_view::draw_cells(render::draw_context& dc) const
 	{
 		ui::draw_empty_message(dc, clip.inflate(-pad * 4), tt.faces_finding);
 	}
+	else if (_cells.empty() && _all_unknown_link->is_visible() && !scope_ready())
+	{
+		// docs/faces.md#96-a-folders-faces: which of Unknown's faces are in the folder is still being worked out.
+		ui::draw_empty_message(dc, clip.inflate(-pad * 4), tt.faces_reading);
+	}
 
 	const auto first = std::ranges::lower_bound(_cells, clip.top - offset.y, {},
 	                                            [](const cell& c) { return c.bounds.bottom; });
@@ -2325,15 +2644,16 @@ void faces_view::draw_cells(render::draw_context& dc) const
 		const auto faded = is_dragged ? 0.4f : c.hidden ? 0.6f : 1.0f;
 		draw_crop(dc, c.shown, square, alpha * faded, radius);
 
-		if (hovered && c.member == faces::member_kind::suggested && book_editable())
+		if (hovered)
 		{
-			for (const auto action : {suggestion_action::confirm, suggestion_action::reject, suggestion_action::name})
+			for (const auto action : shortcuts_of(static_cast<int>(i)))
 			{
 				const auto button = suggestion_button_bounds(static_cast<int>(i), action);
 				dc.draw_rounded_rect(button, core::color(ui::style::colors.bubble_background, alpha), radius);
-				const auto glyph = action == suggestion_action::confirm  ? icon_index::check
-				                   : action == suggestion_action::reject ? icon_index::remove2
-				                                                         : icon_index::rename;
+				const auto glyph = action == suggestion_action::confirm      ? icon_index::check
+				                   : action == suggestion_action::reject     ? icon_index::remove2
+				                   : action == suggestion_action::not_a_face ? icon_index::block
+				                                                             : icon_index::rename;
 				xdraw_icon(dc, glyph, button, text_clr, {});
 			}
 		}
@@ -2672,6 +2992,12 @@ view_controller_ptr faces_view::controller_from_location(const view_host_ptr& ho
 		                                                [view = shared_from_this()] { view->click_faces_title(); });
 	}
 
+	if (_all_unknown_link->is_visible() && ctx.occluded(_all_unknown_link->bounds))
+		return _all_unknown_link->controller_from_location(host, loc, {}, ctx);
+
+	if (_years_link->is_visible() && ctx.occluded(_years_link->bounds))
+		return _years_link->controller_from_location(host, loc, {}, ctx);
+
 	if (!_turn_on_bounds.is_empty())
 	{
 		const auto button = _turn_on_bounds.offset(faces_offset()).intersection(faces_pane());
@@ -2755,15 +3081,12 @@ view_controller_ptr faces_view::controller_from_location(const view_host_ptr& ho
 
 		const auto b = cell_bounds(index);
 		ctx.confine(b);
-		if (_cells[index].member == faces::member_kind::suggested && book_editable())
+		for (const auto action : shortcuts_of(index))
 		{
-			for (const auto action : {suggestion_action::confirm, suggestion_action::reject, suggestion_action::name})
-			{
-				const auto button = suggestion_button_bounds(index, action).intersection(faces_pane());
-				if (ctx.occluded(button))
-					return std::make_shared<faces_item_controller>(host, shared_from_this(), pane::faces, index, button,
-					                                               recti{}, action);
-			}
+			const auto button = suggestion_button_bounds(index, action).intersection(faces_pane());
+			if (ctx.occluded(button))
+				return std::make_shared<faces_item_controller>(host, shared_from_this(), pane::faces, index, button,
+				                                               recti{}, action);
 		}
 		return std::make_shared<faces_item_controller>(host, shared_from_this(), pane::faces, index, b, recti{});
 	}
@@ -2779,7 +3102,7 @@ void faces_view::hover_row(const int index)
 }
 
 // Confirm at the top left, rule out at the bottom left, and name as someone else at the bottom right, clear of the
-// selection's mark at the top right.
+// selection's mark at the top right. Not a face, on a face no suggestion, rules out at the bottom left too.
 recti faces_view::suggestion_button_bounds(const int index, const suggestion_action action) const
 {
 	const auto cell = _cells[index].bounds.offset(faces_offset());
@@ -2790,13 +3113,20 @@ recti faces_view::suggestion_button_bounds(const int index, const suggestion_act
 	return {left, top, left + edge, top + edge};
 }
 
+std::vector<faces_view::suggestion_action> faces_view::shortcuts_of(const int cell) const
+{
+	if (cell < 0 || cell >= static_cast<int>(_cells.size()) || !book_editable()) return {};
+	const auto& c = _cells[cell];
+	if (c.member == faces::member_kind::suggested)
+		return {suggestion_action::confirm, suggestion_action::reject, suggestion_action::name};
+	if (c.probably_not_face && c.shown.face) return {suggestion_action::not_a_face};
+	return {};
+}
+
 std::vector<faces_view::suggestion_button> faces_view::suggestion_buttons(const int cell) const
 {
 	std::vector<suggestion_button> result;
-	if (cell < 0 || cell >= static_cast<int>(_cells.size()) || _cells[cell].member != faces::member_kind::suggested ||
-	    !book_editable())
-		return result;
-	for (const auto action : {suggestion_action::confirm, suggestion_action::reject, suggestion_action::name})
+	for (const auto action : shortcuts_of(cell))
 	{
 		const auto b = suggestion_button_bounds(cell, action).intersection(faces_pane());
 		result.push_back({action, b.is_empty() ? recti{} : b});
@@ -2810,6 +3140,7 @@ std::string faces_view::suggestion_action_text(const suggestion_action action) c
 	{
 	case suggestion_action::confirm: return str_format(tt.faces_confirm_person_fmt, _faces_title);
 	case suggestion_action::reject: return str_format(tt.faces_not_person_fmt, _faces_title);
+	case suggestion_action::not_a_face: return std::string(tt.command_face_not_a_face);
 	case suggestion_action::name: break;
 	}
 	return std::string(tt.faces_name_someone_else);
@@ -2818,13 +3149,19 @@ std::string faces_view::suggestion_action_text(const suggestion_action action) c
 void faces_view::review_suggestion(const int index, const faces_view_model::shown& target,
                                    const std::string_view person, const suggestion_action action)
 {
-	if (index < 0 || index >= static_cast<int>(_cells.size()) || _review_person != person || !book_editable() ||
-	    _pending_model || _drag.active || _marquee.active)
+	if (index < 0 || index >= static_cast<int>(_cells.size()) || !book_editable() || _pending_model || _drag.active ||
+	    _marquee.active)
 		return;
 	const auto& c = _cells[index];
-	if (!target.face || c.member != faces::member_kind::suggested || c.shown.path != target.path ||
-	    c.shown.face != target.face || c.shown.area != target.area)
+	if (!target.face || c.shown.path != target.path || c.shown.face != target.face || c.shown.area != target.area)
 		return;
+	// docs/faces.md#91-people: a face very like one marked not a face is marked so itself, at a press.
+	if (action == suggestion_action::not_a_face)
+	{
+		if (c.probably_not_face) apply_placement({index}, faces::face_action::not_a_face);
+		return;
+	}
+	if (_review_person != person || c.member != faces::member_kind::suggested) return;
 	if (action == suggestion_action::name) name_cells({index}, true);
 	else
 		apply_placement({index},
@@ -2863,9 +3200,10 @@ void faces_view::bubble_heading_button(const int heading, const int button, view
 	const auto faces = count_faces(cells_under(heading).size());
 	hover.elements->add(
 		std::make_shared<text_element>(std::format("{} \u00b7 {}", heading_action_text(action), faces)));
-	const auto hint = action == heading_action::name   ? tt.faces_name_all_hint
-	                  : action == heading_action::hide ? tt.faces_hide_all_hint
-	                                                   : tt.faces_confirm_all_hint;
+	const auto hint = action == heading_action::name        ? tt.faces_name_all_hint
+	                  : action == heading_action::hide      ? tt.faces_hide_all_hint
+	                  : action == heading_action::not_faces ? tt.faces_all_not_faces_hint
+	                                                        : tt.faces_confirm_all_hint;
 	hover.elements->add(std::make_shared<text_element>(hint, render::font_face::dialog, render::text_style::multiline,
 	                                                   flex_item::new_line));
 }
@@ -2943,6 +3281,7 @@ void faces_view::click_heading(const int index, const platform::key_state keys)
 	_pane = pane::faces;
 
 	std::vector<std::string> chosen;
+	chosen.reserve(under.size());
 	for (const auto c : under) chosen.push_back(_cell_keys[c]);
 	using choice = ui::list_selection<std::string>::choice;
 	_face_selection.choose(chosen, keys.control ? choice::add : choice::replace);
@@ -3128,6 +3467,7 @@ void faces_view::end_marquee(const pointi loc)
 	// A band that touches no face leaves the selection as it was, as an empty one does in Items; one that does takes
 	// them as Items' does, or with Ctrl puts each in or out of the selection.
 	std::vector<std::string> chosen;
+	chosen.reserve(inside.size());
 	for (const auto c : inside) chosen.push_back(_cell_keys[c]);
 	using choice = ui::list_selection<std::string>::choice;
 	_face_selection.choose(chosen, toggle ? choice::toggle : choice::replace);
@@ -3182,7 +3522,9 @@ void faces_view::search_tooltip(view_hover_element& hover, const commands id)
 				const auto& cell = _cells[c];
 				if (id == commands::face_show_again && !cell.hidden) continue;
 				if (id == commands::face_hide && (!cell.shown.face || cell.hidden)) continue;
+				if (id == commands::face_not_a_face && (!cell.shown.face || cell.not_a_face)) continue;
 				if (id == commands::face_reject && !cell.shown.face) continue;
+				if (id == commands::face_delete && cell.shown.path.is_empty()) continue;
 				add_crop_preview(hover, cell.shown);
 				break;
 			}
@@ -3243,7 +3585,7 @@ void faces_view::bubble_cell(const int index, view_hover_element& hover)
 	hover.active_bounds = hover.window_bounds = cell_bounds(index);
 	hover.horizontal = true;
 	// The app's client area (including the inspector), in pixels already scaled for this display.
-	const auto app_area = _host && !_host->_extent.is_empty() ? _host->_extent : _extent;
+	const auto app_area = _host && !_host->extent().is_empty() ? _host->extent() : _extent;
 	const sizei photo_limit{std::max(1, app_area.cx / 3), std::max(1, app_area.cy / 3)};
 	hover.preferred_size = std::max(1, core::round(photo_limit.cx / _scale_factor));
 	hover.elements->flex_container.direction = flex_direction::column;
@@ -3251,6 +3593,7 @@ void faces_view::bubble_cell(const int index, view_hover_element& hover)
 	hover.elements->flex_container.align_items = flex_align::start;
 
 	const auto who = !_review_person.empty() ? std::string_view(_review_person)
+	                 : c.not_a_face          ? tt.command_face_not_a_face.sv()
 	                 : c.hidden              ? tt.faces_hidden_section.sv()
 	                                         : tt.unknown.sv();
 	hover.elements->add(std::make_shared<text_element>(who, render::font_face::title, render::text_style::multiline,
@@ -3377,7 +3720,8 @@ void faces_view::ensure_visible(const int cell)
 // Up and Down move among the groups, selecting as they go - Shift extends the selection - and Right goes to their
 // faces; among the faces the arrows move as among items, and Left from the first of a row goes back to the groups.
 // F2 names faces or renames a person, Delete rejects the person shown, C confirms the suggestions selected, H hides
-// the faces selected - or shows them again where they are all hidden - and Enter opens a face's picture.
+// the faces selected - or shows them again where they are all hidden - N marks them not faces, and Enter opens a
+// face's picture.
 bool faces_view::key_down(const char32_t key, const platform::key_state keys)
 {
 	if (keys.alt) return false;
@@ -3406,6 +3750,12 @@ bool faces_view::key_down(const char32_t key, const platform::key_state keys)
 	{
 		if (can_hide()) hide(true);
 		else if (can_show_again()) hide(false);
+		return true;
+	}
+
+	if (!keys.control && !keys.shift && (key == U'N' || key == U'n'))
+	{
+		if (can_mark_not_a_face()) mark_not_a_face();
 		return true;
 	}
 
@@ -3438,7 +3788,6 @@ bool faces_view::key_down_groups(const char32_t key, const platform::key_state k
 
 	const auto count = static_cast<int>(_rows.size());
 	const auto focus = focus_row();
-	auto next = focus;
 
 	if (key == platform::keys::SPACE)
 	{
@@ -3448,7 +3797,7 @@ bool faces_view::key_down_groups(const char32_t key, const platform::key_state k
 	}
 
 	const auto page = std::max(1, groups_pane().height() / std::max(1, _row_height) - 1);
-	next = ui::step_list_cursor(focus, count, key, page, false);
+	auto next = ui::step_list_cursor(focus, count, key, page, false);
 	if (next < 0) return false;
 	const auto step = key == platform::keys::UP || key == platform::keys::PRIOR || key == platform::keys::END ? -1 : 1;
 	while (next >= 0 && next < count && _rows[next].bounds.is_empty()) next += step;
@@ -3602,8 +3951,8 @@ std::string_view faces_view::status()
 view_bars faces_view::bars() const
 {
 	auto result = history_view_bars({commands::face_search, commands::face_person_search, commands::face_show_again,
-	                                 commands::face_hide, commands::face_rename_person, commands::face_name,
-	                                 commands::face_reject, commands::face_confirm});
+	                                 commands::face_hide, commands::face_not_a_face, commands::face_rename_person,
+	                                 commands::face_name, commands::face_reject, commands::face_confirm});
 	result.bottom_leading = {bar_control::face_filter, bar_control::face_size};
 	return result;
 }
@@ -3618,8 +3967,9 @@ view_menu faces_view::context_menu(const pointi loc)
 		_pane = pane::faces;
 		changed(false);
 		return {.list = {commands::face_open_in_folder, commands::none, commands::face_name, commands::face_confirm,
-		                 commands::face_reject, commands::face_hide, commands::face_show_again, commands::none,
-		                 commands::face_search, commands::none, commands::view_close}};
+		                 commands::face_reject, commands::face_hide, commands::face_not_a_face,
+		                 commands::face_show_again, commands::none, commands::face_search, commands::none,
+		                 commands::face_delete, commands::none, commands::view_close}};
 	}
 
 	if (const auto row = row_at(loc); row >= 0 && _rows[row].what != row::kind::surname)
@@ -3627,8 +3977,8 @@ view_menu faces_view::context_menu(const pointi loc)
 		if (!is_row_selected(row)) click_row(row, {}, false);
 		_pane = pane::groups;
 		changed(false);
-		return {
-			.list = {commands::face_rename_person, commands::face_person_search, commands::none, commands::view_close}};
+		return {.list = {commands::face_rename_person, commands::face_person_search, commands::face_person_years,
+		                 commands::none, commands::view_close}};
 	}
 
 	return view_base::context_menu(loc);

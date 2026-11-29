@@ -40,6 +40,16 @@ namespace faces
 		bool operator==(const face_signature& other) const { return (*this <=> other) == 0; }
 	};
 
+	// docs/faces.md#62-marks: whether a face is shown for review, hidden from it, or not a face at all - hidden too,
+	// and left out of every count of faces. The face database and the CSV keep these numbers, and of two marks the
+	// greater is the stronger.
+	enum class face_visibility : uint8_t
+	{
+		visible = 0,
+		hidden = 1,
+		not_a_face = 2,
+	};
+
 	// One face the book has a mark for, found again by where it is on its picture.
 	struct face_mark
 	{
@@ -48,10 +58,12 @@ namespace faces
 		// Its place in its picture's stable order, which decides between boxes that overlap alike.
 		int position = 0;
 		uint32_t person = 0; // Confirmed person, or zero for unknown.
-		bool hidden = false;
+		face_visibility visibility = face_visibility::visible;
 		std::vector<uint32_t> rejected;            // Sorted, unique person IDs. Never contains person.
 		std::optional<face_signature> signature{}; // Only on a picture mark, linking it to its portable decision.
 
+		// Hidden from review, as a face marked not a face is too.
+		bool is_hidden() const { return visibility != face_visibility::visible; }
 		bool operator==(const face_mark&) const = default;
 	};
 
@@ -132,6 +144,8 @@ namespace faces
 		assign,
 		reject,
 		hide,
+		// docs/faces.md#62-marks: hidden, and not a face at all.
+		not_a_face,
 		unhide,
 		unassign
 	};

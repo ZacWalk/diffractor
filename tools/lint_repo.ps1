@@ -320,7 +320,7 @@ try {
     }
 
     $rules['no-app-threads'] = @{
-        Why   = 'AGENTS.md "Strict code anti-patterns": use async_strategy or an existing queue, never a raw thread.'
+        Why   = 'AGENTS.md "Strict code anti-patterns": use async_strategy, an existing queue or platform::start_thread, never a raw thread.'
         Check = {
             $sourceFiles |
                 Where-Object { $_.Name -notmatch '^(platform_|test_)' } |
@@ -381,10 +381,10 @@ try {
     }
 
     $rules['frame-accessor'] = @{
-        # ui_dialog.h is excluded because it declares two ui::frame_ptr members named _frame in different
-        # classes: a dialog's, never null since the dialog stands ui::no_frame() in when its window could
-        # not be made, and a control's, which can be unset. Only the second is covered by the rule, and
-        # text alone cannot tell the two apart.
+        # ui_dialog.h is excluded because it declares two members named _frame in different classes: a
+        # dialog's ui::dialog_frame_ptr, never null since the dialog stands ui::no_frame() in when its window
+        # could not be made, and a control's ui::frame_ptr, which can be unset. Only the second is covered by
+        # the rule, and a file's text alone cannot tell their uses apart.
         Why   = 'AGENTS.md "Absent handles": a ui::frame_ptr member is reached only through its no_frame() accessor.'
         Check = {
             $sourceFiles |

@@ -25,6 +25,17 @@ view_elements_ptr make_media_transport(view_state& state, const display_state_pt
 
 	auto scrubber = std::make_shared<scrubber_element>(state._player, display);
 
+	// docs/design.md#keyboard: the keys that jump through what plays, named in the scrubber's bubble while they work.
+	scrubber->seek_keys([&state]
+	{
+		const auto back = state.find_command(commands::playback_seek_back);
+		const auto forward = state.find_command(commands::playback_seek_forward);
+		if (!back || !forward || !back->enable || !forward->enable) return std::string{};
+		auto keys = back->accelerators;
+		keys.insert(keys.end(), forward->accelerators.begin(), forward->accelerators.end());
+		return platform::format_keyboard_accelerator(keys);
+	});
+
 	// docs/faces.md#8-searching: where in a video the faces the search found it by are seen, worked out again only
 	// as the video, the search or what face search knows changes, not for every frame drawn.
 	struct found_cache
@@ -36,6 +47,7 @@ view_elements_ptr make_media_transport(view_state& state, const display_state_pt
 		scrubber_element::found_spans spans;
 	};
 
+	// NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks): a shared_ptr owns it; MSVC's count is opaque
 	scrubber->found_by([&state, display, cache = std::make_shared<found_cache>()]
 	{
 		const auto& item = display->is_one() ? display->_item1 : nullptr;

@@ -187,7 +187,7 @@ namespace faces
 	// The pictures `face:` lists: those holding a face whose similarity to a face the term names reaches
 	// `similar`. Answered once for each store generation and term, and empty while face search is off.
 	std::shared_ptr<const picture_set> pictures_like(std::string_view term);
-	// Whether `@face` lists a picture: at least one face found in it.
+	// Whether `@face` lists a picture: at least one face found in it that the user has not said is not a face.
 	bool has_found_faces(core::file_path path);
 
 	// ---- People (docs/faces.md#7-recognizing-people) --------------------------------------------------
@@ -247,8 +247,10 @@ namespace faces
 		int year = 0;
 		// Also includes names with no associated face region.
 		core::cached names;
-		picture_evidence(std::vector<named_region> r, const int y = 0, const core::cached n = {}) :
-			regions(std::move(r)), year(y), names(n)
+		// When it was taken, which Unknown's review order is by (docs/faces.md#91-people); empty where not known.
+		core::date_t taken;
+		picture_evidence(std::vector<named_region> r, const int y = 0, const core::cached n = {},
+		                 const core::date_t t = {}) : regions(std::move(r)), year(y), names(n), taken(t)
 		{
 		}
 	};
@@ -268,18 +270,30 @@ namespace faces
 		uint64_t book_generation = 0;
 		roster_ptr roster;
 		std::vector<face_person> people;
-		// Both in ascending face ID order for cheap visibility checks on a photograph.
+		// Each in ascending face ID order for cheap visibility checks on a photograph. Hidden holds every face hidden
+		// from review, those marked not a face among them; `not_faces` holds those alone, which are no faces at all
+		// (docs/faces.md#62-marks).
 		std::vector<uint32_t> unknown;
 		std::vector<uint32_t> hidden;
+		std::vector<uint32_t> not_faces;
 		// docs/faces.md#91-people: the same Unknown faces in review order - runs of faces that look alike, the largest
-		// first, then single faces, then from `unclear_from` the small or unclear ones - with each run's length. Empty
-		// where the pass was cancelled before ordering them.
+		// first, then single faces, then from `unclear_from` the small or unclear ones, then those very like a face
+		// marked not a face - with each run's length. A run's faces, and those of each section after the runs, are by
+		// date taken. Empty where the pass was cancelled before ordering them.
 		std::vector<uint32_t> unknown_by_similarity;
 		std::vector<uint32_t> unknown_runs;
 		size_t unclear_from = 0;
+		// The faces of Unknown very like one marked not a face, in ascending face ID order: Unknown's still, listed
+		// last in its review order until the user says what they are.
+		std::vector<uint32_t> probably_not_faces;
 		const std::vector<uint32_t>& unknown_for_review() const
 		{
 			return unknown_by_similarity.empty() ? unknown : unknown_by_similarity;
+		}
+		bool is_not_a_face(const uint32_t face) const { return std::ranges::binary_search(not_faces, face); }
+		bool is_probably_not_a_face(const uint32_t face) const
+		{
+			return std::ranges::binary_search(probably_not_faces, face);
 		}
 
 		struct membership
@@ -318,6 +332,10 @@ namespace faces
 	overview_ptr active_overview();
 	void set_active_overview(overview_ptr o);
 	std::vector<std::string> people_in(core::file_path path);
+
+	// docs/faces.md#62-marks: whether a picture's run holds a face - one found that the overview made from the same
+	// store does not say is not a face; any found, where there is no such overview.
+	bool holds_faces(const face_store& store, const overview* o, const picture_run& run);
 
 	// docs/faces.md#93-faces-on-a-picture: a face found on a picture that shows on it, with whom the overview and the
 	// face book say it is.
@@ -517,7 +535,7 @@ namespace faces
 		// The book's changes waiting for the database thread, in the order they were made. It writes them after each
 		// batch of its tasks and once more as Diffractor closes, when tasks still queued are dropped: nothing makes
 		// the face book again.
-		platform::queue<book_write> _book_writes;
+		df::handoff_queue<book_write> _book_writes;
 
 		void scan(uint64_t session);
 		void scan_pass(uint64_t session);
@@ -557,6 +575,8 @@ namespace faces
 		face_store_const_ptr store() const { return _store.load(); }
 		overview_ptr current_overview() const { return _overview.load(); }
 		scan_progress progress() const;
+		// docs/faces.md#62-marks: the faces the scan has found, less those the user says are not faces.
+		uint32_t faces_found() const;
 		// Whether face search has read every picture it can and grouped what it found as the store and the face book
 		// stand; true while it is off or paused, with nothing to wait for.
 		bool is_settled() const;
@@ -615,7 +635,7 @@ namespace faces
 		}
 		core::file_path book_path() const;
 		// The book's changes not yet written, taken by the database thread to write.
-		std::deque<book_write> take_book_writes() { return _book_writes.dequeue_all(); }
+		std::deque<book_write> take_book_writes() { return _book_writes.take_all(); }
 
 		// A write of metadata alone: the store's record of the picture is stamped with the file's new time, and
 		// turned where its declared orientation alone changed. The index's own record is the database's to stamp.

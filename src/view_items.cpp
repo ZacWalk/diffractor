@@ -8,7 +8,8 @@
 // Purpose: Items grid/list view. Displays thumbnails in grid layout, handles
 // selection, keyboard navigation, context menus, and item interactions. Also
 // builds the selection detail pane, including the verbose metadata block tree, and the stack of
-// panels a selection is presented as, which fullscreen shares.
+// panels a selection is presented as, which fullscreen shares; and the line above the results that says how a
+// search was answered, or that the collection is being read the first time, with what it counts in the background.
 
 #include "pch.h"
 #include "model.h"
@@ -23,6 +24,7 @@
 #include "ui_tracker.h"
 #include "view_items.h"
 #include "app_sidebar.h"
+#include "app_command_line.h"
 #include "libdesktop/ui/list_selection.h"
 
 static view_element_ptr find_center_scroll_element(const std::vector<view_element_ptr>& elements,
@@ -172,23 +174,24 @@ public:
 		}
 	}
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
 		_cancel = false;
 		_selecting = false;
 		_edge_scroll.reset();
-		_last_loc = _start_loc = loc;
-		_last_logical_loc = _start_logical_loc = _scroller.device_to_logical(loc);
+		_last_loc = _start_loc = e.loc;
+		_last_logical_loc = _start_logical_loc = _scroller.device_to_logical(e.loc);
 		update_state();
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
-		_last_loc = loc;
+		_last_loc = e.loc;
 		update_state();
 		carry();
-		update_hover_preview(loc);
+		update_hover_preview(e.loc);
 	}
 
 	// Once the pointer is out of the start area the press is a band until it is let go, as every list's band is:
@@ -260,23 +263,25 @@ public:
 
 	// A release selects only after a press here: the press of a click that closed a menu is the menu's, and its
 	// release alone is no click on an item.
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state keys) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		if (!_tracking) return;
 
-		_last_loc = loc;
+		_last_loc = e.loc;
 		update_state();
 
-		invoke_select(keys, false);
+		invoke_select(e.keys, false);
 
 		end_selecting();
 	}
 
-	void on_mouse_left_button_double_click(const pointi loc, const platform::key_state keys) override
+	void on_double_click(const platform::pointer_event& e) override
 	{
-		_last_loc = loc;
+		if (e.button != platform::pointer_button::left) return;
+		_last_loc = e.loc;
 		update_state();
-		invoke_select(keys, true);
+		invoke_select(e.keys, true);
 		end_selecting();
 	}
 
@@ -320,47 +325,50 @@ public:
 	{
 	}
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
 		_cancel = false;
-		_last_loc = _start_loc = loc;
-		_last_logical_loc = _start_logical_loc = _scroller.device_to_logical(loc);
+		_last_loc = _start_loc = e.loc;
+		_last_logical_loc = _start_logical_loc = _scroller.device_to_logical(e.loc);
 		_drag_started = false;
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
-		_last_loc = loc;
+		_last_loc = e.loc;
 
 		// Leaving the tile is not enough on its own: the tiles abut, so a press near an edge turned a
 		// one-pixel twitch into a drag of the whole selection. The distance every press goes before it is a
 		// drag has to be covered as well, so one surface does not hold two thresholds.
-		if (_tracking && !_cancel && !_bounds.contains(loc) && ui::is_drag(_start_loc, loc))
+		if (_tracking && !_cancel && !_bounds.contains(e.loc) && ui::is_drag(_start_loc, e.loc))
 		{
 			start_drag();
 		}
 		else
 		{
-			update_hover_preview(loc);
+			update_hover_preview(e.loc);
 		}
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state keys) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
-		_last_loc = loc;
+		if (e.button != platform::pointer_button::left) return;
+		_last_loc = e.loc;
 		const auto pressed = std::exchange(_tracking, false);
 
 		if (pressed && !_drag_started && !_cancel && _hover_item)
 		{
-			_state.select(_parent._host, _hover_item, keys.control, keys.shift, false);
+			_state.select(_parent._host, _hover_item, e.keys.control, e.keys.shift, false);
 			_state.stop_slideshow();
 		}
 	}
 
-	void on_mouse_left_button_double_click(const pointi loc, const platform::key_state /*keys*/) override
+	void on_double_click(const platform::pointer_event& e) override
 	{
-		_last_loc = loc;
+		if (e.button != platform::pointer_button::left) return;
+		_last_loc = e.loc;
 		open_item(_hover_item);
 	}
 
@@ -430,6 +438,7 @@ void items_view::refresh()
 items_view::items_view(view_state& s, view_host_ptr host) :
 	_state(s), _host(std::move(host)), _sidebar(std::make_shared<sidebar_host>(s))
 {
+	_items_scroller.minimap = true;
 	_items_scroller.popup_func = [this](view_hover_element& hover, const pointi loc)
 	{
 		items_scroll_popup(hover, loc);
@@ -454,7 +463,7 @@ items_view::~items_view()
 	// A listing held by a latched controller can outlive the view; without this its next toggle
 	// would call back into a destroyed view.
 	_metadata_tree->invalidate = nullptr;
-	ui::animations.erase(this);
+	ui::stop_animation(this);
 }
 
 bool items_view::sidebar_visible() const
@@ -512,21 +521,23 @@ public:
 
 	platform::cursor cursor() const override { return platform::cursor::left_right; }
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
 		_start_width = _view._sidebar_width;
-		_view.sidebar_width(loc.x);
+		_view.sidebar_width(e.loc.x);
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
-		if (_tracking) _view.sidebar_width(loc.x);
+		if (_tracking) _view.sidebar_width(e.loc.x);
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
-		if (_tracking) _view.sidebar_width(loc.x);
+		if (e.button != platform::pointer_button::left) return;
+		if (_tracking) _view.sidebar_width(e.loc.x);
 		_tracking = false;
 		// The width is persisted once here rather than on every move, which would write the whole
 		// settings store to the registry for each pointer message.
@@ -550,10 +561,10 @@ bool items_view::is_caption_area(const pointi /*loc*/) const
 
 // The list's own controls sit at the end of the status bar, where they stay on screen however far
 // the list scrolls: size and filter first, then the type filters and subfolders, then the totals
-// beside the grouping they are not part of. The bar starts under the sidebar with one toolbar: the
-// Options cog, beside the overview of the collection Options opens on; Tools, Playback options and the
-// session's Recent changes, as icons; then Open, labelled with what is selected, where a file browser's
-// status bar says it.
+// beside the grouping they are not part of. The bar starts under the sidebar with one toolbar: where there
+// is another screen, the button that shows the selection on it; the Options cog, beside the overview of the
+// collection Options opens on; Tools, Playback options and the session's Recent changes, as icons; then Open,
+// labelled with what is selected, where a file browser's status bar says it.
 view_bars items_view::bars() const
 {
 	return {
@@ -563,6 +574,7 @@ view_bars items_view::bars() const
 	               commands::menu_group_toolbar},
 		.bottom_leading =
 			{
+				commands::view_other_screen,
 				commands::options,
 				commands::menu_tools,
 				commands::playback_menu,
@@ -708,6 +720,362 @@ view_element_ptr items_view::build_location_breakdown_row()
 	return row;
 }
 
+namespace
+{
+	// docs/collections.md#6-the-collections-edge: while the collection is read - its first walk, or the metadata the
+	// read has not reached - a search of it may not say there is none, nor count it.
+	bool is_reading_collection(const index_state& index)
+	{
+		return !index.is_init_complete() || index.indexing.load() > 0;
+	}
+
+	// docs/design.md#navigation-and-search: the profile is reading its collection for the first time - it has folders
+	// to read, indexing is on, and no read of them has run to the end - from its start until its last item is read.
+	bool is_first_read(const index_state& index)
+	{
+		return !setting.collection_read && !command_line.no_indexing && index.has_index_roots() &&
+		       !index.is_fully_loaded();
+	}
+
+	std::string with_count(const std::string_view label, const std::optional<uint64_t> count)
+	{
+		return count ? std::format("{} ({})", label, platform::format_number(core::to_string(*count)))
+		             : std::string(label);
+	}
+
+	// Issue #107: two words that must both match, joined by or instead. Only a search of the collection, which the
+	// index counts without walking a folder.
+	std::optional<df::search_t> either_search(const df::search_t& search)
+	{
+		const auto& terms = search.terms();
+		if (search.has_selector() || search.has_related() || terms.size() != 2) return std::nullopt;
+
+		for (const auto& t : terms)
+		{
+			const auto& m = t.modifiers;
+			if (!m.positive || m.logical_op == df::search_term_modifier_bool::m_or || m.begin_group != 0 ||
+			    m.end_group != 0)
+				return std::nullopt;
+		}
+
+		auto second = terms[1];
+		second.modifiers.logical_op = df::search_term_modifier_bool::m_or;
+		return df::search_t().with(terms[0]).with(second);
+	}
+
+	// Issue #154: one folder searched without its subfolders, and the same search with them.
+	std::optional<df::search_t> subfolders_search(const df::search_t& search)
+	{
+		const auto& selectors = search.selectors();
+		if (!search.has_terms() || search.has_related() || selectors.size() != 1 || selectors.front().is_recursive())
+			return std::nullopt;
+
+		auto result = search;
+		result.set_recursive(true);
+		return result;
+	}
+
+	// A plain word that names an occasion, and the search for what the word finds or the occasion does: nothing the
+	// word finds is lost.
+	struct occasion_offer
+	{
+		std::string name;
+		df::search_t search;
+	};
+
+	// The language is the interface's, read on the UI thread and handed to a worker.
+	std::optional<occasion_offer> find_occasion_offer(const df::search_t& search, const std::string_view language)
+	{
+		if (search.has_related()) return std::nullopt;
+
+		const auto& terms = search.terms();
+
+		for (size_t i = 0; i < terms.size(); ++i)
+		{
+			const auto& word = terms[i];
+			if (word.type != df::search_term_type::text || !word.modifiers.positive) continue;
+
+			const auto occasion = df::occasion_search_for_word(word.text, language);
+			if (!occasion || occasion->terms().empty()) continue;
+
+			// Asked for already, in whatever words.
+			const auto& added = occasion->terms();
+			const auto asked = std::ranges::all_of(added, [&terms](const df::search_term& a)
+			{
+				return std::ranges::any_of(terms, [&a](const df::search_term& t)
+				{ return t.type == a.type && t.date_val == a.date_val && t.modifiers.positive; });
+			});
+			if (asked) continue;
+
+			df::search_t result;
+			for (const auto& s : search.selectors()) result.add_selector(s);
+
+			// The word alone needs no brackets: `christmas or original:christmas`.
+			const auto alone = terms.size() == 1;
+
+			for (size_t j = 0; j < terms.size(); ++j)
+			{
+				if (j != i)
+				{
+					result.with(terms[j]);
+					continue;
+				}
+
+				auto widened = word;
+				const auto closes = widened.modifiers.end_group;
+				widened.modifiers.end_group = 0;
+				if (!alone) widened.modifiers.begin_group += 1;
+				result.with(widened);
+
+				for (size_t k = 0; k < added.size(); ++k)
+				{
+					auto term = added[k];
+					if (k == 0)
+					{
+						term.modifiers.logical_op = df::search_term_modifier_bool::m_or;
+						if (added.size() > 1) term.modifiers.begin_group += 1;
+					}
+					if (k + 1 == added.size())
+					{
+						term.modifiers.end_group += (added.size() > 1 ? 1 : 0) + (alone ? 0 : 1) + closes;
+					}
+					result.with(term);
+				}
+			}
+
+			const auto& first = added.front();
+			const auto named = first.type == df::search_term_type::date &&
+			                           first.date_val.occasion != df::occasion_type::none
+			                       ? df::occasion_display_name(first.date_val.occasion, language)
+			                       : std::string_view{};
+			return occasion_offer{std::string(named.empty() ? std::string_view(word.text) : named), std::move(result)};
+		}
+
+		return std::nullopt;
+	}
+}
+
+bool search_notice_needs_facts(const df::search_t& search, const bool listed_nothing)
+{
+	return (listed_nothing && (either_search(search) || subfolders_search(search))) ||
+	       find_occasion_offer(search, setting.language).has_value();
+}
+
+search_notice_facts find_search_notice_facts(index_state& index, const df::search_t& search, const bool listed_nothing,
+                                             const bool reading, const std::string_view language,
+                                             const core::cancel_token& token)
+{
+	search_notice_facts result;
+	search_counter counter(index);
+
+	const auto count = [&counter, &token](const df::search_t& s) -> std::optional<uint64_t>
+	{
+		const auto summary = counter.count(s, token);
+		if (token.is_cancelled()) return std::nullopt;
+		return summary.total_items().count;
+	};
+
+	if (listed_nothing && !reading)
+	{
+		if (const auto either = either_search(search))
+		{
+			const auto& terms = search.terms();
+			result.term_counts[0] = count(df::search_t().with(terms[0]));
+			result.term_counts[1] = count(df::search_t().with(terms[1]));
+			result.either_count = count(*either);
+		}
+	}
+
+	if (listed_nothing)
+	{
+		if (const auto with_subfolders = subfolders_search(search))
+		{
+			// What the search itself read of the folder: one it left no node for is not read again to draw a line.
+			const auto folder = search.selectors().front().folder();
+
+			if (index.knows_folder(folder))
+			{
+				if (const auto node = index.validate_folder(folder, false, core::utc_now()).folder)
+				{
+					result.folder_known = true;
+					result.folder_has_files = std::ranges::any_of(node->files, [](const df::index_file_item& f)
+					{ return !(f.flags && df::index_item_flags::is_sidecar); });
+					const auto subfolders = node->folders_snapshot();
+					result.folder_has_subfolders = std::ranges::any_of(
+						*subfolders, [](const df::index_folder_item_ptr& f) { return !f->is_excluded; });
+				}
+			}
+
+			// Counted from what the index holds of the collection's folders. A folder outside it would have to be
+			// walked, so its count is left out.
+			if (result.folder_has_subfolders && !reading && index.is_collection_search(*with_subfolders))
+			{
+				const auto summary = index.count_matches(*with_subfolders, token);
+				if (!token.is_cancelled()) result.subfolders_count = summary.total_items().count;
+			}
+		}
+	}
+
+	if (!reading && !search.has_selector())
+	{
+		if (const auto offer = find_occasion_offer(search, language))
+		{
+			result.listed_count = count(search);
+			result.occasion_count = count(offer->search);
+		}
+	}
+
+	return result;
+}
+
+std::optional<search_notice> make_search_notice(const df::search_t& search, const bool listed_nothing,
+                                                const search_notice_facts* const facts)
+{
+	// Issue #178: a scope the search did not know, said while the search still reads as it was typed.
+	const auto& typed = search.raw_text();
+
+	for (const auto& unknown : search.unknown_scopes())
+	{
+		if (typed.empty() || core::ifind(typed, unknown.scope + ':') == std::string_view::npos) continue;
+		return search_notice{str_format(tt.search_notice_unknown_scope_fmt.sv(), unknown.scope, unknown.term)};
+	}
+
+	if (!facts) return std::nullopt;
+
+	if (listed_nothing)
+	{
+		if (const auto either = either_search(search);
+		    either && facts->term_counts[0] && facts->term_counts[1] && facts->either_count.value_or(0) > 0)
+		{
+			const auto& terms = search.terms();
+			return search_notice{
+				str_format(tt.search_notice_both_fmt.sv(), with_count(df::format_term(terms[0]), facts->term_counts[0]),
+			               with_count(df::format_term(terms[1]), facts->term_counts[1])),
+				with_count(tt.search_notice_show_either.sv(), facts->either_count), *either};
+		}
+
+		// A count of none says the subfolders hold nothing either, and the line would offer nothing.
+		if (const auto with_subfolders = subfolders_search(search); with_subfolders && facts->folder_known &&
+		    facts->folder_has_subfolders && facts->subfolders_count.value_or(1) > 0)
+		{
+			const auto& fmt = facts->folder_has_files ? tt.search_notice_not_subfolders_fmt
+			                                          : tt.search_notice_only_folders_fmt;
+			return search_notice{str_format(fmt.sv(), search.selectors().front().folder().text().sv()),
+			                     with_count(tt.search_notice_include_subfolders.sv(), facts->subfolders_count),
+			                     *with_subfolders};
+		}
+	}
+
+	// Offered when the occasion would add to what the word lists, or when that could not be counted.
+	if (const auto offer = find_occasion_offer(search, setting.language);
+	    offer && (!facts->occasion_count || *facts->occasion_count > facts->listed_count.value_or(0)))
+	{
+		return search_notice{{}, with_count(str_format(tt.search_notice_also_occasion_fmt.sv(), offer->name),
+		                                    facts->occasion_count),
+		                     offer->search};
+	}
+
+	return std::nullopt;
+}
+
+// Only the latest question's pass is worth finishing: asking another stops the one before.
+static std::atomic_int search_notice_version;
+
+void items_view::ask_search_notice(const notice_question& question)
+{
+	const core::cancel_token token(search_notice_version);
+	if (!search_notice_needs_facts(question.search, question.listed_nothing)) return;
+
+	if (!_notice_answered)
+	{
+		_notice_answered = std::make_shared<std::function<void(uint64_t, search_notice_facts)>>(
+			[this](const uint64_t request, search_notice_facts facts)
+		{
+			// The answer to a question since replaced says nothing of the one standing now.
+			if (request != _notice_request) return;
+			_notice_facts = std::move(facts);
+			_state.invalidate_view(view_invalid::group_layout_complete);
+		});
+	}
+
+	_state.queue_async(async_queue::query, [&index = _state.item_index, &async = _state._async,
+	                                        answered = std::weak_ptr(_notice_answered), request = _notice_request,
+	                                        question, language = setting.language, token]
+	{
+		if (token.is_cancelled()) return;
+		auto facts = find_search_notice_facts(index, question.search, question.listed_nothing, question.reading,
+		                                      language, token);
+		if (token.is_cancelled()) return;
+
+		async.queue_ui([answered, request, facts = std::move(facts)]() mutable
+		{
+			if (const auto f = answered.lock()) (*f)(request, std::move(facts));
+		});
+	});
+}
+
+// Above the results: what the line says, then its way out.
+view_element_ptr items_view::build_notice_row(const search_notice& notice) const
+{
+	auto row = std::make_shared<view_elements>(flex_item::stretch);
+	row->flex_container.justify = flex_justify::center;
+	row->flex_container.align_items = flex_align::center;
+	row->flex_container.gap = {8, 4};
+	row->flex_container.padding = {8, 4};
+
+	if (!notice.text.empty())
+	{
+		auto text = std::make_shared<text_element>(notice.text, render::font_face::dialog,
+		                                           render::text_style::multiline_center, flex_item::center);
+		text->padding = {6, 4};
+		row->add(std::move(text));
+	}
+
+	if (!notice.action.empty())
+	{
+		std::function<void()> open = [this, search = notice.action_search] { _state.open(_host, search, {}); };
+		auto button = std::make_shared<link_element>(notice.action, std::move(open), render::font_face::dialog,
+		                                             render::text_style::single_line_center, flex_item::center, true);
+		button->padding = {8, 6};
+		row->add(std::move(button));
+	}
+
+	return row;
+}
+
+// Brings the first read's line up to date: the items read so far, as the sidebar's progress counts them, none while
+// the read is still finding them. Answers whether it changed.
+bool items_view::update_reading_line()
+{
+	if (!_reading_line) return false;
+
+	const auto progress = _state.item_index.indexing_progress();
+	auto text = format_plural_text(tt.reading_collection_fmt,
+	                               std::max(0, progress.index_item_count - progress.index_item_remaining));
+	if (text == _reading_line->text()) return false;
+
+	_reading_line->text(text);
+	return true;
+}
+
+// docs/design.md#navigation-and-search: the first read's line comes with the read and goes when it ends, counting as
+// it goes. Nothing else rebuilds the listing while the collection's folders are walked, so the frame's tick asks, at
+// most once a second, while Items is shown.
+void items_view::follow_first_read(const double time_now)
+{
+	if (time_now < _next_first_read_check || _state.view_mode() != view_type::items) return;
+	_next_first_read_check = time_now + 1.0;
+
+	if (is_first_read(_state.item_index) != (_reading_line != nullptr))
+	{
+		_state.invalidate_view(view_invalid::group_layout_complete);
+	}
+	else if (update_reading_line())
+	{
+		_state.invalidate_view(view_invalid::view_layout);
+	}
+}
+
 void items_view::items_changed(const bool path_changed)
 {
 	// Anchored to nothing, the listing keeps its place in proportion, which a sort within a group leaves as it was.
@@ -738,6 +1106,37 @@ void items_view::items_changed(const bool path_changed)
 	const auto has_items = _state.has_display_items();
 	const auto total_count = _state.search_items().size();
 	const auto shown_count = _state.display_items().size();
+	const auto& query = _state.search();
+
+	// docs/design.md#navigation-and-search: a profile that has read its collection's folders to the end is not told
+	// again that its collection is being read for the first time.
+	if (!setting.collection_read && _state.item_index.is_fully_loaded() && _state.item_index.has_index_roots())
+	{
+		setting.collection_read = true;
+	}
+
+	const auto first_read = is_first_read(_state.item_index);
+	const auto reading = first_read || is_reading_collection(_state.item_index);
+
+	if (first_read)
+	{
+		if (!_reading_line)
+		{
+			_reading_line = std::make_shared<text_element>(std::string_view{}, render::font_face::dialog,
+			                                               render::text_style::multiline_center, flex_item::stretch);
+			_reading_line->padding = {8, 6};
+		}
+
+		update_reading_line();
+		elements.emplace_back(_reading_line);
+	}
+	else
+	{
+		_reading_line.reset();
+	}
+
+	// The line that says how the search was answered goes here, above any other row, once it is known below.
+	const auto notice_at = elements.size();
 
 	if (auto related_row = build_related_header_row())
 	{
@@ -785,21 +1184,57 @@ void items_view::items_changed(const bool path_changed)
 		action_elements.emplace_back(std::move(link));
 	};
 
+	// docs/design.md#navigation-and-search: the line that says how the search was answered, from what a background
+	// pass finds out. It is asked again only when the question changes, and not while the search still runs.
+	std::optional<search_notice> notice;
+
+	if (!is_searching)
+	{
+		const notice_question question{query, total_count == 0, reading};
+
+		if (_notice_asked != question)
+		{
+			_notice_asked = question;
+			_notice_facts.reset();
+			++_notice_request;
+			ask_search_notice(question);
+		}
+
+		notice = make_search_notice(query, question.listed_nothing, _notice_facts ? &*_notice_facts : nullptr);
+	}
+
+	if (notice && has_items)
+	{
+		elements.insert(elements.begin() + static_cast<std::ptrdiff_t>(notice_at), build_notice_row(*notice));
+	}
+
 	if (is_searching)
 	{
 		add_status(tt.searching_text, render::font_face::title);
 	}
-	else if (!has_items && (_state.search().has_selector() || _state.search().has_terms()))
+	else if (!has_items && (query.has_selector() || query.has_terms()))
 	{
 		// Give feedback when a committed search / path resolves to no items, instead of silently
 		// showing an empty view. A folder browse just shows "Empty Folder"; an actual search shows
 		// "Nothing found" plus guidance on widening the index. A folder emptied by the type filters
 		// is not empty, so it says "Nothing found" and leaves the recovery to the filter action.
-		const auto browsing_folder = _state.search().is_folder();
-		add_status(browsing_folder && !has_filtered_out ? tt.empty_folder : tt.nothing_found1,
-		           render::font_face::title);
+		const auto browsing_folder = query.is_folder();
+		// docs/collections.md#6-the-collections-edge: a search of the collection while it is read says so rather than
+		// that there is none. A folder a search names is read whether or not the collection is.
+		const auto still_reading = reading && !query.has_selector() && !has_filtered_out;
 
-		if (!browsing_folder && !has_filtered_out)
+		if (still_reading)
+		{
+			// The line above says it while the collection is read the first time.
+			if (!first_read) add_status(tt.indexing_message, render::font_face::dialog);
+		}
+		else
+		{
+			add_status(browsing_folder && !has_filtered_out ? tt.empty_folder : tt.nothing_found1,
+			           render::font_face::title);
+		}
+
+		if (!browsing_folder && !has_filtered_out && !still_reading)
 		{
 			// docs/design.md#system-states-and-consistency: a location query that finds nothing must explain itself
 			// and offer the next action. That moment is where trust in the search is won or lost.
@@ -850,8 +1285,24 @@ void items_view::items_changed(const bool path_changed)
 					_state.open(_host, search, {});
 				}));
 			}
+		}
 
-			// State the collection's edge, then offer the one move that widens it.
+		if (notice)
+		{
+			if (!notice->text.empty()) add_status(notice->text, render::font_face::dialog);
+			if (!notice->action.empty())
+			{
+				add_action(notice->action, std::function<void()>([this, search = notice->action_search]
+				{
+					_state.open(_host, search, {});
+				}));
+			}
+		}
+
+		// State the collection's edge, then offer the one move that widens it. A folder a search names is read
+		// wherever it is, so only a search of the collection meets the edge.
+		if (!browsing_folder && !has_filtered_out && !still_reading && !query.has_selector())
+		{
 			add_status(tt.nothing_found2, render::font_face::dialog);
 			add_action(tt.nothing_found_add_folders.sv(),
 			           std::function<void()>([this] { _state.invoke(commands::options); }));
@@ -864,11 +1315,64 @@ void items_view::items_changed(const bool path_changed)
 		           std::function<void()>([this] { _state.clear_filters(); }));
 	}
 
-	if (has_items && is_date_group_order(_state.effective_group_order()))
+	const auto shown_order = _state.effective_group_order();
+
+	// A year is a date, so its groups follow the date direction as the date groups do.
+	if (has_items && (is_date_group_order(shown_order) || shown_order == group_by::year))
 	{
 		add_action(setting.sort_dates_descending ? tt.command_sort_dates_ascending.sv()
 		                                         : tt.command_sort_dates_descending.sv(),
-		           setting.sort_dates_descending ? commands::sort_dates_ascending : commands::sort_dates_descending);
+		           _state.find_command(setting.sort_dates_descending ? commands::sort_dates_ascending
+		                                                             : commands::sort_dates_descending));
+	}
+
+	// The sort by name or size chosen offers its other direction here, as the dates do; a related search and a
+	// shuffle keep their own order.
+	const auto sorts_by_choice = has_items && shown_order != group_by::related && shown_order != group_by::shuffle;
+
+	if (sorts_by_choice && _state.sort_order() == sort_by::name)
+	{
+		add_action(setting.sort_names_descending ? tt.command_sort_names_ascending.sv()
+		                                         : tt.command_sort_names_descending.sv(),
+		           _state.find_command(setting.sort_names_descending ? commands::sort_names_ascending
+		                                                             : commands::sort_names_descending));
+	}
+	else if (sorts_by_choice && _state.sort_order() == sort_by::size)
+	{
+		add_action(setting.sort_sizes_ascending ? tt.command_sort_sizes_descending.sv()
+		                                        : tt.command_sort_sizes_ascending.sv(),
+		           _state.find_command(setting.sort_sizes_ascending ? commands::sort_sizes_descending
+		                                                            : commands::sort_sizes_ascending));
+	}
+
+	// docs/design.md#application-structure: a collection folder some of whose items have copies in other folders says
+	// how many, and opens those copy sets whole. Left out while the collection is read, when the sets are not all
+	// known, rather than counted short.
+	if (has_items && !is_searching && !reading && query.is_folder() && query.is_showing_folder() &&
+	    !query.has_related() && !query.selectors().front().has_wildcard() && _state.search_is_in_collection())
+	{
+		if (const auto copies = df::count_copies_elsewhere(_state.search_items()); copies.here > 0)
+		{
+			const auto copies_search = df::copies_elsewhere_search(query.selectors().front().folder());
+			auto row = std::make_shared<view_elements>(flex_item::center);
+			row->flex_container.justify = flex_justify::center;
+			row->flex_container.align_items = flex_align::center;
+			row->flex_container.gap = {8, 8};
+			row->add(std::make_shared<text_element>(format_plural_text(tt.copies_elsewhere_fmt, copies.here),
+			                                        render::font_face::dialog, render::text_style::single_line_center,
+			                                        flex_item::center));
+
+			auto show = std::make_shared<link_element>(
+				format_plural_text(tt.show_all_copies_fmt, copies.total),
+				std::function<void()>([this, copies_search] { _state.open(_host, copies_search, {}); }),
+				std::function<void(view_hover_element&)>([copies_search](const view_hover_element& hover)
+				{ hover.elements->add(std::make_shared<text_element>(copies_search.text())); }),
+				render::font_face::dialog, render::text_style::single_line_center, flex_item::center);
+			show->full_background(true);
+			show->padding = {8, 6};
+			row->add(std::move(show));
+			status_elements.emplace_back(std::move(row));
+		}
 	}
 
 	if (!status_elements.empty() || !action_elements.empty())
@@ -946,28 +1450,30 @@ public:
 
 	void update_pos(const pointi loc) const { _view.splitter_pos(loc.x, _tracking); }
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
 		_start = _view.splitter_pos();
-		_start_loc = loc;
-		update_pos(loc);
+		_start_loc = e.loc;
+		update_pos(e.loc);
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
 		if (_tracking)
 		{
-			update_pos(loc);
+			update_pos(e.loc);
 		}
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		if (_tracking)
 		{
 			_tracking = false;
-			update_pos(loc);
+			update_pos(e.loc);
 		}
 	}
 
@@ -1248,9 +1754,20 @@ view_menu items_view::context_menu(const pointi loc)
 		const auto i = region == view_region::items ? _state.item_from_location(_items_scroller.device_to_logical(loc))
 		                                            : nullptr;
 
-		if (!i) return s_listing_space_menu;
+		// docs/faces.md#96-a-folders-faces: a folder's menu - a folder listed, or the listing of one folder away from
+		// its items - opens Faces on its faces.
+		if (!i)
+		{
+			auto menu = s_listing_space_menu;
+			if (const auto& search = _state.search(); search.is_folder() && search.selectors().size() == 1)
+				menu.own = {make_review_faces_command(_state, search.selectors().front().folder())};
+			return menu;
+		}
 		if (!i->is_selected()) _state.select(_host, i, false, false, false);
-		return s_listing_menu;
+		if (!i->is_folder()) return s_listing_menu;
+		auto menu = s_listing_menu;
+		menu.own = {make_review_faces_command(_state, i->folder())};
+		return menu;
 	}
 
 	// A picture zoomed or compared fills the pane.
@@ -1615,7 +2132,7 @@ void items_view::render(render::draw_context& dc, const view_controller_ptr /*co
 		const auto logical_view_bounds = calc_logical_items_bounds();
 
 		update_selection_marks();
-		_items_scroller.draw_scroll(dc);
+		_items_scroller.draw_scroll(dc, &_items_map);
 		_media_scroller.draw_scroll(dc);
 
 		if (_splitter_active == 0)
@@ -1807,15 +2324,48 @@ void items_view::update_selection_marks()
 	_items_scroller.marks(std::move(centres), ui::style::colors.view_selected_background);
 }
 
-// The bands of the scroll bar are named after the groups, as libdesktop folds runs too short to see into the band
-// that follows.
+// The bands named after the groups, over a minimap of the list: each laid-out item a grey block where it lies. A
+// group's band - and the line the minimap draws where it starts - begins at its title, which heads it in the list.
 void items_view::update_item_scroller_sections()
 {
 	const auto& groups = _state.groups();
+	const auto top = _items_scroller.client_bounds().top;
+	// Each group's title is the element laid out just before it.
+	std::unordered_map<const df::item_group*, int> title_tops;
+	for (size_t i = 1; i < _item_elements.size(); ++i)
+	{
+		const auto* const group = dynamic_cast<const df::item_group*>(_item_elements[i].get());
+		if (group && dynamic_cast<const group_title_control*>(_item_elements[i - 1].get()))
+			title_tops[group] = _item_elements[i - 1]->bounds.top;
+	}
 	std::vector<ui::scroller_run> runs;
 	runs.reserve(groups.size());
-	for (const auto& group : groups) runs.push_back({group->scroll_text, group->icon, group->bounds.top});
-	_items_scroller.sections_from_runs(runs, groups.empty() ? 0 : groups.back()->bounds.bottom);
+	for (const auto& group : groups)
+	{
+		const auto title = title_tops.find(group.get());
+		const auto start = title != title_tops.end() ? title->second : group->bounds.top;
+		runs.push_back({group->scroll_text, group->icon, start - top});
+	}
+	_items_scroller.sections_from_runs(runs, groups.empty() ? 0 : groups.back()->bounds.bottom - top);
+	paint_items_map();
+}
+
+void items_view::paint_items_map()
+{
+	const auto track = _items_scroller.can_scroll() ? _items_scroller.track_bounds() : recti{};
+	_items_map.reset(track.extent());
+	if (track.is_empty()) return;
+
+	const auto client = _items_scroller.client_bounds();
+	const auto extent = _items_scroller.scroll_extent();
+	const auto ink = ui::scroll_map::entry_ink(ui::style::colors.view_background, ui::style::colors.view_text);
+	for (const auto& group : _state.groups())
+	{
+		for (const auto& item : group->items())
+		{
+			if (!item->bounds.is_empty()) _items_map.block(item->bounds.offset(-client.left, -client.top), extent, ink);
+		}
+	}
 }
 
 int layout_stacked(const std::vector<view_element_ptr>& elements, const std::vector<recti>& slots,
@@ -1987,12 +2537,17 @@ void items_view::layout(render::measure_context& mc, const sizei extent)
 		const auto scroll_text_width = mc.measure_text("88888", render::font_face::dialog,
 		                                               render::text_style::single_line, _client_extent.cx / 5)
 		                                   .cx;
+		// The scroll bar is a minimap of the list: wide enough for a band's name, and for two pixels for each
+		// thumbnail abreast, at the thumbnails' size.
+		const auto entry_width = core::round(setting.item_scale_dimension() * mc.scale_factor) + mc.padding1 * 2;
+		const auto minimap_width = ui::scroller::minimap_width(calc_items_bounds().width(), entry_width,
+		                                                       scroll_text_width, mc.scale_factor);
 		auto item_layout_iteration_count = 1;
 
 		for (auto i = 0; i < item_layout_iteration_count; i++)
 		{
 			const auto show_scroll_items = _items_scroller.can_scroll();
-			const auto scroll_padding = show_scroll_items ? scroll_text_width : mc.padding1;
+			const auto scroll_padding = show_scroll_items ? minimap_width : mc.padding1;
 			auto avail_item_bounds = calc_items_bounds();
 			avail_item_bounds.right -= scroll_padding;
 
@@ -2039,6 +2594,7 @@ void items_view::layout(render::measure_context& mc, const sizei extent)
 
 void items_view::broadcast_event(const view_element_event& event) const
 {
+	if (event.type == view_element_event_type::free_graphics_resources) _items_map.free_graphics_resources();
 	for (const auto& i : _media_elements)
 	{
 		i->dispatch_event(event);
@@ -2899,20 +3455,22 @@ public:
 		}
 	}
 
-	void on_mouse_move(const pointi loc) override { update_hot(loc); }
+	void on_pointer_move(const platform::pointer_event& e) override { update_hot(e.loc); }
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
-		_last_loc = loc;
-		_pressed_row = _bounds.contains(loc) ? _control->row_from_location(loc, _element_offset) : -1;
+		if (e.button != platform::pointer_button::left) return;
+		_last_loc = e.loc;
+		_pressed_row = _bounds.contains(e.loc) ? _control->row_from_location(e.loc, _element_offset) : -1;
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		// The row that was pressed is the row that toggles. Reading the release alone meant a press
 		// that drifted onto a neighbour, or off the control entirely, expanded or collapsed a row
 		// the user had never pointed at.
-		const auto row = _bounds.contains(loc) ? _control->row_from_location(loc, _element_offset) : -1;
+		const auto row = _bounds.contains(e.loc) ? _control->row_from_location(e.loc, _element_offset) : -1;
 
 		if (row >= 0 && row == _pressed_row) _control->toggle(row);
 
@@ -3210,7 +3768,7 @@ void items_view::add_stream_elements(std::vector<view_element_ptr>& elements, co
 }
 
 media_presentation make_media_presentation(view_state& state, const display_state_ptr& display,
-                                           const view_host_ptr& host, const bool fullscreen)
+                                           const view_host_ptr& host, const bool fullscreen, const bool other_screen)
 {
 	media_presentation result;
 	if (!display) return result;
@@ -3224,7 +3782,7 @@ media_presentation make_media_presentation(view_state& state, const display_stat
 	// Two files stand side by side only when they compare; any other pair is summarised, as more are.
 	if (display->is_comparison())
 	{
-		shows(std::make_shared<side_by_side_control>(state, display, host));
+		shows(std::make_shared<side_by_side_control>(state, display, host, other_screen));
 		result.picture = true;
 	}
 	else if (display->is_multi())
@@ -3243,12 +3801,12 @@ media_presentation make_media_presentation(view_state& state, const display_stat
 
 		if (file_type->has_trait(file_traits::bitmap))
 		{
-			shows(std::make_shared<photo_control>(state, display, host));
+			shows(std::make_shared<photo_control>(state, display, host, other_screen));
 			result.picture = true;
 		}
 		else if (file_type->has_trait(file_traits::sid_tune) && !media_unavailable)
 		{
-			shows(std::make_shared<sid_monitor_control>(state, display));
+			shows(std::make_shared<sid_monitor_control>(state, display, other_screen));
 		}
 		else if (is_tracker_extension(file_type->extension) && !media_unavailable)
 		{
@@ -3263,11 +3821,11 @@ media_presentation make_media_presentation(view_state& state, const display_stat
 		}
 		else if (file_type->has_trait(file_traits::visualize_audio) && !media_unavailable)
 		{
-			shows(std::make_shared<audio_control>(state, display, host, fullscreen));
+			shows(std::make_shared<audio_control>(state, display, host, fullscreen, other_screen));
 		}
 		else if (file_type->has_trait(file_traits::av) && !media_unavailable)
 		{
-			shows(std::make_shared<video_control>(state, display, host));
+			shows(std::make_shared<video_control>(state, display, host, other_screen));
 			result.picture = true;
 		}
 		else if (file_type->has_trait(file_traits::archive))
@@ -3292,7 +3850,7 @@ media_presentation make_media_presentation(view_state& state, const display_stat
 			if (display->_c64)
 			{
 				// The running machine is the item's media: a picture, as a video is.
-				shows(std::make_shared<c64_screen_control>(state, display));
+				shows(std::make_shared<c64_screen_control>(state, display, other_screen));
 				result.picture = true;
 			}
 			else if (is_c64_cartridge(*file_type))
@@ -3418,8 +3976,9 @@ void items_view::update_media_elements()
 				elements.emplace_back(
 					std::make_shared<link_element>(setting.verbose_metadata ? tt.hide_verbose_metadata
 				                                                            : tt.show_verbose_metadata,
-				                                   commands::verbose_metadata, render::font_face::dialog,
-				                                   render::text_style::multiline_center, flex_item::center));
+				                                   _state.find_command(commands::verbose_metadata),
+				                                   render::font_face::dialog, render::text_style::multiline_center,
+				                                   flex_item::center));
 			}
 		}
 		else
@@ -3550,6 +4109,8 @@ void items_view::items_scroll_popup(view_hover_element& hover, const pointi loc)
 
 group_and_item items_view::scroll_loc_to_item(const pointi loc) const
 {
+	// Below a short list's map the bar shows nothing to name.
+	if (loc.y >= _items_scroller.track_bounds().bottom) return {};
 	const auto y = _items_scroller.scrollbar_pos_to_logical(loc.y);
 
 	df::item_group_ptr group;

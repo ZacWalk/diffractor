@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.diffractor.Diffractor</id>
+
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MPL-2.0</project_license>
+
+  <name>Diffractor</name>
+  <summary>The fastest way to organize photos and videos on your computer</summary>
+  <developer id="com.diffractor">
+    <name>Zac Walker</name>
+  </developer>
+
+  <description>
+    <p>
+      Diffractor is a free, high-performance organizer for photos, videos and audio, built for speed and for keeping
+      your files in your own hands: it indexes your collection on this computer, with no cloud storage and no
+      subscription.
+    </p>
+    <ul>
+      <li>View photos, including camera RAW files, videos and music in one viewer, with one model of zoom and pan</li>
+      <li>Search a large collection at once by tag, place, camera data, date and more</li>
+      <li>Place photos and videos on a map and a globe from their GPS data</li>
+      <li>Read and write XMP, EXIF and IPTC metadata, ratings and tags</li>
+      <li>Find duplicates, including re-encoded, resized and rotated copies</li>
+      <li>Rename, import and sync files, with every change previewed before it runs</li>
+      <li>Edit photos, and trim videos and sound files without re-encoding them</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">com.diffractor.Diffractor.desktop</launchable>
+
+  <url type="homepage">https://www.diffractor.com</url>
+  <url type="bugtracker">https://github.com/ZacWalk/diffractor/issues</url>
+  <url type="vcs-browser">https://github.com/ZacWalk/diffractor</url>
+
+  <provides>
+    <binary>diffractor</binary>
+  </provides>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="1.27.5" date="2026-11-26">
+      <url type="details">https://www.diffractor.com/releases</url>
+    </release>
+  </releases>
+</component>

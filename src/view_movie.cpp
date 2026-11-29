@@ -17,6 +17,7 @@
 #include "app_text.h"
 #include "app_util.h"
 #include "av_format.h"
+#include "av_movie_writer.h"
 #include "av_sid.h"
 #include "files.h"
 #include "model_index.h"
@@ -1401,7 +1402,7 @@ private:
 			{
 				const auto fitted = core::scale_dimensions(clip->extent, target.extent(), false);
 				const auto destination = recti(fitted).offset(target.center() - recti(fitted).center());
-				dc.draw_texture(tex, upright_movie_destination(destination, tex->_orientation),
+				dc.draw_texture(tex, upright_movie_destination(destination, tex->orientation()),
 				                recti({}, tex->dimensions()), dc.colors.alpha, render::texture_sampler::bilinear);
 				return;
 			}
@@ -1499,14 +1500,16 @@ namespace
 
 		platform::cursor cursor() const override { return platform::cursor::link; }
 
-		void on_mouse_left_button_down(const pointi /*loc*/, const platform::key_state /*keys*/) override
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
+			if (e.button != platform::pointer_button::left) return;
 			_pressed = true;
 		}
 
-		void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
-			if (std::exchange(_pressed, false) && _bounds.contains(loc)) _invoke();
+			if (e.button != platform::pointer_button::left) return;
+			if (std::exchange(_pressed, false) && _bounds.contains(e.loc)) _invoke();
 		}
 
 	private:
@@ -1527,9 +1530,10 @@ namespace
 
 		platform::cursor cursor() const override { return platform::cursor::link; }
 
-		void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
-			view_controller::on_mouse_left_button_down(loc, keys);
+			if (e.button != platform::pointer_button::left) return;
+			view_controller::on_pointer_down(e);
 			_held = true;
 			if (_index < 0) return;
 
@@ -1542,7 +1546,7 @@ namespace
 			// A press inside an existing multi-selection must not collapse it, or dragging a block
 			// would be impossible: the press that starts the drag would have unselected the rest.
 			// The collapse happens on release instead, if no drag followed.
-			if (!keys.control && !keys.shift && _view->project().is_selected(index) &&
+			if (!e.keys.control && !e.keys.shift && _view->project().is_selected(index) &&
 			    _view->project().selected().size() > 1)
 			{
 				_collapse_on_release = true;
@@ -1550,11 +1554,11 @@ namespace
 			}
 			else
 			{
-				_view->select_clip(index, keys.shift, keys.control);
+				_view->select_clip(index, e.keys.shift, e.keys.control);
 			}
 		}
 
-		void on_mouse_move(const pointi loc) override
+		void on_pointer_move(const platform::pointer_event& e) override
 		{
 			// A controller is made on hover, so without this the strip reorders itself under a pointer
 			// that is only passing over it. A render works from the timeline as it stood when it began, so
@@ -1562,16 +1566,17 @@ namespace
 			if (!_held || _index < 0 || _view->progress().active) return;
 
 			// The distance every press goes before it is a drag, measured along the strip, the only way a block moves.
-			if (_strip->_drag_from < 0 && !ui::is_drag(_start_loc, {loc.x, _start_loc.y})) return;
+			if (_strip->_drag_from < 0 && !ui::is_drag(_start_loc, {e.loc.x, _start_loc.y})) return;
 
 			_collapse_on_release = false;
 			_strip->_drag_from = _index;
-			_strip->drag_over(loc);
+			_strip->drag_over(e.loc);
 			_host->frame()->invalidate();
 		}
 
-		void on_mouse_left_button_up(const pointi /*loc*/, const platform::key_state /*keys*/) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
+			if (e.button != platform::pointer_button::left) return;
 			if (_strip->is_dragging())
 			{
 				_view->move_selection(static_cast<size_t>(_strip->_drag_to));
@@ -1621,27 +1626,29 @@ namespace
 
 		platform::cursor cursor() const override { return platform::cursor::left_right; }
 
-		void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
-			view_controller::on_mouse_left_button_down(loc, keys);
+			if (e.button != platform::pointer_button::left) return;
+			view_controller::on_pointer_down(e);
 			_tracking = true;
 
 			// The whole row is the control, so a press over the thumb grabs it at any height in the
 			// row; testing the painted thumb's height read a press in the row's margin as a press
 			// on the track, and the thumb jumped to centre on it.
 			const auto thumb = _strip->scrollbar_thumb_bounds();
-			_grab_offset = loc.x >= thumb.left && loc.x <= thumb.right ? loc.x - thumb.left : thumb.width() / 2;
-			scroll_to(loc);
+			_grab_offset = e.loc.x >= thumb.left && e.loc.x <= thumb.right ? e.loc.x - thumb.left : thumb.width() / 2;
+			scroll_to(e.loc);
 		}
 
-		void on_mouse_move(const pointi loc) override
+		void on_pointer_move(const platform::pointer_event& e) override
 		{
-			if (_tracking) scroll_to(loc);
+			if (_tracking) scroll_to(e.loc);
 		}
 
-		void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
-			if (_tracking) scroll_to(loc);
+			if (e.button != platform::pointer_button::left) return;
+			if (_tracking) scroll_to(e.loc);
 			_tracking = false;
 		}
 
@@ -1675,23 +1682,25 @@ namespace
 
 		platform::cursor cursor() const override { return platform::cursor::left_right; }
 
-		void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
-			view_controller::on_mouse_left_button_down(loc, keys);
+			if (e.button != platform::pointer_button::left) return;
+			view_controller::on_pointer_down(e);
 			_held = true;
 			_press_playhead = _view->movie_state().playhead;
-			seek(loc);
+			seek(e.loc);
 		}
 
 		// A controller is made on hover, so a scrubber that acted on every move would seek the movie
 		// under a pointer that was only crossing it on its way somewhere else.
-		void on_mouse_move(const pointi loc) override
+		void on_pointer_move(const platform::pointer_event& e) override
 		{
-			if (_held) seek(loc);
+			if (_held) seek(e.loc);
 		}
 
-		void on_mouse_left_button_up(const pointi /*loc*/, const platform::key_state /*keys*/) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
+			if (e.button != platform::pointer_button::left) return;
 			_held = false;
 		}
 
@@ -1736,9 +1745,10 @@ namespace
 
 		platform::cursor cursor() const override { return platform::cursor::left_right; }
 
-		void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+		void on_pointer_down(const platform::pointer_event& e) override
 		{
-			view_controller::on_mouse_left_button_down(loc, keys);
+			if (e.button != platform::pointer_button::left) return;
+			view_controller::on_pointer_down(e);
 
 			const auto* const clip = _view->project().current_clip();
 			if (!clip) return;
@@ -1761,18 +1771,19 @@ namespace
 			// The handle travels as far as the pointer does from the press, and nowhere until then.
 			// Placed at the pointer instead, a press moved it by up to half a grab box, and any wobble
 			// rounded a trim stored to the millisecond onto the time of a pixel.
-			_press_x = loc.x;
+			_press_x = e.loc.x;
 			_press_time = _handle == 0 ? _trim->_start : _trim->_end;
 			show_handle_frame();
 		}
 
-		void on_mouse_move(const pointi loc) override
+		void on_pointer_move(const platform::pointer_event& e) override
 		{
-			if (_held) move(loc);
+			if (_held) move(e.loc);
 		}
 
-		void on_mouse_left_button_up(const pointi /*loc*/, const platform::key_state /*keys*/) override
+		void on_pointer_up(const platform::pointer_event& e) override
 		{
+			if (e.button != platform::pointer_button::left) return;
 			if (!_held) return;
 
 			_held = false;
@@ -2057,7 +2068,7 @@ void movie_view_controls::create_controls()
 	_short_check = std::make_shared<ui::check_control>(_frame, tt.movie_short, _movie_state.youtube_short, false, false,
 	                                                   [this](bool) { _view->short_changed(); });
 	_output_text = std::make_shared<text_element>(std::string_view{}, render::text_style::multiline);
-	_shorts_button = ui::make_button(icon_index::video, tt.movie_render_shorts, {}, [this] { _view->render_shorts(); });
+	_shorts_button = ui::push_button(icon_index::video, tt.movie_render_shorts, [this] { _view->render_shorts(); });
 	_shorts_buttons = std::make_shared<ui::button_row>(std::vector<ui::control_ptr>{_shorts_button},
 	                                                   ui::button_row_fit::wrap);
 
@@ -2067,9 +2078,9 @@ void movie_view_controls::create_controls()
 	_trim = std::make_shared<movie_trim_control>(_view.get());
 	_song = std::make_shared<movie_song_control>(_view.get());
 	// The document's bounds, a tenth of a second to a minute, so any length it holds can be shown and typed, in seconds.
-	_hold_slider = std::make_shared<ui::slider_control>(_frame, tt.movie_text_length, _movie_state.hold_tenths, 1, 600,
-	                                                    [this] { _view->hold_changed(movie_edit_group::hold); },
-	                                                    settled, ui::slider_units::tenths);
+	_hold_slider = std::make_shared<ui::slider_row>(_frame, tt.movie_text_length, _movie_state.hold_tenths, 1, 600,
+	                                                [this] { _view->hold_changed(movie_edit_group::hold); }, settled,
+	                                                ui::slider_units::tenths);
 	_text_label = std::make_shared<text_element>(tt.movie_caption_title);
 	// Return starts a new line, as a screen's lines and a caption's are their own.
 	_text_edit = std::make_shared<ui::multi_line_edit_control>(_frame, _movie_state.item_text, 3, true,
@@ -2452,7 +2463,7 @@ double movie_view::duration() const
 }
 
 // Whether this timeline can be rendered now. Whether this machine can render at all is the frame's to
-// say: it asks on a worker at startup, because asking starts Media Foundation.
+// say: it asks on a worker at startup, because asking may start the system's media framework.
 bool movie_view::can_render() const
 {
 	return _movie_state.project.is_ready_to_render() && !_progress.active;
@@ -2732,7 +2743,7 @@ void movie_view::render(render::draw_context& dc, view_controller_ptr /*controll
 							const auto extent = clip.extent.cx > 0
 							                        ? clip.extent
 							                        : upright_movie_extent(preview.texture->dimensions(),
-							                                               preview.texture->_orientation);
+							                                               preview.texture->orientation());
 
 							// The session's picture is on the GPU, so its backdrop is made from a small frame
 							// of the same clip, taken a second at a time while it plays.
@@ -2749,7 +2760,7 @@ void movie_view::render(render::draw_context& dc, view_controller_ptr /*controll
 
 							const auto target = calc_preview_picture(extent);
 							dc.draw_texture(preview.texture,
-							                upright_movie_destination(target, preview.texture->_orientation),
+							                upright_movie_destination(target, preview.texture->orientation()),
 							                recti({}, preview.texture->dimensions()), dc.colors.alpha * weight,
 							                render::texture_sampler::bilinear);
 							return covered.is_empty() ? target : covered;
@@ -3163,11 +3174,12 @@ void movie_view::open_clip_session(const movie_clip& clip, const double at)
 
 	if (file_type->has_trait(file_traits::sid_tune))
 	{
-		auto render = std::make_shared<sid_tune_render>(path, clip.song,
+		auto render = std::make_shared<lib64::host::sid_tune_render>(path, clip.song,
 		                                                clip.source_duration > 0 ? clip.source_duration
-		                                                                         : sid_tune_seconds);
+		                                                                         : lib64::host::sid_tune_seconds);
 		file = open_rendered_audio_stream(render);
-		_state.queue_async(async_queue::work, [render = std::weak_ptr(render)] { find_sid_tune_end(render); });
+		_state.queue_async(async_queue::work,
+		                   [render = std::weak_ptr(render)] { lib64::host::find_sid_tune_end(render); });
 	}
 
 	const auto weak = weak_from_this();
@@ -3473,7 +3485,7 @@ void movie_view::reset_preview_audio()
 	_preview_audio_time = _movie_state.playhead;
 	_preview_device->reset();
 	_preview_audio_priming = true;
-	_preview_audio_priming_since = core::tick_count();
+	_preview_audio_priming_since = core::now_ms();
 }
 
 void movie_view::pump_preview_audio()
@@ -3513,7 +3525,7 @@ void movie_view::pump_preview_audio()
 	// While priming, a window still being read holds the start back so the movie begins with its
 	// sound. Once playing it is silence instead: a gap is shorter than the restart a stall costs, and
 	// the sound comes back in step as soon as the window arrives.
-	const auto waited = (core::tick_count() - _preview_audio_priming_since) / 1000.0;
+	const auto waited = static_cast<double>(core::now_ms() - _preview_audio_priming_since) / 1000.0;
 	const auto may_wait = _preview_audio_priming && waited < preview_audio_max_priming;
 	const auto target = std::min(duration(), _movie_state.playhead + preview_audio_lead);
 
@@ -3588,7 +3600,7 @@ void movie_view::pump_preview_audio()
 
 	// The user's media volume, as the player applies it. Past 100% is a gain the player puts on its
 	// decoded samples, and this mixer has none, so it stops at full.
-	_preview_device->volume(std::clamp(setting.media_volume, 0, 1000) / 1000.0);
+	_preview_device->set_volume(static_cast<float>(std::clamp(setting.media_volume, 0, 1000)) / 1000.0f);
 
 	if (!_preview_audio_buffer.is_empty()) _preview_audio_buffer.write_to(*_preview_device);
 
@@ -5173,7 +5185,7 @@ namespace
 		}
 
 		auto surface = std::make_shared<core::surface>();
-		if (!surface->alloc(width, height, core::texture_format::ARGB, core::orientation::top_left))
+		if (!surface->alloc(width, height, core::pixel_format::bgra8, core::orientation::top_left))
 		{
 			// Too large for the shadow's memory: the letters alone still read on most pictures.
 			return {letters, at, recti(size)};
@@ -5292,7 +5304,7 @@ core::surface_ptr draw_movie_screen(const std::string_view text, const sizei fra
 	if (frame.cx <= 0 || frame.cy <= 0) return {};
 
 	auto screen = std::make_shared<core::surface>();
-	if (!screen->alloc(frame, core::texture_format::RGB)) return {};
+	if (!screen->alloc(frame, core::pixel_format::bgrx8)) return {};
 
 	// Opaque, so the screen covers what it crossfades with exactly as a photo would. Words stand on near black - a
 	// tenth of the way to white - so the shadow under them shows, faintly; a screen with no words is black.
@@ -5325,7 +5337,7 @@ bool movie_needs_backdrop(const sizei source, const sizei frame)
 core::surface_ptr make_movie_backdrop(const core::const_surface_ptr& source, const sizei frame)
 {
 	if (!is_valid(source) || frame.cx <= 0 || frame.cy <= 0) return {};
-	if (source->format() != core::texture_format::RGB && source->format() != core::texture_format::ARGB) return {};
+	if (source->format() != core::pixel_format::bgrx8 && source->format() != core::pixel_format::bgra8) return {};
 
 	const auto src = source->dimensions();
 	const sizei small{std::max(4, frame.cx / movie_backdrop_scale), std::max(4, frame.cy / movie_backdrop_scale)};
@@ -5374,7 +5386,7 @@ core::surface_ptr make_movie_backdrop(const core::const_surface_ptr& source, con
 	}
 
 	auto result = std::make_shared<core::surface>();
-	if (!result->alloc(small, core::texture_format::RGB)) return {};
+	if (!result->alloc(small, core::pixel_format::bgrx8)) return {};
 
 	for (auto y = 0; y < small.cy; ++y)
 	{
@@ -5404,7 +5416,7 @@ std::string movie_short_name(const movie_clip& clip)
 	if (type && type->has_trait(file_traits::sid_tune))
 	{
 		const auto head = platform::blob_head_from_file(clip.path, 0x80);
-		const auto texts = read_sid_header_texts({head.data(), head.size()});
+		const auto texts = lib64::host::read_sid_header_texts({head.data(), head.size()});
 		title = texts.title;
 		by = texts.author;
 		// Each of a SID file's tunes is a Short of its own.
@@ -5489,7 +5501,7 @@ movie_render_result render_movie_to_file(const movie_render_request& request, co
 	writer_request.with_audio = std::any_of(clips.begin(), clips.end(), [](const movie_clip& c)
 	{ return c.has_sound_file() || (!c.is_photo && !c.is_text && !c.is_missing); });
 
-	const auto writer = platform::create_movie_writer(writer_request);
+	const auto writer = df::create_movie_writer(writer_request);
 
 	if (!writer)
 	{
@@ -5502,7 +5514,7 @@ movie_render_result render_movie_to_file(const movie_render_request& request, co
 	av_scaler scaler;
 
 	const auto canvas = std::make_shared<core::surface>();
-	if (!canvas->alloc(request.output.extent, core::texture_format::RGB))
+	if (!canvas->alloc(request.output.extent, core::pixel_format::bgrx8))
 	{
 		result.reason = movie_render_error::no_memory;
 		writer->abandon();
@@ -6097,7 +6109,10 @@ bool movie_view::confirm_exit()
 	const auto weak = weak_from_this();
 	return confirm_save_or_discard([weak]
 	{
-		if (const auto self = weak.lock()) self->_host->owner()->close();
+		// The view's owner is the application's window, which closing goes on to quit.
+		const auto self = weak.lock();
+		const auto window = self ? std::dynamic_pointer_cast<ui::window_frame>(self->_host->owner()) : nullptr;
+		if (window) window->close();
 	});
 }
 

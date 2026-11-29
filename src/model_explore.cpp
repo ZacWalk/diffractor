@@ -6,9 +6,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: Builds what the Explore view shows from a detached copy of the collection - the timeline's
-// days, weeks, months and years, the trips found in it and the places they were to, and the globe's
-// clusters - and the searches each part opens, made from the predicates that counted it. Also names
-// a map area and makes its search, for the sidebar globe and Explore's alike.
+// days, weeks, months and years, back to its oldest dated item with the older years apart, the trips
+// found in it and the places they were to, the calendar's dates and the years they come back in, and
+// the globe's clusters - and the searches each part opens, made from the predicates that counted it.
+// Also names a map area and makes its search, for the sidebar globe and Explore's alike.
 
 #include "pch.h"
 
@@ -78,6 +79,61 @@ df::explore_counts df::explore_model::span_counts(const uint32_t first, const ui
 	for (auto day = std::max(first, first_day); day <= std::min(last, today); ++day)
 	{
 		result += days[day - first_day];
+	}
+
+	return result;
+}
+
+uint32_t df::explore_model::span_suggested(const uint32_t first, const uint32_t last) const
+{
+	uint32_t result = 0;
+	if (suggested_days.empty()) return result;
+
+	for (auto day = std::max(first, first_day); day <= std::min(last, today); ++day)
+	{
+		result += suggested_days[day - first_day];
+	}
+
+	return result;
+}
+
+std::vector<df::explore_companion> df::explore_companions(const std::span<const explore_held_people> items,
+                                                         const std::string_view person, const size_t most)
+{
+	std::vector<explore_companion> result;
+	core::hash_map<std::string_view, size_t, core::ihash, core::ieq> index;
+
+	for (const auto& [day, people] : items)
+	{
+		// One item counts once for each person it holds, however many of its faces or regions name them.
+		core::hash_set<std::string_view, core::ihash, core::ieq> counted;
+
+		for (const auto& name : people)
+		{
+			if (name.empty() || core::icmp(name, person) == 0 || !counted.emplace(name).second) continue;
+
+			auto found = index.find(name);
+			if (found == index.end())
+			{
+				found = index.emplace(name, result.size()).first;
+				result.push_back({name, 0, {}});
+			}
+
+			auto& companion = result[found->second];
+			++companion.items;
+			if (day != 0 && (companion.days.empty() || companion.days.back() != day)) companion.days.push_back(day);
+		}
+	}
+
+	std::ranges::stable_sort(result, [](const explore_companion& l, const explore_companion& r)
+	{ return l.items != r.items ? l.items > r.items : core::icmp(l.name, r.name) < 0; });
+	if (result.size() > most) result.resize(most);
+
+	for (auto& companion : result)
+	{
+		std::ranges::sort(companion.days);
+		const auto [first, last] = std::ranges::unique(companion.days);
+		companion.days.erase(first, last);
 	}
 
 	return result;
@@ -247,14 +303,20 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 	std::ranges::sort(samples, [](const explore_sample& l, const explore_sample& r)
 	{ return l.day != r.day ? l.day < r.day : l.path < r.path; });
 
+	// A person's years show their items and those they are suggested in, from the oldest of either; the trips and the
+	// homes they are worked out from stay the whole collection's.
+	const auto shown = [](const explore_sample& s) { return s.scope != explore_scope::other; };
+	const auto theirs = [](const explore_sample& s) { return s.scope == explore_scope::theirs; };
+
 	auto today = request.today;
 	if (!samples.empty()) today = std::max(today, samples.back().day);
 
 	const auto today_date = explore_date(today);
 	const auto current_year = today_date.year;
 
-	// The years the sidebar calendar offers, so a clock that once reset to 1900 does not stretch the
-	// timeline across a century of nothing; and of those only from the first that holds something.
+	// The years the collection lives in are those the sidebar calendar offers, from the first of them that holds
+	// something, so a clock that once reset to 1900 does not squeeze the decades it lives in into a corner of the
+	// timeline. The years before them are on it too, folded into one row, so it holds every dated item.
 	history_range offered;
 
 	if (request.start_year > 0)
@@ -267,7 +329,7 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 
 		for (const auto& s : samples)
 		{
-			if (s.day == 0) continue;
+			if (s.day == 0 || !shown(s)) continue;
 			const auto taken = explore_date(s.day);
 			const auto offset = current_year - taken.year;
 			if (offset >= 0 && offset < max_history_years) histogram->dates[offset * 12 + taken.month - 1].created += 1;
@@ -276,22 +338,33 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 		offered = history_auto_range(*histogram, current_year);
 	}
 
-	auto first_year = current_year;
+	auto busy_first_year = current_year;
 
 	for (const auto& s : samples)
 	{
-		if (s.day != 0 && explore_date(s.day).year >= offered.first_year)
+		if (s.day != 0 && shown(s) && explore_date(s.day).year >= offered.first_year)
 		{
-			first_year = std::min(current_year, explore_date(s.day).year);
+			busy_first_year = std::min(current_year, explore_date(s.day).year);
 			break;
 		}
 	}
 
+	// Undated items sort first, so the oldest dated one is the first that is not.
+	auto first_year = busy_first_year;
+	if (const auto oldest = std::ranges::find_if(samples, [&shown](const explore_sample& s)
+	{ return s.day != 0 && shown(s); });
+	    oldest != samples.end())
+	{
+		first_year = std::min(first_year, explore_date(oldest->day).year);
+	}
+
 	model.first_year = first_year;
 	model.last_year = current_year;
+	model.tail_last_year = first_year < busy_first_year ? busy_first_year - 1 : 0;
 	model.first_day = explore_day(first_year, 1, 1);
 	model.today = today;
 	model.days.resize(today - model.first_day + 1);
+	model.person = std::move(request.person);
 
 	const auto in_range = [&model](const uint32_t day)
 	{
@@ -300,15 +373,27 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 
 	for (const auto& s : samples)
 	{
+		if (!shown(s)) continue;
+
 		if (!in_range(s.day))
 		{
-			++model.outside;
+			if (theirs(s)) ++model.outside;
 			continue;
 		}
 
-		model.days[s.day - model.first_day].add(s.kind);
-		model.total.add(s.kind);
+		if (theirs(s))
+		{
+			model.days[s.day - model.first_day].add(s.kind);
+			model.total.add(s.kind);
+			continue;
+		}
+
+		if (model.suggested_days.empty()) model.suggested_days.resize(model.days.size());
+		++model.suggested_days[s.day - model.first_day];
+		++model.suggested;
 	}
+
+	if (model.has_tail()) model.tail = model.span_counts(model.first_day, explore_day(model.tail_last_year, 12, 31));
 
 	// Years, months and weeks, newest first. Each day belongs to exactly one of each, which is what lets one
 	// pass over the samples pick their pictures.
@@ -319,7 +404,8 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 	{
 		const auto year_first = explore_day(year, 1, 1);
 		const auto year_last = std::min(today, explore_day(year, 12, 31));
-		model.years.push_back({year, year_first, year_last, model.span_counts(year_first, year_last)});
+		model.years.push_back({year, year_first, year_last, model.span_counts(year_first, year_last),
+		                       model.span_suggested(year_first, year_last)});
 
 		const auto last_month = year == current_year ? today_date.month : 12;
 
@@ -330,8 +416,8 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 			const auto index = static_cast<uint32_t>(model.months.size());
 
 			for (auto day = month_first; day <= month_last; ++day) month_of_day[day - model.first_day] = index;
-			model.months.push_back(
-				{year, month, month_first, month_last, model.span_counts(month_first, month_last), {}});
+			model.months.push_back({year, month, month_first, month_last, model.span_counts(month_first, month_last),
+			                        {}, model.span_suggested(month_first, month_last)});
 		}
 
 		// Day numbers count from a Monday, so a week starts at a multiple of seven.
@@ -341,18 +427,22 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 			const auto index = static_cast<uint32_t>(model.weeks.size());
 
 			for (auto day = week_first; day <= week_last; ++day) week_of_day[day - model.first_day] = index;
-			model.weeks.push_back({week_first, week_last, model.span_counts(week_first, week_last), {}});
+			model.weeks.push_back({week_first, week_last, model.span_counts(week_first, week_last), {},
+			                       model.span_suggested(week_first, week_last)});
 
 			if (week_first == 0) break;
 			week_last = week_first - 1;
 		}
 	}
 
+	model.day_pictures.resize(model.days.size());
+
 	for (const auto& s : samples)
 	{
-		if (!in_range(s.day)) continue;
+		if (!in_range(s.day) || !theirs(s)) continue;
 		model.months[month_of_day[s.day - model.first_day]].representative.consider(s.path, s.rank);
 		model.weeks[week_of_day[s.day - model.first_day]].representative.consider(s.path, s.rank);
+		model.day_pictures[s.day - model.first_day].consider(s.path, s.rank);
 	}
 
 	// Where each sample is.
@@ -502,7 +592,9 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 	};
 
 	// Runs of days with one away label, broken by a day at home, by another place, or by too long without
-	// anything located. A trip counts what its search lists: every item in its days that is of its place.
+	// anything located. A trip counts what its search lists: every item in its days that is of its place. A person's
+	// years keep the collection's trips that they were on, each counting their items: a trip is the collection's, not
+	// one worked out again from their days, where home would be wherever they were photographed most.
 	const auto close_trip = [&](const day_label& label, const uint32_t first, const uint32_t last)
 	{
 		explore_trip trip;
@@ -511,11 +603,15 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 		trip.last_day = last;
 
 		double x = 0.0, y = 0.0, z = 0.0;
+		uint32_t everyone = 0;
 		const auto begin = std::ranges::lower_bound(samples, first, {}, &explore_sample::day) - samples.begin();
 
 		for (auto i = static_cast<size_t>(begin); i < samples.size() && samples[i].day <= last; ++i)
 		{
 			if (!matches(i, label)) continue;
+
+			++everyone;
+			if (!theirs(samples[i])) continue;
 
 			++trip.count;
 			trip.representative.consider(samples[i].path, samples[i].rank);
@@ -523,7 +619,7 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 		}
 
 		trip.centre = unit_vector_centre(x, y, z, {});
-		if (trip.count >= explore_trip_min_items) model.trips.push_back(std::move(trip));
+		if (everyone >= explore_trip_min_items && trip.count > 0) model.trips.push_back(std::move(trip));
 	};
 
 	day_label current;
@@ -580,6 +676,8 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 
 		for (auto i = static_cast<size_t>(begin); i < samples.size() && samples[i].day <= year_last; ++i)
 		{
+			if (!theirs(samples[i])) continue;
+
 			for (auto& year_place : year_places)
 			{
 				const auto& p = year_place.place;
@@ -595,6 +693,8 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 			}
 		}
 
+		// A trip across a new year a person was on only one side of names no place of theirs in the other year.
+		std::erase_if(year_places, [](const explore_year_place& p) { return p.count == 0; });
 		std::ranges::stable_sort(year_places, std::ranges::greater{}, &explore_year_place::count);
 		if (year_places.size() > explore_max_places_per_year) year_places.resize(explore_max_places_per_year);
 	}
@@ -608,8 +708,43 @@ df::explore_model df::build_explore_model(explore_request request, const locatio
 	for (size_t i = 0; i < samples.size(); ++i)
 	{
 		const auto& s = samples[i];
-		if (!s.coordinate.is_valid()) continue;
+		if (!s.coordinate.is_valid() || !theirs(s)) continue;
 		model.located.push_back({s.day, s.coordinate, s.rank, s.path, places[i].country, places[i].state});
+	}
+
+	// A person's years: a face for each year with their items, newest first - the one found for it, or else the picture
+	// of its busiest month - and the people most often with them.
+	if (!model.person.empty())
+	{
+		model.suggested_faces = request.suggested_faces;
+		model.companions = std::move(request.companions);
+
+		for (const auto& year : model.years)
+		{
+			if (year.counts.is_empty()) continue;
+
+			if (const auto found = std::ranges::find(request.faces, year.year, &explore_face::year);
+			    found != request.faces.end())
+			{
+				model.faces.push_back(*found);
+				continue;
+			}
+
+			explore_face whole;
+			whole.year = year.year;
+			uint32_t busiest = 0;
+
+			for (const auto& month : model.months)
+			{
+				if (month.year == year.year && month.counts.total() > busiest && !month.representative.path.is_empty())
+				{
+					busiest = month.counts.total();
+					whole.path = month.representative.path;
+				}
+			}
+
+			if (!whole.path.is_empty()) model.faces.push_back(std::move(whole));
+		}
 	}
 
 	return model;
@@ -792,6 +927,103 @@ df::search_t df::explore_year_place_search(const explore_year_place& place)
 	auto search = search_t();
 	add_place_terms(search, place.place);
 	return search.year(place.year, date_parts_prop::original);
+}
+
+df::search_t df::explore_tail_search(const explore_model& model)
+{
+	return explore_days_search(model.first_day, explore_day(model.tail_last_year, 12, 31));
+}
+
+df::search_t df::explore_person_search(const std::string_view person, const bool with_suggested)
+{
+	// The whole name, quoted, as every link to a person writes it (docs/faces.md#8-searching).
+	search_term term(prop::person, person, search_term_modifier(true));
+	term.confirmed_person = !with_suggested;
+	return search_t().with(term);
+}
+
+df::search_t df::explore_scoped_search(const std::string_view person, const search_t& search)
+{
+	if (person.empty()) return search;
+
+	auto result = explore_person_search(person);
+	for (const auto& term : search.terms()) result.with(term);
+	return result;
+}
+
+df::search_t df::explore_companion_search(const std::string_view person, const explore_companion& companion)
+{
+	return explore_scoped_search(person, explore_person_search(companion.name));
+}
+
+std::string df::explore_person_of(const search_t& search)
+{
+	const auto found = std::ranges::find(search.terms(), prop::person, &search_term::key);
+	return found == search.terms().end() ? std::string{} : found->text;
+}
+
+namespace
+{
+	// The column each month starts at: a leap year's days before it.
+	constexpr std::array<int, 13> column_of_month = {0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335, 366};
+	constexpr int leap_day_column = 59;
+
+	bool is_leap_year(const int year)
+	{
+		return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+	}
+}
+
+int df::explore_column_of(const int month, const int day)
+{
+	return column_of_month[std::clamp(month, 1, 12) - 1] + std::clamp(day, 1, 31) - 1;
+}
+
+std::pair<int, int> df::explore_column_date(const int column)
+{
+	const auto c = std::clamp(column, 0, explore_calendar_columns - 1);
+	const auto month = static_cast<int>(std::ranges::upper_bound(column_of_month, c) - column_of_month.begin());
+	return {month, c - column_of_month[month - 1] + 1};
+}
+
+std::optional<uint32_t> df::explore_column_day(const int year, const int column)
+{
+	if (column < 0 || column >= explore_calendar_columns || (column == leap_day_column && !is_leap_year(year)))
+		return {};
+	const auto [month, day] = explore_column_date(column);
+	return explore_day(year, month, day);
+}
+
+std::vector<df::explore_column> df::explore_columns(const explore_model& model, const int first_year)
+{
+	std::vector<explore_column> result(explore_calendar_columns);
+
+	for (auto year = model.first_year; year <= model.last_year; ++year)
+	{
+		const auto shown = year >= first_year;
+		const auto leap = is_leap_year(year);
+		auto day = explore_day(year, 1, 1);
+
+		for (auto column = 0; column < explore_calendar_columns && day <= model.today; ++column)
+		{
+			if (column == leap_day_column && !leap) continue;
+
+			const auto n = model.day_counts(day++).total();
+			auto& c = result[column];
+			c.items += n;
+			if (!shown) continue;
+			++c.possible;
+			if (n > 0) ++c.years;
+		}
+	}
+
+	return result;
+}
+
+df::search_t df::explore_column_search(const int column)
+{
+	const auto [month, day] = explore_column_date(column);
+	return search_t().day(day, month, 0, date_parts_prop::original);
 }
 
 df::search_t df::map_area_search(const map_location_area& area)

@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -13,6 +13,7 @@
 
 #pragma once
 
+#include "libdesktop/ui/app_bars.h"
 #include "libdesktop/ui/controls.h"
 
 class view_host;
@@ -36,40 +37,19 @@ using view_hover_element = ui::hover_bubble;
 
 namespace bubble_delay
 {
-	inline constexpr uint32_t immediate = 0;
-	inline constexpr uint32_t scrollbar_entry = 50;
-	inline constexpr uint32_t sidebar_entry = 150;
-	inline constexpr uint32_t face_preview = 200;
-	inline constexpr uint32_t help = 500;
+	inline constexpr std::chrono::milliseconds immediate{0};
+	inline constexpr std::chrono::milliseconds scrollbar_entry{50};
+	inline constexpr std::chrono::milliseconds sidebar_entry{150};
+	inline constexpr std::chrono::milliseconds face_preview{200};
+	inline constexpr std::chrono::milliseconds help{500};
 
-	constexpr bool follows_pointer(const uint32_t delay)
+	constexpr bool follows_pointer(const std::chrono::milliseconds delay)
 	{
 		return delay == scrollbar_entry || delay == sidebar_entry;
 	}
 }
 
-struct pointer_dwell
-{
-	pointi origin;
-	uint64_t since = 0;
-	bool armed = false;
-
-	void reset() { armed = false; }
-
-	bool ready(const uint64_t now, const pointi position, const int tolerance, const uint32_t delay,
-	           const bool follow_pointer = false)
-	{
-		const auto moved = std::abs(static_cast<int64_t>(position.x) - origin.x) > tolerance ||
-		                   std::abs(static_cast<int64_t>(position.y) - origin.y) > tolerance;
-		if (!armed || now < since || (moved && !follow_pointer))
-		{
-			origin = position;
-			since = now;
-			armed = true;
-		}
-		return now - since >= delay;
-	}
-};
+using ui::pointer_dwell;
 
 using view_scroller = ui::scroller;
 using view_scroller_section = ui::scroller_section;
@@ -216,6 +196,16 @@ public:
 	virtual void invalidate_view(view_invalid invalid) = 0;
 
 	void invalidate(ui::host_invalid what) final { invalidate_view(to_view_invalid(what)); }
+
+	using ui::element_host::active_controller;
+	using ui::element_host::extent;
+	using ui::element_host::tooltip_bounds;
+
+	// What a test sets and reads of a host it drives without a window: its size, the controller the pointer is over,
+	// and where a tooltip shown stays.
+	void extent(const sizei e) { _extent = e; }
+	void active_controller(view_controller_ptr c) { _active_controller = std::move(c); }
+	recti tooltip_bounds() const { return _tooltip_bounds; }
 };
 
 // The controls a bar can carry that are not toolbar buttons. The frame owns one of each.
@@ -419,6 +409,10 @@ public:
 	// focus the press did not land in. Keyboard commands are inert while a rendered edit holds
 	// focus, so that focus must not survive a press somewhere else in the view.
 	virtual void mouse_down(const pointi /*loc*/) {}
+
+	// The pointer moved over the view, at loc, or left it: for what shows only while the pointer is about.
+	virtual void pointer_moved(const pointi /*loc*/) {}
+	virtual void pointer_left() {}
 
 	virtual bool key_down(char32_t /*key*/, platform::key_state /*keys*/) { return false; }
 

@@ -22,6 +22,7 @@
 #include "av_tracker.h"
 #include "metadata.h"
 #include "files.h"
+#include "libfiles/hdr.h"
 #include "libfiles/media.h"
 
 // Both of these are MSVC dialect repairs. excpt.h has no equivalent elsewhere, and __restrict__ is
@@ -495,7 +496,7 @@ static std::vector<const AVStream*> cover_art_streams(const AVFormatContext* fc)
 }
 
 // The first of them whose picture decodes.
-static core::image_ptr load_cover_art(const AVFormatContext* fc)
+static df::image_ptr load_cover_art(const AVFormatContext* fc)
 {
 	for (const auto* const stream : cover_art_streams(fc))
 	{
@@ -1333,7 +1334,7 @@ audio_info_t av_format_decoder::audio_info() const
 
 bool av_format_decoder::io_should_stop() const
 {
-	return platform::is_closing || (_io_abandon && _io_abandon->is_cancelled());
+	return platform::is_closing() || (_io_abandon && _io_abandon->is_cancelled());
 }
 
 av_format_decoder::stream_discard_scope::stream_discard_scope(AVStream* stream, const int discard) : _stream(stream)
@@ -3011,7 +3012,7 @@ bool av_format_decoder::decode_nearest_frame(core::surface_ptr& dest_surface, co
 	// over a thousand - or the caller silently gets a frame short of the position it asked for.
 	constexpr int max_packets = 8192;
 
-	for (int i = 0; i < max_packets && !choice.reached && !platform::is_closing; i++)
+	for (int i = 0; i < max_packets && !choice.reached && !platform::is_closing(); i++)
 	{
 		const auto packet = read_packet();
 
@@ -3141,7 +3142,7 @@ bool av_format_decoder::extract_thumbnail(core::surface_ptr& dest_surface, const
 				}
 				else
 				{
-					for (int i = 0; i < 1024 && !success && !platform::is_closing; i++)
+					for (int i = 0; i < 1024 && !success && !platform::is_closing(); i++)
 					{
 						const auto packet = read_packet();
 
@@ -3589,7 +3590,7 @@ std::vector<uint8_t> av_format_decoder::extract_audio_peaks(const int buckets, c
 
 	for (;;)
 	{
-		if (platform::is_closing || abandon.is_cancelled())
+		if (platform::is_closing() || abandon.is_cancelled())
 		{
 			return {};
 		}
@@ -3828,7 +3829,7 @@ std::vector<int16_t> av_format_decoder::extract_audio_pcm_range(const int sample
 
 	while (!finished)
 	{
-		if (platform::is_closing || abandon.is_cancelled())
+		if (platform::is_closing() || abandon.is_cancelled())
 		{
 			return {};
 		}
@@ -4561,50 +4562,6 @@ static std::array<int, 21> tone_map_key(const AVFrame& frame)
 	return key;
 }
 
-// SMPTE ST 2084: PQ signal, 0 to 1, against absolute light in nits.
-namespace pq
-{
-	constexpr double m1 = 2610.0 / 16384.0;
-	constexpr double m2 = 2523.0 / 4096.0 * 128.0;
-	constexpr double c1 = 3424.0 / 4096.0;
-	constexpr double c2 = 2413.0 / 4096.0 * 32.0;
-	constexpr double c3 = 2392.0 / 4096.0 * 32.0;
-
-	static double to_nits(const double signal)
-	{
-		const auto p = std::pow(std::clamp(signal, 0.0, 1.0), 1.0 / m2);
-		return 10000.0 * std::pow(std::max(p - c1, 0.0) / (c2 - c3 * p), 1.0 / m1);
-	}
-
-	static double from_nits(const double nits)
-	{
-		const auto y = std::pow(std::clamp(nits / 10000.0, 0.0, 1.0), m1);
-		return std::pow((c1 + c2 * y) / (1.0 + c3 * y), m2);
-	}
-}
-
-// The BT.2390 EETF, between PQ signals: light from a source whose peak is source_peak, onto a display
-// whose peak is target_peak. Below the knee the signal passes untouched, so midtones and reference
-// white keep their brightness; above it a Hermite spline rolls the highlights into the target's peak
-// rather than clipping them.
-static double bt2390_eetf(const double signal, const double source_peak, const double target_peak)
-{
-	if (source_peak <= target_peak) return std::min(signal, target_peak);
-
-	const auto max_lum = target_peak / source_peak;
-	const auto knee = 1.5 * max_lum - 0.5;
-	const auto e = std::clamp(signal / source_peak, 0.0, 1.0);
-	if (e < knee) return e * source_peak;
-
-	const auto t = (e - knee) / (1.0 - knee);
-	const auto t2 = t * t;
-	const auto t3 = t2 * t;
-	const auto rolled = (2.0 * t3 - 3.0 * t2 + 1.0) * knee + (t3 - 2.0 * t2 + t) * (1.0 - knee) +
-	                    (-2.0 * t3 + 3.0 * t2) * max_lum;
-
-	return rolled * source_peak;
-}
-
 static core::tone_map_lut_ptr make_tone_map_lut(const AVFrame& frame)
 {
 	// 33 samples an axis is the size colour grading uses: fine enough that trilinear blending between
@@ -4698,8 +4655,8 @@ static core::tone_map_lut_ptr make_tone_map_lut(const AVFrame& frame)
 		return {};
 	}
 
-	const auto source_peak = hlg ? 0.0 : pq::from_nits(pq_source_peak_nits(frame));
-	const auto target_peak = pq::from_nits(sdr_white_nits);
+	const auto source_peak = hlg ? 0.0 : libfiles::pq_from_nits(pq_source_peak_nits(frame));
+	const auto target_peak = libfiles::pq_from_nits(sdr_white_nits);
 
 	auto lut = std::make_shared<core::tone_map_lut>();
 	lut->size = n;
@@ -4713,16 +4670,17 @@ static core::tone_map_lut_ptr make_tone_map_lut(const AVFrame& frame)
 		for (auto i = 0; i < n * n; ++i)
 		{
 			const auto* const px = row + i * 3;
-			const std::array light = {pq::to_nits(px[0] / 65535.0), pq::to_nits(px[1] / 65535.0),
-			                          pq::to_nits(px[2] / 65535.0)};
+			const std::array light = {libfiles::pq_to_nits(px[0] / 65535.0), libfiles::pq_to_nits(px[1] / 65535.0),
+			                          libfiles::pq_to_nits(px[2] / 65535.0)};
 
-			// PQ is rolled off on luminance, with every channel scaled alike so a highlight keeps its hue
-			// as it compresses. Luminance is a smooth function of the signal, so the cube's blending
-			// between samples follows it; the brightest channel bends along the grey axis, and blended
-			// there it would darken every neutral tone. HLG already peaks at white.
+			// PQ is rolled off on luminance, by BT.2390's EETF, with every channel scaled alike so a
+			// highlight keeps its hue as it compresses. Luminance is a smooth function of the signal, so the
+			// cube's blending between samples follows it; the brightest channel bends along the grey axis,
+			// and blended there it would darken every neutral tone. HLG already peaks at white.
 			const auto luminance = 0.2126 * light[0] + 0.7152 * light[1] + 0.0722 * light[2];
 			const auto mapped = hlg ? luminance
-			                        : pq::to_nits(bt2390_eetf(pq::from_nits(luminance), source_peak, target_peak));
+			                        : libfiles::pq_to_nits(libfiles::bt2390_eetf(libfiles::pq_from_nits(luminance),
+			                                                                     source_peak, target_peak));
 			const auto gain = luminance > 0.0 ? mapped / luminance : 1.0;
 			const auto white = std::min(mapped / sdr_white_nits, 1.0);
 
@@ -4826,7 +4784,7 @@ bool av_scaler::convert_hdr(const AVFrame& frame, const core::tone_map_lut& lut,
 		return false;
 	}
 
-	if (!surface_out->alloc(dimensions_out, core::texture_format::RGB, orientation, time)) return false;
+	if (!surface_out->alloc(dimensions_out, core::pixel_format::bgrx8, orientation, time)) return false;
 
 	tone_map_rows(signal, dimensions_out, lut, *surface_out);
 	return true;
@@ -4837,10 +4795,10 @@ bool av_scaler::scale_surface(const core::const_surface_ptr& surface_in, core::s
 {
 	const auto source_extent = surface_in->dimensions();
 	const auto fmt = surface_in->format();
-	const auto source_fmt = fmt == core::texture_format::NV12                                       ? AV_PIX_FMT_NV12
-	                        : fmt == core::texture_format::P010                                     ? AV_PIX_FMT_P010LE
-	                        : fmt == core::texture_format::RGB || fmt == core::texture_format::ARGB ? AV_PIX_FMT_BGRA
-	                                                                                                : AV_PIX_FMT_NONE;
+	const auto source_fmt = fmt == core::pixel_format::nv12                                        ? AV_PIX_FMT_NV12
+	                        : fmt == core::pixel_format::p010                                      ? AV_PIX_FMT_P010LE
+	                        : fmt == core::pixel_format::bgrx8 || fmt == core::pixel_format::bgra8 ? AV_PIX_FMT_BGRA
+	                                                                                               : AV_PIX_FMT_NONE;
 	if (source_fmt == AV_PIX_FMT_NONE) return false;
 
 	// Planes with a tone map hold HDR signal, which converted directly would read as SDR. They are
@@ -4877,9 +4835,9 @@ bool av_scaler::scale_surface(const core::const_surface_ptr& surface_in, core::s
 		apply_colorspace_details(_scaler, surface_in->color_space());
 
 		surface_out = std::make_shared<core::surface>();
-		// YUV carries no alpha, so a converted frame is opaque RGB - flagging it ARGB would force the
+		// YUV carries no alpha, so a converted frame is opaque bgrx8 - flagging it bgra8 would force the
 		// software canvas down its per-pixel Porter-Duff path for every draw.
-		const auto destination_format = source_fmt == AV_PIX_FMT_BGRA ? fmt : core::texture_format::RGB;
+		const auto destination_format = source_fmt == AV_PIX_FMT_BGRA ? fmt : core::pixel_format::bgrx8;
 
 		if (!surface_out->alloc(dimensions_out.cx, dimensions_out.cy, destination_format, surface_in->orientation()))
 		{
@@ -4915,9 +4873,9 @@ bool av_scaler::convert_yuv_surface(const core::surface& surface_in, const core:
 {
 	const auto source_extent = surface_in.dimensions();
 	const auto fmt = surface_in.format();
-	const auto source_fmt = fmt == core::texture_format::NV12   ? AV_PIX_FMT_NV12
-	                        : fmt == core::texture_format::P010 ? AV_PIX_FMT_P010LE
-	                                                            : AV_PIX_FMT_NONE;
+	const auto source_fmt = fmt == core::pixel_format::nv12   ? AV_PIX_FMT_NV12
+	                        : fmt == core::pixel_format::p010 ? AV_PIX_FMT_P010LE
+	                                                          : AV_PIX_FMT_NONE;
 	if (source_fmt == AV_PIX_FMT_NONE || !surface_out) return false;
 
 	// HDR planes are taken to 16-bit R'G'B' and mapped through their cube with the shader's own
@@ -4931,7 +4889,7 @@ bool av_scaler::convert_yuv_surface(const core::surface& surface_in, const core:
 
 	apply_colorspace_details(_scaler, surface_in.color_space());
 
-	if (!surface_out->alloc(source_extent, core::texture_format::RGB, surface_in.orientation(), surface_in.time()))
+	if (!surface_out->alloc(source_extent, core::pixel_format::bgrx8, surface_in.orientation(), surface_in.time()))
 	{
 		return false;
 	}
@@ -5011,7 +4969,7 @@ bool av_scaler::convert_frame(const AVFrame& frame, const core::color_space cs, 
 
 	apply_colorspace_details(_scaler, cs);
 
-	if (!surface_out->alloc(src_extent, core::texture_format::RGB, orientation, time)) return false;
+	if (!surface_out->alloc(src_extent, core::pixel_format::bgrx8, orientation, time)) return false;
 
 	uint8_t* data[4] = {surface_out->pixels(), nullptr, nullptr, nullptr};
 	const int linesize[4] = {static_cast<int>(surface_out->stride()), 0, 0, 0};
@@ -5078,7 +5036,7 @@ bool av_scaler::scale_surface(const render::video_frame& source, const core::sur
 static core::surface_ptr copy_to_nv12(const AVFrame& frame, const core::color_space cs, const double time,
                                       const core::orientation orientation, core::surface_ptr result)
 {
-	if (!result || !result->alloc(frame.width, frame.height, core::texture_format::NV12, orientation, time)) return {};
+	if (!result || !result->alloc(frame.width, frame.height, core::pixel_format::nv12, orientation, time)) return {};
 	result->color_space(cs);
 	result->chroma_siting(av_chroma_siting(frame.chroma_location));
 
@@ -5120,7 +5078,7 @@ static core::surface_ptr copy_to_nv12(const AVFrame& frame, const core::color_sp
 static core::surface_ptr copy_to_p010(const AVFrame& frame, const core::color_space cs, const double time,
                                       const core::orientation orientation, core::surface_ptr result)
 {
-	if (!result || !result->alloc(frame.width, frame.height, core::texture_format::P010, orientation, time)) return {};
+	if (!result || !result->alloc(frame.width, frame.height, core::pixel_format::p010, orientation, time)) return {};
 	result->color_space(cs);
 	result->chroma_siting(av_chroma_siting(frame.chroma_location));
 
@@ -5300,8 +5258,8 @@ bool av_scaler::scale_frame(const AVFrame& frame, core::surface_ptr& surface, co
 
 		surface = std::make_shared<core::surface>();
 
-		const auto destination_format = preserve_alpha && av_frame_uses_alpha(frame) ? core::texture_format::ARGB
-		                                                                             : core::texture_format::RGB;
+		const auto destination_format = preserve_alpha && av_frame_uses_alpha(frame) ? core::pixel_format::bgra8
+		                                                                             : core::pixel_format::bgrx8;
 
 		if (!surface->alloc(dst_dims.cx, dst_dims.cy, destination_format, orientation, time))
 		{
@@ -5323,7 +5281,7 @@ bool av_scaler::scale_frame(const AVFrame& frame, core::surface_ptr& surface, co
 	return success;
 }
 
-void av_session::process_io(const core::thread_event& video_event, const core::thread_event& audio_event)
+void av_session::process_io(const std::function<void()>& wake_video, const std::function<void()>& wake_audio)
 {
 	// The open-time snapshots, not the decoder: these are read before the lock is taken.
 	const auto has_audio = _has_audio.load();
@@ -5384,21 +5342,21 @@ void av_session::process_io(const core::thread_event& video_event, const core::t
 					_audio_packets.push(ap);
 				}
 
-				audio_event.set();
-				video_event.set();
+				wake_audio();
+				wake_video();
 				break;
 			}
 			if (has_video && packet->pkt->stream_index == video_stream)
 			{
 				packet->seek_ver = _seek_gen;
 				_video_packets.push(packet);
-				video_event.set();
+				wake_video();
 			}
 			else if (has_audio && packet->pkt->stream_index == audio_stream)
 			{
 				packet->seek_ver = _seek_gen;
 				_audio_packets.push(packet);
-				audio_event.set();
+				wake_audio();
 			}
 			else if (subtitle_stream >= 0 && packet->pkt->stream_index == subtitle_stream)
 			{
@@ -5415,7 +5373,7 @@ void av_session::process_io(const core::thread_event& video_event, const core::t
 			break;
 		}
 
-		if (_state == av_play_state::closed || platform::is_closing || ++loop_iteration > max_loop_iteration)
+		if (_state == av_play_state::closed || platform::is_closing() || ++loop_iteration > max_loop_iteration)
 		{
 			break;
 		}
@@ -6116,7 +6074,7 @@ namespace
 			_file.reset();
 		}
 
-		bool should_stop() const { return platform::is_closing || (_cancel && _cancel->is_cancelled()); }
+		bool should_stop() const { return platform::is_closing() || (_cancel && _cancel->is_cancelled()); }
 
 		// A read that failed before the end of the file. The demuxer sees only an early end, and a copy of what
 		// came before it must never stand in for the whole file.
@@ -7331,7 +7289,7 @@ av_index_move av_move_index_first(const core::file_path path, const core::file_p
 	{
 		while (from < to)
 		{
-			if (cancel.is_cancelled() || platform::is_closing)
+			if (cancel.is_cancelled() || platform::is_closing())
 			{
 				was_cancelled = true;
 				return false;

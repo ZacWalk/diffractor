@@ -8,11 +8,14 @@
 # The source list is deliberately explicit rather than a glob, so that what is built is reviewable
 # and a file cannot join the build by being dropped in a folder.
 #
-# Drive this through the gateway rather than by hand:
+# Drive this through dd rather than by hand. On Windows x64 dd configures it with a preset from
+# CMakePresets.json and builds it:
 #
-#   dd setup       install the build tooling and system packages
-#   dd build       configure and build
-#   dd run         run what has been built
+#   .\dd.ps1 build debug     configure and build Debug, exe\diffractor64-d.exe
+#   .\dd.ps1 test            build both configurations and run the tests registered at the end
+#   .\dd.ps1 run             build Release and run it
+#
+# tools/dd.py builds what dd does not: the 32-bit and Store binaries, and Linux.
 
 cmake_minimum_required(VERSION 3.22)
 
@@ -221,6 +224,7 @@ set(DIFFRACTOR_PORTABLE_SOURCES
         src/app_resources.cpp
         src/model_property.cpp
         src/model_tags.cpp
+        src/model_bulk_change.cpp
         src/model_visits.cpp
         src/model_locations.cpp
         src/metadata.cpp
@@ -250,15 +254,17 @@ set(DIFFRACTOR_PORTABLE_SOURCES
         src/ui_controls.cpp
         src/ui_document.cpp
         src/app_commands.cpp
+        src/app_crash_report.cpp
         src/app_dialogs.cpp
         src/app.cpp
         src/app_dup_report.cpp
+        src/app_import_batch.cpp
         src/app_mcp.cpp
-        src/app_mcp_controls.cpp
         src/app_mcp_faces.cpp
         src/app_mcp_tools.cpp
         src/app_mcp_ui.cpp
         src/app_movie_batch.cpp
+        src/app_record.cpp
         src/app_search.cpp
         src/app_toolbar.cpp
         src/app_tutorial.cpp
@@ -278,14 +284,15 @@ set(DIFFRACTOR_PORTABLE_SOURCES
         src/view_selector.cpp
         src/view_sync.cpp
         src/view_tags.cpp
+        src/view_tag_review.cpp
 )
 
 # Unconditional: FFmpeg, libfiles and lib64 are required dependencies, so configuration has already
 # failed above if any is absent.
 list(APPEND DIFFRACTOR_PORTABLE_SOURCES
-        src/av_c64.cpp
         src/av_deinterlace.cpp
         src/av_format.cpp
+        src/av_movie_writer.cpp
         src/av_pcm.cpp
         src/av_sid.cpp
         src/av_tracker.cpp
@@ -398,6 +405,8 @@ if (WIN32)
             "${_generated_resources}"
     )
 else ()
+    list(APPEND DIFFRACTOR_TEST_SOURCES src/test_platform_linux.cpp)
+
     set(DIFFRACTOR_PLATFORM_SOURCES
             src/platform_linux_app.cpp
             "${_generated_resources}"
@@ -421,8 +430,7 @@ if (NOT WIN32)
             VERBATIM)
     target_sources(diffractor PRIVATE "${_app_icon_cpp}")
     set_source_files_properties("${_app_icon_cpp}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/diffractor.desktop"
-            CONTENT "[Desktop Entry]\nType=Application\nName=Diffractor\nExec=\"$<TARGET_FILE:diffractor>\" %F\nIcon=${CMAKE_CURRENT_SOURCE_DIR}/src/Res/app.png\nTerminal=false\nCategories=Graphics;Photography;\n")
+    include(DiffractorLinuxInstall)
 endif ()
 
 target_include_directories(diffractor PRIVATE
@@ -465,7 +473,7 @@ endforeach ()
 # naming them here is what puts them inside the rescan group below.
 get_property(_grouped_archives GLOBAL PROPERTY DIFFRACTOR_GROUPED_ARCHIVES)
 list(APPEND DIFFRACTOR_LINK_DEPENDENCIES ${_grouped_archives})
-list(APPEND DIFFRACTOR_LINK_DEPENDENCIES libfiles::libfiles libdesktop::ui lib64::lib64 libmug::libmug)
+list(APPEND DIFFRACTOR_LINK_DEPENDENCIES libfiles::libfiles libdesktop::ui lib64::host lib64::lib64 libmug::libmug)
 
 if (MSVC)
     target_link_libraries(diffractor PRIVATE ${DIFFRACTOR_LINK_DEPENDENCIES})
@@ -494,11 +502,11 @@ endif ()
 # (platform::known_folder::running_app_folder), which is the install layout on both platforms and
 # exe/ in this tree.
 #
-# On Windows the binary goes there, under the name the rest of the toolchain expects: dd.ps1,
-# installer/diff.nsi, the MSIX staging and the symbol store all name diffractor64, diffractor32 or
-# diffractor rather than asking the build what it produced. Elsewhere the binary stays in the build
-# directory and the runtime files are linked beside it, because a directory symlink on Windows
-# needs a privilege an ordinary build does not have.
+# On Windows the binary goes there, under the name the rest of the toolchain expects: dd.psd1,
+# tools/diffractor.ps1, installer/diff.nsi, the MSIX staging and the symbol store all name
+# diffractor64, diffractor32 or diffractor rather than asking the build what it produced. Elsewhere
+# the binary stays in the build directory and the runtime files are linked beside it, because a
+# directory symlink on Windows needs a privilege an ordinary build does not have.
 if (WIN32)
     if (DIFFRACTOR_TARGET_ARCH STREQUAL "x64")
         set(_diffractor_stem diffractor64)
@@ -553,4 +561,80 @@ else ()
             endif ()
         endif ()
     endforeach ()
+endif ()
+
+# ---------------------------------------------------------------------------------------------
+# Tests
+#
+# What `dd test` runs, through CTest (docs/testing.md). Every check is labelled diffractor, the
+# test label dd.psd1 gives the application, and headless, since none shows a window; the
+# application's own suite and translation validator are unit as well. On Linux only the suite is
+# registered: the scripts around it run on Windows.
+# ---------------------------------------------------------------------------------------------
+
+include(CTest)
+
+function(diffractor_add_check NAME LABELS TIMEOUT)
+    add_test(NAME diffractor.${NAME} COMMAND ${ARGN})
+    set_tests_properties(diffractor.${NAME} PROPERTIES
+            LABELS "${LABELS}"
+            TIMEOUT ${TIMEOUT}
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+endfunction()
+
+# The suite takes a quarter of an hour in Debug, which is why dd's Debug test preset leaves it out.
+if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(_suite_timeout 2400)
+else ()
+    set(_suite_timeout 900)
+endif ()
+
+if (BUILD_TESTING AND NOT WIN32)
+    # A leading '/' starts a path outside Windows, so the switch begins with '--' there.
+    diffractor_add_check(unit "diffractor;headless;unit" ${_suite_timeout} "$<TARGET_FILE:diffractor>" --test)
+elseif (BUILD_TESTING)
+    diffractor_add_check(unit "diffractor;headless;unit" ${_suite_timeout} "$<TARGET_FILE:diffractor>" /test)
+    diffractor_add_check(validate-po "diffractor;headless;unit" 120 "$<TARGET_FILE:diffractor>" /validate-po)
+
+    # The repository lint, the release tools' symbol-store handling and the project commands' wiring:
+    # none builds or starts the application.
+    find_program(DIFFRACTOR_PWSH NAMES pwsh DOC "PowerShell 7, which runs the repository's own checks")
+
+    if (DIFFRACTOR_PWSH)
+        set(_pwsh "${DIFFRACTOR_PWSH}" -NoProfile -NonInteractive -File)
+        diffractor_add_check(lint "diffractor;headless" 300 ${_pwsh} "${CMAKE_SOURCE_DIR}/tools/lint_repo.ps1")
+        diffractor_add_check(release-tools "diffractor;headless" 120
+                ${_pwsh} "${CMAKE_SOURCE_DIR}/tools/test_release_tools.ps1")
+        diffractor_add_check(headless-cli "diffractor;headless" 120
+                ${_pwsh} "${CMAKE_SOURCE_DIR}/tools/test_headless_cli.ps1")
+    else ()
+        message(WARNING "pwsh was not found, so the lint and the script checks are not registered as tests")
+    endif ()
+
+    # The translation checks read the libdesktop header this build compiles, sibling checkout or pin.
+    set(_platform_text "${libdesktop_SOURCE_DIR}/include/libdesktop/platform/messages.h")
+
+    if (NOT EXISTS "${_platform_text}")
+        set(_platform_text "${libdesktop_SOURCE_DIR}/include/libdesktop/platform/services.h")
+    endif ()
+
+    find_package(Python3 COMPONENTS Interpreter)
+
+    if (Python3_Interpreter_FOUND)
+        set(_python "${Python3_EXECUTABLE}" -B)
+        diffractor_add_check(translation-checker "diffractor;headless" 120
+                ${_python} -m unittest discover -s "${CMAKE_SOURCE_DIR}/tools" -p test_check_translations.py)
+        diffractor_add_check(build-backend "diffractor;headless" 120
+                ${_python} -m unittest discover -s "${CMAKE_SOURCE_DIR}/tools" -p test_dd_headless.py)
+        # The Windows 7 import check's own proof, on canned dumpbin listings; the check itself is run by hand.
+        diffractor_add_check(windows7-imports "diffractor;headless" 120
+                ${_python} -m unittest discover -s "${CMAKE_SOURCE_DIR}/tools" -p test_check_windows7_imports.py)
+        diffractor_add_check(translations "diffractor;headless" 120
+                ${_python} "${CMAKE_SOURCE_DIR}/tools/check_translations.py" --platform-text-header "${_platform_text}")
+        # An agent session driven end to end over its pipes, as an MCP client drives one (docs/agents.md).
+        diffractor_add_check(agent-session "diffractor;headless" 300
+                ${_python} "${CMAKE_SOURCE_DIR}/tools/test_mcp_session.py" "$<TARGET_FILE:diffractor>")
+    else ()
+        message(WARNING "Python 3 was not found, so the translation and agent-session checks are not registered as tests")
+    endif ()
 endif ()

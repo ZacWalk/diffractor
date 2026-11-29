@@ -29,6 +29,7 @@ namespace faces
 namespace df
 {
 	struct explore_sample;
+	struct explore_request;
 }
 
 // The content identity a hash was computed against. A checksum or picture hash describes the bytes
@@ -82,8 +83,8 @@ struct item_db_write
 	std::optional<prop::item_metadata_ptr> md;
 	std::optional<core::date_t> modified;
 	std::optional<double> media_position;
-	std::optional<core::const_image_ptr> thumb;
-	std::optional<core::const_image_ptr> cover_art;
+	std::optional<df::const_image_ptr> thumb;
+	std::optional<df::const_image_ptr> cover_art;
 	std::optional<core::date_t> thumb_scanned;
 	std::optional<core::date_t> metadata_scanned;
 	std::optional<uint32_t> crc32c;
@@ -205,7 +206,7 @@ using unique_key_vals = core::hash_map<key_val, core::int_counter, phash, peq>;
 using db_items_t = std::vector<db_item_t>;
 using items_by_folder_t = core::dense_hash_map<core::folder_path, df::index_folder_item_ptr, core::ihash, core::ieq>;
 
-using item_writes_t = platform::queue<item_db_write>;
+using item_writes_t = df::handoff_queue<item_db_write>;
 using index_folders_t = std::vector<std::pair<core::folder_path, df::index_folder_item_ptr>>;
 
 struct index_folder_snapshot
@@ -732,6 +733,8 @@ struct index_summary
 	index_summary& operator=(index_summary&&) noexcept = delete;
 
 	core::index_roots _roots;
+	// The roots taken without their subfolders, each one of _roots: set with them, and read under the same lock.
+	core::unique_folders _roots_without_subfolders;
 	// Each collection folder whose owner set what it holds. The nearest one above a folder answers for it.
 	std::vector<std::pair<core::folder_path, prop::library_kind>> _library_kinds;
 	std::shared_ptr<const core::unique_folders> _distinct_folders = std::make_shared<core::unique_folders>();
@@ -827,6 +830,38 @@ struct location_suggestion
 std::vector<location_suggestion> suggest_locations(std::vector<unplaced_item> items,
                                                    const std::vector<dated_location>& located, int64_t max_gap_s);
 
+// docs/locations.md#places-from-nearby-photos: how long before or after a photo with a place one taken without it may
+// have been taken to be offered that place.
+constexpr int64_t nearby_place_gap_s = 15 * 60;
+
+// An item Places from nearby photos is given: when it was taken and where, as far as its metadata says, and whether
+// Locate can write a place to it.
+struct nearby_item
+{
+	core::file_path path;
+	core::date_t created;
+	gps_coordinate coordinate;
+	bool can_place = false;
+};
+
+// docs/locations.md#places-from-nearby-photos: the items given that say when but not where they were taken, and can be
+// placed, grouped as suggest_locations groups them by the item with a place taken nearest each - one of the located,
+// as dated_locations answers them, or one of those given. An item that does not say when it was taken is left out, and
+// one in `placed` - placed by the review itself, its place a suggestion taken - lends none on.
+std::vector<location_suggestion> suggest_nearby_places(const std::vector<nearby_item>& given,
+                                                       std::vector<dated_location> located,
+                                                       const core::unique_paths& placed, int64_t max_gap_s);
+
+// Membership by the declaration alone (docs/collections.md#33-the-resulting-rule), without_subfolders holding the
+// roots taken without their subfolders. The collection takes a folder's subfolders when the folder is, or lies below, a
+// root that takes its own, with no exclusion on the way: a root taken without them still passes them on where another
+// root reaches it. A folder is a member when it is a root, or a subfolder of a folder whose subfolders the collection
+// takes, and not excluded - the union of the roots, each by its own setting, less the exclusions.
+bool collection_takes_subfolders(const core::index_roots& roots, const core::unique_folders& without_subfolders,
+                                 core::folder_path folder);
+bool collection_includes_folder(const core::index_roots& roots, const core::unique_folders& without_subfolders,
+                                core::folder_path folder);
+
 struct folder_scan_item
 {
 	core::folder_path folder;
@@ -873,11 +908,11 @@ struct folder_scan_item
 //
 // SCANNING METHODS:
 //
-// scan_items(const core::index_roots&, bool recursive, bool scan_if_offline, core::cancel_token)
+// scan_items(const core::index_roots&, bool recursive, bool scan_if_offline, core::cancel_token, unlisted)
 //   - Batch scan for a set of root folders
 //   - Used during initial indexing or import operations
 //   - Calls validate_folder() then scan_item() for each file
-//   - Returns vector<folder_scan_item> with all discovered files
+//   - Returns vector<folder_scan_item> with all discovered files, and where asked the folders it could not list
 //
 // scan_items(const df::item_set&, load_thumbs, refresh_fs, only_if_needed, scan_if_offline, token)
 //   - Scan specific items (e.g., visible items in view)
@@ -916,7 +951,7 @@ struct folder_scan_item
 // queue_update_predictions()        -> async_queue::index_predictions_single
 // queue_update_summary()            -> async_queue::index_summary_single
 //
-// The "*_single" queues use reset_and_enqueue() to cancel pending work,
+// The "*_single" queues use replace() to cancel pending work,
 // ensuring only the latest request is processed.
 //
 // DUPLICATE DETECTION:
@@ -1011,6 +1046,9 @@ class index_state final : public core::no_copy
 	void enqueue_db_write(item_db_write write);
 	void enqueue_db_writes(std::vector<item_db_write> writes);
 	bool is_excluded_from_collection(core::folder_path folder) const;
+	// Whether a member folder's subfolders are members too: they are unless it is a root taken without them that no
+	// other root reaches through.
+	bool member_takes_subfolders(core::folder_path folder) const;
 	void queue_deferred_validation(folder_path folder_path, bool rescan);
 	void publish_search_index(std::shared_ptr<const df::search_index> index);
 
@@ -1101,8 +1139,8 @@ public:
 	{
 		std::weak_ptr<df::item_element> lifetime;
 		core::file_path path;
-		core::const_image_ptr thumbnail;
-		core::const_image_ptr cover_art;
+		df::const_image_ptr thumbnail;
+		df::const_image_ptr cover_art;
 		core::date_t timestamp;
 		uint64_t generation = 0;
 	};
@@ -1157,6 +1195,12 @@ public:
 	void merge_folder(folder_path folder_path, const db_items_t& items);
 
 	void save_media_position(core::file_path id, double media_position);
+	// docs/design.md#selection-and-viewing: how long a SID tune lasts, found when the player opened it, in place of the
+	// span its scan gives every tune: published, written to the database and handed to the item on the UI thread. Kept
+	// only for the tune the item's duration describes - the one the file starts on, which song 0 plays and its track
+	// names - and only while the file is the revision it was opened at. Called on a worker.
+	void save_sid_tune_length(std::weak_ptr<df::item_element> item, core::file_path id, index_file_revision revision,
+	                          int song, double seconds);
 	// Each carries the revision its hash was read from; a file whose index entry no longer matches
 	// keeps neither the published hash nor the database row, so the next pass hashes it again.
 	void save_crc(core::file_path id, index_file_revision revision, uint32_t crc);
@@ -1164,12 +1208,12 @@ public:
 	                bool persist = true);
 	void save_phashes(std::vector<phash_result> hashes, bool continue_predictions = true);
 	void queue_calc_perceptual_hashes(std::vector<phash_request> requests);
-	void save_thumbnail(core::file_path id, const core::const_image_ptr& thumbnail_image,
-	                    const core::const_image_ptr& cover_art, core::date_t scan_timestamp);
+	void save_thumbnail(core::file_path id, const df::const_image_ptr& thumbnail_image,
+	                    const df::const_image_ptr& cover_art, core::date_t scan_timestamp);
 	// surface, when given, is the one the thumbnail was encoded from, adopted as its staged surface - see
 	// df::item_element::adopt_thumbnail_surface.
-	void publish_thumbnail(std::weak_ptr<df::item_element> item, core::file_path path, core::const_image_ptr thumbnail,
-	                       core::const_image_ptr cover_art, core::date_t timestamp, uint64_t generation = 0,
+	void publish_thumbnail(std::weak_ptr<df::item_element> item, core::file_path path, df::const_image_ptr thumbnail,
+	                       df::const_image_ptr cover_art, core::date_t timestamp, uint64_t generation = 0,
 	                       bool fade_in = false, bool stage_surface = false,
 	                       core::const_surface_ptr surface = {}) const;
 	void publish_thumbnails(thumbnail_results results, bool invalidate_group_layout) const;
@@ -1186,6 +1230,15 @@ public:
 
 	df::file_group_histogram count_matches(const df::search_t& a, const core::cancel_token& token,
 	                                       search_execution execution = search_execution::automatic);
+	// The years of what a search finds, by each item's Original date, earliest first: On this day counts years, not
+	// items (docs/design.md#selection-and-viewing).
+	std::vector<int> years_of_matches(const df::search_t& search, const core::cancel_token& token);
+	// The paths of the items a search lists in the collection.
+	core::unique_paths paths_of_matches(const df::search_t& search, const core::cancel_token& token);
+	// docs/design.md#explore: a person's years. Marks each of the request's samples as the person's, as only suggested
+	// as them, or as neither - as `person:"Anna"!` and `person:"Anna"` list them - and gathers, from their items, a
+	// face for each year and the people most often with them. On a worker, as every search is.
+	void scope_explore_request(df::explore_request& request, const core::cancel_token& token);
 
 	df::file_group_histogram label_summary(const std::string_view label) const
 	{
@@ -1330,7 +1383,8 @@ public:
 	bool is_in_collection(core::folder_path folder) const;
 
 	void index_folders(core::cancel_token token, bool scan_collection = true);
-	void index_roots(index_roots roots);
+	// The collection's roots, and those of them taken without their subfolders, which take effect together.
+	void index_roots(core::index_roots roots, core::unique_folders without_subfolders = {});
 	// What each collection folder holds, as its owner set it in Options. Answers whether a video in it can
 	// be a film or an episode; a change takes effect through rederive_name_values. Returns whether it changed.
 	bool library_kinds(std::vector<std::pair<core::folder_path, prop::library_kind>> kinds);
@@ -1341,8 +1395,11 @@ public:
 	// changed.
 	bool rederive_name_values(const core::cancel_token& token);
 	void scan_uncached(const core::cancel_token& token);
+	// Where unlisted is given, each folder whose files could not be listed goes in it: one never indexed then gives
+	// nothing to scan, which is not the same as holding nothing.
 	std::vector<folder_scan_item> scan_items(const core::index_roots& roots, bool recursive, bool scan_if_offline,
-	                                         const core::cancel_token& token);
+	                                         const core::cancel_token& token,
+	                                         std::vector<core::folder_path>* unlisted = nullptr);
 	bool scan_items(const df::item_set& items, bool load_thumbs, bool refresh_from_file_system, bool only_if_needed,
 	                bool scan_if_offline, const core::cancel_token& token, bool force = false);
 	bool scan_items(const item_scan_requests& requests, bool refresh_from_file_system, bool only_if_needed,
@@ -1359,7 +1416,7 @@ public:
 	// Folder-watch response. Compares the watched folders against the index and only asks the view to
 	// refresh when the comparison found something, so a write we made ourselves - whose new modified
 	// time is already published - costs one enumeration and nothing more.
-	void queue_validate_changed_folders(core::unique_folders paths);
+	void queue_validate_changed_folders(const core::unique_folders& paths);
 	// Whether a listing or a validation has given the folder a node.
 	bool knows_folder(const core::folder_path folder) const { return _items.find(folder) != nullptr; }
 	void queue_scan_listed_items(const df::item_set& listed_items);
@@ -1555,6 +1612,13 @@ public:
 		return _summary._roots;
 	}
 
+	// The roots taken without their subfolders: the rest of the collection's roots take theirs.
+	core::unique_folders roots_without_subfolders() const
+	{
+		core::shared_lock lock(_summary_rw);
+		return _summary._roots_without_subfolders;
+	}
+
 	// Answers the same question as index_roots().folders.empty() without copying the root set.
 	bool has_index_roots() const
 	{
@@ -1572,6 +1636,8 @@ public:
 	std::vector<folder_total> includes_with_totals() const;
 
 	bool is_init_complete() const { return _cache_items_loaded && _folders_indexed; }
+	// Whether the last read of the collection - its walk, then the metadata it had not read - ran to the end.
+	bool is_fully_loaded() const { return _fully_loaded; }
 
 	struct auto_complete_word
 	{
@@ -1629,7 +1695,7 @@ private:
 	void replan_visible_thumbnails();
 	std::deque<item_scan_request> release_visible_plan();
 	void pump_visible_thumbnails();
-	void scan_visible_thumbnail(item_scan_request request);
+	void scan_visible_thumbnail(const item_scan_request& request);
 	void decode_visible_thumbnail(const item_scan_request& request, const df::index_folder_item_ptr& folder,
 	                              core::blob source, core::date_t read_at, core::date_t thumbnail_version,
 	                              bool metadata_scan_wanted, core::date_t scanned_before);
@@ -1669,6 +1735,10 @@ public:
 	// The number of items a search finds, or nothing when only scanning many folders, or reading files,
 	// could say: a prediction's count must never cost what running the search costs.
 	std::optional<uint64_t> try_count_items(const df::search_t& search, const core::cancel_token& token);
+
+	// docs/design.md#navigation-and-search: how many years the items a search finds were taken in, by the Original
+	// date, or nothing where try_count_items would say nothing.
+	std::optional<uint32_t> try_count_years(const df::search_t& search, const core::cancel_token& token);
 
 	// Candidate next terms taken from a bounded sample of clean matching documents.
 	std::vector<index_state::auto_complete_word> refinements(const df::search_t& search, std::string_view prefix,

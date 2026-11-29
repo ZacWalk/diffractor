@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "libdesktop/ui.h"
+#include "libdesktop/ui/compose.h"
 #include "libdesktop/ui/table_element.h"
 #include "ui_elements.h"
 #include "files.h"
@@ -155,12 +156,9 @@ namespace ui
 		tenths,
 	};
 
-	class slider_control final :
-		public view_element,
-		public labelled_row,
-		public std::enable_shared_from_this<slider_control>
+	class slider_row final : public view_element, public labelled_row, public std::enable_shared_from_this<slider_row>
 	{
-		trackbar_ptr _slider;
+		slider_control_ptr _slider;
 		edit_ptr _edit;
 		std::string _label;
 		slider_row_layout _row;
@@ -192,9 +190,9 @@ namespace ui
 		}
 
 	public:
-		slider_control(const frame_ptr& /*h*/, const std::string_view label, int& v, const int min, const int max,
-		               std::function<void()> changed = {}, std::function<void()> settled = {},
-		               const slider_units units = slider_units::whole) :
+		slider_row(const frame_ptr& /*h*/, const std::string_view label, int& v, const int min, const int max,
+		           std::function<void()> changed = {}, std::function<void()> settled = {},
+		           const slider_units units = slider_units::whole) :
 			_label(label), _val(v), _min(min), _max(max), _units(units), _changed(std::move(changed)),
 			_settled(std::move(settled))
 		{
@@ -202,9 +200,9 @@ namespace ui
 			// A box of tenths takes the decimal point that a number box refuses.
 			edit_style.number = units == slider_units::whole;
 			edit_style.align_center = true;
-			_edit = ui::make_edit(edit_style, {}, [this](const std::string_view text) { edit_change(text); });
-			_slider = ui::make_slider(min, max, [this](const int pos, const bool is_tracking)
-			{ slider_change(pos, is_tracking); });
+			_edit = ui::text_input({}, [this](const std::string_view text) { edit_change(text); }, edit_style);
+			_slider = ui::slider(v, min, max,
+			                     [this](const int pos, const bool is_tracking) { slider_change(pos, is_tracking); });
 
 			update_slider();
 			update_edit();
@@ -247,19 +245,19 @@ namespace ui
 
 		void update_edit() const
 		{
-			const auto actual = _edit->window_text();
+			const auto actual = _edit->text();
 
 			if (actual.empty() || text_value(actual) != _val)
 			{
-				_edit->window_text(value_text(_val));
+				_edit->text(value_text(_val));
 			}
 		}
 
 		void update_slider() const
 		{
-			if (_val != _slider->get_pos())
+			if (_val != _slider->value())
 			{
-				_slider->set_pos(_val);
+				_slider->value(_val);
 			}
 		}
 
@@ -381,27 +379,30 @@ namespace ui
 
 	public:
 		edit_control(const frame_ptr& /*h*/, const std::string_view label, std::string& v,
-		             const std::function<void(std::string_view)>& changed = {}) : labelled_edit_element(label), _val(v)
+		             const std::function<void(std::string_view)>& changed = {},
+		             std::function<word_completions(std::string_view, size_t)> complete_word = {}) :
+			labelled_edit_element(label), _val(v)
 		{
 			edit_styles edit_style;
-			_edit = ui::make_edit(edit_style, v, [this, changed](const std::string_view text)
+			edit_style.complete_word = std::move(complete_word);
+			_edit = ui::text_input(v, [this, changed](const std::string_view text)
 			{
 				_val = text;
 				if (changed) changed(text);
-			});
+			}, edit_style);
 		}
 
 		edit_control(const frame_ptr& /*h*/, std::string& v) : _val(v)
 		{
 			edit_styles edit_style;
-			_edit = ui::make_edit(edit_style, v, [this](const std::string_view text) { _val = text; });
+			_edit = ui::text_input(v, [this](const std::string_view text) { _val = text; }, edit_style);
 		}
 
 		edit_control(const frame_ptr& /*h*/, std::string& v, const std::vector<std::string>& auto_completes) : _val(v)
 		{
 			edit_styles edit_style;
 			edit_style.auto_complete_list = auto_completes;
-			_edit = ui::make_edit(edit_style, v, [this](const std::string_view text) { _val = text; });
+			_edit = ui::text_input(v, [this](const std::string_view text) { _val = text; }, edit_style);
 		}
 
 		edit_control(const frame_ptr& /*h*/, const std::string_view label, std::string& v,
@@ -409,14 +410,14 @@ namespace ui
 		{
 			edit_styles edit_style;
 			edit_style.auto_complete_list = auto_completes;
-			_edit = ui::make_edit(edit_style, v, [this](const std::string_view text) { _val = text; });
+			_edit = ui::text_input(v, [this](const std::string_view text) { _val = text; }, edit_style);
 		}
 
 		void dispatch_event(const view_element_event& event) override
 		{
 			if (event.type == view_element_event_type::populate)
 			{
-				_edit->window_text(_val);
+				_edit->text(_val);
 			}
 		}
 
@@ -441,7 +442,7 @@ namespace ui
 			_changed(std::move(changed))
 		{
 			edit_styles edit_style;
-			_edit = ui::make_edit(edit_style, v, [this](const std::string_view text) { changed_to(text); });
+			_edit = ui::text_input(v, [this](const std::string_view text) { changed_to(text); }, edit_style);
 
 			const auto c = std::make_shared<command>();
 			c->icon = icon_index::add;
@@ -460,7 +461,7 @@ namespace ui
 			_parent(std::move(parent))
 		{
 			edit_styles edit_style;
-			_edit = ui::make_edit(edit_style, v, [this](const std::string_view text) { changed_to(text); });
+			_edit = ui::text_input(v, [this](const std::string_view text) { changed_to(text); }, edit_style);
 		}
 
 		void changed_to(const std::string_view text) const
@@ -479,7 +480,7 @@ namespace ui
 		{
 			if (event.type == view_element_event_type::populate)
 			{
-				_edit->window_text(_val);
+				_edit->text(_val);
 			}
 		}
 
@@ -501,7 +502,7 @@ namespace ui
 				{
 					if (const auto self = weak.lock())
 					{
-						self->_edit->window_text(s);
+						self->_edit->text(s);
 						self->changed_to(s);
 					}
 				};
@@ -524,21 +525,21 @@ namespace ui
 		{
 			edit_styles edit_style;
 			edit_style.password = true;
-			_edit = ui::make_edit(edit_style, v, [this](const std::string_view text) { _val = text; });
+			_edit = ui::text_input(v, [this](const std::string_view text) { _val = text; }, edit_style);
 		}
 
 		password_control(const frame_ptr& /*h*/, std::string& v) : _val(v)
 		{
 			edit_styles edit_style;
 			edit_style.password = true;
-			_edit = ui::make_edit(edit_style, v, [this](const std::string_view text) { _val = text; });
+			_edit = ui::text_input(v, [this](const std::string_view text) { _val = text; }, edit_style);
 		}
 
 		void dispatch_event(const view_element_event& event) override
 		{
 			if (event.type == view_element_event_type::populate)
 			{
-				_edit->window_text(_val);
+				_edit->text(_val);
 			}
 		}
 	};
@@ -553,19 +554,23 @@ namespace ui
 		std::function<void(std::string_view)> _changed;
 
 	public:
+		// Text that is not prose - a search, a folder - is not spell checked.
 		multi_line_edit_control(const frame_ptr& /*h*/, std::string& v, const int height = 6,
-		                        const bool wants_return = false, std::function<void(std::string_view)> changed = {}) :
+		                        const bool wants_return = false, std::function<void(std::string_view)> changed = {},
+		                        const bool spelling = true,
+		                        std::function<word_completions(std::string_view, size_t)> complete_word = {}) :
 			_text(v), _edit_height(height), _changed(std::move(changed))
 		{
 			edit_styles edit_style;
 			edit_style.multi_line = true;
 			edit_style.want_return = wants_return;
-			edit_style.spelling = &spell_dictionary();
-			_edit = ui::make_edit(edit_style, v, [this](const std::string_view text)
+			if (spelling) edit_style.spelling = &spell_dictionary();
+			edit_style.complete_word = std::move(complete_word);
+			_edit = ui::text_input(v, [this](const std::string_view text)
 			{
 				_text = text;
 				if (_changed) _changed(text);
-			});
+			}, edit_style);
 		}
 
 		void focus() const { _edit->focus(); }
@@ -573,7 +578,7 @@ namespace ui
 		void text(const std::string_view text) const
 		{
 			_text = text;
-			_edit->window_text(text);
+			_edit->text(text);
 		}
 
 		void dispatch_event(const view_element_event& event) override
@@ -582,7 +587,7 @@ namespace ui
 			{
 				// Text already showing is left as it is: putting it back would throw the caret to the end
 				// while its owner repopulates the panel under someone typing.
-				if (_edit->window_text() != _text) _edit->window_text(_text);
+				if (_edit->text() != _text) _edit->text(_text);
 			}
 		}
 
@@ -695,19 +700,19 @@ namespace ui
 		{
 			edit_styles edit_style;
 			edit_style.number = true;
-			_edit = ui::make_edit(edit_style, empty_zero && v == 0 ? std::string{} : core::to_string(v),
-			                      [this](const std::string_view text)
+			_edit = ui::text_input(empty_zero && v == 0 ? std::string{} : core::to_string(v),
+			                       [this](const std::string_view text)
 			{
 				_val = core::to_int(text);
 				if (_changed) _changed(_val);
-			});
+			}, edit_style);
 		}
 
 		void dispatch_event(const view_element_event& event) override
 		{
 			if (event.type == view_element_event_type::populate)
 			{
-				_edit->window_text(_empty_zero && _val == 0 ? std::string{} : core::to_string(_val));
+				_edit->text(_empty_zero && _val == 0 ? std::string{} : core::to_string(_val));
 			}
 		}
 	};
@@ -722,23 +727,23 @@ namespace ui
 		{
 			edit_styles edit_style;
 			edit_style.number = true;
-			_edit = ui::make_edit(edit_style, core::to_string(v, 5),
-			                      [this](const std::string_view text) { _val = core::to_double(text); });
+			_edit = ui::text_input(core::to_string(v, 5),
+			                       [this](const std::string_view text) { _val = core::to_double(text); }, edit_style);
 		}
 
 		float_control(const frame_ptr& /*h*/, double& v) : _val(v)
 		{
 			edit_styles edit_style;
 			edit_style.number = true;
-			_edit = ui::make_edit(edit_style, core::to_string(v, 5),
-			                      [this](const std::string_view text) { _val = core::to_double(text); });
+			_edit = ui::text_input(core::to_string(v, 5),
+			                       [this](const std::string_view text) { _val = core::to_double(text); }, edit_style);
 		}
 
 		void dispatch_event(const view_element_event& event) override
 		{
 			if (event.type == view_element_event_type::populate)
 			{
-				_edit->window_text(core::to_string(_val, 5));
+				_edit->text(core::to_string(_val, 5));
 			}
 		}
 	};
@@ -762,16 +767,16 @@ namespace ui
 		{
 			edit_styles edit_style;
 			edit_style.number = true;
-			_edit1 = ui::make_edit(edit_style, core::to_string(_val.x), [this](const std::string_view text)
+			_edit1 = ui::text_input(core::to_string(_val.x), [this](const std::string_view text)
 			{
 				_val.x = static_cast<int16_t>(core::to_int(text));
 				if (_changed) _changed();
-			});
-			_edit2 = ui::make_edit(edit_style, second_text(_val.y), [this](const std::string_view text)
+			}, edit_style);
+			_edit2 = ui::text_input(second_text(_val.y), [this](const std::string_view text)
 			{
 				_val.y = static_cast<int16_t>(core::to_int(text));
 				if (_changed) _changed();
-			});
+			}, edit_style);
 		}
 
 		void visit_children(const std::function<void(const view_element_ptr&)>& visit) const override
@@ -784,8 +789,8 @@ namespace ui
 		{
 			if (event.type == view_element_event_type::populate)
 			{
-				_edit1->window_text(core::to_string(_val.x));
-				_edit2->window_text(second_text(_val.y));
+				_edit1->text(core::to_string(_val.x));
+				_edit2->text(second_text(_val.y));
 			}
 		}
 
@@ -819,117 +824,49 @@ namespace ui
 		}
 	};
 
-	class two_col_table_control final : public view_element, public std::enable_shared_from_this<two_col_table_control>
-	{
-		std::string* _val1;
-		std::string* _val2;
-
-		int _row_count = 0;
-		mutable int _control_height = 0;
-
-		std::vector<edit_ptr> _edit1;
-		std::vector<edit_ptr> _edit2;
-
-	public:
-		two_col_table_control(const frame_ptr& /*h*/, std::string* v1, std::string* v2, const int row_count) :
-			_val1(v1), _val2(v2), _row_count(row_count), _edit1(row_count), _edit2(row_count)
-		{
-			edit_styles edit_style;
-
-			for (auto i = 0; i < row_count; i++)
-			{
-				_edit1[i] = ui::make_edit(edit_style, _val1[i],
-				                          [this, i](const std::string_view text) { _val1[i] = text; });
-				_edit2[i] = ui::make_edit(edit_style, _val2[i],
-				                          [this, i](const std::string_view text) { _val2[i] = text; });
-			}
-		}
-
-		void dispatch_event(const view_element_event& event) override
-		{
-			if (event.type == view_element_event_type::populate)
-			{
-				for (auto i = 0; i < _row_count; i++)
-				{
-					_edit1[i]->window_text(_val1[i]);
-					_edit2[i]->window_text(_val2[i]);
-				}
-			}
-		}
-
-		void visit_children(const std::function<void(const view_element_ptr&)>& visit) const override
-		{
-			for (auto i = 0; i < _row_count; i++)
-			{
-				visit(_edit1[i]);
-				visit(_edit2[i]);
-			}
-		}
-
-		sizei measure(render::measure_context& mc, const int cx) const override
-		{
-			_control_height = default_control_height(mc);
-			return {cx, (_control_height + mc.padding1) * (_row_count + 1)};
-		}
-
-		void layout(render::measure_context& mc, const recti bounds_in) override
-		{
-			bounds = bounds_in;
-
-			for (auto i = 0; i < _row_count; i++)
-			{
-				const auto height = default_control_height(mc);
-				const auto y = bounds.top + (height + mc.padding1) * (i + 1);
-				const auto x = bounds.left + core::mul_div(bounds.width(), 1, 3);
-
-				recti r1(bounds.left, y, x, y + height);
-				recti r2(x + mc.padding1, y, bounds.right, y + height);
-
-				_edit1[i]->layout(mc, r1);
-				_edit2[i]->layout(mc, r2);
-			}
-		}
-
-		void render(render::draw_context& dc, const pointi element_offset) const override
-		{
-			const auto r = bounds.offset(element_offset);
-			const auto y = r.top;
-			const auto x = r.left + core::mul_div(r.width(), 1, 3);
-
-			const recti r1(r.left, y, x, y + _control_height);
-			const recti r2(x + dc.padding1, y, r.right, y + _control_height);
-
-			dc.draw_text(tt.prop_name_title, r1, render::font_face::dialog, render::text_style::single_line_center,
-			             core::color(dc.colors.foreground, dc.colors.alpha), {});
-			dc.draw_text(tt.search_or_folder, r2, render::font_face::dialog, render::text_style::single_line_center,
-			             core::color(dc.colors.foreground, dc.colors.alpha), {});
-			render_children(dc, element_offset);
-		}
-	};
-
 	class folder_picker_control final : public view_element, public std::enable_shared_from_this<folder_picker_control>
 	{
 		std::string& _text;
 		edit_ptr _edit;
 		toolbar_ptr _tb;
+		// Held, not referenced: a panel's frame is often a local of the function that builds the panel.
+		frame_ptr _parent;
 		bool _multiline = false;
 		mutable int _edit_height = 0;
+		// The lines a list of folders was last measured to show.
+		mutable int _lines_shown = 0;
 		std::function<void(std::string_view)> _changed;
 
+		// A list of folders is as tall as every line it holds and one more to type on, so dozens are read and edited
+		// without scrolling inside it: the page around it scrolls instead.
+		static int lines_to_show(const std::string_view text)
+		{
+			constexpr auto fewest_lines = 10;
+			const auto lines = static_cast<int>(std::ranges::count(text, '\n')) + 1;
+			return std::max(fewest_lines, lines + 1);
+		}
+
+		// Lays the panel out again once the list holds more or fewer lines than it was measured to show.
+		void fit_lines() const
+		{
+			if (_multiline && _lines_shown != 0 && lines_to_show(_text) != _lines_shown && _parent) _parent->layout();
+		}
+
 	public:
-		folder_picker_control(const frame_ptr& /*h*/, std::string& path, const bool multiline = false,
+		folder_picker_control(const frame_ptr& h, std::string& path, const bool multiline = false,
 		                      std::function<void(std::string_view)> changed = {}) :
-			_text(path), _multiline(multiline), _changed(std::move(changed))
+			_text(path), _parent(h), _multiline(multiline), _changed(std::move(changed))
 		{
 			edit_styles edit_style;
 			edit_style.file_system_auto_complete = !_multiline;
 			edit_style.multi_line = _multiline;
 			edit_style.want_return = _multiline;
-			_edit = ui::make_edit(edit_style, path, [this](const std::string_view text)
+			_edit = ui::text_input(path, [this](const std::string_view text)
 			{
 				_text = text;
 				if (_changed) _changed(text);
-			});
+				fit_lines();
+			}, edit_style);
 
 			const auto c = std::make_shared<command>();
 			c->icon = icon_index::folder;
@@ -952,14 +889,15 @@ namespace ui
 
 		sizei measure(render::measure_context& mc, const int cx) const override
 		{
-			_edit_height = default_control_height(mc, _multiline ? 10 : 1);
-
 			if (_multiline)
 			{
+				_lines_shown = lines_to_show(_text);
+				_edit_height = default_control_height(mc, _lines_shown);
 				const auto tb_extent = _tb->measure_toolbar(mc, 50);
 				return {cx, _edit_height + tb_extent.cy + mc.padding2};
 			}
 
+			_edit_height = default_control_height(mc, 1);
 			return {cx, _edit_height};
 		}
 
@@ -1015,10 +953,10 @@ namespace ui
 				if (_multiline)
 				{
 					const auto text = std::string(browse_path.text());
-					const auto original_len = static_cast<int>(_edit->window_text().size());
+					const auto original_len = static_cast<int>(_edit->text().size());
 					if (!_text.empty()) _text += "\n";
 					_text += text;
-					_edit->window_text(_text);
+					_edit->text(_text);
 					_edit->select(original_len, -1);
 				}
 				else
@@ -1026,11 +964,12 @@ namespace ui
 					auto text = std::string(browse_path.text());
 					if (is_exclude) text.insert(text.begin(), '-');
 					_text = text;
-					_edit->window_text(_text);
+					_edit->text(_text);
 					_edit->select_all();
 				}
 
 				if (_changed) _changed(_text);
+				fit_lines();
 				_edit->focus();
 			}
 		}
@@ -1132,13 +1071,13 @@ namespace ui
 		             const bool include_time = true, std::function<void()> changed = {}) :
 			labelled_element(label), _val(val), _changed(std::move(changed))
 		{
-			_control = make_date_time_control(val, [this](const core::date_t val) { on_changed(val); }, include_time);
+			_control = ui::date_input(val, [this](const core::date_t val) { on_changed(val); }, include_time);
 		}
 
 		date_control(const frame_ptr& /*h*/, core::date_t& val, const bool include_time = true,
 		             std::function<void()> changed = {}) : _val(val), _changed(std::move(changed))
 		{
-			_control = make_date_time_control(val, [this](const core::date_t val) { on_changed(val); }, include_time);
+			_control = ui::date_input(val, [this](const core::date_t val) { on_changed(val); }, include_time);
 		}
 
 		void on_changed(const core::date_t val) const
@@ -1331,7 +1270,7 @@ namespace ui
 		settings_control(const frame_ptr& h, const std::string_view text, std::function<void(void)> f) :
 			_text(text), _parent(h)
 		{
-			_button = ui::make_button(tt.button_change, std::move(f));
+			_button = ui::push_button(tt.button_change, std::move(f));
 		}
 
 		void visit_children(const std::function<void(const view_element_ptr&)>& visit) const override
@@ -1430,9 +1369,8 @@ namespace ui
 			const auto r = center_rect(_text_extent, limit);
 
 			_rect_text.set(bounds.left, r.top, bounds.right, r.top + _text_extent.cy);
-			int y_off = 4;
+			constexpr int y_off = 4;
 			_rect_progress.set(bounds.left, r.bottom + y_off, bounds.right, r.bottom + y_off + 8);
-			if (_pos > 0) y_off += 16;
 			_parent->invalidate();
 		}
 
@@ -1465,9 +1403,7 @@ namespace ui
 					const auto inner = progress_rect.inflate(-2);
 					const auto segment_width = std::max(1, inner.width() / 5);
 					const auto travel_width = inner.width() + segment_width;
-					// Unsigned throughout: tick_count passes INT_MAX after ~24.8 days of uptime.
-					const auto offset = static_cast<int>(core::tick_count() / 20u %
-					                                     static_cast<uint32_t>(std::max(1, travel_width)));
+					const auto offset = static_cast<int>(core::now_ms() / 20 % std::max(1, travel_width));
 					auto segment = inner;
 					segment.left += offset - segment_width;
 					segment.right = segment.left + segment_width;
@@ -1576,14 +1512,14 @@ namespace ui
 		}
 
 		title_control2(frame_ptr h, const std::string_view text, const std::string_view text2,
-		               const std::vector<core::const_image_ptr>& images) :
+		               const std::vector<df::const_image_ptr>& images) :
 			_text1(text), _text2(text2), _parent(std::move(h))
 		{
 			init(images);
 		}
 
 		title_control2(frame_ptr h, const icon_index& icon, const std::string_view text, const std::string_view text2,
-		               const std::vector<core::const_image_ptr>& images, const size_t selection_count) :
+		               const std::vector<df::const_image_ptr>& images, const size_t selection_count) :
 			_text1(text), _text2(text2), _icon(icon), _parent(std::move(h))
 		{
 			init(images);
@@ -1605,14 +1541,14 @@ namespace ui
 			_selection_overflow_count = selection_count - std::min(selection_count, _surfaces.size());
 		}
 
-		void init(const std::vector<core::const_image_ptr>& images)
+		void init(const std::vector<df::const_image_ptr>& images)
 		{
 			files ff;
 			constexpr sizei max_dims(128, 128);
 
 			for (const auto& image : images)
 			{
-				if (core::is_valid(image))
+				if (df::is_valid(image))
 				{
 					auto surface = ff.image_to_surface(image, core::scale_dimensions(image->dimensions(), max_dims));
 					if (core::is_valid(surface)) _surfaces.emplace_back(std::move(surface));
@@ -1654,7 +1590,7 @@ namespace ui
 			_selection_overflow_count = selection_count - std::min(selection_count, _surfaces.size());
 		}
 
-		void selection_async(const std::vector<core::const_image_ptr>& images, const size_t selection_count,
+		void selection_async(const std::vector<df::const_image_ptr>& images, const size_t selection_count,
 		                     df::async_i& async)
 		{
 			const auto generation = ++_surface_generation;
@@ -1672,7 +1608,7 @@ namespace ui
 
 				for (const auto& image : staged_images)
 				{
-					if (core::is_valid(image))
+					if (df::is_valid(image))
 					{
 						auto surface = ff.image_to_surface(image,
 						                                   core::scale_dimensions(image->dimensions(), max_dims));
@@ -1930,7 +1866,7 @@ namespace ui
 			is_visible(!_surfaces.empty());
 		}
 
-		void selection_async(const std::vector<core::const_image_ptr>& images, const size_t selection_count,
+		void selection_async(const std::vector<df::const_image_ptr>& images, const size_t selection_count,
 		                     df::async_i& async)
 		{
 			const auto generation = ++_surface_generation;
@@ -1947,7 +1883,7 @@ namespace ui
 
 				for (const auto& image : staged_images)
 				{
-					if (core::is_valid(image))
+					if (df::is_valid(image))
 					{
 						auto surface = ff.image_to_surface(image,
 						                                   core::scale_dimensions(image->dimensions(), max_dims));
@@ -2220,9 +2156,7 @@ namespace ui
 
 			const auto inner = bounds.inflate(-2);
 			const auto cx = inner.width() / 5;
-			// Unsigned throughout: tick_count passes INT_MAX after ~24.8 days of uptime.
-			const auto xx = static_cast<int>(core::tick_count() / 20u %
-			                                 static_cast<uint32_t>(std::max(1, inner.width())));
+			const auto xx = static_cast<int>(core::now_ms() / 20 % std::max(1, inner.width()));
 
 			auto draw_bounds = inner;
 			draw_bounds.left = draw_bounds.left + xx - cx;
@@ -2280,16 +2214,24 @@ namespace ui
 
 		bool child_shown() const { return _child && (!_collapse_child || _val); }
 
+		void make_check(const std::string_view text, const bool is_radio, std::function<void(bool checked)> f,
+		                const int radio_group)
+		{
+			auto on_change = [this, f = std::move(f)](const bool checked)
+			{
+				on_check(checked);
+				if (f) f(checked);
+			};
+			_check = is_radio ? ui::radio_button(text, _val, std::move(on_change), radio_group)
+			                  : ui::checkbox(text, _val, std::move(on_change));
+		}
+
 	public:
 		check_control(const frame_ptr& /*h*/, const std::string_view text, bool& val, const bool is_radio = false,
 		              const bool is_wide_format = false, std::function<void(bool checked)> f = {},
 		              const int radio_group = radio_group_default) : _val(val), _is_wide_format(is_wide_format)
 		{
-			_check = ui::make_check_button(_val, text, is_radio, [this, f = std::move(f)](const bool checked)
-			{
-				on_check(checked);
-				if (f) f(checked);
-			}, radio_group);
+			make_check(text, is_radio, std::move(f), radio_group);
 		}
 
 		check_control(const frame_ptr& /*h*/, const icon_index icon, const std::string_view text, bool& val,
@@ -2297,11 +2239,7 @@ namespace ui
 		              std::function<void(bool checked)> f = nullptr, const int radio_group = radio_group_default) :
 			_val(val), _is_wide_format(is_wide_format), _icon(icon)
 		{
-			_check = ui::make_check_button(_val, text, is_radio, [this, f = std::move(f)](const bool checked)
-			{
-				on_check(checked);
-				if (f) f(checked);
-			}, radio_group);
+			make_check(text, is_radio, std::move(f), radio_group);
 		}
 
 		void details(const std::string_view details) { _details = details; }
@@ -2343,7 +2281,7 @@ namespace ui
 		{
 			if (_val == checked) return;
 			on_check(checked);
-			_check->set_checked(checked);
+			_check->checked(checked);
 		}
 
 		// Shows the bound value again after its owner changed it directly, as an undo or a
@@ -2352,7 +2290,7 @@ namespace ui
 		void show_bound_value() const
 		{
 			on_check(_val);
-			_check->set_checked(_val);
+			_check->checked(_val);
 		}
 
 		sizei measure(render::measure_context& mc, const int cx) const override
@@ -2445,12 +2383,12 @@ namespace ui
 		button_control(const frame_ptr& /*h*/, const icon_index icon, const std::string_view title,
 		               const std::string_view details, std::function<void(void)> f) : _icon(icon), _details(details)
 		{
-			_button = ui::make_button(icon, title, details, std::move(f));
+			_button = ui::command_link(icon, title, details, std::move(f));
 		}
 
 		button_control(const frame_ptr& /*h*/, const std::string_view title, std::function<void(void)> f)
 		{
-			_button = ui::make_button(_icon, title, {}, std::move(f));
+			_button = ui::push_button(title, std::move(f));
 		}
 
 		void visit_children(const std::function<void(const view_element_ptr&)>& visit) const override
@@ -2510,10 +2448,10 @@ namespace ui
 	class ok_cancel_control final : public button_row
 	{
 	public:
-		ok_cancel_control(const frame_ptr& h, const std::string_view text = tt.button_ok,
+		ok_cancel_control(const dialog_frame_ptr& h, const std::string_view text = tt.button_ok,
 		                  const std::string_view cancel_text = tt.button_cancel) :
-			button_row({ui::make_button(text, [h] { h->close(false); }, true),
-		                ui::make_button(cancel_text, [h] { h->close(true); })})
+			button_row({ui::push_button(text, [h] { h->close(false); }, ui::button_role::primary),
+		                ui::push_button(cancel_text, [h] { h->close(true); })})
 		{
 		}
 	};
@@ -2521,10 +2459,12 @@ namespace ui
 	inline auto save_discard_cancel(std::function<void()> save, std::function<void()> discard,
 	                                std::function<void()> cancel, const bool save_is_default = false)
 	{
+		const auto save_role = save_is_default ? button_role::primary : button_role::normal;
+		const auto cancel_role = save_is_default ? button_role::normal : button_role::primary;
 		return std::make_shared<button_row>(
-			std::vector<control_ptr>{make_button(tt.button_save, std::move(save), save_is_default),
-			                         make_button(tt.button_dont_save, std::move(discard)),
-			                         make_button(tt.button_cancel, std::move(cancel), !save_is_default)},
+			std::vector<control_ptr>{ui::push_button(tt.button_save, std::move(save), save_role),
+		                             ui::push_button(tt.button_dont_save, std::move(discard)),
+		                             ui::push_button(tt.button_cancel, std::move(cancel), cancel_role)},
 			button_row_fit::wrap);
 	}
 
@@ -2545,12 +2485,13 @@ namespace ui
 		std::string _analyze_text;
 
 	public:
-		ok_cancel_control_analyze(const frame_ptr& h, const std::string_view text, std::function<void()> invoke) :
+		ok_cancel_control_analyze(const dialog_frame_ptr& h, const std::string_view text,
+		                          std::function<void()> invoke) :
 			_ok_text(text), _cancel_text(tt.button_cancel), _analyze_text(tt.button_analyze)
 		{
-			_analyze = ui::make_button(_analyze_text, std::move(invoke), true);
-			_ok = ui::make_button(_ok_text, [h] { h->close(false); });
-			_cancel = ui::make_button(_cancel_text, [h] { h->close(true); });
+			_analyze = ui::push_button(_analyze_text, std::move(invoke), ui::button_role::primary);
+			_ok = ui::push_button(_ok_text, [h] { h->close(false); });
+			_cancel = ui::push_button(_cancel_text, [h] { h->close(true); });
 		}
 
 		// Analyze, then OK and Cancel, as they sit from left to right.
@@ -2603,18 +2544,19 @@ namespace ui
 		explicit close_control(button_ptr button) : button_row({button}), _button(std::move(button)) {}
 
 	public:
-		close_control(const frame_ptr& h, const bool is_cancel = false, const std::string_view text = tt.button_close) :
-			close_control(ui::make_button(text, [h, is_cancel] { h->close(is_cancel); }, true))
+		close_control(const dialog_frame_ptr& h, const bool is_cancel = false,
+		              const std::string_view text = tt.button_close) :
+			close_control(ui::push_button(text, [h, is_cancel] { h->close(is_cancel); }, ui::button_role::primary))
 		{
 		}
 
 		close_control(const frame_ptr& /*h*/, std::function<void()> invoke,
 		              const std::string_view text = tt.button_close) :
-			close_control(ui::make_button(text, std::move(invoke), true))
+			close_control(ui::push_button(text, std::move(invoke), ui::button_role::primary))
 		{
 		}
 
-		void text(const std::string_view text) const { _button->window_text(text); }
+		void text(const std::string_view text) const { _button->text(text); }
 	};
 
 	// The results of a search, picked from with the pointer or the arrows, under the box the search is typed
@@ -2635,7 +2577,7 @@ namespace ui
 		results_list(complete_strategy_ptr completes, const bool is_popup) :
 			_completes(std::move(completes)), _is_popup(is_popup)
 		{
-			_scroller._moves_pixels = false;
+			_scroller.moves_pixels = false;
 		}
 
 		// How tall it would be to show its results: all of them for a popup sized to fit them, otherwise
@@ -2656,7 +2598,7 @@ namespace ui
 			core::assert_true(platform::is_ui_thread());
 
 			_results = results;
-			_scroller._offset = {0, 0};
+			_scroller.scroll_offset({0, 0});
 
 			if (_completes->auto_select_first && !_results.empty())
 			{
@@ -2733,10 +2675,10 @@ namespace ui
 
 		void scroll_to(const int y)
 		{
-			const auto limit = std::max(0, _scroller._scroll_extent.cy - _scroller.client_bounds().height());
+			const auto limit = std::max(0, _scroller.scroll_extent().cy - _scroller.client_bounds().height());
 			const auto clamped = std::clamp(y, 0, limit);
-			if (clamped == _scroller._offset.y) return;
-			_scroller._offset.y = clamped;
+			if (clamped == _scroller.scroll_offset().y) return;
+			_scroller.scroll_offset({_scroller.scroll_offset().x, clamped});
 			if (_frame) _frame->invalidate();
 		}
 
@@ -2929,11 +2871,12 @@ namespace ui
 			}
 		}
 
-		void on_mouse_wheel(const pointi loc, const int delta, const platform::key_state /*keys*/,
-		                    bool& was_handled) override
+		bool on_wheel(const platform::wheel_event& e) override
 		{
-			was_handled = _list->wheel(loc, {}, delta);
-			update_controller(loc);
+			if (e.axis != platform::wheel_axis::vertical) return false;
+			const auto handled = _list->wheel(e.loc, {}, e.delta);
+			update_controller(e.loc);
+			return handled;
 		}
 
 		const frame_ptr frame() const override { return _frame ? _frame : no_frame(); }
@@ -2946,10 +2889,6 @@ namespace ui
 		}
 
 		void controller_changed() override {}
-
-		void invoke(const commands /*cmd*/) override {}
-
-		bool is_command_checked(const commands /*cmd*/) override { return false; }
 
 		void track_menu(const recti /*recti*/, const std::vector<command_ptr>& /*commands*/) override {}
 
@@ -2979,7 +2918,7 @@ namespace ui
 			{
 				return key_down(c, keys);
 			};
-			_edit = ui::make_edit(e_style, v, [this](const std::string_view text) { edit_change(text); });
+			_edit = ui::text_input(v, [this](const std::string_view text) { edit_change(text); }, e_style);
 
 			if (s->folder_select_button)
 			{
@@ -3024,7 +2963,7 @@ namespace ui
 
 			if (platform::browse_for_folder(path))
 			{
-				_edit->window_text(path.text());
+				_edit->text(path.text());
 				edit_change(path.text());
 				_edit->select_all();
 				_edit->focus();
@@ -3035,7 +2974,7 @@ namespace ui
 		void update_edit_text(const std::string_view text) const
 		{
 			_val = text;
-			_edit->window_text(text);
+			_edit->text(text);
 		}
 
 		void edit_change(const std::string_view text) const
@@ -3133,7 +3072,7 @@ class dialog final : public view_host, public std::enable_shared_from_this<dialo
 public:
 	view_scroller _scroller;
 	std::vector<view_element_ptr> _controls;
-	ui::frame_ptr _frame;
+	ui::dialog_frame_ptr _frame;
 	ui::frame_ptr _parent;
 	bool _parent_disabled = false;
 	bool _center = false;
@@ -3180,7 +3119,7 @@ public:
 		}
 
 		// The body's controls are found again where a scroll moved them.
-		_scroller._scroll_child_controls = true;
+		_scroller.scroll_child_controls = true;
 	}
 
 	// Controls split into [0, header_end) pinned above, [header_end, body_end) scrolling, then pinned below.
@@ -3265,7 +3204,7 @@ public:
 	{
 		if (_frame)
 		{
-			_frame->wait_for_close(0);
+			_frame->wait_for_close();
 		}
 	}
 
@@ -3337,7 +3276,7 @@ public:
 		_frame->show(true);
 
 		list_as_open();
-		const auto result = _frame->wait_for_close(0);
+		const auto result = _frame->wait_for_close();
 		unlist_as_open();
 
 		_controls.clear();
@@ -3617,17 +3556,15 @@ public:
 	}
 
 	// A list among the controls - a search's results - scrolls by itself before the dialog does.
-	void on_mouse_wheel(const pointi loc, const int delta, const platform::key_state /*keys*/,
-	                    bool& was_handled) override
+	bool on_wheel(const platform::wheel_event& e) override
 	{
-		if (first_at(loc, [&](const view_element_ptr& e, const pointi offset) { return e->wheel(loc, offset, delta); }))
-		{
-			was_handled = true;
-			return;
-		}
+		if (e.axis != platform::wheel_axis::vertical) return false;
+		if (first_at(e.loc, [&e](const view_element_ptr& element, const pointi offset)
+		{ return element->wheel(e.loc, offset, e.delta); }))
+			return true;
 
-		_scroller.offset(shared_from_this(), 0, -(delta / 2));
-		was_handled = _scroller.can_scroll();
+		_scroller.offset(shared_from_this(), 0, -(e.delta / 2));
+		return _scroller.can_scroll();
 	}
 
 	void focus_changed(const bool /*has_focus*/, const ui::control_ptr& /*child*/) override {}
@@ -3635,10 +3572,6 @@ public:
 	const ui::frame_ptr frame() const override { return _frame ? _frame : ui::no_frame(); }
 
 	const ui::frame_ptr owner() override { return _frame; }
-
-	void invoke(const commands /*cmd*/) override {}
-
-	bool is_command_checked(const commands /*cmd*/) override { return false; }
 
 	void controller_changed() override {}
 

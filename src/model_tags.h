@@ -6,7 +6,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: Tag management utilities. Provides tag_set class for managing keyword
-// collections with add/remove operations and string formatting.
+// collections with add/remove operations and string formatting, and same_tag, whether two spellings name one tag.
 
 #pragma once
 
@@ -61,3 +61,6 @@ public:
 	void add(const tag_set& other);
 	void remove(const tag_set& other);
 };
+
+// Whether two spellings name one tag: whatever their case or Unicode form, as a search for one finds the other.
+bool same_tag(std::string_view a, std::string_view b);

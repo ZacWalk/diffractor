@@ -26,7 +26,7 @@ static platform::file_op_result rename_recovery_failed(const core::file_path exp
                                                        const core::file_path surviving_path,
                                                        platform::file_op_result result)
 {
-	result.code = platform::file_op_result_code::FAILED;
+	result.code = platform::file_op_result_code::failed;
 	result.error_message = std::format("Could not restore {}; surviving path is {}. {}", expected_path.str(),
 	                                   surviving_path.str(), result.format_error());
 	core::log(__FUNCTION__, result.error_message);
@@ -42,7 +42,7 @@ static platform::file_op_result move_rename_path(const core::file_path source, c
 		const auto destination_folder = destination.folder().combine(destination.name());
 		// A folder path packs with a trailing separator and an empty name, so the equality and
 		// case-only tests have to run against the folders rather than the packed file paths.
-		if (source_folder.text() == destination_folder.text()) return {platform::file_op_result_code::OK, {}, {}};
+		if (source_folder.text() == destination_folder.text()) return {platform::file_op_result_code::ok, {}, {}};
 		if (source_folder.compare(destination_folder) != 0)
 			return platform::move_file(source_folder, destination_folder);
 
@@ -215,7 +215,7 @@ void rename_view::run()
 
 		auto free_destination = [&](const core::file_path destination, const bool is_folder)
 		{
-			platform::file_op_result nothing_to_do{platform::file_op_result_code::OK, {}, {}};
+			platform::file_op_result nothing_to_do{platform::file_op_result_code::ok, {}, {}};
 			const auto key = rename_path_key(destination, is_folder);
 
 			if (!vacating.contains(key) || parked.contains(key)) return nothing_to_do;
@@ -243,7 +243,7 @@ void rename_view::run()
 			}
 
 			std::vector<std::pair<core::file_path, core::file_path>> moved_sidecars;
-			platform::file_op_result result{platform::file_op_result_code::OK, {}, {}};
+			platform::file_op_result result{platform::file_op_result_code::ok, {}, {}};
 			core::unique_folders touched_folders;
 			touched_folders.emplace(rename.source.folder());
 			touched_folders.emplace(rename.destination.folder());
@@ -338,11 +338,11 @@ void rename_view::run()
 			};
 			const auto recover = [&](const std::vector<core::file_path>& destinations)
 			{
-				platform::file_op_result recovery{platform::file_op_result_code::ALREADY_EXISTS};
+				platform::file_op_result recovery{platform::file_op_result_code::already_exists};
 				if (!destinations_free(destinations)) return recovery;
 				for (const auto& member : group)
 					if (!rename_path_exists(member.current, member.is_folder))
-						return platform::file_op_result{platform::file_op_result_code::FAILED,
+						return platform::file_op_result{platform::file_op_result_code::failed,
 						                                std::format("Missing rename recovery source {}",
 						                                            member.current.str())};
 
@@ -372,7 +372,7 @@ void rename_view::run()
 					moved.emplace_back(i, member.current);
 					member.current = destinations[i];
 				}
-				return platform::file_op_result{platform::file_op_result_code::OK};
+				return platform::file_op_result{platform::file_op_result_code::ok};
 			};
 
 			std::vector<core::file_path> destinations;
@@ -400,7 +400,7 @@ void rename_view::run()
 					if (!destinations_free(destinations)) continue;
 					recovery = recover(destinations);
 					numbered = recovery.success();
-					if (recovery.code != platform::file_op_result_code::ALREADY_EXISTS) break;
+					if (recovery.code != platform::file_op_result_code::already_exists) break;
 				}
 			}
 

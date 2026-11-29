@@ -49,6 +49,23 @@ options_leave_choice ask_to_save_options(const ui::frame_ptr& parent);
 std::vector<core::folder_path> library_type_folders(const settings_t::index_t& collection,
                                                     const platform::local_folders_result& local);
 
+// The collection folders the settings name by path - the local folders that are ticked and the other folders named by
+// path - each of which can be taken with or without its subfolders. A device label or a server names no one folder,
+// and takes its subfolders.
+std::vector<core::folder_path> collection_root_folders(const settings_t::index_t& collection,
+                                                       const platform::local_folders_result& local);
+
+// docs/design.md#another-screen: a screen the page offers for Show on another screen - the id the setting keeps - and
+// how the page names it: what the screen calls itself, numbered from the left where screens share a name, or its size
+// where it gives none. Left to right, as the screens stand.
+struct screen_choice
+{
+	std::string id;
+	std::string name;
+};
+
+std::vector<screen_choice> screen_choices(std::span<const platform::monitor> all);
+
 // Copies what the Options view edits from `from` to `to`, and nothing else: what the app changed while the
 // page was open - window state, recent lists, the fields a task remembers - keeps its newer value.
 void apply_edited_options(const settings_t& from, settings_t& to);
@@ -63,13 +80,28 @@ public:
 	// controls, which bind to its fields.
 	struct edit_state
 	{
+		// What the page says of a folder it lists: whether the collection takes its subfolders, and what it holds.
+		struct folder_choice
+		{
+			core::folder_path folder;
+			bool subfolders = true;
+			prop::library_kind kind = prop::library_kind::automatic;
+			// The kind as its chooser names it.
+			std::string kind_name;
+		};
+
 		settings_t settings;
 		std::string more_folders;
-		std::vector<std::pair<core::folder_path, prop::library_kind>> library_types;
-		std::vector<std::string> library_type_names;
+		// The local folders the page offers, read as it opens.
+		platform::local_folders_result local;
+		// Each folder the page has listed while open, in the order first listed, so a folder typed away and back
+		// keeps what was chosen for it. Held by pointer, since controls bind to the fields.
+		std::vector<std::shared_ptr<folder_choice>> folders;
 		std::string language_name;
 		std::string subtitle_language_name;
 		std::string sound_device_name;
+		// The screen Show on another screen uses, as its chooser names it.
+		std::string screen_name;
 		bool subtitles_off = false;
 		bool subtitles_always = false;
 		bool subtitles_foreign = false;
@@ -78,6 +110,11 @@ public:
 		bool repeat_all = false;
 		bool navigator_auto_hide = false;
 		bool navigator_off = false;
+		// What On this day leaves out, a folder or a name a line, as the page's edits hold them.
+		std::string on_this_day_folders;
+		std::string on_this_day_people;
+		// The favourites a line each, as format_favorite_searches writes them.
+		std::string favorite_searches;
 	};
 
 private:

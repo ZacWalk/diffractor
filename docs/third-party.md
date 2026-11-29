@@ -2,26 +2,38 @@
 
 This document owns the dependency inventory, upstream sources, licensing, vendoring policy, and the integration
 constraints an upgrade must preserve. The pins in [dd-dependencies.json](../cmake/dd-dependencies.json) and the
-revisions the libfiles, libdesktop, lib64 and libmug modules name are authoritative, and CMake owns the exact
-compiled source lists. Wrapper behavior belongs to the corresponding subject document.
+revisions the libfiles, libdesktop, lib64 and libmug modules name are authoritative; CMake owns the exact compiled
+source lists, and each wrapper's behavior belongs to its subject document.
 
 ## Licensing
 
 Diffractor's own licence is stated in the [README](../README.md#license): its code, libdesktop and libfiles are
 MPL-2.0, apart from the files libfiles ports from libexif and libiptcdata, which keep LGPL-2.1-or-later; lib64 and
 libmug are MIT. libheif and libde265 are LGPL-3.0-or-later and FFmpeg is LGPL-2.1-or-later, all statically linked,
-so a released binary carries their LGPL obligations. [licences](../licences) holds the LGPL-3.0, the GPL-3.0 it
-incorporates and the LGPL-2.1, beside the licences of libaom and of the libfacedetection and SFace weights libmug
-compiles in, and every release package - the installer, the portable zip and the Store package - carries them
-beside the executable with Diffractor's own licence, as each requires of a copy. They stay out of the repository
-root and out of a top-level `LICENSES` folder, where GitHub would read them as Diffractor's own licence.
+so a released binary carries their LGPL obligations. Before distributing a binary:
 
-FFmpeg is configured without GPL, version-3, or LGPL-v3-only components, so it remains usable under LGPL 2.1.
-Enabling a GPL component changes the outbound licence of the combined binary and is not an ordinary build option.
+- Ship the licence texts beside it, as every release package - the installer, the portable zip and the Store
+  package - does from [licences](../licences), with Diffractor's own licence: the LGPL-3.0, the GPL-3.0 it
+  incorporates and the LGPL-2.1, and the licences of libaom and of the libfacedetection and SFace weights libmug
+  compiles in, each of which asks for its text with a copy. They stay out of the repository root and out of a
+  top-level `LICENSES` folder, where GitHub would read them as Diffractor's own licence.
+- Let its users relink it with modified versions of the LGPL libraries (LGPL-2.1 section 6, LGPL-3.0 section 4):
+  provide the corresponding source of their exact revisions, including changes, and the application source and
+  build scripts or object files needed to rebuild it. A link to the latest source alone is not a relinking package.
+- Permit modification for the recipient's own use, and reverse engineering to debug those modifications.
+
+FFmpeg is configured without GPL, version-3, or LGPL-v3-only components (`CONFIG_GPL 0`), so it remains usable under
+LGPL 2.1. Enabling a GPL component changes the outbound licence of the combined binary and is not an ordinary build
+option. Linux's FFmpeg also carries two encoders, for the movies Linux writes ([movie](movie.md#7-rendering)): libaom's
+AV1, whose licence and patent licence every release package carries, and FFmpeg's own AAC, which is LGPL like the
+rest of it. Neither is a GPL, version-3 or nonfree component. AAC is the one of the two whose patents are licensed
+rather than granted royalty free, so the Linux build settles that before it is published. The Flatpak also ships
+libmtp, LGPL-2.1-or-later, as a shared library its manifest builds from the release archive; everything else it
+loads is the Flatpak runtime's.
 
 A dependency or model with non-commercial terms, no redistribution grant, or incompatible additional restrictions
 cannot ship. Every dependency keeps the licence and notices its exact upstream version requires; the licence file
-in its pinned archive is the authority for those terms.
+in its pinned archive is the authority.
 
 ## Vendoring
 
@@ -60,26 +72,27 @@ tests that link it. Archives are pinned by SHA-256.
 | FFmpeg | `d35e13b9e05cc20f48373f88e399c8ef0c16fc61`, upstream `master` of 2026-11-16 | Fetched | Upstream commit archive | [FFmpeg/FFmpeg](https://github.com/FFmpeg/FFmpeg). [FFmpeg.cmake](../cmake/vendored/FFmpeg.cmake) drives its configure and make on Linux, and [ffmpeg_msvc.cmake](../cmake/vendored/ffmpeg_msvc.cmake) builds it on Windows with the configuration its configure generated, kept in `cmake/vendored/ffmpeg-windows/` ([FFmpeg](#ffmpeg)) |
 | Highway | 1.4.0 | libfiles | Release archive | [google/highway releases](https://github.com/google/highway/releases), which libjxl and libmug use |
 | Hunspell | 1.7.6 | Fetched | Release archive | [Hunspell releases](https://github.com/hunspell/hunspell/releases); [hunspell.cmake](../cmake/vendored/hunspell.cmake) builds its `src/hunspell/` unchanged, the version and visibility headers included |
-| lib64 | `DIFFRACTOR_LIB64_REVISION` in [DiffractorLib64.cmake](../cmake/DiffractorLib64.cmake) | Sibling | Commit, MIT | [ZacWalk/lib64](https://github.com/ZacWalk/lib64), its emulator core only. Its Commodore 64 plays SID tunes, which need no ROM, and shows the chip's registers for [av_sid.cpp](../src/av_sid.cpp), checks a tune's header for [files.cpp](../src/files.cpp), and runs a disk's, tape's, cartridge's or program file's program on the KERNAL, BASIC and character ROMs it carries for [av_c64.cpp](../src/av_c64.cpp) |
-| libaom | 3.15.1 | libfiles | Release archive | [AOMedia releases](https://storage.googleapis.com/aom-releases/), signed with AOMedia's release key; BSD-2-Clause with the Alliance for Open Media Patent License 1.0, whose texts every release package carries from [licences](../licences). Its encoder alone, with the configuration its own CMake generated, in libfiles' `cmake/aom/` ([libaom](#libaom)): libheif's AV1 encoder, which libfiles writes AVIF with |
+| lib64 | `DIFFRACTOR_LIB64_REVISION` in [DiffractorLib64.cmake](../cmake/DiffractorLib64.cmake) | Sibling | Commit, MIT | [ZacWalk/lib64](https://github.com/ZacWalk/lib64), its emulator core and its host library, which it builds over the libdesktop built here. Its Commodore 64 plays SID tunes, which need no ROM, and shows the chip's registers through the host library's render for [av_sid.cpp](../src/av_sid.cpp), checks a tune's header and lists a disk's, tape's, cartridge's or program file's contents for [files.cpp](../src/files.cpp) and [ui_c64.cpp](../src/ui_c64.cpp), and runs their programs on the KERNAL, BASIC and character ROMs it carries, on the host library's thread, for [model.cpp](../src/model.cpp) |
+| libaom | 3.15.1 | libfiles | Release archive | [AOMedia releases](https://storage.googleapis.com/aom-releases/), signed with AOMedia's release key; BSD-2-Clause with the Alliance for Open Media Patent License 1.0. Its encoder alone, with the configuration its own CMake generated, in libfiles' `cmake/aom/` ([libaom](#libaom)): libheif's AV1 encoder, which libfiles writes AVIF with, and on Linux FFmpeg's, which writes the movies Render and the recorder make |
 | libarchive | 3.8.11 | Fetched | Release archive | [libarchive releases](https://github.com/libarchive/libarchive/releases); [archive.cmake](../cmake/vendored/archive.cmake) builds it unchanged, its CRC32 and umask helpers included, with the configuration its configure produced for Windows and for Linux kept in `cmake/vendored/archive-windows/` and `archive-linux/` |
 | libde265 | 1.1.3 | libfiles | Release archive | [strukturag/libde265 releases](https://github.com/strukturag/libde265/releases), with the `config.h` and `de265-version.h` its own build generates: libheif's HEVC decoder where FFmpeg's is not named |
 | libdesktop | `DIFFRACTOR_LIBDESKTOP_REVISION` in [DiffractorLibdesktop.cmake](../cmake/DiffractorLibdesktop.cmake) | Sibling | Commit, MPL-2.0 | [ZacWalk/libdesktop](https://github.com/ZacWalk/libdesktop), its four static layers: Diffractor links `libdesktop::ui`, which brings `libdesktop::core`, `libdesktop::platform` and `libdesktop::render`; [AGENTS.md](../AGENTS.md#source-directory-map) says what each supplies |
-| libfacedetection | `acf7b254121927e7dced30e233a2e03119f28ea2`, upstream `master` of 2026-06-28 | libmug | Commit archive | [ShiqiYu/libfacedetection](https://github.com/ShiqiYu/libfacedetection), BSD-3-Clause, whose text every release package carries from [licences](../licences). libmug compiles in its YuNet weights, converted, and runs the network on its own kernels; nothing else of it is built. Its sample photographs are the face tests' ([Faces](#faces)) |
-| libfiles | `DIFFRACTOR_LIBFILES_REVISION` in [DiffractorLibfiles.cmake](../cmake/DiffractorLibfiles.cmake) | Sibling | Commit, MPL-2.0; its files ported from libexif and libiptcdata are LGPL-2.1-or-later | [ZacWalk/libfiles](https://github.com/ZacWalk/libfiles), shared with ImageWalker: format identification, still-image and audio/video scans, reconciled properties, XMP/EXIF/IPTC, the ICC profile listing, metadata updates, still-image decoding and encoding, camera raw loading, and the Commodore 64 listing. Diffractor supplies streams and pixel storage, and builds it without its GIF and TIFF documents (`LIBFILES_GIF`, `LIBFILES_TIFF`), so giflib and libtiff are not built; libheif is called here only to register its FFmpeg decoder plugin, and libjxl only by the DNG SDK |
+| libfacedetection | `acf7b254121927e7dced30e233a2e03119f28ea2`, upstream `master` of 2026-06-28 | libmug | Commit archive | [ShiqiYu/libfacedetection](https://github.com/ShiqiYu/libfacedetection), BSD-3-Clause. libmug compiles in its YuNet weights, converted, and runs the network on its own kernels; nothing else of it is built. Its sample photographs are the face tests' ([Faces](#faces)) |
+| libfiles | `DIFFRACTOR_LIBFILES_REVISION` in [DiffractorLibfiles.cmake](../cmake/DiffractorLibfiles.cmake) | Sibling | Commit, MPL-2.0; its files ported from libexif and libiptcdata are LGPL-2.1-or-later | [ZacWalk/libfiles](https://github.com/ZacWalk/libfiles), shared with ImageWalker: format identification, still-image and audio/video scans, reconciled properties, XMP/EXIF/IPTC, the ICC profile listing, metadata updates, still-image decoding and encoding, and camera raw loading. Diffractor supplies streams and pixel storage, and builds it without its GIF and TIFF documents (`LIBFILES_GIF`, `LIBFILES_TIFF`), so giflib and libtiff are not built; libheif is called here only to register its FFmpeg decoder plugin, and libjxl only by the DNG SDK |
 | libheif | 1.23.7 | libfiles | Release archive | [strukturag/libheif releases](https://github.com/strukturag/libheif/releases): its library with the JPEG, libde265, dav1d and uncompressed decoders and the libaom and uncompressed encoders, for libfiles' HEIF decoder and AVIF encoder. Its FFmpeg decoder plugin is built here from that tree by [DiffractorHeif.cmake](../cmake/DiffractorHeif.cmake) and registered by [files_heif.cpp](../src/files_heif.cpp), which names it to libfiles for HEVC images |
 | libjpeg-turbo | 3.2.1 | libfiles | Release archive | [libjpeg-turbo releases](https://github.com/libjpeg-turbo/libjpeg-turbo/releases): libfiles decodes, encodes and losslessly turns JPEGs with it, and the codecs that read JPEG data and the tests link it |
 | libjxl | 0.13.0 | libfiles | Release archive | [libjxl releases](https://github.com/libjxl/libjxl/releases): its decoder, encoder, colour management and thread runners, with the version and export headers its own build generates, optimised like the rest; libfiles decodes and encodes JPEG XL with it, and the DNG SDK links it |
 | XZ / liblzma | 5.8.4 | Fetched | Release archive | [XZ releases](https://github.com/tukaani-project/xz/releases); [lzma.cmake](../cmake/vendored/lzma.cmake) builds `src/liblzma/` and `src/common/` unchanged, not the command-line tools, with the `config.h` kept in `cmake/vendored/lzma/` |
+| libmtp | 1.1.23 | The Flatpak's manifest | Release archive | [libmtp releases](https://github.com/libmtp/libmtp/releases), LGPL-2.1-or-later: libdesktop reads phones and cameras through it on Linux. [The manifest](../packaging/flatpak/com.diffractor.Diffractor.yml) builds it as a shared library over the runtime's libusb and the Flatpak ships it; a build from source links the system's |
 | libmug | `DIFFRACTOR_LIBMUG_REVISION` in [DiffractorLibmug.cmake](../cmake/DiffractorLibmug.cmake) | Sibling | Commit, MIT | [ZacWalk/libmug](https://github.com/ZacWalk/libmug): finds faces and makes each a vector for [faces](faces.md), YuNet and SFace on its own SIMD kernels over libfiles' Highway (`LIBMUG_HIGHWAY_TARGET`), both networks' weights compiled in ([Faces](#faces)) |
 | libopenmpt | 0.8.10 | Fetched | Release archive | [libopenmpt downloads](https://lib.openmpt.org/libopenmpt/download/), the `.autotools` source release; [openmpt.cmake](../cmake/vendored/openmpt.cmake) builds it unchanged, with the release's own `svn_version.h` ([libopenmpt](#libopenmpt)) |
 | libpng | 1.6.59 | libfiles | Release archive | [libpng](https://www.libpng.org/pub/png/libpng.html), [upstream tags](https://github.com/pnggroup/libpng/tags): built in C alone, with the `pnglibconf.h` kept in libfiles' `cmake/`; libfiles decodes and encodes PNGs with it, and the tests link it |
 | LibRaw | 0.22.3 | libfiles | Release archive | [LibRaw releases](https://github.com/LibRaw/LibRaw/releases): its library, with the DNG SDK and libjpeg. libfiles loads raw files with it - their preview, or their raw data developed - and scans them: their metadata, the info pane's listing and a thumbnail. Diffractor links it for libfiles without calling it |
 | libwebp | 1.6.0 | libfiles | Release archive | [libwebp tags](https://github.com/webmproject/libwebp/tags): its decoder, encoder, sharpyuv, mux and demux as one library; libfiles decodes still WebPs and encodes WebPs with it, and the tests link it |
-| minizip-ng | 4.2.2 | Fetched | Tag archive | [minizip-ng releases](https://github.com/zlib-ng/minizip-ng/releases); [minizip.cmake](../cmake/vendored/minizip.cmake) builds it unchanged, the `compat/` API included, with the `mz_config.h` kept in `cmake/vendored/minizip/` |
-| RapidJSON | `297637bc0a0f00dc504dbc1a47ebdaa577f8ae19` | libdesktop | Commit archive | [Tencent/rapidjson](https://github.com/Tencent/rapidjson): headers only, which libdesktop gives `libdesktop::core`'s consumers; the agent tools and the Movie report read and write JSON with them ([app_mcp_json.h](../src/app_mcp_json.h), [app_movie_batch.cpp](../src/app_movie_batch.cpp)), and nothing of it is built |
+| minizip-ng | 4.2.2 | Fetched | Tag archive | [minizip-ng releases](https://github.com/zlib-ng/minizip-ng/releases); [minizip.cmake](../cmake/vendored/minizip.cmake) builds it unchanged, the `compat/` API included, with the `mz_config.h` kept in `cmake/vendored/minizip/`, and on Linux the one in `cmake/vendored/minizip-linux/` ahead of it |
+| RapidJSON | `297637bc0a0f00dc504dbc1a47ebdaa577f8ae19` | libdesktop | Commit archive | [Tencent/rapidjson](https://github.com/Tencent/rapidjson): headers only, which libdesktop gives `libdesktop::core`'s consumers; the agent tools and the Movie report read and write JSON with them ([app_mcp_tools.cpp](../src/app_mcp_tools.cpp), [app_movie_batch.cpp](../src/app_movie_batch.cpp)), and nothing of it is built |
 | SDL3 | 3.4.20 | libdesktop, on Linux | Release archive | [libsdl-org/SDL releases](https://github.com/libsdl-org/SDL/releases), linked statically into libdesktop's Linux platform and render backends; the Windows build does not use it |
-| SFace | OpenCV Zoo `ba91a3b91d00d76e86540d4013f944bd6b514e39`, `face_recognition_sface_2021dec.onnx` | libmug | Model file | [opencv/opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface), Apache-2.0, whose text every release package carries from [licences](../licences). libmug converts it as the build runs into the quantized weights it compiles in ([Faces](#faces)) |
+| SFace | OpenCV Zoo `ba91a3b91d00d76e86540d4013f944bd6b514e39`, `face_recognition_sface_2021dec.onnx` | libmug | Model file | [opencv/opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface), Apache-2.0. libmug converts it as the build runs into the quantized weights it compiles in ([Faces](#faces)) |
 | skcms | `074a8d439d75df5bff2746458306f7760ee74dd8` | libfiles | Git commit | [Skia upstream](https://skia.googlesource.com/skcms/). It makes no releases, and Skia's generated archives differ from one download to the next, so libfiles clones the commit; its baseline, Haswell and Skylake units serve libjxl's colour management |
 | SQLite | 3.54.1 | Fetched | Amalgamation archive | [sqlite.org](https://www.sqlite.org/download.html); [sqlite.cmake](../cmake/vendored/sqlite.cmake) builds the amalgamation unchanged, with Diffractor's compile-time options |
 | zlib-ng | 2.3.3, zlib-compatible API | libfiles | Release archive | [zlib-ng releases](https://github.com/zlib-ng/zlib-ng/releases), not stock zlib, with the headers its own build generates; libpng, libarchive, minizip, the DNG SDK and FFmpeg link it |
@@ -93,13 +106,18 @@ public `hunversion.h` for Hunspell, and `ZLIBNG_VERSION` in the generated `zlib.
 
 | Tool | Version | Location | Upstream / retained notice |
 | --- | --- | --- | --- |
+| dd | 0.3.0 | `dd.ps1` and `.dd/`, vendored unmodified | [ZacWalk/dd](https://github.com/ZacWalk/dd) at `7c7bdda19a6288de52840d56a7bc396418012a25`, each file's SHA-256 in [dd-upstream.json](dd-upstream.json); MIT, in `.dd/LICENSE` |
 | NASM | 3.02 | Fetched while configuring on Windows when none is on the path | [NASM Windows archives](https://www.nasm.us/pub/nasm/releasebuilds/3.02/), pinned in [dd-dependencies.json](../cmake/dd-dependencies.json) at the release libfiles pins; its `LICENSE` is in the archive |
-| 7-Zip Extra | 26.06 | Fetched by `dd.ps1` into `tmp/tools/7zip/` | [7-Zip release](https://github.com/ip7z/7zip/releases/tag/26.06): `7zr.exe` unpacks `7z2606-extra.7z`, both pinned in [dd-dependencies.json](../cmake/dd-dependencies.json); its `License.txt` is in the archive |
+| 7-Zip Extra | 26.06 | Fetched by `tools/diffractor.ps1` into `tmp/tools/7zip/` | [7-Zip release](https://github.com/ip7z/7zip/releases/tag/26.06): `7zr.exe` unpacks `7z2606-extra.7z`, both pinned in [dd-dependencies.json](../cmake/dd-dependencies.json); its `License.txt` is in the archive |
 | SymStore | Installed Windows SDK | `Windows Kits\10\Debuggers\x64\symstore.exe` | Machine-installed SDK, or a per-user SDK administrative image as described in [crash.md](crash.md#3-symbols); packaging checks it before changing release state |
 
-`dd.ps1` packs with the release's x86 `7za.exe` and its two DLLs; SignTool and SymStore come from the installed
-Windows SDK. These are build and packaging tools, not media decoders. The Visual Studio, CMake, Ninja, Windows SDK
-and NSIS prerequisites are the [README](../README.md#building)'s.
+dd builds and tests the x64 binaries and runs Diffractor's own commands ([README](../README.md#building)). It is
+never edited here: a reviewed change replaces `dd.ps1` and the whole of `.dd/` with another revision's files, byte
+for byte, and records that revision and their hashes in dd-upstream.json. `tools/diffractor.ps1` packs with the
+release's x86 `7za.exe` and its two DLLs;
+SignTool and SymStore come from the installed Windows SDK. These are build and packaging tools, not media
+decoders. The Visual Studio, CMake, Ninja, Windows SDK and NSIS prerequisites are the
+[README](../README.md#building)'s.
 
 ## Upgrade Procedure
 
@@ -134,15 +152,19 @@ FFmpeg is upstream [FFmpeg](https://github.com/FFmpeg/FFmpeg), fetched at the co
 [dd-dependencies.json](../cmake/dd-dependencies.json) pins and built unpatched: an upgrade is a new pin and a
 regenerated Windows configuration. Diffractor uses it to decode - playback, thumbnails, frame extraction, audio for
 the waveform and the movie encoder's sources - to describe the streams of a file libfiles' media scan cannot
-describe whole, and to copy a video's or a sound file's packets into a new file of its own format, or an MP4, for
-Edit's lossless edits. Every other audio and video read - the container's streams, duration, tags, XMP packet and
+describe whole, to copy a video's or a sound file's packets into a new file of its own format, or an MP4, for
+Edit's lossless edits, and on Linux to write the movies Render and the recorder make. Every other audio and video
+read - the container's streams, duration, tags, XMP packet and
 cover art - is libfiles' ([metadata](metadata.md)).
 
 Its configuration controls the available demuxers, muxers, decoders, parsers and hardware acceleration. It builds
 no end-user programs and enables no network protocols. It is configured for decode speed rather than size, which
 also keeps codec profile names; it decodes software AV1 through libdav1d, built against libfiles' dav1d; D3D11VA,
-on Windows, is its only hardware acceleration; its only muxers write the formats Edit copies a file into; and it
-has no encoders or devices. It is configured LGPL 2.1: no GPL, version-3 or nonfree component.
+on Windows, is its only hardware acceleration; its only muxers write the formats Edit copies a file into, and the
+MP4 a movie is written in; and it has no devices. It has no encoders on Windows, where Media Foundation writes the
+movies, and two on Linux: libaom's AV1 and its own AAC. libaom is libfiles' build, which configure is shown through
+a generated `aom.pc` as it is shown libfiles' dav1d, and which has no decoder, so FFmpeg's libaom decoder is
+switched off and libdav1d stays the software AV1 decoder.
 
 [av_format.cpp](../src/av_format.cpp) owns what FFmpeg's answers become: codec names in Diffractor's short form, a
 pixel format as chroma and depth, the coded sample type, and iTunes' `rtng` advisory kept out of the rating; its
@@ -194,6 +216,13 @@ snapshot.
 - Compare the Windows/Linux component sets with `tools/compare_ffmpeg_config.py`. Explain any
   intentional platform difference in `cmake/vendored/ffmpeg-config-divergence.txt`; do not simply
   accept a changed baseline. A working Windows build does not verify the Linux configuration.
+- Linux's configure line is the Windows one with the movie writer added: `--enable-libaom`, against the `aom.pc`
+  [FFmpeg.cmake](../cmake/vendored/FFmpeg.cmake) makes from libfiles' libaom, `--enable-encoder=aac,libaom_av1`
+  after `--disable-encoders`, and `--disable-decoder=libaom_av1`, because libfiles builds libaom's encoder alone and
+  a libaom decoder in libavcodec would call a decoder interface that archive does not have. The two encoders, and
+  what they select, are `MOVIE_WRITER` in `tools/compare_ffmpeg_config.py`, which refuses to record any other
+  encoder, decoder, demuxer or muxer as a difference. The Windows configuration keeps no encoder. An upgrade proves
+  the writer with `*movie*` and `*recording*` tests on Linux ([testing](testing.md)).
 - Prove decoding and the metadata probe through the application wrapper tests. Run the metadata,
   video, audio and format tests, then the complete suite. Do not replace a missing assembly
   implementation with an empty symbol or drop a decoder to make the link pass.
@@ -222,7 +251,7 @@ comment records it.
 | libjxl / Highway / Brotli | Upgraded in libfiles: a new archive pin, with the version and export headers libjxl's own build generates, in libfiles' `cmake/jxl/include/`, brought up to the release. Use the upstream source lists to identify added or removed units, and preserve libjxl's Highway, Brotli and skcms dependencies. An upgrade runs the JPEG XL tests in Release, optimised: "Should scan jxl metadata" is where an MSVC miscompile that decodes a JPEG XL to an empty image would show. |
 | liblzma | A new archive pin. Keep `cmake/vendored/lzma/config.h` and the Linux POSIX-thread override, and build the library and common subset, not the differently licensed command-line scripts and tools. |
 | libarchive | A new archive pin. Keep `cmake/vendored/archive-windows/config_windows.h` and `archive-linux/config_linux.h`, which `PLATFORM_CONFIG_H` names, and bring them up to the release's configure output for each platform. Retain the CRC32 and umask sources, the Windows `ARCHIVE_CRYPTO_WIN` switch as well as its per-digest switches, and Linux's `HAVE_WAITPID`; otherwise encryption or external-filter process handling can silently disappear. Windows leaves `HAVE_FCNTL` undefined, as upstream's Windows configuration does: it has no `fcntl()`, and 3.8.11 calls one. Its XAR reader is built without an XML parser, so nothing needs Expat. |
-| minizip-ng | A new archive pin. Keep `cmake/vendored/minizip/mz_config.h`, the configuration Windows and Linux both build with, and bring it up to the release's `mz_config.h.cmakein`. Its zlib-style compatibility API lives in `compat/`; retain it and the platform-specific crypto selection. |
+| minizip-ng | A new archive pin. Keep `cmake/vendored/minizip/mz_config.h`, Windows's configuration, and `cmake/vendored/minizip-linux/mz_config.h`, which Linux builds with in its place, and bring each up to the release's `mz_config.h.cmakein`. Its zlib-style compatibility API lives in `compat/`; retain it and the platform-specific crypto selection. |
 | Hunspell | A new archive pin. Keep the static-library configuration. The source list includes `hunspelltrace.cxx`; dropping it leaves the trace hooks unresolved. |
 | LibRaw / DNG SDK | Upgraded in libfiles: a new archive pin each, with the SDK's `RawEnvironment.h`, in libfiles' `cmake/dng/`, kept. Preserve the LibRaw wrapper boundary. Build only the SDK's `dng_sdk/source/`, not Adobe's bundled copies of libraries libfiles owns. The SDK's `dng_xmp_sdk.cpp` is not built: libfiles' [dng_xmp_sdk.cpp](https://github.com/ZacWalk/libfiles/blob/main/src/dng_xmp_sdk.cpp) implements the SDK's `dng_xmp_sdk.h` over libfiles' XMP model in its place, so an upgrade that changes `dng_xmp_sdk.h` or `dng_xmp_sdk.cpp` must carry the change there - the namespaces `InitializeSDK` registers, which faults each call reports, swallows or throws, and the toolkit utilities it reproduces. The SDK is built with `qDNGXMPFiles=0`, and document-history support remains disabled, because that backend has neither XMPFiles nor `SXMPDocOps`. |
 | skcms | Upgraded in libfiles: a new commit pin. Keep the baseline, Haswell and Skylake transform units and their compiler-specific instruction-set flags. Validate ICC transforms, not only compilation. |
@@ -245,7 +274,10 @@ generate both again with the release's own CMake, as libfiles'
 lists with the release's. Verify the new archive's signature against AOMedia's release key, and bring
 the licence and patent texts in [licences](../licences) up to the release's `LICENSE` and `PATENTS`.
 An upgrade runs libfiles' AVIF tests and the `*AVIF*` tests here, in Release, on x64 and x86: the x86-64
-build takes libaom's SIMD and the 32-bit one its C alone.
+build takes libaom's SIMD and the 32-bit one its C alone. On Linux the same archive is FFmpeg's AV1 encoder for
+the movie writer: an upgrade runs the `*movie*` tests there too, and moves the version [FFmpeg.cmake](../cmake/vendored/FFmpeg.cmake)
+gives configure's `aom.pc` with libfiles' pin. The writer uses libaom's real-time usage and its speeds to 12, which
+libfiles' build, not realtime-only, provides.
 
 ### libopenmpt
 
@@ -316,6 +348,6 @@ packaged data, not source dependencies, but the same redistribution rule applies
   [test_av.cpp](../src/test_av.cpp), [test_text.cpp](../src/test_text.cpp),
   [test_util.cpp](../src/test_util.cpp) and [test_faces.cpp](../src/test_faces.cpp):
   application-level format, metadata, media, text, face detection and face recognition checks.
-- `dd.ps1` (`Copy-LicenceTexts`) and `installer/diff.nsi`: the licence texts each release package
+- `tools/diffractor.ps1` (`Copy-LicenceTexts`) and `installer/diff.nsi`: the licence texts each release package
   carries - the LGPL and GPL texts, libaom's licence and patent licence, and the licences of the
   libfacedetection and SFace weights libmug compiles in.

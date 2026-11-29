@@ -5,14 +5,18 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: The Explore view: the collection on a globe beside its timeline, for finding items by where
-// and when they were taken. The globe turns and zooms to street level, map tiles draped over it and its
-// places clustered at the scale it is seen at; the timeline reads from today back - years, months with
-// a picture each, the photos and videos of each day as bars, weeks, and the trips away from home beside
-// them. Pointing at a time marks where it was spent, and pointing at a place marks when. Clicking a week,
-// a run of weeks, a month, a year, a trip or a place visited in a year opens its items in Items, and
-// clicking a place on the globe searches the area around it. Also the timeline's geometry, which is laid
-// out apart from the view so it can be tested.
+// Purpose: The Explore view: the collection on a globe, or as a calendar of every year, beside its
+// timeline, for finding items by where and when they were taken. The globe turns and zooms to street
+// level, map tiles draped over it and its places clustered at the scale it is seen at; the calendar has
+// a row for each year and a column for each date, marking the dates that come back; the timeline reads
+// from today back - years, months with a picture each, the photos and videos of each day as bars, weeks,
+// and the trips away from home beside them - to the older years folded into one row. Pointing at a time
+// marks where it was spent, and pointing at a place or a date marks when.
+// Clicking a week, a run of weeks, a month, a year, a trip, a place visited in a year, a day or a date
+// opens its items in Items, and clicking a place on the globe searches the area around it. Scoped to a
+// person named in Faces - their years - the left half shows their name, a face for each year and the
+// people most often with them, and the timeline their items, each part opening its search narrowed to
+// them. Also the timeline's geometry, which is laid out apart from the view so it can be tested.
 
 #pragma once
 
@@ -22,10 +26,12 @@
 #include "ui_globe.h"
 #include "ui_map_common.h"
 #include "libdesktop/ui/list_selection.h"
+#include "libdesktop/ui/scroll_map.h"
 
 // The timeline's vertical geometry at a scale: from the top, each year with anything in it starts with a
 // header, its months with items are drawn a line a day, newest at the top, and runs of months or years
-// with nothing fold into one short row.
+// with nothing fold into one short row. The older years, before those the collection lives in, fold into
+// one row at the foot, unless unfolded.
 struct explore_timeline_metrics
 {
 	int day_height = 3;
@@ -43,6 +49,8 @@ struct explore_timeline_layout
 		days,
 		gap,
 		empty_years,
+		// The older years, which a chevron folds and unfolds: when unfolded, they follow it.
+		tail,
 	};
 
 	struct row
@@ -50,9 +58,9 @@ struct explore_timeline_layout
 		row_kind kind = row_kind::days;
 		int top = 0;
 		int bottom = 0;
-		// A year's header, or the year of a gap; for empty years, the newest of them.
+		// A year's header, or the year of a gap; for empty years and the older years, the newest of them.
 		int year = 0;
-		// For empty years, the oldest of them.
+		// For empty years and the older years, the oldest of them.
 		int oldest_year = 0;
 		// Days drawn, or folded away by a gap, oldest first and newest last. Days rows draw the newest at top.
 		uint32_t first_day = 0;
@@ -89,12 +97,14 @@ struct explore_timeline_layout
 	// The header of the year a height is in.
 	const row* year_row_at(int y) const;
 	const row* year_row(int year) const;
+	// The row of the older years, folded or not, or none.
+	const row* tail_row() const;
 	// The span of a list holding a height.
 	static const span* span_at(const std::vector<span>& spans, int y);
 };
 
-explore_timeline_layout layout_explore_timeline(const df::explore_model& model,
-                                                const explore_timeline_metrics& metrics);
+explore_timeline_layout layout_explore_timeline(const df::explore_model& model, const explore_timeline_metrics& metrics,
+                                                bool tail_unfolded = false);
 
 // What the pointer can be on in either half.
 enum class explore_target_kind : uint8_t
@@ -107,12 +117,24 @@ enum class explore_target_kind : uint8_t
 	week,
 	weeks,
 	trip,
+	// The row of the older years, and the chevron that unfolds them.
+	tail,
+	tail_toggle,
+	// A day of the calendar, and a date: a column, every year's.
+	calendar_day,
+	calendar_column,
+	// A person's years: the face standing for a year, someone most often with them, and the link to the faces suggested
+	// as them, on their page in Faces.
+	person_year,
+	companion,
+	person_review,
 };
 
 struct explore_target
 {
 	explore_target_kind kind = explore_target_kind::none;
-	// Into the clusters, model years, year places, months, weeks or trips. For weeks, the newer end.
+	// Into the clusters, model years, year places, months, weeks, trips or companions; the day of a calendar day, the
+	// column of a calendar date, and the year a face stands for. For weeks, the newer end.
 	uint32_t index = 0;
 	// For weeks, the older end.
 	uint32_t other = 0;
@@ -128,6 +150,16 @@ public:
 	{
 		globe,
 		timeline,
+		calendar,
+		// The left half of a person's years.
+		person,
+	};
+
+	// What the left half shows: where the collection was taken, on the globe, or when, as a calendar of every year.
+	enum class lens : uint8_t
+	{
+		places,
+		calendar,
 	};
 
 private:
@@ -213,6 +245,8 @@ private:
 	recti _timeline_content;
 	explore_timeline_layout _layout;
 	view_scroller _scroller;
+	// The rail beside the timeline is a minimap of it, as Items' scroll bar is of its list.
+	ui::scroll_map _timeline_map;
 	int _pad = 10;
 	int _gutter_width = 112;
 	int _bars_left = 0;
@@ -221,6 +255,14 @@ private:
 	int _line_height = 16;
 	int _thumbnail_height = 72;
 	int _rail_width = 0;
+
+	// The older years, folded into one row at the foot of the timeline and of the calendar alike until the user unfolds
+	// them; and where that row has its chevron and its words, in the timeline's content coordinates.
+	bool _tail_unfolded = false;
+	recti _tail_toggle;
+	recti _tail_text;
+	// The timeline's links for the keyboard and an agent session: the older years' row and its chevron, and each trip.
+	view_element_ptr _links;
 
 	// Where each trip's label is, kept apart from the pieces it labels so labels never overlap.
 	struct trip_label
@@ -242,9 +284,95 @@ private:
 	core::hash_map<int, std::vector<year_chip>> _year_chips;
 	uint32_t _busiest_day = 1;
 
-	// What the pointer is on, the drag that is choosing a run of weeks, and what pointing at one half
+	// What the left half shows, the globe or the calendar, as the user last chose. The calendar has a row for each year
+	// shown, newest at the top, under the months' names, and a column for each date; under them the dates that come
+	// back, and below those the older years while they are folded. Its days are drawn into a picture once for a model,
+	// a size and the years shown, so pointing at it draws only the marks over them.
+	lens _lens = lens::places;
+
+	struct calendar_geometry
+	{
+		recti months;
+		recti grid;
+		recti marks;
+		recti fold;
+		recti fold_toggle;
+		int first_year = 0;
+		int last_year = 0;
+		int label_width = 0;
+	};
+
+	calendar_geometry _calendar;
+	std::vector<df::explore_column> _columns;
+	uint32_t _calendar_busiest = 1;
+
+	// The dates that come back, named under their columns where there is room.
+	struct mark_label
+	{
+		int column = 0;
+		recti bounds;
+		std::string text;
+	};
+
+	std::vector<mark_label> _mark_labels;
+	core::surface_ptr _calendar_surface;
+	mutable render::texture_ptr _calendar_texture;
+	bool _calendar_invalid = true;
+	// The ground the days were drawn on, so a change of theme draws them again.
+	core::color32 _calendar_ground = 0;
+
+	// A person's years (docs/design.md#explore): whom Explore is scoped to, empty for the whole collection, and the
+	// left half that shows them - their name, what is said of their items or why there are none, the link to the faces
+	// suggested as them, a face for each year with its number under it, and the people most often with them. Each face
+	// is cut from its picture once for a model, off the UI thread.
+	std::string _person;
+
+	struct person_geometry
+	{
+		recti name;
+		recti facts;
+		std::string facts_text;
+		bool explains = false;
+		recti review;
+		std::string review_text;
+		// Each year's face, newest first: the year, and where the face is drawn above its number.
+		std::vector<std::pair<int, recti>> faces;
+		int year_label_height = 0;
+		recti companions_heading;
+		std::vector<recti> companions;
+	};
+
+	person_geometry _person_pane;
+
+	struct face_tile
+	{
+		core::const_surface_ptr surface;
+		// Answered, with a face or without one, so a face that could not be cut shows its picture instead.
+		bool cut = false;
+		mutable render::texture_ptr texture;
+		mutable core::const_surface_ptr uploaded;
+	};
+
+	std::vector<face_tile> _face_tiles;
+	df::explore_model_ptr _face_tiles_of;
+	uint32_t _face_tile_generation = 0;
+
+	// Where the whole collection's timeline was left, as a day and its height under the top of the window, and whether
+	// its older years were unfolded, to find it so again after a person's years.
+	struct timeline_left
+	{
+		uint32_t day = 0;
+		int below_top = 0;
+		bool tail_unfolded = false;
+	};
+
+	std::optional<timeline_left> _collection_left;
+	std::optional<std::pair<uint32_t, int>> _stand_at;
+
+	// What the pointer is on, and in which half, the drag that is choosing a run of weeks, and what pointing at one half
 	// marks in the other.
 	explore_target _hover;
+	pane _hover_pane = pane::timeline;
 	pointer_dwell _hover_turn_dwell;
 	bool _hover_turn_done = false;
 	explore_target _pressed;
@@ -258,9 +386,12 @@ private:
 	std::vector<uint32_t> _marked_days;         // days holding items of the place pointed at, oldest first
 	std::pair<uint32_t, uint32_t> _marked_span; // the first and last of them
 
-	// The week the keyboard is on, when it has been used.
+	// The week the keyboard is on, when it has been used; and the day, when it is on the calendar, which Left takes it
+	// to from the timeline and Right off a year's last day takes it back from.
 	uint32_t _keyboard_week = 0;
 	bool _keyboard_used = false;
+	pane _keyboard_pane = pane::timeline;
+	uint32_t _keyboard_day = 0;
 	// A day an item was taken, to bring into view and mark once the timeline is laid out for a model.
 	std::optional<uint32_t> _show_day;
 
@@ -285,9 +416,17 @@ public:
 	// Opens Explore at an item: its globe facing where the item was taken, close enough to see the place among its
 	// surroundings, and its timeline at the week it was taken, marked.
 	void show_item(core::file_path path);
+	// docs/design.md#explore: opens a person's years - Explore scoped to someone named in Faces, as Their years there
+	// does - which Back leaves for where it was opened from. Explore opened any other way shows the whole collection.
+	void open_person(std::string_view person);
+	// Whom Explore is scoped to, or empty for the whole collection.
+	const std::string& person() const { return _person; }
 
 	// The collection changed; what is shown is worked out again if it is on screen, and on showing if not.
 	void collection_changed();
+	// Face search published what it found, or the face book changed: a person's years are worked out again, as the
+	// collection's are when it changes; the whole collection's do not count faces.
+	void faces_changed();
 	// Called by the window's tick while Explore is shown: scrolls on a run of weeks held near an end, asks for the model
 	// a collection change left due, once a second has passed since the last was asked for, and draws the globe again
 	// for tiles held back meanwhile.
@@ -295,6 +434,28 @@ public:
 
 	const df::explore_model_ptr& model() const { return _model; }
 	const explore_timeline_layout& timeline() const { return _layout; }
+
+	// What the left half shows, which the next Explore opens on too.
+	lens current_lens() const { return _lens; }
+	void show_lens(lens l);
+	// The older years, unfolded on the timeline and the calendar alike, or folded into one row on each.
+	bool tail_unfolded() const { return _tail_unfolded; }
+	void unfold_tail(bool unfolded);
+	// The calendar's dates, of the years it shows, and where a day or a date is drawn.
+	const std::vector<df::explore_column>& calendar_columns() const { return _columns; }
+	int calendar_first_year() const { return _calendar.first_year; }
+	recti calendar_day_bounds(uint32_t day) const;
+	recti calendar_column_bounds(int column) const;
+
+	// The timeline's links the keyboard and an agent session reach, in its content coordinates, in order down it: the
+	// older years' chevron and row, and each trip. What pressing one does is what clicking it does.
+	std::vector<std::pair<explore_target, recti>> timeline_links() const;
+	// Every link of the view, in its own coordinates: a person's review link, faces and companions, or the calendar's
+	// dates that come back, while either shows, and then the timeline's links where they are drawn now.
+	std::vector<std::pair<explore_target, recti>> keyboard_links() const;
+	void press_link(const explore_target& target) { open_target(target); }
+	// What a link is called: its name, as its bubble opens with it.
+	std::string link_name(const explore_target& target) const;
 
 	// view_base
 	void activate(sizei extent) override;
@@ -305,6 +466,7 @@ public:
 	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, hit_test_context& ctx) override;
 	bool mouse_wheel(pointi loc, platform::wheel_notch notch) override;
 	bool key_down(char32_t key, platform::key_state keys) override;
+	std::vector<keyboard_region> keyboard_regions() override;
 	recti keyboard_bounds() const override;
 	void broadcast_event(const view_element_event& event) const override;
 	void display_changed() override;
@@ -323,7 +485,7 @@ public:
 	bool cancel(pane p);
 	void leave(pane p);
 	void bubble(pane p, view_hover_element& hover);
-	void tick_hover_turn(pointi loc, uint64_t now);
+	void tick_hover_turn(pointi loc, int64_t now);
 	const explore_target& hovered() const { return _hover; }
 
 	// A model handed over as a finished build hands it over, for tests, which build theirs without an index.
@@ -342,6 +504,18 @@ private:
 	void request_model();
 	void model_built(df::explore_model_ptr model, uint32_t generation);
 	void adopt_arrived_model();
+	// Scopes Explore to a person, or to the whole collection with none: what was shown of the other is let go, and is
+	// made again. The whole collection's timeline is found again where it was left.
+	void scope_to(std::string person);
+	// A search narrowed to the person Explore is scoped to, their term first; as it is for the whole collection.
+	df::search_t scoped(const df::search_t& search) const { return df::explore_scoped_search(_person, search); }
+	// What the timeline says when there is nothing to show: that the collection is still being read, or, for a person,
+	// that faces are still being found, or where names come from.
+	std::string empty_message() const;
+	bool may_say_nothing_names() const;
+	// Opens the person's page in Faces, where the faces suggested as them are reviewed.
+	void review_person();
+	void request_face_tiles();
 	// Faces where the sidebar's globe was last turned, whole, when it was turned since this one showed; and tells it
 	// where the user turned this one.
 	void follow_globe_turns();
@@ -356,30 +530,50 @@ private:
 	map_location_area cluster_area(uint32_t cluster) const;
 
 	void layout_timeline(render::measure_context& mc);
+	void layout_calendar(render::measure_context& mc);
+	void layout_person(render::measure_context& mc);
 	void prepare_thumbnails();
+	// The rail's minimap: the timeline drawn small at one scale, painted again as it is laid out.
+	void paint_timeline_map();
 	void scroll_to_week(uint32_t week);
 
 	explore_target globe_target_at(pointi loc) const;
 	explore_target timeline_target_at(pointi loc) const;
+	explore_target calendar_target_at(pointi loc) const;
+	explore_target person_target_at(pointi loc) const;
+	explore_target target_at(pane p, pointi loc) const;
 	void set_hover(const explore_target& target);
 	void mark_from_time(uint32_t first_day, uint32_t last_day, const df::explore_place* place);
 	void mark_from_cluster(uint32_t cluster);
+	void mark_days(const std::vector<uint32_t>& days);
 	void clear_marks();
 	void open_target(const explore_target& target);
 	void open_search(const df::search_t& search);
 	void update_status();
+	bool calendar_key_down(char32_t key);
+	void keyboard_to_calendar(uint32_t day);
+	void keyboard_to_timeline(uint32_t day);
 
 	pointi timeline_offset() const;
 	recti week_bounds(uint32_t week) const;
 	std::optional<std::pair<int, int>> weeks_extent(uint32_t newer, uint32_t older) const;
 	recti target_bounds(const explore_target& target) const;
+	// The days a time pointed at on the timeline holds, which the calendar marks: first and last.
+	std::optional<std::pair<uint32_t, uint32_t>> days_of(const explore_target& target) const;
+	int calendar_row_top(int year) const;
+	int calendar_column_left(int column) const;
 
 	void render_globe(render::draw_context& dc);
 	void render_clusters(render::draw_context& dc, const globe_projection& projection) const;
+	void render_calendar(render::draw_context& dc);
+	void paint_calendar_days();
+	void render_person(render::draw_context& dc) const;
+	void render_face(render::draw_context& dc, size_t face, recti bounds) const;
 	void render_timeline(render::draw_context& dc);
 	void render_year_header(render::draw_context& dc, const explore_timeline_layout::row& row, int top) const;
 	void render_days(render::draw_context& dc, const explore_timeline_layout::row& row, pointi offset) const;
 	void render_trips(render::draw_context& dc, pointi offset, recti clip) const;
+	void render_tail(render::draw_context& dc, recti row, recti toggle, bool hovered, bool toggle_hovered) const;
 	void render_thumbnail(render::draw_context& dc, const core::file_path& path, recti bounds, float radius) const;
 
 	void bubble_cluster(view_hover_element& hover, uint32_t cluster);

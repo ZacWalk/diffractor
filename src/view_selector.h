@@ -6,11 +6,13 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: Compact horizontal item selector used by edit and locate workflows, picked from by the pointer or, once
-// Tab has brought the keyboard to it, by the arrows and Enter; its scroll bar marks where the selection is.
+// Tab has brought the keyboard to it, by the arrows and Enter; its scroll bar maps the items and marks the selection.
 
 #pragma once
 
+#include "files.h"
 #include "ui_view.h"
+#include "libdesktop/ui/scroll_map.h"
 
 class selector_view final : public view_base, public std::enable_shared_from_this<selector_view>
 {
@@ -23,7 +25,7 @@ private:
 	{
 		df::item_element_ptr item;
 		recti bounds;
-		core::const_image_ptr image;
+		df::const_image_ptr image;
 		render::texture_ptr texture;
 		// Decoded on a worker and published here; the texture is created on the next paint because a
 		// device resource may only be made on the UI thread.
@@ -78,6 +80,7 @@ private:
 	int _content_width = 0;
 	int _gap = 0;
 	int _scrollbar_height = 0;
+	ui::scroll_map _scroll_map;
 	bool _active = false;
 	bool _enabled = true;
 	// Item bounds only exist once layout has run, so activation defers the scroll that reveals focus.
@@ -94,13 +97,13 @@ private:
 	                                            std::vector<selector_item>& items);
 	static size_t retire_off_band_resources(std::vector<selector_item>& items, recti logical_bounds);
 	static bool publish_decoded_surface(std::vector<selector_item>& items, recti logical_bounds,
-	                                    const df::item_element_ptr& item, const core::const_image_ptr& image,
+	                                    const df::item_element_ptr& item, const df::const_image_ptr& image,
 	                                    uint64_t request, core::surface_ptr surface);
 	void clamp_scroll();
 	void update_visible_items();
 	recti resource_logical_bounds() const;
 	void retire_off_band_resources();
-	bool publish_decoded_surface(const df::item_element_ptr& item, const core::const_image_ptr& image, uint64_t request,
+	bool publish_decoded_surface(const df::item_element_ptr& item, const df::const_image_ptr& image, uint64_t request,
 	                             core::surface_ptr surface);
 	selector_item* item_from_location(pointi loc);
 	const selector_item* item_from_location(pointi loc) const;

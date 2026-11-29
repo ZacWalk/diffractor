@@ -47,7 +47,7 @@ namespace
 	// avoids the dark fringe a straight RGBA average produces around transparent pixels.
 	constexpr int logo_supersample = 4;
 
-	// Surface pixels are stored blue first (ARGB maps to DXGI_FORMAT_B8G8R8A8), while core::rgb builds
+	// Surface pixels are stored blue first (bgra8 maps to DXGI_FORMAT_B8G8R8A8), while core::rgb builds
 	// the red-first form these brand hex values are written in.
 	constexpr core::color32 logo_color(const uint32_t r, const uint32_t g, const uint32_t b) noexcept
 	{

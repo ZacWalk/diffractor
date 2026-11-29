@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -12,7 +12,7 @@
 
 #include "pch.h"
 #include "test.h"
-#include "av_c64.h"
+#include "lib64/host/session.h"
 #include "av_deinterlace.h"
 #include "av_format.h"
 #include "av_player.h"
@@ -21,7 +21,7 @@
 #include "av_sound.h"
 #include "av_visualizer.h"
 #include "files.h"
-#include "machine.h"
+#include "lib64/machine.h"
 #include "model.h"
 #include "model_display.h"
 #include "model_faces.h"
@@ -167,7 +167,7 @@ public:
 	void reset() override {}
 	void start() override {}
 	void stop() override {}
-	void wait_for_buffer(const core::thread_event&, uint32_t) override {}
+	void wait_for_buffer(const core::thread_event&, std::chrono::milliseconds) override {}
 
 	size_t write(const core::cspan samples) override
 	{
@@ -179,7 +179,7 @@ public:
 	}
 
 	void write_silence() override {}
-	void volume(double) override {}
+	void set_volume(float) override {}
 };
 
 // The playback and preview buffers are laid out by the format their endpoint describes, hand it what
@@ -689,7 +689,7 @@ static core::blob make_bmp(const uint32_t width, const uint32_t height)
 static uint8_t composite_over_green(const core::const_surface_ptr& surface, const int x)
 {
 	const auto* const p = surface->pixels_line(0) + x * 4;
-	const auto alpha = surface->format() == core::texture_format::ARGB ? p[3] / 255.0f : 1.0f;
+	const auto alpha = surface->format() == core::pixel_format::bgra8 ? p[3] / 255.0f : 1.0f;
 	return static_cast<uint8_t>(std::clamp(static_cast<int>(p[1] * alpha + 255.0f * (1.0f - alpha) + 0.5f), 0, 255));
 }
 
@@ -708,7 +708,7 @@ static void should_preserve_alpha_when_decoding_ffmpeg_stills()
 	core::surface_ptr with_alpha;
 	assert_equal(true, scaler.scale_frame(frame, with_alpha, {}, 0.0, core::orientation::top_left, {}, true),
 	             "alpha frame converted");
-	assert_equal(static_cast<int>(core::texture_format::ARGB), static_cast<int>(with_alpha->format()),
+	assert_equal(static_cast<int>(core::pixel_format::bgra8), static_cast<int>(with_alpha->format()),
 	             "alpha frame keeps alpha-capable surface format");
 	assert_equal(0, static_cast<int>(composite_over_green(with_alpha, 0)), "opaque red covers green background");
 	assert_equal(255, static_cast<int>(composite_over_green(with_alpha, 1)),
@@ -717,7 +717,7 @@ static void should_preserve_alpha_when_decoding_ffmpeg_stills()
 	core::surface_ptr opaque;
 	assert_equal(true, scaler.scale_frame(frame, opaque, {}, 0.0, core::orientation::top_left),
 	             "opaque video frame converted");
-	assert_equal(static_cast<int>(core::texture_format::RGB), static_cast<int>(opaque->format()),
+	assert_equal(static_cast<int>(core::pixel_format::bgrx8), static_cast<int>(opaque->format()),
 	             "opaque video frames keep the opaque fast path");
 
 	std::array<uint8_t, 2> palette_indices{0, 1};
@@ -737,7 +737,7 @@ static void should_preserve_alpha_when_decoding_ffmpeg_stills()
 	assert_equal(true,
 	             scaler.scale_frame(palette_frame, opaque_palette, {}, 0.0, core::orientation::top_left, {}, true),
 	             "opaque palette frame converted");
-	assert_equal(static_cast<int>(core::texture_format::RGB), static_cast<int>(opaque_palette->format()),
+	assert_equal(static_cast<int>(core::pixel_format::bgrx8), static_cast<int>(opaque_palette->format()),
 	             "opaque palette frames keep the opaque fast path");
 
 	palette[1] = 0x000000ffu;
@@ -745,7 +745,7 @@ static void should_preserve_alpha_when_decoding_ffmpeg_stills()
 	assert_equal(true,
 	             scaler.scale_frame(palette_frame, transparent_palette, {}, 0.0, core::orientation::top_left, {}, true),
 	             "transparent palette frame converted");
-	assert_equal(static_cast<int>(core::texture_format::ARGB), static_cast<int>(transparent_palette->format()),
+	assert_equal(static_cast<int>(core::pixel_format::bgra8), static_cast<int>(transparent_palette->format()),
 	             "transparent palette frames keep alpha");
 }
 
@@ -755,18 +755,18 @@ static void should_decode_zero_alpha_tga_as_opaque()
 	const auto tga = make_tga(1, 1, 32, {0, 0, 255, 0}, 0);
 	const auto decoded = av_decode_still(tga, {}, "tga");
 	assert_equal(true, is_valid(decoded), "zero-alpha tga decoded");
-	assert_equal(static_cast<int>(core::texture_format::RGB), static_cast<int>(decoded->format()),
+	assert_equal(static_cast<int>(core::pixel_format::bgrx8), static_cast<int>(decoded->format()),
 	             "zero-alpha tga remains opaque");
 	assert_equal(0, static_cast<int>(composite_over_green(decoded, 0)), "opaque red covers green background");
 }
 
-// MEDIA-008 - GIF frames are alpha-capable, but opaque palettes do not need ARGB.
+// MEDIA-008 - GIF frames are alpha-capable, but opaque palettes do not need bgra8.
 static void should_decode_opaque_gif_palette_as_rgb()
 {
 	const auto opaque = av_decode_still(make_gif(false), {}, ".gif");
 	assert_equal(true, is_valid(opaque), "opaque gif decoded");
-	assert_equal(static_cast<int>(core::texture_format::RGB), static_cast<int>(opaque->format()),
-	             "opaque palette gif remains RGB");
+	assert_equal(static_cast<int>(core::pixel_format::bgrx8), static_cast<int>(opaque->format()),
+	             "opaque palette gif remains bgrx8");
 }
 
 // MEDIA-009 - the application pixel ceiling is supplied before FFmpeg's still-image probe decoder.
@@ -1141,6 +1141,12 @@ static void should_seek_short_video_thumbnails()
 	dec.close();
 }
 
+// What a session wakes the player's threads with as it works. A test that drives its work itself has no thread to
+// wake.
+static void no_wake()
+{
+}
+
 // A clip with no audio track has no device clock, so it is timed off the wall clock and the
 // stream's own end is the only thing that separates "played out" from "decode fell behind". That
 // end-of-stream marker carries no media timestamp, so leaving it at the head of the frame queue
@@ -1180,17 +1186,13 @@ static void should_end_a_silent_clip_at_the_stream_end()
 	auto now = core::now();
 	assert_equal(false, ses->has_ended(now), "a freshly opened clip has not ended");
 
-	// Drive the demux, decode and present work the player threads normally own.
-	const core::thread_event video_event(false, false);
-	const core::thread_event audio_event(false, false);
-	const core::thread_event read_event(false, false);
-
 	auto ended_at = -1.0;
 
+	// Drive the demux, decode and present work the player threads normally own.
 	for (auto i = 0; i < 4000 && ended_at < 0.0; ++i)
 	{
-		ses->process_io(video_event, audio_event);
-		ses->process_video(read_event);
+		ses->process_io(no_wake, no_wake);
+		ses->process_video(no_wake);
 		now += 0.02;
 		ses->update_for_present(now);
 		if (ses->has_ended(now)) ended_at = ses->pos(now);
@@ -1210,20 +1212,11 @@ static void should_end_a_silent_clip_at_the_stream_end()
 // would before the first present.
 static void prime_video_only_session(const std::shared_ptr<av_session>& ses, const int passes)
 {
-	const core::thread_event video_event(false, false);
-	const core::thread_event audio_event(false, false);
-	const core::thread_event read_event(false, false);
-
 	for (auto i = 0; i < passes; ++i)
 	{
-		ses->process_io(video_event, audio_event);
-		ses->process_video(read_event);
+		ses->process_io(no_wake, no_wake);
+		ses->process_video(no_wake);
 	}
-}
-
-static bool is_signalled(core::thread_event& e)
-{
-	return platform::wait_for({e}, 1, false) == 0;
 }
 
 // The presenter is the only thing that frees a place in the frame queue, so taking a frame wakes the decode
@@ -1233,14 +1226,14 @@ static bool is_signalled(core::thread_event& e)
 static void should_wake_the_decoder_when_the_presenter_takes_a_frame()
 {
 	const auto path = test_files_folder().combine_file("gizmo.mp4");
-	const auto wake = std::make_shared<core::thread_event>(false, false);
-	const auto ses = make_test_session_with_decode_wake(wake);
+	const auto wakes = std::make_shared<int>(0);
+	const auto ses = make_test_session_with_decode_wake([wakes] { ++*wakes; });
 	assert_equal(true, ses->open(path, files::file_type_from_name(path), 0.0, true, -1, -1, false, false, true, true),
 	             "the video opens without its audio");
 	const core::scope_exit close([ses] { ses->close(false); });
 
 	prime_video_only_session(ses, 8);
-	assert_equal(false, is_signalled(*wake), "decoding alone does not wake the decoder");
+	assert_equal(0, *wakes, "decoding alone does not wake the decoder");
 
 	auto now = core::now();
 	auto presented = false;
@@ -1252,7 +1245,7 @@ static void should_wake_the_decoder_when_the_presenter_takes_a_frame()
 	}
 
 	assert_equal(true, presented, "a frame is presented");
-	assert_equal(true, is_signalled(*wake), "and taking it wakes the decoder");
+	assert_equal(true, *wakes > 0, "and taking it wakes the decoder");
 }
 
 // One pass decodes every packet already queued while the frame queue wants frames. Stopping after each
@@ -1363,9 +1356,6 @@ static void should_open_a_session_without_its_audio()
 	// Drive the demux, decode and present work the player threads normally own. Reaching the end of
 	// the stream is the claim: an undrained audio queue stops the reader, so a stalled session runs
 	// out of frames part way through and never gets there.
-	const core::thread_event video_event(false, false);
-	const core::thread_event audio_event(false, false);
-	const core::thread_event read_event(false, false);
 
 	auto now = core::now();
 	auto presented = 0;
@@ -1374,8 +1364,8 @@ static void should_open_a_session_without_its_audio()
 
 	for (auto i = 0; i < 3000 && !ended; ++i)
 	{
-		ses->process_io(video_event, audio_event);
-		ses->process_video(read_event);
+		ses->process_io(no_wake, no_wake);
+		ses->process_video(no_wake);
 		now += 0.02;
 		if (ses->update_for_present(now)) ++presented;
 		ended = ses->has_ended(now);
@@ -1414,19 +1404,15 @@ static void should_keep_video_moving_when_audio_output_is_unavailable()
 	assert_equal(false, should_drain_audio_while_output_unavailable(true, true),
 	             "available output keeps audio for playback");
 
-	const core::thread_event video_event(false, false);
-	const core::thread_event audio_event(false, false);
-	const core::thread_event read_event(false, false);
-
 	auto now = core::now();
 	auto presented = 0;
 	auto last_presented = 0.0;
 
 	for (auto i = 0; i < 1200 && last_presented < 4.0; ++i)
 	{
-		ses->process_io(video_event, audio_event);
-		ses->process_video(read_event);
-		ses->discard_audio_while_output_unavailable(read_event);
+		ses->process_io(no_wake, no_wake);
+		ses->process_video(no_wake);
+		ses->discard_audio_while_output_unavailable(no_wake);
 		now += 0.02;
 		if (ses->update_for_present(now))
 		{
@@ -1636,17 +1622,13 @@ static void should_land_audio_and_video_on_the_sought_position()
 	playback_buffer.init(fmt);
 	vis_buffer.init(fmt);
 
-	const core::thread_event video_event(false, false);
-	const core::thread_event audio_event(false, false);
-	const core::thread_event read_event(false, false);
-
 	auto now = core::now();
 
 	for (auto i = 0; i < 200; ++i)
 	{
-		ses->process_io(video_event, audio_event);
-		ses->process_video(read_event);
-		ses->process_audio(playback_buffer, vis_buffer, read_event);
+		ses->process_io(no_wake, no_wake);
+		ses->process_video(no_wake);
+		ses->process_audio(playback_buffer, vis_buffer, no_wake);
 		now += 0.02;
 		ses->update_for_present(now);
 	}
@@ -1677,7 +1659,7 @@ public:
 		return render::texture_update_result::failed;
 	}
 
-	render::texture_update_result update(sizei, core::texture_format, core::orientation, const uint8_t*, size_t,
+	render::texture_update_result update(sizei, core::pixel_format, core::orientation, const uint8_t*, size_t,
 	                                     size_t) override
 	{
 		return render::texture_update_result::failed;
@@ -1713,9 +1695,6 @@ static void should_refresh_paused_media_time_after_seeking()
 	display->update_av_session(session);
 
 	const auto texture = std::make_shared<playback_time_test_texture>();
-	const core::thread_event video_event(false, false);
-	const core::thread_event audio_event(false, false);
-	const core::thread_event read_event(false, false);
 	auto now = core::now();
 
 	for (const auto target : {0.0, 3.0, 1.0})
@@ -1723,8 +1702,8 @@ static void should_refresh_paused_media_time_after_seeking()
 		session->seek(target, false);
 		for (auto i = 0; i < 300 && std::abs(session->last_frame_time() - target) > 0.2; ++i)
 		{
-			session->process_io(video_event, audio_event);
-			session->process_video(read_event);
+			session->process_io(no_wake, no_wake);
+			session->process_video(no_wake);
 			now += 0.02;
 			session->update_for_present(now);
 			session->update_texture(texture);
@@ -1810,9 +1789,6 @@ static void should_repaint_the_scrubber_only_while_the_controls_show()
 	display->_scrubber_width = 1000;
 
 	const auto texture = std::make_shared<playback_time_test_texture>();
-	const core::thread_event video_event(false, false);
-	const core::thread_event audio_event(false, false);
-	const core::thread_event read_event(false, false);
 	auto now = core::now();
 
 	const auto present_at = [&](const double target)
@@ -1821,8 +1797,8 @@ static void should_repaint_the_scrubber_only_while_the_controls_show()
 
 		for (auto i = 0; i < 300 && std::abs(session->last_frame_time() - target) > 0.2; ++i)
 		{
-			session->process_io(video_event, audio_event);
-			session->process_video(read_event);
+			session->process_io(no_wake, no_wake);
+			session->process_video(no_wake);
 			now += 0.02;
 			session->update_for_present(now);
 			session->update_texture(texture);
@@ -1861,16 +1837,12 @@ static void should_seek_to_the_same_position_after_playback_has_advanced()
 	constexpr auto wanted = 3.0;
 	ses->seek(wanted, false);
 
-	const core::thread_event video_event(false, false);
-	const core::thread_event audio_event(false, false);
-	const core::thread_event read_event(false, false);
-
 	auto now = core::now();
 
 	for (auto i = 0; i < 300 && std::abs(ses->time() - wanted) > 0.75; ++i)
 	{
-		ses->process_io(video_event, audio_event);
-		ses->process_video(read_event);
+		ses->process_io(no_wake, no_wake);
+		ses->process_video(no_wake);
 		now += 0.02;
 		ses->update_for_present(now);
 	}
@@ -1881,8 +1853,8 @@ static void should_seek_to_the_same_position_after_playback_has_advanced()
 
 	for (auto i = 0; i < 300 && ses->time() < first_settled + 1.0; ++i)
 	{
-		ses->process_io(video_event, audio_event);
-		ses->process_video(read_event);
+		ses->process_io(no_wake, no_wake);
+		ses->process_video(no_wake);
 		now += 0.02;
 		ses->update_for_present(now);
 	}
@@ -1894,8 +1866,8 @@ static void should_seek_to_the_same_position_after_playback_has_advanced()
 
 	for (auto i = 0; i < 300 && std::abs(ses->time() - first_settled) > 0.25; ++i)
 	{
-		ses->process_io(video_event, audio_event);
-		ses->process_video(read_event);
+		ses->process_io(no_wake, no_wake);
+		ses->process_video(no_wake);
 		now += 0.02;
 		ses->update_for_present(now);
 	}
@@ -1956,17 +1928,13 @@ static void should_play_streams_the_hardware_path_cannot_decode()
 		             ses->open(path, files::file_type_from_name(path), 0.0, true, -1, -1, true, false, true, true),
 		             std::format("{} opened with hardware decode allowed", name));
 
-		const core::thread_event video_event(false, false);
-		const core::thread_event audio_event(false, false);
-		const core::thread_event read_event(false, false);
-
 		auto presented = false;
 		auto now = core::now();
 
 		for (auto i = 0; i < 200 && !presented; ++i)
 		{
-			ses->process_io(video_event, audio_event);
-			ses->process_video(read_event);
+			ses->process_io(no_wake, no_wake);
+			ses->process_video(no_wake);
 			now += 0.02;
 			presented = ses->update_for_present(now);
 		}
@@ -2070,8 +2038,8 @@ static void should_prepare_decoded_pictures_for_upload()
 		return true;
 	};
 
-	for (const auto& [name, planar] : {std::pair{"anamorphic.mp4", core::texture_format::NV12},
-	                                   std::pair{"excluded1/h264-10bit.mp4", core::texture_format::P010}})
+	for (const auto& [name, planar] : {std::pair{"anamorphic.mp4", core::pixel_format::nv12},
+	                                   std::pair{"excluded1/h264-10bit.mp4", core::pixel_format::p010}})
 	{
 		const auto path = std::string_view(name).starts_with("excluded1/")
 		                      ? test_files_folder().combine("excluded1").combine_file(std::string_view(name).substr(10))
@@ -2080,12 +2048,12 @@ static void should_prepare_decoded_pictures_for_upload()
 		render::yuv_textures_enabled = false;
 		render::p010_textures_enabled = false;
 		const auto packed = av_frame_surface(first_presented_picture(path));
-		assert_equal(true, packed && packed->format() == core::texture_format::RGB,
+		assert_equal(true, packed && packed->format() == core::pixel_format::bgrx8,
 		             std::format("{} is prepared as BGRA for a renderer without YUV", name));
 
 		render::yuv_textures_enabled = true;
 		const auto nv12_only = av_frame_surface(first_presented_picture(path));
-		const auto nv12_only_format = planar == core::texture_format::NV12 ? planar : core::texture_format::RGB;
+		const auto nv12_only_format = planar == core::pixel_format::nv12 ? planar : core::pixel_format::bgrx8;
 		assert_equal(true, nv12_only && nv12_only->format() == nv12_only_format,
 		             std::format("{} is prepared as {} for a device that samples NV12 but not P010", name,
 		                         to_string(nv12_only_format)));
@@ -2282,7 +2250,7 @@ static void should_carry_chroma_siting_to_the_renderer()
 
 		av_scaler scaler;
 		const auto planes = scaler.presentable_surface(*frame, 0.0, core::orientation::top_left);
-		assert_equal(true, planes && planes->format() == core::texture_format::NV12,
+		assert_equal(true, planes && planes->format() == core::pixel_format::nv12,
 		             std::format("{} planes prepared", e.name));
 		if (!planes) continue;
 
@@ -2700,13 +2668,13 @@ static void should_tone_map_hdr_video_for_an_sdr_display()
 		render::yuv_textures_enabled = false;
 		render::p010_textures_enabled = false;
 		const auto packed = av_frame_surface(first_presented_picture(path));
-		assert_equal(true, packed && packed->format() == core::texture_format::RGB,
+		assert_equal(true, packed && packed->format() == core::pixel_format::bgrx8,
 		             std::format("{} is prepared as BGRA for a renderer without YUV", name));
 
 		render::yuv_textures_enabled = true;
 		render::p010_textures_enabled = true;
 		const auto planes = av_frame_surface(first_presented_picture(path));
-		assert_equal(true, planes && planes->format() == core::texture_format::P010 && planes->tone_map(),
+		assert_equal(true, planes && planes->format() == core::pixel_format::p010 && planes->tone_map(),
 		             std::format("{} is prepared as P010 planes with the cube that maps them", name));
 
 		if (!packed || !planes) continue;
@@ -2915,10 +2883,6 @@ static void should_land_merged_scrub_seeks_on_their_own_frame()
 	assert_equal(true, rate > 0.0, "fixture declares a frame rate");
 	const auto half_frame = 0.5 / rate;
 
-	const core::thread_event video_event(false, false);
-	const core::thread_event audio_event(false, false);
-	const core::thread_event read_event(false, false);
-
 	auto now = core::now();
 
 	// Pumps until the presented frame stops moving. Stopping as soon as it came near the target would
@@ -2932,8 +2896,8 @@ static void should_land_merged_scrub_seeks_on_their_own_frame()
 		{
 			// What reading() does every pass: a correction the presenter asked for is sought first.
 			ses->process_pending_forced_seek();
-			ses->process_io(video_event, audio_event);
-			ses->process_video(read_event);
+			ses->process_io(no_wake, no_wake);
+			ses->process_video(no_wake);
 			now += 0.02;
 			ses->update_for_present(now);
 
@@ -4235,11 +4199,11 @@ static int peak_of(const std::vector<uint8_t>& wav, const size_t first, const si
 static void should_play_a_sid_tune_through_its_wav_stream()
 {
 	const auto path = write_test_sid_tune(make_test_sid_tune());
-	const auto render = std::make_shared<sid_tune_render>(path, 0, 2.0);
+	const auto render = std::make_shared<lib64::host::sid_tune_render>(path, 0, 2.0);
 	const auto stream = open_rendered_audio_stream(render);
 
 	assert_equal(true, is_rendered_audio_stream(stream), "the stream is natively rendered");
-	constexpr size_t samples = 2 * sid_sample_rate;
+	constexpr size_t samples = 2 * lib64::host::sid_sample_rate;
 	assert_equal(uint64_t{44 + samples * 2}, stream->size(), "the WAV holds the tune's span as 16-bit mono");
 
 	const auto details = render->details();
@@ -4256,7 +4220,7 @@ static void should_play_a_sid_tune_through_its_wav_stream()
 	assert_equal("WAVE", std::string_view(reinterpret_cast<const char*>(wav.data()) + 8, 4), "WAVE form");
 	assert_equal("data", std::string_view(reinterpret_cast<const char*>(wav.data()) + 36, 4), "data chunk");
 
-	const auto peak = peak_of(wav, sid_sample_rate / 2, sid_sample_rate);
+	const auto peak = peak_of(wav, lib64::host::sid_sample_rate / 2, lib64::host::sid_sample_rate);
 	assert_equal(true, peak > 1000, "the tune sounds");
 	assert_equal(true, peak_of(wav, samples - 100, samples) * 20 < peak, "the tune fades out at its end");
 
@@ -4268,11 +4232,12 @@ static void should_play_a_sid_tune_through_its_wav_stream()
 	assert_equal(true, std::equal(again.begin(), again.end(), wav.begin() + 1001), "reads what was read before");
 
 	uint64_t ignored = 0;
-	const auto second = read_whole_stream(open_rendered_audio_stream(std::make_shared<sid_tune_render>(path, 0, 2.0)),
+	const auto second = read_whole_stream(open_rendered_audio_stream(
+											  std::make_shared<lib64::host::sid_tune_render>(path, 0, 2.0)),
 	                                      ignored);
 	assert_equal(true, second == wav, "a tune renders the same every time");
 
-	sid_frame_state frame;
+	lib64::host::sid_frame_state frame;
 	assert_equal(true, render->frame_at(1.0, frame), "a rendered frame has the chip's state");
 	assert_equal(0x0F, frame.regs[0x18] & 0x0F, "the volume the tune set");
 	assert_equal(0x21, static_cast<int>(frame.regs[0x04]), "voice 1 saws with its gate on");
@@ -4286,7 +4251,7 @@ static void should_play_a_sid_tune_through_its_wav_stream()
 	auto matching = 0_z;
 	for (auto i = 0_z; i < std::size(scope); ++i)
 	{
-		if (scope[i] == wav_sample(wav, sid_sample_rate - std::size(scope) + i)) ++matching;
+		if (scope[i] == wav_sample(wav, lib64::host::sid_sample_rate - std::size(scope) + i)) ++matching;
 	}
 	assert_equal(true, matching == std::size(scope), "are the samples that play up to it");
 }
@@ -4294,22 +4259,22 @@ static void should_play_a_sid_tune_through_its_wav_stream()
 static void should_silence_a_muted_sid_voice()
 {
 	const auto path = write_test_sid_tune(make_test_sid_tune());
-	const auto render_with = [&path](const sid_voice_mix& mix)
+	const auto render_with = [&path](const lib64::host::sid_voice_mix& mix)
 	{
-		const auto render = std::make_shared<sid_tune_render>(path, 0, 1.0);
+		const auto render = std::make_shared<lib64::host::sid_tune_render>(path, 0, 1.0);
 		render->mix(mix);
 		uint64_t ignored = 0;
 		const auto wav = read_whole_stream(open_rendered_audio_stream(render), ignored);
-		return peak_of(wav, sid_sample_rate / 4, sid_sample_rate / 2);
+		return peak_of(wav, lib64::host::sid_sample_rate / 4, lib64::host::sid_sample_rate / 2);
 	};
 
 	const auto sounding = render_with({});
 
-	sid_voice_mix muted;
+	lib64::host::sid_voice_mix muted;
 	muted.muted[0] = true;
-	sid_voice_mix solo_other;
+	lib64::host::sid_voice_mix solo_other;
 	solo_other.solo = 1;
-	sid_voice_mix solo_own;
+	lib64::host::sid_voice_mix solo_own;
 	solo_own.solo = 0;
 	solo_own.muted[0] = true;
 
@@ -4318,15 +4283,6 @@ static void should_silence_a_muted_sid_voice()
 	assert_equal(true, render_with(solo_other) * 20 < sounding, "a solo of another voice silences it");
 	assert_equal(true, render_with(solo_own) > sounding / 2, "a voice's own solo wins over its mute");
 	assert_equal(static_cast<int>(0b110), static_cast<int>(solo_own.silent_mask()), "a solo silences the rest");
-}
-
-// The test tune with another play routine at $1020; its init routine has voice 1 sawing at full volume.
-static std::vector<uint8_t> make_test_sid_tune_playing(const std::initializer_list<uint8_t> play)
-{
-	auto tune = make_test_sid_tune();
-	tune.resize(0x7C + 2 + 0x20);
-	tune.insert(tune.end(), play.begin(), play.end());
-	return tune;
 }
 
 // Neither a .sid file nor its format says how long a tune lasts, so it is found by running the tune: to the moment its
@@ -4350,33 +4306,35 @@ static void should_find_where_a_sid_tune_ends()
 		// clang-format on
 	});
 
-	const auto repeats = scan_sid_tune_length({repeating.data(), repeating.size()}, 0);
-	assert_equal(true, repeats.how == sid_tune_length::ending::repeats, "a tune that goes round is found to repeat");
+	const auto repeats = lib64::host::scan_sid_tune_length({repeating.data(), repeating.size()}, 0);
+	assert_equal(true, repeats.how == lib64::host::sid_tune_length::ending::repeats,
+	             "a tune that goes round is found to repeat");
 	assert_equal(true, repeats.seconds > 1.9 && repeats.seconds < 2.2, "from where it first starts again");
 
-	const auto silent = scan_sid_tune_length({ending.data(), ending.size()}, 0);
-	assert_equal(true, silent.how == sid_tune_length::ending::falls_silent,
+	const auto silent = lib64::host::scan_sid_tune_length({ending.data(), ending.size()}, 0);
+	assert_equal(true, silent.how == lib64::host::sid_tune_length::ending::falls_silent,
 	             "a tune that stops is found to fall silent");
 	assert_equal(true, silent.seconds > 2.6 && silent.seconds < 2.9,
 	             std::format("once its last note has rung out ({:.2f}s)", silent.seconds));
 
-	const auto unscanned = scan_sid_tune_length({repeating.data(), repeating.size()}, 0, 3.0);
-	assert_equal(true, unscanned.how == sid_tune_length::ending::unknown, "a repeat not yet heard through is not one");
+	const auto unscanned = lib64::host::scan_sid_tune_length({repeating.data(), repeating.size()}, 0, 3.0);
+	assert_equal(true, unscanned.how == lib64::host::sid_tune_length::ending::unknown,
+	             "a repeat not yet heard through is not one");
 
 	// The render plays the tune to its end and is silent after it; one that repeats fades out as it starts again.
 	const auto check_render =
 		[](const std::vector<uint8_t>& tune, const double expected_end, const std::string_view what)
 	{
 		const auto path = write_test_sid_tune(tune);
-		const auto render = std::make_shared<sid_tune_render>(path, 0);
-		assert_equal(sid_tune_seconds, render->end_seconds(),
+		const auto render = std::make_shared<lib64::host::sid_tune_render>(path, 0);
+		assert_equal(lib64::host::sid_tune_seconds, render->end_seconds(),
 		             std::format("{}: the span every tune is given first", what));
-		assert_equal(true, find_sid_tune_end(render), std::format("{}: the end is found", what));
+		assert_equal(true, lib64::host::find_sid_tune_end(render), std::format("{}: the end is found", what));
 		assert_equal(true, render->end_found() && std::abs(render->end_seconds() - expected_end) < 0.25,
 		             std::format("{}: and kept", what));
 
 		const auto stream = open_rendered_audio_stream(render);
-		const auto samples = static_cast<size_t>((expected_end + 1.0) * sid_sample_rate);
+		const auto samples = static_cast<size_t>((expected_end + 1.0) * lib64::host::sid_sample_rate);
 		std::vector<uint8_t> wav(44 + samples * 2);
 		auto read = 0_z;
 		while (read < wav.size())
@@ -4386,22 +4344,23 @@ static void should_find_where_a_sid_tune_ends()
 			read += static_cast<size_t>(n);
 		}
 		assert_equal(wav.size(), read, std::format("{}: the stream runs on past the end", what));
-		assert_equal(true, peak_of(wav, sid_sample_rate / 4, sid_sample_rate) > 1000,
+		assert_equal(true, peak_of(wav, lib64::host::sid_sample_rate / 4, lib64::host::sid_sample_rate) > 1000,
 		             std::format("{}: the tune sounds", what));
-		const auto end = static_cast<size_t>(render->end_seconds() * sid_sample_rate);
+		const auto end = static_cast<size_t>(render->end_seconds() * lib64::host::sid_sample_rate);
 		assert_equal(0, peak_of(wav, end, samples), std::format("{}: and is silent after its end", what));
-		sid_frame_state after_end;
+		lib64::host::sid_frame_state after_end;
 		assert_equal(false, render->frame_at(render->end_seconds() + 0.5, after_end),
 		             std::format("{}: without running the tune on past it", what));
 		return std::pair{render, std::vector<uint8_t>(std::move(wav))};
 	};
 
 	check_render(ending, silent.seconds, "falls silent");
-	const auto [looped, looped_wav] = check_render(repeating, repeats.seconds + sid_fade_seconds, "repeats");
-	const auto looped_end = static_cast<size_t>(looped->end_seconds() * sid_sample_rate);
+	const auto [looped, looped_wav] = check_render(repeating, repeats.seconds + lib64::host::sid_fade_seconds,
+	                                               "repeats");
+	const auto looped_end = static_cast<size_t>(looped->end_seconds() * lib64::host::sid_sample_rate);
 	assert_equal(true,
 	             peak_of(looped_wav, looped_end - 100, looped_end) * 20 <
-	                 peak_of(looped_wav, sid_sample_rate / 4, sid_sample_rate),
+	                 peak_of(looped_wav, lib64::host::sid_sample_rate / 4, lib64::host::sid_sample_rate),
 	             "a tune that repeats fades out as it starts again");
 }
 
@@ -4448,20 +4407,22 @@ static void should_not_end_a_sid_tune_part_way()
 		// clang-format on
 	});
 
-	const auto paused = scan_sid_tune_length({pausing.data(), pausing.size()}, 0);
+	const auto paused = lib64::host::scan_sid_tune_length({pausing.data(), pausing.size()}, 0);
 	assert_equal(true,
-	             paused.how == sid_tune_length::ending::falls_silent && paused.seconds > 4.8 && paused.seconds < 5.2,
+	             paused.how == lib64::host::sid_tune_length::ending::falls_silent && paused.seconds > 4.8 &&
+	                 paused.seconds < 5.2,
 	             std::format("a tune ends after the note that follows its pause ({:.2f}s)", paused.seconds));
 
-	const auto phrased = scan_sid_tune_length({phrase.data(), phrase.size()}, 0);
+	const auto phrased = lib64::host::scan_sid_tune_length({phrase.data(), phrase.size()}, 0);
 	assert_equal(true,
-	             phrased.how == sid_tune_length::ending::repeats && phrased.seconds > 39.5 && phrased.seconds < 40.5,
+	             phrased.how == lib64::host::sid_tune_length::ending::repeats && phrased.seconds > 39.5 &&
+	                 phrased.seconds < 40.5,
 	             std::format("a phrase played over and over is not the tune starting again ({:.2f}s)",
 	                         phrased.seconds));
 
-	const auto restarted = scan_sid_tune_length({restarting.data(), restarting.size()}, 0);
+	const auto restarted = lib64::host::scan_sid_tune_length({restarting.data(), restarting.size()}, 0);
 	assert_equal(true,
-	             restarted.how == sid_tune_length::ending::repeats && restarted.seconds > 3.0 &&
+	             restarted.how == lib64::host::sid_tune_length::ending::repeats && restarted.seconds > 3.0 &&
 	                 restarted.seconds < 3.6,
 	             std::format("a note started again within a frame still sounds ({:.2f}s)", restarted.seconds));
 }
@@ -4545,7 +4506,7 @@ static void should_not_take_a_waveform_for_cover_art()
 static void should_decode_a_sid_stream_with_ffmpeg()
 {
 	const auto path = write_test_sid_tune(make_test_sid_tune());
-	const auto render = std::make_shared<sid_tune_render>(path, 0, 1.5);
+	const auto render = std::make_shared<lib64::host::sid_tune_render>(path, 0, 1.5);
 	const auto stream = open_rendered_audio_stream(render);
 
 	av_format_decoder decoder;
@@ -4558,7 +4519,7 @@ static void should_decode_a_sid_stream_with_ffmpeg()
 	// Native streams describe the tune at the decoder boundary, not only in the monitor.
 	auto info = decoder.info();
 	assert_equal(true, info.bitrate == 0, "the native bridge hides the generated WAV bit rate");
-	render->describe(info);
+	describe_rendered_audio_stream(stream, info);
 	assert_equal("MOS 6581"sv, info.audio_codec.sv(), "the codec is the chip");
 	assert_equal(0, static_cast<int>(info.bitrate), "a tune has no bit rate");
 	assert_equal(true,
@@ -4582,31 +4543,33 @@ static void should_decode_a_sid_stream_with_ffmpeg()
 static void should_name_sid_notes_and_waveforms()
 {
 	// The test tune's A4: the register advances a 24-bit accumulator each cycle of the PAL clock.
-	assert_equal("A4", sid_note_name(0x1D45, 985248), "A above middle C");
-	assert_equal("C4", sid_note_name(0x1167, 985248), "middle C");
-	assert_equal("", sid_note_name(0, 985248), "a stopped oscillator plays no note");
-	assert_equal("TRI", sid_waveform_name(0x11), "triangle");
-	assert_equal("SAW+PULSE", sid_waveform_name(0x61), "combined waveforms");
-	assert_equal("NOISE", sid_waveform_name(0x80), "noise");
-	assert_equal("OFF", sid_waveform_name(0x08), "test bit alone");
+	assert_equal("A4", lib64::host::sid_note_name(0x1D45, 985248), "A above middle C");
+	assert_equal("C4", lib64::host::sid_note_name(0x1167, 985248), "middle C");
+	assert_equal("", lib64::host::sid_note_name(0, 985248), "a stopped oscillator plays no note");
+	assert_equal("TRI", lib64::host::sid_waveform_name(0x11), "triangle");
+	assert_equal("SAW+PULSE", lib64::host::sid_waveform_name(0x61), "combined waveforms");
+	assert_equal("NOISE", lib64::host::sid_waveform_name(0x80), "noise");
+	assert_equal("OFF", lib64::host::sid_waveform_name(0x08), "test bit alone");
 }
 
 //
 // The Commodore 64 the media pane runs
 //
 
-// Whether the machine's text screen shows the text, which is upper-case ASCII.
-static bool c64_screen_shows(const machine& m, const std::string_view text)
+// Whether the machine's text screen, at $0400, shows the text, which is upper-case ASCII.
+static bool c64_screen_shows(const lib64::machine& m, const std::string_view text)
 {
-	const auto* const screen = m._state->RAM + 0x0400;
+	std::array<uint8_t, 1000> screen{};
+	for (size_t i = 0; i < screen.size(); ++i) screen[i] = m.peek(static_cast<uint16_t>(0x0400 + i));
+
 	const auto screen_code = [](const char c)
 	{
 		return static_cast<uint8_t>(c >= 'A' && c <= 'Z' ? c - 'A' + 1 : c);
 	};
 
-	for (size_t at = 0; at + text.size() <= 1000; ++at)
+	for (size_t at = 0; at + text.size() <= screen.size(); ++at)
 	{
-		if (std::equal(text.begin(), text.end(), screen + at,
+		if (std::equal(text.begin(), text.end(), screen.begin() + static_cast<ptrdiff_t>(at),
 		               [&](const char c, const uint8_t s) { return (s & 0x7F) == screen_code(c); }))
 			return true;
 	}
@@ -4616,9 +4579,10 @@ static bool c64_screen_shows(const machine& m, const std::string_view text)
 
 // Runs a session's frames as its worker does while a program loads - unpaced and unheard, publishing every
 // eighth picture - until the screen shows the text or the frames run out.
-static bool run_c64_until(c64_session& session, machine& m, const std::string_view text, const int frames)
+static bool run_c64_until(lib64::host::session& session, lib64::machine& m, const std::string_view text,
+                          const int frames)
 {
-	std::vector<int16_t> pcm(c64_session::max_frame_samples);
+	std::vector<int16_t> pcm(lib64::host::session::max_frame_samples);
 
 	for (auto i = 0; i < frames; ++i)
 	{
@@ -4652,8 +4616,8 @@ static void should_run_a_commodore_64_disks_program()
 										  }),
 	                                      ".d64");
 
-	c64_session session(path, c64_name("HELLO"));
-	machine m;
+	lib64::host::session session(path, c64_name("HELLO"));
+	lib64::machine m;
 	assert_equal(true, session.boot(m), "the disk boots");
 	m.set_render_enabled(true);
 	assert_equal(true, run_c64_until(session, m, "HI FROM THE DISK", 1000), "the program the row names runs");
@@ -4663,12 +4627,13 @@ static void should_run_a_commodore_64_disks_program()
 	const auto picture = session.frame(number);
 	assert_equal(true, picture != nullptr && number > 0, "its pictures are published");
 	assert_equal(true,
-	             picture && picture->dimensions() == sizei(c64_session::picture_width, c64_session::picture_height),
+	             picture && picture->dimensions() ==
+	                            sizei(lib64::host::session::picture_width, lib64::host::session::picture_height),
 	             "each the whole of the screen and its border");
 
-	machine untouched;
-	assert_equal(false, c64_session(path, c64_name("GONE")).boot(untouched), "a name the disk does not hold");
-	assert_equal(false, c64_session(test_temps.next_path(".d64"), {}).boot(untouched), "an empty file");
+	lib64::machine untouched;
+	assert_equal(false, lib64::host::session(path, c64_name("GONE")).boot(untouched), "a name the disk does not hold");
+	assert_equal(false, lib64::host::session(test_temps.next_path(".d64"), {}).boot(untouched), "an empty file");
 }
 
 // A program file, a P00's program and a tape's file run as a disk's do; a tape's file is found by the name
@@ -4678,8 +4643,8 @@ static void should_run_a_commodore_64_program_file_and_tape()
 {
 	{
 		const auto path = write_c64_test_file(make_test_c64_program("HI FROM THE FILE"), ".prg");
-		c64_session session(path, {});
-		machine m;
+		lib64::host::session session(path, {});
+		lib64::machine m;
 		assert_equal(true, session.boot(m), "a program file boots");
 		assert_equal(true, run_c64_until(session, m, "HI FROM THE FILE", 1000), "and runs");
 	}
@@ -4691,8 +4656,8 @@ static void should_run_a_commodore_64_program_file_and_tape()
 		const auto program = make_test_c64_program("HI FROM THE P00");
 		p00.insert(p00.end(), program.begin(), program.end());
 
-		c64_session session(write_c64_test_file(p00, ".p00"), c64_name("my tape game"));
-		machine m;
+		lib64::host::session session(write_c64_test_file(p00, ".p00"), c64_name("my tape game"));
+		lib64::machine m;
 		assert_equal(true, session.boot(m), "a P00 boots");
 		assert_equal(true, run_c64_until(session, m, "HI FROM THE P00", 1000), "and runs the program it wraps");
 	}
@@ -4731,11 +4696,12 @@ static void should_run_a_commodore_64_program_file_and_tape()
 		const auto path = write_c64_test_file(t64, ".t64");
 
 		// Lower case in a stored name is PETSCII's graphics, which a typed name would fold away.
-		c64_session session(path, c64_name("Second"));
-		machine m;
+		lib64::host::session session(path, c64_name("Second"));
+		lib64::machine m;
 		assert_equal(true, session.boot(m), "a tape boots");
 		assert_equal(true, run_c64_until(session, m, "HI FROM THE TAPE", 1000), "and runs the file the row names");
-		assert_equal(false, c64_session(path, c64_name("SECOND")).boot(m), "matched as stored, nothing folded");
+		assert_equal(false, lib64::host::session(path, c64_name("SECOND")).boot(m),
+		             "matched as stored, nothing folded");
 	}
 }
 
@@ -4743,53 +4709,53 @@ static void should_run_a_commodore_64_program_file_and_tape()
 // has them, and the rest are left to the application. Keys are let go once the keyboard reports them up.
 static void should_drive_a_commodore_64_from_the_keyboard()
 {
-	uint8_t rows[2] = {};
-	uint8_t cols[2] = {};
-	assert_equal(1, c64_matrix_keys(U'A', rows, cols), "a letter is one key");
-	assert_equal(true, rows[0] == 1 && cols[0] == 2, "where the C64 has A");
-	assert_equal(2, c64_matrix_keys(platform::keys::F2, rows, cols), "F2 is the C64's F1 with shift");
-	assert_equal(true, rows[0] == 1 && cols[0] == 7 && rows[1] == 0 && cols[1] == 4, "left shift, then F1");
-	assert_equal(0, c64_matrix_keys(platform::keys::F12, rows, cols), "F12 is not the C64's");
+	assert_equal(true, lib64::host::c64_key(U'A') == lib64::key::a, "a letter is the C64's");
+	assert_equal(true, lib64::host::c64_key(platform::keys::F2) == lib64::key::f2,
+	             "F2 is the C64's, not the letter its key code shares a value with");
+	assert_equal(false, lib64::host::c64_key(platform::keys::F12).has_value(), "F12 is not the C64's");
 
-	c64_session session(write_c64_test_file(make_test_c64_program("READY"), ".prg"), {});
-	machine m;
+	lib64::host::session session(write_c64_test_file(make_test_c64_program("READY"), ".prg"), {});
+	lib64::machine m;
 	assert_equal(true, session.boot(m), "the machine boots");
-	std::vector<int16_t> pcm(c64_session::max_frame_samples);
+	std::vector<int16_t> pcm(lib64::host::session::max_frame_samples);
 	const auto step = [&]
 	{
 		session.frame(m, pcm.data(), false);
 	};
 	const auto key_down = [&m](const int row, const int col)
 	{
-		return (m._state->key_matrix[row] & (1 << col)) == 0;
+		return m.key_held(row, col);
 	};
 
-	c64_keyboard keyboard;
+	lib64::host::keyboard keyboard;
 	assert_equal(true, keyboard.press(session, U'A', false), "the C64's keys are taken");
 	assert_equal(false, keyboard.press(session, platform::keys::F12, false), "others are the application's");
 	assert_equal(true, keyboard.press(session, platform::keys::UP, false), "the arrows are the joystick");
 	assert_equal(true, keyboard.press(session, platform::keys::UP, true), "and their repeats are swallowed");
+	assert_equal(true, keyboard.press(session, platform::keys::F2, false), "a key the C64 types shifted is taken");
 	step();
 	assert_equal(true, key_down(1, 2), "A is held on the machine");
-	assert_equal(0, m._state->joystick2 & 0x01, "up is held on the joystick in port 2");
-	assert_equal(0x1F, m._state->joystick1 & 0x1F, "and nothing in port 1");
+	assert_equal(true, key_down(1, 7) && key_down(0, 4), "F2 holds the left shift and F1");
+	assert_equal(true, (m.joystick(2) & lib64::joystick_up) != 0, "up is held on the joystick in port 2");
+	assert_equal(0, static_cast<int>(m.joystick(1)), "and nothing in port 1");
 
 	// Nothing is held on the test's own keyboard, so every key reads as let go.
 	keyboard.sync(session);
 	step();
 	assert_equal(false, key_down(1, 2), "A is let go");
-	assert_equal(0x1F, m._state->joystick2 & 0x1F, "and so is up");
+	assert_equal(false, key_down(1, 7) || key_down(0, 4), "and both of F2's");
+	assert_equal(0, static_cast<int>(m.joystick(2)), "and so is up");
 
 	session.joystick_port(1);
 	assert_equal(true, keyboard.press(session, platform::keys::SPACE, false), "Space is fire");
 	step();
-	assert_equal(0, m._state->joystick1 & 0x10, "fired in port 1 once it is chosen");
-	assert_equal(0x1F, m._state->joystick2 & 0x1F, "and not in port 2");
+	assert_equal(true, (m.joystick(1) & lib64::joystick_fire) != 0, "fired in port 1 once it is chosen");
+	assert_equal(0, static_cast<int>(m.joystick(2)), "and not in port 2");
 	assert_equal(true, key_down(7, 4), "and the C64's space bar, for a game that waits for SPACE");
 
 	keyboard.release_all(session);
 	step();
-	assert_equal(0x1F, m._state->joystick1 & 0x1F, "leaving lets every key go");
+	assert_equal(0, static_cast<int>(m.joystick(1)), "leaving lets every key go");
 	assert_equal(false, key_down(7, 4), "the space bar too");
 }
 
@@ -4902,7 +4868,7 @@ static void should_place_subtitles_on_the_picture()
 static void should_lay_subtitles_out_on_the_picture()
 {
 	const auto surface = std::make_shared<core::surface>();
-	surface->alloc(4, 4, core::texture_format::ARGB, core::orientation::top_left);
+	surface->alloc(4, 4, core::pixel_format::bgra8, core::orientation::top_left);
 
 	const auto line = [&surface](const uint64_t id, const rectd bounds)
 	{
@@ -5451,9 +5417,7 @@ static void should_open_a_video_with_its_sidecar_subtitles()
 		             "and offered");
 	}
 
-	const core::thread_event video_event(false, false);
-	const core::thread_event audio_event(false, false);
-	ses->process_io(video_event, audio_event);
+	ses->process_io(no_wake, no_wake);
 
 	const auto now = core::now();
 	assert_equal(1_z, ses->subtitles(now).size(), "the line is on show from the start");
@@ -5500,9 +5464,7 @@ static void should_rebuild_the_scene_once_for_each_subtitle_change()
 	const auto display = std::make_shared<display_state_t>(as, common);
 	display->update_av_session(ses);
 
-	const core::thread_event video_event(false, false);
-	const core::thread_event audio_event(false, false);
-	ses->process_io(video_event, audio_event);
+	ses->process_io(no_wake, no_wake);
 
 	const auto now = core::now();
 
@@ -6053,7 +6015,7 @@ static void should_leave_the_file_when_a_save_is_cancelled_after_its_copy()
 
 	files ff;
 	const auto saved = ff.update_av(path, path, edits, {}, false, {}, {}, {}, cancel);
-	assert_equal(true, saved.code == platform::file_op_result_code::CANCELLED, "the save says it was cancelled");
+	assert_equal(true, saved.code == platform::file_op_result_code::cancelled, "the save says it was cancelled");
 	assert_equal(true, read_test_file(path) == bytes, "and leaves the file as it was");
 }
 

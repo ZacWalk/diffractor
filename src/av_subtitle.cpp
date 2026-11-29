@@ -399,7 +399,7 @@ core::surface_ptr subtitle_image_surface(const subtitle_image& image)
 	if (w <= 0 || h <= 0 || image.indices.size() < static_cast<size_t>(w) * h) return {};
 
 	auto surface = std::make_shared<core::surface>();
-	if (!surface->alloc(w, h, core::texture_format::ARGB, core::orientation::top_left)) return {};
+	if (!surface->alloc(w, h, core::pixel_format::bgra8, core::orientation::top_left)) return {};
 
 	for (auto y = 0; y < h; ++y)
 	{

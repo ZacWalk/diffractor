@@ -5,54 +5,50 @@ applyTo: 'src/test_*.cpp, src/test_*.h, src/test.h'
 
 # Tests
 
-Owning document: [testing](../../docs/testing.md). Read its taxonomy table before adding a file.
+Owning document: [testing](../../docs/testing.md); read its [taxonomy](../../docs/testing.md#taxonomy) before
+adding a file.
 
 ## Placement
 
 Ask what the test **constrains**, not what prompted it.
 
-- A regression goes in the file that owns the behavior, with the issue as a comment above its
-  registration: `// Issue #177 - search term negation`. There is no regressions file. Organising by
-  provenance means a subject-scoped run silently misses coverage.
+- A regression goes in the file that owns the behavior, with the issue as a comment above its registration:
+  `// Issue #177 - search term negation`. There is no regressions file: organised by provenance, a
+  subject-scoped run silently misses coverage.
 - A test needing two subjects belongs to the one whose contract it would falsify.
-- A helper used in one file stays `static` there; used from two, it moves to `test_fixtures.h` as
-  `inline`.
+- A helper used in one file stays `static` there; used from two, it moves to `test_fixtures.h` as `inline`.
 
 ## The runner enforces
 
-- A test that asserts nothing **fails** — assertions are counted, so a test disabled by an early
-  return cannot report PASS forever.
-- A duplicate test name **fails**.
-- A filter matching no test **fails**, so a filter that misses cannot pass in silence.
+A test that asserts nothing, a duplicate test name, and a filter matching no test each **fail**
+([testing](../../docs/testing.md#what-the-runner-enforces)).
 
-Release-only decoder fuzz sweeps and the closest-location lookup are guarded by
-`#ifndef _DEBUG`; keep that conditional coverage aligned between configurations so a missing
-registration is visible.
+Release-only decoder fuzz sweeps and the closest-location lookup are guarded by `#ifndef _DEBUG`; keep that
+conditional coverage aligned between configurations so a missing registration is visible.
 
 ## A test must not
 
-- **Persist user state.** Never append to a real dictionary, settings key or collection. Use
-  `test_temps`.
-- **Depend on another test.** One `shared_test_context` carries the loaded index and gazetteer
-  because loading those per test is not affordable. Nothing else carries between tests.
-- **Depend on ordering, wall-clock timing, or the machine's fonts and DPI.** Layout tests measure
-  through a stub measure context for this reason.
-- **Add files to `exe/test`.** That folder is indexed recursively and its file count is asserted by
-  `expected_cached_item_count` and by every search-count test. Fixtures loaded by path go in
-  `exe/test/excluded1`.
+[Testing](../../docs/testing.md#what-a-test-must-not-do) says why:
+
+- **Persist user state** - a real dictionary, settings key or collection. Use `test_temps`.
+- **Depend on another test.** Only `shared_test_context`, the loaded index and gazetteer, carries between tests.
+- **Depend on ordering, wall-clock timing, or the machine's fonts and DPI.** Layout tests measure through a stub
+  measure context.
+- **Add files to `exe/test`**, whose file count `expected_cached_item_count` and every search-count test assert.
+  Fixtures loaded by path go in `exe/test/excluded1`.
 
 ## Prove it can fail
 
-A test that cannot fail is worse than no test: it reports coverage that does not exist. Break the
-behavior, confirm the test fails, restore. Record the negative case in a comment where it is not
-obvious. Assert the property, not a bound that a systematic error could still satisfy — an
-unbiased residual catches truncation that a tolerance check cannot.
+A test that cannot fail reports coverage that does not exist. Break the behavior, confirm the test fails, restore,
+and record a non-obvious negative case in a comment. Assert the property, not a bound a systematic error could still
+satisfy: an unbiased residual catches truncation a tolerance check cannot.
 
-A test driving the completion strategy must run its pass on a real worker thread:
-`index_state::auto_complete_words` asserts it is not on the UI thread. `run_completion_worker`
-models the hop with a `deferred_async_strategy`; running it inline trips the assertion.
+A test driving the completion strategy runs its pass on a real worker thread: `index_state::auto_complete_words`
+asserts it is not on the UI thread, and `run_completion_worker` models the hop with a `deferred_async_strategy`;
+running it inline trips the assertion.
 
 ## Checks
 
-`.\dd.ps1 test` runs the lint, the suite, and the translation checks. Narrow first: build Debug with
-`python tools\dd.py build`, then run `.\exe\diffractor64-d.exe /test:*subject* | Out-Host`.
+Narrow first: `.\dd.ps1 build debug`, then `.\exe\diffractor64-d.exe /test:*subject* | Out-Host`.
+`.\dd.ps1 test --label headless` runs the lint, the translation checks and the agent session in both builds, and
+the suite in Release.
