@@ -1,6 +1,6 @@
 # Diffractor Product Design
 
-This document owns durable user concepts and observable behavior. The subject documents in
+This document owns durable user concepts and observable behavior; the subject documents in
 [AGENTS.md's ownership table](../AGENTS.md#information-ownership) own their details,
 [implementation](implementation.md) owns architecture, and GitHub owns plans and issue status.
 
@@ -11,15 +11,15 @@ This document owns durable user concepts and observable behavior. The subject do
 2. **A clear user mental model.** Make scope, contents, command target, effect, and recovery
    predictable. Hidden targets and silent state changes are defects.
 
-Neither driver overrides the other. Performance changes preserve behavior, and clearer workflows
-must not introduce avoidable blocking or unbounded work.
+Neither overrides the other: performance changes preserve behavior, and clearer workflows must not
+introduce avoidable blocking or unbounded work.
 
 ## Product Promise
 
-Diffractor is a private organizer for photos, video, and audio on storage the user controls. It is
-released for Windows; a [Linux](linux.md) build runs but is not distributed. It finds, views,
-compares, describes, edits, and manages media without making its rebuildable index the authority for
-user files or metadata.
+Diffractor is a private organizer for photos, video, and audio on storage the user controls, released for
+Windows, with a [Linux](linux.md) beta as a Flatpak and a Debian package. It finds, views, compares,
+describes, edits, and manages media without making its rebuildable index the authority for user files or
+metadata.
 
 ## User Mental Model
 
@@ -32,72 +32,77 @@ Every user-visible interaction states four facts:
 | Target | What a command acts on: the focused item, the one displayed item, the complete visibly selected set, or the visible items; Options, predictions and sidebar rows have none |
 | Effect | Action, affected count, destination/collisions, retained originals, and recovery |
 
-A behavior holds for every scope only when it is provably the same in each. A behavior this document
-does not decide needs the owner's decision, not a new alias or implicit state.
+A behavior holds for every scope only when it is provably the same in each. One this document does not
+decide needs the owner's decision, not a new alias or implicit state.
 
-The target is always visible. Focus is the keyboard cursor and range anchor; selection is the
-complete batch target; a displayed or pinned item does not silently enlarge it.
+The target is always visible. Focus is the keyboard cursor and range anchor; selection is the complete
+batch target; a displayed or pinned item does not silently enlarge it.
 
 ### Command Availability
 
 A command is offered when its effect is visible on the current surface and its target qualifies. An
-ineligible command keeps a concrete disabled reason, which a toolbar button's bubble shows; a menu
-just dims it, and a submenu reflects its entries. A platform capability that does not exist is absent,
-not disabled. Configured external tools in the Open menu take one `{item-path}`, so they are offered
-only when exactly one file is selected; association handlers that accept the whole selected set stay
-available.
+ineligible command keeps a concrete disabled reason, which a toolbar button's bubble shows; a menu dims it
+and shows the reason in a bubble once the pointer rests on it, and a submenu reflects its entries. A
+platform capability that does not exist is absent, not disabled. Configured external tools in the Open
+menu take one `{item-path}`, so they are offered only when exactly one file is selected; association
+handlers that accept the whole selected set stay available.
 
-Commands affecting list contents or presentation belong to Items, those affecting rendered media to
-Items and Fullscreen, and task commands to their task view. Keyboard, toolbar, menu, context-menu and
+Commands affecting list contents or presentation belong to Items, those affecting rendered media to Items
+and Fullscreen, and task commands to their task view. Keyboard, toolbar, menu, context-menu and
 accessibility entry points share one eligibility, target, confirmation and effect.
 
 A right-click opens a menu about what is under the pointer, as the view names it:
 
-- In Items, an item offers the items' menu. The listing away from its items - between them, on a
-  group's title or the scroll bar - offers its own: Paste and New folder, then where to go, what to
-  select, how it groups and shows, and Refresh, and nothing acting on a selection the pointer is not on.
-- The media pane's picture offers the media menu; the details beside it offer the item's metadata, to
-  edit or list in full, its grade and its file, not playing or zooming.
-- A sidebar row offers what a click does and, for a folder or a drive, show it in the file browser, copy
-  its path or show its properties; then the sidebar's own commands, Customise among them, and the
-  window's. Elsewhere on the sidebar offers just those.
+- In Items, an item offers the items' menu, a folder first **Review faces here** ([faces](faces.md#96-a-folders-faces)).
+  The listing away from its items - between them, on a group's title or the scroll bar - offers Paste and New
+  folder, then, listing one folder, Review faces here, then where to go, what to select, how it groups and
+  shows, and Refresh, and nothing acting on a selection the pointer is not on.
+- The media pane's picture offers the media menu; the details beside it offer the item's metadata, to edit
+  or list in full, its grade and its file, not playing or zooming.
+- A sidebar row offers what a click does and, for a folder or a drive, review its faces, show it in the file
+  browser, copy its path or show its properties; then the sidebar's own commands, Customise among them, and
+  the window's. Elsewhere on the sidebar offers just those.
 - The media view and Movie's timeline have menus of their own; every other view, Movie away from its
   timeline included, offers its status bar's commands, then Close.
-- The frame offers its own menu on the title and status bars, the splitter between Items' panes, and
-  beyond the view; the panel beside a view and the strip under it offer none beyond their controls' own.
+- The frame offers its own menu on the title and status bars, the splitter between Items' panes, and beyond
+  the view; the panel beside a view and the strip under it offer none beyond their controls' own.
 
-The Items and media menus open with a row of named icon buttons for the commonest commands on their
-target - Cut, Copy, Rename and Delete, and Paste in Items; Paste and New folder on the listing's menu -
-which are not listed again below.
+The Items and media menus open with a row of named icon buttons for the commonest commands on their target
+- Cut, Copy, Rename and Delete, and Paste in Items; Paste and New folder on the listing's menu - which are
+not listed again below.
 
 ### Links, Buttons And Hints
 
-In a dialog or a view's panel, a link goes somewhere - a folder, a person's pictures, another settings
-page, help - and a button does something - apply tags, hide every face under a heading, delete face
-data, dismiss the dialog. Choose by effect, not importance: a secondary action is still a button, and a
-destination in running text still a link. Label each with its destination or action.
+In a dialog or a view's panel, a link goes somewhere - a folder, a person's pictures, another settings page,
+help - and a button does something - apply tags, hide every face under a heading, delete face data, dismiss
+the dialog. Choose by effect, not importance: a secondary action is still a button, and a destination in
+running text still a link. Label each with its destination or action.
 
-A hover bubble explains the control under the pointer; it is not another place to press it. It reads
-from the heading through the facts to the hint, explanations sharing a left edge, though a preview
-image may be centred and numeric columns right-aligned for comparison. The key or gesture hint comes
-last, in the theme's hint blue, without an underline; warnings and reasons a command cannot run are
-explanation, not hints. A sidebar button shows its toolbar counterpart's shortcut; a face thumbnail or
-map location that opens a narrower search does not borrow the view's shortcut. Exit shows Ctrl+F4 only
-where that key exits, in normal Items.
+A hover bubble explains the control under the pointer; it is not another place to press it. It reads from
+the heading through the facts to the hint, explanations sharing a left edge, though a preview image may be
+centred and numeric columns right-aligned. The key or gesture hint comes last, in the theme's hint blue,
+without an underline; warnings and reasons a command cannot run are explanation, not hints. A sidebar
+button shows its toolbar counterpart's shortcut; a face thumbnail or map location that opens a narrower
+search does not borrow the view's shortcut. Exit shows Ctrl+F4 only where that key exits, in normal Items.
 
-A dialog's decision goes at its foot, after the fields and any warning, not among the choices in its
-body; the same decision keeps the same order across views, and its buttons stay in reach when the body
-scrolls. A task panel identifies the target before its settings, and its status bar holds the task's
-main command. A bar short of room prefers whole controls and a More menu to clipped icons.
+A dialog's decision goes at its foot, after the fields and any warning, not among the choices in its body;
+the same decision keeps the same order across views, and its buttons stay in reach when the body scrolls. A
+task panel identifies the target before its settings, and its status bar holds the task's main command. A
+bar short of room prefers whole controls and a More menu to clipped icons.
 
 ### Keyboard
 
 F4 opens Explore and Shift+F4 shows or hides the sidebar; F6 opens Options; F8 opens Faces and Ctrl+F8
-Convert or Resize; Ctrl+F2 names the one face of the picture or video shown or selected
+Convert or Resize; F11 is Fullscreen, and Shift+F11 [Show on another screen](#another-screen) where there is
+another monitor; Ctrl+F2 names the one face of the picture or video shown or selected
 ([faces](faces.md#93-faces-on-a-picture)). A shortcut is available exactly when its command is. Ctrl+F4
 closes the current view, respecting its unsaved changes, or leaves Fullscreen; in windowed Items it first
 leaves a slideshow or zoom, and in normal Items it closes the application. F1 is About Diffractor, and
 Ctrl+F1 the keyboard reference.
+
+Space plays or pauses the video or sound shown, and , and . - the keys under < and > - jump back and on
+through it by Playback's step, five seconds unless Options sets another, leaving it playing or paused as it
+was. Where it cannot seek they do nothing, and text being typed and a running Commodore 64 keep them.
 
 Tab moves the keyboard round the window, and Shift+Tab back, in reading order: the title bar's controls;
 Items' sidebar; the view's own content; the links of Items' listing - headers, group titles and footer;
@@ -122,7 +127,7 @@ along a toolbar, slider or radio group. Enter elsewhere in a task view runs the 
 keyboard back to the view from a bar, a group of parts or the strip, and in a task's panel closes the
 task. Apps and Shift+F10 open, beside what has the keyboard, the menu a right-click there opens.
 
-Tab passes over what is only pointed into - a picture, a seek bar, the sidebar's type pie and globe,
+Tab passes over what is only pointed into - a picture, a seek bar, the sidebar's type pie and map,
 Explore's globe; pictures zoom and media plays by keys of their own. A zoomed or compared picture has the
 keyboard alone, and a running Commodore 64 keeps every key, Tab included, until Escape stops it. A pointer
 press takes the keyboard off a drawn part, but a press on the strip or a toolbar leaves it where it was. A
@@ -162,7 +167,8 @@ zoom mode hide both. In Items the title bar is the navigation bar, the address b
 and folder buttons; a task view's names the task and offers Close beside the window buttons. The status
 bar states the view's status and ends, right-aligned, with the view's own commands: the item list's
 controls in Items, a task's Analyze, Run and the like. In Items it starts under the sidebar with one
-toolbar: the Options cog, beside the collection overview Options opens on; Tools, Playback options and
+toolbar: where the computer has more than one monitor, [Show on another screen](#another-screen); the
+Options cog, beside the collection overview Options opens on; Tools, Playback options and
 [Recent changes](#recent-changes) as icons; then Open, followed by the selection's count and size, which
 its bubble breaks down by type. Open, Tools and Playback drop down their usual menus. A short bar gives
 up its leading entries first; then the view's commands give way from their leading end into a More
@@ -176,26 +182,53 @@ unavailable from them, since it would hide the task's target and controls. Edit,
 Metadata can show a selector strip of only the items the task can act on. Edit's Save and open next and
 Locate's Add location and open next step through the strip's items, never to one it leaves out, and the
 strip scrolls to show where they land; when its set shrinks - Locate, showing only items with no
-location, hides each one it places - the current item keeps its place on screen.
+location, hides each one it places - the current item keeps its place on screen. Locate's Places from
+nearby photos takes the selection as it opens and reviews it in groups
+([locations](locations.md#places-from-nearby-photos)), so the strip goes while the review shows.
 
 A blue line on a scroll bar marks each selected item - on the strip's, Items' and Movie's timeline's -
 where the thumb's centre is while that item is mid-view, so a mark is under the thumb just while its
 item shows; pressing the strip's bar at a mark brings its item into the strip. Items' and Faces' scroll
 bars are banded by group, each band named after its group where it is tall enough: a name wraps onto
-more lines where its band has the height, and otherwise ends in an ellipsis.
+more lines where its band has the height, and otherwise ends in an ellipsis. Items' scroll bar is a
+minimap - a guide to the list rather than a picture of it: the list drawn at one scale on a bar a
+twentieth as wide as the list, from room for a band's name to 48 points - wider only where thumbnails
+sit so many abreast that each would have fewer than two pixels - so a short list's map ends short of the
+bar's foot. Each item is a grey block where it lies, a pixel clear of the next; a line crosses where each
+group's title starts it - fainter where the group shares its band's name - each band's name is centred on
+a faint dark band across the map where it starts, and a framed window over the part of the list in sight
+replaces the thumb. Pointing at the map names the item there, and pressing scrolls there, as on any bar.
+The selector strip maps each thumbnail to one pixel on its track, nearby thumbnails sharing a pixel when
+the map cannot separate them. The window resizes from a narrow, invisible band at the edge; the scroll
+track remains grabbable inside it.
 
 Task panels open with an icon, a heading and a short explanation of what the work changes, then the
 selection or source, then the settings; Rename puts its template and collision choice before its
 examples, so a repeated task does not start with a page of help. Options heads each section the same
 way, and within a panel each group of settings - Edit's colour and trim, Movie's clip, Tags' favourite,
-common and removable tags - and each card of Options has the same section title.
+common and removable tags - and each card of Options has the same section title. Tags offers every favourite
+tag, on as many rows as they take, its panel scrolling to reach them.
 
 The item list owns its filters, recursion, grouping, sorting, density and size controls. The filter box,
 thumbnail size, media type filters, recursion, totals and grouping sit in the status bar, in reach
 however far the list scrolls; density is chosen per group, and totals and grouping are separate
 affordances. Optional query-specific rows head the results and only navigate or present: they change no
-grouping, sorting, focus or selection. A captured control keeps its value and position while its
+grouping, sorting, focus or selection. The first of them, when there is one, is the line that says how
+a search was answered or that the collection is being read for the first time
+([navigation and search](#navigation-and-search)). A captured control keeps its value and position while its
 result refresh is in flight.
+
+Name sorts from A to Z and size largest first unless Show names from Z to A or Show smallest items first
+is ticked, in the grouping menu or Options: each sort keeps its own direction, as dates keep theirs in
+Show newest items first. A direction orders the items within each group, the groups keeping their order,
+and a related search and a shuffle keep their own. The end of the listing offers the other direction of
+the sort chosen, and the date direction where the groups are dates or years. Grouping by Year, Artist or
+Genre, beside Album/Show, reads what each file states - its Year, its artist or else its album's artist,
+its genre - and items stating none fall under Unspecified; within a group an album plays through in disc
+and track order. A title naming several artists or genres links to each, and Year's groups follow the
+date direction. A collection folder some of whose items have copies in other folders ends its listing
+saying how many, with Show all and the number it lists, which opens those copy sets whole; the line
+waits until the collection has been read.
 
 Thumbnail rows share a height and preserve each image's aspect; a short trailing row stays short rather
 than cropping images to fill the width. Relayout preserves the focused visible item, or the content
@@ -210,9 +243,11 @@ Wheel and pinch routing are owned by [zoom.md](zoom.md#input).
 Options is one page holding every setting the user can change, in sections each under a shaded header
 naming it and saying what it covers:
 
-1. **Your collection**: the folders it holds, what each holds, and index maintenance - first, as the
-   first thing to set up.
-2. **Viewing and playback**: how photos, videos and music show and play, and subtitles.
+1. **Your collection**: the folders it holds, whether each takes its subfolders, what each holds, and index
+   maintenance - first, as the first thing to set up.
+2. **Viewing and playback**: how photos, videos and music show and play, subtitles, whether stepping stops at the
+   first and last item, what On this day leaves out, how far , and . jump, and the screen Show on another
+   screen uses and whether a line there names the picture.
 3. **Sidebar**: what it shows, and the favorite searches and tags it lists.
 4. **Editing and saving**: the confirmations before a change, backup copies, and the quality files are
    saved at.
@@ -224,12 +259,19 @@ opens it at the top from the Options menu, the sidebar's context menu, the cog s
 bar and the sidebar's collection overview; only the sidebar's Customise sidebar link opens it at its
 Sidebar section.
 
+The Sidebar section writes the favorite searches a line each: the title in square brackets, then the search
+or folder in round ones, as `[Christmas](original:dec-25)`. A line of `#` and a space, with words after it or
+none, is a heading; a search or folder written alone is a favorite named after itself.
+
 The page edits a copy. Save options and close commits only what the page edits and returns to Items;
 Cancel discards the copy. Close, Escape, closing Diffractor and opening another folder or search discard
 it too when it holds no change - a change put back is none - and otherwise ask: save the changes, close
 without them, or stay. Media playing when the page opened pauses while it shows and resumes after.
-Saving reads the collection again only when its folders or what they hold changed. Index maintenance
-acts at once, behind its own confirmation, since it acts on the index rather than on a setting.
+Its other collection folders are typed one per line in a box as tall as the lines it holds, so dozens are
+read without scrolling inside it, and every folder the collection names is listed beneath, each with whether it
+takes its subfolders and what it holds, as soon as it is ticked or typed: a folder is set before it is first read.
+Saving reads the collection again only when its folders, or what is set for any of them, changed. Index
+maintenance acts at once, behind its own confirmation, since it acts on the index rather than on a setting.
 
 On Windows, **Reuse existing window when opening files**, on by default and applied when saved, sends a
 file opened from Explorer or the command line to the first eligible window of its profile, which opens
@@ -256,7 +298,17 @@ written back to text quotes literal operands the tokenizer would otherwise read 
 numeric operand's predicate value rather than a rounded display label unless the property is bucketed.
 An unavailable absolute path stays a folder scope and reaches the unavailable-location recovery dialog
 rather than becoming a collection-wide text search. A server named alone, such as `\\server`, is a folder
-scope too, opening on the shares it offers.
+scope too, opening on the shares it offers. One letter before a colon is a drive's, never a property's:
+`c:\photos` is a folder, and `y:2020` is looked for as text.
+
+A minus before a folder's path leaves that folder out instead of searching it, quoted or not and whether
+or not the folder is there: `#beach -C:\photos\2020` lists what `#beach` lists but for the items directly
+in 2020, and `-C:\photos\2020\**` leaves out everything under it too, which a search walking folders then
+never reads; a file pattern, `-C:\photos\*.tmp`, leaves out the files it names. A wildcard is found wherever
+its word is: `*` stands for any run of characters, and the rest is found inside a name, a text field or the
+name of the place an item was taken as a plain word is, so `bea*` finds everything `beach` finds; a tag,
+an artist or a number is matched whole and a person's name from the start of one of its words, as the word
+matches them, while `person:Jane*` is matched against the whole name.
 
 Address editing keeps a committed value, a typed draft, and an optional completion preview. Up/Down
 preview completions without replacing the draft. Tab accepts a previewed completion into the draft, and
@@ -279,10 +331,50 @@ combination without opening it, so another term can follow.
 `@transparent`, `@portrait`, `@landscape`, `@square`, `@wide` (shown at least twice as wide as tall,
 declared a panorama or not) and `@slowmo` (100 frames a second or more) ask how a picture or video was
 made, a shape being the picture as shown, turned by its orientation; `@panorama` asks for the panoramas
-files declare, and `@duplicates` for items the collection holds more than once. An `@` word naming none
-of these is searched for as typed, so a mistyped one never widens the search to everything, and a word
-typed alone is also offered as the `@` words it begins that find something. A Commodore disk or tape is
-found by the name it gives itself and by the names of the files it lists.
+files declare, and `@duplicates` for items the collection holds more than once. `duplicates:` and a
+folder's path lists the copy sets with an item in that folder and one in another folder, whole. An `@`
+word naming none of these is searched for as typed, so a mistyped one never widens the search to
+everything, and a word typed alone is also offered as the `@` words it begins that find something. A
+Commodore disk or tape is found by the name it gives itself and by the names of the files it lists.
+
+A year and a month find that month, the month named or, after a dash, numbered: `2022-may`, `2022-05` and
+`2022-5` list the same items, while `2022-05-01` is a day and `2022-13`, which numbers no month, is looked for
+as text.
+
+A date scope - `original:`, `taken:`, `created:` or `modified:` - also takes an occasion, found on its days in
+every year by the date the scope names: `original:christmas` finds the items taken 24 to 26 December,
+`original:"christmas eve"` on 24 December, `original:"new year"` on 31 December and 1 January, and
+`original:easter` from Good Friday to Easter Monday, worked out for each year - by the Orthodox date for
+`original:"orthodox easter"` and for the Russian and Ukrainian names. Each occasion has its name in every
+language Diffractor is shown in - `original:vánoce`, `original:"štědrý den"` - read whichever language it is
+shown in now, and written back in the words typed. An occasion is left out and combined as any date term is -
+`-original:christmas`, `original:christmas original:2019` - and has no order, so `<` or `>` before one finds
+none of its days. A plain word is no occasion: `christmas` finds what it always found. Typing the start of an
+occasion's name in English or the language Diffractor is shown in, or after a date scope, offers the occasion
+unless it would find nothing, saying what it covers and how many years and items it finds: "Christmas · taken
+24-26 December · 23 years".
+
+When a search answers a different question from the one asked, one line says so - above Items' results,
+or in the empty listing when there are none - with the way out as a button, and nothing changes until the
+button is pressed. Each count in it is what pressing lists, counted in the background, dropped when the
+search changes, and left out where only walking folders could give it, as for a folder outside the
+collection. In a search of the collection, two words that must both match, and that no item has both of,
+say so with what each lists alone and offer either: "No item has both #ski (38) and #beach (89)", Show
+either (127). A folder is read when a search names it, in the collection or not, but only its own items,
+so one searched without its subfolders that lists nothing says it holds only folders, or that its
+subfolders were not searched, and offers to include them. A word typed before a colon that names nothing
+to search by is said not to be one, with the word searched for in its place, even when there are
+results: "'abcdef:' isn't something Diffractor searches by, so it looked for 'beach'". A plain word that
+names an occasion offers its items too, where they add any: Also show items taken at Christmas (2,277)
+lists `christmas or original:christmas`.
+
+While the collection is read, a search of it that lists nothing says the collection is being read rather
+than that nothing was found. While a profile reads its collection for the first time, a line above
+Items' listing says so - "Reading your collection - 41,200 items so far. Folders open and play now;
+search, duplicates and the map fill in as it reads." - counting the items it has read, and goes once it
+has read them all; a profile that has read its collection once is not told again. Only a search of the
+collection meets the collection's edge, so only its empty listing says that search covers the
+collection's folders and offers to add more.
 
 History entries keep query and selection. Back and Forward restore them, and move only once the target
 navigation is accepted, so a refused or unavailable target leaves the history as it was; navigating
@@ -310,6 +402,17 @@ still wait 500 ms; not at all for map markers, Explore's timeline, and the sideb
 chart and face previews. Sidebar rows wait 150 ms, and the Items and Faces scroll-bar previews 50 ms, on
 entry, then follow the pointer without waiting again. Refreshing a visible bubble does not hide it.
 
+The sidebar lists the favorite searches first, as many as there are, in the order Options gives them. A
+heading starts a group under a rule: it is not a search, so it has no total, opens nothing and the keyboard
+passes over it, and one with no words is the rule alone. A favorite shows only with a title and a search.
+The star on the navigation bar adds the search in view to the end of the list, under the title its dialog
+asks for, or takes every copy of it out. Duplicates follows the favorites, ruled off from them when they
+have headings. A new profile starts with Last 7 days; Christmas, what was taken on 24, 25 or 26 December in
+any year; and the Desktop, Downloads, Pictures and Videos folders. A profile from a build that kept ten
+favorites has them read in order, the unused places left out; its Christmas favorite, while still exactly the
+search those builds gave it - files created on Christmas Day - takes today's, and one the user changed is
+left as it is.
+
 A sidebar row's total is the number of items clicking it lists, and its bubble says how many of the
 items shown it holds, when the index can say. A tag or label row that would list nothing is not shown;
 rating rows always are, being one scale. Predictions and sidebar rows have no item target: they
@@ -317,7 +420,7 @@ navigate, and their counts describe what navigating lists.
 
 The sidebar's history calendar has narrow year columns, latest on the right, and month rows from
 December at the back to January at the front, unlabelled but for five-year landmarks where the text
-fits. It is as wide as the sidebar, whose globe and pie keep one size, so a wider sidebar shows more
+fits. It is as wide as the sidebar, whose map and pie keep one size, so a wider sidebar shows more
 years, not wider ones; earlier years fill any width left - ordinary years before a start worked out
 from the collection, empty ones before a start year typed in Options. With no start year it works back
 from this year by capture date, leaving out a thin or isolated tail of dates likely to be wrong, and
@@ -331,43 +434,89 @@ the user's pan, and navigating to an offscreen month brings it into view.
 ### Explore
 
 Explore (F4), on the navigation toolbar, in the Navigate menu and behind the button in the corner of the
-sidebar's globe, which it expands, shows the whole collection at once: where it was taken on a globe to
-the left, when on a timeline to the right. Every part of either half is a search of the whole collection,
-which a click opens in Items at once, changing the query only, as the sidebar does. Explore acts on no
-selection; Close and Escape return to Items. Its globe is [locations](locations.md#explores-globe)', as is
-what makes a [trip](locations.md#trips-and-a-years-places). Explore stays as it was left while Diffractor
-runs - the globe's facing and zoom, and the day at the top of the timeline, even as the collection
-changes - so Back from what it opened, or opening it again, finds it as it was.
+sidebar's map, which it expands, shows the whole collection at once: on the left where it was taken, on a
+globe, or when, on a calendar of every year, and on the right when, on a timeline. Places and Calendar,
+at the start of the status bar under the left half, choose its lens; Explore opens on Places until
+Calendar is chosen, and then on the lens last chosen. Every part of either half is a search of the whole
+collection, which a click opens in Items at once, changing the query only, as the sidebar does. Explore
+acts on no selection; Close and Escape return to Items. Its
+globe is [locations](locations.md#explores-globe)', as is what makes a
+[trip](locations.md#trips-and-a-years-places). Explore stays as it was left while Diffractor runs - the
+globe's facing and zoom, the day at the top of the timeline and the older years unfolded or not, even as
+the collection changes - so Back from what it opened, or opening it again, finds it as it was.
 
-The timeline reads from today back, under an introduction saying a date or trip opens its items, which
-scrolls away with the dates and is omitted in a short window. Each year opens with a header that stays
-at the top while the year scrolls under it: its number, its count, and chips naming the places it was
-spent away from home. Each day is a bar growing with the items taken that day, coloured by kind as the
-sidebar's pie is; alternate weeks are shaded, each with its count beside it; each month is named beside
-its days, over the picture the sidebar calendar shows for it; and empty months, and empty years, fold
-into one row saying so. A trip is a bracket beside its days, labelled with its place, dates and count.
-The scroll bar is a rail naming the years.
+The timeline reads from today back to the oldest dated item, under an introduction saying a date or trip
+opens its items, which scrolls away with the dates and is omitted in a short window. Each year opens with
+a header that stays at the top while the year scrolls under it: its number, its count, and chips naming
+the places it was spent away from home. Each day is a bar growing with the items taken that day,
+coloured by kind as the sidebar's pie is; alternate weeks are shaded, each with its count beside it;
+each month is named beside its days, over the picture the sidebar calendar shows for it; and empty
+months, and empty years, fold into one row saying so. The older years, before those the collection lives
+in - the years the sidebar calendar offers, from the start year typed in Options or one worked out from
+the collection - fold into one row at the foot naming them and how many items they hold. A chevron at
+its start unfolds them into years like any other, on the timeline and the calendar alike, and folds them
+again. A trip is a bracket beside its days, labelled with its place, dates and count, a label too long
+for its room ending in an ellipsis. The scroll bar is a minimap of the timeline, as Items' is of its
+list: the timeline drawn small at one scale - each month's picture a block, each day's bar as long as the
+timeline draws it, each trip's pill beside them - with each year named where it starts, the names
+standing still as the timeline scrolls, and a framed window over what the timeline shows.
+
+The calendar has a row for each year the timeline shows, newest at the top, under the months' names, and
+a column for each day of the year, 29 February among them. A day with items is shaded by how many, an
+empty day plainly empty, and 29 February in a common year and days still to come are left as the ground.
+A tick under the columns marks each date that comes back - in at least three quarters of the years shown
+that could hold it, and in at least three - named where there is room with how often:
+`26 Aug · 19 of 23 years`, a public occasion that keeps its date - Christmas Eve, Christmas, New Year - by
+its name. While the older years are folded they are folded under the calendar too.
 
 Clicking a week's days lists the week; dragging down the bars takes in a run of weeks, scrolling near
 either end, and lists them on release, and Escape abandons the drag. A month's name or picture lists the
-month, a year's header the year, a chip that place in that year, and a trip its place in its days.
-Counts are by capture date as the capture-date search reads it, so each is what clicking lists. Bubbles
-give a time's dates, its photos, videos and other items, its trips and its picture, and a place's name,
-dates and count.
+month, a year's header the year, a chip that place in that year, a trip its place in its days, and the
+older years' row every item taken in them. On the calendar a day lists that day, and a date's column,
+pointed at over or under the days, lists that date in every year. Counts are by capture date as the
+capture-date search reads it, so each is what clicking lists; a date's years are counted of those shown
+that could hold it, and its preview's item count is what clicking it lists. Bubbles give a time's dates,
+its photos, videos and other items, its trips and its picture - a day of the calendar's among them - a
+place's name, dates and count, and a date's years and a picture taken on it.
 
 Pointing at one half marks the other. A time lights the globe's clusters holding its items - only its
-place's, for a trip or a chip - and a globe showing none of them turns to them once the pointer has
-rested on the time for 500 ms, unless zoomed in close. A cluster lights the days of its items and marks
-the scroll bar where they lie, however far off. The keyboard walks the weeks from the first in sight - Up
-and Down a week, Page Up and Page Down a page, Home and End to either end, Enter or Space to list the
-week - and plus and minus zoom the globe.
+place's, for a trip or a chip - or its days on the calendar, and a globe showing none of them turns to
+them once the pointer has rested on the time for 500 ms, unless zoomed in close. A cluster, a day or a
+date lights the days of its items on the timeline and marks the scroll bar where they lie, however far
+off. The keyboard walks the weeks from the first in sight - Up and Down a week, Page Up and Page Down a
+page, Home and End to either end, Enter or Space to list the week - and plus and minus zoom the globe.
+While the calendar shows, Left takes the keyboard to it at the day the timeline stands at, as does Right
+before the keyboard is on a week: there Left and Right step through a year's days, Up and Down go to the
+same date in the next year shown that has it, Home and End to the year's ends, Enter or Space lists the
+day, and Right past the year's last day takes the keyboard back to the timeline. The trips, the older
+years' row and its chevron, and the calendar's dates that come back are a stop of their own after the
+view, each named, the arrows moving among them and Enter or Space pressing one.
+
+A person's years are Explore scoped to someone named in Faces, opened by **Their years** at the end of
+their page's header there or on their row's menu ([faces](faces.md#92-faces)); Back returns to Faces, and
+Back and Forward come to Explore scoped as its entry in the history was. The left half then shows their
+name, how many items are theirs, the years they span and the trips they were on; one face for each year
+with their items, newest first - one face search found or a file's region places, or where there is none
+the picture of the year - with the year under it; and the people most often with them, with how many
+items they share. The timeline counts their items: those they are confirmed in, or that a file names them
+in, solid, each once however many of its faces are theirs, and beyond them, faint, the items face search
+only suggests them in, which bubbles count apart; a year or month only suggested is shown rather than
+folded. Its trips are the collection's own that they were on, each counting their items. Every part
+opens Items with its search narrowed to them: a year's face or header as `person:"Anna"! original:2019`,
+someone most often with them as `person:"Anna"! person:"Jan"!`, and every other part as the whole
+collection's search with their term first, so each count is still what clicking lists; **Review 2,279
+suggested faces** opens their page in Faces, where the faces suggested as them are confirmed or ruled out.
+Counts, companions and trips are of the items they are confirmed or named in alone. Where nothing names
+them, Explore says that names come from the files or from face search, which stays off until it is
+turned on - not while the collection is still being read, or face search is still finding faces. The
+lenses and the globe's zoom are not offered; the review link, the faces and the people most often with
+them lead the stop the timeline's links make, each named; and Explore opened any other way shows the whole
+collection, where it was left.
 
 ### Faces
 
-Faces (F8), on the navigation toolbar, in the Navigate menu and in the sidebar, shows the collection's
-people in three panes: People (including Unknown and Hidden), faces, and the controls for face search
-and the face data. Naming a face is evidence for suggestions; rejecting a person and hiding a face are
-separate decisions. [Faces](faces.md#9-the-faces-view) owns the view.
+Faces (F8), on the navigation toolbar, in the Navigate menu and in the sidebar, shows the collection's people;
+[Faces](faces.md#9-the-faces-view) owns the view.
 
 ## Selection And Viewing
 
@@ -391,6 +540,21 @@ keyboard is in another pane, window or bar so it never reads as a hover; the ite
 lighter, marked at once rather than faded in; the keyboard's place in a ring; a rubber band in one
 translucent blue.
 
+The arrows, the wheel and the media keys step through the items, and Page Up and Page Down through Items'
+groups; a step on from the last item starts again at the first, and back from the first at the last. With
+Stop at the first and last item, in Options, a step from either end stays where it is, Page Up and Page Down
+stop at the first and last item, and Select previous item and Select next item are unavailable at the end
+they cannot pass.
+
+Beside a photo's or video's date, its panel - in Items and in Fullscreen - links On this day with the
+number of years, this one among them, that have items taken on its day and month, by the date an
+`original:` search reads: when taken, else when the file was created. It opens Items on that day in every
+year, `original:dec-24`, which grouped by date falls into years; 29 February finds only 29 February. It is
+there only once the years are counted and another year has items. Related's On this day group is a sample
+of the same search. Options' Leave out of On this day names folders, each with the folders in it, and
+people: the link's count, its search - as `-c:\folder\**` and `-person: "Name"` - and the Related group
+leave them out, and a search typed never does.
+
 Ctrl and drag draws a region on a picture, in Items or Fullscreen and at any zoom, though not over a
 projected panorama. The region belongs to that picture, held in its own pixels, so a resize, a zoom or
 an index update leaves it over the same part of the picture. Dragging inside it moves it, a new Ctrl and
@@ -405,6 +569,14 @@ for the configured delay and playing timed media to completion, and stops where 
 follows; continuing to the next item and Slideshow are separate choices, and Repeat decides what
 happens at a sequence's end. Resume keeps the playback position in the rebuildable index, never in the
 media. Seeking while paused updates the frame, progress bar and elapsed time without resuming playback.
+The wheel turned over the scrubber jumps through what plays as , and . do - away from the user on, towards
+back - in Items and over Fullscreen's panel while it shows; over a scrubber that cannot seek it does
+nothing else. Resting on the scrubber shows the time under the pointer, over the frame there in a video,
+and ends by naming the keys while they work.
+
+Only Items and Fullscreen show what plays, so opening any other view - Explore, which Back can return
+to, Faces, Options or a task - stops a Slideshow and pauses a video or a sound, rather than leaving them
+going on behind it; Autoplay stays as it was. Options plays on again as it closes.
 
 Playback and a Slideshow go on while a menu is open or a command runs, but the sequence waits - an item
 ending meanwhile holds at its end until the menu or command has gone - since both act on the selection.
@@ -417,7 +589,10 @@ silent ends as its last note dies away, and one that starts again from where it 
 through once and fades out over three seconds as it starts again; a pause, or a phrase played over and
 over before the tune moves on, is not its end. Until that run has answered, and for a tune it cannot
 place within thirty minutes of play, a tune plays for three minutes, fading out over the last three
-seconds. In place of the visualizer, the media view and the selection panel show the SID monitor - each
+seconds. A file's duration is that of the tune it starts on: three minutes until that tune is displayed and
+the run has found its length, which the index then keeps in its place - for the details list, a sort by
+duration and `duration:` - until the file's bytes change.
+In place of the visualizer, the media view and the selection panel show the SID monitor - each
 voice's waveform, note, envelope and ADSR, the chip's output, filter and volume, and the registers the
 tune writes - as panels of the media stack (tunes, voices, output, filter, register grid), with the
 selection panel under them naming the tune. Its controls start another of the file's tunes and mute or
@@ -448,7 +623,8 @@ store's drawing of its waveform ([metadata](metadata.md#audio-and-video-metadata
 alone, and a cover still on its way leaves its place empty rather than grey.
 
 A Commodore 64 disk (D64, D71, D81), tape (T64) or program file (PRG, P00) shows its listing in the
-C64's blue where media shows, above the item's panel. Clicking a program's row - any row of a tape -
+C64's blue and its own characters, a directory's graphics among them, where media shows, above the item's
+panel. Clicking a program's row - any row of a tape -
 runs it on an emulated Commodore 64, and a program file also has Start under its listing. A cartridge
 (CRT) is drawn as Commodore's own: a black shell in the original's proportions, standing as it goes in,
 with its grip ridges, its title on a silver label and the board's gold contacts, and Start under it. The
@@ -467,6 +643,36 @@ Video thumbnail preview follows the pointer: a hover waiting behind another is r
 already decoding stops at the frame it has reached once another waits, and every frame decoded is shown,
 so a moving pointer shows key frames and a resting one the frame near its position. The frame the
 pointer rests on is saved as the versioned SQLite thumbnail. Preview does not hydrate offline files.
+
+### Another screen
+
+Where the computer has more than one monitor, Show on another screen - at the start of Items' status bar, its
+arrow pointing to the side that screen is on, after Fullscreen in the main menu and a picture's menu, in the
+Playback menu, and Shift+F11 - shows the selection full screen on a monitor the
+window is not on, while the window goes on showing the list and the selection panel beside it, so the
+details can be read while the picture is seen at its full size. Options names that monitor: Automatic, the
+default, is the first one the window is not on; a monitor chosen there - listed by the name it gives itself,
+numbered from the left where two share one, or by its size where it gives none - is used wherever it is not
+the window's own, and Automatic stands in while it is unplugged or holds the window, the arrow pointing
+whichever way the screen used is. It shows what Fullscreen shows without the panel: a photo, a video, a
+running Commodore 64 or a comparison filling the screen on black, and anything else as Fullscreen's stack of
+panels. It shows the same display - its
+playback and subtitles are the window's - laid out at the screen's own size with the picture decoded for
+the larger of the two, and follows the selection as it changes. A photo zooms there apart from the
+window ([zoom](zoom.md#another-screen)), each framing on its picture what the other shows of it, and a
+pair compared shows fitted. It takes no keyboard. Close fades in at its top right while the pointer moves
+over it, and turns it off. The choice is remembered; the screen goes while the window is full screen or
+minimized, or when there is no other monitor, and comes back when the window is neither and there is
+one. It moves when the window moves onto the screen it was on.
+
+Captions on the other screen, off until chosen in Options or the Playback menu - which offers it where there
+is another monitor - adds one quiet line across the foot of the screen under a photo or a video shown
+alone: when it was taken, where and who is in it, as `24 December 2019 · Prague · Anna, Jan`. The date is
+the Original date; the place the most particular one the file names, else the one its location is known
+by; the people those the file names that the face book does not say are someone else, then those
+confirmed, six at most and a count of the rest. A field that is not known is left out. The line shows as
+Fullscreen's panel does - while what plays is paused, and while someone is at the window - and fades with
+it; subtitles rise clear of it. Anything else shown there has none.
 
 ## Films, Series, And Music
 
@@ -509,15 +715,16 @@ adds a candidate to the command target. [Collections](collections.md) owns dupli
 
 Related items searches the indexed collection from one focused anchor and changes no files. Each
 result appears under its strongest relation only, in this order: possible copy, same film, same album,
-same series, nearby capture time, nearby capture place. Each group is bounded and ordered by closeness.
+same series, nearby capture time, the same capture day and month in another year - On this day, less what
+Options leaves out of it - and nearby capture place. Each group is bounded and ordered by closeness: On
+this day's by the years between, then the time of day.
 
 Same film gathers other files of the anchor's title and year: another release, or one file kept in two
 folders. It is evidence to compare by size and resolution beside the anchor, not a copy claim, and like
 every relation it never chooses which file to keep.
 
-Copy identity is shared with duplicate search and Presence. Re-encoded, resized, or rotated images
-may match through perceptual evidence; crops, bursts sharing only a timestamp, and low-information
-images are not asserted as copies. Related results never become targets automatically.
+Copy identity is [collections](collections.md#7-redundancy-one-relation-three-questions)' relation, shared with
+duplicate search and Presence. Related results never become targets automatically.
 
 ## Metadata, Editing, And Files
 
@@ -541,15 +748,17 @@ rather than editing a placeholder.
 Adjustment rows put their labels above their controls when a narrow pane would otherwise leave no usable
 slider and numeric field; resizing never changes a value. Above the colour sliders a histogram shows the
 photo's red, green and blue as the edit leaves them, counted from a sample of the preview as it is
-graded. Under it a handle each for the darks, midtones and lights stands where its slider has moved that
-point of the tone curve - a fifth, a half and four fifths along, a tenth either way at most; dragging
-one, or the histogram above it, moves the slider, Escape takes a drag back, and a double click returns
-the handle to 0. A round handle beside the photo's left edge, clear of the photo where there is room,
-compares the edit with the original: held, its line follows the pointer, with the original left of it as
-the file shows it - whole, upright and in its own colour - and the photo right of it as the edit will
-save it - cropped, turned, straightened and coloured - each fitted to the view, so the two sides are a
-true before and after. The crop's frame and handles wait meanwhile; let go, the handle slides back and
-they return. Preview shows the two side by side instead.
+graded, each byte read as somewhere within its step so tones an edit stretches count as smoothly as they
+shade; each level stands by the square root of its share of the fullest, so a spike of shadow or white
+leaves the rest of the tones plain to see. Under it a handle each for the darks, midtones and lights
+stands where its slider has moved that point of the tone curve - a fifth, a half and four fifths along,
+a tenth either way at most; dragging one, or the histogram above it, moves the slider, Escape takes a
+drag back, and a double click returns the handle to 0. A round handle beside the photo's left edge,
+clear of the photo where there is room, compares the edit with the original: held, its line follows the
+pointer, with the original left of it as the file shows it - whole, upright and in its own colour - and
+the photo right of it as the edit will save it - cropped, turned, straightened and coloured - each fitted
+to the view, so the two sides are a true before and after. The crop's frame and handles wait meanwhile;
+let go, the handle slides back and they return. Preview shows the two side by side instead.
 
 Edit also opens a video or a sound file and edits it losslessly: a save re-muxes the file, copying its
 packets into a new one with nothing re-encoded, as re-encoding is the [Movie mixer](movie.md)'s work.
@@ -594,12 +803,20 @@ leave unchanged go as themselves; converted, resized or zipped copies are staged
 and kept until the next share, since the receiving app may read them later, and a photo resized in a
 format Diffractor does not write goes as a JPEG. Sources are never changed.
 
+Tags completes the tag being typed at the end of its field - one being taken off, after its `-`, too -
+from the collection's tags with a word starting with what is typed, the most used first, then the
+favourite and recent ones, quoting a tag that holds a space as the field needs.
+
 Collisions use Replace, Skip, Auto-rename, or Block Run; two plan rows claiming one destination are a
-collision. Delete distinguishes recoverable Recycle from confirmed permanent delete, and asks first only
-when its confirmation option is on - except on a network share, or a drive mapped to one, which has no
-Recycle Bin: there Delete always asks, once, saying the items will be permanently deleted, and Windows,
-recycling what it can, does not ask again. When a requested Recycle would destroy an item, Windows asks
-before removing it, and Windows' own Recycle Bin confirmation, if on, may confirm ordinary recycles too.
+collision, and a file Import leaves as previously imported is none, whatever its destination holds.
+Delete distinguishes recoverable Recycle - to the Recycle Bin on Windows, the desktop's Trash on
+Linux - from confirmed permanent delete, and asks first only when its confirmation option is on - except where
+an item cannot be recycled: a network share, or a drive mapped to one, has no Recycle Bin, and on Linux a
+network mount, a Windows drive under WSL or a memory file system has no Trash. There Delete always asks, once,
+saying the items will be permanently deleted, and the system, recycling what it can, does not ask again. When
+a requested Recycle would destroy an item, Windows asks before removing it, and Windows' own Recycle Bin
+confirmation, if on, may confirm ordinary recycles too; Linux has no one to ask, so an item the Trash cannot
+take stays where it is and its delete fails, as an error says.
 
 What Delete or Move takes away leaves the listing at once, the rest keeping its place; when the
 selection went, the cursor lands on the item that followed it, or the one before at the listing's end.
@@ -620,6 +837,35 @@ Recent changes, in Items' status bar and the Navigate menu, lists them with how 
 a sidecar counted with its item; picking one opens their folders as one search with those items
 selected, wherever they now are, since a renamed or moved item - or folder - takes its changes and marks
 along. The list lasts the session, as zoom and scroll do; the files hold what was done.
+
+### A tag everywhere
+
+A tag's row in the sidebar offers **Rename...** and **Remove from N items...**, N being the row's own
+count. Either opens Tags on the items in the collection holding that tag, whatever case or Unicode form
+they spell it in, fixed as it opens - not on the selection, so the selector strip goes - and lists each
+with its tags after the change before anything is written. An item Diffractor cannot write - read-only,
+or in a format it keeps no tags in - is listed saying so, and left out. Remove takes the tag off; Rename
+puts the name typed in its place, offering the collection's tags with a word starting with what is typed,
+the most used first. A name another tag already has joins the two: an item holding both keeps the one it
+had, spelled as it was, once. Other tags stay, and saved searches and favourites are not rewritten. Each
+item is read again just before it is written, and one changed since the review is skipped and listed.
+The result offers Undo.
+
+### Undoing a bulk change
+
+A bulk change - a tag renamed or removed everywhere - keeps exactly the items it wrote and, for each, the
+edit that puts it back: a removed tag returns as the item spelled it, and a rename is reversed without
+touching tags added since. Undo is offered in its result, in the status bar, until a later bulk change
+that writes something replaces it or Diffractor closes; meanwhile Recent changes ends with **Undo:** and
+what the change did, which opens Tags on what Undo would put back on each item, with Undo to press. Undo
+reads each item again first: one that no longer holds what the change wrote - the new name taken off,
+the old tag back - has been changed since, and is skipped and listed rather than written over. What a
+failure or a cancel kept Undo from reaching stays to be undone; what it put back or skipped does not. The
+undo is itself a change Recent changes lists.
+
+Places written by Locate's [Places from nearby photos](locations.md#places-from-nearby-photos) are a bulk
+change too: Undo takes out each coordinate the change wrote, skipping an item whose place has changed
+since, and the **Undo:** entry opens that review in Locate rather than Tags.
 
 ## Guided Operations
 
@@ -689,7 +935,17 @@ cancelled Analyze stages nothing. Import copies from a device whatever Move says
 copies once a run, leaving Import or choosing another source is done with them. Each running Diffractor
 stages in a folder of its own, and opening Import clears what instances since ended left there. A device
 offering nothing - locked, or asking whether to allow the computer in - is said to be so, with a request
-to unlock it. Only Windows reaches such devices.
+to unlock it. A device that will not open at all - on Linux, most often a phone the file manager has
+mounted - carries the platform's sentence for why under its check box, and Analyze shows it rather than
+finding nothing. Windows reaches such devices through Windows Portable Devices, Linux through libmtp.
+
+Import also runs without the window, as the `import_files` tool ([agents](agents.md#6-tasks)) a schedule
+can run: it reads a folder, and plans and copies it as Analyze and Run would, with Import's settings
+where the call gives none. It takes only what no import has taken before, by the history it keeps with
+the window's Import, whatever Ignore previously imported items says, and where the window would ask - a
+file Replace would write over, or a name Block run finds taken - it copies nothing and says why. A
+folder whose files cannot be listed - a card that stopped reading, access refused - fails the import
+rather than passing for empty, and when that is the folder it was given, it copies nothing.
 
 ### Name templates
 
@@ -739,21 +995,51 @@ disable control. Aggregate feature-use diagnostics contain no stable user ID or 
 ## Where this lives
 
 - [model.cpp](../src/model.cpp), [model.h](../src/model.h), and [model_display.h](../src/model_display.h):
-  scope, navigation, selection, display, and view transitions.
+  scope, navigation, selection, display, and view transitions; stepping through the items and groups, and
+  stopping at the ends, is `view_state::next_item` and `view_state::next_group_item`.
+- On this day: the panel's link is `make_on_this_day_link` and its count `view_state::on_this_day_years` in
+  [model.cpp](../src/model.cpp), counted by `index_state::years_of_matches` in
+  [model_index.cpp](../src/model_index.cpp); its search is `on_this_day_search`, and Related's group
+  `search_matcher::on_this_day_match`, in [model_search.cpp](../src/model_search.cpp); what Options leaves out
+  of it is `on_this_day_exclusions` in [model_related.h](../src/model_related.h).
 - [app_toolbar.cpp](../src/app_toolbar.cpp)'s `app_frame::update_button_state` and
   `default_keyboard_accelerators`: each command's availability, disabled reason and keys;
   [app_commands.cpp](../src/app_commands.cpp) and [app_commands.h](../src/app_commands.h): the commands,
   their targets, handlers and menus; `bubble_delay` in [ui_view.h](../src/ui_view.h): how long bubbles wait.
-- [app_search.h](../src/app_search.h), [model_search.cpp](../src/model_search.cpp), and
-  [model_tokenizer.h](../src/model_tokenizer.h): address editing, parsing, and matching.
+- [app_search.cpp](../src/app_search.cpp), with libdesktop's `ui::completion_session`,
+  [model_search.cpp](../src/model_search.cpp), and [model_tokenizer.h](../src/model_tokenizer.h): address
+  editing, parsing, and matching; the occasions' names and days are `occasion_names` and `is_occasion_day` in
+  [model_search.cpp](../src/model_search.cpp), and a folder left out is `search_term::in_folder`, which
+  [model_search_index.cpp](../src/model_search_index.cpp) answers a folder at a time.
 - [view_items.cpp](../src/view_items.cpp), [view_items.h](../src/view_items.h), and
   [view_media.h](../src/view_media.h): Items, selection presentation, and Fullscreen; the region drawn on
   a picture is `view_state::drawn_region` in [model.h](../src/model.h), drawn by `photo_control` in
   [ui_controls.h](../src/ui_controls.h) and moved by `region_controller` in
-  [ui_elements.cpp](../src/ui_elements.cpp).
+  [ui_elements.cpp](../src/ui_elements.cpp). Items' minimap is `items_view::paint_items_map`, its bands and
+  lines from `items_view::update_item_scroller_sections`; another screen is `presentation_view` in
+  [view_media.h](../src/view_media.h), shown by `app_frame::update_other_screen` in [app.cpp](../src/app.cpp)
+  on the monitor libdesktop's `platform::other_monitor` picks for `settings_t::other_screen`; Options lists
+  the monitors through `screen_choices` in [view_options.cpp](../src/view_options.cpp), and the caption is
+  `view_state::other_screen_caption` in [model.cpp](../src/model.cpp).
+- Jumping through what plays: `view_state::seek_steps` in [model.cpp](../src/model.cpp), to where
+  `display_state_t::seek_steps_target` in [model_display.h](../src/model_display.h) says, for , and .; and
+  `scrubber_element`'s wheel and bubble in [ui_controls.h](../src/ui_controls.h), whose keys
+  `make_media_transport` in [ui_music.cpp](../src/ui_music.cpp) names.
+- The line that says how a search was answered: `make_search_notice` in [view_items.cpp](../src/view_items.cpp),
+  from what `find_search_notice_facts` counts in the background, which `items_view::ask_search_notice` asks for;
+  the scopes a search did not know are `search_t::unknown_scopes`, recorded by `search_t::parse_part` in
+  [model_search.cpp](../src/model_search.cpp). The first read's line is `items_view::follow_first_read`,
+  and `collection_read` in [app_settings.h](../src/app_settings.h) keeps that a profile has read its collection.
 - [view_explore.cpp](../src/view_explore.cpp) and [view_explore.h](../src/view_explore.h): Explore's
-  globe and timeline, and the searches its parts open, which
-  [model_explore.cpp](../src/model_explore.cpp) makes from the predicates that counted them.
+  globe, calendar and timeline, its links for the keyboard, and the searches its parts open, which
+  [model_explore.cpp](../src/model_explore.cpp) makes from the predicates that counted them, with the
+  timeline's range and older years and the calendar's dates that come back. The lens last chosen is
+  `explore` in [app_settings.h](../src/app_settings.h); the rail's names are libdesktop's
+  `scroller::names_share_room`. A person's years are `explore_view::open_person`, its scope kept in the
+  history's entry by `view_state::open_in_history` in [model.cpp](../src/model.cpp); what each item is to
+  them, their companions and a face a year are gathered by `index_state::scope_explore_request` in
+  [model_index.cpp](../src/model_index.cpp) and counted by `build_explore_model`, whose searches
+  `explore_scoped_search` narrows to them.
 - [app.cpp](../src/app.cpp) and [app_toolbar.cpp](../src/app_toolbar.cpp): the title bar and status
   bar, and the commands each view declares for them in [ui_view.h](../src/ui_view.h).
 - [app.cpp](../src/app.cpp) and [ui_elements.cpp](../src/ui_elements.cpp): the order Tab visits the
@@ -762,18 +1048,22 @@ disable control. Aggregate feature-use diagnostics contain no stable user ID or 
 - [view_import.cpp](../src/view_import.cpp), [view_sync.cpp](../src/view_sync.cpp),
   [view_rename.cpp](../src/view_rename.cpp), and [view_batch.cpp](../src/view_batch.cpp): guided
   operations, and [view_list.h](../src/view_list.h) the review list they share. Name templates are
-  `prop::replace_tokens` in [model_property.cpp](../src/model_property.cpp).
+  `prop::replace_tokens` in [model_property.cpp](../src/model_property.cpp). Import without the window is
+  [app_import_batch.cpp](../src/app_import_batch.cpp).
 - [view_edit.cpp](../src/view_edit.cpp): Edit's photo draft, and a video's or a sound file's, which
   [av_format.cpp](../src/av_format.cpp)'s `av_remux` copies in the formats `av_edit_muxer` names.
 - [av_sid.cpp](../src/av_sid.cpp) and [ui_sid.cpp](../src/ui_sid.cpp), [av_tracker.cpp](../src/av_tracker.cpp)
-  and [ui_tracker.cpp](../src/ui_tracker.cpp), [av_c64.cpp](../src/av_c64.cpp) and
-  [ui_c64.cpp](../src/ui_c64.cpp): SID tunes and how long each lasts, tracker modules, and the running
-  Commodore 64, with their monitors, listing and cartridge; [av_subtitle.cpp](../src/av_subtitle.cpp):
-  which subtitles pair with a video and show.
+  and [ui_tracker.cpp](../src/ui_tracker.cpp), and [ui_c64.cpp](../src/ui_c64.cpp): SID tunes, tracker
+  modules and the running Commodore 64, with their monitors, listing and cartridge. How long a tune lasts, its
+  render and the machine itself are lib64's host library's, `lib64/host`, which ImageWalker shares; the length
+  found is kept as the item's duration by `index_state::save_sid_tune_length` in
+  [model_index.cpp](../src/model_index.cpp), which `view_state::open_av_session` in [model.cpp](../src/model.cpp)
+  hands it to; [av_subtitle.cpp](../src/av_subtitle.cpp): which subtitles pair with a video and show.
 - [view_selector.cpp](../src/view_selector.cpp): the selector strip under a task view and the marks on
   its scroll bar. What a task's strip offers is that task's own test: `can_edit_in_edit_view` and
   `can_edit_metadata_of` in [model.cpp](../src/model.cpp), and `locate_offers` in
-  [view_locate.cpp](../src/view_locate.cpp).
+  [view_locate.cpp](../src/view_locate.cpp); whether a view shows the strip at all is
+  `app_frame::selector_strip_for_view` in [app.cpp](../src/app.cpp).
 - [app_util.cpp](../src/app_util.cpp) and libdesktop's [platform.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/platform.h): file effects, collisions,
   shared copies, and the recycle and share capabilities; [app.cpp](../src/app.cpp)'s
   `app_frame::delete_items`: Delete's confirmation, and `app_frame::reuse_running_instance`: handing a
@@ -781,5 +1071,25 @@ disable control. Aggregate feature-use diagnostics contain no stable user ID or 
 - [model.cpp](../src/model.cpp)'s `view_state::record_change` and its callers: the session's recent changes,
   recorded by the batch write in [app_util.cpp](../src/app_util.cpp) and by each operation that changes files;
   the changed mark is drawn in [model_items.cpp](../src/model_items.cpp).
+- [view_tag_review.cpp](../src/view_tag_review.cpp): Tags reviewing a tag renamed or removed everywhere, which a tag
+  row's menu, `row_commands` in [app_sidebar.h](../src/app_sidebar.h), opens through `app_frame::open_tag_review`,
+  and the undo `app_frame::open_bulk_change` opens from Recent changes;
+  [model_bulk_change.cpp](../src/model_bulk_change.cpp): a bulk change, the read before each of its writes, and
+  `view_state::run_bulk_change` and `view_state::undo_bulk_change`, which write through the batch write.
+- [view_locate.cpp](../src/view_locate.cpp): Locate's Places from nearby photos, whose places
+  `app_frame::open_bulk_change` reopens for Undo too.
+- [view_tags.cpp](../src/view_tags.cpp)'s `complete_tag_at` and `tags_completing`: completing a tag typed in Tags,
+  and the new name of a tag renamed everywhere, from `collection_tag_vocabulary`; libdesktop's edit offers them
+  through `edit_styles::complete_word`.
+- [model.cpp](../src/model.cpp)'s `view_state::view_mode`: what leaving Items and Fullscreen stops - a running
+  machine, a Slideshow and what plays. [model_items.cpp](../src/model_items.cpp)'s `sort_items` holds each sort's
+  direction and its group keys the groupings; a folder's copies are `count_copies_elsewhere` there, and the search
+  that opens them `resolve_copy_groups` in [model_index.cpp](../src/model_index.cpp).
 - [app_settings.cpp](../src/app_settings.cpp): durable preferences and diagnostics settings, and
-  [view_options.cpp](../src/view_options.cpp) the Options view that edits them.
+  [view_options.cpp](../src/view_options.cpp) the Options view that edits them. The favorites as stored are
+  `settings_t::favorite_searches`, read from a profile's ten places by `favorites_from_slots`, and as Options
+  writes them `format_favorite_searches` and `parse_favorite_searches`.
+- [app_sidebar.h](../src/app_sidebar.h): the sidebar - its favorites and their headings
+  (`search_item_factory::create_search_items`, `sidebar_heading_element`), the history calendar
+  (`sidebar_history_element`, drawn by [render_charts.cpp](../src/render_charts.cpp)), and its globe, which
+  [locations](locations.md#map-and-globe) describes.

@@ -6,20 +6,23 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: Main thumbnail grid and list view. Displays file collections
-// with thumbnail rendering, selection, and navigation. Layout calculates one set of
+// with thumbnail rendering, selection, and navigation, its scroll bar a minimap of the list. Layout calculates one set of
 // disjoint regions (sidebar, chrome, splitters, scroll bars, media, items) that render,
 // hit testing and wheel routing all share. The media column's arrangement is a free function so
 // its stability contract can be tested without a window, as is the stack of panels a selection is
-// presented as, which fullscreen shares. The commands that decide what the list
-// contains - the filter box, thumbnail size, type filters, totals and grouping - are declared for the
+// presented as, which fullscreen shares, and the line that says how a search was answered. The commands that decide
+// what the list contains - the filter box, thumbnail size, type filters, totals and grouping - are declared for the
 // frame's status bar, which keeps them on screen however far the list scrolls.
 
 #pragma once
+
+#include "libdesktop/ui/scroll_map.h"
 
 #include "ui_view.h"
 #include "ui_controls.h"
 
 class display_state_t;
+class index_state;
 class sidebar_host;
 class items_view;
 struct metadata_block;
@@ -78,8 +81,48 @@ struct media_presentation
 	bool scrolls = false;
 };
 
+// other_screen builds what the window shows on another screen: its pictures laid out at that screen's size, leaving the
+// window's layout of them as it is.
 media_presentation make_media_presentation(view_state& state, const display_state_ptr& display,
-                                           const view_host_ptr& host, bool fullscreen);
+                                           const view_host_ptr& host, bool fullscreen, bool other_screen = false);
+
+// docs/design.md#navigation-and-search: what a background pass finds out for the line that says how a search was
+// answered. Each count is left out where only walking folders could give it, or while the collection is read.
+struct search_notice_facts
+{
+	// Each of the two words that must both match, alone, and the two joined by or.
+	std::array<std::optional<uint64_t>, 2> term_counts;
+	std::optional<uint64_t> either_count;
+	// The folder the search named, as the index holds it: its own files, its subfolders, and what including them
+	// would list.
+	bool folder_known = false;
+	bool folder_has_files = false;
+	bool folder_has_subfolders = false;
+	std::optional<uint64_t> subfolders_count;
+	// What the search lists now, and with the occasion a word in it names.
+	std::optional<uint64_t> listed_count;
+	std::optional<uint64_t> occasion_count;
+};
+
+// The line above Items' results, or in its empty state, and the button that is its way out: a label and the search
+// it opens, or neither.
+struct search_notice
+{
+	std::string text;
+	std::string action;
+	df::search_t action_search;
+};
+
+// Whether the line for this search waits on a background pass, and so whether one is worth asking for.
+bool search_notice_needs_facts(const df::search_t& search, bool listed_nothing);
+// The background pass: never on the UI thread, since it counts searches and reads the index's folders. The language is
+// the interface's, read on the UI thread.
+search_notice_facts find_search_notice_facts(index_state& index, const df::search_t& search, bool listed_nothing,
+                                             bool reading, std::string_view language, const core::cancel_token& token);
+// The line for a search that listed what it listed, from what the pass found - null while it has not answered.
+// None when the search was answered as it was asked.
+std::optional<search_notice> make_search_notice(const df::search_t& search, bool listed_nothing,
+                                                const search_notice_facts* facts);
 
 struct item_and_group
 {
@@ -112,6 +155,9 @@ public:
 	bool _touch_pan_zoom_active = false;
 
 	view_scroller _items_scroller;
+	// The items' scroll bar is a minimap of the list: a grey block for each item where it lies, painted as the list is
+	// laid out.
+	ui::scroll_map _items_map;
 	view_scroller _media_scroller;
 	view_scroll_anchor _pending_items_anchor;
 	view_scroll_anchor _pending_media_anchor;
@@ -163,6 +209,32 @@ public:
 	view_element_ptr build_location_breakdown_row();
 	view_element_ptr build_related_header_row() const;
 	void apply_control_row_budget(render::measure_context& mc, int width, int budget);
+
+	// docs/design.md#navigation-and-search: the line that says how a search was answered. What its background pass
+	// was last asked, and its answer, which stands while the question does.
+	struct notice_question
+	{
+		df::search_t search;
+		bool listed_nothing = false;
+		bool reading = false;
+
+		friend bool operator==(const notice_question&, const notice_question&) = default;
+	};
+
+	std::optional<notice_question> _notice_asked;
+	std::optional<search_notice_facts> _notice_facts;
+	uint64_t _notice_request = 0;
+	// The pass's way back, on the UI thread. Held only here, so a pass that outlives the view finds nobody to tell.
+	std::shared_ptr<std::function<void(uint64_t, search_notice_facts)>> _notice_answered;
+	// While a new collection is read the first time, the line above the listing that says so, and when the frame's
+	// tick next looks at whether it should come or go, or count on.
+	std::shared_ptr<text_element> _reading_line;
+	double _next_first_read_check = 0.0;
+
+	void ask_search_notice(const notice_question& question);
+	view_element_ptr build_notice_row(const search_notice& notice) const;
+	bool update_reading_line();
+	void follow_first_read(double time_now);
 
 	// Every interactive area of the view is a rectangle in this set. update_regions() is the only
 	// writer and runs during layout; render, hit testing, wheel routing and context menus all read
@@ -336,6 +408,7 @@ public:
 	void make_visible(const df::item_element_ptr& i);
 	bool is_visible(const df::item_element_ptr& i) const;
 	void update_item_scroller_sections();
+	void paint_items_map();
 	void update_selection_marks();
 	void items_changed(bool path_changed) override;
 	void display_changed() override;

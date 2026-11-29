@@ -37,6 +37,9 @@ inline bool failed_write_needs_forced_rescan(const file_update_result& result)
 	return result.failed() && result.live_file_maybe_changed;
 }
 
+// What a metadata write does, as the session's recent changes name it: "Tag: +beach -winter", or the title given.
+std::string describe_edits(const metadata_edits& edits, std::string_view title);
+
 inline bool update_result_revalidates_folder(const file_update_result& result)
 {
 	return result.success() || result.live_file_maybe_changed;
@@ -166,6 +169,10 @@ struct import_options
 	collision_policy collision = collision_policy::skip;
 };
 
+// The options Import plans with, from its settings as they stand: its view's, and an import without the window's
+// (app_import_batch.h) where the call does not give its own.
+import_options make_import_options();
+
 struct import_source
 {
 	std::string text;
@@ -196,6 +203,9 @@ struct import_result
 	// Rows that arrived but whose requested created date the filesystem refused. The file is there,
 	// so this is not a failed import, but the user asked for the date and did not get it.
 	uint32_t dates_unset = 0;
+	// Each row that wrote nothing, by its source, with the system's words for why - none for a row refused because its
+	// files no longer matched the review.
+	std::vector<std::pair<core::file_path, std::string>> failures;
 };
 
 struct import_analysis_item
@@ -262,7 +272,7 @@ struct device_staging
 	// The names of the files the device would not give up; the rest are staged regardless.
 	std::vector<std::string> unreadable;
 	// Why staging stopped short, when it did: cancelled, or a copy that could not be written.
-	platform::file_op_result stopped{platform::file_op_result_code::OK};
+	platform::file_op_result stopped{platform::file_op_result_code::ok};
 	// How much more room the drive staging is on needed for what was still to copy, which stopped it before it began.
 	uint64_t short_of_space = 0;
 };
@@ -293,15 +303,20 @@ void clear_abandoned_device_staging(core::folder_path root);
 // limit applies after the filter, so fixed drives and empty card-reader slots cannot use it up.
 platform::drives import_source_drives(const platform::drives& drives, size_t max);
 
+// A removable drive as Import lists it: its name, its label, and how much it holds - the label left out where the name
+// already ends with it, as a Linux medium's folder name does.
+std::string describe_import_drive(const platform::drive_t& d);
+
 size_t count_imports(const std::vector<import_analysis_item>& items);
 size_t count_imports(const import_analysis_result& items);
 
-// Every row whose destination already exists, whether or not the plan will write it. This is what
-// Block Run refuses on, so it must keep counting rows the policy already resolved away.
+// Every row whose destination already exists that the plan would write but for its collision policy - not one an
+// earlier import took, which nothing writes. This is what Block Run refuses on, so it must keep counting rows the
+// policy already resolved away.
 size_t count_import_collisions(const import_analysis_result& items);
 
-// The subset of those the plan will actually write over. A previously imported row keeps its
-// collision but destroys nothing, so only this number belongs in a message about overwriting.
+// The subset of those the plan will actually write over. A row Skip or Block Run resolved away destroys nothing, so
+// only this number belongs in a message about overwriting.
 size_t count_import_colliding_writes(const import_analysis_result& items);
 
 enum class sync_action
@@ -368,9 +383,12 @@ std::string sync_invalid_message(const sync_analysis_result& analysis);
 uint32_t count_sync_actions(const sync_analysis_result& analysis);
 uint32_t count_sync_actions(const sync_analysis_result& analysis, sync_action action);
 
+// Plans a sync between the local roots and the remote folder. A root in without_subfolders is synced without its
+// subfolders, as the collection holds it, and the same folders on the remote side are left alone, as an exclusion's.
 sync_analysis_result sync_analysis(const core::index_roots& local_roots, core::folder_path remote_path,
                                    bool sync_local_remote, bool sync_remote_local, bool sync_delete_local,
-                                   bool sync_delete_remote, const core::cancel_token& token);
+                                   bool sync_delete_remote, const core::cancel_token& token,
+                                   const core::unique_folders& without_subfolders = {});
 
 // Performs the reviewed sync plan. Returns the local folders it changed so the index can be
 // brought back into agreement with what is now on disk.

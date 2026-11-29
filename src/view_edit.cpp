@@ -34,7 +34,7 @@ class log_slider_control final :
 	public ui::labelled_row,
 	public std::enable_shared_from_this<log_slider_control>
 {
-	ui::trackbar_ptr _slider;
+	ui::slider_control_ptr _slider;
 	ui::edit_ptr _edit;
 	std::string _label;
 	ui::slider_row_layout _row;
@@ -55,9 +55,9 @@ public:
 	{
 		ui::edit_styles edit_style;
 		edit_style.align_center = true;
-		_edit = ui::make_edit(edit_style, {}, [this](const std::string_view text) { edit_change(text); });
-		_slider = ui::make_slider(-Range, Range,
-		                          [this](const int pos, const bool is_tracking) { slider_change(pos, is_tracking); });
+		_edit = ui::text_input({}, [this](const std::string_view text) { edit_change(text); }, edit_style);
+		_slider = ui::slider(-Range, -Range, Range,
+		                     [this](const int pos, const bool is_tracking) { slider_change(pos, is_tracking); });
 	}
 
 	void label(const std::string_view label) { _label = label; }
@@ -118,20 +118,20 @@ public:
 
 	void update_edit() const
 	{
-		const auto actual = _edit->window_text();
+		const auto actual = _edit->text();
 		const auto expected = format_edit_adjustment(_val);
 
 		if (actual.empty() || actual != expected)
 		{
-			_edit->window_text(expected);
+			_edit->text(expected);
 		}
 	}
 
 	void update_slider() const
 	{
-		if (!core::equiv(_val, slider_to_value(_slider->get_pos())))
+		if (!core::equiv(_val, slider_to_value(_slider->value())))
 		{
-			_slider->set_pos(value_to_slider(_val));
+			_slider->value(value_to_slider(_val));
 		}
 	}
 
@@ -991,18 +991,23 @@ public:
 
 	platform::cursor cursor() const override { return platform::cursor::link; }
 
-	void on_mouse_move(const pointi loc) override { hover_at(_stars->point_to_stars(loc - _origin)); }
-
-	void on_mouse_left_button_down(const pointi /*loc*/, const platform::key_state /*keys*/) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
+		hover_at(_stars->point_to_stars(e.loc - _origin));
+	}
+
+	void on_pointer_down(const platform::pointer_event& e) override
+	{
+		if (e.button != platform::pointer_button::left) return;
 		_pressed = true;
 	}
 
 	// The rating is the click's, so a release whose press went elsewhere - the one that closed a menu - rates nothing.
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		if (!std::exchange(_pressed, false)) return;
-		_stars->_rating = _stars->point_to_stars(loc - _origin);
+		_stars->_rating = _stars->point_to_stars(e.loc - _origin);
 		_host->invalidate_element(_stars);
 		if (_stars->_chosen) _stars->_chosen(_stars->_rating);
 	}
@@ -1032,11 +1037,11 @@ public:
 		ui::edit_styles edit_style;
 		edit_style.number = true;
 		edit_style.align_center = true;
-		_edit = ui::make_edit(edit_style, {}, [this](const std::string_view text) { edit_change(text); });
+		_edit = ui::text_input({}, [this](const std::string_view text) { edit_change(text); }, edit_style);
 		_stars = std::make_shared<star_rating>([this](const int stars)
 		{
 			_val = std::clamp(stars, 0, 5);
-			_edit->window_text(_val < 1 ? std::string{} : core::to_string(_val));
+			_edit->text(_val < 1 ? std::string{} : core::to_string(_val));
 		});
 	}
 
@@ -1097,7 +1102,7 @@ public:
 	{
 		if (event.type == view_element_event_type::populate)
 		{
-			_edit->window_text(core::to_string(_val));
+			_edit->text(core::to_string(_val));
 			_stars->_rating = _val;
 		}
 	}
@@ -1236,9 +1241,11 @@ public:
 			{
 				return plot.left + width * (level + 0.5) / levels;
 			};
+			// Each level by the square root of its share of the fullest, so a tall spike - a night's dark sky, a white
+			// wall - leaves the rest of the photo's tones plain to see beside it.
 			const auto channel_at = [&](const int c, const int level)
 			{
-				return height * std::min(1.0, histogram.counts[c][level] / peak);
+				return height * std::min(1.0, std::sqrt(histogram.counts[c][level] / peak));
 			};
 			const auto common_at = [&](const int level)
 			{
@@ -1354,32 +1361,35 @@ public:
 
 	platform::cursor cursor() const override { return platform::cursor::left_right; }
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
 		_start = _parent->_handles[_handle].value;
-		_grab = loc.x - _origin.x - _parent->handle_x(_handle);
+		_grab = e.loc.x - _origin.x - _parent->handle_x(_handle);
 		_parent->_held = _handle;
 		_host->invalidate_element(_parent);
 		_host->invalidate(ui::host_invalid::tooltip);
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
-		if (_tracking) drag_to(loc);
+		if (_tracking) drag_to(e.loc);
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		if (!std::exchange(_tracking, false)) return;
-		drag_to(loc);
+		drag_to(e.loc);
 		_parent->_held = -1;
 		_host->invalidate_element(_parent);
 	}
 
 	// A double click puts the handle back where its slider is at 0.
-	void on_mouse_left_button_double_click(const pointi /*loc*/, const platform::key_state /*keys*/) override
+	void on_double_click(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = false;
 		_parent->_held = -1;
 		_parent->set(_handle, 0.0);
@@ -1446,21 +1456,23 @@ public:
 		}
 	}
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		_tracking = true;
-		_grab = loc.x - _view.compare_line_x();
-		_view.compare_at(loc.x - _grab);
+		_grab = e.loc.x - _view.compare_line_x();
+		_view.compare_at(e.loc.x - _grab);
 		_host->invalidate(ui::host_invalid::tooltip);
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
-		if (_tracking) _view.compare_at(loc.x - _grab);
+		if (_tracking) _view.compare_at(e.loc.x - _grab);
 	}
 
-	void on_mouse_left_button_up(const pointi /*loc*/, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		if (std::exchange(_tracking, false)) _view.compare_release();
 	}
 
@@ -2308,13 +2320,24 @@ std::vector<std::array<float, 3>> edit_histogram_samples(const core::const_surfa
 	const auto wide = core::is_wide(format);
 	if (!wide && !core::is_packed(format)) return samples;
 
-	const auto has_alpha = format == core::texture_format::ARGB || format == core::texture_format::RGBA16;
+	const auto has_alpha = format == core::pixel_format::bgra8 || format == core::pixel_format::rgba16;
 	const auto dims = surface->dimensions();
 	// Every step-th pixel each way, from the middle of the first step, so the sample spreads over the whole picture.
 	const auto step = std::max(1, static_cast<int>(std::ceil(
 									  std::sqrt(static_cast<double>(dims.cx) * dims.cy / static_cast<double>(most)))));
 	samples.reserve(static_cast<size_t>((dims.cx + step - 1) / step) *
 	                static_cast<size_t>((dims.cy + step - 1) / step));
+
+	// A byte holds a channel to the nearest of 256 steps, so each is read as somewhere in its step - by the golden
+	// ratio's sequence, which spreads the sample evenly and answers alike every time it is counted. An edit that
+	// stretches the tones, as Brightness does a dark photo's, then counts as smoothly as the picture shades rather
+	// than as a comb of full and empty levels.
+	const auto within_step = [&samples](const uint8_t value, const int channel)
+	{
+		const auto n = static_cast<double>(samples.size() * 3 + static_cast<size_t>(channel)) * 0.6180339887498949;
+		const auto offset = n - std::floor(n) - 0.5;
+		return std::clamp(static_cast<float>((value + offset) / 255.0), 0.0f, 1.0f);
+	};
 
 	for (auto y = step / 2; y < dims.cy; y += step)
 	{
@@ -2334,7 +2357,7 @@ std::vector<std::array<float, 3>> edit_histogram_samples(const core::const_surfa
 				// Blue first, a byte a channel.
 				const auto* const p = row + static_cast<size_t>(x) * 4;
 				if (has_alpha && p[3] == 0) continue;
-				samples.push_back({p[2] / 255.0f, p[1] / 255.0f, p[0] / 255.0f});
+				samples.push_back({within_step(p[2], 0), within_step(p[1], 1), within_step(p[0], 2)});
 			}
 		}
 	}
@@ -2449,7 +2472,7 @@ bool edit_view::select_path(core::file_path& path) const
 		                            edit_offers_avif(_path, _loaded));
 	}
 
-	return platform::prompt_for_save_path(path);
+	return platform::prompt_for_save_path(path, files::picture_save_filters());
 }
 
 void edit_view::open_saved_copy(const core::file_path path)
@@ -2546,7 +2569,7 @@ bool edit_view::check_path(core::file_path& path, const ui::frame_ptr& owner) co
 
 		// A copy in a format that cannot hold the photo's HDR or its gain map says so before it is written. A JPEG
 		// repacked into a JPEG XL whole keeps its gain map.
-		const auto repacks = core::is_jpeg(_loaded.i) && setting.jxl_lossless &&
+		const auto repacks = df::is_jpeg(_loaded.i) && setting.jxl_lossless &&
 		                     _edit_state._edits.is_no_loss(_loaded.dimensions());
 
 		if (const auto loss = edit_save_loss(_loaded.signal, path, repacks); !loss.empty())
@@ -2788,7 +2811,7 @@ void edit_view::save(const core::file_path src_path, const core::file_path dst_p
 		catch (const std::exception& e)
 		{
 			core::log(function, e.what());
-			update_result->code = platform::file_op_result_code::FAILED;
+			update_result->code = platform::file_op_result_code::failed;
 			update_result->error_message = core::utf8_cast(e.what());
 		}
 
@@ -2832,7 +2855,7 @@ void edit_view::save_av(const core::file_path src_path, const core::file_path ds
 {
 	auto update_result = std::make_shared<file_update_result>();
 	const auto cancelled = std::make_shared<std::atomic_bool>(false);
-	const auto dlg = make_dlg(owner);
+	auto dlg = make_dlg(owner);
 	dlg->show_cancel_status(icon_index::save, str_format(tt.saving_file_name.sv(), dst_path.name()),
 	                        [cancelled] { *cancelled = true; });
 
@@ -2893,7 +2916,7 @@ void edit_view::save_av(const core::file_path src_path, const core::file_path ds
 		catch (const std::exception& e)
 		{
 			core::log(function, e.what());
-			update_result->code = platform::file_op_result_code::FAILED;
+			update_result->code = platform::file_op_result_code::failed;
 			update_result->error_message = core::utf8_cast(e.what());
 		}
 
@@ -2932,7 +2955,7 @@ void edit_view::save_av(const core::file_path src_path, const core::file_path ds
 			{
 				dlg->show_message(icon_index::error, core::app_name(), tt.edit_repair_needs_backup);
 			}
-			else if (update_result->code != platform::file_op_result_code::CANCELLED)
+			else if (update_result->code != platform::file_op_result_code::cancelled)
 			{
 				dlg->show_message(icon_index::error, core::app_name(),
 				                  update_result->format_error(
@@ -3520,7 +3543,7 @@ void edit_view::compare_release()
 void edit_view::animate()
 {
 	const auto weak = weak_from_this();
-	ui::animations[&_compare] = [weak]
+	ui::animate(&_compare, [weak]
 	{
 		const auto self = weak.lock();
 		if (!self) return false;
@@ -3529,7 +3552,7 @@ void edit_view::animate()
 		const auto grid_faded = self->_edit_state.grid_alpha_animation.step();
 		if (line_moved || grid_faded) self->_host->frame()->invalidate();
 		return line_moved || grid_faded;
-	};
+	});
 	_host->invalidate(ui::host_invalid::animations);
 }
 
@@ -3737,11 +3760,11 @@ void edit_view_controls::options_changed()
 		_tint_slider->label(tt.tint);
 		_trim_title->text(tt.edit_trim_title);
 		_trim_hint->text(tt.edit_trim_hint);
-		_trim_reset->window_text(tt.edit_trim_clear);
+		_trim_reset->text(tt.edit_trim_clear);
 		_turn_title->text(tt.edit_turn_title);
-		_turn_left->window_text(tt.edit_rotate_left);
-		_turn_right->window_text(tt.edit_rotate_right);
-		_turn_reset->window_text(tt.command_rotate_reset);
+		_turn_left->text(tt.edit_rotate_left);
+		_turn_right->text(tt.edit_rotate_right);
+		_turn_reset->text(tt.command_rotate_reset);
 		update_notes();
 		_save_title->text(tt.options_save_options);
 		_jpeg_quality_slider->label(tt.options_jpeg_quality);
@@ -3753,23 +3776,25 @@ void edit_view_controls::options_changed()
 
 void edit_view_controls::create_controls()
 {
+	// Each button is named as the window's command it stands for, whose bubble it shows.
+	const auto button = [](const commands id, const icon_index icon, std::function<void()> invoke)
+	{
+		return std::make_shared<ui::command>(
+			ui::command{.id = std::string(command_name(id)), .icon = icon, .invoke = std::move(invoke)});
+	};
+
 	const std::vector<ui::command_ptr> rotate_buttons = {
-		std::make_shared<ui::command>(icon_index::rotate_anticlockwise, commands::tool_rotate_anticlockwise,
-	                                  [this] { _view->rotate_anticlockwise(); }),
-		std::make_shared<ui::command>(icon_index::rotate_clockwise, commands::tool_rotate_clockwise,
-	                                  [this] { _view->rotate_clockwise(); }),
-		std::make_shared<ui::command>(icon_index::lightbulb, commands::edit_item_auto_straighten,
-	                                  [this] { _view->auto_straighten(); }),
-		std::make_shared<ui::command>(icon_index::scan_text, commands::edit_item_auto_document,
-	                                  [this] { _view->auto_document(); }),
-		std::make_shared<ui::command>(icon_index::undo, commands::tool_rotate_reset, [this] { _view->rotate_reset(); }),
+		button(commands::tool_rotate_anticlockwise, icon_index::rotate_anticlockwise,
+	           [this] { _view->rotate_anticlockwise(); }),
+		button(commands::tool_rotate_clockwise, icon_index::rotate_clockwise, [this] { _view->rotate_clockwise(); }),
+		button(commands::edit_item_auto_straighten, icon_index::lightbulb, [this] { _view->auto_straighten(); }),
+		button(commands::edit_item_auto_document, icon_index::scan_text, [this] { _view->auto_document(); }),
+		button(commands::tool_rotate_reset, icon_index::undo, [this] { _view->rotate_reset(); }),
 	};
 
 	const std::vector<ui::command_ptr> color_buttons = {
-		std::make_shared<ui::command>(icon_index::lightbulb, commands::edit_item_auto_color,
-	                                  [this] { _view->auto_color(); }),
-		std::make_shared<ui::command>(icon_index::undo, commands::edit_item_color_reset,
-	                                  [this] { _view->color_reset(); }),
+		button(commands::edit_item_auto_color, icon_index::lightbulb, [this] { _view->auto_color(); }),
+		button(commands::edit_item_color_reset, icon_index::undo, [this] { _view->color_reset(); }),
 	};
 
 	auto changed_func = [this]
@@ -3820,17 +3845,17 @@ void edit_view_controls::create_controls()
 	_color_toolbar = std::make_shared<task_toolbar_control>(_frame, color_buttons);
 	_trim_title = std::make_shared<ui::title_control>(icon_index::edit_cut, tt.edit_trim_title);
 	_trim_hint = std::make_shared<text_element>(tt.edit_trim_hint);
-	_trim_reset = ui::make_button(icon_index::undo, tt.edit_trim_clear, {}, [this] { _view->trim_clear(); });
+	_trim_reset = ui::push_button(icon_index::undo, tt.edit_trim_clear, [this] { _view->trim_clear(); });
 	_trim_buttons = std::make_shared<ui::button_row>(std::vector<ui::control_ptr>{_trim_reset},
 	                                                 ui::button_row_fit::wrap);
 	_remove_sound_check = std::make_shared<ui::check_control>(_frame, tt.edit_remove_sound, _edit_state._remove_sound,
 	                                                          false, false, [this](bool) { _view->av_changed(); });
 	_turn_title = std::make_shared<ui::title_control>(icon_index::rotate_clockwise, tt.edit_turn_title);
-	_turn_left = ui::make_button(icon_index::rotate_anticlockwise, tt.edit_rotate_left, {},
+	_turn_left = ui::push_button(icon_index::rotate_anticlockwise, tt.edit_rotate_left,
 	                             [this] { _view->rotate_anticlockwise(); });
-	_turn_right = ui::make_button(icon_index::rotate_clockwise, tt.edit_rotate_right, {},
+	_turn_right = ui::push_button(icon_index::rotate_clockwise, tt.edit_rotate_right,
 	                              [this] { _view->rotate_clockwise(); });
-	_turn_reset = ui::make_button(icon_index::undo, tt.command_rotate_reset, {}, [this] { _view->rotate_reset(); });
+	_turn_reset = ui::push_button(icon_index::undo, tt.command_rotate_reset, [this] { _view->rotate_reset(); });
 	_turn_buttons = std::make_shared<ui::button_row>(std::vector<ui::control_ptr>{_turn_left, _turn_right, _turn_reset},
 	                                                 ui::button_row_fit::wrap);
 	_note = std::make_shared<text_element>(std::string_view{});
@@ -3839,16 +3864,15 @@ void edit_view_controls::create_controls()
 	_backup_check = std::make_shared<ui::check_control>(_frame, tt.options_backup_copy, setting.create_originals);
 	_index_first_check = std::make_shared<ui::check_control>(_frame, tt.edit_index_first, setting.media_index_first);
 	_repair_check = std::make_shared<ui::check_control>(_frame, tt.edit_repair, setting.media_repair);
-	_jpeg_quality_slider = std::make_shared<ui::slider_control>(_frame, tt.options_jpeg_quality,
-	                                                            setting.jpeg_save_quality, 0, 100);
-	_webp_quality_slider = std::make_shared<ui::slider_control>(_frame, tt.options_webp_quality, setting.webp_quality,
-	                                                            1, 100);
+	_jpeg_quality_slider = std::make_shared<ui::slider_row>(_frame, tt.options_jpeg_quality, setting.jpeg_save_quality,
+	                                                        0, 100);
+	_webp_quality_slider = std::make_shared<ui::slider_row>(_frame, tt.options_webp_quality, setting.webp_quality, 1,
+	                                                        100);
 	_webp_lossless_check = std::make_shared<ui::check_control>(_frame, tt.lossless_compression, setting.webp_lossless);
-	_jxl_quality_slider = std::make_shared<ui::slider_control>(_frame, tt.options_jxl_quality, setting.jxl_quality, 1,
-	                                                           100);
+	_jxl_quality_slider = std::make_shared<ui::slider_row>(_frame, tt.options_jxl_quality, setting.jxl_quality, 1, 100);
 	_jxl_lossless_check = std::make_shared<ui::check_control>(_frame, tt.lossless_compression, setting.jxl_lossless);
-	_avif_quality_slider = std::make_shared<ui::slider_control>(_frame, tt.options_avif_quality, setting.avif_quality,
-	                                                            1, 100);
+	_avif_quality_slider = std::make_shared<ui::slider_row>(_frame, tt.options_avif_quality, setting.avif_quality, 1,
+	                                                        100);
 	_avif_lossless_check = std::make_shared<ui::check_control>(_frame, tt.lossless_compression, setting.avif_lossless);
 	_controls = {
 		_info,

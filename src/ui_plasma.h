@@ -105,7 +105,7 @@ struct plasma
 
 		// Optimize using XMScalarSinCosEst?
 
-		// Palette entries are stored blue first because they upload as texture_format::RGB, which
+		// Palette entries are stored blue first because they upload as pixel_format::bgrx8, which
 		// maps to DXGI_FORMAT_B8G8R8X8. Tone the faded colour to be blue like the app.
 		const auto fb = _fade * 0x24;
 		const auto fg = _fade * 0x22;
@@ -182,7 +182,7 @@ struct plasma
 		core::assert_true(dims.cx <= _width);
 		core::assert_true(dims.cy <= _height);
 
-		tex->update({_height, _width}, core::texture_format::RGB, core::orientation::top_left, _pixels.get(), _stride,
+		tex->update({_height, _width}, core::pixel_format::bgrx8, core::orientation::top_left, _pixels.get(), _stride,
 		            _height * _stride);
 	}
 

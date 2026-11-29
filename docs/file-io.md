@@ -250,14 +250,36 @@ folder comparison and treated conservatively, because their effect is unknown.
 | Media replacement fails | Destination remains unchanged |
 | Sidecar replacement fails | Media is restored from its rollback copy, or removed when it is new |
 | In-place patch fails | One retry while the file is untouched, then a reported failure and rescan; no full rollback promise |
+| The packet refuses the edit: libfiles rejected it whole as it read it, or cannot read or make a field the edit touches - a value where the packet holds an array, a region in a form its path cannot name | The edit fails with libfiles' reason, and nothing is written, the sidecar included |
+| An item in a batch no longer holds what its run was reviewed against, read again just before its write | Skipped and reported so, the batch going on; nothing is written to it |
+| A batch item is read-only, or in a format Diffractor keeps no metadata in | The batch is refused before anything is written, saying which item and why |
 
 Cancellation stops future items in a batch and reports completed, failed, skipped and cancelled items
-separately. It does not claim to undo completed writes.
+separately. It does not claim to undo completed writes; a bulk change's Undo
+([design](design.md#undoing-a-bulk-change)) is a batch write of its own.
 
 Rename recovers a displaced, unfinished media file and all its sidecars as one group, under their
 original names if available, else their reviewed names, else one collectively free numbered basename.
 Recovery never places a sidecar beside an unrelated primary; a failed recovery reports the surviving
 paths.
+
+### Writing in bulk
+
+A bulk change is one reviewed edit written across many items - a tag renamed or removed everywhere. Its
+batch write reads each item again just before writing it, from the file and its sidecar rather than the
+index, which a change made outside Diffractor can leave behind, and writes it only while it still holds
+what the review saw; its undo writes back only while the item still holds what the change wrote. The
+check compares the tags, places, ratings and labels an edit sets, and takes an edit of anything else as
+changed since, so an item it cannot vouch for is skipped rather than written over. The change keeps, for
+exactly the items it wrote, the edit that reverses each: the item's own spelling of a removed tag, and a
+renamed tag's new name only where the item did not hold it already.
+
+Before anything is written in bulk, the write gate holds: a tag renamed in bulk and undone in a JPEG, a
+HEIC, a PNG, an MP4, a QuickTime movie, a WMV, an FLV, an MP3 and a raw file's XMP sidecar is read back
+from each file, with nothing left beside it; a read-only file, and a format with no metadata Diffractor
+writes, are refused before anything is written and left as they were; and one file is written again and
+again, each change read back at once ([testing](testing.md#taxonomy)). Run with `/test-temp:` on a network
+share, a mapped drive or a synced folder, the same tests hold the write there.
 
 ## Where this lives
 
@@ -285,4 +307,7 @@ paths.
   replacement, coherent file handles, backups, and the pasted picture's encoding and staged
   publication.
 - [view_rename.cpp](../src/view_rename.cpp): displaced rename groups and cancellation recovery.
-- [app_util.cpp](../src/app_util.cpp): Import planning, shared companions, and their rollback.
+- [app_util.cpp](../src/app_util.cpp): Import planning, shared companions, and their rollback; and
+  `view_state::modify_items`, the batch write, which skips an item `batch_edit_spec::still_as_reviewed` refuses.
+- [model_bulk_change.cpp](../src/model_bulk_change.cpp): `read_current_metadata` and `holds_written`, the read and
+  check before each write of a bulk change and of its undo, and `bulk_change_write`, the batch write they make.

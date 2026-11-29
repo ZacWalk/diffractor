@@ -204,6 +204,67 @@ static df::group_key album_show_key(const df::item_element_ptr& i)
 	return result;
 }
 
+// The Year a file states, in the order the date direction lists dates: newest first unless oldest first is chosen.
+static df::group_key year_key(const df::item_element_ptr& i)
+{
+	df::group_key result;
+	const auto* const ft = i->file_type();
+	if (ft->has_trait(file_traits::no_metadata_grouping)) return {ft->group->key};
+
+	const auto md = i->metadata();
+
+	if (md && md->year != 0)
+	{
+		result.type = group_key_type::grouped_value;
+		result.order1 = setting.sort_dates_descending ? -static_cast<int32_t>(md->year) : md->year;
+	}
+
+	return result;
+}
+
+static int year_of(const df::group_key& key)
+{
+	return std::abs(key.order1);
+}
+
+// An item's artist, or its album's where it names none of its own.
+static df::group_key artist_key(const df::item_element_ptr& i)
+{
+	df::group_key result;
+	const auto* const ft = i->file_type();
+	if (ft->has_trait(file_traits::no_metadata_grouping)) return {ft->group->key};
+
+	const auto md = i->metadata();
+
+	if (md && (!is_empty(md->artist) || !is_empty(md->album_artist)))
+	{
+		const auto own = !is_empty(md->artist);
+		result.type = group_key_type::grouped_value;
+		result.text1 = own ? md->artist : md->album_artist;
+		result.text1_prop_type = own ? prop::artist : prop::album_artist;
+	}
+
+	return result;
+}
+
+static df::group_key genre_key(const df::item_element_ptr& i)
+{
+	df::group_key result;
+	const auto* const ft = i->file_type();
+	if (ft->has_trait(file_traits::no_metadata_grouping)) return {ft->group->key};
+
+	const auto md = i->metadata();
+
+	if (md && !is_empty(md->genre))
+	{
+		result.type = group_key_type::grouped_value;
+		result.text1 = md->genre;
+		result.text1_prop_type = prop::genre;
+	}
+
+	return result;
+}
+
 static std::string_view related_axis_text(const df::related_axis axis)
 {
 	switch (axis)
@@ -212,6 +273,7 @@ static std::string_view related_axis_text(const df::related_axis axis)
 	case df::related_axis::album: return tt.related_group_album;
 	case df::related_axis::series: return tt.related_group_series;
 	case df::related_axis::time: return tt.related_group_time;
+	case df::related_axis::on_this_day: return tt.related_group_on_this_day;
 	case df::related_axis::location: return tt.related_group_location;
 	default: return tt.related_group_duplicates;
 	}
@@ -225,6 +287,7 @@ static icon_index related_axis_icon(const df::related_axis axis)
 	case df::related_axis::album: return icon_index::audio;
 	case df::related_axis::series: return icon_index::video;
 	case df::related_axis::time: return icon_index::time;
+	case df::related_axis::on_this_day: return icon_index::today;
 	case df::related_axis::location: return icon_index::location;
 	default: return icon_index::compare;
 	}
@@ -614,6 +677,48 @@ static void sort_items(df::item_elements& items, const group_by group_mode, cons
 		return core::icmp_natural(l->name(), r->name()) < 0;
 	};
 
+	// Reversed, names and sizes keep their names' own order where they tie.
+	constexpr auto name_descending_sorter = [](const df::item_element_ptr& l, const df::item_element_ptr& r)
+	{
+		return core::icmp_natural(r->name(), l->name()) < 0;
+	};
+
+	constexpr auto size_ascending_sorter = [](const df::item_element_ptr& l, const df::item_element_ptr& r) -> bool
+	{
+		const auto ll = l->file_size();
+		const auto rr = r->file_size();
+		return ll == rr ? icmp(l->name(), r->name()) < 0 : ll < rr;
+	};
+
+	// Within an artist's, a genre's or a year's group an album plays through before the next: by the album's artist,
+	// the album, its disc and track. What names no album follows, by name.
+	constexpr auto album_sorter = [](const df::item_element_ptr& l, const df::item_element_ptr& r)
+	{
+		const auto lmd = l->metadata();
+		const auto rmd = r->metadata();
+		const auto album_of = [](const prop::item_metadata_const_ptr& md) { return md ? md->album : core::cached{}; };
+		const auto artist_of = [](const prop::item_metadata_const_ptr& md)
+		{
+			return !md ? core::cached{} : is_empty(md->album_artist) ? md->artist : md->album_artist;
+		};
+
+		const auto la = album_of(lmd);
+		const auto ra = album_of(rmd);
+		if (is_empty(la) != is_empty(ra)) return is_empty(ra);
+		if (const auto c = icmp(artist_of(lmd), artist_of(rmd)); c != 0) return c < 0;
+		if (const auto c = icmp(la, ra); c != 0) return c < 0;
+
+		const auto ld = lmd ? lmd->disk.x : 0;
+		const auto rd = rmd ? rmd->disk.x : 0;
+		if (ld != rd) return ld < rd;
+
+		const auto lt = lmd ? lmd->track.x : 0;
+		const auto rt = rmd ? rmd->track.x : 0;
+		if (lt != rt) return lt < rt;
+
+		return core::icmp_natural(l->name(), r->name()) < 0;
+	};
+
 	const auto sorts_by_date = group_mode != group_by::related &&
 	                           (sort_order == sort_by::date_created || sort_order == sort_by::date_modified ||
 	                            sort_order == sort_by::date_original ||
@@ -655,7 +760,8 @@ static void sort_items(df::item_elements& items, const group_by group_mode, cons
 	}
 	else if (sort_order == sort_by::size)
 	{
-		apply(size_sorter);
+		if (setting.sort_sizes_ascending) apply(size_ascending_sorter);
+		else apply(size_sorter);
 	}
 	else if (sort_order == sort_by::date_modified)
 	{
@@ -671,7 +777,8 @@ static void sort_items(df::item_elements& items, const group_by group_mode, cons
 	}
 	else if (sort_order == sort_by::name)
 	{
-		apply(name_sorter);
+		if (setting.sort_names_descending) apply(name_descending_sorter);
+		else apply(name_sorter);
 	}
 	else if (group_mode == group_by::size)
 	{
@@ -704,6 +811,10 @@ static void sort_items(df::item_elements& items, const group_by group_mode, cons
 	else if (group_mode == group_by::album_show)
 	{
 		apply(sequence_sorter);
+	}
+	else if (group_mode == group_by::year || group_mode == group_by::artist || group_mode == group_by::genre)
+	{
+		apply(album_sorter);
 	}
 	else if (group_by_dups)
 	{
@@ -930,6 +1041,38 @@ df::item_set_info df::item_set::info() const
 	return result;
 }
 
+df::copies_elsewhere df::count_copies_elsewhere(const item_set& items)
+{
+	// Each copy set: how many of its members the folder lists, and its size across the collection.
+	core::hash_map<uint32_t, std::pair<uint32_t, uint32_t>> sets;
+
+	for (const auto& i : items.items())
+	{
+		const auto duplicates = i->duplicates();
+		if (duplicates.group == 0 || duplicates.count < 2) continue;
+
+		auto& [members, size] = sets[duplicates.group];
+		++members;
+		size = duplicates.count;
+	}
+
+	copies_elsewhere result;
+
+	for (const auto& [group, counts] : sets)
+	{
+		if (counts.second <= counts.first) continue;
+		result.here += counts.first;
+		result.total += counts.second;
+	}
+
+	return result;
+}
+
+df::search_t df::copies_elsewhere_search(const core::folder_path folder)
+{
+	return search_t().with(search_term(search_term_type::duplicate, folder.text(), search_term_modifier(true)));
+}
+
 std::string_view item_presence_text(const item_presence v, const bool long_text)
 {
 	if (v == item_presence::this_in)
@@ -1089,6 +1232,10 @@ std::shared_ptr<group_title_control> df::build_group_title(view_state& s, const 
 		else if (order == group_by::album_show)
 		{
 			add_title_link(tt.group_title_no_album_or_show, {});
+		}
+		else if (order == group_by::year || order == group_by::artist || order == group_by::genre)
+		{
+			add_title_link(tt.group_title_unspecified, {});
 		}
 		else if (order == group_by::folder)
 		{
@@ -1280,6 +1427,22 @@ std::shared_ptr<group_title_control> df::build_group_title(view_state& s, const 
 				add_title_link(key.text2, search_t(current_search).with(prop::album, key.text2));
 			}
 		}
+		else if (order == group_by::year)
+		{
+			const auto year = year_of(key);
+			add_title_link(core::to_string(year), search_t(current_search).with(prop::year, year));
+		}
+		else if (order == group_by::artist || order == group_by::genre)
+		{
+			// A link for each name the value holds, as a search finds each of them alone.
+			const auto separates = order == group_by::genre ? core::is_genre_separator : core::is_artist_separator;
+
+			for (const auto part : core::split(key.text1, true, separates))
+			{
+				const auto name = core::trim(part);
+				if (!name.empty()) add_title_link(name, search_t(current_search).with(key.text1_prop_type, name));
+			}
+		}
 		else if (order == group_by::file_type)
 		{
 			if (!is_empty(key.text1))
@@ -1344,10 +1507,12 @@ std::shared_ptr<group_title_control> df::build_group_title(view_state& s, const 
 
 	if (key.type == group_key_type::folder)
 	{
-		result->elements.emplace_back(
-			make_icon_link_element(icon_index::new_folder, commands::tool_new_folder, flex_item::right_justified));
-		result->elements.emplace_back(
-			make_icon_link_element(icon_index::recursive, commands::browse_recursive, flex_item::right_justified));
+		result->elements.emplace_back(make_icon_link_element(icon_index::new_folder,
+		                                                     s.find_command(commands::tool_new_folder),
+		                                                     flex_item::right_justified));
+		result->elements.emplace_back(make_icon_link_element(icon_index::recursive,
+		                                                     s.find_command(commands::browse_recursive),
+		                                                     flex_item::right_justified));
 	}
 
 	result->elements.emplace_back(std::make_shared<toggle_item_display_element>(g));
@@ -1442,6 +1607,14 @@ void df::item_group::update_scroll_info(const group_by order)
 		{
 			scroll_text = _key.text1;
 		}
+		else if (order == group_by::year)
+		{
+			scroll_text = core::to_string(year_of(_key));
+		}
+		else if (order == group_by::artist || order == group_by::genre)
+		{
+			scroll_text = _key.text1;
+		}
 		else if (order == group_by::related)
 		{
 			icon = _key.icon;
@@ -1462,6 +1635,14 @@ void df::item_group::update_scroll_info(const group_by order)
 	else if (_key.type == group_key_type::other)
 	{
 		icon = icon_index::document;
+	}
+	else if ((_key.type == group_key_type::photo || _key.type == group_key_type::video ||
+	          _key.type == group_key_type::audio) &&
+	         _key.group)
+	{
+		// Each type's group has a band of its own on the scroll bar, and the divider the minimap draws there, as the
+		// folders' and the documents' do.
+		icon = _key.group->icon;
 	}
 	else if (_key.type == group_key_type::folder)
 	{
@@ -1563,6 +1744,12 @@ void view_state::update_item_groups()
 				case group_by::camera: groups[camera_key(i)].emplace_back(i); break;
 
 				case group_by::album_show: groups[album_show_key(i)].emplace_back(i); break;
+
+				case group_by::year: groups[year_key(i)].emplace_back(i); break;
+
+				case group_by::artist: groups[artist_key(i)].emplace_back(i); break;
+
+				case group_by::genre: groups[genre_key(i)].emplace_back(i); break;
 
 				case group_by::shuffle: groups[shuffle_index_key(i)].emplace_back(i); break;
 
@@ -1901,7 +2088,6 @@ sizei df::item_group::measure(render::measure_context& mc, const int width_limit
 						// the top and bottom of its subject.
 						const auto shrink = (avail_cx - gaps_cx) / total_width;
 						for (int nn = 0; nn < col_count; nn++) dst_widths[nn] *= shrink;
-						total_width = avail_cx - gaps_cx;
 					}
 					else if (!is_end_break && col_count > 1)
 					{
@@ -2971,7 +3157,6 @@ void df::item_element::render(render::draw_context& dc, const item_group& group,
 					const auto text = platform::format_date_time(info.modified);
 					widths.modified.draw(dc, text, core::color{}, bb, text_font, text_style_far, text_color);
 				}
-				text_x += widths.modified.width + text_padding;
 			}
 
 			if (show_folder)
@@ -3295,8 +3480,6 @@ void df::item_element::render(render::draw_context& dc, const item_group& group,
 				dc.draw_text(tt.command_rate_rejected, label_bounds, text_font, render::text_style::single_line_center,
 				             core::color(color_rate_rejected, text_alpha), {});
 			}
-
-			y += stars_line_height;
 		}
 
 		// Badges are anchored to the tile rather than the text block. Hover/focus expands the
@@ -3363,7 +3546,6 @@ void df::item_element::render(render::draw_context& dc, const item_group& group,
 			{
 				const recti bb(x_flag, y_flag, x_flag + cxy_flag, y_flag + cxy_flag);
 				xdraw_icon(dc, icon_index::cloud, bb, text_color, bg_disk);
-				x_flag += bb.width();
 			}
 		}
 	}
@@ -3376,7 +3558,7 @@ void df::item_element::stage_thumbnail_surface(async_strategy& async, const bool
 	bump(thumbnail_perf.stage_requests);
 
 	if ((_thumbnail_state && thumbnail_state::surface_cached) ||
-	    (!core::is_valid(_thumbnail) && !core::is_valid(_cover_art)))
+	    (!df::is_valid(_thumbnail) && !df::is_valid(_cover_art)))
 	{
 		bump(thumbnail_perf.stage_skipped);
 
@@ -3422,8 +3604,8 @@ void df::item_element::stage_thumbnail_surface(async_strategy& async, const bool
 	                  [weak, generation, thumbnail, cover_art, can_use_yuv, &async]() mutable
 	{
 		files ff;
-		auto thumbnail_surface = core::is_valid(thumbnail) ? ff.image_to_surface(thumbnail, {}, can_use_yuv) : nullptr;
-		auto cover_art_surface = core::is_valid(cover_art) ? ff.image_to_surface(cover_art, {}, can_use_yuv) : nullptr;
+		auto thumbnail_surface = df::is_valid(thumbnail) ? ff.image_to_surface(thumbnail, {}, can_use_yuv) : nullptr;
+		auto cover_art_surface = df::is_valid(cover_art) ? ff.image_to_surface(cover_art, {}, can_use_yuv) : nullptr;
 
 		async.queue_ui([weak, generation, thumbnail_surface = std::move(thumbnail_surface),
 		                cover_art_surface = std::move(cover_art_surface), &async]() mutable
@@ -3487,7 +3669,7 @@ void df::item_element::start_thumbnail_animation(view_state& state) const
 	_thumbnail_alpha.reset(0.0f, 1.0f);
 	const auto item = shared_from_this();
 
-	ui::animations[const_cast<item_element*>(this)] = [item, &state]
+	ui::animate(const_cast<item_element*>(this), [item, &state]
 	{
 		if (!item->is_visible())
 		{
@@ -3504,7 +3686,7 @@ void df::item_element::start_thumbnail_animation(view_state& state) const
 		}
 
 		return animating;
-	};
+	});
 
 	state.invalidate_view(view_invalid::animations | view_invalid::view_redraw);
 }
@@ -3640,9 +3822,9 @@ void df::order_by_thumbnail_priority(item_elements& items, const recti viewport,
 	for (size_t n = 0; n < ranks.size(); ++n) items[n] = std::move(ranks[n].item);
 }
 
-std::vector<core::const_image_ptr> df::item_set::thumbs(const size_t max, const item_element_ptr& skip_this) const
+std::vector<df::const_image_ptr> df::item_set::thumbs(const size_t max, const item_element_ptr& skip_this) const
 {
-	std::vector<core::const_image_ptr> results;
+	std::vector<df::const_image_ptr> results;
 
 	for (const auto& i : _items)
 	{
@@ -3985,7 +4167,7 @@ static platform::file_op_result rename_recovery_failed(const core::file_path exp
                                                        const core::file_path surviving_path,
                                                        platform::file_op_result result)
 {
-	result.code = platform::file_op_result_code::FAILED;
+	result.code = platform::file_op_result_code::failed;
 	result.error_message = std::format("Could not restore {}; surviving path is {}. {}", expected_path.str(),
 	                                   surviving_path.str(), result.format_error());
 	if (df::rename_recovery_report_for_test) df::rename_recovery_report_for_test(result.error_message);
@@ -4033,7 +4215,7 @@ platform::file_op_result df::item_element::rename(index_state& index, const std:
 		{
 			// no-op
 			platform::file_op_result result;
-			result.code = platform::file_op_result_code::OK;
+			result.code = platform::file_op_result_code::ok;
 			return result;
 		}
 
@@ -4064,7 +4246,7 @@ platform::file_op_result df::item_element::rename(index_state& index, const std:
 	{
 		// no-op
 		platform::file_op_result result;
-		result.code = platform::file_op_result_code::OK;
+		result.code = platform::file_op_result_code::ok;
 		return result;
 	}
 
@@ -4087,7 +4269,7 @@ platform::file_op_result df::item_element::rename(index_state& index, const std:
 
 		if (result.failed())
 		{
-			platform::file_op_result first_rollback_failure{platform::file_op_result_code::OK};
+			platform::file_op_result first_rollback_failure{platform::file_op_result_code::ok};
 			for (auto i = moved_sidecars.rbegin(); i != moved_sidecars.rend(); ++i)
 			{
 				const auto rollback = rename_file(i->second, i->first);
@@ -4115,7 +4297,7 @@ platform::file_op_result df::item_element::rename(index_state& index, const std:
 	}
 	else
 	{
-		platform::file_op_result first_rollback_failure{platform::file_op_result_code::OK};
+		platform::file_op_result first_rollback_failure{platform::file_op_result_code::ok};
 		for (auto i = moved_sidecars.rbegin(); i != moved_sidecars.rend(); ++i)
 		{
 			const auto rollback = rename_file(i->second, i->first);

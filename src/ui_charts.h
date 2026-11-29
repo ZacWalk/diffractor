@@ -74,7 +74,7 @@ inline double chart_log_height(const uint64_t count, const uint64_t max_count)
 // an allocation behind moving the mouse.
 class chart_surface
 {
-	core::surface_ptr _pixels;  // 1x ARGB, premultiplied at the silhouette by the reduction
+	core::surface_ptr _pixels;  // 1x bgra8, premultiplied at the silhouette by the reduction
 	core::surface_ptr _scratch; // the supersampled buffer the rasterisers draw into
 	std::vector<uint16_t> _ids; // 1x, one identity per pixel
 	sizei _extent;

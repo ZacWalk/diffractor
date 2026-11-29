@@ -7,7 +7,7 @@
 
 // Purpose: The Commodore 64 in the media pane: the listing of a disk, a tape or a program file, whose rows run
 // what they name; a cartridge, drawn as one with its title on its label; and the machine running either, with
-// the way back. The machine itself is c64_session (av_c64.h).
+// the way back. The machine itself is lib64's lib64::host::session (lib64/host/session.h).
 
 #include "pch.h"
 #include "app_text.h"
@@ -132,8 +132,8 @@ namespace
 
 sizei fit_c64_picture(const sizei avail, bool& whole)
 {
-	constexpr auto w = c64_session::picture_width;
-	constexpr auto h = c64_session::picture_height;
+	constexpr auto w = lib64::host::session::picture_width;
+	constexpr auto h = lib64::host::session::picture_height;
 	whole = true;
 	if (avail.cx <= 0 || avail.cy <= 0) return {0, 0};
 
@@ -158,20 +158,18 @@ commodore_disk_control::commodore_disk_control(view_state& state, display_state_
 	_display(std::move(display))
 {
 	const auto& data = _display->_selected_item_data;
-	_listing = libfiles::list_c64_media({data.data(), data.size()});
+	_listing = lib64::list_media({data.data(), data.size()}).value();
 	_cols = static_cast<int>(_listing.columns);
 	_rows = static_cast<int>(_listing.rows.size());
 
 	const auto* const file_type = _display->_item1 ? _display->_item1->file_type() : nullptr;
-	const auto tape = file_type && file_type->extension == "t64";
 	const auto disk = file_type && file_type->has_trait(file_traits::disk_image);
 	auto runnable = 0;
 
 	for (const auto& row : _listing.rows)
 	{
-		const auto runs = c64_row_runs(row.file_type, tape);
-		_runs.push_back(runs);
-		if (runs) ++runnable;
+		_runs.push_back(row.runs);
+		if (row.runs) ++runnable;
 	}
 
 	// A disk is chosen from by its rows. Anything else that holds just one thing to run starts it with a button.
@@ -370,7 +368,7 @@ bool is_c64_cartridge(const file_type& type)
 	return type.has_trait(file_traits::commodore) && core::icmp(type.extension, "crt") == 0;
 }
 
-std::string c64_cartridge_title(const libfiles::c64_listing& listing, const std::string_view file_name)
+std::string c64_cartridge_title(const lib64::media_listing& listing, const std::string_view file_name)
 {
 	std::string title;
 
@@ -444,7 +442,7 @@ void draw_c64_cartridge(render::draw_context& dc, const recti r, const std::stri
 		shadow.reset();
 		const auto pixels = std::make_shared<core::surface>();
 
-		if (pixels->alloc(shade.extent(), core::texture_format::ARGB))
+		if (pixels->alloc(shade.extent(), core::pixel_format::bgra8))
 		{
 			pixels->make_blank();
 			render::software_canvas(*pixels).fill_shadow(recti(shade.extent()), spread * 2, 0.4f);
@@ -604,11 +602,11 @@ c64_cartridge_control::c64_cartridge_control(view_state& state, display_state_pt
 	_display(std::move(display))
 {
 	const auto& data = _display->_selected_item_data;
-	const auto listing = libfiles::list_c64_media({data.data(), data.size()});
+	const auto listing = lib64::list_media({data.data(), data.size()}).value();
 	const auto name = _display->_item1 ? std::string(_display->_item1->path().file_name_without_extension())
 	                                   : std::string{};
 	_title = c64_cartridge_title(listing, name);
-	if (listing.rows.size() == 1 && c64_row_runs(listing.rows.front().file_type, false)) _row = 0;
+	if (listing.rows.size() == 1 && listing.rows.front().runs) _row = 0;
 }
 
 sizei c64_cartridge_control::measure(render::measure_context& mc, const int width_limit) const
@@ -718,8 +716,9 @@ view_controller_ptr c64_cartridge_control::controller_from_location(const view_h
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-c64_screen_control::c64_screen_control(view_state& state, display_state_ptr display) :
-	view_element(view_element_style::can_invoke | flex_item::media), _state(state), _display(std::move(display))
+c64_screen_control::c64_screen_control(view_state& state, display_state_ptr display, const bool other_screen) :
+	view_element(view_element_style::can_invoke | flex_item::media), _state(state), _display(std::move(display)),
+	_other_screen(other_screen)
 {
 }
 
@@ -727,12 +726,22 @@ sizei c64_screen_control::measure(render::measure_context& mc, const int width_l
 {
 	bool whole = true;
 	const auto picture = fit_c64_picture({width_limit, width_limit * 3}, whole);
+	if (_other_screen) return {width_limit, picture.cy};
 	return {width_limit, picture.cy + mc.padding2 + button_height(mc)};
 }
 
 void c64_screen_control::layout(render::measure_context& mc, const recti bounds_in)
 {
 	bounds = bounds_in;
+
+	if (_other_screen)
+	{
+		// The picture alone, as large as the screen takes it; Back and the port are the window's.
+		const auto picture = fit_c64_picture(bounds.extent(), _whole_scale);
+		_picture = center_rect(picture, bounds);
+		_back = _port = _hint = {};
+		return;
+	}
 
 	const auto gap = mc.padding2;
 	const auto row_height = button_height(mc);
@@ -767,7 +776,7 @@ c64_screen_control::part c64_screen_control::part_at(const pointi loc) const
 	if (_back.contains(loc)) return part::back;
 
 	const auto session = _display->_c64;
-	if (session && session->state() != c64_session::status::failed && _port.contains(loc)) return part::port;
+	if (session && session->state() != lib64::host::session::status::failed && _port.contains(loc)) return part::port;
 	return part::none;
 }
 
@@ -784,7 +793,8 @@ std::vector<recti> c64_screen_control::keyboard_parts() const
 	if (!_back.is_empty()) parts.emplace_back(_back);
 
 	const auto session = _display->_c64;
-	if (session && session->state() != c64_session::status::failed && !_port.is_empty()) parts.emplace_back(_port);
+	if (session && session->state() != lib64::host::session::status::failed && !_port.is_empty())
+		parts.emplace_back(_port);
 	return parts;
 }
 
@@ -794,11 +804,12 @@ void c64_screen_control::render(render::draw_context& dc, const pointi element_o
 	const auto session = d->_c64;
 	// Back and Escape end the session before the elements are rebuilt, so a frame can be drawn in between with no
 	// machine at all: that is black, as a machine switched off is, rather than one that could not start.
-	const auto failed = session && session->state() == c64_session::status::failed;
+	const auto failed = session && session->state() == lib64::host::session::status::failed;
 	const auto running = session && !failed;
 	const auto alpha = dc.colors.alpha;
 	const auto picture = _picture.offset(element_offset);
-	d->_c64_picture_bounds = picture;
+	// Where the window's picture is, which a new frame of the machine repaints alone.
+	if (!_other_screen) d->_c64_picture_bounds = picture;
 
 	if (running)
 	{
@@ -821,8 +832,9 @@ void c64_screen_control::render(render::draw_context& dc, const pointi element_o
 
 	if (running && d->_c64_texture && d->_c64_frame_number > 0)
 	{
-		dc.draw_texture(d->_c64_texture, picture, recti(0, 0, c64_session::picture_width, c64_session::picture_height),
-		                alpha, _whole_scale ? render::texture_sampler::point : render::texture_sampler::bilinear);
+		dc.draw_texture(d->_c64_texture, picture,
+		                recti(0, 0, lib64::host::session::picture_width, lib64::host::session::picture_height), alpha,
+		                _whole_scale ? render::texture_sampler::point : render::texture_sampler::bilinear);
 	}
 	else
 	{
@@ -837,6 +849,8 @@ void c64_screen_control::render(render::draw_context& dc, const pointi element_o
 		dc.draw_text(tt.c64_failed, picture.inflate(-dc.padding2), render::font_face::dialog,
 		             render::text_style::multiline_center, text, {});
 	}
+
+	if (_other_screen) return;
 
 	draw_button(dc, tt.command_browse_back, _back.offset(element_offset), _hot == part::back,
 	            _pressed && _hot == part::back);
@@ -886,6 +900,7 @@ void c64_screen_control::dispatch_event(const view_element_event& event)
 view_controller_ptr c64_screen_control::controller_from_location(const view_host_ptr& host, const pointi loc,
                                                                  const pointi element_offset, hit_test_context& /*ctx*/)
 {
+	if (_other_screen) return nullptr;
 	const auto p = part_at(loc - element_offset);
 	if (p == part::none) return nullptr;
 

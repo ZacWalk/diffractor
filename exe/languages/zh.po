@@ -332,6 +332,15 @@ msgstr "全屏"
 msgid "Group by Album/Show"
 msgstr "按专辑/节目分组"
 
+msgid "Group by Year"
+msgstr "按年份分组"
+
+msgid "Group by Artist"
+msgstr "按艺术家分组"
+
+msgid "Group by Genre"
+msgstr "按流派分组"
+
 msgid "Group by Camera"
 msgstr "按相机分组"
 
@@ -467,6 +476,12 @@ msgstr "固定或保留项目"
 msgid "Play/Pause"
 msgstr "播放/暂停"
 
+msgid "Jump back"
+msgstr "后退"
+
+msgid "Jump forward"
+msgstr "前进"
+
 msgid "Print"
 msgstr "打印"
 
@@ -586,6 +601,18 @@ msgstr "先显示最早的项目"
 
 msgid "Show newest items first"
 msgstr "先显示最新的项目"
+
+msgid "Show names from Z to A"
+msgstr "按名称从 Z 到 A 显示"
+
+msgid "Show names from A to Z"
+msgstr "按名称从 A 到 Z 显示"
+
+msgid "Show smallest items first"
+msgstr "先显示最小的项目"
+
+msgid "Show largest items first"
+msgstr "先显示最大的项目"
 
 msgid "Sort by Group order (Default)"
 msgstr "按分组顺序排序（默认）"
@@ -733,6 +760,9 @@ msgstr "显示总项目饼图"
 
 msgid "Show world map"
 msgstr "显示世界地图"
+
+msgid "One per line: [Title](search or folder), or # Heading to start a group."
+msgstr "每行一个：[标题](搜索或文件夹)，或用 # 标题开始一个分组。"
 
 msgid "Darks"
 msgstr "暗部"
@@ -976,9 +1006,6 @@ msgstr "创建文件夹失败：{}"
 
 msgid "Add '{}' to favorites."
 msgstr "将“{}”添加到收藏夹。"
-
-msgid "Failed to add. Maximum number of favorites reached."
-msgstr "添加失败。已达到收藏数量上限。"
 
 msgid "Remove '{}' from favorite folders or searches."
 msgstr "从收藏夹或搜索中删除“{}”。"
@@ -1712,6 +1739,9 @@ msgstr "今天"
 msgid "Yesterday"
 msgstr "昨天"
 
+msgid "Unspecified"
+msgstr "未指定"
+
 msgid "{} has modifications"
 msgstr "{} 有修改"
 
@@ -2147,6 +2177,27 @@ msgstr "什么也没找到。"
 msgid "Empty Folder"
 msgstr "空文件夹"
 
+msgid "No item has both {} and {}."
+msgstr "没有项目同时包含 {} 和 {}。"
+
+msgid "Show either"
+msgstr "显示任一项"
+
+msgid "{} holds only folders."
+msgstr "{} 只包含文件夹。"
+
+msgid "{} was searched, but not its subfolders."
+msgstr "已搜索 {}，但未搜索其子文件夹。"
+
+msgid "Include its subfolders"
+msgstr "包括其子文件夹"
+
+msgid "'{}:' isn't something Diffractor searches by, so it looked for '{}'."
+msgstr "Diffractor 不按“{}:”搜索，因此搜索了“{}”。"
+
+msgid "Also show items taken at {}"
+msgstr "同时显示在{}拍摄的项目"
+
 msgid "Search only covers folders in your collection."
 msgstr "搜索仅覆盖集合中的文件夹。"
 
@@ -2180,6 +2231,9 @@ msgstr "工具"
 msgid "Delay before showing the next item (in seconds)"
 msgstr "显示下一个项目之前的延迟（以秒为单位）"
 
+msgid "Jump back or forward by (seconds)"
+msgstr "后退或前进的间隔（秒）"
+
 msgid "Advanced"
 msgstr "高级"
 
@@ -2191,6 +2245,9 @@ msgstr "当用不可逆转的更改覆盖文件时，请制作原始备份副本
 
 msgid "Check for updates by connecting to the internet"
 msgstr "通过连接到互联网检查更新"
+
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "删除项目时确认。已删除的项目将移至回收站。"
 
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "删除项目时确认。已删除的项目将移至回收站。"
@@ -2228,6 +2285,18 @@ msgstr "打开文件时重用现有窗口"
 
 msgid "Show photos rotated based on recorded camera orientation"
 msgstr "显示根据记录的相机方向旋转的照片"
+
+msgid "Stop at the first and last item"
+msgstr "在第一个和最后一个项目处停止"
+
+msgid "Leave out of On this day"
+msgstr "从“历年今日”中排除"
+
+msgid "Each folder is left out with the folders in it. Searches you type still find everything."
+msgstr "每个文件夹及其中的文件夹都会被排除。您输入的搜索仍会找到所有内容。"
+
+msgid "People, one name per line."
+msgstr "人物，每行一个名字。"
 
 msgid "Updates"
 msgstr "更新"
@@ -2601,6 +2670,9 @@ msgstr "删除元数据"
 msgid "New name:"
 msgstr "新名称："
 
+msgid "Undo puts back what this change wrote. An item changed since is left as it is, and listed as skipped."
+msgstr "撤消会还原此次更改写入的内容。此后已更改的项目将保持原样，并列为已跳过。"
+
 msgid "When specifying a template:"
 msgstr "指定模板时："
 
@@ -2661,11 +2733,20 @@ msgstr "扫描失败。"
 msgid "Christmas"
 msgstr "圣诞节"
 
+msgid "taken 24-26 December"
+msgstr "拍摄于 12 月 24-26 日"
+
+msgid "taken 24 December"
+msgstr "拍摄于 12 月 24 日"
+
+msgid "taken 31 December and 1 January"
+msgstr "拍摄于 12 月 31 日和 1 月 1 日"
+
+msgid "taken Good Friday to Easter Monday"
+msgstr "拍摄于耶稣受难日至复活节星期一"
+
 msgid "Last 7 days"
 msgstr "过去 7 天"
-
-msgid "Search criteria or folder"
-msgstr "搜索条件或文件夹"
 
 msgid "Searching..."
 msgstr "正在寻找..."
@@ -2829,8 +2910,14 @@ msgstr "分析后文件发生变化。再次分析以查看更新的操作。"
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "要删除的本地文件：{}。要删除的远程文件：{}。"
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "同步将永久删除文件。这些文件无法从回收站恢复。"
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "同步将永久删除文件。这些文件无法从回收站恢复。"
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "现有文件将被覆盖。其当前内容无法从回收站恢复。"
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "现有文件将被覆盖。其当前内容无法从回收站恢复。"
@@ -3125,6 +3212,11 @@ msgid_plural "{count} items here"
 msgstr[0] "这里有 1 个项目"
 msgstr[1] "这里有 {count} 个项目"
 
+msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgstr[0] "正在读取您的集合 - 目前 1 个项目。文件夹现在即可打开和播放；搜索、重复项和地图会随着读取逐步完善。"
+msgstr[1] "正在读取您的集合 - 目前 {count} 个项目。文件夹现在即可打开和播放；搜索、重复项和地图会随着读取逐步完善。"
+
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
 msgstr[0] "将评分设为 1 星"
@@ -3144,6 +3236,16 @@ msgid "1 duplicate item"
 msgid_plural "{count} duplicate items"
 msgstr[0] "1 个重复项目"
 msgstr[1] "{count} 个重复项目"
+
+msgid "{count} item here has copies in other folders"
+msgid_plural "{count} items here have copies in other folders"
+msgstr[0] "此处有 {count} 个项目在其他文件夹中有副本"
+msgstr[1] "此处有 {count} 个项目在其他文件夹中有副本"
+
+msgid "Show all {count}"
+msgid_plural "Show all {count}"
+msgstr[0] "显示 {count} 个"
+msgstr[1] "显示全部 {count} 个"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3186,6 +3288,11 @@ msgid_plural ""
 msgstr[0] "已导入 1 个项目，但无法设置其创建日期。"
 msgstr[1] "已导入 {count} 个项目，但无法设置其创建日期。"
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name} 将移至回收站。"
+msgstr[1] "{count} 个项目（{size}）将移至回收站。"
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "如果 Windows 可以回收，{first-name} 将移至回收站。"
@@ -3200,6 +3307,9 @@ msgid "You are about to delete {count} item."
 msgid_plural "You are about to delete {count} items."
 msgstr[0] "即将删除 {count} 个项目。"
 msgstr[1] "即将删除 {count} 个项目。"
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "这些项目无法移至回收站。它们将被永久删除，并且无法恢复。"
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "这些项目位于网络路径上。它们将被永久删除，并且无法从回收站恢复。"
@@ -3234,6 +3344,11 @@ msgid_plural "{count} items will have tags added or removed."
 msgstr[0] "将为 {first-name} 添加或移除标签。"
 msgstr[1] "将为 {count} 个项目添加或移除标签。"
 
+msgid "Remove from {count} item..."
+msgid_plural "Remove from {count} items..."
+msgstr[0] "从 {count} 个项目中移除..."
+msgstr[1] "从 {count} 个项目中移除..."
+
 msgid "{first-name} will have the date adjusted."
 msgid_plural "{count} items will have the date adjusted."
 msgstr[0] "将调整 {first-name} 的日期。"
@@ -3258,6 +3373,16 @@ msgid "{first-name} will have existing GPS position metadata overwritten."
 msgid_plural "{first-name} and {other} other items will have existing GPS position metadata overwritten."
 msgstr[0] "{first-name} 的现有 GPS 位置元数据将被覆盖。"
 msgstr[1] "{first-name} 和另外 {other} 个项目的现有 GPS 位置元数据将被覆盖。"
+
+msgid "1 group"
+msgid_plural "{count} groups"
+msgstr[0] "1 个分组"
+msgstr[1] "{count} 个分组"
+
+msgid "1 more group is not shown. Select fewer items to see it."
+msgid_plural "{count} more groups are not shown. Select fewer items to see them."
+msgstr[0] "还有 1 个分组未显示。请选择较少的项目以查看。"
+msgstr[1] "还有 {count} 个分组未显示。请选择较少的项目以查看。"
 
 msgid "Choose a valid new starting date and time."
 msgstr "请选择有效的新起始日期和时间。"
@@ -3344,6 +3469,15 @@ msgstr "输入一个或多个要添加或移除的标签。"
 
 msgid "no change"
 msgstr "无更改"
+
+msgid "Rename..."
+msgstr "重命名..."
+
+msgid "Rename '{}' on every item in the collection that holds it. Their other tags stay, and a name another tag already has joins the two."
+msgstr "在集合中所有带有“{}”的项目上重命名该标签。其他标签保留；如果新名称已被另一个标签使用，两个标签将合并。"
+
+msgid "Remove '{}' from every item in the collection that holds it. Their other tags stay."
+msgstr "从集合中所有带有“{}”的项目上移除该标签。其他标签保留。"
 
 msgid "Select items to tag"
 msgstr "选择要添加标签的项目"
@@ -3461,6 +3595,18 @@ msgstr "搜索所有名为{}的地点"
 
 msgid "Show items with no location"
 msgstr "显示没有位置的项目"
+
+msgid "Places from nearby photos"
+msgstr "来自附近照片的地点"
+
+msgid "The selected items without a place, in groups each taken within 15 minutes of a photo with one, which is shown first. Tick the groups to give them that photo's place. Nothing is written until you press Add location, and a place already set is kept."
+msgstr "所选的无地点项目，按在有地点的照片前后 15 分钟内拍摄分组显示，该照片显示在最前面。勾选要使用该照片地点的分组。在您按下“添加位置”之前不会写入任何内容，已设置的地点会保留。"
+
+msgid "None of the selected items without a place was taken within 15 minutes of a photo with one."
+msgstr "所选的无地点项目中，没有一个是在有地点的照片前后 15 分钟内拍摄的。"
+
+msgid "{}, within {}"
+msgstr "{}，{}以内"
 
 msgid "Search within {} of {}"
 msgstr "搜索{}范围内的内容（{}）"
@@ -3620,6 +3766,9 @@ msgstr "同一时间拍摄"
 
 msgid "Taken in the same place"
 msgstr "同一地点拍摄"
+
+msgid "On this day"
+msgstr "历年今日"
 
 msgid "Recovered from a startup problem"
 msgstr "已从启动问题中恢复"
@@ -3915,11 +4064,11 @@ msgstr "各文件夹的内容"
 msgid "Films and TV shows are named, numbered and dated from their file names. Personal recordings and music are left as they are. Decided by each file's name treats a file as a film or an episode when its name reads like a release."
 msgstr "电影和电视剧会根据文件名命名、编号并标注日期。个人录像和音乐保持原样。“按每个文件的名称决定”会将名称看起来像发布名称的文件视为电影或剧集。"
 
-msgid "Choose collection folders above, and save, to say what each holds."
-msgstr "在上方选择集合文件夹并保存，即可指定每个文件夹的内容。"
+msgid "Choose collection folders above to say what each holds."
+msgstr "在上方选择集合文件夹，以说明每个文件夹包含的内容。"
 
-msgid "A folder added above is listed here once the options are saved."
-msgstr "在上方添加的文件夹会在保存选项后显示在此处。"
+msgid "Include subfolders of {0}"
+msgstr "包括 {0} 的子文件夹"
 
 msgid "Read titles, plots, seasons, episodes and dates from the .nfo files Kodi, Jellyfin and Emby keep beside videos. The collection is read again when this changes."
 msgstr "从 Kodi、Jellyfin 和 Emby 保存在视频旁的 .nfo 文件中读取标题、剧情、季、集和日期。更改此项后将重新读取集合。"
@@ -4145,6 +4294,30 @@ msgstr "单击可显示此次旅行在该地拍摄的项目。"
 msgid "Nothing was taken then."
 msgstr "这段时间没有拍摄任何项目。"
 
+msgid "Click to show the items taken in these years."
+msgstr "单击以显示这些年份拍摄的项目。"
+
+msgid "Show these years one by one"
+msgstr "逐年显示这些年份"
+
+msgid "Fold these years into one row"
+msgstr "将这些年份折叠为一行"
+
+msgid "Calendar"
+msgstr "日历"
+
+msgid "Click to show the day's items."
+msgstr "单击以显示当天的项目。"
+
+msgid "Click to show the items taken on this date in every year."
+msgstr "单击以显示每年这一天拍摄的项目。"
+
+msgid "Nothing names {} yet. Names come from your files, as photo apps write them, or from face search, which stays off until you turn it on in Faces."
+msgstr "目前还没有任何内容标注 {}。名称来自您的文件（由照片应用写入），或来自人脸搜索；人脸搜索在您于“人脸”中开启之前保持关闭。"
+
+msgid "Most often with"
+msgstr "最常一起出现"
+
 msgid "1 trip away"
 msgid_plural "{count} trips away"
 msgstr[0] "1 次旅行"
@@ -4154,6 +4327,21 @@ msgid "1 item taken in {first-name}"
 msgid_plural "{count} items taken in {first-name}"
 msgstr[0] "在{first-name}拍摄的 1 个项目"
 msgstr[1] "在{first-name}拍摄的 {count} 个项目"
+
+msgid "{total} of 1 year"
+msgid_plural "{total} of {count} years"
+msgstr[0] "1 年中的 {total} 年"
+msgstr[1] "{count} 年中的 {total} 年"
+
+msgid "Review 1 suggested face"
+msgid_plural "Review {count} suggested faces"
+msgstr[0] "检查 1 张建议的人脸"
+msgstr[1] "检查 {count} 张建议的人脸"
+
+msgid "1 year"
+msgid_plural "{count} years"
+msgstr[0] "1 年"
+msgstr[1] "{count} 年"
 
 msgid "Show in Explore"
 msgstr "在探索中显示"
@@ -4194,6 +4382,9 @@ msgstr "全部命名"
 msgid "Hide all"
 msgstr "全部隐藏"
 
+msgid "Mark all as not faces"
+msgstr "全部标记为不是人脸"
+
 msgid "Confirm every suggested face here as this person. You are asked first."
 msgstr "将此处所有建议的人脸确认为此人。操作前会先询问您。"
 
@@ -4202,6 +4393,9 @@ msgstr "将此组中的所有人脸命名为同一个人：选择一个姓名，
 
 msgid "Hide every face in this group from review. Hidden lists them, and Show again brings them back."
 msgstr "在审核中隐藏此组中的所有人脸。它们会列在“隐藏”中，使用“重新显示”可恢复。"
+
+msgid "Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back."
+msgstr "将此处的每张人脸标记为不是人脸。它们会列在“隐藏”的“不是人脸”下，使用“重新显示”可恢复。"
 
 msgid "Move to {}"
 msgstr "移至{}"
@@ -4229,6 +4423,9 @@ msgstr "选择日期或行程即可打开相应项目。"
 
 msgid "Hidden"
 msgstr "隐藏"
+
+msgid "Not faces"
+msgstr "不是人脸"
 
 msgid "Click to rename."
 msgstr "单击以重命名。"
@@ -4307,6 +4504,26 @@ msgid_plural "{count} faces"
 msgstr[0] "1 张人脸"
 msgstr[1] "{count} 张人脸"
 
+msgid "1 not a face"
+msgid_plural "{count} not faces"
+msgstr[0] "1 个不是人脸"
+msgstr[1] "{count} 个不是人脸"
+
+msgid "Delete picture..."
+msgid_plural "Delete {count} pictures..."
+msgstr[0] "删除图片..."
+msgstr[1] "删除 {count} 张图片..."
+
+msgid "Delete video..."
+msgid_plural "Delete {count} videos..."
+msgstr[0] "删除视频..."
+msgstr[1] "删除 {count} 个视频..."
+
+msgid "Delete picture or video..."
+msgid_plural "Delete {count} pictures and videos..."
+msgstr[0] "删除图片或视频..."
+msgstr[1] "删除 {count} 个图片和视频..."
+
 msgid "1 person"
 msgid_plural "{count} people"
 msgstr[0] "1 个人"
@@ -4343,8 +4560,14 @@ msgstr "隐藏"
 msgid "Show again"
 msgstr "重新显示"
 
+msgid "Not a face"
+msgstr "不是人脸"
+
 msgid "Person search"
 msgstr "人物搜索"
+
+msgid "Their years"
+msgstr "此人的岁月"
 
 msgid "Open in folder"
 msgstr "在文件夹中打开"
@@ -4372,6 +4595,21 @@ msgstr "单独的人脸"
 
 msgid "Small or unclear faces"
 msgstr "较小或不清晰的人脸"
+
+msgid "Probably not faces"
+msgstr "可能不是人脸"
+
+msgid "Lookalikes together, largest groups first, each by date taken"
+msgstr "相似的人脸放在一起，最大的组在前，每组按拍摄日期排列"
+
+msgid "Review faces here"
+msgstr "检查此处的人脸"
+
+msgid "In {} and its subfolders"
+msgstr "在 {} 及其子文件夹中"
+
+msgid "All Unknown"
+msgstr "全部未知"
 
 msgid "Finding faces..."
 msgstr "正在查找人脸..."
@@ -4557,6 +4795,12 @@ msgstr "不会再为这些面孔推荐此人。你仍可将其命名为其他人
 msgid "Show these faces again without changing their names or rejections."
 msgstr "重新显示这些面孔，不更改姓名或已拒绝的建议。"
 
+msgid "Say the selected faces are not faces at all, such as a statue or a poster. They are hidden and counted as no faces, and faces very like them are listed apart. Show again brings them back."
+msgstr "表示所选的人脸根本不是人脸，例如雕像或海报。它们会被隐藏且不计为人脸，与它们非常相似的人脸会单独列出。使用“重新显示”可恢复。"
+
+msgid "Delete the picture or video each selected face is in, as Delete does in Items."
+msgstr "删除每张所选人脸所在的图片或视频，与“项目”中的“删除”相同。"
+
 msgid "Select one named person."
 msgstr "请选择一位已命名的人物。"
 
@@ -4637,3 +4881,114 @@ msgstr "因没有明确签名而未导出的面孔决定数：{}。"
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "面孔记录正在更新。请等待识别完成，然后重新导出。"
+
+msgid "{} cannot be read right now. {}"
+msgstr "目前无法读取 {}。{}"
+
+msgid "All files"
+msgstr "所有文件"
+
+msgid "&Open"
+msgstr "打开(&O)"
+
+msgid "&Replace"
+msgstr "替换(&R)"
+
+msgid "Select &Folder"
+msgstr "选择文件夹(&F)"
+
+msgid "&Up"
+msgstr "向上(&U)"
+
+msgid "Cannot read '{}'"
+msgstr "无法读取“{}”"
+
+msgid "Choose a file to open"
+msgstr "选择要打开的文件"
+
+msgid "{} folders, {} files"
+msgstr "{} 个文件夹，{} 个文件"
+
+msgid "This folder is empty"
+msgstr "此文件夹为空"
+
+msgid "That is not a name a file can have"
+msgstr "文件不能使用这个名称"
+
+msgid "Name:"
+msgstr "名称："
+
+msgid "No folders in here"
+msgstr "这里没有文件夹"
+
+msgid "Nothing matches"
+msgstr "没有匹配项"
+
+msgid "'{}' was not found"
+msgstr "未找到“{}”"
+
+msgid "Open File"
+msgstr "打开文件"
+
+msgid "Open Files"
+msgstr "打开多个文件"
+
+msgid "Desktop"
+msgstr "桌面"
+
+msgid "Documents"
+msgstr "文档"
+
+msgid "Downloads"
+msgstr "下载"
+
+msgid "Home"
+msgstr "主文件夹"
+
+msgid "Pictures"
+msgstr "图片"
+
+msgid "Videos"
+msgstr "视频"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "“{}”已存在。是否替换？"
+
+msgid "Replace File"
+msgstr "替换文件"
+
+msgid "Save As"
+msgstr "另存为"
+
+msgid "Type a name to save as"
+msgstr "输入要保存的文件名"
+
+msgid "OK"
+msgstr "确定"
+
+msgid "&Yes"
+msgstr "是(&Y)"
+
+msgid "&No"
+msgstr "否(&N)"
+
+msgid "&Retry"
+msgstr "重试(&R)"
+
+msgid "Show on another screen"
+msgstr "在另一个屏幕上显示"
+
+msgid "Captions on the other screen"
+msgstr "在另一个屏幕上显示说明"
+
+msgid "Automatic"
+msgstr "自动"
+
+msgid "Shows the selection full screen on another monitor, while this window shows its details"
+msgstr "在另一台显示器上全屏显示所选内容，同时本窗口显示其详细信息"
+
+msgid "Shown on the other screen"
+msgstr "已在另一个屏幕上显示"
+
+msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
+msgstr "拖动框可移动另一个屏幕显示的内容。用滚轮或双击在那里缩放。"

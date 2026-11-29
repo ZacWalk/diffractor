@@ -63,6 +63,13 @@ namespace
 		return found != devices.end() ? found->name : std::string(tt.audio_device_default.sv());
 	}
 
+	// What the screen chooser shows: Automatic, or the screen chosen, by the name the page gave it then.
+	std::string other_screen_text(const settings_t& s)
+	{
+		if (s.other_screen.empty()) return std::string(tt.screen_automatic.sv());
+		return s.other_screen_name.empty() ? s.other_screen : s.other_screen_name;
+	}
+
 	// The app's languages: English, and each translation installed beside it.
 	std::vector<std::string> installed_languages()
 	{
@@ -143,10 +150,127 @@ namespace
 		return std::make_shared<ui::select_control>(frame, std::string_view{}, text, std::move(commands),
 		                                            icon_index::down);
 	}
+
+	// The collection as the page's copy names it now, its other folders as typed.
+	settings_t::index_t edited_collection(const options_view::edit_state& edit)
+	{
+		auto result = edit.settings.collection;
+		result.more_folders = core::combine(split_collection_folders(edit.more_folders), "\n", true);
+		return result;
+	}
+
+	const options_view::edit_state::folder_choice* find_choice(const options_view::edit_state& edit,
+	                                                           const core::folder_path folder)
+	{
+		const auto found = std::ranges::find_if(edit.folders, [folder](const auto& c) { return c->folder == folder; });
+		return found != edit.folders.end() ? found->get() : nullptr;
+	}
+
+	// What the page says of a folder, made when the folder is first listed: its subfolders taken, and its names
+	// deciding what it holds.
+	std::shared_ptr<options_view::edit_state::folder_choice> choice_for(options_view::edit_state& edit,
+	                                                                    const core::folder_path folder)
+	{
+		const auto found = std::ranges::find_if(edit.folders, [folder](const auto& c) { return c->folder == folder; });
+		if (found != edit.folders.end()) return *found;
+
+		auto result = std::make_shared<options_view::edit_state::folder_choice>();
+		result->folder = folder;
+		result->kind_name = library_kind_name(result->kind);
+		edit.folders.emplace_back(result);
+		return result;
+	}
+
+	// The folders the page's copy names, each with whether the collection takes its subfolders and what it holds.
+	// It follows the folders ticked and typed above as they change, so a folder is set before it is first read.
+	class collection_folder_list final : public view_elements
+	{
+		std::shared_ptr<options_view::edit_state> _edit;
+		// Held, not referenced: the page's frame is a local of the function that builds the page.
+		ui::frame_ptr _parent;
+		std::vector<core::folder_path> _listed;
+		std::vector<core::folder_path> _roots;
+		bool _built = false;
+
+		void build()
+		{
+			clear();
+
+			if (_listed.empty())
+			{
+				add(std::make_shared<text_element>(tt.options_library_types_choose));
+				return;
+			}
+
+			for (const auto& folder : _listed)
+			{
+				const auto choice = choice_for(*_edit, folder);
+
+				if (std::ranges::find(_roots, folder) != _roots.end())
+				{
+					// Named for its folder, so each box can be told apart - read aloud, or set by an agent session.
+					add(std::make_shared<ui::check_control>(
+						_parent, str_format(tt.options_include_subfolders.sv(), folder.text()), choice->subfolders));
+				}
+				else
+				{
+					add(std::make_shared<text_element>(folder.text()));
+				}
+
+				add(make_chooser(_parent, choice->kind_name, [choice](const std::shared_ptr<ui::select_control>& sel)
+				{
+					std::vector<ui::command_ptr> result;
+
+					for (const auto kind : all_library_kinds)
+					{
+						auto c = std::make_shared<ui::command>();
+						c->text = library_kind_name(kind);
+						c->checked = choice->kind == kind;
+						c->invoke = [choice, sel, kind]
+						{
+							choice->kind = kind;
+							choice->kind_name = library_kind_name(kind);
+							sel->update_text(choice->kind_name);
+						};
+						result.emplace_back(std::move(c));
+					}
+
+					return result;
+				}));
+			}
+		}
+
+	public:
+		collection_folder_list(std::shared_ptr<options_view::edit_state> edit, ui::frame_ptr frame) :
+			_edit(std::move(edit)), _parent(std::move(frame))
+		{
+			flex_container.direction = ui::flex_direction::column;
+			flex_container.wrap = ui::flex_wrap::no_wrap;
+			flex_container.align_items = ui::flex_align::start;
+			padding(0);
+			refresh(false);
+		}
+
+		// Lists the folders the page's copy names now, and lays the page out again where that changed the list.
+		void refresh(const bool lay_out = true)
+		{
+			const auto collection = edited_collection(*_edit);
+			auto listed = library_type_folders(collection, _edit->local);
+			auto roots = collection_root_folders(collection, _edit->local);
+			if (_built && listed == _listed && roots == _roots) return;
+
+			_listed = std::move(listed);
+			_roots = std::move(roots);
+			_built = true;
+			build();
+
+			if (lay_out && _parent) _parent->layout();
+		}
+	};
 }
 
-std::vector<core::folder_path> library_type_folders(const settings_t::index_t& collection,
-                                                    const platform::local_folders_result& local)
+std::vector<core::folder_path> collection_root_folders(const settings_t::index_t& collection,
+                                                       const platform::local_folders_result& local)
 {
 	std::vector<core::folder_path> result;
 
@@ -171,7 +295,41 @@ std::vector<core::folder_path> library_type_folders(const settings_t::index_t& c
 		if (!folder.empty() && !core::is_exclude(folder) && core::is_path(folder)) add(core::folder_path(folder));
 	}
 
-	for (const auto& [folder, kind] : parse_library_types(collection.library_types)) add(folder);
+	return result;
+}
+
+std::vector<core::folder_path> library_type_folders(const settings_t::index_t& collection,
+                                                    const platform::local_folders_result& local)
+{
+	auto result = collection_root_folders(collection, local);
+
+	for (const auto& [folder, kind] : parse_library_types(collection.library_types))
+	{
+		if (std::ranges::none_of(result, [folder](const core::folder_path f) { return f == folder; }))
+			result.emplace_back(folder);
+	}
+
+	return result;
+}
+
+std::vector<screen_choice> screen_choices(const std::span<const platform::monitor> all)
+{
+	std::vector<const platform::monitor*> by_place;
+	for (const auto& m : all) by_place.push_back(&m);
+	std::ranges::stable_sort(by_place, {}, [](const platform::monitor* m)
+	{ return std::pair(m->bounds.left, m->bounds.top); });
+
+	std::vector<std::string> names;
+	for (const auto* const m : by_place)
+		names.emplace_back(m->name.empty() ? prop::format_dimensions(m->bounds.extent()) : m->name);
+
+	std::vector<screen_choice> result;
+	for (size_t i = 0; i < by_place.size(); ++i)
+	{
+		const auto same = std::ranges::count(names, names[i]);
+		const auto number = std::count(names.begin(), names.begin() + static_cast<ptrdiff_t>(i) + 1, names[i]);
+		result.push_back({by_place[i]->id, same > 1 ? std::format("{} ({})", names[i], number) : names[i]});
+	}
 
 	return result;
 }
@@ -185,11 +343,16 @@ template <typename To, typename Visit> static void visit_edited_options(const se
 	visit(from.scale_up, to.scale_up);
 	visit(from.highlight_large_items, to.highlight_large_items);
 	visit(from.sort_dates_descending, to.sort_dates_descending);
+	visit(from.sort_names_descending, to.sort_names_descending);
+	visit(from.sort_sizes_ascending, to.sort_sizes_ascending);
 	visit(from.large_font, to.large_font);
 	visit(from.show_shadow, to.show_shadow);
 	visit(from.raw_preview, to.raw_preview);
 	visit(from.verbose_metadata, to.verbose_metadata);
 	visit(from.zoom_navigator, to.zoom_navigator);
+	visit(from.stop_at_ends, to.stop_at_ends);
+	visit(from.on_this_day_folders, to.on_this_day_folders);
+	visit(from.on_this_day_people, to.on_this_day_people);
 
 	// Application
 	visit(from.show_hidden, to.show_hidden);
@@ -206,8 +369,14 @@ template <typename To, typename Visit> static void visit_edited_options(const se
 	visit(from.repeat, to.repeat);
 	visit(from.sound_device, to.sound_device);
 	visit(from.slideshow_delay, to.slideshow_delay);
+	visit(from.seek_step, to.seek_step);
 	visit(from.subtitles, to.subtitles);
 	visit(from.subtitle_language, to.subtitle_language);
+
+	// Another screen
+	visit(from.other_screen, to.other_screen);
+	visit(from.other_screen_name, to.other_screen_name);
+	visit(from.other_screen_captions, to.other_screen_captions);
 
 	// Collection
 	visit(from.collection, to.collection);
@@ -225,7 +394,7 @@ template <typename To, typename Visit> static void visit_edited_options(const se
 	visit(from.sidebar.show_labels, to.sidebar.show_labels);
 	visit(from.sidebar.show_favorite_tags_only, to.sidebar.show_favorite_tags_only);
 	visit(from.sidebar.history_start_year, to.sidebar.history_start_year);
-	visit(from.search, to.search);
+	visit(from.favorite_searches, to.favorite_searches);
 	visit(from.favorite_tags, to.favorite_tags);
 
 	// Saving
@@ -239,8 +408,10 @@ template <typename To, typename Visit> static void visit_edited_options(const se
 	visit(from.avif_lossless, to.avif_lossless);
 
 	// Updates and advanced
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	visit(from.check_for_updates, to.check_for_updates);
+#endif
+#ifndef WINSTORE
 	visit(from.send_crash_dumps, to.send_crash_dumps);
 #endif
 	visit(from.use_gpu, to.use_gpu);
@@ -253,6 +424,7 @@ void apply_edited_options(const settings_t& from, settings_t& to)
 	visit_edited_options(from, to, [](const auto& field_from, auto& field_to) { field_to = field_from; });
 	to.slideshow_delay = std::clamp(to.slideshow_delay, settings_t::min_slideshow_delay,
 	                                settings_t::max_slideshow_delay);
+	to.seek_step = std::clamp(to.seek_step, settings_t::min_seek_step, settings_t::max_seek_step);
 }
 
 bool edited_options_differ(const settings_t& a, const settings_t& b)
@@ -263,12 +435,46 @@ bool edited_options_differ(const settings_t& a, const settings_t& b)
 	return differ;
 }
 
+// A list the page edits a line each - what On this day leaves out - as the settings store it: a line each, trimmed,
+// with no empty ones, so a blank line typed and taken away again is no change.
+static std::string stored_lines(const std::string_view text)
+{
+	std::string result;
+
+	for (const auto line : split_collection_folders(text))
+	{
+		const auto entry = core::trim(line);
+		if (entry.empty()) continue;
+		if (!result.empty()) result += '\n';
+		result += entry;
+	}
+
+	return result;
+}
+
 // The page's copy as Save stores it: its text forms put back into what is stored.
 static settings_t stored_form(const options_view::edit_state& edit)
 {
 	auto result = edit.settings;
-	result.collection.more_folders = core::combine(split_collection_folders(edit.more_folders), "\n", true);
-	result.collection.library_types = format_library_types(edit.library_types);
+	result.collection = edited_collection(edit);
+
+	// What the page says of each folder it lists now. Only a collection folder can be taken without its subfolders:
+	// one no longer in the collection keeps no such choice, to come back with it unseen.
+	std::vector<std::pair<core::folder_path, prop::library_kind>> kinds;
+	std::vector<core::folder_path> without_subfolders;
+	const auto roots = collection_root_folders(result.collection, edit.local);
+
+	for (const auto& folder : library_type_folders(result.collection, edit.local))
+	{
+		const auto* const choice = find_choice(edit, folder);
+		if (!choice) continue;
+		kinds.emplace_back(folder, choice->kind);
+		const auto is_root = std::ranges::find(roots, folder) != roots.end();
+		if (is_root && !choice->subfolders) without_subfolders.emplace_back(folder);
+	}
+
+	result.collection.library_types = format_library_types(kinds);
+	result.collection.without_subfolders = format_folders_without_subfolders(without_subfolders);
 	result.subtitles = edit.subtitles_off      ? subtitle_mode::off
 	                   : edit.subtitles_always ? subtitle_mode::always
 	                                           : subtitle_mode::foreign;
@@ -276,6 +482,9 @@ static settings_t stored_form(const options_view::edit_state& edit)
 	                : edit.repeat_all ? repeat_mode::repeat_all
 	                                  : repeat_mode::repeat_none;
 	result.zoom_navigator = edit.navigator_off ? zoom_navigator_mode::off : zoom_navigator_mode::auto_hide;
+	result.on_this_day_folders = stored_lines(edit.on_this_day_folders);
+	result.on_this_day_people = stored_lines(edit.on_this_day_people);
+	result.favorite_searches = parse_favorite_searches(edit.favorite_searches);
 	return result;
 }
 
@@ -290,22 +499,24 @@ void options_view::open(const options_section section)
 
 	const auto& s = edit->settings;
 	edit->more_folders = core::combine(split_collection_folders(s.collection.more_folders), "\r\n", false);
+	edit->local = platform::local_folders();
 
 	const auto kinds = parse_library_types(s.collection.library_types);
+	const auto without_subfolders = parse_folders_without_subfolders(s.collection.without_subfolders);
 
-	for (const auto& folder : library_type_folders(s.collection, platform::local_folders()))
+	for (const auto& folder : library_type_folders(s.collection, edit->local))
 	{
 		const auto found = std::ranges::find(kinds, folder, &std::pair<core::folder_path, prop::library_kind>::first);
-		edit->library_types.emplace_back(folder, found != kinds.end() ? found->second : prop::library_kind::automatic);
+		const auto choice = choice_for(*edit, folder);
+		choice->subfolders = !without_subfolders.contains(folder);
+		choice->kind = found != kinds.end() ? found->second : prop::library_kind::automatic;
+		choice->kind_name = library_kind_name(choice->kind);
 	}
-
-	// Sized once, before any control binds to an element.
-	for (const auto& [folder, kind] : edit->library_types)
-		edit->library_type_names.emplace_back(library_kind_name(kind));
 
 	edit->language_name = language_name(s.language);
 	edit->subtitle_language_name = subtitle_language_name(s.subtitle_language);
 	edit->sound_device_name = sound_device_name(s.sound_device, platform::list_audio_playback_devices());
+	edit->screen_name = other_screen_text(s);
 	edit->subtitles_off = s.subtitles == subtitle_mode::off;
 	edit->subtitles_always = s.subtitles == subtitle_mode::always;
 	edit->subtitles_foreign = s.subtitles == subtitle_mode::foreign;
@@ -314,6 +525,9 @@ void options_view::open(const options_section section)
 	edit->repeat_all = s.repeat == repeat_mode::repeat_all;
 	edit->navigator_auto_hide = s.zoom_navigator != zoom_navigator_mode::off;
 	edit->navigator_off = s.zoom_navigator == zoom_navigator_mode::off;
+	edit->on_this_day_folders = core::combine(split_collection_folders(s.on_this_day_folders), "\r\n", false);
+	edit->on_this_day_people = core::combine(split_collection_folders(s.on_this_day_people), "\r\n", false);
+	edit->favorite_searches = format_favorite_searches(s.favorite_searches);
 
 	_opened = std::make_shared<const settings_t>(stored_form(*edit));
 	_edit = std::move(edit);
@@ -400,16 +614,27 @@ void options_view::save()
 	                                edited.collection.onedrive_video != setting.collection.onedrive_video ||
 	                                edited.collection.onedrive_music != setting.collection.onedrive_music ||
 	                                edited.collection.more_folders != setting.collection.more_folders ||
-	                                edited.collection.library_types != setting.collection.library_types;
+	                                edited.collection.library_types != setting.collection.library_types ||
+	                                edited.collection.without_subfolders != setting.collection.without_subfolders;
 	const auto language_changed = edited.language != setting.language;
 	const auto sound_device_changed = edited.sound_device != setting.sound_device;
 	const auto read_nfo_changed = edited.read_nfo != setting.read_nfo;
 	const auto faces_changed = edited.faces.photos != setting.faces.photos ||
 	                           edited.faces.videos != setting.faces.videos;
+	const auto on_this_day_changed = edited.on_this_day_folders != setting.on_this_day_folders ||
+	                                 edited.on_this_day_people != setting.on_this_day_people;
 
 	apply_edited_options(edited, setting);
 
 	if (sound_device_changed) _state.change_audio_device(setting.sound_device);
+
+	// What On this day leaves out reaches the searches it makes, and the years its link counted are for another
+	// question now. Saving lists the items again, so a related search open now leaves them out too.
+	if (on_this_day_changed)
+	{
+		df::set_on_this_day_exclusions(on_this_day_exclusions_of(setting));
+		_state.forget_on_this_day();
+	}
 
 	// Only a change re-walks the collection, as it always has. An .nfo is read as a video is scanned, so a
 	// change to whether they are read has the collection read again.
@@ -455,16 +680,29 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_scale_up, s.scale_up));
 	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_highlight_large_items, s.highlight_large_items));
 	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_sort_dates_descending, s.sort_dates_descending));
+	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_sort_names_descending, s.sort_names_descending));
+	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_sort_sizes_ascending, s.sort_sizes_ascending));
 	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_view_large_font, s.large_font));
 	viewing->add(std::make_shared<ui::check_control>(frame, tt.options_show_shadow, s.show_shadow));
 	viewing->add(std::make_shared<ui::check_control>(frame, tt.preview_show_preview, s.raw_preview));
 	viewing->add(std::make_shared<ui::check_control>(frame, tt.show_verbose_metadata, s.verbose_metadata));
+	viewing->add(std::make_shared<ui::check_control>(frame, tt.options_stop_at_ends, s.stop_at_ends));
 	viewing->add(std::make_shared<text_element>(tt.command_zoom_navigator));
 	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_zoom_navigator_auto_hide,
 	                                                 edit->navigator_auto_hide, true, false, nullptr,
 	                                                 radio_group_navigator));
 	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_zoom_navigator_off, edit->navigator_off, true,
 	                                                 false, nullptr, radio_group_navigator));
+
+	// docs/design.md#selection-and-viewing: what On this day leaves out - folders, each with the folders in it, and
+	// people by name - which a search typed never does. Names are not words, so nothing marks them misspelt.
+	const auto on_this_day = make_section(tt.options_on_this_day_title);
+	on_this_day->add(std::make_shared<text_element>(tt.options_on_this_day_help));
+	on_this_day->add(std::make_shared<text_element>(tt.collection_options_more_folders));
+	on_this_day->add(std::make_shared<ui::folder_picker_control>(frame, edit->on_this_day_folders, true));
+	on_this_day->add(std::make_shared<text_element>(tt.options_on_this_day_people));
+	on_this_day->add(std::make_shared<ui::multi_line_edit_control>(frame, edit->on_this_day_people, 4, true,
+	                                                               std::function<void(std::string_view)>{}, false));
 
 	// Application
 	const auto application = make_section(tt.options_app_options);
@@ -496,7 +734,8 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 
 	// Confirmations
 	const auto confirmations = make_section(tt.options_confirmations_title);
-	confirmations->add(std::make_shared<ui::check_control>(frame, tt.options_confirm_del, s.confirm_deletions));
+	const auto& confirm_deletions_text = wastebasket_text(tt.options_confirm_del, tt.options_confirm_del_trash);
+	confirmations->add(std::make_shared<ui::check_control>(frame, confirm_deletions_text, s.confirm_deletions));
 	confirmations->add(std::make_shared<ui::check_control>(frame, tt.options_confirm_rotate, s.confirm_rotations));
 
 	// Playback
@@ -533,9 +772,45 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 		return result;
 	}));
 	playback->add(std::make_shared<text_element>(tt.option_slideshow_delay));
-	playback->add(std::make_shared<ui::slider_control>(frame, std::string_view{}, s.slideshow_delay,
-	                                                   settings_t::min_slideshow_delay,
-	                                                   settings_t::max_slideshow_delay));
+	playback->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, s.slideshow_delay,
+	                                               settings_t::min_slideshow_delay, settings_t::max_slideshow_delay));
+	// docs/design.md#keyboard: how far , and . and the wheel over the scrubber jump.
+	playback->add(std::make_shared<text_element>(tt.option_seek_step));
+	playback->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, s.seek_step, settings_t::min_seek_step,
+	                                               settings_t::max_seek_step));
+
+	// docs/design.md#another-screen: the screen Show on another screen uses - Automatic, the first other one, unless
+	// one is chosen - and whether a line there names the picture.
+	const auto other_screen = make_section(tt.command_other_screen);
+	other_screen->add(make_chooser(frame, edit->screen_name, [edit](const std::shared_ptr<ui::select_control>& sel)
+	{
+		std::vector<ui::command_ptr> result;
+		const auto offer = [&result, &edit, &sel](const std::string& id, const std::string& name)
+		{
+			auto c = std::make_shared<ui::command>();
+			c->text = id.empty() ? std::string(tt.screen_automatic.sv()) : name;
+			c->checked = edit->settings.other_screen == id;
+			c->invoke = [edit, sel, id, name]
+			{
+				edit->settings.other_screen = id;
+				edit->settings.other_screen_name = name;
+				sel->update_text(other_screen_text(edit->settings));
+			};
+			result.emplace_back(std::move(c));
+		};
+
+		offer({}, {});
+		auto choices = screen_choices(platform::monitors());
+		// One chosen before and not plugged in now is offered by the name it had, so what is chosen can be seen.
+		const auto& chosen = edit->settings.other_screen;
+		const auto is_chosen = [&chosen](const screen_choice& c) { return c.id == chosen; };
+		if (!chosen.empty() && std::ranges::none_of(choices, is_chosen))
+			choices.push_back({chosen, edit->settings.other_screen_name});
+		for (const auto& choice : choices) offer(choice.id, choice.name);
+		return result;
+	}));
+	other_screen->add(
+		std::make_shared<ui::check_control>(frame, tt.command_other_screen_captions, s.other_screen_captions));
 
 	// Subtitles
 	const auto subtitles = make_section(tt.subtitles_title);
@@ -569,82 +844,55 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 		return result;
 	}));
 
+	// What each folder holds and whether its subfolders are in the collection, listed as the folders above change.
+	const auto folder_list = std::make_shared<collection_folder_list>(edit, frame);
+	const auto local_folder_check = [&frame, &folder_list](const core::folder_path folder, bool& in_collection)
+	{
+		return std::make_shared<ui::check_control>(frame, folder.text(), in_collection, false, false,
+		                                           [folder_list](const bool) { folder_list->refresh(); });
+	};
+
 	// Collection folders
 	const auto folders = make_section(tt.collection_options_local_folders_title);
 	folders->add(std::make_shared<text_element>(tt.collection_info));
 	folders->add(std::make_shared<link_element>(tt.more_collection_options_information, [] { help(); }));
-	folders->add(std::make_shared<ui::check_control>(frame, local.pictures.text(), s.collection.pictures));
-	folders->add(std::make_shared<ui::check_control>(frame, local.video.text(), s.collection.video));
-	folders->add(std::make_shared<ui::check_control>(frame, local.music.text(), s.collection.music));
+	folders->add(local_folder_check(local.pictures, s.collection.pictures));
+	folders->add(local_folder_check(local.video, s.collection.video));
+	folders->add(local_folder_check(local.music, s.collection.music));
 
 	if (platform::exists(local.onedrive_pictures))
-		folders->add(
-			std::make_shared<ui::check_control>(frame, local.onedrive_pictures.text(), s.collection.onedrive_pictures));
+		folders->add(local_folder_check(local.onedrive_pictures, s.collection.onedrive_pictures));
 	if (platform::exists(local.onedrive_video))
-		folders->add(
-			std::make_shared<ui::check_control>(frame, local.onedrive_video.text(), s.collection.onedrive_video));
+		folders->add(local_folder_check(local.onedrive_video, s.collection.onedrive_video));
 	if (platform::exists(local.onedrive_music))
-		folders->add(
-			std::make_shared<ui::check_control>(frame, local.onedrive_music.text(), s.collection.onedrive_music));
+		folders->add(local_folder_check(local.onedrive_music, s.collection.onedrive_music));
 	if (platform::exists(local.dropbox_photos))
-		folders->add(std::make_shared<ui::check_control>(frame, local.dropbox_photos.text(), s.collection.drop_box));
+		folders->add(local_folder_check(local.dropbox_photos, s.collection.drop_box));
 
 	// Other folders
 	const auto other_folders = make_section(tt.collection_options_custom_folders_title);
 	other_folders->add(std::make_shared<text_element>(tt.collection_options_more_folders));
-	other_folders->add(std::make_shared<ui::folder_picker_control>(frame, edit->more_folders, true));
+	other_folders->add(std::make_shared<ui::folder_picker_control>(frame, edit->more_folders, true,
+	                                                               [folder_list](const std::string_view)
+	{ folder_list->refresh(); }));
 	other_folders->add(std::make_shared<text_element>(tt.collection_options_custom_locations_help));
 	other_folders->add(std::make_shared<text_element>(tt.collection_options_custom_folders_help));
 
 	// What each folder holds
 	const auto library = make_section(tt.options_library_types_title);
 	library->add(std::make_shared<text_element>(tt.options_library_types_help));
-
-	if (edit->library_types.empty())
-	{
-		library->add(std::make_shared<text_element>(tt.options_library_types_none));
-	}
-
-	for (auto i = 0_z; i < edit->library_types.size(); ++i)
-	{
-		library->add(std::make_shared<text_element>(edit->library_types[i].first.text()));
-		library->add(make_chooser(frame, edit->library_type_names[i],
-		                          [edit, i](const std::shared_ptr<ui::select_control>& sel)
-		{
-			std::vector<ui::command_ptr> result;
-
-			for (const auto kind : all_library_kinds)
-			{
-				auto c = std::make_shared<ui::command>();
-				c->text = library_kind_name(kind);
-				c->checked = edit->library_types[i].second == kind;
-				c->invoke = [edit, sel, i, kind]
-				{
-					edit->library_types[i].second = kind;
-					sel->update_text(library_kind_name(kind));
-				};
-				result.emplace_back(std::move(c));
-			}
-
-			return result;
-		}));
-	}
-
-	if (!edit->library_types.empty())
-	{
-		library->add(std::make_shared<text_element>(tt.options_library_types_added));
-	}
-
+	library->add(folder_list);
 	library->add(std::make_shared<ui::check_control>(frame, tt.options_read_nfo, s.read_nfo));
 
 	// Maintenance
 	const auto maintenance = make_section(tt.index_maintenance_title);
 	maintenance->add(std::make_shared<text_element>(format_index_text(_state)));
 	maintenance->add(std::make_shared<text_element>(tt.index_maintenance_help));
-	maintenance->add(ui::make_button(tt.defragment_and_compact, [actions = _actions]
+	const auto compact = ui::push_button(tt.defragment_and_compact, [actions = _actions]
 	{
 		if (actions.index_maintenance) actions.index_maintenance();
-	}));
+	});
+	maintenance->add(compact);
 	// Acts at once, as index maintenance does; the page's copy of the switches follows, so Save does not turn face
 	// search on again.
 	const auto face_search = make_section(tt.command_faces);
@@ -653,7 +901,7 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 	face_search->add(photos_switch);
 	face_search->add(videos_switch);
 	face_search->add(std::make_shared<text_element>(tt.face_search_local));
-	face_search->add(ui::make_button(tt.face_search_delete, [this, photos_switch, videos_switch, frame]
+	const auto delete_faces = ui::push_button(tt.face_search_delete, [this, photos_switch, videos_switch, frame]
 	{
 		if (!delete_face_data(_state, frame)) return;
 		photos_switch->checked(false);
@@ -667,7 +915,8 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 			opened.faces.videos = false;
 			_opened = std::make_shared<const settings_t>(std::move(opened));
 		}
-	}));
+	});
+	face_search->add(delete_faces);
 
 	// Sidebar
 	const auto sidebar = make_section(tt.options_sidebar_shown_title);
@@ -688,8 +937,9 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 
 	// Favorite searches and tags
 	const auto searches = make_section(tt.customise_searches_title);
-	searches->add(
-		std::make_shared<ui::two_col_table_control>(frame, s.search.title, s.search.path, settings_t::search_t::count));
+	searches->add(std::make_shared<text_element>(tt.customize_searches_help));
+	searches->add(std::make_shared<ui::multi_line_edit_control>(frame, edit->favorite_searches, 12, true,
+	                                                            std::function<void(std::string_view)>{}, false));
 
 	const auto tags = make_section(tt.customise_tags_title);
 	tags->add(std::make_shared<text_element>(tt.customise_tags_help));
@@ -701,21 +951,23 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 	const auto saving = make_section(tt.options_save_options);
 	saving->add(std::make_shared<ui::check_control>(frame, tt.options_backup_copy, s.create_originals));
 	saving->add(std::make_shared<text_element>(tt.options_jpeg_quality));
-	saving->add(std::make_shared<ui::slider_control>(frame, std::string_view{}, s.jpeg_save_quality, 0, 100));
+	saving->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, s.jpeg_save_quality, 0, 100));
 	saving->add(std::make_shared<text_element>(tt.options_webp_quality));
-	saving->add(std::make_shared<ui::slider_control>(frame, std::string_view{}, s.webp_quality, 1, 100));
+	saving->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, s.webp_quality, 1, 100));
 	saving->add(std::make_shared<ui::check_control>(frame, tt.lossless_compression, s.webp_lossless));
 	saving->add(std::make_shared<text_element>(tt.options_jxl_quality));
-	saving->add(std::make_shared<ui::slider_control>(frame, std::string_view{}, s.jxl_quality, 1, 100));
+	saving->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, s.jxl_quality, 1, 100));
 	saving->add(std::make_shared<ui::check_control>(frame, tt.lossless_compression, s.jxl_lossless));
 	saving->add(std::make_shared<text_element>(tt.options_avif_quality));
-	saving->add(std::make_shared<ui::slider_control>(frame, std::string_view{}, s.avif_quality, 1, 100));
+	saving->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, s.avif_quality, 1, 100));
 	saving->add(std::make_shared<ui::check_control>(frame, tt.lossless_compression, s.avif_lossless));
 
 	// Advanced
 	const auto advanced = make_section(tt.options_advanced);
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	advanced->add(std::make_shared<ui::check_control>(frame, tt.options_check_for_update, s.check_for_updates));
+#endif
+#ifndef WINSTORE
 	advanced->add(std::make_shared<ui::check_control>(frame, tt.options_send_crash_reports, s.send_crash_dumps));
 #endif
 	advanced->add(std::make_shared<ui::check_control>(frame, tt.options_use_gpu, s.use_gpu));
@@ -738,7 +990,7 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 	add_section(icon_index::set, tt.collection_title, tt.collection_options_info,
 	            {folders, other_folders, library, maintenance, face_search});
 	add_section(icon_index::preview, tt.options_section_viewing, tt.options_section_viewing_info,
-	            {viewing, playback, subtitles});
+	            {viewing, playback, subtitles, on_this_day, other_screen});
 	const auto sidebar_header = add_section(icon_index::navigation, tt.customise_sidebar_title,
 	                                        tt.customise_sidebar_desc, {sidebar, searches, tags});
 	add_section(icon_index::edit, tt.options_section_editing, tt.options_section_editing_info, {confirmations, saving});

@@ -41,22 +41,23 @@ public:
 		return _tracking ? platform::cursor::hand_up : platform::cursor::hand_down;
 	}
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		if (!_tracking)
 		{
 			_tracking = true;
-			_last_loc = _start_loc = loc;
+			_last_loc = _start_loc = e.loc;
 			_device_start = _parent.device_selection();
 			_existing_selection = _parent.selection();
 		}
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
 		if (_tracking)
 		{
-			_last_loc = loc;
+			_last_loc = e.loc;
 			update(true);
 		}
 	}
@@ -68,12 +69,13 @@ public:
 		_parent.device_selection(rr, false, true);
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		if (_tracking)
 		{
 			_tracking = false;
-			_last_loc = loc;
+			_last_loc = e.loc;
 			_parent._state.invalidate_view(view_invalid::controller);
 			update(false);
 		}
@@ -123,22 +125,23 @@ public:
 
 	platform::cursor cursor() const override { return platform::cursor::move; }
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		if (!_tracking)
 		{
-			_last_loc = _start_loc = loc;
+			_last_loc = _start_loc = e.loc;
 			_device_start = _parent.device_selection();
 			_existing_selection = _parent.selection();
 			_tracking = true;
 		}
 	}
 
-	void on_mouse_move(const pointi loc) override
+	void on_pointer_move(const platform::pointer_event& e) override
 	{
 		if (_tracking)
 		{
-			_last_loc = loc;
+			_last_loc = e.loc;
 			update(true);
 		}
 	}
@@ -163,12 +166,13 @@ public:
 		_parent.device_selection2(rr, active_point);
 	}
 
-	void on_mouse_left_button_up(const pointi loc, const platform::key_state /*keys*/) override
+	void on_pointer_up(const platform::pointer_event& e) override
 	{
+		if (e.button != platform::pointer_button::left) return;
 		if (_tracking)
 		{
 			_tracking = false;
-			_last_loc = loc;
+			_last_loc = e.loc;
 			update(false);
 		}
 	}

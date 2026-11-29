@@ -112,6 +112,7 @@ enum class icon_index
 	compare = 0xEAA1, // ic_fluent_item_compare_20_regular
 	undo = 0xE1A5, // ic_fluent_arrow_undo_20_regular
 	screen = 0xE685, // ic_fluent_desktop_20_regular
+	other_screen = 0xE68B, // ic_fluent_desktop_arrow_right_20_regular
 	question = 0xEF07, // ic_fluent_question_circle_20_regular
 	block = 0xEEE3, // ic_fluent_prohibited_20_regular
 	dock_bottom = 0xED22, // ic_fluent_panel_bottom_20_regular

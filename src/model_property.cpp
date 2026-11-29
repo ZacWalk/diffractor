@@ -362,6 +362,7 @@ static core::hash_map<unsigned short, prop::key_ref> build_properties_by_id()
 
 static property_map build_properties_by_name()
 {
+	// No name is a single letter: a letter and a colon is a drive, as in c:\photos, which the tokenizer keeps whole.
 	property_map result;
 
 	for (const auto& i : all_props)
@@ -436,7 +437,6 @@ static property_map build_properties_by_name()
 	result["timeline"] = prop::created_exif;
 	result["updated"] = prop::modified;
 	result["when"] = prop::created_exif;
-	result["x"] = prop::latitude;
 	result["years"] = prop::year;
 	result["year"] = prop::year;
 
@@ -454,11 +454,6 @@ static property_map build_properties_by_name()
 	result["fps"] = prop::frame_rate;
 	result["framerate"] = prop::frame_rate;
 	result["content"] = prop::contents;
-
-	// single-letter shortcuts - note "y" is the year, not the longitude
-	result["y"] = prop::year;
-	result["m"] = prop::modified;
-	result["c"] = prop::created_exif;
 
 	return result;
 }

@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include "libdesktop/ui/app_bars.h"
+#include "libdesktop/ui/menu_bar.h"
 #include "model_display.h"
 #include "model_tile_cache.h"
 #include "app_commands.h"
@@ -26,17 +28,24 @@ class selector_view;
 class edit_view;
 class movie_view;
 class media_view;
+class presentation_view;
 class rename_view;
 class batch_tool_view;
 class sync_view;
 class tags_view;
+class tag_review_view;
 class import_view;
 class locate_view;
 class explore_view;
 class faces_view;
 class options_view;
 class view_controls_host;
-class mcp_host;
+class diffractor_agent;
+
+namespace ui
+{
+	class agent_host;
+}
 
 using view_controls_host_ptr = std::shared_ptr<view_controls_host>;
 
@@ -45,21 +54,24 @@ extern icon_index volumes_icons[5];
 
 std::vector<std::pair<std::string_view, std::string>> calc_app_info(const index_state& index, bool include_state);
 bool is_app_installed();
+// The translation setting.language names, from the languages folder beside the program, as the window starts with it:
+// the words it shows, and those a name template makes. Nothing for English.
+void load_setting_language();
 
-inline float command_progress_alpha(const bool active, const int64_t total, const uint64_t tick_count)
+inline float command_progress_alpha(const bool active, const int64_t total, const int64_t now_ms)
 {
 	if (!active || total != 0) return 1.0f;
-	if (!render::animations_enabled) return 0.65f;
+	if (!render::animations_enabled()) return 0.65f;
 
 	constexpr int64_t period_ms = 1200;
 	constexpr double pi = 3.14159265358979323846;
-	const auto phase = static_cast<double>(tick_count % period_ms) / period_ms;
+	const auto phase = static_cast<double>(now_ms % period_ms) / period_ms;
 	return 0.45f + 0.35f * static_cast<float>((std::sin(phase * pi * 2.0) + 1.0) / 2.0);
 }
 
 inline bool command_progress_needs_animation(const bool active, const int64_t total)
 {
-	return render::animations_enabled && active && total == 0;
+	return render::animations_enabled() && active && total == 0;
 }
 
 // What each tick repaints on the status's behalf: the status bar while an open-ended run pulses in it,
@@ -77,38 +89,11 @@ inline status_repaint status_repaints(const bool progress_active, const int64_t 
 }
 
 // One part of a bar as arrange_bar sees it.
-struct bar_slot
-{
-	sizei extent;
-	// The narrowest the part stays useful at; zero when it cannot narrow at all.
-	int min_width = 0;
-	// The first thing given up when the bar is short of room.
-	bool optional = false;
-};
-
-struct bar_arrangement
-{
-	// One per slot, in the same order; empty for a slot given up.
-	std::vector<recti> slots;
-	// What is left once the slots and the gap beside them are placed: the title in the title bar, the
-	// status in the status bar. At the leading end for a trailing arrangement, and the other way round.
-	recti remainder;
-};
-
-enum class bar_alignment
-{
-	leading,
-	trailing,
-};
-
-// Aligns the slots to one end of `bounds`, each centred vertically, the right end unless asked
-// otherwise. When they do not fit, optional slots are given up first, then narrowing slots shrink
-// towards their minimum, and only then are whole slots dropped from the end furthest from the one
-// they are aligned to: for a trailing bar, where its commands sit, the trailing end is the last to
-// go, and the last slot standing is clipped to the bar rather than dropped. A slot with no width
-// takes no room, not even a gap.
-bar_arrangement arrange_bar(recti bounds, const std::vector<bar_slot>& slots, int gap,
-                            bar_alignment alignment = bar_alignment::trailing);
+// The bars' parts are arranged by libdesktop's rules (ui/app_bars.h), which ImageWalker and Potato share.
+using ui::arrange_bar;
+using ui::bar_alignment;
+using ui::bar_arrangement;
+using ui::bar_slot;
 
 // Whether a focused control is worked by key, which is then the control's before any meaning the view gives it:
 // Enter for a button or a toolbar, Space for any control, and the arrows, Home, End, Page Up and Page Down a
@@ -234,6 +219,20 @@ public:
 		_owner = owner;
 	}
 
+	// A window of its own on another screen, which the application places at that monitor's bounds: black behind
+	// what it shows, as fullscreen is, and never given the keyboard.
+	void init_presentation(const ui::frame_ptr& owner)
+	{
+		ui::frame_style fs;
+		fs.hardware_accelerated = true;
+		fs.child = false;
+		fs.presentation = true;
+		fs.colors = {core::rgba(0, 0, 0), ui::style::colors.view_text, ui::style::colors.view_selected_background};
+		_frame = owner->create_frame(weak_from_this(), fs);
+		_owner = owner;
+		_press_takes_keyboard = false;
+	}
+
 	void tick() override
 	{
 		if (_active_controller)
@@ -306,32 +305,49 @@ public:
 	void on_window_paint(render::draw_context& dc) override;
 
 	void visit_elements(const std::function<void(const view_element_ptr&, pointi)>& visit) override;
-	void on_mouse_wheel(pointi loc, int delta, platform::key_state keys, bool& was_handled) override;
+	bool on_wheel(const platform::wheel_event& e) override;
 
-	void on_mouse_hwheel(const pointi loc, const int delta, const platform::key_state keys, bool& was_handled) override
-	{
-		if (in_view(loc))
-			was_handled = dispatch_wheel(loc, delta, keys, platform::wheel_axis::horizontal, _wheel_horizontal);
-		update_controller(loc);
-	}
-
-	void on_pinch(const pointi loc, const int delta, const bool begins, bool& was_handled) override
+	bool on_pinch(const pointi loc, const int delta, const bool begins) override
 	{
 		if (begins) _wheel_pending_pinch = 0.0;
 		const auto steps = platform::accumulate_wheel_steps(_wheel_pending_pinch, delta);
-		if (steps != 0 && in_view(loc)) was_handled = _view->pinch(loc, steps);
+		const auto handled = steps != 0 && in_view(loc) && _view->pinch(loc, steps);
 		update_controller(loc);
+		return handled;
 	}
 
-	// The view sees the press before the controller does, so it can release text focus the press
+	// The view sees a left press before the controller does, so it can release text focus the press
 	// did not land in. A rendered edit that kept focus would swallow every keyboard command. A press
 	// also takes the keyboard off any drawn part, as it takes it off the panel's controls.
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
-		_keyboard_cues = false;
-		if (_keyboard.area != keyboard_area::view) keyboard_to(keyboard_area::view, nullptr);
-		if (in_view(loc)) _view->mouse_down(loc);
-		view_host::on_mouse_left_button_down(loc, keys);
+		if (e.button == platform::pointer_button::left)
+		{
+			_keyboard_cues = false;
+			if (_keyboard.area != keyboard_area::view) keyboard_to(keyboard_area::view, nullptr);
+			if (in_view(e.loc)) _view->mouse_down(e.loc);
+		}
+		view_host::on_pointer_down(e);
+	}
+
+	// The side buttons go back and forward through the history.
+	void on_pointer_up(const platform::pointer_event& e) override
+	{
+		if (e.button == platform::pointer_button::x1) _state.browse_back(shared_from_this());
+		else if (e.button == platform::pointer_button::x2) _state.browse_forward(shared_from_this());
+		view_host::on_pointer_up(e);
+	}
+
+	void on_pointer_move(const platform::pointer_event& e) override
+	{
+		_view->pointer_moved(e.loc);
+		view_host::on_pointer_move(e);
+	}
+
+	void on_pointer_leave(const platform::pointer_event& e) override
+	{
+		_view->pointer_left();
+		view_host::on_pointer_leave(e);
 	}
 
 	bool key_down(const char32_t /*c*/, const platform::key_state /*keys*/) override { return false; }
@@ -359,17 +375,6 @@ public:
 		return in_view(location) && _view->touch_double_tap(location);
 	}
 
-	void on_mouse_other_button_up(const platform::other_mouse_button& button, const pointi /*loc*/,
-	                              const platform::key_state /*keys*/) override
-	{
-		switch (button)
-		{
-		case platform::other_mouse_button::xb1: _state.browse_back(shared_from_this()); break;
-		case platform::other_mouse_button::xb2: _state.browse_forward(shared_from_this()); break;
-		default: break;
-		}
-	}
-
 	// The view has the keyboard while the frame does and none of the panel's controls holds it.
 	void focus_changed(bool has_focus, const ui::control_ptr& child) override;
 
@@ -381,10 +386,6 @@ public:
 
 	// The splitter, the panel or the view, whichever holds loc; each answers within its own region.
 	view_controller_ptr controller_from_location(pointi loc, hit_test_context& ctx) override;
-
-	void invoke(const commands cmd) override { _state.invoke(cmd); }
-
-	bool is_command_checked(const commands cmd) override { return _state.is_command_checked(cmd); }
 
 	// bounds are this frame's; the menu opens where they are on the screen. On Windows the frame is a child
 	// window, whose window bounds are its parent's coordinates, not the screen's.
@@ -591,10 +592,10 @@ public:
 	void on_window_paint(render::draw_context& dc) override;
 	void visit_elements(const std::function<void(const view_element_ptr&, pointi)>& visit) override;
 	bool is_caption_area(pointi loc) const override;
-	void on_mouse_move(pointi loc, bool is_tracking) override;
-	void on_mouse_leave(pointi loc) override;
-	void on_mouse_left_button_down(pointi loc, platform::key_state keys) override;
-	void on_mouse_left_button_up(pointi loc, platform::key_state keys) override;
+	void on_pointer_move(const platform::pointer_event& /*e*/) override;
+	void on_pointer_leave(const platform::pointer_event& /*e*/) override;
+	void on_pointer_down(const platform::pointer_event& /*e*/) override;
+	void on_pointer_up(const platform::pointer_event& /*e*/) override;
 	void focus_changed(bool has_focus, const ui::control_ptr& child) override;
 	void command_hover(const ui::command_ptr& c, recti window_bounds) override;
 	std::vector<ui::command_ptr> menu(pointi loc) override;
@@ -643,50 +644,62 @@ public:
 	tile_cache_db _tile_db;
 	platform::setting_file_ptr _settings;
 
-	platform::queue<platform::task_queue::task_t> _ui_queue;
-	platform::task_queue cloud_task_queue;
-	platform::task_queue database_task_queue;
-	platform::task_queue index_task_queue;
-	platform::task_queue load_task_queue;
-	platform::task_queue load_raw_task_queue;
-	platform::task_queue location_task_queue;
-	platform::task_queue sidebar_task_queue;
-	platform::task_queue web_task_queue;
-	platform::task_queue map_tile_task_queue;
+	// Callbacks for the UI thread, drained when it is idle, each with when it was queued, for the idle wait counters.
+	struct ui_task
+	{
+		std::function<void()> run;
+		int64_t queued_us = 0;
+	};
+
+	df::handoff_queue<ui_task> _ui_queue;
+	platform::work_queue cloud_task_queue{"cloud"};
+	platform::work_queue database_task_queue{"database"};
+	platform::work_queue index_task_queue{"index"};
+	platform::work_queue load_task_queue{"load"};
+	platform::work_queue load_raw_task_queue{"load_raw"};
+	platform::work_queue location_task_queue{"locations"};
+	platform::work_queue sidebar_task_queue{"sidebar"};
+	platform::work_queue web_task_queue{"web"};
+	platform::work_queue map_tile_task_queue{"map_tile"};
 	// One thread, because the SQLite build serialises nothing for us: this connection is only ever
 	// touched from here.
-	platform::task_queue tile_db_task_queue;
-	platform::task_queue predictions_task_queue;
-	platform::task_queue summary_task_queue;
-	platform::task_queue presence_task_queue;
-	platform::task_queue search_index_task_queue;
-	platform::task_queue auto_complete_task_queue;
-	platform::task_queue query_task_queue;
-	platform::task_queue render_task_queue;
+	platform::work_queue tile_db_task_queue{"map_tile_db"};
+	platform::work_queue predictions_task_queue{"predictions"};
+	platform::work_queue summary_task_queue{"summary"};
+	platform::work_queue presence_task_queue{"presence"};
+	platform::work_queue search_index_task_queue{"search_index"};
+	platform::work_queue auto_complete_task_queue{"auto_complete"};
+	platform::work_queue query_task_queue{"query"};
+	platform::work_queue render_task_queue{"render"};
 	// Separate from render, whose placeholders, strips and collages each decode in a fraction of the time the image
 	// being viewed takes, so neither waits behind the other.
-	platform::task_queue render_display_task_queue;
+	platform::work_queue render_display_task_queue{"render_display"};
 	// Several threads, started on first use: they decode the thumbnails items hold into surfaces to draw, which a
 	// folder opening asks for by the hundred, so the render queue's work never waits behind them.
-	platform::task_queue thumbnail_stage_task_queue;
-	platform::task_queue scan_folder_task_queue;
-	platform::task_queue scan_modified_items_task_queue;
-	platform::task_queue scan_displayed_items_task_queue;
+	platform::work_queue thumbnail_stage_task_queue{"thumbnail_stage"};
+	platform::work_queue scan_folder_task_queue{"scan_folder"};
+	platform::work_queue scan_modified_items_task_queue{"scan_modified_items"};
+	platform::work_queue scan_displayed_items_task_queue{"scan_displayed_items"};
 	// Several threads, started on first use: they decode the stills the scan_displayed_items thread reads,
 	// so that thread is never held up by a decode.
-	platform::task_queue thumbnail_decode_task_queue;
-	platform::task_queue crc_task_queue;
-	platform::task_queue work_task_queue;
-	// A running Commodore 64 holds this queue's thread for as long as it runs, so nothing else queues here.
-	platform::task_queue emulator_task_queue;
+	platform::work_queue thumbnail_decode_task_queue{"thumbnail_decode"};
+	platform::work_queue crc_task_queue{"crc"};
+	platform::work_queue work_task_queue{"work"};
 	// An agent's long work: a render holds its thread for as long as it runs.
-	platform::task_queue agent_task_queue;
+	platform::work_queue agent_task_queue{"agent"};
 	// Face search's scan holds the first's thread for as long as it reads; the second's few threads decode, detect
 	// and embed what it read (docs/faces.md#32-the-scan); the third's makes the overview of people and suggestions.
-	platform::task_queue faces_task_queue;
-	platform::task_queue faces_work_task_queue;
-	platform::task_queue faces_overview_task_queue;
-	platform::threads _threads;
+	platform::work_queue faces_task_queue{"faces"};
+	platform::work_queue faces_work_task_queue{"faces_work"};
+	platform::work_queue faces_overview_task_queue{"faces_overview"};
+
+	// The workers serving the queues above and the threads of the application's own loops, each kept from its start
+	// - at startup, or on first use from any thread - until exit stops them together. One started after that is
+	// stopped at once.
+	core::mutex _workers_rw;
+	_Guarded_by_(_workers_rw) std::vector<platform::worker_ptr> _workers;
+	_Guarded_by_(_workers_rw) std::vector<platform::worker_thread_ptr> _threads;
+	_Guarded_by_(_workers_rw) bool _workers_stopped = false;
 
 	// UI-thread owned. The database-open completion and every collection walk ask to bring the index
 	// workers up, and any of them can win, so the bring-up is claimed once.
@@ -704,13 +717,12 @@ public:
 	std::atomic_bool _thumbnail_stage_workers_started = false;
 	std::atomic_bool _tile_db_worker_started = false;
 	std::atomic_bool _media_preview_worker_started = false;
-	std::atomic_bool _emulator_worker_started = false;
 	std::atomic_bool _agent_worker_started = false;
 	std::atomic_bool _faces_worker_started = false;
 	std::atomic_bool _faces_work_workers_started = false;
 	std::atomic_bool _faces_overview_worker_started = false;
 
-	ui::frame_ptr _app_frame;
+	ui::window_frame_ptr _app_frame;
 	std::shared_ptr<app_logo_element> _app_logo;
 
 	// Shared native top-bar controls remain available independently of the primary renderer.
@@ -742,9 +754,9 @@ public:
 
 	// The bar controls that are not toolbar buttons, one of each whichever views declare them.
 	ui::edit_ptr _filter_edit;
-	ui::trackbar_ptr _item_size;
+	ui::slider_control_ptr _item_size;
 	ui::edit_ptr _face_filter_edit;
-	ui::trackbar_ptr _face_size;
+	ui::slider_control_ptr _face_size;
 	std::string _totals_text;
 	// The filter as it stood when its box took focus, which Escape puts back.
 	std::string _filter_edit_original;
@@ -756,7 +768,7 @@ public:
 	ui::list_window_ptr _search_predictions_frame;
 
 	bool _search_has_focus = false;
-	search_edit_session _search_session;
+	ui::completion_session _search_session;
 	bool _app_logo_hover = false;
 
 	// The item full screen selected on the user's behalf, so leaving full screen can undo it.
@@ -781,6 +793,8 @@ public:
 	std::shared_ptr<locate_view> _view_locate;
 	std::shared_ptr<sync_view> _view_sync;
 	std::shared_ptr<tags_view> _view_tags;
+	// docs/design.md#a-tag-everywhere: Tags reviewing a tag across the collection, or an undo, shown in its place.
+	std::shared_ptr<tag_review_view> _view_tag_review;
 	std::shared_ptr<options_view> _view_options;
 	std::shared_ptr<explore_view> _view_explore;
 	std::shared_ptr<faces_view> _view_faces;
@@ -794,12 +808,20 @@ public:
 	std::shared_ptr<media_view> _view_media;
 	std::shared_ptr<view_base> _view;
 
+	// What the window shows on another screen while setting.show_other_screen asks for it, the window is not full
+	// screen and there is another screen: docs/design.md#another-screen.
+	std::shared_ptr<view_frame> _other_screen_frame;
+	std::shared_ptr<presentation_view> _other_screen_view;
+	recti _other_screen_bounds;
+	// Whether the other screen lies left of the window's, where the toggle's arrow points.
+	bool _other_screen_left = false;
+
 	ui::bubble_window_ptr _bubble;
 	pointer_dwell _tooltip_dwell;
 	bool _tooltip_content_dirty = false;
 
 	int _frame_delay = 0;
-	// Previous frame_tick timestamp, for the elapsed time alpha fades advance by.
+	// Previous frame_tick timestamp, for the elapsed time the picture's fades advance by.
 	int64_t _last_prepare_us = 0;
 	lerp_animate _search_color_lerp;
 	group_by _starting_group_order = group_by::file_type;
@@ -885,14 +907,20 @@ public:
 	// The script being acted out - tutorial_run's, or ui_input's steps - which starts and ends its recording itself.
 	std::unique_ptr<tutorial_player> _tutorial;
 
-	// An agent session's host (app_mcp.h), or a -tool: call's; null for an ordinary run.
-	std::shared_ptr<mcp_host> _mcp;
+	// What an agent session's host asks of the window (app_mcp.h), and the host: of a session, or of a -tool: call;
+	// null for an ordinary run. The host goes first, as it holds the hooks.
+	std::unique_ptr<diffractor_agent> _agent_hooks;
+	std::shared_ptr<ui::agent_host> _mcp;
 	// Whether the window and the index have been made: by init, or for an agent session when a tool first needs them.
 	bool _window_started = false;
 	// Held while this process has its profile open, so an agent session can tell it is not alone with it.
 	platform::instance_lock_ptr _profile_lock;
 
 	commands_map _commands;
+	command_groups _command_groups;
+	// The commands key_down runs by their accelerators, in the order commands are declared, so where two share a key the
+	// first that is enabled runs.
+	ui::command_set _command_set;
 	ui::command_ptr _hover_command;
 	recti _hover_command_bounds;
 	work_progress_reports _work_reports;
@@ -973,7 +1001,26 @@ public:
 	void save_recovery_state() override;
 	void invalidate_view(view_invalid invalid) override;
 	void invoke(commands id) override;
-	void invoke(const command_info_ptr& c);
+	// Shows, moves or closes what the window shows on another screen, as the setting, full screen and the monitors
+	// the window is on and beside ask: the one Options names where it is another, else the first other one.
+	void update_other_screen();
+	void update_other_screen(std::span<const platform::monitor> all);
+	// Points the toggle's arrow at the screen the picture shows on, or would: left of the window's screen, or right.
+	void update_other_screen_side(std::span<const platform::monitor> all);
+	bool other_screen_left() const { return _other_screen_left; }
+	bool other_screen_shown() const { return _other_screen_frame != nullptr; }
+	// How far the other screen's Close has faded in, from 0 to 1, and where its centre is, as fractions of that screen.
+	float other_screen_close_alpha() const;
+	std::optional<pointd> other_screen_close_at() const;
+	const std::shared_ptr<presentation_view>& other_screen_view() const { return _other_screen_view; }
+	// Told just before each command runs, from wherever it is run (ui::on_command_start, set while the window is up):
+	// the log says what was running should it never return.
+	static void command_starting(const ui::command& c);
+	// Told after each command runs, from wherever it was run - a menu, a toolbar, a link, a key or an agent
+	// (ui::on_command_run, set while the window is up): the commands' states follow what it did.
+	void command_ran(const ui::command& c);
+	// The commands a zoomed picture leaves their keys to: its zoom, full screen and the grades.
+	bool runs_in_zoom_mode(commands id) const;
 	void toggle_full_screen() override;
 	bool can_open_search(const df::search_t& path) override;
 	void report_scope_unavailable(const df::search_t& path) override;
@@ -1009,7 +1056,7 @@ public:
 	std::string finish_recording();
 	void frame_tick() override;
 	void update_tooltip();
-	void update_tooltip_visibility(uint64_t now_ms, pointi screen_position, double scale_factor);
+	void update_tooltip_visibility(int64_t now_ms, pointi screen_position, double scale_factor);
 	void item_focus_changed(const df::item_element_ptr& focus, const df::item_element_ptr& previous) override;
 
 	// One test decides whether a view shows the selector strip, what it offers and what a click on it
@@ -1025,7 +1072,6 @@ public:
 	void select_from_selector(const df::item_element_ptr& item, platform::key_state keys);
 	void reset_selector_selection_anchor();
 	void make_visible(const df::item_element_ptr& i) override;
-	bool is_command_checked(commands cmd) override;
 	void element_broadcast(const view_element_event& event) override;
 	recti calc_search_popup_bounds() const;
 	void layout(render::measure_context& mc);
@@ -1040,6 +1086,8 @@ public:
 	void reload();
 	void queue_ui(std::function<void()> f) override;
 	void queue_async(async_queue q, std::function<void()> f) override;
+	platform::worker_thread_ptr start_thread(std::string_view name,
+	                                         std::function<void(platform::worker_thread&)> loop) override;
 	void queue_async_after(async_queue q, uint32_t delay_ms, std::function<void()> f) override;
 	void queue_location(std::function<void(location_cache&)>) override;
 	void queue_database(std::function<void(database&)> f) override;
@@ -1074,6 +1122,10 @@ public:
 	void preview_search_prediction(const std::string& text);
 	void set_search_edit_text(std::string_view text);
 	void delete_items(const df::item_set& items) override;
+	// docs/design.md#a-tag-everywhere and docs/design.md#undoing-a-bulk-change: Tags opened on a tag across the
+	// collection, or on the last bulk change with Undo ready.
+	void open_tag_review(std::string_view tag, bool rename) override;
+	void open_bulk_change() override;
 
 	// The run command of the task view currently shown, or none outside the task views.
 	commands task_view_run_command() const;
@@ -1091,7 +1143,13 @@ public:
 	void start_workers();
 	void start_index_workers();
 	bool claim_worker_start(std::atomic_bool& started);
-	void ensure_worker(std::atomic_bool& started, platform::task_queue& q, std::string_view name,
+	// Keeps a worker or a thread until stop_workers, which exit and the destructor call.
+	void keep(platform::worker_ptr worker);
+	void keep(platform::worker_thread_ptr thread);
+	void stop_workers();
+	// A worker of one thread for the queue; name, a literal, is its thread's and its row's in the performance summary.
+	void serve_queue(platform::work_queue& q, std::string_view name, bool background_work = true);
+	void ensure_worker(std::atomic_bool& started, platform::work_queue& q, std::string_view name,
 	                   bool background_work = true);
 	void update_font_size() const;
 	bool init(std::string_view command_line) override;
@@ -1102,18 +1160,6 @@ public:
 	void search_enter();
 	void cancel_search_edit();
 	bool search_accept_selected();
-
-	void on_mouse_wheel(const pointi /*loc*/, const int /*delta*/, const platform::key_state /*keys*/,
-	                    bool& /*was_handled*/) override
-	{
-	}
-
-	void on_mouse_left_button_double_click(const pointi /*loc*/, const platform::key_state /*keys*/) override {}
-
-	void on_mouse_other_button_up(const platform::other_mouse_button& /*button*/, const pointi /*loc*/,
-	                              const platform::key_state /*keys*/) override
-	{
-	}
 
 	void pan_start(const pointi /*start_loc*/) override {}
 

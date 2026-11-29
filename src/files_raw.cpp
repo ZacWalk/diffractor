@@ -45,7 +45,7 @@ namespace
 			const sizei dimensions{static_cast<int>(declared.source_width), static_cast<int>(declared.source_height)};
 			if (dimensions.is_empty()) return true;
 
-			if (_wide && files::exceeds_decode_budget(dimensions, core::bytes_per_pixel(core::texture_format::RGBX16)))
+			if (_wide && files::exceeds_decode_budget(dimensions, core::bytes_per_pixel(core::pixel_format::rgbx16)))
 			{
 				over_budget_wide = true;
 				return false;
@@ -64,8 +64,8 @@ namespace
 		{
 			auto s = std::make_shared<core::surface>();
 			auto* const pixels = s->alloc(static_cast<int>(frame.width), static_cast<int>(frame.height),
-			                              frame.format == libfiles::pixel_format::rgbx16 ? core::texture_format::RGBX16
-			                                                                             : core::texture_format::RGB,
+			                              frame.format == libfiles::pixel_format::rgbx16 ? core::pixel_format::rgbx16
+			                                                                             : core::pixel_format::bgrx8,
 			                              static_cast<core::orientation>(frame.orientation));
 			if (!pixels) return {};
 			surface = std::move(s);

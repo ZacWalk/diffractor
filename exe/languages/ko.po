@@ -332,6 +332,15 @@ msgstr "전체 화면"
 msgid "Group by Album/Show"
 msgstr "앨범/프로그램별로 그룹화"
 
+msgid "Group by Year"
+msgstr "연도별로 그룹화"
+
+msgid "Group by Artist"
+msgstr "아티스트별로 그룹화"
+
+msgid "Group by Genre"
+msgstr "장르별로 그룹화"
+
 msgid "Group by Camera"
 msgstr "카메라별로 그룹화"
 
@@ -467,6 +476,12 @@ msgstr "항목 고정 또는 고정"
 msgid "Play/Pause"
 msgstr "재생/일시 정지"
 
+msgid "Jump back"
+msgstr "뒤로 건너뛰기"
+
+msgid "Jump forward"
+msgstr "앞으로 건너뛰기"
+
 msgid "Print"
 msgstr "인쇄"
 
@@ -586,6 +601,18 @@ msgstr "오래된 항목을 먼저 표시"
 
 msgid "Show newest items first"
 msgstr "최신 항목을 먼저 표시"
+
+msgid "Show names from Z to A"
+msgstr "이름을 Z부터 A 순으로 표시"
+
+msgid "Show names from A to Z"
+msgstr "이름을 A부터 Z 순으로 표시"
+
+msgid "Show smallest items first"
+msgstr "작은 항목을 먼저 표시"
+
+msgid "Show largest items first"
+msgstr "큰 항목을 먼저 표시"
 
 msgid "Sort by Group order (Default)"
 msgstr "그룹 순서로 정렬(기본값)"
@@ -733,6 +760,9 @@ msgstr "총 항목 원형 차트 표시"
 
 msgid "Show world map"
 msgstr "세계지도 표시"
+
+msgid "One per line: [Title](search or folder), or # Heading to start a group."
+msgstr "한 줄에 하나씩: [제목](검색 또는 폴더), 또는 그룹을 시작하려면 # 머리글."
 
 msgid "Darks"
 msgstr "어두운 톤"
@@ -976,9 +1006,6 @@ msgstr "폴더 생성 실패: {}"
 
 msgid "Add '{}' to favorites."
 msgstr "즐겨찾기에 '{}'를 추가하세요."
-
-msgid "Failed to add. Maximum number of favorites reached."
-msgstr "추가하지 못했습니다. 최대 즐겨찾기 수에 도달했습니다."
 
 msgid "Remove '{}' from favorite folders or searches."
 msgstr "즐겨찾는 폴더 또는 검색에서 '{}'을 제거합니다."
@@ -1712,6 +1739,9 @@ msgstr "오늘"
 msgid "Yesterday"
 msgstr "어제"
 
+msgid "Unspecified"
+msgstr "지정되지 않음"
+
 msgid "{} has modifications"
 msgstr "{}에 수정 사항이 있습니다"
 
@@ -2147,6 +2177,27 @@ msgstr "아무것도 발견되지 않았습니다."
 msgid "Empty Folder"
 msgstr "빈 폴더"
 
+msgid "No item has both {} and {}."
+msgstr "{}와(과) {}을(를) 모두 가진 항목이 없습니다."
+
+msgid "Show either"
+msgstr "둘 중 하나 표시"
+
+msgid "{} holds only folders."
+msgstr "{}에는 폴더만 있습니다."
+
+msgid "{} was searched, but not its subfolders."
+msgstr "{}은(는) 검색했지만 하위 폴더는 검색하지 않았습니다."
+
+msgid "Include its subfolders"
+msgstr "하위 폴더 포함"
+
+msgid "'{}:' isn't something Diffractor searches by, so it looked for '{}'."
+msgstr "Diffractor는 '{}:'(으)로 검색하지 않으므로 '{}'을(를) 찾았습니다."
+
+msgid "Also show items taken at {}"
+msgstr "{}에 촬영한 항목도 표시"
+
 msgid "Search only covers folders in your collection."
 msgstr "검색은 컬렉션에 있는 폴더만 대상으로 합니다."
 
@@ -2180,6 +2231,9 @@ msgstr "도구"
 msgid "Delay before showing the next item (in seconds)"
 msgstr "다음 항목을 표시하기 전 지연 시간(초)"
 
+msgid "Jump back or forward by (seconds)"
+msgstr "뒤로 또는 앞으로 건너뛸 간격(초)"
+
 msgid "Advanced"
 msgstr "고급"
 
@@ -2191,6 +2245,9 @@ msgstr "되돌릴 수 없는 변경 사항으로 파일을 덮어쓰는 경우 �
 
 msgid "Check for updates by connecting to the internet"
 msgstr "인터넷에 연결하여 업데이트 확인"
+
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "항목을 삭제할 때 확인하세요. 삭제된 항목은 휴지통으로 이동됩니다."
 
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "항목을 삭제할 때 확인하세요. 삭제된 항목은 휴지통으로 이동됩니다."
@@ -2228,6 +2285,18 @@ msgstr "파일을 열 때 기존 창 다시 사용"
 
 msgid "Show photos rotated based on recorded camera orientation"
 msgstr "기록된 카메라 방향에 따라 회전된 사진 표시"
+
+msgid "Stop at the first and last item"
+msgstr "첫 번째와 마지막 항목에서 멈춤"
+
+msgid "Leave out of On this day"
+msgstr "'이날'에서 제외"
+
+msgid "Each folder is left out with the folders in it. Searches you type still find everything."
+msgstr "각 폴더는 그 안의 폴더와 함께 제외됩니다. 직접 입력한 검색은 여전히 모든 항목을 찾습니다."
+
+msgid "People, one name per line."
+msgstr "인물, 한 줄에 이름 하나."
 
 msgid "Updates"
 msgstr "업데이트"
@@ -2601,6 +2670,9 @@ msgstr "메타데이터 제거"
 msgid "New name:"
 msgstr "새 이름:"
 
+msgid "Undo puts back what this change wrote. An item changed since is left as it is, and listed as skipped."
+msgstr "실행 취소하면 이 변경으로 기록된 내용이 되돌려집니다. 그 이후에 변경된 항목은 그대로 두고 건너뜀으로 표시합니다."
+
 msgid "When specifying a template:"
 msgstr "템플릿을 지정할 때:"
 
@@ -2661,11 +2733,20 @@ msgstr "스캔하지 못했습니다."
 msgid "Christmas"
 msgstr "크리스마스"
 
+msgid "taken 24-26 December"
+msgstr "12월 24~26일에 촬영"
+
+msgid "taken 24 December"
+msgstr "12월 24일에 촬영"
+
+msgid "taken 31 December and 1 January"
+msgstr "12월 31일과 1월 1일에 촬영"
+
+msgid "taken Good Friday to Easter Monday"
+msgstr "성금요일부터 부활절 월요일까지 촬영"
+
 msgid "Last 7 days"
 msgstr "지난 7일"
-
-msgid "Search criteria or folder"
-msgstr "검색 기준 또는 폴더"
 
 msgid "Searching..."
 msgstr "검색 중..."
@@ -2829,8 +2910,14 @@ msgstr "분석 후 파일이 변경되었습니다. 다시 분석하여 업데�
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "삭제할 로컬 파일: {}. 삭제할 원격 파일: {}."
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "동기화하면 파일이 영구적으로 삭제됩니다. 이러한 파일은 휴지통에서 복구할 수 없습니다."
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "동기화하면 파일이 영구적으로 삭제됩니다. 이러한 파일은 휴지통에서 복구할 수 없습니다."
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "기존 파일을 덮어씁니다. 현재 내용은 휴지통에서 복구할 수 없습니다."
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "기존 파일을 덮어씁니다. 현재 내용은 휴지통에서 복구할 수 없습니다."
@@ -3125,6 +3212,11 @@ msgid_plural "{count} items here"
 msgstr[0] "여기에 1개 항목"
 msgstr[1] "여기에 {count}개 항목"
 
+msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgstr[0] "컬렉션을 읽는 중 - 지금까지 1개 항목. 폴더는 지금 바로 열고 재생할 수 있으며, 검색, 중복 및 지도는 읽는 동안 채워집니다."
+msgstr[1] "컬렉션을 읽는 중 - 지금까지 {count}개 항목. 폴더는 지금 바로 열고 재생할 수 있으며, 검색, 중복 및 지도는 읽는 동안 채워집니다."
+
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
 msgstr[0] "평가를 별 1개로 설정"
@@ -3144,6 +3236,16 @@ msgid "1 duplicate item"
 msgid_plural "{count} duplicate items"
 msgstr[0] "중복 항목 1개"
 msgstr[1] "중복 항목 {count}개"
+
+msgid "{count} item here has copies in other folders"
+msgid_plural "{count} items here have copies in other folders"
+msgstr[0] "여기 있는 항목 {count}개에 다른 폴더의 복사본이 있습니다"
+msgstr[1] "여기 있는 항목 {count}개에 다른 폴더의 복사본이 있습니다"
+
+msgid "Show all {count}"
+msgid_plural "Show all {count}"
+msgstr[0] "{count}개 표시"
+msgstr[1] "{count}개 모두 표시"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3186,6 +3288,11 @@ msgid_plural ""
 msgstr[0] "항목 1개를 가져왔지만 생성 날짜를 설정할 수 없습니다."
 msgstr[1] "항목 {count}개를 가져왔지만 생성 날짜를 설정할 수 없습니다."
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name}이(가) 휴지통으로 이동됩니다."
+msgstr[1] "{count}개 항목({size})이(가) 휴지통으로 이동됩니다."
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "Windows에서 재활용할 수 있으면 {first-name}이(가) 휴지통으로 이동됩니다."
@@ -3200,6 +3307,9 @@ msgid "You are about to delete {count} item."
 msgid_plural "You are about to delete {count} items."
 msgstr[0] "{count} 항목을 삭제하려고 합니다."
 msgstr[1] "{count} 항목을 삭제하려고 합니다."
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "이러한 항목은 휴지통으로 이동할 수 없습니다. 영구적으로 삭제되며 복구할 수 없습니다."
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "이러한 항목은 네트워크 경로에 있습니다. 영구적으로 삭제되며 휴지통에서 복구할 수 없습니다."
@@ -3234,6 +3344,11 @@ msgid_plural "{count} items will have tags added or removed."
 msgstr[0] "{first-name}에는 태그가 추가되거나 제거됩니다."
 msgstr[1] "{count} 항목에는 태그가 추가되거나 제거됩니다."
 
+msgid "Remove from {count} item..."
+msgid_plural "Remove from {count} items..."
+msgstr[0] "항목 {count}개에서 제거..."
+msgstr[1] "항목 {count}개에서 제거..."
+
 msgid "{first-name} will have the date adjusted."
 msgid_plural "{count} items will have the date adjusted."
 msgstr[0] "{first-name}에서는 날짜가 조정됩니다."
@@ -3258,6 +3373,16 @@ msgid "{first-name} will have existing GPS position metadata overwritten."
 msgid_plural "{first-name} and {other} other items will have existing GPS position metadata overwritten."
 msgstr[0] "{first-name}는 기존 GPS 위치 메타데이터를 덮어씁니다."
 msgstr[1] "{first-name} 및 {other} 기타 항목은 기존 GPS 위치 메타데이터를 덮어쓰게 됩니다."
+
+msgid "1 group"
+msgid_plural "{count} groups"
+msgstr[0] "1개 그룹"
+msgstr[1] "{count}개 그룹"
+
+msgid "1 more group is not shown. Select fewer items to see it."
+msgid_plural "{count} more groups are not shown. Select fewer items to see them."
+msgstr[0] "그룹 1개가 더 있지만 표시되지 않습니다. 보려면 항목을 더 적게 선택하세요."
+msgstr[1] "그룹 {count}개가 더 있지만 표시되지 않습니다. 보려면 항목을 더 적게 선택하세요."
 
 msgid "Choose a valid new starting date and time."
 msgstr "유효한 새 시작 날짜와 시간을 선택하세요."
@@ -3344,6 +3469,15 @@ msgstr "추가하거나 제거할 태그를 하나 이상 입력하세요."
 
 msgid "no change"
 msgstr "변경 없음"
+
+msgid "Rename..."
+msgstr "이름 바꾸기..."
+
+msgid "Rename '{}' on every item in the collection that holds it. Their other tags stay, and a name another tag already has joins the two."
+msgstr "컬렉션에서 '{}' 태그가 있는 모든 항목의 태그 이름을 바꿉니다. 다른 태그는 그대로 유지되며, 이미 다른 태그가 쓰는 이름으로 바꾸면 두 태그가 합쳐집니다."
+
+msgid "Remove '{}' from every item in the collection that holds it. Their other tags stay."
+msgstr "컬렉션에서 '{}' 태그가 있는 모든 항목에서 이 태그를 제거합니다. 다른 태그는 그대로 유지됩니다."
 
 msgid "Select items to tag"
 msgstr "태그를 지정할 항목을 선택하세요"
@@ -3461,6 +3595,18 @@ msgstr "{}(이)라는 이름의 모든 장소 검색"
 
 msgid "Show items with no location"
 msgstr "위치 없는 항목 표시"
+
+msgid "Places from nearby photos"
+msgstr "가까운 사진의 장소"
+
+msgid "The selected items without a place, in groups each taken within 15 minutes of a photo with one, which is shown first. Tick the groups to give them that photo's place. Nothing is written until you press Add location, and a place already set is kept."
+msgstr "장소가 없는 선택한 항목을 장소가 있는 사진으로부터 15분 이내에 촬영된 그룹별로 보여 주며, 그 사진이 먼저 표시됩니다. 그 사진의 장소를 지정할 그룹을 선택하세요. 위치 추가를 누르기 전에는 아무것도 기록되지 않으며, 이미 설정된 장소는 유지됩니다."
+
+msgid "None of the selected items without a place was taken within 15 minutes of a photo with one."
+msgstr "장소가 없는 선택한 항목 중 장소가 있는 사진으로부터 15분 이내에 촬영된 항목이 없습니다."
+
+msgid "{}, within {}"
+msgstr "{}, {} 이내"
 
 msgid "Search within {} of {}"
 msgstr "{} 이내 검색 ({})"
@@ -3620,6 +3766,9 @@ msgstr "같은 시각에 촬영됨"
 
 msgid "Taken in the same place"
 msgstr "같은 장소에서 촬영됨"
+
+msgid "On this day"
+msgstr "이날"
 
 msgid "Recovered from a startup problem"
 msgstr "시작 문제에서 복구됨"
@@ -3915,11 +4064,11 @@ msgstr "각 폴더의 내용"
 msgid "Films and TV shows are named, numbered and dated from their file names. Personal recordings and music are left as they are. Decided by each file's name treats a file as a film or an episode when its name reads like a release."
 msgstr "영화와 TV 프로그램은 파일 이름에서 이름, 번호, 날짜를 가져옵니다. 개인 녹화물과 음악은 그대로 둡니다. '각 파일 이름으로 결정'은 이름이 릴리스 이름처럼 보이는 파일을 영화나 에피소드로 취급합니다."
 
-msgid "Choose collection folders above, and save, to say what each holds."
-msgstr "위에서 컬렉션 폴더를 선택하고 저장하면 각 폴더의 내용을 지정할 수 있습니다."
+msgid "Choose collection folders above to say what each holds."
+msgstr "위에서 컬렉션 폴더를 선택하면 각 폴더에 무엇이 들어 있는지 지정할 수 있습니다."
 
-msgid "A folder added above is listed here once the options are saved."
-msgstr "위에서 추가한 폴더는 옵션을 저장하면 여기에 표시됩니다."
+msgid "Include subfolders of {0}"
+msgstr "{0}의 하위 폴더 포함"
 
 msgid "Read titles, plots, seasons, episodes and dates from the .nfo files Kodi, Jellyfin and Emby keep beside videos. The collection is read again when this changes."
 msgstr "Kodi, Jellyfin, Emby가 동영상 옆에 두는 .nfo 파일에서 제목, 줄거리, 시즌, 에피소드, 날짜를 읽습니다. 이 설정을 바꾸면 컬렉션을 다시 읽습니다."
@@ -4145,6 +4294,30 @@ msgstr "클릭하면 이번 여행에서 그곳에서 촬영한 항목을 표시
 msgid "Nothing was taken then."
 msgstr "이 기간에 촬영된 항목이 없습니다."
 
+msgid "Click to show the items taken in these years."
+msgstr "클릭하면 이 기간에 촬영된 항목을 표시합니다."
+
+msgid "Show these years one by one"
+msgstr "이 연도를 하나씩 표시"
+
+msgid "Fold these years into one row"
+msgstr "이 연도를 한 줄로 접기"
+
+msgid "Calendar"
+msgstr "달력"
+
+msgid "Click to show the day's items."
+msgstr "클릭하면 그날의 항목을 표시합니다."
+
+msgid "Click to show the items taken on this date in every year."
+msgstr "클릭하면 매년 이 날짜에 촬영된 항목을 표시합니다."
+
+msgid "Nothing names {} yet. Names come from your files, as photo apps write them, or from face search, which stays off until you turn it on in Faces."
+msgstr "{}을(를) 가리키는 이름이 아직 없습니다. 이름은 사진 앱이 기록한 파일에서 오거나, 얼굴에서 켜기 전까지 꺼져 있는 얼굴 검색에서 옵니다."
+
+msgid "Most often with"
+msgstr "자주 함께한 사람"
+
 msgid "1 trip away"
 msgid_plural "{count} trips away"
 msgstr[0] "여행 1회"
@@ -4154,6 +4327,21 @@ msgid "1 item taken in {first-name}"
 msgid_plural "{count} items taken in {first-name}"
 msgstr[0] "{first-name}에서 촬영한 항목 1개"
 msgstr[1] "{first-name}에서 촬영한 항목 {count}개"
+
+msgid "{total} of 1 year"
+msgid_plural "{total} of {count} years"
+msgstr[0] "1년 중 {total}년"
+msgstr[1] "{count}년 중 {total}년"
+
+msgid "Review 1 suggested face"
+msgid_plural "Review {count} suggested faces"
+msgstr[0] "추천된 얼굴 1개 검토"
+msgstr[1] "추천된 얼굴 {count}개 검토"
+
+msgid "1 year"
+msgid_plural "{count} years"
+msgstr[0] "1년"
+msgstr[1] "{count}년"
 
 msgid "Show in Explore"
 msgstr "탐색에서 보기"
@@ -4194,6 +4382,9 @@ msgstr "모두 이름 지정"
 msgid "Hide all"
 msgstr "모두 숨기기"
 
+msgid "Mark all as not faces"
+msgstr "모두 얼굴 아님으로 표시"
+
 msgid "Confirm every suggested face here as this person. You are asked first."
 msgstr "여기에 제안된 모든 얼굴을 이 사람으로 확인합니다. 먼저 확인을 요청합니다."
 
@@ -4202,6 +4393,9 @@ msgstr "이 그룹의 모든 얼굴에 한 사람의 이름을 지정합니다. 
 
 msgid "Hide every face in this group from review. Hidden lists them, and Show again brings them back."
 msgstr "이 그룹의 모든 얼굴을 검토에서 숨깁니다. 숨김에 표시되며 다시 표시로 되돌릴 수 있습니다."
+
+msgid "Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back."
+msgstr "여기 있는 모든 얼굴을 얼굴 아님으로 표시합니다. 숨김의 얼굴 아님에 표시되며 다시 표시로 되돌릴 수 있습니다."
 
 msgid "Move to {}"
 msgstr "{}(으)로 이동"
@@ -4229,6 +4423,9 @@ msgstr "날짜나 여행을 선택하면 해당 항목이 열립니다."
 
 msgid "Hidden"
 msgstr "숨김"
+
+msgid "Not faces"
+msgstr "얼굴 아님"
 
 msgid "Click to rename."
 msgstr "클릭하여 이름을 바꿉니다."
@@ -4307,6 +4504,26 @@ msgid_plural "{count} faces"
 msgstr[0] "얼굴 1개"
 msgstr[1] "얼굴 {count}개"
 
+msgid "1 not a face"
+msgid_plural "{count} not faces"
+msgstr[0] "얼굴 아님 1개"
+msgstr[1] "얼굴 아님 {count}개"
+
+msgid "Delete picture..."
+msgid_plural "Delete {count} pictures..."
+msgstr[0] "사진 삭제..."
+msgstr[1] "사진 {count}장 삭제..."
+
+msgid "Delete video..."
+msgid_plural "Delete {count} videos..."
+msgstr[0] "동영상 삭제..."
+msgstr[1] "동영상 {count}개 삭제..."
+
+msgid "Delete picture or video..."
+msgid_plural "Delete {count} pictures and videos..."
+msgstr[0] "사진 또는 동영상 삭제..."
+msgstr[1] "사진 및 동영상 {count}개 삭제..."
+
 msgid "1 person"
 msgid_plural "{count} people"
 msgstr[0] "1명"
@@ -4343,8 +4560,14 @@ msgstr "숨기기"
 msgid "Show again"
 msgstr "다시 표시"
 
+msgid "Not a face"
+msgstr "얼굴 아님"
+
 msgid "Person search"
 msgstr "인물 검색"
+
+msgid "Their years"
+msgstr "이 사람의 연도별 기록"
 
 msgid "Open in folder"
 msgstr "폴더에서 열기"
@@ -4372,6 +4595,21 @@ msgstr "고유한 얼굴"
 
 msgid "Small or unclear faces"
 msgstr "작거나 흐릿한 얼굴"
+
+msgid "Probably not faces"
+msgstr "얼굴이 아닐 수 있음"
+
+msgid "Lookalikes together, largest groups first, each by date taken"
+msgstr "닮은 얼굴끼리, 큰 그룹부터, 그룹마다 촬영 날짜순"
+
+msgid "Review faces here"
+msgstr "여기의 얼굴 검토"
+
+msgid "In {} and its subfolders"
+msgstr "{} 및 하위 폴더"
+
+msgid "All Unknown"
+msgstr "알 수 없음 전체"
 
 msgid "Finding faces..."
 msgstr "얼굴을 찾는 중..."
@@ -4557,6 +4795,12 @@ msgstr "이 얼굴에 대해 이 인물을 다시 추천하지 않습니다. 다
 msgid "Show these faces again without changing their names or rejections."
 msgstr "이름이나 거부 기록을 변경하지 않고 이 얼굴을 다시 표시합니다."
 
+msgid "Say the selected faces are not faces at all, such as a statue or a poster. They are hidden and counted as no faces, and faces very like them are listed apart. Show again brings them back."
+msgstr "선택한 얼굴이 조각상이나 포스터처럼 얼굴이 아님을 표시합니다. 숨겨지고 얼굴로 세지 않으며, 매우 비슷한 얼굴은 따로 표시됩니다. 다시 표시로 되돌릴 수 있습니다."
+
+msgid "Delete the picture or video each selected face is in, as Delete does in Items."
+msgstr "선택한 각 얼굴이 있는 사진 또는 동영상을 항목의 삭제와 같이 삭제합니다."
+
 msgid "Select one named person."
 msgstr "이름이 있는 인물 한 명을 선택하세요."
 
@@ -4637,3 +4881,114 @@ msgstr "명확한 서명이 없어 내보내지 않은 얼굴 결정 수: {}."
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "얼굴 기록을 업데이트하는 중입니다. 인식이 끝난 다음 다시 내보내세요."
+
+msgid "{} cannot be read right now. {}"
+msgstr "{}을(를) 지금은 읽을 수 없습니다. {}"
+
+msgid "All files"
+msgstr "모든 파일"
+
+msgid "&Open"
+msgstr "열기(&O)"
+
+msgid "&Replace"
+msgstr "바꾸기(&R)"
+
+msgid "Select &Folder"
+msgstr "폴더 선택(&F)"
+
+msgid "&Up"
+msgstr "위로(&U)"
+
+msgid "Cannot read '{}'"
+msgstr "'{}'을(를) 읽을 수 없습니다"
+
+msgid "Choose a file to open"
+msgstr "열 파일을 선택하세요"
+
+msgid "{} folders, {} files"
+msgstr "폴더 {}개, 파일 {}개"
+
+msgid "This folder is empty"
+msgstr "이 폴더는 비어 있습니다"
+
+msgid "That is not a name a file can have"
+msgstr "파일에 사용할 수 없는 이름입니다"
+
+msgid "Name:"
+msgstr "이름:"
+
+msgid "No folders in here"
+msgstr "여기에는 폴더가 없습니다"
+
+msgid "Nothing matches"
+msgstr "일치하는 항목이 없습니다"
+
+msgid "'{}' was not found"
+msgstr "'{}'을(를) 찾을 수 없습니다"
+
+msgid "Open File"
+msgstr "파일 열기"
+
+msgid "Open Files"
+msgstr "여러 파일 열기"
+
+msgid "Desktop"
+msgstr "바탕 화면"
+
+msgid "Documents"
+msgstr "문서"
+
+msgid "Downloads"
+msgstr "다운로드"
+
+msgid "Home"
+msgstr "홈"
+
+msgid "Pictures"
+msgstr "사진"
+
+msgid "Videos"
+msgstr "비디오"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "'{}'이(가) 이미 있습니다. 바꾸시겠습니까?"
+
+msgid "Replace File"
+msgstr "파일 바꾸기"
+
+msgid "Save As"
+msgstr "다른 이름으로 저장"
+
+msgid "Type a name to save as"
+msgstr "저장할 이름을 입력하세요"
+
+msgid "OK"
+msgstr "확인"
+
+msgid "&Yes"
+msgstr "예(&Y)"
+
+msgid "&No"
+msgstr "아니요(&N)"
+
+msgid "&Retry"
+msgstr "다시 시도(&R)"
+
+msgid "Show on another screen"
+msgstr "다른 화면에 표시"
+
+msgid "Captions on the other screen"
+msgstr "다른 화면에 캡션 표시"
+
+msgid "Automatic"
+msgstr "자동"
+
+msgid "Shows the selection full screen on another monitor, while this window shows its details"
+msgstr "선택 항목을 다른 모니터에 전체 화면으로 표시하고, 이 창에는 세부 정보를 표시합니다"
+
+msgid "Shown on the other screen"
+msgstr "다른 화면에 표시됨"
+
+msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
+msgstr "프레임을 끌어 다른 화면에 표시되는 부분을 옮깁니다. 휠이나 두 번 클릭으로 그곳을 확대합니다."

@@ -43,10 +43,10 @@ namespace
 		libfiles::pixel_buffer allocate(const libfiles::frame_info& frame) override
 		{
 			const sizei dimensions{static_cast<int>(frame.width), static_cast<int>(frame.height)};
-			const auto format = frame.format == libfiles::pixel_format::rgba16   ? core::texture_format::RGBA16
-			                    : frame.format == libfiles::pixel_format::rgbx16 ? core::texture_format::RGBX16
-			                    : frame.format == libfiles::pixel_format::bgra8  ? core::texture_format::ARGB
-			                                                                     : core::texture_format::RGB;
+			const auto format = frame.format == libfiles::pixel_format::rgba16   ? core::pixel_format::rgba16
+			                    : frame.format == libfiles::pixel_format::rgbx16 ? core::pixel_format::rgbx16
+			                    : frame.format == libfiles::pixel_format::bgra8  ? core::pixel_format::bgra8
+			                                                                     : core::pixel_format::bgrx8;
 
 			if (core::is_wide(format) && files::exceeds_decode_budget(dimensions, core::bytes_per_pixel(format)))
 			{
@@ -115,28 +115,17 @@ core::surface_ptr load_jxl(read_stream& s, load_diagnostic* const diagnostic, pi
 
 // Packed pixels, a byte a channel or sixteen: a planar surface - a video frame - is converted to packed by
 // its caller first. The orientation, when given, is which way the pixels stand in place of the surface's own.
-core::image_ptr save_jxl(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
-                         const file_encode_params& params, const std::optional<core::orientation> orientation)
+df::image_ptr save_jxl(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
+                       const file_encode_params& params, const std::optional<core::orientation> orientation)
 {
 	if (!is_valid(surface_in)) return {};
 
 	const auto dimensions = surface_in->dimensions();
 	const auto turn = orientation.value_or(surface_in->orientation());
 
-	libfiles::image_view view;
-	view.pixels = surface_in->pixels();
-	view.stride = surface_in->stride();
-	view.width = static_cast<uint32_t>(dimensions.cx);
-	view.height = static_cast<uint32_t>(dimensions.cy);
-
-	switch (surface_in->format())
-	{
-	case core::texture_format::RGB: view.format = libfiles::pixel_format::bgrx8; break;
-	case core::texture_format::ARGB: view.format = libfiles::pixel_format::bgra8; break;
-	case core::texture_format::RGBX16: view.format = libfiles::pixel_format::rgbx16; break;
-	case core::texture_format::RGBA16: view.format = libfiles::pixel_format::rgba16; break;
-	default: return {};
-	}
+	auto view = libfiles_view(*surface_in);
+	if (!view) return {};
+	view->orientation = static_cast<uint16_t>(turn);
 
 	libfiles::jxl_options options;
 	options.lossless = params.jxl_lossless;
@@ -145,10 +134,14 @@ core::image_ptr save_jxl(const core::const_surface_ptr& surface_in, const libfil
 	libfiles::embedded_metadata embedded(metadata);
 	embedded.hdr = params.hdr;
 
-	auto encoded = libfiles::encode_jxl(view, static_cast<uint16_t>(turn), embedded, options);
-	for (const auto& note : encoded.notes) core::log(__FUNCTION__, note);
-	if (encoded.data.empty()) return {};
+	auto encoded = libfiles::encode_jxl(*view, embedded, options);
 
-	return std::make_shared<core::image>(core::blob(std::move(encoded.data)), dimensions, core::image_format::JXL,
-	                                     turn);
+	if (!encoded)
+	{
+		core::log(__FUNCTION__, encoded.message());
+		return {};
+	}
+
+	for (const auto& note : encoded->notes) core::log(__FUNCTION__, note);
+	return std::make_shared<df::image>(core::blob(std::move(encoded->data)), dimensions, df::image_format::JXL, turn);
 }

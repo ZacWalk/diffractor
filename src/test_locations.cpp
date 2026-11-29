@@ -6,7 +6,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: Tests for places and location search (model_location*) -- the gazetteer, place naming,
-// distance, map-driven queries, visits and the timeline. Owning document: docs/locations.md.
+// distance, map-driven queries, visits and the timeline, and the groups Places from nearby photos
+// offers. Owning document: docs/locations.md.
 
 #include "pch.h"
 
@@ -317,7 +318,7 @@ namespace
 	core::blob tile_png()
 	{
 		const auto surface = std::make_shared<core::surface>();
-		surface->alloc(256, 256, core::texture_format::ARGB);
+		surface->alloc(256, 256, core::pixel_format::bgra8);
 
 		for (auto y = 0; y < 256; ++y)
 		{
@@ -776,6 +777,8 @@ namespace
 	{
 		explore_test_item item;
 		item.path = core::file_path(std::format("c:\\explore\\{}.{}", items.size(), extension));
+		// Named as the index names it: face search finds the people in a picture by its folder and name.
+		item.file.name = core::cache(item.path.name());
 		item.file.ft = files::file_type_from_name(item.path.name().sv());
 		const auto md = item.file.safe_ps();
 		md->dates.add(prop::date_source::exif_original,
@@ -906,6 +909,322 @@ static void should_count_explore_parts_as_their_searches_list()
 	const auto videos = std::ranges::count_if(items, [](const explore_test_item& item)
 	{ return item.file.ft->group == &file_group::video; });
 	assert_equal(static_cast<uint32_t>(videos), model.total.videos, "videos are counted as videos", "explore");
+}
+
+// Explore holds every dated item. The years before those the collection lives in - an old scan, a clock that once
+// reset - fold into one row whose count is what its search lists, and only an item with no date is left out. A start
+// year typed in Options is where the years the collection lives in start.
+static void should_fold_the_older_years_on_the_explore_timeline()
+{
+	std::vector<explore_test_item> items;
+	using df::explore_day;
+
+	for (auto day = explore_day(2015, 1, 3); day <= explore_day(2025, 12, 20); day += 3)
+		add_explore_item(items, "jpg", day, "Australia");
+
+	// Decades before, a scanned print and two photos from a camera whose clock had reset.
+	add_explore_item(items, "jpg", explore_day(1985, 6, 1), "Australia");
+	add_explore_item(items, "jpg", explore_day(1990, 1, 1), "Australia");
+	add_explore_item(items, "mp4", explore_day(1990, 1, 1), "Australia");
+
+	explore_test_item undated;
+	undated.path = core::file_path("c:\\explore\\undated.jpg");
+	undated.file.ft = files::file_type_from_name(undated.path.name().sv());
+	items.push_back(undated);
+
+	const auto model = build_test_explore_model(items, explore_day(2025, 12, 31));
+
+	assert_equal(1985, model.first_year, "the timeline starts with the oldest dated item", "explore older years");
+	assert_equal(true, model.has_tail(), "the years before the collection's are folded", "explore older years");
+	assert_equal(2015, model.busy_first_year(), "those it lives in are shown as they were", "explore older years");
+	assert_equal(2014, model.tail_last_year, "the fold ends where they begin", "explore older years");
+	assert_equal(3u, model.tail.total(), "it counts the older items", "explore older years");
+	assert_equal(1u, model.tail.videos, "by kind", "explore older years");
+	assert_equal(model.tail.total(), count_listed(items, df::explore_tail_search(model)), "and lists what it counts",
+	             "explore older years");
+	assert_equal(1u, model.outside, "only the undated item is left out", "explore older years");
+	assert_equal(static_cast<uint32_t>(items.size() - 1), model.total.total(), "every dated item is on it",
+	             "explore older years");
+
+	df::explore_request typed;
+	typed.today = explore_day(2025, 12, 31);
+	typed.start_year = 2017;
+	for (const auto& item : items)
+	{
+		if (auto sample = df::explore_sample_of(item.file, item.path)) typed.samples.push_back(*sample);
+	}
+
+	const auto from_2017 = df::build_explore_model(std::move(typed), nullptr);
+	assert_equal(1985, from_2017.first_year, "a typed start year leaves nothing out", "explore older years");
+	assert_equal(2017, from_2017.busy_first_year(), "it starts the years shown unfolded", "explore older years");
+	assert_equal(from_2017.tail.total(), count_listed(items, df::explore_tail_search(from_2017)),
+	             "and the fold lists what it counts", "explore older years");
+
+	// A collection that lives in every year it has folds nothing.
+	std::vector<explore_test_item> recent;
+	for (auto day = explore_day(2018, 1, 3); day <= explore_day(2025, 12, 20); day += 5)
+		add_explore_item(recent, "jpg", day, "Australia");
+	assert_equal(false, build_test_explore_model(recent, explore_day(2025, 12, 31)).has_tail(), "nothing to fold",
+	             "explore older years");
+}
+
+// The calendar counts how many of the years shown hold items taken on a date, of those that could - 29 February only
+// leap years, a date this year only once it has come - and marks the dates that come back: in three quarters of
+// those years, and in at least three. A date's column lists what it counts, in every year the collection has.
+static void should_count_explore_calendar_dates_as_their_searches_list()
+{
+	std::vector<explore_test_item> items;
+	using df::explore_day;
+
+	for (auto year = 2016; year <= 2025; ++year)
+	{
+		// A birthday kept every year but two.
+		if (year != 2018 && year != 2019) add_explore_item(items, "jpg", explore_day(year, 8, 26), "Australia");
+		// Christmas Eve from 2017 to 2023: seven of the nine that have come by 1 December 2025, but not of ten.
+		if (year >= 2017 && year <= 2023) add_explore_item(items, "jpg", explore_day(year, 12, 24), "Australia");
+	}
+
+	for (const auto year : {2016, 2020, 2024}) add_explore_item(items, "jpg", explore_day(year, 2, 29), "Australia");
+	add_explore_item(items, "jpg", explore_day(2016, 1, 1), "Australia");
+	add_explore_item(items, "mp4", explore_day(2017, 1, 1), "Australia");
+	// Long before: the birthday once, in a year folded away.
+	add_explore_item(items, "jpg", explore_day(1990, 8, 26), "Australia");
+
+	const auto model = build_test_explore_model(items, explore_day(2025, 12, 1));
+	assert_equal(2016, model.busy_first_year(), "the years shown start in 2016", "explore calendar");
+
+	const auto columns = df::explore_columns(model, model.busy_first_year());
+	assert_equal(static_cast<size_t>(df::explore_calendar_columns), columns.size(), "a column for each date",
+	             "explore calendar");
+
+	const auto& birthday = columns[df::explore_column_of(8, 26)];
+	assert_equal(8u, birthday.years, "the birthday in eight years", "explore calendar");
+	assert_equal(10u, birthday.possible, "of the ten shown", "explore calendar");
+	assert_equal(true, birthday.comes_back(), "comes back", "explore calendar");
+	assert_equal(9u, birthday.items, "and its column lists it in every year, the folded one too", "explore calendar");
+
+	const auto& leap_day = columns[df::explore_column_of(2, 29)];
+	assert_equal(3u, leap_day.possible, "29 February is counted in leap years alone", "explore calendar");
+	assert_equal(true, leap_day.comes_back(), "so it comes back in every one", "explore calendar");
+
+	const auto& christmas_eve = columns[df::explore_column_of(12, 24)];
+	assert_equal(9u, christmas_eve.possible, "a date still to come this year is not counted against it",
+	             "explore calendar");
+	assert_equal(true, christmas_eve.comes_back(), "so seven of nine comes back", "explore calendar");
+
+	const auto& new_year = columns[df::explore_column_of(1, 1)];
+	assert_equal(2u, new_year.years, "New Year in two years", "explore calendar");
+	assert_equal(false, new_year.comes_back(), "does not come back", "explore calendar");
+
+	for (auto column = 0; column < df::explore_calendar_columns; ++column)
+	{
+		const auto [month, day] = df::explore_column_date(column);
+		assert_equal(column, df::explore_column_of(month, day), "a column is its date's", "explore calendar");
+		assert_equal(columns[column].items, count_listed(items, df::explore_column_search(column)),
+		             std::format("{}-{} lists what its column counts", month, day), "explore calendar");
+	}
+
+	assert_equal(false, df::explore_column_day(2023, df::explore_column_of(2, 29)).has_value(),
+	             "a common year has no 29 February", "explore calendar");
+	assert_equal(explore_day(2024, 2, 29), df::explore_column_day(2024, df::explore_column_of(2, 29)).value_or(0),
+	             "a leap year has", "explore calendar");
+	assert_equal(explore_day(2023, 3, 1), df::explore_column_day(2023, df::explore_column_of(3, 1)).value_or(0),
+	             "and 1 March is the day after 28 February in either", "explore calendar");
+
+	// A day's picture, which its bubble shows, is one taken on it - the first item, the 2016 birthday's, here - and a
+	// day with nothing taken has none.
+	assert_equal(true, model.day_picture(explore_day(2016, 8, 26)).path == items.front().path,
+	             "a day is pictured by what was taken on it", "explore calendar");
+	assert_equal(true, model.day_picture(explore_day(2016, 8, 27)).path.is_empty(), "an empty day has no picture",
+	             "explore calendar");
+}
+// `person:"Anna"!` lists them - a year of theirs as `person:"Anna"! original:2025` - and the items face search only
+// suggests them in apart, faintly. Their trips are the collection's that they were on, worked out from everyone's days:
+// from hers alone, where most of her photos are from the trip, there would be none.
+static void should_count_a_persons_years_from_their_confirmed_and_named_items()
+{
+	std::vector<explore_test_item> items;
+	using df::explore_day;
+
+	const auto name = [&items](const std::vector<std::string>& people)
+	{
+		items.back().file.safe_ps()->people = core::cache(core::combine(people));
+	};
+
+	// Home: New South Wales, a photo every third day for three years, naming nobody.
+	for (auto day = explore_day(2023, 1, 2); day <= explore_day(2025, 12, 28); day += 3)
+		add_explore_item(items, "jpg", day, "Australia", "New South Wales");
+
+	// Anna, named in her files with Jan on three days at home, and with Eva - and twice, by two regions - on six days
+	// of the family's week in Croatia.
+	for (const auto day : {explore_day(2024, 3, 1), explore_day(2024, 9, 9), explore_day(2025, 2, 2)})
+	{
+		add_explore_item(items, "jpg", day, "Australia", "New South Wales");
+		name({"Anna", "Jan"});
+	}
+
+	for (auto day = explore_day(2025, 7, 5); day <= explore_day(2025, 7, 12); ++day)
+	{
+		for (auto i = 0; i < 4; ++i)
+		{
+			add_explore_item(items, "jpg", day, "Croatia");
+			if (i == 0 && day <= explore_day(2025, 7, 10)) name({"Anna", "Anna", "Eva"});
+		}
+	}
+
+	// A long weekend in Victoria she was not on.
+	for (auto day = explore_day(2025, 4, 18); day <= explore_day(2025, 4, 20); ++day)
+	{
+		for (auto i = 0; i < 3; ++i) add_explore_item(items, "jpg", day, "Australia", "Victoria");
+	}
+
+	// Face search: a video whose face is confirmed as her, and pictures it only suggests her in, four of them in a year
+	// before anything names her.
+	add_explore_item(items, "mp4", explore_day(2024, 12, 24), "Australia", "New South Wales");
+	const auto confirmed = items.back().path;
+	std::vector<core::file_path> suggested;
+
+	for (const auto day : {explore_day(2022, 6, 1), explore_day(2022, 6, 2), explore_day(2022, 8, 3),
+	                       explore_day(2022, 11, 4), explore_day(2025, 3, 3)})
+	{
+		add_explore_item(items, "jpg", day, "Australia", "New South Wales");
+		suggested.push_back(items.back().path);
+	}
+
+	const auto overview = std::make_shared<faces::overview>();
+	overview->people = {{1, "Anna"}, {2, "Jan"}};
+	overview->picture_people[confirmed] = {{0, true}, {1, true}};
+	for (const auto& path : suggested) overview->picture_people[path] = {{0, false}};
+	const auto previous = faces::active_overview();
+	const core::scope_exit restore([previous] { faces::set_active_overview(previous); });
+	faces::set_active_overview(overview);
+
+	// Each item marked as her searches list it, as her years are built from the collection.
+	df::explore_request request;
+	request.today = explore_day(2025, 12, 31);
+	request.person = "Anna";
+	// A matcher holds the search it matches by reference, so each search outlives its matcher.
+	const auto their_search = df::explore_person_search("Anna");
+	const auto listed_search = df::explore_person_search("Anna", true);
+	const df::search_matcher theirs(their_search);
+	const df::search_matcher listed(listed_search);
+
+	for (const auto& item : items)
+	{
+		auto sample = df::explore_sample_of(item.file, item.path);
+		if (!sample) continue;
+		sample->scope = theirs.match_item(item.path, item.file).is_match()   ? df::explore_scope::theirs
+		                : listed.match_item(item.path, item.file).is_match() ? df::explore_scope::suggested
+		                                                                     : df::explore_scope::other;
+		request.samples.push_back(*sample);
+	}
+
+	const auto model = df::build_explore_model(std::move(request), nullptr);
+	const auto scoped = [](const df::search_t& search) { return df::explore_scoped_search("Anna", search); };
+
+	assert_equal(10u, model.total.total(), "her items are those a file or a confirmed face names her in, each once",
+	             "person's years");
+	assert_equal(count_listed(items, df::explore_person_search("Anna")), model.total.total(),
+	             "which her search lists", "person's years");
+	assert_equal(5u, model.suggested, "those face search only suggests her in are counted apart", "person's years");
+	assert_equal(count_listed(items, df::explore_person_search("Anna", true)) - model.total.total(), model.suggested,
+	             "as her search with suggestions lists them besides", "person's years");
+	assert_equal(2022, model.first_year, "her years start with the first she is suggested in", "person's years");
+
+	// What face search only suggests her in, of what a search of the collection lists.
+	const auto suggested_in = [&items, &scoped](const df::search_t& search)
+	{
+		auto with_suggested = df::explore_person_search("Anna", true);
+		for (const auto& term : search.terms()) with_suggested.with(term);
+		return count_listed(items, with_suggested) - count_listed(items, scoped(search));
+	};
+
+	for (const auto& year : model.years)
+	{
+		assert_equal(count_listed(items, scoped(df::explore_year_search(year.year))), year.counts.total(),
+		             std::format("{} lists what it counted of hers", year.year), "person's years");
+		assert_equal(suggested_in(df::explore_year_search(year.year)), year.suggested,
+		             std::format("and {} what face search only suggests her in", year.year), "person's years");
+	}
+
+	const auto year_2022 = std::ranges::find(model.years, 2022, &df::explore_year::year);
+	assert_equal(true, year_2022 != model.years.end() && year_2022->counts.is_empty() && year_2022->suggested == 4,
+	             "a year she is only suggested in is shown, faintly", "person's years");
+
+	for (const auto& month : model.months)
+	{
+		assert_equal(count_listed(items, scoped(df::explore_month_search(month))), month.counts.total(),
+		             std::format("{}-{} lists what it counted of hers", month.year, month.month), "person's years");
+	}
+
+	for (const auto& week : model.weeks)
+	{
+		assert_equal(count_listed(items, scoped(df::explore_days_search(week.first_day, week.last_day))),
+		             week.counts.total(), "a week lists what it counted of hers", "person's years");
+	}
+
+	// The collection's trip she was on, counting her items on it, and not the one she was not on.
+	assert_equal(1u, static_cast<uint32_t>(model.trips.size()), "the trip she was on, not the one she was not",
+	             "person's years");
+	if (model.trips.empty()) return;
+
+	const auto& croatia = model.trips.front();
+	assert_equal("Croatia", croatia.place.name, "the collection's trip, though most of her photos are from it",
+	             "person's years");
+	assert_equal(explore_day(2025, 7, 5), croatia.first_day, "its days are the collection's", "person's years");
+	assert_equal(6u, croatia.count, "counting her items on it", "person's years");
+	assert_equal(count_listed(items, scoped(df::explore_trip_search(croatia))), croatia.count,
+	             "which its search narrowed to her lists", "person's years");
+
+	for (const auto& place : model.year_places)
+	{
+		assert_equal(count_listed(items, scoped(df::explore_year_place_search(place))), place.count,
+		             std::format("{} in {} lists what it counted of hers", place.place.name, place.year),
+		             "person's years");
+	}
+
+	// A year of hers opens as her confirmed term and the year, which reads back as it is written.
+	const auto year_search = scoped(df::explore_year_search(2025));
+	const auto& first = year_search.terms().front();
+	assert_equal(true, first.key == prop::person && first.confirmed_person && first.text == "Anna",
+	             "her term first: person:\"Anna\"! original:2025", "person's years");
+	assert_equal(true, df::search_t::parse(year_search.format_terms()).terms() == year_search.terms(),
+	             "which reads back as it is written", "person's years");
+	assert_equal("Anna"s, df::explore_person_of(year_search), "and names her", "person's years");
+	assert_equal(true, df::explore_scoped_search({}, df::explore_year_search(2025)) == df::explore_year_search(2025),
+	             "the whole collection's searches are as they were", "person's years");
+}
+
+// docs/design.md#explore: the people most often with a person, by the items of theirs that hold them too - each once
+// an item however many of its faces or regions name them - the most first and then by name; nobody is their own.
+static void should_rank_the_people_most_often_with_a_person()
+{
+	using df::explore_day;
+
+	const std::vector<df::explore_held_people> items = {
+		{explore_day(2025, 1, 2), {"Anna", "Jan", "Eva"}}, {explore_day(2025, 1, 2), {"Anna", "eva", "Eva"}},
+		{explore_day(2024, 5, 1), {"anna", "Jan"}},        {explore_day(2023, 5, 1), {"Anna", "Bob"}},
+		{explore_day(2025, 3, 1), {"Anna", "Eva", "Zoe"}}, {explore_day(2025, 3, 2), {"Zoe"}},
+	};
+
+	const auto companions = df::explore_companions(items, "Anna", 3);
+	assert_equal(3_z, companions.size(), "no more of them than asked for", "person's companions");
+	if (companions.size() < 3) return;
+
+	assert_equal("Eva"s, companions[0].name, "the most often with her first", "person's companions");
+	assert_equal(3u, companions[0].items, "an item once however many of its faces name them", "person's companions");
+	assert_equal(2_z, companions[0].days.size(), "on the days of those items, each once", "person's companions");
+	assert_equal("Jan"s, companions[1].name, "of two as often, by name", "person's companions");
+	assert_equal("Zoe"s, companions[2].name, "then the next", "person's companions");
+	assert_equal(true, std::ranges::none_of(companions, [](const df::explore_companion& c)
+	{ return core::icmp(c.name, "Anna") == 0; }), "nobody is their own companion", "person's companions");
+
+	const auto shared = df::explore_companion_search("Anna", companions[0]);
+	assert_equal(true,
+	             shared.terms().size() == 2 && std::ranges::all_of(shared.terms(), [](const df::search_term& t)
+	{ return t.key == prop::person && t.confirmed_person; }),
+	             "what they share lists both, confirmed or named: person:\"Anna\"! person:\"Eva\"!",
+	             "person's companions");
 }
 
 // The globe gathers places into cells about a marker across at the scale it is seen at: zoomed out, a city and
@@ -2838,6 +3157,46 @@ static void should_run_the_search_a_timeline_node_promises()
 	             "unnamed node searches coordinates");
 }
 
+// docs/locations.md#places-from-nearby-photos: of the items Locate is given, those it can place that say when but not
+// where they were taken are grouped by the photo with a place taken nearest each within the gap - the collection's, or
+// one of those given - and a place the review wrote itself lends none on, so a review never carries its own suggestions
+// further: once the review has placed `naples`, it lends `second` nothing.
+static void should_suggest_places_from_nearby_photos()
+{
+	const auto at = [](const int hour, const int minute)
+	{
+		return core::date_t(2019, 7, 3, hour, minute, 0);
+	};
+	// A path's text is the platform's own, so each is compared with the path it was made as.
+	const core::file_path pompei("C:\\a\\pompei.jpg");
+	const core::file_path naples("C:\\b\\naples.jpg");
+	const core::file_path first("C:\\b\\1.jpg");
+	const core::file_path second("C:\\b\\2.jpg");
+	const core::file_path locked("C:\\b\\locked.jpg");
+	const std::vector<dated_location> collection = {{at(10, 0), gps_coordinate(40.75, 14.48), pompei}};
+	const std::vector<nearby_item> given = {
+		{first, at(10, 5), {}, true},
+		{locked, at(10, 6), {}, false},
+		{naples, at(12, 0), gps_coordinate(40.85, 14.26), true},
+		{second, at(12, 10), {}, true},
+	};
+
+	const auto groups = suggest_nearby_places(given, collection, {}, nearby_place_gap_s);
+	assert_equal(2_z, groups.size(), "a group for each photo with a place");
+	assert_equal(pompei.str(), groups[0].located.path.str(), "the collection's photo lends its place");
+	assert_equal(1_z, groups[0].items.size(), "to the one taken near it that can take one");
+	assert_equal(first.str(), groups[0].items[0].path.str(), "and not to one whose place cannot be written");
+	assert_equal(naples.str(), groups[1].located.path.str(), "a photo given with a place lends its own");
+	assert_equal(1_z, groups[1].items.size(), "and is not offered one");
+	assert_equal(second.str(), groups[1].items[0].path.str(), "to the one taken ten minutes after it");
+
+	core::unique_paths placed;
+	placed.emplace(naples);
+	const auto after_placing = suggest_nearby_places(given, collection, placed, nearby_place_gap_s);
+	assert_equal(1_z, after_placing.size(), "a place the review wrote lends none on");
+	assert_equal(pompei.str(), after_placing[0].located.path.str(), "while the others still do");
+}
+
 void register_location_tests(view_state& /*state*/, test_registry& tests)
 {
 	tests.add("Should group sidebar map by place"s, should_group_sidebar_map_by_place);
@@ -2889,6 +3248,13 @@ void register_location_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should frame globe on the collection"s, should_frame_globe_on_the_collection);
 	tests.add("Should place a coordinate under the pointer"s, should_place_a_coordinate_under_the_pointer);
 	tests.add("Should count explore parts as their searches list"s, should_count_explore_parts_as_their_searches_list);
+	tests.add("Should fold the older years on the explore timeline"s,
+	          should_fold_the_older_years_on_the_explore_timeline);
+	tests.add("Should count explore calendar dates as their searches list"s,
+	          should_count_explore_calendar_dates_as_their_searches_list);
+	tests.add("Should count a person's years from their confirmed and named items"s,
+	          should_count_a_persons_years_from_their_confirmed_and_named_items);
+	tests.add("Should rank the people most often with a person"s, should_rank_the_people_most_often_with_a_person);
 	tests.add("Should cluster explore places by scale"s, should_cluster_explore_places_by_scale);
 
 	//
@@ -2964,6 +3330,11 @@ void register_location_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should tell two place chips apart"s, should_tell_two_place_chips_apart);
 	tests.add("Should suppress an era until the query names it"s, should_suppress_an_era_until_the_query_names_it);
 	tests.add("Should run the search a timeline node promises"s, should_run_the_search_a_timeline_node_promises);
+
+	//
+	// Places from nearby photos
+	//
+	tests.add("Should suggest places from nearby photos"s, should_suggest_places_from_nearby_photos);
 
 #ifndef _DEBUG
 	tests.add("Should Find Closest Location"s, should_find_closest_location);

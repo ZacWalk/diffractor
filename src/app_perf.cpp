@@ -5,7 +5,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: The session's performance counters and the summary of them written to the log at exit.
+// Purpose: The session's performance counters and the summary of them written to the log at exit, with libdesktop's
+// rows of what rendering cost among them.
 
 #include "pch.h"
 
@@ -61,18 +62,23 @@ namespace
 		return v.load(std::memory_order_relaxed);
 	}
 
-	std::string format_latency(const core::latency_counters& counters)
-	{
-		return std::format(">16.7ms={}; >50ms={}; >100ms={}", format_perf_count(load(counters.over_16ms)),
-		                   format_perf_count(load(counters.over_50ms)), format_perf_count(load(counters.over_100ms)));
-	}
-
 	void append_perf_row(std::string& report, const std::string_view area, const std::string_view operation,
 	                     const std::string_view runs, const std::string_view total, const std::string_view average,
 	                     const std::string_view maximum, const std::string_view detail = "-"sv)
 	{
 		report += std::format("| {} | {} | {} | {} | {} | {} | {} |\n", area, operation, runs, total, average, maximum,
 		                      detail);
+	}
+
+	// libdesktop's account of what rendering cost, in this table's columns.
+	void append_render_row(std::string& report, const render::counter_row& row)
+	{
+		const auto runs = row.runs ? format_perf_count(*row.runs) : "-"s;
+		const auto total = row.total_us ? format_us(*row.total_us) : "-"s;
+		const auto average = row.total_us && row.runs ? format_average(*row.total_us, *row.runs) : "-"s;
+		const auto maximum = row.max_us ? format_us(*row.max_us) : "-"s;
+		append_perf_row(report, row.area, row.operation, runs, total, average, maximum,
+		                row.detail.empty() ? "-"sv : std::string_view(row.detail));
 	}
 }
 
@@ -103,22 +109,24 @@ df::queue_counters* df::register_queue(const std::string_view name)
 
 void df::log_perf_summary()
 {
+	// This report carries what rendering cost, so libdesktop's own lines at the end would say it again.
+	render::report_counters_at_exit(false);
+
 	const auto& t = thumbnail_perf;
-	const auto& u = render::ui_perf;
-	const auto& g = render::gpu_perf;
 	const auto& d = db_perf;
 	const auto& q = query_perf;
 	const auto& f = file_perf;
 	const auto& x = index_perf;
 	const auto& h = platform::file_hash_perf;
+	const auto render_rows = render::counter_rows();
 	const auto queue_count = std::min(perf_queue_count.load(std::memory_order_acquire), max_perf_queues);
 	auto has_queue_work = false;
 	for (size_t i = 0; i < queue_count; ++i) has_queue_work |= load(perf_queues[i].tasks) != 0;
 
-	if (load(u.idle_drains) == 0 && load(u.paints) == 0 && load(g.frames) == 0 && load(f.scans) == 0 &&
-	    load(f.loads) == 0 && load(f.decodes) == 0 && load(d.read_batches) == 0 && load(d.write_batches) == 0 &&
-	    load(q.queries) == 0 && load(q.counts) == 0 && load(h.computed) == 0 && load(x.phash_computed) == 0 &&
-	    load(t.stage_requests) == 0 && load(t.plan_requests) == 0 && !has_queue_work)
+	if (render_rows.empty() && load(f.scans) == 0 && load(f.loads) == 0 && load(f.decodes) == 0 &&
+	    load(d.read_batches) == 0 && load(d.write_batches) == 0 && load(q.queries) == 0 && load(q.counts) == 0 &&
+	    load(h.computed) == 0 && load(x.phash_computed) == 0 && load(t.stage_requests) == 0 &&
+	    load(t.plan_requests) == 0 && !has_queue_work)
 	{
 		return;
 	}
@@ -141,75 +149,7 @@ void df::log_perf_summary()
 		                            platform::format_size(file_size(memory.commit))));
 	}
 
-	append_perf_row(report, "UI", "Idle drain", format_perf_count(load(u.idle_drains)), format_us(load(u.idle_us)),
-	                format_average(load(u.idle_us), load(u.idle_drains)), format_us(load(u.idle_max_us)),
-	                std::format("tasks={}; peak-batch={}", format_perf_count(load(u.idle_tasks)),
-	                            load(u.idle_batch_peak)));
-	append_perf_row(report, "UI queue", "Ready-to-start wait", format_perf_count(load(u.idle_tasks)),
-	                format_us(load(u.idle_wait_us)), format_average(load(u.idle_wait_us), load(u.idle_tasks)),
-	                format_us(load(u.idle_wait_max_us)));
-
-	if (load(u.paints) != 0)
-	{
-		const auto paints = load(u.paints);
-		append_perf_row(report, "Rendering", "Paint", format_perf_count(paints), format_us(load(u.paint_us)),
-		                format_average(load(u.paint_us), paints), format_us(load(u.paint_max_us)),
-		                format_latency(u.paint_latency));
-		append_perf_row(report, "Rendering", "Scene build", format_perf_count(paints),
-		                format_us(load(u.scene_build_us)), format_average(load(u.scene_build_us), paints),
-		                format_us(load(u.scene_build_max_us)),
-		                std::format("{}; {}% of paint", format_latency(u.scene_build_latency),
-		                            load(u.paint_us) ? load(u.scene_build_us) * 100 / load(u.paint_us) : 0));
-		append_perf_row(report, "Rendering", "Backend render", format_perf_count(paints),
-		                format_us(load(u.backend_render_us)), format_average(load(u.backend_render_us), paints),
-		                format_us(load(u.backend_render_max_us)), format_latency(u.backend_render_latency));
-	}
-
-	append_perf_row(
-		report, "UI", "Frame requests", format_perf_count(load(u.frame_prepares)), "-", "-", "-",
-		std::format("invalidates={}; redraws={}; hidden-skips={}; paints/prepare={:.1f}; texture-uploads={}",
-	                format_perf_count(load(u.invalidates)), format_perf_count(load(u.redraws)),
-	                format_perf_count(load(u.hidden_skips)),
-	                load(u.frame_prepares) == 0 ? 0.0 : static_cast<double>(load(u.paints)) / load(u.frame_prepares),
-	                format_perf_count(load(u.texture_uploads))));
-	append_perf_row(report, "UI", "Animation prepares", format_perf_count(load(u.prepares_registered_anim)), "-", "-",
-	                "-",
-	                std::format("display={}; display-invalid={}; live peak={}",
-	                            format_perf_count(load(u.prepares_display_anim)),
-	                            format_perf_count(load(u.prepares_display_invalid)), load(u.animations_peak)));
-
-	if (load(g.frames) != 0)
-	{
-		const auto frames = load(g.frames);
-
-		append_perf_row(report, "GPU", "Submit", format_perf_count(frames), format_us(load(g.submit_us)),
-		                format_average(load(g.submit_us), frames), format_us(load(g.submit_max_us)),
-		                format_latency(g.submit_latency));
-		append_perf_row(report, "GPU", "Present", format_perf_count(frames), format_us(load(g.present_us)),
-		                format_average(load(g.present_us), frames), format_us(load(g.present_max_us)),
-		                format_latency(g.present_latency));
-
-		// Per frame rather than per session: the absolute totals scale with how long the app was
-		// left open, but the per-frame figures are what a change to the batching has to move.
-		append_perf_row(report, "GPU", "Draw batching", format_perf_count(frames), format_perf_count(load(g.draws)),
-		                std::format("{:.1f}/frame", static_cast<double>(load(g.draws)) / frames),
-		                format_perf_count(load(g.draws_peak)),
-		                std::format("merged={}; geometry={} ({} /frame)", format_perf_count(load(g.merged)),
-		                            format_perf_count(load(g.geometry_bytes)),
-		                            format_perf_count(load(g.geometry_bytes) / frames)));
-		append_perf_row(report, "GPU", "State changes", format_perf_count(frames), "-", "-", "-",
-		                std::format("shader={}; view={}; sampler={}; cbuffer={}",
-		                            format_perf_count(load(g.shader_binds)), format_perf_count(load(g.view_binds)),
-		                            format_perf_count(load(g.sampler_binds)),
-		                            format_perf_count(load(g.cbuffer_uploads))));
-		append_perf_row(report, "GPU", "Resources created", "-", "-", "-", "-",
-		                std::format("views={}; targets={}; textures={}; reused={}; buffers={}; vram={}MB; peak={}MB",
-		                            format_perf_count(load(g.views_created)),
-		                            format_perf_count(load(g.targets_created)),
-		                            format_perf_count(load(g.textures_created)),
-		                            format_perf_count(load(g.textures_reused)),
-		                            format_perf_count(load(g.buffers_created)), load(g.vram_mb), load(g.vram_peak_mb)));
-	}
+	for (const auto& row : render_rows) append_render_row(report, row);
 
 	for (size_t i = 0; i < queue_count; ++i)
 	{

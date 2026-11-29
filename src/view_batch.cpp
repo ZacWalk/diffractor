@@ -714,7 +714,7 @@ void batch_tool_view::run_convert()
 			{
 				core::unique_folders written;
 				written.emplace(write_folder);
-				s.item_index.queue_validate_changed_folders(std::move(written));
+				s.item_index.queue_validate_changed_folders(written);
 			}
 		}
 		catch (const std::exception& e)
@@ -814,7 +814,7 @@ void batch_tool_view::run_updates(const icon_index icon, std::string title, std:
 		// and a run that ended early still wrote everything it reported as written.
 		if (!written.empty())
 		{
-			s.item_index.queue_validate_changed_folders(std::move(written));
+			s.item_index.queue_validate_changed_folders(written);
 		}
 
 		session_change change{icon, title, {}};
@@ -847,28 +847,28 @@ view_controls_host_ptr batch_tool_view::controls(const ui::frame_ptr& owner)
 		                                                                  [this](std::string_view) { refresh(); }));
 		const auto jpeg_options = std::make_shared<ui::group_control>();
 		jpeg_options->add(std::make_shared<text_element>(tt.options_jpeg_quality));
-		jpeg_options->add(std::make_shared<ui::slider_control>(frame, std::string_view{}, setting.convert.jpeg_quality,
-		                                                       1, 100, [this] { refresh_encode_settings(); }));
+		jpeg_options->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, setting.convert.jpeg_quality, 1,
+		                                                   100, [this] { refresh_encode_settings(); }));
 		jpeg_options->add(std::make_shared<text_element>(tt.convert_jpeg_hdr));
 		const auto png_options = std::make_shared<ui::group_control>();
 		png_options->add(std::make_shared<text_element>(tt.convert_gain_map_left_out));
 		const auto webp_options = std::make_shared<ui::group_control>();
-		webp_options->add(std::make_shared<ui::slider_control>(frame, std::string_view{}, setting.convert.webp_quality,
-		                                                       1, 100, [this] { refresh_encode_settings(); }));
+		webp_options->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, setting.convert.webp_quality, 1,
+		                                                   100, [this] { refresh_encode_settings(); }));
 		webp_options->add(std::make_shared<ui::check_control>(frame, tt.lossless_compression,
 		                                                      setting.convert.webp_lossless, false, false,
 		                                                      [this](bool) { refresh_encode_settings(); }));
 		webp_options->add(std::make_shared<text_element>(tt.convert_webp_hdr));
 		const auto jxl_options = std::make_shared<ui::group_control>();
-		jxl_options->add(std::make_shared<ui::slider_control>(frame, std::string_view{}, setting.convert.jxl_quality, 1,
-		                                                      100, [this] { refresh_encode_settings(); }));
+		jxl_options->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, setting.convert.jxl_quality, 1,
+		                                                  100, [this] { refresh_encode_settings(); }));
 		jxl_options->add(std::make_shared<ui::check_control>(frame, tt.lossless_compression,
 		                                                     setting.convert.jxl_lossless, false, false,
 		                                                     [this](bool) { refresh_encode_settings(); }));
 		jxl_options->add(std::make_shared<text_element>(tt.convert_gain_map_left_out));
 		const auto avif_options = std::make_shared<ui::group_control>();
-		avif_options->add(std::make_shared<ui::slider_control>(frame, std::string_view{}, setting.convert.avif_quality,
-		                                                       1, 100, [this] { refresh_encode_settings(); }));
+		avif_options->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, setting.convert.avif_quality, 1,
+		                                                   100, [this] { refresh_encode_settings(); }));
 		avif_options->add(std::make_shared<ui::check_control>(frame, tt.lossless_compression,
 		                                                      setting.convert.avif_lossless, false, false,
 		                                                      [this](bool) { refresh_encode_settings(); }));
@@ -881,11 +881,11 @@ view_controls_host_ptr batch_tool_view::controls(const ui::frame_ptr& owner)
 			std::string_view extension;
 		};
 		const std::array<format_choice, 5> formats{{
-			{tt.platform_text.jpeg_best, &setting.convert.to_jpeg, jpeg_options, ".jpg"},
-			{tt.platform_text.png_best, &setting.convert.to_png, png_options, ".png"},
-			{tt.platform_text.webp_best, &setting.convert.to_webp, webp_options, ".webp"},
-			{tt.platform_text.jxl_best, &setting.convert.to_jxl, jxl_options, ".jxl"},
-			{tt.platform_text.avif_best, &setting.convert.to_avif, avif_options, ".avif"},
+			{tt.jpeg_best, &setting.convert.to_jpeg, jpeg_options, ".jpg"},
+			{tt.png_best, &setting.convert.to_png, png_options, ".png"},
+			{tt.webp_best, &setting.convert.to_webp, webp_options, ".webp"},
+			{tt.jxl_best, &setting.convert.to_jxl, jxl_options, ".jxl"},
+			{tt.avif_best, &setting.convert.to_avif, avif_options, ".avif"},
 		}};
 		const auto extension = convert_extension();
 		for (const auto& format : formats)

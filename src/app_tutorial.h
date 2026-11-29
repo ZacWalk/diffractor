@@ -50,7 +50,8 @@
 // An anchor is where the pointer goes: address (the address box), sidebar, types, map, calendar (the sidebar's
 // charts), month <yyyy>-<mm> (one of the calendar's, its year scrolled to), items, preview (the media pane), view
 // (the whole view), button <command> (a toolbar's), tile '<file name>' [<x> <y>] (an item's, scrolled to: its
-// middle, or x and y across it as fractions of it), or at <x> <y> (fractions of the window from its top left). The
+// middle, or x and y across it as fractions of it), at <x> <y> (fractions of the window from its top left), or
+// presentation <x> <y> (fractions of what the window shows on another screen). The
 // pointer's input goes where a user's goes, given to the window as its own: a click on the address box takes the
 // keyboard there, one on a month opens it, one on a button runs its command or opens its menu, and one on anything
 // else - a control, a link, the view - is a click there. Keys and text go to whatever has the keyboard.
@@ -95,6 +96,7 @@ enum class tutorial_anchor_kind
 	button,
 	tile,
 	at,
+	presentation,
 };
 
 struct tutorial_anchor
@@ -106,7 +108,8 @@ struct tutorial_anchor
 	// A month's year, and its month from 1.
 	int year = 0;
 	int month = 0;
-	// at: from the window's top left, and tile: from the tile's, as fractions of its width and height.
+	// at: from the window's top left, presentation: from the other screen's, and tile: from the tile's, as fractions
+	// of its width and height.
 	double x = 0.0;
 	double y = 0.0;
 };
@@ -151,9 +154,6 @@ tutorial_script parse_tutorial_script(std::string_view text);
 
 // The commands a script names, and the name each has.
 std::optional<commands> tutorial_command(std::string_view name);
-// A key as a script's key step names it - ctrl+, shift+ and alt+ before a letter, a digit or a key's name - and its
-// modifiers, added to keys. False for one that is no key.
-bool parse_tutorial_key(std::string_view chord, char32_t& key, platform::key_state& keys);
 
 // How long a beat's voice lasts, and when it reaches each of its cues, in seconds from its start.
 struct tutorial_narration
@@ -263,8 +263,10 @@ private:
 	void move_pointer(std::optional<pointi> to, double seconds);
 	pointi pointer_now() const;
 	void hover();
+	// The window a point on the screen is on: what the window shows on another screen, or the window.
+	ui::frame_ptr frame_at(pointi at) const;
 	// Pointer input where the drawn pointer is, given to the window as its own; false where the window takes none.
-	bool send_pointer_input(ui::pointer_input input, platform::pointer_button button, platform::key_state keys,
+	bool send_pointer_input(platform::pointer_action input, platform::pointer_button button, platform::key_state keys,
 	                        pointi at);
 	void click(bool twice, platform::key_state keys);
 	void right_click(platform::key_state keys);
@@ -303,6 +305,8 @@ private:
 	double _pointer_seconds = 0.0;
 	std::optional<tutorial_anchor> _pointed;
 	std::optional<pointi> _hovered;
+	// Where on another screen the pointer last moved, in screen pixels: it leaves that screen as it goes.
+	std::optional<pointi> _hovered_elsewhere;
 	// A drag under way: the pointer holds what it pressed, which follows it as it glides.
 	bool _dragging = false;
 	pointi _dragged_to;

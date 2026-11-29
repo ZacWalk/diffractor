@@ -7,14 +7,22 @@
 
 // Purpose: Fullscreen media viewing and playback. A photo, a video, a running Commodore 64 or a comparison
 // has the screen, with the compact selection panel floating over it; anything else - a monitor, the
-// visualizer, a collage, a cartridge, a folder - is the items view's stack of panels, centred.
+// visualizer, a collage, a cartridge, a folder - is the items view's stack of panels, centred. The same
+// presentation without the panel is what the window shows on another screen, with a caption under a picture there
+// where the user asks for one.
 
 #pragma once
 
-inline view_element_ptr make_icon_link_element2(const icon_index i, commands cmd, const view_element_options& style_in)
+// An icon that runs one of the window's commands, and whose bubble is the command's. The view showing it is made before
+// the window's commands are, so the command is found each time it is wanted rather than when the link is made.
+inline view_element_ptr make_icon_command_link(view_state& s, const icon_index i, const commands id,
+                                               const view_element_options& style_in)
 {
-	auto element = std::make_shared<link_element>(icon_to_utf8(i), cmd, render::font_face::icons,
-	                                              render::text_style::single_line_center, style_in, true);
+	auto element = std::make_shared<link_element>(icon_to_utf8(i),
+	                                              [&s, id] { s.invoke(id); }, [&s, id](view_hover_element& hover) {
+		hover.command = s.find_command(id);
+	}, render::font_face::icons, render::text_style::single_line_center, style_in);
+	element->full_background(true);
 	return element;
 }
 
@@ -103,9 +111,9 @@ public:
 	media_view(view_state& state, view_host_ptr host) :
 		_state(state), _host(std::move(host)),
 		_left_arrow_element(
-			make_icon_link_element2(icon_index::left, commands::browse_previous_item, view_element_style::none)),
+			make_icon_command_link(state, icon_index::left, commands::browse_previous_item, view_element_style::none)),
 		_right_arrow_element(
-			make_icon_link_element2(icon_index::right, commands::browse_next_item, view_element_style::none))
+			make_icon_command_link(state, icon_index::right, commands::browse_next_item, view_element_style::none))
 	{
 	}
 
@@ -135,6 +143,14 @@ public:
 	bool mouse_wheel(const pointi loc, const platform::wheel_notch notch) override
 	{
 		if (!_display) return false;
+
+		// The panel floating over the picture is drawn over it, so while it shows the scrubber in it takes the wheel
+		// turned over it first, as it does in Items.
+		if (!_is_stack && _controls_element && overlay_alpha_target > 0.0f && !notch.keys.control &&
+		    !_display->is_zoom_mode() && !_display->comparing() && !_controls_element->bounds.is_empty() &&
+		    _controls_element->wheel(loc, {}, notch.delta))
+			return true;
+
 		if (_media_element && _media_element->wheel(loc, {}, notch.delta)) return true;
 
 		// A panel that scrolls what it shows - a tracker's pattern - takes the wheel over it; anywhere else
@@ -528,5 +544,249 @@ public:
 		if (_controls_element) _controls_element->dispatch_event(event);
 		if (_description_element) _description_element->dispatch_event(event);
 		if (_media_element) _media_element->dispatch_event(event);
+	}
+};
+
+// What the window shows on another screen (docs/design.md#another-screen): the selection's media alone filling it - a
+// photo, a video, a running Commodore 64, a pair compared, a collage - or for anything else the stack of panels
+// fullscreen shows, without the selection panel, which the window beside it shows. It takes no keyboard, and its
+// picture follows the window's selection and playback; a photo zooms there apart from the window. Close fades in at
+// its top right while the pointer moves over it. Where the option asks, a photo or a video has a line under it naming
+// when, where and who, which fades as fullscreen's panel does.
+class presentation_view final : public view_base
+{
+	view_state& _state;
+	view_host_ptr _host;
+	display_state_ptr _display;
+	view_element_ptr _media_element;
+	std::vector<view_element_ptr> _stack;
+	bool _is_stack = false;
+
+	ui::animate_alpha _close_alpha;
+	recti _close_bounds;
+	bool _close_hover = false;
+	double _pointer_moved_at = 0.0;
+	// How long the pointer rests before Close fades out again.
+	static constexpr double close_rest_seconds = 3.0;
+
+	// The picture's line, empty where there is none, where it is drawn, and how far it has faded in.
+	std::string _caption;
+	recti _caption_bounds;
+	ui::animate_alpha _caption_alpha;
+
+	void show_close(const bool show)
+	{
+		const auto target = show ? 1.0f : 0.0f;
+		if (_close_alpha.target() == target) return;
+		_close_alpha.target(target);
+		ui::animate(this, [this]
+		{
+			const auto moving = _close_alpha.step();
+			_host->frame()->invalidate();
+			return moving;
+		});
+		_host->invalidate(ui::host_invalid::animations);
+	}
+
+	void show_caption(const bool show)
+	{
+		const auto target = show ? 1.0f : 0.0f;
+		if (_caption_alpha.target() == target) return;
+		_caption_alpha.target(target);
+		ui::animate(&_caption_alpha, [this]
+		{
+			const auto moving = _caption_alpha.step();
+			_host->frame()->invalidate();
+			return moving;
+		});
+		_host->invalidate(ui::host_invalid::animations);
+	}
+
+public:
+	presentation_view(view_state& state, view_host_ptr host) : _state(state), _host(std::move(host)) {}
+
+	~presentation_view() override
+	{
+		ui::stop_animation(this);
+		ui::stop_animation(&_caption_alpha);
+	}
+
+	const view_element_ptr& media_element() const { return _media_element; }
+	const std::vector<view_element_ptr>& stack() const { return _stack; }
+	recti close_bounds() const { return _close_bounds; }
+	float close_alpha() const { return _close_alpha.val(); }
+	const std::string& caption() const { return _caption; }
+	recti caption_bounds() const { return _caption_bounds; }
+
+	void activate(const sizei /*extent*/) override { update_media_elements(); }
+	void deactivate() override {}
+	void refresh() override {}
+
+	// Nothing to offer: the window beside it has the commands.
+	view_menu context_menu(const pointi /*loc*/) override { return {}; }
+
+	void update_media_elements() override;
+
+	void layout(render::measure_context& mc, const sizei extent) override
+	{
+		const recti avail{0, 0, extent.cx, extent.cy};
+		const auto close_size = mc.icon_cxy + mc.padding2 * 2;
+		const auto close_edge = mc.padding2 * 2;
+		_close_bounds = recti(extent.cx - close_edge - close_size, close_edge, extent.cx - close_edge,
+		                      close_edge + close_size);
+
+		// The caption is one line across the foot of the screen, as wide as its words, to be read from the sofa.
+		_caption_bounds = {};
+		if (!_caption.empty())
+		{
+			const auto edge = mc.padding2 * 4;
+			const auto pad = mc.padding2;
+			const auto widest = std::max(0, extent.cx - edge * 2);
+			const auto words = mc.measure_text(_caption, render::font_face::title, render::text_style::single_line,
+			                                   std::max(0, widest - pad * 2));
+			const auto width = std::min(widest, words.cx + pad * 2);
+			const auto height = words.cy + pad;
+			const auto left = (extent.cx - width) / 2;
+			_caption_bounds = recti(left, extent.cy - edge - height, left + width, extent.cy - edge);
+		}
+
+		if (_is_stack)
+		{
+			layout_media_stack(_stack, mc, avail.inflate(-mc.padding2));
+		}
+		else if (_media_element)
+		{
+			// A photo takes the screen, which it zooms in; anything else is of its own shape, centred, as fullscreen
+			// places it, but for a comparison, which takes the screen.
+			auto media_bounds = avail;
+
+			if (!std::dynamic_pointer_cast<photo_control>(_media_element) && !(_display && _display->comparing()))
+			{
+				const auto extent_wanted = _media_element->measure(mc, avail.width());
+				media_bounds = recti(avail.top_left(), extent_wanted);
+				if (media_bounds.height() < avail.height() || media_bounds.width() < avail.width())
+					media_bounds = center_rect(media_bounds, avail);
+				else if (_media_element->flex.shrink > 0.0f) media_bounds = avail;
+			}
+
+			_media_element->layout(mc, media_bounds);
+		}
+
+		_host->frame()->invalidate();
+	}
+
+	void render(render::draw_context& dc, view_controller_ptr /*controller*/) override
+	{
+		if (_is_stack)
+		{
+			for (const auto& e : _stack) e->render(dc, {0, 0});
+		}
+		else if (_media_element)
+		{
+			// Subtitles rise clear of the caption as it fades in, as they rise clear of fullscreen's panel.
+			if (_display)
+			{
+				_display->_other_overlay_top = _caption_bounds.is_empty() ? 0 : _caption_bounds.top - dc.padding2;
+				_display->_other_overlay_alpha = _caption_alpha.val();
+			}
+			const core::scope_exit clear_overlay_top([this]
+			{
+				if (_display) _display->_other_overlay_top = 0;
+			});
+
+			_media_element->render(dc, {0, 0});
+		}
+
+		if (const auto alpha = _caption_alpha.val() * dc.colors.alpha; alpha > 0.0f && !_caption_bounds.is_empty())
+		{
+			// Quiet: light words on a soft shade, which read on a bright picture as on the black round one.
+			dc.draw_rounded_rect(_caption_bounds, core::color(0.0f, 0.0f, 0.0f, alpha * 0.45f), dc.padding1);
+			dc.draw_text(_caption, _caption_bounds, render::font_face::title, render::text_style::single_line_center,
+			             core::color(1.0f, 1.0f, 1.0f, alpha * 0.9f), {});
+		}
+
+		if (const auto alpha = _close_alpha.val() * dc.colors.alpha; alpha > 0.0f && !_close_bounds.is_empty())
+		{
+			// Grey, so it reads on the black round a picture as well as on the picture.
+			const auto shade = _close_hover ? 0.38f : 0.25f;
+			dc.draw_rounded_rect(_close_bounds, core::color(shade, shade, shade, alpha * 0.85f), dc.padding1);
+			xdraw_icon(dc, icon_index::close, _close_bounds, core::color(1.0f, 1.0f, 1.0f, alpha), {});
+		}
+	}
+
+	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
+	                                             hit_test_context& ctx) override
+	{
+		// Close answers wherever it is, faded in or not: a pointer over it has shown it, and it stays while the pointer
+		// rests there - so nothing beneath may hold the pointer as it reaches Close.
+		if (ctx.occluded(_close_bounds))
+		{
+			return make_other_screen_close_controller(host, _state, _close_bounds);
+		}
+
+		for (const auto& e : _is_stack ? _stack : std::vector<view_element_ptr>{_media_element})
+		{
+			if (e && ctx.occluded(e->bounds)) return e->controller_from_location(host, loc, {}, ctx);
+		}
+
+		return nullptr;
+	}
+
+	// The wheel zooms a photo here about the pointer, a notch a step of the window's ladder, and a tilt moves it.
+	bool mouse_wheel(const pointi loc, const platform::wheel_notch notch) override
+	{
+		if (_is_stack || !_display || !_display->other_screen_zooms() || !_media_element ||
+		    !_media_element->bounds.contains(loc))
+			return false;
+
+		if (notch.is_horizontal())
+		{
+			if (_display->other_zoom_magnified())
+				_display->pan_other_zoom({notch.delta / 2.0, 0.0}, _display->other_zoom_state());
+			return true;
+		}
+
+		const auto anchor = pointd(loc - _media_element->bounds.top_left());
+		for (auto i = 0; i < std::abs(notch.steps); ++i) _display->step_other_zoom(notch.steps > 0 ? 1 : -1, anchor);
+		_host->invalidate(ui::host_invalid::controller);
+		return true;
+	}
+
+	void pointer_moved(const pointi loc) override
+	{
+		_pointer_moved_at = core::now();
+		if (const auto hover = _close_bounds.contains(loc); hover != _close_hover)
+		{
+			_close_hover = hover;
+			_host->frame()->invalidate();
+		}
+		show_close(true);
+	}
+
+	void pointer_left() override
+	{
+		_close_hover = false;
+		show_close(false);
+	}
+
+	// Close fades out once the pointer has rested a moment, unless it rests on Close. The caption shows while
+	// fullscreen's panel would, and fades out as it does.
+	void tick(const double time_now)
+	{
+		if (_close_alpha.target() > 0.0f && !_close_hover && time_now - _pointer_moved_at > close_rest_seconds)
+			show_close(false);
+		show_caption(!_caption.empty() && _state.other_screen_caption_shown());
+	}
+
+	void broadcast_event(const view_element_event& event) const override
+	{
+		if (_is_stack)
+		{
+			for (const auto& e : _stack) e->dispatch_event(event);
+		}
+		else if (_media_element)
+		{
+			_media_element->dispatch_event(event);
+		}
 	}
 };

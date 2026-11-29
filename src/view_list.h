@@ -224,7 +224,7 @@ public:
 				dc.draw_rounded_rect(logical_bounds, fill.aa(dc.colors.alpha), dc.padding1);
 			}
 
-			dc.draw_rect(logical_bounds, _bg_color);
+			dc.draw_rect(logical_bounds, background_color);
 
 			auto x = logical_bounds.left + _view.coll_offset;
 
@@ -336,12 +336,12 @@ public:
 	{
 		if (!_progress.active || row_index >= _rows.size()) return;
 
-		if (_active_row) _active_row->_bg_color = {};
+		if (_active_row) _active_row->background_color = {};
 
 		const auto& row = _rows[row_index];
 		_active_row = row;
 		_progress.position = static_cast<int64_t>(work_position);
-		row->_bg_color = core::color(ui::style::colors.important_background, 1.0f);
+		row->background_color = core::color(ui::style::colors.important_background, 1.0f);
 
 		const auto client_height = _scroller.client_bounds().height();
 		auto reserve_top = _band_height + _band_margin;
@@ -403,7 +403,7 @@ public:
 
 	void end_processing()
 	{
-		if (_active_row) _active_row->_bg_color = {};
+		if (_active_row) _active_row->background_color = {};
 
 		_active_row.reset();
 		_progress = {};
@@ -1162,7 +1162,7 @@ public:
 	view_controls_host(view_state& s) : _state(s)
 	{
 		// Drawn among the view's frame's other content, so a scroll draws the panel again.
-		_scroller._moves_pixels = false;
+		_scroller.moves_pixels = false;
 	}
 
 	~view_controls_host() override = default;
@@ -1296,10 +1296,6 @@ public:
 
 	const ui::frame_ptr owner() override { return frame(); }
 
-	void invoke(const commands cmd) override { _state.invoke(cmd); }
-
-	bool is_command_checked(const commands cmd) override { return _state.is_command_checked(cmd); }
-
 	void controller_changed() override { _state.invalidate_view(view_invalid::tooltip); }
 
 	void invalidate_element(const view_element_ptr& /*e*/) override { frame()->invalidate(_bounds); }
@@ -1325,22 +1321,18 @@ public:
 
 	// A wheel over something in the panel that scrolls - a list of results - turns that; elsewhere it
 	// scrolls the panel.
-	void on_mouse_wheel(const pointi loc, const int delta, const platform::key_state /*keys*/,
-	                    bool& was_handled) override
+	bool on_wheel(const platform::wheel_event& e) override
 	{
+		if (e.axis != platform::wheel_axis::vertical) return false;
 		const auto offset = elements_offset();
 
 		for (const auto& c : _controls)
 		{
-			if (c->is_visible() && c->wheel(loc, offset, delta))
-			{
-				was_handled = true;
-				return;
-			}
+			if (c->is_visible() && c->wheel(e.loc, offset, e.delta)) return true;
 		}
 
-		_scroller.offset(shared_from_this(), 0, -(delta / 2));
-		was_handled = _scroller.can_scroll();
+		_scroller.offset(shared_from_this(), 0, -(e.delta / 2));
+		return _scroller.can_scroll();
 	}
 
 	virtual void options_changed()
@@ -1419,13 +1411,14 @@ public:
 		if (_list._hover_row == _row) _list.hover_row(nullptr);
 	}
 
-	void on_mouse_left_button_down(const pointi loc, const platform::key_state keys) override
+	void on_pointer_down(const platform::pointer_event& e) override
 	{
-		view_controller::on_mouse_left_button_down(loc, keys);
-		_list.click_row(_row, keys.control, keys.shift);
+		if (e.button != platform::pointer_button::left) return;
+		view_controller::on_pointer_down(e);
+		_list.click_row(_row, e.keys.control, e.keys.shift);
 	}
 
-	void on_mouse_leave() override
+	void on_pointer_leave(const platform::pointer_event& /*e*/) override
 	{
 		if (_list._hover_row == _row) _list.hover_row(nullptr);
 	}

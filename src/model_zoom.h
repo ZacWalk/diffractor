@@ -365,7 +365,12 @@ namespace df
 
 		zoom_geometry geometry(const sized source, const sized viewport, const double fit) const noexcept
 		{
-			const auto scale = effective_scale(fit);
+			return place(source, viewport, effective_scale(fit));
+		}
+
+	private:
+		zoom_geometry place(const sized source, const sized viewport, const double scale) const noexcept
+		{
 			const auto center = clamp_center(_center, source, viewport, scale);
 			const auto extent = source * scale;
 			const pointd viewport_center{viewport.Width / 2.0, viewport.Height / 2.0};

@@ -333,6 +333,15 @@ msgstr "Полный экран"
 msgid "Group by Album/Show"
 msgstr "Группировать по альбомам/шоу"
 
+msgid "Group by Year"
+msgstr "Группировать по году"
+
+msgid "Group by Artist"
+msgstr "Группировать по исполнителю"
+
+msgid "Group by Genre"
+msgstr "Группировать по жанру"
+
 msgid "Group by Camera"
 msgstr "Группировать по камере"
 
@@ -468,6 +477,12 @@ msgstr "Закрепить или удерживать элемент"
 msgid "Play/Pause"
 msgstr "Воспроизведение/Пауза"
 
+msgid "Jump back"
+msgstr "Перейти назад"
+
+msgid "Jump forward"
+msgstr "Перейти вперёд"
+
 msgid "Print"
 msgstr "Распечатать"
 
@@ -587,6 +602,18 @@ msgstr "Показывать сначала старые элементы"
 
 msgid "Show newest items first"
 msgstr "Показывать сначала новые элементы"
+
+msgid "Show names from Z to A"
+msgstr "Показывать имена от Я до А"
+
+msgid "Show names from A to Z"
+msgstr "Показывать имена от А до Я"
+
+msgid "Show smallest items first"
+msgstr "Показывать сначала маленькие элементы"
+
+msgid "Show largest items first"
+msgstr "Показывать сначала большие элементы"
 
 msgid "Sort by Group order (Default)"
 msgstr "Сортировать по порядку группы (по умолчанию)"
@@ -734,6 +761,9 @@ msgstr "Показать круговую диаграмму общего кол
 
 msgid "Show world map"
 msgstr "Показать карту мира"
+
+msgid "One per line: [Title](search or folder), or # Heading to start a group."
+msgstr "По одной на строку: [Название](поиск или папка) или # Заголовок, чтобы начать группу."
 
 msgid "Darks"
 msgstr "Тёмные тона"
@@ -977,9 +1007,6 @@ msgstr "Не удалось создать папку: {}"
 
 msgid "Add '{}' to favorites."
 msgstr "Добавьте '{}' в избранное."
-
-msgid "Failed to add. Maximum number of favorites reached."
-msgstr "Не удалось добавить. Достигнуто максимальное количество избранных."
 
 msgid "Remove '{}' from favorite folders or searches."
 msgstr "Удалите «{}» из избранных папок или результатов поиска."
@@ -1713,6 +1740,9 @@ msgstr "Сегодня"
 msgid "Yesterday"
 msgstr "Вчера"
 
+msgid "Unspecified"
+msgstr "Не указано"
+
 msgid "{} has modifications"
 msgstr "{} имеет модификации"
 
@@ -2148,6 +2178,27 @@ msgstr "Ничего не найдено."
 msgid "Empty Folder"
 msgstr "Пустая папка"
 
+msgid "No item has both {} and {}."
+msgstr "Нет элементов, у которых есть и {}, и {}."
+
+msgid "Show either"
+msgstr "Показать любой из них"
+
+msgid "{} holds only folders."
+msgstr "{} содержит только папки."
+
+msgid "{} was searched, but not its subfolders."
+msgstr "Поиск выполнен в {}, но не в её подпапках."
+
+msgid "Include its subfolders"
+msgstr "Включить подпапки"
+
+msgid "'{}:' isn't something Diffractor searches by, so it looked for '{}'."
+msgstr "Diffractor не ищет по «{}:», поэтому искал «{}»."
+
+msgid "Also show items taken at {}"
+msgstr "Показать также элементы, снятые в праздник: {}"
+
 msgid "Search only covers folders in your collection."
 msgstr "Поиск охватывает только папки в вашей коллекции."
 
@@ -2181,6 +2232,9 @@ msgstr "инструмент"
 msgid "Delay before showing the next item (in seconds)"
 msgstr "Задержка перед показом следующего элемента (в секундах)"
 
+msgid "Jump back or forward by (seconds)"
+msgstr "Переход назад или вперёд на (секунды)"
+
 msgid "Advanced"
 msgstr "Дополнительно"
 
@@ -2192,6 +2246,9 @@ msgstr "При перезаписи файла с необратимыми из�
 
 msgid "Check for updates by connecting to the internet"
 msgstr "Проверьте наличие обновлений, подключившись к Интернету"
+
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "Подтвердите удаление элементов. Удаленные элементы перемещаются в корзину."
 
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "Подтвердите удаление элементов. Удаленные элементы перемещаются в корзину."
@@ -2231,6 +2288,18 @@ msgstr "Открывать файлы в существующем окне"
 
 msgid "Show photos rotated based on recorded camera orientation"
 msgstr "Показывать фотографии, повернутые в зависимости от записанной ориентации камеры"
+
+msgid "Stop at the first and last item"
+msgstr "Останавливаться на первом и последнем элементе"
+
+msgid "Leave out of On this day"
+msgstr "Исключить из «В этот день»"
+
+msgid "Each folder is left out with the folders in it. Searches you type still find everything."
+msgstr "Каждая папка исключается вместе с вложенными папками. Поиски, которые вы вводите, по-прежнему находят всё."
+
+msgid "People, one name per line."
+msgstr "Люди, по одному имени в строке."
 
 msgid "Updates"
 msgstr "Обновления"
@@ -2604,6 +2673,9 @@ msgstr "Удалить метаданные"
 msgid "New name:"
 msgstr "Новое имя:"
 
+msgid "Undo puts back what this change wrote. An item changed since is left as it is, and listed as skipped."
+msgstr "Отмена возвращает то, что записало это изменение. Элемент, изменённый после него, остаётся как есть и помечается как пропущенный."
+
 msgid "When specifying a template:"
 msgstr "При указании шаблона:"
 
@@ -2668,11 +2740,20 @@ msgstr "Не удалось выполнить сканирование."
 msgid "Christmas"
 msgstr "Рождество"
 
+msgid "taken 24-26 December"
+msgstr "снято 24–26 декабря"
+
+msgid "taken 24 December"
+msgstr "снято 24 декабря"
+
+msgid "taken 31 December and 1 January"
+msgstr "снято 31 декабря и 1 января"
+
+msgid "taken Good Friday to Easter Monday"
+msgstr "снято со Страстной пятницы по Светлый понедельник"
+
 msgid "Last 7 days"
 msgstr "Последние 7 дней"
-
-msgid "Search criteria or folder"
-msgstr "Критерии поиска или папка"
 
 msgid "Searching..."
 msgstr "Идет поиск..."
@@ -2836,8 +2917,14 @@ msgstr "После анализа файлы изменились. Выполн�
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "Локальных файлов для удаления: {}. Удаленных файлов для удаления: {}."
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "При синхронизации файлы будут удалены безвозвратно. Их нельзя будет восстановить из Корзины."
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "При синхронизации файлы будут удалены безвозвратно. Их нельзя будет восстановить из Корзины."
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "Существующие файлы будут перезаписаны. Их текущее содержимое нельзя будет восстановить из Корзины."
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "Существующие файлы будут перезаписаны. Их текущее содержимое нельзя будет восстановить из Корзины."
@@ -3136,6 +3223,12 @@ msgstr[0] "1 элемент здесь"
 msgstr[1] "{count} элемента здесь"
 msgstr[2] "{count} элементов здесь"
 
+msgid "Reading your collection - 1 item so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgid_plural "Reading your collection - {count} items so far. Folders open and play now; search, duplicates and the map fill in as it reads."
+msgstr[0] "Чтение коллекции — пока 1 элемент. Папки уже открываются и воспроизводятся; поиск, дубликаты и карта заполняются по мере чтения."
+msgstr[1] "Чтение коллекции — пока {count} элемента. Папки уже открываются и воспроизводятся; поиск, дубликаты и карта заполняются по мере чтения."
+msgstr[2] "Чтение коллекции — пока {count} элементов. Папки уже открываются и воспроизводятся; поиск, дубликаты и карта заполняются по мере чтения."
+
 msgid "Set rating to 1 star"
 msgid_plural "Set rating to {count} stars"
 msgstr[0] "Установить рейтинг 1 звезда"
@@ -3159,6 +3252,18 @@ msgid_plural "{count} duplicate items"
 msgstr[0] "1 дубликат"
 msgstr[1] "{count} дубликата"
 msgstr[2] "{count} дубликатов"
+
+msgid "{count} item here has copies in other folders"
+msgid_plural "{count} items here have copies in other folders"
+msgstr[0] "У {count} элемента здесь есть копии в других папках"
+msgstr[1] "У {count} элементов здесь есть копии в других папках"
+msgstr[2] "У {count} элементов здесь есть копии в других папках"
+
+msgid "Show all {count}"
+msgid_plural "Show all {count}"
+msgstr[0] "Показать {count}"
+msgstr[1] "Показать все {count}"
+msgstr[2] "Показать все {count}"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3209,6 +3314,12 @@ msgstr[0] "Импортирован 1 элемент, но не удалось �
 msgstr[1] "Импортировано {count} элемента, но не удалось установить их дату создания."
 msgstr[2] "Импортировано {count} элементов, но не удалось установить их дату создания."
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name} будет перемещено в корзину."
+msgstr[1] "{count} элемента ({size}) будут перемещены в корзину."
+msgstr[2] "{count} элементов ({size}) будут перемещены в корзину."
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "{first-name} будет перемещен в корзину, если Windows сможет его туда переместить."
@@ -3226,6 +3337,9 @@ msgid_plural "You are about to delete {count} items."
 msgstr[0] "Вы собираетесь удалить {count} элемент."
 msgstr[1] "Вы собираетесь удалить {count} элемента."
 msgstr[2] "Вы собираетесь удалить {count} элементов."
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "Эти элементы невозможно переместить в корзину. Они будут удалены безвозвратно, и их нельзя будет восстановить."
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "Эти элементы находятся в сетевой папке. Они будут удалены безвозвратно, и их нельзя будет восстановить из Корзины."
@@ -3266,6 +3380,12 @@ msgstr[0] "К {first-name} будут добавлены или удалены �
 msgstr[1] "Для {count} элементов будут добавлены или удалены теги."
 msgstr[2] "Для {count} элементов будут добавлены или удалены теги."
 
+msgid "Remove from {count} item..."
+msgid_plural "Remove from {count} items..."
+msgstr[0] "Удалить из {count} элемента..."
+msgstr[1] "Удалить из {count} элементов..."
+msgstr[2] "Удалить из {count} элементов..."
+
 msgid "{first-name} will have the date adjusted."
 msgid_plural "{count} items will have the date adjusted."
 msgstr[0] "Для {first-name} будет изменена дата."
@@ -3296,6 +3416,18 @@ msgstr[0] "Для {first-name} существующие метаданные м�
 msgstr[1] "Для {first-name} и еще {other} элементов существующие метаданные местоположения GPS будут перезаписаны."
 msgstr[2] "Для {first-name} и еще {other} элементов существующие метаданные местоположения GPS будут перезаписаны."
 
+msgid "1 group"
+msgid_plural "{count} groups"
+msgstr[0] "1 группа"
+msgstr[1] "{count} группы"
+msgstr[2] "{count} групп"
+
+msgid "1 more group is not shown. Select fewer items to see it."
+msgid_plural "{count} more groups are not shown. Select fewer items to see them."
+msgstr[0] "Ещё 1 группа не показана. Выберите меньше элементов, чтобы увидеть её."
+msgstr[1] "Ещё {count} группы не показаны. Выберите меньше элементов, чтобы увидеть их."
+msgstr[2] "Ещё {count} групп не показано. Выберите меньше элементов, чтобы увидеть их."
+
 msgid "Choose a valid new starting date and time."
 msgstr "Выберите допустимые новые дату и время начала."
 
@@ -3306,7 +3438,7 @@ msgid "The selected items will be staged in Windows Disc Burning. Windows will g
 msgstr "Выбранные элементы будут подготовлены в средстве записи дисков Windows. Windows проведёт вас через процесс записи диска."
 
 msgid "&Stage files"
-msgstr "Под&готовить файлы"
+msgstr "&Подготовить файлы"
 
 msgid "Email draft was canceled."
 msgstr "Создание черновика письма отменено."
@@ -3383,6 +3515,15 @@ msgstr "Введите один или несколько тегов для до
 
 msgid "no change"
 msgstr "без изменений"
+
+msgid "Rename..."
+msgstr "Переименовать..."
+
+msgid "Rename '{}' on every item in the collection that holds it. Their other tags stay, and a name another tag already has joins the two."
+msgstr "Переименовать «{}» во всех элементах коллекции, у которых он есть. Другие теги останутся, а имя, которое уже есть у другого тега, объединит их."
+
+msgid "Remove '{}' from every item in the collection that holds it. Their other tags stay."
+msgstr "Удалить «{}» из всех элементов коллекции, у которых он есть. Другие теги останутся."
 
 msgid "Select items to tag"
 msgstr "Выберите элементы для тегирования"
@@ -3500,6 +3641,18 @@ msgstr "Искать все места с названием {}"
 
 msgid "Show items with no location"
 msgstr "Показать объекты без местоположения"
+
+msgid "Places from nearby photos"
+msgstr "Места по соседним фото"
+
+msgid "The selected items without a place, in groups each taken within 15 minutes of a photo with one, which is shown first. Tick the groups to give them that photo's place. Nothing is written until you press Add location, and a place already set is kept."
+msgstr "Выбранные элементы без места, сгруппированные по снимкам, сделанным в пределах 15 минут от фото с местом, которое показано первым. Отметьте группы, которым нужно дать место этого фото. Ничего не записывается, пока вы не нажмёте «Добавить местоположение», а уже заданное место сохраняется."
+
+msgid "None of the selected items without a place was taken within 15 minutes of a photo with one."
+msgstr "Ни один из выбранных элементов без места не снят в пределах 15 минут от фото с местом."
+
+msgid "{}, within {}"
+msgstr "{}, в пределах {}"
 
 msgid "Search within {} of {}"
 msgstr "Искать в радиусе {} от {}"
@@ -3659,6 +3812,9 @@ msgstr "Снято в то же время"
 
 msgid "Taken in the same place"
 msgstr "Снято в том же месте"
+
+msgid "On this day"
+msgstr "В этот день"
 
 msgid "Recovered from a startup problem"
 msgstr "Восстановлено после проблемы при запуске"
@@ -3958,11 +4114,11 @@ msgstr "Что содержит каждая папка"
 msgid "Films and TV shows are named, numbered and dated from their file names. Personal recordings and music are left as they are. Decided by each file's name treats a file as a film or an episode when its name reads like a release."
 msgstr "Фильмы и сериалы получают названия, номера и даты по именам файлов. Личные записи и музыка остаются как есть. Режим «По имени каждого файла» считает файл фильмом или эпизодом, если его имя похоже на имя релиза."
 
-msgid "Choose collection folders above, and save, to say what each holds."
-msgstr "Выберите выше папки коллекции и сохраните, чтобы указать, что содержит каждая."
+msgid "Choose collection folders above to say what each holds."
+msgstr "Выберите выше папки коллекции, чтобы указать, что содержит каждая."
 
-msgid "A folder added above is listed here once the options are saved."
-msgstr "Папка, добавленная выше, появится здесь после сохранения параметров."
+msgid "Include subfolders of {0}"
+msgstr "Включить подпапки {0}"
 
 msgid "Read titles, plots, seasons, episodes and dates from the .nfo files Kodi, Jellyfin and Emby keep beside videos. The collection is read again when this changes."
 msgstr "Читать названия, сюжеты, сезоны, эпизоды и даты из файлов .nfo, которые Kodi, Jellyfin и Emby хранят рядом с видео. При изменении этого параметра коллекция будет прочитана заново."
@@ -4189,6 +4345,30 @@ msgstr "Щёлкните, чтобы показать элементы, снят
 msgid "Nothing was taken then."
 msgstr "В это время ничего не снято."
 
+msgid "Click to show the items taken in these years."
+msgstr "Щёлкните, чтобы показать элементы, снятые в эти годы."
+
+msgid "Show these years one by one"
+msgstr "Показать эти годы по отдельности"
+
+msgid "Fold these years into one row"
+msgstr "Свернуть эти годы в одну строку"
+
+msgid "Calendar"
+msgstr "Календарь"
+
+msgid "Click to show the day's items."
+msgstr "Щёлкните, чтобы показать элементы этого дня."
+
+msgid "Click to show the items taken on this date in every year."
+msgstr "Щёлкните, чтобы показать элементы, снятые в этот день в каждом году."
+
+msgid "Nothing names {} yet. Names come from your files, as photo apps write them, or from face search, which stays off until you turn it on in Faces."
+msgstr "Пока ничто не называет {}. Имена берутся из ваших файлов, куда их записывают фотоприложения, или из поиска лиц, который выключен, пока вы не включите его в разделе «Лица»."
+
+msgid "Most often with"
+msgstr "Чаще всего с"
+
 msgid "1 trip away"
 msgid_plural "{count} trips away"
 msgstr[0] "1 поездка"
@@ -4200,6 +4380,24 @@ msgid_plural "{count} items taken in {first-name}"
 msgstr[0] "1 элемент снят – {first-name}"
 msgstr[1] "{count} элемента снято – {first-name}"
 msgstr[2] "{count} элементов снято – {first-name}"
+
+msgid "{total} of 1 year"
+msgid_plural "{total} of {count} years"
+msgstr[0] "{total} из 1 года"
+msgstr[1] "{total} из {count} лет"
+msgstr[2] "{total} из {count} лет"
+
+msgid "Review 1 suggested face"
+msgid_plural "Review {count} suggested faces"
+msgstr[0] "Проверить 1 предложенное лицо"
+msgstr[1] "Проверить {count} предложенных лица"
+msgstr[2] "Проверить {count} предложенных лиц"
+
+msgid "1 year"
+msgid_plural "{count} years"
+msgstr[0] "1 год"
+msgstr[1] "{count} года"
+msgstr[2] "{count} лет"
 
 msgid "Show in Explore"
 msgstr "Показать в «Исследовать»"
@@ -4240,6 +4438,9 @@ msgstr "Назвать все"
 msgid "Hide all"
 msgstr "Скрыть все"
 
+msgid "Mark all as not faces"
+msgstr "Отметить все как не лица"
+
 msgid "Confirm every suggested face here as this person. You are asked first."
 msgstr "Подтверждает все предложенные здесь лица как этого человека. Сначала появится вопрос."
 
@@ -4248,6 +4449,9 @@ msgstr "Назначает всем лицам этой группы имя од
 
 msgid "Hide every face in this group from review. Hidden lists them, and Show again brings them back."
 msgstr "Скрывает все лица этой группы из проверки. Они перечислены в разделе «Скрытые», а «Показать снова» возвращает их."
+
+msgid "Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back."
+msgstr "Отмечает каждое лицо здесь как не лицо. Они перечислены в разделе «Скрытые» под заголовком «Не лица», а «Показать снова» возвращает их."
 
 msgid "Move to {}"
 msgstr "Переместить в {}"
@@ -4275,6 +4479,9 @@ msgstr "Выберите дату или поездку, чтобы открыт
 
 msgid "Hidden"
 msgstr "Скрытые"
+
+msgid "Not faces"
+msgstr "Не лица"
 
 msgid "Click to rename."
 msgstr "Щёлкните, чтобы переименовать."
@@ -4354,6 +4561,30 @@ msgstr[0] "1 лицо"
 msgstr[1] "{count} лица"
 msgstr[2] "{count} лиц"
 
+msgid "1 not a face"
+msgid_plural "{count} not faces"
+msgstr[0] "1 не лицо"
+msgstr[1] "{count} не лица"
+msgstr[2] "{count} не лиц"
+
+msgid "Delete picture..."
+msgid_plural "Delete {count} pictures..."
+msgstr[0] "Удалить снимок..."
+msgstr[1] "Удалить {count} снимка..."
+msgstr[2] "Удалить {count} снимков..."
+
+msgid "Delete video..."
+msgid_plural "Delete {count} videos..."
+msgstr[0] "Удалить видео..."
+msgstr[1] "Удалить {count} видео..."
+msgstr[2] "Удалить {count} видео..."
+
+msgid "Delete picture or video..."
+msgid_plural "Delete {count} pictures and videos..."
+msgstr[0] "Удалить снимок или видео..."
+msgstr[1] "Удалить {count} снимка и видео..."
+msgstr[2] "Удалить {count} снимков и видео..."
+
 msgid "1 person"
 msgid_plural "{count} people"
 msgstr[0] "1 человек"
@@ -4396,8 +4627,14 @@ msgstr "Скрыть"
 msgid "Show again"
 msgstr "Показать снова"
 
+msgid "Not a face"
+msgstr "Не лицо"
+
 msgid "Person search"
 msgstr "Поиск людей"
+
+msgid "Their years"
+msgstr "Годы этого человека"
 
 msgid "Open in folder"
 msgstr "Открыть в папке"
@@ -4425,6 +4662,21 @@ msgstr "Уникальные лица"
 
 msgid "Small or unclear faces"
 msgstr "Мелкие или нечёткие лица"
+
+msgid "Probably not faces"
+msgstr "Вероятно, не лица"
+
+msgid "Lookalikes together, largest groups first, each by date taken"
+msgstr "Похожие вместе, сначала самые большие группы, каждая по дате съёмки"
+
+msgid "Review faces here"
+msgstr "Просмотреть лица здесь"
+
+msgid "In {} and its subfolders"
+msgstr "В {} и её подпапках"
+
+msgid "All Unknown"
+msgstr "Все неизвестные"
 
 msgid "Finding faces..."
 msgstr "Поиск лиц..."
@@ -4621,6 +4873,12 @@ msgstr "Этот человек больше не будет предлагат�
 msgid "Show these faces again without changing their names or rejections."
 msgstr "Показывает эти лица снова, сохраняя их имена и отклонённые предложения."
 
+msgid "Say the selected faces are not faces at all, such as a statue or a poster. They are hidden and counted as no faces, and faces very like them are listed apart. Show again brings them back."
+msgstr "Отмечает, что выбранные лица вовсе не лица, например статуя или плакат. Они скрываются и не считаются лицами, а очень похожие на них лица перечисляются отдельно. «Показать снова» возвращает их."
+
+msgid "Delete the picture or video each selected face is in, as Delete does in Items."
+msgstr "Удаляет снимок или видео, где находится каждое выбранное лицо, как «Удалить» в «Элементах»."
+
 msgid "Select one named person."
 msgstr "Выберите одного человека с именем."
 
@@ -4701,3 +4959,114 @@ msgstr "Не экспортировано решений без однознач
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "Записи о лицах обновляются. Дождитесь завершения распознавания и повторите экспорт."
+
+msgid "{} cannot be read right now. {}"
+msgstr "Сейчас невозможно прочитать {}. {}"
+
+msgid "All files"
+msgstr "Все файлы"
+
+msgid "&Open"
+msgstr "&Открыть"
+
+msgid "&Replace"
+msgstr "&Заменить"
+
+msgid "Select &Folder"
+msgstr "Выбрать &папку"
+
+msgid "&Up"
+msgstr "&Вверх"
+
+msgid "Cannot read '{}'"
+msgstr "Не удалось прочитать «{}»"
+
+msgid "Choose a file to open"
+msgstr "Выберите файл для открытия"
+
+msgid "{} folders, {} files"
+msgstr "Папок: {}, файлов: {}"
+
+msgid "This folder is empty"
+msgstr "Эта папка пуста"
+
+msgid "That is not a name a file can have"
+msgstr "Файл не может иметь такое имя"
+
+msgid "Name:"
+msgstr "Имя:"
+
+msgid "No folders in here"
+msgstr "Здесь нет папок"
+
+msgid "Nothing matches"
+msgstr "Совпадений нет"
+
+msgid "'{}' was not found"
+msgstr "«{}» не найдено"
+
+msgid "Open File"
+msgstr "Открыть файл"
+
+msgid "Open Files"
+msgstr "Открыть файлы"
+
+msgid "Desktop"
+msgstr "Рабочий стол"
+
+msgid "Documents"
+msgstr "Документы"
+
+msgid "Downloads"
+msgstr "Загрузки"
+
+msgid "Home"
+msgstr "Домашняя папка"
+
+msgid "Pictures"
+msgstr "Изображения"
+
+msgid "Videos"
+msgstr "Видео"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "«{}» уже существует. Вы хотите заменить его?"
+
+msgid "Replace File"
+msgstr "Заменить файл"
+
+msgid "Save As"
+msgstr "Сохранить как"
+
+msgid "Type a name to save as"
+msgstr "Введите имя для сохранения"
+
+msgid "OK"
+msgstr "ОК"
+
+msgid "&Yes"
+msgstr "&Да"
+
+msgid "&No"
+msgstr "&Нет"
+
+msgid "&Retry"
+msgstr "&Повторить"
+
+msgid "Show on another screen"
+msgstr "Показать на другом экране"
+
+msgid "Captions on the other screen"
+msgstr "Подписи на другом экране"
+
+msgid "Automatic"
+msgstr "Автоматически"
+
+msgid "Shows the selection full screen on another monitor, while this window shows its details"
+msgstr "Показывает выбранное на весь экран другого монитора, а это окно показывает подробности"
+
+msgid "Shown on the other screen"
+msgstr "Показано на другом экране"
+
+msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
+msgstr "Перетащите рамку, чтобы сдвинуть то, что показывает другой экран. Масштабируйте там колесиком или двойным щелчком."

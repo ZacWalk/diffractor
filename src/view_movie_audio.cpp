@@ -70,6 +70,12 @@ namespace
 
 		void queue_async(async_queue, std::function<void()>) override {}
 
+		platform::worker_thread_ptr start_thread(std::string_view,
+		                                         std::function<void(platform::worker_thread&)>) override
+		{
+			return nullptr;
+		}
+
 		void queue_async_after(async_queue, uint32_t, std::function<void()>) override {}
 
 		void queue_location(std::function<void(location_cache&)>) override {}
@@ -97,11 +103,11 @@ namespace
 	// every reader of a clip - its pictures, the preview's sound and the render's - shares one, and a reader behind
 	// the others copies what they have played rather than playing the tune again from its start. Held weakly: a tune
 	// nothing reads is let go.
-	std::shared_ptr<sid_tune_render> shared_sid_render(const core::file_path path, const int song)
+	std::shared_ptr<lib64::host::sid_tune_render> shared_sid_render(const core::file_path path, const int song)
 	{
 		using key = std::tuple<std::string, uint64_t, uint64_t, int>;
 		static core::mutex renders_mutex;
-		static std::map<key, std::weak_ptr<sid_tune_render>> renders;
+		static std::map<key, std::weak_ptr<lib64::host::sid_tune_render>> renders;
 
 		const auto attributes = platform::file_attributes(path);
 		const key k{path.str(), attributes.size, attributes.modified, song};
@@ -115,8 +121,9 @@ namespace
 		}
 
 		// Scanned and loaded outside the lock: both read the file, and the scan runs the tune.
-		const auto length = find_sid_tune_length(path, song);
-		auto render = std::make_shared<sid_tune_render>(path, song, sid_heard_seconds(length));
+		const auto length = lib64::host::find_sid_tune_length(path, song);
+		auto render = std::make_shared<lib64::host::sid_tune_render>(path, song,
+		                                                             lib64::host::sid_heard_seconds(length));
 		render->set_length(length);
 		if (!render->load()) return {};
 
@@ -147,7 +154,7 @@ namespace
 	// channel is laid over it.
 	void blend_over(core::surface& canvas, const core::surface& art, const pointi at)
 	{
-		const auto has_alpha = art.format() == core::texture_format::ARGB;
+		const auto has_alpha = art.format() == core::pixel_format::bgra8;
 		const auto canvas_extent = canvas.dimensions();
 		const auto art_extent = art.dimensions();
 
@@ -232,7 +239,7 @@ private:
 	view_element_ptr _monitor;
 	recti _monitor_bounds;
 
-	std::shared_ptr<sid_tune_render> _sid;
+	std::shared_ptr<lib64::host::sid_tune_render> _sid;
 	// How far into the tune it has been played for this clip's frames.
 	uint64_t _sid_reached = 0;
 	std::shared_ptr<tracker_tune_render> _tracker;
@@ -241,7 +248,7 @@ private:
 	std::vector<float> _tracker_scratch;
 
 	// Any other audio file: its cover art, at the size last drawn, and the bars with the sound they hear.
-	core::const_image_ptr _art_image;
+	df::const_image_ptr _art_image;
 	core::surface_ptr _art;
 	recti _art_bounds;
 	std::unique_ptr<av_visualizer> _bars;
@@ -345,13 +352,13 @@ bool movie_audio_frames_impl::reach(const double seconds, const core::cancel_tok
 {
 	if (_sid)
 	{
-		const auto wanted = static_cast<uint64_t>(seconds * sid_sample_rate) + 1;
+		const auto wanted = static_cast<uint64_t>(seconds * lib64::host::sid_sample_rate) + 1;
 		int16_t sample = 0;
 
 		while (_sid_reached < wanted)
 		{
 			if (abandon.is_cancelled()) return false;
-			const auto next = std::min<uint64_t>(wanted, _sid_reached + sid_sample_rate);
+			const auto next = std::min<uint64_t>(wanted, _sid_reached + lib64::host::sid_sample_rate);
 			_sid->read(next - 1, &sample, 1);
 			_sid_reached = next;
 		}
@@ -702,7 +709,7 @@ movie_audio_tunes movie_audio_songs(const core::file_path path)
 	if (is_tracker_extension(path.extension())) return {1, 1, tracker_picture_rate};
 	if (!is_sid_tune(path)) return {};
 
-	sid_tune_render render(path, 0);
+	lib64::host::sid_tune_render render(path, 0);
 	if (!render.load()) return {0, 0};
 
 	// The tune moves at the frame rate of the machine it was written for: its play routine is called once a frame.
@@ -716,8 +723,8 @@ double movie_audio_seconds(const core::file_path path, const int song)
 	if (is_sid_tune(path))
 	{
 		// A file lib64 cannot play is no tune of any length.
-		if (!sid_tune_render(path, song).load()) return 0.0;
-		return sid_heard_seconds(find_sid_tune_length(path, song));
+		if (!lib64::host::sid_tune_render(path, song).load()) return 0.0;
+		return lib64::host::sid_heard_seconds(lib64::host::find_sid_tune_length(path, song));
 	}
 
 	av_format_decoder decoder;
@@ -733,8 +740,8 @@ double movie_audio_loop_seconds(const core::file_path path, const int song)
 	if (!is_sid_tune(path)) return 0.0;
 
 	// Remembered from the scan movie_audio_seconds ran, so asking again runs nothing.
-	const auto length = find_sid_tune_length(path, song);
-	return length.how == sid_tune_length::ending::repeats ? length.seconds : 0.0;
+	const auto length = lib64::host::find_sid_tune_length(path, song);
+	return length.how == lib64::host::sid_tune_length::ending::repeats ? length.seconds : 0.0;
 }
 
 bool open_movie_audio(av_format_decoder& decoder, const core::file_path path, const media_intent intent, const int song)

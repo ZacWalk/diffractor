@@ -56,8 +56,13 @@ enum class commands
 	explore,
 	// Explore at the item the command targets: where it was taken on the globe, and when on the timeline.
 	explore_item,
+	// What Explore's left half shows: Places, the globe, or the calendar of every year.
+	explore_places,
+	explore_calendar,
 	// docs/faces.md#9-the-faces-view: the Faces view, and what it does with the groups and faces selected in it.
 	face_confirm,
+	// docs/faces.md#92-faces: the pictures and videos the selected faces are in, deleted as Items' Delete deletes.
+	face_delete,
 	face_follow_placement,
 	face_undo_placement,
 	face_export,
@@ -67,9 +72,13 @@ enum class commands
 	face_name,
 	// docs/faces.md#93-faces-on-a-picture: Ctrl+F2, naming the one face on the picture shown or selected.
 	face_name_picture,
+	// docs/faces.md#62-marks: the selected faces are no faces at all.
+	face_not_a_face,
 	face_reject,
 	face_rename_person,
 	face_person_search,
+	// docs/faces.md#92-faces: the named person shown, in Explore - their years.
+	face_person_years,
 	face_save_names,
 	face_search,
 	face_show_again,
@@ -81,6 +90,7 @@ enum class commands
 	filter_photos,
 	filter_videos,
 	group_album,
+	group_artist,
 	group_aspect_ratio,
 	group_camera,
 	group_created,
@@ -88,6 +98,7 @@ enum class commands
 	group_extension,
 	group_file_type,
 	group_folder,
+	group_genre,
 	group_location,
 	group_modified,
 	group_pixels,
@@ -96,10 +107,13 @@ enum class commands
 	group_shuffle,
 	group_size,
 	group_toggle,
+	group_year,
 	import_analyze,
 	import_run,
 	locate_run,
-#ifndef WINSTORE
+	// docs/locations.md#places-from-nearby-photos: Undo in Locate's review of places from nearby photos.
+	locate_undo,
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	info_new_version,
 	info_check_for_updates,
 #endif
@@ -150,9 +164,14 @@ enum class commands
 	playback_auto_advance,
 	playback_last_played_pos,
 	playback_menu,
+	// docs/design.md#another-screen: the picture's date, place and people under it there.
+	playback_other_screen_captions,
 	playback_repeat_all,
 	playback_repeat_none,
 	playback_repeat_one,
+	// docs/design.md#keyboard: , and . jump back and on through what plays, by Playback's step.
+	playback_seek_back,
+	playback_seek_forward,
 	playback_volume_toggle,
 	playback_volume0,
 	playback_volume100,
@@ -185,10 +204,16 @@ enum class commands
 	sort_dates_descending,
 	sort_def,
 	sort_name,
+	sort_names_ascending,
+	sort_names_descending,
 	sort_size,
+	sort_sizes_ascending,
+	sort_sizes_descending,
 	sync_analyze,
 	sync_run,
 	tags_run,
+	// docs/design.md#undoing-a-bulk-change: Undo in the result of a tag renamed or removed across the collection.
+	tags_undo,
 	tool_adjust_date,
 	tool_burn,
 	tool_convert,
@@ -240,6 +265,7 @@ enum class commands
 	view_minimize,
 	view_restore,
 	view_show_sidebar,
+	view_other_screen,
 	view_zoom,
 	view_zoom_fit,
 	view_zoom_fit_width,
@@ -261,6 +287,8 @@ const std::vector<commands>& all_commands();
 
 using command_info_ptr = std::shared_ptr<ui::command>;
 using commands_map = core::hash_map<commands, command_info_ptr>;
+// The group each command falls in (util_interfaces.h): Diffractor's own, kept beside its commands, which carry none.
+using command_groups = core::hash_map<commands, command_group>;
 
 struct command_accelerator
 {
@@ -297,4 +325,4 @@ using destination_folder_enumerator = std::function<core::folder_paths(const cor
 // `dialog`, where given, is what a double-click on a folder answers.
 std::shared_ptr<ui::complete_strategy_t> make_destination_folder_auto_complete_for_test(
 	view_state& state, const std::shared_ptr<void>& picker_lifetime, std::shared_ptr<const core::folder_counts> folders,
-	destination_folder_enumerator enumerate_child_folders = {}, ui::frame_ptr dialog = {});
+	destination_folder_enumerator enumerate_child_folders = {}, ui::dialog_frame_ptr dialog = {});

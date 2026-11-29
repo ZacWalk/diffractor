@@ -1,4 +1,5 @@
-"""Registration checks must cover messages moved into libdesktop, not ignore them."""
+"""Registration checks must cover messages moved into libdesktop, not ignore them, and a translated
+mnemonic must mark a letter."""
 
 from pathlib import Path
 import tempfile
@@ -15,7 +16,7 @@ class RegistrationTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.header = self.root / "app_text.h"
         self.impl = self.root / "app_text.cpp"
-        self.platform = self.root / "include" / "libdesktop" / "platform" / "services.h"
+        self.platform = self.root / "include" / "libdesktop" / "platform" / "messages.h"
         self.platform.parent.mkdir(parents=True)
         self.words = self.root / "include" / "libdesktop" / "core" / "strings.h"
         self.words.parent.mkdir(parents=True)
@@ -99,20 +100,54 @@ class RegistrationTests(unittest.TestCase):
 
     def test_fetched_header_discovery_rejects_ambiguous_builds(self):
         repo = self.root / "app"
-        first = repo / "tmp" / "win-build-x64" / "_deps" / "libdesktop-src" / "include" / "libdesktop" / "platform" / "services.h"
+        first = repo / "tmp" / "win-build-x64" / "_deps" / "libdesktop-src" / "include" / "libdesktop" / "platform" / "messages.h"
         first.parent.mkdir(parents=True)
         first.write_text('text_t shared = "Shared";\n', encoding="utf-8")
         (first.parent.parent / "core").mkdir()
         checker._words_header(first).write_text('text_t month = "Month";\n', encoding="utf-8")
         with patch.object(checker, "REPO_ROOT", repo):
             self.assertEqual(first, checker._platform_text_header())
-            second = repo / "tmp" / "win-build-x86" / "_deps" / "libdesktop-src" / "include" / "libdesktop" / "platform" / "services.h"
+            second = repo / "tmp" / "win-build-x86" / "_deps" / "libdesktop-src" / "include" / "libdesktop" / "platform" / "messages.h"
             second.parent.mkdir(parents=True)
             second.write_text(first.read_text(encoding="utf-8"), encoding="utf-8")
             (second.parent.parent / "core").mkdir()
             checker._words_header(second).write_text('text_t different = "Different";\n', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "Cannot identify"):
                 checker._platform_text_header()
+
+    def test_fetched_header_discovery_reads_dd_preset_trees(self):
+        repo = self.root / "app"
+        preset = repo / "build" / "debug" / "_deps" / "libdesktop-src" / "include" / "libdesktop" / "platform" / "messages.h"
+        preset.parent.mkdir(parents=True)
+        preset.write_text('text_t shared = "Shared";\n', encoding="utf-8")
+        (preset.parent.parent / "core").mkdir()
+        checker._words_header(preset).write_text('text_t month = "Month";\n', encoding="utf-8")
+        with patch.object(checker, "REPO_ROOT", repo):
+            self.assertEqual(preset, checker._platform_text_header())
+
+    def test_libdesktop_before_the_split_declares_the_messages_in_services(self):
+        repo = self.root / "app"
+        older = repo / "tmp" / "win-build-x64" / "_deps" / "libdesktop-src" / "include" / "libdesktop" / "platform" / "services.h"
+        older.parent.mkdir(parents=True)
+        older.write_text('text_t shared = "Shared";\n', encoding="utf-8")
+        (older.parent.parent / "core").mkdir()
+        checker._words_header(older).write_text('text_t month = "Month";\n', encoding="utf-8")
+        with patch.object(checker, "REPO_ROOT", repo):
+            self.assertEqual(older, checker._platform_text_header())
+
+
+class AcceleratorTests(unittest.TestCase):
+    def test_a_marker_may_move_to_the_start_of_any_word(self):
+        for src, got in (("&Cancel", "&Annuler"), ("As &AVIF", "Au &format AVIF"), ("&Analyze", "分析(&A)")):
+            self.assertEqual([], checker.accelerator_issues(src, got), got)
+
+    def test_a_marker_inside_a_word_marks_nothing(self):
+        for src, got in (("&Cancel", "A&nnuler"), ("&Tag", "É&tiqueter"), ("&Open", "От&крыть")):
+            self.assertEqual(
+                ["accelerator marker '&' is not at the start of a word, so it is shown as text"],
+                checker.accelerator_issues(src, got),
+                got,
+            )
 
 
 if __name__ == "__main__":

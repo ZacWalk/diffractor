@@ -2,8 +2,11 @@ exe/test/** filter=lfs diff=lfs merge=lfs -text
 # Kept byte for byte: a small encoded file need hold no NUL to be taken for text.
 exe/test-generated/** binary
 
+# dd's vendored runtime, byte for byte; GitHub should not count it as this project's code
+/dd.ps1 -text linguist-vendored
+/.dd/** -text linguist-vendored
+
 # Shell scripts must keep LF whatever core.autocrlf says, or they do not run on Linux.
-dd text eol=lf
 *.sh text eol=lf
 
 /tools/generate_icon.py text eol=lf
@@ -17,3 +20,7 @@ dd text eol=lf
 /src/Res/logo.png -text
 /src/Res/logo15.png -text
 /src/Res/logo30.png -text
+
+# Read on Linux, where a desktop entry whose lines end in a carriage return is invalid.
+/packaging/** text eol=lf
+/packaging/linux/icons/** -text

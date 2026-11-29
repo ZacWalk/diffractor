@@ -148,7 +148,7 @@ int run_console_tests(const std::string_view test_filter)
 
 		// Nothing steps animations without a window, so one a test leaves would hold what it animates into the next
 		// test, and on until exit.
-		ui::animations.clear();
+		ui::stop_animations();
 	}
 
 	const auto cleanup_errors = test_temps.delete_temps();

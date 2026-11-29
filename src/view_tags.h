@@ -6,7 +6,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: Tagging workflow view. Adds and removes tags across the visibly selected set
-// using the same selector, preview, run and results steps as the other task views.
+// using the same selector, preview, run and results steps as the other task views, completing each tag typed from
+// the tags the collection holds.
 
 #pragma once
 
@@ -22,6 +23,23 @@ using tag_action = std::pair<std::string, bool>;
 // the exact inverse, quoting any tag that contains white space (issue #228).
 std::vector<tag_action> parse_tag_actions(std::string_view text);
 std::string serialize_tag_actions(const std::vector<tag_action>& actions);
+
+// The tags known to the collection, and how many items hold each, as completion ranks them.
+using tag_vocabulary = std::vector<std::pair<std::string, uint64_t>>;
+
+// The tags completion offers: the collection's, by how many items hold each, then the favourite and recent ones,
+// leaving out `leave_out` - a tag being renamed, which offering would change nothing.
+std::shared_ptr<const tag_vocabulary> collection_tag_vocabulary(const view_state& state,
+                                                                std::string_view leave_out = {});
+
+// The known tags a typed word completes: those it begins, then those with a later word it begins, each the most held
+// first, twenty at most. A tag spelt exactly as typed is left out, as choosing it would change nothing.
+std::vector<std::string> tags_completing(std::string_view typed, const tag_vocabulary& known);
+
+// Issue #157: what completes the tag being typed at the caret of a field of tags - after a leading '-' or '#', inside
+// quotes or not, at the end of what is typed - from the tags known, written as the field needs them, quoted where
+// they hold a space.
+ui::word_completions complete_tag_at(std::string_view text, size_t caret, const tag_vocabulary& known);
 
 class tags_view final : public review_list, public std::enable_shared_from_this<tags_view>
 {
@@ -64,6 +82,10 @@ public:
 	void run();
 	void refresh() override;
 	bool can_run() const;
+
+	// Issue #157: what the tags field completes the tag being typed from - the collection's tags as they are when the
+	// panel is made.
+	std::function<ui::word_completions(std::string_view, size_t)> tag_completion() const;
 
 	void activate(const sizei extent) override
 	{
