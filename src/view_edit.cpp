@@ -2832,7 +2832,7 @@ void edit_view::save_av(const core::file_path src_path, const core::file_path ds
 {
 	auto update_result = std::make_shared<file_update_result>();
 	const auto cancelled = std::make_shared<std::atomic_bool>(false);
-	const auto dlg = make_dlg(owner);
+	auto dlg = make_dlg(owner);
 	dlg->show_cancel_status(icon_index::save, str_format(tt.saving_file_name.sv(), dst_path.name()),
 	                        [cancelled] { *cancelled = true; });
 

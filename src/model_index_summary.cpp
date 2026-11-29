@@ -285,7 +285,7 @@ std::vector<location_suggestion> suggest_locations(std::vector<unplaced_item> it
 
 		item.gap_s = gap / per_second;
 		if (result.empty() || !(result.back().located.path == nearest->path)) result.push_back({*nearest, {}});
-		result.back().items.push_back(std::move(item));
+		result.back().items.push_back(item);
 	}
 
 	return result;

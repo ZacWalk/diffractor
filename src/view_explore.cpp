@@ -641,6 +641,7 @@ void explore_view::request_model()
 			auto model = std::make_shared<const df::explore_model>(
 				df::build_explore_model(std::move(request), &locations));
 
+			// NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks): a shared_ptr owns it; MSVC's count is opaque
 			state.queue_ui([weak, model = std::move(model), generation]() mutable
 			{
 				if (const auto self = weak.lock()) self->model_built(std::move(model), generation);

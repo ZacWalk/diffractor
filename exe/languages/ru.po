@@ -2193,6 +2193,9 @@ msgstr "При перезаписи файла с необратимыми из�
 msgid "Check for updates by connecting to the internet"
 msgstr "Проверьте наличие обновлений, подключившись к Интернету"
 
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "Подтвердите удаление элементов. Удаленные элементы перемещаются в корзину."
+
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "Подтвердите удаление элементов. Удаленные элементы перемещаются в корзину."
 
@@ -2836,8 +2839,14 @@ msgstr "После анализа файлы изменились. Выполн�
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "Локальных файлов для удаления: {}. Удаленных файлов для удаления: {}."
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "При синхронизации файлы будут удалены безвозвратно. Их нельзя будет восстановить из Корзины."
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "При синхронизации файлы будут удалены безвозвратно. Их нельзя будет восстановить из Корзины."
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "Существующие файлы будут перезаписаны. Их текущее содержимое нельзя будет восстановить из Корзины."
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "Существующие файлы будут перезаписаны. Их текущее содержимое нельзя будет восстановить из Корзины."
@@ -3209,6 +3218,12 @@ msgstr[0] "Импортирован 1 элемент, но не удалось �
 msgstr[1] "Импортировано {count} элемента, но не удалось установить их дату создания."
 msgstr[2] "Импортировано {count} элементов, но не удалось установить их дату создания."
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name} будет перемещено в корзину."
+msgstr[1] "{count} элемента ({size}) будут перемещены в корзину."
+msgstr[2] "{count} элементов ({size}) будут перемещены в корзину."
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "{first-name} будет перемещен в корзину, если Windows сможет его туда переместить."
@@ -3226,6 +3241,9 @@ msgid_plural "You are about to delete {count} items."
 msgstr[0] "Вы собираетесь удалить {count} элемент."
 msgstr[1] "Вы собираетесь удалить {count} элемента."
 msgstr[2] "Вы собираетесь удалить {count} элементов."
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "Эти элементы невозможно переместить в корзину. Они будут удалены безвозвратно, и их нельзя будет восстановить."
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "Эти элементы находятся в сетевой папке. Они будут удалены безвозвратно, и их нельзя будет восстановить из Корзины."
@@ -3306,7 +3324,7 @@ msgid "The selected items will be staged in Windows Disc Burning. Windows will g
 msgstr "Выбранные элементы будут подготовлены в средстве записи дисков Windows. Windows проведёт вас через процесс записи диска."
 
 msgid "&Stage files"
-msgstr "Под&готовить файлы"
+msgstr "&Подготовить файлы"
 
 msgid "Email draft was canceled."
 msgstr "Создание черновика письма отменено."
@@ -4701,3 +4719,96 @@ msgstr "Не экспортировано решений без однознач
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "Записи о лицах обновляются. Дождитесь завершения распознавания и повторите экспорт."
+
+msgid "{} cannot be read right now. {}"
+msgstr "Сейчас невозможно прочитать {}. {}"
+
+msgid "All files"
+msgstr "Все файлы"
+
+msgid "&Open"
+msgstr "&Открыть"
+
+msgid "&Replace"
+msgstr "&Заменить"
+
+msgid "Select &Folder"
+msgstr "Выбрать &папку"
+
+msgid "&Up"
+msgstr "&Вверх"
+
+msgid "Cannot read '{}'"
+msgstr "Не удалось прочитать «{}»"
+
+msgid "Choose a file to open"
+msgstr "Выберите файл для открытия"
+
+msgid "{} folders, {} files"
+msgstr "Папок: {}, файлов: {}"
+
+msgid "This folder is empty"
+msgstr "Эта папка пуста"
+
+msgid "That is not a name a file can have"
+msgstr "Файл не может иметь такое имя"
+
+msgid "Name:"
+msgstr "Имя:"
+
+msgid "No folders in here"
+msgstr "Здесь нет папок"
+
+msgid "Nothing matches"
+msgstr "Совпадений нет"
+
+msgid "'{}' was not found"
+msgstr "«{}» не найдено"
+
+msgid "Open File"
+msgstr "Открыть файл"
+
+msgid "Open Files"
+msgstr "Открыть файлы"
+
+msgid "Desktop"
+msgstr "Рабочий стол"
+
+msgid "Documents"
+msgstr "Документы"
+
+msgid "Downloads"
+msgstr "Загрузки"
+
+msgid "Home"
+msgstr "Домашняя папка"
+
+msgid "Pictures"
+msgstr "Изображения"
+
+msgid "Videos"
+msgstr "Видео"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "«{}» уже существует. Вы хотите заменить его?"
+
+msgid "Replace File"
+msgstr "Заменить файл"
+
+msgid "Save As"
+msgstr "Сохранить как"
+
+msgid "Type a name to save as"
+msgstr "Введите имя для сохранения"
+
+msgid "OK"
+msgstr "ОК"
+
+msgid "&Yes"
+msgstr "&Да"
+
+msgid "&No"
+msgstr "&Нет"
+
+msgid "&Retry"
+msgstr "&Повторить"

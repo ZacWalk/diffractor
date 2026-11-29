@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -579,10 +579,15 @@ static std::vector<uint8_t> half_bright_jpeg(const sizei extent, const bool grey
 	metadata.xmp = std::span(std::bit_cast<const uint8_t*>(xmp.data()), xmp.size());
 	libfiles::jpeg_options options;
 	options.quality = 95;
-	options.grayscale = grey;
+	libfiles::image_view view;
+	view.pixels = pixels.data();
+	view.stride = static_cast<std::ptrdiff_t>(extent.cx) * channels;
+	view.width = extent.cx;
+	view.height = extent.cy;
+	view.format = grey ? libfiles::pixel_format::gray8 : libfiles::pixel_format::bgrx8;
 	libfiles::jpeg_encoder encoder;
-	return encoder.encode(extent.cx, extent.cy, pixels.data(), static_cast<size_t>(extent.cx) * channels, 1, metadata,
-	                      options);
+	auto encoded = encoder.encode(view, metadata, options);
+	return encoded ? std::move(encoded->data) : std::vector<uint8_t>{};
 }
 
 // An edited Ultra HDR JPEG keeps its gain map: the same picture as the photo, at a quarter of its size, so
@@ -1238,7 +1243,7 @@ static core::file_path iptc_titled_jpeg()
 	assert_equal(true, plan.ok(), "source planned");
 
 	libfiles::memory_stream out;
-	libfiles::write_updated(r, plan, out);
+	assert_equal(true, static_cast<bool>(libfiles::write_updated(r, plan, out)), "source written");
 	const auto& written = out.bytes();
 	assert_equal(true, platform::blob_save_to_file({written.data(), written.size()}, source), "source stored");
 	return source;
@@ -1393,8 +1398,14 @@ static std::vector<uint8_t> gradient_jpeg(const uint32_t width, const uint32_t h
 
 	libfiles::embedded_metadata metadata;
 	metadata.exif = exif;
+	libfiles::image_view view;
+	view.pixels = pixels.data();
+	view.stride = static_cast<std::ptrdiff_t>(width) * 4;
+	view.width = static_cast<int>(width);
+	view.height = static_cast<int>(height);
 	libfiles::jpeg_encoder encoder;
-	return encoder.encode(width, height, pixels.data(), size_t{width} * 4, 1, metadata, {});
+	auto encoded = encoder.encode(view, metadata, {});
+	return encoded ? std::move(encoded->data) : std::vector<uint8_t>{};
 }
 
 // A JPEG XL repacked from a JPEG turns as that JPEG would, and gives back the JPEG turned with it: by the orientation
@@ -1405,7 +1416,8 @@ static void should_turn_a_jxl_repacked_from_a_jpeg_as_the_jpeg_would_turn()
 	const auto repacked = [](const std::vector<uint8_t>& jpeg)
 	{
 		const auto path = test_temps.next_path(".jxl");
-		const auto jxl = libfiles::transcode_jpeg_to_jxl(jpeg).data;
+		auto repack = libfiles::transcode_jpeg_to_jxl(jpeg);
+		const auto jxl = repack ? std::move(repack->data) : std::vector<uint8_t>{};
 		assert_equal(true, !jxl.empty() && platform::blob_save_to_file({jxl.data(), jxl.size()}, path), "repacked");
 		return path;
 	};

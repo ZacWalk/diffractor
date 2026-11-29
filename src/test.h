@@ -125,7 +125,16 @@ inline void assert_equal(const bool expected, const bool actual, const std::stri
                          const std::string_view message = {},
                          const std::source_location& loc = std::source_location::current())
 {
-	assert_equal(core::to_string(expected), core::to_string(actual), name, message, loc);
+	++test_assert_count;
+
+	// Compared as bools rather than as the words for them, so the static analyzer sees, as a reader does, that
+	// nothing after a failed assert_equal(true, p != nullptr) runs.
+	if (expected != actual)
+	{
+		throw test_assert_exception(std::format("{} - {}: expected '{}', got '{}' at {}", message, name,
+		                                        core::to_string(expected), core::to_string(actual),
+		                                        test_assert_where(loc)));
+	}
 }
 
 // Note: assert_true/assert_false are reserved: util.h already defines assert_true as a runtime

@@ -783,7 +783,7 @@ void app_frame::set_search_edit_text(const std::string_view text)
 
 void app_frame::preview_search_prediction(const std::string& text)
 {
-	_search_session.preview(text);
+	_search_session.preview();
 	set_search_edit_text(text);
 }
 

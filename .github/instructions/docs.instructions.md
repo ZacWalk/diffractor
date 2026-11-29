@@ -14,6 +14,9 @@ owning document.
   two documents come to disagree, and an agent reading the wrong one cannot tell.
 - **GitHub issues and releases own work, status, discussion, follow-up, and release history.**
   Repository documents describe current behavior and constraints, not how they evolved.
+- **The one exception is the next release's plan, `docs/v-<version>.md`.** It tracks that release's
+  work until it ships; its user-facing changes then become the GitHub release notes, and the next
+  release's plan replaces it.
 - **Source owns exact APIs, enums, signatures and file lists.** Documents name files and stable
   symbols so a reader can route; they do not restate a signature that the compiler already checks.
 - Unfinished ideas, alternatives, open questions, validation transcripts, and rejected designs do

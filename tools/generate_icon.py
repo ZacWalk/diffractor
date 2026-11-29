@@ -46,4 +46,7 @@ if __name__ == "__main__":
         ROOT / "src/Res/logo.png": 60,
         ROOT / "src/Res/logo30.png": 30,
         ROOT / "src/Res/logo15.png": 15,
+        # The Linux package's icon theme sizes beside src/Res/app.png, which is its 512.
+        **{ROOT / f"packaging/linux/icons/hicolor/{size}x{size}/apps/com.diffractor.Diffractor.png": size
+           for size in (64, 128, 256)},
     }))

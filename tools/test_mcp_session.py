@@ -2,16 +2,16 @@
 # Purpose: Drives an agent session (-mcp) end to end over its pipes, as an MCP client does: the handshake each era of
 # client uses, the tool list and what the session withholds, a Movie project checked without a window, the window made
 # out of sight by the first tool that needs it, the index searched, the window's controls listed and a menu opened, read
-# and cancelled, a screenshot, task panels filled in and reviewed - fields a check box shows or enables among them - a
-# place suggested from the photo taken nearest in time and proposed by Locate, a tool's argument refused, and the end of
-# input ending the session. A second session, which may write, types a search into the address box as a user does,
-# waits while a large photo is read and decoded, reads back a file Convert has just written, and meets the prompt
-# Windows shows when Delete finds a file held open: listed with the dialogs, ending a wait, and cancelled. A third, over
-# libfacedetection's sample photographs where a build has fetched them, turns face search on for photos and then
-# videos, names faces, confirms one suggestion and rejects another, hides a face and shows it again, joins two people
-# and separates them, saves the face book to a file, and reads the saved book into a fourth with a profile of its own,
-# over the same photos renamed and copied. dd.ps1 test runs it against the program it built; give the program's path
-# to run it by hand.
+# and cancelled, a screenshot and the paints diagnostics counts, task panels filled in and reviewed - fields a check box
+# shows or enables among them - a place suggested from the photo taken nearest in time and proposed by Locate, a tool's
+# argument refused, and the end of input ending the session. A second session, which may write, types a search into the
+# address box as a user does, waits while a large photo is read and decoded, reads back a file Convert has just written,
+# and meets the prompt Windows shows when Delete finds a file held open: listed with the dialogs, ending a wait, and
+# cancelled. A third, over libfacedetection's sample photographs where a build has fetched them, turns face search on
+# for photos and then videos, names faces, confirms one suggestion and rejects another, hides a face and shows it again,
+# joins two people and separates them, saves the face book to a file, and reads the saved book into a fourth with a
+# profile of its own, over the same photos renamed and copied. dd.ps1 test runs it against the program it built; give
+# the program's path to run it by hand.
 
 import base64
 import glob
@@ -202,8 +202,14 @@ def faces_session(exe, root, check, failures):
             args["cells"] = cells
         return session.call("faces_select", args).get("structuredContent", {})
 
+    def find_listed(items, matches, what):
+        found = next((item for item in items if matches(item)), None)
+        if found is None:
+            raise AssertionError(f"{what} is not among the {len(items)} listed")
+        return found
+
     def named_file(items, file):
-        return next(i for i in items if os.path.basename(i["file"]) == file)
+        return find_listed(items, lambda i: os.path.basename(i["file"]) == file, f"a face in {file}")
 
     def assign(session, name):
         # docs/faces.md#95-naming-a-face: the popup's search box is called by its title, as Copy to folder's is.
@@ -252,7 +258,7 @@ def faces_session(exe, root, check, failures):
                   "naming a face confirms only that face; similar photos are suggestions")
             # docs/faces.md#92-faces: a suggestion's third shortcut asks for the name of that face alone, offering at a
             # press nobody it is already shown as.
-            suggestion = next(i for i in person["items"] if i["member"] == "suggested")
+            suggestion = find_listed(person["items"], lambda i: i["member"] == "suggested", "a suggested face")
             shortcuts = suggestion.get("shortcuts", [])
             labels = [s.get("label") for s in shortcuts]
             check(labels == ["Confirm Ann", "Not Ann", "Name as someone else"],
@@ -363,7 +369,8 @@ def faces_session(exe, root, check, failures):
             # A panel button scrolled out of sight is scrolled to and pressed in one call, as a user scrolls to it.
             session.call("window", {"width": 1100, "height": 640})
             panel = session.call("ui_controls", {"scope": "panel"}).get("structuredContent", {}).get("controls", [])
-            delete = next(c for c in panel if c["id"] == "panel/button/Delete face data")
+            delete = find_listed(panel, lambda c: c["id"] == "panel/button/Delete face data",
+                                 "the Delete face data button")
             pressed = session.call("ui_act", {"id": delete["id"], "action": "press"})
             asked = session.call("ui_state").get("structuredContent", {}).get("dialogs") or []
             check(delete.get("scrolled_away") is True and any(d.get("title") == "Delete face data" for d in asked),
@@ -526,6 +533,9 @@ def main(exe):
                   "screenshot returns the window as a PNG, though it is out of sight")
             size = picture.get("structuredContent", {})
             check(size.get("width", 0) > 200 and size.get("height", 0) > 200, f"at the window's size ({size})")
+            render = session.call("diagnostics").get("structuredContent", {}).get("render", {})
+            paints = render.get("ui", {}).get("paints", 0)
+            check(paints > 0, f"diagnostics counts the window's paints ({paints}, {render.get('renderer')})")
 
             toolbar = {c.get("command"): c["bounds"] for c in controls if c["scope"] == "title"}
             check("explore" in toolbar and "faces" in toolbar and toolbar["explore"][0] < toolbar["faces"][0],

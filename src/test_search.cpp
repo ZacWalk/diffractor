@@ -865,26 +865,47 @@ static void should_not_call_a_cancelled_query_complete(shared_test_context& stc)
 
 static void should_match_volume_label()
 {
-	// Map a drive letter to a volume label so the volume: term can be matched
-	// deterministically without depending on the drives present on the machine.
-	core::hash_map<char, core::cached> labels;
-	labels['X'] = core::cache("Backup");
+	// The drives are made up so the volume: term can be matched without depending on those this machine has. A drive
+	// is named by its path, as scan_drives names it: a letter's root on Windows, a mount point on Linux.
+	constexpr auto windows = core::windows_path_semantics;
+	const auto drive = [](const std::string_view name, const std::string_view label)
+	{
+		platform::drive_t d;
+		d.name = name;
+		d.vol_name = label;
+		return d;
+	};
 
-	const auto exact = df::search_t::parse("volume:Backup");
-	const auto& exact_term = exact.terms().front();
+	const auto backup = drive(windows ? "X:\\" : "/media/zac/Backup", "Backup");
+	const auto photos = drive(windows ? "Y:\\" : "/media/zac/Photos", "Photos");
+	const auto system = drive(windows ? "C:\\" : "/", {});
+	const auto labels = df::labelled_drives({system, backup, photos});
+	assert_equal(2_z, labels.size(), "a drive with no label has none to match");
 
-	assert_equal(true, df::match_volume_label("X:\\photos\\2024", labels, exact_term), "match on drive X");
-	assert_equal(true, df::match_volume_label("x:\\photos", labels, exact_term), "drive letter case-insensitive");
-	assert_equal(false, df::match_volume_label("Y:\\photos", labels, exact_term), "different drive");
-	assert_equal(false, df::match_volume_label("\\\\server\\share", labels, exact_term),
-	             "unc path has no drive letter");
+	const auto on = [](const platform::drive_t& d, const std::string_view folder)
+	{
+		return std::string(core::folder_path(d.name).combine(folder).text().sv());
+	};
+	const auto volume = [&labels](const std::string_view folder, const std::string_view query)
+	{
+		const auto search = df::search_t::parse(std::format("volume:{}", query));
+		return df::match_volume_label(folder, labels, search.terms().front());
+	};
 
-	assert_equal(true, df::match_volume_label("X:\\x", labels, df::search_t::parse("volume:BACKUP").terms().front()),
-	             "label case-insensitive");
-	assert_equal(true, df::match_volume_label("X:\\x", labels, df::search_t::parse("volume:Back*").terms().front()),
-	             "label wildcard");
-	assert_equal(false, df::match_volume_label("X:\\x", labels, df::search_t::parse("volume:Other").terms().front()),
-	             "non-matching label");
+	assert_equal(true, volume(on(backup, "photos/2024"), "Backup"), "match on the drive");
+	assert_equal(true, volume(backup.name, "Backup"), "and on the drive itself");
+	assert_equal(false, volume(on(photos, "photos"), "Backup"), "different drive");
+	assert_equal(false, volume(on(system, "photos"), "Backup"), "a drive with no label");
+
+	if constexpr (windows)
+	{
+		assert_equal(true, volume("x:\\photos", "Backup"), "drive letter case-insensitive");
+		assert_equal(false, volume("\\\\server\\share", "Backup"), "unc path has no drive letter");
+	}
+
+	assert_equal(true, volume(on(backup, "x"), "BACKUP"), "label case-insensitive");
+	assert_equal(true, volume(on(backup, "x"), "Back*"), "label wildcard");
+	assert_equal(false, volume(on(backup, "x"), "Other"), "non-matching label");
 }
 
 static void should_match_date(const std::string_view query, const core::date_t d)

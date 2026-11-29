@@ -36,6 +36,7 @@ view_elements_ptr make_media_transport(view_state& state, const display_state_pt
 		scrubber_element::found_spans spans;
 	};
 
+	// NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks): a shared_ptr owns it; MSVC's count is opaque
 	scrubber->found_by([&state, display, cache = std::make_shared<found_cache>()]
 	{
 		const auto& item = display->is_one() ? display->_item1 : nullptr;

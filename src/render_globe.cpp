@@ -13,10 +13,6 @@
 #include "pch.h"
 #include "ui_globe.h"
 
-#ifdef _MSC_VER
-#include <execution>
-#endif
-
 // Pixels between exact evaluations of the sphere inverse. Everything between is interpolated in
 // source texel space, which is what keeps a drag affordable: the transcendentals cost a sixteenth
 // of what a per-pixel inverse would.
@@ -497,15 +493,8 @@ bool globe_renderer::render(core::surface& destination, const globe_projection& 
 		}
 	};
 
-	// Side by side where the standard library does it on the system's own threads, as MSVC's does on the thread pool.
-	// libstdc++ hands parallel algorithms to TBB where its headers are installed, which would then have to be linked,
-	// so elsewhere the bands are drawn in turn.
-#ifdef _MSC_VER
-	if (bands.size() > 1) std::for_each(std::execution::par, bands.begin(), bands.end(), draw_band);
-	else std::ranges::for_each(bands, draw_band);
-#else
-	std::ranges::for_each(bands, draw_band);
-#endif
+	// The bands are drawn side by side on the pool's threads, this one taking its share.
+	platform::parallel_for(bands.size(), [&bands, &draw_band](const size_t i) { draw_band(bands[i]); });
 
 	// The source hears what was wanted on this thread, in the order the rows were drawn.
 	if (draws_tiles)

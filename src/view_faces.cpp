@@ -1176,6 +1176,7 @@ void faces_view::build_rows()
 		_people_selection.click(open, false, false, {});
 	}
 	std::vector<std::string> keys;
+	keys.reserve(_rows.size());
 	for (const auto& r : _rows) keys.push_back(r.key);
 	const auto selected = _people_selection.size();
 	_people_selection.retain(keys);
@@ -1368,6 +1369,8 @@ void faces_view::build_cells(const std::optional<uint32_t> focus_face)
 			const auto buttons = [editable](const bool name)
 			{
 				std::vector<heading_button> result;
+				// Room for both: GCC 13 takes the growth a second push_back may need for a write through null.
+				result.reserve(2);
 				if (editable && name) result.push_back({heading_action::name});
 				if (editable) result.push_back({heading_action::hide});
 				return result;
@@ -2943,6 +2946,7 @@ void faces_view::click_heading(const int index, const platform::key_state keys)
 	_pane = pane::faces;
 
 	std::vector<std::string> chosen;
+	chosen.reserve(under.size());
 	for (const auto c : under) chosen.push_back(_cell_keys[c]);
 	using choice = ui::list_selection<std::string>::choice;
 	_face_selection.choose(chosen, keys.control ? choice::add : choice::replace);
@@ -3128,6 +3132,7 @@ void faces_view::end_marquee(const pointi loc)
 	// A band that touches no face leaves the selection as it was, as an empty one does in Items; one that does takes
 	// them as Items' does, or with Ctrl puts each in or out of the selection.
 	std::vector<std::string> chosen;
+	chosen.reserve(inside.size());
 	for (const auto c : inside) chosen.push_back(_cell_keys[c]);
 	using choice = ui::list_selection<std::string>::choice;
 	_face_selection.choose(chosen, toggle ? choice::toggle : choice::replace);
@@ -3438,7 +3443,6 @@ bool faces_view::key_down_groups(const char32_t key, const platform::key_state k
 
 	const auto count = static_cast<int>(_rows.size());
 	const auto focus = focus_row();
-	auto next = focus;
 
 	if (key == platform::keys::SPACE)
 	{
@@ -3448,7 +3452,7 @@ bool faces_view::key_down_groups(const char32_t key, const platform::key_state k
 	}
 
 	const auto page = std::max(1, groups_pane().height() / std::max(1, _row_height) - 1);
-	next = ui::step_list_cursor(focus, count, key, page, false);
+	auto next = ui::step_list_cursor(focus, count, key, page, false);
 	if (next < 0) return false;
 	const auto step = key == platform::keys::UP || key == platform::keys::PRIOR || key == platform::keys::END ? -1 : 1;
 	while (next >= 0 && next < count && _rows[next].bounds.is_empty()) next += step;

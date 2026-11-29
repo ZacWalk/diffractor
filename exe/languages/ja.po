@@ -2192,6 +2192,9 @@ msgstr "元に戻せない変更を伴うファイルを上書きする際に、
 msgid "Check for updates by connecting to the internet"
 msgstr "インターネットに接続して更新を確認する"
 
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "アイテムを削除する際に確認する。削除されたアイテムはごみ箱に移動されます。"
+
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "アイテムを削除する際に確認する。削除されたアイテムはごみ箱に移動されます。"
 
@@ -2831,8 +2834,14 @@ msgstr "分析後にファイルが変更されました。更新された操作
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "削除するローカルファイル: {}。削除するリモートファイル: {}。"
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "同期によってファイルが完全に削除されます。これらのファイルはごみ箱から復元できません。"
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "同期によってファイルが完全に削除されます。これらのファイルはごみ箱から復元できません。"
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "既存のファイルは上書きされます。現在の内容はごみ箱から復元できません。"
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "既存のファイルは上書きされます。現在の内容はごみ箱から復元できません。"
@@ -3188,6 +3197,11 @@ msgid_plural ""
 msgstr[0] "1 個のアイテムをインポートしましたが、作成日を設定できませんでした。"
 msgstr[1] "{count} 個のアイテムをインポートしましたが、作成日を設定できませんでした。"
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name} はごみ箱に移動されます。"
+msgstr[1] "{count} 個の項目 ({size}) はごみ箱に移動されます。"
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "{first-name} は、Windows でリサイクルできる場合、ごみ箱に移動されます。"
@@ -3202,6 +3216,9 @@ msgid "You are about to delete {count} item."
 msgid_plural "You are about to delete {count} items."
 msgstr[0] "{count} 個のアイテムを削除しようとしています。"
 msgstr[1] "{count} 個のアイテムを削除しようとしています。"
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "これらのアイテムはごみ箱に移動できません。完全に削除され、復元することはできません。"
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "これらのアイテムはネットワークパス上にあります。完全に削除され、ごみ箱から復元することはできません。"
@@ -4639,3 +4656,96 @@ msgstr "明確な署名がなく、エクスポートできなかった顔の記
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "顔の記録を更新しています。認識が完了したら、もう一度エクスポートしてください。"
+
+msgid "{} cannot be read right now. {}"
+msgstr "{} は現在読み込めません。{}"
+
+msgid "All files"
+msgstr "すべてのファイル"
+
+msgid "&Open"
+msgstr "開く(&O)"
+
+msgid "&Replace"
+msgstr "置き換える(&R)"
+
+msgid "Select &Folder"
+msgstr "フォルダーを選択(&F)"
+
+msgid "&Up"
+msgstr "上へ(&U)"
+
+msgid "Cannot read '{}'"
+msgstr "'{}' を読み込めません"
+
+msgid "Choose a file to open"
+msgstr "開くファイルを選択してください"
+
+msgid "{} folders, {} files"
+msgstr "{} 個のフォルダー、{} 個のファイル"
+
+msgid "This folder is empty"
+msgstr "このフォルダーは空です"
+
+msgid "That is not a name a file can have"
+msgstr "ファイルにその名前は付けられません"
+
+msgid "Name:"
+msgstr "名前:"
+
+msgid "No folders in here"
+msgstr "ここにはフォルダーがありません"
+
+msgid "Nothing matches"
+msgstr "一致するものはありません"
+
+msgid "'{}' was not found"
+msgstr "'{}' が見つかりません"
+
+msgid "Open File"
+msgstr "ファイルを開く"
+
+msgid "Open Files"
+msgstr "複数のファイルを開く"
+
+msgid "Desktop"
+msgstr "デスクトップ"
+
+msgid "Documents"
+msgstr "ドキュメント"
+
+msgid "Downloads"
+msgstr "ダウンロード"
+
+msgid "Home"
+msgstr "ホーム"
+
+msgid "Pictures"
+msgstr "画像"
+
+msgid "Videos"
+msgstr "ビデオ"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "'{}' は既に存在します。置き換えますか？"
+
+msgid "Replace File"
+msgstr "ファイルを置き換える"
+
+msgid "Save As"
+msgstr "名前を付けて保存"
+
+msgid "Type a name to save as"
+msgstr "保存する名前を入力してください"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "&Yes"
+msgstr "はい(&Y)"
+
+msgid "&No"
+msgstr "いいえ(&N)"
+
+msgid "&Retry"
+msgstr "再試行(&R)"

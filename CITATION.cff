@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+title: "Diffractor"
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+authors:
+  - given-names: "Zac"
+    family-names: "Walker"
+    alias: "ZacWalk"
+    website: "https://github.com/ZacWalk"
+repository-code: "https://github.com/ZacWalk/diffractor"
+url: "https://diffractor.com/"
+abstract: >-
+  Diffractor is a free, high-performance photo, video and audio organizer for
+  Windows, optimized for speed and local file control, with no cloud storage or
+  subscriptions required. It indexes a collection locally for instant metadata
+  search, reads and writes XMP, IPTC, EXIF and ID3, places photos and videos by
+  GPS, finds duplicates and faces on the computer itself, edits photos, trims
+  videos and sound files losslessly, and joins them into movies.
+keywords:
+  - "photo management"
+  - "media organizer"
+  - "video"
+  - "audio"
+  - "metadata"
+  - "XMP"
+  - "EXIF"
+  - "face recognition"
+license: MPL-2.0

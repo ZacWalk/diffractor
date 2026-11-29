@@ -6,8 +6,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: Session-aggregate performance diagnostics: what thumbnails, the database, queries, files, the
-// index and the worker queues cost this session, summarised once at exit with what painting and
-// Direct3D cost, which the render layer counts (libdesktop/render.h).
+// index and the worker queues cost this session, summarised once at exit with the rows libdesktop's render
+// layer gives of what painting, Direct3D and the software renderer cost (render::counter_rows).
 
 #pragma once
 

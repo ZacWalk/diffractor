@@ -1359,7 +1359,7 @@ public:
 	// Folder-watch response. Compares the watched folders against the index and only asks the view to
 	// refresh when the comparison found something, so a write we made ourselves - whose new modified
 	// time is already published - costs one enumeration and nothing more.
-	void queue_validate_changed_folders(core::unique_folders paths);
+	void queue_validate_changed_folders(const core::unique_folders& paths);
 	// Whether a listing or a validation has given the folder a node.
 	bool knows_folder(const core::folder_path folder) const { return _items.find(folder) != nullptr; }
 	void queue_scan_listed_items(const df::item_set& listed_items);
@@ -1629,7 +1629,7 @@ private:
 	void replan_visible_thumbnails();
 	std::deque<item_scan_request> release_visible_plan();
 	void pump_visible_thumbnails();
-	void scan_visible_thumbnail(item_scan_request request);
+	void scan_visible_thumbnail(const item_scan_request& request);
 	void decode_visible_thumbnail(const item_scan_request& request, const df::index_folder_item_ptr& folder,
 	                              core::blob source, core::date_t read_at, core::date_t thumbnail_version,
 	                              bool metadata_scan_wanted, core::date_t scanned_before);

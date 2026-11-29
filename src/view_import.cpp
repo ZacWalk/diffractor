@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -157,6 +157,7 @@ void import_view::populate_controls(const view_controls_host_ptr& result, const 
 		                                                 radio_group_scope);
 		// A phone keeps its pictures: Import copies from one, whatever Move says.
 		if (!src.device.id.empty()) check->child(std::make_shared<text_element>(tt.import_device_copies));
+		if (!src.device.unavailable.empty()) check->child(std::make_shared<text_element>(src.device.unavailable));
 		controls.emplace_back(check);
 		is_first_source = false;
 		++source_index;
@@ -438,7 +439,8 @@ void import_view::run()
 				set_margin(std::make_shared<ui::title_control2>(confirm->_frame, icon_index::import, tt.command_import,
 			                                                    format_collision_summary(collision_policy::replace,
 			                                                                             replace_count))));
-			controls.emplace_back(set_margin(std::make_shared<text_element>(tt.import_replace_warning)));
+			controls.emplace_back(set_margin(std::make_shared<text_element>(
+				wastebasket_text(tt.import_replace_warning, tt.import_replace_warning_trash))));
 			controls.emplace_back(std::make_shared<divider_element>());
 			controls.emplace_back(std::make_shared<ui::ok_cancel_control>(confirm->_frame, tt.collision_replace));
 			if (confirm->show_modal(controls) != ui::close_result::ok) return;
@@ -604,7 +606,10 @@ void import_view::analyze()
 					{
 						if (files.empty())
 						{
-							fail(str_format(tt.import_device_empty_fmt.sv(), name));
+							// A device that would not open lists nothing; say why rather than that it is empty.
+							fail(device->unavailable.empty()
+							         ? str_format(tt.import_device_empty_fmt.sv(), name)
+							         : str_format(tt.import_device_unavailable_fmt.sv(), name, device->unavailable));
 							return;
 						}
 

@@ -2192,6 +2192,9 @@ msgstr "W przypadku nadpisywania pliku nieodwracalnymi zmianami należy wykonać
 msgid "Check for updates by connecting to the internet"
 msgstr "Sprawdź dostępność aktualizacji, łącząc się z Internetem"
 
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "Potwierdź podczas usuwania elementów. Usunięte elementy są przenoszone do kosza."
+
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "Potwierdź podczas usuwania elementów. Usunięte elementy są przenoszone do kosza."
 
@@ -2835,8 +2838,14 @@ msgstr "Pliki zmienione po analizie. Przeanalizuj ponownie, aby przejrzeć zaktu
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "Pliki lokalne do usunięcia: {}. Zdalne pliki do usunięcia: {}."
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "Synchronizacja trwale usunie pliki. Tych plików nie można odzyskać z Kosza."
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "Synchronizacja trwale usunie pliki. Tych plików nie można odzyskać z Kosza."
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "Istniejące pliki zostaną nadpisane. Ich bieżącej zawartości nie można odzyskać z Kosza."
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "Istniejące pliki zostaną nadpisane. Ich bieżącej zawartości nie można odzyskać z Kosza."
@@ -3208,6 +3217,12 @@ msgstr[0] "Zaimportowano 1 element, ale nie można było ustawić jego daty utwo
 msgstr[1] "Zaimportowano {count} elementy, ale nie można było ustawić ich daty utworzenia."
 msgstr[2] "Zaimportowano {count} elementów, ale nie można było ustawić ich daty utworzenia."
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "Element {first-name} zostanie przeniesiony do Kosza."
+msgstr[1] "{count} elementy ({size}) zostaną przeniesione do Kosza."
+msgstr[2] "{count} elementów ({size}) zostanie przeniesionych do Kosza."
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "{first-name} zostanie przeniesiony do Kosza, jeśli system Windows może przenieść go do Kosza."
@@ -3225,6 +3240,9 @@ msgid_plural "You are about to delete {count} items."
 msgstr[0] "Zamierzasz usunąć {count} element."
 msgstr[1] "Zamierzasz usunąć {count} elementy."
 msgstr[2] "Zamierzasz usunąć {count} elementów."
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "Tych elementów nie można przenieść do kosza. Zostaną trwale usunięte i nie będzie można ich odzyskać."
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "Te elementy znajdują się na ścieżce sieciowej. Zostaną trwale usunięte i nie będzie można ich odzyskać z kosza."
@@ -4093,7 +4111,7 @@ msgid "Diffractor cannot write these changes into {} files. Save the photo as an
 msgstr "Diffractor nie może zapisać tych zmian w plikach {}. Zapisać zamiast tego zdjęcie jako AVIF, który zachowuje HDR i głębię kolorów, które JPEG by utracił?"
 
 msgid "As &AVIF"
-msgstr "Jako A&VIF"
+msgstr "&Zapisz jako AVIF"
 
 msgid "This photo is HDR, and too large to edit in HDR. Save the changes as a standard-range copy, and leave the photo as it is?"
 msgstr "To zdjęcie jest w HDR i jest zbyt duże, aby edytować je w HDR. Zapisać zmiany jako kopię w standardowym zakresie dynamiki i pozostawić zdjęcie bez zmian?"
@@ -4700,3 +4718,96 @@ msgstr "Liczba pominiętych decyzji bez jednoznacznej sygnatury: {}."
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "Rejestr twarzy jest aktualizowany. Poczekaj na zakończenie rozpoznawania i ponów eksport."
+
+msgid "{} cannot be read right now. {}"
+msgstr "Nie można teraz odczytać {}. {}"
+
+msgid "All files"
+msgstr "Wszystkie pliki"
+
+msgid "&Open"
+msgstr "&Otwórz"
+
+msgid "&Replace"
+msgstr "&Zastąp"
+
+msgid "Select &Folder"
+msgstr "Wybierz &folder"
+
+msgid "&Up"
+msgstr "W &górę"
+
+msgid "Cannot read '{}'"
+msgstr "Nie można odczytać „{}”"
+
+msgid "Choose a file to open"
+msgstr "Wybierz plik do otwarcia"
+
+msgid "{} folders, {} files"
+msgstr "Folderów: {}, plików: {}"
+
+msgid "This folder is empty"
+msgstr "Ten folder jest pusty"
+
+msgid "That is not a name a file can have"
+msgstr "Plik nie może mieć takiej nazwy"
+
+msgid "Name:"
+msgstr "Nazwa:"
+
+msgid "No folders in here"
+msgstr "Brak tu folderów"
+
+msgid "Nothing matches"
+msgstr "Brak dopasowań"
+
+msgid "'{}' was not found"
+msgstr "Nie znaleziono „{}”"
+
+msgid "Open File"
+msgstr "Otwórz plik"
+
+msgid "Open Files"
+msgstr "Otwórz pliki"
+
+msgid "Desktop"
+msgstr "Pulpit"
+
+msgid "Documents"
+msgstr "Dokumenty"
+
+msgid "Downloads"
+msgstr "Pobrane"
+
+msgid "Home"
+msgstr "Katalog domowy"
+
+msgid "Pictures"
+msgstr "Obrazy"
+
+msgid "Videos"
+msgstr "Wideo"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "„{}” już istnieje. Czy chcesz go zastąpić?"
+
+msgid "Replace File"
+msgstr "Zastąp plik"
+
+msgid "Save As"
+msgstr "Zapisz jako"
+
+msgid "Type a name to save as"
+msgstr "Wpisz nazwę, pod jaką zapisać plik"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "&Yes"
+msgstr "&Tak"
+
+msgid "&No"
+msgstr "&Nie"
+
+msgid "&Retry"
+msgstr "&Ponów"

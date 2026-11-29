@@ -18,7 +18,7 @@
 
 #include <deque>
 
-#include "machine.h"
+#include "lib64/machine.h"
 
 namespace
 {
@@ -95,7 +95,7 @@ namespace
 				gate = gated;
 			}
 
-			cycles += pal_cycles_per_frame;
+			cycles += lib64::pal_cycles_per_frame;
 
 			for (;;)
 			{
@@ -166,18 +166,19 @@ namespace
 sid_tune_length scan_sid_tune_length(const core::cspan file, const int song, const double max_seconds,
                                      const std::function<bool()>& abandoned)
 {
-	sid_tune_info info;
-	if (!machine::parse_sid(file.data, file.size, info)) return {};
+	const std::span<const uint8_t> tune(file.data, file.size);
+	const auto info = lib64::read_sid_tune(tune);
+	if (!info) return {};
 
-	auto m = std::make_unique<machine>();
-	if (!m->load_sid(file.data, file.size, song)) return {};
+	auto m = std::make_unique<lib64::machine>();
+	if (!m->load_sid(tune, song)) return {};
 
 	// Without its sound the chip only takes the registers the play routine writes, which is all the scan reads,
 	// and the machine runs many times faster.
 	m->set_audio_enabled(false);
 
-	const auto clock_hz = info.ntsc ? sid_clock_ntsc : sid_clock_pal;
-	const auto frame_seconds = static_cast<double>(pal_cycles_per_frame) / clock_hz;
+	const auto clock_hz = info->ntsc ? lib64::ntsc_clock_hz : lib64::pal_clock_hz;
+	const auto frame_seconds = static_cast<double>(lib64::pal_cycles_per_frame) / clock_hz;
 	const auto max_frames = static_cast<int>(std::max(0.0, max_seconds) / frame_seconds);
 
 	// Each frame's voices, and whether anything could be heard.
@@ -253,13 +254,12 @@ sid_tune_length scan_sid_tune_length(const core::cspan file, const int song, con
 	};
 
 	std::array<voice_envelope, 3> envelopes;
-	sid_snapshot before;
-	m->capture_sid(before);
+	auto before = m->capture_sid();
 
 	// lib64 runs at least the cycles asked for from wherever its last run stopped, so frames asked for one at a
 	// time drift against the raster that calls the play routine, and the frame a play lands in slips once every
 	// minute or two, differently on each pass. Each frame runs to its own boundary instead.
-	auto boundary = m->_state->clock_ticks;
+	auto boundary = m->cycles();
 	auto last_sound = -1;
 	// The last frame anything a voice plays changed, or samples were played through the volume register, which
 	// leaves the voices as they were.
@@ -269,10 +269,9 @@ sid_tune_length scan_sid_tune_length(const core::cspan file, const int song, con
 	{
 		if (abandoned && (n & 255) == 0 && abandoned()) return {};
 
-		boundary += pal_cycles_per_frame;
-		m->exec(static_cast<int32_t>(boundary - m->_state->clock_ticks));
-		sid_snapshot s;
-		m->capture_sid(s);
+		boundary += lib64::pal_cycles_per_frame;
+		m->exec(static_cast<int32_t>(boundary - m->cycles()));
+		const auto s = m->capture_sid();
 
 		// Sound is a voice whose envelope has not died away, with a waveform and the volume up, or samples played
 		// through the volume register, which a tune that plays them writes many times a frame.
@@ -497,11 +496,12 @@ bool sid_tune_render::load()
 	const auto bytes = platform::blob_head_from_file(_path, max_sid_file_bytes);
 	if (bytes.empty() || bytes.size() >= max_sid_file_bytes) return false;
 
-	sid_tune_info info;
-	if (!machine::parse_sid(bytes.data(), bytes.size(), info)) return false;
+	const std::span<const uint8_t> tune(bytes.data(), bytes.size());
+	const auto info = lib64::read_sid_tune(tune);
+	if (!info) return false;
 
-	auto m = std::make_unique<machine>();
-	if (!m->load_sid(bytes.data(), bytes.size(), _requested_song)) return false;
+	auto m = std::make_unique<lib64::machine>();
+	if (!m->load_sid(tune, _requested_song)) return false;
 
 	const auto texts = read_sid_header_texts(bytes);
 
@@ -509,11 +509,11 @@ bool sid_tune_render::load()
 	details.title = texts.title;
 	details.author = texts.author;
 	details.released = texts.released;
-	details.songs = info.songs;
+	details.songs = info->songs;
 	details.song = m->sid_song();
-	details.chip_8580 = info.chip_8580;
-	details.ntsc = info.ntsc;
-	details.clock_hz = info.ntsc ? sid_clock_ntsc : sid_clock_pal;
+	details.chip_8580 = info->chip_8580;
+	details.ntsc = info->ntsc;
+	details.clock_hz = info->ntsc ? lib64::ntsc_clock_hz : lib64::pal_clock_hz;
 
 	auto description = std::make_shared<const av_media_info>(files::scan_sid(bytes).to_info());
 
@@ -531,8 +531,7 @@ bool sid_tune_render::load()
 		_frame_starts.reserve(frames);
 	}
 
-	sid_snapshot initial;
-	m->capture_sid(initial);
+	const auto initial = m->capture_sid();
 	std::copy_n(std::begin(initial.writes), sid_register_count, _last_writes.begin());
 
 	_machine = std::move(m);
@@ -551,13 +550,12 @@ void sid_tune_render::render_frame()
 	const auto silent = _silent_mask.load();
 	for (int v = 0; v < 3; ++v) _machine->set_sid_voice_muted(v, (silent & (1 << v)) != 0);
 
-	_machine->exec(pal_cycles_per_frame);
+	_machine->exec(lib64::pal_cycles_per_frame);
 
 	int16_t samples[max_frame_samples];
-	const auto n = std::max(0, _machine->generate_audio(samples, max_frame_samples));
+	const auto n = _machine->generate_audio(samples);
 
-	sid_snapshot snap;
-	_machine->capture_sid(snap);
+	const auto snap = _machine->capture_sid();
 
 	sid_frame_state frame;
 	for (int r = 0; r < sid_register_count; ++r)

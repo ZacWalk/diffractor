@@ -753,11 +753,16 @@ namespace df
 	// address box and by folder completion, which would otherwise disagree about the same path.
 	std::string quote_path_term(std::string_view path);
 
-	// Returns true when folder_name is on a drive whose volume label matches the
-	// term text (case-insensitive, wildcards supported). drive_labels maps an
-	// upper-case drive letter to its current volume label.
-	bool match_volume_label(std::string_view folder_name, const core::hash_map<char, core::cached>& drive_labels,
-	                        const search_term& term);
+	// The volume label of each drive that has one, with the drive's path - C:\ on Windows, a mount point such as
+	// /media/zac/Backup on Linux - which is how a folder finds the drive it is on. The innermost drive comes first, so
+	// a mount inside another decides for the folders in it.
+	using drive_labels_t = std::vector<std::pair<std::string, core::cached>>;
+	drive_labels_t labelled_drives(const platform::drives& drives);
+
+	// Returns true when folder_name is on a drive whose volume label matches the term text (case-insensitive,
+	// wildcards supported). The drive a folder is on is the one whose path holds it, with a path's case read as the
+	// platform reads it.
+	bool match_volume_label(std::string_view folder_name, const drive_labels_t& drive_labels, const search_term& term);
 
 	// docs/locations.md#location-search: merges the tokens that follow a location scope into its term when they
 	// are recognisably part of the place - a country code, a distance, or comma-bound text.
@@ -1609,7 +1614,7 @@ namespace df
 		const search_presence_mask _required_presence;
 		const uint32_t _now_days = 0;
 		const location_cache* _locations = nullptr;
-		core::hash_map<char, core::cached> _drive_labels;
+		drive_labels_t _drive_labels;
 
 		struct resolved_place
 		{
@@ -1654,16 +1659,9 @@ namespace df
 		{
 			if (s.has_volume_term())
 			{
-				// Resolve current drive letters to volume labels once so a volume:
-				// term can match items by the label of the drive they live on.
-				for (const auto& d : platform::scan_drives())
-				{
-					if (!d.name.empty() && !core::is_empty(d.vol_name))
-					{
-						_drive_labels[static_cast<char>(core::to_upper(static_cast<unsigned char>(d.name[0])))] =
-							core::cache(d.vol_name);
-					}
-				}
+				// Resolve the current drives to volume labels once so a volume: term can match items by the
+				// label of the drive they live on.
+				_drive_labels = labelled_drives(platform::scan_drives());
 			}
 
 			if (locations && s.has_named_location())

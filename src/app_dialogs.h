@@ -15,7 +15,7 @@
 
 class view_state;
 
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 void show_update_dialog(view_state& s, const ui::frame_ptr& parent);
 #endif
 void show_keyboard_reference(view_state& s, const ui::frame_ptr& parent, const commands_map& commands);

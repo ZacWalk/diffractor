@@ -151,9 +151,6 @@ tutorial_script parse_tutorial_script(std::string_view text);
 
 // The commands a script names, and the name each has.
 std::optional<commands> tutorial_command(std::string_view name);
-// A key as a script's key step names it - ctrl+, shift+ and alt+ before a letter, a digit or a key's name - and its
-// modifiers, added to keys. False for one that is no key.
-bool parse_tutorial_key(std::string_view chord, char32_t& key, platform::key_state& keys);
 
 // How long a beat's voice lasts, and when it reaches each of its cues, in seconds from its start.
 struct tutorial_narration

@@ -419,7 +419,7 @@ static void should_scan_tiff_camera_metadata()
 
 	libfiles::xmp::meta xmp;
 	xmp.set_property(libfiles::xmp::ns::tiff, "Model", "XMP camera");
-	const auto packet = xmp.serialize();
+	const auto packet = *xmp.serialize();
 	scanned.metadata.xmp.assign(packet.begin(), packet.end());
 	assert_equal("XMP camera"sv, scanned.to_props()->camera_model.sv(), "XMP still overrides native TIFF fields");
 }
@@ -3837,7 +3837,7 @@ namespace xmp_corpus
 		std::string dump;
 	};
 
-	// A packet parses, or libfiles refuses it with its own error; anything else escaping is a fault.
+	// A packet parses, or libfiles refuses it with its own error; anything escaping is a fault.
 	outcome parse(const std::string_view packet)
 	{
 		outcome result;
@@ -3845,12 +3845,8 @@ namespace xmp_corpus
 		try
 		{
 			libfiles::xmp::meta meta;
-			meta.parse(packet);
-			result.dump = dump(meta);
-		}
-		catch (const libfiles::xmp::error&)
-		{
-			result.refused = true;
+			if (meta.parse(packet)) result.dump = dump(meta);
+			else result.refused = true;
 		}
 		catch (const std::exception& e)
 		{
@@ -3914,17 +3910,7 @@ namespace xmp_corpus
 
 	std::string environment_variable(const char* const name)
 	{
-#ifdef _MSC_VER
-		char* value = nullptr;
-		size_t size = 0;
-		if (_dupenv_s(&value, &size, name) != 0 || !value) return {};
-		std::string result(value);
-		free(value);
-		return result;
-#else
-		const auto* const value = std::getenv(name);
-		return value ? value : "";
-#endif
+		return platform::environment_variable(name).value_or("");
 	}
 
 	std::vector<core::file_path> corpus_files()
@@ -4377,37 +4363,27 @@ static void should_read_back_every_xmp_packet_libfiles_writes()
 	for (const auto& p : packets)
 	{
 		libfiles::xmp::meta meta;
-
-		try
-		{
-			meta.parse(p.packet);
-		}
-		catch (...)
-		{
-			continue;
-		}
+		if (!meta.parse(p.packet)) continue;
 
 		const auto written = xmp_corpus::dump(meta);
 
 		for (const auto& f : forms)
 		{
-			std::string text;
+			auto serialized = meta.serialize(f.options);
 
-			try
-			{
-				text = meta.serialize(f.options);
-			}
-			catch (const libfiles::xmp::error& e)
+			if (!serialized)
 			{
 				// A packet larger than the exact length cannot be written at it.
 				if (!f.options.exact_packet_length)
 				{
-					differences.push_back(std::format("{} ({}): not written: {}", p.label, f.name, e.what()));
+					differences.push_back(
+						std::format("{} ({}): not written: {}", p.label, f.name, serialized.message()));
 				}
 
 				continue;
 			}
 
+			const auto text = std::move(*serialized);
 			++compared;
 			const auto reread = xmp_corpus::parse(text);
 

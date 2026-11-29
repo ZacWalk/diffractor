@@ -14,7 +14,7 @@
 #include "model_location.h"
 #include "model_property.h"
 
-#include "libfiles/commodore.h"
+#include "lib64/listing.h"
 #include "libfiles/decode.h"
 #include "libfiles/encode.h"
 #include "libfiles/exif.h"
@@ -769,6 +769,8 @@ core::const_surface_ptr profile_rendition(const core::const_surface_ptr& pixels,
 // A packed surface as libfiles reads one - RGB as bgrx8, ARGB as bgra8, RGBX16 and RGBA16 as themselves - and nothing
 // for a planar one.
 std::optional<libfiles::image_view> libfiles_view(const core::surface& s);
+// A surface's pixels as libfiles reads them, as the format given, upright.
+libfiles::image_view libfiles_view(const core::surface& s, libfiles::pixel_format format);
 // The gain map a JPEG holds after its primary, decoded, with how it applies; nothing when it holds none, or says
 // nothing a gain map applies by. Apple's is said in ISO 21496-1's terms, its headroom from the primary's maker note.
 std::optional<gain_map_surface> load_jpeg_gain_map(std::span<const uint8_t> jpeg);
@@ -1651,10 +1653,10 @@ public:
 
 	static std::vector<archive_item> list_archive(core::file_path zip_file_path);
 
-	// A Commodore 64 image's listing, as libfiles lists it, drawn by libfiles into an RGB surface eight
-	// pixels a character, the glyphs in fg on bg; null when there is nothing to draw. The caller scales
-	// the texture to fit the space it has.
-	static core::const_surface_ptr c64_listing_surface(const libfiles::c64_listing& listing, uint32_t fg, uint32_t bg);
+	// A Commodore 64 image's listing, as lib64 lists it, drawn by lib64 into an RGB surface eight pixels a
+	// character, the glyphs in fg on bg; null when there is nothing to draw. The caller scales the texture to
+	// fit the space it has.
+	static core::const_surface_ptr c64_listing_surface(const lib64::media_listing& listing, uint32_t fg, uint32_t bg);
 	// A Commodore 64 image's listing as its properties: the name it gives itself as its title, and the names of
 	// the files it holds as its contents, so a search finds a game by a file on its disk.
 	static file_scan_result scan_c64_media(core::cspan data);

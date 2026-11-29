@@ -17,6 +17,11 @@
 
 class av_media_info;
 
+namespace lib64
+{
+	class machine;
+}
+
 // Seconds of a tune the player presents until the scan below says how long it lasts, and of one the scan
 // cannot tell: the file does not say, and a tune can play for ever. A tune that repeats ends in a fade.
 constexpr double sid_tune_seconds = 180.0;
@@ -170,7 +175,7 @@ private:
 
 	// The emulator and what only the rendering thread touches. Held for the whole of a read.
 	mutable core::mutex _render_mutex;
-	_Guarded_by_(_render_mutex) std::unique_ptr<class machine> _machine;
+	_Guarded_by_(_render_mutex) std::unique_ptr<lib64::machine> _machine;
 	_Guarded_by_(_render_mutex) std::array<uint32_t, sid_register_count> _last_writes = {};
 	_Guarded_by_(_render_mutex) bool _loaded = false;
 	_Guarded_by_(_render_mutex) bool _load_ok = false;

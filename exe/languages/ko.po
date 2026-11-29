@@ -2192,6 +2192,9 @@ msgstr "되돌릴 수 없는 변경 사항으로 파일을 덮어쓰는 경우 �
 msgid "Check for updates by connecting to the internet"
 msgstr "인터넷에 연결하여 업데이트 확인"
 
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "항목을 삭제할 때 확인하세요. 삭제된 항목은 휴지통으로 이동됩니다."
+
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "항목을 삭제할 때 확인하세요. 삭제된 항목은 휴지통으로 이동됩니다."
 
@@ -2829,8 +2832,14 @@ msgstr "분석 후 파일이 변경되었습니다. 다시 분석하여 업데�
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "삭제할 로컬 파일: {}. 삭제할 원격 파일: {}."
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "동기화하면 파일이 영구적으로 삭제됩니다. 이러한 파일은 휴지통에서 복구할 수 없습니다."
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "동기화하면 파일이 영구적으로 삭제됩니다. 이러한 파일은 휴지통에서 복구할 수 없습니다."
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "기존 파일을 덮어씁니다. 현재 내용은 휴지통에서 복구할 수 없습니다."
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "기존 파일을 덮어씁니다. 현재 내용은 휴지통에서 복구할 수 없습니다."
@@ -3186,6 +3195,11 @@ msgid_plural ""
 msgstr[0] "항목 1개를 가져왔지만 생성 날짜를 설정할 수 없습니다."
 msgstr[1] "항목 {count}개를 가져왔지만 생성 날짜를 설정할 수 없습니다."
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name}이(가) 휴지통으로 이동됩니다."
+msgstr[1] "{count}개 항목({size})이(가) 휴지통으로 이동됩니다."
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "Windows에서 재활용할 수 있으면 {first-name}이(가) 휴지통으로 이동됩니다."
@@ -3200,6 +3214,9 @@ msgid "You are about to delete {count} item."
 msgid_plural "You are about to delete {count} items."
 msgstr[0] "{count} 항목을 삭제하려고 합니다."
 msgstr[1] "{count} 항목을 삭제하려고 합니다."
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "이러한 항목은 휴지통으로 이동할 수 없습니다. 영구적으로 삭제되며 복구할 수 없습니다."
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "이러한 항목은 네트워크 경로에 있습니다. 영구적으로 삭제되며 휴지통에서 복구할 수 없습니다."
@@ -4637,3 +4654,96 @@ msgstr "명확한 서명이 없어 내보내지 않은 얼굴 결정 수: {}."
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "얼굴 기록을 업데이트하는 중입니다. 인식이 끝난 다음 다시 내보내세요."
+
+msgid "{} cannot be read right now. {}"
+msgstr "{}을(를) 지금은 읽을 수 없습니다. {}"
+
+msgid "All files"
+msgstr "모든 파일"
+
+msgid "&Open"
+msgstr "열기(&O)"
+
+msgid "&Replace"
+msgstr "바꾸기(&R)"
+
+msgid "Select &Folder"
+msgstr "폴더 선택(&F)"
+
+msgid "&Up"
+msgstr "위로(&U)"
+
+msgid "Cannot read '{}'"
+msgstr "'{}'을(를) 읽을 수 없습니다"
+
+msgid "Choose a file to open"
+msgstr "열 파일을 선택하세요"
+
+msgid "{} folders, {} files"
+msgstr "폴더 {}개, 파일 {}개"
+
+msgid "This folder is empty"
+msgstr "이 폴더는 비어 있습니다"
+
+msgid "That is not a name a file can have"
+msgstr "파일에 사용할 수 없는 이름입니다"
+
+msgid "Name:"
+msgstr "이름:"
+
+msgid "No folders in here"
+msgstr "여기에는 폴더가 없습니다"
+
+msgid "Nothing matches"
+msgstr "일치하는 항목이 없습니다"
+
+msgid "'{}' was not found"
+msgstr "'{}'을(를) 찾을 수 없습니다"
+
+msgid "Open File"
+msgstr "파일 열기"
+
+msgid "Open Files"
+msgstr "여러 파일 열기"
+
+msgid "Desktop"
+msgstr "바탕 화면"
+
+msgid "Documents"
+msgstr "문서"
+
+msgid "Downloads"
+msgstr "다운로드"
+
+msgid "Home"
+msgstr "홈"
+
+msgid "Pictures"
+msgstr "사진"
+
+msgid "Videos"
+msgstr "비디오"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "'{}'이(가) 이미 있습니다. 바꾸시겠습니까?"
+
+msgid "Replace File"
+msgstr "파일 바꾸기"
+
+msgid "Save As"
+msgstr "다른 이름으로 저장"
+
+msgid "Type a name to save as"
+msgstr "저장할 이름을 입력하세요"
+
+msgid "OK"
+msgstr "확인"
+
+msgid "&Yes"
+msgstr "예(&Y)"
+
+msgid "&No"
+msgstr "아니요(&N)"
+
+msgid "&Retry"
+msgstr "다시 시도(&R)"

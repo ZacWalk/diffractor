@@ -21,9 +21,11 @@
 #include "util_crash_files_db.h"
 #include "util_zip.h"
 #include "app_command_line.h"
+#include "app_crash_report.h"
 #include "app_dup_report.h"
 #include "app_mcp.h"
 #include "app_movie_batch.h"
+#include "app_record.h"
 #include "app_util.h"
 #include "app_settings.h"
 #include "app_text.h"
@@ -215,90 +217,6 @@ static void should_drop_damaged_recent_entries()
 	reread.read("", "recent_searches", settings);
 	assert_equal(true, recents.items() == reread.items(), "the cleaned list round-trips");
 }
-
-#ifndef _WIN32
-static void should_commit_linux_ini_file_settings_after_durable_save()
-{
-	const auto settings_folder = test_temps.folder().combine("linux-ini-settings");
-	platform::create_folder(settings_folder);
-	const auto settings_path = settings_folder.combine_file("diffractor.ini");
-
-	auto settings = platform::create_ini_file_settings(settings_folder);
-	assert_equal(true, settings->write("test_section", "string_value", "original"), "initial write");
-
-	for (const auto failure :
-	     {platform::linux_settings_test_failure::after_open, platform::linux_settings_test_failure::after_write,
-	      platform::linux_settings_test_failure::before_replace})
-	{
-		platform::test_linux_settings_failure(failure);
-		assert_equal(false, settings->write("test_section", "string_value", "updated"), "failed write reports false");
-		platform::test_linux_settings_failure(platform::linux_settings_test_failure::none);
-
-		std::string same_instance;
-		assert_equal(true, settings->read("test_section", "string_value", same_instance),
-		             "same instance still has committed value");
-		assert_equal("original", same_instance, "failed write does not publish uncommitted value");
-		assert_equal(false, platform::exists(settings_folder.combine_file(".diffractor.ini.tmp")),
-		             "failed write removes stage");
-
-		const auto reopened = platform::create_ini_file_settings(settings_folder);
-		std::string reopened_value;
-		assert_equal(true, reopened->read("test_section", "string_value", reopened_value),
-		             "reopened settings read committed value");
-		assert_equal("original", reopened_value, "failed write preserves on-disk value");
-		assert_equal(true, platform::exists(settings_path), "settings file remains present");
-	}
-
-	assert_equal(true, settings->write("test_section", "string_value", "updated"), "write succeeds after failures");
-	const auto reopened = platform::create_ini_file_settings(settings_folder);
-	std::string reopened_value;
-	assert_equal(true, reopened->read("test_section", "string_value", reopened_value), "reopened updated value");
-	assert_equal("updated", reopened_value, "successful write reaches disk");
-}
-
-static void should_skip_unchanged_linux_ini_file_settings()
-{
-	const auto settings_folder = test_temps.folder().combine("linux-ini-unchanged");
-	platform::create_folder(settings_folder);
-	auto settings = platform::create_ini_file_settings(settings_folder);
-
-	platform::test_linux_reset_settings_save_count();
-	assert_equal(true, settings->write("test_section", "string_value", "same"), "initial write");
-	const auto saves_after_first = platform::test_linux_settings_save_count();
-	assert_equal(true, saves_after_first > 0, "initial write saves");
-
-	assert_equal(true, settings->write("test_section", "string_value", "same"), "unchanged write succeeds");
-	assert_equal(saves_after_first, platform::test_linux_settings_save_count(), "unchanged write does not save");
-}
-
-static void should_commit_linux_ini_file_settings_from_owned_stage()
-{
-	const auto settings_folder = test_temps.folder().combine("linux-ini-owned-stage");
-	platform::create_folder(settings_folder);
-	auto first = platform::create_ini_file_settings(settings_folder);
-	auto second = platform::create_ini_file_settings(settings_folder);
-
-	assert_equal(true, first->write("test_section", "string_value", "original"), "initial write");
-
-	bool nested = false;
-	platform::test_linux_before_settings_replace = [&]
-	{
-		if (nested) return;
-		nested = true;
-		platform::test_linux_before_settings_replace = {};
-		assert_equal(true, second->write("test_section", "string_value", "second"), "nested write");
-	};
-
-	const auto first_write = first->write("test_section", "string_value", "first");
-	platform::test_linux_before_settings_replace = {};
-
-	assert_equal(true, first_write, "outer write succeeds with its own stage");
-	const auto reopened = platform::create_ini_file_settings(settings_folder);
-	std::string value;
-	assert_equal(true, reopened->read("test_section", "string_value", value), "reopened setting");
-	assert_equal("first", value, "outer complete write wins with complete bytes");
-}
-#endif
 
 static void should_rename_with_substitutions()
 {
@@ -824,18 +742,6 @@ static void should_adjust_item_dates_from_snapshot()
 	assert_equal("File created", adjust_date_source_name(std::make_shared<prop::item_metadata>()),
 	             "so does a file carrying no date at all");
 }
-
-#ifdef _WIN32
-// The numbers are MAPI's own result codes, so there is nothing to classify where MAPI is absent.
-static void should_classify_mapi_results()
-{
-	assert_equal(true, platform::classify_mapi_send_result(0) == platform::mapi_send_result::sent, "MAPI success");
-	assert_equal(true, platform::classify_mapi_send_result(1) == platform::mapi_send_result::canceled,
-	             "MAPI user abort");
-	assert_equal(true, platform::classify_mapi_send_result(3) == platform::mapi_send_result::failed,
-	             "MAPI login failure");
-}
-#endif
 
 // Records what a run reported for each row so revalidation decisions can be asserted.
 struct recording_status final : df::status_i
@@ -3640,6 +3546,10 @@ static void should_record_crashes()
 	             "the tag carries no build number");
 	assert_equal(crash_files_db::release_tag("127.1") != crash_files_db::release_tag("128.0"), true,
 	             "the next release line retries");
+	assert_equal(crash_files_db::release_tag("1.27.4"), crash_files_db::release_tag("127.1"),
+	             "a list written by a two-part build keeps skipping on the same line");
+	assert_equal(crash_files_db::release_tag("1.27.4") != crash_files_db::release_tag("1.28.0"), true,
+	             "the next release line retries in the three-part form too");
 
 	// SRC-007 - overlapping registrations for the same path are independent; finishing one worker
 	// must not erase the other worker's still-live crash claim.
@@ -3666,6 +3576,438 @@ static void should_record_crashes()
 		}
 	}
 }
+
+#ifndef WINSTORE
+// Where a test plants a report: named as the application's reports are, which is how one is known for its own, in a
+// folder of the test's - never the application's, whose reports are the user's.
+static core::file_path planted_crash_report_path()
+{
+	static int next = 0;
+	return test_temps.next_folder("crash-report")
+	    .combine_file(std::format("{}-crash-20260101-000000-{}.txt", core::app_file_stem(), ++next));
+}
+
+#ifdef _WIN32
+// Windows reports in process and keeps no report for libdesktop to remove: a file a test plants there stays.
+static constexpr bool crash_reports_are_removed = false;
+#else
+static constexpr bool crash_reports_are_removed = true;
+#endif
+
+// What a run that was ended by a fatal signal leaves, as libdesktop reads it, for the next start to deal with.
+static platform::crash_report crash_report_of_a_run(const std::string_view release, const bool reports = true)
+{
+	const auto now = core::utc_now();
+	const auto seconds = static_cast<int64_t>(core::date_t::intervals_per_second);
+
+	platform::crash_report report;
+	report.path = planted_crash_report_path();
+	write_test_file(report.path, "a report, as far as the flow can tell");
+	report.application = "Diffractor";
+	report.process = 4200;
+	report.build_id = "8c7d00112233445566778899aabbccddeeff0011";
+	report.started = now - 90 * seconds;
+	report.time = now - 5 * seconds;
+	report.signal = 11;
+	report.signal_name = "SIGSEGV";
+	report.code = 1;
+	report.code_name = "SEGV_MAPERR";
+	report.thread = 100;
+	report.thread_name = "thumbnail_decode";
+	report.text = std::format("Release: {}\nBuild: 1316\nReports: {}\nVersion: {}.1316\nWindows: Test 64-bit release\n"
+	                          "Id: 0badf00d",
+	                          release, reports ? "yes" : "no", release);
+	report.work = {{100, std::format("decode thumbnail source\t{}", test_files_folder().combine_file("Test.jpg"))},
+	               {200,
+	                std::format("queue_calc_perceptual_hashes\t{}", test_files_folder().combine_file("Small.jpg"))}};
+	report.shareable = "libdesktop crash report 1\nsignal: 11 SIGSEGV\n-- backtrace\nthe frames\n-- end\n";
+	report.complete = true;
+	return report;
+}
+
+// The server, taken the place of: what it was sent, and what is in the zip it was sent.
+namespace
+{
+	struct crash_server
+	{
+		int status = 200;
+		int posts = 0;
+		std::string message;
+		std::string version;
+		std::string build;
+		std::string subject;
+		std::string path;
+		std::string file_name;
+		std::vector<std::string> entries;
+
+		crash_server()
+		{
+			df::test_crash_post = [this](const platform::web_request& request)
+			{
+				++posts;
+				path = request.path;
+				file_name = request.file_name;
+
+				for (const auto& [name, value] : request.form_data)
+				{
+					if (name == "message") message = value;
+					else if (name == "diffractor") version = value;
+					else if (name == "build") build = value;
+					else if (name == "subject") subject = value;
+				}
+
+				entries.clear();
+				if (!request.file_path.is_empty())
+					for (const auto& entry : df::zip_file::list(request.file_path)) entries.push_back(entry.filename);
+
+				return platform::web_response{.status_code = status};
+			};
+		}
+
+		~crash_server() { df::test_crash_post = nullptr; }
+		crash_server(const crash_server&) = delete;
+		crash_server& operator=(const crash_server&) = delete;
+	};
+
+	// The log the restart rotated to diffractor.previous.log is not what a test is about unless it says so.
+	struct no_previous_log
+	{
+		core::file_path saved = platform::previous_log_path;
+
+		no_previous_log() { platform::previous_log_path = {}; }
+		~no_previous_log() { platform::previous_log_path = saved; }
+		no_previous_log(const no_previous_log&) = delete;
+		no_previous_log& operator=(const no_previous_log&) = delete;
+	};
+}
+
+static void should_record_the_files_a_crash_report_names()
+{
+	const auto db_path = test_temps.next_path();
+	const auto build = "test-build-1"sv;
+	const auto first = test_files_folder().combine_file("Test.jpg");
+	const auto second = test_files_folder().combine_file("Small.jpg");
+	const auto third = test_files_folder().combine_file("Test90.jpg");
+
+	{
+		crash_files_db files(db_path, build);
+
+		// The thread that faulted had the first open, another thread the second: what the faulting thread had is the
+		// cause, as it is when a crash is recorded in process.
+		assert_equal(1_z, files.record_reported({{first, 7}, {second, 8}}, 7), "what the faulting thread had open");
+		assert_equal(true, files.is_known_crash_file(first), "is skipped at once, by the run that reads the report");
+		assert_equal(false, files.is_known_crash_file(second), "and what another thread had open is not");
+		assert_equal(0_z, files.record_reported({{first, 7}}, 7), "a file already recorded is not recorded again");
+	}
+
+	{
+		crash_files_db next(db_path, build);
+		assert_equal(true, next.is_known_crash_file(first), "and it is skipped by the next run too");
+		assert_equal(1_z, next.skipped_file_count(), "the list keeps one line for it");
+
+		// The recovery callback's rule, which a thread with nothing open falls back to: all of what was open.
+		assert_equal(2_z, next.record_reported({{second, 8}, {third, 9}}, 7), "a thread with none open records all");
+		assert_equal(0_z, next.record_reported({}, 7), "an empty report records nothing");
+	}
+
+	{
+		crash_files_db after(db_path, build);
+		assert_equal(3_z, after.skipped_file_count(), "all three are on the list");
+		crash_files_db next_release(db_path, "test-build-2"sv);
+		assert_equal(0_z, next_release.skipped_file_count(), "which the next release line tries again");
+	}
+}
+
+static void should_record_the_crash_files_of_this_release_line_only()
+{
+	const auto db_path = test_temps.next_path();
+	const auto release_tag = crash_files_db::release_tag(s_app_version);
+	const auto other_line = core::to_string(core::version(s_app_version).major + 1) + ".0";
+
+	{
+		crash_files_db files(db_path, release_tag);
+		const std::vector reports = {crash_report_of_a_run(other_line), crash_report_of_a_run(s_app_version)};
+		assert_equal(1_z, df::record_reported_crash_files(files, reports),
+		             "only the report of this release line records what it had open");
+		assert_equal(true, files.is_known_crash_file(test_files_folder().combine_file("Test.jpg")),
+		             "what the faulting thread had open");
+		assert_equal(false, files.is_known_crash_file(test_files_folder().combine_file("Small.jpg")),
+		             "and not what another thread had");
+	}
+
+	{
+		crash_files_db files(db_path, release_tag);
+		auto unsaid = crash_report_of_a_run(s_app_version);
+		unsaid.text.clear();
+		assert_equal(0_z, df::record_reported_crash_files(files, {unsaid}),
+		             "a report that names no release has no say in which files are skipped");
+
+		auto hostile = crash_report_of_a_run(s_app_version);
+		hostile.work = {{100, "no tab here"}, {100, "decode\tnot a path"}, {100, "\t"}};
+		assert_equal(0_z, df::record_reported_crash_files(files, {hostile}),
+		             "and work that names no file records none");
+	}
+}
+
+static void should_say_what_a_crash_report_may_tell_of_the_run()
+{
+	const auto saved_profile = command_line.profile_folder;
+	const auto saved_agent = command_line.agent;
+	const auto saved_network = df::network_allowed.load();
+	const core::scope_exit restore([&]
+	{
+		command_line.profile_folder = saved_profile;
+		command_line.agent = saved_agent;
+		df::network_allowed = saved_network;
+	});
+
+	command_line.profile_folder.clear();
+	command_line.agent.session = false;
+	df::network_allowed = true;
+	assert_equal(true, df::run_reports_to_diffractor(), "a run of the user's reports");
+
+	const auto run = df::read_crashed_run(df::crash_report_text());
+	assert_equal(std::string(s_app_version), run.release, "the report names the release");
+	assert_equal(std::string(g_app_build), run.build, "and the build");
+	assert_equal(true, run.reports, "and that the run reports");
+	assert_equal(true, df::crash_report_text().size() < platform::max_crash_report_text, "in the room there is for it");
+
+	command_line.profile_folder = "a profile of its own";
+	assert_equal(false, df::run_reports_to_diffractor(), "a run with a profile of its own reports nothing");
+	assert_equal(false, df::read_crashed_run(df::crash_report_text()).reports, "and says so in its report");
+	command_line.profile_folder.clear();
+
+	command_line.agent.session = true;
+	df::network_allowed = false;
+	assert_equal(false, df::run_reports_to_diffractor(), "nor does an agent session without the network");
+	df::network_allowed = true;
+	assert_equal(true, df::run_reports_to_diffractor(), "while one that was given it reports as any run does");
+
+	const auto none = df::read_crashed_run("");
+	assert_equal(true, none.release.empty() && none.build.empty() && none.reports,
+	             "no text names no run, and is not a report that was declined");
+	assert_equal(false, df::read_crashed_run("Reports: no\nRelease: 1.0").reports, "though it can say none is sent");
+}
+
+static void should_decide_what_becomes_of_a_crash_report()
+{
+	using df::crash_report_fate;
+	const df::crashed_run reporting{.release = "127.4", .build = "1316", .reports = true};
+	const df::crashed_run silent{.release = "127.4", .build = "1316", .reports = false};
+	const df::crash_report_policy ready{.run_may_report = true, .user_allows = true, .online = true};
+
+	assert_equal(true, df::decide_crash_report_fate(reporting, ready) == crash_report_fate::send, "it is sent");
+	assert_equal(true, df::decide_crash_report_fate(silent, ready) == crash_report_fate::remove,
+	             "unless the run that crashed reported nothing, which Windows would not have either");
+
+	auto declined = ready;
+	declined.user_allows = false;
+	assert_equal(true, df::decide_crash_report_fate(reporting, declined) == crash_report_fate::remove,
+	             "or the user has turned crash reports off, which drops it");
+
+	auto offline = ready;
+	offline.online = false;
+	assert_equal(true, df::decide_crash_report_fate(reporting, offline) == crash_report_fate::keep,
+	             "or there is no network, which keeps it for a start that has");
+
+	// A run with a profile of its own, or an agent session with no network, has settings of its own that say nothing of
+	// what the user wants: the report waits for a run that is theirs, whatever those settings say.
+	auto borrowed = ready;
+	borrowed.run_may_report = false;
+	assert_equal(true, df::decide_crash_report_fate(reporting, borrowed) == crash_report_fate::keep,
+	             "a run that may not report keeps it for one that may");
+	borrowed.user_allows = false;
+	assert_equal(true, df::decide_crash_report_fate(reporting, borrowed) == crash_report_fate::keep,
+	             "whatever its own setting says");
+	assert_equal(true, df::decide_crash_report_fate(silent, borrowed) == crash_report_fate::remove,
+	             "though a report no run could send is dropped by any");
+}
+
+static void should_send_a_crash_report_once_and_remove_it()
+{
+	const no_previous_log no_log;
+	const auto db_path = test_temps.next_path();
+	crash_files_db files(db_path, crash_files_db::release_tag(s_app_version));
+	const auto report = crash_report_of_a_run(s_app_version);
+	crash_server server;
+
+	df::collect_crash_reports(files, {report}, {.run_may_report = true, .user_allows = true});
+	assert_equal(true, files.is_known_crash_file(test_files_folder().combine_file("Test.jpg")),
+	             "what the report says was open is skipped before anything is sent");
+	assert_equal(0, server.posts, "and nothing is sent yet");
+
+	assert_equal(1_z, df::send_collected_crash_reports(), "the report is sent");
+	assert_equal(1, server.posts, "to the server once");
+	assert_equal("/crash", server.path, "at the address crashes go to");
+	assert_equal("Diffractor CRASH report", server.subject, "under the subject of a crash");
+	assert_equal("crash.zip", server.file_name, "as the zip a crash is");
+	assert_equal(std::string(s_app_version), server.version, "naming the release that crashed");
+	assert_equal("1316", server.build, "and its build");
+	assert_equal(!crash_reports_are_removed, platform::exists(report.path), "and the report is gone once it is sent");
+
+	assert_equal(0_z, df::send_collected_crash_reports(), "a second start of the flow sends nothing");
+	assert_equal(1, server.posts, "to nobody");
+
+	assert_equal(true,
+	             server.message.find("Release: ") != std::string::npos &&
+	                 server.message.find("Id: 0badf00d") != std::string::npos,
+	             "the message carries what the run said of itself");
+	assert_equal(true, server.message.find("Crash: SIGSEGV (SEGV_MAPERR) at 0x0") != std::string::npos,
+	             "and what the signal was");
+	assert_equal(true, server.message.find("Thread: thumbnail_decode") != std::string::npos, "on which thread");
+	assert_equal(true, server.message.find("Running: 85 seconds") != std::string::npos, "after how long");
+	assert_equal(true, server.message.find("Build id: 8c7d00112233445566778899aabbccddeeff0011") != std::string::npos,
+	             "of which binary, so its symbols can be found");
+	assert_equal(true,
+	             server.message.find("Open file .jpg in decode thumbnail source (faulting thread)") !=
+	                 std::string::npos,
+	             "and the type of the file the faulting thread had open, and the stage");
+	assert_equal(true, server.message.find("Open file .jpg in queue_calc_perceptual_hashes\n") != std::string::npos,
+	             "and of the files the others had");
+	assert_equal(true,
+	             server.message.find("Test.jpg") == std::string::npos &&
+	                 server.message.find(std::string(test_files_folder().text())) == std::string::npos,
+	             "but never a file's name, for the report is uploaded");
+
+	// The log of the crashed run is not there to send once this run has rotated it away, and nothing stands in for it.
+	assert_equal(static_cast<size_t>(1), server.entries.size(), "the zip holds the report alone");
+	const auto date = report.time.date();
+	assert_equal(std::format("Diffractor-{}-1316-{:04}{:02}{:02}-{:02}{:02}{:02}.crash.txt", s_app_version, date.year,
+	                         date.month, date.day, date.hour, date.minute, date.second),
+	             server.entries.empty() ? std::string{} : server.entries.front(),
+	             "named as a crash's minidump is, for the release, build and time that crashed");
+}
+
+static void should_send_the_log_of_the_crashed_run_with_its_report()
+{
+	const auto saved_previous = platform::previous_log_path;
+	const core::scope_exit restore([&] { platform::previous_log_path = saved_previous; });
+
+	const auto report = crash_report_of_a_run(s_app_version);
+	const auto log = test_temps.next_path(".log");
+	write_test_file(log, "the log the restart rotated to diffractor.previous.log");
+	platform::previous_log_path = log;
+	const auto logged = [&](const uint64_t when)
+	{
+		platform::set_file_attributes(log, when);
+		crash_server server;
+		auto copy = report;
+		copy.path = test_temps.next_path(".txt");
+		write_test_file(copy.path, "a report");
+		df::send_crash_reports({copy}, {.run_may_report = true, .user_allows = true, .online = true});
+		return server.entries;
+	};
+
+	const auto during = logged(report.time._i - 3 * core::date_t::intervals_per_second);
+	assert_equal(static_cast<size_t>(2), during.size(), "a log last written while the run lived goes too");
+	assert_equal(true, std::ranges::find(during, "diffractor.log") != during.end(),
+	             "as the log of the crash, which is what the run before the restart's was called");
+
+	assert_equal(static_cast<size_t>(1), logged(report.time._i + 600 * core::date_t::intervals_per_second).size(),
+	             "one that was written after it died is a later run's, and is not sent as its");
+	assert_equal(static_cast<size_t>(1), logged(report.started._i - 600 * core::date_t::intervals_per_second).size(),
+	             "nor is one that was last written before it began");
+}
+
+static void should_drop_keep_and_retry_crash_reports_as_the_run_decides()
+{
+	const df::crash_report_policy ready{.run_may_report = true, .user_allows = true, .online = true};
+
+	// What the server says decides whether it is tried again: not a transfer that failed, nor a server that could not.
+	for (const auto& [status, sent, kept] : std::vector<std::tuple<int, size_t, bool>>{{200, 1, false},
+	                                                                                   {204, 1, false},
+	                                                                                   {0, 0, true},
+	                                                                                   {500, 0, true},
+	                                                                                   {503, 0, true},
+	                                                                                   {400, 0, false},
+	                                                                                   {404, 0, false}})
+	{
+		crash_server server;
+		server.status = status;
+		const auto report = crash_report_of_a_run(s_app_version);
+		assert_equal(sent, df::send_crash_reports({report}, ready), std::format("status {} is sent or not", status));
+		assert_equal(1, server.posts, "the server was asked", std::to_string(status));
+		assert_equal(kept || !crash_reports_are_removed, platform::exists(report.path),
+		             std::format("status {} keeps the report or not", status));
+		platform::delete_file(report.path);
+	}
+
+	auto declined = ready;
+	declined.user_allows = false;
+	auto offline = ready;
+	offline.online = false;
+	auto borrowed = ready;
+	borrowed.run_may_report = false;
+
+	struct how
+	{
+		std::string_view what;
+		df::crash_report_policy policy;
+		bool reports;
+		bool kept;
+	};
+
+	for (const auto& [what, policy, reports, kept] : {how{"the user turned crash reports off", declined, true, false},
+	                                                  how{"the run that crashed reported nothing", ready, false, false},
+	                                                  how{"there is no network", offline, true, true},
+	                                                  how{"this run is not one that reports", borrowed, true, true}})
+	{
+		crash_server server;
+		const auto report = crash_report_of_a_run(s_app_version, reports);
+		assert_equal(static_cast<size_t>(0), df::send_crash_reports({report}, policy), "nothing is sent", what);
+		assert_equal(0, server.posts, "the network is not asked", what);
+		assert_equal(kept || !crash_reports_are_removed, platform::exists(report.path),
+		             "and the report is kept or dropped as it should be", what);
+		platform::delete_file(report.path);
+	}
+}
+
+#ifndef _WIN32
+static void should_read_the_report_a_linux_run_left_and_send_it()
+{
+	const no_previous_log no_log;
+	const auto epoch_offset = static_cast<int64_t>(core::date_t::offset_1970 / core::date_t::intervals_per_second);
+	const auto now = static_cast<int64_t>(core::utc_now().to_seconds()) - epoch_offset;
+	const auto text = std::format("Release: {}\nBuild: 1316\nReports: yes\nVersion: {}.1316", s_app_version,
+	                              s_app_version);
+	const auto first = test_files_folder().combine_file("Test.jpg");
+	const auto work = std::format("decode thumbnail source\t{}", first);
+	const std::string other_work = "scan\t/home/me/other.jpg";
+	const auto planted = std::format(
+		"libdesktop crash report 1\napplication: Diffractor\nexecutable: /opt/diffractor/diffractor\n"
+		"kernel: Linux 6.1 x86_64\nbuild-id: 0123abcd\nload-base: 0x55d0c0000000\nstarted: {}\nprocess: 4242\n"
+		"time: {}\nuptime: 60\nsignal: 11 SIGSEGV\ncode: 1 SEGV_MAPERR\naddress: 0x0000000000000008\nthread: 4243\n"
+		"thread-name: thumbnail_decode\n-- text {}\n{}\n-- work 4243 {}\n{}\n-- work 4244 {}\n{}\n"
+		"-- backtrace\n./diffractor(+0x1234)[0x55d0c0001234]\n-- end\n",
+		now - 60, now, text.size(), text, work.size(), work, other_work.size(), other_work);
+
+	const auto path = planted_crash_report_path();
+	write_test_file(path, planted);
+	const auto report = platform::read_crash_report(path);
+	assert_equal(true, report.has_value(), "a report libdesktop wrote is read");
+	if (!report) return;
+
+	assert_equal(true, report->complete, "whole");
+	assert_equal(4243, static_cast<int>(report->thread), "it names the thread that faulted");
+	assert_equal(static_cast<size_t>(2), report->work.size(), "and the work in flight");
+
+	const auto db_path = test_temps.next_path();
+	crash_files_db files(db_path, crash_files_db::release_tag(s_app_version));
+	crash_server server;
+	df::collect_crash_reports(files, {*report}, {.run_may_report = true, .user_allows = true});
+	assert_equal(true, files.is_known_crash_file(first), "the file the faulting thread had open is skipped");
+	assert_equal(false, files.is_known_crash_file(core::file_path("/home/me/other.jpg")),
+	             "and the one another thread had is not");
+
+	assert_equal(1_z, df::send_collected_crash_reports(), "the report is sent");
+	assert_equal(1, server.posts, "once");
+	assert_equal(std::string(s_app_version), server.version, "for the release the report names");
+	assert_equal(true, server.message.find("Crash: SIGSEGV (SEGV_MAPERR) at 0x8") != std::string::npos,
+	             "and says what happened");
+	assert_equal(false, platform::exists(path), "and the report is removed, since it is the run's to remove");
+}
+#endif
+#endif
 
 static duplicate_report_test_photo duplicate_report_photo(const std::string_view name, const uint64_t created_key,
                                                           const uint64_t hash)
@@ -6976,49 +7318,6 @@ static void should_offer_library_types_for_collection_folders()
 	}
 }
 
-// The bars right-align their parts and give what is left to the title or the status. Short of room,
-// a bar gives up what is optional, then narrows what can narrow, and then drops whole parts from the
-// leading end - the trailing end, where the commands are, is the last to go, and the last part
-// standing is clipped rather than lost.
-static void should_arrange_a_bar_from_its_trailing_end()
-{
-	constexpr recti bounds(10, 0, 410, 40);
-	constexpr auto gap = 4;
-	const std::vector<bar_slot> slots = {
-		{{100, 20}, 0, true}, // optional, like the thumbnail size
-		{{150, 30}, 80},      // narrows, like the filter box
-		{{120, 36}},          // fixed, like a toolbar
-	};
-
-	const auto roomy = arrange_bar(bounds, slots, gap);
-	assert_equal(true, roomy.slots[2] == recti(290, 2, 410, 38), "the last slot ends the bar, centred in it");
-	assert_equal(true, roomy.slots[1] == recti(136, 5, 286, 35), "the one before it sits a gap to its left");
-	assert_equal(true, roomy.slots[0] == recti(32, 10, 132, 30), "and so on, in declared order");
-	assert_equal(true, roomy.remainder == recti(10, 0, 28, 40), "the leading end keeps what is left");
-
-	const auto tight = arrange_bar(recti(10, 0, 310, 40), slots, gap);
-	assert_equal(true, tight.slots[0].is_empty(), "an optional slot is the first given up");
-	assert_equal(150, tight.slots[1].width(), "while the others still fit at their size");
-	assert_equal(true, tight.slots[2] == recti(190, 2, 310, 38), "and the trailing slot has not moved");
-
-	const auto tighter = arrange_bar(recti(10, 0, 220, 40), slots, gap);
-	assert_equal(true, tighter.slots[0].is_empty(), "the optional slot stays given up");
-	assert_equal(86, tighter.slots[1].width(), "a narrowing slot gives up width next");
-	assert_equal(120, tighter.slots[2].width(), "before the trailing slot loses any");
-	assert_equal(0, tighter.remainder.width(), "nothing is left for the status");
-
-	const auto cramped = arrange_bar(recti(10, 0, 150, 40), slots, gap);
-	assert_equal(true, cramped.slots[1].is_empty(), "past its minimum a leading slot goes whole");
-	assert_equal(true, cramped.slots[2] == recti(30, 2, 150, 38), "so the trailing slot still fits whole");
-
-	const auto clipped = arrange_bar(recti(10, 0, 70, 40), slots, gap);
-	assert_equal(60, clipped.slots[2].width(), "a lone slot wider than the bar is cut to the bar");
-	assert_equal(true, clipped.slots[2].right == 70, "from its leading end");
-
-	const auto empty = arrange_bar(bounds, {}, gap);
-	assert_equal(true, empty.remainder == bounds, "a bar with nothing declared is all remainder");
-}
-
 // A run of a view's own commands short of room gives way from its leading end into a More menu, so the command
 // that ends it - here Movie's Render - stays on the bar; given the room again, the run shows whole.
 static void should_keep_a_short_status_bar_s_last_command()
@@ -7060,41 +7359,12 @@ static void should_keep_a_short_status_bar_s_last_command()
 	assert_equal(true, app->_bar_overflow.empty(), "given the room again, nothing is left over");
 }
 
-// The status bar starts from both ends. What a view starts it with is arranged from the leading end,
-// in the room its trailing controls leave, by the same rules mirrored: short of room, the part
-// furthest from the end it starts from goes first. A part with nothing to show takes no room, not
-// even the gap beside it.
-static void should_arrange_a_bar_from_its_leading_end()
-{
-	constexpr recti bounds(10, 0, 410, 40);
-	constexpr auto gap = 4;
-	const std::vector<bar_slot> slots = {
-		{{120, 36}}, // a toolbar, like the one Items starts its status bar with
-		{{0, 0}},    // nothing to show
-		{{150, 30}}, // text, like the totals
-	};
-
-	const auto roomy = arrange_bar(bounds, slots, gap, bar_alignment::leading);
-	assert_equal(true, roomy.slots[0] == recti(10, 2, 130, 38), "the first slot starts the bar, centred in it");
-	assert_equal(true, roomy.slots[1].is_empty(), "a slot with nothing to show is not placed");
-	assert_equal(true, roomy.slots[2] == recti(134, 5, 284, 35), "so the next sits one gap after the first");
-	assert_equal(true, roomy.remainder == recti(288, 0, 410, 40), "and the trailing end keeps what is left");
-
-	const auto cramped = arrange_bar(recti(10, 0, 200, 40), slots, gap, bar_alignment::leading);
-	assert_equal(true, cramped.slots[2].is_empty(), "short of room the slot furthest from the start goes");
-	assert_equal(true, cramped.slots[0] == recti(10, 2, 130, 38), "while the first keeps its place");
-
-	const auto trailing = arrange_bar(bounds, slots, gap);
-	assert_equal(true, trailing.slots[1].is_empty(), "nor is one at the trailing end");
-	assert_equal(true, trailing.slots[0] == recti(136, 2, 256, 38), "which leaves no gap for it either");
-}
-
 // design.md "Navigation and search" specifies the address box as an editing session with a
 // committed address, a typed draft and a previewed completion. The two-stage Escape is the part a
 // user notices: losing it either throws away what they typed or traps them in the popup.
 static void should_run_an_address_editing_session()
 {
-	search_edit_session session;
+	ui::completion_session session;
 	session.begin("c:\\photos");
 
 	assert_equal("c:\\photos", session.original_text(), "focusing snapshots the committed address");
@@ -7107,7 +7377,7 @@ static void should_run_an_address_editing_session()
 	assert_equal("c:\\photos", session.original_text(), "typing does not disturb the committed address");
 
 	// Up and Down preview a completion without changing the draft.
-	session.preview("beach");
+	session.preview();
 	assert_equal(true, session.is_previewing(), "a highlighted completion is previewing");
 	assert_equal("bea", session.typed_text(), "previewing leaves the draft alone");
 
@@ -7139,10 +7409,10 @@ static void should_run_an_address_editing_session()
 // refreshes completions, keeps the popup open, and retains address focus."
 static void should_accept_a_completion_without_running_it()
 {
-	search_edit_session session;
+	ui::completion_session session;
 	session.begin("c:\\photos");
 	session.typed("bea");
-	session.preview("beach");
+	session.preview();
 
 	const auto accepted = session.accept(true, "beach ");
 	assert_equal(true, accepted.handled, "tab with a highlighted completion is handled");
@@ -7155,11 +7425,11 @@ static void should_accept_a_completion_without_running_it()
 	assert_equal("beach ", session.typed_text(), "the accepted completion becomes the draft");
 	assert_equal(false, session.is_previewing(), "accepting ends the preview");
 
-	session.preview("beach huts");
+	session.preview();
 	assert_equal("beach ", session.escape().edit_text, "escape after tab returns to the accepted draft");
 
 	// With nothing highlighted, Tab is not ours to handle - it must fall through to focus traversal.
-	search_edit_session untouched;
+	ui::completion_session untouched;
 	untouched.begin("c:\\photos");
 	const auto ignored = untouched.accept(false, {});
 	assert_equal(false, ignored.handled, "tab without a completion is not handled");
@@ -7171,10 +7441,10 @@ static void should_accept_a_completion_without_running_it()
 // it for the address. The draft the user actually typed has to come back with them.
 static void should_restore_the_draft_when_a_previewing_session_ends()
 {
-	search_edit_session session;
+	ui::completion_session session;
 	session.begin("c:\\photos");
 	session.typed("bea");
-	session.preview("beach huts");
+	session.preview();
 
 	const auto ended = session.end();
 	assert_equal(true, ended.set_edit_text, "ending while previewing puts the box back");
@@ -7182,16 +7452,16 @@ static void should_restore_the_draft_when_a_previewing_session_ends()
 	assert_equal(false, session.is_previewing(), "the preview is over");
 
 	// Nothing to undo when no preview was showing: the box already holds what the user typed.
-	search_edit_session typed_only;
+	ui::completion_session typed_only;
 	typed_only.begin("c:\\photos");
 	typed_only.typed("bea");
 	assert_equal(false, typed_only.end().set_edit_text, "ending without a preview leaves the box alone");
 
 	// And accepting a completion makes it the draft, so ending after that keeps it.
-	search_edit_session accepted;
+	ui::completion_session accepted;
 	accepted.begin("c:\\photos");
 	accepted.typed("bea");
-	accepted.preview("beach");
+	accepted.preview();
 	accepted.accept(true, "beach ");
 	assert_equal(false, accepted.end().set_edit_text, "an accepted completion is the draft and stays");
 }
@@ -7200,7 +7470,7 @@ static void should_restore_the_draft_when_a_previewing_session_ends()
 // the visible address."
 static void should_commit_the_highlighted_completion_or_the_visible_address()
 {
-	search_edit_session session;
+	ui::completion_session session;
 	session.begin("c:\\photos");
 	session.typed("bea");
 
@@ -7209,7 +7479,7 @@ static void should_commit_the_highlighted_completion_or_the_visible_address()
 	             "enter commits the visible address when nothing is highlighted");
 
 	// A preview shows in the address box, so committing with no selection still runs what is visible.
-	session.preview("beach");
+	session.preview();
 	assert_equal("beach", session.commit(false, {}, "beach"), "enter runs the address the user can see");
 }
 
@@ -7724,7 +7994,7 @@ static void should_deliver_address_portraits_without_replacing_the_prediction()
 	as.drain_ui();
 
 	int repaints = 0;
-	const auto completes = make_search_auto_complete(state, [](std::string) {}, [&] { ++repaints; });
+	const auto completes = make_search_auto_complete(state, [](const std::string&) {}, [&] { ++repaints; });
 	const auto run = [&]
 	{
 		std::shared_ptr<text_match> row;
@@ -8271,39 +8541,6 @@ static void should_report_movie_projects_as_json()
 	assert_equal(2, projects[1]["unreadable_lines"][0]["line"].GetInt(), "by its number");
 }
 
-// -tool:<name> takes name=value pairs, each read as the tool's schema types it, so a call from the command line
-// reaches the tool with the arguments a client would send.
-static void should_type_a_tool_call_s_arguments()
-{
-	constexpr auto schema =
-		R"({"type":"object","properties":{"path":{"type":"string"},"count":{"type":"integer"},"scale":{"type":"number"},"overwrite":{"type":"boolean"},"names":{"type":"array","items":{"type":"string"}},"checks":{"type":"object"}}})"sv;
-
-	std::string error;
-	const auto arguments = tool_arguments_json(schema,
-	                                           {"path=C:\\a b\\c=d.dfv", "count=3", "scale=0.5", "overwrite=yes",
-	                                            "names=a.jpg,b.jpg", R"(checks={"Keep":true})", "other=7"},
-	                                           error);
-	assert_equal(std::string{}, error, "every pair reads");
-
-	rapidjson::Document json;
-	json.Parse(arguments.c_str());
-	assert_equal(true, json.IsObject(), "the arguments are an object");
-	assert_equal("C:\\a b\\c=d.dfv"s, std::string(json["path"].GetString()), "the first = ends the name");
-	assert_equal(3, json["count"].GetInt(), "an integer");
-	assert_equal(0.5, json["scale"].GetDouble(), "a number");
-	assert_equal(true, json["overwrite"].GetBool(), "yes is true");
-	assert_equal(2_z, static_cast<size_t>(json["names"].Size()), "a list is split at its commas");
-	assert_equal(true, json["checks"]["Keep"].GetBool(), "an object is given as JSON");
-	assert_equal("7"s, std::string(json["other"].GetString()), "a name the schema has not is text, which it refuses");
-
-	error.clear();
-	tool_arguments_json(schema, {"count=three"}, error);
-	assert_equal(false, error.empty(), "a number that is not one is refused");
-	error.clear();
-	tool_arguments_json(schema, {"overwrite"}, error);
-	assert_equal(false, error.empty(), "and a pair without its =");
-}
-
 // An agent's Save in the Edit view was answered as soon as the window caught up: the dialog saying the save was under
 // way read as a question to answer, and wait_until_idle as idle, while the file was still being written. A dialog
 // showing work is waited out, and says what it waits on; one that asks is answered.
@@ -8315,52 +8552,32 @@ static void should_wait_out_a_dialog_that_shows_work_under_way()
 		bool is_canceled() const override { return false; }
 	};
 
-	const auto work_before = dialogs_showing_work().size();
-	const auto asked_before = dialog_awaits_answer();
+	const auto app = std::make_shared<app_frame>();
+	diffractor_agent hooks(*app);
+	const auto host = std::make_shared<ui::agent_host>(hooks, ui::agent_options{}, true);
+	const auto busy_before = host->busy().size();
+	const auto asked_before = host->answerable_ui_open();
 
 	{
 		const auto saving = make_dlg(ui::no_frame());
 		saving->_frame = std::make_shared<shown_frame>();
 		saving->show_status(icon_index::save, "Saving photo.avif..."sv);
 
-		const auto work = dialogs_showing_work();
-		assert_equal(work_before + 1, work.size(), "a status shows work under way");
-		assert_equal("Saving photo.avif..."s, work.back(), "and says what it is");
-		assert_equal(asked_before, dialog_awaits_answer(), "with nothing to answer");
+		const auto busy = host->busy();
+		assert_equal(busy_before + 1, busy.size(), "a status shows work under way");
+		assert_equal("Saving photo.avif..."s, busy.back(), "and says what it is");
+		assert_equal(asked_before, host->answerable_ui_open(), "with nothing to answer");
 
 		const auto asking = make_dlg(ui::no_frame());
 		asking->_frame = std::make_shared<shown_frame>();
 		asking->show_controls({std::make_shared<ui::close_control>(asking->_frame)}, {44}, {44});
 		asking->list_as_open();
-		assert_equal(true, dialog_awaits_answer(), "a dialog that asks is answered");
-		assert_equal(work_before + 1, dialogs_showing_work().size(), "and is no work to wait out");
+		assert_equal(true, host->answerable_ui_open(), "a dialog that asks is answered");
+		assert_equal(busy_before + 1, host->busy().size(), "and is no work to wait out");
 	}
 
-	assert_equal(work_before, dialogs_showing_work().size(), "the work is not waited on once its dialog has gone");
-	assert_equal(asked_before, dialog_awaits_answer(), "nor the question");
-}
-
-// What -mcp-ui and -mcp-allow ask of a session. What is not understood is reported, not guessed at, and nothing
-// beyond reading is allowed unless asked for.
-static void should_read_an_agent_session_s_options()
-{
-	const auto options = parse_agent_options("visible", "write, capture,dev");
-	assert_equal(true, options.presence == agent_presence::visible, "the window on the desktop");
-	assert_equal(true, options.allow.write && options.allow.capture && options.allow.dev, "each tier asked for");
-	assert_equal(false, options.allow.network || options.allow.launch, "and no other");
-	assert_equal(true, options.problems.empty(), "spaces round a tier are allowed");
-	assert_equal(true, parse_agent_options({}, "launch").allow.launch, "opening other programs is a tier of its own");
-
-	const auto plain = parse_agent_options({}, {});
-	assert_equal(true, plain.presence == agent_presence::none, "no window until a tool needs one");
-	assert_equal(false,
-	             plain.allow.write || plain.allow.capture || plain.allow.network || plain.allow.dev ||
-	                 plain.allow.launch,
-	             "reading alone");
-
-	const auto wrong = parse_agent_options("hidden", "write,everything");
-	assert_equal(2_z, wrong.problems.size(), "what is not understood is reported");
-	assert_equal(true, wrong.presence == agent_presence::none && wrong.allow.write, "and what is understood is kept");
+	assert_equal(busy_before, host->busy().size(), "the work is not waited on once its dialog has gone");
+	assert_equal(asked_before, host->answerable_ui_open(), "nor the question");
 }
 
 // What an agent session writes to the settings lasts as long as it does: it reads what is kept, and the user's next
@@ -8443,6 +8660,110 @@ static core::file_path write_tone_wave(const double seconds)
 	const auto path = test_temps.next_path(".wav");
 	write_test_file(path, wave);
 	return path;
+}
+
+// The pointer a tutorial's script shows glides to where it is sent, eased as a hand moves a mouse; the first place it
+// is sent is where it appears, with nothing to glide from. A click spreads a ring from the pointer's tip that fades out
+// in a moment, and none is made for a pointer that is not shown.
+static void should_glide_the_scripted_pointer_and_spread_a_ring_for_a_click()
+{
+	recording_script script;
+	assert_equal(false, script.current().pointer.shown, "no pointer is shown until a script sends one");
+	assert_equal(false, script.current().ring(1.0, 48).has_value(), "and no ring");
+
+	script.pointer(pointi{100, 50}, 1.0, 2.0);
+	assert_equal(true, script.current().pointer.at(2.0) == pointi{100, 50}, "it appears where it is first sent");
+
+	script.pointer(pointi{300, 150}, 1.0, 3.0);
+	const auto view = script.current();
+	assert_equal(true, view.pointer.at(2.9) == pointi{100, 50}, "it stays where it was until it is sent");
+	assert_equal(true, view.pointer.at(3.5) == pointi{200, 100}, "and is half way when the glide is half done");
+	assert_equal(true, view.pointer.at(4.0) == pointi{300, 150}, "and where it was sent when it is done");
+	assert_equal(true, view.pointer.at(9.0) == pointi{300, 150}, "and stays");
+	assert_equal(true, view.pointer.at(3.25).x < 150 && view.pointer.at(3.75).x > 250, "easing in and out");
+
+	script.click(5.0);
+	const auto clicked = script.current();
+	assert_equal(false, clicked.ring(4.99, 48).has_value(), "a click has no ring before it is made");
+	const auto early = clicked.ring(5.1, 48);
+	const auto late = clicked.ring(5.4, 48);
+	assert_equal(true, early.has_value() && late.has_value(), "it spreads a ring for a moment");
+
+	if (early && late)
+	{
+		assert_equal(true, early->center == pointi{300, 150}, "from the pointer's tip");
+		assert_equal(true, late->radius > early->radius, "wider as it goes");
+		assert_equal(true, late->opacity < early->opacity && late->opacity > 0.0, "and fainter");
+		assert_equal(true, early->bounds().width() > early->radius * 2.0, "the bounds hold the whole ring");
+	}
+
+	assert_equal(false, clicked.ring(5.0 + click_ring_seconds, 48).has_value(), "and is gone when its time is up");
+
+	script.pointer(std::nullopt, 0.0, 6.0);
+	assert_equal(false, script.current().ring(5.1, 48).has_value(), "a hidden pointer makes no ring");
+}
+
+// The ring and the pointer are drawn over what is under them, and nowhere else, whatever the frame's edge.
+static void should_draw_the_scripted_pointer_and_a_click_ring_into_a_frame()
+{
+	const auto frame = std::make_shared<core::surface>();
+	frame->alloc(200, 120, core::texture_format::RGB);
+	frame->make_blank();
+
+	const auto sum = [&frame](const recti block)
+	{
+		auto total = 0;
+
+		for (auto y = block.top; y < block.bottom; ++y)
+		{
+			for (auto x = block.left; x < block.right; ++x)
+			{
+				for (auto c = 0; c < 3; ++c) total += frame->pixels_line(y)[x * 4 + c];
+			}
+		}
+
+		return total;
+	};
+	const auto green = [&frame](const int x, const int y)
+	{
+		return static_cast<int>(frame->pixels_line(y)[x * 4 + 1]);
+	};
+
+	click_ring ring;
+	ring.center = {100, 60};
+	ring.radius = 20.0;
+	ring.thickness = 4.0;
+	ring.opacity = 1.0;
+	draw_click_ring(*frame, ring);
+	assert_equal(true, sum({118, 58, 124, 62}) > 0, "the ring is drawn on its circle");
+	assert_equal(0, sum({98, 58, 102, 62}), "and not inside it");
+	assert_equal(0, sum({0, 0, 40, 20}), "nor far from it");
+
+	ring.center = {-10, 200};
+	draw_click_ring(*frame, ring);
+
+	frame->make_blank();
+	draw_pointer_arrow(*frame, {20, 10}, 48);
+	assert_equal(true, green(22, 18) > 200, "the arrow's body is white");
+	assert_equal(true, green(19, 14) > 0 && green(19, 14) < 100, "with a dark edge round it");
+	assert_equal(0, sum({100, 80, 140, 110}), "and nothing else is drawn");
+
+	draw_pointer_arrow(*frame, {-5, -5}, 48);
+	draw_pointer_arrow(*frame, {195, 115}, 48);
+}
+
+// The moments a script names are written beside its movie, one `<seconds><TAB><name>` a line, ending with the movie's
+// own end: what a narration is laid to.
+static void should_write_the_moments_a_script_names_beside_its_movie()
+{
+	recording_script script;
+	script.mark("intro", 0.0);
+	script.mark("the second thing", 4.256);
+
+	const auto movie = test_temps.next_path(".mp4");
+	assert_equal(true, script.write_markers(movie, 9.5), "the markers are written");
+	assert_equal("0.000\tintro\n4.256\tthe second thing\n9.500\tend\n"s,
+	             read_test_file(screen_recording_markers_path(movie)), "a line for each, and the end");
 }
 
 // A photo has no sound of its own; given a sound file, the movie carries that sound while the photo shows. The
@@ -8774,8 +9095,6 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should skip existing Movie batch outputs"s, should_skip_existing_movie_batch_outputs);
 	tests.add("Should render a Movie project only as written"s, should_render_a_movie_project_only_as_written);
 	tests.add("Should report Movie projects as JSON"s, should_report_movie_projects_as_json);
-	tests.add("Should type a tool call's arguments"s, should_type_a_tool_call_s_arguments);
-	tests.add("Should read an agent session's options"s, should_read_an_agent_session_s_options);
 	tests.add("Should wait out a dialog that shows work under way"s,
 	          should_wait_out_a_dialog_that_shows_work_under_way);
 	tests.add("Should keep an agent session's settings to itself"s, should_keep_an_agent_session_s_settings_to_itself);
@@ -8784,6 +9103,12 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	          should_refuse_a_movie_output_claimed_during_render);
 	tests.add("Should render a Movie clip's sound file"s, should_render_a_clips_sound_file);
 	tests.add("Should render each Movie item as a Short"s, should_render_each_movie_item_as_a_short);
+	tests.add("Should glide a recording's scripted pointer and spread a ring for a click"s,
+	          should_glide_the_scripted_pointer_and_spread_a_ring_for_a_click);
+	tests.add("Should draw a recording's scripted pointer and click ring into a frame"s,
+	          should_draw_the_scripted_pointer_and_a_click_ring_into_a_frame);
+	tests.add("Should write a recording's markers beside its movie"s,
+	          should_write_the_moments_a_script_names_beside_its_movie);
 	tests.add("Should read a tutorial script"s, should_read_a_tutorial_script);
 	tests.add("Should read a script's pointer and keyboard steps"s, should_read_a_script_s_pointer_and_keyboard_steps);
 	tests.add("Should invoke link commands and selection shortcuts"s,
@@ -8794,16 +9119,6 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should honor no-indexing for collection updates"s, should_honor_no_indexing_for_collection_updates);
 	tests.add("INI file settings should persist values"s, should_persist_to_ini_file);
 	tests.add("Should drop damaged recent entries"s, should_drop_damaged_recent_entries);
-#ifndef _WIN32
-	// PLAT-010 - Linux INI writes published values before the file was durably replaced.
-	tests.add("Should commit Linux INI file settings after durable save"s,
-	          should_commit_linux_ini_file_settings_after_durable_save);
-	// G21 review - unchanged settings values should not restage and fsync the whole file.
-	tests.add("Should skip unchanged Linux INI file settings"s, should_skip_unchanged_linux_ini_file_settings);
-	// G21 review - each settings save needs its own stage path.
-	tests.add("Should commit Linux INI file settings from owned stage"s,
-	          should_commit_linux_ini_file_settings_from_owned_stage);
-#endif
 	tests.add("Should store an order an older build can read"s, should_store_an_order_an_older_build_can_read);
 	tests.add("Should Rename with substitutions"s, should_rename_with_substitutions);
 	tests.add("Should rename name token without extension"s, should_rename_name_token_without_extension);
@@ -8892,9 +9207,6 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	          should_prepare_shared_copies_under_their_own_names);
 	tests.add("Should adjust item dates from snapshot"s, should_adjust_item_dates_from_snapshot);
 	tests.add("Should round trip the environment mask"s, should_round_trip_the_environment_mask);
-#ifdef _WIN32
-	tests.add("Should classify MAPI results"s, should_classify_mapi_results);
-#endif
 	tests.add("Should detect duplicate import destinations"s, should_detect_duplicate_import_destinations);
 	tests.add("Should revalidate import rows"s, should_revalidate_import_rows);
 	tests.add("Should revalidate import sidecars"s, should_revalidate_import_sidecars);
@@ -9055,9 +9367,7 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should pause media while the options view shows"s, should_pause_media_while_the_options_view_shows);
 	tests.add("Should ask before leaving options with changes"s, should_ask_before_leaving_options_with_changes);
 	tests.add("Should offer library types for collection folders"s, should_offer_library_types_for_collection_folders);
-	tests.add("Should arrange a bar from its trailing end"s, should_arrange_a_bar_from_its_trailing_end);
 	tests.add("Should keep a short status bar's last command"s, should_keep_a_short_status_bar_s_last_command);
-	tests.add("Should arrange a bar from its leading end"s, should_arrange_a_bar_from_its_leading_end);
 	tests.add("Should summarise the selection for the status bar"s, should_summarise_the_selection_for_the_status_bar);
 
 	//
@@ -9135,6 +9445,24 @@ void register_app_tests(view_state& /*state*/, test_registry& tests)
 	// Issue #256 - a collection folder lost a letter, and every folder after the first, at a restart.
 	tests.add("Should keep collection folders across a restart"s, should_keep_collection_folders_across_a_restart);
 	tests.add("Should record crashes"s, should_record_crashes);
+#ifndef WINSTORE
+	// A run that was ended by a fatal signal (Linux) leaves a report, which the next start deals with.
+	tests.add("Should record the files a crash report names"s, should_record_the_files_a_crash_report_names);
+	tests.add("Should record the crash files of this release line only"s,
+	          should_record_the_crash_files_of_this_release_line_only);
+	tests.add("Should say what a crash report may tell of the run"s,
+	          should_say_what_a_crash_report_may_tell_of_the_run);
+	tests.add("Should decide what becomes of a crash report"s, should_decide_what_becomes_of_a_crash_report);
+	tests.add("Should send a crash report once and remove it"s, should_send_a_crash_report_once_and_remove_it);
+	tests.add("Should send the log of the crashed run with its report"s,
+	          should_send_the_log_of_the_crashed_run_with_its_report);
+	tests.add("Should drop, keep and retry crash reports as the run decides"s,
+	          should_drop_keep_and_retry_crash_reports_as_the_run_decides);
+#ifndef _WIN32
+	tests.add("Should read the report a Linux run left and send it"s,
+	          should_read_the_report_a_linux_run_left_and_send_it);
+#endif
+#endif
 	// APP-013 - bucket size is not an unset global photo index.
 	tests.add("Should anchor duplicate report sets"s, should_anchor_duplicate_report_sets);
 	// APP-014 - requested output errors are command failures, not stdout fallback.

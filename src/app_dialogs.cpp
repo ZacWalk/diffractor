@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -30,7 +30,7 @@ static constexpr auto releases_url = "https://www.diffractor.com/releases";
 static constexpr auto support_url = "https://github.com/ZacWalk/diffractor/issues";
 static constexpr auto donate_url = "https://www.paypal.com/donate/?hosted_button_id=HX5NRS9JGKLRL";
 
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 void show_update_dialog(view_state& s, const ui::frame_ptr& parent)
 {
 	const auto title = tt.update_title;
@@ -104,7 +104,7 @@ void show_update_dialog(view_state& s, const ui::frame_ptr& parent)
 
 	// Phase 2. Being up to date is news, not a decision, so it is reported as a message rather
 	// than as a list of choices; only the upgrade path offers buttons.
-	if (core::version(s_app_version) >= core::version(setting.available_version))
+	if (df::app_version(s_app_version) >= df::app_version(setting.available_version))
 	{
 		dlg->show_message(icon_index::lightbulb, title, str_format(tt.update_up_to_date_fmt.sv(), s_app_version));
 		return;
@@ -112,8 +112,8 @@ void show_update_dialog(view_state& s, const ui::frame_ptr& parent)
 
 	controls.clear();
 	controls.emplace_back(set_margin(std::make_shared<ui::title_control>(icon_index::lightbulb, title)));
-	controls.emplace_back(set_margin(
-		std::make_shared<text_element>(str_format(tt.update_help_fmt.sv(), setting.available_version, s_app_version))));
+	controls.emplace_back(set_margin(std::make_shared<text_element>(
+		str_format(tt.update_help_fmt.sv(), df::app_version(setting.available_version).to_string(), s_app_version))));
 
 	controls.emplace_back(std::make_shared<ui::button_control>(dlg->_frame, icon_index::import, tt.update_install_now,
 	                                                           tt.update_help, [f = dlg->_frame] { f->close(); }));
@@ -731,13 +731,13 @@ static void email_outgoing_files(view_state& s, const item_results_ptr& results,
 			// The second hop exists so the message above paints before MAPI blocks.
 			s.queue_ui([&s, attachments, results, staging, wrote_copies]
 			{
-				const auto send_result = platform::mapi_send({}, {}, {}, attachments);
+				const auto send_result = platform::send_mail({}, {}, {}, attachments);
 
-				if (send_result == platform::mapi_send_result::sent)
+				if (send_result == platform::mail_result::sent)
 				{
 					results->complete();
 				}
-				else if (send_result == platform::mapi_send_result::canceled)
+				else if (send_result == platform::mail_result::canceled)
 				{
 					results->complete(tt.email_canceled);
 				}

@@ -2192,6 +2192,9 @@ msgstr "Geri dönüşü olmayan değişiklikler içeren bir dosyanın üzerine y
 msgid "Check for updates by connecting to the internet"
 msgstr "İnternete bağlanarak güncellemeleri kontrol edin"
 
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "Öğeleri silerken onaylayın. Silinen öğeler çöpe taşınır."
+
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "Öğeleri silerken onaylayın. Silinen öğeler geri dönüşüm kutusuna taşınır."
 
@@ -2831,8 +2834,14 @@ msgstr "Dosyalar analizden sonra değiştirildi. Güncellenen eylemleri gözden 
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "Silinecek yerel dosyalar: {}. Silinecek uzak dosyalar: {}."
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "Senkronizasyon dosyaları kalıcı olarak silecektir. Bu dosyalar Çöp'ten kurtarılamaz."
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "Senkronizasyon dosyaları kalıcı olarak silecektir. Bu dosyalar Geri Dönüşüm Kutusu'ndan kurtarılamaz."
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "Var olan dosyaların üzerine yazılacak. Bu dosyaların geçerli içeriği Çöp'ten kurtarılamaz."
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "Var olan dosyaların üzerine yazılacak. Bu dosyaların geçerli içeriği Geri Dönüşüm Kutusu'ndan kurtarılamaz."
@@ -3188,6 +3197,11 @@ msgid_plural ""
 msgstr[0] "1 öğe içe aktarıldı ancak oluşturulma tarihi ayarlanamadı."
 msgstr[1] "{count} öğe içe aktarıldı ancak oluşturulma tarihleri ayarlanamadı."
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name} Çöp'e taşınacak."
+msgstr[1] "{count} öğe ({size}) Çöp'e taşınacak."
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "Windows geri dönüştürebilirse {first-name} Geri Dönüşüm Kutusu'na taşınacak."
@@ -3202,6 +3216,9 @@ msgid "You are about to delete {count} item."
 msgid_plural "You are about to delete {count} items."
 msgstr[0] "{count} öğeyi silmek üzeresiniz."
 msgstr[1] "{count} öğeyi silmek üzeresiniz."
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "Bu öğeler çöpe taşınamaz. Kalıcı olarak silinecekler ve kurtarılamayacaklar."
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "Bu öğeler bir ağ yolundadır. Kalıcı olarak silinecekler ve geri dönüşüm kutusundan kurtarılamayacaklar."
@@ -4639,3 +4656,96 @@ msgstr "Belirsiz veya eksik imza nedeniyle dışa aktarılmayan karar sayısı: 
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "Yüz kayıtları güncelleniyor. Tanıma işleminin bitmesini bekleyip yeniden dışa aktarın."
+
+msgid "{} cannot be read right now. {}"
+msgstr "{} şu anda okunamıyor. {}"
+
+msgid "All files"
+msgstr "Tüm dosyalar"
+
+msgid "&Open"
+msgstr "&Aç"
+
+msgid "&Replace"
+msgstr "&Değiştir"
+
+msgid "Select &Folder"
+msgstr "&Klasör Seç"
+
+msgid "&Up"
+msgstr "&Yukarı"
+
+msgid "Cannot read '{}'"
+msgstr "'{}' okunamıyor"
+
+msgid "Choose a file to open"
+msgstr "Açılacak bir dosya seçin"
+
+msgid "{} folders, {} files"
+msgstr "{} klasör, {} dosya"
+
+msgid "This folder is empty"
+msgstr "Bu klasör boş"
+
+msgid "That is not a name a file can have"
+msgstr "Bir dosyaya bu ad verilemez"
+
+msgid "Name:"
+msgstr "Ad:"
+
+msgid "No folders in here"
+msgstr "Burada klasör yok"
+
+msgid "Nothing matches"
+msgstr "Eşleşen yok"
+
+msgid "'{}' was not found"
+msgstr "'{}' bulunamadı"
+
+msgid "Open File"
+msgstr "Dosya Aç"
+
+msgid "Open Files"
+msgstr "Dosyaları Aç"
+
+msgid "Desktop"
+msgstr "Masaüstü"
+
+msgid "Documents"
+msgstr "Belgeler"
+
+msgid "Downloads"
+msgstr "İndirilenler"
+
+msgid "Home"
+msgstr "Ev"
+
+msgid "Pictures"
+msgstr "Resimler"
+
+msgid "Videos"
+msgstr "Videolar"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "'{}' zaten mevcut. Değiştirmek istiyor musunuz?"
+
+msgid "Replace File"
+msgstr "Dosyayı Değiştir"
+
+msgid "Save As"
+msgstr "Farklı Kaydet"
+
+msgid "Type a name to save as"
+msgstr "Kaydetmek için bir ad yazın"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "&Yes"
+msgstr "&Evet"
+
+msgid "&No"
+msgstr "&Hayır"
+
+msgid "&Retry"
+msgstr "&Yeniden dene"

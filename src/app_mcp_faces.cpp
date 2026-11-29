@@ -13,7 +13,6 @@
 #include "pch.h"
 
 #include "app_mcp.h"
-#include "app_mcp_json.h"
 #include "model_db.h"
 #include "model_faces_search.h"
 #include "model_index.h"
@@ -31,15 +30,10 @@ namespace
 	// Face search publishes what it read in batches, so it must stay settled a moment to have finished.
 	constexpr double settle_quiet_s = 0.5;
 
-	bool window_caught_up(const app_frame& app)
-	{
-		return app._invalids.load() == view_invalid::none;
-	}
-
 	// Face search has settled, and the window - the Faces view where it shows - shows what it found.
 	bool faces_caught_up(const app_frame& app)
 	{
-		if (!window_caught_up(app) || !app._state.item_index.faces().is_settled()) return false;
+		if (!agent_window_caught_up(app) || !app._state.item_index.faces().is_settled()) return false;
 		return app._state.view_mode() != view_type::faces || !app._view_faces || app._view_faces->is_current();
 	}
 
@@ -55,7 +49,7 @@ namespace
 		return fraction;
 	}
 
-	void write_at(json_writer& json, const app_frame& app, const recti bounds)
+	void write_at(core::json::writer& json, const app_frame& app, const recti bounds)
 	{
 		json.key("at");
 		const auto at = bounds.is_empty() ? std::nullopt : window_fraction(app, bounds.center());
@@ -69,7 +63,7 @@ namespace
 	}
 
 	// Where a rect of the view frame is, as fractions of the window: its left, top, right and bottom.
-	void write_box(json_writer& json, const app_frame& app, const recti bounds)
+	void write_box(core::json::writer& json, const app_frame& app, const recti bounds)
 	{
 		json.key("box");
 		const auto top_left = bounds.is_empty() ? std::nullopt : window_fraction(app, pointi(bounds.left, bounds.top));
@@ -128,7 +122,7 @@ namespace
 	// The faces on the picture the window shows, where it shows one whole, upright and flat: whom each is, and where,
 	// as the pointer finds them to offer their buttons (docs/faces.md#93-faces-on-a-picture). A video's faces are each
 	// on the frame they were found in, which says whether it is the frame shown, paused.
-	void write_picture(json_writer& json, std::string& text, const app_frame& app)
+	void write_picture(core::json::writer& json, std::string& text, const app_frame& app)
 	{
 		const auto& display = app._state._display;
 		const auto video = display && display->is_one() && display->_item1 && display->_selected_texture1 &&
@@ -182,7 +176,7 @@ namespace
 	{
 		auto& faces = app._state.item_index.faces();
 		const auto mode = app._state.view_mode();
-		json_writer json;
+		core::json::writer json;
 		json.object().text("view", agent_view_name(mode));
 
 		const auto progress = faces.progress();
@@ -378,7 +372,7 @@ namespace
 		}
 
 		json.end_object();
-		return structured_result(std::move(text), json.str());
+		return core::mcp::structured_result(std::move(text), json.str());
 	}
 
 	size_t size_of(const core::mcp::call& call, const std::string_view name, const size_t fallback)
@@ -387,7 +381,7 @@ namespace
 		return n && *n >= 0.0 ? static_cast<size_t>(*n) : fallback;
 	}
 
-	void add_faces_state(mcp_host& host)
+	void add_faces_state(ui::agent_host& host, app_frame& app)
 	{
 		core::mcp::tool t;
 		t.name = "faces_state";
@@ -402,9 +396,8 @@ namespace
 			R"({"type":"object","properties":{"faces":{"type":"integer","minimum":0,"maximum":500,"description":"How many faces to list; 50 by default"},"offset":{"type":"integer","minimum":0,"description":"The first face to list"},"wait_s":{"type":"number","minimum":0,"maximum":600,"description":"How long to wait for face search to settle; 0, the default, answers at once"}},"additionalProperties":false})";
 		t.annotations.read_only = true;
 		t.annotations.idempotent = true;
-		t.handler = [&host](const core::mcp::call_ptr& call)
+		t.handler = [&host, &app](const core::mcp::call_ptr& call)
 		{
-			auto& app = host.app();
 			const auto listed = size_of(*call, "faces", 50);
 			const auto offset = size_of(*call, "offset", 0);
 			const auto wait_s = call->number("wait_s").value_or(0.0);
@@ -415,13 +408,13 @@ namespace
 				return;
 			}
 
-			host.wait_until(call, "faces_state", [&app] { return faces_caught_up(app); }, settle_quiet_s, wait_s,
-			                [&app, listed, offset](bool) { return faces_answer(app, listed, offset); });
+			host.answer_when(call, "faces_state", [&app] { return faces_caught_up(app); }, settle_quiet_s, wait_s,
+			                 false, [&app, listed, offset](bool) { return faces_answer(app, listed, offset); });
 		};
-		host.add(std::move(t), tool_tier::read, true);
+		host.add(std::move(t), ui::agent_tier::read, true);
 	}
 
-	void add_faces_select(mcp_host& host)
+	void add_faces_select(ui::agent_host& host, app_frame& app)
 	{
 		core::mcp::tool t;
 		t.name = "faces_select";
@@ -431,9 +424,8 @@ namespace
 			"cell index. What is selected is what the review commands act on. Answers with faces_state.";
 		t.input_schema =
 			R"({"type":"object","properties":{"rows":{"type":"array","items":{"type":"integer","minimum":0}},"people":{"type":"array","items":{"type":"string"},"description":"Keys or titles, as faces_state shows them"},"cells":{"type":"array","items":{"type":"integer","minimum":0}}},"additionalProperties":false})";
-		t.handler = [&host](const core::mcp::call_ptr& call)
+		t.handler = [&host, &app](const core::mcp::call_ptr& call)
 		{
-			auto& app = host.app();
 			const auto& view = app._view_faces;
 
 			if (app._state.view_mode() != view_type::faces || !view)
@@ -480,7 +472,7 @@ namespace
 			{
 				call->finish(core::mcp::tool_result::error(
 					std::format("No visible People row is called {}: faces_state lists them",
-				                join_text(missing, ", "))));
+				                core::combine(missing, ", ", false))));
 				return;
 			}
 
@@ -494,13 +486,13 @@ namespace
 				view->select_cells(cells);
 			}
 
-			host.wait_until(call, "faces_select", [&app] { return window_caught_up(app); }, caught_up_quiet_s,
-			                caught_up_timeout_s, [&app](bool) { return faces_answer(app, 50, 0); });
+			host.answer_when(call, "faces_select", [&app] { return agent_window_caught_up(app); }, caught_up_quiet_s,
+			                 caught_up_timeout_s, false, [&app](bool) { return faces_answer(app, 50, 0); });
 		};
-		host.add(std::move(t), tool_tier::read, true);
+		host.add(std::move(t), ui::agent_tier::read, true);
 	}
 
-	void add_faces_data(mcp_host& host)
+	void add_faces_data(ui::agent_host& host, app_frame& app)
 	{
 		core::mcp::tool t;
 		t.name = "faces_data";
@@ -512,7 +504,7 @@ namespace
 			"data and Import face data do, without the file pickers a session cannot show. Paths are full paths.";
 		t.input_schema =
 			R"({"type":"object","properties":{"export":{"type":"string"},"import":{"type":"string"}},"additionalProperties":false})";
-		t.handler = [&host](const core::mcp::call_ptr& call)
+		t.handler = [&host, &app](const core::mcp::call_ptr& call)
 		{
 			const auto is_export = call->has("export");
 			const auto text = call->text(is_export ? "export" : "import");
@@ -530,18 +522,18 @@ namespace
 					job->complete(ok ? core::mcp::tool_result::text(message) : core::mcp::tool_result::error(message));
 			};
 
-			auto& state = host.app()._state;
+			auto& state = app._state;
 			if (is_export) export_face_book(state, core::file_path(text), std::move(done));
 			else import_face_book(state, core::file_path(text), std::move(done));
 			host.wait(call, job, 60.0, false);
 		};
-		host.add(std::move(t), tool_tier::write, true);
+		host.add(std::move(t), ui::agent_tier::write, true);
 	}
 }
 
-void add_face_tools(mcp_host& host)
+void add_face_tools(ui::agent_host& host, app_frame& app)
 {
-	add_faces_state(host);
-	add_faces_select(host);
-	add_faces_data(host);
+	add_faces_state(host, app);
+	add_faces_select(host, app);
+	add_faces_data(host, app);
 }

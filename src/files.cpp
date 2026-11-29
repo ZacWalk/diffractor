@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -30,7 +30,8 @@
 #include "libfiles/scan.h"
 #include "libfiles/write.h"
 
-#include "machine.h"
+#include "lib64/listing.h"
+#include "lib64/sid.h"
 
 #define LIBARCHIVE_STATIC
 #include <archive.h>
@@ -330,18 +331,18 @@ static void build_file_types()
 		{file_group::video, "isma", {}, {}},
 		{file_group::video, "ismv", {}, {}},
 		{file_group::audio, "it", {}, {}},
-		{file_group::video, "ivf", "Indeo Video Technology", {}},
+		{file_group::video, "ivf", "On2 IVF video", {}},
 		{file_group::video, "ivr", {}, {}},
 		{file_group::audio, "j2b", {}, {}},
 		{file_group::photo, "j2c", {}, {}},
 		{file_group::photo, "j2k", {}, {}},
 		{file_group::photo, "jif", {}, {}},
 		{file_group::video, "jls", {}, {}},
-		{file_group::photo, "jp2", "JPEG2000", {}},
+		{file_group::photo, "jp2", "JPEG 2000", {}},
 		still_file_type(libfiles::image_format::jpeg),
 		// Its metadata goes to a sidecar: nothing Diffractor uses writes a JPEG 2000 packet, and its own
 		// scan would not read one back.
-		{file_group::photo, "jpx", "Jpeg 2000", file_traits::edit},
+		{file_group::photo, "jpx", "JPEG 2000", file_traits::edit},
 		still_file_type(libfiles::image_format::jxl),
 		{file_group::video, "jss", {}, {}},
 		{file_group::photo, "koa", {}, {}},
@@ -368,7 +369,7 @@ static void build_file_types()
 		{file_group::video, "mjpeg", {}, {}},
 		{file_group::video, "mjpg", {}, {}},
 		{file_group::video, "mk3d", {}, {}},
-		{file_group::audio, "mka", {}, {}},
+		{file_group::audio, "mka", "Matroska audio", {}},
 		{file_group::video, "mks", {}, {}},
 		{file_group::video, "mkv", "Matroska video", {}},
 		{file_group::video, "mlp", {}, {}},
@@ -381,7 +382,8 @@ static void build_file_types()
 		{file_group::photo, "mos", "Leaf raw", file_traits::raw | file_traits::edit},
 		{file_group::audio, "mp3", "MPEG Layer 3",
 	     file_traits::embedded_xmp | file_traits::edit | file_traits::thumbnail | file_traits::in_place_metadata},
-		{file_group::video, "mov", {}, file_traits::embedded_xmp | file_traits::edit | file_traits::in_place_metadata},
+		{file_group::video, "mov", "QuickTime movie",
+	     file_traits::embedded_xmp | file_traits::edit | file_traits::in_place_metadata},
 		{file_group::video, "mp4,mp4a,mp4v,m4v,m4b,f4v,3g2,3gp2,3gp,3gpp,crm", "MPEG-4",
 	     file_traits::embedded_xmp | file_traits::edit | file_traits::in_place_metadata},
 		{file_group::video, "crm", "Canon Cinema RAW Light",
@@ -415,9 +417,9 @@ static void build_file_types()
 		{file_group::video, "nut", {}, {}},
 		{file_group::video, "obu", "AV1 video stream", {}},
 		{file_group::audio, "oga", "Ogg audio", {}},
-		{file_group::audio, "ogg", "container, multimedia", {}},
+		{file_group::audio, "ogg", "Ogg audio", {}},
 		{file_group::video, "ogm", {}, {}},
-		{file_group::video, "ogv", {}, {}},
+		{file_group::video, "ogv", "Ogg video", {}},
 		{file_group::video, "ogx", {}, {}},
 		{file_group::audio, "okt", {}, {}},
 		{file_group::video, "oma", {}, {}},
@@ -445,7 +447,7 @@ static void build_file_types()
 		{file_group::photo, "ppm", "Portable Pixmap", {}},
 		still_file_type(libfiles::image_format::psd),
 		{file_group::audio, "psm", {}, {}},
-		{file_group::video, "psp", "Paint Shop Pro image", {}},
+		{file_group::video, "psp", "Sony PSP video", {}},
 		{file_group::audio, "pt36", {}, {}},
 		{file_group::audio, "ptm", {}, {}},
 		{file_group::video, "pvf", {}, {}},
@@ -459,7 +461,7 @@ static void build_file_types()
 		{file_group::video, "rcv", {}, {}},
 		{file_group::video, "rmd,r3d", "RED", {}},
 		{file_group::video, "rgb", "Silicon Graphics Image", {}},
-		{file_group::video, "rm", "RealAudio (RA, RM)", {}},
+		{file_group::video, "rm", "RealMedia", {}},
 		{file_group::video, "roq", "Quake 3 video", {}},
 		{file_group::video, "rsd", {}, {}},
 		{file_group::video, "rso", {}, {}},
@@ -552,29 +554,29 @@ static void build_file_types()
 		{file_group::video, "yuv", "Raw YUV video format", {}},
 		{file_group::video, "yuv10", {}, {}},
 
-		{file_group::archive, "zip", {}, {file_traits::archive}},
-		{file_group::archive, "rar", {}, {file_traits::archive}},
-		{file_group::archive, "7z", {}, {file_traits::archive}},
-		{file_group::archive, "gz", {}, {file_traits::archive}},
-		{file_group::archive, "tgz", {}, {file_traits::archive}},
-		{file_group::archive, "cpio", {}, {file_traits::archive}},
-		{file_group::archive, "iso", {}, {file_traits::archive}},
-		{file_group::archive, "cab", {}, {file_traits::archive}},
-		{file_group::archive, "pax", {}, {file_traits::archive}},
-		{file_group::archive, "lzip", {}, {file_traits::archive}},
+		{file_group::archive, "zip", "ZIP archive", {file_traits::archive}},
+		{file_group::archive, "rar", "RAR archive", {file_traits::archive}},
+		{file_group::archive, "7z", "7-Zip archive", {file_traits::archive}},
+		{file_group::archive, "gz", "gzip-compressed tar archive", {file_traits::archive}},
+		{file_group::archive, "tgz", "gzip-compressed tar archive", {file_traits::archive}},
+		{file_group::archive, "cpio", "cpio archive", {file_traits::archive}},
+		{file_group::archive, "iso", "ISO 9660 disc image", {file_traits::archive}},
+		{file_group::archive, "cab", "Microsoft Cabinet", {file_traits::archive}},
+		{file_group::archive, "pax", "POSIX pax archive", {file_traits::archive}},
+		{file_group::archive, "lzip", "lzip-compressed tar archive", {file_traits::archive}},
 		{file_group::archive, "lza", {}, {file_traits::archive}},
-		{file_group::archive, "bzip2,bz2", {}, {file_traits::archive}},
-		{file_group::archive, "tar", {}, {file_traits::archive}},
-		{file_group::archive, "lha", {}, {file_traits::archive}},
-		{file_group::archive, "a,ar", {}, {file_traits::archive}},
+		{file_group::archive, "bzip2,bz2", "bzip2-compressed tar archive", {file_traits::archive}},
+		{file_group::archive, "tar", "Tape archive (tar)", {file_traits::archive}},
+		{file_group::archive, "lha", "LHA archive", {file_traits::archive}},
+		{file_group::archive, "a,ar", "Unix ar archive", {file_traits::archive}},
 
-		{file_group::commodore, "d64", {}, {file_traits::disk_image | file_traits::commodore}},
-		{file_group::commodore, "d71", {}, {file_traits::disk_image | file_traits::commodore}},
-		{file_group::commodore, "d81", {}, {file_traits::disk_image | file_traits::commodore}},
-		{file_group::commodore, "t64", {}, {file_traits::commodore}},
-		{file_group::commodore, "crt", {}, {file_traits::commodore}},
-		{file_group::commodore, "prg", {}, {file_traits::commodore}},
-		{file_group::commodore, "p00", {}, {file_traits::commodore}},
+		{file_group::commodore, "d64", "Commodore 1541 disk", {file_traits::disk_image | file_traits::commodore}},
+		{file_group::commodore, "d71", "Commodore 1571 disk", {file_traits::disk_image | file_traits::commodore}},
+		{file_group::commodore, "d81", "Commodore 1581 disk", {file_traits::disk_image | file_traits::commodore}},
+		{file_group::commodore, "t64", "Commodore 64 tape archive", {file_traits::commodore}},
+		{file_group::commodore, "crt", "Commodore 64 cartridge", {file_traits::commodore}},
+		{file_group::commodore, "prg", "Commodore 64 program", {file_traits::commodore}},
+		{file_group::commodore, "p00", "Commodore 64 program saved by PC64", {file_traits::commodore}},
 	};
 
 	int next_id = 0;
@@ -1061,9 +1063,10 @@ namespace
 				throw std::invalid_argument("Invalid clipboard image");
 			}
 
-			auto encoded = libfiles::encode_png(*view, 1, {});
-			for (const auto& note : encoded.notes) core::log_once("libpng", note);
-			return std::move(encoded.data);
+			auto encoded = libfiles::encode_png(*view, {});
+			if (!encoded) throw std::runtime_error(std::string(encoded.message()));
+			for (const auto& note : encoded->notes) core::log_once("libpng", note);
+			return std::move(encoded->data);
 		}
 	};
 }
@@ -2458,6 +2461,7 @@ file_scan_result files::scan_file(const platform::file_ptr& f, const core::file_
 
 			// A still's bytes went to scan_still_bytes, which checksums them; a small file of any other kind
 			// is checksummed here.
+			// NOLINTNEXTLINE(bugprone-use-after-move): data is moved only for a still, which this skips
 			if (!is_bitmap && !data.empty())
 			{
 				result.crc32c = crc32c(data.data(), data.size());
@@ -2913,8 +2917,14 @@ static core::blob repack_as_jxl(const core::cspan jpeg, const core::file_path pa
 	metadata_xmp::update(path_stage, path_src, edits, src_xmp_name, path_stage.extension(".xmp"), in_sidecar, path_dst);
 	const auto staged = platform::blob_from_file(path_stage);
 	auto repacked = libfiles::transcode_jpeg_to_jxl({staged.data(), staged.size()});
-	for (const auto& note : repacked.notes) core::log(__FUNCTION__, note);
-	return core::blob(std::move(repacked.data));
+	if (!repacked)
+	{
+		core::log(__FUNCTION__, repacked.message());
+		return {};
+	}
+
+	for (const auto& note : repacked->notes) core::log(__FUNCTION__, note);
+	return core::blob(std::move(repacked->data));
 }
 
 // A HEIF's gain map restated as its photo stands. libheif turns each item by its own rotation and mirror, and Apple's
@@ -2977,13 +2987,11 @@ static std::optional<gain_map_surface> gain_map_for(const core::const_surface_pt
 		return {};
 	}
 
-	const libfiles::image_view signal_view{signal->pixels(), signal->stride(), signal->width(), signal->height(),
-	                                       core::has_alpha(signal->format()) ? libfiles::pixel_format::rgba16
-	                                                                         : libfiles::pixel_format::rgbx16};
-	const libfiles::image_view base_view{rendition->pixels(), rendition->stride(), rendition->width(),
-	                                     rendition->height(),
-	                                     core::has_alpha(rendition->format()) ? libfiles::pixel_format::bgra8
-	                                                                          : libfiles::pixel_format::bgrx8};
+	const auto signal_view = libfiles_view(*signal, core::has_alpha(signal->format()) ? libfiles::pixel_format::rgba16
+	                                                                                  : libfiles::pixel_format::rgbx16);
+	const auto base_view = libfiles_view(*rendition, core::has_alpha(rendition->format())
+	                                                     ? libfiles::pixel_format::bgra8
+	                                                     : libfiles::pixel_format::bgrx8);
 	const auto made = libfiles::make_gain_map(signal_view, hdr, base_view, 2);
 	if (made.pixels.empty()) return {};
 
@@ -4689,6 +4697,7 @@ namespace
 		{
 			.format = libfiles::image_format::webp,
 			.extensions = "webp",
+			.description = "WebP image",
 			.traits = xmp_edit,
 			.encoded = core::image_format::WEBP,
 			.scan = scan_photo_libfiles,
@@ -5835,10 +5844,10 @@ namespace
 		for (const auto& note : encoder.notes()) core::log("jpeg_encoder", note);
 	}
 
-	[[noreturn]] void fail(const std::string_view where, const libfiles::encode_error& e)
+	[[noreturn]] void fail(const std::string_view where, const std::string_view why)
 	{
-		core::log(where, e.what());
-		throw app_exception(e.what());
+		core::log(where, why);
+		throw app_exception(std::string(why));
 	}
 }
 
@@ -5848,28 +5857,26 @@ core::blob turn_jpeg_losslessly(const libfiles::jpeg_transformer& transformer, l
 {
 	if (over_budget) *over_budget = false;
 
-	try
-	{
-		// simple_transform counts from none at 0, where the EXIF orientation libfiles takes counts from 1.
-		const auto orientation = static_cast<uint16_t>(static_cast<int>(transform) + 1);
-		const auto budget = static_cast<uint64_t>(std::max<int64_t>(render::max_decode_bytes, 0));
-		auto turned = transformer.turn(src, encoder, orientation, budget);
+	// simple_transform counts from none at 0, where the EXIF orientation libfiles takes counts from 1.
+	const auto orientation = static_cast<uint16_t>(static_cast<int>(transform) + 1);
+	const auto budget = static_cast<uint64_t>(std::max<int64_t>(render::max_decode_bytes, 0));
+	auto turned = transformer.turn(src, encoder, orientation, budget);
 
-		if (turned.over_budget)
-		{
-			core::log(__FUNCTION__,
-			          std::format("rotate of {} x {} needs {}, over the {} budget", turned.width, turned.height,
-			                      platform::format_size(core::file_size(turned.workspace_bytes)),
-			                      platform::format_size(core::file_size(render::max_decode_bytes))));
-			if (over_budget) *over_budget = true;
-		}
+	// libjpeg failed part way through a stream it could read, which is an error; a stream cut short is a turn
+	// that cannot be lossless, and leaves the caller to encode it again.
+	if (turned.resource_limit) throw std::bad_alloc();
+	if (turned.invalid && !turned.truncated) fail(__FUNCTION__, turned.error);
 
-		return core::blob(std::move(turned.data));
-	}
-	catch (const libfiles::encode_error& e)
+	if (turned.over_budget)
 	{
-		fail(__FUNCTION__, e);
+		core::log(__FUNCTION__,
+		          std::format("rotate of {} x {} needs {}, over the {} budget", turned.width, turned.height,
+		                      platform::format_size(core::file_size(turned.workspace_bytes)),
+		                      platform::format_size(core::file_size(render::max_decode_bytes))));
+		if (over_budget) *over_budget = true;
 	}
+
+	return core::blob(std::move(turned.data));
 }
 
 // The edits that move a photo's pixels, at its gain map's scale.
@@ -5932,12 +5939,11 @@ std::vector<uint8_t> files::encode_gain_map(const core::const_surface_ptr& map, 
 
 	libfiles::jpeg_options options;
 	options.quality = 95;
-	options.grayscale = grey;
 	options.source = tables;
 
+	// Its four bytes a pixel, blue, green and red; or, grey, its green alone, which the encoder writes as one channel.
+	auto view = libfiles_view(*edited, libfiles::pixel_format::bgrx8);
 	std::vector<uint8_t> grey_rows;
-	const auto* pixels = edited->pixels();
-	auto stride = edited->stride();
 
 	if (grey)
 	{
@@ -5949,13 +5955,15 @@ std::vector<uint8_t> files::encode_gain_map(const core::const_surface_ptr& map, 
 			for (size_t x = 0; x < width; ++x) grey_rows[y * width + x] = line[x * 4 + 1];
 		}
 
-		pixels = grey_rows.data();
-		stride = width;
+		view.pixels = grey_rows.data();
+		view.stride = static_cast<std::ptrdiff_t>(width);
+		view.format = libfiles::pixel_format::gray8;
 	}
 
-	auto encoded = _jpeg_encoder.encode(extent.cx, extent.cy, pixels, stride, 1, {}, options);
+	auto encoded = _jpeg_encoder.encode(view, {}, options);
+	if (!encoded) throw std::runtime_error(std::string(encoded.message()));
 	log_notes(_jpeg_encoder);
-	return encoded;
+	return std::move(encoded->data);
 }
 
 std::vector<uint8_t> files::edit_gain_map(const std::span<const uint8_t> gain_map, const image_edits& edits,
@@ -6049,8 +6057,7 @@ core::surface_ptr sdr_rendition(const core::const_surface_ptr& signal, const lib
 	auto out = std::make_shared<core::surface>();
 	if (!out->alloc(signal->dimensions(), format, signal->orientation())) return {};
 
-	const libfiles::image_view view{signal->pixels(), signal->stride(), signal->width(), signal->height(),
-	                                alpha ? libfiles::pixel_format::rgba16 : libfiles::pixel_format::rgbx16};
+	const auto view = libfiles_view(*signal, alpha ? libfiles::pixel_format::rgba16 : libfiles::pixel_format::rgbx16);
 	const auto to = wide ? (alpha ? libfiles::pixel_format::rgba16 : libfiles::pixel_format::rgbx16)
 	                     : (alpha ? libfiles::pixel_format::bgra8 : libfiles::pixel_format::bgrx8);
 	if (!libfiles::map_hdr_to_sdr(view, hdr, to, {out->pixels(), out->stride()})) return {};
@@ -6070,7 +6077,13 @@ std::optional<libfiles::image_view> libfiles_view(const core::surface& s)
 	default: return {};
 	}
 
-	return libfiles::image_view{s.pixels(), s.stride(), s.width(), s.height(), format};
+	return libfiles_view(s, format);
+}
+
+libfiles::image_view libfiles_view(const core::surface& s, const libfiles::pixel_format format)
+{
+	const auto v = s.view();
+	return {v.pixels, v.stride, v.width, v.height, format};
 }
 
 core::const_surface_ptr profile_rendition(const core::const_surface_ptr& pixels, const std::span<const uint8_t> profile,
@@ -6148,7 +6161,6 @@ core::image_ptr save_jpeg(const core::const_surface_ptr& surface, const libfiles
 	const auto surface_in = narrowed(surface);
 	if (!is_valid(surface_in)) return {};
 
-	const auto dimensions_in = surface_in->dimensions();
 	const auto orientation_in = surface_in->orientation();
 
 	libfiles::jpeg_options options;
@@ -6158,21 +6170,16 @@ core::image_ptr save_jpeg(const core::const_surface_ptr& surface, const libfiles
 	std::optional<libfiles::jpeg_encoder> own;
 	auto& e = encoder ? *encoder : own.emplace();
 
-	try
-	{
-		auto data = e.encode(dimensions_in.cx, dimensions_in.cy, surface_in->pixels(), surface_in->stride(),
-		                     static_cast<uint16_t>(orientation_in), metadata, options);
-		log_notes(e);
+	// Four bytes a pixel, the fourth not written, as JPEG has no alpha.
+	auto view = libfiles_view(*surface_in, libfiles::pixel_format::bgrx8);
+	view.orientation = static_cast<uint16_t>(orientation_in);
+	auto encoded = e.encode(view, metadata, options);
+	log_notes(e);
+	if (!encoded) fail(__FUNCTION__, encoded.message());
 
-		return std::make_shared<core::image>(core::blob(std::move(data)),
-		                                     sizei{static_cast<int>(e.width()), static_cast<int>(e.height())},
-		                                     core::image_format::JPEG, orientation_in);
-	}
-	catch (const libfiles::encode_error& ex)
-	{
-		log_notes(e);
-		fail(__FUNCTION__, ex);
-	}
+	return std::make_shared<core::image>(core::blob(std::move(encoded->data)),
+	                                     sizei{static_cast<int>(e.width()), static_cast<int>(e.height())},
+	                                     core::image_format::JPEG, orientation_in);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -6185,38 +6192,35 @@ core::image_ptr save_png(const core::const_surface_ptr& surface_in, const libfil
 
 	const auto dims = surface_in->dimensions();
 
-	libfiles::image_view view;
-	view.pixels = surface_in->pixels();
-	view.stride = surface_in->stride();
-	view.width = static_cast<uint32_t>(dims.cx);
-	view.height = static_cast<uint32_t>(dims.cy);
 	// Sixteen bits a channel stay sixteen. Anything but RGB is written with its fourth channel as alpha.
+	auto format = libfiles::pixel_format::bgra8;
 	switch (surface_in->format())
 	{
-	case core::texture_format::RGB: view.format = libfiles::pixel_format::bgrx8; break;
-	case core::texture_format::RGBX16: view.format = libfiles::pixel_format::rgbx16; break;
-	case core::texture_format::RGBA16: view.format = libfiles::pixel_format::rgba16; break;
-	default: view.format = libfiles::pixel_format::bgra8; break;
+	case core::texture_format::RGB: format = libfiles::pixel_format::bgrx8; break;
+	case core::texture_format::RGBX16: format = libfiles::pixel_format::rgbx16; break;
+	case core::texture_format::RGBA16: format = libfiles::pixel_format::rgba16; break;
+	default: break;
 	}
+
+	auto view = libfiles_view(*surface_in, format);
+	view.orientation = static_cast<uint16_t>(surface_in->orientation());
 
 	libfiles::embedded_metadata embedded(metadata);
 	embedded.hdr = hdr;
 
-	try
-	{
-		auto encoded = libfiles::encode_png(view, static_cast<uint16_t>(surface_in->orientation()), embedded);
+	auto encoded = libfiles::encode_png(view, embedded);
 
-		// libpng's warnings go to the quiet debug log rather than the console and the test output.
-		for (const auto& note : encoded.notes) core::log_once("libpng", note);
-
-		return std::make_shared<core::image>(core::blob(std::move(encoded.data)), dims, core::image_format::PNG,
-		                                     surface_in->orientation());
-	}
-	catch (const libfiles::encode_error& e)
+	if (!encoded)
 	{
-		core::log_once(__FUNCTION__, e.what());
-		throw app_exception(e.what());
+		core::log_once(__FUNCTION__, encoded.message());
+		throw app_exception(std::string(encoded.message()));
 	}
+
+	// libpng's warnings go to the quiet debug log rather than the console and the test output.
+	for (const auto& note : encoded->notes) core::log_once("libpng", note);
+
+	return std::make_shared<core::image>(core::blob(std::move(encoded->data)), dims, core::image_format::PNG,
+	                                     surface_in->orientation());
 }
 
 namespace
@@ -6394,18 +6398,16 @@ core::image_ptr save_webp(const core::const_surface_ptr& surface, const libfiles
 	const auto dimensions = surface_in->dimensions();
 	const auto cs = surface_in->color_space();
 
-	libfiles::image_view view;
-	view.pixels = surface_in->pixels();
-	view.stride = surface_in->stride();
-	view.width = static_cast<uint32_t>(dimensions.cx);
-	view.height = static_cast<uint32_t>(dimensions.cy);
+	auto view = libfiles_view(*surface_in, libfiles::pixel_format::bgrx8);
+	view.orientation = static_cast<uint16_t>(surface_in->orientation());
 
 	switch (surface_in->format())
 	{
-	case core::texture_format::RGB: view.format = libfiles::pixel_format::bgrx8; break;
+	case core::texture_format::RGB: break;
 	case core::texture_format::ARGB: view.format = libfiles::pixel_format::bgra8; break;
 	case core::texture_format::NV12:
-		// Only the matrix VP8 assumes: a rec709 or rec2020 frame would be encoded as if it were 601.
+		// Only the matrix VP8 assumes: a rec709 or rec2020 frame would be encoded as if it were 601. Its chroma
+		// follows its luma, at the luma's stride.
 		if (cs != core::color_space::rec601_full && cs != core::color_space::rec601_limited) return {};
 		view.format = libfiles::pixel_format::nv12;
 		view.limited_range = cs == core::color_space::rec601_limited;
@@ -6419,11 +6421,16 @@ core::image_ptr save_webp(const core::const_surface_ptr& surface, const libfiles
 	options.lossy_alpha = params.webp_lossy_alpha;
 	options.fast = params.webp_fast;
 
-	auto encoded = libfiles::encode_webp(view, static_cast<uint16_t>(surface_in->orientation()), metadata, options);
-	for (const auto& note : encoded.notes) core::log(__FUNCTION__, note);
-	if (encoded.data.empty()) return {};
+	auto encoded = libfiles::encode_webp(view, metadata, options);
 
-	return std::make_shared<core::image>(core::blob(std::move(encoded.data)), dimensions, core::image_format::WEBP,
+	if (!encoded)
+	{
+		core::log(__FUNCTION__, encoded.message());
+		return {};
+	}
+
+	for (const auto& note : encoded->notes) core::log(__FUNCTION__, note);
+	return std::make_shared<core::image>(core::blob(std::move(encoded->data)), dimensions, core::image_format::WEBP,
 	                                     surface_in->orientation());
 }
 
@@ -6477,8 +6484,8 @@ core::surface_ptr load_psd(read_stream& s, load_diagnostic* const diagnostic, co
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
-// Commodore 64 disk, tape, cartridge and program images: the listing libfiles makes of one, drawn by
-// libfiles into a surface for the disk control's texture. And SID tunes, whose header lib64 reads.
+// Commodore 64 disk, tape, cartridge and program images: the listing lib64 makes of one, drawn by lib64
+// into a surface for the disk control's texture. And SID tunes, whose header lib64 reads.
 
 namespace
 {
@@ -6508,7 +6515,7 @@ namespace
 	}
 }
 
-core::const_surface_ptr files::c64_listing_surface(const libfiles::c64_listing& listing, const uint32_t fg,
+core::const_surface_ptr files::c64_listing_surface(const lib64::media_listing& listing, const uint32_t fg,
                                                    const uint32_t bg)
 {
 	if (listing.rows.empty() || listing.columns == 0) return {};
@@ -6518,10 +6525,12 @@ core::const_surface_ptr files::c64_listing_surface(const libfiles::c64_listing& 
 	                                    core::texture_format::RGB);
 	if (!pixels) return {};
 
-	// RGB textures upload as B8G8R8X8, the order libfiles draws in, given its colours as 0xRRGGBB. A
-	// listing is a whole number of eight-pixel cells wide, so its rows fill their stride, and no padding
-	// goes to the GPU unwritten.
-	libfiles::draw_c64_listing(listing, {pixels, surface->stride()}, core::bgr(fg), core::bgr(bg));
+	// RGB textures upload as B8G8R8X8, which is how lib64's 0x00RRGGBB pixels lie in memory. A listing is a
+	// whole number of eight-pixel cells wide, so its rows fill their stride, and no padding goes to the GPU
+	// unwritten.
+	const auto stride = surface->stride() / sizeof(uint32_t);
+	const std::span<uint32_t> rows(reinterpret_cast<uint32_t*>(pixels), stride * listing.height());
+	if (!lib64::draw_listing(listing, rows, stride, core::bgr(fg), core::bgr(bg))) return {};
 	return surface;
 }
 
@@ -6530,7 +6539,7 @@ file_scan_result files::scan_c64_media(const core::cspan data)
 	file_scan_result result;
 	if (data.empty()) return result;
 
-	const auto listing = libfiles::list_c64_media({data.data, data.size});
+	const auto listing = lib64::list_media({data.data, data.size}).value();
 	if (listing.rows.empty() && listing.title.empty()) return result;
 
 	// Each file by its name as the listing prints it, between its quotes. A cartridge, or a program file holding the
@@ -6564,8 +6573,9 @@ file_scan_result files::scan_c64_media(const core::cspan data)
 file_scan_result files::scan_sid(const core::cspan data)
 {
 	file_scan_result result;
-	sid_tune_info info;
-	if (data.empty() || !machine::parse_sid(data.data, data.size, info)) return result;
+	const auto tune = lib64::read_sid_tune({data.data, data.size});
+	if (!tune) return result;
+	const auto& info = *tune;
 
 	const auto texts = read_sid_header_texts(data);
 	const auto& title = texts.title;

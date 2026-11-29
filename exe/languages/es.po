@@ -2192,6 +2192,9 @@ msgstr "Al sobrescribir un archivo con cambios irreversibles, hacer una copia de
 msgid "Check for updates by connecting to the internet"
 msgstr "Buscar actualizaciones conectándose a Internet"
 
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "Confirmar al eliminar elementos. Los elementos eliminados se mueven a la papelera."
+
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "Confirmar al eliminar elementos. Los elementos eliminados se mueven a la papelera de reciclaje."
 
@@ -2835,8 +2838,14 @@ msgstr "Los archivos cambiaron después del análisis. Vuelve a analizar para re
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "Archivos locales que se eliminarán: {}. Archivos remotos que se eliminarán: {}."
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "La sincronización eliminará archivos de forma permanente. Estos archivos no se pueden recuperar de la Papelera."
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "La sincronización eliminará archivos de forma permanente. Estos archivos no se pueden recuperar de la Papelera de reciclaje."
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "Los archivos existentes se sobrescribirán. Su contenido actual no se puede recuperar de la Papelera."
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "Los archivos existentes se sobrescribirán. Su contenido actual no se puede recuperar de la Papelera de reciclaje."
@@ -3192,6 +3201,11 @@ msgid_plural ""
 msgstr[0] "1 elemento fue importado, pero no se pudo establecer su fecha de creación."
 msgstr[1] "{count} elementos fueron importados, pero no se pudo establecer su fecha de creación."
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name} se moverá a la papelera."
+msgstr[1] "{count} elementos ({size}) se moverán a la papelera."
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "{first-name} se moverá a la papelera de reciclaje si Windows puede reciclarlo."
@@ -3206,6 +3220,9 @@ msgid "You are about to delete {count} item."
 msgid_plural "You are about to delete {count} items."
 msgstr[0] "Está a punto de eliminar {count} elemento."
 msgstr[1] "Está a punto de eliminar {count} elementos."
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "Estos elementos no se pueden mover a la papelera. Se eliminarán permanentemente y no se podrán recuperar."
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "Estos elementos se encuentran en una ruta de red. Se eliminarán permanentemente y no se podrán recuperar de la papelera de reciclaje."
@@ -4643,3 +4660,96 @@ msgstr "Decisiones que no se exportaron por no tener una firma inequívoca: {}."
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "Se está actualizando el registro de rostros. Espere a que termine el reconocimiento y vuelva a exportar."
+
+msgid "{} cannot be read right now. {}"
+msgstr "No se puede leer {} en este momento. {}"
+
+msgid "All files"
+msgstr "Todos los archivos"
+
+msgid "&Open"
+msgstr "&Abrir"
+
+msgid "&Replace"
+msgstr "&Reemplazar"
+
+msgid "Select &Folder"
+msgstr "&Seleccionar carpeta"
+
+msgid "&Up"
+msgstr "Subir un &nivel"
+
+msgid "Cannot read '{}'"
+msgstr "No se puede leer '{}'"
+
+msgid "Choose a file to open"
+msgstr "Elija un archivo para abrir"
+
+msgid "{} folders, {} files"
+msgstr "{} carpetas, {} archivos"
+
+msgid "This folder is empty"
+msgstr "Esta carpeta está vacía"
+
+msgid "That is not a name a file can have"
+msgstr "Un archivo no puede tener ese nombre"
+
+msgid "Name:"
+msgstr "Nombre:"
+
+msgid "No folders in here"
+msgstr "No hay carpetas aquí"
+
+msgid "Nothing matches"
+msgstr "Nada coincide"
+
+msgid "'{}' was not found"
+msgstr "No se encontró '{}'"
+
+msgid "Open File"
+msgstr "Abrir archivo"
+
+msgid "Open Files"
+msgstr "Abrir archivos"
+
+msgid "Desktop"
+msgstr "Escritorio"
+
+msgid "Documents"
+msgstr "Documentos"
+
+msgid "Downloads"
+msgstr "Descargas"
+
+msgid "Home"
+msgstr "Carpeta personal"
+
+msgid "Pictures"
+msgstr "Imágenes"
+
+msgid "Videos"
+msgstr "Vídeos"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "'{}' ya existe. ¿Quiere reemplazarlo?"
+
+msgid "Replace File"
+msgstr "Reemplazar archivo"
+
+msgid "Save As"
+msgstr "Guardar como"
+
+msgid "Type a name to save as"
+msgstr "Escriba un nombre para guardar"
+
+msgid "OK"
+msgstr "Aceptar"
+
+msgid "&Yes"
+msgstr "&Sí"
+
+msgid "&No"
+msgstr "&No"
+
+msgid "&Retry"
+msgstr "&Reintentar"

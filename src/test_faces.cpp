@@ -1088,6 +1088,60 @@ static void should_put_away_the_faces_of_pictures_the_index_no_longer_holds()
 	assert_equal(1u, search.progress().done, "with nothing left to read"sv);
 }
 
+// docs/faces.md#31-turning-it-on-and-off: a kind turned on while face search is on puts away what it holds and loads
+// it again, and the scan reads the collection afresh - also where a pass was already waiting to run. That pass, for the
+// session that was put away, reads nothing; it must not forget the pass the new session asked for while it waited.
+static void should_scan_for_a_kind_turned_on_while_a_pass_waits_to_run()
+{
+	const auto folder = test_temps.next_folder("faces-turn-on-again");
+	platform::copy_file(test_files_folder().combine_file("Test.jpg"), test_temps.next_path_in(folder, ".jpg"), false,
+	                    false);
+
+	// The faces queue's thread runs a pass when it gets to it, which may be after the database's has loaded the
+	// records: here the passes wait for the test, and every other task runs at once.
+	class waiting_scans final : public null_async_strategy
+	{
+	public:
+		std::deque<std::function<void()>> scans;
+
+		void queue_async(const async_queue q, const std::function<void()> f) override
+		{
+			if (q == async_queue::faces) scans.push_back(f);
+			else f();
+		}
+	};
+
+	waiting_scans as;
+	const location_cache locations;
+	index_state index(as, locations);
+	core::index_roots roots;
+	roots.folders.emplace(folder);
+	index.index_roots(roots);
+	index.index_folders(test_token);
+	index.cache_load_complete();
+	index.scan_uncached(test_token);
+
+	auto& search = index.faces();
+	search.configure(true, false, false);
+	search.loaded();
+	// What turning videos on does: resumes, which asks for a pass, then asks for the other kind...
+	search.pause(false);
+	search.turn_on(true, true);
+	// ...and what the database's task does once it has loaded the records: its pass finds the first still waiting.
+	search.loaded();
+	search.start_scan();
+
+	while (!as.scans.empty())
+	{
+		const auto scan = std::move(as.scans.front());
+		as.scans.pop_front();
+		scan();
+	}
+
+	assert_equal(1u, search.progress().eligible, "the collection's picture is counted"sv);
+	assert_equal(1u, search.progress().done, "and read by the pass the new session asked for"sv);
+}
+
 // A video of `frames` a second apiece - each a picture of `extent`, or grey where there is none - written as YUV4MPEG2,
 // which FFmpeg reads with no encoder, every frame a key frame.
 static void write_y4m(const core::file_path path, const std::vector<core::const_surface_ptr>& frames,
@@ -1478,11 +1532,12 @@ static void should_refuse_invalid_face_csv_without_changing_the_book()
 	const auto before = book.to_csv();
 	const auto generation = book.generation();
 	auto persisted = false;
-	book.persist_to([&](faces::book_write) { persisted = true; });
+	book.persist_to([&](const faces::book_write&) { persisted = true; });
 	const auto header = legacy_face_header(3);
 	const auto person = "person,10,Alice,,,,,,,,,\r\n"s;
 	const auto path = core::windows_path_semantics ? "C:\\Photos\\one.jpg"sv : "/photos/one.jpg"sv;
 	const auto face = std::format("face,,,{},0.1,0.2,0.3,0.4,0,", path);
+	const auto valid = header + person;
 	for (const auto& bad :
 	     {person, "person,20,aLiCe,,,,,,,,,\r\n"s, "group,10,2,,,,,,,,,\r\n"s, "person,20,\"unterminated,,,,,,,,,\r\n"s,
 	      "alias,99,Former,,,,,,,,,\r\n"s, "alias,10,aLiCe,,,,,,,,,\r\n"s, face + "99,0,\r\n", face + ",0,99\r\n",
@@ -1491,7 +1546,7 @@ static void should_refuse_invalid_face_csv_without_changing_the_book()
 	      std::format("face,,,{},0.1,0.2,-0.3,0.4,0,,0,\r\n", path),
 	      std::format("face,,,{},0.1,0.2,0.3,0.4,256,,0,\r\n", path)})
 	{
-		const auto result = book.import_csv(header + person + bad);
+		const auto result = book.import_csv(valid + bad);
 		assert_equal(true, !result.ok && !result.error.empty(), "malformed or inconsistent CSV refused"sv);
 	}
 	for (const char version : {'1', '9'})
@@ -2208,6 +2263,7 @@ namespace
 			const auto piece = std::max<size_t>(1, count / (static_cast<size_t>(threads) * 8));
 			std::atomic_size_t next = 0;
 			std::vector<std::jthread> pool;
+			pool.reserve(static_cast<size_t>(threads));
 			for (auto t = 0; t < threads; ++t)
 				pool.emplace_back([&]
 				{
@@ -2337,6 +2393,7 @@ static void should_make_the_same_overview_on_one_thread_as_on_several()
 {
 	recognition_fixture f;
 	std::vector<uint32_t> ids;
+	ids.reserve(6);
 	for (auto p = 0; p < 6; ++p) ids.push_back(f.book.create(std::format("Person {}", p)));
 	for (auto k = 0; k < 400; ++k)
 	{
@@ -2531,7 +2588,7 @@ static void should_offer_the_one_face_of_a_picture_to_the_one_person_it_names()
 	f.marks[f.path("rejected.jpg")] = {{f.left, 0, 0, false, {ann}}};
 	const auto read = [&](const core::file_path path) -> faces::picture_evidence
 	{
-		const auto names = [](std::vector<std::string> n)
+		const auto names = [](const std::vector<std::string>& n)
 		{
 			return core::cache(core::combine(n));
 		};
@@ -4017,6 +4074,8 @@ void register_faces_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should keep faces in the store by picture"s, should_keep_faces_in_the_store_by_picture);
 	tests.add("Should put away the faces of pictures the index no longer holds"s,
 	          should_put_away_the_faces_of_pictures_the_index_no_longer_holds);
+	tests.add("Should scan for a kind turned on while a pass waits to run"s,
+	          should_scan_for_a_kind_turned_on_while_a_pass_waits_to_run);
 	tests.add("Should read a video's faces from its key frames"s, should_read_a_videos_faces_from_its_key_frames);
 	tests.add("Should tell the window of face scan progress a few times a second"s,
 	          should_tell_the_window_of_face_scan_progress_a_few_times_a_second);

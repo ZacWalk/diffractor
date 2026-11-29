@@ -46,6 +46,8 @@ static void should_name_files_after_the_application()
 	assert_equal("diffractor"sv, core::app_file_stem(), "file stem");
 	assert_equal("diffractor.log"sv, platform::log_path.name(), "log");
 	assert_equal("diffractor.previous.log"sv, platform::previous_log_path.name(), "previous log");
+	// The ID the desktop file, the AppStream metadata and the Flatpak in packaging/ carry; case matters to all three.
+	assert_equal_strict("com.diffractor.Diffractor"sv, core::app_id(), "application ID");
 }
 
 static void should_complete_result_scope()
@@ -666,7 +668,7 @@ static void should_convert_utf8()
 		const auto round_tripped_utf16 = core::utf8_to_utf16(actual_utf8);
 		assert_equal(1, static_cast<int>(round_tripped_utf16.size()),
 		             std::format("icon round-trip UTF-16 length for 0x{:X}", icon_val));
-		assert_equal(static_cast<int>(icon_val), round_tripped_utf16[0],
+		assert_equal(static_cast<int>(icon_val), static_cast<int>(round_tripped_utf16[0]),
 		             std::format("icon round-trip code point for 0x{:X}", icon_val));
 
 		// Also verify str:: matches platform:: conversion
@@ -1054,16 +1056,17 @@ static void should_parse_command_line()
 
 	command_line_t cl_agent;
 	cl_agent.parse(std::format("-mcp -mcp-ui:offscreen -MCP-ALLOW:write,capture \"{}\"", path3));
-	assert_equal(true, cl_agent.agent, "an agent session");
-	assert_equal("offscreen"sv, cl_agent.agent_ui, "where its window is");
-	assert_equal("write,capture"sv, cl_agent.agent_allow, "what it may do beyond reading");
+	assert_equal(true, cl_agent.agent.session, "an agent session");
+	assert_equal("offscreen"s, cl_agent.agent.ui, "where its window is");
+	assert_equal("write,capture"s, cl_agent.agent.allow, "what it may do beyond reading");
 	assert_equal(false, cl_agent.can_forward_file(), "an agent session is never handed to a running window");
 
 	command_line_t cl_tool;
 	cl_tool.parse("-tool:movie_check \"projects=C:\\my movies\\trip.dfv\" skip_missing=true -no-gpu");
-	assert_equal("movie_check"sv, cl_tool.tool, "a single tool call");
-	assert_equal(2_z, cl_tool.tool_arguments.size(), "its arguments are the parts after it");
-	assert_equal("projects=C:\\my movies\\trip.dfv"sv, cl_tool.tool_arguments.front(), "a quoted one keeps its space");
+	assert_equal("movie_check"s, cl_tool.agent.tool, "a single tool call");
+	assert_equal(2_z, cl_tool.agent.tool_arguments.size(), "its arguments are the parts after it");
+	assert_equal("projects=C:\\my movies\\trip.dfv"s, cl_tool.agent.tool_arguments.front(),
+	             "a quoted one keeps its space");
 	assert_equal(true, cl_tool.no_gpu, "and a switch among them still parses");
 	assert_equal(true, cl_tool.selection.is_empty(), "an argument naming a path is the tool's, not a file to open");
 
@@ -1207,22 +1210,29 @@ static void should_find_text()
 
 static void should_compare_versions()
 {
-	const core::version current_version(s_app_version);
+	const df::app_version current_version(s_app_version);
 	assert_equal(s_app_version, current_version.to_string(), "Can parse and to_string current version");
 
-	const core::version test_version1("123.45");
-	const core::version test_version1b("123.45");
-	const core::version test_version2("456.1");
+	const df::app_version test_version1("1.23.45");
+	const df::app_version test_version1b("1.23.45");
+	const df::app_version test_version2("4.56.1");
 
-	assert_equal("123.45", test_version1.to_string(), "Can parse and to_string test version 1");
-	assert_equal("456.1", test_version2.to_string(), "Can parse and to_string test version 2");
+	assert_equal("1.23.45", test_version1.to_string(), "Can parse and to_string test version 1");
+	assert_equal("4.56.1", test_version2.to_string(), "Can parse and to_string test version 2");
 
 	assert_equal(true, test_version1 < test_version2, "Less op version");
 	assert_equal(false, test_version2 < test_version1, "Less op version");
 	assert_equal(false, test_version1 == test_version2, "== op version");
 	assert_equal(true, test_version1 == test_version1b, "== op version");
 
-	assert_equal("457.1", (test_version2 + 1).to_string(), "+ op version");
+	// The two-part form older builds and the update check use reads as the same version.
+	assert_equal("1.27.4", df::app_version("127.4").to_string(), "two-part version");
+	assert_equal(true, df::app_version("127.4") == df::app_version("1.27.4"), "both forms are one version");
+	assert_equal(true, df::app_version("127.5") > df::app_version("1.27.4"), "an offer in the old form is newer");
+	assert_equal(true, df::app_version("1.28.0") > df::app_version("127.9"), "the next line is newer");
+	assert_equal(true, df::app_version("1.27.4.1316") == df::app_version("1.27.4"), "a build is not the version");
+	assert_equal(true, df::app_version("127.4.1316") == df::app_version("1.27.4"), "nor in the two-part form");
+	assert_equal(127, df::app_version("1.27.4").line(), "the release line");
 }
 
 // Verifies the append-only string interning table: one shared immutable copy per unique

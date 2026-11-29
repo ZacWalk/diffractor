@@ -6195,16 +6195,20 @@ static void should_forward_checkbox_hits_to_visible_checked_child()
 	checkbox->checked(false);
 	assert_equal(false, checkbox->is_control_area({15, 25}, {}), "unchecked child is not interactive");
 	hit_test_context unchecked_ctx{{15, 25}, recti(0, 0, 200, 100)};
+	// NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks): a shared_ptr owns it; MSVC's count is opaque
 	assert_equal(true, checkbox->controller_from_location(host, {15, 25}, {}, unchecked_ctx) == nullptr,
 	             "unchecked child receives no controller lookup");
+	// NOLINTEND(clang-analyzer-cplusplus.NewDeleteLeaks)
 
 	checkbox->checked(true);
 	checkbox->collapse_child_when_unchecked();
 	checkbox->checked(false);
 	assert_equal(false, checkbox->is_control_area({15, 25}, {}), "collapsed child is not interactive");
 	hit_test_context collapsed_ctx{{15, 25}, recti(0, 0, 200, 100)};
+	// NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks): a shared_ptr owns it; MSVC's count is opaque
 	assert_equal(true, checkbox->controller_from_location(host, {15, 25}, {}, collapsed_ctx) == nullptr,
 	             "collapsed child receives no controller lookup");
+	// NOLINTEND(clang-analyzer-cplusplus.NewDeleteLeaks)
 }
 
 // Every layout of a task view enabled every control in its panel, so the options of a format not
@@ -6868,6 +6872,7 @@ static void should_show_and_take_a_slider_value_in_tenths_as_seconds()
 	slider.edit_change("1e999");
 	assert_equal(600, value, "and to a minute, however long the typed number");
 
+	// NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores): the slider holds value by reference and shows it next
 	value = 125;
 	slider.show_bound_value();
 	assert_equal("12.5"sv, box->window_text(), "a value its owner sets shows in seconds");
@@ -9119,7 +9124,7 @@ static void should_start_a_commodore_cartridge()
 	assert_equal(true, v.display->_c64 != nullptr, "Start starts the machine");
 	assert_equal(1_z, v.as.pending_worker_count(async_queue::emulator), "on the emulator's queue");
 
-	libfiles::c64_listing blank;
+	lib64::media_listing blank;
 	blank.rows.emplace_back().file_type = 0x99;
 	assert_equal("PITFALL"sv, c64_cartridge_title(blank, "pitfall"), "a blank header gives way to the file's name");
 }

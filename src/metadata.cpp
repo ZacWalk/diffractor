@@ -456,6 +456,49 @@ static void record_xmp_error(const std::string_view context, const std::string_v
 	core::log_once(context, message);
 }
 
+namespace
+{
+	// A packet libfiles refuses where the XMP Toolkit throws - one it rejected whole as it parsed it, a path that
+	// names nothing it could hold, an edit it could not make - thrown, so that each read or write below stops there
+	// and reports it in libfiles' words, and nothing is written. libfiles keeps the first such failure in the
+	// packet's status.
+	class xmp_refused : public std::runtime_error
+	{
+	public:
+		using std::runtime_error::runtime_error;
+	};
+
+	// A write libfiles reports failed - the file changed after the update was planned, or a stream refused a read
+	// or a write - thrown, so that each caller reports it with the file it was writing.
+	class write_failure : public std::runtime_error
+	{
+	public:
+		using std::runtime_error::runtime_error;
+	};
+
+	void parse_packet(libfiles::xmp::meta& xmp, const std::string_view text)
+	{
+		if (!xmp.parse(text)) throw xmp_refused(std::string(xmp.status().message()));
+	}
+
+	void require_whole(const libfiles::xmp::meta& xmp)
+	{
+		if (const auto status = xmp.status(); !status) throw xmp_refused(std::string(status.message()));
+	}
+
+	std::string serialized(const libfiles::xmp::meta& xmp, const libfiles::xmp::serialize_options& options = {})
+	{
+		auto text = xmp.serialize(options);
+		if (!text) throw xmp_refused(std::string(text.message()));
+		return std::move(*text);
+	}
+
+	void require_written(const libfiles::result<void>& written)
+	{
+		if (!written) throw write_failure(std::string(written.message()));
+	}
+}
+
 // ---- Face regions: docs/faces.md#10-saving-names-to-files --------------------------------------------------------------
 
 namespace face_xmp
@@ -586,7 +629,7 @@ static void apply_face_names(libfiles::xmp::meta& meta, const face_name_edits& e
 		r.face = type && core::icmp(core::trim(*type), "Face") == 0;
 		r.name = held(meta, regions, item + "Name");
 
-		const auto at = item + "Area/" + st;
+		const auto at = std::format("{}Area/{}", item, st);
 		const auto x = real_at(meta, regions, at + "x");
 		const auto y = real_at(meta, regions, at + "y");
 		const auto w = real_at(meta, regions, at + "w");
@@ -614,6 +657,9 @@ static void apply_face_names(libfiles::xmp::meta& meta, const face_name_edits& e
 
 		list_items.push_back(std::move(r));
 	}
+
+	// A region the packet holds in a form its paths cannot name stops the edit, before anything is decided by it.
+	require_whole(meta);
 
 	const auto space = faces::space_of_regions(applied_to, edits.stored, edits.orientation);
 	const auto has_areas = std::ranges::any_of(list_items, [](const region& r) { return r.area || r.foreign_unit; });
@@ -891,12 +937,13 @@ static void apply_face_names(libfiles::xmp::meta& meta, const face_name_edits& e
 		for (const auto& r : added)
 		{
 			const auto item = std::format("{}[{}]", list, meta.count_array_items(regions, list) + 1);
+			const auto fields = std::format("{}/{}", item, rs);
 			meta.set_composite(regions, item, lx::value_is_struct);
-			meta.set_property(regions, item + "/" + rs + "Type", "Face");
-			if (r.name) meta.set_property(regions, item + "/" + rs + "Name", *r.name);
+			meta.set_property(regions, fields + "Type", "Face");
+			if (r.name) meta.set_property(regions, fields + "Name", *r.name);
 			if (r.area)
 			{
-				meta.set_composite(regions, item + "/" + rs + "Area", lx::value_is_struct);
+				meta.set_composite(regions, fields + "Area", lx::value_is_struct);
 				write_area(meta, rs, st, item, *r.area);
 			}
 		}
@@ -1242,7 +1289,7 @@ prop::panorama_geometry metadata_xmp::panorama(const core::file_path path)
 			libfiles::xmp::meta xmp;
 			if (const auto packet = read_file_packet(path))
 			{
-				if (!packet->packet.empty()) xmp.parse(packet->packet);
+				if (!packet->packet.empty()) parse_packet(xmp, packet->packet);
 			}
 			else
 			{
@@ -1251,7 +1298,7 @@ prop::panorama_geometry metadata_xmp::panorama(const core::file_path path)
 				files ff;
 				const auto scanned = ff.scan_file(path, false, ft);
 				if (!scanned.success) record_xmp_error(__FUNCTION__, "the panorama metadata could not be read");
-				if (!scanned.metadata.xmp.empty()) xmp.parse(packet_text(scanned.metadata.xmp));
+				if (!scanned.metadata.xmp.empty()) parse_packet(xmp, packet_text(scanned.metadata.xmp));
 			}
 			read_panorama_geometry(xmp, result);
 			if (result.is_valid()) return result;
@@ -1267,7 +1314,7 @@ prop::panorama_geometry metadata_xmp::panorama(const core::file_path path)
 		if (!sidecar.empty())
 		{
 			libfiles::xmp::meta xmp;
-			xmp.parse(std::string_view(std::bit_cast<const char*>(sidecar.data()), sidecar.size()));
+			parse_packet(xmp, std::string_view(std::bit_cast<const char*>(sidecar.data()), sidecar.size()));
 			read_panorama_geometry(xmp, result);
 		}
 	}
@@ -1451,6 +1498,9 @@ static libfiles::metadata_update update_of(const libfiles::xmp::meta& xmp, const
 // file beside it in one pass and swaps it in, so the file is never left half rewritten.
 static void write_with_libfiles(const core::file_path path, const libfiles::metadata_update& update)
 {
+	// The fields written outside the packet were read from it.
+	if (update.xmp) require_whole(*update.xmp);
+
 	auto f = platform::open_file(path, platform::file_open_mode::read);
 	if (!f) throw app_exception("the file could not be opened for reading");
 
@@ -1470,7 +1520,7 @@ static void write_with_libfiles(const core::file_path path, const libfiles::meta
 		if (!rw) throw app_exception("the file could not be opened for writing");
 
 		platform_file_stream file(rw);
-		libfiles::write_in_place(file, plan);
+		require_written(libfiles::write_in_place(file, plan));
 		return;
 	}
 
@@ -1486,7 +1536,7 @@ static void write_with_libfiles(const core::file_path path, const libfiles::meta
 		if (!out) throw app_exception("the updated file could not be created");
 
 		platform_file_stream destination(out);
-		libfiles::write_updated(r, plan, destination);
+		require_written(libfiles::write_updated(r, plan, destination));
 	}
 
 	source.reset();
@@ -1521,13 +1571,13 @@ static void read_embedded_source(const core::file_path src_path, const file_type
 	if (const auto packet = read_file_packet(src_path))
 	{
 		if (!packet->readable) throw app_exception("the existing metadata could not be read");
-		if (!packet->packet.empty()) xmp.parse(packet->packet);
+		if (!packet->packet.empty()) parse_packet(xmp, packet->packet);
 	}
 	else
 	{
 		const auto& source = scan();
 		if (!source.success) throw app_exception("the existing metadata could not be read");
-		if (!source.metadata.xmp.empty()) xmp.parse(packet_text(source.metadata.xmp));
+		if (!source.metadata.xmp.empty()) parse_packet(xmp, packet_text(source.metadata.xmp));
 	}
 
 	// A converted file keeps what its source shows. The new format may have no place for the source's
@@ -1601,15 +1651,15 @@ static void read_edit_source(const core::file_path src_path, const file_type_ref
 
 			if (!f.empty())
 			{
-				xmp.parse(std::string_view(std::bit_cast<const char*>(f.data()), f.size()));
+				parse_packet(xmp, std::string_view(std::bit_cast<const char*>(f.data()), f.size()));
 			}
 		}
 		else if (src_ft->has_trait(file_traits::raw))
 		{
 			if (s_test_raw_source_xmp_path == src_path && !s_test_raw_source_xmp.empty())
 			{
-				xmp.parse(std::string_view(std::bit_cast<const char*>(s_test_raw_source_xmp.data()),
-				                           s_test_raw_source_xmp.size()));
+				parse_packet(xmp, std::string_view(std::bit_cast<const char*>(s_test_raw_source_xmp.data()),
+				                                   s_test_raw_source_xmp.size()));
 			}
 			else
 			{
@@ -1621,14 +1671,15 @@ static void read_edit_source(const core::file_path src_path, const file_type_ref
 				}
 				if (!scanned.metadata.xmp.empty())
 				{
-					xmp.parse(std::string_view(std::bit_cast<const char*>(scanned.metadata.xmp.data()),
-					                           scanned.metadata.xmp.size()));
+					parse_packet(xmp, std::string_view(std::bit_cast<const char*>(scanned.metadata.xmp.data()),
+					                                   scanned.metadata.xmp.size()));
 				}
 			}
 		}
 	}
 
 	edits.apply(xmp);
+	require_whole(xmp);
 }
 
 // A read or write failure, with what the system says about the file it happened to.
@@ -1680,7 +1731,7 @@ xmp_update_result metadata_xmp::update(const core::file_path update_path, const 
 		{
 			failing_path = dst_xmp_path;
 
-			const auto buffer = xmp.serialize({.omit_packet_wrapper = true});
+			const auto buffer = serialized(xmp, {.omit_packet_wrapper = true});
 
 			const auto path_xmp = dst_xmp_path;
 			const auto f = platform::open_file(path_xmp, platform::file_open_mode::create);
@@ -1707,7 +1758,7 @@ xmp_update_result metadata_xmp::update(const core::file_path update_path, const 
 			}
 		}
 	}
-	catch (const libfiles::xmp::error& e)
+	catch (const xmp_refused& e)
 	{
 		// The packet itself refused the edit, such as a value for what the file holds as an array.
 		core::log(__FUNCTION__, e.what());
@@ -1718,7 +1769,7 @@ xmp_update_result metadata_xmp::update(const core::file_path update_path, const 
 		core::log(__FUNCTION__, e.what());
 		throw file_failure(e, failing_path);
 	}
-	catch (const libfiles::write_error& e)
+	catch (const write_failure& e)
 	{
 		core::log(__FUNCTION__, e.what());
 		throw file_failure(e, failing_path);
@@ -1745,11 +1796,11 @@ core::blob metadata_xmp::encoded_packet(const core::file_path src_path, const co
 		                 sidecar_holds_metadata(src_path, src_xmp_name), xmp);
 		if (xmp.empty()) return {};
 
-		const auto packet = xmp.serialize();
+		const auto packet = serialized(xmp);
 		const auto* const bytes = std::bit_cast<const uint8_t*>(packet.data());
 		return core::blob(bytes, bytes + packet.size());
 	}
-	catch (const libfiles::xmp::error& e)
+	catch (const xmp_refused& e)
 	{
 		core::log(__FUNCTION__, e.what());
 		throw app_exception(e.what());
@@ -1789,6 +1840,7 @@ std::optional<xmp_update_result> metadata_xmp::stage_update(const core::file_pat
 		read_edit_source(src_path, src_ft, false, edits, src_xmp_name, false, xmp);
 
 		const auto update = update_of(xmp, edits);
+		require_whole(xmp);
 
 		const auto plan = libfiles::plan_update(r, update);
 		if (!plan.ok()) throw app_exception(plan.error);
@@ -1813,12 +1865,12 @@ std::optional<xmp_update_result> metadata_xmp::stage_update(const core::file_pat
 			if (!out) throw app_exception("the updated file could not be created");
 
 			platform_file_stream destination(out);
-			libfiles::write_updated(r, plan, destination);
+			require_written(libfiles::write_updated(r, plan, destination));
 		}
 
 		result.success = true;
 	}
-	catch (const libfiles::xmp::error& e)
+	catch (const xmp_refused& e)
 	{
 		// The packet itself refused the edit, such as a value for what the file holds as an array.
 		core::log(__FUNCTION__, e.what());
@@ -1829,7 +1881,7 @@ std::optional<xmp_update_result> metadata_xmp::stage_update(const core::file_pat
 		core::log(__FUNCTION__, e.what());
 		throw file_failure(e, failing_path);
 	}
-	catch (const libfiles::write_error& e)
+	catch (const write_failure& e)
 	{
 		core::log(__FUNCTION__, e.what());
 		throw file_failure(e, failing_path);
@@ -1853,6 +1905,7 @@ bool metadata_xmp::patch(const core::file_path path, const metadata_edits& edits
 		read_edit_source(path, files::file_type_from_name(path), false, edits, src_xmp_name, false, xmp);
 
 		const auto update = update_of(xmp, edits);
+		require_whole(xmp);
 
 		// One handle no one else may open meanwhile, for the plan and the patch: the bytes planned from
 		// are the bytes patched.
@@ -1866,10 +1919,10 @@ bool metadata_xmp::patch(const core::file_path path, const metadata_edits& edits
 		if (!plan.ok()) throw app_exception(plan.error);
 		if (!plan.patchable()) return false;
 
-		libfiles::write_in_place(file, plan);
+		require_written(libfiles::write_in_place(file, plan));
 		return true;
 	}
-	catch (const libfiles::xmp::error& e)
+	catch (const xmp_refused& e)
 	{
 		// The packet itself refused the edit, such as a value for what the file holds as an array.
 		core::log(__FUNCTION__, e.what());
@@ -1880,7 +1933,7 @@ bool metadata_xmp::patch(const core::file_path path, const metadata_edits& edits
 		core::log(__FUNCTION__, e.what());
 		throw file_failure(e, path);
 	}
-	catch (const libfiles::write_error& e)
+	catch (const write_failure& e)
 	{
 		core::log(__FUNCTION__, e.what());
 		throw file_failure(e, path);
@@ -1892,11 +1945,11 @@ void metadata_xmp::update(std::string& buffer, const metadata_edits& edits)
 	try
 	{
 		libfiles::xmp::meta meta;
-		meta.parse(buffer);
+		parse_packet(meta, buffer);
 		edits.apply(meta);
-		buffer = core::utf8_cast(meta.serialize());
+		buffer = core::utf8_cast(serialized(meta));
 	}
-	catch (const libfiles::xmp::error& e)
+	catch (const xmp_refused& e)
 	{
 		core::log(__FUNCTION__, e.what());
 		throw app_exception(e.what());
@@ -1983,7 +2036,7 @@ metadata_kv_list metadata_xmp::to_info(const std::span<const uint8_t> xmp, bool&
 		const auto is_complete_packet = text.find("</rdf:RDF>") != std::string_view::npos;
 
 		libfiles::xmp::meta meta;
-		meta.parse(text);
+		parse_packet(meta, text);
 
 		std::string current_schema;
 

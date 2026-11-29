@@ -2820,21 +2820,27 @@ static bool matches_qualified_name(const std::string_view query, const core::cac
 	}
 }
 
-bool df::match_volume_label(const std::string_view folder_name, const hash_map<char, core::cached>& drive_labels,
-                            const search_term& term)
+df::drive_labels_t df::labelled_drives(const platform::drives& drives)
 {
-	if (folder_name.size() >= 2 && folder_name[1] == ':')
-	{
-		const auto drive_letter = static_cast<char>(core::to_upper(static_cast<unsigned char>(folder_name[0])));
-		const auto found = drive_labels.find(drive_letter);
+	drive_labels_t result;
 
-		if (found != drive_labels.end())
-		{
-			return same_term(found->second.sv(), term);
-		}
+	for (const auto& d : drives)
+	{
+		if (!d.name.empty() && !core::is_empty(d.vol_name)) result.emplace_back(d.name, core::cache(d.vol_name));
 	}
 
-	return false;
+	std::ranges::stable_sort(result, [](const auto& left, const auto& right)
+	{ return left.first.size() > right.first.size(); });
+	return result;
+}
+
+bool df::match_volume_label(const std::string_view folder_name, const drive_labels_t& drive_labels,
+                            const search_term& term)
+{
+	const auto drive = std::ranges::find_if(drive_labels, [folder_name](const auto& labelled)
+	{ return core::folder_contains(labelled.first, folder_name); });
+
+	return drive != drive_labels.end() && same_term(drive->second.sv(), term);
 }
 
 df::search_result df::search_matcher::match_term(const core::cached folder_name, const index_file_item& file,

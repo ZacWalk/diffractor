@@ -17,7 +17,7 @@ must not introduce avoidable blocking or unbounded work.
 ## Product Promise
 
 Diffractor is a private organizer for photos, video, and audio on storage the user controls. It is
-released for Windows; a [Linux](linux.md) build runs but is not distributed. It finds, views,
+released for Windows; a [Linux](linux.md) build is in beta, as a Flatpak. It finds, views,
 compares, describes, edits, and manages media without making its rebuildable index the authority for
 user files or metadata.
 
@@ -448,7 +448,8 @@ store's drawing of its waveform ([metadata](metadata.md#audio-and-video-metadata
 alone, and a cover still on its way leaves its place empty rather than grey.
 
 A Commodore 64 disk (D64, D71, D81), tape (T64) or program file (PRG, P00) shows its listing in the
-C64's blue where media shows, above the item's panel. Clicking a program's row - any row of a tape -
+C64's blue and its own characters, a directory's graphics among them, where media shows, above the item's
+panel. Clicking a program's row - any row of a tape -
 runs it on an emulated Commodore 64, and a program file also has Start under its listing. A cartridge
 (CRT) is drawn as Commodore's own: a black shell in the original's proportions, standing as it goes in,
 with its grip ridges, its title on a silver label and the board's gold contacts, and Start under it. The
@@ -595,11 +596,14 @@ and kept until the next share, since the receiving app may read them later, and 
 format Diffractor does not write goes as a JPEG. Sources are never changed.
 
 Collisions use Replace, Skip, Auto-rename, or Block Run; two plan rows claiming one destination are a
-collision. Delete distinguishes recoverable Recycle from confirmed permanent delete, and asks first only
-when its confirmation option is on - except on a network share, or a drive mapped to one, which has no
-Recycle Bin: there Delete always asks, once, saying the items will be permanently deleted, and Windows,
-recycling what it can, does not ask again. When a requested Recycle would destroy an item, Windows asks
-before removing it, and Windows' own Recycle Bin confirmation, if on, may confirm ordinary recycles too.
+collision. Delete distinguishes recoverable Recycle - to the Recycle Bin on Windows, the desktop's Trash on
+Linux - from confirmed permanent delete, and asks first only when its confirmation option is on - except where
+an item cannot be recycled: a network share, or a drive mapped to one, has no Recycle Bin, and on Linux a
+network mount, a Windows drive under WSL or a memory file system has no Trash. There Delete always asks, once,
+saying the items will be permanently deleted, and the system, recycling what it can, does not ask again. When
+a requested Recycle would destroy an item, Windows asks before removing it, and Windows' own Recycle Bin
+confirmation, if on, may confirm ordinary recycles too; Linux has no one to ask, so an item the Trash cannot
+take stays where it is and its delete fails, as an error says.
 
 What Delete or Move takes away leaves the listing at once, the rest keeping its place; when the
 selection went, the cursor lands on the item that followed it, or the one before at the listing's end.
@@ -689,7 +693,9 @@ cancelled Analyze stages nothing. Import copies from a device whatever Move says
 copies once a run, leaving Import or choosing another source is done with them. Each running Diffractor
 stages in a folder of its own, and opening Import clears what instances since ended left there. A device
 offering nothing - locked, or asking whether to allow the computer in - is said to be so, with a request
-to unlock it. Only Windows reaches such devices.
+to unlock it. A device that will not open at all - on Linux, most often a phone the file manager has
+mounted - carries the platform's sentence for why under its check box, and Analyze shows it rather than
+finding nothing. Windows reaches such devices through Windows Portable Devices, Linux through libmtp.
 
 ### Name templates
 
@@ -744,8 +750,9 @@ disable control. Aggregate feature-use diagnostics contain no stable user ID or 
   `default_keyboard_accelerators`: each command's availability, disabled reason and keys;
   [app_commands.cpp](../src/app_commands.cpp) and [app_commands.h](../src/app_commands.h): the commands,
   their targets, handlers and menus; `bubble_delay` in [ui_view.h](../src/ui_view.h): how long bubbles wait.
-- [app_search.h](../src/app_search.h), [model_search.cpp](../src/model_search.cpp), and
-  [model_tokenizer.h](../src/model_tokenizer.h): address editing, parsing, and matching.
+- [app_search.cpp](../src/app_search.cpp), with libdesktop's `ui::completion_session`,
+  [model_search.cpp](../src/model_search.cpp), and [model_tokenizer.h](../src/model_tokenizer.h): address
+  editing, parsing, and matching.
 - [view_items.cpp](../src/view_items.cpp), [view_items.h](../src/view_items.h), and
   [view_media.h](../src/view_media.h): Items, selection presentation, and Fullscreen; the region drawn on
   a picture is `view_state::drawn_region` in [model.h](../src/model.h), drawn by `photo_control` in

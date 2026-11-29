@@ -2133,6 +2133,11 @@ static void should_reload_thumb_after_scan()
 	df::item_set items;
 	items._items = {test_item, sony_item};
 
+	// A scan is told by the time it stamps, and utc_now moves by the system tick - 15.6 ms on Windows - so the forced
+	// scan waits for the tick after the one build_index stamped.
+	for (const auto stamped = core::utc_now(); core::utc_now() == stamped;)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
 	// Stage 1: a metadata refresh persists no thumbnail at all, so the item is still waiting on the
 	// visible-item pass for one.
 	const auto metadata_refreshed_initially = index.scan_items(items, false, false, false, false, test_token, true);
@@ -2532,7 +2537,7 @@ static void should_request_a_re_query_only_when_a_folder_changed(shared_test_con
 
 	assert_equal(true, platform::delete_items({removed}, {}, false).success(), "delete");
 
-	index.queue_validate_changed_folders(std::move(touched));
+	index.queue_validate_changed_folders(touched);
 	assert_equal(true, as.run_next(async_queue::scan_folder), "validate ran");
 	assert_equal(true, as.was_invalidated(view_invalid::refresh_items), "a changed folder asks for the re-query");
 }
@@ -2561,7 +2566,7 @@ static void should_request_a_re_query_when_another_pass_published_the_change(sha
 
 	core::unique_folders touched;
 	touched.emplace(temp_folder);
-	index.queue_validate_changed_folders(std::move(touched));
+	index.queue_validate_changed_folders(touched);
 
 	// The scan of an item shown gets there first.
 	assert_equal(true, index.validate_folder(temp_folder, true, core::utc_now()).was_updated,
@@ -2603,7 +2608,7 @@ static void should_drop_deleted_items_from_a_search_with_no_folder(shared_test_c
 
 	core::unique_folders touched;
 	touched.emplace(removed.folder());
-	index.queue_validate_changed_folders(std::move(touched));
+	index.queue_validate_changed_folders(touched);
 
 	assert_equal(1, count_search_results(index, search), "the deleted copy is gone from the list");
 }
@@ -2648,7 +2653,7 @@ static void should_drop_descendants_of_a_deleted_folder(shared_test_context& /*s
 
 	core::unique_folders touched;
 	touched.emplace(root);
-	index.queue_validate_changed_folders(std::move(touched));
+	index.queue_validate_changed_folders(touched);
 
 	assert_equal(1, count_search_results(index, search), "only the file outside the deleted branch survives");
 }
@@ -5486,7 +5491,7 @@ static void should_index_offline_placeholder()
 	                                                search_presence_mask::tag) != 0;
 	// The shell property store also surfaces keywords and GPS for a placeholder (no hydration), which
 	// the offline scan reads for free to help index non-downloaded files.
-	const std::string offline_tags(offline_md ? offline_md->tags.sv() : std::string_view{});
+	[[maybe_unused]] const std::string offline_tags(offline_md ? offline_md->tags.sv() : std::string_view{});
 	const auto offline_has_gps = offline_md && offline_md->coordinate.is_valid();
 	[[maybe_unused]] const auto offline_gps_ok = offline_has_gps &&
 	                                             std::abs(offline_md->coordinate.latitude() - 50.08806) < 0.01 &&
@@ -6316,7 +6321,7 @@ static void should_preserve_metadata_when_dehydrated()
 	platform::test_offline_predicate = nullptr;
 
 	const auto offline_md = item->metadata();
-	const std::string offline_tags(offline_md ? offline_md->tags.sv() : std::string_view{});
+	[[maybe_unused]] const std::string offline_tags(offline_md ? offline_md->tags.sv() : std::string_view{});
 	const auto offline_status = item->online_status();
 	const auto offline_has_crc = item->crc32c() != 0;
 

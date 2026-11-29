@@ -10,7 +10,6 @@
 #include "pch.h"
 #include "files.h"
 #include "crypto.h"
-#include "libfiles/commodore.h"
 #include "libfiles/encode.h"
 #include "libfiles/exif.h"
 #include "libfiles/exif_listing.h"
@@ -379,323 +378,6 @@ static void should_report_move_or_copy_collision_paths()
 	platform::delete_items({}, {root}, false);
 }
 
-#ifndef _WIN32
-static void should_report_linux_file_operation_errors()
-{
-	const platform::file_op_result collision{platform::file_op_result_code::ALREADY_EXISTS};
-	const platform::file_op_result failure{platform::file_op_result_code::FAILED};
-	assert_equal(true, collision.failed(), "an existing destination is a failure");
-	assert_equal(false, collision.format_error().empty(), "a collision cannot look like an empty success message");
-	assert_equal(false, failure.format_error().empty(), "an unspecified failure still has a diagnostic");
-}
-
-static void should_reject_linux_folder_file_collisions()
-{
-	const auto root = test_temps.next_folder("linux-folder-collision");
-	const auto file = root.combine_file("occupied");
-	write_test_file(file, "not a directory");
-
-	assert_equal(true, platform::create_folder(root.combine("occupied")).failed(),
-	             "an existing file is not a successful mkdir");
-	assert_equal("not a directory", read_test_file(file), "the colliding file is unchanged");
-
-	const auto link = root.combine("dangling");
-	std::filesystem::create_directory_symlink(platform::to_stream_path(root.combine("missing")),
-	                                          platform::to_stream_path(link));
-	assert_equal(true, platform::create_folder(link).failed(), "a dangling symlink is not a directory");
-	assert_equal(true, platform::create_folder(root.combine("directory")).success(), "a new directory is created");
-	assert_equal(true, platform::create_folder(root.combine("directory")).success(),
-	             "an existing directory is accepted");
-}
-
-static void should_preserve_linux_directory_move_on_unsupported_no_replace()
-{
-	const auto root = test_temps.next_folder("linux-directory-move");
-	const auto source = root.combine("source");
-	const auto destination = root.combine("destination");
-	assert_equal(true, platform::create_folder(source).success(), "source directory exists");
-	write_test_file(source.combine_file("original.txt"), "original");
-
-	platform::test_linux_move_file_failures({true, false});
-	const core::scope_exit restore([] { platform::test_linux_clear_move_file_failures(); });
-	const auto result = platform::move_file(source, destination);
-	assert_equal(true, result.failed(), "unsupported atomic directory rename is a reported failure");
-	assert_equal("original", read_test_file(source.combine_file("original.txt")), "source is retained");
-	assert_equal(false, platform::exists(destination), "an unsafe fallback did not publish a destination");
-}
-
-static void should_refuse_linux_copy_identity_overwrites()
-{
-	const auto root = test_temps.next_folder("linux-copy-identity");
-	const auto source = root.combine_file("source.bin");
-	const auto alias = root.combine_file("alias.bin");
-	const core::blob bytes = {1, 2, 3, 4};
-	platform::blob_save_to_file(bytes, source);
-	std::filesystem::create_hard_link(platform::to_stream_path(source), platform::to_stream_path(alias));
-
-	const auto same_path = platform::copy_file(source, source, false, false);
-	assert_equal(true, same_path.failed(), "copy to self fails");
-	assert_equal(true, platform::blob_from_file(source) == bytes, "copy to self preserves source");
-
-	const auto hard_link = platform::copy_file(source, alias, false, false);
-	assert_equal(true, hard_link.failed(), "copy to hard-link alias fails");
-	assert_equal(true, platform::blob_from_file(source) == bytes, "hard-link source bytes survive");
-	assert_equal(true, platform::blob_from_file(alias) == bytes, "hard-link destination bytes survive");
-}
-
-static void should_report_linux_copy_flush_failures()
-{
-	const auto root = test_temps.next_folder("linux-copy-flush");
-	const auto source = root.combine_file("source.bin");
-	const auto destination = root.combine_file("destination.bin");
-	const core::blob source_bytes = {9, 8, 7, 6, 5, 4};
-	const core::blob original_destination = {1, 2, 3};
-	platform::blob_save_to_file(source_bytes, source);
-	platform::blob_save_to_file(original_destination, destination);
-
-	platform::linux_copy_file_test_failures partial;
-	partial.max_write_bytes = 2;
-	partial.interrupt_first_write = true;
-	platform::test_linux_copy_file_failures(partial);
-	const auto partial_result = platform::copy_file(source, root.combine_file("partial.bin"), true, false);
-	platform::test_linux_clear_copy_file_failures();
-	assert_equal(true, partial_result.success(), "partial and interrupted writes complete");
-	assert_equal(true, platform::blob_from_file(root.combine_file("partial.bin")) == source_bytes,
-	             "partial write copy has every byte");
-
-	platform::linux_copy_file_test_failures write_failure;
-	write_failure.fail_write_after_calls = 0;
-	platform::test_linux_copy_file_failures(write_failure);
-	const auto write_result = platform::copy_file(source, destination, false, false);
-	platform::test_linux_clear_copy_file_failures();
-	assert_equal(true, write_result.failed(), "write failure is reported");
-	assert_equal(true, platform::blob_from_file(destination) == original_destination,
-	             "write failure preserves prior destination");
-
-	platform::linux_copy_file_test_failures close_failure;
-	close_failure.fail_destination_close = true;
-	platform::test_linux_copy_file_failures(close_failure);
-	const auto close_result = platform::copy_file(source, destination, false, false);
-	platform::test_linux_clear_copy_file_failures();
-	assert_equal(true, close_result.failed(), "late close failure is reported");
-	assert_equal(true, platform::blob_from_file(destination) == original_destination,
-	             "late close failure preserves prior destination");
-}
-
-static void should_claim_linux_auto_rename_destinations_atomically()
-{
-	const auto root = test_temps.next_folder("linux-auto-rename");
-	const auto source_folder = root.combine("source");
-	const auto target = root.combine("target");
-	platform::create_folder(source_folder);
-	platform::create_folder(target);
-
-	const auto source = source_folder.combine_file("photo.txt");
-	const core::blob source_bytes = {7};
-	const core::blob competing_bytes = {3};
-	platform::blob_save_to_file(source_bytes, source);
-
-	bool competed = false;
-	platform::test_linux_before_claim_file_path = [&](const core::file_path candidate)
-	{
-		if (!competed)
-		{
-			competed = true;
-			platform::blob_save_to_file(competing_bytes, candidate);
-		}
-	};
-
-	const auto result = platform::move_or_copy({source}, {}, target, false);
-	platform::test_linux_before_claim_file_path = {};
-
-	assert_equal(true, result.success(), "copy retries after a raced file candidate");
-	assert_equal(1_z, result.created_files.files.size(), "one copied file is reported");
-	assert_equal(true, result.created_files.files.front() != target.combine_file("photo.txt"),
-	             "the raced name was not reported as copied");
-	assert_equal(true, platform::blob_from_file(target.combine_file("photo.txt")) == competing_bytes,
-	             "competing file bytes survive");
-	assert_equal(true, platform::blob_from_file(result.created_files.files.front()) == source_bytes,
-	             "reported file has source bytes");
-
-	const auto replace_source = source_folder.combine_file("replace.txt");
-	const auto replace_target = target.combine_file("replace.txt");
-	platform::blob_save_to_file(source_bytes, replace_source);
-	platform::blob_save_to_file(competing_bytes, replace_target);
-	const auto replace = platform::move_or_copy({replace_source}, {}, target, false, true);
-	assert_equal(true, replace.success(), "explicit replace still succeeds");
-	assert_equal(true, platform::blob_from_file(replace_target) == source_bytes, "replace writes source bytes");
-}
-
-static void should_reject_linux_recursive_copy_into_descendant()
-{
-	const auto root = test_temps.next_folder("linux-descendant-copy");
-	const auto source = root.combine("source");
-	const auto child = source.combine("child");
-	platform::create_folder(child);
-	platform::blob_save_to_file(core::blob{1}, source.combine_file("photo.txt"));
-
-	const auto result = platform::move_or_copy({}, {source}, child, false);
-	assert_equal(true, result.failed(), "copy into descendant fails");
-	assert_equal(false, platform::exists(child.combine("source")), "descendant target is not created");
-	assert_equal(true, platform::exists(source.combine_file("photo.txt")), "source remains available");
-}
-
-static void should_delete_linux_directory_symlinks()
-{
-	const auto root = test_temps.next_folder("linux-delete-symlink");
-	const auto source = root.combine("source");
-	const auto target = root.combine("target");
-	const auto link = source.combine("linked");
-	platform::create_folder(source);
-	platform::create_folder(target);
-	platform::blob_save_to_file(core::blob{1}, source.combine_file("file.txt"));
-	platform::blob_save_to_file(core::blob{2}, target.combine_file("target.txt"));
-	std::filesystem::create_directory_symlink(platform::to_stream_path(target), platform::to_stream_path(link));
-
-	const auto result = platform::delete_items({}, {source}, false);
-	assert_equal(true, result.success(), std::format("delete succeeds ({})", result.format_error()));
-	assert_equal(false, platform::exists(source), "source folder is removed");
-	assert_equal(true, platform::exists(target.combine_file("target.txt")), "symlink target survives");
-}
-
-static void should_move_or_copy_linux_directory_symlinks()
-{
-	const auto root = test_temps.next_folder("linux-copy-symlink");
-	const auto source = root.combine("source");
-	const auto target = root.combine("target");
-	const auto link_target = root.combine("linked-target");
-	platform::create_folder(source);
-	platform::create_folder(target);
-	platform::create_folder(link_target);
-	std::filesystem::create_directory_symlink(platform::to_stream_path(link_target),
-	                                          platform::to_stream_path(source.combine("linked")));
-
-	const auto result = platform::move_or_copy({}, {source}, target, false);
-	assert_equal(true, result.success(), std::format("copy succeeds ({})", result.format_error()));
-	assert_equal(1_z, result.created_files.folders.size(), "one folder reported");
-	const auto copied_link = result.created_files.folders.front().combine("linked");
-	assert_equal(true, std::filesystem::is_symlink(platform::to_stream_path(copied_link)),
-	             "directory symlink is recreated");
-	assert_equal(platform::to_stream_path(link_target).string(),
-	             std::filesystem::read_symlink(platform::to_stream_path(copied_link)).string(),
-	             "link target spelling is preserved");
-}
-
-static void should_move_or_copy_into_its_own_folder_with_auto_rename()
-{
-	const auto root = test_temps.next_folder("linux-copy-self-parent");
-	const auto file = root.combine_file("photo.txt");
-	const auto folder = root.combine("album");
-	platform::blob_save_to_file(core::blob{7}, file);
-	platform::create_folder(folder);
-	platform::blob_save_to_file(core::blob{8}, folder.combine_file("inside.txt"));
-
-	const auto file_result = platform::move_or_copy({file}, {}, root, false);
-	assert_equal(true, file_result.success(), std::format("file copy succeeds ({})", file_result.format_error()));
-	assert_equal(1_z, file_result.created_files.files.size(), "one copied file reported");
-	assert_equal(true, file_result.created_files.files.front() != file, "copy uses a new file name");
-	assert_equal(true, platform::blob_from_file(file_result.created_files.files.front()) == core::blob{7},
-	             "copied file has the source bytes");
-
-	const auto folder_result = platform::move_or_copy({}, {folder}, root, false);
-	assert_equal(true, folder_result.success(), std::format("folder copy succeeds ({})", folder_result.format_error()));
-	assert_equal(1_z, folder_result.created_files.folders.size(), "one copied folder reported");
-	assert_equal(true, folder_result.created_files.folders.front() != folder, "copy uses a new folder name");
-	assert_equal(true, platform::exists(folder_result.created_files.folders.front().combine_file("inside.txt")),
-	             "copied folder has the source contents");
-}
-
-static void should_move_or_copy_stop_on_inner_linux_folder_collision()
-{
-	const auto root = test_temps.next_folder("linux-inner-collision");
-	const auto source = root.combine("album");
-	const auto target = root.combine("target");
-	platform::create_folder(source);
-	platform::create_folder(target);
-	platform::blob_save_to_file(core::blob{5}, source.combine_file("inside.txt"));
-
-	bool competed = false;
-	platform::test_linux_before_copy_folder_file_path = [&](const core::file_path candidate)
-	{
-		if (!competed)
-		{
-			competed = true;
-			platform::blob_save_to_file(core::blob{6}, candidate);
-		}
-	};
-
-	const auto result = platform::move_or_copy({}, {source}, target, false);
-	platform::test_linux_before_copy_folder_file_path = {};
-
-	assert_equal(true, result.failed(), "inner collision fails the claimed tree");
-	assert_equal(false, platform::exists(target.combine("album (2)")), "inner collision does not retry the top folder");
-	assert_equal(true, platform::blob_from_file(target.combine("album").combine_file("inside.txt")) == core::blob{6},
-	             "competing inner file survives");
-}
-
-static void should_move_linux_no_replace_without_renameat_or_links()
-{
-	const auto root = test_temps.next_folder("linux-move-fallback");
-	const auto source = root.combine_file("source.txt");
-	const auto destination = root.combine_file("destination.txt");
-	const core::blob bytes = {4, 3, 2};
-	platform::blob_save_to_file(bytes, source);
-
-	platform::test_linux_move_file_failures({true, true});
-	const auto result = platform::move_file(source, destination, true);
-	platform::test_linux_clear_move_file_failures();
-
-	assert_equal(true, result.success(), std::format("fallback move succeeds ({})", result.format_error()));
-	assert_equal(false, platform::exists(source), "source is removed after the exclusive copy");
-	assert_equal(true, platform::blob_from_file(destination) == bytes, "destination has source bytes");
-}
-
-static void should_refuse_or_preserve_linux_replace_permissions()
-{
-	const auto root = test_temps.next_folder("linux-copy-permissions");
-	const auto source = root.combine_file("source.txt");
-	const auto read_only = root.combine_file("read-only.txt");
-	const auto private_file = root.combine_file("private.txt");
-	const core::blob source_bytes = {9};
-	const core::blob original_bytes = {1};
-	platform::blob_save_to_file(source_bytes, source);
-	platform::blob_save_to_file(original_bytes, read_only);
-	platform::blob_save_to_file(original_bytes, private_file);
-
-	namespace fs = std::filesystem;
-	fs::permissions(platform::to_stream_path(read_only),
-	                fs::perms::owner_read | fs::perms::group_read | fs::perms::others_read, fs::perm_options::replace);
-	const auto refused = platform::copy_file(source, read_only, false, false);
-	assert_equal(true, refused.failed(), "read-only destination refuses replace");
-	assert_equal(true, platform::blob_from_file(read_only) == original_bytes, "read-only destination bytes survive");
-
-	fs::permissions(platform::to_stream_path(private_file), fs::perms::owner_read | fs::perms::owner_write,
-	                fs::perm_options::replace);
-	const auto replaced = platform::copy_file(source, private_file, false, false);
-	assert_equal(true, replaced.success(), std::format("replace succeeds ({})", replaced.format_error()));
-	const auto mode = fs::status(platform::to_stream_path(private_file)).permissions() & fs::perms::all;
-	assert_equal(true, mode == (fs::perms::owner_read | fs::perms::owner_write),
-	             "replace preserves destination permissions");
-}
-
-static void should_move_or_copy_reject_linux_destination_alias_inside_source()
-{
-	const auto root = test_temps.next_folder("linux-copy-alias-descendant");
-	const auto source = root.combine("source");
-	const auto nested = source.combine("a").combine("b");
-	const auto target = root.combine("target-link");
-	platform::create_folder(nested);
-	platform::blob_save_to_file(core::blob{1}, source.combine_file("top.txt"));
-	platform::blob_save_to_file(core::blob{2}, source.combine("a").combine_file("mid.txt"));
-	std::filesystem::create_directory_symlink(platform::to_stream_path(nested), platform::to_stream_path(target));
-
-	const auto result = platform::move_or_copy({}, {source}, target, false);
-	assert_equal(true, result.failed(), "alias into source is rejected");
-	assert_equal(false, platform::exists(nested.combine("source")), "copy does not create output inside source");
-	assert_equal(true, platform::exists(source.combine_file("top.txt")), "source remains available");
-}
-#endif
-
 static void should_fail_replace_when_flush_fails()
 {
 	const auto result = platform::replacement_flush_result(false, "flush failed");
@@ -884,7 +566,7 @@ static void should_scan_d64()
 	constexpr auto file_name = "Ace of Aces (Europe).D64";
 	const auto load_path = test_files_folder().combine("retro").combine_file(file_name);
 	const auto loaded = platform::blob_from_file(load_path);
-	const auto contents = libfiles::list_c64_media({loaded.data(), loaded.size()});
+	const auto contents = lib64::list_media({loaded.data(), loaded.size()}).value();
 
 	assert_equal(4_z, contents.rows.size(), "d64", file_name);
 	assert_equal("147 \"ACE OF ACES+    \" PRG", contents.rows[0].text, "d64", file_name);
@@ -2186,13 +1868,13 @@ static void should_reuse_jpeg_encoder_after_abandoned_encode()
 	const auto surface = make_gradient_surface(32, 32);
 	const auto dimensions = surface->dimensions();
 
-	// start() leaves the encoder mid-compress, which is the state a throw out of jpeg_write_scanlines
-	// or a marker write hands back.
-	encoder.start(dimensions.cx, dimensions.cy, 1, {}, {});
+	// start() leaves the encoder mid-compress, which is the state a failure in jpeg_write_scanlines or a marker
+	// write hands back.
+	assert_equal(true, static_cast<bool>(encoder.start(dimensions.cx, dimensions.cy, 1, {}, {})), "encode started");
 
-	const auto encoded = encoder.encode(dimensions.cx, dimensions.cy, surface->pixels(), surface->stride(), 1, {}, {});
+	const auto encoded = encoder.encode(libfiles_view(*surface, libfiles::pixel_format::bgrx8), {}, {});
 
-	assert_equal(false, encoded.empty(), "encoder still usable after an abandoned encode");
+	assert_equal(false, !encoded || encoded->data.empty(), "encoder still usable after an abandoned encode");
 }
 
 // Offset of the start-of-scan marker, or 0 when there is none.
@@ -2259,7 +1941,7 @@ static void should_refuse_an_over_budget_lossless_rotate()
 	libfiles::jpeg_encoder encoder;
 	libfiles::jpeg_transformer transformer;
 
-	assert_equal(true, transformer.read_header(image->data()), "header read");
+	assert_equal(true, static_cast<bool>(transformer.read_header(image->data())), "header read");
 	assert_equal(static_cast<uint64_t>(0), jpeg_frame(image->data()).working_bytes,
 	             "a baseline single-scan jpeg decodes a block at a time");
 
@@ -2298,7 +1980,7 @@ static void should_not_re_encode_a_rotate_refused_for_its_budget()
 	const auto source = platform::blob_from_file(load_path);
 
 	libfiles::jpeg_transformer transformer;
-	assert_equal(true, transformer.read_header({source.data(), source.size()}), "header read");
+	assert_equal(true, static_cast<bool>(transformer.read_header({source.data(), source.size()})), "header read");
 	const sizei dimensions{static_cast<int>(transformer.width()), static_cast<int>(transformer.height())};
 	const auto rotate_bytes = transformer.coefficient_bytes() * 2;
 
@@ -2390,7 +2072,8 @@ static void should_rotate_lossless_exif_dimensions()
 	};
 	// clang-format on
 	libfiles::jpeg_encoder encoder;
-	const auto source = encoder.encode(32, 16, surface->pixels(), surface->stride(), 1, metadata, {});
+	auto encoded = encoder.encode(libfiles_view(*surface, libfiles::pixel_format::bgrx8), metadata, {});
+	const auto source = encoded ? std::move(encoded->data) : std::vector<uint8_t>{};
 	libfiles::jpeg_transformer transformer;
 	libfiles::jpeg_encoder rotated_encoder;
 	const auto rotated = turn_jpeg_losslessly(transformer, rotated_encoder, source, core::simple_transform::rot_90);
@@ -4339,17 +4022,7 @@ namespace scan_parity
 
 	std::string environment_variable(const char* const name)
 	{
-#ifdef _MSC_VER
-		char* value = nullptr;
-		size_t size = 0;
-		if (_dupenv_s(&value, &size, name) != 0 || !value) return {};
-		std::string result(value);
-		free(value);
-		return result;
-#else
-		const auto* const value = std::getenv(name);
-		return value ? value : "";
-#endif
+		return platform::environment_variable(name).value_or("");
 	}
 
 	std::vector<size_t> cut_points(const size_t size)
@@ -4375,6 +4048,15 @@ namespace scan_parity
 		if (k < 40) return 16 + static_cast<size_t>(k * 2654435761ull % (head - 16));
 		return 16 + static_cast<size_t>(k * 2654435761ull % (size - 16));
 	}
+
+	// The records were taken on x86, in builds that fuse no multiply-adds: x86-64's baseline has no instruction for it,
+	// and MSVC fuses none unless told to. A record whose outcomes another processor, or fused multiply-adds, change is
+	// held to it there alone, and elsewhere logged, with what it was taken over checked.
+#if (defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)) && !defined(__FMA__)
+	constexpr bool as_recorded = true;
+#else
+	constexpr bool as_recorded = false;
+#endif
 }
 
 // A memory stream that does not lend its memory, so libfiles reads it through its window.
@@ -5227,11 +4909,16 @@ namespace jpeg_sweep
 		return o;
 	}
 
+	// What every 64-bit build decodes alike: the outcome but for its pixels.
+	std::string describe_shape(const outcome& o)
+	{
+		return std::format("decoded {} yuv {} {}x{} format {} orientation {} colour {} {} bytes", o.decoded, o.yuv,
+		                   o.dimensions.cx, o.dimensions.cy, o.format, o.orientation, o.color_space, o.pixels.size());
+	}
+
 	std::string describe(const outcome& o)
 	{
-		return std::format("decoded {} yuv {} {}x{} format {} orientation {} colour {} {} bytes {:08x}", o.decoded,
-		                   o.yuv, o.dimensions.cx, o.dimensions.cy, o.format, o.orientation, o.color_space,
-		                   o.pixels.size(), core::crc32c(o.pixels.data(), o.pixels.size()));
+		return std::format("{} {:08x}", describe_shape(o), core::crc32c(o.pixels.data(), o.pixels.size()));
 	}
 
 	struct request
@@ -5289,8 +4976,10 @@ static void should_decode_jpegs_as_jpeg_decoder_x_did()
 	auto recorded_files = 0;
 	auto recorded_outcomes = 0;
 	std::string record;
+	std::string shape_record;
 
-	const auto decode = [&](const core::cspan bytes, const bool recorded, const std::vector<request>& requests)
+	const auto decode =
+		[&](const core::cspan bytes, const bool recorded, const std::vector<request>& requests, const bool whole)
 	{
 		for (const auto& r : requests)
 		{
@@ -5300,7 +4989,9 @@ static void should_decode_jpegs_as_jpeg_decoder_x_did()
 
 			if (recorded)
 			{
-				record += jpeg_sweep::describe(outcome) + "\n";
+				const auto text = jpeg_sweep::describe(outcome);
+				record += text + "\n";
+				shape_record += (whole ? text : jpeg_sweep::describe_shape(outcome)) + "\n";
 				++recorded_outcomes;
 			}
 		}
@@ -5309,34 +5000,51 @@ static void should_decode_jpegs_as_jpeg_decoder_x_did()
 	for (auto& [name, bytes, recorded] : corpus)
 	{
 		if (recorded) ++recorded_files;
-		decode(bytes, recorded, whole_requests);
+		decode(bytes, recorded, whole_requests, true);
 
 		// A small file is cheap to decode in full, so its parts are too.
 		auto requests = part_requests;
 		if (bytes.size() < 300 * 1024) requests.push_back({{0, 0}, false, decode_intent::display});
 
-		for (const auto cut : scan_parity::cut_points(bytes.size())) decode({bytes.data(), cut}, recorded, requests);
+		for (const auto cut : scan_parity::cut_points(bytes.size()))
+			decode({bytes.data(), cut}, recorded, requests, false);
 
 		for (uint64_t k = 0; k < 48; ++k)
 		{
 			const auto at = scan_parity::corruption_position(k, bytes.size());
 			const auto original = bytes[at];
 			bytes[at] = static_cast<uint8_t>(k % 2 ? original ^ 0xFF : (k % 3 ? 0x00 : 0xFF));
-			if (bytes[at] != original) decode(bytes, recorded, requests);
+			if (bytes[at] != original) decode(bytes, recorded, requests, false);
 			bytes[at] = original;
 		}
 	}
 
 	const auto checksum = core::crc32c(record.data(), record.size());
-	core::log(__FUNCTION__,
-	          std::format("{} files ({} recorded), {} decodes, {} decoded; record {:08x} over {} outcomes",
-	                      corpus.size(), recorded_files, decodes, decoded, checksum, recorded_outcomes));
+	const auto shape_checksum = core::crc32c(shape_record.data(), shape_record.size());
+	core::log(
+		__FUNCTION__,
+		std::format("{} files ({} recorded), {} decodes, {} decoded; record {:08x}, shape {:08x}, over {} outcomes",
+	                corpus.size(), recorded_files, decodes, decoded, checksum, shape_checksum, recorded_outcomes));
 
 	assert_equal(true, recorded_files >= 10, "the fixtures hold JPEGs");
 	constexpr auto expected = sizeof(size_t) == 8 ? 0xc15126d4u : 0x7344b182u;
 	assert_equal(4642, recorded_outcomes, "the sweep is the one the record was taken over");
-	assert_equal(std::format("{:08x}", expected), std::format("{:08x}", checksum),
-	             "every outcome is the one jpeg_decoder_x had before it moved to libfiles");
+
+	// What a corrupted byte decodes to depends on the processor: libjpeg-turbo's NEON and x86 kernels each treat the
+	// coefficients it makes, which no encoder writes, their own way, and on aarch64 11 outcomes differ in their pixels
+	// alone. Every 64-bit build holds each outcome's shape and every whole file's pixels, the builds the record was
+	// taken on everything.
+	if constexpr (sizeof(size_t) == 8)
+	{
+		assert_equal(std::format("{:08x}", 0x42a2fb7du), std::format("{:08x}", shape_checksum),
+		             "every outcome decodes to the shape it did, and every whole file to its pixels");
+	}
+
+	if constexpr (scan_parity::as_recorded)
+	{
+		assert_equal(std::format("{:08x}", expected), std::format("{:08x}", checksum),
+		             "every outcome is the one jpeg_decoder_x had before it moved to libfiles");
+	}
 }
 
 // Diffractor's EXIF parser moved to libfiles. Before the switch both read every EXIF block the fixtures
@@ -5781,14 +5489,17 @@ static void should_list_exif_as_libexif_did()
 	             "every row reads as libexif listed it");
 }
 
-// Diffractor's Commodore 64 listing moved to libfiles. Before the switch both listed every file in the
-// fixtures and in DIFFRACTOR_SCAN_PARITY_CORPUS - lib64's test images among them - and 540 generated
-// disks of every size, tapes, cartridges and programs, some with directories long enough for the
-// listing's cap - whole, cut short and with single bytes corrupted - and agreed on every row's text and
-// screen codes and on every pixel drawn: 53,196 comparisons over 631 files, with no difference. That
-// comparison left a record of list_disk's outcomes for the fixtures and 54 generated files, the same on
-// Windows x64 and x86 and on Linux. The sweep now holds libfiles to it, through the surface the disk
-// control draws.
+// The Commodore 64 listing is lib64's, made over the directory readers it loads files with. The sweep lists
+// every file in the fixtures and in DIFFRACTOR_SCAN_PARITY_CORPUS - lib64's test images among them - and
+// generated disks of every size, tapes, cartridges and programs, some with directories long enough for the
+// listing's cap - whole, cut short and with single bytes corrupted - and holds every row's text and screen
+// codes and every pixel drawn, through the surface the disk control draws, to a record of the fixtures and
+// 54 generated files. Taken when lib64 took the listing over from libfiles, the record keeps libfiles'
+// outcomes (themselves list_disk's) where the two agree, which is 8,254 of its 10,762, and differs only
+// where lib64 reads as a drive does: 482 damaged disks end where their directory's chain names a sector its
+// track does not have, rather than reading on; 2 tapes that say they use no entry list their first, which
+// is what lib64 runs; and 2,024 listings holding graphics characters, a colon, a semicolon or an up arrow
+// are drawn from the C64's character ROM, graphics included, rather than a font that left graphics blank.
 namespace commodore_sweep
 {
 	// The colours the disk control draws with.
@@ -5808,7 +5519,7 @@ namespace commodore_sweep
 	outcome run(const core::cspan bytes)
 	{
 		outcome o;
-		const auto listing = libfiles::list_c64_media({bytes.data, bytes.size});
+		const auto listing = lib64::list_media({bytes.data, bytes.size}).value();
 
 		for (const auto& row : listing.rows)
 		{
@@ -6131,7 +5842,7 @@ namespace commodore_sweep
 	}
 }
 
-static void should_list_commodore_media_as_list_disk_did()
+static void should_list_commodore_media_as_recorded()
 {
 	auto corpus = commodore_sweep::corpus();
 	const auto has_disk = std::ranges::any_of(corpus, [](const commodore_sweep::entry& e)
@@ -6168,8 +5879,8 @@ static void should_list_commodore_media_as_list_disk_did()
 	assert_equal(true, has_disk, "the fixtures hold a disk");
 	assert_equal(true, listed > 1000, "much of what is listed lists");
 	assert_equal(10762, recorded_outcomes, "the sweep is the one the record was taken over");
-	assert_equal(std::format("{:08x}", 0xedcf99f2u), std::format("{:08x}", checksum),
-	             "every listing is the one list_disk made before it moved to libfiles");
+	assert_equal(std::format("{:08x}", 0xd7897582u), std::format("{:08x}", checksum),
+	             "every listing is the one recorded when lib64 took the listing over");
 }
 
 // A .sid file is described by its header alone: lib64 reads it, and the properties land where every
@@ -6755,11 +6466,16 @@ namespace webp_sweep
 		return o;
 	}
 
+	// What every build decodes alike: the outcome but for its pixels.
+	std::string describe_shape(const outcome& o)
+	{
+		return std::format("threw {} null {} {}x{} format {} orientation {} cs {} {} bytes", o.threw, o.null,
+		                   o.dimensions.cx, o.dimensions.cy, o.format, o.orientation, o.color_space, o.rows.size());
+	}
+
 	std::string describe(const outcome& o)
 	{
-		return std::format("threw {} null {} {}x{} format {} orientation {} cs {} {} bytes {:08x}", o.threw, o.null,
-		                   o.dimensions.cx, o.dimensions.cy, o.format, o.orientation, o.color_space, o.rows.size(),
-		                   core::crc32c(o.rows.data(), o.rows.size()));
+		return std::format("{} {:08x}", describe_shape(o), core::crc32c(o.rows.data(), o.rows.size()));
 	}
 
 	uint8_t next_byte(uint32_t& seed)
@@ -7035,6 +6751,7 @@ static void should_decode_webps_as_load_webp_did()
 	auto decoded = 0;
 	auto recorded_outcomes = 0;
 	uint32_t checksum = 0;
+	uint32_t shape_checksum = 0;
 
 	for (auto& e : corpus)
 	{
@@ -7051,19 +6768,33 @@ static void should_decode_webps_as_load_webp_did()
 				const auto text = webp_sweep::describe(outcome);
 				const uint32_t fold[] = {checksum, core::crc32c(text.data(), text.size())};
 				checksum = core::crc32c(fold, sizeof(fold));
+				const auto shape = webp_sweep::describe_shape(outcome);
+				const uint32_t shape_fold[] = {shape_checksum, core::crc32c(shape.data(), shape.size())};
+				shape_checksum = core::crc32c(shape_fold, sizeof(shape_fold));
 				++recorded_outcomes;
 			}
 		});
 	}
 
-	core::log(__FUNCTION__, std::format("{} files ({} real), {} decodes, {} decoded; record {:08x} over {} outcomes",
-	                                    corpus.size(), real_files, decodes, decoded, checksum, recorded_outcomes));
+	core::log(__FUNCTION__,
+	          std::format("{} files ({} real), {} decodes, {} decoded; record {:08x}, shape {:08x}, over {} outcomes",
+	                      corpus.size(), real_files, decodes, decoded, checksum, shape_checksum, recorded_outcomes));
 
 	assert_equal(true, real_files >= 1, "the fixtures hold a WebP");
 	assert_equal(true, decoded > 1000, "much of what is decoded decodes");
 	assert_equal(20331, recorded_outcomes, "the sweep is the one the record was taken over");
-	assert_equal(std::format("{:08x}", 0xeab178fbu), std::format("{:08x}", checksum),
-	             "every outcome is the one load_webp had, an animation's first frame aside");
+
+	// What a reduced decode's pixels are depends on the processor: libwebp's NEON rescaler rounds its fixed-point
+	// products as vqrdmulh does, unlike its C and x86 ones, and on aarch64 114 outcomes of one photo differ in their
+	// pixels alone. Every build holds each outcome's shape, the builds the record was taken on its pixels too.
+	assert_equal(std::format("{:08x}", 0x71668476u), std::format("{:08x}", shape_checksum),
+	             "every outcome decodes to the shape it did");
+
+	if constexpr (scan_parity::as_recorded)
+	{
+		assert_equal(std::format("{:08x}", 0xeab178fbu), std::format("{:08x}", checksum),
+		             "every outcome is the one load_webp had, an animation's first frame aside");
+	}
 }
 
 // An animated WebP shows its first frame. Its picture is never written back over it, which would keep that
@@ -7532,8 +7263,14 @@ static void should_decode_heifs_as_load_heif_did()
 	assert_equal(true, real_files >= 2, "the fixtures hold HEIF and AVIF");
 	assert_equal(true, decoded > 1000, "much of what is decoded decodes");
 	assert_equal(2347, recorded_outcomes, "the sweep is the one the record was taken over");
-	assert_equal(std::format("{:08x}", 0x2999784au), std::format("{:08x}", checksum),
-	             "every outcome matches libheif 1.23.7's recovery record");
+
+	// Off x86 there are no SSE4.1 kernels to pin, and libheif turns YCbCr into RGB with multiply-adds GCC fuses where
+	// the processor has them, as aarch64 does: an x86-64 build with them fused gives 6a774e16.
+	if constexpr (scan_parity::as_recorded)
+	{
+		assert_equal(std::format("{:08x}", 0x2999784au), std::format("{:08x}", checksum),
+		             "every outcome matches libheif 1.23.7's recovery record");
+	}
 }
 
 // Diffractor's JPEG XL loader moved to libfiles. Before the switch both decoded every JPEG XL in the
@@ -7897,8 +7634,14 @@ static void should_load_raws_as_load_raw_did()
 	assert_equal(true, loaded > 100 && too_large > 100,
 	             "much of what is loaded loads, and much is refused for its size");
 	assert_equal(352, recorded_outcomes, "the sweep is the one the record was taken over");
-	assert_equal(std::format("{:08x}", 0x0e50588fu), std::format("{:08x}", checksum),
-	             "every outcome is the one recorded");
+
+	// LibRaw develops in floating point, whose multiply-adds GCC fuses where the processor has them, as aarch64 does:
+	// an x86-64 build with them fused gives ad020a9c.
+	if constexpr (scan_parity::as_recorded)
+	{
+		assert_equal(std::format("{:08x}", 0x0e50588fu), std::format("{:08x}", checksum),
+		             "every outcome is the one recorded");
+	}
 }
 
 // A raw file turned by its camera keeps its preview unturned, as the sensor saw it, and the preview takes
@@ -8203,6 +7946,13 @@ namespace encode_sweep
 	std::string describe(const std::span<const uint8_t> data)
 	{
 		return std::format("{} bytes {:08x}", data.size(), core::crc32c(data.data(), data.size()));
+	}
+
+	// The bytes an encoder made, or the reason it gave thrown, as attempt() records the encoders' failures.
+	std::vector<uint8_t> encoded_or_thrown(libfiles::result<libfiles::encoded> encoded)
+	{
+		if (!encoded) throw std::runtime_error(std::string(encoded.message()));
+		return std::move(encoded->data);
 	}
 
 	// What an encoder made, or why it threw.
@@ -8571,8 +8321,9 @@ static void should_encode_as_diffractors_encoders_did()
 	const auto between = make_surface(16, 16, texture_format::RGB, core::orientation::bottom_right);
 	const auto encode_between = [&]
 	{
-		return encoder.encode(16, 16, between->pixels(), between->stride(),
-		                      static_cast<uint16_t>(core::orientation::bottom_right), {}, {});
+		auto view = libfiles_view(*between, libfiles::pixel_format::bgrx8);
+		view.orientation = static_cast<uint16_t>(core::orientation::bottom_right);
+		return encode_sweep::encoded_or_thrown(encoder.encode(view, {}, {}));
 	};
 
 	// An encode started and abandoned, as a throw part way leaves one, and one refused for its metadata.
@@ -8580,16 +8331,19 @@ static void should_encode_as_diffractors_encoders_did()
 		const auto surface = make_surface(32, 32, texture_format::RGB);
 		const auto abandoned = attempt([&]
 		{
-			encoder.start(32, 32, static_cast<uint16_t>(core::orientation::right_top), everything(), {});
+			const auto started = encoder.start(32, 32, static_cast<uint16_t>(core::orientation::right_top),
+			                                   everything(), {});
+			if (!started) throw std::runtime_error(std::string(started.message()));
 			return core::blob{};
 		});
 		note("started and abandoned", abandoned);
 		note("then encodes", attempt(encode_between));
 		note("refused", attempt([&]
 		{
-			return encoder.encode(32, 32, surface->pixels(), surface->stride(),
-			                      static_cast<uint16_t>(core::orientation::top_left),
-			                      exif_only(encode_sweep::padded(bare_exif, 65528)), {});
+			auto view = libfiles_view(*surface, libfiles::pixel_format::bgrx8);
+			view.orientation = static_cast<uint16_t>(core::orientation::top_left);
+			return encode_sweep::encoded_or_thrown(
+				encoder.encode(view, exif_only(encode_sweep::padded(bare_exif, 65528)), {}));
 		}));
 		note("then encodes", attempt(encode_between));
 	}
@@ -8612,17 +8366,18 @@ static void should_encode_as_diffractors_encoders_did()
 	{
 		int64_t coefficients = 0;
 
-		try
+		// libjpeg's failure reads as it was thrown; a header cut short reads as none.
+		if (const auto header = transformer.read_header(jpeg); !header && header.error() != libfiles::error::truncated)
 		{
-			const auto ok = transformer.read_header(jpeg);
+			note(name + " header", std::format("threw {}", header.message()));
+		}
+		else
+		{
+			const auto ok = static_cast<bool>(header);
 			const auto d = ok ? sizei{static_cast<int>(transformer.width()), static_cast<int>(transformer.height())}
 			                  : sizei{};
 			coefficients = ok ? transformer.coefficient_bytes() : 0;
 			note(name + " header", std::format("{} {}x{} coefficients {}", ok, d.cx, d.cy, coefficients));
-		}
-		catch (const std::exception& e)
-		{
-			note(name + " header", std::format("threw {}", e.what()));
 		}
 
 		for (auto t = 0; t < 8; ++t)
@@ -8671,8 +8426,9 @@ static void should_encode_as_diffractors_encoders_did()
 		                      const libfiles::metadata_blocks& m, const int quality)
 		{
 			const auto surface = make_surface(cx, cy, format);
-			return encoder.encode(cx, cy, surface->pixels(), surface->stride(),
-			                      static_cast<uint16_t>(core::orientation::top_left), m, {.quality = quality});
+			auto view = libfiles_view(*surface, libfiles::pixel_format::bgrx8);
+			view.orientation = static_cast<uint16_t>(core::orientation::top_left);
+			return encode_sweep::encoded_or_thrown(encoder.encode(view, m, {.quality = quality}));
 		};
 
 		turn("made 32x32 camera exif", made(32, 32, texture_format::RGB, exif_only(camera_exif.clone()), 85), true);
@@ -8747,7 +8503,7 @@ void register_files_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should write EXIF as libexif did"s, should_write_exif_as_libexif_did);
 	tests.add("Should turn EXIF without rewriting it"s, should_turn_exif_without_rewriting_it);
 	tests.add("Should list EXIF as libexif did"s, should_list_exif_as_libexif_did);
-	tests.add("Should list Commodore media as list_disk did"s, should_list_commodore_media_as_list_disk_did);
+	tests.add("Should list Commodore media as recorded"s, should_list_commodore_media_as_recorded);
 	tests.add("Should scan a SID tune header"s, should_scan_a_sid_tune_header);
 	tests.add("Should index a Commodore image by its listing"s, should_index_a_commodore_image_by_its_listing);
 	tests.add("Should decode PNGs as load_png did"s, should_decode_pngs_as_load_png_did);
@@ -8778,41 +8534,6 @@ void register_files_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should round trip zip entry dates"s, should_round_trip_zip_entry_dates);
 	tests.add("Should create original before replace"s, should_create_original_before_replace);
 	tests.add("Should report move or copy collision paths"s, should_report_move_or_copy_collision_paths);
-#ifndef _WIN32
-	// PLAT-007 - Linux replacement copy truncated source/destination aliases before reading.
-	tests.add("Should reject Linux folder file collisions"s, should_reject_linux_folder_file_collisions);
-	tests.add("Should report Linux file operation errors"s, should_report_linux_file_operation_errors);
-	tests.add("Should preserve Linux directory move on unsupported no replace"s,
-	          should_preserve_linux_directory_move_on_unsupported_no_replace);
-	tests.add("Should refuse Linux copy identity overwrites"s, should_refuse_linux_copy_identity_overwrites);
-	// PLAT-007 - Linux copy ignored short writes and delayed close failures.
-	tests.add("Should report Linux copy flush failures"s, should_report_linux_copy_flush_failures);
-	// PLAT-008 - Linux auto-rename used a pre-check then an overwrite-capable copy.
-	tests.add("Should move or copy by claiming Linux auto rename destinations atomically"s,
-	          should_claim_linux_auto_rename_destinations_atomically);
-	// PLAT-009 - Linux recursive folder copy could copy into its own destination.
-	tests.add("Should move or copy reject Linux recursive copy into descendant"s,
-	          should_reject_linux_recursive_copy_into_descendant);
-	// G21 review - directory symlinks must be listed so delete can unlink them.
-	tests.add("Should delete Linux directory symlinks"s, should_delete_linux_directory_symlinks);
-	// G21 review - folder copy must not silently drop directory symlinks.
-	tests.add("Should move or copy Linux directory symlinks"s, should_move_or_copy_linux_directory_symlinks);
-	// G21 review - copying into the source's own parent should auto-rename, not fail on identity.
-	tests.add("Should move or copy into its own folder with auto rename"s,
-	          should_move_or_copy_into_its_own_folder_with_auto_rename);
-	// G21 review - an inner collision belongs to the claimed tree, not the outer name picker.
-	tests.add("Should move or copy stop on inner Linux folder collision"s,
-	          should_move_or_copy_stop_on_inner_linux_folder_collision);
-	// G21 review - filesystems without renameat2/link support still need a safe no-replace move.
-	tests.add("Should move Linux no replace without renameat or links"s,
-	          should_move_linux_no_replace_without_renameat_or_links);
-	// G21 review - replacement copy must respect destination writeability and mode.
-	tests.add("Should refuse or preserve Linux replace permissions"s,
-	          should_refuse_or_preserve_linux_replace_permissions);
-	// G21 review - containment checks must follow aliases into the source subtree.
-	tests.add("Should move or copy reject Linux destination alias inside source"s,
-	          should_move_or_copy_reject_linux_destination_alias_inside_source);
-#endif
 	tests.add("Should fail replace when flush fails"s, should_fail_replace_when_flush_fails);
 #ifdef _WIN32
 	tests.add("Should cleanup failed update temps"s, should_cleanup_failed_update_temps);

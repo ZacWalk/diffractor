@@ -5,12 +5,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Tests for Windows platform integration. These are the only tests whose subject is the
-// operating system itself -- the application manifest, extended path syntax, DXGI device loss, adapter
+// Purpose: Tests for Windows platform integration, the counterpart of test_platform_linux.cpp. These are the only
+// tests whose subject is Windows itself -- the application manifest, extended path syntax, DXGI device loss, adapter
 // classification and the texture budget taken from it, the adapter the decode device is made on, texture
 // recycling, the crash-guard recovery session, the system font stack, the registry settings store, time zone
-// conversion, the shell drag data object and the snap-layouts caption button.
-// Keeping them here is what lets every other test file stay free of system headers.
+// conversion, the shell drag data object, the snap-layouts caption button, the software renderer's window-sized
+// buffer and the Recycle Bin's words.
+// Keeping them here is what lets every other test file stay free of Windows headers.
 
 #include "pch.h"
 #include "libdesktop/platform/win32.h"
@@ -19,6 +20,7 @@
 #include "av_format.h"
 
 #include "test_fixtures.h"
+#include "app_text.h"
 
 #include <mmreg.h>
 
@@ -1506,16 +1508,24 @@ static void should_read_coherent_number_format_snapshots()
 	assert_equal(",", platform::number_dec_sep(), "the separator belongs to the same refreshed snapshot");
 }
 
-static void should_bound_the_software_buffer_as_the_client_grows()
+// The software renderer draws into one buffer as large as the window, kept while a drag of the window's edge stays
+// within a step of it, and presents each frame once, and only the damage it repainted.
+static void should_hold_a_window_sized_software_buffer_across_a_resize_drag()
 {
-	const auto probe = render::probe_software_tiling();
+	const auto probe = render::probe_software_present();
 
-	// Without this the assertion below would still pass if the buffer went back to tracking the
-	// window, which is the thing tiling exists to stop.
-	assert_equal(true, probe.grown_buffer_pixels < probe.grown_client_pixels / 4,
-	             "the buffer stayed bounded while the client grew");
-	assert_equal(probe.grown_client_pixels, probe.grown_writable_pixels,
-	             "a grown client is writable to its new edges without reallocating the tile");
+	assert_equal(1, probe.presents, "a frame is presented once");
+	assert_equal(true, probe.presented_the_damage, "and what it presents is the damage");
+	assert_equal(true, probe.kept_pixels_outside_damage, "a partial repaint keeps the pixels outside the damage");
+
+	assert_equal(0, probe.reallocations_growing_within_step, "a client grown within its buffer keeps it");
+	assert_equal(0, probe.reallocations_shrinking_a_little, "and one shrunk a little");
+	assert_equal(1, probe.reallocations_shrinking_to_half, "a client under half of it is worth a smaller buffer");
+	assert_equal(1, probe.reallocations_growing_past_buffer, "and one grown past it needs a larger");
+	assert_equal(true, probe.grown_buffer_pixels >= probe.grown_client_pixels, "the buffer is as large as the client");
+	assert_equal(probe.grown_client_pixels, probe.grown_writable_pixels, "and writable to its new edges");
+
+	assert_equal(true, probe.repainted_client_into_fresh_buffer, "a fresh buffer is presented whole");
 }
 
 static void should_translate_highlight_spans_to_utf16_clusters()
@@ -1616,6 +1626,18 @@ static void should_snap_gpu_text_in_pixel_coordinates()
 	             "text callbacks report enabled snapping, identity transform and one pixel per DIP");
 }
 
+static void should_keep_the_recycle_bins_words_on_windows()
+{
+	// Windows keeps the text its translations are of; the Trash's is Linux's.
+	assert_equal(false, wastebasket_is_trash(platform::environment().family), "Windows' wastebasket is not a Trash");
+	assert_equal(true,
+	             &wastebasket_text(tt.delete_no_recycle_warning, tt.delete_no_trash_warning) ==
+	                 &tt.delete_no_recycle_warning,
+	             "so the warning is the one about a network path");
+	assert_equal(true, &wastebasket_text(tt.delete_info_fmt, tt.delete_info_trash_fmt) == &tt.delete_info_fmt,
+	             "and Delete says it will recycle when Windows can");
+}
+
 static void should_refuse_an_impossible_movie()
 {
 	// The probe is the whole of whether Render is offered, so an unstable answer would make the
@@ -1638,6 +1660,14 @@ static void should_refuse_an_impossible_movie()
 	request.frame_rate = 0;
 	assert_equal(true, platform::create_movie_writer(request) == nullptr, "a movie with no frame rate is refused");
 	assert_equal(false, platform::exists(request.path), "and still leaves nothing behind");
+}
+
+// The numbers are MAPI's own result codes, the email draft's answer on Windows.
+static void should_classify_mapi_results()
+{
+	assert_equal(true, platform::classify_mapi_result(0) == platform::mail_result::sent, "MAPI success");
+	assert_equal(true, platform::classify_mapi_result(1) == platform::mail_result::canceled, "MAPI user abort");
+	assert_equal(true, platform::classify_mapi_result(3) == platform::mail_result::failed, "MAPI login failure");
 }
 
 void register_platform_tests(view_state& /*state*/, test_registry& tests)
@@ -1705,8 +1735,8 @@ void register_platform_tests(view_state& /*state*/, test_registry& tests)
 	          should_answer_hit_tests_on_the_maximize_toolbar_button_as_the_caption_button);
 	// PLAT-018 - coherent locale-format snapshots.
 	tests.add("Should read coherent number format snapshots"s, should_read_coherent_number_format_snapshots);
-	tests.add("Should bound the software buffer as the client grows"s,
-	          should_bound_the_software_buffer_as_the_client_grows);
+	tests.add("Should hold a window sized software buffer across a resize drag"s,
+	          should_hold_a_window_sized_software_buffer_across_a_resize_drag);
 	// UI-006 - Unicode highlights must be translated to the UTF-16 clusters DirectWrite draws.
 	tests.add("Should translate highlight spans to utf16 clusters"s,
 	          should_translate_highlight_spans_to_utf16_clusters);
@@ -1720,5 +1750,7 @@ void register_platform_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should gate native bubble alpha steps"s, should_gate_native_bubble_alpha_steps);
 	// PLAT-016 - a missing font renderer is a degraded text outcome, not a null dereference.
 	tests.add("Should handle unavailable font layout"s, should_handle_unavailable_font_layout);
+	tests.add("Should keep the Recycle Bin's words on Windows"s, should_keep_the_recycle_bins_words_on_windows);
 	tests.add("Should refuse an impossible movie"s, should_refuse_an_impossible_movie);
+	tests.add("Should classify MAPI results"s, should_classify_mapi_results);
 }

@@ -17,3 +17,7 @@ dd text eol=lf
 /src/Res/logo.png -text
 /src/Res/logo15.png -text
 /src/Res/logo30.png -text
+
+# Read on Linux, where a desktop entry whose lines end in a carriage return is invalid.
+/packaging/** text eol=lf
+/packaging/linux/icons/** -text

@@ -13,7 +13,7 @@
 
 #include "ui_elements.h"
 #include "model_display.h"
-#include "libfiles/commodore.h"
+#include "lib64/listing.h"
 
 // The size the machine's picture is drawn at in space of avail: as large as fits, keeping its shape, and at a
 // whole multiple of its pixels when that gives up at most a fifth of the size, so they stay square and sharp.
@@ -24,7 +24,7 @@ sizei fit_c64_picture(sizei avail, bool& whole);
 bool is_c64_cartridge(const file_type& type);
 
 // The title a cartridge's label carries: the name its header gives it, or the file's when that is blank.
-std::string c64_cartridge_title(const libfiles::c64_listing& listing, std::string_view file_name);
+std::string c64_cartridge_title(const lib64::media_listing& listing, std::string_view file_name);
 
 // Draws Commodore's own cartridge for the C64 and VIC-20 into r, standing as it goes into the machine and in its
 // shell's proportions, with the depth the sidebar's calendar gives its blocks: a black shell whose grip ridges cross
@@ -71,7 +71,7 @@ private:
 	view_state& _state;
 	display_state_ptr _display;
 
-	libfiles::c64_listing _listing;
+	lib64::media_listing _listing;
 	int _cols = 0;
 	int _rows = 0;
 	// Whether each row names something the machine can start.

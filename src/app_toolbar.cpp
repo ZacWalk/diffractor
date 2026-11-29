@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -63,7 +63,7 @@ void app_frame::create_toolbars()
 {
 	const std::vector<ui::command_ptr> tbButtonsNav1 = {
 		find_command(commands::view_show_sidebar),
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 		find_command(commands::info_new_version),
 #endif
 		find_command(commands::browse_back),       find_command(commands::browse_forward),
@@ -264,109 +264,6 @@ std::vector<bar_slot> app_frame::measure_bar(render::measure_context& mc, const 
 		}
 	}
 
-	return result;
-}
-
-bar_arrangement arrange_bar(const recti bounds, const std::vector<bar_slot>& slots, const int gap,
-                            const bar_alignment alignment)
-{
-	// A leading bar is a trailing one seen in a mirror: its slots in reverse, arranged from the right
-	// and reflected back, so both ends give way by the same rules.
-	if (alignment == bar_alignment::leading)
-	{
-		const std::vector<bar_slot> reversed(slots.rbegin(), slots.rend());
-		const auto mirrored = arrange_bar(bounds, reversed, gap, bar_alignment::trailing);
-		const auto reflect = [&bounds](const recti r)
-		{
-			return recti(bounds.left + bounds.right - r.right, r.top, bounds.left + bounds.right - r.left, r.bottom);
-		};
-
-		bar_arrangement result;
-		result.slots.resize(slots.size());
-
-		for (auto i = 0u; i < slots.size(); ++i)
-		{
-			const auto placed = mirrored.slots[slots.size() - 1 - i];
-			if (!placed.is_empty()) result.slots[i] = reflect(placed);
-		}
-
-		result.remainder = reflect(mirrored.remainder);
-		return result;
-	}
-
-	const auto count = slots.size();
-	std::vector<int> widths(count);
-	std::vector<bool> shown(count, true);
-
-	for (auto i = 0u; i < count; ++i)
-	{
-		widths[i] = std::max(0, slots[i].extent.cx);
-		shown[i] = widths[i] > 0;
-	}
-
-	const auto total = [&]
-	{
-		auto sum = 0;
-		auto visible = 0;
-
-		for (auto i = 0u; i < count; ++i)
-		{
-			if (!shown[i]) continue;
-			sum += widths[i];
-			++visible;
-		}
-
-		return sum + std::max(0, visible - 1) * gap;
-	};
-
-	const auto available = std::max(0, bounds.width());
-
-	for (auto i = 0u; i < count && total() > available; ++i)
-	{
-		if (slots[i].optional) shown[i] = false;
-	}
-
-	for (auto i = 0u; i < count && total() > available; ++i)
-	{
-		if (!shown[i] || slots[i].min_width <= 0 || slots[i].min_width >= widths[i]) continue;
-		widths[i] -= std::min(total() - available, widths[i] - slots[i].min_width);
-	}
-
-	// Cut from the leading end. A part past its minimum is no use at any width, so parts go whole,
-	// and only the last one standing is clipped to the bar.
-	for (auto i = 0u; i < count && total() > available; ++i)
-	{
-		if (!shown[i]) continue;
-
-		if (std::count(shown.begin() + i + 1, shown.end(), true) > 0)
-		{
-			shown[i] = false;
-		}
-		else
-		{
-			widths[i] = std::max(0, widths[i] - (total() - available));
-		}
-	}
-
-	bar_arrangement result;
-	result.slots.resize(count);
-
-	auto x = bounds.right;
-	auto leading = bounds.right;
-
-	for (auto i = count; i-- > 0;)
-	{
-		if (!shown[i]) continue;
-
-		const auto height = std::min(slots[i].extent.cy, bounds.height());
-		const auto top = bounds.top + (bounds.height() - height) / 2;
-		result.slots[i] = recti(x - widths[i], top, x, top + height);
-		leading = x - widths[i];
-		x = leading - gap;
-	}
-
-	const auto remainder_right = leading == bounds.right ? bounds.right : leading - gap;
-	result.remainder = recti(bounds.left, bounds.top, std::max(bounds.left, remainder_right), bounds.bottom);
 	return result;
 }
 
@@ -678,12 +575,12 @@ void app_frame::update_button_state(const bool resize)
 	const auto can_process_local_items = is_media_or_items_view && local_items_result.success();
 	const auto can_save_metadata = is_media_or_items_view && save_metadata_result.success();
 	const auto can_save_pixels = is_media_or_items_view && save_pixels_result.success();
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	// Not cached: the update snooze is measured in days, so a session left open overnight has to
 	// see the new day arrive.
 	const auto now_days = core::utc_now().to_days();
 	const auto new_version_avail = is_media_or_items_view &&
-	                               core::version(s_app_version) < core::version(setting.available_version) &&
+	                               df::app_version(s_app_version) < df::app_version(setting.available_version) &&
 	                               static_cast<int>(now_days) >= setting.min_show_update_day;
 	const auto show_new_version = is_media_or_items_view && (setting.force_available_version || new_version_avail);
 #endif
@@ -692,7 +589,7 @@ void app_frame::update_button_state(const bool resize)
 	const auto search_has_selector = _state.search().has_selector(); // This line remains unchanged
 	const auto has_save_folder = _state.search().is_showing_folder();
 
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	_commands[commands::info_new_version]->visible = !is_edit_view && show_new_version;
 	// The whole point of this button is to be noticed, so it carries the accent fill.
 	_commands[commands::info_new_version]->highlight = true;
@@ -840,7 +737,7 @@ void app_frame::update_button_state(const bool resize)
 	                                              _view_import->can_analyze();
 	_commands[commands::import_run]->enable = view_mode == view_type::import && !view_processing && _view_import &&
 	                                          _view_import->can_run();
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	// Must match the visibility test above: a button that appears only to sit dimmed reads as broken.
 	_commands[commands::info_new_version]->enable = is_media_or_items_view;
 	_commands[commands::info_check_for_updates]->enable = true;
@@ -921,7 +818,9 @@ void app_frame::update_button_state(const bool resize)
 	_commands[commands::playback_volume25]->enable = is_media_or_items_view;
 	_commands[commands::playback_volume50]->enable = is_media_or_items_view;
 	_commands[commands::playback_volume75]->enable = is_media_or_items_view;
-	_commands[commands::print]->enable = can_process_local_files;
+	// A command whose platform service is a stand-in is absent rather than dim, as Burn and Eject are.
+	_commands[commands::print]->visible = platform::can_print();
+	_commands[commands::print]->enable = can_process_local_files && platform::can_print();
 	_commands[commands::rate_1]->enable = can_save_metadata;
 	_commands[commands::rate_2]->enable = can_save_metadata;
 	_commands[commands::rate_3]->enable = can_save_metadata;
@@ -975,14 +874,23 @@ void app_frame::update_button_state(const bool resize)
 	_commands[commands::tool_convert]->enable = is_media_or_items_view && photos_only_result.success();
 	_commands[commands::tool_copy_to_folder]->enable = can_process_local_items;
 	_commands[commands::tool_delete]->enable = can_process_local_items;
-	_commands[commands::tool_desktop_background]->enable = is_media_or_items_view && selection_status.showing_image;
+	_commands[commands::tool_desktop_background]->visible = platform::can_set_desktop_wallpaper();
+	_commands[commands::tool_desktop_background]->enable = is_media_or_items_view && selection_status.showing_image &&
+	                                                       platform::can_set_desktop_wallpaper();
 	_commands[commands::tool_edit]->enable = is_media_or_items_view && _state.can_edit_media();
 	_commands[commands::tool_edit_description]->enable = can_save_metadata;
 	_commands[commands::tool_edit_metadata]->enable = can_save_metadata;
-	_commands[commands::tool_share]->enable = can_process_local_files;
-	// Ejecting a drive does not depend on what is being browsed, so it answers from every view.
-	_commands[commands::tool_eject]->enable = true;
-	_commands[commands::tool_file_properties]->enable = has_selection;
+	// Share ends in the share sheet, or an email draft where there is none; with neither it can do nothing.
+	const auto can_share = platform::can_share_files() || platform::can_send_mail();
+	_commands[commands::tool_share]->visible = can_share;
+	_commands[commands::tool_share]->enable = can_process_local_files && can_share;
+	// Ejecting a drive does not depend on what is being browsed, so it answers from every view. A platform that cannot
+	// eject has no such command, as one with no burner has no Burn: dimming would say "not now" for good.
+	const auto can_eject = platform::can_eject();
+	_commands[commands::tool_eject]->visible = can_eject;
+	_commands[commands::tool_eject]->enable = can_eject;
+	_commands[commands::tool_file_properties]->visible = platform::can_show_file_properties();
+	_commands[commands::tool_file_properties]->enable = has_selection && platform::can_show_file_properties();
 	_commands[commands::tool_import]->enable = is_media_or_items_view;
 	_commands[commands::tool_locate]->enable = can_save_metadata;
 	_commands[commands::tool_move_to_folder]->enable = can_process_local_items;
@@ -1021,7 +929,8 @@ void app_frame::update_button_state(const bool resize)
 	_commands[commands::tool_rotate_clockwise]->enable = can_save_pixels;
 	_commands[commands::tool_rotate_reset]->enable = is_edit_view;
 	_commands[commands::tool_save_current_video_frame]->enable = is_single_media_selection;
-	_commands[commands::tool_scan]->enable = is_media_or_items_view;
+	_commands[commands::tool_scan]->visible = platform::can_scan();
+	_commands[commands::tool_scan]->enable = is_media_or_items_view && platform::can_scan();
 	_commands[commands::tool_sync]->enable = is_media_or_items_view;
 	_commands[commands::tool_tag]->enable = can_save_metadata;
 	_commands[commands::verbose_metadata]->enable = is_media_or_items_view;
@@ -1452,7 +1361,7 @@ void app_frame::update_command_text()
 	def_command(commands::menu_navigate, command_group::none, icon_index::none, tt.command_navigate);
 	def_command(commands::tool_new_folder, command_group::file_management, icon_index::new_folder,
 	            tt.command_new_folder);
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	def_command(commands::info_new_version, command_group::none, icon_index::lightbulb, tt.command_new_version);
 	def_command(commands::info_check_for_updates, command_group::help, icon_index::lightbulb,
 	            tt.command_check_for_updates);
@@ -1920,13 +1829,13 @@ void app_frame::tooltip(view_hover_element& hover, const commands id) const
 			hover.elements->add(std::make_shared<summary_control>(selected.summary(), flex_item::line_break));
 		}
 	}
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	else if (id == commands::info_new_version)
 	{
 		hover.elements->add(std::make_shared<text_element>(tt.update_available, render::font_face::dialog,
 		                                                   render::text_style::multiline, flex_item::line_break));
-		hover.elements->add(
-			std::make_shared<text_element>(str_format(tt.update_avail_version_fmt.sv(), setting.available_version)));
+		hover.elements->add(std::make_shared<text_element>(
+			str_format(tt.update_avail_version_fmt.sv(), df::app_version(setting.available_version).to_string())));
 		hover.elements->add(
 			std::make_shared<text_element>(str_format(tt.update_current_version_fmt.sv(), s_app_version)));
 	}

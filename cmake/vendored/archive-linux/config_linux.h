@@ -90,7 +90,8 @@
 #define HAVE_FTRUNCATE 1
 #define HAVE_FUTIMENS 1
 #define HAVE_FUTIMES 1
-#define HAVE_FUTIMESAT 1
+/* No HAVE_FUTIMESAT: glibc declares it only under _GNU_SOURCE, and GCC 14 refuses the implicit declaration that GCC 13
+   let pass. futimens and utimensat do its work. */
 #define HAVE_GETEUID 1
 #define HAVE_GETGRGID_R 1
 #define HAVE_GETGRNAM_R 1

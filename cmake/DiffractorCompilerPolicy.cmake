@@ -110,6 +110,10 @@ else ()
             # the C compiler rejects the option rather than ignoring it.
             $<$<COMPILE_LANGUAGE:CXX>:-Wno-changes-meaning>
     )
+
+    # A Debug build checks what MSVC's Debug library checks - an index past the end, a clamp whose bounds have
+    # crossed - as the Flatpak SDK's flags make the shipped build check it, where such a slip ends the process.
+    add_compile_definitions($<$<CONFIG:Debug>:_GLIBCXX_ASSERTIONS>)
 endif ()
 
 # Diffractor's own code. Warnings are on, and the precompiled header is applied where it works.
@@ -142,14 +146,30 @@ function(diffractor_apply_app_policy target)
         # case-insensitive filesystem and reports every declaration in it as a redefinition.
         target_precompile_headers(${target} PRIVATE "${CMAKE_SOURCE_DIR}/src/pch.h")
 
-        # SubSystem Windows. The entry point is Diffractor's wWinMain in src/app.cpp; the explicit CRT
-        # startup option keeps the Windows subsystem entrypoint unambiguous.
+        # SubSystem Windows. The entry point is Diffractor's main in src/app.cpp, as it is on Linux; the explicit CRT
+        # startup option keeps a Windows-subsystem program from looking for WinMain.
         set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE ON)
-        target_link_options(${target} PRIVATE /ENTRY:wWinMainCRTStartup)
+        target_link_options(${target} PRIVATE /ENTRY:mainCRTStartup)
 
         # GenerateManifest false. platform_win_res.rc embeds platform_win.manifest itself, and a
         # linker-generated one collides with it rather than being ignored.
         target_link_options(${target} PRIVATE /MANIFEST:NO)
+    endif ()
+
+    # The binary links libpng, zlib, bzip2 and Brotli statically, and the FreeType, libcurl and GLib it links
+    # dynamically name the same functions. GNU ld exports what a regular object defines and a shared library
+    # references, so each of those libraries would bind to Diffractor's copy at run time, and libdecor's GTK plugin,
+    # which brings GTK's own libpng into the process, is refused while "png_free" is defined twice. Nothing looks a
+    # symbol up in the executable, so no archive exports one.
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(${target} PRIVATE LINKER:--exclude-libs,ALL)
+    endif ()
+
+    # The Store and a Flatpak are updated by their package manager, and a Linux build from source by its checkout -
+    # the published installer is a Windows program - so none of them offers an update of its own: no check, offer or
+    # installer, and no setting for them. WINSTORE also takes out crash reports, which Linux keeps.
+    if (DIFFRACTOR_WINSTORE OR NOT WIN32)
+        target_compile_definitions(${target} PRIVATE DIFFRACTOR_PACKAGE_UPDATES)
     endif ()
 endfunction()
 

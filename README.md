@@ -2,8 +2,8 @@
 [![CI](https://github.com/ZacWalk/diffractor/actions/workflows/windows.yml/badge.svg)](https://github.com/ZacWalk/diffractor/actions/workflows/windows.yml)
 
 Free, high-performance photo, video and audio organizer for Windows. Optimized for speed and local
-file control—no cloud storage or subscriptions required. A Linux build runs but is not distributed;
-see [docs/linux.md](docs/linux.md).
+file control—no cloud storage or subscriptions required. A Linux beta is built as a Flatpak and as a Debian
+package; see [docs/linux.md](docs/linux.md).
 
 ![Diffractor screenshot](screenshot.webp)
 
@@ -45,6 +45,7 @@ python tools/dd.py build --config Release                # Release x64: exe\diff
 python tools/dd.py build --config Release --arch x86     # the 32-bit desktop binary
 python tools/dd.py build --winstore                      # the Store binary
 .\dd.ps1 linux                                           # build the Linux binary in WSL and run it
+.\dd.ps1 deb                                             # package the Linux Release as a .deb, in WSL
 .\dd.ps1 vs                                              # debug the Debug build in Visual Studio
 ```
 

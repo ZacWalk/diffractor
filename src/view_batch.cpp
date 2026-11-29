@@ -714,7 +714,7 @@ void batch_tool_view::run_convert()
 			{
 				core::unique_folders written;
 				written.emplace(write_folder);
-				s.item_index.queue_validate_changed_folders(std::move(written));
+				s.item_index.queue_validate_changed_folders(written);
 			}
 		}
 		catch (const std::exception& e)
@@ -814,7 +814,7 @@ void batch_tool_view::run_updates(const icon_index icon, std::string title, std:
 		// and a run that ended early still wrote everything it reported as written.
 		if (!written.empty())
 		{
-			s.item_index.queue_validate_changed_folders(std::move(written));
+			s.item_index.queue_validate_changed_folders(written);
 		}
 
 		session_change change{icon, title, {}};

@@ -1120,11 +1120,11 @@ void view_state::start_c64(const size_t row) const
 
 	// The row is one of the listing the panel draws, made from the same bytes.
 	const auto& data = d->_selected_item_data;
-	const auto listing = libfiles::list_c64_media({data.data(), data.size()});
+	const auto listing = lib64::list_media({data.data(), data.size()}).value();
 	if (row >= listing.rows.size()) return;
 
 	const auto& entry = listing.rows[row];
-	if (!c64_row_runs(entry.file_type, file_type->extension == "t64")) return;
+	if (!entry.runs) return;
 
 	d->_c64_keyboard = {};
 	d->_c64_texture.reset();
@@ -4640,6 +4640,7 @@ void view_state::load_display_state()
 			{
 				if (display_file_type->group == file_group::archive)
 				{
+					// NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks): a shared_ptr owns it; MSVC count opaque
 					_async.queue_async(async_queue::load, [new_display = ui_owned(_async, new_display), display_path,
 					                                       loading = df::hold_loading_media()]
 					{

@@ -11,7 +11,7 @@ rebuildable index and thumbnail cache; media files and sidecars stay authoritati
 file, reads and writes its metadata, and decodes and encodes most still formats. FFmpeg decodes audio,
 video and the stills libfiles is not built to decode here - GIF and TIFF among them - and copies a video's
 or sound file's packets into a new file for Edit's lossless edits. lib64 emulates the Commodore 64 that
-plays SID tunes and runs disks, tapes, cartridges and programs. libmug finds faces and makes each a vector
+plays SID tunes and runs disks, tapes, cartridges and programs, and lists what each holds. libmug finds faces and makes each a vector
 for [face search](faces.md). Diffractor's own `platform*` files hold only what is the application's: its
 side of hardware decoding, the screen recorder, its resource identifiers and its Linux stand-ins.
 
@@ -91,11 +91,11 @@ client-relative. Native child-window bounds are parent-relative, not a desktop o
 menu at its bounds converted through its frame's `client_to_screen`; a right-click, which arrives as a
 screen point, reaches the view by the view surface's screen origin.
 
-A bubble shows once the pointer has dwelt for its target's delay (`bubble_delay`; half a second for help),
-observed after input and queued UI work in monotonic milliseconds (`pointer_dwell`). The dwell allows four
-logical pixels of jitter round where it started, not round the last sample, so slow drift restarts it;
-sidebar and scroll-bar entries follow the pointer instead. Idle ticks complete a dwell without another
-mouse event, and refreshed content keeps its target's timer.
+A bubble shows once the pointer has dwelt for its target's delay (`bubble_delay`; half a second for help), observed
+after input and queued UI work in monotonic milliseconds (libdesktop's `ui::pointer_dwell`). The dwell allows four
+logical pixels of jitter round where it started, not round the last sample, so slow drift restarts it; sidebar and
+scroll-bar entries follow the pointer instead. Idle ticks complete a dwell without another mouse event, and refreshed
+content keeps its target's timer.
 
 ## View Invalidation
 
@@ -399,7 +399,8 @@ as a user would; the boot and the load run unpaced and silent, then a PAL frame 
 sound device, or by the clock without one. `update_for_present` uploads each newer picture to the texture
 [ui_c64.cpp](../src/ui_c64.cpp) draws, so the scene is presented again rather than rebuilt; starting,
 failing and the first picture rebuild it. Keys reach the machine through `view_state::c64_key_down` ahead of
-the application's own, and are let go when polling finds them up, since key-ups are not delivered.
+the application's own - `c64_key` chooses the C64 key a host key stands for, and lib64's `keyboard.h` where
+that key sits in its matrix - and are let go when polling finds them up, since key-ups are not delivered.
 
 Subtitles ride the playing session ([av_subtitle.cpp](../src/av_subtitle.cpp)). The read thread decodes the
 chosen embedded stream's packets as it demuxes them, or a sidecar whole when the session opens, into events
@@ -419,14 +420,23 @@ capabilities over libdesktop's web client. Application settings decide whether e
 `df::network_allowed`, which an agent session clears unless allowed `network`, withholds them all.
 Feature-use and performance counters are relaxed aggregate diagnostics and never control behavior.
 
+A build that something other than Diffractor updates - the Microsoft Store's (`WINSTORE`), the Flatpak
+([packaging](../packaging/flatpak/README.md)) and any Linux build, whose source checkout updates it and for which
+the published installer, a Windows program, means nothing - offers no update of its own: each compiles out the
+update check, its dialog, commands and setting (`DIFFRACTOR_PACKAGE_UPDATES`, which CMake defines for all of
+them). Only the Store build also compiles out crash reports.
+
 ## Crash-Loop Protection
 
 Graphics crash guards disable only the risky capability whose durable marker survived a crash
 ([Rendering](rendering.md#resilience)). `crash_files_db` records the files the faulting thread had open
 during a scan, thumbnail read or picture hash - or every open file when that thread had none, as in Windows'
-recovery callback, which runs on its own - and skips them for the rest of the release line (the major
-version) during unattended indexing, thumbnailing and duplicate hashing. Explicit user opens are still
-attempted.
+recovery callback, which runs on its own - and skips them for the rest of the release line (major and minor:
+1.27.4 and 1.27.5 are one line) during unattended indexing, thumbnailing and duplicate hashing. Explicit user
+opens are still attempted. A process that crashes on Windows records them itself; one that dies of a signal on
+Linux cannot, so the list also keeps what is open where libdesktop's handler reads it
+(`platform::add_crash_work`), the report it writes carries it, and the next start records it before any work
+starts - for a report of its own release line only, so that the release tag keeps meaning what it does.
 
 Two unsettled starts in a row make the next a safe start: it resets presentation settings and turns off
 GPU rendering and hardware decode before the first window, so that window can explain the recovery.
@@ -469,10 +479,10 @@ none and leaves the graphics crash guards alone. Crash report contents and symbo
   [view_list.h](../src/view_list.h): the document panel adapters and task-table policy over
   libdesktop's document views, table elements and shared column layout.
 - [app_mcp.cpp](../src/app_mcp.cpp), [app_mcp_tools.cpp](../src/app_mcp_tools.cpp),
-  [app_mcp_ui.cpp](../src/app_mcp_ui.cpp), [app_mcp_controls.cpp](../src/app_mcp_controls.cpp) and
-  [app_mcp_faces.cpp](../src/app_mcp_faces.cpp): the agent session and its tools, which [agents](agents.md)
-  owns.
+  [app_mcp_ui.cpp](../src/app_mcp_ui.cpp) and [app_mcp_faces.cpp](../src/app_mcp_faces.cpp): what Diffractor tells
+  libdesktop's agent host, and its own tools, which [agents](agents.md) owns.
 - [util_crash_files_db.h](../src/util_crash_files_db.h): media crash-loop protection;
+  [app_crash_report.cpp](../src/app_crash_report.cpp): the crash post, and the reports a crashed Linux run left;
   [app_settings.h](../src/app_settings.h) and [app_settings.cpp](../src/app_settings.cpp): when a start is
   safe, and the settings it resets.
 - libdesktop's [core.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/core.h):

@@ -239,7 +239,8 @@ device and survive it, and repeated failure never loops device creation.
   subtitles over the picture.
 - [av_format.cpp](../src/av_format.cpp): video decode, hardware decode selection, decode-thread
   picture preparation, the matrix an untagged picture is assumed to have and where its chroma lies,
-  the HDR mapping, and hardware-frame publication.
+  the HDR mapping - by the PQ and BT.2390 functions of libfiles' `hdr.h`, which show HDR stills - and
+  hardware-frame publication.
 - [av_deinterlace.cpp](../src/av_deinterlace.cpp): the deinterlacer that makes each field of an
   interlaced frame a whole picture.
 - [platform_win_av.cpp](../src/platform_win_av.cpp): the D3D11VA decoder the renderer presents from,

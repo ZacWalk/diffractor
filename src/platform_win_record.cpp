@@ -7,8 +7,9 @@
 
 // Purpose: The screen recorder on Windows. A thread of its own copies the window's client area as
 // the desktop shows it - menus, bubbles and the pointer included - by DXGI desktop duplication, or by GDI where
-// the system offers no duplication, at a steady rate, and writes it through libdesktop's movie writer. A script's
-// pointer, gliding and clicking, is drawn into the frames, and the moments it names are written beside the movie.
+// the system offers no duplication, at a steady rate, and writes it through Diffractor's movie writer, Media
+// Foundation's here. A script's pointer, gliding and clicking, is drawn into the frames, as the system's arrow
+// is, and the moments it names are written beside the movie, both as app_record.cpp keeps them for every platform.
 
 #include "pch.h"
 
@@ -18,17 +19,12 @@
 #include <dwmapi.h>
 #include <dxgi1_2.h>
 #include <objbase.h>
-#include <wtsapi32.h>
 
 #include "app_record.h"
+#include "av_movie_writer.h"
 
 namespace
 {
-	// Bits per pixel per frame. A recording is a first generation that Movie mixer encodes again at 0.10, so it
-	// is kept well above that: interface text and thumbnail edges are what a second generation softens first.
-	constexpr double recording_bits_per_pixel = 0.25;
-	constexpr double recording_max_bitrate = 60000000.0;
-
 	// Duplication lost this many times in a row - a remote session, a desktop mode it does not take - gives way
 	// to GDI, which is an order slower but always there.
 	constexpr int duplication_attempts = 30;
@@ -102,34 +98,6 @@ namespace
 		if (!GetClientRect(hwnd, &rc) || !ClientToScreen(hwnd, &origin)) return {};
 		OffsetRect(&rc, origin.x, origin.y);
 		return rc;
-	}
-
-	// Whether the user's own desktop is what the screen shows: not while the session is locked, when the lock screen
-	// covers it, nor while a secure prompt has the screen. (Windows 7 reports the lock the other way round; this is
-	// a Windows 10 and later tool.)
-	bool user_desktop_is_shown()
-	{
-		LPWSTR buffer = nullptr;
-		DWORD bytes = 0;
-
-		if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfoEx, &buffer,
-		                                &bytes) &&
-		    buffer)
-		{
-			const auto* const info = reinterpret_cast<const WTSINFOEXW*>(buffer);
-			const auto locked = info->Level == 1 && info->Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK;
-			WTSFreeMemory(buffer);
-			if (locked) return false;
-		}
-
-		const auto desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
-		if (!desktop) return false;
-
-		wchar_t name[32]{};
-		DWORD needed = 0;
-		const auto named = GetUserObjectInformationW(desktop, UOI_NAME, name, sizeof(name), &needed) != FALSE;
-		CloseDesktop(desktop);
-		return named && _wcsicmp(name, L"Default") == 0;
 	}
 
 	void fill_black(core::surface& frame)
@@ -538,73 +506,6 @@ namespace
 		}
 	}
 
-	// The ring a click spreads: Diffractor's accent, smoothed at its edges, `opacity` of it over what is under.
-	constexpr uint8_t ring_blue = 0xff;
-	constexpr uint8_t ring_green = 0x9e;
-	constexpr uint8_t ring_red = 0x4a;
-
-	recti ring_bounds(const pointi center, const double radius, const double thickness)
-	{
-		const auto reach = static_cast<int>(std::ceil(radius + thickness)) + 1;
-		return {center.x - reach, center.y - reach, center.x + reach + 1, center.y + reach + 1};
-	}
-
-	void draw_ring(core::surface& frame, const pointi center, const double radius, const double thickness,
-	               const double opacity)
-	{
-		const auto size = frame.dimensions();
-		const auto bounds = ring_bounds(center, radius, thickness);
-		const auto blend = [](const uint8_t under, const uint8_t over, const double amount)
-		{
-			return static_cast<uint8_t>(std::lround(under + (over - under) * amount));
-		};
-
-		for (auto y = std::max(0, bounds.top); y < std::min(size.cy, bounds.bottom); ++y)
-		{
-			auto* const line = frame.pixels_line(y);
-
-			for (auto x = std::max(0, bounds.left); x < std::min(size.cx, bounds.right); ++x)
-			{
-				const auto distance = std::hypot(x - center.x, y - center.y);
-				const auto coverage = std::clamp(thickness / 2.0 + 0.5 - std::abs(distance - radius), 0.0, 1.0) *
-				                      opacity;
-				if (coverage <= 0.0) continue;
-
-				auto* const pixel = line + static_cast<size_t>(x) * 4;
-				pixel[0] = blend(pixel[0], ring_blue, coverage);
-				pixel[1] = blend(pixel[1], ring_green, coverage);
-				pixel[2] = blend(pixel[2], ring_red, coverage);
-			}
-		}
-	}
-
-	// How long a click's ring takes to spread and fade.
-	constexpr double click_seconds = 0.45;
-
-	// The pointer a script shows: where it glides from and to, and when, and when it last clicked - all in seconds
-	// into the movie, so each frame draws it where it was when the frame was captured.
-	struct scripted_pointer
-	{
-		bool shown = false;
-		pointi from;
-		pointi to;
-		double move_start = 0.0;
-		double move_seconds = 0.0;
-		double click_at = -1.0;
-
-		pointi at(const double t) const
-		{
-			if (move_seconds <= 0.0 || t >= move_start + move_seconds) return to;
-			if (t <= move_start) return from;
-
-			// Eased in and out, as a hand moves a mouse.
-			const auto u = (t - move_start) / move_seconds;
-			const auto eased = u * u * (3.0 - 2.0 * u);
-			return {from.x + static_cast<int>(std::lround((to.x - from.x) * eased)),
-			        from.y + static_cast<int>(std::lround((to.y - from.y) * eased))};
-		}
-	};
-
 	// Waits out the rest of a frame. High resolution where the system has it (Windows 10 1803 on), so a 33 ms
 	// frame is not rounded to the scheduler's 15.6 ms tick.
 	class frame_timer
@@ -777,36 +678,12 @@ namespace
 
 		void pointer(const std::optional<pointi> screen, const double glide_seconds) override
 		{
-			const auto now = std::max(0.0, elapsed());
-			const std::lock_guard lock(_pointer_mutex);
-
-			if (!screen)
-			{
-				_pointer.shown = false;
-				return;
-			}
-
-			_pointer.from = _pointer.shown ? _pointer.at(now) : *screen;
-			_pointer.to = *screen;
-			_pointer.move_start = now;
-			_pointer.move_seconds = _pointer.shown ? std::max(0.0, glide_seconds) : 0.0;
-			_pointer.shown = true;
+			_script.pointer(screen, glide_seconds, std::max(0.0, elapsed()));
 		}
 
-		void click() override
-		{
-			const auto now = std::max(0.0, elapsed());
-			const std::lock_guard lock(_pointer_mutex);
-			_pointer.click_at = now;
-			_click_point = _pointer.at(now);
-		}
+		void click() override { _script.click(std::max(0.0, elapsed())); }
 
-		void mark(const std::string_view name) override
-		{
-			const auto now = std::max(0.0, elapsed());
-			const std::lock_guard lock(_markers_mutex);
-			_markers.emplace_back(now, std::string(name));
-		}
+		void mark(const std::string_view name) override { _script.mark(name, std::max(0.0, elapsed())); }
 
 	private:
 		using clock = std::chrono::steady_clock;
@@ -832,14 +709,7 @@ namespace
 		void draw_pointers(const RECT& area, const double t, const std::optional<cursor_image>& arrow,
 		                   gdi_bitmap& bitmap, frame_overlay& overlay, core::surface& frame)
 		{
-			scripted_pointer scripted;
-			pointi click_point;
-
-			{
-				const std::lock_guard lock(_pointer_mutex);
-				scripted = _pointer;
-				click_point = _click_point;
-			}
+			const auto script = _script.current();
 
 			const auto to_frame = [&area](const pointi screen)
 			{
@@ -851,22 +721,14 @@ namespace
 
 			std::optional<cursor_image> drawn;
 
-			if (scripted.shown && arrow)
+			if (script.pointer.shown && arrow)
 			{
 				drawn = arrow;
-				drawn->at = to_frame(scripted.at(t));
+				drawn->at = to_frame(script.pointer.at(t));
 			}
 
-			// The ring grows from the pointer's tip, eased out, and fades as it does.
-			const auto click_age = t - scripted.click_at;
-			const auto clicking = scripted.shown && scripted.click_at >= 0.0 && click_age >= 0.0 &&
-			                      click_age < click_seconds;
-			const auto ring_scale = arrow ? arrow->extent.cx : 48;
-			const auto progress = clicking ? click_age / click_seconds : 1.0;
-			const auto spread = 1.0 - (1.0 - progress) * (1.0 - progress);
-			const auto radius = ring_scale * (0.12 + 0.5 * spread);
-			const auto thickness = std::max(2.0, ring_scale * 0.07);
-			const auto ring_center = to_frame(click_point);
+			auto ring = script.ring(t, arrow ? arrow->extent.cx : 48);
+			if (ring) ring->center = to_frame(ring->center);
 
 			recti covered;
 			const auto cover = [&covered](const recti r)
@@ -875,31 +737,13 @@ namespace
 			};
 			if (system) cover(system->bounds());
 			if (drawn) cover(drawn->bounds());
-			if (clicking) cover(ring_bounds(ring_center, radius, thickness));
+			if (ring) cover(ring->bounds());
 			if (covered.is_empty()) return;
 
 			overlay.keep(frame, covered);
 			if (system) draw_cursor(bitmap, *system, frame);
-			if (clicking) draw_ring(frame, ring_center, radius, thickness, 0.9 * (1.0 - progress));
+			if (ring) draw_click_ring(frame, *ring);
 			if (drawn) draw_cursor(bitmap, *drawn, frame);
-		}
-
-		void write_markers(const double length) const
-		{
-			std::string text;
-
-			{
-				const std::lock_guard lock(_markers_mutex);
-				for (const auto& [seconds, name] : _markers) text += std::format("{:.3f}\t{}\n", seconds, name);
-			}
-
-			text += std::format("{:.3f}\tend\n", length);
-
-			const auto path = screen_recording_markers_path(_request.path);
-			if (!platform::blob_save_to_file({std::bit_cast<const uint8_t*>(text.data()), text.size()}, path))
-			{
-				core::log(__FUNCTION__, std::format("Recording's markers could not be written to {}", path));
-			}
 		}
 
 		std::string record()
@@ -917,10 +761,8 @@ namespace
 			request.path = _request.path;
 			request.extent = extent;
 			request.frame_rate = fps;
-			request.video_bitrate = static_cast<int>(
-				std::min(recording_max_bitrate,
-			             static_cast<double>(extent.cx) * extent.cy * fps * recording_bits_per_pixel));
-			const auto writer = platform::create_movie_writer(request);
+			request.video_bitrate = screen_recording_bitrate(extent, fps);
+			const auto writer = df::create_movie_writer(request);
 			if (!writer) return std::format("Recording failed: no movie can be written to {}", _request.path);
 
 			const auto frame = std::make_shared<core::surface>();
@@ -959,8 +801,9 @@ namespace
 				const RECT area{origin.left, origin.top, origin.left + extent.cx, origin.top + extent.cy};
 				const auto capture_started = elapsed();
 
-				// Twice a second is often enough to say how much of a movie is black.
-				if (captures % (fps / 2 + 1) == 0) desktop_shown = user_desktop_is_shown();
+				// Twice a second is often enough to say how much of a movie is black: the user's own desktop is not
+				// what the screen shows while the session is locked, nor while a secure prompt has the screen.
+				if (captures % (fps / 2 + 1) == 0) desktop_shown = !platform::is_screen_locked();
 
 				if (!use_gdi)
 				{
@@ -1037,7 +880,7 @@ namespace
 				return std::format("Recording failed to finish {}: {}", _request.path, writer->last_error());
 
 			const auto length = static_cast<double>(written) / fps;
-			write_markers(length);
+			_script.write_markers(_request.path, length);
 
 			const auto hidden_note =
 				hidden > 0 ? std::format("; {:.1f} s of it while the screen was locked or held by a secure "
@@ -1060,11 +903,7 @@ namespace
 		std::atomic<clock::rep> _started = not_started;
 		mutable std::mutex _summary_mutex;
 		std::string _summary;
-		mutable std::mutex _pointer_mutex;
-		scripted_pointer _pointer;
-		pointi _click_point;
-		mutable std::mutex _markers_mutex;
-		std::vector<std::pair<double, std::string>> _markers;
+		recording_script _script;
 		// Last, so everything the thread reads exists before it starts.
 		std::thread _thread;
 	};

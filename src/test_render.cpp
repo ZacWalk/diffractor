@@ -5,11 +5,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Tests for the rendering layer (render*, util_simd) -- software blends, YUV conversion for the software backend, packed-surface area downscaling, surface transforms (resize, rotate) and the drawn logo.
+// Purpose: Tests for the rendering layer (render*) -- YUV conversion for the software backend, packed-surface area downscaling, surface transforms (resize, rotate) and the drawn logo.
 
 #include "pch.h"
 #include "test.h"
-#include "libdesktop/core/simd.h"
 #include "av_format.h"
 #include "libdesktop/render/software.h"
 #include "test_fixtures.h"
@@ -18,11 +17,6 @@
 #include "ui_charts.h"
 #include "ui_globe.h"
 #include "ui_panorama.h"
-
-static uint8_t blend_opaque_channel(const uint8_t dest, const float src, const float alpha)
-{
-	return static_cast<uint8_t>(std::clamp(static_cast<int>(src * alpha + dest * (1.0f - alpha) + 0.5f), 0, 255));
-}
 
 static void should_unpremultiply_surface_alpha()
 {
@@ -35,83 +29,6 @@ static void should_unpremultiply_surface_alpha()
 	assert_equal(0x80804020u, surface.get_pixel(0, 0), "associated channels are divided by alpha");
 	assert_equal(0u, surface.get_pixel(1, 0), "transparent pixels have defined zero colors");
 	assert_equal(0xff336699u, surface.get_pixel(2, 0), "opaque pixels are unchanged");
-}
-
-static uint8_t blend_opaque_normalized_channel(const uint8_t dest, const float src, const float alpha)
-{
-	const auto value = src * alpha + (dest / 255.0f) * (1.0f - alpha);
-	return static_cast<uint8_t>(std::clamp(static_cast<int>(value * 255.0f + 0.5f), 0, 255));
-}
-
-static void should_match_simd_software_blends()
-{
-#if defined(COMPILE_SIMD_INTRINSIC)
-	constexpr size_t max_pixels = 19;
-	alignas(16) std::array<uint8_t, max_pixels * 4> original{};
-	alignas(16) std::array<uint8_t, max_pixels * 4> source{};
-	alignas(16) std::array<uint8_t, max_pixels> coverage{};
-
-	for (size_t i = 0; i < original.size(); ++i) original[i] = static_cast<uint8_t>(i * 47u + 13u);
-	for (size_t i = 0; i < source.size(); ++i) source[i] = static_cast<uint8_t>(i * 29u + 7u);
-	for (size_t i = 0; i < coverage.size(); ++i) coverage[i] = static_cast<uint8_t>(i * 61u + 3u);
-
-	constexpr std::array<float, 5> alphas = {0.0f, 0.13f, 0.5f, 0.87f, 1.0f};
-	constexpr float sb = 37.0f;
-	constexpr float sg = 149.0f;
-	constexpr float sr = 231.0f;
-
-	for (size_t count = 0; count <= max_pixels; ++count)
-	{
-		for (const auto alpha : alphas)
-		{
-			auto check = [&](auto&& scalar, auto&& simd, const std::string_view message)
-			{
-				auto expected = original;
-				auto actual = original;
-				for (size_t i = 0; i < count; ++i) scalar(expected.data() + i * 4, i);
-				const auto processed = simd(actual.data());
-				assert_equal(count & ~size_t{3}, processed, message);
-				for (size_t i = processed; i < count; ++i) scalar(actual.data() + i * 4, i);
-				assert_equal(true, expected == actual, message);
-			};
-
-			auto blend_solid_pixel = [](uint8_t* dest, const float b, const float g, const float r, const float a)
-			{
-				dest[0] = blend_opaque_normalized_channel(dest[0], b, a);
-				dest[1] = blend_opaque_normalized_channel(dest[1], g, a);
-				dest[2] = blend_opaque_normalized_channel(dest[2], r, a);
-				dest[3] = 255;
-			};
-
-			check([&](uint8_t* dest, size_t)
-			{ blend_solid_pixel(dest, sb / 255.0f, sg / 255.0f, sr / 255.0f, alpha); }, [&](uint8_t* dest) {
-				return blend_solid_opaque_sse2(dest, count, sb / 255.0f, sg / 255.0f, sr / 255.0f, alpha);
-			}, "SIMD solid blend");
-
-			check([&](uint8_t* dest, const size_t i) {
-				blend_solid_pixel(dest, sb / 255.0f, sg / 255.0f, sr / 255.0f, alpha * coverage[i] / 255.0f);
-			}, [&](uint8_t* dest) {
-				return blend_glyph_opaque_sse2(dest, coverage.data(), count, sb / 255.0f, sg / 255.0f, sr / 255.0f,
-				                               alpha);
-			}, "SIMD glyph blend");
-
-			for (const auto has_alpha : {false, true})
-			{
-				check([&](uint8_t* dest, const size_t i)
-				{
-					const auto* src = source.data() + i * 4;
-					const auto pixel_alpha = (has_alpha ? src[3] / 255.0f : 1.0f) * alpha;
-					dest[0] = blend_opaque_channel(dest[0], src[0], pixel_alpha);
-					dest[1] = blend_opaque_channel(dest[1], src[1], pixel_alpha);
-					dest[2] = blend_opaque_channel(dest[2], src[2], pixel_alpha);
-					dest[3] = 255;
-				}, [&](uint8_t* dest) {
-					return blend_bgra_opaque_sse2(dest, source.data(), count, has_alpha, alpha);
-				}, "SIMD BGRA blend");
-			}
-		}
-	}
-#endif
 }
 
 // The CPU renderer and every CPU conversion map HDR through the cube the GPU samples, so the lookup has
@@ -1950,10 +1867,6 @@ static void should_keep_an_overlapped_month_selectable()
 void register_render_tests(view_state& /*state*/, test_registry& tests)
 {
 	tests.add("Should unpremultiply surface alpha"s, should_unpremultiply_surface_alpha);
-#if defined(COMPILE_SIMD_INTRINSIC)
-	// TEST-007 - registration follows the compiled assertion body.
-	tests.add("Should match SIMD software blends"s, should_match_simd_software_blends);
-#endif
 	tests.add("Should rasterise tiles identically to the whole surface"s,
 	          should_rasterise_tiles_identically_to_the_whole_surface);
 	tests.add("Should rasterise one scene to one answer on every platform"s,

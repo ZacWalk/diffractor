@@ -1901,7 +1901,6 @@ sizei df::item_group::measure(render::measure_context& mc, const int width_limit
 						// the top and bottom of its subject.
 						const auto shrink = (avail_cx - gaps_cx) / total_width;
 						for (int nn = 0; nn < col_count; nn++) dst_widths[nn] *= shrink;
-						total_width = avail_cx - gaps_cx;
 					}
 					else if (!is_end_break && col_count > 1)
 					{
@@ -2971,7 +2970,6 @@ void df::item_element::render(render::draw_context& dc, const item_group& group,
 					const auto text = platform::format_date_time(info.modified);
 					widths.modified.draw(dc, text, core::color{}, bb, text_font, text_style_far, text_color);
 				}
-				text_x += widths.modified.width + text_padding;
 			}
 
 			if (show_folder)
@@ -3295,8 +3293,6 @@ void df::item_element::render(render::draw_context& dc, const item_group& group,
 				dc.draw_text(tt.command_rate_rejected, label_bounds, text_font, render::text_style::single_line_center,
 				             core::color(color_rate_rejected, text_alpha), {});
 			}
-
-			y += stars_line_height;
 		}
 
 		// Badges are anchored to the tile rather than the text block. Hover/focus expands the
@@ -3363,7 +3359,6 @@ void df::item_element::render(render::draw_context& dc, const item_group& group,
 			{
 				const recti bb(x_flag, y_flag, x_flag + cxy_flag, y_flag + cxy_flag);
 				xdraw_icon(dc, icon_index::cloud, bb, text_color, bg_disk);
-				x_flag += bb.width();
 			}
 		}
 	}

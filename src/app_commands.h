@@ -99,7 +99,7 @@ enum class commands
 	import_analyze,
 	import_run,
 	locate_run,
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	info_new_version,
 	info_check_for_updates,
 #endif

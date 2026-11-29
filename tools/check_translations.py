@@ -25,7 +25,8 @@ This runs two phases:
   * accelerator mismatches - a ``&`` that begins a word in the English source is
     a mnemonic marker (``&OK``, ``As &JPEG``), which dialog buttons press
     on Alt+letter. A translation may move the marker to a different
-    letter, but must keep exactly one and must not leave it dangling. A ``&``
+    letter, but must keep exactly one, before the start of a word - inside one
+    (``A&nnuler``) it is shown as text - and must not leave it dangling. A ``&``
     surrounded by spaces or inside a word is literal text (``Fitness &
     Workout``, ``R&B``) and translations may render it as the local "and".
   * quality mismatches in existing translations - objective, language-agnostic
@@ -162,12 +163,24 @@ def placeholder_issues(src: str, got: str) -> list[str]:
 MNEMONIC_RE = re.compile(r"(?:^|(?<=\s))&(?=\w)")
 
 
+def _word_character(c: str) -> bool:
+    # As ui::parse_mnemonic reads a word, every character beyond ASCII is part of one.
+    return not c.isascii() or c.isalnum() or c == "_"
+
+
+def _marks_word_start(text: str, at: int) -> bool:
+    """Whether the ``&`` at ``at`` marks a letter by libdesktop's word_start rule, which Diffractor's labels use."""
+    before_word = at == 0 or not _word_character(text[at - 1])
+    return before_word and at + 1 < len(text) and _word_character(text[at + 1])
+
+
 def accelerator_issues(src: str, got: str) -> list[str]:
-    """Mnemonic ``&`` markers dropped, duplicated or left dangling.
+    """Mnemonic ``&`` markers dropped, duplicated, left dangling or put inside a word.
 
     Only checked when the English source carries a mnemonic. A translation may
     move the marker to a different letter - that is the translator's job - but it
-    must keep exactly one, and it must sit before a character.
+    must keep exactly one, and it must sit before the first character of a word:
+    one inside a word (``A&nnuler``) marks nothing and is shown as text.
 
     Not checked: whether two commands in the same menu claim the same letter.
     That needs the menu grouping, which is not visible in a .po file.
@@ -183,6 +196,8 @@ def accelerator_issues(src: str, got: str) -> list[str]:
         issues.append(f"accelerator mismatch: {expected} mnemonic '&' in source, {found} in translation")
     elif re.search(r"&(\s|$)", got):
         issues.append("accelerator marker '&' does not precede a character")
+    elif not all(_marks_word_start(got, i) for i, c in enumerate(got) if c == "&"):
+        issues.append("accelerator marker '&' is not at the start of a word, so it is shown as text")
 
     return issues
 
@@ -651,11 +666,28 @@ def _words_header(platform_header: Path) -> Path:
     return platform_header.parent.parent / "core" / "strings.h"
 
 
+# libdesktop declares platform::messages in platform/messages.h. A libdesktop from before it split
+# platform/services.h into topic headers - an older pin - declares them there.
+_PLATFORM_TEXT_HEADERS = ("messages.h", "services.h")
+
+
+def _platform_text_in(platform_dir: Path) -> Path | None:
+    for name in _PLATFORM_TEXT_HEADERS:
+        candidate = platform_dir / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def _platform_text_header() -> Path:
-    sibling = REPO_ROOT.parent / "libdesktop" / "include" / "libdesktop" / "platform" / "services.h"
-    if sibling.is_file():
+    sibling = _platform_text_in(REPO_ROOT.parent / "libdesktop" / "include" / "libdesktop" / "platform")
+    if sibling is not None:
         return sibling
-    fetched = sorted(REPO_ROOT.glob("tmp/*/_deps/libdesktop-src/include/libdesktop/platform/services.h"))
+    fetched = sorted(
+        header
+        for header in map(_platform_text_in, REPO_ROOT.glob("tmp/*/_deps/libdesktop-src/include/libdesktop/platform"))
+        if header is not None
+    )
     signatures = {
         (path.read_bytes(), _words_header(path).read_bytes())
         for path in fetched
@@ -663,7 +695,7 @@ def _platform_text_header() -> Path:
     if fetched and len(signatures) == 1:
         return fetched[0]
     raise ValueError(
-        "Cannot identify libdesktop's platform/services.h. Configure the build first or "
+        "Cannot identify the libdesktop header that declares platform::messages. Configure the build first or "
         "pass --platform-text-header with the header used by this build."
     )
 
@@ -721,7 +753,8 @@ def main(argv=None) -> int:
     )
     parser.add_argument(
         "--platform-text-header", type=Path,
-        help="libdesktop/include/libdesktop/platform/services.h used by the build; otherwise "
+        help="the libdesktop header used by the build that declares platform::messages - "
+             "platform/messages.h, or platform/services.h before libdesktop split it; otherwise "
              "use the sibling checkout or an unambiguous fetched copy",
     )
     parser.add_argument(

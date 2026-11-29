@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -276,20 +276,9 @@ core::image_ptr save_avif(const core::const_surface_ptr& surface_in, const libfi
 	const auto dimensions = surface_in->dimensions();
 	const auto turn = orientation.value_or(surface_in->orientation());
 
-	libfiles::image_view view;
-	view.pixels = surface_in->pixels();
-	view.stride = surface_in->stride();
-	view.width = static_cast<uint32_t>(dimensions.cx);
-	view.height = static_cast<uint32_t>(dimensions.cy);
-
-	switch (surface_in->format())
-	{
-	case core::texture_format::RGB: view.format = libfiles::pixel_format::bgrx8; break;
-	case core::texture_format::ARGB: view.format = libfiles::pixel_format::bgra8; break;
-	case core::texture_format::RGBX16: view.format = libfiles::pixel_format::rgbx16; break;
-	case core::texture_format::RGBA16: view.format = libfiles::pixel_format::rgba16; break;
-	default: return {};
-	}
+	auto view = libfiles_view(*surface_in);
+	if (!view) return {};
+	view->orientation = static_cast<uint16_t>(turn);
 
 	libfiles::avif_options options;
 	options.lossless = params.avif_lossless;
@@ -298,19 +287,23 @@ core::image_ptr save_avif(const core::const_surface_ptr& surface_in, const libfi
 
 	if (params.gain_map && is_valid(params.gain_map->pixels) && core::is_packed(params.gain_map->pixels->format()))
 	{
-		const auto& map = *params.gain_map->pixels;
-		options.gain_map = libfiles::gain_map_image{{map.pixels(), map.stride(), map.width(), map.height(),
-		                                             libfiles::pixel_format::bgrx8},
+		options.gain_map = libfiles::gain_map_image{libfiles_view(*params.gain_map->pixels,
+		                                                          libfiles::pixel_format::bgrx8),
 		                                            params.gain_map->metadata};
 	}
 
 	libfiles::embedded_metadata embedded(metadata);
 	embedded.hdr = params.hdr;
 
-	auto encoded = libfiles::encode_avif(view, static_cast<uint16_t>(turn), embedded, options);
-	for (const auto& note : encoded.notes) core::log(__FUNCTION__, note);
-	if (encoded.data.empty()) return {};
+	auto encoded = libfiles::encode_avif(*view, embedded, options);
 
-	return std::make_shared<core::image>(core::blob(std::move(encoded.data)), dimensions, core::image_format::AVIF,
+	if (!encoded)
+	{
+		core::log(__FUNCTION__, encoded.message());
+		return {};
+	}
+
+	for (const auto& note : encoded->notes) core::log(__FUNCTION__, note);
+	return std::make_shared<core::image>(core::blob(std::move(encoded->data)), dimensions, core::image_format::AVIF,
 	                                     turn);
 }

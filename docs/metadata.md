@@ -128,6 +128,8 @@ format's fields and where they go. A tag edit on a packet without `dc:subject` s
 item shows, legacy keywords included. A conversion writes the source's packet - or, for a file libfiles
 cannot update, such as a camera raw without a sidecar, the packet its scan finds - and fills what the
 packet lacks from what the item shows, since the new format may have no place for the source's IPTC.
+A packet libfiles rejects whole, or one in which it cannot read or make what the edit touches, is never
+written ([File I/O](file-io.md#failure-and-recovery)).
 
 ## Audio And Video Metadata
 
@@ -251,7 +253,7 @@ shape instead: anything shown at least twice as wide as it is tall, declared or 
   with `list_iptc`.
 - [model_dates.h](../src/model_dates.h): date sources, their ranking (`date_sources`), and the date pack.
 - libdesktop's [win/platform.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/win/platform.cpp)
-  and [linux/platform.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/linux/platform.cpp):
+  and [posix/platform.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/posix/platform.cpp):
   date-sensitive conversion between UTC and local wall time.
 - [files.cpp](../src/files.cpp)'s `scan_media_file` and `file_scan_result::parse_media_properties`: an
   audio or video file as libfiles' media scan reads it, in Diffractor's own terms; and

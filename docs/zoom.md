@@ -47,7 +47,8 @@ fullscreen commands; commands whose target or effect is not visible are suppress
 ## Rendering Tiers
 
 GPU and software backends consume the same zoom geometry and sampler choice. The GPU scales, translates and fades
-a retained texture; the software backend samples only the clipped viewport, a bounded tile at a time. Interactive
+a retained texture; the software backend samples only the clipped viewport, into the window's own buffer, a
+cache-sized band at a time. Interactive
 input uses the affordable path for its backend; settled output may use higher-quality downsampling. Alpha
 transitions run only when the rendering animation gate is open, and disabling them changes no anchoring, final
 geometry or image quality.

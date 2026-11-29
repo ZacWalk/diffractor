@@ -13,10 +13,6 @@
 
 #include "pch.h"
 
-#ifdef _WIN32
-#include "libdesktop/platform/win32.h"
-#endif
-
 #include "app_text.h"
 #include "util_zip.h"
 #include "crypto_sha.h"
@@ -29,9 +25,11 @@
 
 #include "ui_dialog.h"
 #include "util_crash_files_db.h"
+#include "app_crash_report.h"
 #include "libdesktop/core/log.h"
 #include "files.h"
 #include "av_format.h"
+#include "av_movie_writer.h"
 #include "view_items.h"
 #include "view_edit.h"
 #include "view_movie.h"
@@ -70,8 +68,8 @@ std::atomic_int df::dragging_items = 0;
 std::atomic_int df::handling_crash = 0;
 std::atomic<core::file_path> df::last_loaded_path;
 std::atomic_bool df::network_allowed = true;
-const std::string_view s_app_version = "127.4";
-const std::string_view g_app_build = "1316";
+const std::string_view s_app_version = "1.27.5";
+const std::string_view g_app_build = "1317";
 
 extern const unsigned char diffractor_resource_icon_font[];
 extern const unsigned long diffractor_resource_icon_font_size;
@@ -83,6 +81,34 @@ void register_diffractor_icon_font()
 static constexpr auto s_search = "search";
 
 extern void start_worker(platform::task_queue& q, std::string_view name, bool background_work = true);
+
+df::app_version::app_version(const std::string_view text)
+{
+	const auto parts = core::split(text, true, [](const char c) { return c == '.'; });
+	const auto part = [&parts](const size_t i)
+	{
+		return i < parts.size() ? core::to_int(parts[i]) : 0;
+	};
+
+	// The two-part form folds the major into the minor, 127.4 being 1.27.4; no release has a major of 100.
+	if (part(0) >= 100)
+	{
+		major = part(0) / 100;
+		minor = part(0) % 100;
+		patch = part(1);
+	}
+	else
+	{
+		major = part(0);
+		minor = part(1);
+		patch = part(2);
+	}
+}
+
+std::string df::app_version::to_string() const
+{
+	return std::format("{}.{}.{}", major, minor, patch);
+}
 
 std::string df::format_version(const bool short_text)
 {
@@ -101,6 +127,7 @@ bool is_app_installed()
 	return running_folder == install_folder;
 }
 
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 struct app_updates_and_location_params
 {
 	gps_coordinate gps = setting.default_location;
@@ -141,6 +168,7 @@ static gps_coordinate parse_coordinates(const std::string_view text, const gps_c
 
 	return def_coords;
 }
+#endif
 
 // Runs on a shared worker thread (which already owns its own name and COM
 // initialisation) and only queues the actual network request, so it must not
@@ -149,12 +177,18 @@ static void check_for_updates_and_location([[maybe_unused]] const app_frame_ptr&
 {
 	log_func lf(__FUNCTION__);
 
+#ifndef WINSTORE
+	// What a crashed run left is sent, dropped or kept as this run's settings say, whether or not it can reach the
+	// network: a report the user has turned off is removed, not left to be asked again.
+	s.queue_async(async_queue::web, [] { df::send_collected_crash_reports(); });
+#endif
+
 	spell().configure_async(&s._async);
 
 	// An agent session reaches the network only where it was started with -mcp-allow:network.
 	if (platform::is_online() && df::network_allowed)
 	{
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 		if (setting.first_run_today && setting.check_for_updates)
 		{
 			s.queue_async(async_queue::web, [app, &s]
@@ -207,12 +241,9 @@ static void check_for_updates_and_location([[maybe_unused]] const app_frame_ptr&
 std::vector<std::pair<std::string_view, std::string>> calc_app_info(const index_state& index, const bool include_state)
 {
 	std::vector<std::pair<std::string_view, std::string>> result;
-	auto arch = "32-bit";
+	// The pointer's width, not a compiler's macro: one test named only MSVC's x64 and called every other build 32-bit.
+	const auto arch = sizeof(void*) == 8 ? "64-bit" : "32-bit";
 	auto config = "release";
-
-#ifdef _M_X64
-	arch = "64-bit";
-#endif
 
 #ifdef _DEBUG
 	config = "debug";
@@ -315,7 +346,7 @@ void app_frame::fail(const std::string_view message, const std::string_view more
 	auto more_text_s = std::string(more_text);
 
 	// A failure during startup has no window to parent a dialog and no message loop to run one:
-	// wWinMain returns as soon as init() fails, so a queued dialog would never be shown and the
+	// main returns as soon as init() fails, so a queued dialog would never be shown and the
 	// process would simply disappear. Say it synchronously instead. Restricted to the UI thread so
 	// a worker reporting a failure after the window has gone still just queues and is dropped.
 	if (!_app_frame && platform::is_ui_thread())
@@ -416,16 +447,12 @@ void command_line_t::parse(const std::string_view command_line_text)
 			continue;
 		}
 
+		// -mcp, its options and -tool:, with the name=value arguments that follow it.
+		if (agent.read(part)) continue;
+
 		// A leading '/' introduces a switch only where it cannot begin an absolute path. Everywhere
 		// else '/home/zac' would be read as a switch and never reach the path branch below.
 		const auto starts_switch = part[0] == '-' || (core::windows_path_semantics && part[0] == '/');
-
-		// After -tool:<name>, what is not a switch is one of its arguments: name=value.
-		if (!tool.empty() && !starts_switch)
-		{
-			tool_arguments.emplace_back(part);
-			continue;
-		}
 
 		if (starts_switch && part.size() > 1)
 		{
@@ -443,10 +470,6 @@ void command_line_t::parse(const std::string_view command_line_text)
 			}
 			else if (switch_value(op, "test-temp:", value)) test_temp_folder = value;
 			else if (is_switch(op, "validate-po")) validate_po = true;
-			else if (is_switch(op, "mcp")) agent = true;
-			else if (switch_value(op, "mcp-ui:", value)) agent_ui = value;
-			else if (switch_value(op, "mcp-allow:", value)) agent_allow = value;
-			else if (switch_value(op, "tool:", value)) tool = value;
 			else if (switch_value(op, "profile:", value)) profile_folder = value;
 			else if (switch_value(op, "collection:", value)) collection_folder = value;
 		}
@@ -503,8 +526,8 @@ std::string command_line_t::format_restart_cmd_line() const
 
 bool command_line_t::can_forward_file() const
 {
-	return !new_window && !selection.is_empty() && !no_gpu && !no_indexing && !console_test && !validate_po && !agent &&
-	       tool.empty() && profile_folder.empty() && collection_folder.empty();
+	return !new_window && !selection.is_empty() && !no_gpu && !no_indexing && !console_test && !validate_po &&
+	       !agent.wanted() && profile_folder.empty() && collection_folder.empty();
 }
 
 void view_frame::update_status(const std::string_view title, const std::string_view text, const int padding)
@@ -1101,9 +1124,6 @@ void app_frame::frame_tick()
 	core::assert_true(platform::is_ui_thread());
 	core::bump(render::ui_perf.frame_prepares);
 
-	// An agent session's calls are answered from here, with a window or without one.
-	if (_mcp) _mcp->tick();
-
 	const auto vf = _view_frame;
 
 	// _view is only assigned by view_changed, which init() reaches after the frame exists.
@@ -1367,7 +1387,7 @@ void app_frame::tick()
 			_folder_change_time = 0.0;
 			// The notification only says something touched the folder. Refreshing re-opens the whole
 			// search, so let the index decide whether anything actually differs first.
-			_item_index.queue_validate_changed_folders(std::move(_folders_changed));
+			_item_index.queue_validate_changed_folders(_folders_changed);
 			_folders_changed.clear();
 		}
 	}
@@ -1410,14 +1430,16 @@ void app_frame::tick()
 void app_frame::apply_run_settings()
 {
 #ifndef WINSTORE
-	if (!command_line.profile_folder.empty() || (command_line.agent && !df::network_allowed))
+	if (!df::run_reports_to_diffractor())
 	{
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 		setting.check_for_updates = false;
+#endif
 		setting.send_crash_dumps = false;
 	}
 #endif
 
-	if (_mcp && !_mcp->is_console() && _mcp->options().presence != agent_presence::visible)
+	if (_mcp && !_mcp->is_console() && _mcp->options().presence != ui::agent_presence::visible)
 	{
 		setting.media_volume = 0;
 	}
@@ -1442,7 +1464,32 @@ std::string app_frame::start_recording(const screen_recording_request& request)
 	if (!core::is_path(request.path.str()))
 		return std::format("give the full path of the movie to write: {}", request.path);
 
-	_recording = start_screen_recording(request);
+	// A platform that records the window's own pixels cannot ask the desktop where the window is, nor where the
+	// pointer is over it: the frame is asked, on the UI thread, as each frame of the movie is captured. One that
+	// records the desktop asks it instead, and does not look at these.
+	auto launch = request;
+	const std::weak_ptr<ui::frame> window = _app_frame;
+
+	if (!launch.client_origin)
+	{
+		launch.client_origin = [window]
+		{
+			const auto frame = window.lock();
+			return frame ? frame->client_to_screen({}) : pointi{};
+		};
+	}
+
+	if (!launch.window_pointer)
+	{
+		launch.window_pointer = [window]() -> std::optional<pointi>
+		{
+			const auto frame = window.lock();
+			if (!frame) return {};
+			return frame->cursor_location();
+		};
+	}
+
+	_recording = start_screen_recording(launch);
 	if (!_recording) return "this platform cannot record its window";
 
 	core::log(__FUNCTION__, std::format("Recording {}", request.path));
@@ -1640,19 +1687,16 @@ static int bars_toolbar_height(render::measure_context& mc,
 
 int app_frame::title_bar_height(render::measure_context& mc)
 {
-	const auto cy_address = mc.text_line_height(render::font_face::dialog) + mc.padding2 * 2;
-	const auto content_height = std::max({_navigate1->measure_toolbar(mc, _extent.cx).cy,
-	                                      _navigate2->measure_toolbar(mc, _extent.cx).cy,
-	                                      _navigate3->measure_toolbar(mc, _extent.cx).cy, cy_address,
-	                                      bars_toolbar_height(mc, _bars, _extent.cx)}) +
-	                            mc.padding2;
-	return core::mul_div(content_height, 6, 5);
+	return ui::title_bar_height(mc, std::max({_navigate1->measure_toolbar(mc, _extent.cx).cy,
+	                                          _navigate2->measure_toolbar(mc, _extent.cx).cy,
+	                                          _navigate3->measure_toolbar(mc, _extent.cx).cy,
+	                                          bars_toolbar_height(mc, _bars, _extent.cx)}));
 }
 
 int app_frame::status_bar_height(render::measure_context& mc, const int width)
 {
 	const auto line_height = mc.text_line_height(render::font_face::dialog);
-	const auto height = std::max(bars_toolbar_height(mc, _bars, _extent.cx), line_height + mc.padding2) + mc.padding2;
+	const auto height = ui::status_bar_height(mc, bars_toolbar_height(mc, _bars, _extent.cx));
 	_status_text_row_height = 0;
 	if (!_view || _view != _view_faces) return height;
 
@@ -1735,22 +1779,13 @@ void app_frame::layout_title_bar(render::measure_context& mc, const sizei extent
 
 	const auto declared = _view->bars();
 	const auto show_navigation = declared.navigation;
-	const auto scale300 = core::round(300 * mc.scale_factor);
-	const auto scale1000 = core::round(1000 * mc.scale_factor);
 	const auto area = recti(extent);
-
-	auto before_address = _navigate1;
-	auto after_address = _navigate2;
-	auto navigate1_extent = before_address->measure_toolbar(mc, extent.cx);
-	auto navigate2_extent = after_address->measure_toolbar(mc, extent.cx);
-	const auto navigate3_extent = _navigate3->measure_toolbar(mc, extent.cx);
 
 	// Bound to an lvalue, not a temporary: each bar lives in _bars, but a reference returned from a call
 	// that was handed a temporary reads as dangling to GCC.
 	static const std::vector<bar_entry> no_entries;
 	const auto& top_entries = declared.navigation ? no_entries : declared.top;
 	const auto& top_bar = bar(top_entries);
-	const auto cy_address = mc.text_line_height(render::font_face::dialog) + mc.padding2 * 2;
 	const auto cy_control = mc.text_line_height(render::font_face::dialog) + mc.padding2;
 	const auto top_slots = measure_bar(mc, top_bar, cy_control);
 	const auto center_y = [&area](const int height)
@@ -1758,46 +1793,21 @@ void app_frame::layout_title_bar(render::measure_context& mc, const sizei extent
 		return area.top + (area.height() - height) / 2;
 	};
 
-	const auto x_nav3 = area.right - mc.padding1 - navigate3_extent.cx;
-	const auto y_nav3 = center_y(navigate3_extent.cy);
-	const recti nav3_bounds(x_nav3, y_nav3, x_nav3 + navigate3_extent.cx, y_nav3 + navigate3_extent.cy);
-
-	const auto toolbar_widths = navigate1_extent.cx + navigate2_extent.cx + navigate3_extent.cx;
-	auto address_width = std::clamp((area.width() - toolbar_widths) / 2, scale300, scale1000);
-	const auto address_center = (area.left + area.right) / 2;
-	auto address_left = address_center - address_width / 2;
-	if (show_navigation && (address_left <= navigate1_extent.cx + mc.padding1 ||
-	                        address_left + address_width + navigate2_extent.cx + mc.padding1 >= x_nav3))
-	{
-		// Keep the main menu: it contains the destinations whose buttons no longer fit.
-		after_address = bar({commands::menu_main}).front().toolbar;
-		navigate2_extent = after_address->measure_toolbar(mc, extent.cx);
-		const auto right = x_nav3 - navigate2_extent.cx - 2 * mc.padding1;
-		const auto logo_room = mc.icon_cxy + 2 * mc.padding2;
-		if (right - logo_room - navigate1_extent.cx < scale300)
-		{
-			before_address = bar({commands::browse_back}).front().toolbar;
-			navigate1_extent = before_address->measure_toolbar(mc, extent.cx);
-		}
-		const auto left = logo_room + navigate1_extent.cx + mc.padding1;
-		address_width = std::min(address_width, std::max(0, right - left));
-		address_left = std::clamp(address_center - address_width / 2, left, std::max(left, right - address_width));
-	}
-	const auto address_right = address_center + address_width / 2;
-	const auto nav1_x = address_left - mc.padding1 - navigate1_extent.cx;
-	const auto nav1_y = center_y(navigate1_extent.cy);
-	const recti nav1_bounds(nav1_x, nav1_y, nav1_x + navigate1_extent.cx, nav1_y + navigate1_extent.cy);
-	const auto nav2_x = address_right + mc.padding1;
-	const auto nav2_y = center_y(navigate2_extent.cy);
-	const recti nav2_bounds(nav2_x, nav2_y, nav2_x + navigate2_extent.cx, nav2_y + navigate2_extent.cy);
-	const auto address_y = center_y(cy_address);
-	const recti search_bounds(address_left, address_y, address_right, address_y + cy_address);
+	// The address box and the toolbars round it are placed by the rules ImageWalker and Potato share; short of room the
+	// main menu keeps the destinations whose buttons no longer fit, and Back the history.
+	ui::title_bar_parts parts;
+	parts.leading = _navigate1;
+	parts.leading_compact = bar({commands::browse_back}).front().toolbar;
+	parts.trailing = _navigate2;
+	parts.trailing_compact = bar({commands::menu_main}).front().toolbar;
+	parts.caption = _navigate3;
+	const auto placed = ui::arrange_title_bar(mc, area, parts);
 
 	_app_logo->text(declared.navigation ? core::app_name() : _view->title());
 	const auto bar_left = area.left + mc.padding2;
 	const auto top_arrangement = arrange_bar(recti(bar_left, area.top, area.right - mc.padding2, area.bottom),
 	                                         top_slots, mc.padding1);
-	const auto title_limit = declared.navigation ? nav1_bounds.left - mc.padding1 : top_arrangement.remainder.right;
+	const auto title_limit = declared.navigation ? placed.title.right : top_arrangement.remainder.right;
 	const auto title_extent = _app_logo->measure(mc, std::max(0, title_limit - bar_left));
 	const auto title_top = center_y(title_extent.cy);
 	_title_bounds = recti(bar_left, title_top, bar_left + title_extent.cx, title_top + title_extent.cy);
@@ -1811,9 +1821,9 @@ void app_frame::layout_title_bar(render::measure_context& mc, const sizei extent
 		shown.emplace_back(c);
 	};
 
-	place(before_address, nav1_bounds, show_navigation && nav1_bounds.left > area.left && nav1_bounds.right < x_nav3);
-	place(_search_edit, search_bounds, show_navigation && !search_bounds.is_empty() && search_bounds.right < x_nav3);
-	place(after_address, nav2_bounds, show_navigation && nav2_bounds.right < x_nav3);
+	if (placed.leading) place(placed.leading, placed.leading_bounds, show_navigation);
+	place(_search_edit, placed.address, show_navigation && !placed.address.is_empty());
+	if (placed.trailing) place(placed.trailing, placed.trailing_bounds, show_navigation);
 
 	for (auto i = 0u; i < top_bar.size(); ++i)
 	{
@@ -1822,7 +1832,7 @@ void app_frame::layout_title_bar(render::measure_context& mc, const sizei extent
 	}
 
 	// A task view's own bar carries its window buttons, beside its Close.
-	place(_navigate3, nav3_bounds, show_navigation);
+	place(_navigate3, placed.caption, show_navigation);
 
 	// Focus left in a box the bar no longer shows would route every key somewhere the user cannot see,
 	// so the keyboard goes back to the view.
@@ -2670,7 +2680,8 @@ bool app_frame::key_down(const char32_t key, const platform::key_state keys)
 		{
 			const auto target = close_shortcut_target();
 			if (target == commands::none) _state.escape(_view_frame);
-			else if (target == commands::exit && _mcp) core::log("key_down", agent_command_refusal(*_mcp, target));
+			else if (target == commands::exit && _mcp)
+				core::log("key_down", _mcp->command_refusal(agent_command_of(*this, target)));
 			else invoke(target);
 			return true;
 		}
@@ -3703,7 +3714,8 @@ void app_frame::delete_items(const df::item_set& items)
 		const auto item_count = (summary.total_items() + summary.total_folders()).count;
 		constexpr int64_t many_files_threshold = 50;
 
-		const auto& info_fmt = will_recycle ? tt.delete_info_fmt : tt.delete_info_permanent_fmt;
+		const auto& info_fmt = will_recycle ? wastebasket_text(tt.delete_info_fmt, tt.delete_info_trash_fmt)
+		                                    : tt.delete_info_permanent_fmt;
 
 		std::vector<view_element_ptr> controls;
 		auto title_control = std::make_shared<ui::title_control2>(dlg->_frame, icon_index::cancel, title,
@@ -3728,14 +3740,15 @@ void app_frame::delete_items(const df::item_set& items)
 
 		if (!will_recycle)
 		{
-			add_warning(tt.delete_no_recycle_warning);
+			add_warning(wastebasket_text(tt.delete_no_recycle_warning, tt.delete_no_trash_warning));
 		}
 
 		controls.emplace_back(std::make_shared<divider_element>());
 		controls.emplace_back(std::make_shared<ui::ok_cancel_control>(dlg->_frame, tt.button_delete));
 
-		// Skipping the application confirmation is a convenience for deletions that should recycle.
-		// The shell still owns the mandatory consent if that requested recycle would become permanent.
+		// Skipping the application confirmation is a convenience for deletions that should recycle. Windows
+		// still asks for its own consent if a requested recycle would become permanent; Linux asks nothing,
+		// and leaves what it cannot trash where it is.
 		const auto needs_confirmation = setting.confirm_deletions || !will_recycle;
 
 		if (!needs_confirmation || dlg->show_modal(controls) == ui::close_result::ok)
@@ -3760,9 +3773,9 @@ void app_frame::delete_items(const df::item_set& items)
 				detach_file_handles detach(_state);
 				shell_file_operation_ui processing(*_view_frame, _app_frame);
 
-				// Where Windows cannot recycle everything, the dialog above said so and was agreed to: Windows
-				// recycles what it can and is not asked to confirm the rest again, so a network delete is one
-				// question, not two.
+				// Where the platform cannot recycle everything, the dialog above said so and was agreed to: it
+				// recycles what it can and is not asked to confirm the rest again (Windows would otherwise ask a
+				// second time), so a network delete is one question, not two.
 				const auto mode = will_recycle ? platform::delete_mode::recycle
 				                               : platform::delete_mode::recycle_where_possible;
 				const auto res = platform::delete_items(items.file_paths(), items.folder_paths(), mode);
@@ -3783,7 +3796,7 @@ void app_frame::delete_items(const df::item_set& items)
 			}
 
 			if (deleted) _state.remove_items(_view_frame, items, next);
-			_state.item_index.queue_validate_changed_folders(std::move(touched));
+			_state.item_index.queue_validate_changed_folders(touched);
 		}
 	}
 }
@@ -3995,6 +4008,12 @@ bool app_frame::pre_init()
 	// (and read from disk) inside a faulting process.
 	(void)crash_files();
 
+#ifndef WINSTORE
+	// What a crash report says of this run, in case it is the one a fatal signal ends (a run that crashes in process
+	// has the whole of it in front of it, and needs none of this).
+	df::keep_crash_report_text();
+#endif
+
 	// The renderers scale and convert pictures with FFmpeg's swscale, as the decoder does.
 	render::make_surface_scaler = []() -> std::unique_ptr<render::surface_scaler>
 	{
@@ -4023,19 +4042,21 @@ bool app_frame::parse_command_line(const std::string_view command_line_text)
 	if (!command_line.profile_folder.empty()) use_profile_folder(core::folder_path(command_line.profile_folder));
 
 	// A tool called once, or an agent session: each answers from the same tools (app_mcp.h).
-	if (!command_line.tool.empty() || command_line.agent)
+	if (command_line.agent.wanted())
 	{
-		const auto console = !command_line.tool.empty();
-		auto options = parse_agent_options(command_line.agent_ui, command_line.agent_allow);
-
-		// What a single call may do is what it was asked to do: the tool it names.
-		if (console) options.allow = {.write = true, .capture = true, .network = true, .dev = true, .launch = true};
-
+		const auto options = command_line.agent.options();
 		df::network_allowed = options.allow.network;
-		_mcp = std::make_shared<mcp_host>(*this, std::move(options), console);
+		_agent_hooks = std::make_unique<diffractor_agent>(*this);
+		_mcp = std::make_shared<ui::agent_host>(*_agent_hooks, options, !command_line.agent.tool.empty());
+		add_diffractor_tools(*_mcp, *this);
 	}
 
-	return command_line.console_test || command_line.validate_po || !command_line.tool.empty();
+#ifndef WINSTORE
+	// The run's profile and its session's network are known now, so what a crash report says of whether it reports.
+	df::keep_crash_report_text();
+#endif
+
+	return command_line.console_test || command_line.validate_po || !command_line.agent.tool.empty();
 }
 
 int app_frame::run_console_mode()
@@ -4044,19 +4065,19 @@ int app_frame::run_console_mode()
 	// -tool calls one tool and prints what it answers.
 	if (command_line.console_test) return run_console_tests(command_line.test_filter);
 	if (command_line.validate_po) return validate_po_files();
-	return run_tool_once(_mcp, command_line.tool, command_line.tool_arguments);
+	return _mcp->run_tool_once(command_line.agent.tool, command_line.agent.tool_arguments);
 }
 
 std::shared_ptr<core::mcp::server> app_frame::agent_server()
 {
-	return _mcp && !_mcp->is_console() ? _mcp->server() : nullptr;
+	return ui::agent_server(_mcp);
 }
 
 bool app_frame::wants_gpu() const
 {
 	// A window nobody sees is drawn by the software renderer: its pictures are the same, it never fades, and it
 	// leaves the graphics crash guards the user's next start reads alone.
-	if (_mcp && _mcp->options().presence != agent_presence::visible) return false;
+	if (_mcp && _mcp->options().presence != ui::agent_presence::visible) return false;
 	return setting.use_gpu && !command_line.no_gpu;
 }
 
@@ -4074,6 +4095,15 @@ bool app_frame::init(const std::string_view command_line_text)
 	log_func lf(__FUNCTION__);
 	core::log(__FUNCTION__, std::format("is_app_installed {}", is_app_installed()));
 
+#ifndef WINSTORE
+	// A run that was ended by a fatal signal left a report, which says what it had open: those files are skipped
+	// from here on, before anything scans, and the report is dealt with once the window is up (the settings it is
+	// dealt with by are this run's own, and are final by now). Linux's runs leave them; Windows reports in process.
+	df::collect_crash_reports(crash_files(), df::read_pending_crash_reports(),
+	                          {.run_may_report = df::run_reports_to_diffractor(),
+	                           .user_allows = setting.send_crash_dumps});
+#endif
+
 	// These files are skipped by the indexer for the rest of the session, so they are stated once
 	// rather than left as an unexplained absence of metadata and thumbnails.
 	if (const auto skipped = crash_files().skipped_file_count(); skipped > 0)
@@ -4086,7 +4116,7 @@ bool app_frame::init(const std::string_view command_line_text)
 	load_file_types();
 
 	// An agent session makes its window when a tool first needs one, unless it was started with it.
-	if (_mcp && _mcp->options().presence == agent_presence::none)
+	if (_mcp && _mcp->options().presence == ui::agent_presence::none)
 	{
 		_mcp->started();
 		return true;
@@ -4163,7 +4193,7 @@ bool app_frame::start_window(std::string& why)
 	window_style.colors = {ui::style::colors.view_background, ui::style::colors.view_text,
 	                       ui::style::colors.view_selected_background};
 	// An agent session's window paints where nobody sees it, unless the session was started to show it.
-	window_style.offscreen = _mcp && _mcp->options().presence != agent_presence::visible;
+	window_style.offscreen = _mcp && _mcp->options().presence != ui::agent_presence::visible;
 	_app_frame = ui::create_app_frame(shared_from_this(), store, shared_from_this(), window_style);
 
 	if (!_app_frame)
@@ -4213,7 +4243,7 @@ bool app_frame::start_window(std::string& why)
 
 		// Render is offered only where the machine can encode, and finding out is platform work the
 		// UI thread does not do. Asked once here; the answer is the platform's to cache.
-		const auto can_write_movies = platform::can_write_movies();
+		const auto can_write_movies = df::can_write_movies();
 		queue_ui([this, can_write_movies]
 		{
 			_can_write_movies = can_write_movies;
@@ -4414,27 +4444,25 @@ static void register_diffractor_chrome_icons()
 	});
 }
 
-#ifdef _WIN32
-int APIENTRY wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
-{
-	// app_frame builds its views here, before platform::run, and they belong to this thread.
-	platform::set_ui_thread();
-	core::set_app_name("Diffractor");
-	register_diffractor_chrome_icons();
-	auto app = std::make_shared<app_frame>();
-	return platform::run(app, __argc, __argv);
-}
-#else
+// What a Linux desktop knows Diffractor by: the window's application ID, which the desktop file's name, the AppStream
+// metadata and the Flatpak in packaging/ repeat.
+static constexpr auto diffractor_app_id = "com.diffractor.Diffractor";
+
+// The one entry point: on Windows platform::run reads the command line as the system gives it, in UTF-16, and the
+// arguments here are not used.
 int main(int argc, char** argv)
 {
 	// app_frame builds its views here, before platform::run, and they belong to this thread.
 	platform::set_ui_thread();
 	core::set_app_name("Diffractor");
+	core::set_app_id(diffractor_app_id);
 	register_diffractor_chrome_icons();
+	// Diffractor puts data - programs, devices, tracks, spelling suggestions - into its menus as it is, so only a marker
+	// that starts a word is a mnemonic.
+	ui::set_mnemonic_rule(ui::mnemonic_rule::word_start);
 	auto app = std::make_shared<app_frame>();
 	return platform::run(app, argc, argv);
 }
-#endif
 
 void app_frame::crash(const core::file_path dump_file_path)
 {
@@ -4480,7 +4508,6 @@ void app_frame::crash(const core::file_path dump_file_path)
 
 			const auto log_file_path = platform::close_log();
 			const auto previous_log_path = platform::previous_log_path;
-			const auto crash_zip_path = platform::temp_file();
 
 			const auto now = core::utc_now();
 			const auto date = now.date();
@@ -4489,19 +4516,15 @@ void app_frame::crash(const core::file_path dump_file_path)
 			                              g_app_build, date.year, date.month, date.day, date.hour, date.minute,
 			                              date.second);
 
-			df::zip_file zip;
-			auto has_zip = false;
+			df::crash_submission submission;
+			submission.version = s_app_version;
+			submission.build = g_app_build;
 
-			if (zip.create(crash_zip_path))
-			{
-				if (!dump_file_path.is_empty()) zip.add(dump_file_path, name);
-				if (platform::exists(log_file_path)) zip.add(log_file_path);
-				if (platform::exists(previous_log_path)) zip.add(previous_log_path);
-				// Only an archive that closed is one to send. Finishing the central directory can fail
-				// - a full disk, a short write - and the partial file would reach the server as a
-				// corrupt upload while the dump it was meant to carry is deleted below.
-				has_zip = zip.close();
-			}
+			if (!dump_file_path.is_empty()) submission.files.emplace_back(dump_file_path, name);
+			if (platform::exists(log_file_path))
+				submission.files.emplace_back(log_file_path, std::string(log_file_path.name().sv()));
+			if (platform::exists(previous_log_path))
+				submission.files.emplace_back(previous_log_path, std::string(previous_log_path.name().sv()));
 
 			std::ostringstream message;
 
@@ -4510,29 +4533,8 @@ void app_frame::crash(const core::file_path dump_file_path)
 				message << i.first << " " << i.second << '\n';
 			}
 
-			platform::web_request req;
-			req.verb = platform::web_request_verb::POST;
-			req.path = "/crash";
-			req.form_data.emplace_back("message", message.str());
-			req.form_data.emplace_back("version", platform::OS());
-			req.form_data.emplace_back("diffractor", s_app_version);
-			req.form_data.emplace_back("build", g_app_build);
-			req.form_data.emplace_back("subject", "Diffractor CRASH report");
-			req.form_data.emplace_back("submit", "Send Report");
-
-			// temp_file() only reserves a name, so a failed zip would post a path that is not there.
-			// The report itself still carries the app info, which is the part worth keeping.
-			if (has_zip)
-			{
-				req.file_form_data_name = "ff";
-				req.file_name = "crash.zip";
-				req.file_path = crash_zip_path;
-			}
-
-			const auto con = platform::connect_to_host("diffractor.com");
-			send_request(con, req);
-
-			if (platform::exists(crash_zip_path)) platform::delete_file(crash_zip_path);
+			submission.message = message.str();
+			df::post_crash_report(submission);
 		}
 #endif
 

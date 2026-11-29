@@ -327,9 +327,31 @@ Output is derived without asking for codec settings:
 Windows writes H.264 video and AAC audio in MP4 through Media Foundation. The codec is the system's
 to supply rather than Diffractor's to ship: H.264 and AAC carry patent licences that a vendored
 encoder would oblige Diffractor to hold, and the outbound licence in [third-party](third-party.md)
-is chosen on the assumption it does not. This is why `platform::can_write_movies` exists at all, why
-the FFmpeg build is configured without encoders on both platforms, and why Render is absent rather
-than dimmed where the platform has no writer.
+is chosen on the assumption it does not. This is why `df::can_write_movies` exists at all, why
+Windows' FFmpeg is configured without encoders, and why Render is absent rather than dimmed where there
+is no writer.
+
+Linux has no system encoder to ask, so its own FFmpeg writes the movie: AV1 from libaom - the encoder libfiles
+builds for AVIF, whose licence and royalty-free patent grant [third-party](third-party.md#licensing) states - and
+AAC from FFmpeg's own encoder, in an MP4. Render is offered because that FFmpeg has both, which the probe finds by
+asking it. Both platforms are written through one seam, `df::create_movie_writer`, so nothing above it knows which
+writer it has, and each keeps libdesktop's `platform::movie_writer` contract: a movie is at its path only once `close`
+has finished it, a writer abandoned or let go unfinished leaves none, a failure's reason is in `last_error`, and a
+frame is shown from its time until the next.
+
+Linux's writer makes 8-bit 4:2:0 AV1 from the frame's RGB, converted as BT.709 limited range and tagged so, at the
+bitrate the output asks for - Movie's own 0.10 bits a pixel a frame where a request asks for none - with a key frame
+at least every two seconds. libaom runs in its real-time usage, one pass and no lookahead, so a frame is out as it
+goes in and a render is the size its panel said. Its speed follows the pixels a second, 7 up to 720p30, 8 up to
+1080p30, 9 up to 1080 x 1920 at 60 and 10 above, across at most 16 threads, with row-based threading and tile columns
+as the threads and the width allow. The conversion is on the caller's thread and the encoding on a worker of the
+writer's own, which the caller may run up to four pictures ahead of: the next frame is composed while libaom encodes
+the last, a render's memory is the same whichever of the two is slower, and a failure the worker finds is the answer
+of the next write, or of `close`. Sound is AAC-LC at the audio bitrate asked, from the 16-bit samples, in the
+frames of 1024 the encoder takes. The MP4 has its index first, so it plays while it is still being uploaded. The times
+a caller gives are kept: a frame later than the next shows what came before it until then, and a gap in the sound is
+silence, as the Windows sink writes them; a time that is not after the last is refused. The screen recorder
+([agents](agents.md#7-tutorial-videos)) writes through the same seam.
 
 The render worker receives an
 immutable project snapshot, precomputes item timing once, walks frames in order and uses CPU surfaces
@@ -393,9 +415,9 @@ only as screens on near black and a caption on each clip, in one style with no a
 music or narration track under several clips - an audio file is a clip of its own, with its picture, and
 a clip's sound file plays only while that clip shows - no sound file set from the panel, no speed
 control, no per-clip volume, no pan-and-zoom, no color grading, no stabilization yet, no setting but YouTube
-Short, no redo, no output larger than HD, nothing faster than 30 fps but a Short, which goes to 60, and no HEVC or
-AV1 output. Rendering is
-unavailable where the platform reports no movie writer.
+Short, no redo, no output larger than HD, nothing faster than 30 fps but a Short, which goes to 60, and no choice
+of codec: H.264 on Windows and AV1 on Linux, in an MP4 either way. Rendering is
+unavailable where the system has no movie writer.
 
 ## 9. Checking and rendering without the window
 
@@ -448,9 +470,14 @@ Frame and audio extraction are in [av_format.h](../src/av_format.h),
 [av_format.cpp](../src/av_format.cpp) and [av_player.h](../src/av_player.h). The audio endpoint the
 preview mixes into and the platform writer contract are in libdesktop's [platform/media.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/platform/media.h),
 with the Windows implementations in libdesktop's [sound.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/win/sound.cpp) and
-[movie_writer.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/win/movie_writer.cpp) and the unavailable-platform answers in
-libdesktop's [Linux backend](https://github.com/ZacWalk/libdesktop/tree/main/src/platform/linux).
+[movie_writer.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/win/movie_writer.cpp). The seam every
+render and recording is written through, and the FFmpeg writer behind it on Linux, are in
+[av_movie_writer.h](../src/av_movie_writer.h) and [av_movie_writer.cpp](../src/av_movie_writer.cpp), with each
+platform's answer in [platform_win_av.cpp](../src/platform_win_av.cpp) and
+[platform_linux_app.cpp](../src/platform_linux_app.cpp); the encoders are configured in
+[FFmpeg.cmake](../cmake/vendored/FFmpeg.cmake).
 
 Tests are in [test_movie.cpp](../src/test_movie.cpp), [test_view.cpp](../src/test_view.cpp),
-[test_av.cpp](../src/test_av.cpp), [test_platform_win.cpp](../src/test_platform_win.cpp) and, for
+[test_av.cpp](../src/test_av.cpp), [test_platform_win.cpp](../src/test_platform_win.cpp) for the system's writer,
+[test_platform_linux.cpp](../src/test_platform_linux.cpp) for FFmpeg's and, for
 checking and rendering without the window and its report, [test_app.cpp](../src/test_app.cpp).

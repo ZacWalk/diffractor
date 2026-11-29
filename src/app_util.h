@@ -293,6 +293,10 @@ void clear_abandoned_device_staging(core::folder_path root);
 // limit applies after the filter, so fixed drives and empty card-reader slots cannot use it up.
 platform::drives import_source_drives(const platform::drives& drives, size_t max);
 
+// A removable drive as Import lists it: its name, its label, and how much it holds - the label left out where the name
+// already ends with it, as a Linux medium's folder name does.
+std::string describe_import_drive(const platform::drive_t& d);
+
 size_t count_imports(const std::vector<import_analysis_item>& items);
 size_t count_imports(const import_analysis_result& items);
 

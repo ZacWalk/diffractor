@@ -4968,7 +4968,7 @@ void index_state::pump_visible_thumbnails()
 	}
 }
 
-void index_state::scan_visible_thumbnail(item_scan_request request)
+void index_state::scan_visible_thumbnail(const item_scan_request& request)
 {
 	core::scope_locked_inc scanning(scanning_items);
 	const auto node = validate_folder(request.folder, false, core::utc_now());
@@ -5555,7 +5555,7 @@ void index_state::queue_update_summary()
 	});
 }
 
-void index_state::queue_validate_changed_folders(core::unique_folders paths)
+void index_state::queue_validate_changed_folders(const core::unique_folders& paths)
 {
 	// Each folder's node as the change is reported. The scan of an item a listing shows validates its folder too, and
 	// can publish the change before this pass does, which then finds nothing left to change - and that scan asks for

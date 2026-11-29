@@ -17,6 +17,7 @@
 #include "app_text.h"
 #include "app_util.h"
 #include "av_format.h"
+#include "av_movie_writer.h"
 #include "av_sid.h"
 #include "files.h"
 #include "model_index.h"
@@ -2452,7 +2453,7 @@ double movie_view::duration() const
 }
 
 // Whether this timeline can be rendered now. Whether this machine can render at all is the frame's to
-// say: it asks on a worker at startup, because asking starts Media Foundation.
+// say: it asks on a worker at startup, because asking may start the system's media framework.
 bool movie_view::can_render() const
 {
 	return _movie_state.project.is_ready_to_render() && !_progress.active;
@@ -5489,7 +5490,7 @@ movie_render_result render_movie_to_file(const movie_render_request& request, co
 	writer_request.with_audio = std::any_of(clips.begin(), clips.end(), [](const movie_clip& c)
 	{ return c.has_sound_file() || (!c.is_photo && !c.is_text && !c.is_missing); });
 
-	const auto writer = platform::create_movie_writer(writer_request);
+	const auto writer = df::create_movie_writer(writer_request);
 
 	if (!writer)
 	{

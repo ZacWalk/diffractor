@@ -13,8 +13,9 @@ Owning documents: [implementation](../../docs/implementation.md) for the boundar
 System headers, Windows API calls and OS handle types (`HWND`, `LRESULT`, `WPARAM`, `LPARAM`,
 `<windows.h>`, `d3d11`, `dxgi`, `dwrite`, `shlobj`, `shellapi`, `wincodec`) appear **only** in `platform*`
 files, apart from the entry points in `app.cpp`. The lint enforces this. `test_platform_win.cpp` is
-the single test file permitted system headers, and keeping those tests there is what lets every other
-test file stay free of them.
+the single test file permitted Windows system headers, and keeping those tests there is what lets every other
+test file stay free of them; `test_platform_linux.cpp` is the Linux counterpart, whose subject is what only
+Linux builds.
 
 ## Adding to the abstraction
 
@@ -26,16 +27,17 @@ even though it compiles. A service only the window layer can implement is declar
 [render.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/render.h) or
 [ui.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/ui.h) instead, and implemented
 by its render backends (`src/render/win`, `src/render/linux`), also in libdesktop. What stays here is the
-application's own: its side of FFmpeg's hardware decoding (`platform_win_av.cpp`), the screen recorder
-(`platform_win_record.cpp`), its resource script and Linux glue (`platform_linux_app.cpp`).
-`src/app.cpp` owns the Windows `wWinMain` and Linux `main`, and both call `platform::run`.
+application's own: its side of FFmpeg's hardware decoding (`platform_win_av.cpp`), which writer writes a movie
+- the system's on Windows, FFmpeg's own on Linux - behind `df::create_movie_writer` (`av_movie_writer.h`), the
+screen recorder (`platform_win_record.cpp`), its resource script and Linux glue (`platform_linux_app.cpp`).
+`src/app.cpp` owns `main`, the same on both systems, which calls `platform::run`.
 
 Every new platform capability needs a Linux implementation or an explicit unavailable answer.
 libdesktop's [Linux backend](https://github.com/ZacWalk/libdesktop/blob/main/docs/platform.md#the-linux-backend)
 lists what it answers as unavailable, and [linux.md](../../docs/linux.md) what that removes from
-Diffractor. `platform_linux_app.cpp` supplies the Linux hardware-decode, screen-recorder and platform-test
-answers; it is built instead of the Windows-only `platform_win_av.cpp`, `platform_win_record.cpp` and
-`test_platform_win.cpp`.
+Diffractor. `platform_linux_app.cpp` supplies the Linux hardware-decode, movie-writer and screen-recorder
+answers and registers the Linux platform tests, `test_platform_linux.cpp`; it is built instead of the
+Windows-only `platform_win_av.cpp`, `platform_win_record.cpp` and `test_platform_win.cpp`.
 
 ## Capability is answered at run time
 

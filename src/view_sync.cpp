@@ -20,8 +20,8 @@
 // nothing and is reported as failed with the reason stated; the rows that still match still run, so
 // one changed file no longer discards a whole run.
 //
-// Deletes here are permanent. platform::delete_file bypasses the Recycle Bin, and a remote UNC path
-// has no Recycle Bin to bypass. That is why deletion is confirmed separately, with its permanence
+// Deletes here are permanent. platform::delete_file bypasses the Recycle Bin and the Trash, and a remote location
+// may have none to bypass. That is why deletion is confirmed separately, with its permanence
 // stated, even though every deletion is already a row the user read.
 
 #include "pch.h"
@@ -311,8 +311,8 @@ void sync_view::run()
 	{
 		const auto confirm = make_dlg(_host->owner());
 		std::vector<view_element_ptr> controls;
-		controls.emplace_back(
-			set_margin(std::make_shared<ui::title_control2>(confirm->_frame, icon, title, tt.sync_delete_warning)));
+		const auto& warning = wastebasket_text(tt.sync_delete_warning, tt.sync_delete_warning_trash);
+		controls.emplace_back(set_margin(std::make_shared<ui::title_control2>(confirm->_frame, icon, title, warning)));
 		controls.emplace_back(set_margin(std::make_shared<text_element>(
 			str_format(tt.sync_delete_count_fmt.sv(), delete_local_count, delete_remote_count))));
 		controls.emplace_back(std::make_shared<divider_element>());

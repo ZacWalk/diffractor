@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -13,6 +13,7 @@
 
 #pragma once
 
+#include "libdesktop/ui/app_bars.h"
 #include "libdesktop/ui/controls.h"
 
 class view_host;
@@ -48,28 +49,7 @@ namespace bubble_delay
 	}
 }
 
-struct pointer_dwell
-{
-	pointi origin;
-	uint64_t since = 0;
-	bool armed = false;
-
-	void reset() { armed = false; }
-
-	bool ready(const uint64_t now, const pointi position, const int tolerance, const uint32_t delay,
-	           const bool follow_pointer = false)
-	{
-		const auto moved = std::abs(static_cast<int64_t>(position.x) - origin.x) > tolerance ||
-		                   std::abs(static_cast<int64_t>(position.y) - origin.y) > tolerance;
-		if (!armed || now < since || (moved && !follow_pointer))
-		{
-			origin = position;
-			since = now;
-			armed = true;
-		}
-		return now - since >= delay;
-	}
-};
+using ui::pointer_dwell;
 
 using view_scroller = ui::scroller;
 using view_scroller_section = ui::scroller_section;

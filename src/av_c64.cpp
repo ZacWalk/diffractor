@@ -12,15 +12,14 @@
 #include "pch.h"
 #include "av_c64.h"
 
-#include "disk.h"
-#include "machine.h"
+#include "lib64/machine.h"
 
 namespace
 {
 	// The largest file the machine is given: a 1 MB EasyFlash cartridge with its headers, with room to spare.
 	constexpr size_t max_c64_file_bytes = 4 * 1024 * 1024;
 	// A PAL frame: 19656 cycles at 985248 Hz.
-	constexpr double frame_seconds = pal_cycles_per_frame / static_cast<double>(sid_clock_pal);
+	constexpr double frame_seconds = lib64::pal_cycles_per_frame / static_cast<double>(lib64::pal_clock_hz);
 	// The sound device's ring: long enough to ride out a slow frame, short enough that a key is heard promptly.
 	constexpr double audio_ring_seconds = 0.08;
 	// Sound queued before the device starts, so it does not run dry on its first period.
@@ -28,18 +27,13 @@ namespace
 	// While the KERNAL boots and the program loads, frames run as fast as they go and only some are shown.
 	constexpr int warp_frames_per_picture = 8;
 
-	bool has_prefix(const core::blob& b, const std::string_view prefix)
-	{
-		return b.size() >= prefix.size() && std::memcmp(b.data(), prefix.data(), prefix.size()) == 0;
-	}
-
 	// The sound device in its own format: each frame's mono samples converted and spread over the front left
 	// and right speakers, at the device's rate or a whole fraction of it. Writing waits for room, which is
 	// what paces the machine to the device's clock.
 	class c64_audio
 	{
 	public:
-		bool open(const std::string& device, machine& m)
+		bool open(const std::string& device, lib64::machine& m)
 		{
 			_out = platform::create_audio_output(device, audio_ring_seconds);
 			if (!_out) return false;
@@ -203,42 +197,29 @@ void c64_session::volume(const double v)
 	_volume = std::clamp(core::round(v * 1000.0), 0, 1000);
 }
 
-bool c64_session::boot(machine& m) const
+bool c64_session::boot(lib64::machine& m) const
 {
 	const auto bytes = platform::blob_head_from_file(_path, max_c64_file_bytes);
 	if (bytes.empty() || bytes.size() >= max_c64_file_bytes) return false;
 
-	const auto* data = bytes.data();
-	const auto size = bytes.size();
-
-	// Told apart in the order libfiles lists them (list_c64_media), so a file runs as what its listing shows.
-	// autostart_prg takes a .p00's program as it takes a .prg.
-	if (has_prefix(bytes, "C64File")) return m.autostart_prg(data, size);
-
-	// A T64's 32-byte description is not fixed text, but every writer's says "tape".
-	if (has_prefix(bytes, "C64") && size > 32 &&
-	    std::string_view(reinterpret_cast<const char*>(data), 32).find("tape") != std::string_view::npos)
-	{
-		std::vector<uint8_t> program;
-		return read_tape_file_entry(data, size, _entry.data(), _entry.size(), program) &&
-		       m.autostart_prg(program.data(), program.size());
-	}
-
-	if (has_prefix(bytes, "C64 CARTRIDGE   ")) return m.load_crt(data, size);
-
-	if (disk_directory dir; read_disk_directory(data, size, dir))
-		return m.autostart_disk(data, size, _entry.data(), _entry.size());
-
-	return m.autostart_prg(data, size);
+	// lib64 tells the file apart as it lists it, so a file runs as what its listing shows: a disk's or a tape's
+	// entry by the name it is stored under, a program file or a cartridge.
+	const auto started = m.autostart({bytes.data(), bytes.size()}, _entry);
+	if (!started) core::log(__FUNCTION__, lib64::describe(started.error()));
+	return started.has_value();
 }
 
-void c64_session::apply_input(machine& m)
+void c64_session::apply_input(lib64::machine& m)
 {
+	// The joystick's bits are lib64's lines.
+	static_assert(joy_up == lib64::joystick_up && joy_down == lib64::joystick_down &&
+	              joy_left == lib64::joystick_left && joy_right == lib64::joystick_right &&
+	              joy_fire == lib64::joystick_fire);
+
 	const auto bits = static_cast<uint8_t>(_joystick.load() | _joystick_taps.exchange(0));
 	const auto port = _port.load();
-	m.set_joystick(port, (bits & joy_up) != 0, (bits & joy_down) != 0, (bits & joy_left) != 0, (bits & joy_right) != 0,
-	               (bits & joy_fire) != 0);
-	m.set_joystick(port == 1 ? 2 : 1, false, false, false, false, false);
+	m.set_joystick(port, bits);
+	m.set_joystick(port == 1 ? 2 : 1, 0);
 
 	std::vector<key_change> keys;
 	{
@@ -250,9 +231,9 @@ void c64_session::apply_input(machine& m)
 	if (_restore.exchange(false)) m.press_restore();
 }
 
-void c64_session::publish(const machine& m)
+void c64_session::publish(const lib64::machine& m)
 {
-	static_assert(picture_width == machine::framebuffer_width() && picture_height == machine::framebuffer_height());
+	static_assert(picture_width == lib64::frame_width && picture_height == lib64::frame_height);
 	constexpr int w = picture_width;
 	constexpr int h = picture_height;
 
@@ -267,7 +248,7 @@ void c64_session::publish(const machine& m)
 	}
 
 	// The frame buffer is 0x00RRGGBB, which in memory is the blue, green, red order an RGB surface holds.
-	const auto* source = m.framebuffer();
+	const auto* source = m.framebuffer().data();
 	for (int y = 0; y < h; ++y)
 	{
 		std::memcpy(slot->pixels_line(y), source + static_cast<size_t>(y) * w, static_cast<size_t>(w) * 4);
@@ -282,11 +263,11 @@ void c64_session::publish(const machine& m)
 	_next_surface ^= 1;
 }
 
-int c64_session::frame(machine& m, int16_t* out, const bool publish_picture)
+int c64_session::frame(lib64::machine& m, int16_t* out, const bool publish_picture)
 {
 	apply_input(m);
-	m.exec(pal_cycles_per_frame);
-	const auto samples = std::max(0, m.generate_audio(out, max_frame_samples));
+	m.exec(lib64::pal_cycles_per_frame);
+	const auto samples = static_cast<int>(m.generate_audio({out, max_frame_samples}));
 	if (publish_picture) publish(m);
 	return samples;
 }
@@ -307,7 +288,7 @@ void c64_session::run(const std::string& audio_device)
 
 void c64_session::run_machine(const std::string& audio_device)
 {
-	auto m = std::make_unique<machine>();
+	auto m = std::make_unique<lib64::machine>();
 
 	if (_stop.load() || !boot(*m))
 	{
@@ -374,67 +355,51 @@ void c64_session::run_machine(const std::string& audio_device)
 	_status = status::stopped;
 }
 
-int c64_matrix_keys(const char32_t key, uint8_t rows[2], uint8_t cols[2])
+std::optional<lib64::key> c64_key(const char32_t key)
 {
-	const auto one = [&](const int row, const int col)
+	// Only letters and digits are characters: other key codes share values with lower-case ASCII.
+	if ((key >= U'A' && key <= U'Z') || (key >= U'0' && key <= U'9')) return lib64::key_for_character(key);
+
+	using enum lib64::key;
+
+	switch (key)
 	{
-		rows[0] = static_cast<uint8_t>(row);
-		cols[0] = static_cast<uint8_t>(col);
-		return 1;
-	};
-	// Typed on the C64 with its left shift held.
-	const auto shifted = [&](const int row, const int col)
-	{
-		rows[0] = 1;
-		cols[0] = 7;
-		rows[1] = static_cast<uint8_t>(row);
-		cols[1] = static_cast<uint8_t>(col);
-		return 2;
-	};
-
-	// Letters and digits sit where they do on the C64's keyboard, as VICE places them.
-	static constexpr std::array<std::array<uint8_t, 2>, 26> letters = {{
-		{1, 2}, {3, 4}, {2, 4}, {2, 2}, {1, 6}, {2, 5}, {3, 2}, {3, 5}, {4, 1}, {4, 2}, {4, 5}, {5, 2}, {4, 4},
-		{4, 7}, {4, 6}, {5, 1}, {7, 6}, {2, 1}, {1, 5}, {2, 6}, {3, 6}, {3, 7}, {1, 1}, {2, 7}, {3, 1}, {1, 4},
-	}};
-	static constexpr std::array<std::array<uint8_t, 2>, 10> digits = {
-		{{4, 3}, {7, 0}, {7, 3}, {1, 0}, {1, 3}, {2, 0}, {2, 3}, {3, 0}, {3, 3}, {4, 0}}};
-
-	if (key >= U'A' && key <= U'Z') return one(letters[key - U'A'][0], letters[key - U'A'][1]);
-	if (key >= U'0' && key <= U'9') return one(digits[key - U'0'][0], digits[key - U'0'][1]);
-
-	if (key == platform::keys::OEM_COMMA) return one(5, 7);
-	if (key == platform::keys::OEM_PERIOD) return one(5, 4);
-	if (key == platform::keys::OEM_2) return one(6, 7);
-	if (key == platform::keys::OEM_1) return one(6, 2);
-	if (key == platform::keys::OEM_MINUS) return one(5, 3);
-	if (key == platform::keys::OEM_PLUS) return one(5, 0);
-	if (key == platform::keys::OEM_3) return one(7, 1);
-	if (key == platform::keys::OEM_7) return one(5, 5);
-	if (key == platform::keys::OEM_4) return one(5, 6);
-	if (key == platform::keys::OEM_6) return one(6, 1);
-	if (key == platform::keys::OEM_5 || key == platform::keys::OEM_102) return one(6, 6);
-	if (key == platform::keys::NEXT) return one(6, 5);
-	if (key == platform::keys::END) return one(6, 0);
-	if (key == platform::keys::RETURN) return one(0, 1);
-	if (key == platform::keys::SPACE) return one(7, 4);
-	if (key == platform::keys::BACK || key == platform::keys::DEL) return one(0, 0);
-	if (key == platform::keys::INSERT) return shifted(0, 0);
-	if (key == platform::keys::SHIFT) return one(1, 7);
-	if (key == platform::keys::CONTROL) return one(7, 2);
-	if (key == platform::keys::TAB) return one(7, 5);
-	if (key == platform::keys::HOME) return one(6, 3);
+	case platform::keys::OEM_COMMA: return comma;
+	case platform::keys::OEM_PERIOD: return period;
+	case platform::keys::OEM_2: return slash;
+	case platform::keys::OEM_1: return semicolon;
+	case platform::keys::OEM_MINUS: return minus;
+	case platform::keys::OEM_PLUS: return plus;
+	case platform::keys::OEM_3: return left_arrow;
+	case platform::keys::OEM_7: return colon;
+	case platform::keys::OEM_4: return at;
+	case platform::keys::OEM_6: return asterisk;
+	case platform::keys::OEM_5:
+	case platform::keys::OEM_102: return up_arrow;
+	case platform::keys::NEXT: return equals;
+	case platform::keys::END: return pound;
+	case platform::keys::RETURN: return return_;
+	case platform::keys::SPACE: return space;
+	case platform::keys::BACK:
+	case platform::keys::DEL: return inst_del;
+	case platform::keys::INSERT: return insert;
+	case platform::keys::SHIFT: return left_shift;
+	case platform::keys::CONTROL: return ctrl;
+	case platform::keys::TAB: return commodore;
+	case platform::keys::HOME: return clr_home;
 	// Escape leaves the machine, so RUN/STOP is on Pause and F9.
-	if (key == platform::keys::PAUSE || key == platform::keys::F9) return one(7, 7);
-	if (key == platform::keys::F1) return one(0, 4);
-	if (key == platform::keys::F3) return one(0, 5);
-	if (key == platform::keys::F5) return one(0, 6);
-	if (key == platform::keys::F7) return one(0, 3);
-	if (key == platform::keys::F2) return shifted(0, 4);
-	if (key == platform::keys::F4) return shifted(0, 5);
-	if (key == platform::keys::F6) return shifted(0, 6);
-	if (key == platform::keys::F8) return shifted(0, 3);
-	return 0;
+	case platform::keys::PAUSE:
+	case platform::keys::F9: return run_stop;
+	case platform::keys::F1: return f1;
+	case platform::keys::F2: return f2;
+	case platform::keys::F3: return f3;
+	case platform::keys::F4: return f4;
+	case platform::keys::F5: return f5;
+	case platform::keys::F6: return f6;
+	case platform::keys::F7: return f7;
+	case platform::keys::F8: return f8;
+	default: return std::nullopt;
+	}
 }
 
 namespace
@@ -447,6 +412,12 @@ namespace
 		if (key == platform::keys::RIGHT) return c64_session::joy_right;
 		if (key == platform::keys::SPACE) return c64_session::joy_fire;
 		return 0;
+	}
+
+	void hold_c64_key(c64_session& session, const std::optional<lib64::key> key, const bool pressed)
+	{
+		if (!key) return;
+		for (const auto [row, col] : lib64::key_positions(*key)) session.key(row, col, pressed);
 	}
 }
 
@@ -463,9 +434,9 @@ bool c64_keyboard::press(c64_session& session, const char32_t key, const bool re
 
 	// Space is the joystick's fire and the C64's space bar both, as in lib64's own host, so a title screen
 	// that waits for SPACE starts as one that waits for fire does.
-	held_key held{key, joystick_bit(key), 0, {}, {}};
-	if (!held.joystick || key == platform::keys::SPACE) held.count = c64_matrix_keys(key, held.rows, held.cols);
-	if (!held.joystick && held.count == 0) return false;
+	held_key held{key, joystick_bit(key), std::nullopt};
+	if (!held.joystick || key == platform::keys::SPACE) held.c64 = c64_key(key);
+	if (!held.joystick && !held.c64) return false;
 
 	if (held.joystick)
 	{
@@ -473,7 +444,7 @@ bool c64_keyboard::press(c64_session& session, const char32_t key, const bool re
 		session.joystick(_joystick);
 	}
 
-	for (auto i = 0; i < held.count; ++i) session.key(held.rows[i], held.cols[i], true);
+	hold_c64_key(session, held.c64, true);
 	_held.push_back(held);
 	return true;
 }
@@ -487,7 +458,7 @@ void c64_keyboard::sync(c64_session& session)
 		if (platform::is_key_down_async(held.key)) return false;
 
 		joystick &= static_cast<uint8_t>(~held.joystick);
-		for (auto i = 0; i < held.count; ++i) session.key(held.rows[i], held.cols[i], false);
+		hold_c64_key(session, held.c64, false);
 		return true;
 	});
 
@@ -500,10 +471,7 @@ void c64_keyboard::sync(c64_session& session)
 
 void c64_keyboard::release_all(c64_session& session)
 {
-	for (const auto& held : _held)
-	{
-		for (auto i = 0; i < held.count; ++i) session.key(held.rows[i], held.cols[i], false);
-	}
+	for (const auto& held : _held) hold_c64_key(session, held.c64, false);
 
 	_held.clear();
 	_joystick = 0;

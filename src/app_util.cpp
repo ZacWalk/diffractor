@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -31,7 +31,7 @@ std::function<std::optional<platform::file_op_result>(core::file_path destinatio
 crash_files_db& crash_files()
 {
 	static crash_files_db instance(platform::probe_data_file("diffractor-files-that-crash.txt"),
-	                               crash_files_db::release_tag(s_app_version));
+	                               crash_files_db::release_tag(s_app_version), true);
 	return instance;
 }
 
@@ -1316,8 +1316,7 @@ std::vector<import_source> calc_import_sources(std::optional<import_source> sele
 
 	for (const auto& d : import_source_drives(drives, drive_max))
 	{
-		const auto text = std::format("{} {} {}", d.name, d.vol_name, d.used);
-		result.emplace_back(text, core::folder_path(d.name));
+		result.emplace_back(describe_import_drive(d), core::folder_path(d.name));
 	}
 
 	for (auto& device : platform::portable_devices())
@@ -1500,6 +1499,15 @@ platform::drives import_source_drives(const platform::drives& drives, const size
 	}
 
 	return result;
+}
+
+std::string describe_import_drive(const platform::drive_t& d)
+{
+	// The label stays beside a name that is a drive letter. A medium the desktop mounts is a folder named for its label,
+	// which its name already ends with.
+	const auto named_for_label = !d.vol_name.empty() &&
+	                             core::icmp(core::folder_path(d.name).name().sv(), d.vol_name) == 0;
+	return named_for_label ? std::format("{} {}", d.name, d.used) : std::format("{} {} {}", d.name, d.vol_name, d.used);
 }
 
 std::string relative_combine(const std::string& relative, const core::cached name)

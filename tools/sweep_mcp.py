@@ -25,8 +25,8 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_mcp_session import Session, taken, text_of, write_png  # noqa: E402
 
-# What acts outside the window - on the user's clipboard, desktop, drives or other programs, or the network - is not
-# pressed, and the report says so.
+# What acts outside the window - on the user's clipboard, desktop, folders, drives or other programs, or the network -
+# is not pressed, and the report says so.
 OUTSIDE = {
     "browse_open_containingfolder": "opens the system's file browser",
     "browse_open_in_file_browser": "opens the system's file browser",
@@ -34,6 +34,7 @@ OUTSIDE = {
     "view_help": "opens a web browser",
     "options_help": "opens a web browser",
     "print": "prints through the system",
+    "import_run": "copies into the user's Pictures folder",
     "tool_burn": "burns a disc through the system",
     "tool_desktop_background": "sets the user's desktop background",
     "tool_eject": "ejects a drive",
@@ -45,14 +46,15 @@ OUTSIDE = {
     "edit_cut": "writes the user's clipboard",
     "edit_paste": "reads the user's clipboard",
     "edit_copy_item_path": "writes the user's clipboard",
-    "tool_delete": "sends files to the user's Recycle Bin",
+    "tool_delete": "sends files to the user's Recycle Bin or Trash",
     "info_check_for_updates": "reaches the network",
     "info_new_version": "installs another version",
     "exit": "ends the session",
 }
 
-# Pressed once, at the end, as they change the window itself: its size, or the language every label is in.
-WINDOW = ["view_minimize", "view_restore", "view_maximize", "view_restore"]
+# Pressed once, at the end, as they change the window itself: its size, or the language every label is in. Restore is
+# offered to a maximized window alone, as its caption button is, so a minimized one is maximized and then restored.
+WINDOW = ["view_minimize", "view_maximize", "view_restore"]
 LANGUAGE_MENU = "menu_language"
 # The Open menus list the programs that open the file as well as the window's own commands: a row with no command of
 # the window's own opens another program, and is not pressed.
@@ -260,6 +262,12 @@ class Sweep:
         return {c["name"]: bool(c.get("checked")) for c in listed
                 if c["name"].startswith(OPTIONS) and c["name"] != "playback_menu"}
 
+    def changed_options(self):
+        """The options not as the sweep began, of those listed now: a state that hides one - Edit hides the sidebar's -
+        has it neither listed nor run, so it is left as it is."""
+        now = self.checked_options()
+        return {name: now[name] for name, was in self.options.items() if name in now and now[name] != was}
+
     def restore_options(self):
         """Puts the window's options back as they were when the sweep began: those it had on first, which turns off
         the others of a choice, then any still on that it did not have."""
@@ -267,15 +275,12 @@ class Sweep:
             self.options = self.checked_options()
             return
         for wanted in (True, False):
-            now = self.checked_options()
-            for name, was in self.options.items():
-                if was == wanted and now.get(name) != was:
+            for name in self.changed_options():
+                if self.options[name] == wanted:
                     self.call("command_run", {"command": name})
                     self.close_modal()
         # One no command puts back - a choice none of whose options was on - is taken as it is now.
-        now = self.checked_options()
-        for name in [n for n, was in self.options.items() if now.get(n) != was]:
-            self.options[name] = now.get(name)
+        self.options.update(self.changed_options())
 
     def filtering(self):
         """Whether the filter box holds anything - typed there, or set by a button that filters."""
@@ -320,8 +325,7 @@ class Sweep:
 
     def back_home(self):
         shown = self.close_modal()
-        if (self.signature(shown) != self.home or (self.options and self.checked_options() != self.options) or
-                self.filtering()):
+        if self.signature(shown) != self.home or (self.options and self.changed_options()) or self.filtering():
             self.enter(self.state)
 
     def leave_unsaved(self, answer):

@@ -72,7 +72,7 @@ file_update_result ff_turn(files& ff, const core::file_path path, const simple_t
 
 core::const_surface_ptr ff_shown_picture(files& ff, const core::file_path path)
 {
-	const auto surface = ff.load(path, false).to_surface();
+	auto surface = ff.load(path, false).to_surface();
 	if (!is_valid(surface) || surface->orientation() == core::orientation::top_left) return surface;
 	return surface->transform(to_simple_transform(surface->orientation()));
 }

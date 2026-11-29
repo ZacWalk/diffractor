@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include "libdesktop/ui/app_bars.h"
 #include "model_display.h"
 #include "model_tile_cache.h"
 #include "app_commands.h"
@@ -36,7 +37,12 @@ class explore_view;
 class faces_view;
 class options_view;
 class view_controls_host;
-class mcp_host;
+class diffractor_agent;
+
+namespace ui
+{
+	class agent_host;
+}
 
 using view_controls_host_ptr = std::shared_ptr<view_controls_host>;
 
@@ -77,38 +83,11 @@ inline status_repaint status_repaints(const bool progress_active, const int64_t 
 }
 
 // One part of a bar as arrange_bar sees it.
-struct bar_slot
-{
-	sizei extent;
-	// The narrowest the part stays useful at; zero when it cannot narrow at all.
-	int min_width = 0;
-	// The first thing given up when the bar is short of room.
-	bool optional = false;
-};
-
-struct bar_arrangement
-{
-	// One per slot, in the same order; empty for a slot given up.
-	std::vector<recti> slots;
-	// What is left once the slots and the gap beside them are placed: the title in the title bar, the
-	// status in the status bar. At the leading end for a trailing arrangement, and the other way round.
-	recti remainder;
-};
-
-enum class bar_alignment
-{
-	leading,
-	trailing,
-};
-
-// Aligns the slots to one end of `bounds`, each centred vertically, the right end unless asked
-// otherwise. When they do not fit, optional slots are given up first, then narrowing slots shrink
-// towards their minimum, and only then are whole slots dropped from the end furthest from the one
-// they are aligned to: for a trailing bar, where its commands sit, the trailing end is the last to
-// go, and the last slot standing is clipped to the bar rather than dropped. A slot with no width
-// takes no room, not even a gap.
-bar_arrangement arrange_bar(recti bounds, const std::vector<bar_slot>& slots, int gap,
-                            bar_alignment alignment = bar_alignment::trailing);
+// The bars' parts are arranged by libdesktop's rules (ui/app_bars.h), which ImageWalker and Potato share.
+using ui::arrange_bar;
+using ui::bar_alignment;
+using ui::bar_arrangement;
+using ui::bar_slot;
 
 // Whether a focused control is worked by key, which is then the control's before any meaning the view gives it:
 // Enter for a button or a toolbar, Space for any control, and the arrows, Home, End, Page Up and Page Down a
@@ -756,7 +735,7 @@ public:
 	ui::list_window_ptr _search_predictions_frame;
 
 	bool _search_has_focus = false;
-	search_edit_session _search_session;
+	ui::completion_session _search_session;
 	bool _app_logo_hover = false;
 
 	// The item full screen selected on the user's behalf, so leaving full screen can undo it.
@@ -885,8 +864,10 @@ public:
 	// The script being acted out - tutorial_run's, or ui_input's steps - which starts and ends its recording itself.
 	std::unique_ptr<tutorial_player> _tutorial;
 
-	// An agent session's host (app_mcp.h), or a -tool: call's; null for an ordinary run.
-	std::shared_ptr<mcp_host> _mcp;
+	// What an agent session's host asks of the window (app_mcp.h), and the host: of a session, or of a -tool: call;
+	// null for an ordinary run. The host goes first, as it holds the hooks.
+	std::unique_ptr<diffractor_agent> _agent_hooks;
+	std::shared_ptr<ui::agent_host> _mcp;
 	// Whether the window and the index have been made: by init, or for an agent session when a tool first needs them.
 	bool _window_started = false;
 	// Held while this process has its profile open, so an agent session can tell it is not alone with it.

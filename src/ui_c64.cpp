@@ -158,20 +158,18 @@ commodore_disk_control::commodore_disk_control(view_state& state, display_state_
 	_display(std::move(display))
 {
 	const auto& data = _display->_selected_item_data;
-	_listing = libfiles::list_c64_media({data.data(), data.size()});
+	_listing = lib64::list_media({data.data(), data.size()}).value();
 	_cols = static_cast<int>(_listing.columns);
 	_rows = static_cast<int>(_listing.rows.size());
 
 	const auto* const file_type = _display->_item1 ? _display->_item1->file_type() : nullptr;
-	const auto tape = file_type && file_type->extension == "t64";
 	const auto disk = file_type && file_type->has_trait(file_traits::disk_image);
 	auto runnable = 0;
 
 	for (const auto& row : _listing.rows)
 	{
-		const auto runs = c64_row_runs(row.file_type, tape);
-		_runs.push_back(runs);
-		if (runs) ++runnable;
+		_runs.push_back(row.runs);
+		if (row.runs) ++runnable;
 	}
 
 	// A disk is chosen from by its rows. Anything else that holds just one thing to run starts it with a button.
@@ -370,7 +368,7 @@ bool is_c64_cartridge(const file_type& type)
 	return type.has_trait(file_traits::commodore) && core::icmp(type.extension, "crt") == 0;
 }
 
-std::string c64_cartridge_title(const libfiles::c64_listing& listing, const std::string_view file_name)
+std::string c64_cartridge_title(const lib64::media_listing& listing, const std::string_view file_name)
 {
 	std::string title;
 
@@ -604,11 +602,11 @@ c64_cartridge_control::c64_cartridge_control(view_state& state, display_state_pt
 	_display(std::move(display))
 {
 	const auto& data = _display->_selected_item_data;
-	const auto listing = libfiles::list_c64_media({data.data(), data.size()});
+	const auto listing = lib64::list_media({data.data(), data.size()}).value();
 	const auto name = _display->_item1 ? std::string(_display->_item1->path().file_name_without_extension())
 	                                   : std::string{};
 	_title = c64_cartridge_title(listing, name);
-	if (listing.rows.size() == 1 && c64_row_runs(listing.rows.front().file_type, false)) _row = 0;
+	if (listing.rows.size() == 1 && listing.rows.front().runs) _row = 0;
 }
 
 sizei c64_cartridge_control::measure(render::measure_context& mc, const int width_limit) const

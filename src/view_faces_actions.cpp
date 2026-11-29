@@ -154,8 +154,9 @@ namespace
 			return;
 		}
 
-		state.queue_async(async_queue::thumbnail_decode, [&state, spots = std::move(spots), edge,
-		                                                  tiles = std::move(tiles), done = std::move(done)]() mutable
+		state.queue_async(async_queue::thumbnail_decode,
+		                  [&state, spots = std::move(spots), edge, tiles = std::move(tiles), done = std::move(done),
+		                   function = __FUNCTION__]() mutable
 		{
 			files ff;
 			for (size_t i = 0; i < spots.size() && !platform::is_closing; ++i)
@@ -177,7 +178,7 @@ namespace
 				}
 				catch (const std::exception& e)
 				{
-					core::log(__FUNCTION__, e.what());
+					core::log(function, e.what());
 				}
 			}
 
@@ -376,6 +377,7 @@ namespace
 	std::vector<std::string> names_of(const std::vector<faces::likely_person>& likely)
 	{
 		std::vector<std::string> names;
+		names.reserve(likely.size());
 		for (const auto& p : likely) names.push_back(p.name);
 		return names;
 	}
@@ -1056,18 +1058,18 @@ bool faces_view::offer_combine(const std::string_view from, const std::string_vi
 	                              str_format(tt.faces_combine_fmt, source, target), tt.button_ok))
 		return true;
 	_combining = true;
-	_state.queue_async(async_queue::work,
-	                   [weak = weak_from_this(), &book, &async = _state._async, generation, source, target]
+	_state.queue_async(async_queue::work, [weak = weak_from_this(), &book, &async = _state._async, generation, source,
+	                                       target, function = __FUNCTION__]
 	{
 		auto edit = book.combine(source, target, generation);
-		async.queue_ui([weak, source, target, edit = std::move(edit)]() mutable
+		async.queue_ui([weak, source, target, edit = std::move(edit), function]() mutable
 		{
 			const auto self = weak.lock();
 			if (!self) return;
 			self->_combining = false;
 			if (!edit)
 			{
-				core::log(__FUNCTION__, "Combine cancelled: person identities changed");
+				core::log(function, "Combine cancelled: person identities changed");
 				if (self->_active && self->_host)
 					make_dlg(self->_host->owner())
 						->show_message(icon_index::person, tt.faces_combine_title, tt.faces_combine_changed);

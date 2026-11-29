@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -95,6 +95,13 @@ std::string format_plural_text(const plural_text& fmt, const df::item_set& items
 std::string format_plural_text(const plural_text& fmt, const std::vector<std::string>& result);
 
 std::string_view tt_prep(std::string_view);
+
+// What Delete moves items to is the Recycle Bin on Windows and the Trash on Linux, so the words that name it follow
+// the platform's family. Windows keeps its text and translations; Linux takes the _trash text beside each, English
+// until it is translated.
+bool wastebasket_is_trash(platform::os_family family);
+const text_t& wastebasket_text(const text_t& recycle_bin, const text_t& trash);
+const plural_text& wastebasket_text(const plural_text& recycle_bin, const plural_text& trash);
 
 // Which media a known genre name belongs to, so a picker can offer only the genres that
 // make sense for the current selection.
@@ -748,6 +755,10 @@ struct app_text_t
 	text_t import_ignore_previous = "Ignore previously imported items.";
 	text_t import_replace_warning =
 		"The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin.";
+	// A _trash text is Linux's words for the Recycle Bin's text above it; wastebasket_text chooses between the two,
+	// and Linux's are English until they are translated.
+	text_t import_replace_warning_trash =
+		"The existing files will be overwritten. Their current contents cannot be recovered from the Trash.";
 	text_t import_dest_folder_structure = "Destination folder structure:";
 	text_t move_items = "Move source items.";
 	text_t import_set_created_date = "Set file date created to metadata date created.";
@@ -817,6 +828,7 @@ struct app_text_t
 	text_t options_show_hidden = "Show hidden files";
 	text_t options_reuse_existing_window = "Reuse existing window when opening files";
 	text_t options_confirm_del = "Confirm when deleting items. Deleted items are moved to the recycle bin.";
+	text_t options_confirm_del_trash = "Confirm when deleting items. Deleted items are moved to the Trash.";
 	text_t options_confirm_rotate = "Confirm when rotating one item. Rotating several items is always confirmed.";
 	text_t option_slideshow_delay = "Delay before showing the next item (in seconds)";
 	text_t options_check_for_update = "Check for updates by connecting to the internet";
@@ -1591,6 +1603,8 @@ struct app_text_t
 	text_t sync_analysis_changed = "Files changed after analysis. Analyze again to review the updated actions.";
 	text_t sync_delete_warning =
 		"Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin.";
+	text_t sync_delete_warning_trash =
+		"Synchronization will permanently delete files. These files cannot be recovered from the Trash.";
 	text_t sync_delete_count_fmt = "Local files to delete: {}. Remote files to delete: {}.";
 	text_t button_sync = "&Synchronize";
 
@@ -1603,6 +1617,8 @@ struct app_text_t
 	text_t import_copying_device_fmt = "Copying from {}: {} of {}";
 	text_t import_device_empty_fmt =
 		"No photos or videos were found on {}. If it is locked, unlock it, and if it asks, allow this computer to access its files.";
+	// The platform's sentence for why a listed device cannot be read now - on Linux, one the file manager holds.
+	text_t import_device_unavailable_fmt = "{} cannot be read right now. {}";
 	text_t import_device_no_space_fmt = "There is not enough free space to copy from {}: {} more is needed.";
 	text_t import_device_copies = "Photos and videos are copied from a phone or camera: it keeps its own.";
 	text_t button_analyze = "&Analyze";
@@ -1701,12 +1717,16 @@ struct app_text_t
 	plural_text delete_info_fmt =
 		{"{first-name} will be moved to the recycle bin when Windows can recycle it.",
 	     "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."};
+	plural_text delete_info_trash_fmt = {"{first-name} will be moved to the Trash.",
+	                                     "{count} items ({size}) will be moved to the Trash."};
 	plural_text delete_info_permanent_fmt = {"{first-name} will be permanently deleted.",
 	                                         "{count} items ({size}) will be permanently deleted."};
 	plural_text delete_many_warning_fmt = {"You are about to delete {count} item.",
 	                                       "You are about to delete {count} items."};
 	text_t delete_no_recycle_warning =
 		"These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin.";
+	text_t delete_no_trash_warning =
+		"These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered.";
 	plural_text copy_fmt = {"{first-name} will be copied.", "{count} items ({size}) will be copied."};
 	plural_text move_fmt = {"{first-name} will be moved.", "{count} items ({size}) will be moved."};
 	plural_text be_updated_fmt = {"{first-name} will be updated.", "{count} items will be updated."};

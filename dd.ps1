@@ -67,7 +67,7 @@
 
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("desktop", "store", "run", "run32", "cpu", "linux", "test", "bean", "build", "bump-build", "bump-ver", "deploy", "release", "loc", "code", "vs", "clear-cache", "setup", "configure", "clean", "info", "help", "")]
+    [ValidateSet("desktop", "store", "run", "run32", "cpu", "linux", "deb", "test", "bean", "build", "bump-build", "bump-ver", "deploy", "release", "loc", "code", "vs", "clear-cache", "setup", "configure", "clean", "info", "help", "")]
     [string]$Command = "",
 
     # Package the version already in the tree: for desktop and store builds of one release, or for rebuilding a
@@ -127,15 +127,17 @@ function Get-CurrentVersion {
     # Read version from app.cpp as the source of truth
     $content = Get-Content $AppCppFile -Raw
     
-    # Extract version: const std::string_view s_app_version = "126.2";
-    if ($content -match 'const std::string_view s_app_version = "(\d+)\.(\d+)";') {
-        $majorMinor = $Matches[1]  # e.g., "126"
-        $patch = $Matches[2]       # e.g., "2"
-        
-        # Parse majorMinor: first digit is major, rest is minor
-        $major = [int]$majorMinor.Substring(0, 1)
-        $minor = [int]$majorMinor.Substring(1)
-        $patchNum = [int]$patch
+    # Extract version: const std::string_view s_app_version = "1.27.4";
+    if ($content -match 'const std::string_view s_app_version = "(\d+)\.(\d+)\.(\d+)";') {
+        $major = [int]$Matches[1]
+        $minor = [int]$Matches[2]
+        $patchNum = [int]$Matches[3]
+    }
+    # Builds up to 1.27.4.1316 wrote the two-part form, the major folded into the minor: "127.4"
+    elseif ($content -match 'const std::string_view s_app_version = "(\d)(\d+)\.(\d+)";') {
+        $major = [int]$Matches[1]
+        $minor = [int]$Matches[2]
+        $patchNum = [int]$Matches[3]
     }
     else {
         Write-Host "Error: Could not parse version from app.cpp" -ForegroundColor Red
@@ -156,10 +158,10 @@ function Get-CurrentVersion {
         Minor = $minor
         Patch = $patchNum
         Build = $build
-        VersionString = "$major.$minor.$patchNum"           # e.g., "1.26.2"
-        AppVersion = "$major$minor.$patchNum"               # e.g., "126.2"
-        FileVersion = "$major.$minor.$patchNum.$build"      # e.g., "1.26.2.1187"
-        CommaVersion = "$major, $minor, $patchNum, $build"  # e.g., "1, 26, 2, 1187"
+        VersionString = "$major.$minor.$patchNum"           # e.g., "1.27.4"
+        AppVersion = "$major.$minor.$patchNum"              # e.g., "1.27.4"
+        FileVersion = "$major.$minor.$patchNum.$build"      # e.g., "1.27.4.1316"
+        CommaVersion = "$major, $minor, $patchNum, $build"  # e.g., "1, 27, 4, 1316"
     }
 }
 
@@ -171,10 +173,10 @@ function Update-AllVersionFiles {
         [int]$Build
     )
     
-    $appVersion = "$Major$Minor.$Patch"                    # e.g., "126.2"
-    $fileVersion = "$Major.$Minor.$Patch.$Build"           # e.g., "1.26.2.1187"
-    $commaVersion = "$Major, $Minor, $Patch, $Build"       # e.g., "1, 26, 2, 1187"
-    $productVersion = "$Major$Minor.$Patch"                # e.g., "126.2"
+    $appVersion = "$Major.$Minor.$Patch"                   # e.g., "1.27.4"
+    $fileVersion = "$Major.$Minor.$Patch.$Build"           # e.g., "1.27.4.1316"
+    $commaVersion = "$Major, $Minor, $Patch, $Build"       # e.g., "1, 27, 4, 1316"
+    $productVersion = "$Major.$Minor.$Patch"               # e.g., "1.27.4"
     
     Write-Host ""
     Write-Host "Updating version to: $fileVersion" -ForegroundColor Cyan
@@ -185,7 +187,7 @@ function Update-AllVersionFiles {
     # Update app.cpp
     Write-Host "Updating $AppCppFile..." -ForegroundColor Yellow
     $content = Get-Content $AppCppFile -Raw
-    $content = $content -replace 'const std::string_view s_app_version = "\d+\.\d+";', "const std::string_view s_app_version = `"$appVersion`";"
+    $content = $content -replace 'const std::string_view s_app_version = "\d+(\.\d+){1,2}";', "const std::string_view s_app_version = `"$appVersion`";"
     $content = $content -replace 'const std::string_view g_app_build = "\d+";', "const std::string_view g_app_build = `"$Build`";"
     Set-Content $AppCppFile $content -NoNewline
     
@@ -193,7 +195,7 @@ function Update-AllVersionFiles {
     Write-Host "Updating $NsiFile..." -ForegroundColor Yellow
     $content = Get-Content $NsiFile -Raw
     $content = $content -replace '!define BUILD_NUM "\d+"', "!define BUILD_NUM `"$Build`""
-    $content = $content -replace '!define PRODUCT_VERSION "\d+\.\d+"', "!define PRODUCT_VERSION `"$productVersion`""
+    $content = $content -replace '!define PRODUCT_VERSION "\d+(\.\d+){1,2}"', "!define PRODUCT_VERSION `"$productVersion`""
     $content = $content -replace '!define FILE_VERSION "\d+\.\d+\.\d+\.\$\{BUILD_NUM\}"', "!define FILE_VERSION `"$Major.$Minor.$Patch.`${BUILD_NUM}`""
     Set-Content $NsiFile $content -NoNewline
     
@@ -307,6 +309,7 @@ function Show-Usage {
     Write-Host "  clean        Remove the CMake build directory"
     Write-Host "  info         Report host, build directory and detected tooling"
     Write-Host "  linux        Build the Linux application and run it - from Windows in WSL, shown through WSLg"
+    Write-Host "  deb          Build the Linux Release and package it as a .deb in the repository root - from Windows in WSL"
     Write-Host ""
     Write-Host "  build / test / run use CMake and Ninja on both hosts."
     Write-Host ""
@@ -1604,6 +1607,7 @@ switch ($Command) {
     "clean" { Invoke-DdPython -Action "clean" -Arguments $Rest }
     "info" { Invoke-DdPython -Action "info" -Arguments $Rest }
     "linux" { Invoke-DdPython -Action "linux" -Arguments $Rest }
+    "deb" { Invoke-DdPython -Action "deb" -Arguments $Rest }
 
     "build" {
         if ($IsLinuxHost) { Invoke-DdPython -Action "build" -Arguments $Rest }

@@ -1430,9 +1430,8 @@ namespace ui
 			const auto r = center_rect(_text_extent, limit);
 
 			_rect_text.set(bounds.left, r.top, bounds.right, r.top + _text_extent.cy);
-			int y_off = 4;
+			constexpr int y_off = 4;
 			_rect_progress.set(bounds.left, r.bottom + y_off, bounds.right, r.bottom + y_off + 8);
-			if (_pos > 0) y_off += 16;
 			_parent->invalidate();
 		}
 

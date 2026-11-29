@@ -393,8 +393,10 @@ settings_t::settings_t()
 	show_rotated = true;
 	show_results = true;
 	create_originals = true;
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	check_for_updates = true;
+#endif
+#ifndef WINSTORE
 	send_crash_dumps = true;
 #endif
 	show_hidden = false;
@@ -1041,8 +1043,10 @@ void settings_t::read()
 	store.read({}, s_create_originals, create_originals);
 	store.read({}, s_media_index_first, media_index_first);
 	store.read({}, s_media_repair, media_repair);
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	store.read({}, s_check_for_updates, check_for_updates);
+#endif
+#ifndef WINSTORE
 	store.read({}, s_send_crash_dumps, send_crash_dumps);
 #endif
 
@@ -1266,8 +1270,10 @@ void settings_t::write() const
 	store.write({}, s_create_originals, create_originals);
 	store.write({}, s_media_index_first, media_index_first);
 	store.write({}, s_media_repair, media_repair);
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	store.write({}, s_check_for_updates, check_for_updates);
+#endif
+#ifndef WINSTORE
 	store.write({}, s_send_crash_dumps, send_crash_dumps);
 #endif
 	store.write({}, s_last_run, core::utc_now().to_days());

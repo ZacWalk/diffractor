@@ -2192,6 +2192,9 @@ msgstr "当用不可逆转的更改覆盖文件时，请制作原始备份副本
 msgid "Check for updates by connecting to the internet"
 msgstr "通过连接到互联网检查更新"
 
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "删除项目时确认。已删除的项目将移至回收站。"
+
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "删除项目时确认。已删除的项目将移至回收站。"
 
@@ -2829,8 +2832,14 @@ msgstr "分析后文件发生变化。再次分析以查看更新的操作。"
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "要删除的本地文件：{}。要删除的远程文件：{}。"
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "同步将永久删除文件。这些文件无法从回收站恢复。"
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "同步将永久删除文件。这些文件无法从回收站恢复。"
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "现有文件将被覆盖。其当前内容无法从回收站恢复。"
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "现有文件将被覆盖。其当前内容无法从回收站恢复。"
@@ -3186,6 +3195,11 @@ msgid_plural ""
 msgstr[0] "已导入 1 个项目，但无法设置其创建日期。"
 msgstr[1] "已导入 {count} 个项目，但无法设置其创建日期。"
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name} 将移至回收站。"
+msgstr[1] "{count} 个项目（{size}）将移至回收站。"
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "如果 Windows 可以回收，{first-name} 将移至回收站。"
@@ -3200,6 +3214,9 @@ msgid "You are about to delete {count} item."
 msgid_plural "You are about to delete {count} items."
 msgstr[0] "即将删除 {count} 个项目。"
 msgstr[1] "即将删除 {count} 个项目。"
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "这些项目无法移至回收站。它们将被永久删除，并且无法恢复。"
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "这些项目位于网络路径上。它们将被永久删除，并且无法从回收站恢复。"
@@ -4637,3 +4654,96 @@ msgstr "因没有明确签名而未导出的面孔决定数：{}。"
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "面孔记录正在更新。请等待识别完成，然后重新导出。"
+
+msgid "{} cannot be read right now. {}"
+msgstr "目前无法读取 {}。{}"
+
+msgid "All files"
+msgstr "所有文件"
+
+msgid "&Open"
+msgstr "打开(&O)"
+
+msgid "&Replace"
+msgstr "替换(&R)"
+
+msgid "Select &Folder"
+msgstr "选择文件夹(&F)"
+
+msgid "&Up"
+msgstr "向上(&U)"
+
+msgid "Cannot read '{}'"
+msgstr "无法读取“{}”"
+
+msgid "Choose a file to open"
+msgstr "选择要打开的文件"
+
+msgid "{} folders, {} files"
+msgstr "{} 个文件夹，{} 个文件"
+
+msgid "This folder is empty"
+msgstr "此文件夹为空"
+
+msgid "That is not a name a file can have"
+msgstr "文件不能使用这个名称"
+
+msgid "Name:"
+msgstr "名称："
+
+msgid "No folders in here"
+msgstr "这里没有文件夹"
+
+msgid "Nothing matches"
+msgstr "没有匹配项"
+
+msgid "'{}' was not found"
+msgstr "未找到“{}”"
+
+msgid "Open File"
+msgstr "打开文件"
+
+msgid "Open Files"
+msgstr "打开多个文件"
+
+msgid "Desktop"
+msgstr "桌面"
+
+msgid "Documents"
+msgstr "文档"
+
+msgid "Downloads"
+msgstr "下载"
+
+msgid "Home"
+msgstr "主文件夹"
+
+msgid "Pictures"
+msgstr "图片"
+
+msgid "Videos"
+msgstr "视频"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "“{}”已存在。是否替换？"
+
+msgid "Replace File"
+msgstr "替换文件"
+
+msgid "Save As"
+msgstr "另存为"
+
+msgid "Type a name to save as"
+msgstr "输入要保存的文件名"
+
+msgid "OK"
+msgstr "确定"
+
+msgid "&Yes"
+msgstr "是(&Y)"
+
+msgid "&No"
+msgstr "否(&N)"
+
+msgid "&Retry"
+msgstr "重试(&R)"

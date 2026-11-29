@@ -250,15 +250,16 @@ set(DIFFRACTOR_PORTABLE_SOURCES
         src/ui_controls.cpp
         src/ui_document.cpp
         src/app_commands.cpp
+        src/app_crash_report.cpp
         src/app_dialogs.cpp
         src/app.cpp
         src/app_dup_report.cpp
         src/app_mcp.cpp
-        src/app_mcp_controls.cpp
         src/app_mcp_faces.cpp
         src/app_mcp_tools.cpp
         src/app_mcp_ui.cpp
         src/app_movie_batch.cpp
+        src/app_record.cpp
         src/app_search.cpp
         src/app_toolbar.cpp
         src/app_tutorial.cpp
@@ -286,6 +287,7 @@ list(APPEND DIFFRACTOR_PORTABLE_SOURCES
         src/av_c64.cpp
         src/av_deinterlace.cpp
         src/av_format.cpp
+        src/av_movie_writer.cpp
         src/av_pcm.cpp
         src/av_sid.cpp
         src/av_tracker.cpp
@@ -398,6 +400,8 @@ if (WIN32)
             "${_generated_resources}"
     )
 else ()
+    list(APPEND DIFFRACTOR_TEST_SOURCES src/test_platform_linux.cpp)
+
     set(DIFFRACTOR_PLATFORM_SOURCES
             src/platform_linux_app.cpp
             "${_generated_resources}"
@@ -421,8 +425,7 @@ if (NOT WIN32)
             VERBATIM)
     target_sources(diffractor PRIVATE "${_app_icon_cpp}")
     set_source_files_properties("${_app_icon_cpp}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/diffractor.desktop"
-            CONTENT "[Desktop Entry]\nType=Application\nName=Diffractor\nExec=\"$<TARGET_FILE:diffractor>\" %F\nIcon=${CMAKE_CURRENT_SOURCE_DIR}/src/Res/app.png\nTerminal=false\nCategories=Graphics;Photography;\n")
+    include(DiffractorLinuxInstall)
 endif ()
 
 target_include_directories(diffractor PRIVATE

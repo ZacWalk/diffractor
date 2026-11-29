@@ -250,6 +250,7 @@ folder comparison and treated conservatively, because their effect is unknown.
 | Media replacement fails | Destination remains unchanged |
 | Sidecar replacement fails | Media is restored from its rollback copy, or removed when it is new |
 | In-place patch fails | One retry while the file is untouched, then a reported failure and rescan; no full rollback promise |
+| The packet refuses the edit: libfiles rejected it whole as it read it, or cannot read or make a field the edit touches - a value where the packet holds an array, a region in a form its path cannot name | The edit fails with libfiles' reason, and nothing is written, the sidecar included |
 
 Cancellation stops future items in a batch and reports completed, failed, skipped and cancelled items
 separately. It does not claim to undo completed writes.

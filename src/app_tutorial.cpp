@@ -11,6 +11,7 @@
 
 #include "pch.h"
 
+#include "libdesktop/ui/agent.h"
 #include "model_index.h"
 #include "model.h"
 #include "ui_dialog.h"
@@ -141,12 +142,6 @@ namespace
 		return value;
 	}
 
-	size_t count_characters(const std::string_view text)
-	{
-		return static_cast<size_t>(
-			std::ranges::count_if(text, [](const char c) { return (static_cast<uint8_t>(c) & 0xC0) != 0x80; }));
-	}
-
 	struct cue_span
 	{
 		size_t begin = 0;
@@ -260,62 +255,6 @@ namespace
 		{"options", commands::options},
 	};
 
-	std::optional<char32_t> key_code(const std::string_view name)
-	{
-		if (name.size() == 1)
-		{
-			const auto c = name[0];
-			if (c >= 'a' && c <= 'z') return static_cast<char32_t>(c - 'a' + 'A');
-			if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return static_cast<char32_t>(c);
-			return {};
-		}
-
-		// The platform's codes are its own, so they are looked up as the script is read rather than tabled.
-		const std::pair<std::string_view, const char32_t*> named[] = {
-			{"enter", &platform::keys::RETURN},   {"escape", &platform::keys::ESCAPE},
-			{"space", &platform::keys::SPACE},    {"tab", &platform::keys::TAB},
-			{"backspace", &platform::keys::BACK}, {"delete", &platform::keys::DEL},
-			{"left", &platform::keys::LEFT},      {"right", &platform::keys::RIGHT},
-			{"up", &platform::keys::UP},          {"down", &platform::keys::DOWN},
-			{"home", &platform::keys::HOME},      {"end", &platform::keys::END},
-			{"page-up", &platform::keys::PRIOR},  {"page-down", &platform::keys::NEXT},
-			{"insert", &platform::keys::INSERT},  {"apps", &platform::keys::APPS},
-			{"plus", &platform::keys::OEM_PLUS},  {"minus", &platform::keys::OEM_MINUS},
-			{"f1", &platform::keys::F1},          {"f2", &platform::keys::F2},
-			{"f3", &platform::keys::F3},          {"f4", &platform::keys::F4},
-			{"f5", &platform::keys::F5},          {"f6", &platform::keys::F6},
-			{"f7", &platform::keys::F7},          {"f8", &platform::keys::F8},
-			{"f9", &platform::keys::F9},          {"f10", &platform::keys::F10},
-			{"f11", &platform::keys::F11},        {"f12", &platform::keys::F12},
-		};
-
-		for (const auto& [key_name, code] : named)
-		{
-			if (core::icmp(key_name, name) == 0) return *code;
-		}
-
-		return {};
-	}
-
-	// ctrl+, shift+ and alt+, in any order, then the key.
-	bool parse_key(std::string_view chord, char32_t& key, platform::key_state& keys)
-	{
-		for (auto plus = chord.find('+'); plus != std::string_view::npos && plus + 1 < chord.size();
-		     plus = chord.find('+'))
-		{
-			const auto modifier = chord.substr(0, plus);
-			if (core::icmp(modifier, "ctrl") == 0) keys.control = true;
-			else if (core::icmp(modifier, "shift") == 0) keys.shift = true;
-			else if (core::icmp(modifier, "alt") == 0) keys.alt = true;
-			else return false;
-			chord.remove_prefix(plus + 1);
-		}
-
-		const auto code = key_code(chord);
-		if (code) key = *code;
-		return code.has_value();
-	}
-
 	std::string read_text(const core::file_path path)
 	{
 		const auto file = platform::open_file(path, platform::file_open_mode::read);
@@ -357,11 +296,6 @@ std::optional<commands> tutorial_command(const std::string_view name)
 
 	// Any command by its full name, as the agent tools name it.
 	return command_from_name(name);
-}
-
-bool parse_tutorial_key(const std::string_view chord, char32_t& key, platform::key_state& keys)
-{
-	return parse_key(chord, key, keys);
 }
 
 std::optional<double> tutorial_narration::cue(const std::string_view name) const
@@ -406,13 +340,14 @@ std::string tutorial_spoken_text(const std::string_view narration)
 tutorial_narration estimate_tutorial_narration(const std::string_view narration)
 {
 	tutorial_narration result;
-	const auto spoken = static_cast<double>(count_characters(tutorial_spoken_text(narration)));
+	const auto spoken = static_cast<double>(core::utf8_codepoint_count(tutorial_spoken_text(narration)));
 	const auto speaking = spoken / guessed_characters_per_second;
 	result.seconds = speaking + guessed_breath_seconds;
 
 	for (const auto& cue : find_cues(narration))
 	{
-		const auto before = static_cast<double>(count_characters(tutorial_spoken_text(narration.substr(0, cue.begin))));
+		const auto before = static_cast<double>(
+			core::utf8_codepoint_count(tutorial_spoken_text(narration.substr(0, cue.begin))));
 		result.cues.emplace_back(cue.name, spoken > 0.0 ? speaking * before / spoken : 0.0);
 	}
 
@@ -737,7 +672,7 @@ tutorial_script parse_tutorial_script(const std::string_view text)
 		{
 			step.kind = tutorial_step_kind::key;
 
-			if (!word(1) || !parse_key(*word(1), step.key, step.keys))
+			if (!word(1) || !ui::parse_key_chord(*word(1), step.key, step.keys))
 			{
 				problem(std::format("key {} is no key", word(1).value_or("")));
 				return;
@@ -1218,7 +1153,7 @@ void tutorial_player::begin_step(const tutorial_step& step)
 			const auto glide = step.seconds > 0.0 ? step.seconds : glide_seconds;
 			_step_seconds = _pointer_shown ? glide : 0.0;
 			_pointed = step.anchor;
-			move_pointer(*at, glide);
+			move_pointer(at, glide);
 		}
 		else
 		{
@@ -1262,7 +1197,7 @@ void tutorial_player::begin_step(const tutorial_step& step)
 				_dragged_to = _pointer_to;
 				_step_seconds = glide;
 				_pointed = step.anchor;
-				move_pointer(*to, glide);
+				move_pointer(to, glide);
 			}
 			else
 			{
@@ -1282,7 +1217,8 @@ void tutorial_player::begin_step(const tutorial_step& step)
 		break;
 
 	case tutorial_step_kind::text:
-		_step_seconds = static_cast<double>(count_characters(step.text)) / typing_characters_per_second + typed_seconds;
+		_step_seconds = static_cast<double>(core::utf8_codepoint_count(step.text)) / typing_characters_per_second +
+		                typed_seconds;
 		if (!ui::send_text(app._app_frame, step.text))
 		{
 			++_outcome.missed;
@@ -1295,7 +1231,8 @@ void tutorial_player::begin_step(const tutorial_step& step)
 		app._search_edit->window_text({});
 		app.search_text_changed({});
 		_typed = 0;
-		_step_seconds = static_cast<double>(count_characters(step.text)) / typing_characters_per_second + typed_seconds;
+		_step_seconds = static_cast<double>(core::utf8_codepoint_count(step.text)) / typing_characters_per_second +
+		                typed_seconds;
 		break;
 
 	case tutorial_step_kind::key:

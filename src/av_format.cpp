@@ -22,6 +22,7 @@
 #include "av_tracker.h"
 #include "metadata.h"
 #include "files.h"
+#include "libfiles/hdr.h"
 #include "libfiles/media.h"
 
 // Both of these are MSVC dialect repairs. excpt.h has no equivalent elsewhere, and __restrict__ is
@@ -4561,50 +4562,6 @@ static std::array<int, 21> tone_map_key(const AVFrame& frame)
 	return key;
 }
 
-// SMPTE ST 2084: PQ signal, 0 to 1, against absolute light in nits.
-namespace pq
-{
-	constexpr double m1 = 2610.0 / 16384.0;
-	constexpr double m2 = 2523.0 / 4096.0 * 128.0;
-	constexpr double c1 = 3424.0 / 4096.0;
-	constexpr double c2 = 2413.0 / 4096.0 * 32.0;
-	constexpr double c3 = 2392.0 / 4096.0 * 32.0;
-
-	static double to_nits(const double signal)
-	{
-		const auto p = std::pow(std::clamp(signal, 0.0, 1.0), 1.0 / m2);
-		return 10000.0 * std::pow(std::max(p - c1, 0.0) / (c2 - c3 * p), 1.0 / m1);
-	}
-
-	static double from_nits(const double nits)
-	{
-		const auto y = std::pow(std::clamp(nits / 10000.0, 0.0, 1.0), m1);
-		return std::pow((c1 + c2 * y) / (1.0 + c3 * y), m2);
-	}
-}
-
-// The BT.2390 EETF, between PQ signals: light from a source whose peak is source_peak, onto a display
-// whose peak is target_peak. Below the knee the signal passes untouched, so midtones and reference
-// white keep their brightness; above it a Hermite spline rolls the highlights into the target's peak
-// rather than clipping them.
-static double bt2390_eetf(const double signal, const double source_peak, const double target_peak)
-{
-	if (source_peak <= target_peak) return std::min(signal, target_peak);
-
-	const auto max_lum = target_peak / source_peak;
-	const auto knee = 1.5 * max_lum - 0.5;
-	const auto e = std::clamp(signal / source_peak, 0.0, 1.0);
-	if (e < knee) return e * source_peak;
-
-	const auto t = (e - knee) / (1.0 - knee);
-	const auto t2 = t * t;
-	const auto t3 = t2 * t;
-	const auto rolled = (2.0 * t3 - 3.0 * t2 + 1.0) * knee + (t3 - 2.0 * t2 + t) * (1.0 - knee) +
-	                    (-2.0 * t3 + 3.0 * t2) * max_lum;
-
-	return rolled * source_peak;
-}
-
 static core::tone_map_lut_ptr make_tone_map_lut(const AVFrame& frame)
 {
 	// 33 samples an axis is the size colour grading uses: fine enough that trilinear blending between
@@ -4698,8 +4655,8 @@ static core::tone_map_lut_ptr make_tone_map_lut(const AVFrame& frame)
 		return {};
 	}
 
-	const auto source_peak = hlg ? 0.0 : pq::from_nits(pq_source_peak_nits(frame));
-	const auto target_peak = pq::from_nits(sdr_white_nits);
+	const auto source_peak = hlg ? 0.0 : libfiles::pq_from_nits(pq_source_peak_nits(frame));
+	const auto target_peak = libfiles::pq_from_nits(sdr_white_nits);
 
 	auto lut = std::make_shared<core::tone_map_lut>();
 	lut->size = n;
@@ -4713,16 +4670,17 @@ static core::tone_map_lut_ptr make_tone_map_lut(const AVFrame& frame)
 		for (auto i = 0; i < n * n; ++i)
 		{
 			const auto* const px = row + i * 3;
-			const std::array light = {pq::to_nits(px[0] / 65535.0), pq::to_nits(px[1] / 65535.0),
-			                          pq::to_nits(px[2] / 65535.0)};
+			const std::array light = {libfiles::pq_to_nits(px[0] / 65535.0), libfiles::pq_to_nits(px[1] / 65535.0),
+			                          libfiles::pq_to_nits(px[2] / 65535.0)};
 
-			// PQ is rolled off on luminance, with every channel scaled alike so a highlight keeps its hue
-			// as it compresses. Luminance is a smooth function of the signal, so the cube's blending
-			// between samples follows it; the brightest channel bends along the grey axis, and blended
-			// there it would darken every neutral tone. HLG already peaks at white.
+			// PQ is rolled off on luminance, by BT.2390's EETF, with every channel scaled alike so a
+			// highlight keeps its hue as it compresses. Luminance is a smooth function of the signal, so the
+			// cube's blending between samples follows it; the brightest channel bends along the grey axis,
+			// and blended there it would darken every neutral tone. HLG already peaks at white.
 			const auto luminance = 0.2126 * light[0] + 0.7152 * light[1] + 0.0722 * light[2];
 			const auto mapped = hlg ? luminance
-			                        : pq::to_nits(bt2390_eetf(pq::from_nits(luminance), source_peak, target_peak));
+			                        : libfiles::pq_to_nits(libfiles::bt2390_eetf(libfiles::pq_from_nits(luminance),
+			                                                                     source_peak, target_peak));
 			const auto gain = luminance > 0.0 ? mapped / luminance : 1.0;
 			const auto white = std::min(mapped / sdr_white_nits, 1.0);
 

@@ -13,7 +13,12 @@
 
 #include "util_interfaces.h"
 
-class machine;
+#include "lib64/keyboard.h"
+
+namespace lib64
+{
+	class machine;
+}
 
 // The live machine. Shared by the emulator queue's worker, which alone touches the emulator, and the UI
 // thread, which reads the published picture and status and hands over keys; see implementation.md's
@@ -62,8 +67,8 @@ public:
 	// The worker's own steps, public for the tests: reading and starting the file, and one frame - emulated,
 	// with its picture published. A frame's samples are written to out, which must hold
 	// max_frame_samples. Returns the number of samples.
-	bool boot(machine& m) const;
-	int frame(machine& m, int16_t* out, bool publish);
+	bool boot(lib64::machine& m) const;
+	int frame(lib64::machine& m, int16_t* out, bool publish);
 	static constexpr int max_frame_samples = 4096;
 
 	// The picture's size: the VIC-II's visible area, its border included.
@@ -82,8 +87,8 @@ public:
 private:
 	void run(const std::string& audio_device);
 	void run_machine(const std::string& audio_device);
-	void apply_input(machine& m);
-	void publish(const machine& m);
+	void apply_input(lib64::machine& m);
+	void publish(const lib64::machine& m);
 
 	const core::file_path _path;
 	const std::vector<uint8_t> _entry;
@@ -136,22 +141,13 @@ private:
 	{
 		char32_t key;
 		uint8_t joystick;
-		int count;
-		uint8_t rows[2];
-		uint8_t cols[2];
+		std::optional<lib64::key> c64;
 	};
 
 	std::vector<held_key> _held;
 	uint8_t _joystick = 0;
 };
 
-// The C64 keyboard matrix positions a host key stands for, as row and column: one, or two for a key the C64
-// types with its shift held. Returns how many; 0 for a key it does not have.
-int c64_matrix_keys(char32_t key, uint8_t rows[2], uint8_t cols[2]);
-
-// Whether a listing row, by its type byte, names something the machine can start: a program on a disk, the
-// cartridge, or any file on a tape.
-constexpr bool c64_row_runs(const uint8_t file_type, const bool tape)
-{
-	return tape || file_type == 0x99 || (file_type & 0x07) == 2;
-}
+// The C64 key a host key stands for, held down where lib64::key_positions has it - with the C64's shift for a key
+// it types shifted. None for a key it does not have.
+std::optional<lib64::key> c64_key(char32_t key);

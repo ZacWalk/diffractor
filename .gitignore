@@ -57,5 +57,8 @@ exe/tiles/*.png
 /search_*.ps1
 *.msixupload
 *.appxsym
+# Debian packages from `dd deb`, and their debug information.
+/*.deb
+/*.debug
 # Store artwork from running tools/generate_store_assets.py by hand; packaging writes its own to dist/.
 /exe/Assets/

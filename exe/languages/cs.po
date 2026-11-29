@@ -143,7 +143,7 @@ msgid "&Convert"
 msgstr "&Konvertovat"
 
 msgid "&Delete"
-msgstr "O&dstranit"
+msgstr "&Odstranit"
 
 msgid "&Don't Save"
 msgstr "&Neukládat"
@@ -2260,6 +2260,9 @@ msgstr ""
 msgid "Check for updates by connecting to the internet"
 msgstr "Zkontrolujte aktualizace připojením k internetu"
 
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "Potvrďte při mazání položek. Smazané položky se přesunou do koše."
+
 msgid ""
 "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "Potvrďte při mazání položek. Smazané položky se přesunou do koše."
@@ -2917,8 +2920,14 @@ msgstr "Soubory se po analýze změnily. Pro kontrolu aktualizovaných akcí pro
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "Místní soubory k odstranění: {}. Vzdálené soubory k odstranění: {}."
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "Synchronizace soubory trvale odstraní. Tyto soubory nelze obnovit z koše."
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "Synchronizace soubory trvale odstraní. Tyto soubory nelze obnovit z koše."
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "Stávající soubory budou přepsány. Jejich současný obsah nelze obnovit z koše."
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "Stávající soubory budou přepsány. Jejich současný obsah nelze obnovit z koše."
@@ -3310,6 +3319,12 @@ msgstr[0] "1 položka byla importována, ale její datum vytvoření se nepodař
 msgstr[1] "{count} položky byly importovány, ale jejich datum vytvoření se nepodařilo nastavit."
 msgstr[2] "{count} položek bylo importováno, ale jejich datum vytvoření se nepodařilo nastavit."
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name} bude přesunuto do Koše."
+msgstr[1] "{count} položky ({size}) budou přesunuty do Koše."
+msgstr[2] "{count} položek ({size}) bude přesunuto do Koše."
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "{first-name} bude přesunut do Koše, pokud jej Windows dokáže přesunout do Koše."
@@ -3327,6 +3342,9 @@ msgid_plural "You are about to delete {count} items."
 msgstr[0] "Chystáte se odstranit {count} položku."
 msgstr[1] "Chystáte se odstranit {count} položky."
 msgstr[2] "Chystáte se odstranit {count} položek."
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "Tyto položky nelze přesunout do koše. Budou trvale odstraněny a nelze je obnovit."
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "Tyto položky se nacházejí na síťové cestě (UNC). Budou trvale odstraněny a nelze je obnovit z koše."
@@ -4812,3 +4830,96 @@ msgstr "Počet neexportovaných rozhodnutí bez jednoznačného podpisu: {}."
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "Záznamy o tvářích se aktualizují. Počkejte na dokončení rozpoznávání a export zopakujte."
+
+msgid "{} cannot be read right now. {}"
+msgstr "{} nelze momentálně načíst. {}"
+
+msgid "All files"
+msgstr "Všechny soubory"
+
+msgid "&Open"
+msgstr "&Otevřít"
+
+msgid "&Replace"
+msgstr "&Nahradit"
+
+msgid "Select &Folder"
+msgstr "Vybrat &složku"
+
+msgid "&Up"
+msgstr "&Nahoru"
+
+msgid "Cannot read '{}'"
+msgstr "Nelze načíst '{}'"
+
+msgid "Choose a file to open"
+msgstr "Vyberte soubor, který chcete otevřít"
+
+msgid "{} folders, {} files"
+msgstr "Složek: {}, souborů: {}"
+
+msgid "This folder is empty"
+msgstr "Tato složka je prázdná"
+
+msgid "That is not a name a file can have"
+msgstr "Takový název soubor mít nemůže"
+
+msgid "Name:"
+msgstr "Název:"
+
+msgid "No folders in here"
+msgstr "Zde nejsou žádné složky"
+
+msgid "Nothing matches"
+msgstr "Nic neodpovídá"
+
+msgid "'{}' was not found"
+msgstr "'{}' nebylo nalezeno"
+
+msgid "Open File"
+msgstr "Otevřít soubor"
+
+msgid "Open Files"
+msgstr "Otevřít soubory"
+
+msgid "Desktop"
+msgstr "Plocha"
+
+msgid "Documents"
+msgstr "Dokumenty"
+
+msgid "Downloads"
+msgstr "Stažené"
+
+msgid "Home"
+msgstr "Domů"
+
+msgid "Pictures"
+msgstr "Obrázky"
+
+msgid "Videos"
+msgstr "Videa"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "'{}' již existuje. Chcete jej nahradit?"
+
+msgid "Replace File"
+msgstr "Nahradit soubor"
+
+msgid "Save As"
+msgstr "Uložit jako"
+
+msgid "Type a name to save as"
+msgstr "Zadejte název pro uložení"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "&Yes"
+msgstr "&Ano"
+
+msgid "&No"
+msgstr "&Ne"
+
+msgid "&Retry"
+msgstr "&Opakovat"

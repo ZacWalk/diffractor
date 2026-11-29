@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -265,6 +265,34 @@ std::string_view tt_prep(std::string_view result)
 	}
 
 	return result;
+}
+
+bool wastebasket_is_trash(const platform::os_family family)
+{
+	return family == platform::os_family::linux_;
+}
+
+namespace
+{
+	// The system does not change while the application runs, and Windows answers environment() with several
+	// system calls.
+	bool this_platform_has_trash()
+	{
+		static const auto trash = wastebasket_is_trash(platform::environment().family);
+		return trash;
+	}
+}
+
+const text_t& wastebasket_text(const text_t& recycle_bin, const text_t& trash)
+{
+	// NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter): callers pass tt's texts, which outlive the result
+	return this_platform_has_trash() ? trash : recycle_bin;
+}
+
+const plural_text& wastebasket_text(const plural_text& recycle_bin, const plural_text& trash)
+{
+	// NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter): callers pass tt's texts, which outlive the result
+	return this_platform_has_trash() ? trash : recycle_bin;
 }
 
 static std::optional<int> parse_msgstr_plural_index(const std::string& line, std::vector<po_parse_error>& errors,
@@ -1132,6 +1160,7 @@ void app_text_t::calc_text_mapping()
 		delete_error,
 		delete_fmt,
 		delete_no_recycle_warning,
+		delete_no_trash_warning,
 		desktop_background_info,
 		destination_folder,
 		disk_capacity,
@@ -1476,9 +1505,11 @@ void app_text_t::calc_text_mapping()
 		import_reading_device_fmt,
 		import_copying_device_fmt,
 		import_device_empty_fmt,
+		import_device_unavailable_fmt,
 		import_device_no_space_fmt,
 		import_device_copies,
 		import_replace_warning,
+		import_replace_warning_trash,
 		import_dest_folder_structure,
 		import_set_created_date,
 		index_maintenance_help,
@@ -1595,6 +1626,11 @@ void app_text_t::calc_text_mapping()
 		platform_text.menu_paste,
 		platform_text.menu_select_all,
 		platform_text.menu_undo,
+		platform_text.message_box_cancel,
+		platform_text.message_box_no,
+		platform_text.message_box_ok,
+		platform_text.message_box_retry,
+		platform_text.message_box_yes,
 		metadata,
 		midtones,
 		words.month_april,
@@ -1656,6 +1692,7 @@ void app_text_t::calc_text_mapping()
 		options_backup_copy,
 		options_check_for_update,
 		options_confirm_del,
+		options_confirm_del_trash,
 		options_confirm_rotate,
 		options_jpeg_quality,
 		options_webp_quality,
@@ -1713,6 +1750,40 @@ void app_text_t::calc_text_mapping()
 		pasted_file_name,
 		photo,
 		photos,
+		platform_text.picker_all_files,
+		platform_text.picker_button_cancel,
+		platform_text.picker_button_open,
+		platform_text.picker_button_replace,
+		platform_text.picker_button_save,
+		platform_text.picker_button_select,
+		platform_text.picker_button_up,
+		platform_text.picker_cannot_read_fmt,
+		platform_text.picker_choose_file,
+		platform_text.picker_column_modified,
+		platform_text.picker_column_name,
+		platform_text.picker_column_size,
+		platform_text.picker_count_fmt,
+		platform_text.picker_empty,
+		platform_text.picker_filter_cue,
+		platform_text.picker_invalid_name,
+		platform_text.picker_loading,
+		platform_text.picker_name_label,
+		platform_text.picker_no_folders,
+		platform_text.picker_no_match,
+		platform_text.picker_not_found_fmt,
+		platform_text.picker_open_file,
+		platform_text.picker_open_files,
+		platform_text.picker_place_desktop,
+		platform_text.picker_place_documents,
+		platform_text.picker_place_downloads,
+		platform_text.picker_place_home,
+		platform_text.picker_place_music,
+		platform_text.picker_place_pictures,
+		platform_text.picker_place_videos,
+		platform_text.picker_replace_fmt,
+		platform_text.picker_replace_title,
+		platform_text.picker_save_file,
+		platform_text.picker_type_name,
 		pixels_icon,
 		pixels_identical_files_not_identical,
 		resolution_none,
@@ -1958,6 +2029,7 @@ void app_text_t::calc_text_mapping()
 		sync_delete_local_action,
 		sync_delete_remote_action,
 		sync_delete_warning,
+		sync_delete_warning_trash,
 		sync_delete_local,
 		sync_delete_remote,
 		sync_info_1,
@@ -2128,6 +2200,7 @@ void app_text_t::calc_text_mapping()
 		ignored_previous_fmt,
 		import_date_unset_fmt,
 		delete_info_fmt,
+		delete_info_trash_fmt,
 		delete_info_permanent_fmt,
 		delete_many_warning_fmt,
 		copy_fmt,

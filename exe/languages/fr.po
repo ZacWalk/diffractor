@@ -119,7 +119,7 @@ msgid "&Analyze"
 msgstr "&Analyser"
 
 msgid "&Cancel"
-msgstr "A&nnuler"
+msgstr "&Annuler"
 
 msgid "Change..."
 msgstr "Modifier..."
@@ -149,13 +149,13 @@ msgid "As &JPEG"
 msgstr "Au format &JPEG"
 
 msgid "&Send"
-msgstr "En&voyer"
+msgstr "&Envoyer"
 
 msgid "&Synchronize"
 msgstr "&Synchroniser"
 
 msgid "&Tag"
-msgstr "É&tiqueter"
+msgstr "&Étiqueter"
 
 msgid "&Update"
 msgstr "&Mettre à jour"
@@ -2192,6 +2192,9 @@ msgstr "Lors de l'écrasement d'un fichier avec des modifications irréversibles
 msgid "Check for updates by connecting to the internet"
 msgstr "Vérifier les mises à jour en se connectant à Internet"
 
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "Confirmer lors de la suppression d'éléments. Les éléments supprimés sont déplacés vers la corbeille."
+
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "Confirmer lors de la suppression d'éléments. Les éléments supprimés sont déplacés vers la corbeille."
 
@@ -2831,8 +2834,14 @@ msgstr "Fichiers modifiés après analyse. Analysez à nouveau pour revoir les a
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "Fichiers locaux à supprimer : {}. Fichiers distants à supprimer : {}."
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "La synchronisation supprimera définitivement les fichiers. Ces fichiers ne peuvent pas être récupérés depuis la corbeille."
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "La synchronisation supprimera définitivement les fichiers. Ces fichiers ne peuvent pas être récupérés depuis la corbeille."
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "Les fichiers existants seront écrasés. Leur contenu actuel ne peut pas être récupéré depuis la corbeille."
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "Les fichiers existants seront écrasés. Leur contenu actuel ne peut pas être récupéré depuis la corbeille."
@@ -3188,6 +3197,11 @@ msgid_plural ""
 msgstr[0] "1 élément a été importé, mais sa date de création n'a pas pu être définie."
 msgstr[1] "{count} éléments ont été importés, mais leur date de création n'a pas pu être définie."
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name} sera placé dans la Corbeille."
+msgstr[1] "{count} éléments ({size}) seront placés dans la Corbeille."
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "{first-name} sera placé dans la Corbeille si Windows peut le recycler."
@@ -3202,6 +3216,9 @@ msgid "You are about to delete {count} item."
 msgid_plural "You are about to delete {count} items."
 msgstr[0] "Vous êtes sur le point de supprimer {count} élément."
 msgstr[1] "Vous êtes sur le point de supprimer {count} éléments."
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "Ces éléments ne peuvent pas être déplacés vers la corbeille. Ils seront définitivement supprimés et ne pourront pas être récupérés."
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "Ces éléments se trouvent sur un chemin réseau. Ils seront définitivement supprimés et ne pourront pas être récupérés de la corbeille."
@@ -4052,7 +4069,7 @@ msgid "Diffractor cannot write these changes into {} files. Save the photo as an
 msgstr "Diffractor ne peut pas écrire ces modifications dans les fichiers {}. Enregistrer plutôt la photo au format AVIF, qui conserve le HDR et la profondeur de couleur qu'un JPEG perdrait ?"
 
 msgid "As &AVIF"
-msgstr "Au format &AVIF"
+msgstr "Au &format AVIF"
 
 msgid "This photo is HDR, and too large to edit in HDR. Save the changes as a standard-range copy, and leave the photo as it is?"
 msgstr "Cette photo est HDR et trop grande pour être modifiée en HDR. Enregistrer les modifications dans une copie en plage dynamique standard, et laisser la photo telle quelle ?"
@@ -4639,3 +4656,96 @@ msgstr "Décisions non exportées en l’absence de signature univoque : {}."
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "Le registre des visages est en cours de mise à jour. Attendez la fin de la reconnaissance, puis relancez l’exportation."
+
+msgid "{} cannot be read right now. {}"
+msgstr "{} ne peut pas être lu pour le moment. {}"
+
+msgid "All files"
+msgstr "Tous les fichiers"
+
+msgid "&Open"
+msgstr "&Ouvrir"
+
+msgid "&Replace"
+msgstr "&Remplacer"
+
+msgid "Select &Folder"
+msgstr "Sélectionner le &dossier"
+
+msgid "&Up"
+msgstr "Dossier &parent"
+
+msgid "Cannot read '{}'"
+msgstr "Impossible de lire « {} »"
+
+msgid "Choose a file to open"
+msgstr "Choisissez un fichier à ouvrir"
+
+msgid "{} folders, {} files"
+msgstr "{} dossiers, {} fichiers"
+
+msgid "This folder is empty"
+msgstr "Ce dossier est vide"
+
+msgid "That is not a name a file can have"
+msgstr "Un fichier ne peut pas porter ce nom"
+
+msgid "Name:"
+msgstr "Nom :"
+
+msgid "No folders in here"
+msgstr "Aucun dossier ici"
+
+msgid "Nothing matches"
+msgstr "Aucune correspondance"
+
+msgid "'{}' was not found"
+msgstr "« {} » est introuvable"
+
+msgid "Open File"
+msgstr "Ouvrir un fichier"
+
+msgid "Open Files"
+msgstr "Ouvrir des fichiers"
+
+msgid "Desktop"
+msgstr "Bureau"
+
+msgid "Documents"
+msgstr "Documents"
+
+msgid "Downloads"
+msgstr "Téléchargements"
+
+msgid "Home"
+msgstr "Dossier personnel"
+
+msgid "Pictures"
+msgstr "Images"
+
+msgid "Videos"
+msgstr "Vidéos"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "« {} » existe déjà. Voulez-vous le remplacer ?"
+
+msgid "Replace File"
+msgstr "Remplacer le fichier"
+
+msgid "Save As"
+msgstr "Enregistrer sous"
+
+msgid "Type a name to save as"
+msgstr "Tapez un nom pour enregistrer"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "&Yes"
+msgstr "&Oui"
+
+msgid "&No"
+msgstr "&Non"
+
+msgid "&Retry"
+msgstr "&Réessayer"

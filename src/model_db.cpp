@@ -520,6 +520,7 @@ bool database::request_rescan_since(const int stored_version) const
 std::vector<int> database_test_seams::metadata_change_versions()
 {
 	std::vector<int> result;
+	result.reserve(metadata_changes.size());
 	for (const auto& change : metadata_changes) result.push_back(change.version);
 	return result;
 }

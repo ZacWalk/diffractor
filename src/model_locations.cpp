@@ -804,6 +804,7 @@ void location_cache::load_countries()
 
 				for (auto i = 3 + localized_count; i < entry_count; i++)
 				{
+					// NOLINTNEXTLINE(clang-analyzer-security.ArrayBound): scan_entries stops at max_location_cols
 					auto&& csv_entry = entries[i];
 
 					if (!csv_entry.is_empty())

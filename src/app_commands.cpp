@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -299,7 +299,7 @@ static void rename_invoke(view_state& s, const ui::frame_ptr& parent, const view
 					{
 						changed.emplace(i->path().folder());
 					}
-					s.item_index.queue_validate_changed_folders(std::move(changed));
+					s.item_index.queue_validate_changed_folders(changed);
 				}
 			}
 		}
@@ -1320,7 +1320,7 @@ static void copy_move_invoke(view_state& s, const ui::frame_ptr& parent, const s
 					{
 						s.recent_folders.add(write_folder.text());
 						s.item_index.queue_scan_folder(write_folder);
-						if (!sources.empty()) s.item_index.queue_validate_changed_folders(std::move(sources));
+						if (!sources.empty()) s.item_index.queue_validate_changed_folders(sources);
 						record_copy_or_move(s, icon, title, files, folders, result.created_files, is_move);
 
 						if (setting.show_results)
@@ -1343,7 +1343,7 @@ static void copy_move_invoke(view_state& s, const ui::frame_ptr& parent, const s
 						// learns of both either way, or those files stay out of every listing until
 						// something else happens to rescan there.
 						s.item_index.queue_scan_folder(write_folder);
-						if (!sources.empty()) s.item_index.queue_validate_changed_folders(std::move(sources));
+						if (!sources.empty()) s.item_index.queue_validate_changed_folders(sources);
 
 						if (result.code != platform::file_op_result_code::CANCELLED)
 						{
@@ -1778,6 +1778,14 @@ static void show_eject_dialog(view_state& s, const ui::frame_ptr& parent, const 
 
 static void eject_invoke(view_state& s, const ui::frame_ptr& parent, std::function<void()> complete)
 {
+	// The command is absent where eject cannot work; this keeps a route that skips its state from listing drives
+	// that eject is bound to fail on.
+	if (!platform::can_eject())
+	{
+		if (complete) complete();
+		return;
+	}
+
 	s.queue_async(async_queue::work, [&s, weak_parent = std::weak_ptr(parent), complete = std::move(complete)]() mutable
 	{
 		auto drives = platform::scan_drives();
@@ -1997,7 +2005,7 @@ namespace
 		{commands::import_analyze, "import_analyze"},
 		{commands::import_run, "import_run"},
 		{commands::locate_run, "locate_run"},
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 		{commands::info_new_version, "info_new_version"},
 		{commands::info_check_for_updates, "info_check_for_updates"},
 #endif
@@ -2443,7 +2451,7 @@ void app_frame::initialise_commands()
 	add_command_invoke(commands::view_show_sidebar,
 	                   [this] { setting_invoke(_state, setting.show_sidebar, !setting.show_sidebar); });
 	add_command_invoke(commands::tool_new_folder, [this] { new_folder_invoke(_state, _app_frame, _view_frame); });
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	add_command_invoke(commands::info_new_version, [this] { show_update_dialog(_state, _app_frame); });
 	add_command_invoke(commands::info_check_for_updates, [this] { show_update_dialog(_state, _app_frame); });
 #endif
@@ -2666,7 +2674,7 @@ void app_frame::initialise_commands()
 		                                       nullptr,
 		                                       find_command(commands::keyboard),
 		                                       find_command(commands::view_help),
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 		                                       find_command(commands::info_check_for_updates),
 #endif
 		                                       find_command(commands::exit)};

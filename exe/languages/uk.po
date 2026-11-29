@@ -2192,6 +2192,9 @@ msgstr "У разі перезапису файлу з незворотними 
 msgid "Check for updates by connecting to the internet"
 msgstr "Перевірте наявність оновлень, підключившись до Інтернету"
 
+msgid "Confirm when deleting items. Deleted items are moved to the Trash."
+msgstr "Підтверджуйте при видаленні елементів. Видалені елементи переміщуються до смітника."
+
 msgid "Confirm when deleting items. Deleted items are moved to the recycle bin."
 msgstr "Підтверджуйте при видаленні елементів. Видалені елементи переміщуються до кошика."
 
@@ -2831,8 +2834,14 @@ msgstr "Файли змінені після аналізу. Проаналіз�
 msgid "Local files to delete: {}. Remote files to delete: {}."
 msgstr "Локальні файли для видалення: {}. Віддалені файли для видалення: {}."
 
+msgid "Synchronization will permanently delete files. These files cannot be recovered from the Trash."
+msgstr "Синхронізація остаточно видалить файли. Ці файли неможливо відновити зі смітника."
+
 msgid "Synchronization will permanently delete files. These files cannot be recovered from the Recycle Bin."
 msgstr "Синхронізація остаточно видалить файли. Ці файли неможливо відновити з кошика."
+
+msgid "The existing files will be overwritten. Their current contents cannot be recovered from the Trash."
+msgstr "Наявні файли буде перезаписано. Їхній поточний вміст неможливо відновити зі смітника."
 
 msgid "The existing files will be overwritten. Their current contents cannot be recovered from the recycle bin."
 msgstr "Наявні файли буде перезаписано. Їхній поточний вміст неможливо відновити з кошика."
@@ -3220,6 +3229,12 @@ msgstr[1] "Імпортовано {count} елементи, але не вдал
 msgstr[2] "Імпортовано {count} елементів, але не вдалося встановити їхню дату створення."
 msgstr[3] "Імпортовано {count} елемента, але не вдалося встановити їхню дату створення."
 
+msgid "{first-name} will be moved to the Trash."
+msgid_plural "{count} items ({size}) will be moved to the Trash."
+msgstr[0] "{first-name} буде переміщено до смітника."
+msgstr[1] "{count} елементи ({size}) буде переміщено до смітника."
+msgstr[2] "{count} елементів ({size}) буде переміщено до смітника."
+
 msgid "{first-name} will be moved to the recycle bin when Windows can recycle it."
 msgid_plural "{count} items ({size}) will be moved to the recycle bin when Windows can recycle them."
 msgstr[0] "{first-name} буде переміщено до кошика, якщо Windows зможе це зробити."
@@ -3240,6 +3255,9 @@ msgstr[0] "Ви збираєтеся видалити {count} елемент."
 msgstr[1] "Ви збираєтеся видалити {count} елементи."
 msgstr[2] "Ви збираєтеся видалити {count} елементів."
 msgstr[3] "Ви збираєтеся видалити {count} елемента."
+
+msgid "These items cannot be moved to the Trash. They will be permanently deleted and cannot be recovered."
+msgstr "Ці елементи неможливо перемістити до смітника. Їх буде остаточно видалено, і їх неможливо буде відновити."
 
 msgid "These items are on a network path. They will be permanently deleted and cannot be recovered from the recycle bin."
 msgstr "Ці елементи знаходяться на мережевому шляху. Їх буде остаточно видалено, і їх неможливо буде відновити з кошика."
@@ -4750,3 +4768,96 @@ msgstr "Не експортовано рішень без однозначної
 
 msgid "The face book is updating. Wait for recognition to finish, then export again."
 msgstr "Записи про обличчя оновлюються. Дочекайтеся завершення розпізнавання та повторіть експорт."
+
+msgid "{} cannot be read right now. {}"
+msgstr "Наразі не вдається прочитати {}. {}"
+
+msgid "All files"
+msgstr "Всі файли"
+
+msgid "&Open"
+msgstr "&Відкрити"
+
+msgid "&Replace"
+msgstr "&Замінити"
+
+msgid "Select &Folder"
+msgstr "Вибрати &папку"
+
+msgid "&Up"
+msgstr "&Вгору"
+
+msgid "Cannot read '{}'"
+msgstr "Не вдалося прочитати «{}»"
+
+msgid "Choose a file to open"
+msgstr "Виберіть файл для відкриття"
+
+msgid "{} folders, {} files"
+msgstr "Папок: {}, файлів: {}"
+
+msgid "This folder is empty"
+msgstr "Ця папка порожня"
+
+msgid "That is not a name a file can have"
+msgstr "Файл не може мати таку назву"
+
+msgid "Name:"
+msgstr "Назва:"
+
+msgid "No folders in here"
+msgstr "Тут немає папок"
+
+msgid "Nothing matches"
+msgstr "Збігів немає"
+
+msgid "'{}' was not found"
+msgstr "«{}» не знайдено"
+
+msgid "Open File"
+msgstr "Відкрити файл"
+
+msgid "Open Files"
+msgstr "Відкрити файли"
+
+msgid "Desktop"
+msgstr "Стільниця"
+
+msgid "Documents"
+msgstr "Документи"
+
+msgid "Downloads"
+msgstr "Завантаження"
+
+msgid "Home"
+msgstr "Домівка"
+
+msgid "Pictures"
+msgstr "Зображення"
+
+msgid "Videos"
+msgstr "Відео"
+
+msgid "'{}' already exists. Do you want to replace it?"
+msgstr "«{}» уже існує. Замінити його?"
+
+msgid "Replace File"
+msgstr "Замінити файл"
+
+msgid "Save As"
+msgstr "Зберегти як"
+
+msgid "Type a name to save as"
+msgstr "Введіть назву для збереження"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "&Yes"
+msgstr "&Так"
+
+msgid "&No"
+msgstr "&Ні"
+
+msgid "&Retry"
+msgstr "&Повторити"

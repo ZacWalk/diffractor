@@ -239,8 +239,10 @@ template <typename To, typename Visit> static void visit_edited_options(const se
 	visit(from.avif_lossless, to.avif_lossless);
 
 	// Updates and advanced
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	visit(from.check_for_updates, to.check_for_updates);
+#endif
+#ifndef WINSTORE
 	visit(from.send_crash_dumps, to.send_crash_dumps);
 #endif
 	visit(from.use_gpu, to.use_gpu);
@@ -496,7 +498,8 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 
 	// Confirmations
 	const auto confirmations = make_section(tt.options_confirmations_title);
-	confirmations->add(std::make_shared<ui::check_control>(frame, tt.options_confirm_del, s.confirm_deletions));
+	const auto& confirm_deletions_text = wastebasket_text(tt.options_confirm_del, tt.options_confirm_del_trash);
+	confirmations->add(std::make_shared<ui::check_control>(frame, confirm_deletions_text, s.confirm_deletions));
 	confirmations->add(std::make_shared<ui::check_control>(frame, tt.options_confirm_rotate, s.confirm_rotations));
 
 	// Playback
@@ -714,8 +717,10 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 
 	// Advanced
 	const auto advanced = make_section(tt.options_advanced);
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	advanced->add(std::make_shared<ui::check_control>(frame, tt.options_check_for_update, s.check_for_updates));
+#endif
+#ifndef WINSTORE
 	advanced->add(std::make_shared<ui::check_control>(frame, tt.options_send_crash_reports, s.send_crash_dumps));
 #endif
 	advanced->add(std::make_shared<ui::check_control>(frame, tt.options_use_gpu, s.use_gpu));

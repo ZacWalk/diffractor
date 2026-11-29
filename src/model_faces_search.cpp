@@ -922,7 +922,9 @@ namespace faces
 			scan_pass(session);
 		}
 
-		if (_scan_wanted.load() && !platform::is_closing) start_scan();
+		// A pass for a session that has ended read nothing, and the request it cleared as it began may have been the
+		// next session's: made while this pass waited to run, it found the pass running and left it to ask again.
+		if ((_scan_wanted.load() || !is_current(session)) && !platform::is_closing) start_scan();
 	}
 
 	void face_search::scan_pass(const uint64_t session)
@@ -1657,6 +1659,7 @@ namespace faces
 			const auto& run = store->run(*r);
 			if (run.model != model_id() || !run.is_current()) continue;
 			std::vector<rectd> boxes;
+			boxes.reserve(run.count);
 			for (uint32_t i = 0; i < run.count; ++i) boxes.push_back(store->entry(run.first + i).bounds());
 			const auto matched = match_marks(marks, boxes);
 			for (size_t m = 0; m < matched.size(); ++m)

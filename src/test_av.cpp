@@ -21,7 +21,7 @@
 #include "av_sound.h"
 #include "av_visualizer.h"
 #include "files.h"
-#include "machine.h"
+#include "lib64/machine.h"
 #include "model.h"
 #include "model_display.h"
 #include "model_faces.h"
@@ -4595,18 +4595,20 @@ static void should_name_sid_notes_and_waveforms()
 // The Commodore 64 the media pane runs
 //
 
-// Whether the machine's text screen shows the text, which is upper-case ASCII.
-static bool c64_screen_shows(const machine& m, const std::string_view text)
+// Whether the machine's text screen, at $0400, shows the text, which is upper-case ASCII.
+static bool c64_screen_shows(const lib64::machine& m, const std::string_view text)
 {
-	const auto* const screen = m._state->RAM + 0x0400;
+	std::array<uint8_t, 1000> screen{};
+	for (size_t i = 0; i < screen.size(); ++i) screen[i] = m.peek(static_cast<uint16_t>(0x0400 + i));
+
 	const auto screen_code = [](const char c)
 	{
 		return static_cast<uint8_t>(c >= 'A' && c <= 'Z' ? c - 'A' + 1 : c);
 	};
 
-	for (size_t at = 0; at + text.size() <= 1000; ++at)
+	for (size_t at = 0; at + text.size() <= screen.size(); ++at)
 	{
-		if (std::equal(text.begin(), text.end(), screen + at,
+		if (std::equal(text.begin(), text.end(), screen.begin() + static_cast<ptrdiff_t>(at),
 		               [&](const char c, const uint8_t s) { return (s & 0x7F) == screen_code(c); }))
 			return true;
 	}
@@ -4616,7 +4618,7 @@ static bool c64_screen_shows(const machine& m, const std::string_view text)
 
 // Runs a session's frames as its worker does while a program loads - unpaced and unheard, publishing every
 // eighth picture - until the screen shows the text or the frames run out.
-static bool run_c64_until(c64_session& session, machine& m, const std::string_view text, const int frames)
+static bool run_c64_until(c64_session& session, lib64::machine& m, const std::string_view text, const int frames)
 {
 	std::vector<int16_t> pcm(c64_session::max_frame_samples);
 
@@ -4653,7 +4655,7 @@ static void should_run_a_commodore_64_disks_program()
 	                                      ".d64");
 
 	c64_session session(path, c64_name("HELLO"));
-	machine m;
+	lib64::machine m;
 	assert_equal(true, session.boot(m), "the disk boots");
 	m.set_render_enabled(true);
 	assert_equal(true, run_c64_until(session, m, "HI FROM THE DISK", 1000), "the program the row names runs");
@@ -4666,7 +4668,7 @@ static void should_run_a_commodore_64_disks_program()
 	             picture && picture->dimensions() == sizei(c64_session::picture_width, c64_session::picture_height),
 	             "each the whole of the screen and its border");
 
-	machine untouched;
+	lib64::machine untouched;
 	assert_equal(false, c64_session(path, c64_name("GONE")).boot(untouched), "a name the disk does not hold");
 	assert_equal(false, c64_session(test_temps.next_path(".d64"), {}).boot(untouched), "an empty file");
 }
@@ -4679,7 +4681,7 @@ static void should_run_a_commodore_64_program_file_and_tape()
 	{
 		const auto path = write_c64_test_file(make_test_c64_program("HI FROM THE FILE"), ".prg");
 		c64_session session(path, {});
-		machine m;
+		lib64::machine m;
 		assert_equal(true, session.boot(m), "a program file boots");
 		assert_equal(true, run_c64_until(session, m, "HI FROM THE FILE", 1000), "and runs");
 	}
@@ -4692,7 +4694,7 @@ static void should_run_a_commodore_64_program_file_and_tape()
 		p00.insert(p00.end(), program.begin(), program.end());
 
 		c64_session session(write_c64_test_file(p00, ".p00"), c64_name("my tape game"));
-		machine m;
+		lib64::machine m;
 		assert_equal(true, session.boot(m), "a P00 boots");
 		assert_equal(true, run_c64_until(session, m, "HI FROM THE P00", 1000), "and runs the program it wraps");
 	}
@@ -4732,7 +4734,7 @@ static void should_run_a_commodore_64_program_file_and_tape()
 
 		// Lower case in a stored name is PETSCII's graphics, which a typed name would fold away.
 		c64_session session(path, c64_name("Second"));
-		machine m;
+		lib64::machine m;
 		assert_equal(true, session.boot(m), "a tape boots");
 		assert_equal(true, run_c64_until(session, m, "HI FROM THE TAPE", 1000), "and runs the file the row names");
 		assert_equal(false, c64_session(path, c64_name("SECOND")).boot(m), "matched as stored, nothing folded");
@@ -4743,16 +4745,13 @@ static void should_run_a_commodore_64_program_file_and_tape()
 // has them, and the rest are left to the application. Keys are let go once the keyboard reports them up.
 static void should_drive_a_commodore_64_from_the_keyboard()
 {
-	uint8_t rows[2] = {};
-	uint8_t cols[2] = {};
-	assert_equal(1, c64_matrix_keys(U'A', rows, cols), "a letter is one key");
-	assert_equal(true, rows[0] == 1 && cols[0] == 2, "where the C64 has A");
-	assert_equal(2, c64_matrix_keys(platform::keys::F2, rows, cols), "F2 is the C64's F1 with shift");
-	assert_equal(true, rows[0] == 1 && cols[0] == 7 && rows[1] == 0 && cols[1] == 4, "left shift, then F1");
-	assert_equal(0, c64_matrix_keys(platform::keys::F12, rows, cols), "F12 is not the C64's");
+	assert_equal(true, c64_key(U'A') == lib64::key::a, "a letter is the C64's");
+	assert_equal(true, c64_key(platform::keys::F2) == lib64::key::f2,
+	             "F2 is the C64's, not the letter its key code shares a value with");
+	assert_equal(false, c64_key(platform::keys::F12).has_value(), "F12 is not the C64's");
 
 	c64_session session(write_c64_test_file(make_test_c64_program("READY"), ".prg"), {});
-	machine m;
+	lib64::machine m;
 	assert_equal(true, session.boot(m), "the machine boots");
 	std::vector<int16_t> pcm(c64_session::max_frame_samples);
 	const auto step = [&]
@@ -4761,7 +4760,7 @@ static void should_drive_a_commodore_64_from_the_keyboard()
 	};
 	const auto key_down = [&m](const int row, const int col)
 	{
-		return (m._state->key_matrix[row] & (1 << col)) == 0;
+		return m.key_held(row, col);
 	};
 
 	c64_keyboard keyboard;
@@ -4769,27 +4768,30 @@ static void should_drive_a_commodore_64_from_the_keyboard()
 	assert_equal(false, keyboard.press(session, platform::keys::F12, false), "others are the application's");
 	assert_equal(true, keyboard.press(session, platform::keys::UP, false), "the arrows are the joystick");
 	assert_equal(true, keyboard.press(session, platform::keys::UP, true), "and their repeats are swallowed");
+	assert_equal(true, keyboard.press(session, platform::keys::F2, false), "a key the C64 types shifted is taken");
 	step();
 	assert_equal(true, key_down(1, 2), "A is held on the machine");
-	assert_equal(0, m._state->joystick2 & 0x01, "up is held on the joystick in port 2");
-	assert_equal(0x1F, m._state->joystick1 & 0x1F, "and nothing in port 1");
+	assert_equal(true, key_down(1, 7) && key_down(0, 4), "F2 holds the left shift and F1");
+	assert_equal(true, (m.joystick(2) & lib64::joystick_up) != 0, "up is held on the joystick in port 2");
+	assert_equal(0, static_cast<int>(m.joystick(1)), "and nothing in port 1");
 
 	// Nothing is held on the test's own keyboard, so every key reads as let go.
 	keyboard.sync(session);
 	step();
 	assert_equal(false, key_down(1, 2), "A is let go");
-	assert_equal(0x1F, m._state->joystick2 & 0x1F, "and so is up");
+	assert_equal(false, key_down(1, 7) || key_down(0, 4), "and both of F2's");
+	assert_equal(0, static_cast<int>(m.joystick(2)), "and so is up");
 
 	session.joystick_port(1);
 	assert_equal(true, keyboard.press(session, platform::keys::SPACE, false), "Space is fire");
 	step();
-	assert_equal(0, m._state->joystick1 & 0x10, "fired in port 1 once it is chosen");
-	assert_equal(0x1F, m._state->joystick2 & 0x1F, "and not in port 2");
+	assert_equal(true, (m.joystick(1) & lib64::joystick_fire) != 0, "fired in port 1 once it is chosen");
+	assert_equal(0, static_cast<int>(m.joystick(2)), "and not in port 2");
 	assert_equal(true, key_down(7, 4), "and the C64's space bar, for a game that waits for SPACE");
 
 	keyboard.release_all(session);
 	step();
-	assert_equal(0x1F, m._state->joystick1 & 0x1F, "leaving lets every key go");
+	assert_equal(0, static_cast<int>(m.joystick(1)), "leaving lets every key go");
 	assert_equal(false, key_down(7, 4), "the space bar too");
 }
 

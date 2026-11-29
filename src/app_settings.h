@@ -321,8 +321,10 @@ public:
 	// far as it can be read, rather than not at all.
 	bool media_index_first = false;
 	bool media_repair = false;
-#ifndef WINSTORE
+#ifndef DIFFRACTOR_PACKAGE_UPDATES
 	bool check_for_updates = false;
+#endif
+#ifndef WINSTORE
 	bool send_crash_dumps = false;
 #endif
 	repeat_mode repeat = repeat_mode::repeat_none;
