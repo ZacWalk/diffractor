@@ -249,7 +249,7 @@ device and survive it, and repeated failure never loops device creation.
   clock has reached, and the queue that makes only the latest waiting seek.
 - [av_subtitle.cpp](../src/av_subtitle.cpp): subtitle placement, stacking and rasterising.
 - [render_globe.cpp](../src/render_globe.cpp) and [ui_globe.h](../src/ui_globe.h),
-  [render_charts.cpp](../src/render_charts.cpp) and [ui_charts.h](../src/ui_charts.h), and
+  libdesktop's [charts.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/ui/charts.h), and
   [render_panorama.cpp](../src/render_panorama.cpp) and [ui_panorama.h](../src/ui_panorama.h): the
   globes and the map tiles draped over them, the sidebar's charts, and the panorama projection.
 - [app.cpp](../src/app.cpp)'s `apply_gpu_crash_guard` and [app_settings.cpp](../src/app_settings.cpp)'s

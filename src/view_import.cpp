@@ -60,20 +60,34 @@ view_bars import_view::bars() const
 	return task_view_bars({commands::import_analyze, commands::import_run});
 }
 
-view_controls_host_ptr import_view::controls(const ui::frame_ptr& owner)
+view_controls_host& import_view::controls(ui::frame& /*owner*/)
 {
-	auto result = std::make_shared<view_controls_host>(_state);
-	const auto& frame = owner;
-	result->_controls = {
-		std::make_shared<view_info_element>(icon_index::import, tt.command_import, tt.import_preparing)};
-	result->_frame = frame;
+	_panel = std::make_unique<view_controls_host>(_state, _host);
+	auto* const result = _panel.get();
+	result->_controls.clear();
+	result->_controls.emplace_back(
+		std::make_unique<view_info_element>(icon_index::import, tt.command_import, tt.import_preparing));
 
-	const std::weak_ptr<import_view> weak_view = shared_from_this();
-	const std::weak_ptr<view_controls_host> weak_controls = result;
 	auto selected_source = calc_import_selected_source(_state);
 
+	// The sources are filled into the panel that asked for them, and only while it lives: the view makes its panel
+	// again as it needs, and owns it, so the view is there while the panel is.
+	auto publish = result->_scope.guard([this, result](std::vector<import_source> sources, const std::string& error)
+	{
+		if (!error.empty())
+		{
+			result->_controls.clear();
+			result->_controls.emplace_back(std::make_unique<text_element>(error));
+			result->frame().layout();
+			return;
+		}
+
+		_sources = std::move(sources);
+		populate_controls(*result, result->frame());
+	});
+
 	_state.queue_async(async_queue::work,
-	                   [&s = _state, weak_view, weak_controls, frame, selected_source = std::move(selected_source)]
+	                   [&s = _state, publish = std::move(publish), selected_source = std::move(selected_source)]
 	{
 		std::vector<import_source> sources_temp;
 		std::string error;
@@ -86,65 +100,49 @@ view_controls_host_ptr import_view::controls(const ui::frame_ptr& owner)
 			error = core::utf8_cast(e.what());
 		}
 
-		s.queue_ui([weak_view, weak_controls, frame, sources_temp = std::move(sources_temp), error = std::move(error)]
-		{
-			const auto view = weak_view.lock();
-			const auto controls = weak_controls.lock();
-			if (!view || !controls) return;
-
-			if (!error.empty())
-			{
-				controls->_controls = {std::make_shared<text_element>(error)};
-				frame->layout();
-				return;
-			}
-
-			view->_sources = sources_temp;
-			view->populate_controls(controls, frame);
-		});
+		s.queue_ui([publish, sources_temp = std::move(sources_temp), error = std::move(error)]() mutable
+		{ publish(std::move(sources_temp), error); });
 	});
 
-	return result;
+	return *result;
 }
 
-void import_view::populate_controls(const view_controls_host_ptr& result, const ui::frame_ptr& frame)
+void import_view::populate_controls(view_controls_host& panel, ui::frame& frame)
 {
 	std::vector<view_element_ptr> controls;
-	auto selection_thumbnails = std::make_shared<ui::selection_thumbnails_control>(frame);
-	controls.emplace_back(std::make_shared<view_info_element>(icon_index::import, tt.command_import, tt.import_info));
-	controls.emplace_back(selection_thumbnails);
-	controls.emplace_back(std::make_shared<divider_element>());
+	auto selection_thumbnails = std::make_unique<ui::selection_thumbnails_control>(frame);
+	auto* const thumbs_raw = selection_thumbnails.get();
+	controls.emplace_back(std::make_unique<view_info_element>(icon_index::import, tt.command_import, tt.import_info));
+	controls.emplace_back(std::move(selection_thumbnails));
+	controls.emplace_back(std::make_unique<divider_element>());
 
 	auto is_first_source = true;
 	auto source_index = 0_z;
-	std::weak_ptr<view_controls_host> weak_controls = result;
 
-	controls.emplace_back(std::make_shared<text_element>(tt.import_from));
+	controls.emplace_back(std::make_unique<text_element>(tt.import_from));
 
 	for (auto&& src : _sources)
 	{
 		src.selected = is_first_source;
 		if (is_first_source)
 		{
-			selection_thumbnails->selection_async(src.items.thumbs(), src.items.size(), _state._async);
+			thumbs_raw->selection_async(src.items.thumbs(), src.items.size(), _state._async);
 		}
-		auto check = std::make_shared<ui::check_control>(frame, src.text, src.selected, true, false,
-		                                                 [this, selection_thumbnails, source_index,
-		                                                  weak_controls](const bool checked)
+		auto check = std::make_unique<ui::check_control>(frame, src.text, src.selected, true, false,
+		                                                 [this, thumbs_raw, source_index, &panel](const bool checked)
 		{
 			invalidate_analysis();
 			if (checked && source_index < _sources.size())
 			{
 				const auto& source_items = _sources[source_index].items;
-				selection_thumbnails->selection_async(source_items.thumbs(), source_items.size(), _state._async);
-				if (const auto controls = weak_controls.lock()) controls->scroll_controls();
+				thumbs_raw->selection_async(source_items.thumbs(), source_items.size(), _state._async);
+				panel.scroll_controls();
 			}
-		},
-		                                                 radio_group_scope);
+		}, radio_group_scope);
 		// A phone keeps its pictures: Import copies from one, whatever Move says.
-		if (!src.device.id.empty()) check->child(std::make_shared<text_element>(tt.import_device_copies));
-		if (!src.device.unavailable.empty()) check->child(std::make_shared<text_element>(src.device.unavailable));
-		controls.emplace_back(check);
+		if (!src.device.id.empty()) check->child(std::make_unique<text_element>(tt.import_device_copies));
+		if (!src.device.unavailable.empty()) check->child(std::make_unique<text_element>(src.device.unavailable));
+		controls.emplace_back(std::move(check));
 		is_first_source = false;
 		++source_index;
 	}
@@ -154,42 +152,42 @@ void import_view::populate_controls(const view_controls_host_ptr& result, const 
 	                                                          "{year}\\{created}"s, "{year}\\{country}"s};
 
 	_select_other_folder = is_first_source;
-	auto limit = std::make_shared<ui::check_control>(frame, tt.import_other_folder, _select_other_folder, true, false,
-	                                                 [this, selection_thumbnails, weak_controls](const bool checked)
+	auto limit = std::make_unique<ui::check_control>(frame, tt.import_other_folder, _select_other_folder, true, false,
+	                                                 [this, thumbs_raw, &panel](const bool checked)
 	{
 		invalidate_analysis();
 		if (checked)
 		{
-			selection_thumbnails->selection({}, 0);
-			if (const auto controls = weak_controls.lock()) controls->scroll_controls();
+			thumbs_raw->selection({}, 0);
+			panel.scroll_controls();
 		}
 	}, radio_group_scope);
-	limit->child(std::make_shared<ui::folder_picker_control>(frame, setting.import.source_path, false,
+	limit->child(std::make_unique<ui::folder_picker_control>(frame, setting.import.source_path, false,
 	                                                         [this](const std::string_view)
 	{ invalidate_analysis(); }));
 
-	controls.emplace_back(limit);
-	controls.emplace_back(std::make_shared<divider_element>());
-	controls.emplace_back(std::make_shared<text_element>(tt.import_dest_folder));
-	controls.emplace_back(std::make_shared<ui::folder_picker_control>(frame, setting.import.destination_path, false,
+	controls.emplace_back(std::move(limit));
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::make_unique<text_element>(tt.import_dest_folder));
+	controls.emplace_back(std::make_unique<ui::folder_picker_control>(frame, setting.import.destination_path, false,
 	                                                                  [this](const std::string_view)
 	{ invalidate_analysis(); }));
-	controls.emplace_back(std::make_shared<text_element>(tt.import_dest_folder_structure));
-	controls.emplace_back(std::make_shared<ui::edit_picker_control>(frame, setting.import.dest_folder_structure,
+	controls.emplace_back(std::make_unique<text_element>(tt.import_dest_folder_structure));
+	controls.emplace_back(std::make_unique<ui::edit_picker_control>(frame, setting.import.dest_folder_structure,
 	                                                                folder_structure_completes,
 	                                                                [this](const std::string_view)
 	{ invalidate_analysis(); }));
 	controls.emplace_back(set_margin(
-		std::make_shared<link_element>(tt.more_template_information, [] { platform::open(doc_template_url); })));
-	controls.emplace_back(std::make_shared<divider_element>());
-	controls.emplace_back(std::make_shared<ui::check_control>(frame, tt.import_ignore_previous,
+		std::make_unique<link_element>(tt.more_template_information, [] { platform::open(doc_template_url); })));
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::make_unique<ui::check_control>(frame, tt.import_ignore_previous,
 	                                                          setting.import.ignore_previous, false, false,
 	                                                          [this](const bool) { invalidate_analysis(); }));
 	controls.emplace_back(
 		create_collision_policy_control(frame, setting.import.collision, [this] { invalidate_analysis(); }));
-	controls.emplace_back(std::make_shared<ui::check_control>(frame, tt.move_items, setting.import.is_move, false,
+	controls.emplace_back(std::make_unique<ui::check_control>(frame, tt.move_items, setting.import.is_move, false,
 	                                                          false, [this](const bool) { invalidate_analysis(); }));
-	controls.emplace_back(std::make_shared<ui::check_control>(frame, tt.import_set_created_date,
+	controls.emplace_back(std::make_unique<ui::check_control>(frame, tt.import_set_created_date,
 	                                                          setting.import.set_created_date, false, false,
 	                                                          [this](const bool) { invalidate_analysis(); }));
 
@@ -199,10 +197,9 @@ void import_view::populate_controls(const view_controls_host_ptr& result, const 
 		c->margin.cy = 4;
 	}
 
-	result->_controls = controls;
-	result->_frame = frame;
-	result->populate();
-	result->scroll_controls();
+	panel._controls = std::move(controls);
+	panel.populate();
+	panel.scroll_controls();
 }
 
 void import_view::update_rows(const import_analysis_result& analysis_result, const import_options& options)
@@ -319,7 +316,7 @@ void import_view::update_rows(const import_analysis_result& analysis_result, con
 
 static auto calc_import_root(const std::vector<import_source>& sources, const bool select_other_folder)
 {
-	core::index_roots result;
+	df::index_roots result;
 
 	if (select_other_folder)
 	{
@@ -362,7 +359,7 @@ bool import_view::can_analyze() const
 	{ return src.selected && (!src.path.is_empty() || !src.items.empty() || !src.device.id.empty()); });
 }
 
-std::optional<platform::portable_device_t> import_view::selected_device() const
+std::optional<df::portable_device_t> import_view::selected_device() const
 {
 	if (_select_other_folder) return {};
 
@@ -418,21 +415,19 @@ void import_view::run()
 
 		if (replace_count > 0)
 		{
-			const auto confirm = make_dlg(_host->owner());
+			const auto confirm = make_dlg(_host.owner());
 			std::vector<view_element_ptr> controls;
 			controls.emplace_back(
-				set_margin(std::make_shared<ui::title_control2>(confirm->_frame, icon_index::import, tt.command_import,
+				set_margin(std::make_unique<ui::title_control2>(confirm->frame(), icon_index::import, tt.command_import,
 			                                                    format_collision_summary(collision_policy::replace,
 			                                                                             replace_count))));
-			controls.emplace_back(set_margin(std::make_shared<text_element>(
+			controls.emplace_back(set_margin(std::make_unique<text_element>(
 				wastebasket_text(tt.import_replace_warning, tt.import_replace_warning_trash))));
-			controls.emplace_back(std::make_shared<divider_element>());
-			controls.emplace_back(std::make_shared<ui::ok_cancel_control>(confirm->_frame, tt.collision_replace));
-			if (confirm->show_modal(controls) != ui::close_result::ok) return;
+			controls.emplace_back(std::make_unique<divider_element>());
+			controls.emplace_back(std::make_unique<ui::ok_cancel_control>(confirm->frame(), tt.collision_replace));
+			if (confirm->show_modal(std::move(controls)) != ui::close_result::ok) return;
 		}
 	}
-
-	record_feature_use(features::import);
 
 	_state.recent_folders.add(setting.import.destination_path);
 	// The plan and the options it was built from are moved out and marked invalid before any work
@@ -453,40 +448,45 @@ void import_view::run()
 	// user confirms - handled in there has to reach this run. Made afterwards, each took the cancelled
 	// count as its starting point and the copy went ahead regardless.
 	auto token = core::cancel_token(*cancel_source);
-	const auto view = shared_from_this();
-	const auto results = make_run_status(view, processing_generation, cancel_source, completion_status);
+	const auto results = make_run_status(*this, processing_generation, cancel_source, completion_status);
 	const auto detach = std::make_shared<detach_file_handles>(_state);
 
-	_state.queue_async(async_queue::work, [&s = _state, results, view, analysis_result, options, token, cancel_source,
-	                                       detach, processing_generation]
+	// The token reads cancel_source without owning it, and this hop can outlive the run status that otherwise keeps
+	// the source alive.
+	auto copied = _scope.guard(
+		[this, detach, processing_generation, token, cancel_source](const core::folder_path& folder)
+	{
+		// A device's staged copies have done their work, imported or not.
+		clear_staging();
+
+		// Navigation is the run's own conclusion, so a run the user cancelled or
+		// replaced must not take the view somewhere when its worker finally
+		// finishes - by then the user has moved on and would be pulled back.
+		// Cancel stops the run without replacing it, so it is asked separately.
+		if (token.is_cancelled() || !is_processing_generation(processing_generation)) return;
+
+		if (!folder.is_empty())
+		{
+			detach->keep_display_closed();
+			_state.open(&_host, df::search_t().add_selector(folder), {});
+			_state.invalidate_view(view_invalid::index);
+		}
+	});
+
+	_state.queue_async(async_queue::work,
+	                   [&s = _state, results, copied = std::move(copied), analysis_result, options, token]
 	{
 		result_scope rr(results);
 		const auto copy_result = import_copy(s.item_index, results, analysis_result, options, token);
 		s._async.queue_database([copy_result](const database& db) { db.writes_item_imports(copy_result.imports); });
 
-		// The token reads cancel_source without owning it, and this hop can outlive the
-		// run status that otherwise keeps the source alive.
-		s.queue_ui([&s, view, folder = copy_result.folder, created = copy_result.created, moved = copy_result.moved,
-		            detach, processing_generation, token, cancel_source]() mutable
+		s.queue_ui([&s, copied, folder = copy_result.folder, created = copy_result.created,
+		            moved = copy_result.moved]() mutable
 		{
 			// The files arrived whatever became of the run's view, and what moved takes its earlier changes with it.
 			s.move_changed(moved);
 			s.record_change(icon_index::import, tt.command_import.sv(), std::move(created));
-			// A device's staged copies have done their work, imported or not.
-			view->clear_staging();
-
-			// Navigation is the run's own conclusion, so a run the user cancelled or
-			// replaced must not take the view somewhere when its worker finally
-			// finishes - by then the user has moved on and would be pulled back.
-			// Cancel stops the run without replacing it, so it is asked separately.
-			if (token.is_cancelled() || !view->is_processing_generation(processing_generation)) return;
-
-			if (!folder.is_empty())
-			{
-				detach->keep_display_closed();
-				s.open(view->_host, df::search_t().add_selector(folder), {});
-				s.invalidate_view(view_invalid::index);
-			}
+			copied(folder);
 		});
 
 		// import_copy completes the run itself, refused rows explained, and the first
@@ -527,10 +527,41 @@ void import_view::analyze()
 	auto token = core::cancel_token(*cancel_source);
 	_status = std::string(tt.analyzing.sv());
 
+	// What the workers hand back reaches the view only while it lives, and only for this Analyze.
+	auto failed = _scope.guard([this, processing_generation](const std::string& error)
+	{
+		if (!is_processing_generation(processing_generation)) return;
+		end_processing();
+		_analysis.clear();
+		_analysis_valid = false;
+		_status = error;
+		_state.invalidate_view(view_invalid::status | view_invalid::command_state);
+	});
+	auto progressed = _scope.guard([this, processing_generation](std::string text)
+	{ show_progress(processing_generation, std::move(text)); });
+	auto analysed = _scope.guard(
+		[this, processing_generation](const import_analysis_result& analysis_result,
+	                                  const import_options& analysed_options, const size_t left_on_device,
+	                                  const std::vector<std::string>& unreadable)
+	{
+		if (!is_processing_generation(processing_generation)) return;
+		end_processing();
+		_left_on_device = left_on_device;
+		update_rows(analysis_result, analysed_options);
+
+		// What the device would not give up has no row, so the status says it.
+		if (!unreadable.empty())
+		{
+			_status += "   ";
+			_status += format_plural_text(tt.import_device_unreadable_fmt, unreadable);
+		}
+	});
+
 	// The token points into cancel_source without owning it, and the next Analyze replaces the view's
 	// copy while this one may still be scanning, so the workers hold the source for as long as the token.
-	_state._async.queue_database([&s = _state, import_root, device, staging = _staging, view = shared_from_this(),
-	                              options, token, cancel_source, processing_generation](const database& db)
+	_state._async.queue_database([&s = _state, import_root, device, staging = _staging, failed = std::move(failed),
+	                              progressed = std::move(progressed), analysed = std::move(analysed), options, token,
+	                              cancel_source](const database& db)
 	{
 		item_import_set previous_imported;
 		try
@@ -539,32 +570,16 @@ void import_view::analyze()
 		}
 		catch (const std::exception& e)
 		{
-			s.queue_ui([view, processing_generation, error = core::utf8_cast(e.what())]
-			{
-				if (!view->is_processing_generation(processing_generation)) return;
-				view->end_processing();
-				view->_analysis.clear();
-				view->_analysis_valid = false;
-				view->_status = error;
-				view->_state.invalidate_view(view_invalid::status | view_invalid::command_state);
-			});
+			s.queue_ui([failed, error = std::string(core::utf8_cast(e.what()))]() mutable { failed(error); });
 			return;
 		}
 
-		s.queue_async(async_queue::work, [&s, import_root, device, staging, previous_imported, view, options, token,
-		                                  cancel_source, processing_generation]() mutable
+		s.queue_async(async_queue::work, [&s, import_root, device, staging, previous_imported, failed, progressed,
+		                                  analysed, options, token, cancel_source]() mutable
 		{
-			const auto fail = [&s, view, processing_generation](std::string error)
+			const auto fail = [&s, &failed](std::string error)
 			{
-				s.queue_ui([view, processing_generation, error = std::move(error)]
-				{
-					if (!view->is_processing_generation(processing_generation)) return;
-					view->end_processing();
-					view->_analysis.clear();
-					view->_analysis_valid = false;
-					view->_status = error;
-					view->_state.invalidate_view(view_invalid::status | view_invalid::command_state);
-				});
+				s.queue_ui([failed, error = std::move(error)]() mutable { failed(error); });
 			};
 
 			import_analysis_result analysis_result;
@@ -577,14 +592,13 @@ void import_view::analyze()
 					// A phone is read through the device rather than a path, so its files are staged where the
 					// analysis can read them as it reads a card's.
 					const auto name = device->name.empty() ? std::string(tt.import_device.sv()) : device->name;
-					const auto say = [&s, view, processing_generation](std::string text)
+					const auto say = [&s, &progressed](std::string text)
 					{
-						s.queue_ui([view, processing_generation, text = std::move(text)]() mutable
-						{ view->show_progress(processing_generation, std::move(text)); });
+						s.queue_ui([progressed, text = std::move(text)]() mutable { progressed(std::move(text)); });
 					};
 
 					say(str_format(tt.import_reading_device_fmt.sv(), name));
-					const auto files = platform::portable_device_files(device->id, device_media_folders, token);
+					const auto files = df::portable_device_files(device->id, device_media_folders, token);
 
 					// A listing cut short by a cancel is not what the device holds, so nothing is staged from it.
 					if (!token.is_cancelled())
@@ -599,12 +613,12 @@ void import_view::analyze()
 						}
 
 						const auto staged = stage_device_files(files, previous_imported, staging,
-						                                       [&](const std::vector<platform::portable_copy_t>& copies)
+						                                       [&](const std::vector<df::portable_copy_t>& copies)
 						{
 							const auto total = copies.size();
 							say(str_format(tt.import_copying_device_fmt.sv(), name, 0, total));
-							return platform::copy_from_portable_device(device->id, copies, token,
-							                                           [&say, &name, total](const size_t tried)
+							return df::copy_from_portable_device(device->id, copies, token,
+							                                     [&say, &name, total](const size_t tried)
 							{ say(str_format(tt.import_copying_device_fmt.sv(), name, tried, total)); });
 						});
 
@@ -640,33 +654,13 @@ void import_view::analyze()
 
 			if (!token.is_cancelled())
 			{
-				s.queue_ui([analysis_result, options, view, processing_generation, left_on_device,
-				            unreadable = std::move(unreadable)]
-				{
-					if (!view->is_processing_generation(processing_generation)) return;
-					view->end_processing();
-					view->_left_on_device = left_on_device;
-					view->update_rows(analysis_result, options);
-
-					// What the device would not give up has no row, so the status says it.
-					if (!unreadable.empty())
-					{
-						view->_status += "   ";
-						view->_status += format_plural_text(tt.import_device_unreadable_fmt, unreadable);
-					}
-				});
+				s.queue_ui(
+					[analysed, analysis_result, options, left_on_device, unreadable = std::move(unreadable)]() mutable
+				{ analysed(analysis_result, options, left_on_device, unreadable); });
 			}
 			else
 			{
-				s.queue_ui([view, processing_generation]
-				{
-					if (!view->is_processing_generation(processing_generation)) return;
-					view->end_processing();
-					view->_analysis.clear();
-					view->_analysis_valid = false;
-					view->_status = std::string(tt.error_analysis_cancelled.sv());
-					view->_state.invalidate_view(view_invalid::status | view_invalid::command_state);
-				});
+				s.queue_ui([failed]() mutable { failed(std::string(tt.error_analysis_cancelled.sv())); });
 			}
 		});
 	});

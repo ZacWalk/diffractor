@@ -17,6 +17,14 @@
 struct item_db_write;
 struct sqlite3;
 
+// Closes a connection to an SQLite file, which is how whatever holds one lets it go.
+struct sqlite_connection_close
+{
+	void operator()(sqlite3* db) const noexcept;
+};
+
+using sqlite_connection = std::unique_ptr<sqlite3, sqlite_connection_close>;
+
 class metadata_packer;
 class index_state;
 class db_statement;
@@ -87,7 +95,7 @@ constexpr std::string_view index_database_name = "diffractor-cache";
 // process or another, so a scheduled import and the window's Import share one history.
 class import_history final : public core::no_copy
 {
-	sqlite3* _db = nullptr;
+	sqlite_connection _db;
 
 	std::string last_error() const;
 
@@ -108,7 +116,7 @@ class database final : public core::no_copy
 	index_state& _state;
 	core::file_path _db_path;
 	uint32_t _db_thread_id = 0;
-	sqlite3* _db = nullptr;
+	sqlite_connection _db;
 
 	std::unique_ptr<db_statement> find_web_request;
 	std::unique_ptr<db_statement> find_folder_thumbnail;
@@ -170,7 +178,7 @@ public:
 	};
 
 	database(index_state& s);
-	~database() override;
+	~database();
 
 	bool is_open() const;
 	void load_index_values() const;
@@ -182,6 +190,8 @@ public:
 	// before the index loads so the first people and groups are made with it; and writes a change of the book.
 	void open_faces(core::file_path path);
 	void write_faces(const faces::book_write& write);
+	// Closes the face database and gives up writing it, on the thread that opened it.
+	void close_faces();
 	// Asked every few seconds while the face book needs it: a window that only reads the face database takes over
 	// writing it once the window that wrote it closes, and reads it again where that window changed it; a book whose
 	// last change could not be written is written whole.

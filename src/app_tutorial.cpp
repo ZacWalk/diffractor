@@ -794,11 +794,11 @@ void tutorial_player::load()
 		say(_options.script.is_empty() ? "Tutorial"s : std::format("Tutorial {}", _options.script));
 	}
 
-	const auto alive = std::weak_ptr<bool>(_alive);
-
 	// The player is only reached back on the window's thread, and only while it lives.
+	auto read = _scope.guard([this](const loaded& result) { loaded_script(result); });
+
 	_app.queue_async(async_queue::work,
-	                 [&app = _app, player = this, alive, path = _options.script, given = _options.text]
+	                 [&app = _app, read = std::move(read), path = _options.script, given = _options.text]
 	{
 		loaded result;
 		const auto text = given.empty() ? read_text(path) : given;
@@ -825,10 +825,7 @@ void tutorial_player::load()
 			}
 		}
 
-		app.queue_ui([player, alive, result = std::move(result)]
-		{
-			if (alive.lock()) player->loaded_script(result);
-		});
+		app.queue_ui([read, result = std::move(result)]() mutable { read(result); });
 	});
 }
 
@@ -1220,7 +1217,7 @@ void tutorial_player::begin_step(const tutorial_step& step)
 	case tutorial_step_kind::text:
 		_step_seconds = static_cast<double>(core::utf8_codepoint_count(step.text)) / typing_characters_per_second +
 		                typed_seconds;
-		if (!ui::send_text(app._app_frame, step.text))
+		if (!ui::send_text(app.window(), step.text))
 		{
 			++_outcome.missed;
 			say(std::format("line {}: nothing took the keyboard's text", step.line));
@@ -1250,17 +1247,17 @@ void tutorial_player::begin_step(const tutorial_step& step)
 		_step_seconds = open_seconds;
 		if (step.text.empty())
 		{
-			app._state.open(app._view_frame, df::search_t().add_selector(command_line.folder_path), {});
+			app._state.open(&app.body(), df::search_t().add_selector(command_line.folder_path), {});
 		}
 		else
 		{
-			app._state.open(app._view_frame, std::string_view(step.text));
+			app._state.open(&app.body(), std::string_view(step.text));
 		}
 		break;
 
 	case tutorial_step_kind::select:
 		_step_seconds = open_seconds;
-		if (!app._state.select(app._view_frame, std::string_view(step.text), step.keys.control)) not_shown(step.text);
+		if (!app._state.select(&app.body(), std::string_view(step.text), step.keys.control)) not_shown(step.text);
 		break;
 
 	case tutorial_step_kind::tooltips: _tooltips = step.on; break;
@@ -1377,11 +1374,11 @@ bool tutorial_player::is_settled()
 std::optional<pointi> tutorial_player::anchor_point(const tutorial_anchor& anchor)
 {
 	auto& app = _app;
-	const auto& view_frame = app._view_frame;
+	auto& view_frame = app.body();
 	const auto& items = app._view_items;
-	if (!view_frame || !items) return {};
+	if (!items) return {};
 
-	const auto view_origin = view_frame->frame()->client_to_screen({});
+	const auto view_origin = view_frame.frame().client_to_screen({});
 	const auto in_view = [&](const recti bounds) -> std::optional<pointi>
 	{
 		if (bounds.is_empty()) return {};
@@ -1389,10 +1386,10 @@ std::optional<pointi> tutorial_player::anchor_point(const tutorial_anchor& ancho
 	};
 	const auto browsing = app._state.view_mode() == view_type::items;
 	const auto& sidebar = items->sidebar();
-	const auto in_sidebar = [&](const view_element_ptr& e) -> std::optional<pointi>
+	const auto in_sidebar = [&](const view_element* const e) -> std::optional<pointi>
 	{
-		if (!browsing || !sidebar || !e || !e->is_visible() || !items->sidebar_visible()) return {};
-		return in_view(e->bounds.offset(-sidebar->_scroller.scroll_offset()).intersection(items->sidebar_bounds()));
+		if (!browsing || !e || !e->is_visible() || !items->sidebar_visible()) return {};
+		return in_view(e->bounds.offset(-sidebar._scroller.scroll_offset()).intersection(items->sidebar_bounds()));
 	};
 
 	switch (anchor.kind)
@@ -1409,15 +1406,15 @@ std::optional<pointi> tutorial_player::anchor_point(const tutorial_anchor& ancho
 		if (!browsing || !items->sidebar_visible()) return {};
 		return in_view(items->sidebar_bounds());
 
-	case tutorial_anchor_kind::types: return sidebar ? in_sidebar(sidebar->_type_chart) : std::nullopt;
+	case tutorial_anchor_kind::types: return in_sidebar(sidebar._type_chart.get());
 
-	case tutorial_anchor_kind::map: return sidebar ? in_sidebar(sidebar->_map) : std::nullopt;
+	case tutorial_anchor_kind::map: return in_sidebar(sidebar._map.get());
 
-	case tutorial_anchor_kind::calendar: return sidebar ? in_sidebar(sidebar->_history_chart) : std::nullopt;
+	case tutorial_anchor_kind::calendar: return in_sidebar(sidebar._history_chart.get());
 
 	case tutorial_anchor_kind::month:
 	{
-		const auto chart = sidebar ? sidebar->_history_chart : nullptr;
+		auto* const chart = sidebar._history_chart.get();
 		if (!chart || !in_sidebar(chart)) return {};
 
 		// As a user would scroll the calendar to the year first.
@@ -1428,25 +1425,27 @@ std::optional<pointi> tutorial_player::anchor_point(const tutorial_anchor& ancho
 		if (shown == months.end()) return {};
 
 		return in_view(chart->month_bounds(chart->bounds, anchor.year, anchor.month - 1)
-		                   .offset(-sidebar->_scroller.scroll_offset()));
+		                   .offset(-sidebar._scroller.scroll_offset()));
 	}
 
 	case tutorial_anchor_kind::items: return browsing ? in_view(items->calc_items_bounds()) : std::nullopt;
 
 	case tutorial_anchor_kind::preview: return browsing ? in_view(items->calc_media_bounds()) : std::nullopt;
 
-	case tutorial_anchor_kind::view: return in_view(recti(view_frame->extent()));
+	case tutorial_anchor_kind::view: return in_view(recti(view_frame.extent()));
 
 	case tutorial_anchor_kind::button:
 	{
 		const auto command = app.find_command(anchor.command);
 		if (!command) return {};
 
-		for (const auto& bar : {app._title_bar, app._status_bar})
+		for (const auto* const bar : {&app.title_bar(), &app.status_bar()})
 		{
-			for (const auto& control : bar->_controls)
+			for (auto* const control : bar->_controls)
 			{
-				const auto toolbar = std::dynamic_pointer_cast<ui::toolbar>(control);
+				const auto* const toolbar = control->traits.kind == ui::control_kind::toolbar
+				                                ? static_cast<const ui::toolbar*>(control)
+				                                : nullptr;
 				const auto bounds = toolbar ? toolbar->button_bounds(command) : recti{};
 				if (!bounds.is_empty()) return bounds.center();
 			}
@@ -1473,16 +1472,16 @@ std::optional<pointi> tutorial_player::anchor_point(const tutorial_anchor& ancho
 	case tutorial_anchor_kind::at:
 	{
 		const auto extent = app._extent;
-		return app._app_frame->client_to_screen(
+		return app.window().client_to_screen(
 			{static_cast<int>(std::lround(extent.cx * anchor.x)), static_cast<int>(std::lround(extent.cy * anchor.y))});
 	}
 
 	case tutorial_anchor_kind::presentation:
 	{
-		if (!app._other_screen_frame) return {};
-		const auto& frame = app._other_screen_frame->frame();
-		const auto extent = frame->client_extent();
-		return frame->client_to_screen(
+		if (!app._other_screen) return {};
+		const auto& frame = app._other_screen->window();
+		const auto extent = frame.client_extent();
+		return frame.client_to_screen(
 			{static_cast<int>(std::lround(extent.cx * anchor.x)), static_cast<int>(std::lround(extent.cy * anchor.y))});
 	}
 	}
@@ -1491,11 +1490,11 @@ std::optional<pointi> tutorial_player::anchor_point(const tutorial_anchor& ancho
 }
 
 // The window a point on the screen is on: what the window shows on another screen, or the window.
-ui::frame_ptr tutorial_player::frame_at(const pointi at) const
+ui::frame& tutorial_player::frame_at(const pointi at) const
 {
-	if (const auto& other = _app._other_screen_frame; other && other->frame()->window_bounds().contains(at))
-		return other->frame();
-	return _app._app_frame;
+	if (const auto& other = _app._other_screen; other && other->window().window_bounds().contains(at))
+		return other->window();
+	return _app.window();
 }
 
 void tutorial_player::move_pointer(const std::optional<pointi> to, const double seconds)
@@ -1543,19 +1542,18 @@ void tutorial_player::hover()
 		return;
 	}
 
-	const auto& view_frame = _app._view_frame;
-	if (!view_frame) return;
+	auto& view_frame = _app.body();
 
 	std::optional<pointi> local;
 	std::optional<pointi> elsewhere;
 
 	if (_pointer_shown)
 	{
-		const auto origin = view_frame->frame()->client_to_screen({});
+		const auto origin = view_frame.frame().client_to_screen({});
 		const auto at = pointer_now();
 		const pointi p{at.x - origin.x, at.y - origin.y};
-		if (frame_at(at) != _app._app_frame) elsewhere = at;
-		else if (recti(view_frame->extent()).contains(p)) local = p;
+		if (&frame_at(at) != &_app.window()) elsewhere = at;
+		else if (recti(view_frame.extent()).contains(p)) local = p;
 	}
 
 	// On the other screen it moves as over the window, and leaves it as it leaves.
@@ -1571,8 +1569,8 @@ void tutorial_player::hover()
 
 	if (local == _hovered) return;
 
-	if (local) view_frame->on_pointer_move({.loc = *local});
-	else if (_hovered) view_frame->on_pointer_leave({.loc = *_hovered});
+	if (local) view_frame.on_pointer_move({.loc = *local});
+	else if (_hovered) view_frame.on_pointer_leave({.loc = *_hovered});
 	_hovered = local;
 }
 
@@ -1614,10 +1612,7 @@ void tutorial_player::click(const bool twice, const platform::key_state keys)
 	case tutorial_anchor_kind::address: app._search_edit->focus(); return;
 
 	case tutorial_anchor_kind::month:
-		if (const auto& sidebar = app._view_items->sidebar())
-		{
-			sidebar->_history_chart->open_month(app._view_frame, _pointed->year, _pointed->month - 1);
-		}
+		app._view_items->sidebar()._history_chart->open_month(app.body(), _pointed->year, _pointed->month - 1);
 		return;
 
 	case tutorial_anchor_kind::button: app.invoke(_pointed->command); return;
@@ -1626,11 +1621,11 @@ void tutorial_player::click(const bool twice, const platform::key_state keys)
 	}
 
 	// Anywhere in the view: the press and release, and a second for a double-click, as the platform passes them on.
-	const auto& view_frame = app._view_frame;
-	const auto origin = view_frame->frame()->client_to_screen({});
+	auto& view_frame = app.body();
+	const auto origin = view_frame.frame().client_to_screen({});
 	const pointi p{_pointer_to.x - origin.x, _pointer_to.y - origin.y};
 
-	if (!recti(view_frame->extent()).contains(p))
+	if (!recti(view_frame.extent()).contains(p))
 	{
 		++_outcome.missed;
 		say("a click outside the view does nothing");
@@ -1640,26 +1635,26 @@ void tutorial_player::click(const bool twice, const platform::key_state keys)
 	// A press on the view gives it the keyboard.
 	if (!app._view_has_focus) app.focus_view();
 
-	view_frame->on_pointer_move({.loc = p});
-	view_frame->on_pointer_down({.loc = p, .keys = keys});
-	view_frame->on_pointer_up({.loc = p, .keys = keys});
+	view_frame.on_pointer_move({.loc = p});
+	view_frame.on_pointer_down({.loc = p, .keys = keys});
+	view_frame.on_pointer_up({.loc = p, .keys = keys});
 
 	if (twice)
 	{
-		view_frame->on_double_click({.loc = p, .keys = keys});
-		view_frame->on_pointer_up({.loc = p, .keys = keys});
+		view_frame.send_event(ui::double_click_event{{.loc = p, .keys = keys}});
+		view_frame.on_pointer_up({.loc = p, .keys = keys});
 	}
 
 	// The release looks again at where the system's pointer is; this one is still here.
-	view_frame->on_pointer_move({.loc = p});
+	view_frame.on_pointer_move({.loc = p});
 	_hovered = p;
 }
 
 bool tutorial_player::send_pointer_input(const platform::pointer_action input, const platform::pointer_button button,
                                          const platform::key_state keys, const pointi at)
 {
-	const auto frame = frame_at(at);
-	return frame && ui::send_pointer(frame, input, button, at - frame->client_to_screen({}), keys);
+	auto& frame = frame_at(at);
+	return ui::send_pointer(frame, input, button, at - frame.client_to_screen({}), keys);
 }
 
 void tutorial_player::right_click(const platform::key_state keys)
@@ -1678,15 +1673,14 @@ void tutorial_player::right_click(const platform::key_state keys)
 	// As the platform raises a context menu once the right button is let go.
 	send_pointer_input(platform::pointer_action::down, platform::pointer_button::right, keys, _pointer_to);
 	send_pointer_input(platform::pointer_action::up, platform::pointer_button::right, keys, _pointer_to);
-	ui::send_context_menu(app._app_frame, _pointer_to - app._app_frame->client_to_screen({}));
+	ui::send_context_menu(app.window(), _pointer_to - app.window().client_to_screen({}));
 }
 
 void tutorial_player::wheel(const int notches)
 {
-	const auto frame = _pointed ? frame_at(_pointer_to) : nullptr;
+	auto& frame = frame_at(_pointer_to);
 
-	if (!_pointed || !frame ||
-	    !ui::send_wheel(frame, _pointer_to - frame->client_to_screen({}), notches * wheel_detent))
+	if (!_pointed || !ui::send_wheel(frame, _pointer_to - frame.client_to_screen({}), notches * wheel_detent))
 	{
 		++_outcome.missed;
 		say(_pointed ? "the window took no turn of the wheel"
@@ -1694,14 +1688,15 @@ void tutorial_player::wheel(const int notches)
 	}
 }
 
-void tutorial_player::key(const char32_t key, const platform::key_state keys)
+void tutorial_player::key(const platform::key key, const platform::key_state keys)
 {
 	auto& app = _app;
-	if (!app._search_has_focus && !app._focused_filter && !app._view_has_focus && !app._view_controls_have_focus)
+	if (!app._search_has_focus && app._focused_filter == app_frame::filter_box::none && !app._view_has_focus &&
+	    !app._view_controls_have_focus)
 		app.focus_view();
 
 	// As the keyboard's own: to whatever has it, the application's shortcuts first, as a user's keys go.
-	if (!ui::send_key(app._app_frame, key, keys)) app.key_down(key, keys);
+	if (!ui::send_key(app.window(), key, keys)) app.key_down(key, keys);
 }
 
 void tutorial_player::finish(const std::string_view outcome, const bool ok)

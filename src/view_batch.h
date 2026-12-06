@@ -24,7 +24,7 @@ enum class batch_tool_mode
 // not known yet takes the limit, so a large one is still reduced.
 int convert_max_side(sizei dimensions, int max_side);
 
-class batch_tool_view final : public review_list, public std::enable_shared_from_this<batch_tool_view>
+class batch_tool_view final : public review_list
 {
 	batch_tool_mode _mode = batch_tool_mode::convert;
 	std::string _title;
@@ -75,15 +75,19 @@ class batch_tool_view final : public review_list, public std::enable_shared_from
 	// Shows what the finished run did to each reviewed row, its statuses in plan order, and concludes the status
 	// line with the counts and the first error.
 	void show_run_results(const std::vector<item_status>& statuses, std::string_view error);
-	// Called from the worker: hands a finished run back to the UI thread as one status per row, and what it changed to
-	// the session's recent changes.
-	static void queue_run_results(const view_state& s, const std::shared_ptr<batch_tool_view>& view, size_t generation,
-	                              std::vector<item_status> statuses, std::string fatal, std::string first_error,
-	                              std::shared_ptr<detach_file_handles> detach, std::string title,
-	                              session_change change);
+	// What a run's worker reports back on the UI thread: one status per row, the fault that stopped it before any row
+	// was tried, the first error, and what it changed. Made as the run starts, it reaches the view only while the view
+	// lives, and holds the run's detached file handles until then.
+	using run_results = std::function<void(std::vector<item_status>, std::string, std::string, session_change)>;
+	run_results finish_run(size_t generation, std::shared_ptr<detach_file_handles> detach, std::string title);
+	// The progress a run's worker reports back on the UI thread: the row it has reached, and how many it has tried.
+	std::function<void(size_t, size_t)> reach_run_row(size_t generation);
+	// Called from the worker: hands a finished run back to the UI thread.
+	static void queue_run_results(const view_state& s, const run_results& finished, std::vector<item_status> statuses,
+	                              std::string fatal, std::string first_error, session_change change);
 
 public:
-	batch_tool_view(view_state& state, view_host_ptr host) : review_list(state, std::move(host)) { col_count = 3; }
+	batch_tool_view(view_state& state, ui::element_host& host) : review_list(state, host) { col_count = 3; }
 
 	void mode(const batch_tool_mode value)
 	{
@@ -113,7 +117,7 @@ public:
 	// Refresh means one thing in every mode: re-plan from what is on disk now. That is worth doing
 	// during review, and it is the only way out of results mode, so it is offered whenever idle.
 	bool can_refresh() const { return !progress().active && showing_results(); }
-	view_controls_host_ptr controls(const ui::frame_ptr& owner);
+	view_controls_host& controls(ui::frame& owner);
 	std::string_view title() override;
 	view_bars bars() const override;
 	text_t empty_message() override { return tt.no_items_selected_message; }

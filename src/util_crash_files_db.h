@@ -10,6 +10,7 @@
 // scan them again, and keeps that list bounded, attributed and recoverable.
 
 #pragma once
+#include <fstream>
 
 class crash_files_db
 {

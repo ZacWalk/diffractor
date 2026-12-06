@@ -171,6 +171,7 @@ namespace
 		t.input_schema = std::format(
 			R"({{"type":"object","properties":{{"to":{{"type":"string","description":"A folder's full path, or a search"}},{},{}}},"required":["to"],"additionalProperties":false}})",
 			list_property, wait_property);
+		t.annotations.read_only = true;
 		t.handler = [&host, &app](const core::mcp::call_ptr& call)
 		{
 			const auto to = call->text("to");
@@ -184,7 +185,7 @@ namespace
 
 			if (host.refused_while_modal(call)) return;
 
-			app._state.open(app._view_frame, std::string_view(to));
+			app._state.open(&app.body(), std::string_view(to));
 
 			host.answer_when(call, "navigate",
 			                 [&app] { return !app._state.is_opening() && app._item_index.searching == 0; }, 0.3,
@@ -209,10 +210,11 @@ namespace
 						"added to it - or all of them, none, or the inverse. What is selected is what commands act on.";
 		t.input_schema =
 			R"({"type":"object","properties":{"names":{"type":"array","items":{"type":"string"},"description":"File names, as the window shows them, or full paths, which tell apart files of one name in different folders"},"add":{"type":"boolean","description":"Add to the selection rather than replace it"},"all":{"type":"boolean"},"none":{"type":"boolean"},"invert":{"type":"boolean"}},"additionalProperties":false})";
+		t.annotations.read_only = true;
 		t.handler = [&host, &app](const core::mcp::call_ptr& call)
 		{
 			auto& state = app._state;
-			const auto& view = app._view_frame;
+			auto* const view = &app.body();
 			std::vector<std::string> missing;
 
 			if (host.refused_while_modal(call)) return;
@@ -455,8 +457,13 @@ namespace
 	// The task's panel, read as a dialog is read.
 	ui::agent_form panel_form(const ui::agent_host& host, const app_frame& app)
 	{
-		const auto panel = app._view_frame ? app._view_frame->_panel : nullptr;
-		return panel ? host.read_form(panel->_controls) : ui::agent_form{};
+		const auto* const panel = app.body().panel();
+		if (!panel) return {};
+		std::vector<ui::element*> roots;
+		roots.reserve(panel->_controls.size());
+		for (const auto& c : panel->_controls)
+			if (c) roots.push_back(c.get());
+		return host.read_form(roots);
 	}
 
 	// Which of a review's rows to name: those with a cell holding `contains` - in `column` where it names one - a page
@@ -662,7 +669,7 @@ namespace
 		for (const auto& t : form.texts) text += "\n  " + t;
 		text += form.checks_and_fields_text();
 
-		if (const auto list = std::dynamic_pointer_cast<review_list>(view)) write_review(json, text, *list, wanted);
+		if (auto* const list = dynamic_cast<review_list*>(view)) write_review(json, text, *list, wanted);
 
 		json.end_object();
 		return core::mcp::structured_result(std::move(text), json.str());
@@ -695,7 +702,7 @@ namespace
 	// goes back to the view first, which closes any suggestions a field offered as it was typed into.
 	void answer_task_set(ui::agent_host& host, app_frame& app, const ui::agent_job_ptr& job)
 	{
-		if (app._view_frame) app._view_frame->keyboard_to(keyboard_area::view, nullptr);
+		app.body().keyboard_to(keyboard_area::view, nullptr);
 
 		host.when([&app] { return agent_window_caught_up(app); }, caught_up_quiet_s, caught_up_timeout_s,
 		          [&host, &app, job](bool)

@@ -108,7 +108,7 @@ render::texture_sampler calc_video_sampler(sized picture_extent, sizei texture_e
                                            const core::orientation& orientation, bool interactive = false);
 void draw_texture_info(render::draw_context& rc, recti media_bounds, const render::texture_ptr& tex,
                        core::orientation orientation, render::texture_sampler sampler, float alpha);
-core::unique_paths make_unique_paths(core::paths selection);
+df::unique_paths make_unique_paths(core::paths selection);
 
 struct media_preview_state
 {
@@ -168,12 +168,13 @@ struct media_preview_state
 // - query, auto_complete             : Search and suggestions
 //
 // See app_workers.cpp for the implementation: platform::work_queue queues and the workers that serve them.
-class async_strategy : public av_host, public df::async_i
+class async_strategy : public df::async_i
 {
 public:
-	~async_strategy() override = default;
+	virtual ~async_strategy() = default;
 
-	void queue_ui(std::function<void()> f) override = 0;
+	virtual void invalidate_view(view_invalid invalid) = 0;
+	virtual void queue_ui(std::function<void()> f) = 0;
 	void queue_async(async_queue q, std::function<void()> f) override = 0;
 	// Runs f no sooner than delay_ms from now, superseding anything already waiting on that queue. The
 	// wait happens in the worker's own wait, so it costs no thread. Only the coalescing queues
@@ -241,7 +242,7 @@ private:
 template <typename T> class ui_owned_ptr
 {
 public:
-	ui_owned_ptr(async_strategy& async, std::shared_ptr<T> p) noexcept : _async(&async), _p(std::move(p)) {}
+	ui_owned_ptr(async_strategy& async, std::shared_ptr<T> p) noexcept : _async(async), _p(std::move(p)) {}
 
 	ui_owned_ptr(const ui_owned_ptr&) = default;
 	ui_owned_ptr& operator=(const ui_owned_ptr&) = default;
@@ -256,7 +257,7 @@ public:
 		// hop costs one queued message that releases a reference and does nothing else.
 		if (_p && !platform::is_ui_thread())
 		{
-			_async->queue_ui([p = std::move(_p)] {});
+			_async.get().queue_ui([p = std::move(_p)] {});
 		}
 	}
 
@@ -268,7 +269,9 @@ public:
 	const std::shared_ptr<T>& shared() const noexcept { return _p; }
 
 private:
-	async_strategy* _async;
+	// The strategy whose UI queue takes the last reference: the application's, which outlives every worker. Held as
+	// a reference that a copy or a move can take on.
+	std::reference_wrapper<async_strategy> _async;
 	std::shared_ptr<T> _p;
 };
 
@@ -330,8 +333,7 @@ struct state_strategy
 	virtual void command_hover(const ui::command_ptr& c, recti window_bounds) = 0;
 
 	// UI interactions
-	virtual void track_menu(const ui::frame_ptr& parent, recti bounds,
-	                        const std::vector<ui::command_ptr>& commands) = 0;
+	virtual void track_menu(ui::frame& parent, recti bounds, const std::vector<ui::command_ptr>& commands) = 0;
 	virtual void element_broadcast(const view_element_event& event) = 0;
 	virtual void focus_view() = 0;
 
@@ -359,7 +361,7 @@ public:
 
 	const std::vector<std::string>& items() const { return _items; }
 
-	void count_strings(core::string_counts& results, const int weight, const std::string_view prefix = {}) const
+	void count_strings(df::string_counts& results, const int weight, const std::string_view prefix = {}) const
 	{
 		// Keys are views, so the text must be interned: _items is rewritten whenever a search or
 		// folder is used again, which would otherwise leave earlier counts dangling.
@@ -376,7 +378,7 @@ public:
 		}
 	}
 
-	void count(core::folder_counts& results, const int weight) const
+	void count(df::folder_counts& results, const int weight) const
 	{
 		for (const auto& i : _items)
 		{
@@ -445,7 +447,7 @@ public:
 		const auto first_text = entry.find_first_not_of("\"'");
 		if (first_text == std::string_view::npos || !core::is_path(entry.substr(first_text))) return false;
 
-		return entry.find("\"'") != std::string_view::npos || entry.find("'\"") != std::string_view::npos;
+		return entry.contains("\"'") || entry.contains("'\"");
 	}
 
 	void read(const std::string_view section, const std::string_view key, const platform::setting_file_ptr& properties)
@@ -487,7 +489,7 @@ public:
 	// The views that join the history as they are opened: those a search is opened from.
 	static bool is_history_view(const view_type v) { return v == view_type::explore || v == view_type::faces; }
 
-	void count_strings(core::string_counts& results, const int weight) const
+	void count_strings(df::string_counts& results, const int weight) const
 	{
 		for (const auto& h : _history)
 		{
@@ -504,7 +506,7 @@ public:
 		}
 	}
 
-	void count_folders(core::folder_counts& results, int weight) const
+	void count_folders(df::folder_counts& results, int weight) const
 	{
 		if (weight == 0)
 		{
@@ -1320,7 +1322,7 @@ private:
 	struct unpublished_open_t
 	{
 		df::search_t search;
-		core::unique_paths selection;
+		df::unique_paths selection;
 		bool path_changed = false;
 	};
 
@@ -1340,11 +1342,10 @@ private:
 
 	void refresh_sibling_folders();
 	// One step back or forward through the history: to a listing, opened as any search is, or to a view over it.
-	void browse_history(const view_host_base_ptr& view, int direction);
-	bool open_search(const view_host_base_ptr& view, const df::search_t& search, const core::unique_paths& selection,
+	void browse_history(view_host_base* view, int direction);
+	bool open_search(view_host_base* view, const df::search_t& search, const df::unique_paths& selection,
 	                 bool external_file);
-	bool open_validated(const view_host_base_ptr& view, const df::search_t& new_search,
-	                    const core::unique_paths& selection);
+	bool open_validated(view_host_base* view, const df::search_t& new_search, const df::unique_paths& selection);
 
 public:
 	df::item_element_ptr _edit_item;
@@ -1469,7 +1470,7 @@ public:
 	const df::item_element_ptr& hover_item() const { return _hover; }
 
 	// Marks (or unmarks) an item as hovered, keeping the cached hover item in sync with the style bit.
-	void hover_item(const view_host_base_ptr& view, const df::item_element_ptr& i, bool is_hover);
+	void hover_item(view_host_base* view, const df::item_element_ptr& i, bool is_hover);
 
 	bool search_is_favorite() const { return _search_is_favorite; }
 
@@ -1491,18 +1492,18 @@ public:
 		return false;
 	}
 
-	void clear_error_items(const view_host_base_ptr& view) const
+	void clear_error_items(view_host_base* view) const
 	{
 		for (const auto& g : _item_groups)
 		{
 			for (const auto& i : g->items())
 			{
-				i->is_error(false, view, i);
+				i->is_error(false, view);
 			}
 		}
 	}
 
-	bool enter(const view_host_base_ptr& view);
+	bool enter(view_host_base* view);
 	void toggle_full_screen() const { _events.toggle_full_screen(); }
 	void make_visible(const df::item_element_ptr& i) const { _events.make_visible(i); }
 	void invalidate_view(const view_invalid invalid) const { _async.invalidate_view(invalid); }
@@ -1510,6 +1511,10 @@ public:
 	bool has_pin() const { return _pin_item != nullptr; }
 
 	view_elements_ptr create_selection_controls(bool compact = false);
+	void populate_single_media_controls(ui::panel_element& result, const display_state_ptr& d, bool compact);
+	void populate_single_file_controls(ui::panel_element& result, const df::item_element_ptr& item);
+	void populate_comparison_controls(ui::panel_element& result, const display_state_ptr& d, bool compact);
+	void populate_multi_selection_controls(ui::panel_element& result, const df::item_set& selected, bool compact);
 	view_element_ptr create_selection_description();
 
 	// docs/locations.md#item-locations: the UI-thread reader of derived location attribution. Resolving reads
@@ -1548,7 +1553,7 @@ public:
 
 	ui::command_ptr find_command(const commands cmd) const { return _events.find_command(cmd); }
 
-	void track_menu(const ui::frame_ptr& parent, const recti recti, const std::vector<ui::command_ptr>& commands) const
+	void track_menu(ui::frame& parent, const recti recti, const std::vector<ui::command_ptr>& commands) const
 	{
 		_events.track_menu(parent, recti, commands);
 	}
@@ -1594,7 +1599,7 @@ public:
 	}
 	const std::deque<session_change>& session_changes() const { return _session_changes; }
 	// Opens where changed items are now, with them selected.
-	bool open_changed(const view_host_base_ptr& view, const std::vector<core::file_path>& paths);
+	bool open_changed(view_host_base* view, const std::vector<core::file_path>& paths);
 
 	// docs/design.md#undoing-a-bulk-change: the last bulk change, which Undo puts back, until a later bulk change that
 	// writes something replaces it or Diffractor closes; null when there is none. UI thread only.
@@ -1602,17 +1607,17 @@ public:
 	// Writes a reviewed bulk change to `items`, each written only where, read again just before, it still holds what
 	// was reviewed, and keeps exactly the items it wrote as the last bulk change. Answers the change's id.
 	uint64_t run_bulk_change(const df::results_ptr& results, bulk_change change, const df::item_elements& items,
-	                         const view_host_base_ptr& view);
+	                         view_host_base* view);
 	// Puts the last bulk change back on each of its items that still holds what it wrote, skipping the rest. What a
 	// failure or a cancel left unreached stays to be undone.
-	void undo_bulk_change(const df::results_ptr& results, const view_host_base_ptr& view);
+	void undo_bulk_change(const df::results_ptr& results, view_host_base* view);
 	// A bulk change's items, in its order: as the listing holds them, else as the index does, else - a file gone or
 	// moved outside Diffractor, which the write then skips - by its path alone.
 	df::item_elements bulk_change_items(const bulk_change& change) const;
 
 private:
 	std::deque<session_change> _session_changes;
-	core::unique_paths _changed_this_session;
+	df::unique_paths _changed_this_session;
 	bulk_change_ptr _bulk_change;
 	void keep_bulk_change(bulk_change_ptr change);
 
@@ -1640,7 +1645,7 @@ public:
 	// The detached playable item that will be reopened, so a write to it can be asked for its handle.
 	core::file_path detached_display_av_path() const;
 
-	core::folder_counts known_folders() const;
+	df::folder_counts known_folders() const;
 
 	df::item_element_ptr end_item(bool forward) const;
 	df::item_element_ptr next_item(bool forward, bool extend) const;
@@ -1659,7 +1664,7 @@ public:
 	df::const_image_ptr first_selected_thumb() const;
 	void capture_display(const std::function<void(file_load_result)>& f) const;
 
-	core::string_counts selected_tags() const;
+	df::string_counts selected_tags() const;
 
 	group_by group_order() const { return _group_order; }
 
@@ -1692,7 +1697,7 @@ public:
 
 	std::string next_path(bool forward) const;
 	bool has_next_path(bool forward) const;
-	void open_next_path(const view_host_base_ptr& view, bool forward);
+	void open_next_path(view_host_base* view, bool forward);
 
 	view_type view_mode() const { return _view_mode; }
 
@@ -1790,10 +1795,10 @@ public:
 			if (md && md->coordinate.is_valid())
 			{
 				const auto coordinate = md->coordinate;
-				auto substitute = [&coordinate](std::ostringstream& result, const std::string_view token)
+				auto substitute = [&coordinate](std::string& result, const std::string_view token)
 				{
-					if (token == "latitude") result << core::print("%f", coordinate.latitude());
-					else if (token == "longitude") result << core::print("%f", coordinate.longitude());
+					if (token == "latitude") result += core::print("%f", coordinate.latitude());
+					else if (token == "longitude") result += core::print("%f", coordinate.longitude());
 				};
 
 				platform::open(core::replace_tokens(url_template, substitute));
@@ -1806,8 +1811,8 @@ public:
 
 	const df::item_groups& groups() const { return _item_groups; }
 
-	void browse_back(const view_host_base_ptr& view);
-	void browse_forward(const view_host_base_ptr& view);
+	void browse_back(view_host_base* view);
+	void browse_forward(view_host_base* view);
 	// Whether Back and Forward work where the user is: in Items and Fullscreen, and in the views a search is opened
 	// from, which are themselves in the history.
 	bool can_browse_history() const { return is_items_or_media_view() || history_state::is_history_view(_view_mode); }
@@ -1820,16 +1825,16 @@ public:
 
 	bool has_parent_search() const { return !_parent_search.parent.is_empty(); }
 
-	void open(const view_host_base_ptr& view, std::string_view text);
-	void open(const view_host_base_ptr& view, core::file_path path);
-	bool open_external_file(const view_host_base_ptr& view, core::file_path path);
+	void open(view_host_base* view, std::string_view text);
+	void open(view_host_base* view, core::file_path path);
+	bool open_external_file(view_host_base* view, core::file_path path);
 	bool resolve_area_search(df::search_t& search) const;
 	// Whether finding the areas `search` names that are not known yet can only add to what it lists: an area not yet
 	// known matches nothing, so finding one searched for adds its items, and finding one searched without takes them
 	// away.
 	static bool finding_areas_only_adds(const df::search_t& search);
-	bool open(const view_host_base_ptr& view, const df::search_t& path, const core::unique_paths& selection);
-	void open(const view_host_base_ptr& view, const df::item_element_ptr& i);
+	bool open(view_host_base* view, const df::search_t& path, const df::unique_paths& selection);
+	void open(view_host_base* view, const df::item_element_ptr& i);
 	void load_display_state();
 	void release_retained_textures() { _common_display_state.clear_retained_textures(); }
 
@@ -1850,7 +1855,7 @@ public:
 	void stop_c64() const;
 	// Hands a key to the running machine. False when none is running or the key is not the C64's, so the
 	// application keeps it. Escape leaves the machine.
-	bool c64_key_down(char32_t key, platform::key_state keys) const;
+	bool c64_key_down(platform::key key, platform::key_state keys) const;
 	void c64_joystick_port(int port) const;
 	// The only way to publish a player session onto a display; see display_state_t::_av_generation.
 	// An open handle, when supplied, is moved into the session instead of opening the path again. Given a start, the
@@ -1860,7 +1865,7 @@ public:
 	                     std::optional<double> start_at = {}) const;
 	// Play and Pause, which the next file selected follows: what they do to the media is remembered as Autoplay,
 	// so moving between files keeps playing, or keeps waiting, without either pressed again.
-	void play(const view_host_base_ptr& view);
+	void play(view_host_base* view);
 	void pause();
 	// docs/design.md#keyboard: , and . jump a step of Playback's back or on through the video or sound file displayed
 	// for each of steps, playing or paused as it was; nothing where it cannot seek.
@@ -1870,54 +1875,53 @@ public:
 	// and who is in it - each left out where it is not known; and whether it shows now, as fullscreen's panel would.
 	std::string other_screen_caption();
 	bool other_screen_caption_shown() const;
-	void toggle_slideshow(const view_host_base_ptr& view);
+	void toggle_slideshow(view_host_base* view);
 
 	df::unique_items existing_items() const;
 
-	void append_items(const view_host_base_ptr& view, df::item_set items, const core::unique_paths& selection,
-	                  bool is_first, bool is_complete);
+	void append_items(view_host_base* view, df::item_set items, const df::unique_paths& selection, bool is_first,
+	                  bool is_complete);
 	// What a command has just deleted or moved away leaves the listing where it stood, and the cursor lands on next,
 	// rather than the search being run again: a search the index answers would list the files until the index caught
 	// up, and the listing would not stay where the user had it (#265). The index still learns of the change, and the
 	// refresh that follows confirms it. Called once the command's detach_file_handles has let go, so the item landed
 	// on plays as a selected one does.
-	void remove_items(const view_host_base_ptr& view, const df::item_set& gone, const df::item_element_ptr& next);
+	void remove_items(view_host_base* view, const df::item_set& gone, const df::item_element_ptr& next);
 	// Whether the display shows one of these items, so a command taking them away keeps it closed rather than having
 	// the guard that let go of it open it again.
 	bool displays_one_of(const df::item_set& items) const;
 
-	df::process_result can_process_selection_and_mark_errors(const view_host_base_ptr& view,
+	df::process_result can_process_selection_and_mark_errors(view_host_base* view,
 	                                                         df::process_items_type file_types) const;
 	// The same test against a set the caller names. A per-item command operates on one item that
 	// need not be selected at all, and holding it to the selection's eligibility answers about the
 	// wrong files in both directions.
-	df::process_result can_process_items_and_mark_errors(const view_host_base_ptr& view, const df::item_set& items,
+	df::process_result can_process_items_and_mark_errors(view_host_base* view, const df::item_set& items,
 	                                                     df::process_items_type file_types) const;
-	bool can_process_selection(const view_host_base_ptr& view, df::process_items_type file_types) const;
+	bool can_process_selection(view_host_base* view, df::process_items_type file_types) const;
 	// Same test as can_process_selection, but keeps the reason so a disabled command can explain itself.
 	df::process_result selection_process_result(df::process_items_type file_types) const;
 
 	size_t selected_count() const { return _selected.size(); }
 
-	void select_all(const view_host_base_ptr& view);
-	void select_nothing(const view_host_base_ptr& view);
-	void select_inverse(const view_host_base_ptr& view);
-	void select_end(const view_host_base_ptr& view, bool forward, bool toggle, bool extend);
-	void select_next(const view_host_base_ptr& view, bool forward, bool toggle, bool extend);
+	void select_all(view_host_base* view);
+	void select_nothing(view_host_base* view);
+	void select_inverse(view_host_base* view);
+	void select_end(view_host_base* view, bool forward, bool toggle, bool extend);
+	void select_next(view_host_base* view, bool forward, bool toggle, bool extend);
 	// Ctrl with the keys moves the focus alone, as it moves the cursor of every list: to an item, the next or either
 	// end, while what is selected and the anchor a Shift range starts from stay as they are.
 	void move_focus(const df::item_element_ptr& i);
 	void focus_next(bool forward);
 	void focus_end(bool forward);
 	// Ctrl+Space puts the focused item in the selection or takes it out, as it does an entry of any list.
-	void toggle_focus(const view_host_base_ptr& view);
-	void select_next_media(const view_host_base_ptr& view, bool forward);
-	bool select(const view_host_base_ptr& view, std::string_view file_name, bool toggle);
-	void select(const view_host_base_ptr& view, const df::item_elements& items, bool toggle);
-	void select(const view_host_base_ptr& view, const df::item_element_ptr& i, bool toggle, bool extend,
-	            bool continue_slideshow);
-	void select(const view_host_base_ptr& view, recti selection_bounds, bool toggle);
-	void unselect(const view_host_base_ptr& view, const df::item_element_ptr& i);
+	void toggle_focus(view_host_base* view);
+	void select_next_media(view_host_base* view, bool forward);
+	bool select(view_host_base* view, std::string_view file_name, bool toggle);
+	void select(view_host_base* view, const df::item_elements& items, bool toggle);
+	void select(view_host_base* view, const df::item_element_ptr& i, bool toggle, bool extend, bool continue_slideshow);
+	void select(view_host_base* view, recti selection_bounds, bool toggle);
+	void unselect(view_host_base* view, const df::item_element_ptr& i);
 
 	group_and_item item_group(const df::item_element_ptr& ii) const
 	{
@@ -1959,7 +1963,7 @@ public:
 		return {};
 	}
 
-	bool escape(const view_host_base_ptr& view);
+	bool escape(view_host_base* view);
 	bool update_selection();
 	df::item_element_ptr find_displayed_item_by_name(std::string_view file_name) const;
 	df::item_element_ptr find_displayed_item_by_path(core::file_path path) const;
@@ -1968,23 +1972,20 @@ public:
 	void toggle_group_order();
 	void group_order(std::optional<group_by> group, std::optional<sort_by> order);
 	void stop();
-	void tick(const view_host_base_ptr& view, double time_now);
+	void tick(view_host_base* view, double time_now);
 	void view_mode(view_type m);
-	void toggle_rating(const df::results_ptr& results, const df::item_elements& items, int r,
-	                   const view_host_base_ptr& view);
+	void toggle_rating(const df::results_ptr& results, const df::item_elements& items, int r, view_host_base* view);
 	int displayed_rating() const;
 
 	void modify_items(const df::results_ptr& dlg, icon_index icon, std::string_view title,
-	                  const df::item_elements& items_to_modify, const metadata_edits& edits,
-	                  const view_host_base_ptr& view);
-	void modify_items(const ui::frame_ptr& frame, icon_index icon, std::string_view title,
-	                  const df::item_elements& items_to_modify, const metadata_edits& edits,
-	                  const view_host_base_ptr& view);
+	                  const df::item_elements& items_to_modify, const metadata_edits& edits, view_host_base* view);
+	void modify_items(ui::frame& frame, icon_index icon, std::string_view title,
+	                  const df::item_elements& items_to_modify, const metadata_edits& edits, view_host_base* view);
 	// One in-place batch write. The caller says what each item's edit is; everything behind the write -
 	// the write claim, the scan taken through the coherent handle, the image and handle handed to the
 	// display, and the background rescan - is the same whether the edit touches metadata, pixels, or both.
 	void modify_items(const df::results_ptr& results, const df::item_elements& items_to_modify,
-	                  const batch_edit_spec& spec, const view_host_base_ptr& view);
+	                  const batch_edit_spec& spec, view_host_base* view);
 
 	void invoke(const commands id) const { _events.invoke(id); }
 

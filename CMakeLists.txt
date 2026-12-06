@@ -54,12 +54,14 @@ endif ()
 # Release except one define, so it is an option over Release here rather than a configuration type
 # that would have to restate all of them. WINSTORE disables application-owned updates.
 option(DIFFRACTOR_WINSTORE "Build the Microsoft Store variant" OFF)
+option(DD_SIBLINGS "Build a dependency from the sibling checkout its declaration names, where one exists" ON)
 
 if (NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug)
 endif ()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dependencies.cmake")
 include(DiffractorCompilerPolicy)
 include(DiffractorDependency)
 
@@ -247,7 +249,6 @@ set(DIFFRACTOR_PORTABLE_SOURCES
         src/model_search.cpp
         src/model_search_index.cpp
         src/model_tile_cache.cpp
-        src/render_charts.cpp
         src/render_globe.cpp
         src/render_panorama.cpp
         src/ui_elements.cpp
@@ -359,39 +360,29 @@ FetchContent_GetProperties(facedetection SOURCE_DIR _facedetection_source_dir)
 set_property(SOURCE src/test_faces.cpp APPEND PROPERTY COMPILE_DEFINITIONS
         "DIFFRACTOR_FACEDETECTION_SOURCE_DIR=\"${_facedetection_source_dir}\"")
 
-# The application's own assets - the index's schema and the world map - are generated into a
-# translation unit rather than read from disk, so the executable stays self-contained and a resource
-# cannot go missing beside it. Each is a configure dependency: file(READ) is not tracked, and editing
-# one would otherwise leave the build running the old copy.
-function(diffractor_embed_resource SYMBOL SOURCE OUT_TEXT)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SOURCE}")
-    file(READ "${SOURCE}" _hex HEX)
-    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _bytes "${_hex}")
-    string(LENGTH "${_hex}" _hex_length)
-    math(EXPR _length "${_hex_length} / 2")
-
-    # A literal semicolon has to arrive by value; escaping one inside a quoted argument leaves
-    # the backslash in the written file.
-    string(ASCII 59 _t)
-
-    set(${OUT_TEXT}
-            "extern const unsigned char ${SYMBOL}[]${_t}\nextern const unsigned long ${SYMBOL}_size${_t}\nconst unsigned char ${SYMBOL}[] = {${_bytes}}${_t}\nconst unsigned long ${SYMBOL}_size = ${_length}${_t}\n"
-            PARENT_SCOPE)
-endfunction()
-
-diffractor_embed_resource(diffractor_resource_sql
-        "${CMAKE_SOURCE_DIR}/src/Res/create_tables.sql" _sql_text)
-diffractor_embed_resource(diffractor_resource_map_png
-        "${CMAKE_SOURCE_DIR}/src/Res/map-hires.png" _map_png_text)
-diffractor_embed_resource(diffractor_resource_icon_font
-        "${CMAKE_SOURCE_DIR}/src/Res/FluentSystemIcons-Resizable.ttf" _icon_font_text)
-
+# The application's own assets - the index's schema, world map and icon font - are compiled into a
+# generated translation unit through libdesktop's shared embed script so the executable stays
+# self-contained without custom configure-time hex encoding.
+set(_diffractor_resource_inputs
+        "${CMAKE_SOURCE_DIR}/src/Res/create_tables.sql"
+        "${CMAKE_SOURCE_DIR}/src/Res/map-hires.png"
+        "${CMAKE_SOURCE_DIR}/src/Res/FluentSystemIcons-Resizable.ttf")
+set(_diffractor_resource_symbols
+        diffractor_resource_sql
+        diffractor_resource_map_png
+        diffractor_resource_icon_font)
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated")
 set(_generated_resources "${CMAKE_BINARY_DIR}/generated/platform_resources.cpp")
-# Written through configure_file so an unchanged resource does not restamp the file and force a
-# rebuild on every configure.
-file(WRITE "${_generated_resources}.in"
-        "// Generated from src/Res by CMake. Do not edit.\n\n${_sql_text}\n${_map_png_text}\n${_icon_font_text}")
-configure_file("${_generated_resources}.in" "${_generated_resources}" COPYONLY)
+add_custom_command(
+        OUTPUT "${_generated_resources}"
+        COMMAND "${CMAKE_COMMAND}"
+                "-DOUTPUT=${_generated_resources}"
+                "-DINPUTS=${_diffractor_resource_inputs}"
+                "-DSYMBOLS=${_diffractor_resource_symbols}"
+                -P "${LIBDESKTOP_CMAKE_DIR}/embed_binary_resources.cmake"
+        DEPENDS ${_diffractor_resource_inputs} "${LIBDESKTOP_CMAKE_DIR}/embed_binary_resources.cmake"
+        COMMENT "Embedding Diffractor resources"
+        VERBATIM)
 # A table of bytes needs none of the application's headers.
 set_source_files_properties("${_generated_resources}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
@@ -400,15 +391,26 @@ if (WIN32)
 
     set(DIFFRACTOR_PLATFORM_SOURCES
             src/platform_win_av.cpp
+            src/platform_win_media_shell.cpp
+            src/platform_win_portable_devices.cpp
             src/platform_win_record.cpp
             src/platform_win_res.rc
             "${_generated_resources}"
     )
-else ()
-    list(APPEND DIFFRACTOR_TEST_SOURCES src/test_platform_linux.cpp)
+elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND DIFFRACTOR_TEST_SOURCES src/test_platform_linux.cpp src/test_platform_linux_mtp.cpp)
 
     set(DIFFRACTOR_PLATFORM_SOURCES
             src/platform_linux_app.cpp
+            src/platform_linux_media_shell.cpp
+            src/platform_linux_mtp.cpp
+            src/platform_linux_mtp_libmtp.cpp
+            "${_generated_resources}"
+    )
+else ()
+    set(DIFFRACTOR_PLATFORM_SOURCES
+            src/platform_linux_app.cpp
+            src/platform_linux_media_shell.cpp
             "${_generated_resources}"
     )
 endif ()
@@ -420,6 +422,12 @@ add_executable(diffractor
 )
 
 if (NOT WIN32)
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(LIBMTP REQUIRED IMPORTED_TARGET GLOBAL libmtp)
+        target_link_libraries(diffractor PRIVATE PkgConfig::LIBMTP)
+    endif ()
+
     set(_app_icon_source "${CMAKE_CURRENT_SOURCE_DIR}/src/Res/app-icon.bmp")
     set(_app_icon_cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/app_icon.cpp")
     add_custom_command(OUTPUT "${_app_icon_cpp}"
@@ -430,7 +438,9 @@ if (NOT WIN32)
             VERBATIM)
     target_sources(diffractor PRIVATE "${_app_icon_cpp}")
     set_source_files_properties("${_app_icon_cpp}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-    include(DiffractorLinuxInstall)
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        include(DiffractorLinuxInstall)
+    endif ()
 endif ()
 
 target_include_directories(diffractor PRIVATE
@@ -473,9 +483,11 @@ endforeach ()
 # naming them here is what puts them inside the rescan group below.
 get_property(_grouped_archives GLOBAL PROPERTY DIFFRACTOR_GROUPED_ARCHIVES)
 list(APPEND DIFFRACTOR_LINK_DEPENDENCIES ${_grouped_archives})
-list(APPEND DIFFRACTOR_LINK_DEPENDENCIES libfiles::libfiles libdesktop::ui lib64::host lib64::lib64 libmug::libmug)
+list(APPEND DIFFRACTOR_LINK_DEPENDENCIES libfiles::libfiles libfiles::png libdesktop::ui libdesktop::render
+        libdesktop::platform libdesktop::core lib64::host lib64::lib64 libmug::libmug)
 
-if (MSVC)
+if (MSVC OR APPLE)
+    # MSVC's link.exe and Apple's ld64 resolve circular archive references without --start-group/--end-group.
     target_link_libraries(diffractor PRIVATE ${DIFFRACTOR_LINK_DEPENDENCIES})
 else ()
     # These archives genuinely reference each other in both directions -- dng calls into jxl, raw
@@ -502,7 +514,7 @@ endif ()
 # (platform::known_folder::running_app_folder), which is the install layout on both platforms and
 # exe/ in this tree.
 #
-# On Windows the binary goes there, under the name the rest of the toolchain expects: dd.psd1,
+# On Windows the binary goes there, under the name the rest of the toolchain expects: dd.ps1,
 # tools/diffractor.ps1, installer/diff.nsi, the MSIX staging and the symbol store all name
 # diffractor64, diffractor32 or diffractor rather than asking the build what it produced. Elsewhere
 # the binary stays in the build directory and the runtime files are linked beside it, because a
@@ -566,10 +578,9 @@ endif ()
 # ---------------------------------------------------------------------------------------------
 # Tests
 #
-# What `dd test` runs, through CTest (docs/testing.md). Every check is labelled diffractor, the
-# test label dd.psd1 gives the application, and headless, since none shows a window; the
-# application's own suite and translation validator are unit as well. On Linux only the suite is
-# registered: the scripts around it run on Windows.
+# What `dd test` runs, through CTest (docs/testing.md). Every check is labelled diffractor
+# and headless, since none shows a window; the application's own suite and translation validator
+# are unit as well. On Linux only the suite is registered: the scripts around it run on Windows.
 # ---------------------------------------------------------------------------------------------
 
 include(CTest)
@@ -631,7 +642,7 @@ elseif (BUILD_TESTING)
                 ${_python} -m unittest discover -s "${CMAKE_SOURCE_DIR}/tools" -p test_check_windows7_imports.py)
         diffractor_add_check(translations "diffractor;headless" 120
                 ${_python} "${CMAKE_SOURCE_DIR}/tools/check_translations.py" --platform-text-header "${_platform_text}")
-        # An agent session driven end to end over its pipes, as an MCP client drives one (docs/agents.md).
+        # An agent session driven end to end over its pipes, as an MCP client drives one (docs/mcp.md).
         diffractor_add_check(agent-session "diffractor;headless" 300
                 ${_python} "${CMAKE_SOURCE_DIR}/tools/test_mcp_session.py" "$<TARGET_FILE:diffractor>")
     else ()

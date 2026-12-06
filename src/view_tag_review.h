@@ -33,7 +33,7 @@ struct tag_review_edit
 std::optional<tag_review_edit> plan_tag_review(std::string_view item_tags, std::string_view tag,
                                                std::string_view new_name);
 
-class tag_review_view final : public review_list, public std::enable_shared_from_this<tag_review_view>
+class tag_review_view final : public review_list
 {
 	enum class subject
 	{
@@ -57,13 +57,13 @@ class tag_review_view final : public review_list, public std::enable_shared_from
 	// The bulk change this review made, while it is the one Undo puts back.
 	uint64_t _made = 0;
 
-	// The parts of the panel that follow the review.
-	std::shared_ptr<view_info_element> _info;
-	std::shared_ptr<text_element> _count;
+	// The parts of the panel that follow the review, in the view's own panel and made again with it, by id.
+	ui::element_id _info = 0;
+	ui::element_id _count = 0;
 	std::string _title;
 
 public:
-	tag_review_view(view_state& state, view_host_ptr host) : review_list(state, std::move(host)) { col_count = 3; }
+	tag_review_view(view_state& state, ui::element_host& host) : review_list(state, host) { col_count = 3; }
 
 	std::array<text_t, max_col_count> col_titles() override
 	{
@@ -117,7 +117,7 @@ public:
 
 	view_bars bars() const override;
 
-	view_controls_host_ptr controls(const ui::frame_ptr& owner);
+	view_controls_host& controls(ui::frame& owner);
 
 private:
 	std::vector<row_element_ptr> change_rows();

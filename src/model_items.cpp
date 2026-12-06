@@ -33,9 +33,9 @@ namespace df
 /////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////
 
-df_assert_pod(df::group_key);
-df_assert_pod(df::file_group_histogram);
-df_assert_movable(df::item_set);
+core_assert_pod(df::group_key);
+core_assert_pod(df::file_group_histogram);
+core_assert_movable(df::item_set);
 
 //////////////////////////////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////////////////
@@ -541,9 +541,7 @@ static df::group_key aspect_ratio_key(const df::item_element_ptr& i)
 	return result;
 }
 
-class toggle_item_display_element final :
-	public std::enable_shared_from_this<toggle_item_display_element>,
-	public view_element
+class toggle_item_display_element final : public view_element
 {
 	df::weak_item_group_ptr _parent;
 	const icon_index _icon = icon_index::details;
@@ -567,8 +565,8 @@ public:
 		return {mc.icon_cxy, mc.icon_cxy};
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
@@ -584,7 +582,7 @@ public:
 
 	void tooltip(view_hover_element& hover, const pointi /*loc*/, const pointi element_offset) const override
 	{
-		hover.elements->add(std::make_shared<text_element>(tt.tooltip_toggle_details_selected));
+		hover.elements->add(std::make_unique<text_element>(tt.tooltip_toggle_details_selected));
 		hover.window_bounds = hover.active_bounds = bounds.offset(element_offset);
 	}
 };
@@ -696,7 +694,10 @@ static void sort_items(df::item_elements& items, const group_by group_mode, cons
 	{
 		const auto lmd = l->metadata();
 		const auto rmd = r->metadata();
-		const auto album_of = [](const prop::item_metadata_const_ptr& md) { return md ? md->album : core::cached{}; };
+		const auto album_of = [](const prop::item_metadata_const_ptr& md)
+		{
+			return md ? md->album : core::cached{};
+		};
 		const auto artist_of = [](const prop::item_metadata_const_ptr& md)
 		{
 			return !md ? core::cached{} : is_empty(md->album_artist) ? md->artist : md->album_artist;
@@ -1140,8 +1141,14 @@ static int calc_item_line_height()
 	return setting.item_scale_dimension();
 }
 
-std::shared_ptr<group_title_control> df::build_group_title(view_state& s, const view_host_base_ptr& view,
-                                                           const item_group_ptr& g)
+df::item_group::item_group(view_state& s, item_elements items, const item_group_display display, group_key key) noexcept
+	: _state(s), _items(std::move(items)), _display(display), _key(key)
+{
+}
+
+df::item_group::~item_group() = default;
+
+group_title_control* df::build_group_title(view_state& s, view_host_base* view, const item_group_ptr& g)
 {
 	assert_true(platform::is_ui_thread());
 
@@ -1153,45 +1160,46 @@ std::shared_ptr<group_title_control> df::build_group_title(view_state& s, const 
 
 	if (can_cache && g->_title && g->_title_generation == generation)
 	{
-		return g->_title;
+		return g->_title.get();
 	}
 
-	auto result = std::make_shared<group_title_control>();
+	auto result = std::make_unique<group_title_control>();
+	auto* const result_ptr = result.get();
 	constexpr auto font = render::font_face::title;
 
 	g->_scroll_tooltip_text.clear();
 
-	// The title is cached on the group, and the group outlives the view, so a strong capture here
-	// would pin the view host and everything it owns.
+	// The title is cached on the group, and the group outlives the view, so the host is kept as the frame it draws in
+	// and found again when a link is clicked.
 	const auto add_title_link =
-		[g, &s, weak_view = std::weak_ptr(view), result, font](const std::string_view title, const search_t& search)
+		[g, &s, view = view_host_ref(view), result_ptr, font](const std::string_view title, const search_t& search)
 	{
 		if (search.is_empty())
 		{
-			const auto link = std::make_shared<text_element>(title, font, render::text_style::multiline,
-			                                                 view_element_style::none);
+			auto link = std::make_unique<text_element>(title, font, render::text_style::multiline,
+			                                           view_element_style::none);
 			link->margin(4);
 			link->padding(4);
-			result->elements.emplace_back(link);
+			result_ptr->add(std::move(link));
 		}
 		else
 		{
-			const auto command = [&s, weak_view, search]
+			const auto command = [&s, view, search]
 			{
-				if (const auto host = weak_view.lock()) s.open(host, search, {});
+				s.open(view.get(), search, {});
 			};
 
 			auto tooltip = [search](const view_hover_element& popup)
 			{
 				popup.elements->add(make_icon_element(search.first_type()->icon, flex_item::no_break));
-				popup.elements->add(std::make_shared<text_element>(search.text()));
+				popup.elements->add(std::make_unique<text_element>(search.text()));
 			};
 
-			const auto link = std::make_shared<link_element>(title, command, tooltip, font,
-			                                                 render::text_style::multiline, view_element_style::none);
+			auto link = std::make_unique<link_element>(title, command, tooltip, font, render::text_style::multiline,
+			                                           view_element_style::none);
 			link->margin(4);
 			link->padding(4);
-			result->elements.emplace_back(link);
+			result_ptr->add(std::move(link));
 		}
 
 		if constexpr (font == render::font_face::title)
@@ -1332,9 +1340,9 @@ std::shared_ptr<group_title_control> df::build_group_title(view_state& s, const 
 				if (rating != 0)
 				{
 					const auto search = search_t(current_search).with(prop::rating, rating);
-					const auto command = [&s, view, search]
+					const auto command = [&s, view = view_host_ref(view), search]
 					{
-						s.open(view, search, {});
+						s.open(view.get(), search, {});
 					};
 
 					auto tooltip = [rating](const view_hover_element& popup)
@@ -1342,10 +1350,10 @@ std::shared_ptr<group_title_control> df::build_group_title(view_state& s, const 
 						popup.elements->add(make_icon_element(icon_index::star_solid, rating, flex_item::line_break));
 					};
 
-					const auto link = make_icon_link_element(icon_index::star_solid, rating, command, tooltip);
+					auto link = make_icon_link_element(icon_index::star_solid, rating, command, tooltip);
 					link->margin(4);
 					link->padding(4);
-					result->elements.emplace_back(link);
+					result->add(std::move(link));
 
 					g->_scroll_tooltip_rating = rating;
 				}
@@ -1503,27 +1511,26 @@ std::shared_ptr<group_title_control> df::build_group_title(view_state& s, const 
 		add_title_link(tt.group_title_items, {});
 	}
 
-	result->elements.emplace_back(std::make_shared<padding_element>());
+	result->add(std::make_unique<padding_element>());
 
 	if (key.type == group_key_type::folder)
 	{
-		result->elements.emplace_back(make_icon_link_element(icon_index::new_folder,
-		                                                     s.find_command(commands::tool_new_folder),
-		                                                     flex_item::right_justified));
-		result->elements.emplace_back(make_icon_link_element(icon_index::recursive,
-		                                                     s.find_command(commands::browse_recursive),
-		                                                     flex_item::right_justified));
+		result->add(make_icon_link_element(icon_index::new_folder, s.find_command(commands::tool_new_folder),
+		                                   flex_item::right_justified));
+		result->add(make_icon_link_element(icon_index::recursive, s.find_command(commands::browse_recursive),
+		                                   flex_item::right_justified));
 	}
 
-	result->elements.emplace_back(std::make_shared<toggle_item_display_element>(g));
+	result->add(std::make_unique<toggle_item_display_element>(g));
 	result->padding(8);
 	result->margin(4, 8);
 	result->set_style_bit(view_element_style::background, true);
 
-	g->_title = can_cache ? result : nullptr;
-	g->_title_generation = generation;
+	// The title it replaces goes now; a gesture on it goes first.
+	g->_title = std::move(result);
+	g->_title_generation = can_cache ? generation : 0;
 
-	return result;
+	return g->_title.get();
 }
 
 void df::item_group::update_scroll_info(const group_by order)
@@ -1763,7 +1770,7 @@ void view_state::update_item_groups()
 		}
 		else if (i->is_selected())
 		{
-			i->select(false, {}, i);
+			i->select(false, {});
 		}
 	}
 
@@ -2606,15 +2613,14 @@ namespace
 	}
 }
 
-void df::item_group::scroll_tooltip(const item_element_ptr& item, const view_elements_ptr& elements,
-                                    async_strategy& async) const
+void df::item_group::scroll_tooltip(const item_element_ptr& item, view_elements& elements, async_strategy& async) const
 {
 	constexpr auto max_thumb_dim = 80;
 
 	if (item && is_valid(item->thumbnail_surface()))
 	{
 		_scroll_tooltip_staging_item.reset();
-		elements->add(std::make_shared<surface_element>(item->thumbnail_surface(), max_thumb_dim, flex_item::center));
+		elements.add(std::make_unique<surface_element>(item->thumbnail_surface(), max_thumb_dim, flex_item::center));
 	}
 	else if (item && is_valid(item->thumbnail()))
 	{
@@ -2632,8 +2638,8 @@ void df::item_group::scroll_tooltip(const item_element_ptr& item, const view_ele
 			if (is_valid(i->thumbnail_surface()))
 			{
 				_scroll_tooltip_staging_item.reset();
-				elements->add(
-					std::make_shared<surface_element>(i->thumbnail_surface(), max_thumb_dim, flex_item::center));
+				elements.add(
+					std::make_unique<surface_element>(i->thumbnail_surface(), max_thumb_dim, flex_item::center));
 				break;
 			}
 			if (i->has_thumb())
@@ -2651,13 +2657,13 @@ void df::item_group::scroll_tooltip(const item_element_ptr& item, const view_ele
 
 	if (_scroll_tooltip_rating != 0)
 	{
-		elements->add(make_icon_element(icon_index::star_solid, _scroll_tooltip_rating, flex_item::line_break));
+		elements.add(make_icon_element(icon_index::star_solid, _scroll_tooltip_rating, flex_item::line_break));
 	}
 
 	for (const auto& t : _scroll_tooltip_text)
 	{
-		elements->add(std::make_shared<text_element>(t, render::font_face::dialog, render::text_style::multiline,
-		                                             flex_item::center | flex_item::new_line));
+		elements.add(std::make_unique<text_element>(t, render::font_face::dialog, render::text_style::multiline,
+		                                            flex_item::center | flex_item::new_line));
 	}
 }
 
@@ -2690,7 +2696,7 @@ void df::item_group::tooltip(view_hover_element& hover, const pointi loc, const 
 	}
 }
 
-view_controller_ptr df::item_group::controller_from_location(const view_host_ptr& host, const pointi loc,
+view_controller_ptr df::item_group::controller_from_location(ui::element_host& host, const pointi loc,
                                                              const pointi element_offset, hit_test_context& ctx)
 {
 	if (!bounds.offset(element_offset).contains(loc)) return nullptr;
@@ -2704,7 +2710,7 @@ view_controller_ptr df::item_group::controller_from_location(const view_host_ptr
 			if (ctx.occluded(divider))
 			{
 				auto actions = detail_divider_actions(shared_from_this(), column);
-				return std::make_shared<ui::table_divider_controller>(host, divider, std::move(actions));
+				return std::make_unique<ui::table_divider_controller>(host, divider, std::move(actions));
 			}
 		}
 
@@ -2725,12 +2731,12 @@ view_controller_ptr df::item_group::controller_from_location(const view_host_ptr
 				{
 					group->_state.sort_detail_group(group->_key, column, first_ascending);
 				};
-				return std::make_shared<ui::table_heading_controller>(host, cell.bounds, pressed, click);
+				return std::make_unique<ui::table_heading_controller>(host, cell.bounds, pressed, click);
 			}
 		}
 
 		ctx.confine(_heading_drawn);
-		return std::make_shared<view_controller>(host, _heading_drawn);
+		return std::make_unique<view_controller>(host, _heading_drawn);
 	}
 
 	const auto y = loc.y - element_offset.y;
@@ -3703,7 +3709,7 @@ void df::item_element::layout(render::measure_context& /*mc*/, const recti bound
 	_interactive_bounds = bounds_in;
 }
 
-view_controller_ptr df::item_element::controller_from_location(const view_host_ptr& /*host*/, const pointi /*loc*/,
+view_controller_ptr df::item_element::controller_from_location(ui::element_host& /*host*/, const pointi /*loc*/,
                                                                const pointi /*element_offset*/,
                                                                hit_test_context& /*ctx*/)
 {
@@ -3879,7 +3885,7 @@ void df::item_set::stage_thumbnail_surfaces(async_strategy& async, const size_t 
 }
 
 df::process_result df::item_set::can_process(const process_items_type file_types, const bool mark_errors,
-                                             const view_host_base_ptr& view) const
+                                             view_host_base* view) const
 {
 	process_result result;
 
@@ -4018,7 +4024,7 @@ df::item_display_info df::item_element::populate_info() const
 	return result;
 }
 
-void df::item_element::open(view_state& s, const view_host_base_ptr& view) const
+void df::item_element::open(view_state& s, view_host_base* view) const
 {
 	if (is_folder())
 	{

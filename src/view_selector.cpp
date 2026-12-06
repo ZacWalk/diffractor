@@ -24,7 +24,7 @@ class selector_item_controller final : public view_controller
 	pointi _last_loc;
 
 public:
-	selector_item_controller(const view_host_ptr& host, selector_view& view, const recti bounds,
+	selector_item_controller(ui::element_host& host, selector_view& view, const recti bounds,
 	                         selector_view::select_item_fn select_item, df::item_element_ptr item) :
 		view_controller(host, bounds), _view(view), _select_item(std::move(select_item)), _item(std::move(item))
 	{
@@ -35,49 +35,48 @@ public:
 		return _tracking ? platform::cursor::hand_up : platform::cursor::hand_down;
 	}
 
-	void on_pointer_down(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		view_controller::on_pointer_down(e);
-		_tracking = true;
-		_dragging = false;
-		_last_loc = e.loc;
-	}
-
-	void on_pointer_move(const platform::pointer_event& e) override
-	{
-		if (!_tracking) return;
-
-		// The distance every press goes before it is a drag, measured along the strip, the only way it pans.
-		if (_dragging || ui::is_drag(_start_loc, {e.loc.x, _start_loc.y}))
+		return ui::dispatch(event,
+		                    [this](const ui::pointer_down_event& e)
 		{
-			_dragging = true;
-			_view.scroll_by(_last_loc.x - e.loc.x);
+			if (e.button != platform::pointer_button::left) return;
+			_tracking = true;
+			_dragging = false;
 			_last_loc = e.loc;
-		}
-	}
-
-	void on_pointer_up(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		if (_tracking && _dragging)
+		},
+		                    [this](const ui::pointer_move_event& e)
 		{
-			_view.scroll_by(_last_loc.x - e.loc.x);
-		}
-		else if (_tracking && _bounds.contains(e.loc) && _select_item && _item)
-		{
-			_select_item(_item, e.keys);
-		}
-		_tracking = false;
-		_dragging = false;
-	}
+			if (!_tracking) return;
 
-	bool escape() override
-	{
-		if (!_tracking) return false;
-		_tracking = false;
-		_dragging = false;
-		return true;
+			// The distance every press goes before it is a drag, measured along the strip, the only way it pans.
+			if (_dragging || ui::is_drag(_start_loc, {e.loc.x, _start_loc.y}))
+			{
+				_dragging = true;
+				_view.scroll_by(_last_loc.x - e.loc.x);
+				_last_loc = e.loc;
+			}
+		},
+		                    [this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			if (_tracking && _dragging)
+			{
+				_view.scroll_by(_last_loc.x - e.loc.x);
+			}
+			else if (_tracking && _bounds.contains(e.loc) && _select_item && _item)
+			{
+				_select_item(_item, e.keys);
+			}
+			_tracking = false;
+			_dragging = false;
+		}, [this](const ui::escape_event&) -> bool
+		{
+			if (!_tracking) return false;
+			_tracking = false;
+			_dragging = false;
+			return true;
+		});
 	}
 };
 
@@ -88,47 +87,47 @@ class selector_scroll_controller final : public view_controller
 	int _grab_offset = 0;
 
 public:
-	selector_scroll_controller(const view_host_ptr& host, selector_view& view, const recti bounds) :
+	selector_scroll_controller(ui::element_host& host, selector_view& view, const recti bounds) :
 		view_controller(host, bounds), _view(view)
 	{
 	}
 
 	platform::cursor cursor() const override { return platform::cursor::left_right; }
 
-	void on_pointer_down(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		_tracking = true;
-		const auto thumb = _view.scrollbar_thumb_bounds();
-		_grab_offset = thumb.contains(e.loc) ? e.loc.x - thumb.left : thumb.width() / 2;
-		_view.scrollbar_to(e.loc.x - _grab_offset);
-	}
-
-	void on_pointer_move(const platform::pointer_event& e) override
-	{
-		if (_tracking) _view.scrollbar_to(e.loc.x - _grab_offset);
-	}
-
-	void on_pointer_up(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		if (_tracking)
+		return ui::dispatch(event,
+		                    [this](const ui::pointer_down_event& e)
 		{
+			if (e.button != platform::pointer_button::left) return;
+			_tracking = true;
+			const auto thumb = _view.scrollbar_thumb_bounds();
+			_grab_offset = thumb.contains(e.loc) ? e.loc.x - thumb.left : thumb.width() / 2;
 			_view.scrollbar_to(e.loc.x - _grab_offset);
+		},
+		                    [this](const ui::pointer_move_event& e)
+		{
+			if (_tracking) _view.scrollbar_to(e.loc.x - _grab_offset);
+		},
+		                    [this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			if (_tracking)
+			{
+				_view.scrollbar_to(e.loc.x - _grab_offset);
+				_tracking = false;
+			}
+		}, [this](const ui::escape_event&) -> bool
+		{
+			if (!_tracking) return false;
 			_tracking = false;
-		}
-	}
-
-	bool escape() override
-	{
-		if (!_tracking) return false;
-		_tracking = false;
-		return true;
+			return true;
+		});
 	}
 };
 
-selector_view::selector_view(view_state& state, view_host_ptr host, select_item_fn select_item) :
-	_state(state), _host(std::move(host)), _select_item(std::move(select_item))
+selector_view::selector_view(view_state& state, ui::element_host& host, select_item_fn select_item) :
+	_state(state), _host(host), _select_item(std::move(select_item))
 {
 }
 
@@ -259,14 +258,14 @@ void selector_view::items_changed(const bool path_changed)
 
 void selector_view::display_changed()
 {
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 }
 
 void selector_view::enable(const bool enabled)
 {
 	if (_enabled == enabled) return;
 	_enabled = enabled;
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 	_state.invalidate_view(view_invalid::controller);
 }
 
@@ -283,12 +282,12 @@ const selector_view::selector_item* selector_view::key_entry() const
 	return _items.empty() ? nullptr : &_items.front();
 }
 
-bool selector_view::key_down(const char32_t key, const platform::key_state keys)
+bool selector_view::key_down(const platform::key key, const platform::key_state keys)
 {
 	const auto* const entry = key_entry();
 	if (!_enabled || !entry || keys.alt) return false;
 
-	if (key == platform::keys::RETURN || key == platform::keys::SPACE)
+	if (key == platform::key::enter || key == platform::key::space)
 	{
 		if (_select_item) _select_item(entry->item, keys);
 		return true;
@@ -305,7 +304,7 @@ bool selector_view::key_down(const char32_t key, const platform::key_state keys)
 	_key_item = _items[static_cast<size_t>(to)].item;
 	_key_from = _state.focus_item();
 	make_visible(_key_item);
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 	return true;
 }
 
@@ -512,7 +511,7 @@ void selector_view::layout(render::measure_context& mc, const sizei extent)
 	if (extent.cx > 0) _scroll_to_focus = false;
 	clamp_scroll();
 	update_visible_items();
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 	_state.invalidate_view(view_invalid::controller);
 }
 
@@ -543,7 +542,7 @@ const selector_view::selector_item* selector_view::item_from_location(const poin
 	return const_cast<selector_view*>(this)->item_from_location(loc);
 }
 
-void selector_view::render(render::draw_context& dc, const view_controller_ptr controller)
+void selector_view::render(render::draw_context& dc, view_controller* const controller)
 {
 	const auto client = recti(_extent);
 	const auto text_height = dc.text_line_height(render::font_face::dialog);
@@ -601,23 +600,22 @@ void selector_view::render(render::draw_context& dc, const view_controller_ptr c
 			entry.decode_pending = true;
 			const auto request = ++entry.decode_request;
 
-			_state._async.queue_async(async_queue::load, [weak = weak_from_this(), &async = _state._async,
-			                                              item = entry.item, image, extent = image_bounds.extent(),
-			                                              can_use_yuv = render::yuv_textures_enabled, request]
+			// Decode at full thumbnail resolution rather than the current tile box so dragging the strip
+			// taller keeps already-visible tiles sharp without re-decoding on every resize step.
+			auto publish = _scope.guard([this, item = entry.item, image, request](core::surface_ptr surface)
+			{
+				if (publish_decoded_surface(item, image, request, std::move(surface)))
+				{
+					_host.frame().invalidate();
+				}
+			});
+			_state._async.queue_async(async_queue::load, [publish = std::move(publish), &async = _state._async, image,
+			                                              extent = setting.thumbnail_max_dimension,
+			                                              can_use_yuv = render::yuv_textures_enabled]
 			{
 				files ff;
 				auto surface = ff.image_to_surface(image, extent, can_use_yuv);
-
-				async.queue_ui([weak, item, image, request, surface = std::move(surface)]() mutable
-				{
-					const auto view = weak.lock();
-					if (!view) return;
-
-					if (view->publish_decoded_surface(item, image, request, std::move(surface)))
-					{
-						view->_host->frame()->invalidate();
-					}
-				});
+				async.queue_ui([publish, surface = std::move(surface)]() mutable { publish(std::move(surface)); });
 			});
 		}
 
@@ -671,18 +669,18 @@ bool selector_view::mouse_wheel(const pointi /*loc*/, const platform::wheel_notc
 	return can_scroll();
 }
 
-view_controller_ptr selector_view::controller_from_location(const view_host_ptr& host, const pointi loc,
+view_controller_ptr selector_view::controller_from_location(ui::element_host& host, const pointi loc,
                                                             hit_test_context& ctx)
 {
 	// The whole band under the tiles rather than only the track drawn in it, so a mark is pressed wherever it shows.
 	if (const recti band(0, _extent.cy - _scrollbar_height, _extent.cx, _extent.cy); can_scroll() && ctx.occluded(band))
 	{
-		return std::make_shared<selector_scroll_controller>(host, *this, band);
+		return std::make_unique<selector_scroll_controller>(host, *this, band);
 	}
 
 	if (const auto entry = item_from_location(loc); entry && _enabled)
 	{
-		return std::make_shared<selector_item_controller>(host, *this, entry->bounds.offset(-_scroll_x, 0),
+		return std::make_unique<selector_item_controller>(host, *this, entry->bounds.offset(-_scroll_x, 0),
 		                                                  _select_item, entry->item);
 	}
 	return nullptr;
@@ -697,7 +695,7 @@ void selector_view::make_visible(const df::item_element_ptr& item)
 	const auto previous_scroll = _scroll_x;
 	scroll_to_show(*found);
 	update_visible_items();
-	if (_scroll_x != previous_scroll) _host->frame()->invalidate();
+	if (_scroll_x != previous_scroll) _host.frame().invalidate();
 }
 
 bool selector_view::can_scroll() const
@@ -749,7 +747,7 @@ void selector_view::scrollbar_to(const int x)
 	_scroll_x = core::mul_div(std::clamp(x - track.left, 0, travel), _content_width - _extent.cx, travel);
 	clamp_scroll();
 	update_visible_items();
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 	_state.invalidate_view(view_invalid::controller);
 }
 
@@ -759,7 +757,7 @@ void selector_view::scroll_by(const int delta_x)
 	_scroll_x += delta_x;
 	clamp_scroll();
 	update_visible_items();
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 	_state.invalidate_view(view_invalid::controller);
 }
 

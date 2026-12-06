@@ -33,22 +33,20 @@ namespace df
 namespace faces
 {
 	// One picture's faces in the store, which are consecutive: docs/faces.md#52-the-face-store.
+	// Kept compact (40 bytes): sparse per-run metadata (dismissed names, video seen spans) lives in side maps
+	// on face_store so the common photo pays zero vector overhead.
 	struct picture_run
 	{
 		core::file_path path;
-		uint32_t first = 0;
-		uint16_t count = 0;
-		uint32_t model = 0;
 		core::date_t stamp;
 		sizei extent;
+		uint32_t first = 0;
+		uint32_t model = 0;
+		uint16_t count = 0;
 		record_status status = record_status::read;
 		uint8_t detection_revision = 0;
 		// Read from a video's frames: docs/faces.md#33-videos.
 		bool video = false;
-		// The people each face has been dismissed for, by its position in the picture.
-		std::vector<std::vector<std::string>> dismissed;
-		// In a video, the parts each face's person was seen in, by its position.
-		std::vector<std::vector<time_span>> seen;
 		// Set once a later run replaces this one, or its picture's faces are put away.
 		mutable std::atomic_bool retired = false;
 
@@ -84,9 +82,9 @@ namespace faces
 	class face_store final : core::no_copy
 	{
 	public:
-		static constexpr uint32_t block_bits = 12;
+		static constexpr uint32_t block_bits = 10;
 		static constexpr uint32_t block_size = 1u << block_bits;
-		static constexpr uint32_t max_blocks = 1u << 14;
+		static constexpr uint32_t max_blocks = 1u << 16;
 
 	private:
 		struct face_block
@@ -111,6 +109,8 @@ namespace faces
 
 		mutable core::mutex _paths_rw;
 		_Guarded_by_(_paths_rw) core::hash_map<core::file_path, uint32_t, core::ihash, core::ieq> _by_path;
+		_Guarded_by_(_paths_rw) core::hash_map<uint32_t, std::vector<std::vector<std::string>>> _dismissed;
+		_Guarded_by_(_paths_rw) core::hash_map<uint32_t, std::vector<std::vector<time_span>>> _seen;
 
 		picture_run& run_at_writer(uint32_t r);
 
@@ -138,6 +138,8 @@ namespace faces
 		face_signature signature(const uint32_t face) const { return {run_of_face(face).model, hash(face)}; }
 		const picture_run& run(uint32_t r) const;
 		const picture_run& run_of_face(uint32_t face) const { return run(entry(face).run); }
+		std::vector<std::vector<std::string>> dismissed(uint32_t r) const;
+		std::vector<std::vector<time_span>> seen(uint32_t r) const;
 		// The current run of a picture, if it has one.
 		std::optional<uint32_t> find(core::file_path path) const;
 		// The current record of a picture, rebuilt from the store, if it has one.
@@ -563,6 +565,9 @@ namespace faces
 		// off, and whether it is paused.
 		void configure(bool photos, bool videos, bool paused);
 		bool is_enabled() const { return _enabled.load(); }
+		bool is_scanning() const { return _scanning.load(std::memory_order_relaxed); }
+		// Releases the calling face worker thread's detector, embedder and decoder scratch buffers once idle.
+		static void trim_worker_memory();
 		// docs/faces.md#31-turning-it-on-and-off: whether face search reads and shows photos, and videos.
 		bool reads_photos() const { return _enabled.load() && _photos.load(); }
 		bool reads_videos() const { return _enabled.load() && _videos.load(); }

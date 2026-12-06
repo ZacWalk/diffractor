@@ -36,7 +36,7 @@ std::string crypto::hmac_sha1(const std::string_view key, const std::string_view
 	}
 	else
 	{
-		memcpy_s(hash, SHA1_BLOCK_SIZE, key.data(), key.size());
+		if (!key.empty()) std::memcpy(hash, key.data(), key.size());
 	}
 
 	uint8_t ipad[SHA1_BLOCK_SIZE];

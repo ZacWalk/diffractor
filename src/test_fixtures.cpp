@@ -361,7 +361,7 @@ int count_search_results(index_state& index, const std::string_view query)
 
 void build_index(index_state& index, database& db)
 {
-	core::index_roots paths;
+	df::index_roots paths;
 	paths.folders.emplace(test_files_folder());
 	paths.excludes.emplace(test_files_folder().combine("excluded1"));
 	paths.exclude_wildcards.emplace("exclud*2"_c);
@@ -382,7 +382,7 @@ void shared_test_context::lazy_load_index()
 {
 	if (!loaded)
 	{
-		const auto cache_path1 = test_temps.next_path();
+		const auto cache_path1 = test_temps.next_path(".jpg");
 
 		database db1(test_index);
 
@@ -416,11 +416,14 @@ void shared_test_context::lazy_load_index()
 	}
 }
 
-struct null_av_host final : av_host
+struct null_av_host final
 {
-	void invalidate_view(const view_invalid /*invalid*/) override {}
+	void invalidate_view(const view_invalid /*invalid*/) {}
 
-	void queue_ui(const std::function<void()> f) override { f(); }
+	void queue_ui(std::function<void()> f) const
+	{
+		if (auto fn = std::move(f)) fn();
+	}
 };
 
 location_cache& test_locations()

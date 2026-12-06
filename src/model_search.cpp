@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -10,6 +10,7 @@
 // model_index.cpp.
 
 #include "pch.h"
+#include <sstream>
 #include "model_search.h"
 #include "model_faces_search.h"
 #include "model_index.h"
@@ -17,8 +18,8 @@
 #include "model_locations.h"
 #include "model_tokenizer.h"
 
-df_assert_movable(df::search_t);
-df_assert_movable(df::search_term);
+core_assert_movable(df::search_t);
+core_assert_movable(df::search_term);
 
 // A search result is returned by value for every candidate an ordinary search examines, and one is
 // stored per listed item. The related distance sits in padding the type already had, so relations
@@ -115,7 +116,7 @@ df::search_t df::search_t::parse_path(const std::string_view text)
 // that never needed it. Already-quoted text is returned unchanged.
 std::string df::quote_path_term(const std::string_view path)
 {
-	if (path.find(' ') == std::string_view::npos) return std::string(path);
+	if (!path.contains(' ')) return std::string(path);
 	if (path.front() == '\"' || path.front() == '\'') return std::string(path);
 
 	std::string result;
@@ -349,7 +350,7 @@ bool df::search_t::can_be_read_from(const std::string_view text) const
 // formatted term has to agree with the tokenizer's single un-quoting rule.
 std::string df::quote_term_value(const std::string_view term_text)
 {
-	const char quote_char = term_text.find('\"') == std::string::npos ? '\"' : '\'';
+	const char quote_char = !term_text.contains('\"') ? '\"' : '\'';
 	std::string result;
 	result += quote_char;
 
@@ -414,7 +415,7 @@ static std::string term_quote(const std::string_view term_text)
 // A search term has to read back as itself, so numbers are trimmed rather than rounded away.
 static std::string trim_trailing_zeros(std::string v)
 {
-	if (v.find('.') == std::string::npos) return v;
+	if (!v.contains('.')) return v;
 	while (!v.empty() && v.back() == '0') v.pop_back();
 	if (!v.empty() && v.back() == '.') v.pop_back();
 	return v;
@@ -819,8 +820,8 @@ df::search_t df::on_this_day_search(const int month, const int day, const on_thi
 		if (!core::is_path(folder)) continue;
 
 		text += ' ';
-		text += format_term(search_term::in_folder(core::item_selector(core::folder_path(folder), true),
-		                                           search_term_modifier(false)));
+		text += format_term(
+			search_term::in_folder(core::item_selector(core::folder_path(folder), true), search_term_modifier(false)));
 	}
 
 	for (const auto& person : exclusions.people)
@@ -925,8 +926,8 @@ void df::search_t::next_date(const bool forward)
 	// An occasion stays as the date beside it steps: Christmas 2019 steps to Christmas 2020.
 	const auto clear_stepped_dates = [this]
 	{
-		std::erase_if(_terms, [](const search_term& t)
-		{ return t.is_date() && t.date_val.occasion == occasion_type::none; });
+		std::erase_if(_terms,
+		              [](const search_term& t) { return t.is_date() && t.date_val.occasion == occasion_type::none; });
 		_raw.clear();
 	};
 
@@ -1224,8 +1225,8 @@ df::occasion_type df::find_occasion(const std::string_view name)
 {
 	std::string buffer;
 	const auto typed = typed_occasion_name(name, buffer);
-	const auto found = std::ranges::find_if(occasion_names, [typed](const occasion_name& o)
-	{ return is_occasion_named(o, typed); });
+	const auto found = std::ranges::find_if(occasion_names,
+	                                        [typed](const occasion_name& o) { return is_occasion_named(o, typed); });
 	return found != std::end(occasion_names) ? found->occasion : occasion_type::none;
 }
 
@@ -1346,7 +1347,10 @@ bool df::is_occasion_day(const occasion_type occasion, const core::day_t& day)
 	{
 		// Good Friday to Easter Monday, which never leave March, April and May, so a day's place among those months
 		// is enough to count days by.
-		const auto spring_day = [](const core::day_t& d) { return (d.month - 3) * 31 - (d.month > 4 ? 1 : 0) + d.day; };
+		const auto spring_day = [](const core::day_t& d)
+		{
+			return (d.month - 3) * 31 - (d.month > 4 ? 1 : 0) + d.day;
+		};
 		if (day.month < 3 || day.month > 5) return false;
 
 		const auto sunday = easter_sunday(day.year, occasion == occasion_type::orthodox_easter);
@@ -1679,7 +1683,52 @@ void df::search_t::parse_part(const search_part& part)
 			_unknown_scopes.push_back({part.scope, part.term});
 		}
 
-		if (_snscanf_s(std::bit_cast<const char*>(part.term.data()), part.term.size(), "%d:%d", &n1, &n2) == 2)
+		auto scan_int = [](std::string_view& s, int& out) noexcept
+		{
+			while (!s.empty() && core::is_white_space(s.front())) s.remove_prefix(1);
+			if (!s.empty() && s.front() == '+') s.remove_prefix(1);
+			const auto* const begin = s.data();
+			const auto* const end = begin + s.size();
+			const auto [ptr, ec] = std::from_chars(begin, end, out);
+			if (ec != std::errc{}) return false;
+			s.remove_prefix(static_cast<size_t>(ptr - begin));
+			return true;
+		};
+		auto scan_double = [](std::string_view& s, double& out) noexcept
+		{
+			while (!s.empty() && core::is_white_space(s.front())) s.remove_prefix(1);
+			if (!s.empty() && s.front() == '+') s.remove_prefix(1);
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+			const auto* const begin = s.data();
+			const auto* const end = begin + s.size();
+			const auto [ptr, ec] = std::from_chars(begin, end, out);
+			if (ec != std::errc{}) return false;
+			s.remove_prefix(static_cast<size_t>(ptr - begin));
+			return true;
+#else
+			const std::string copy(s);
+			char* endptr = nullptr;
+			const auto val = std::strtod(copy.c_str(), &endptr);
+			if (endptr == copy.c_str()) return false;
+			out = val;
+			s.remove_prefix(static_cast<size_t>(endptr - copy.c_str()));
+			return true;
+#endif
+		};
+		auto parse_mm_ss = [&](std::string_view s, int& a, int& b) noexcept
+		{
+			if (!scan_int(s, a) || s.empty() || s.front() != ':') return false;
+			s.remove_prefix(1);
+			return scan_int(s, b);
+		};
+		auto parse_f_number = [&](std::string_view s, double& out) noexcept
+		{
+			if (!s.starts_with("f/")) return false;
+			s.remove_prefix(2);
+			return scan_double(s, out);
+		};
+
+		if (parse_mm_ss(part.term, n1, n2))
 		{
 			result = search_term(prop::duration, core::round(n1 * 60.0 + n2), part.modifier);
 		}
@@ -1713,8 +1762,7 @@ void df::search_t::parse_part(const search_part& part)
 			dd.month = core::month(part.term);
 			result = search_term(search_term_type::date, dd, part.modifier);
 		}
-		else if (_snscanf_s(std::bit_cast<const char*>(part.term.data()), part.term.size(), "f/%lf", &d1) == 1 &&
-		         d1 > 0.0)
+		else if (parse_f_number(part.term, d1) && d1 > 0.0)
 		{
 			// Bare "f/N.N" term: match either as text (e.g. lens description "f/3.5-5.6")
 			// OR as aperture f-number value. Wrap in a group with OR semantics. The pair stands where
@@ -1806,7 +1854,22 @@ void df::search_t::parse_part(const search_part& part)
 	}
 	else if (type == prop::f_number)
 	{
-		if (_snscanf_s(std::bit_cast<const char*>(part.term.data()), part.term.size(), "f/%lf", &d1) == 1)
+		auto s = std::string_view(part.term);
+		const bool ok = s.starts_with("f/") && (s.remove_prefix(2), [&]
+		{
+			while (!s.empty() && core::is_white_space(s.front())) s.remove_prefix(1);
+			if (!s.empty() && s.front() == '+') s.remove_prefix(1);
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+			const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), d1);
+			return ec == std::errc{};
+#else
+			const std::string copy(s);
+			char* endptr = nullptr;
+			d1 = std::strtod(copy.c_str(), &endptr);
+			return endptr != copy.c_str();
+#endif
+		}());
+		if (ok)
 		{
 			result = search_term(prop::f_number, d1, part.modifier);
 		}
@@ -1817,7 +1880,17 @@ void df::search_t::parse_part(const search_part& part)
 	}
 	else if (type == prop::iso_speed)
 	{
-		if (_snscanf_s(std::bit_cast<const char*>(part.term.data()), part.term.size(), "ISO%d", &n1) == 1)
+		auto s = std::string_view(part.term);
+		bool ok = false;
+		if (s.starts_with("ISO"))
+		{
+			s.remove_prefix(3);
+			while (!s.empty() && core::is_white_space(s.front())) s.remove_prefix(1);
+			if (!s.empty() && s.front() == '+') s.remove_prefix(1);
+			const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), n1);
+			ok = ec == std::errc{};
+		}
+		if (ok)
 		{
 			result = search_term(prop::iso_speed, n1, part.modifier);
 		}
@@ -1828,11 +1901,32 @@ void df::search_t::parse_part(const search_part& part)
 	}
 	else if (type == prop::exposure_time)
 	{
-		if (_snscanf_s(std::bit_cast<const char*>(part.term.data()), part.term.size(), "%lf/%lfs", &d1, &d2) == 2)
+		auto scan_d = [](std::string_view& s, double& out) noexcept
+		{
+			while (!s.empty() && core::is_white_space(s.front())) s.remove_prefix(1);
+			if (!s.empty() && s.front() == '+') s.remove_prefix(1);
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+			const auto* const begin = s.data();
+			const auto [ptr, ec] = std::from_chars(begin, begin + s.size(), out);
+			if (ec != std::errc{}) return false;
+			s.remove_prefix(static_cast<size_t>(ptr - begin));
+			return true;
+#else
+			const std::string copy(s);
+			char* endptr = nullptr;
+			const auto val = std::strtod(copy.c_str(), &endptr);
+			if (endptr == copy.c_str()) return false;
+			out = val;
+			s.remove_prefix(static_cast<size_t>(endptr - copy.c_str()));
+			return true;
+#endif
+		};
+		auto s = std::string_view(part.term);
+		if (scan_d(s, d1) && !s.empty() && s.front() == '/' && (s.remove_prefix(1), scan_d(s, d2)))
 		{
 			result = search_term(prop::exposure_time, d1 / d2, part.modifier);
 		}
-		else if (_snscanf_s(std::bit_cast<const char*>(part.term.data()), part.term.size(), "%lfs", &d1) == 1)
+		else if (auto s2 = std::string_view(part.term); scan_d(s2, d1))
 		{
 			result = search_term(prop::exposure_time, d1, part.modifier);
 		}
@@ -1906,11 +2000,24 @@ void df::search_t::parse_part(const search_part& part)
 		auto duration = 0;
 
 		// H:MM:SS first: "%d:%d" also matches the prefix of "1:02:03"
-		if (_snscanf_s(std::bit_cast<const char*>(part.term.data()), part.term.size(), "%d:%d:%d", &n1, &n2, &n3) == 3)
+		auto scan_i = [](std::string_view& s, int& out) noexcept
+		{
+			while (!s.empty() && core::is_white_space(s.front())) s.remove_prefix(1);
+			if (!s.empty() && s.front() == '+') s.remove_prefix(1);
+			const auto* const begin = s.data();
+			const auto [ptr, ec] = std::from_chars(begin, begin + s.size(), out);
+			if (ec != std::errc{}) return false;
+			s.remove_prefix(static_cast<size_t>(ptr - begin));
+			return true;
+		};
+		auto s3 = std::string_view(part.term);
+		auto s2 = std::string_view(part.term);
+		if (scan_i(s3, n1) && !s3.empty() && s3.front() == ':' && (s3.remove_prefix(1), scan_i(s3, n2)) &&
+		    !s3.empty() && s3.front() == ':' && (s3.remove_prefix(1), scan_i(s3, n3)))
 		{
 			duration = n1 * 60 * 60 + n2 * 60 + n3;
 		}
-		else if (_snscanf_s(std::bit_cast<const char*>(part.term.data()), part.term.size(), "%d:%d", &n1, &n2) == 2)
+		else if (scan_i(s2, n1) && !s2.empty() && s2.front() == ':' && (s2.remove_prefix(1), scan_i(s2, n2)))
 		{
 			duration = n1 * 60 + n2;
 		}
@@ -2673,7 +2780,9 @@ std::vector<faces::time_span> df::face_spans_found(const search_t& search, const
 	if (!r) return {};
 
 	const auto& run = store->run(*r);
-	if (!run.video || run.seen.size() != run.count) return {};
+	if (!run.video) return {};
+	const auto run_seen = store->seen(*r);
+	if (run_seen.size() != run.count) return {};
 
 	// The faces the search finds the video by, as match_term finds it by them.
 	std::vector<bool> found(run.count, false);
@@ -2721,7 +2830,7 @@ std::vector<faces::time_span> df::face_spans_found(const search_t& search, const
 	// In order along the timeline, and those that touch or overlap made one.
 	std::vector<faces::time_span> spans;
 	for (uint32_t i = 0; i < run.count; ++i)
-		if (found[i]) spans.insert(spans.end(), run.seen[i].begin(), run.seen[i].end());
+		if (found[i]) spans.insert(spans.end(), run_seen[i].begin(), run_seen[i].end());
 	std::ranges::sort(spans, [](const faces::time_span& a, const faces::time_span& b) { return a.start < b.start; });
 
 	std::vector<faces::time_span> result;
@@ -2793,7 +2902,6 @@ df::search_result compare_text(const df::search_term& term, const df::index_file
 				return {df::search_result_type::match_prop, field.key, comp_result.val_matched};
 			}
 		}
-
 	}
 
 	return {df::search_result_type::no_match};
@@ -3273,7 +3381,7 @@ df::search_result df::search_matcher::match_term(const core::cached folder_name,
 }
 
 std::span<const faces::picture_person> df::search_matcher::face_people_of(const core::cached folder_name,
-                                                                         const core::cached name) const
+                                                                          const core::cached name) const
 {
 	// Most searches run with face search off or nobody named, and pay nothing for a path they would not find.
 	if (!_face_people || _face_people->picture_people.empty()) return {};
@@ -3289,14 +3397,14 @@ std::string_view df::search_matcher::canonical_person(const std::string_view nam
 }
 
 bool df::search_matcher::file_name_allowed(const core::cached folder, const core::cached file,
-                                          const std::string_view person) const
+                                           const std::string_view person) const
 {
 	return !_face_people || _face_people->contradicted.empty() ||
 	       !_face_people->file_name_contradicted(core::file_path(core::folder_path(folder), file), person);
 }
 
 core::cached df::search_matcher::matching_person(const core::cached folder, const core::cached file,
-                                                const prop::item_metadata* const md, const search_term& term) const
+                                                 const prop::item_metadata* const md, const search_term& term) const
 {
 	const auto any = term.type == search_term_type::has_type;
 	if (md && !is_empty(md->people))
@@ -3307,7 +3415,8 @@ core::cached df::search_matcher::matching_person(const core::cached folder, cons
 			const auto raw = core::trim(part);
 			const auto name = canonical_person(raw);
 			if (found.is_empty() && !name.empty() && (any || term_names_person(term, name)) &&
-			    file_name_allowed(folder, file, raw)) found = core::cache(name);
+			    file_name_allowed(folder, file, raw))
+				found = core::cache(name);
 		});
 		if (!found.is_empty()) return found;
 	}

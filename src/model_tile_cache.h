@@ -43,13 +43,25 @@ core::file_path resolve_tile_cache_db_path();
 
 class tile_cache_db final : public core::no_copy
 {
+	// The connection and the statements prepared on it, each closed by its own deleter: the statements, declared
+	// after the connection, go before it.
+	struct connection_close
+	{
+		void operator()(sqlite3* db) const noexcept;
+	};
+	struct statement_finalize
+	{
+		void operator()(sqlite3_stmt* statement) const noexcept;
+	};
+	using statement_ptr = std::unique_ptr<sqlite3_stmt, statement_finalize>;
+
 	core::file_path _db_path;
 	uint32_t _db_thread_id = 0;
-	sqlite3* _db = nullptr;
+	std::unique_ptr<sqlite3, connection_close> _db;
 
-	sqlite3_stmt* _load = nullptr;
-	sqlite3_stmt* _store = nullptr;
-	sqlite3_stmt* _touch = nullptr;
+	statement_ptr _load;
+	statement_ptr _store;
+	statement_ptr _touch;
 	int _last_open_result = 0;
 
 	// Reads are the common case and must not each cost a commit, so the accessed stamps they earn

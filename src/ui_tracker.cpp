@@ -18,6 +18,7 @@
 #include "ui_controls.h"
 #include "app_text.h"
 #include "model.h"
+#include "libdesktop/render/software.h"
 #include "libdesktop/ui/table_element.h"
 
 namespace
@@ -62,30 +63,32 @@ namespace
 	class tracker_click_controller final : public view_controller
 	{
 	public:
-		tracker_click_controller(view_host_ptr host, const recti bounds, std::string tip,
+		tracker_click_controller(ui::element_host& host, const recti bounds, std::string tip,
 		                         std::function<void()> invoke) :
-			view_controller(std::move(host), bounds), _tip(std::move(tip)), _invoke(std::move(invoke))
+			view_controller(host, bounds), _tip(std::move(tip)), _invoke(std::move(invoke))
 		{
 		}
 
 		platform::cursor cursor() const override { return platform::cursor::link; }
 
-		void on_pointer_down(const platform::pointer_event& e) override
+		bool on_event(const ui::controller_event& event) override
 		{
-			if (e.button != platform::pointer_button::left) return;
-			_pressed = true;
-		}
-
-		void on_pointer_up(const platform::pointer_event& e) override
-		{
-			if (e.button != platform::pointer_button::left) return;
-			if (std::exchange(_pressed, false) && _bounds.contains(e.loc)) _invoke();
+			return ui::dispatch(event,
+			                    [this](const ui::pointer_down_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				_pressed = true;
+			}, [this](const ui::pointer_up_event& e)
+			{
+				if (e.button != platform::pointer_button::left) return;
+				if (std::exchange(_pressed, false) && _bounds.contains(e.loc)) _invoke();
+			});
 		}
 
 		void popup_from_location(view_hover_element& hover) override
 		{
 			if (_tip.empty()) return;
-			hover.elements->add(std::make_shared<text_element>(_tip));
+			hover.elements->add(std::make_unique<text_element>(_tip));
 			hover.active_bounds = hover.window_bounds = _bounds;
 		}
 
@@ -164,13 +167,14 @@ tracker_grid_fit fit_tracker_grid(const std::string_view cell, const int channel
 	return fit;
 }
 
-class tracker_monitor_impl : public std::enable_shared_from_this<tracker_monitor_impl>
+class tracker_monitor_impl
 {
 public:
-	// Null, with the host, for a monitor drawn apart from any view.
+	// Null, with the host, for a monitor drawn apart from any view. The host draws the control this is the inside of,
+	// which the control alone keeps - the painter of its motion only looks it up - so the host outlives it.
 	view_state* state = nullptr;
 	display_state_ptr display;
-	view_host_ptr host;
+	ui::element_host* host = nullptr;
 	std::shared_ptr<const tracker_tune_details> details;
 	// The pattern last drawn.
 	std::shared_ptr<const tracker_pattern> pattern;
@@ -195,8 +199,8 @@ public:
 	std::vector<recti> mutes;
 	std::vector<recti> solos;
 
-	tracker_monitor_impl(view_state* s, display_state_ptr d, view_host_ptr h) :
-		state(s), display(std::move(d)), host(std::move(h))
+	tracker_monitor_impl(view_state* s, display_state_ptr d, ui::element_host* h) :
+		state(s), display(std::move(d)), host(h)
 	{
 		details = display->_tracker ? display->_tracker->details() : nullptr;
 		choose_channels();
@@ -411,9 +415,8 @@ public:
 	}
 };
 
-tracker_monitor_control::tracker_monitor_control(view_state& state, display_state_ptr display, view_host_ptr host) :
-	view_element(flex_item::media),
-	_impl(std::make_shared<tracker_monitor_impl>(&state, std::move(display), std::move(host)))
+tracker_monitor_control::tracker_monitor_control(view_state& state, display_state_ptr display, ui::element_host& host) :
+	view_element(flex_item::media), _impl(std::make_shared<tracker_monitor_impl>(&state, std::move(display), &host))
 {
 	// Its panel meets the column's edges, as the selection panel below it does.
 	padding(0);
@@ -440,21 +443,18 @@ void tracker_monitor_control::layout(render::measure_context& mc, const recti r)
 	_impl->arrange(mc, r);
 }
 
-void tracker_monitor_control::render(render::draw_context& dc, const pointi offset) const
+static void render_tracker_panel(tracker_monitor_impl& impl, render::draw_context& dc, const pointi offset,
+                                 const recti bounds, const double time_now)
 {
-	auto& impl = *_impl;
 	const auto& d = impl.display;
 
-	// Advances the session's clock, as the audio control does, so the monitor shows what is heard.
-	d->update_for_present(dc.time_now);
-
-	const auto position = d->playback_position(dc.time_now);
+	const auto position = d->playback_position(time_now);
 	const auto revision = d->_tracker ? d->_tracker->revision() : 0;
 	tracker_frame_state frame;
 	const auto has_frame = d->_tracker && d->_tracker->frame_at(position, frame);
 	impl.observe(frame, has_frame);
 
-	d->_tracker_drawn_time = dc.time_now;
+	d->_tracker_drawn_time = time_now;
 	d->_tracker_drawn_position = position;
 	d->_tracker_drawn_revision = revision;
 
@@ -738,7 +738,101 @@ void tracker_monitor_control::render(render::draw_context& dc, const pointi offs
 	}
 }
 
-view_controller_ptr tracker_monitor_control::controller_from_location(const view_host_ptr& host, const pointi loc,
+bool tracker_monitor_motion::paint_surface(tracker_monitor_impl& impl, const double time_now)
+{
+	if (!_texture || _local_bounds.is_empty()) return false;
+
+	const auto extent = _local_bounds.extent();
+	if (extent.cx < 1 || extent.cy < 1) return false;
+
+	if (!_surface) _surface = std::make_shared<core::surface>();
+	if (!_dc) _dc = render::create_surface_context(_surface);
+	if (!_dc) return false;
+
+	_dc->scale_metrics(_scale_factor);
+	_dc->begin_draw(extent, _base_font_size, {});
+	_dc->colors = _colors;
+	_dc->frame_has_focus = _frame_has_focus;
+	_dc->time_now = time_now;
+	_dc->clear(core::color(_colors.background, 1.0f));
+	render_tracker_panel(impl, *_dc, -_local_bounds.top_left(), _local_bounds, time_now);
+
+	if (_dc->render().failed || _surface->dimensions() != extent) return false;
+	// The surface was cleared opaque, so uploading as bgrx8 lets D3D11 draw it with blending off.
+	return _texture->update(_surface->dimensions(), core::pixel_format::bgrx8, _surface->orientation(),
+	                        _surface->pixels(), _surface->stride(),
+	                        _surface->size()) != render::texture_update_result::failed;
+}
+
+bool tracker_monitor_motion::paint(const std::shared_ptr<tracker_monitor_impl>& impl, const recti local_bounds,
+                                   const render::draw_context& host_dc, const double time_now)
+{
+	if (!impl || !impl->display || local_bounds.is_empty()) return false;
+
+	_impl = impl;
+	_tracker = impl->display->_tracker;
+	_local_bounds = local_bounds;
+	_scale_factor = host_dc.scale_factor;
+	_base_font_size = std::max(1, core::round(host_dc.scale_factor * render::default_font_size));
+	_colors = host_dc.colors;
+	_frame_has_focus = host_dc.frame_has_focus;
+	return paint_surface(*impl, time_now);
+}
+
+render_valid tracker_monitor_motion::update(const std::shared_ptr<tracker_tune_render>& tracker, const double position,
+                                            const double time_now)
+{
+	if (_painting || !_texture) return render_valid::valid;
+
+	const auto impl = _impl.lock();
+	if (!impl || !impl->display) return render_valid::valid;
+
+	const auto& d = impl->display;
+	if (tracker != _tracker) return render_valid::invalid;
+	if (!tracker) return render_valid::valid;
+
+	const auto interval = d->_tracker_follow ? 0.014 : 0.05;
+	if (time_now - d->_tracker_drawn_time < interval) return render_valid::valid;
+	if (std::abs(position - d->_tracker_drawn_position) <= 0.001 && tracker->revision() == d->_tracker_drawn_revision)
+		return render_valid::valid;
+
+	return paint_surface(*impl, time_now) ? render_valid::present : render_valid::invalid;
+}
+
+void tracker_monitor_control::render(render::draw_context& dc, const pointi offset) const
+{
+	auto& impl = *_impl;
+	const auto& d = impl.display;
+	const auto panel = bounds.offset(offset);
+
+	if (impl.state) d->_tracker_panel_bounds = panel;
+
+	// Live opaque window panel: paint into an owned texture so smooth scrolling presents via redraw()
+	// without rebuilding the sidebar, item grid, title bar or status bar on every frame.
+	if (impl.state && dc.colors.alpha >= 0.99f && !bounds.is_empty())
+	{
+		if (!d->_tracker_motion) d->_tracker_motion = std::make_shared<tracker_monitor_motion>();
+		auto& motion = *d->_tracker_motion;
+
+		motion.set_painting(true);
+		const core::scope_exit end_paint([&motion] { motion.set_painting(false); });
+
+		// Advances the session's clock, as the audio control does, so the monitor shows what is heard.
+		d->update_for_present(dc.time_now);
+
+		if (!motion.texture()) motion.set_texture(dc.create_texture());
+		if (motion.texture() && motion.paint(_impl, bounds, dc, dc.time_now))
+		{
+			dc.draw_texture(motion.texture(), panel, 1.0f, render::texture_sampler::point);
+			return;
+		}
+	}
+
+	d->update_for_present(dc.time_now);
+	render_tracker_panel(impl, dc, offset, bounds, dc.time_now);
+}
+
+view_controller_ptr tracker_monitor_control::controller_from_location(ui::element_host& host, const pointi loc,
                                                                       const pointi offset, hit_test_context& /*ctx*/)
 {
 	const auto& impl = *_impl;
@@ -751,7 +845,7 @@ view_controller_ptr tracker_monitor_control::controller_from_location(const view
 	const auto weak = std::weak_ptr(_impl);
 	const auto click = [&](const recti r, const std::string_view tip, std::function<void()> f)
 	{
-		return std::make_shared<tracker_click_controller>(host, r.offset(offset), std::string(tip), std::move(f));
+		return std::make_unique<tracker_click_controller>(host, r.offset(offset), std::string(tip), std::move(f));
 	};
 
 	// Acted on at release, and the stack can be rebuilt while the button is held, destroying this monitor; so
@@ -879,7 +973,7 @@ view_element_ptr make_tracker_bank_panel(const display_state_ptr& display)
 	// fixed-width font, so they keep it. The bank the patterns play says how: how many notes start each entry,
 	// between which notes, and on how many channels - blank for one no note plays, which leaves a message
 	// written across the names to read as one.
-	auto panel = std::make_shared<ui::panel_element>(flex_item::stretch);
+	auto panel = std::make_unique<ui::panel_element>(flex_item::stretch);
 	panel->flex_container.direction = flex_direction::column;
 	panel->flex_container.wrap = flex_wrap::no_wrap;
 	panel->flex_container.align_items = flex_align::stretch;
@@ -887,7 +981,7 @@ view_element_ptr make_tracker_bank_panel(const display_state_ptr& display)
 
 	const auto code = [](const std::string_view text, const render::text_style style)
 	{
-		return std::make_shared<text_element>(text, render::font_face::code, style, view_element_style::none);
+		return std::make_unique<text_element>(text, render::font_face::code, style, view_element_style::none);
 	};
 
 	const auto add_bank = [&](const std::string_view title, const std::string_view name,
@@ -896,7 +990,7 @@ view_element_ptr make_tracker_bank_panel(const display_state_ptr& display)
 		if (names.empty()) return;
 
 		const auto with_use = use.size() == names.size();
-		auto table = std::make_shared<ui::table_element>(flex_item::stretch);
+		auto table = std::make_unique<ui::table_element>(flex_item::stretch);
 		table->no_shrink_col[0] = true;
 
 		std::vector<ui::table_heading> headings = {{"#", true, true, true}, stack_heading(tt.sort_by_name.sv())};
@@ -910,15 +1004,15 @@ view_element_ptr make_tracker_bank_panel(const display_state_ptr& display)
 		}
 
 		table->headings(std::move(headings));
-		keep_table_choices(table, display, name);
+		keep_table_choices(table.get(), display, name);
 
 		for (auto i = 0_z; i < names.size(); ++i)
 		{
-			std::vector<view_element_ptr> cells = {
-				code(std::format("{:02X}", i + 1), render::text_style::single_line),
-				code(names[i].empty() ? std::string_view("-") : std::string_view(names[i]),
-			         render::text_style::single_line),
-			};
+			std::vector<view_element_ptr> cells;
+			cells.reserve(with_use ? 5 : 2);
+			cells.push_back(code(std::format("{:02X}", i + 1), render::text_style::single_line));
+			cells.push_back(code(names[i].empty() ? std::string_view("-") : std::string_view(names[i]),
+			                     render::text_style::single_line));
 			std::vector<ui::table_sort_key> keys = {ui::table_sort_key(i + 1), names[i].empty()
 			                                                                       ? ui::table_sort_key{}
 			                                                                       : ui::table_sort_key(names[i])};
@@ -943,11 +1037,11 @@ view_element_ptr make_tracker_bank_panel(const display_state_ptr& display)
 				keys.emplace_back(key(u.channels));
 			}
 
-			table->add_row(cells, std::move(keys));
+			table->add_row(std::move(cells), std::move(keys));
 		}
 
-		panel->add(std::make_shared<group_title_control>(title));
-		panel->add(table);
+		panel->add(std::make_unique<group_title_control>(title));
+		panel->add(std::move(table));
 	};
 
 	add_bank(tt.tracker_samples, "samples", details->samples, details->sample_use);

@@ -1208,8 +1208,8 @@ static void should_show_a_wide_gamut_tiff_as_srgb()
 	files ff;
 	assert_equal(true, centre_is_srgb(ff.load(path, false).to_surface({}, true)), "shown in sRGB's colours");
 	assert_equal(true,
-	             centre_is_srgb(ff.image_to_surface({tiff.data(), tiff.size()}, {16, 8}, false,
-	                                                decode_intent::thumbnail)),
+	             centre_is_srgb(
+					 ff.image_to_surface({tiff.data(), tiff.size()}, {16, 8}, false, decode_intent::thumbnail)),
 	             "and thumbnailed in them");
 }
 
@@ -1303,8 +1303,7 @@ static void should_write_packets_with_libfiles(const std::string_view name)
 
 	const auto scanned = ff_scan_after_update(ff, written, save_path);
 	const std::string_view packet(std::bit_cast<const char*>(scanned.metadata.xmp.data()), scanned.metadata.xmp.size());
-	assert_equal(true, packet.find("libfiles XMP") != std::string_view::npos,
-	             std::format("{} packet from libfiles", name));
+	assert_equal(true, packet.contains("libfiles XMP"), std::format("{} packet from libfiles", name));
 	assert_equal(2, scanned.to_props()->rating, "rating");
 
 	const auto size_before = platform::file_attributes(save_path).size;
@@ -2112,12 +2111,12 @@ static void should_remove_shell_written_tags()
 
 	// Write tags via Windows shell properties (simulates Windows Explorer tag editing)
 	const std::vector<std::string> shell_tags = {"ShellTag1", "ShellTag2", "ShellTag3"};
-	const auto write_result = platform::write_shell_tags(save_path, shell_tags);
+	const auto write_result = df::write_shell_tags(save_path, shell_tags);
 	assert_equal(true, write_result.success(), std::format("write_shell_tags ({})", write_result.format_error()));
 
 	// Verify shell tags are readable via shell
 	{
-		const auto shell_meta = platform::read_shell_metadata(save_path);
+		const auto shell_meta = df::read_shell_metadata(save_path);
 		assert_equal(3u, static_cast<unsigned>(shell_meta.tags.size()), "shell read count");
 	}
 
@@ -2152,7 +2151,7 @@ static void should_remove_shell_written_tags()
 
 	// Verify tags are also removed from shell perspective (IPTC/EXIF)
 	{
-		const auto shell_meta = platform::read_shell_metadata(save_path);
+		const auto shell_meta = df::read_shell_metadata(save_path);
 		assert_equal_strict(tag_set("ShellTag1 ShellTag3").to_string(" ", false),
 		                    tag_set(shell_meta.tags).to_string(" ", false),
 		                    "only ShellTag2 is removed from shell tags");
@@ -2176,7 +2175,7 @@ static void should_remove_shell_written_tags()
 		assert_equal_strict(expected.to_string(" ", false), tag_set(ps->tags).to_string(" ", false),
 		                    "unrelated baseline tags survive");
 
-		const auto shell_meta = platform::read_shell_metadata(save_path);
+		const auto shell_meta = df::read_shell_metadata(save_path);
 		assert_equal_strict(tag_set().to_string(" ", false), tag_set(shell_meta.tags).to_string(" ", false),
 		                    "all shell-written tags removed");
 	}
@@ -2197,14 +2196,13 @@ static void should_read_mp4_xtra_metadata(const std::string_view name, const std
 	bool found_rating = false;
 	for (const auto& tag : sr.media->tags)
 	{
-		if (core::icmp(tag.key, "WM/Category") == 0 && tag.value.find(expect_tag) != std::string::npos)
-			found_category = true;
+		if (core::icmp(tag.key, "WM/Category") == 0 && tag.value.contains(expect_tag)) found_category = true;
 		if (core::icmp(tag.key, "WM/SharedUserRating") == 0) found_rating = true;
 	}
 
 	const auto& keywords = sr.media->properties.keywords;
-	const auto keyword = std::ranges::any_of(keywords, [expect_tag](const std::string& k)
-	{ return k.find(expect_tag) != std::string::npos; });
+	const auto keyword = std::ranges::any_of(keywords,
+	                                         [expect_tag](const std::string& k) { return k.contains(expect_tag); });
 
 	assert_equal(true, found_category, std::format("xtra category tag {}", name));
 	assert_equal(true, keyword, std::format("xtra keywords {}", name));
@@ -2263,7 +2261,7 @@ static void should_write_windows_tags_via_xmp(const std::string_view name)
 	files ff;
 	ff.update(load_path, save_path, edits, {}, {}, false, {});
 
-	const auto shell = platform::read_shell_metadata(save_path);
+	const auto shell = df::read_shell_metadata(save_path);
 
 	bool found_a = false, found_b = false;
 	for (const auto& t : shell.tags)
@@ -2299,12 +2297,12 @@ static void should_roundtrip_windows_shell_tags(const std::string_view name)
 	ff.update(load_path, save_path, {}, {}, {}, false, {}); // copy to temp
 
 	const std::vector<std::string> shell_tags = {"WinTagA", "WinTagB", "Максим"};
-	const auto write_result = platform::write_shell_tags(save_path, shell_tags);
+	const auto write_result = df::write_shell_tags(save_path, shell_tags);
 	assert_equal(true, write_result.success(),
 	             std::format("write_shell_tags {} ({})", name, write_result.format_error()));
 
 	// The same Shell property store Explorer uses reads the tags back verbatim.
-	const auto shell_meta = platform::read_shell_metadata(save_path);
+	const auto shell_meta = df::read_shell_metadata(save_path);
 	assert_equal(3u, static_cast<unsigned>(shell_meta.tags.size()), std::format("shell tag count {}", name));
 
 	bool found_a = false, found_b = false, found_c = false;
@@ -2333,7 +2331,7 @@ static void should_handle_unsupported_shell_tags(const std::string_view name)
 	files ff;
 	ff.update(load_path, save_path, {}, {}, {}, false, {});
 
-	const auto write_result = platform::write_shell_tags(save_path, {"X", "Y"});
+	const auto write_result = df::write_shell_tags(save_path, {"X", "Y"});
 	assert_equal(false, write_result.success(), std::format("shell write unsupported {}", name));
 
 	const auto sr = ff_scan_file(ff, save_path);
@@ -3931,7 +3929,7 @@ void register_media_edit_tests(view_state& /*state*/, test_registry& tests)
 #ifdef _WIN32
 	// These write through the Windows property system and then ask it to read the result back, so
 	// they measure Diffractor against the shell itself. There is nothing to hold them to elsewhere:
-	// platform::write_shell_tags has no counterpart, and a test that skips asserts nothing and fails.
+	// df::write_shell_tags has no counterpart, and a test that skips asserts nothing and fails.
 	tests.add("Should remove shell written tags"s, should_remove_shell_written_tags);
 	tests.add("Should read asf WM/Category multi-value"s, should_read_asf_wm_categories);
 	tests.add("Should write windows tags via xmp gizmo.mp4"s, [] { should_write_windows_tags_via_xmp("gizmo.mp4"); });

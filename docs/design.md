@@ -658,7 +658,9 @@ whichever way the screen used is. It shows what Fullscreen shows without the pan
 running Commodore 64 or a comparison filling the screen on black, and anything else as Fullscreen's stack of
 panels. It shows the same display - its
 playback and subtitles are the window's - laid out at the screen's own size with the picture decoded for
-the larger of the two, and follows the selection as it changes. A photo zooms there apart from the
+the larger of the two, and follows the selection as it changes, fitting each new presentation to that
+screen without requiring a window resize. With nothing to present it shows only Diffractor's mark,
+centred on black, without the application name. A photo zooms there apart from the
 window ([zoom](zoom.md#another-screen)), each framing on its picture what the other shows of it, and a
 pair compared shows fitted. It takes no keyboard. Close fades in at its top right while the pointer moves
 over it, and turns it off. The choice is remembered; the screen goes while the window is full screen or
@@ -807,6 +809,14 @@ Tags completes the tag being typed at the end of its field - one being taken off
 from the collection's tags with a word starting with what is typed, the most used first, then the
 favourite and recent ones, quoting a tag that holds a space as the field needs.
 
+Copy to folder and Move to folder start on the destination last used, list the recent destinations while
+nothing is typed, and otherwise find the folder typed among those the collection holds or was shown, the
+recent destinations, and the user's own whether or not the collection holds them - home, Desktop,
+Documents, Downloads, the media folders and the sync clients', with the folders in each; a path typed part
+way is finished from the folder it is in. A folder whose own name answers what was typed comes first - all
+of the name, then its start, then the start of a word in it - before one found by the folders above it,
+how often a folder was a destination ordering those that answer alike.
+
 Collisions use Replace, Skip, Auto-rename, or Block Run; two plan rows claiming one destination are a
 collision, and a file Import leaves as previously imported is none, whatever its destination holds.
 Delete distinguishes recoverable Recycle - to the Recycle Bin on Windows, the desktop's Trash on
@@ -939,7 +949,7 @@ to unlock it. A device that will not open at all - on Linux, most often a phone 
 mounted - carries the platform's sentence for why under its check box, and Analyze shows it rather than
 finding nothing. Windows reaches such devices through Windows Portable Devices, Linux through libmtp.
 
-Import also runs without the window, as the `import_files` tool ([agents](agents.md#6-tasks)) a schedule
+Import also runs without the window, as the `import_files` tool ([mcp](mcp.md#6-tasks)) a schedule
 can run: it reads a folder, and plans and copies it as Analyze and Run would, with Import's settings
 where the call gives none. It takes only what no import has taken before, by the history it keeps with
 the window's Import, whatever Ignore previously imported items says, and where the window would ask - a
@@ -1081,6 +1091,8 @@ disable control. Aggregate feature-use diagnostics contain no stable user ID or 
 - [view_tags.cpp](../src/view_tags.cpp)'s `complete_tag_at` and `tags_completing`: completing a tag typed in Tags,
   and the new name of a tag renamed everywhere, from `collection_tag_vocabulary`; libdesktop's edit offers them
   through `edit_styles::complete_word`.
+- [app_commands.cpp](../src/app_commands.cpp)'s `folder_auto_complete`: the folders Copy to folder and Move to
+  folder offer and their order, the user's own read by `read_destination_places`.
 - [model.cpp](../src/model.cpp)'s `view_state::view_mode`: what leaving Items and Fullscreen stops - a running
   machine, a Slideshow and what plays. [model_items.cpp](../src/model_items.cpp)'s `sort_items` holds each sort's
   direction and its group keys the groupings; a folder's copies are `count_copies_elsewhere` there, and the search
@@ -1091,5 +1103,5 @@ disable control. Aggregate feature-use diagnostics contain no stable user ID or 
   writes them `format_favorite_searches` and `parse_favorite_searches`.
 - [app_sidebar.h](../src/app_sidebar.h): the sidebar - its favorites and their headings
   (`search_item_factory::create_search_items`, `sidebar_heading_element`), the history calendar
-  (`sidebar_history_element`, drawn by [render_charts.cpp](../src/render_charts.cpp)), and its globe, which
+  (`sidebar_history_element`, drawn by libdesktop's `ui/charts.h`), and its globe, which
   [locations](locations.md#map-and-globe) describes.

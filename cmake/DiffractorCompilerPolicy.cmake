@@ -11,7 +11,7 @@
 
 include_guard(GLOBAL)
 
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_C_STANDARD 17)
@@ -82,6 +82,18 @@ if (MSVC)
     set(CMAKE_C_FLAGS_RELEASE "/Ob2 /Oy /JMC- /DNDEBUG")
     set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE}")
 
+    # RelWithDebInfo compiles for speed with full inlining too: CMake's MSVC default downgrades
+    # /O2's implied /Ob2 to /Ob1, which limits inlining to functions marked inline. Replace /Ob1
+    # with /Ob2 in place (rather than appending, which triggers D9025) for C and C++ at top level
+    # before any library is added.
+    foreach (_diffractor_lang IN ITEMS C CXX)
+        if (DEFINED CMAKE_${_diffractor_lang}_FLAGS_RELWITHDEBINFO)
+            string(REGEX REPLACE "(^| )/Ob1( |$)" "\\1/Ob2\\2"
+                    CMAKE_${_diffractor_lang}_FLAGS_RELWITHDEBINFO
+                    "${CMAKE_${_diffractor_lang}_FLAGS_RELWITHDEBINFO}")
+        endif ()
+    endforeach ()
+
     # GenerateDebugInformation is true in both configurations: a release build without symbols
     # cannot be attributed to a cause when it crashes. See docs/crash.md.
     add_link_options(/DEBUG)
@@ -104,12 +116,13 @@ else ()
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wall>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unknown-pragmas>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-multichar>
-            # GCC 13 makes this an error by default. Accessors such as ui::surface::orientation()
-            # share a name with a type in the enclosing namespace, which is ill-formed by the letter
-            # of the standard and accepted by every compiler; renaming them buys nothing. C++ only:
-            # the C compiler rejects the option rather than ignoring it.
-            $<$<COMPILE_LANGUAGE:CXX>:-Wno-changes-meaning>
     )
+    if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        # GCC 13 makes this an error by default. Accessors such as ui::surface::orientation()
+        # share a name with a type in the enclosing namespace, which is ill-formed by the letter
+        # of the standard and accepted by every compiler; renaming them buys nothing.
+        add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-changes-meaning>)
+    endif ()
 
     # A Debug build checks what MSVC's Debug library checks - an index past the end, a clamp whose bounds have
     # crossed - as the Flatpak SDK's flags make the shipped build check it, where such a slip ends the process.

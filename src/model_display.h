@@ -21,6 +21,7 @@
 
 class document_state;
 class sid_monitor_motion;
+class tracker_monitor_motion;
 
 class display_state_t final : public std::enable_shared_from_this<display_state_t>
 {
@@ -113,6 +114,12 @@ public:
 	// it has no such place yet.
 	mutable recti _present_bounds;
 	mutable bool _present_whole = false;
+	// Where what update_for_present last invalidated is drawn (e.g. tracker or SID monitor panel), and whether
+	// any invalidation needs the whole view.
+	mutable recti _invalid_bounds;
+	mutable bool _invalid_whole = false;
+	// The media scrubber as last drawn, in the view's pixels.
+	mutable recti _scrubber_bounds;
 
 	// The SID tune playing here: the session reads its samples through a WAV stream, and the SID monitor
 	// reads the chip's state beside them. The tune and the voices the user silenced are this display's
@@ -133,6 +140,10 @@ public:
 	mutable double _tracker_drawn_time = -1;
 	mutable double _tracker_drawn_position = -1;
 	mutable uint64_t _tracker_drawn_revision = 0;
+	// The tracker monitor panel as last drawn, in the view's pixels, and its cached texture updater so
+	// smooth scrolling presents in place via redraw() without rebuilding the window's scene.
+	mutable recti _tracker_panel_bounds;
+	mutable std::shared_ptr<tracker_monitor_motion> _tracker_motion;
 	// Where the tracker monitor's pattern was left - following the playhead, or scrolled to a row - and the
 	// first of its channels shown, so a rebuilt panel carries on from them. UI thread only.
 	bool _tracker_follow = true;
@@ -170,6 +181,8 @@ public:
 
 	int _compare_hover_loc = 0;
 	int _compare_video_pos = 0;
+	bool _compare_video_synced = false;
+	std::array<sizei, 2> _compare_pane_extents{};
 	bool _temporary_zoom = false;
 	uint64_t _zoom_activity_generation = 0;
 	double _zoom_activity_time = 0.0;
@@ -244,6 +257,7 @@ public:
 	// Where what the last update_for_present brought up to date is drawn, in the view's pixels, when it said
 	// present: the window shows it again there alone. Empty when that is not known, for the whole view.
 	recti present_bounds() const { return _present_whole ? recti{} : _present_bounds; }
+	recti invalid_bounds() const { return _invalid_whole ? recti{} : _invalid_bounds; }
 	// Draws the subtitles on show over the video frame last drawn, scaled from the video's pixels to the
 	// picture. Lines at the bottom rise clear of the media controls while those show - and, on the other screen,
 	// where nothing else floats over the picture, of its caption.
@@ -1131,11 +1145,12 @@ public:
 
 			if (invalid && controls_shown)
 			{
-				_async.invalidate_view(view_invalid::view_redraw);
+				_async.invalidate_view(view_invalid::view_redraw | view_invalid::scrubber);
 			}
 		}
 	}
 
+	static sizei compare_preview_max_dim(sizei pane_extent, core::orientation orientation, bool show_rotated);
 	void load_compare_preview(int elapsed_numerator, int elapsed_denominator);
 	void load_seek_preview(int pos_numerator, int pos_denominator, const std::function<void()>& callback);
 

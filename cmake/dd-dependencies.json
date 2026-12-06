@@ -7,8 +7,8 @@
       "method": "application"
     },
     "lzma": {
-      "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.4/xz-5.8.4.tar.gz",
-      "sha256": "0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9",
+      "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz",
+      "sha256": "7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789",
       "method": "application"
     },
     "sqlite": {
@@ -37,8 +37,8 @@
       "method": "application"
     },
     "ffmpeg": {
-      "url": "https://github.com/FFmpeg/FFmpeg/archive/d35e13b9e05cc20f48373f88e399c8ef0c16fc61.tar.gz",
-      "sha256": "2b3182afe5a12736f5e0598d433680b8b87d8237336cacccae84a419d70401f4",
+      "url": "https://github.com/FFmpeg/FFmpeg/archive/48f73e9288ad2883b385ba10d1473cc4ab02d67e.tar.gz",
+      "sha256": "ae075fec82761724fb4a7c0128b6398de26dcdcb4827c137653410ce61e19a0f",
       "method": "application"
     },
     "nasm": {
@@ -46,15 +46,39 @@
       "sha256": "161d0bfaff53c2f9e9f3e69fd0672323ebabafd1268976a5cec11be92a19aee7",
       "method": "application"
     },
-    "7zr": {
+    "sevenzr": {
       "url": "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe",
       "sha256": "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc",
       "method": "application"
     },
-    "7zip-extra": {
+    "sevenzip-extra": {
       "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-extra.7z",
       "sha256": "396c180f12d2247c24b0b1fcd482c6fc2a2700f61211ffede1061dd971f5e104",
       "method": "application"
+    },
+    "libdesktop": {
+      "url": "https://github.com/ZacWalk/libdesktop.git",
+      "commit": "583a631f81d9feba60cbd145ff66f701f765b0ad",
+      "method": "application",
+      "sibling": "../libdesktop"
+    },
+    "libfiles": {
+      "url": "https://github.com/ZacWalk/libfiles.git",
+      "commit": "0c38bb23b180369611455fca3cd24d6603bb68d6",
+      "method": "application",
+      "sibling": "../libfiles"
+    },
+    "lib64": {
+      "url": "https://github.com/ZacWalk/lib64.git",
+      "commit": "11bfacf91a78201877ffd0aa83b9d652428c4f11",
+      "method": "application",
+      "sibling": "../lib64"
+    },
+    "libmug": {
+      "url": "https://github.com/ZacWalk/libmug.git",
+      "commit": "bb858915e28f7ca294425833cccd4ad523e55619",
+      "method": "application",
+      "sibling": "../libmug"
     }
   }
 }

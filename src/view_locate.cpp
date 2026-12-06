@@ -30,9 +30,7 @@
 // Location autocomplete match for search results
 // -------------------------------------------------------------------
 
-class locate_auto_complete_match final :
-	public ui::auto_complete_match,
-	public std::enable_shared_from_this<locate_auto_complete_match>
+class locate_auto_complete_match final : public ui::auto_complete_match
 {
 public:
 	location_match match;
@@ -95,8 +93,8 @@ public:
 
 	// Enable mouse hover/click on the result row: without this override the base
 	// element returns no controller, so the dropdown only responds to the keyboard.
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
@@ -105,11 +103,11 @@ public:
 	{
 		if (event.type == view_element_event_type::click)
 		{
-			_parent.selected(shared_from_this(), ui::complete_strategy_t::select_type::click);
+			_parent.selected(this, ui::complete_strategy_t::select_type::click);
 		}
 		else if (event.type == view_element_event_type::double_click)
 		{
-			_parent.selected(shared_from_this(), ui::complete_strategy_t::select_type::double_click);
+			_parent.selected(this, ui::complete_strategy_t::select_type::double_click);
 		}
 	}
 };
@@ -118,15 +116,11 @@ public:
 // Location autocomplete strategy using local location database
 // -------------------------------------------------------------------
 
-class locate_auto_complete_strategy final :
-	public std::enable_shared_from_this<locate_auto_complete_strategy>,
-	public ui::complete_strategy_t
+class locate_auto_complete_strategy final : public ui::complete_strategy_t
 {
 public:
 	view_state& _state;
-	ui::frame_ptr _parent;
-	ui::auto_complete_results _results;
-	ui::auto_complete_match_ptr _selected;
+	platform::borrowed<ui::auto_complete_match> _selected;
 
 	// Each keystroke supersedes the last. The gazetteer answers on its own queue, so an older query
 	// can return after a newer one and put its matches back in the list - where the first is
@@ -134,9 +128,10 @@ public:
 	uint64_t _search_generation = 0;
 
 	std::function<void(const location_t&)> _changed;
+	platform::ui_scope _scope;
 
-	locate_auto_complete_strategy(view_state& s, ui::frame_ptr parent, std::function<void(const location_t&)> changed) :
-		_state(s), _parent(std::move(parent)), _changed(std::move(changed))
+	locate_auto_complete_strategy(view_state& s, std::function<void(const location_t&)> changed) :
+		_state(s), _changed(std::move(changed))
 	{
 		resize_to_show_results = false;
 		max_predictions = 15u;
@@ -149,79 +144,81 @@ public:
 
 	std::string no_results_message() override { return std::string(tt.type_to_search); }
 
-	void initialise(std::function<void(const ui::auto_complete_results&)> complete) override
+	void initialise(std::function<void(ui::auto_complete_results)> complete) override
 	{
 		search({}, std::move(complete));
 	}
 
-	void search(const std::string& query, std::function<void(const ui::auto_complete_results&)> complete) override
+	void search(const std::string& query, std::function<void(ui::auto_complete_results)> complete) override
 	{
 		const auto generation = ++_search_generation;
 
 		if (core::is_empty(query))
 		{
-			_state.queue_ui([t = shared_from_this(), generation, complete = std::move(complete)]
+			_state.queue_ui(_scope.guard([this, generation, complete = std::move(complete)]
 			{
-				if (t->_search_generation != generation) return;
-				t->_results.clear();
+				if (_search_generation != generation) return;
 				complete({});
-			});
+			}));
 			return;
 		}
 
-		_state.queue_location(
-			[t = shared_from_this(), query, generation, complete = std::move(complete)](const location_cache& locations)
+		const auto limit = max_predictions;
+		const auto default_location = setting.default_location;
+		auto deliver = _scope.guard(
+			[this, generation, limit, complete = std::move(complete)](std::vector<location_match> locally_found)
 		{
-			const auto locally_found = locations.auto_complete(query, t->max_predictions, setting.default_location);
+			if (_search_generation != generation) return;
 
 			ui::auto_complete_results found;
+			found.reserve(std::min(locally_found.size(), static_cast<size_t>(limit)));
 
 			// docs/locations.md#location-search: the gazetteer already ranks matches (exact spelling, then
 			// population, then distance). Re-sorting on distance alone put a nearby hamlet
 			// above the city the user was obviously typing.
-			for (const auto& local : locally_found)
+			for (auto& local : locally_found)
 			{
-				found.emplace_back(
-					std::make_shared<locate_auto_complete_match>(*t, local, static_cast<int>(found.size())));
+				if (found.size() >= limit) break;
+				found.emplace_back(std::make_unique<locate_auto_complete_match>(*this, std::move(local),
+				                                                                static_cast<int>(found.size())));
 			}
 
-			t->_state.queue_ui([t, generation, complete, found]
-			{
-				if (t->_search_generation != generation) return;
+			complete(std::move(found));
+		});
 
-				t->_results = found;
-				if (t->_results.size() > t->max_predictions) t->_results.resize(t->max_predictions);
-				complete(t->_results);
-			});
+		_state.queue_location([&state = _state, query, limit, default_location,
+		                       deliver = std::move(deliver)](const location_cache& locations) mutable
+		{
+			auto locally_found = locations.auto_complete(query, limit, default_location);
+			state.queue_ui([deliver = std::move(deliver), locally_found = std::move(locally_found)]() mutable
+			{ deliver(std::move(locally_found)); });
 		});
 	}
 
-	void selected(const ui::auto_complete_match_ptr& i, const select_type /*st*/) override
+	void selected(ui::auto_complete_match* const i, const select_type /*st*/) override
 	{
 		if (i)
 		{
-			const auto ii = std::dynamic_pointer_cast<locate_auto_complete_match>(i);
-
-			if (ii && _changed)
+			if (const auto* const ii = dynamic_cast<const locate_auto_complete_match*>(i); ii && _changed)
 			{
 				_changed(ii->match.location);
 			}
 
-			if (_selected)
+			if (auto* const current = _selected.get())
 			{
-				_selected->set_style_bit(view_element_style::selected, false);
+				current->set_style_bit(view_element_style::selected, false);
 			}
 
 			_selected = i;
 
-			if (_selected)
+			if (auto* const current = _selected.get())
 			{
-				_selected->set_style_bit(view_element_style::selected, true);
+				current->set_style_bit(view_element_style::selected, true);
 			}
 		}
 	}
 
-	ui::auto_complete_match_ptr selected() const override { return _selected; }
+	ui::auto_complete_match* selected() const override { return _selected.get(); }
 };
 
 // -------------------------------------------------------------------
@@ -270,7 +267,7 @@ namespace
 	std::string nearby_place_name(const location_cache& locations, const gps_coordinate coordinate)
 	{
 		const auto attributed = locations.find_attributed(coordinate);
-		const auto name = qualified_name(attributed.place);
+		auto name = qualified_name(attributed.place);
 
 		if (!name.empty())
 		{
@@ -313,7 +310,7 @@ namespace
 	// One group's photos as the review shows them: the photo with a place, marked with one, an arrow, then the photos
 	// that would take its place - as many as fit, the last room going to a count of the rest. Lit while the map is
 	// centred on the group's place; a press centres it there. Its bubble, and so its name, is the group's place.
-	class nearby_photos_element final : public view_element, public std::enable_shared_from_this<nearby_photos_element>
+	class nearby_photos_element final : public view_element
 	{
 		view_state& _state;
 		std::vector<nearby_thumbnail> _thumbnails;
@@ -403,9 +400,9 @@ namespace
 
 		void tooltip(view_hover_element& hover, const pointi /*loc*/, const pointi element_offset) const override
 		{
-			hover.elements->add(std::make_shared<text_element>(_place, render::font_face::dialog,
+			hover.elements->add(std::make_unique<text_element>(_place, render::font_face::dialog,
 			                                                   render::text_style::multiline, flex_item::line_break));
-			hover.elements->add(std::make_shared<text_element>(_caption, render::font_face::dialog,
+			hover.elements->add(std::make_unique<text_element>(_caption, render::font_face::dialog,
 			                                                   render::text_style::multiline, flex_item::line_break));
 			hover.active_bounds = hover.window_bounds = bounds.offset(element_offset);
 		}
@@ -482,7 +479,7 @@ namespace
 			}
 		}
 
-		view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
+		view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc,
 		                                             const pointi element_offset, hit_test_context& ctx) override
 		{
 			return default_controller_from_location(*this, host, loc, element_offset, ctx);
@@ -515,8 +512,8 @@ class locate_controls_host final : public view_controls_host
 	bool _scrolls = false;
 
 public:
-	explicit locate_controls_host(view_state& state, const bool scrolls = false) :
-		view_controls_host(state), _scrolls(scrolls)
+	locate_controls_host(view_state& state, ui::element_host& holder, const bool scrolls = false) :
+		view_controls_host(state, holder), _scrolls(scrolls)
 	{
 	}
 
@@ -546,6 +543,18 @@ public:
 	}
 };
 
+locate_view::locate_view(view_state& state, ui::element_host& host) : map_view(state, host)
+{
+	_location = std::make_shared<selected_location_t>();
+}
+
+locate_view::~locate_view() = default;
+
+view_controls_host* locate_view::panel()
+{
+	return _panel.get();
+}
+
 void locate_view::clear_resolved_place()
 {
 	_location->id = 0;
@@ -555,12 +564,12 @@ void locate_view::clear_resolved_place()
 
 void locate_view::supersede_place_search() const
 {
-	if (const auto search = _place_search.lock()) search->supersede_pending_search();
+	if (_place_search) _place_search->supersede_pending_search();
 }
 
-std::shared_ptr<ui::complete_strategy_t> locate_view::place_search_for_tests() const
+ui::complete_strategy_t* locate_view::place_search_for_tests() const
 {
-	return _place_search.lock();
+	return _place_search.get();
 }
 
 void locate_view::update_location(const location_t& loc)
@@ -628,7 +637,7 @@ void locate_view::rebuild_markers()
 	std::vector<map_engine::marker> markers;
 	std::vector<marker_item> marker_items;
 	_thumbnail_requests.clear();
-	auto excluded = std::make_shared<core::unique_paths>();
+	auto excluded = std::make_shared<df::unique_paths>();
 
 	for (const auto& item : _state.selected_items().items())
 	{
@@ -651,12 +660,26 @@ void locate_view::rebuild_markers()
 
 	const auto generation = ++_marker_generation;
 	const auto zoom = _engine.zoom_level();
-	const std::weak_ptr<locate_view> weak_self = shared_from_this();
 	_pending_marker_generation = generation;
 	_pending_marker_items = std::move(marker_items);
+	auto gathered = _scope.guard(
+		[this, generation](map_engine::marker_snapshot marker_snapshot, const std::vector<core::file_path>& paths)
+	{
+		if (_marker_generation != generation || _pending_marker_generation != generation) return;
 
-	_state.queue_async(async_queue::query,
-	                   [&state = _state, weak_self, generation, zoom, excluded, markers = std::move(markers)]() mutable
+		for (const auto& path : paths)
+		{
+			_pending_marker_items.push_back({path, {}});
+		}
+
+		_marker_items = std::move(_pending_marker_items);
+		_pending_marker_generation = 0;
+		_engine.set_marker_snapshot(std::move(marker_snapshot));
+		_state.invalidate_view(view_invalid::view_redraw);
+	});
+
+	_state.queue_async(async_queue::query, [&state = _state, gathered = std::move(gathered), zoom, excluded,
+	                                        markers = std::move(markers)]() mutable
 	{
 		location_matrix_params params;
 		params.zoom = zoom;
@@ -673,26 +696,8 @@ void locate_view::rebuild_markers()
 
 		auto marker_snapshot = map_engine::prepare_marker_snapshot(markers, zoom);
 
-		state._async.queue_ui(
-			[weak_self, generation, marker_snapshot = std::move(marker_snapshot), paths = std::move(paths)]() mutable
-		{
-			const auto self = weak_self.lock();
-
-			if (!self || self->_marker_generation != generation || self->_pending_marker_generation != generation)
-			{
-				return;
-			}
-
-			for (auto& path : paths)
-			{
-				self->_pending_marker_items.push_back({path, {}});
-			}
-
-			self->_marker_items = std::move(self->_pending_marker_items);
-			self->_pending_marker_generation = 0;
-			self->_engine.set_marker_snapshot(std::move(marker_snapshot));
-			self->_state.invalidate_view(view_invalid::view_redraw);
-		});
+		state._async.queue_ui([gathered, marker_snapshot = std::move(marker_snapshot),
+		                       paths = std::move(paths)]() mutable { gathered(std::move(marker_snapshot), paths); });
 	});
 }
 
@@ -835,7 +840,7 @@ void locate_view::on_marker_hover(view_hover_element& hover, const int marker_in
 	}
 
 	const auto& item = marker.item;
-	const auto elements = std::make_shared<view_elements>();
+	auto elements = std::make_unique<view_elements>();
 
 	// Thumbnail of the representative photo (mirrors the items-view scrollbar preview).
 	// The caption can show even when the representative or its thumbnail is not available yet.
@@ -843,7 +848,7 @@ void locate_view::on_marker_hover(view_hover_element& hover, const int marker_in
 	{
 		const auto surface = item->thumbnail_surface();
 
-		if (is_valid(surface)) elements->add(std::make_shared<surface_element>(surface, 160, flex_item::center));
+		if (is_valid(surface)) elements->add(std::make_unique<surface_element>(surface, 160, flex_item::center));
 		else if (is_valid(item->thumbnail())) item->stage_thumbnail_surface(_state._async, false, true);
 		else if (_thumbnail_requests.emplace(item->path()).second) _state.item_index.queue_load_thumbnail(item);
 	}
@@ -853,10 +858,10 @@ void locate_view::on_marker_hover(view_hover_element& hover, const int marker_in
 	const auto caption = count > 1 || name.empty() ? format_plural_text(tt.map_items_here_fmt, count)
 	                                               : std::string(name);
 
-	elements->add(std::make_shared<text_element>(caption, flex_item::center | flex_item::new_line));
+	elements->add(std::make_unique<text_element>(caption, flex_item::center | flex_item::new_line));
 
 	// Anchor the bubble on the marker; the tooltip system offsets it into screen space.
-	hover.elements = elements;
+	hover.elements = std::move(elements);
 	hover.window_bounds = recti(anchor.x - 8, anchor.y - 8, anchor.x + 8, anchor.y + 8);
 	hover.active_bounds = recti(anchor.x - 12, anchor.y - 12, anchor.x + 12, anchor.y + 12);
 	hover.preferred_size = 180;
@@ -887,7 +892,7 @@ void locate_view::on_marker_clicked(const gps_coordinate& coordinate, const int 
 		}
 
 		show_nearby_group(nearest, true);
-		_host->invalidate(ui::host_invalid::tooltip | ui::host_invalid::redraw);
+		_host.invalidate(ui::host_invalid::tooltip | ui::host_invalid::redraw);
 		return;
 	}
 
@@ -900,14 +905,30 @@ void locate_view::on_marker_clicked(const gps_coordinate& coordinate, const int 
 	refresh();
 
 	// The bubble was anchored to the old view; leaving it up would point at nothing.
-	_host->invalidate(ui::host_invalid::tooltip | ui::host_invalid::redraw);
+	_host.invalidate(ui::host_invalid::tooltip | ui::host_invalid::redraw);
 }
 
 void locate_view::request_reverse_geocode(const gps_coordinate& gps)
 {
 	const auto request_id = ++_geocode_request_id;
-	std::weak_ptr<locate_view> weak_self = shared_from_this();
-	_state._async.queue_location([&async = _state._async, gps, weak_self, request_id](const location_cache& locations)
+	auto named = _scope.guard(
+		[this, gps, request_id](const located_place& attributed, const std::string& label, const std::string& bearing)
+	{
+		// Discard stale results from earlier requests.
+		if (request_id != _geocode_request_id) return;
+
+		_place_label = label;
+		_bearing = bearing;
+
+		// Only an `at` answer names a place the item is actually in, so only that answer
+		// is worth remembering as a recent location.
+		_location->id = attributed.attribution == location_attribution::at ? attributed.place.id : 0;
+		_location->latitude = gps.latitude();
+		_location->longitude = gps.longitude();
+		refresh();
+	});
+	_state._async.queue_location(
+		[&async = _state._async, gps, named = std::move(named)](const location_cache& locations)
 	{
 		// docs/locations.md#item-locations: bounded attribution. find_closest would name a city hundreds of
 		// kilometres away with the same confidence as a correct answer.
@@ -926,27 +947,8 @@ void locate_view::request_reverse_geocode(const gps_coordinate& gps)
 			label = std::string(tt.location_remote.sv());
 		}
 
-		async.queue_ui([attributed, label, bearing = bearing_descriptor(attributed), gps, weak_self, request_id]
-		{
-			if (const auto self = weak_self.lock())
-			{
-				// Discard stale results from earlier requests.
-				if (request_id != self->_geocode_request_id)
-				{
-					return;
-				}
-
-				self->_place_label = label;
-				self->_bearing = bearing;
-
-				// Only an `at` answer names a place the item is actually in, so only that answer
-				// is worth remembering as a recent location.
-				self->_location->id = attributed.attribution == location_attribution::at ? attributed.place.id : 0;
-				self->_location->latitude = gps.latitude();
-				self->_location->longitude = gps.longitude();
-				self->refresh();
-			}
-		});
+		async.queue_ui([named, attributed, label, bearing = bearing_descriptor(attributed)]() mutable
+		{ named(attributed, label, bearing); });
 	});
 }
 
@@ -984,8 +986,7 @@ bool locate_view::run(detach_file_handles& /*detach*/)
 	const auto title = tt.command_locate;
 	constexpr auto icon = icon_index::location;
 
-	record_feature_use(features::locate);
-	auto dlg = make_dlg(_host->owner());
+	auto dlg = make_dlg(_host.owner());
 
 	metadata_edits edits;
 	edits.location_coordinate = gps_coordinate(_location->latitude, _location->longitude);
@@ -1000,11 +1001,11 @@ bool locate_view::run(detach_file_handles& /*detach*/)
 		_state.recent_locations.add(core::to_string(_location->id));
 	}
 
-	const auto results = std::make_shared<command_status>(_state._async, dlg, icon, title, _state.selected_count());
-	_state.modify_items(results, icon, title, _state.selected_items().items(), edits, _host);
-	results->wait_for_complete();
+	command_status status(_state._async, *dlg, icon, title, _state.selected_count());
+	_state.modify_items(status.results(), icon, title, _state.selected_items().items(), edits, &_host);
+	status.wait_for_complete();
 
-	return !results->is_canceled() && !results->has_failures();
+	return !status.is_canceled() && !status.has_failures();
 }
 
 bool locate_view::run()
@@ -1035,7 +1036,7 @@ void locate_view::run_and_next(const bool forward)
 	if (const auto item = _state.next_item_where(forward, true, locate_offers); item && item != _state.focus_item())
 	{
 		detach.keep_display_closed();
-		_state.select(_host, item, false, false, false);
+		_state.select(&_host, item, false, false, false);
 	}
 }
 
@@ -1052,45 +1053,55 @@ view_bars locate_view::bars() const
 	return task_view_bars({commands::edit_item_save_and_prev, commands::edit_item_save_and_next, commands::locate_run});
 }
 
-view_controls_host_ptr locate_view::controls(const ui::frame_ptr& owner)
+view_controls_host& locate_view::controls(ui::frame& owner)
 {
 	if (reviews_nearby()) return nearby_controls(owner);
 
-	auto result = std::make_shared<locate_controls_host>(_state);
-	const auto& frame = owner;
+	_panel.reset();
+	_place_search.reset();
+	_panel = std::make_unique<locate_controls_host>(_state, _host);
+	auto* const result = _panel.get();
+	auto& frame = owner;
+	// The review's parts went with its panel.
+	_nearby_all_check = 0;
+	_nearby_rows.clear();
+	_nearby_checks.clear();
 
 	auto sel_changed = [this](const location_t& loc)
 	{
 		update_location(loc);
 	};
 
-	auto strategy = std::make_shared<locate_auto_complete_strategy>(_state, frame, sel_changed);
-	_place_search = strategy;
-	const auto search = std::make_shared<ui::search_control>(frame, _location->search_text, strategy);
+	_place_search = std::make_unique<locate_auto_complete_strategy>(_state, sel_changed);
+	auto search = std::make_unique<ui::search_control>(frame, _location->search_text, *_place_search);
 	search->flex.align_self = flex_align::stretch;
 
-	const auto selection_thumbnails = std::make_shared<ui::selection_thumbnails_control>(frame);
-	const auto target_summary = std::make_shared<text_element>(std::string{});
-	const auto overwrite_summary = std::make_shared<text_element>(std::string{}, view_element_style::important);
+	auto selection_thumbnails = std::make_unique<ui::selection_thumbnails_control>(frame);
+	auto target_summary = std::make_unique<text_element>(std::string{});
+	auto overwrite_summary = std::make_unique<text_element>(std::string{}, view_element_style::important);
 	overwrite_summary->margin = {10, 10};
 	overwrite_summary->padding = {10, 10};
 	overwrite_summary->update_background_color();
 
+	auto* const thumbs_raw = selection_thumbnails.get();
+	auto* const target_raw = target_summary.get();
+	auto* const overwrite_raw = overwrite_summary.get();
+
 	std::vector<view_element_ptr> controls;
 	controls.emplace_back(
-		std::make_shared<view_info_element>(icon_index::location, tt.command_locate, tt.map_instructions));
-	controls.emplace_back(selection_thumbnails);
-	controls.emplace_back(target_summary);
-	controls.emplace_back(overwrite_summary);
-	controls.emplace_back(std::make_shared<ui::check_control>(frame, tt.show_without_location,
+		std::make_unique<view_info_element>(icon_index::location, tt.command_locate, tt.map_instructions));
+	controls.emplace_back(std::move(selection_thumbnails));
+	controls.emplace_back(std::move(target_summary));
+	controls.emplace_back(std::move(overwrite_summary));
+	controls.emplace_back(std::make_unique<ui::check_control>(frame, tt.show_without_location,
 	                                                          setting.locate_only_without_location, false, false,
 	                                                          [this](const bool)
 	{ _state.invalidate_view(view_invalid::selector_filter | view_invalid::options_save); }));
 	// docs/locations.md#places-from-nearby-photos: the same selection, placed group by group from nearby photos.
-	controls.emplace_back(std::make_shared<link_element>(tt.locate_nearby, [this] { review_nearby(); }));
+	controls.emplace_back(std::make_unique<link_element>(tt.locate_nearby, [this] { review_nearby(); }));
 
-	std::weak_ptr<locate_controls_host> weak_host = result;
-	_populate_controls = [this, selection_thumbnails, target_summary, overwrite_summary, weak_host]
+	// The panel's own parts, which it holds while the view holds this.
+	_populate_controls = [this, thumbs_raw, target_raw, overwrite_raw, result]
 	{
 		const auto& items = _state.selected_items();
 		df::item_elements gps_items;
@@ -1099,18 +1110,18 @@ view_controls_host_ptr locate_view::controls(const ui::frame_ptr& owner)
 			if (item->has_gps()) gps_items.emplace_back(item);
 		}
 
-		selection_thumbnails->selection_async(items.thumbs(), items.size(), _state._async);
-		target_summary->text(format_plural_text(tt.be_updated_fmt, items));
-		overwrite_summary->text(gps_items.empty()
-		                            ? std::string{}
-		                            : format_plural_text(tt.gps_overwrite_count_fmt, df::item_set(gps_items)));
-		overwrite_summary->is_visible(!gps_items.empty());
-		if (const auto host = weak_host.lock()) host->scroll_controls();
+		thumbs_raw->selection_async(items.thumbs(), items.size(), _state._async);
+		target_raw->text(format_plural_text(tt.be_updated_fmt, items));
+		overwrite_raw->text(gps_items.empty()
+		                        ? std::string{}
+		                        : format_plural_text(tt.gps_overwrite_count_fmt, df::item_set(gps_items)));
+		overwrite_raw->is_visible(!gps_items.empty());
+		result->scroll_controls();
 	};
 
-	controls.emplace_back(std::make_shared<divider_element>());
-	controls.emplace_back(std::make_shared<text_element>(tt.type_to_search));
-	controls.emplace_back(search);
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::make_unique<text_element>(tt.type_to_search));
+	controls.emplace_back(std::move(search));
 
 	for (const auto& c : controls)
 	{
@@ -1118,11 +1129,10 @@ view_controls_host_ptr locate_view::controls(const ui::frame_ptr& owner)
 		c->margin.cy = 4;
 	}
 
-	result->_controls = controls;
-	result->_frame = frame;
+	result->_controls = std::move(controls);
 	_populate_controls();
 
-	return result;
+	return *result;
 }
 
 // -------------------------------------------------------------------
@@ -1225,22 +1235,26 @@ void locate_view::close_nearby_review()
 void locate_view::rebuild_panel() const
 {
 	// Once the press that asked is handled: it is being handled in the panel this replaces.
-	_state.queue_ui([weak = weak_from_this()]
+	_state.queue_ui(_scope.guard([this]
 	{
-		const auto self = weak.lock();
-		if (self && self->_state.view_mode() == view_type::locate) self->_state._events.view_changed(view_type::locate);
-	});
+		if (_state.view_mode() == view_type::locate) _state._events.view_changed(view_type::locate);
+	}));
 }
 
 void locate_view::find_nearby()
 {
 	_nearby = nearby_review::finding;
 	const auto generation = ++_nearby_generation;
-	const std::weak_ptr<locate_view> weak = shared_from_this();
-	auto placed = std::make_shared<const core::unique_paths>(_nearby_placed);
+	auto placed = std::make_shared<const df::unique_paths>(_nearby_placed);
+	auto found = _scope.guard(
+		[this, generation](std::vector<location_suggestion> groups, std::vector<std::string> places, const bool reading)
+	{
+		if (_nearby_generation != generation || !reviews_nearby()) return;
+		show_nearby(std::move(groups), std::move(places), reading);
+	});
 
-	_state.queue_async(async_queue::query, [&index = _state.item_index, &async = _state._async, weak, generation,
-	                                        scope = _nearby_scope, placed = std::move(placed)]
+	_state.queue_async(async_queue::query, [&index = _state.item_index, &async = _state._async,
+	                                        found = std::move(found), scope = _nearby_scope, placed = std::move(placed)]
 	{
 		std::vector<nearby_item> given;
 		given.reserve(scope.size());
@@ -1257,19 +1271,15 @@ void locate_view::find_nearby()
 		auto groups = suggest_nearby_places(given, index.dated_locations(), *placed, nearby_place_gap_s);
 
 		async.queue_location(
-			[&async, weak, generation, reading, groups = std::move(groups)](const location_cache& locations) mutable
+			[&async, found, reading, groups = std::move(groups)](const location_cache& locations) mutable
 		{
 			std::vector<std::string> places;
 			places.reserve(groups.size());
 			for (const auto& group : groups)
 				places.emplace_back(nearby_place_name(locations, group.located.coordinate));
 
-			async.queue_ui([weak, generation, reading, groups = std::move(groups), places = std::move(places)]() mutable
-			{
-				const auto self = weak.lock();
-				if (!self || self->_nearby_generation != generation || !self->reviews_nearby()) return;
-				self->show_nearby(std::move(groups), std::move(places), reading);
-			});
+			async.queue_ui([found, reading, groups = std::move(groups), places = std::move(places)]() mutable
+			{ found(std::move(groups), std::move(places), reading); });
 		});
 	});
 }
@@ -1324,11 +1334,12 @@ void locate_view::show_nearby_group(const size_t index, const bool scroll)
 	_nearby_shown = index;
 	set_map_location(_nearby_groups[index]->suggestion.located.coordinate);
 
-	if (scroll && index < _nearby_rows.size())
+	// The rows are the review's panel's, listed while it is the panel shown.
+	if (auto* const row = scroll && index < _nearby_rows.size()
+	                          ? find_panel_part<view_element>(_panel, _nearby_rows[index])
+	                          : nullptr)
 	{
-		const auto panel = _nearby_panel.lock();
-		const auto row = _nearby_rows[index].lock();
-		if (panel && row) panel->scroll_into_view(row->bounds);
+		_panel->scroll_into_view(row->bounds);
 	}
 
 	_state.invalidate_view(view_invalid::view_redraw);
@@ -1352,7 +1363,8 @@ void locate_view::nearby_ticked(const locate_nearby_group* const group)
 	if (all != _nearby_all)
 	{
 		_nearby_all = all;
-		if (const auto check = _nearby_all_check.lock()) check->show_bound_value();
+		if (auto* const check = find_panel_part<ui::check_control>(_panel, _nearby_all_check))
+			check->show_bound_value();
 	}
 
 	refresh();
@@ -1362,9 +1374,9 @@ void locate_view::tick_all_nearby(const bool ticked)
 {
 	for (const auto& group : _nearby_groups) group->ticked = ticked;
 
-	for (const auto& weak : _nearby_checks)
+	for (const auto id : _nearby_checks)
 	{
-		if (const auto check = weak.lock()) check->show_bound_value();
+		if (auto* const check = find_panel_part<ui::check_control>(_panel, id)) check->show_bound_value();
 	}
 
 	refresh();
@@ -1373,8 +1385,6 @@ void locate_view::tick_all_nearby(const bool ticked)
 bool locate_view::run_nearby()
 {
 	if (!can_run()) return false;
-
-	record_feature_use(features::locate);
 
 	std::vector<location_suggestion> ticked;
 
@@ -1385,21 +1395,20 @@ bool locate_view::run_nearby()
 
 	auto change = nearby_places_change(ticked);
 	const auto items = _state.bulk_change_items(change);
-	auto dlg = make_dlg(_host->owner());
-	const auto results = std::make_shared<command_status>(_state._async, dlg, icon_index::location, tt.locate_nearby,
-	                                                      items.size());
-	const auto made = _state.run_bulk_change(results, std::move(change), items, _host);
-	results->wait_for_complete();
+	const auto dlg = make_dlg(_host.owner());
+	command_status status(_state._async, *dlg, icon_index::location, tt.locate_nearby, items.size());
+	const auto made = _state.run_bulk_change(status.results(), std::move(change), items, &_host);
+	status.wait_for_complete();
 
 	// Found again once the write's own work on the UI thread, which keeps the change for Undo, is done.
 	_nearby = nearby_review::finding;
-	_state.queue_ui([weak = weak_from_this(), made]
+	_state.queue_ui(_scope.guard([this, made]
 	{
-		if (const auto self = weak.lock(); self && self->reviews_nearby()) self->nearby_written(made);
-	});
+		if (reviews_nearby()) nearby_written(made);
+	}));
 	refresh();
 
-	return !results->is_canceled() && !results->has_failures();
+	return !status.is_canceled() && !status.has_failures();
 }
 
 void locate_view::nearby_written(const uint64_t made)
@@ -1421,22 +1430,21 @@ void locate_view::undo_nearby()
 
 	const auto& change = _state.last_bulk_change();
 	const auto title = std::format("{}: {}", tt.platform_text.menu_undo, change->what);
-	auto dlg = make_dlg(_host->owner());
-	const auto results = std::make_shared<command_status>(_state._async, dlg, icon_index::undo, title,
-	                                                      change->items.size());
-	_state.undo_bulk_change(results, _host);
-	results->wait_for_complete();
+	const auto dlg = make_dlg(_host.owner());
+	command_status status(_state._async, *dlg, icon_index::undo, title, change->items.size());
+	_state.undo_bulk_change(status.results(), &_host);
+	status.wait_for_complete();
 
 	// The items put back are without a place again, so they are found again, once the undo's own work is done.
 	_nearby = nearby_review::finding;
-	_state.queue_ui([weak = weak_from_this()]
+	_state.queue_ui(_scope.guard([this]
 	{
-		if (const auto self = weak.lock(); self && self->reviews_nearby())
+		if (reviews_nearby())
 		{
-			self->find_nearby();
-			self->refresh();
+			find_nearby();
+			refresh();
 		}
-	});
+	}));
 	refresh();
 }
 
@@ -1462,32 +1470,36 @@ std::string locate_view::nearby_status() const
 	return format_plural_text(tt.locate_nearby_groups_fmt, static_cast<int64_t>(_nearby_groups.size()));
 }
 
-view_controls_host_ptr locate_view::nearby_controls(const ui::frame_ptr& owner)
+view_controls_host& locate_view::nearby_controls(ui::frame& owner)
 {
-	auto result = std::make_shared<locate_controls_host>(_state, true);
-	_nearby_panel = result;
+	_panel.reset();
+	_place_search.reset();
+	_panel = std::make_unique<locate_controls_host>(_state, _host, true);
+	auto* const result = _panel.get();
 	_nearby_rows.clear();
 	_nearby_checks.clear();
-	_nearby_all_check.reset();
+	_nearby_all_check = 0;
 
 	std::vector<view_element_ptr> controls;
 	controls.emplace_back(
-		std::make_shared<view_info_element>(icon_index::location, tt.locate_nearby, tt.locate_nearby_info));
-	controls.emplace_back(std::make_shared<link_element>(tt.command_browse_back, [this] { close_nearby_review(); }));
+		std::make_unique<view_info_element>(icon_index::location, tt.locate_nearby, tt.locate_nearby_info));
+	controls.emplace_back(std::make_unique<link_element>(tt.command_browse_back, [this] { close_nearby_review(); }));
 
 	// Why there are no groups, or none yet, or more to come.
-	const auto note = std::make_shared<text_element>(std::string{});
-	controls.emplace_back(note);
-	const auto undo_note = std::make_shared<text_element>(tt.bulk_undo_info);
-	controls.emplace_back(undo_note);
+	auto note = std::make_unique<text_element>(std::string{});
+	auto* const note_raw = note.get();
+	controls.emplace_back(std::move(note));
+	auto undo_note = std::make_unique<text_element>(tt.bulk_undo_info);
+	auto* const undo_note_raw = undo_note.get();
+	controls.emplace_back(std::move(undo_note));
 
 	if (!_nearby_groups.empty())
 	{
-		const auto all = std::make_shared<ui::check_control>(owner, tt.command_select_all, _nearby_all, false, false,
-		                                                     [this](const bool ticked) { tick_all_nearby(ticked); });
-		_nearby_all_check = all;
-		controls.emplace_back(all);
-		controls.emplace_back(std::make_shared<divider_element>());
+		auto all = std::make_unique<ui::check_control>(owner, tt.command_select_all, _nearby_all, false, false,
+		                                               [this](const bool ticked) { tick_all_nearby(ticked); });
+		_nearby_all_check = all->id();
+		controls.emplace_back(std::move(all));
+		controls.emplace_back(std::make_unique<divider_element>());
 	}
 
 	for (const auto& group : _nearby_groups)
@@ -1496,9 +1508,9 @@ view_controls_host_ptr locate_view::nearby_controls(const ui::frame_ptr& owner)
 		const auto label = ui::escape_mnemonic(
 			std::format("{} \u00B7 {}", group->place, platform::format_date_time(group->suggestion.located.created)));
 		// The check box is bound to the group, which its callback keeps while the panel holds it.
-		const auto check = std::make_shared<ui::check_control>(owner, label, group->ticked, false, false,
-		                                                       [this, group](const bool)
-		{ nearby_ticked(group.get()); });
+		auto check = std::make_unique<ui::check_control>(owner, label, group->ticked, false, false,
+		                                                 [this, group](const bool) { nearby_ticked(group.get()); });
+		const auto check_id = check->id();
 		const auto shown = [this, g = group.get()]
 		{
 			return _nearby_shown < _nearby_groups.size() && _nearby_groups[_nearby_shown].get() == g;
@@ -1508,13 +1520,14 @@ view_controls_host_ptr locate_view::nearby_controls(const ui::frame_ptr& owner)
 			show_nearby_group(nearby_index(g), false);
 		};
 
-		const auto row = std::make_shared<ui::group_control>();
-		row->add(check);
-		row->add(std::make_shared<nearby_photos_element>(_state, *group, show, shown));
-		row->add(std::make_shared<text_element>(nearby_caption(*group)));
-		controls.emplace_back(row);
-		_nearby_rows.emplace_back(row);
-		_nearby_checks.emplace_back(check);
+		auto row = std::make_unique<ui::group_control>();
+		const auto row_id = row->id();
+		row->add(std::move(check));
+		row->add(std::make_unique<nearby_photos_element>(_state, *group, show, shown));
+		row->add(std::make_unique<text_element>(nearby_caption(*group)));
+		controls.emplace_back(std::move(row));
+		_nearby_rows.emplace_back(row_id);
+		_nearby_checks.emplace_back(check_id);
 	}
 
 	for (const auto& c : controls)
@@ -1523,11 +1536,10 @@ view_controls_host_ptr locate_view::nearby_controls(const ui::frame_ptr& owner)
 		c->margin.cy = 4;
 	}
 
-	result->_controls = controls;
-	result->_frame = owner;
+	result->_controls = std::move(controls);
 
-	std::weak_ptr<locate_controls_host> weak_host = result;
-	_populate_controls = [this, note, undo_note, weak_host]
+	// The panel's own parts, which it holds while the view holds this.
+	_populate_controls = [this, note_raw, undo_note_raw, result]
 	{
 		// While the collection is being read, the review never says there are no groups.
 		std::string said;
@@ -1544,12 +1556,12 @@ view_controls_host_ptr locate_view::nearby_controls(const ui::frame_ptr& owner)
 			else if (_nearby_groups.empty() && !can_undo_nearby()) said = tt.locate_nearby_none.sv();
 		}
 
-		note->text(said);
-		note->is_visible(!said.empty());
-		undo_note->is_visible(can_undo_nearby());
-		if (const auto host = weak_host.lock()) host->scroll_controls();
+		note_raw->text(said);
+		note_raw->is_visible(!said.empty());
+		undo_note_raw->is_visible(can_undo_nearby());
+		result->scroll_controls();
 	};
 	_populate_controls();
 
-	return result;
+	return *result;
 }

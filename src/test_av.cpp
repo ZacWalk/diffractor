@@ -115,8 +115,9 @@ void should_compact_consumed_audio_only_when_needed()
 	av_visualizer visualizer;
 	visualizer.update(visualizer_buffer);
 	assert_equal(true, visualizer.step(1.0), "visualizer consumes the live audio window");
+	const auto current = visualizer.test_current_frame();
 	assert_equal(true,
-	             std::any_of(std::begin(visualizer._frame._data[0]), std::end(visualizer._frame._data[0]),
+	             std::any_of(std::begin(current.data[0]), std::end(current.data[0]),
 	                         [](const int bar) { return bar > 0; }),
 	             "visualizer ignores consumed samples before the cursor");
 }
@@ -277,15 +278,15 @@ void should_time_visualizer_independently_of_refresh_rate()
 	{
 		av_visualizer visualizer;
 		av_visualizer::frame peak(0.0);
-		peak._data[0][8] = 1000;
-		visualizer._frames.push(peak);
+		peak.data[0][8] = 1000;
+		visualizer.test_push_frame(peak);
 
 		for (auto time = 0.0; time <= 0.1; time += frame_seconds)
 		{
 			visualizer.step(time);
 		}
 
-		return visualizer._frame._data[0][8];
+		return visualizer.test_current_frame().data[0][8];
 	};
 
 	const auto level_30hz = animate(1.0 / 30.0);
@@ -295,12 +296,12 @@ void should_time_visualizer_independently_of_refresh_rate()
 
 	av_visualizer visualizer;
 	av_visualizer::frame loud(0.010);
-	loud._data[0][8] = 1000;
+	loud.data[0][8] = 1000;
 	av_visualizer::frame quiet(0.020);
-	visualizer._frames.push(loud);
-	visualizer._frames.push(quiet);
+	visualizer.test_push_frame(loud);
+	visualizer.test_push_frame(quiet);
 	visualizer.step(0.0);
-	assert_equal(true, visualizer._frame._data[0][8] > 0,
+	assert_equal(true, visualizer.test_current_frame().data[0][8] > 0,
 	             "visualizer preserves a transient between presentation frames");
 }
 
@@ -1675,7 +1676,7 @@ static void should_refresh_paused_media_time_after_seeking()
 	const location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const view_host_base_ptr view;
+	view_host_base* const view = nullptr;
 	state.view_mode(view_type::items);
 	state.open(view, df::search_t().add_selector(test_files_folder()).with("gizmo.mp4"), {});
 	state.update_item_groups();
@@ -1729,7 +1730,7 @@ static void should_remember_play_and_pause_as_autoplay()
 	const location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const view_host_base_ptr view;
+	view_host_base* const view = nullptr;
 	state.view_mode(view_type::items);
 	state.open(view, df::search_t().add_selector(test_files_folder()).with("gizmo.mp4"), {});
 	state.update_item_groups();
@@ -3984,7 +3985,7 @@ static void should_play_tracker_modules_directly()
 	assert_equal(true, state.pattern != nullptr && state.pattern->rows == 64,
 	             "the pattern is available without calling the decoder on the UI");
 	assert_equal(1, state.pattern->cells[0].instrument, "the first note plays sample one");
-	assert_equal(true, state.pattern->cells[0].text.find("01") != std::string::npos,
+	assert_equal(true, state.pattern->cells[0].text.contains("01"),
 	             "formatted tracker notation includes its instrument");
 
 	av_format_decoder decoder;
@@ -4709,10 +4710,10 @@ static void should_run_a_commodore_64_program_file_and_tape()
 // has them, and the rest are left to the application. Keys are let go once the keyboard reports them up.
 static void should_drive_a_commodore_64_from_the_keyboard()
 {
-	assert_equal(true, lib64::host::c64_key(U'A') == lib64::key::a, "a letter is the C64's");
-	assert_equal(true, lib64::host::c64_key(platform::keys::F2) == lib64::key::f2,
+	assert_equal(true, lib64::host::c64_key(platform::key::a) == lib64::key::a, "a letter is the C64's");
+	assert_equal(true, lib64::host::c64_key(platform::key::f2) == lib64::key::f2,
 	             "F2 is the C64's, not the letter its key code shares a value with");
-	assert_equal(false, lib64::host::c64_key(platform::keys::F12).has_value(), "F12 is not the C64's");
+	assert_equal(false, lib64::host::c64_key(platform::key::f12).has_value(), "F12 is not the C64's");
 
 	lib64::host::session session(write_c64_test_file(make_test_c64_program("READY"), ".prg"), {});
 	lib64::machine m;
@@ -4728,11 +4729,11 @@ static void should_drive_a_commodore_64_from_the_keyboard()
 	};
 
 	lib64::host::keyboard keyboard;
-	assert_equal(true, keyboard.press(session, U'A', false), "the C64's keys are taken");
-	assert_equal(false, keyboard.press(session, platform::keys::F12, false), "others are the application's");
-	assert_equal(true, keyboard.press(session, platform::keys::UP, false), "the arrows are the joystick");
-	assert_equal(true, keyboard.press(session, platform::keys::UP, true), "and their repeats are swallowed");
-	assert_equal(true, keyboard.press(session, platform::keys::F2, false), "a key the C64 types shifted is taken");
+	assert_equal(true, keyboard.press(session, platform::key::a, false), "the C64's keys are taken");
+	assert_equal(false, keyboard.press(session, platform::key::f12, false), "others are the application's");
+	assert_equal(true, keyboard.press(session, platform::key::up, false), "the arrows are the joystick");
+	assert_equal(true, keyboard.press(session, platform::key::up, true), "and their repeats are swallowed");
+	assert_equal(true, keyboard.press(session, platform::key::f2, false), "a key the C64 types shifted is taken");
 	step();
 	assert_equal(true, key_down(1, 2), "A is held on the machine");
 	assert_equal(true, key_down(1, 7) && key_down(0, 4), "F2 holds the left shift and F1");
@@ -4747,7 +4748,7 @@ static void should_drive_a_commodore_64_from_the_keyboard()
 	assert_equal(0, static_cast<int>(m.joystick(2)), "and so is up");
 
 	session.joystick_port(1);
-	assert_equal(true, keyboard.press(session, platform::keys::SPACE, false), "Space is fire");
+	assert_equal(true, keyboard.press(session, platform::key::space, false), "Space is fire");
 	step();
 	assert_equal(true, (m.joystick(1) & lib64::joystick_fire) != 0, "fired in port 1 once it is chosen");
 	assert_equal(0, static_cast<int>(m.joystick(2)), "and not in port 2");
@@ -6532,8 +6533,7 @@ static void should_refuse_a_copy_whose_timing_starts_again()
 	const auto result = av_remux(joined, test_temps.next_path(".ts"), edits, never);
 	assert_equal(true, result.status == av_remux_status::failed,
 	             std::format("the copy is refused ({} seconds of {})", plan.duration, result.error));
-	assert_equal(true, result.error.find("starts again") != std::string::npos,
-	             std::format("saying why: {}", result.error));
+	assert_equal(true, result.error.contains("starts again"), std::format("saying why: {}", result.error));
 
 	// Where it says the timing starts again is where the first clip ends, not where the clock went back to.
 	const auto first = av_plan_edits(part).duration;

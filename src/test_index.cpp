@@ -109,7 +109,7 @@ static void should_create_database_schema()
 
 static void should_open_database_in_wal_mode()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto db_path = core::file_path(index_path.folder(), index_path.file_name_without_extension(), ".db");
 
 	null_async_strategy as;
@@ -211,9 +211,9 @@ static void should_keep_rollback_journal_schema_initialization()
 		}
 	};
 
-	assert_fallback_open(test_temps.next_path(), "fresh database"sv);
+	assert_fallback_open(test_temps.next_path(".jpg"), "fresh database"sv);
 
-	const auto rollback_path = test_temps.next_path();
+	const auto rollback_path = test_temps.next_path(".jpg");
 	{
 		const auto rollback_db_path = core::file_path(rollback_path.folder(),
 		                                              rollback_path.file_name_without_extension(), ".db");
@@ -229,7 +229,7 @@ static void should_keep_rollback_journal_schema_initialization()
 	}
 	assert_fallback_open(rollback_path, "rollback database"sv);
 
-	const auto wal_path = test_temps.next_path();
+	const auto wal_path = test_temps.next_path(".jpg");
 	{
 		null_async_strategy as;
 		const location_cache locations;
@@ -259,7 +259,7 @@ static void should_classify_schema_check_failures_before_replacement()
 
 static void should_store_thumbnails()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto file_path = test_files_folder().combine_file("Test.jpg");
 
 	null_async_strategy as;
@@ -278,7 +278,7 @@ static void should_store_thumbnails()
 
 static void should_store_cover_art()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto file_path = test_files_folder().combine_file("indy.mp4");
 
 	null_async_strategy as;
@@ -297,7 +297,7 @@ static void should_store_cover_art()
 
 static void should_store_item_properties()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto file_path = test_files_folder().combine_file("Test.jpg");
 
 	null_async_strategy as;
@@ -421,7 +421,7 @@ static core::blob read_test_cached_properties(sqlite3* db, const core::file_path
 // A metadata-only rescan used to erase opaque cache records. Exercise the actual database writer.
 static void should_preserve_opaque_properties_when_metadata_is_rewritten()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto db_path = core::file_path(index_path.folder(), index_path.file_name_without_extension(), ".db");
 	const auto path = test_files_folder().combine_file("Test.jpg");
 	null_async_strategy async;
@@ -513,7 +513,7 @@ static void should_hold_a_saved_playback_position_in_the_index()
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -545,7 +545,7 @@ static void should_keep_a_sid_tunes_measured_length_in_the_index()
 	});
 	assert_equal(true, platform::blob_save_to_file({tune.data(), tune.size()}, path), "the tune is written");
 
-	const auto db_path = test_temps.next_path();
+	const auto db_path = test_temps.next_path(".jpg");
 	null_state_strategy ss;
 	null_async_strategy as;
 	const location_cache locations;
@@ -560,7 +560,7 @@ static void should_keep_a_sid_tunes_measured_length_in_the_index()
 		index_state index(as, locations);
 		database db(index);
 		db.open(db_path.folder(), db_path.file_name_without_extension());
-		core::index_roots roots;
+		df::index_roots roots;
 		roots.folders.emplace(root);
 		index.index_roots(roots);
 		index.index_folders(test_token);
@@ -631,7 +631,7 @@ static void should_keep_a_sid_tunes_measured_length_in_the_index()
 // Everything a rescan does not replace is kept, or the upgrade would cost a full thumbnail rebuild.
 static void should_invalidate_cached_metadata_written_by_an_older_build()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto db_path = core::file_path(index_path.folder(), index_path.file_name_without_extension(), ".db");
 	const auto file_path = test_files_folder().combine_file("Test.jpg");
 
@@ -692,7 +692,7 @@ static void should_invalidate_cached_metadata_written_by_an_older_build()
 // and timeline would go blank until the background re-index caught up.
 static void should_keep_answering_while_upgrading_to_the_date_pack()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto db_path = core::file_path(index_path.folder(), index_path.file_name_without_extension(), ".db");
 	const auto file_path = test_files_folder().combine_file("Test.jpg");
 
@@ -752,7 +752,7 @@ static void should_keep_answering_while_upgrading_to_the_date_pack()
 // answering meanwhile. A Commodore disk is a kind no upgrade since 3 changed.
 static void should_keep_answering_while_upgrading_metadata(const int stored_version)
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto db_path = core::file_path(index_path.folder(), index_path.file_name_without_extension(), ".db");
 	const auto photo_path = test_files_folder().combine_file("Test.jpg");
 	const auto audio_path = test_files_folder().combine_file("Colorblind.mp3");
@@ -840,7 +840,7 @@ static void should_know_what_every_version_of_the_cached_record_changed()
 // names - as its comment. Only tracker modules are read again for it, and they keep answering meanwhile.
 static void should_keep_answering_while_upgrading_tracker_comments()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto db_path = core::file_path(index_path.folder(), index_path.file_name_without_extension(), ".db");
 	const auto audio_path = test_files_folder().combine_file("Colorblind.mp3");
 	const auto module_path = test_files_folder().combine("retro").combine_file("giana.mod");
@@ -902,7 +902,7 @@ static void should_keep_answering_while_upgrading_tracker_comments()
 // owed, trusting rows written in an older shape in the meantime.
 static void should_reclaim_a_cache_written_by_a_newer_build()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto db_path = core::file_path(index_path.folder(), index_path.file_name_without_extension(), ".db");
 	const auto file_path = test_files_folder().combine_file("Test.jpg");
 
@@ -981,7 +981,7 @@ static void should_reclaim_a_cache_written_by_a_newer_build()
 // reset that would repair it.
 static void should_replace_an_unreadable_database()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto db_path = core::file_path(index_path.folder(), index_path.file_name_without_extension(), ".db");
 	const auto file_path = test_files_folder().combine_file("Test.jpg");
 
@@ -1021,7 +1021,7 @@ static void should_replace_an_unreadable_database()
 // for a whole session against a database that can never accept them.
 static void should_run_without_a_database()
 {
-	const auto missing_folder = test_temps.next_path().folder().combine("missing-cache-folder");
+	const auto missing_folder = test_temps.next_path(".jpg").folder().combine("missing-cache-folder");
 	const auto file_path = test_files_folder().combine_file("Test.jpg");
 
 	null_async_strategy as;
@@ -1074,7 +1074,7 @@ static void should_hand_scan_results_to_the_database_in_groups()
 	index_state index(as, locations);
 	as.index = &index;
 
-	core::index_roots paths;
+	df::index_roots paths;
 	paths.folders.emplace(test_files_folder());
 	paths.excludes.emplace(test_files_folder().combine("excluded1"));
 	paths.exclude_wildcards.emplace("exclud*2"_c);
@@ -1540,7 +1540,7 @@ static void should_fall_back_when_a_pack_names_no_source_this_build_knows()
 
 static void should_store_webservice_results()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 
 	null_async_strategy as;
 	const location_cache locations;
@@ -1558,7 +1558,7 @@ static void should_store_webservice_results()
 
 static void should_bound_webservice_cache()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 
 	null_async_strategy as;
 	const location_cache locations;
@@ -1595,7 +1595,7 @@ static void should_index(shared_test_context& stc)
 
 static void should_parse_roots(shared_test_context& /*stc*/)
 {
-	core::index_roots roots1;
+	df::index_roots roots1;
 	parse_more_folders(roots1, test_files_folder().text());
 
 	assert_equal(0_z, roots1.files.size(), "parsed files");
@@ -1603,7 +1603,7 @@ static void should_parse_roots(shared_test_context& /*stc*/)
 	assert_equal(1_z, roots1.folders.size(), "parsed folder");
 	assert_equal(test_files_folder().text(), roots1.folders.begin()->text(), "parsed folder");
 
-	core::index_roots roots2;
+	df::index_roots roots2;
 	const auto exclude_files_folder = test_files_folder().combine("excluded1");
 	parse_more_folders(roots2, std::format(" - {}\n{}", exclude_files_folder.text(), test_files_folder().text()));
 
@@ -1613,7 +1613,7 @@ static void should_parse_roots(shared_test_context& /*stc*/)
 	assert_equal(test_files_folder().text(), roots2.folders.begin()->text(), "parsed folder");
 	assert_equal(exclude_files_folder.text(), roots2.excludes.begin()->text(), "parsed exclude");
 
-	core::index_roots roots3;
+	df::index_roots roots3;
 	parse_more_folders(roots3, std::format("- secret\n{}\n -exclude*", test_files_folder().text()));
 
 	assert_equal(0_z, roots3.files.size(), "parsed files");
@@ -1645,7 +1645,7 @@ static void should_parse_drive_label_roots(shared_test_context& /*stc*/)
 
 	// A label matching the drive's volume name resolves to that drive's path
 	// (rather than being stored as the bare label text).
-	core::index_roots roots;
+	df::index_roots roots;
 	parse_more_folders(roots, "DiffractorTestLabel", drives);
 	assert_equal(1_z, roots.folders.size(), "matching label count");
 	assert_equal(drive_path, roots.folders.begin()->text(), "device label resolved to drive path");
@@ -1666,7 +1666,7 @@ static void should_apply_collection_exclusions_before_membership_shortcuts()
 	const location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	roots.excludes.emplace(excluded);
 	index.index_roots(roots);
@@ -1675,7 +1675,7 @@ static void should_apply_collection_exclusions_before_membership_shortcuts()
 	assert_equal(false, index.is_in_collection(excluded.combine("leaf")), "excluded descendants are not members");
 	assert_equal(true, index.is_in_collection(sibling), "included siblings still use the root shortcut");
 
-	core::index_roots nested_roots;
+	df::index_roots nested_roots;
 	nested_roots.folders.emplace(root);
 	nested_roots.folders.emplace(excluded.combine("photos"));
 	nested_roots.excludes.emplace(excluded);
@@ -1723,7 +1723,7 @@ static void should_restore_cached_offline_collection_descendant_membership()
 	index.merge_folder(wildcard_excluded, excluded_items);
 	index.cache_load_complete();
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	roots.excludes.emplace(root.combine("secret"));
 	roots.exclude_wildcards.emplace("@eaDir"_c);
@@ -1758,7 +1758,7 @@ static void should_not_restore_deleted_cached_collection_folders()
 	index.merge_folder(deleted, cached_items);
 	index.cache_load_complete();
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -1813,7 +1813,7 @@ static void should_count_the_years_on_this_day_finds()
 	index.merge_folder(left_out.combine("deeper"), deeper_items);
 	index.cache_load_complete();
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -1859,7 +1859,7 @@ static void should_not_adopt_cached_hashes_older_than_the_file()
 	platform::copy_file(test_files_folder().combine_file("Test.jpg"), changed, false, false);
 	platform::copy_file(test_files_folder().combine_file("Test.jpg"), unchanged, false, false);
 
-	const auto db_path = test_temps.next_path();
+	const auto db_path = test_temps.next_path(".jpg");
 	null_async_strategy as;
 	location_cache locations;
 
@@ -1925,7 +1925,7 @@ static void should_drop_deleted_declared_root_cache()
 	index.merge_folder(leaf, cached_items);
 	index.cache_load_complete();
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -1934,7 +1934,7 @@ static void should_drop_deleted_declared_root_cache()
 	assert_equal(0, count_search_results(index, "@photo"),
 	             "a deleted online root does not keep cached descendants searchable");
 
-	const auto db_path = test_temps.next_path();
+	const auto db_path = test_temps.next_path(".jpg");
 	{
 		index_state writer_index(as, locations);
 		database db(writer_index);
@@ -1944,7 +1944,7 @@ static void should_drop_deleted_declared_root_cache()
 		platform::create_folder(live_leaf);
 		platform::copy_file(test_files_folder().combine_file("Test.jpg"), live_leaf.combine_file("stale.jpg"), false,
 		                    false);
-		core::index_roots live_roots;
+		df::index_roots live_roots;
 		live_roots.folders.emplace(live_root);
 		writer_index.index_roots(live_roots);
 		writer_index.index_folders(test_token);
@@ -1994,7 +1994,7 @@ static void should_report_incomplete_collection_discovery()
 	index_state index(as, locations);
 	index.cache_load_complete();
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 
@@ -2041,7 +2041,7 @@ static void should_admit_a_folder_made_inside_the_collection_after_the_walk()
 	const location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -2096,7 +2096,7 @@ static void should_keep_collection_membership_during_a_re_walk()
 	const location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -2146,7 +2146,7 @@ static void should_not_offer_a_collection_folder_twice_after_a_re_walk()
 	const location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -2178,7 +2178,7 @@ static void should_take_a_collection_folder_without_its_subfolders()
 	const location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	core::unique_folders without_subfolders;
 	without_subfolders.emplace(root);
@@ -2229,7 +2229,7 @@ static void should_take_the_union_of_collection_folders()
 		             "copy fixture");
 	}
 
-	core::index_roots roots;
+	df::index_roots roots;
 	core::unique_folders without_subfolders;
 	roots.folders.emplace(outer);
 	roots.folders.emplace(inner);
@@ -2258,7 +2258,7 @@ static void should_take_the_union_of_collection_folders()
 	const auto photos = base.combine("photos");
 	const auto secret = photos.combine("secret");
 	const auto shared = secret.combine("shared");
-	core::index_roots declared;
+	df::index_roots declared;
 	declared.folders.emplace(photos);
 	declared.folders.emplace(shared);
 	declared.excludes.emplace(secret);
@@ -2306,7 +2306,7 @@ static void should_not_restore_a_left_out_collection_subfolder_from_the_cache()
 	index.merge_folder(below, cached_photo("below.jpg"));
 	index.cache_load_complete();
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	core::unique_folders without_subfolders;
 	without_subfolders.emplace(root);
@@ -2406,7 +2406,7 @@ static void should_not_reload_thumb_when_valid()
 
 static void should_reuse_persisted_hover_thumbnail_until_video_changes()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto image_path = test_files_folder().combine_file("Test.jpg");
 	const core::file_path video_path(test_files_folder(), "hover-preview.mp4");
 	const core::date_t modified(2026, 7, 31);
@@ -2448,7 +2448,7 @@ static void should_reuse_persisted_hover_thumbnail_until_video_changes()
 static void should_reload_thumb_after_scan()
 {
 	files ff;
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
@@ -2592,7 +2592,7 @@ static void should_not_reread_after_metadata_write()
 // declared orientation - in the store and in the index alike.
 static void should_stamp_a_face_record_afresh_across_a_metadata_write()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto temp_folder = test_temps.next_folder("face-restamp");
 	const auto file_path = test_temps.next_path_in(temp_folder, ".jpg");
 	platform::copy_file(test_files_folder().combine_file("Test.jpg"), file_path, false, false);
@@ -2667,7 +2667,7 @@ static void should_stamp_a_face_record_afresh_across_a_metadata_write()
 // written, so a delete is never undone by work queued before it.
 static void should_not_write_a_face_record_from_a_session_since_ended()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto temp_folder = test_temps.next_folder("face-session");
 	const auto file_path = test_temps.next_path_in(temp_folder, ".jpg");
 	platform::copy_file(test_files_folder().combine_file("Test.jpg"), file_path, false, false);
@@ -2762,7 +2762,7 @@ static void should_group_faces_again_only_when_something_changed()
 
 static void should_clear_hashes_after_coherent_content_change()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto temp_folder = test_temps.next_folder("coherent-hashes");
 	const auto file_path = test_temps.next_path_in(temp_folder, ".jpg");
 	platform::copy_file(test_files_folder().combine_file("Test.jpg"), file_path, false, false);
@@ -2858,7 +2858,7 @@ static void should_request_a_re_query_only_when_a_folder_changed(shared_test_con
 	const location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(temp_folder);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -2893,7 +2893,7 @@ static void should_request_a_re_query_when_another_pass_published_the_change(sha
 	const location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(temp_folder);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -2926,11 +2926,11 @@ static void should_drop_deleted_items_from_a_search_with_no_folder(shared_test_c
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	auto cache_path = test_temps.next_path();
+	auto cache_path = test_temps.next_path(".jpg");
 	database db(index);
 	db.open(cache_path.folder(), cache_path.file_name_without_extension());
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(temp_folder);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -2971,11 +2971,11 @@ static void should_drop_descendants_of_a_deleted_folder(shared_test_context& /*s
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	auto cache_path = test_temps.next_path();
+	auto cache_path = test_temps.next_path(".jpg");
 	database db(index);
 	db.open(cache_path.folder(), cache_path.file_name_without_extension());
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -3014,7 +3014,7 @@ static void should_search_a_recursive_wildcard_through_subfolders(shared_test_co
 	const location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -3043,7 +3043,7 @@ static void should_search_a_recursive_wildcard_without_following_directory_symli
 	const location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -3060,7 +3060,7 @@ static void should_detect_duplicates(shared_test_context& /*stc*/)
 	null_async_strategy as;
 	location_cache locations;
 	index_state index(as, locations);
-	auto cache_path = test_temps.next_path();
+	auto cache_path = test_temps.next_path(".jpg");
 	database db(index);
 	db.open(cache_path.folder(), cache_path.file_name_without_extension());
 	build_index(index, db);
@@ -3145,14 +3145,14 @@ static void should_report_a_re_encoded_copy_to_presence()
 	null_async_strategy as;
 	location_cache locations;
 	index_state index(as, locations);
-	const auto cache_path = test_temps.next_path();
+	const auto cache_path = test_temps.next_path(".jpg");
 	database db(index);
 	db.open(cache_path.folder(), cache_path.file_name_without_extension());
 
 	// A collection holding the full-size picture only, so an outside copy of the resized one cannot
 	// match any member by name, size or checksum. The picture is the only evidence left.
-	const auto collection_folder = test_temps.next_path().folder().combine("re-encode-collection");
-	const auto outside_folder = test_temps.next_path().folder().combine("re-encode-outside");
+	const auto collection_folder = test_temps.next_path(".jpg").folder().combine("re-encode-collection");
+	const auto outside_folder = test_temps.next_path(".jpg").folder().combine("re-encode-outside");
 	platform::create_folder(collection_folder);
 	platform::create_folder(outside_folder);
 
@@ -3161,7 +3161,7 @@ static void should_report_a_re_encoded_copy_to_presence()
 	platform::copy_file(test_files_folder().combine_file("Test.jpg"), member_path, false, false);
 	platform::copy_file(test_files_folder().combine_file("Small.jpg"), outside_path, false, false);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(collection_folder);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -3189,12 +3189,12 @@ static void should_report_a_rotated_copy_to_presence()
 	null_async_strategy as;
 	location_cache locations;
 	index_state index(as, locations);
-	const auto cache_path = test_temps.next_path();
+	const auto cache_path = test_temps.next_path(".jpg");
 	database db(index);
 	db.open(cache_path.folder(), cache_path.file_name_without_extension());
 
-	const auto collection_folder = test_temps.next_path().folder().combine("rotate-collection");
-	const auto outside_folder = test_temps.next_path().folder().combine("rotate-outside");
+	const auto collection_folder = test_temps.next_path(".jpg").folder().combine("rotate-collection");
+	const auto outside_folder = test_temps.next_path(".jpg").folder().combine("rotate-outside");
 	platform::create_folder(collection_folder);
 	platform::create_folder(outside_folder);
 
@@ -3207,7 +3207,7 @@ static void should_report_a_rotated_copy_to_presence()
 	platform::copy_file(test_files_folder().combine_file("Test.jpg"), member_path, false, false);
 	platform::copy_file(test_files_folder().combine_file("Test90.jpg"), outside_path, false, false);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(collection_folder);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -3265,7 +3265,7 @@ static void should_list_duplicates_wherever_the_collection_is()
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -3323,7 +3323,7 @@ static void should_list_a_folders_copies_whole()
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -3368,7 +3368,7 @@ static void should_recount_duplicates_when_a_copy_is_deleted()
 	recording_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -3419,7 +3419,7 @@ static void should_keep_duplicate_group_ids_across_passes()
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -3461,7 +3461,7 @@ static void should_list_duplicates_without_rewriting_the_index()
 	const location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots first_roots;
+	df::index_roots first_roots;
 	first_roots.folders.emplace(first_root);
 	index.index_roots(first_roots);
 	index.index_folders(test_token);
@@ -3469,7 +3469,7 @@ static void should_list_duplicates_without_rewriting_the_index()
 	index.update_predictions();
 
 	// The pair leaves the collection, and no predictions pass has run since.
-	core::index_roots second_roots;
+	df::index_roots second_roots;
 	second_roots.folders.emplace(second_root);
 	index.index_roots(second_roots);
 	index.index_folders(test_token);
@@ -3495,7 +3495,7 @@ static void should_bound_weak_duplicate_buckets()
 	const location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -3511,7 +3511,7 @@ static void should_bound_weak_duplicate_buckets()
 	platform::copy_file(test_files_folder().combine_file("Test.jpg"), second, false, false);
 
 	index_state exact_index(as, locations);
-	core::index_roots exact_roots;
+	df::index_roots exact_roots;
 	exact_roots.folders.emplace(copy_root);
 	exact_index.index_roots(exact_roots);
 	exact_index.index_folders(test_token);
@@ -3542,7 +3542,7 @@ static void should_bound_weak_duplicate_buckets()
 	cached_index.merge_folder(cached_leaf, cached_items);
 	cached_index.cache_load_complete();
 
-	core::index_roots cached_roots;
+	df::index_roots cached_roots;
 	cached_roots.folders.emplace(cached_root);
 	cached_index.index_roots(cached_roots);
 	cached_index.index_folders(test_token);
@@ -3579,7 +3579,7 @@ static void should_bound_weak_duplicate_buckets()
 	dated_index.merge_folder(dated_left, dated_left_items);
 	dated_index.merge_folder(dated_right, dated_right_items);
 	dated_index.cache_load_complete();
-	core::index_roots dated_roots;
+	df::index_roots dated_roots;
 	dated_roots.folders.emplace(dated_root);
 	dated_index.index_roots(dated_roots);
 	dated_index.index_folders(test_token);
@@ -3616,7 +3616,7 @@ static void should_bound_weak_duplicate_buckets()
 	offline_video_index.merge_folder(offline_video_left, offline_video_left_items);
 	offline_video_index.merge_folder(offline_video_right, offline_video_right_items);
 	offline_video_index.cache_load_complete();
-	core::index_roots offline_video_roots;
+	df::index_roots offline_video_roots;
 	offline_video_roots.folders.emplace(offline_video_root);
 	offline_video_index.index_roots(offline_video_roots);
 	offline_video_index.index_folders(test_token);
@@ -3635,7 +3635,7 @@ static void should_bound_weak_duplicate_buckets()
 	write_test_file(online_video_right.combine_file("GOPR0001.MP4"), "video-bytes");
 
 	index_state online_video_index(as, locations);
-	core::index_roots online_video_roots;
+	df::index_roots online_video_roots;
 	online_video_roots.folders.emplace(online_video_root);
 	online_video_index.index_roots(online_video_roots);
 	online_video_index.index_folders(test_token);
@@ -3674,7 +3674,7 @@ static void should_update_collection_presence(shared_test_context& stc)
 
 	const auto source_path = test_files_folder().combine_file("Test.jpg");
 	const auto source_info = stc.test_index.find_item(source_path);
-	const auto external_root = test_temps.next_path().folder().combine("presence-test");
+	const auto external_root = test_temps.next_path(".jpg").folder().combine("presence-test");
 
 	auto make_external = [&](const std::string_view folder_name, const df::index_file_item& info,
 	                         const std::string_view file_name = "Test.jpg")
@@ -3841,7 +3841,7 @@ static void should_continue_predictions_after_terminal_phash_publication()
 	const location_cache locations;
 	index_state index(async, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(file_path.folder());
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -3873,7 +3873,7 @@ static void should_publish_a_phash_without_storing_it_when_asked()
 	const location_cache locations;
 	index_state index(async, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(file_path.folder());
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -3902,7 +3902,7 @@ static void should_compare_against_the_anchor_hash_it_chose()
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -3935,7 +3935,7 @@ static void should_mark_oversized_capture_time_as_crowded()
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -3962,7 +3962,7 @@ static void should_not_report_presence_against_crowd_declined_members()
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -3984,7 +3984,7 @@ static void should_not_report_presence_against_crowd_declined_members()
 static void should_detect_rotation(shared_test_context& /*stc*/)
 {
 	files ff;
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
@@ -3992,7 +3992,7 @@ static void should_detect_rotation(shared_test_context& /*stc*/)
 	database db(index);
 	db.open(index_path.folder(), index_path.file_name_without_extension());
 
-	core::index_roots paths;
+	df::index_roots paths;
 	paths.folders.emplace(test_files_folder());
 
 	index.index_roots(paths);
@@ -4039,7 +4039,7 @@ static void should_detect_rotation(shared_test_context& /*stc*/)
 
 static void should_index_concurrently()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 
 	null_async_strategy as;
 	const location_cache locations;
@@ -4048,7 +4048,7 @@ static void should_index_concurrently()
 	database db(index);
 	db.open(index_path.folder(), index_path.file_name_without_extension());
 
-	core::index_roots paths;
+	df::index_roots paths;
 	paths.folders.emplace(test_files_folder());
 	index.index_roots(paths);
 	index.index_folders(test_token);
@@ -4574,7 +4574,7 @@ static void should_revisit_deferred_folder_during_index_walk()
 	const core::scope_exit clear_hook([] { test_after_validate_folder_snapshot = {}; });
 	f.hook(index);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(f.root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -4597,7 +4597,7 @@ static void should_list_deferred_folder_in_import_analysis()
 	const core::scope_exit clear_hook([] { test_after_validate_folder_snapshot = {}; });
 	f.hook(index);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(f.root);
 	const auto listed = index.scan_items(roots, true, true, test_token);
 	const auto lists = [&listed](const core::file_path path)
@@ -4650,7 +4650,7 @@ static void should_bound_tag_companion_recommendations()
 	const location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -4691,7 +4691,7 @@ static void should_publish_coherent_indexing_progress()
 	const location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -5026,8 +5026,7 @@ static void should_answer_searches_from_the_search_index_as_a_scan_does(shared_t
 	// A folder whose name a search matches is listed beside the items, through the search index too.
 	const auto retro = describe_query_items(index, df::search_t::parse("retro"),
 	                                        index_state::search_execution::automatic);
-	assert_equal(true, retro.find("folder ") != std::string::npos && retro.find("retro") != std::string::npos,
-	             "a folder the search names is listed");
+	assert_equal(true, retro.contains("folder ") && retro.contains("retro"), "a folder the search names is listed");
 }
 
 // Issue #177 - a folder a minus leaves out is answered a folder at a time by the search index, and that answer is a
@@ -5061,7 +5060,7 @@ static void should_leave_out_a_folder_through_the_search_index_as_a_scan_does(sh
 
 static void make_search_index_collection(const core::folder_path folder, index_state& index)
 {
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(folder);
 	index.index_roots(roots);
 	// No database: nothing more is coming from a cache, as on a first run.
@@ -5235,11 +5234,10 @@ static void should_gather_a_persons_years_from_what_their_searches_list()
 		const auto& ivy = request.companions.front();
 		assert_equal("Ivy Quill"s, ivy.name, "by name");
 		assert_equal(2u, ivy.items, "in the file naming both and the picture confirming both");
-		assert_equal(uint64_t{2},
-		             index.count_matches(df::explore_companion_search("Ronan Quill", ivy), test_token)
-		                 .total_items()
-		                 .count,
-		             "which is what their search lists");
+		assert_equal(
+			uint64_t{2},
+			index.count_matches(df::explore_companion_search("Ronan Quill", ivy), test_token).total_items().count,
+			"which is what their search lists");
 	}
 
 	assert_equal(1_z, request.faces.size(), "a face for the year of his items");
@@ -5490,7 +5488,7 @@ static void should_count_searches_with_a_search_counter(shared_test_context& stc
 
 	const auto count_in_photos = [&index, &photos](const df::search_t& search)
 	{
-		core::unique_paths found;
+		df::unique_paths found;
 		index.query_items(search, [&found](const index_state::query_item_results& items, bool)
 		{
 			for (const auto& item : items)
@@ -5870,7 +5868,7 @@ static void should_pair_subtitles_named_by_language()
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -5901,7 +5899,7 @@ static void should_pair_subtitles_named_by_language()
 
 static void should_not_rescan_unchanged_sidecars_after_reload()
 {
-	const auto db_path = test_temps.next_path();
+	const auto db_path = test_temps.next_path(".jpg");
 	const auto temp_folder = test_temps.next_folder("sidecar-reload");
 	const auto file_path = test_temps.next_path_in(temp_folder, ".jpg");
 	platform::copy_file(test_files_folder().combine_file("Test.jpg"), file_path, false, false);
@@ -5919,7 +5917,7 @@ static void should_not_rescan_unchanged_sidecars_after_reload()
 		index_state index(as, locations);
 		database db(index);
 		db.open(db_path.folder(), db_path.file_name_without_extension());
-		core::index_roots roots;
+		df::index_roots roots;
 		roots.folders.emplace(temp_folder);
 		index.index_roots(roots);
 		index.index_folders(test_token);
@@ -5931,7 +5929,7 @@ static void should_not_rescan_unchanged_sidecars_after_reload()
 	database db(reloaded);
 	db.open(db_path.folder(), db_path.file_name_without_extension());
 	db.load_index_values();
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(temp_folder);
 	reloaded.index_roots(roots);
 	reloaded.index_folders(test_token);
@@ -5948,7 +5946,7 @@ static void should_not_rescan_unchanged_sidecars_after_reload()
 // and (3) once hydrated (online) they are re-scanned to get a content hash and thumbnail.
 static void should_index_offline_placeholder()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto file_path = test_temps.next_path(".jpg");
 	platform::copy_file(test_files_folder().combine_file("Test.jpg"), file_path, false, true);
 
@@ -5966,7 +5964,7 @@ static void should_index_offline_placeholder()
 	};
 	const core::scope_exit clear_offline([] { platform::test_offline_predicate = nullptr; });
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(file_path.folder());
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -6079,7 +6077,7 @@ static void should_keep_a_cached_checksum_the_bytes_still_describe()
 	// in the node, and in the row a later launch reads back.
 	const auto after_validation = [&](const core::date_t scanned) -> surviving
 	{
-		const auto db_name = test_temps.next_path();
+		const auto db_name = test_temps.next_path(".jpg");
 
 		{
 			index_state index(as, locations);
@@ -6194,7 +6192,7 @@ static void should_clear_failed_thumbnail_on_hydration()
 // without re-selecting the photo.
 static void should_refresh_same_item_metadata_after_hydration()
 {
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	const auto file_path = test_temps.next_path(".jpg");
 	platform::copy_file(test_files_folder().combine_file("Test.jpg"), file_path, false, true);
 
@@ -6679,7 +6677,7 @@ static void should_plan_answered_thumbnails_in_the_views_order()
 	const location_cache locations;
 	index_state index(async, locations);
 
-	const auto index_path = test_temps.next_path();
+	const auto index_path = test_temps.next_path(".jpg");
 	database db(index);
 	db.open(index_path.folder(), index_path.file_name_without_extension());
 	async.db = &db;
@@ -6982,7 +6980,7 @@ static void should_rescan_collection_after_forgetting_cache()
 	location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(folder);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -7017,7 +7015,7 @@ static void should_find_a_file_s_record_only_once_it_has_been_read()
 	location_cache locations;
 	index_state index(as, locations);
 
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(folder);
 	index.index_roots(roots);
 	index.index_folders(test_token);

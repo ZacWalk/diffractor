@@ -890,15 +890,6 @@ msgstr "コピー先フォルダー '{}' を開く、または作成できませ
 msgid "Diffractor cannot be started. The main window could not be created."
 msgstr "Diffractorを起動できません。メインウィンドウを作成できませんでした。"
 
-msgid "The destination is a writable CD-ROM, possibly unformatted."
-msgstr "コピー先は書き込み可能なCD-ROMですが、フォーマットされていない可能性があります。"
-
-msgid "The destination is a read-only CD-ROM, possibly unformatted."
-msgstr "コピー先は読み取り専用のCD-ROMですが、フォーマットされていない可能性があります。"
-
-msgid "The destination is a read-only DVD, possibly unformatted."
-msgstr "コピー先は読み取り専用のDVDですが、フォーマットされていない可能性があります。"
-
 msgid "The source and destination have the same parent folder."
 msgstr "コピー元とコピー先が同じ親フォルダーにあります。"
 
@@ -973,15 +964,6 @@ msgstr "画像の保存に失敗しました。"
 
 msgid "Scanner reported an error"
 msgstr "スキャナーがエラーを報告しました"
-
-msgid "The source is a writable CD-ROM, possibly unformatted."
-msgstr "コピー元は書き込み可能なCD-ROMですが、フォーマットされていない可能性があります。"
-
-msgid "The source is a read-only CD-ROM, possibly unformatted."
-msgstr "コピー元は読み取り専用のCD-ROMですが、フォーマットされていない可能性があります。"
-
-msgid "The source is a read-only DVD, possibly unformatted."
-msgstr "コピー元は読み取り専用DVDですが、フォーマットされていない可能性があります。"
 
 msgid "The source is a root directory, which cannot be moved or renamed."
 msgstr "コピー元はルートディレクトリのため、移動や名前の変更はできません。"
@@ -3420,9 +3402,6 @@ msgstr[1] "選択した {count} 個のアイテム（{size}）をディスク書
 msgid "Detect and straighten a photographed document"
 msgstr "撮影した文書を検出して傾きを補正"
 
-msgid "Failed to Initialize Direct3d"
-msgstr "Direct3Dを初期化できませんでした"
-
 msgid "Navigator"
 msgstr "ナビゲーター"
 
@@ -4994,3 +4973,13 @@ msgstr "別の画面に表示中"
 
 msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
 msgstr "枠をドラッグすると、別の画面に表示される範囲を移動できます。ホイールまたはダブルクリックでそこを拡大します。"
+
+
+msgid "Failed to initialize graphics."
+msgstr "グラフィックスの初期化に失敗しました。"
+
+msgid "The destination or source is on read-only media."
+msgstr "移動先または移動元が読み取り専用メディア上にあります。"
+
+msgid "cmd"
+msgstr "Cmd"

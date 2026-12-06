@@ -37,7 +37,7 @@
 // index run - costs a list splice rather than recreating every element, its text layout and its sum.
 
 #pragma once
-#include "ui_charts.h"
+#include "libdesktop/ui/charts.h"
 #include "ui_controls.h"
 #include "ui_globe.h"
 #include "ui_plasma.h"
@@ -137,7 +137,7 @@ struct sidebar_tooltip_thumbnail
 		if (is_valid(surface))
 		{
 			hover.elements->add(
-				std::make_shared<surface_element>(surface, 160, flex_item::center | flex_item::new_line));
+				std::make_unique<surface_element>(surface, 160, flex_item::center | flex_item::new_line));
 		}
 		else if (is_valid(item->thumbnail()))
 		{
@@ -151,7 +151,7 @@ struct sidebar_tooltip_thumbnail
 	}
 };
 
-class sidebar_element final : public view_element, public std::enable_shared_from_this<sidebar_element>
+class sidebar_element final : public view_element
 {
 public:
 	view_state& _state;
@@ -264,8 +264,8 @@ public:
 		return {width_limit, cy};
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
@@ -280,7 +280,7 @@ public:
 		else
 		{
 			result.elements->add(make_icon_element(tooltip_icon, icon_repeat, flex_item::no_break));
-			result.elements->add(std::make_shared<text_element>(title_layout.text, render::font_face::title,
+			result.elements->add(std::make_unique<text_element>(title_layout.text, render::font_face::title,
 			                                                    render::text_style::multiline, flex_item::line_break));
 		}
 
@@ -288,20 +288,20 @@ public:
 
 		if (core::is_empty(tooltip_text))
 		{
-			result.elements->add(std::make_shared<text_element>(search.text(), render::font_face::dialog,
+			result.elements->add(std::make_unique<text_element>(search.text(), render::font_face::dialog,
 			                                                    render::text_style::multiline, flex_item::new_line));
 		}
 		else
 		{
-			result.elements->add(std::make_shared<text_element>(tooltip_text, render::font_face::dialog,
+			result.elements->add(std::make_unique<text_element>(tooltip_text, render::font_face::dialog,
 			                                                    render::text_style::multiline, flex_item::new_line));
 		}
 
-		result.elements->add(std::make_shared<summary_control>(summary, flex_item::new_line));
+		result.elements->add(std::make_unique<summary_control>(summary, flex_item::new_line));
 
 		if (scoped_count)
 		{
-			result.elements->add(std::make_shared<text_element>(format_plural_text(tt.sidebar_kept_fmt,
+			result.elements->add(std::make_unique<text_element>(format_plural_text(tt.sidebar_kept_fmt,
 			                                                                       static_cast<int64_t>(*scoped_count)),
 			                                                    render::font_face::dialog,
 			                                                    render::text_style::multiline, flex_item::new_line));
@@ -326,7 +326,7 @@ public:
 	}
 };
 
-class sidebar_drive_element final : public view_element, public std::enable_shared_from_this<sidebar_drive_element>
+class sidebar_drive_element final : public view_element
 {
 public:
 	mutable text_layout_state icon_layout;
@@ -421,8 +421,8 @@ public:
 		return {width_limit, cy + graph_height + mc.padding1};
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
@@ -431,10 +431,10 @@ public:
 	{
 		result.active_delay = bubble_delay::sidebar_entry;
 		result.elements->add(make_icon_element(icon, flex_item::no_break));
-		result.elements->add(std::make_shared<text_element>(_drive.name, render::font_face::title,
+		result.elements->add(std::make_unique<text_element>(_drive.name, render::font_face::title,
 		                                                    render::text_style::multiline, flex_item::line_break));
 
-		const auto table = std::make_shared<ui::table_element>(flex_item::center);
+		auto table = std::make_unique<ui::table_element>(flex_item::center);
 
 		if (!core::is_empty(_drive.vol_name))
 		{
@@ -446,7 +446,7 @@ public:
 		table->add(tt.disk_used, platform::format_size(_drive.used));
 		table->add(tt.disk_system, _drive.file_system);
 
-		result.elements->add(table);
+		result.elements->add(std::move(table));
 
 		result.active_bounds = result.window_bounds = bounds.offset(element_offset);
 		result.horizontal = true;
@@ -470,9 +470,7 @@ public:
 // A heading between groups of favourite searches: a rule, and the name of the group it starts, read as text where
 // the window is described. It is not a search, so it opens nothing, counts nothing and the keyboard passes over it;
 // one with no name is the rule alone.
-class sidebar_heading_element final :
-	public ui::text_element_base,
-	public std::enable_shared_from_this<sidebar_heading_element>
+class sidebar_heading_element final : public ui::text_element_base
 {
 public:
 	explicit sidebar_heading_element(const std::string_view title) : text_element_base(title, flex_item::stretch)
@@ -506,8 +504,8 @@ public:
 	}
 };
 
-using search_item_ptr = std::shared_ptr<sidebar_element>;
-using drive_item_ptr = std::shared_ptr<sidebar_drive_element>;
+using search_item_ptr = std::unique_ptr<sidebar_element>;
+using drive_item_ptr = std::unique_ptr<sidebar_drive_element>;
 // Values only. The sidebar is rebuilt on a worker while the UI thread is still rendering the
 // current elements, so the worker must never see a pointer to a live element. It carries the
 // last known summary per key so a rebuilt row can show a count before its own sum is computed.
@@ -536,11 +534,11 @@ public:
 		std::string favorite_tags;
 	};
 
-	// The favourite searches as the sidebar lists them: the rows, which are counted, and in order the elements that
-	// show them with the headings between them.
+	// The favourite searches as the sidebar lists them: the rows (non-owning pointers into elements),
+	// which are counted, and in order the elements that show them with the headings between them.
 	struct favorite_items
 	{
-		std::vector<search_item_ptr> rows;
+		std::vector<sidebar_element*> rows;
 		std::vector<view_element_ptr> elements;
 	};
 
@@ -550,7 +548,7 @@ public:
 
 		for (const auto& d : drives)
 		{
-			results.emplace_back(std::make_shared<sidebar_drive_element>(s, d));
+			results.emplace_back(std::make_unique<sidebar_drive_element>(s, d));
 		}
 
 		return results;
@@ -567,7 +565,7 @@ public:
 			if (favorite.heading)
 			{
 				results.elements.emplace_back(
-					std::make_shared<sidebar_heading_element>(tt.translate_text(favorite.title)));
+					std::make_unique<sidebar_heading_element>(tt.translate_text(favorite.title)));
 			}
 			else if (!favorite.title.empty() && !favorite.path.empty())
 			{
@@ -581,19 +579,19 @@ public:
 				{
 					return s.item_index.count_matches(search, token);
 				};
-				results.rows.emplace_back(item);
-				results.elements.emplace_back(item);
+				results.rows.emplace_back(item.get());
+				results.elements.emplace_back(std::move(item));
 			}
 		}
 
 		// Duplicates is no favourite, so a rule keeps it out of the last group a heading started.
 		if (std::ranges::any_of(config.favorite_searches, &favorite_search::heading))
-			results.elements.emplace_back(std::make_shared<divider_element>());
+			results.elements.emplace_back(std::make_unique<divider_element>());
 
-		const auto duplicates = create_item(s, existing, "@duplicates"s, icon_index::compare, tt.duplicates,
-		                                    tt.duplicates_tooltip, 0);
-		results.rows.emplace_back(duplicates);
-		results.elements.emplace_back(duplicates);
+		auto duplicates = create_item(s, existing, "@duplicates"s, icon_index::compare, tt.duplicates,
+		                              tt.duplicates_tooltip, 0);
+		results.rows.emplace_back(duplicates.get());
+		results.elements.emplace_back(std::move(duplicates));
 
 		return results;
 	}
@@ -670,7 +668,7 @@ public:
 				};
 				i->sum_is_cheap = true;
 				i->summary = t.second;
-				results.emplace_back(i);
+				results.emplace_back(std::move(i));
 			}
 		}
 
@@ -699,7 +697,7 @@ public:
 			};
 			i->sum_is_cheap = true;
 			i->summary = counts;
-			results.emplace_back(i);
+			results.emplace_back(std::move(i));
 		}
 
 		return results;
@@ -786,7 +784,7 @@ public:
 				};
 				i->sum_is_cheap = true;
 				i->summary = lab.second;
-				results.emplace_back(i);
+				results.emplace_back(std::move(i));
 			}
 		}
 
@@ -796,7 +794,7 @@ public:
 	static search_item_ptr create_or_find_item(view_state& s, const search_items_by_key_t& existing,
 	                                           const std::string& key)
 	{
-		auto result = std::make_shared<sidebar_element>(s);
+		auto result = std::make_unique<sidebar_element>(s);
 		result->key = key;
 
 		const auto found = existing.find(key);
@@ -807,6 +805,34 @@ public:
 		}
 
 		return result;
+	}
+
+	static void count_row(view_state& s, search_counter& counter, sidebar_element& row, const core::cancel_token& token,
+	                      const bool indexed)
+	{
+		// A favorite scoped to a folder is answered by walking that tree, which waits for the counts pass
+		// that follows rather than holding up the rows.
+		if (indexed && !row.search.has_selector() && !row.search.has_related())
+		{
+			row.summary = counter.count(row.search, token);
+			row.summary_known = true;
+		}
+		else if (!indexed && row.sum_is_cheap && row.calc_sum)
+		{
+			row.summary = row.calc_sum(s, token);
+			row.summary_known = true;
+		}
+	}
+
+	static void count_rows_in_place(view_state& s, search_counter& counter, std::span<sidebar_element* const> rows)
+	{
+		if (!s.item_index.is_init_complete()) return;
+
+		const core::cancel_token token;
+		const auto indexed = counter.is_indexed();
+
+		for (auto* const row : rows)
+			if (row) count_row(s, counter, *row, token, indexed);
 	}
 
 	// Rows arrive counted, so a rebuild never shows them loading once the index can answer: from the
@@ -823,18 +849,7 @@ public:
 
 		for (const auto& row : rows)
 		{
-			// A favorite scoped to a folder is answered by walking that tree, which waits for the counts pass
-			// that follows rather than holding up the rows.
-			if (indexed && !row->search.has_selector() && !row->search.has_related())
-			{
-				row->summary = counter.count(row->search, token);
-				row->summary_known = true;
-			}
-			else if (!indexed && row->sum_is_cheap && row->calc_sum)
-			{
-				row->summary = row->calc_sum(s, token);
-				row->summary_known = true;
-			}
+			if (row) count_row(s, counter, *row, token, indexed);
 		}
 
 		if (hide_empty)
@@ -855,9 +870,7 @@ static int calc_indexing_perc(const index_progress_snapshot& stats)
 	return std::clamp(result, 1, 100);
 }
 
-class sidebar_indexing_element final :
-	public view_element,
-	public std::enable_shared_from_this<sidebar_indexing_element>
+class sidebar_indexing_element final : public view_element
 {
 	render::font_face _font = render::font_face::title;
 	view_state& _s;
@@ -902,11 +915,11 @@ public:
 
 	void tooltip(view_hover_element& hover, const pointi /*loc*/, const pointi element_offset) const override
 	{
-		if (_faces) hover.elements->add(std::make_shared<text_element>(tt.indexing_faces));
-		hover.elements->add(std::make_shared<text_element>(_faces ? tt.face_search_local : tt.indexing_message,
+		if (_faces) hover.elements->add(std::make_unique<text_element>(tt.indexing_faces));
+		hover.elements->add(std::make_unique<text_element>(_faces ? tt.face_search_local : tt.indexing_message,
 		                                                   render::font_face::dialog, render::text_style::multiline,
 		                                                   flex_item::line_break));
-		hover.elements->add(std::make_shared<text_element>(_faces ? tt.command_faces : tt.options_title));
+		hover.elements->add(std::make_unique<text_element>(_faces ? tt.command_faces : tt.options_title));
 		add_shortcut_hint(hover, _s.find_command(_faces ? commands::faces : commands::options));
 
 		hover.active_bounds = hover.window_bounds = bounds.offset(element_offset);
@@ -921,8 +934,8 @@ public:
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
@@ -930,10 +943,7 @@ public:
 
 // docs/faces.md#94-the-sidebars-faces: while face search is off, its faces are one line - the switch that turns it
 // on, and the button that opens the Faces view at the line's end.
-class sidebar_face_switch final :
-	public view_element,
-	public std::enable_shared_from_this<sidebar_face_switch>,
-	public keyboard_parts_source
+class sidebar_face_switch final : public view_element, public keyboard_parts_source
 {
 	view_state& _state;
 	mutable int _edge = render::measure_context::base_icon_cxy + render::measure_context::base_padding1;
@@ -957,9 +967,9 @@ class sidebar_face_switch final :
 		return -1;
 	}
 
-	void act(const int part, const view_host_ptr& host) const
+	void act(const int part, ui::element_host& host) const
 	{
-		if (part == switch_part) turn_on_face_search(_state, host->owner());
+		if (part == switch_part) turn_on_face_search(_state, host.owner());
 		else if (part == button_part) _state.invoke(commands::faces);
 	}
 
@@ -1026,13 +1036,13 @@ public:
 
 		if (part == button_part)
 		{
-			hover.elements->add(std::make_shared<text_element>(tt.command_faces));
+			hover.elements->add(std::make_unique<text_element>(tt.command_faces));
 			add_shortcut_hint(hover, _state.find_command(commands::faces));
 		}
 		else
 		{
-			hover.elements->add(std::make_shared<text_element>(tt.face_scan));
-			hover.elements->add(std::make_shared<text_element>(tt.face_search_local));
+			hover.elements->add(std::make_unique<text_element>(tt.face_scan));
+			hover.elements->add(std::make_unique<text_element>(tt.face_search_local));
 		}
 
 		hover.active_bounds = hover.window_bounds = parts(bounds)[part].offset(offset);
@@ -1041,7 +1051,7 @@ public:
 
 	std::vector<recti> keyboard_parts() const override { return parts(bounds); }
 
-	bool press_keyboard_part(const int index, const view_host_ptr& host) override
+	bool press_keyboard_part(const int index, ui::element_host& host) override
 	{
 		act(index, host);
 		return true;
@@ -1049,26 +1059,23 @@ public:
 
 	void dispatch_event(const view_element_event& event) override
 	{
-		if (event.type == view_element_event_type::invoke) act(_hover, event.host);
+		if (event.type == view_element_event_type::invoke && event.host) act(_hover, *event.host);
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc, const pointi offset,
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi offset,
 	                                             hit_test_context& ctx) override
 	{
 		const auto part = part_at(loc - offset);
 		if (part < 0) return nullptr;
 		const auto b = parts(bounds)[part].offset(offset);
 		ctx.confine(b);
-		return std::make_shared<clickable_controller>(host, shared_from_this(), offset, b);
+		return std::make_unique<clickable_controller>(host, *this, offset, b);
 	}
 };
 
 // docs/faces.md#94-the-sidebars-faces: one row of people with the most pictures, as many as fit, then
 // a button that opens the Faces view. A face searches for its person's pictures; hovering it says who and how many.
-class sidebar_face_row final :
-	public view_element,
-	public std::enable_shared_from_this<sidebar_face_row>,
-	public keyboard_parts_source
+class sidebar_face_row final : public view_element, public keyboard_parts_source
 {
 public:
 	struct source
@@ -1131,16 +1138,18 @@ private:
 
 	bool is_button(const int part) const { return part >= 0 && part == shown_count(bounds, _gap); }
 
-	void act(const int part, const view_host_ptr& host) const
+	void act(const int part, ui::element_host& host) const
 	{
 		if (part < 0) return;
 		if (is_button(part)) _state.invoke(commands::faces);
 		else if (part < static_cast<int>(_sources.size()))
-			_state.open(host, df::search_t::parse(_sources[part].search), {});
+			_state.open(&host, df::search_t::parse(_sources[part].search), {});
 	}
 
 	mutable double _scale = 1.0;
 	mutable int _gap = 4;
+	// Tiles cut on a worker come back to the row only while it lives.
+	platform::ui_scope _scope;
 
 public:
 	static constexpr size_t capacity = 12;
@@ -1169,8 +1178,15 @@ public:
 		const auto generation = ++_generation;
 		if (_sources.empty()) return;
 
-		_state.queue_async(async_queue::thumbnail_decode, [weak = weak_from_this(), &state = _state, sources = _sources,
-		                                                   generation, function = __FUNCTION__]
+		auto show = _scope.guard([this, generation](std::vector<tile> tiles)
+		{
+			if (_generation != generation) return;
+			_tiles = std::move(tiles);
+			_state.invalidate_view(view_invalid::view_redraw);
+		});
+
+		_state.queue_async(async_queue::thumbnail_decode,
+		                   [show = std::move(show), &state = _state, sources = _sources, function = __FUNCTION__]
 		{
 			constexpr auto edge = 112;
 			std::vector<tile> tiles(sources.size());
@@ -1199,14 +1215,7 @@ public:
 				}
 			}
 
-			state.queue_ui([weak, &state, generation, tiles = std::move(tiles)]() mutable
-			{
-				if (const auto self = weak.lock(); self && self->_generation == generation)
-				{
-					self->_tiles = std::move(tiles);
-					state.invalidate_view(view_invalid::view_redraw);
-				}
-			});
+			state.queue_ui([show, tiles = std::move(tiles)]() mutable { show(std::move(tiles)); });
 		});
 	}
 
@@ -1283,7 +1292,7 @@ public:
 		if (part < 0) return;
 		if (is_button(part))
 		{
-			hover.elements->add(std::make_shared<text_element>(tt.command_faces));
+			hover.elements->add(std::make_unique<text_element>(tt.command_faces));
 			add_shortcut_hint(hover, _state.find_command(commands::faces));
 			hover.active_bounds = hover.window_bounds = all[part].offset(offset);
 			hover.horizontal = true;
@@ -1292,28 +1301,28 @@ public:
 
 		const auto& s = _sources[part];
 		hover.active_delay = bubble_delay::immediate;
-		hover.elements->add(std::make_shared<text_element>(s.name.empty() ? std::string(tt.unknown) : s.name,
+		hover.elements->add(std::make_unique<text_element>(s.name.empty() ? std::string(tt.unknown) : s.name,
 		                                                   render::font_face::title, render::text_style::multiline,
 		                                                   flex_item::line_break));
 		if (_tiles[part].surface)
 		{
 			hover.elements->add(
-				std::make_shared<surface_element>(_tiles[part].surface, 112, flex_item::center | flex_item::new_line));
+				std::make_unique<surface_element>(_tiles[part].surface, 112, flex_item::center | flex_item::new_line));
 		}
 		auto pictures = format_plural_text(tt.faces_pictures_fmt, static_cast<int64_t>(s.pictures));
 		if (s.suggested)
 			pictures = std::format("{} \u00b7 {}", pictures,
 			                       format_plural_text(tt.faces_suggested_count_fmt, static_cast<int64_t>(s.suggested)));
-		hover.elements->add(std::make_shared<text_element>(pictures, render::font_face::dialog,
+		hover.elements->add(std::make_unique<text_element>(pictures, render::font_face::dialog,
 		                                                   render::text_style::multiline, flex_item::new_line));
-		hover.elements->add(std::make_shared<action_element>(tt.faces_click_to_search));
+		hover.elements->add(std::make_unique<action_element>(tt.faces_click_to_search));
 		hover.active_bounds = hover.window_bounds = all[part].offset(offset);
 		hover.horizontal = true;
 	}
 
 	std::vector<recti> keyboard_parts() const override { return parts(bounds, _gap); }
 
-	bool press_keyboard_part(const int index, const view_host_ptr& host) override
+	bool press_keyboard_part(const int index, ui::element_host& host) override
 	{
 		act(index, host);
 		return true;
@@ -1321,19 +1330,19 @@ public:
 
 	void dispatch_event(const view_element_event& event) override
 	{
-		if (event.type == view_element_event_type::invoke) act(_hover, event.host);
+		if (event.type == view_element_event_type::invoke && event.host) act(_hover, *event.host);
 		if (event.type == view_element_event_type::free_graphics_resources)
 			for (const auto& t : _tiles) t.texture.reset();
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc, const pointi offset,
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi offset,
 	                                             hit_test_context& ctx) override
 	{
 		const auto part = part_at(loc - offset, _gap);
 		if (part < 0) return nullptr;
 		const auto b = parts(bounds, _gap)[part].offset(offset);
 		ctx.confine(b);
-		return std::make_shared<clickable_controller>(host, shared_from_this(), offset, b);
+		return std::make_unique<clickable_controller>(host, *this, offset, b);
 	}
 };
 
@@ -1344,10 +1353,7 @@ constexpr int sidebar_visualization_size = 220;
 constexpr int visual_margin = 7;
 
 // The keyboard passes over the pie: a click finds its media type on the disc as drawn, which no rectangle describes.
-class sidebar_file_type_element final :
-	public view_element,
-	public std::enable_shared_from_this<sidebar_file_type_element>,
-	public no_keyboard_parts
+class sidebar_file_type_element final : public view_element, public no_keyboard_parts
 {
 public:
 	bool _center_hover = false;
@@ -1364,7 +1370,7 @@ public:
 		bool focus = false;
 	};
 
-	static constexpr int chart_segment_count = pie_chart_segment_count;
+	static constexpr int chart_segment_count = ui::pie_chart_segment_count;
 	std::array<pie_chart_entry, chart_segment_count> _file_type_entries;
 	uint32_t _generation = 0;
 
@@ -1515,32 +1521,32 @@ public:
 			const auto size = platform::format_size(total.size);
 			const auto text = str_format(tt.total_title.sv(), num, size, num_folder);
 
-			hover.elements->add(std::make_shared<text_element>(tt.collection_title, render::font_face::title,
+			hover.elements->add(std::make_unique<text_element>(tt.collection_title, render::font_face::title,
 			                                                   render::text_style::multiline, flex_item::line_break));
-			hover.elements->add(std::make_shared<text_element>(text, render::font_face::dialog,
+			hover.elements->add(std::make_unique<text_element>(text, render::font_face::dialog,
 			                                                   render::text_style::multiline, flex_item::line_break));
 
-			hover.elements->add(std::make_shared<divider_element>());
-			hover.elements->add(std::make_shared<summary_control>(file_types, flex_item::line_break));
+			hover.elements->add(std::make_unique<divider_element>());
+			hover.elements->add(std::make_unique<summary_control>(file_types, flex_item::line_break));
 
-			const auto table = std::make_shared<ui::table_element>(flex_item::line_break);
+			auto table = std::make_unique<ui::table_element>(flex_item::line_break);
 			table->no_shrink_col[1] = true;
 			table->no_shrink_col[2] = true;
 
 			for (const auto& f : index_roots)
 			{
-				const auto folder_text = std::make_shared<text_element>(f.folder.text());
+				auto folder_text = std::make_unique<text_element>(f.folder.text());
 				folder_text->foreground_color(core::emphasize(ui::style::colors.view_text));
-				const auto count_text = std::make_shared<text_element>(core::format_count(f.count),
-				                                                       render::text_style::single_line_far);
-				const auto size_text = std::make_shared<text_element>(platform::format_size(f.size),
-				                                                      render::text_style::single_line_far);
-				table->add(folder_text, count_text, size_text);
+				auto count_text = std::make_unique<text_element>(core::format_count(f.count),
+				                                                 render::text_style::single_line_far);
+				auto size_text = std::make_unique<text_element>(platform::format_size(f.size),
+				                                                render::text_style::single_line_far);
+				table->add(std::move(folder_text), std::move(count_text), std::move(size_text));
 			}
 
-			hover.elements->add(table);
-			hover.elements->add(std::make_shared<divider_element>());
-			hover.elements->add(std::make_shared<text_element>(tt.options_title));
+			hover.elements->add(std::move(table));
+			hover.elements->add(std::make_unique<divider_element>());
+			hover.elements->add(std::make_unique<text_element>(tt.options_title));
 			add_shortcut_hint(hover, _state.find_command(commands::options));
 
 			hover.preferred_size = view_hover_element::default_preferred_size + 64;
@@ -1560,11 +1566,11 @@ public:
 
 					hover.elements->add(make_icon_element(icon, flex_item::no_break));
 					hover.elements->add(
-						std::make_shared<text_element>(ft->display_name(e.count > 1), render::font_face::title,
+						std::make_unique<text_element>(ft->display_name(e.count > 1), render::font_face::title,
 					                                   render::text_style::multiline, flex_item::line_break));
 
 					const auto text = str_format(tt.collection_contains.sv(), num, ft->display_name(e.count > 1), size);
-					hover.elements->add(std::make_shared<text_element>(text, render::font_face::dialog,
+					hover.elements->add(std::make_unique<text_element>(text, render::font_face::dialog,
 					                                                   render::text_style::multiline,
 					                                                   flex_item::line_break));
 					break;
@@ -1594,8 +1600,8 @@ public:
 		{
 			const auto id = _chart.id_at({ic.loc.x - logical_bounds.left, ic.loc.y - logical_bounds.top});
 
-			if (id == pie_chart_hole_id) center_hover = true;
-			else if (id >= pie_chart_wedge_id_base) segment = id - pie_chart_wedge_id_base;
+			if (id == ui::pie_chart_hole_id) center_hover = true;
+			else if (id >= ui::pie_chart_wedge_id_base) segment = id - ui::pie_chart_wedge_id_base;
 		}
 
 		auto changed = hover_file_type(segment);
@@ -1645,7 +1651,7 @@ public:
 	}
 
 	mutable render::texture_ptr _tex;
-	mutable chart_surface _chart;
+	mutable ui::chart_surface _chart;
 
 	// Every input the pixels depend on. A key that omits one serves the wedge the pointer left, or
 	// one theme's well floor under another.
@@ -1701,7 +1707,7 @@ public:
 		{
 			if (_chart.prepare(extent))
 			{
-				pie_chart_scene scene;
+				ui::pie_chart_scene scene;
 
 				for (auto i = 0; i < chart_segment_count; ++i)
 				{
@@ -1711,15 +1717,15 @@ public:
 
 					scene.wedges[i] = {
 						core::abgr(e.focus ? core::lighten(color, 0.14f) : color),
-						static_cast<uint16_t>(pie_chart_wedge_id_base + i),
+						static_cast<uint16_t>(ui::pie_chart_wedge_id_base + i),
 						e.focus,
 					};
 				}
 
 				scene.hole_color = core::abgr(hole_color);
-				scene.hole_id = pie_chart_hole_id;
+				scene.hole_id = ui::pie_chart_hole_id;
 
-				render_pie_chart(_chart, scene);
+				ui::render_pie_chart(_chart, scene);
 				_tex->update(_chart.pixels());
 				_rendered = key;
 				_pie_invalid = false;
@@ -1741,11 +1747,11 @@ public:
 		// Wider than it is tall, because the disc is tilted. The two spare pixels are the margin the
 		// rasteriser keeps around the silhouette.
 		const auto size = std::min(width_limit, core::round(sidebar_visualization_size * mc.scale_factor));
-		return {size, core::round(size * pie_chart_aspect) + 2};
+		return {size, core::round(size * ui::pie_chart_aspect) + 2};
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
@@ -1761,10 +1767,7 @@ public:
 };
 
 // Year columns pan through the collection; each month's drawn silhouette is its click and hover target.
-struct sidebar_history_element final :
-	view_element,
-	std::enable_shared_from_this<sidebar_history_element>,
-	keyboard_parts_source
+struct sidebar_history_element final : view_element, keyboard_parts_source
 {
 	static constexpr int col_count = 12;
 	static constexpr int row_count = 12;
@@ -1822,7 +1825,7 @@ struct sidebar_history_element final :
 	mutable int _year_width = base_year_width;
 	mutable int _label_height = 0;
 	mutable int _row_travel = 0;
-	mutable calendar_chart_style _month_style{};
+	mutable ui::calendar_chart_style _month_style{};
 
 	double visible_years(const int width) const
 	{
@@ -1876,7 +1879,7 @@ struct sidebar_history_element final :
 	}
 
 	mutable render::texture_ptr _tex;
-	mutable chart_surface _chart;
+	mutable ui::chart_surface _chart;
 	mutable bool _chart_invalid = true;
 
 	struct render_key
@@ -1978,7 +1981,7 @@ struct sidebar_history_element final :
 		return year > _current_year || (year == _current_year && month >= _current_month);
 	}
 
-	void build_month_cells(std::vector<calendar_chart_cell>& cells, const recti local, const sizei extent,
+	void build_month_cells(std::vector<ui::calendar_chart_cell>& cells, const recti local, const sizei extent,
 	                       const core::color32 foreground) const
 	{
 		uint64_t window_max = 0;
@@ -2025,7 +2028,7 @@ struct sidebar_history_element final :
 				// the user typed, which fill the width without being offered.
 				const auto future = !known || !offers(year) || is_future(year, m);
 				const auto count = future ? 0u : static_cast<uint64_t>(_counts[index].created);
-				const auto share = chart_log_height(count, window_max);
+				const auto share = ui::chart_log_height(count, window_max);
 				const auto hovered = !future && _hover_month == index;
 				const auto shown = !future && year == _shown_year && m + 1 == _shown_month;
 
@@ -2061,7 +2064,7 @@ struct sidebar_history_element final :
 				}
 
 				cells.emplace_back(cell, height, core::abgr(color),
-				                   future ? chart_surface::no_id : static_cast<uint16_t>(month_id_base + index),
+				                   future ? ui::chart_surface::no_id : static_cast<uint16_t>(month_id_base + index),
 				                   hovered || shown);
 			}
 		}
@@ -2096,12 +2099,12 @@ struct sidebar_history_element final :
 			if (_chart.prepare(extent))
 			{
 				const recti local(0, 0, extent.cx, extent.cy);
-				std::vector<calendar_chart_cell> months;
+				std::vector<ui::calendar_chart_cell> months;
 				months.reserve(_range.year_count() * col_count);
 
 				build_month_cells(months, local, extent, dc.colors.foreground);
 
-				render_calendar_chart(_chart, months, _month_style);
+				ui::render_calendar_chart(_chart, months, _month_style);
 
 				_tex->update(_chart.pixels());
 				_rendered = key;
@@ -2182,8 +2185,8 @@ struct sidebar_history_element final :
 		return {x - _year_width * 2, logical_bounds.top, x + _year_width * 2, logical_bounds.top + _label_height};
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override;
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override;
 
 	bool wheel(const pointi loc, const pointi element_offset, const int delta) override
 	{
@@ -2211,26 +2214,26 @@ struct sidebar_history_element final :
 			hover.window_bounds = anchor.offset(element_offset);
 
 			hover.elements->add(make_icon_element(icon_index::time, flex_item::no_break));
-			hover.elements->add(std::make_shared<text_element>(month, render::font_face::title,
+			hover.elements->add(std::make_unique<text_element>(month, render::font_face::title,
 			                                                   render::text_style::multiline, flex_item::no_break));
-			hover.elements->add(std::make_shared<text_element>(year, render::font_face::title,
+			hover.elements->add(std::make_unique<text_element>(year, render::font_face::title,
 			                                                   render::text_style::multiline, flex_item::line_break));
 			_tooltip_thumbnail.add(hover, _state, _representative_paths[date_index]);
-			hover.elements->add(std::make_shared<text_element>(tt.collection_contains2, render::font_face::dialog,
+			hover.elements->add(std::make_unique<text_element>(tt.collection_contains2, render::font_face::dialog,
 			                                                   render::text_style::multiline, flex_item::new_line));
 
-			const auto table = std::make_shared<ui::table_element>(flex_item::center);
-			const auto num1 = std::make_shared<text_element>(platform::format_number(
-																 core::to_string(date_count.created)),
-			                                                 render::text_style::single_line_far);
-			const auto num2 = std::make_shared<text_element>(platform::format_number(
-																 core::to_string(date_count.modified)),
-			                                                 render::text_style::single_line_far);
-			table->add(num1, std::make_shared<text_element>(str_format(tt.items_created_fmt.sv(), month, year)));
-			table->add(num2, std::make_shared<text_element>(str_format(tt.items_modified_fmt.sv(), month, year)));
-			hover.elements->add(table);
+			auto table = std::make_unique<ui::table_element>(flex_item::center);
+			auto num1 = std::make_unique<text_element>(platform::format_number(core::to_string(date_count.created)),
+			                                           render::text_style::single_line_far);
+			auto num2 = std::make_unique<text_element>(platform::format_number(core::to_string(date_count.modified)),
+			                                           render::text_style::single_line_far);
+			table->add(std::move(num1),
+			           std::make_unique<text_element>(str_format(tt.items_created_fmt.sv(), month, year)));
+			table->add(std::move(num2),
+			           std::make_unique<text_element>(str_format(tt.items_modified_fmt.sv(), month, year)));
+			hover.elements->add(std::move(table));
 
-			hover.elements->add(std::make_shared<action_element>(tt.open_created_modified));
+			hover.elements->add(std::make_unique<action_element>(tt.open_created_modified));
 		}
 
 		hover.active_bounds = bounds.offset(element_offset);
@@ -2273,9 +2276,9 @@ struct sidebar_history_element final :
 
 		if (event.type != view_element_event_type::invoke) return;
 
-		if (hover_month_is_valid())
+		if (hover_month_is_valid() && event.host)
 		{
-			open_month(event.host, _current_year - _hover_month / col_count, _hover_month % col_count);
+			open_month(*event.host, _current_year - _hover_month / col_count, _hover_month % col_count);
 		}
 	}
 
@@ -2310,7 +2313,7 @@ struct sidebar_history_element final :
 
 	// A click finds its month among the blocks as they are drawn, which no rectangle describes, so a month the
 	// keyboard presses is opened here.
-	bool press_keyboard_part(const int index, const view_host_ptr& host) override
+	bool press_keyboard_part(const int index, ui::element_host& host) override
 	{
 		const auto months = keyboard_months();
 		if (index >= 0 && index < static_cast<int>(months.size()))
@@ -2318,45 +2321,47 @@ struct sidebar_history_element final :
 		return true;
 	}
 
-	void open_month(const view_host_ptr& host, const int year, const int month) const
+	void open_month(ui::element_host& host, const int year, const int month) const
 	{
 		// The calendar buckets on the same capture-first ladder the tile shows, so the click has to
 		// ask for that key rather than the Created concept.
 		const auto ks = platform::current_key_state();
 		const auto type = ks.control ? df::date_parts_prop::modified : df::date_parts_prop::original;
-		_state.open(host, df::search_t().day(0, month + 1, year, type), {});
+		_state.open(&host, df::search_t().day(0, month + 1, year, type), {});
 	}
 };
 
 class history_pan_controller final : public view_controller
 {
-	std::shared_ptr<sidebar_history_element> _element;
+	sidebar_history_element& _element;
 	pointi _element_offset;
 	bool _tracking = false;
 	bool _dragged = false;
 
-	void invalidate() const { _host->frame()->invalidate(); }
+	void invalidate() const { _host.frame().invalidate(); }
 
 	void update_hover(const pointi loc)
 	{
 		interaction_context ic{loc, _element_offset, false};
-		_element->hover(ic);
+		_element.hover(ic);
 		if (ic.redraw) invalidate();
 	}
 
 public:
-	history_pan_controller(view_host_ptr host, std::shared_ptr<sidebar_history_element> element, const pointi offset,
+	history_pan_controller(ui::element_host& host, sidebar_history_element& element, const pointi offset,
 	                       const recti bounds) :
-		view_controller(std::move(host), bounds), _element(std::move(element)), _element_offset(offset)
+		view_controller(host, bounds), _element(element), _element_offset(offset)
 	{
 	}
 
-	~history_pan_controller() override
+private:
+	void released() noexcept override
 	{
-		if (_tracking) _element->cancel_pan();
+		if (_tracking) _element.cancel_pan();
 		update_hover({-1, -1});
 	}
 
+public:
 	platform::cursor cursor() const override
 	{
 		return _tracking ? platform::cursor::hand_up : platform::cursor::hand_down;
@@ -2365,72 +2370,67 @@ public:
 	// Where the pointer was last seen over the calendar.
 	pointi last_loc() const { return _last_loc; }
 
-	void on_pointer_down(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		view_controller::on_pointer_down(e);
-		_tracking = true;
-		_dragged = false;
-		_element->begin_pan();
-		_host->invalidate(ui::host_invalid::tooltip);
-	}
-
-	void on_pointer_move(const platform::pointer_event& e) override
-	{
-		_last_loc = e.loc;
-		if (!_tracking)
+		return ui::dispatch(event,
+		                    [this](const ui::pointer_down_event& e)
 		{
+			if (e.button != platform::pointer_button::left) return;
+			_tracking = true;
+			_dragged = false;
+			_element.begin_pan();
+			_host.invalidate(ui::host_invalid::tooltip);
+		},
+		                    [this](const ui::pointer_move_event& e)
+		{
+			_last_loc = e.loc;
+			if (!_tracking)
+			{
+				update_hover(e.loc);
+				return;
+			}
+			const auto delta = e.loc.x - _start_loc.x;
+			_dragged |= std::abs(delta) > 3;
+			if (_dragged && _element.pan_to(_element._pan_origin - static_cast<double>(delta) / _element._year_width))
+				invalidate();
+		},
+		                    [this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			if (!_tracking) return;
+			_tracking = false;
 			update_hover(e.loc);
-			return;
-		}
-		const auto delta = e.loc.x - _start_loc.x;
-		_dragged |= std::abs(delta) > 3;
-		if (_dragged && _element->pan_to(_element->_pan_origin - static_cast<double>(delta) / _element->_year_width))
+			_host.invalidate(ui::host_invalid::tooltip);
+			if (!_dragged && _bounds.contains(e.loc))
+				_element.dispatch_event({view_element_event_type::invoke, &_host});
+		}, [this](const ui::escape_event&) -> bool
+		{
+			if (!_tracking) return false;
+			_tracking = false;
+			_dragged = true;
+			_element.cancel_pan();
 			invalidate();
-	}
-
-	void on_pointer_up(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		if (!_tracking) return;
-		_tracking = false;
-		update_hover(e.loc);
-		_host->invalidate(ui::host_invalid::tooltip);
-		if (!_dragged && _bounds.contains(e.loc)) _element->dispatch_event({view_element_event_type::invoke, _host});
-	}
-
-	bool escape() override
-	{
-		if (!_tracking) return false;
-		_tracking = false;
-		_dragged = true;
-		_element->cancel_pan();
-		invalidate();
-		return true;
+			return true;
+		});
 	}
 
 	void popup_from_location(view_hover_element& hover) override
 	{
-		if (!_tracking) _element->tooltip(hover, _last_loc, _element_offset);
+		if (!_tracking) _element.tooltip(hover, _last_loc, _element_offset);
 	}
 };
 
-inline view_controller_ptr sidebar_history_element::controller_from_location(const view_host_ptr& host,
-                                                                             const pointi loc,
+inline view_controller_ptr sidebar_history_element::controller_from_location(ui::element_host& host, const pointi loc,
                                                                              const pointi element_offset,
                                                                              hit_test_context& /*ctx*/)
 {
 	if (!bounds.offset(element_offset).contains(loc)) return nullptr;
-	return std::make_shared<history_pan_controller>(host, shared_from_this(), element_offset,
-	                                                bounds.offset(element_offset));
+	return std::make_unique<history_pan_controller>(host, *this, element_offset, bounds.offset(element_offset));
 }
 
 // The keyboard passes over the globe itself - a click finds its place on the turning globe as drawn, which no
 // rectangle describes - and reaches the button in its corner, which expands it into Explore.
-class sidebar_map_element final :
-	public view_element,
-	public std::enable_shared_from_this<sidebar_map_element>,
-	public keyboard_parts_source
+class sidebar_map_element final : public view_element, public keyboard_parts_source
 {
 	view_state& _state;
 
@@ -2466,7 +2466,7 @@ class sidebar_map_element final :
 	};
 
 	mutable core::hash_map<uint32_t, representative_item> _representatives;
-	mutable core::unique_paths _thumbnail_requests;
+	mutable df::unique_paths _thumbnail_requests;
 	int _hover_location = -1;
 	bool _expand_hovered = false;
 
@@ -2508,7 +2508,7 @@ public:
 	// The button in the corner pressed: Explore opens.
 	void expand() const { _state.invoke(commands::explore); }
 
-	bool press_keyboard_part(const int /*index*/, const view_host_ptr& /*host*/) override
+	bool press_keyboard_part(const int /*index*/, ui::element_host& /*host*/) override
 	{
 		expand();
 		return true;
@@ -2628,8 +2628,33 @@ private:
 
 		if (!_resolving_areas.emplace(key).second) return;
 
-		_state.queue_location([weak = std::weak_ptr(shared_from_this()), &state = _state, key,
-		                       generation = _resolved_generation, request = area](const location_cache& locations)
+		// The answer lands only while the element lives.
+		auto resolved_here = _scope.guard(
+			[this, key, generation = _resolved_generation](const map_location_area& resolved)
+		{
+			// A language change cleared the memo, which makes anything still in flight an answer to a question
+			// nobody is asking now.
+			if (generation != _resolved_generation) return;
+
+			_resolving_areas.erase(key);
+			_resolved_areas[key] = resolved;
+
+			for (auto& location : _locations)
+			{
+				if (area_key(location) == key && location.has_same_photo_bounds(resolved))
+				{
+					const auto count = location.count;
+					location = resolved;
+					location.count = count;
+				}
+			}
+
+			_state.map_locations(_locations);
+			_state.invalidate_view(view_invalid::tooltip);
+		});
+
+		_state.queue_location(
+			[&state = _state, resolved_here = std::move(resolved_here), request = area](const location_cache& locations)
 		{
 			// A place may only name the area from within its attribution radius, so a distant city is never
 			// borrowed as the answer for an empty region.
@@ -2642,31 +2667,7 @@ private:
 			resolved.population = selected.population;
 			resolved.place_position = selected.id == 0 ? gps_coordinate{} : selected.position;
 
-			state.queue_ui([weak, key, generation, resolved = std::move(resolved)]
-			{
-				const auto self = weak.lock();
-				if (!self) return;
-
-				// A language change cleared the memo, which makes anything still in flight an
-				// answer to a question nobody is asking now.
-				if (generation != self->_resolved_generation) return;
-
-				self->_resolving_areas.erase(key);
-				self->_resolved_areas[key] = resolved;
-
-				for (auto& location : self->_locations)
-				{
-					if (area_key(location) == key && location.has_same_photo_bounds(resolved))
-					{
-						const auto count = location.count;
-						location = resolved;
-						location.count = count;
-					}
-				}
-
-				self->_state.map_locations(self->_locations);
-				self->_state.invalidate_view(view_invalid::tooltip);
-			});
+			state.queue_ui([resolved_here, resolved = std::move(resolved)]() mutable { resolved_here(resolved); });
 		});
 	}
 
@@ -2964,7 +2965,7 @@ public:
 		return {size, size};
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 	                                             hit_test_context& ctx) override;
 
 	void hover(interaction_context& ic) override
@@ -3018,9 +3019,9 @@ public:
 		if (const auto expand = expand_bounds(element_offset); expand.contains(loc))
 		{
 			hover.elements->add(make_icon_element(icon_index::world, flex_item::no_break));
-			hover.elements->add(std::make_shared<text_element>(tt.command_explore, render::font_face::title,
+			hover.elements->add(std::make_unique<text_element>(tt.command_explore, render::font_face::title,
 			                                                   render::text_style::multiline, flex_item::line_break));
-			hover.elements->add(std::make_shared<text_element>(tt.sidebar_expand_globe, render::font_face::dialog,
+			hover.elements->add(std::make_unique<text_element>(tt.sidebar_expand_globe, render::font_face::dialog,
 			                                                   render::text_style::multiline, flex_item::new_line));
 			add_shortcut_hint(hover, _state.find_command(commands::explore));
 			hover.active_bounds = hover.window_bounds = expand;
@@ -3040,7 +3041,7 @@ public:
 
 			hover.elements->add(make_icon_element(icon_index::location, flex_item::no_break));
 			hover.elements->add(
-				std::make_shared<text_element>(named ? name : format_plural_text(tt.map_items_here_fmt, location.count),
+				std::make_unique<text_element>(named ? name : format_plural_text(tt.map_items_here_fmt, location.count),
 			                                   render::font_face::title, render::text_style::multiline,
 			                                   flex_item::line_break));
 
@@ -3062,7 +3063,7 @@ public:
 					if (is_valid(surface))
 					{
 						hover.elements->add(
-							std::make_shared<surface_element>(surface, 160, flex_item::center | flex_item::new_line));
+							std::make_unique<surface_element>(surface, 160, flex_item::center | flex_item::new_line));
 					}
 					else if (is_valid(representative.item->thumbnail()))
 					{
@@ -3078,13 +3079,13 @@ public:
 			if (named)
 			{
 				hover.elements->add(
-					std::make_shared<text_element>(str_format(tt.click_items_from_fmt.sv(), location.count, name),
+					std::make_unique<text_element>(str_format(tt.click_items_from_fmt.sv(), location.count, name),
 				                                   render::font_face::dialog, render::text_style::multiline,
 				                                   flex_item::new_line));
 
 				// docs/locations.md#areas-become-places-with-a-radius: the action line states the search it will run,
 				// including the radius, so the count on the map and the count after the click are never a surprise.
-				hover.elements->add(std::make_shared<action_element>(
+				hover.elements->add(std::make_unique<action_element>(
 					str_format(tt.search_within_fmt.sv(), format_distance_km(location.search_radius_km()), name)));
 			}
 		}
@@ -3114,6 +3115,10 @@ public:
 			_state.open(event.host, df::map_area_search(_locations[_hover_location]), {});
 		}
 	}
+
+private:
+	// What the location worker answers reaches the element only while it lives.
+	platform::ui_scope _scope;
 };
 
 // Drags turn the globe; anything shorter than a few pixels is still a click on whatever marker is
@@ -3127,173 +3132,175 @@ inline bool should_invoke_globe_release(const bool was_pressed, const bool was_t
 
 class globe_rotate_controller final : public view_controller
 {
-	const std::shared_ptr<sidebar_map_element> _element;
+	sidebar_map_element& _element;
 	const pointi _element_offset;
 	bool _tracking = false;
 	bool _turned = false;
 
 public:
-	globe_rotate_controller(const view_host_ptr& host, std::shared_ptr<sidebar_map_element> e,
-	                        const pointi element_offset, const recti bounds) :
-		view_controller(host, bounds), _element(std::move(e)), _element_offset(element_offset)
+	globe_rotate_controller(ui::element_host& host, sidebar_map_element& e, const pointi element_offset,
+	                        const recti bounds) :
+		view_controller(host, bounds), _element(e), _element_offset(element_offset)
 	{
-		_element->set_style_bit(view_element_style::hover, true, _host, _element);
+		_element.set_style_bit(view_element_style::hover, true, _host);
 	}
 
-	~globe_rotate_controller() override
+private:
+	void released() noexcept override
 	{
 		interaction_context ic{{-1, -1}, _element_offset, false};
-		_element->hover(ic);
-		_element->set_style_bit(view_element_style::hover, false, _host, _element);
+		_element.hover(ic);
+		_element.set_style_bit(view_element_style::hover, false, _host);
 		invalidate();
 	}
 
+public:
 	platform::cursor cursor() const override
 	{
 		return _tracking ? platform::cursor::hand_up : platform::cursor::hand_down;
 	}
 
-	void on_pointer_down(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		view_controller::on_pointer_down(e);
-		_tracking = true;
-		_turned = false;
-		_element->begin_drag();
-		update_hover(e.loc);
-		_host->invalidate(ui::host_invalid::tooltip);
-	}
-
-	void on_pointer_move(const platform::pointer_event& e) override
-	{
-		_last_loc = e.loc;
-
-		if (_tracking)
+		return ui::dispatch(
+			event,
+			[this](const ui::pointer_down_event& e)
 		{
-			const auto drag = e.loc - _start_loc;
-			if (std::abs(drag.x) > 2 || std::abs(drag.y) > 2) _turned = true;
-			if (_element->drag_to(drag, _element_offset)) invalidate();
-			return;
-		}
-
-		update_hover(e.loc);
-	}
-
-	void on_pointer_up(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		_last_loc = e.loc;
-		const auto was_pressed = std::exchange(_tracking, false);
-		const auto was_turning = _turned;
-		update_hover(e.loc);
-		_host->invalidate(ui::host_invalid::tooltip);
-
-		// docs/locations.md#map-and-globe: a drag is never read as a click.
-		if (should_invoke_globe_release(was_pressed, was_turning, _bounds.contains(e.loc)))
+			if (e.button != platform::pointer_button::left) return;
+			_tracking = true;
+			_turned = false;
+			_element.begin_drag();
+			update_hover(e.loc);
+			_host.invalidate(ui::host_invalid::tooltip);
+		},
+			[this](const ui::pointer_move_event& e)
 		{
-			const view_element_event click{view_element_event_type::click, _host};
-			const view_element_event invoke{view_element_event_type::invoke, _host};
-			_element->dispatch_event(click);
-			_element->dispatch_event(invoke);
-		}
-	}
+			_last_loc = e.loc;
 
-	// A turn in progress is unwound to where the drag started, matching every other drag controller.
-	// Without this Escape falls through to the view and unwinds the whole view mid-turn.
-	bool escape() override
-	{
-		if (!_tracking) return false;
+			if (_tracking)
+			{
+				const auto drag = e.loc - _start_loc;
+				if (std::abs(drag.x) > 2 || std::abs(drag.y) > 2) _turned = true;
+				if (_element.drag_to(drag, _element_offset)) invalidate();
+				return;
+			}
 
-		_tracking = false;
-		_turned = false;
-		_element->cancel_drag(_element_offset);
-		invalidate();
-		return true;
+			update_hover(e.loc);
+		},
+			[this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			_last_loc = e.loc;
+			const auto was_pressed = std::exchange(_tracking, false);
+			const auto was_turning = _turned;
+			update_hover(e.loc);
+			_host.invalidate(ui::host_invalid::tooltip);
+
+			// docs/locations.md#map-and-globe: a drag is never read as a click.
+			if (should_invoke_globe_release(was_pressed, was_turning, _bounds.contains(e.loc)))
+			{
+				const view_element_event click{view_element_event_type::click, &_host};
+				const view_element_event invoke{view_element_event_type::invoke, &_host};
+				_element.dispatch_event(click);
+				_element.dispatch_event(invoke);
+			}
+		},
+			// A turn in progress is unwound to where the drag started, matching every other drag controller.
+			// Without this Escape falls through to the view and unwinds the whole view mid-turn.
+			[this](const ui::escape_event&) -> bool
+		{
+			if (!_tracking) return false;
+
+			_tracking = false;
+			_turned = false;
+			_element.cancel_drag(_element_offset);
+			invalidate();
+			return true;
+		});
 	}
 
 	void popup_from_location(view_hover_element& hover) override
 	{
-		if (!_tracking) _element->tooltip(hover, _last_loc, _element_offset);
+		if (!_tracking) _element.tooltip(hover, _last_loc, _element_offset);
 	}
 
 private:
 	void update_hover(const pointi loc)
 	{
 		interaction_context ic{loc, _element_offset, _tracking};
-		_element->hover(ic);
+		_element.hover(ic);
 		if (ic.redraw) invalidate();
 	}
 
-	void invalidate() const { _host->frame()->invalidate(_element->invalidate_bounds(_element_offset)); }
+	void invalidate() const { _host.frame().invalidate(_element.invalidate_bounds(_element_offset)); }
 };
 
 // The button in the sidebar globe's corner: Explore, which is this globe expanded beside the collection's timeline,
 // facing where this one faces.
 class globe_expand_controller final : public view_controller
 {
-	const std::shared_ptr<sidebar_map_element> _element;
+	sidebar_map_element& _element;
 	const pointi _element_offset;
 	bool _pressed = false;
 
 	void set_hovered(const bool hovered) const
 	{
-		if (_element->set_expand_hovered(hovered)) _host->frame()->invalidate(_bounds);
+		if (_element.set_expand_hovered(hovered)) _host.frame().invalidate(_bounds);
 	}
 
 public:
-	globe_expand_controller(const view_host_ptr& host, std::shared_ptr<sidebar_map_element> element,
-	                        const pointi element_offset, const recti bounds) :
-		view_controller(host, bounds), _element(std::move(element)), _element_offset(element_offset)
+	globe_expand_controller(ui::element_host& host, sidebar_map_element& element, const pointi element_offset,
+	                        const recti bounds) :
+		view_controller(host, bounds), _element(element), _element_offset(element_offset)
 	{
 	}
 
-	~globe_expand_controller() override { set_hovered(false); }
+private:
+	void released() noexcept override { set_hovered(false); }
 
+public:
 	platform::cursor cursor() const override { return platform::cursor::link; }
 
-	void on_pointer_move(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		_last_loc = e.loc;
-		set_hovered(_bounds.contains(e.loc));
+		return ui::dispatch(event,
+		                    [this](const ui::pointer_move_event& e)
+		{
+			_last_loc = e.loc;
+			set_hovered(_bounds.contains(e.loc));
+		},
+		                    [this](const ui::pointer_down_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			_pressed = true;
+		}, [this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			const auto inside = _bounds.contains(e.loc);
+			set_hovered(inside);
+			if (std::exchange(_pressed, false) && inside) _element.expand();
+		}, [this](const ui::escape_event&) -> bool { return std::exchange(_pressed, false); });
 	}
-
-	void on_pointer_down(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		view_controller::on_pointer_down(e);
-		_pressed = true;
-	}
-
-	void on_pointer_up(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		const auto inside = _bounds.contains(e.loc);
-		set_hovered(inside);
-		if (std::exchange(_pressed, false) && inside) _element->expand();
-	}
-
-	bool escape() override { return std::exchange(_pressed, false); }
 
 	void popup_from_location(view_hover_element& hover) override
 	{
-		_element->tooltip(hover, _bounds.center(), _element_offset);
+		_element.tooltip(hover, _bounds.center(), _element_offset);
 	}
 };
 
-inline view_controller_ptr sidebar_map_element::controller_from_location(const view_host_ptr& host, const pointi loc,
+inline view_controller_ptr sidebar_map_element::controller_from_location(ui::element_host& host, const pointi loc,
                                                                          const pointi element_offset,
                                                                          hit_test_context& ctx)
 {
 	if (!is_visible() || !bounds.contains(loc - element_offset)) return nullptr;
 
 	if (const auto expand = expand_bounds(element_offset); ctx.occluded(expand))
-		return std::make_shared<globe_expand_controller>(host, shared_from_this(), element_offset, expand);
+		return std::make_unique<globe_expand_controller>(host, *this, element_offset, expand);
 
-	return std::make_shared<globe_rotate_controller>(host, shared_from_this(), element_offset,
-	                                                 bounds.offset(element_offset));
+	return std::make_unique<globe_rotate_controller>(host, *this, element_offset, bounds.offset(element_offset));
 }
 
-class app_logo_element final : public std::enable_shared_from_this<app_logo_element>, public view_element
+class app_logo_element final : public view_element
 {
 	view_state& _state;
 	// Its own copy: a view builds its title afresh each time it is asked, freeing the one it gave before.
@@ -3307,6 +3314,8 @@ class app_logo_element final : public std::enable_shared_from_this<app_logo_elem
 	mutable plasma logo_plasma;
 	mutable render::texture_ptr _plasma_tex;
 	mutable render::texture_ptr _logo_tex;
+	mutable sizei _plasma_extent;
+	mutable bool _plasma_dirty = true;
 	mutable int _logo_size = 0;
 	core::color _logo_background_target;
 
@@ -3335,11 +3344,17 @@ public:
 			if (!_plasma_tex)
 			{
 				_plasma_tex = dc.create_texture();
+				_plasma_dirty = true;
 			}
 
 			if (_plasma_tex)
 			{
-				logo_plasma.render(_plasma_tex, logo_bounds.extent());
+				_plasma_extent = logo_bounds.extent();
+				if (_plasma_dirty)
+				{
+					logo_plasma.render(_plasma_tex, _plasma_extent);
+					_plasma_dirty = false;
+				}
 				dc.draw_texture(_plasma_tex, logo_bounds, logo_bounds.extent());
 			}
 		}
@@ -3380,14 +3395,23 @@ public:
 			dc.draw_border(logo_bounds, logo_bounds.inflate(pad), plasma_border_clr, plasma_border_clr);
 		}
 
-		auto text_bounds = logical_bounds;
-		text_bounds.left = logo_bounds.right + dc.padding2;
-		dc.draw_text(_text, text_bounds, _font, _text_style, core::color(dc.colors.foreground, dc.colors.alpha), {});
+		if (!_text.empty())
+		{
+			auto text_bounds = logical_bounds;
+			text_bounds.left = logo_bounds.right + dc.padding2;
+			dc.draw_text(_text, text_bounds, _font, _text_style, core::color(dc.colors.foreground, dc.colors.alpha),
+			             {});
+		}
 	}
 
 	sizei measure(render::measure_context& mc, const int width_limit) const override
 	{
 		const auto logo_box = core::round((mc.text_line_height(_font) + mc.padding2) * _logo_scale);
+		if (_text.empty())
+		{
+			const auto size = std::min(width_limit, logo_box);
+			return {size, size};
+		}
 		const auto text_width_limit = std::max(0, width_limit - logo_box - mc.padding2);
 		const auto text_extent = mc.measure_text(_text, _font, _text_style, text_width_limit);
 		return {std::min(width_limit, logo_box + mc.padding2 + text_extent.cx), std::max(logo_box, text_extent.cy)};
@@ -3410,18 +3434,32 @@ public:
 
 	void tooltip(view_hover_element& hover, pointi loc, pointi element_offset) const override;
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		if (!_interactive) return {};
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
 
 	// Background work shows the plasma in colour; faded, it drifts only where drift is wanted.
+	// When the texture is already allocated, updates it in place so the caller can redraw only the logo
+	// rect without rebuilding the full window scene.
 	bool step_plasma(const double time_now, const bool drift) const
 	{
-		return logo_plasma.step(time_now, df::jobs_running > 0, drift);
+		if (!logo_plasma.step(time_now, df::jobs_running > 0, drift)) return false;
+		if (_plasma_tex && !_plasma_extent.is_empty())
+		{
+			logo_plasma.render(_plasma_tex, _plasma_extent);
+			_plasma_dirty = false;
+		}
+		else
+		{
+			_plasma_dirty = true;
+		}
+		return true;
 	}
+
+	bool can_redraw_plasma() const { return _plasma_tex != nullptr && !_plasma_extent.is_empty() && !_plasma_dirty; }
 
 	bool plasma_is_active() const { return logo_plasma.is_active(); }
 
@@ -3465,17 +3503,22 @@ public:
 	{
 		_plasma_tex.reset();
 		_logo_tex.reset();
+		_plasma_extent = {};
+		_plasma_dirty = true;
 		_logo_size = 0;
 	}
 };
 
-class sidebar_host final : public std::enable_shared_from_this<sidebar_host>, public view_host
+// The sidebar beside Items' listing: drawn in the items view's frame, which it shares with the listing, and the host its
+// elements answer to there for their repaints; the gestures over them are the frame's, which holds them. The items view
+// owns it, and it refers to the host it is drawn in - the items view's, which outlives both - or to none, drawn alone
+// as a test draws it.
+class sidebar_host final : public view_host
 {
 public:
 	view_state& _state;
 	view_scroller _scroller;
-	ui::frame_ptr _frame;
-	ui::frame_ptr _owner;
+	ui::element_host* const _embedded_host;
 	recti _embedded_bounds;
 	bool _has_focus = false;
 	bool _show_indexing_control = false;
@@ -3484,18 +3527,18 @@ public:
 	bool _is_detecting = false;
 	int _last_indexing_perc = -1;
 
-	std::shared_ptr<sidebar_indexing_element> _indexing_elements;
-	std::shared_ptr<sidebar_indexing_element> _face_indexing;
-	std::shared_ptr<sidebar_face_switch> _face_switch;
-	std::shared_ptr<sidebar_face_row> _face_row;
+	std::unique_ptr<sidebar_indexing_element> _indexing_elements;
+	std::unique_ptr<sidebar_indexing_element> _face_indexing;
+	std::unique_ptr<sidebar_face_switch> _face_switch;
+	std::unique_ptr<sidebar_face_row> _face_row;
 	std::weak_ptr<const faces::overview> _face_overview;
 	uint64_t _face_book_generation = 0;
 	std::vector<sidebar_face_row::source> _top_people;
-	std::shared_ptr<sidebar_file_type_element> _type_chart;
-	std::shared_ptr<sidebar_history_element> _history_chart;
-	std::shared_ptr<sidebar_map_element> _map;
-	std::vector<search_item_ptr> _items;
-	std::vector<drive_item_ptr> _drives;
+	std::unique_ptr<sidebar_file_type_element> _type_chart;
+	std::unique_ptr<sidebar_history_element> _history_chart;
+	std::unique_ptr<sidebar_map_element> _map;
+	std::vector<sidebar_element*> _items;
+	std::vector<sidebar_drive_element*> _drives;
 	// Enumerating volumes calls GetVolumeInformation and GetDiskFreeSpaceEx per drive, either of which
 	// blocks for as long as an unreachable network mapping takes to time out. Held so only a real drive
 	// event pays that, not every rebuild the index asks for.
@@ -3503,54 +3546,40 @@ public:
 	uint64_t _structural_request_id = 0;
 	// The rows the factories built, kept so the chrome above them can change without rebuilding them.
 	std::vector<view_element_ptr> _item_elements;
-	std::vector<view_element_ptr> _elements;
+	std::vector<view_element*> _elements;
+	// What its workers build comes back to the sidebar only while it lives.
+	platform::ui_scope _scope;
 
-	sidebar_host(view_state& s) : _state(s)
+	explicit sidebar_host(view_state& s, ui::element_host* const embedded_in = nullptr) :
+		_state(s), _embedded_host(embedded_in)
 	{
 		core::assert_true(platform::is_ui_thread());
 
-		_indexing_elements = std::make_shared<sidebar_indexing_element>(s, flex_item::stretch | flex_item::center |
+		_indexing_elements = std::make_unique<sidebar_indexing_element>(s, flex_item::stretch | flex_item::center |
 		                                                                       view_element_style::important);
 		_indexing_elements->padding(8);
-		_face_indexing = std::make_shared<sidebar_indexing_element>(s, flex_item::stretch | flex_item::center, true);
+		_face_indexing = std::make_unique<sidebar_indexing_element>(s, flex_item::stretch | flex_item::center, true);
 		_face_indexing->padding(8);
-		_face_switch = std::make_shared<sidebar_face_switch>(s);
-		_face_row = std::make_shared<sidebar_face_row>(s);
+		_face_switch = std::make_unique<sidebar_face_switch>(s);
+		_face_row = std::make_unique<sidebar_face_row>(s);
 
-		_type_chart = std::make_shared<sidebar_file_type_element>(s);
-		_history_chart = std::make_shared<sidebar_history_element>(s);
+		_type_chart = std::make_unique<sidebar_file_type_element>(s);
+		_history_chart = std::make_unique<sidebar_history_element>(s);
 
 		files ff;
 		const auto surface = ff.image_to_surface(load_app_resource(app_resource::map_png));
-		_map = std::make_shared<sidebar_map_element>(s, surface);
+		_map = std::make_unique<sidebar_map_element>(s, surface);
 
 		// The three lit visuals are one group, so they carry one margin between them. Left on the
 		// list's own spacing they sat as tight against each other as two rows of text do.
-		for (const auto& visual :
-		     {std::static_pointer_cast<view_element>(_type_chart), std::static_pointer_cast<view_element>(_map),
-		      std::static_pointer_cast<view_element>(_history_chart)})
+		for (view_element* const visual :
+		     {static_cast<view_element*>(_type_chart.get()), static_cast<view_element*>(_map.get()),
+		      static_cast<view_element*>(_history_chart.get())})
 		{
 			visual->margin = {0, visual_margin};
 		}
 
 		compose_elements();
-	}
-
-	void init(const ui::frame_ptr& owner)
-	{
-		ui::frame_style fs;
-		fs.can_focus = true;
-		fs.colors = {ui::style::colors.sidebar_background, ui::style::colors.view_text,
-		             ui::style::colors.view_selected_background};
-		fs.timer = std::chrono::milliseconds{1000 / 15};
-		_frame = owner->create_frame(weak_from_this(), fs);
-		_owner = owner;
-	}
-
-	void attach_embedded(const ui::frame_ptr& frame, const ui::frame_ptr& owner)
-	{
-		_frame = frame;
-		_owner = owner;
 	}
 
 	// The sidebar borrows the items view's frame, so it is attached whether or not it is on screen:
@@ -3596,19 +3625,20 @@ public:
 		core::assert_true(platform::is_ui_thread());
 
 		_elements.clear();
-		if (_show_indexing_control) _elements.emplace_back(_indexing_elements);
-		if (setting.sidebar.show_total_items) _elements.emplace_back(_type_chart);
-		if (setting.sidebar.show_world_map) _elements.emplace_back(_map);
-		if (setting.sidebar.show_history) _elements.emplace_back(_history_chart);
-		if (_show_face_switch) _elements.emplace_back(_face_switch);
-		if (_show_face_indexing_control) _elements.emplace_back(_face_indexing);
+		if (_show_indexing_control) _elements.emplace_back(_indexing_elements.get());
+		if (setting.sidebar.show_total_items) _elements.emplace_back(_type_chart.get());
+		if (setting.sidebar.show_world_map) _elements.emplace_back(_map.get());
+		if (setting.sidebar.show_history) _elements.emplace_back(_history_chart.get());
+		if (_show_face_switch) _elements.emplace_back(_face_switch.get());
+		if (_show_face_indexing_control) _elements.emplace_back(_face_indexing.get());
 		// While face search is off, the switch's line holds the Faces button the row would hold alone.
-		if (!_show_face_switch) _elements.emplace_back(_face_row);
+		if (!_show_face_switch) _elements.emplace_back(_face_row.get());
 
-		_elements.insert(_elements.end(), _item_elements.begin(), _item_elements.end());
+		for (const auto& e : _item_elements)
+			if (e) _elements.emplace_back(e.get());
 	}
 
-	void update_content(std::vector<search_item_ptr> items, std::vector<drive_item_ptr> drives,
+	void update_content(std::vector<sidebar_element*> items, std::vector<sidebar_drive_element*> drives,
 	                    std::vector<view_element_ptr> item_elements, std::vector<sidebar_face_row::source> top_people)
 	{
 		core::assert_true(platform::is_ui_thread());
@@ -3632,15 +3662,16 @@ public:
 	{
 		core::assert_true(platform::is_ui_thread());
 
-		_state.queue_async(async_queue::sidebar, [t = ui_owned(_state._async, shared_from_this()), &s = _state]
+		auto publish = _scope.guard([this](platform::drives drives)
+		{
+			_drive_info = std::move(drives);
+			populate();
+		});
+
+		_state.queue_async(async_queue::sidebar, [publish = std::move(publish), &s = _state]
 		{
 			auto drives = platform::scan_drives();
-
-			s.queue_ui([t, drives = std::move(drives)]() mutable
-			{
-				t->_drive_info = std::move(drives);
-				t->populate();
-			});
+			s.queue_ui([publish, drives = std::move(drives)]() mutable { publish(std::move(drives)); });
 		});
 	}
 
@@ -3661,35 +3692,64 @@ public:
 		const search_item_factory::sidebar_config_snapshot config{setting.favorite_searches, setting.sidebar,
 		                                                          setting.favorite_tags};
 
-		for (const auto& i : _items)
+		for (const auto* const i : _items)
 		{
 			existing[i->key] = {i->summary, i->summary_known};
 		}
 
-		_state.queue_async(async_queue::sidebar, [t = ui_owned(_state._async, shared_from_this()), &s = _state,
-		                                          existing, drive_info = _drive_info, config, request_id]
+		struct rebuild_result
 		{
+			std::vector<sidebar_element*> items;
+			std::vector<sidebar_drive_element*> drives;
+			std::vector<view_element_ptr> item_elements;
+			std::vector<sidebar_face_row::source> top_people;
+		};
+
+		auto publish = _scope.guard([this, request_id, favorite_tags_only = config.sidebar.show_favorite_tags_only](
+										const std::shared_ptr<rebuild_result>& built)
+		{
+			if (!should_publish_sidebar_structural_request(_structural_request_id, request_id))
+			{
+				return;
+			}
+
+			// The links run the window's commands, which are the UI thread's to look up.
+			const auto link = [this](const std::string_view text, const commands id)
+			{
+				return std::make_unique<link_element>(text, _state.find_command(id), render::font_face::dialog,
+				                                      render::text_style::multiline_center, flex_item::center);
+			};
+
+			built->item_elements.emplace_back(link(favorite_tags_only ? tt.command_all_tags : tt.command_favorite_tags,
+			                                       commands::view_favorite_tags));
+			built->item_elements.emplace_back(link(tt.customise_tags_title, commands::favorite_tags));
+			built->item_elements.emplace_back(link(tt.command_customise, commands::options_sidebar));
+			update_content(std::move(built->items), std::move(built->drives), std::move(built->item_elements),
+			               std::move(built->top_people));
+		});
+
+		_state.queue_async(async_queue::sidebar,
+		                   [publish = std::move(publish), &s = _state, existing, drive_info = _drive_info, config]
+		{
+			auto built = std::make_shared<rebuild_result>();
 			constexpr search_item_factory f;
 			// One listing of the index answers every row of this rebuild.
 			search_counter counter(s.item_index);
-			std::vector<search_item_ptr> items;
-			std::vector<drive_item_ptr> drives;
-			std::vector<view_element_ptr> item_elements;
-			std::unordered_set<search_item_ptr> added_elements;
+			std::unordered_set<sidebar_element*> added_elements;
 
-			auto add_elements =
-				[&items, &item_elements, &added_elements](const std::vector<search_item_ptr>& items_to_add)
+			auto add_elements = [&built, &added_elements](std::vector<search_item_ptr> items_to_add)
 			{
-				if (!items_to_add.empty() && !item_elements.empty())
-					item_elements.emplace_back(std::make_shared<divider_element>());
+				if (!items_to_add.empty() && !built->item_elements.empty())
+					built->item_elements.emplace_back(std::make_unique<divider_element>());
 
-				for (const auto& i : items_to_add)
+				for (auto& i : items_to_add)
 				{
-					if (!added_elements.contains(i))
+					auto* const raw = i.get();
+					if (raw && !added_elements.contains(raw))
 					{
-						added_elements.insert(i);
-						items.push_back(i);
-						item_elements.push_back(i);
+						added_elements.insert(raw);
+						built->items.push_back(raw);
+						built->item_elements.push_back(std::move(i));
 					}
 				}
 			};
@@ -3698,18 +3758,22 @@ public:
 			{
 				// The first section, so nothing stands before it; its headings stand between its rows.
 				auto favorites = f.create_search_items(s, existing, config);
-				favorites.rows = search_item_factory::count_rows(s, counter, std::move(favorites.rows), false);
+				search_item_factory::count_rows_in_place(s, counter, favorites.rows);
 				added_elements.insert(favorites.rows.begin(), favorites.rows.end());
-				items.insert(items.end(), favorites.rows.begin(), favorites.rows.end());
-				item_elements.insert(item_elements.end(), favorites.elements.begin(), favorites.elements.end());
+				built->items.insert(built->items.end(), favorites.rows.begin(), favorites.rows.end());
+				for (auto& el : favorites.elements) built->item_elements.push_back(std::move(el));
 			}
 
 			if (config.sidebar.show_drives)
 			{
-				drives = f.create_drive_items(s, drive_info);
-				if (!drives.empty() && !item_elements.empty())
-					item_elements.emplace_back(std::make_shared<divider_element>());
-				item_elements.insert(item_elements.end(), drives.begin(), drives.end());
+				auto drives = f.create_drive_items(s, drive_info);
+				if (!drives.empty() && !built->item_elements.empty())
+					built->item_elements.emplace_back(std::make_unique<divider_element>());
+				for (auto& d : drives)
+				{
+					built->drives.push_back(d.get());
+					built->item_elements.push_back(std::move(d));
+				}
 			}
 
 			if (config.sidebar.show_ratings)
@@ -3729,11 +3793,10 @@ public:
 
 			// The people the files name with the most pictures, each shown by the largest region naming them: the
 			// sidebar's faces where face search has not offered its own.
-			const auto people = search_item_factory::count_rows(s, counter, f.create_people(s, existing), true);
-			std::vector<sidebar_face_row::source> top_people;
+			auto people = search_item_factory::count_rows(s, counter, f.create_people(s, existing), true);
 			for (const auto& person : people)
 			{
-				if (top_people.size() == sidebar_face_row::capacity) break;
+				if (built->top_people.size() == sidebar_face_row::capacity) break;
 				const auto name = std::string(person->title_layout.text);
 				const auto path = person->summary.representative_path;
 				rectd area;
@@ -3746,36 +3809,15 @@ public:
 							area = r.area;
 					}
 				}
-				top_people.push_back({path, area, std::nullopt, name,
-				                      static_cast<uint32_t>(person->summary.total_items().count), 0,
-				                      df::search_t().with(prop::person, name).format_terms()});
+				built->top_people.push_back({path, area, std::nullopt, name,
+				                             static_cast<uint32_t>(person->summary.total_items().count), 0,
+				                             df::search_t().with(prop::person, name).format_terms()});
 			}
-			add_elements(people);
+			add_elements(std::move(people));
 
-			item_elements.emplace_back(std::make_shared<divider_element>());
+			built->item_elements.emplace_back(std::make_unique<divider_element>());
 
-			s.queue_ui([t, items = std::move(items), drives = std::move(drives),
-			            item_elements = std::move(item_elements), top_people = std::move(top_people), request_id,
-			            favorite_tags_only = config.sidebar.show_favorite_tags_only]() mutable
-			{
-				if (!should_publish_sidebar_structural_request(t->_structural_request_id, request_id))
-				{
-					return;
-				}
-
-				// The links run the window's commands, which are the UI thread's to look up.
-				const auto link = [&t](const std::string_view text, const commands id)
-				{
-					return std::make_shared<link_element>(text, t->_state.find_command(id), render::font_face::dialog,
-					                                      render::text_style::multiline_center, flex_item::center);
-				};
-
-				item_elements.emplace_back(link(favorite_tags_only ? tt.command_all_tags : tt.command_favorite_tags,
-				                                commands::view_favorite_tags));
-				item_elements.emplace_back(link(tt.customise_tags_title, commands::favorite_tags));
-				item_elements.emplace_back(link(tt.command_customise, commands::options_sidebar));
-				t->update_content(std::move(items), std::move(drives), std::move(item_elements), std::move(top_people));
-			});
+			s.queue_ui([publish, built = std::move(built)]() mutable { publish(built); });
 		});
 	}
 
@@ -3803,14 +3845,14 @@ public:
 			}
 		}
 
-		if (_active_controller)
+		if (auto* const c = active_controller())
 		{
-			_active_controller->draw(dc);
+			c->draw(dc);
 		}
 
 		_scroller.draw_scroll(dc);
 
-		if (setting.show_debug_info && _active_controller)
+		if (setting.show_debug_info && active_controller())
 		{
 			const auto c = core::color(1.0f, 0.0f, 0.0f, 1.0f);
 			const auto pad = core::round(2 * dc.scale_factor);
@@ -3929,11 +3971,18 @@ public:
 		static std::atomic_int version;
 		core::cancel_token token(version);
 
-		// calc_sum only queries item_index, which is synchronized, so it is safe off the UI thread. The
-		// elements themselves are not: they own text layouts, so the list is guarded rather than copied
-		// loose into the worker, and the view is reached through a weak reference locked on the UI thread.
-		// A row's search is set when the row is made and never changes, so the worker reads it as safely.
-		auto elements = ui_owned(_state._async, std::make_shared<std::vector<search_item_ptr>>(_items));
+		// Snapshot only the immutable query inputs per row (key, search, calc_sum) so the worker never touches
+		// UI elements directly. Results are applied back on the UI thread by key.
+		struct row_query
+		{
+			std::string key;
+			df::search_t search;
+			std::function<df::file_group_histogram(view_state& s, core::cancel_token token)> calc_sum;
+		};
+
+		auto queries = std::make_shared<std::vector<row_query>>();
+		queries->reserve(_items.size());
+		for (const auto* const i : _items) queries->push_back({i->key, i->search, i->calc_sum});
 
 		// What the view shows, by path, so each row can say how many of those items it keeps. Folders are
 		// left out: no row counts them.
@@ -3945,59 +3994,84 @@ public:
 			if (!i->is_folder()) shown->emplace_back(i->path());
 		}
 
-		_state.queue_async(async_queue::sidebar, [weak = weak_from_this(), &s = _state, elements, token, shown,
-		                                          current_search = _state.search()]
+		// Every row from the search index, so each total is what clicking the row finds, published together because
+		// together they take a few milliseconds; or each row's own sum, published as it is found. Either comes back to
+		// the rows, by key, only while the sidebar lives.
+		struct row_count
+		{
+			std::string key;
+			df::file_group_histogram sum;
+			std::optional<uint64_t> kept;
+		};
+
+		auto publish_counts = _scope.guard([this](const std::vector<row_count>& counts)
+		{
+			core::hash_map<std::string_view, sidebar_element*, core::ihash, core::ieq> by_key;
+			by_key.reserve(_items.size());
+			for (auto* const item : _items) by_key.emplace(item->key, item);
+
+			for (const auto& c : counts)
+			{
+				if (const auto it = by_key.find(c.key); it != by_key.end())
+				{
+					it->second->summary_known = true;
+					it->second->summary = c.sum;
+					it->second->scoped_count = c.kept;
+				}
+			}
+
+			invalidate();
+		});
+
+		auto publish_sum = _scope.guard([this](const std::string& key, const df::file_group_histogram& sum)
+		{
+			for (auto* const item : _items)
+			{
+				if (core::icmp(item->key, key) == 0)
+				{
+					item->summary_known = true;
+					item->summary = sum;
+					item->scoped_count.reset();
+					break;
+				}
+			}
+			invalidate();
+		});
+
+		_state.queue_async(async_queue::sidebar,
+		                   [publish_counts = std::move(publish_counts), publish_sum = std::move(publish_sum),
+		                    &s = _state, queries, token, shown, current_search = _state.search()]
 		{
 			core::scope_locked_inc slc(df::jobs_running);
 			search_counter counter(s.item_index);
 
 			if (counter.is_indexed())
 			{
-				// Every row from the search index, so each total is what clicking the row finds,
-				// published together because together they take a few milliseconds.
-				struct row_count
-				{
-					search_item_ptr row;
-					df::file_group_histogram sum;
-					std::optional<uint64_t> kept;
-				};
-
 				std::vector<row_count> counts;
-				counts.reserve(elements->size());
+				counts.reserve(queries->size());
 				const auto kept_items = shown->empty() ? search_kept_items{} : counter.make_kept_items(*shown);
 
-				for (const auto& i : *elements)
+				for (const auto& q : *queries)
 				{
 					if (token.is_cancelled()) return;
 
 					auto& c = counts.emplace_back();
-					c.row = i;
-					c.sum = counter.count(i->search, token);
+					c.key = q.key;
+					c.sum = counter.count(q.search, token);
 
 					// The row the view shows keeps everything it shows, which is not worth saying.
-					if (!shown->empty() && i->search != current_search)
+					if (!shown->empty() && q.search != current_search)
 					{
-						c.kept = counter.count_kept(i->search, kept_items, token);
+						c.kept = counter.count_kept(q.search, kept_items, token);
 					}
 				}
 
 				if (token.is_cancelled()) return;
 
 				const auto prediction_count = counts.size();
-				s.queue_ui([weak, counts = std::move(counts), token]
+				s.queue_ui([publish_counts, counts = std::move(counts), token]() mutable
 				{
-					if (token.is_cancelled()) return;
-					const auto t = weak.lock();
-					if (!t) return;
-
-					for (const auto& c : counts)
-					{
-						c.row->summary_known = true;
-						c.row->summary = c.sum;
-						c.row->scoped_count = c.kept;
-					}
-
-					t->invalidate();
+					if (!token.is_cancelled()) publish_counts(counts);
 				});
 
 				core::trace(std::format("Sidebar update {} predictions from the search index", prediction_count));
@@ -4006,25 +4080,19 @@ public:
 
 			int update_count = 0;
 
-			for (const auto& i : *elements)
+			for (const auto& q : *queries)
 			{
-				if (i->calc_sum)
+				if (q.calc_sum)
 				{
-					const auto sum = i->calc_sum(s, token);
+					const auto sum = q.calc_sum(s, token);
 
 					if (!token.is_cancelled())
 					{
 						update_count += 1;
 
-						s.queue_ui([weak, i, sum, token]
+						s.queue_ui([publish_sum, key = q.key, sum, token]() mutable
 						{
-							if (token.is_cancelled()) return;
-							const auto t = weak.lock();
-							if (!t) return;
-							i->summary_known = true;
-							i->summary = sum;
-							i->scoped_count.reset();
-							t->invalidate();
+							if (!token.is_cancelled()) publish_sum(key, sum);
 						});
 					}
 				}
@@ -4033,6 +4101,9 @@ public:
 			core::trace(std::format("Sidebar update {} predictions", update_count));
 		});
 	}
+	// The host the gestures over the sidebar answer to: the frame it is drawn in, which holds them, so one acting on a
+	// row goes as the row goes; the sidebar itself, drawn alone.
+	ui::element_host& gesture_host() { return _embedded_host ? *_embedded_host : *this; }
 
 	view_controller_ptr controller_from_location(const pointi loc, hit_test_context& ctx) override
 	{
@@ -4040,29 +4111,45 @@ public:
 
 		if (_scroller.can_scroll() && ctx.occluded(_scroller.scroll_bounds()))
 		{
-			return std::make_shared<scroll_controller>(shared_from_this(), _scroller, _scroller.scroll_bounds());
+			return std::make_unique<scroll_controller>(gesture_host(), _scroller, _scroller.scroll_bounds());
 		}
 
 		const auto offset = -_scroller.scroll_offset();
 
-		for (const auto& e : _elements)
+		for (auto* const e : _elements)
 		{
-			auto controller = e->controller_from_location(shared_from_this(), loc, offset, ctx);
+			auto controller = e->controller_from_location(gesture_host(), loc, offset, ctx);
 			if (controller) return controller;
 		}
 
 		return nullptr;
 	}
 
+	// The rows and the chrome above them, where the scroll puts them.
+	void visit_elements(core::function_ref<void(view_element&, pointi)> visit) override
+	{
+		const auto offset = -_scroller.scroll_offset();
+		for (auto* const e : _elements)
+			if (e) visit(*e, offset);
+	}
+
+	// What is under the pointer moved: the gesture there is found again - by the frame the sidebar is drawn in, which
+	// holds it, or by the sidebar drawn alone.
+	void find_gesture_again(const pointi loc)
+	{
+		if (_embedded_host) _embedded_host->invalidate(ui::host_invalid::controller);
+		else update_controller(loc);
+	}
+
 	// What can be done with the row under a point, for the menu a right-click there opens: open it, as a click does;
 	// for a row that is one folder, or a drive, review its faces, show it in the file browser, copy its path or show
 	// its properties; and for a tag's row, rename the tag or take it off everywhere it is. None for anything but a row.
+	// The menu's commands can outlast the sidebar, so opening the row does nothing once it has gone.
 	std::vector<ui::command_ptr> row_commands(const pointi loc)
 	{
 		const auto offset = -_scroller.scroll_offset();
-		const view_host_ptr host = shared_from_this();
 
-		for (const auto& e : _elements)
+		for (auto* const e : _elements)
 		{
 			if (!e->is_visible() || !e->bounds.offset(offset).contains(loc)) continue;
 
@@ -4072,12 +4159,9 @@ public:
 			std::string tag;
 			std::optional<uint64_t> tag_count;
 
-			if (const auto row = std::dynamic_pointer_cast<sidebar_element>(e))
+			if (const auto* const row = dynamic_cast<const sidebar_element*>(e))
 			{
-				open = [&s = _state, host, search = row->search]
-				{
-					s.open(host, search, {});
-				};
+				open = _scope.guard([this, search = row->search] { _state.open(this, search, {}); });
 				if (row->search.selectors().size() == 1) folder = row->search.selectors().front().folder();
 
 				if (row->key.starts_with("t:"))
@@ -4086,12 +4170,9 @@ public:
 					if (row->summary_known) tag_count = row->summary.total_items().count;
 				}
 			}
-			else if (const auto drive = std::dynamic_pointer_cast<sidebar_drive_element>(e))
+			else if (const auto* const drive = dynamic_cast<const sidebar_drive_element*>(e))
 			{
-				open = [&s = _state, host, name = drive->_drive.name]
-				{
-					s.open(host, name);
-				};
+				open = _scope.guard([this, name = drive->_drive.name] { _state.open(this, name); });
 				folder = core::folder_path(drive->_drive.name);
 			}
 			else
@@ -4151,20 +4232,29 @@ public:
 		{
 			if (element->is_visible() && element->wheel(loc, offset, delta))
 			{
-				update_controller(loc);
+				find_gesture_again(loc);
 				return true;
 			}
 		}
 		return false;
 	}
 
-	bool on_wheel(const platform::wheel_event& e) override
+	bool on_event(const ui::frame_event& event) override
+	{
+		return ui::dispatch_or(event, [this](const ui::frame_event& e) {
+			return view_host::on_event(e);
+		}, [this](const ui::wheel_event& e) -> bool { return on_wheel(e); }, [this](const ui::focus_changed_event& e) {
+			focus_changed(e.has_focus, e.child);
+		}, [this](const ui::tick_event&) { tick(); }, [this](const ui::dpi_changed_event&) { dpi_changed(); });
+	}
+
+	bool on_wheel(const platform::wheel_event& e)
 	{
 		if (e.axis != platform::wheel_axis::vertical) return false;
 		if (element_wheel(e.loc, e.delta)) return true;
-		_scroller.offset(shared_from_this(), 0, -(e.delta / 2));
+		_scroller.offset(*this, 0, -(e.delta / 2));
 		const auto handled = _scroller.can_scroll();
-		update_controller(e.loc);
+		find_gesture_again(e.loc);
 		return handled;
 	}
 
@@ -4172,8 +4262,8 @@ public:
 	{
 		if (is_shown())
 		{
-			frame()->layout();
-			frame()->invalidate();
+			frame().layout();
+			frame().invalidate();
 		}
 	}
 
@@ -4184,11 +4274,11 @@ public:
 	{
 		if (is_shown())
 		{
-			frame()->invalidate();
+			frame().invalidate();
 		}
 	}
 
-	void invalidate_element(const view_element_ptr& /*e*/) override { invalidate(); }
+	void invalidate_element(const view_element& /*e*/) override { invalidate(); }
 
 	void layout(render::measure_context& mc)
 	{
@@ -4225,7 +4315,7 @@ public:
 		return core::mul_div(extent.cx, 5, 2);
 	}
 
-	void focus_changed(const bool has_focus, const ui::control_ptr& /*child*/) override
+	void focus_changed(const bool has_focus, ui::control* /*child*/)
 	{
 		core::trace(std::format("Sidebar navigation_controls::focus {}", has_focus));
 
@@ -4235,9 +4325,9 @@ public:
 
 	bool _is_active = true;
 
-	void tick() override
+	void tick()
 	{
-		if (is_shown() && frame()->is_visible())
+		if (is_shown() && frame().is_visible())
 		{
 			const auto is_indexing = _state.item_index.indexing > 0;
 			const auto is_detecting = _state.item_index.detecting > 0;
@@ -4253,7 +4343,7 @@ public:
 			if (_is_detecting != is_detecting)
 			{
 				_is_detecting = is_detecting;
-				frame()->invalidate(_indexing_elements->bounds);
+				frame().invalidate(_indexing_elements->bounds);
 			}
 
 			if (_show_indexing_control)
@@ -4273,35 +4363,31 @@ public:
 		}
 	}
 
-	void activate(bool /*is_active*/) override {}
+	ui::frame& frame() const override { return _embedded_host ? _embedded_host->frame() : ui::no_frame(); }
 
-	bool key_down(const char32_t /*c*/, const platform::key_state /*keys*/) override { return false; };
-
-	const ui::frame_ptr frame() const override { return _frame ? _frame : ui::no_frame(); }
-
-	const ui::frame_ptr owner() override { return _owner; }
+	ui::frame& owner() override { return _embedded_host ? _embedded_host->owner() : ui::no_frame(); }
 
 	void controller_changed() override { _state.invalidate_view(view_invalid::tooltip); }
 
 	// bounds are this frame's; the menu opens where they are on the screen, as the view frame's do.
 	void track_menu(const recti bounds, const std::vector<ui::command_ptr>& commands) override
 	{
-		const auto f = frame();
-		_state.track_menu(f, bounds.offset(f->client_to_screen({})), commands);
+		auto& f = frame();
+		_state.track_menu(f, bounds.offset(f.client_to_screen({})), commands);
 	}
 
 	void invalidate_view(const view_invalid invalid) override { _state.invalidate_view(invalid); }
 
-	void dpi_changed() override
+	void dpi_changed()
 	{
 		core::assert_true(platform::is_ui_thread());
 
-		broadcast_event({view_element_event_type::dpi_changed, shared_from_this()});
+		broadcast_event({view_element_event_type::dpi_changed, this});
 
 		if (is_shown())
 		{
-			frame()->layout();
-			frame()->invalidate();
+			frame().layout();
+			frame().invalidate();
 		}
 	}
 

@@ -24,6 +24,7 @@ void register_metadata_tests(view_state& state, test_registry& tests);
 void register_movie_tests(view_state& state, test_registry& tests);
 void register_platform_tests(view_state& state, test_registry& tests);
 void register_platform_linux_tests(view_state& state, test_registry& tests);
+void register_platform_linux_mtp_tests(view_state& state, test_registry& tests);
 void register_render_tests(view_state& state, test_registry& tests);
 void register_search_tests(view_state& state, test_registry& tests);
 void register_text_tests(view_state& state, test_registry& tests);

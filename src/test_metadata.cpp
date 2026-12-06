@@ -10,6 +10,8 @@
 // editing and removal, sidecar merging, metadata presentation blocks and filename token replacement.
 
 #include "pch.h"
+#include <fstream>
+#include <regex>
 
 #include "metadata.h"
 #include "model_faces.h"
@@ -515,8 +517,7 @@ static core::file_path write_panorama_fixture(const bool heif, const std::string
 		             "JPEG XL fixture encoded");
 		const auto size = encoded.size() - available;
 		const std::string_view contents(reinterpret_cast<const char*>(encoded.data()), size);
-		assert_equal(compress, contents.find("brob") != std::string_view::npos,
-		             "the fixture exercises compressed boxes");
+		assert_equal(compress, contents.contains("brob"), "the fixture exercises compressed boxes");
 		std::ofstream file(platform::to_stream_path(path), std::ios::binary);
 		file.write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(size));
 		file.close();
@@ -787,7 +788,7 @@ static void should_write_face_names_into_their_regions()
 	assert_near(0.3, face_named(p, "Carl")->area->left, 1e-6, "is written as the picture is stored"sv, "left"sv);
 	assert_near(0.6, face_named(p, "Carl")->area->top, 1e-6, "is written as the picture is stored"sv, "top"sv);
 	assert_equal(4000, p.faces_width, "on the stored picture"sv);
-	assert_equal(true, packet.find("Rex") != std::string::npos, "the pet's region stays"sv);
+	assert_equal(true, packet.contains("Rex"), "the pet's region stays"sv);
 
 	packet = edited(packet, {{face_name_edit::kind::rename, {}, "ann", "Anne"}});
 	p = read(packet);
@@ -846,7 +847,7 @@ static void should_write_face_names_into_their_regions()
 	assert_equal(true, face_named(p, "Carol") != nullptr && face_named(p, "Ann") == nullptr,
 	             "the face named is renamed in mwg-rs"sv);
 	assert_equal(true, face_named(p, "Bob") == nullptr && !names(p, "Bob"), "the face taken out is not"sv);
-	assert_equal(true, packet.find("Bob") == std::string::npos, "nor left in Microsoft's regions"sv);
+	assert_equal(true, !packet.contains("Bob"), "nor left in Microsoft's regions"sv);
 }
 
 // Issue #3 - Cannot remove MP4 tags added in an old version.
@@ -1548,7 +1549,7 @@ static void should_present_maker_note_section()
 	assert_equal(true, section.container, "maker note is a section", file_name);
 	assert_equal(0, section.depth, "maker note section depth", file_name);
 	// This is a Canon body, so the section names the make rather than reading as an anonymous blob.
-	assert_equal(true, section.key.find("Canon") != std::string::npos, "maker note names the make", file_name);
+	assert_equal(true, section.key.contains("Canon"), "maker note names the make", file_name);
 
 	// The decoded entries follow it, before any later section.
 	auto decoded = 0;
@@ -1675,7 +1676,7 @@ static void should_keep_unknown_exif_tags_through_a_rotate()
 	{
 		for (const auto& kv : metadata_exif::to_info(core::cspan{block.data(), block.size()}))
 		{
-			if (kv.key.find("FDE8") != std::string::npos || kv.id.find("fde8") != std::string::npos) return true;
+			if (kv.key.contains("FDE8") || kv.id.contains("fde8")) return true;
 		}
 
 		return false;
@@ -2048,7 +2049,7 @@ static void should_present_jpeg_embedded_images()
 	const auto first = find_row(*block, "Image 1");
 
 	assert_equal(true, first != nullptr, "first embedded image", file_name);
-	assert_equal(true, first->value.find("this file") != std::string::npos, "first image is the file", file_name);
+	assert_equal(true, first->value.contains("this file"), "first image is the file", file_name);
 }
 
 static void should_present_webp_structure_block()
@@ -3330,10 +3331,10 @@ static void should_remove_tags()
 
 	// Verify removed tag is gone and others remain
 	const auto result = tags.to_string();
-	assert_equal(true, result.find("dog") == std::string::npos, "dog should be gone");
-	assert_equal(true, result.find("cat") != std::string::npos, "cat should remain");
-	assert_equal(true, result.find("bird") != std::string::npos, "bird should remain");
-	assert_equal(true, result.find("fish") != std::string::npos, "fish should remain");
+	assert_equal(true, !result.contains("dog"), "dog should be gone");
+	assert_equal(true, result.contains("cat"), "cat should remain");
+	assert_equal(true, result.contains("bird"), "bird should remain");
+	assert_equal(true, result.contains("fish"), "fish should remain");
 }
 
 static void should_remove_tags_case_insensitive()
@@ -3343,7 +3344,7 @@ static void should_remove_tags_case_insensitive()
 	tags.remove(to_remove);
 
 	assert_equal(2, static_cast<int>(tags.size()), "case insensitive remove");
-	assert_equal(true, tags.to_string().find("Dog") == std::string::npos, "Dog gone");
+	assert_equal(true, !tags.to_string().contains("Dog"), "Dog gone");
 }
 
 static void should_remove_multiple_tags()
@@ -3392,9 +3393,9 @@ static void should_parse_korean_tags()
 	// Removing one Korean tag leaves the others intact (case-insensitive path).
 	tags.remove(tag_set(travel));
 	assert_equal(2, static_cast<int>(tags.size()), "korean tag count after remove");
-	assert_equal(true, tags.to_string().find(travel) == std::string::npos, "travel tag removed");
-	assert_equal(true, tags.to_string().find(family) != std::string::npos, "family tag remains");
-	assert_equal(true, tags.to_string().find(photo) != std::string::npos, "photo tag remains");
+	assert_equal(true, !tags.to_string().contains(travel), "travel tag removed");
+	assert_equal(true, tags.to_string().contains(family), "family tag remains");
+	assert_equal(true, tags.to_string().contains(photo), "photo tag remains");
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////

@@ -27,9 +27,35 @@ namespace
 		put_le16(p + 2, v >> 16);
 	}
 
+	class rendered_audio_file_base;
+
+	std::mutex& rendered_streams_mutex()
+	{
+		static std::mutex mutex;
+		return mutex;
+	}
+
+	std::unordered_map<const platform::file*, const rendered_audio_file_base*>& rendered_streams()
+	{
+		static std::unordered_map<const platform::file*, const rendered_audio_file_base*> streams;
+		return streams;
+	}
+
 	class rendered_audio_file_base : public platform::file
 	{
 	public:
+		rendered_audio_file_base()
+		{
+			std::scoped_lock lock(rendered_streams_mutex());
+			rendered_streams().emplace(this, this);
+		}
+
+		~rendered_audio_file_base() override
+		{
+			std::scoped_lock lock(rendered_streams_mutex());
+			rendered_streams().erase(this);
+		}
+
 		virtual void describe(av_media_info& info) const = 0;
 	};
 
@@ -171,10 +197,18 @@ platform::file_ptr open_rendered_audio_stream(std::shared_ptr<pcm_audio_render<f
 
 bool is_rendered_audio_stream(const platform::file_ptr& file)
 {
-	return file && dynamic_cast<const rendered_audio_file_base*>(file.get()) != nullptr;
+	if (!file) return false;
+	std::scoped_lock lock(rendered_streams_mutex());
+	return rendered_streams().contains(file.get());
 }
 
 void describe_rendered_audio_stream(const platform::file_ptr& file, av_media_info& info)
 {
-	if (const auto* stream = dynamic_cast<const rendered_audio_file_base*>(file.get())) stream->describe(info);
+	if (!file) return;
+	const rendered_audio_file_base* stream = nullptr;
+	{
+		std::scoped_lock lock(rendered_streams_mutex());
+		if (const auto it = rendered_streams().find(file.get()); it != rendered_streams().end()) stream = it->second;
+	}
+	if (stream) stream->describe(info);
 }

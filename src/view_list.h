@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -27,7 +27,7 @@
 class review_list;
 class view_controls_host;
 class view_command_status;
-using view_controls_host_ptr = std::shared_ptr<view_controls_host>;
+using view_controls_host_ptr = std::unique_ptr<view_controls_host>;
 
 struct view_operation_result
 {
@@ -40,7 +40,7 @@ struct view_operation_result
 // Storage for the radio flags is owned by the callbacks held by the returned element.
 // A prompt raised because collisions were already found offers only the choices that resolve one:
 // Block run would repeat the Cancel button beside it, and Skip is not always expressible.
-inline view_element_ptr create_collision_policy_control(const ui::frame_ptr& frame, collision_policy& value,
+inline view_element_ptr create_collision_policy_control(ui::frame& frame, collision_policy& value,
                                                         std::function<void()> changed,
                                                         const bool allow_auto_rename = true,
                                                         const bool allow_block_and_skip = true)
@@ -65,8 +65,8 @@ inline view_element_ptr create_collision_policy_control(const ui::frame_ptr& fra
 	flags->replace = value == collision_policy::replace;
 	flags->auto_rename = value == collision_policy::auto_rename;
 
-	auto group = std::make_shared<ui::group_control>();
-	group->add(std::make_shared<text_element>(tt.collision_policy_label));
+	auto group = std::make_unique<ui::group_control>();
+	group->add(std::make_unique<text_element>(tt.collision_policy_label));
 
 	auto apply = [flags, &value, allow_block_and_skip, changed = std::move(changed)](const bool)
 	{
@@ -82,19 +82,19 @@ inline view_element_ptr create_collision_policy_control(const ui::frame_ptr& fra
 
 	if (allow_block_and_skip)
 	{
-		group->add(std::make_shared<ui::check_control>(frame, tt.collision_block, flags->block_run, true, false, apply,
+		group->add(std::make_unique<ui::check_control>(frame, tt.collision_block, flags->block_run, true, false, apply,
 		                                               radio_group_collision));
-		group->add(std::make_shared<ui::check_control>(frame, tt.collision_skip, flags->skip, true, false, apply,
+		group->add(std::make_unique<ui::check_control>(frame, tt.collision_skip, flags->skip, true, false, apply,
 		                                               radio_group_collision));
 	}
 
 	if (allow_auto_rename)
 	{
-		group->add(std::make_shared<ui::check_control>(frame, tt.collision_rename, flags->auto_rename, true, false,
+		group->add(std::make_unique<ui::check_control>(frame, tt.collision_rename, flags->auto_rename, true, false,
 		                                               apply, radio_group_collision));
 	}
 
-	group->add(std::make_shared<ui::check_control>(frame, tt.collision_replace, flags->replace, true, false, apply,
+	group->add(std::make_unique<ui::check_control>(frame, tt.collision_replace, flags->replace, true, false, apply,
 	                                               radio_group_collision));
 	return group;
 }
@@ -105,7 +105,7 @@ protected:
 	using this_type = review_list;
 
 	view_state& _state;
-	view_host_ptr _host;
+	ui::element_host& _host;
 	sizei _extent;
 	view_scroller _scroller;
 
@@ -160,7 +160,7 @@ protected:
 	friend class review_row_controller;
 
 public:
-	struct row_element final : std::enable_shared_from_this<row_element>, view_element
+	struct row_element final : view_element
 	{
 		review_list& _view;
 		std::string _text[max_col_count];
@@ -254,7 +254,7 @@ public:
 
 		void dispatch_event(const view_element_event& /*event*/) override {}
 
-		view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
+		view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc,
 		                                             const pointi element_offset, hit_test_context& ctx) override
 		{
 			return default_controller_from_location(*this, host, loc, element_offset, ctx);
@@ -272,10 +272,16 @@ public:
 	// The rows picked out, to copy, and where the keyboard is among them, by the rules every list is selected by.
 	ui::list_selection<row_element_ptr> _selection;
 	row_element_ptr _hover_row;
+	// The panel of the view's controls beside it, which the view makes again as it needs (each view's controls()).
+	std::unique_ptr<view_controls_host> _panel;
+	// What a run reports, and what its workers hand back, reaches the view only while it lives.
+	platform::ui_scope _scope;
 
-	review_list(view_state& state, view_host_ptr host) : _state(state), _host(std::move(host)) {}
+	review_list(view_state& state, ui::element_host& host);
 
-	~review_list() override { _rows.clear(); }
+	~review_list() override;
+
+	view_controls_host* panel() override { return _panel.get(); }
 
 	progress_state progress() const override { return _progress; }
 
@@ -322,12 +328,11 @@ public:
 
 	// The status a run reports through. Progress highlights the row being worked on; completion
 	// swaps the reviewed rows for the results and concludes the status line from them. Both are
-	// ignored once the view has moved past `generation`. The caller reads the generation and the
+	// ignored once the view has moved past `generation`, or has gone. The caller reads the generation and the
 	// cancel source straight after begin_processing: anything run in between can pump messages, and
 	// a view abandoned there must not have its next state mistaken for this run's. `hold` lives
 	// until the run reports back - the file handles a run detaches stay detached until then.
-	static std::shared_ptr<view_command_status> make_run_status(const std::shared_ptr<review_list>& view,
-	                                                            size_t generation,
+	static std::shared_ptr<view_command_status> make_run_status(review_list& view, size_t generation,
 	                                                            std::shared_ptr<std::atomic_int> cancel_source,
 	                                                            std::string review_status,
 	                                                            std::shared_ptr<void> hold = {});
@@ -565,17 +570,17 @@ public:
 	{
 		if (!_progress.active) return true;
 
-		const auto dlg = make_dlg(_host->owner());
+		const auto dlg = make_dlg(_host.owner());
 
-		const std::vector<view_element_ptr> controls = {
-			set_margin(std::make_shared<ui::title_control2>(dlg->_frame, icon_index::question,
-		                                                    tt.cancel_operation_title,
-		                                                    str_format(tt.cancel_operation_fmt.sv(), operation_title))),
-			std::make_shared<divider_element>(),
-			std::make_shared<ui::ok_cancel_control>(dlg->_frame, tt.button_cancel_operation, tt.button_keep_running),
-		};
+		std::vector<view_element_ptr> controls;
+		controls.emplace_back(set_margin(
+			std::make_unique<ui::title_control2>(dlg->frame(), icon_index::question, tt.cancel_operation_title,
+		                                         str_format(tt.cancel_operation_fmt.sv(), operation_title))));
+		controls.emplace_back(std::make_unique<divider_element>());
+		controls.emplace_back(
+			std::make_unique<ui::ok_cancel_control>(dlg->frame(), tt.button_cancel_operation, tt.button_keep_running));
 
-		if (dlg->show_modal(controls, {44}, {33}) != ui::close_result::ok) return false;
+		if (dlg->show_modal(std::move(controls), {44}, {33}) != ui::close_result::ok) return false;
 
 		cancel_processing();
 		return true;
@@ -756,7 +761,7 @@ public:
 		}
 
 		_scroller.layout({client_bounds.width(), y_max}, client_bounds, scroll_bounds);
-		_host->frame()->invalidate();
+		_host.frame().invalidate();
 	}
 
 	bool is_user_sized(const int col) const { return _table_columns.user_sized(col); }
@@ -808,7 +813,7 @@ public:
 
 	void deactivate() override {}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, hit_test_context& ctx) override;
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, hit_test_context& ctx) override;
 
 	// The row under a point in the view, if any: none over the headings, between rows or past the last.
 	row_element_ptr row_at(const pointi loc) const
@@ -829,7 +834,7 @@ public:
 		                        _divider_active);
 	}
 
-	void render(render::draw_context& rc, view_controller_ptr /*controller*/) override
+	void render(render::draw_context& rc, view_controller* /*controller*/) override
 	{
 		const auto offset = -_scroller.scroll_offset();
 
@@ -869,22 +874,22 @@ public:
 	// Down by what shows under the headings, and Home and End to either end, picking out the row it reaches - Shift
 	// extending what is picked out, Ctrl moving the cursor alone. Ctrl+Space picks out the row the cursor is on or
 	// puts it back, Ctrl+A picks out every row, and Ctrl+C copies those picked out. Anything else is the window's.
-	bool key_down(const char32_t key, const platform::key_state keys) override
+	bool key_down(const platform::key key, const platform::key_state keys) override
 	{
 		if (keys.alt || _rows.empty() || _progress.active) return false;
 
-		if (keys.control && !keys.shift)
+		if (keys.primary() && !keys.shift)
 		{
-			if (key == 'C') return copy_rows();
+			if (key == platform::key::c) return copy_rows();
 
-			if (key == 'A')
+			if (key == platform::key::a)
 			{
 				_selection.select_all(_rows);
 				selection_changed();
 				return true;
 			}
 
-			if (key == platform::keys::SPACE)
+			if (key == platform::key::space)
 			{
 				_selection.toggle_cursor();
 				selection_changed();
@@ -897,7 +902,7 @@ public:
 		if (to < 0) return false;
 
 		const auto& row = _rows[static_cast<size_t>(to)];
-		_selection.move_to(row, keys.control, keys.shift, _rows);
+		_selection.move_to(row, keys.primary(), keys.shift, _rows);
 		selection_changed();
 		scroll_to_row(row);
 		return true;
@@ -1019,29 +1024,36 @@ public:
 	virtual bool column_first_ascending(const int /*col*/) const { return true; }
 };
 
-class view_command_status final : public df::status_i, public std::enable_shared_from_this<view_command_status>
+class view_command_status final : public df::status_i
 {
+	struct progress_state
+	{
+		core::mutex mutex;
+		_Guarded_by_(mutex) size_t pending_position = 0;
+		_Guarded_by_(mutex) bool callback_pending = false;
+		std::function<void(size_t)> started;
+	};
+
 	async_strategy& _async;
 	std::shared_ptr<std::atomic_int> _cancel_source;
 	int _cancel_version = 0;
-	std::function<void(size_t)> _started;
+	std::shared_ptr<progress_state> _progress;
 	std::function<void(std::string, std::vector<view_operation_result>)> _completed;
 	std::atomic_size_t _position = 0;
 	std::atomic_bool _has_failures = false;
 	std::atomic_bool _is_complete = false;
-	core::mutex _progress_mutex;
-	_Guarded_by_(_progress_mutex) size_t _pending_position = 0;
-	_Guarded_by_(_progress_mutex) bool _progress_callback_pending = false;
-	_Guarded_by_(_progress_mutex) std::vector<view_operation_result> _results;
+	core::mutex _results_mutex;
+	_Guarded_by_(_results_mutex) std::vector<view_operation_result> _results;
 
 public:
 	view_command_status(async_strategy& async, std::shared_ptr<std::atomic_int> cancel_source,
 	                    std::function<void(size_t)> started,
 	                    std::function<void(std::string, std::vector<view_operation_result>)> completed) :
 		_async(async), _cancel_source(std::move(cancel_source)),
-		_cancel_version(_cancel_source ? _cancel_source->load() : 0), _started(std::move(started)),
+		_cancel_version(_cancel_source ? _cancel_source->load() : 0), _progress(std::make_shared<progress_state>()),
 		_completed(std::move(completed))
 	{
+		_progress->started = std::move(started);
 	}
 
 	void start_item(std::string_view) override
@@ -1049,25 +1061,34 @@ public:
 		const auto position = _position.fetch_add(1);
 		auto queue_callback = false;
 		{
-			core::exclusive_lock lock(_progress_mutex);
-			_pending_position = position;
-			if (!_progress_callback_pending)
+			core::exclusive_lock lock(_progress->mutex);
+			_progress->pending_position = position;
+			if (!_progress->callback_pending)
 			{
-				_progress_callback_pending = true;
+				_progress->callback_pending = true;
 				queue_callback = true;
 			}
 		}
 
 		if (queue_callback)
 		{
-			_async.queue_ui([self = shared_from_this()] { self->publish_progress(); });
+			_async.queue_ui([progress = _progress]
+			{
+				size_t pos;
+				{
+					core::exclusive_lock lock(progress->mutex);
+					pos = progress->pending_position;
+					progress->callback_pending = false;
+				}
+				if (progress->started) progress->started(pos);
+			});
 		}
 	}
 
 	void end_item(const std::string_view name, const item_status status) override
 	{
 		if (status == item_status::fail) _has_failures = true;
-		core::exclusive_lock lock(_progress_mutex);
+		core::exclusive_lock lock(_results_mutex);
 		_results.emplace_back(std::string(name), status);
 	}
 
@@ -1085,72 +1106,63 @@ public:
 	void wait_for_complete() const override {}
 
 private:
-	void publish_progress()
-	{
-		size_t position;
-		{
-			core::exclusive_lock lock(_progress_mutex);
-			position = _pending_position;
-			_progress_callback_pending = false;
-		}
-
-		if (_started) _started(position);
-	}
-
 	void finish(std::string message)
 	{
 		if (_is_complete.exchange(true)) return;
 		std::vector<view_operation_result> results;
 		{
-			core::exclusive_lock lock(_progress_mutex);
+			core::exclusive_lock lock(_results_mutex);
 			results = std::move(_results);
 		}
-		_async.queue_ui(
-			[self = shared_from_this(), message = std::move(message), results = std::move(results)]() mutable
+		_async.queue_ui([completed = _completed, message = std::move(message), results = std::move(results)]() mutable
 		{
-			if (self->_completed) self->_completed(std::move(message), std::move(results));
+			if (completed) completed(std::move(message), std::move(results));
 		});
 	}
 };
 
-inline std::shared_ptr<view_command_status> review_list::make_run_status(const std::shared_ptr<review_list>& view,
-                                                                         const size_t generation,
+inline std::shared_ptr<view_command_status> review_list::make_run_status(review_list& view, const size_t generation,
                                                                          std::shared_ptr<std::atomic_int> cancel_source,
                                                                          std::string review_status,
                                                                          std::shared_ptr<void> hold)
 {
-	return std::make_shared<view_command_status>(view->_state._async, std::move(cancel_source),
-	                                             [view, generation](const size_t index)
+	return std::make_shared<view_command_status>(view._state._async, std::move(cancel_source),
+	                                             view._scope.guard(
+													 [&view, generation](const size_t index)
 	{
-		if (view->is_processing_generation(generation)) view->processing_work_item(index);
-	},
-	                                             [view, generation, review_status = std::move(review_status),
-	                                              hold = std::move(
-													  hold)](std::string message,
-	                                                         const std::vector<view_operation_result>& results)
+		if (view.is_processing_generation(generation)) view.processing_work_item(index);
+	}),
+	                                             view._scope.guard(
+													 [&view, generation, review_status = std::move(review_status),
+	                                                  hold = std::move(
+														  hold)](std::string message,
+	                                                             const std::vector<view_operation_result>& results)
 	{
-		if (!view->is_processing_generation(generation)) return;
-		view->end_processing();
-		view->_status = conclude_run(view->show_results(results), std::move(message), review_status);
-		view->_state.invalidate_view(view_invalid::status | view_invalid::command_state);
-	});
+		if (!view.is_processing_generation(generation)) return;
+		view.end_processing();
+		view._status = conclude_run(view.show_results(results), std::move(message), review_status);
+		view._state.invalidate_view(view_invalid::status | view_invalid::command_state);
+	}));
 }
 
-// The panel of a task view's controls: a column of elements beside the view, drawn in the view's own frame
-// and scrolled on its own. It is the host its elements answer to - their controllers and their events -
-// while the view's frame lays it out, draws it and hands it the pointer over it.
-class view_controls_host : public view_host, public std::enable_shared_from_this<view_controls_host>
+// The panel of a task view's controls: a column of elements beside the view, drawn in the frame the view is drawn in
+// and scrolled on its own. The view owns it and makes it again as it needs, and the frame showing the view reaches
+// it through the view, lays it out, draws it and hands it the pointer over it. It is the host its elements answer to
+// for their events and their repaints; the gestures over them are the frame's, which holds them.
+class view_controls_host : public view_host
 {
 public:
 	view_state& _state;
 	view_scroller _scroller;
-	// The view's frame, which the panel is drawn in.
-	ui::frame_ptr _frame;
+	// The frame the view is drawn in, which draws the panel and holds the gestures over it: the view's host, which
+	// outlives the view, and so the panel.
+	ui::element_host& _holder;
 	// Where the panel is in that frame. Its elements are laid out in the frame's coordinates, and move
 	// up by its scroll.
 	recti _bounds;
 	std::vector<view_element_ptr> _controls;
-	std::vector<std::weak_ptr<view_element>> _disabled_for_run;
+	// The controls a run disabled, by id: those still in the panel as it ends are enabled again.
+	std::vector<ui::element_id> _disabled_for_run;
 	core::color _clr = core::color(ui::style::colors.dialog_text);
 	int _layout_height = 0;
 	int _layout_width = 0;
@@ -1158,14 +1170,25 @@ public:
 	// Set by a view whose panel exists to be typed into. Applied after the first layout, which is when
 	// the panel's frame first finds its controls.
 	std::function<void()> initial_focus;
+	// What reaches the panel from a worker comes only while it lives.
+	platform::ui_scope _scope;
 
-	view_controls_host(view_state& s) : _state(s)
+	view_controls_host(view_state& s, ui::element_host& holder) : _state(s), _holder(holder)
 	{
 		// Drawn among the view's frame's other content, so a scroll draws the panel again.
 		_scroller.moves_pixels = false;
 	}
 
 	~view_controls_host() override = default;
+
+	// Puts c at the foot of the panel's column, which holds it from then on. A panel that keeps a reference to it makes
+	// its controls once, as it is made, and never clears them, so the reference lasts as long as the panel.
+	template <class T> T& add(std::unique_ptr<T> c)
+	{
+		auto& added = *c;
+		_controls.emplace_back(std::move(c));
+		return added;
+	}
 
 	pointi elements_offset() const { return -_scroller.scroll_offset(); }
 
@@ -1235,16 +1258,16 @@ public:
 		dc.colors = colors;
 	}
 
-	void visit_elements(const std::function<void(const view_element_ptr&, pointi)>& visit) override
+	void visit_elements(core::function_ref<void(view_element&, pointi)> visit) override
 	{
 		const auto offset = elements_offset();
-		const auto controls = _controls;
-		for (const auto& c : controls) visit(c, offset);
+		for (const auto& c : _controls)
+			if (c) visit(*c, offset);
 	}
 
 	void populate()
 	{
-		const view_element_event e{view_element_event_type::populate, shared_from_this()};
+		const view_element_event e{view_element_event_type::populate, this};
 
 		for (const auto& c : _controls)
 		{
@@ -1260,9 +1283,9 @@ public:
 		if (enable)
 		{
 			// Restore only the controls the run disabled; selection-dependent actions own their own state.
-			for (const auto& weak : _disabled_for_run)
+			for (const auto& c : _controls)
 			{
-				if (const auto c = weak.lock()) c->enable(true);
+				if (std::ranges::find(_disabled_for_run, c->id()) != _disabled_for_run.end()) c->enable(true);
 			}
 			changed = !_disabled_for_run.empty();
 			_disabled_for_run.clear();
@@ -1273,12 +1296,12 @@ public:
 			{
 				if (!c->is_enabled()) continue;
 				c->enable(false);
-				_disabled_for_run.emplace_back(c);
+				_disabled_for_run.emplace_back(c->id());
 				changed = true;
 			}
 		}
 
-		if (changed) frame()->invalidate(_bounds);
+		if (changed) frame().invalidate(_bounds);
 	}
 
 	// Drawn by the view's frame, never laid out or painted as a frame of its own.
@@ -1286,25 +1309,31 @@ public:
 
 	void on_window_paint(render::draw_context& /*dc*/) override {}
 
-	void tick() override {}
+	bool on_event(const ui::frame_event& event) override
+	{
+		return ui::dispatch_or(event, [this](const ui::frame_event& e) { return view_host::on_event(e); },
+		                       [this](const ui::wheel_event& e) -> bool { return on_wheel(e); },
+		                       [this](const ui::focus_changed_event& e) { focus_changed(e.has_focus, e.child); },
+		                       [this](const ui::command_hover_event& e) { command_hover(e.command, e.window_bounds); });
+	}
 
-	void activate(bool /*is_active*/) override {}
+	ui::frame& frame() const override { return _holder.frame(); }
 
-	bool key_down(const char32_t /*c*/, const platform::key_state /*keys*/) override { return false; }
-
-	const ui::frame_ptr frame() const override { return _frame ? _frame : ui::no_frame(); }
-
-	const ui::frame_ptr owner() override { return frame(); }
+	// What a dialog its controls open is over: the frame it is drawn in.
+	ui::frame& owner() override { return frame(); }
 
 	void controller_changed() override { _state.invalidate_view(view_invalid::tooltip); }
 
-	void invalidate_element(const view_element_ptr& /*e*/) override { frame()->invalidate(_bounds); }
+	void invalidate_element(const view_element& /*e*/) override { frame().invalidate(_bounds); }
 
+	// The gestures over the panel are the frame's, which holds them, so one acting on an element of the panel goes
+	// as the element goes. The panel's own bar is the panel's, whose view resets the frame's gesture before it makes
+	// the panel again.
 	view_controller_ptr controller_from_location(const pointi loc, hit_test_context& ctx) override
 	{
 		if (_scroller.can_scroll() && ctx.occluded(_scroller.scroll_bounds()))
 		{
-			return std::make_shared<scroll_controller>(shared_from_this(), _scroller, _scroller.scroll_bounds());
+			return std::make_unique<scroll_controller>(_holder, _scroller, _scroller.scroll_bounds());
 		}
 
 		const auto offset = elements_offset();
@@ -1312,7 +1341,7 @@ public:
 		for (const auto& e : _controls)
 		{
 			if (!e->is_visible()) continue;
-			auto controller = e->controller_from_location(shared_from_this(), loc, offset, ctx);
+			auto controller = e->controller_from_location(_holder, loc, offset, ctx);
 			if (controller) return controller;
 		}
 
@@ -1321,7 +1350,7 @@ public:
 
 	// A wheel over something in the panel that scrolls - a list of results - turns that; elsewhere it
 	// scrolls the panel.
-	bool on_wheel(const platform::wheel_event& e) override
+	bool on_wheel(const platform::wheel_event& e)
 	{
 		if (e.axis != platform::wheel_axis::vertical) return false;
 		const auto offset = elements_offset();
@@ -1331,7 +1360,7 @@ public:
 			if (c->is_visible() && c->wheel(e.loc, offset, e.delta)) return true;
 		}
 
-		_scroller.offset(shared_from_this(), 0, -(e.delta / 2));
+		_scroller.offset(*this, 0, -(e.delta / 2));
 		return _scroller.can_scroll();
 	}
 
@@ -1339,15 +1368,18 @@ public:
 	{
 		for (const auto& c : _controls)
 		{
-			ui::walk_tree(c, {}, true, [](ui::element& e, pointi, bool, bool)
+			if (c)
 			{
-				if (e.kind == ui::element_kind::control) static_cast<ui::control&>(e).options_changed();
-			});
+				ui::walk_tree(*c, {}, true, [](ui::element& e, pointi, bool, bool)
+				{
+					if (e.kind == ui::element_kind::control) static_cast<ui::control&>(e).options_changed();
+				});
+			}
 		}
 	}
 
 	// A control taking the focus is scrolled into view.
-	void focus_changed(bool has_focus, const ui::control_ptr& child) override
+	void focus_changed(bool has_focus, ui::control* const child)
 	{
 		if (has_focus && child) scroll_into_view(child->bounds);
 	}
@@ -1367,30 +1399,36 @@ public:
 			y = bounds.bottom - client.bottom;
 		}
 
-		_scroller.scroll_offset(shared_from_this(), 0, y);
+		_scroller.scroll_offset(*this, 0, y);
 	}
 
-	void command_hover(const ui::command_ptr& c, const recti window_bounds) override
-	{
-		_state.command_hover(c, window_bounds);
-	}
+	void command_hover(const ui::command_ptr& c, const recti window_bounds) { _state.command_hover(c, window_bounds); }
 
 	// bounds are this frame's; the menu opens where they are on the screen, as the view frame's do.
 	void track_menu(const recti bounds, const std::vector<ui::command_ptr>& commands) override
 	{
-		const auto f = frame();
-		_state.track_menu(f, bounds.offset(f->client_to_screen({})), commands);
+		auto& f = frame();
+		_state.track_menu(f, bounds.offset(f.client_to_screen({})), commands);
 	}
 
 	void invalidate_view(const view_invalid invalid) override { _state.invalidate_view(invalid); }
-
-	void on_window_destroy() override
-	{
-		_active_controller.reset();
-		_controls.clear();
-		_frame.reset();
-	}
 };
+
+// The part of a view's panel with this id, found for this use alone: null without a panel, or where the panel holds no
+// such part - as when the view has made it again since. A view keeps the ids of the parts it changes after making them.
+template <class T> T* find_panel_part(const std::unique_ptr<view_controls_host>& panel, const ui::element_id id)
+{
+	return panel && id ? panel->find<T>(id) : nullptr;
+}
+
+inline review_list::review_list(view_state& state, ui::element_host& host) : _state(state), _host(host)
+{
+}
+
+inline review_list::~review_list()
+{
+	_rows.clear();
+}
 
 // A row under the pointer: lit while the pointer is over it, and picked out by a press - alone, toggled with Ctrl,
 // or as the range from the anchor with Shift - as an entry is wherever a list is selected from.
@@ -1400,31 +1438,34 @@ class review_row_controller final : public view_controller
 	review_list::row_element_ptr _row;
 
 public:
-	review_row_controller(const view_host_ptr& host, review_list& list, review_list::row_element_ptr row,
+	review_row_controller(ui::element_host& host, review_list& list, review_list::row_element_ptr row,
 	                      const recti bounds) : view_controller(host, bounds), _list(list), _row(std::move(row))
 	{
 		_list.hover_row(_row);
 	}
 
-	~review_row_controller() override
+private:
+	void released() noexcept override
 	{
 		if (_list._hover_row == _row) _list.hover_row(nullptr);
 	}
 
-	void on_pointer_down(const platform::pointer_event& e) override
+public:
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		view_controller::on_pointer_down(e);
-		_list.click_row(_row, e.keys.control, e.keys.shift);
-	}
-
-	void on_pointer_leave(const platform::pointer_event& /*e*/) override
-	{
-		if (_list._hover_row == _row) _list.hover_row(nullptr);
+		return ui::dispatch(event,
+		                    [this](const ui::pointer_down_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			_list.click_row(_row, e.keys.primary(), e.keys.shift);
+		}, [this](const ui::pointer_leave_event&)
+		{
+			if (_list._hover_row == _row) _list.hover_row(nullptr);
+		});
 	}
 };
 
-inline view_controller_ptr review_list::controller_from_location(const view_host_ptr& host, const pointi loc,
+inline view_controller_ptr review_list::controller_from_location(ui::element_host& host, const pointi loc,
                                                                  hit_test_context& ctx)
 {
 	if (_progress.active) return nullptr;
@@ -1443,7 +1484,7 @@ inline view_controller_ptr review_list::controller_from_location(const view_host
 				_divider_active = held ? i : -1;
 			};
 			auto actions = ui::column_divider_actions(_table_columns, i, changed, active);
-			return std::make_shared<ui::table_divider_controller>(host, _col_divider_bounds[i], std::move(actions));
+			return std::make_unique<ui::table_divider_controller>(host, _col_divider_bounds[i], std::move(actions));
 		}
 	}
 
@@ -1459,19 +1500,19 @@ inline view_controller_ptr review_list::controller_from_location(const view_host
 			{
 				click_heading(i);
 			};
-			return std::make_shared<ui::table_heading_controller>(host, _heading_cells[i].bounds, pressed, click);
+			return std::make_unique<ui::table_heading_controller>(host, _heading_cells[i].bounds, pressed, click);
 		}
 	}
 
 	if (ctx.occluded(_scroller.scroll_bounds()))
 	{
-		return std::make_shared<scroll_controller>(host, _scroller, _scroller.scroll_bounds());
+		return std::make_unique<scroll_controller>(host, _scroller, _scroller.scroll_bounds());
 	}
 
 	if (const auto row = row_at(loc))
 	{
 		const auto bounds = row->bounds.offset(-_scroller.scroll_offset());
-		if (ctx.occluded(bounds)) return std::make_shared<review_row_controller>(host, *this, row, bounds);
+		if (ctx.occluded(bounds)) return std::make_unique<review_row_controller>(host, *this, row, bounds);
 	}
 
 	return nullptr;

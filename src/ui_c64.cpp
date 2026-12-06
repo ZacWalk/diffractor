@@ -327,7 +327,7 @@ void commodore_disk_control::tooltip(view_hover_element& hover, const pointi loc
 	const auto part = part_at(loc - element_offset);
 	if (part == no_part) return;
 
-	hover.elements->add(std::make_shared<text_element>(tt.c64_run_tooltip));
+	hover.elements->add(std::make_unique<text_element>(tt.c64_run_tooltip));
 	hover.active_bounds = hover.window_bounds = part_bounds(part).offset(element_offset);
 }
 
@@ -349,7 +349,7 @@ void commodore_disk_control::dispatch_event(const view_element_event& event)
 	}
 }
 
-view_controller_ptr commodore_disk_control::controller_from_location(const view_host_ptr& host, const pointi loc,
+view_controller_ptr commodore_disk_control::controller_from_location(ui::element_host& host, const pointi loc,
                                                                      const pointi element_offset,
                                                                      hit_test_context& /*ctx*/)
 {
@@ -357,7 +357,7 @@ view_controller_ptr commodore_disk_control::controller_from_location(const view_
 	if (part == no_part) return nullptr;
 
 	// One controller for each row, so moving to another row lights that one.
-	return std::make_shared<clickable_controller>(host, shared_from_this(), element_offset,
+	return std::make_unique<clickable_controller>(host, *this, element_offset,
 	                                              part_bounds(part).offset(element_offset));
 }
 
@@ -685,7 +685,7 @@ void c64_cartridge_control::tooltip(view_hover_element& hover, const pointi loc,
 	const auto p = part_at(loc - element_offset);
 	if (p == part::none) return;
 
-	hover.elements->add(std::make_shared<text_element>(tt.c64_run_tooltip));
+	hover.elements->add(std::make_unique<text_element>(tt.c64_run_tooltip));
 	hover.active_bounds = hover.window_bounds = part_bounds(p).offset(element_offset);
 }
 
@@ -703,15 +703,14 @@ void c64_cartridge_control::dispatch_event(const view_element_event& event)
 	}
 }
 
-view_controller_ptr c64_cartridge_control::controller_from_location(const view_host_ptr& host, const pointi loc,
+view_controller_ptr c64_cartridge_control::controller_from_location(ui::element_host& host, const pointi loc,
                                                                     const pointi element_offset,
                                                                     hit_test_context& /*ctx*/)
 {
 	const auto p = part_at(loc - element_offset);
 	if (p == part::none) return nullptr;
 
-	return std::make_shared<clickable_controller>(host, shared_from_this(), element_offset,
-	                                              part_bounds(p).offset(element_offset));
+	return std::make_unique<clickable_controller>(host, *this, element_offset, part_bounds(p).offset(element_offset));
 }
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -897,13 +896,12 @@ void c64_screen_control::dispatch_event(const view_element_event& event)
 	}
 }
 
-view_controller_ptr c64_screen_control::controller_from_location(const view_host_ptr& host, const pointi loc,
+view_controller_ptr c64_screen_control::controller_from_location(ui::element_host& host, const pointi loc,
                                                                  const pointi element_offset, hit_test_context& /*ctx*/)
 {
 	if (_other_screen) return nullptr;
 	const auto p = part_at(loc - element_offset);
 	if (p == part::none) return nullptr;
 
-	return std::make_shared<clickable_controller>(host, shared_from_this(), element_offset,
-	                                              part_bounds(p).offset(element_offset));
+	return std::make_unique<clickable_controller>(host, *this, element_offset, part_bounds(p).offset(element_offset));
 }

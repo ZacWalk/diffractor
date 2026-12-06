@@ -17,7 +17,13 @@ struct sqlite3;
 
 class face_database final : core::no_copy
 {
-	sqlite3* _db = nullptr;
+	// The connection to the file, closed as it goes.
+	struct connection_close
+	{
+		void operator()(sqlite3* db) const noexcept;
+	};
+
+	std::unique_ptr<sqlite3, connection_close> _db;
 	core::file_path _path;
 	bool _read_only = false;
 	// What PRAGMA data_version answered when this connection last read the file, which moves when another connection

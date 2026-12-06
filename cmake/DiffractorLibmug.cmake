@@ -9,23 +9,11 @@
 
 include_guard(GLOBAL)
 include(FetchContent)
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dependencies.cmake")
 
-set(DIFFRACTOR_LIBMUG_REVISION f3b10110a2b59a2fbe61ba0ffb1bfdeca7c2be20)
-
-if (NOT DEFINED FETCHCONTENT_SOURCE_DIR_LIBMUG AND EXISTS "${CMAKE_SOURCE_DIR}/../libmug/CMakeLists.txt")
-    set(FETCHCONTENT_SOURCE_DIR_LIBMUG "${CMAKE_SOURCE_DIR}/../libmug" CACHE PATH
-            "A libmug checkout to build instead of the pinned commit")
-endif ()
-
-# Its kernels on the Highway libfiles builds, so the application links one copy.
+# Its kernels on the Highway libfiles builds, so the application links one copy. Kept explicit so both the pinned
+# commit and the sibling checkout (which also auto-reuses libfiles::highway) resolve to the same target.
 set(LIBMUG_HIGHWAY_TARGET libfiles::highway)
-FetchContent_Declare(libmug
-        GIT_REPOSITORY https://github.com/ZacWalk/libmug.git
-        GIT_TAG ${DIFFRACTOR_LIBMUG_REVISION})
+dd_dependency_arguments("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dd-dependencies.json" libmug _libmug_args)
+FetchContent_Declare(libmug ${_libmug_args})
 FetchContent_MakeAvailable(libmug)
-
-if (FETCHCONTENT_SOURCE_DIR_LIBMUG)
-    message(STATUS "libmug: local checkout ${FETCHCONTENT_SOURCE_DIR_LIBMUG}")
-else ()
-    message(STATUS "libmug: pinned ${DIFFRACTOR_LIBMUG_REVISION}")
-endif ()

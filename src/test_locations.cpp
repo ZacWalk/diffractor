@@ -1120,12 +1120,15 @@ static void should_count_a_persons_years_from_their_confirmed_and_named_items()
 	}
 
 	const auto model = df::build_explore_model(std::move(request), nullptr);
-	const auto scoped = [](const df::search_t& search) { return df::explore_scoped_search("Anna", search); };
+	const auto scoped = [](const df::search_t& search)
+	{
+		return df::explore_scoped_search("Anna", search);
+	};
 
 	assert_equal(10u, model.total.total(), "her items are those a file or a confirmed face names her in, each once",
 	             "person's years");
-	assert_equal(count_listed(items, df::explore_person_search("Anna")), model.total.total(),
-	             "which her search lists", "person's years");
+	assert_equal(count_listed(items, df::explore_person_search("Anna")), model.total.total(), "which her search lists",
+	             "person's years");
 	assert_equal(5u, model.suggested, "those face search only suggests her in are counted apart", "person's years");
 	assert_equal(count_listed(items, df::explore_person_search("Anna", true)) - model.total.total(), model.suggested,
 	             "as her search with suggestions lists them besides", "person's years");
@@ -1216,8 +1219,10 @@ static void should_rank_the_people_most_often_with_a_person()
 	assert_equal(2_z, companions[0].days.size(), "on the days of those items, each once", "person's companions");
 	assert_equal("Jan"s, companions[1].name, "of two as often, by name", "person's companions");
 	assert_equal("Zoe"s, companions[2].name, "then the next", "person's companions");
-	assert_equal(true, std::ranges::none_of(companions, [](const df::explore_companion& c)
-	{ return core::icmp(c.name, "Anna") == 0; }), "nobody is their own companion", "person's companions");
+	assert_equal(true,
+	             std::ranges::none_of(companions,
+	                                  [](const df::explore_companion& c) { return core::icmp(c.name, "Anna") == 0; }),
+	             "nobody is their own companion", "person's companions");
 
 	const auto shared = df::explore_companion_search("Anna", companions[0]);
 	assert_equal(true,
@@ -1798,7 +1803,7 @@ static void should_describe_bearing()
 	assert_equal(false, core::is_empty(atlantic.nearest.place), "Remote still resolves a nearest place");
 	assert_equal(true, atlantic.nearest_km > location_max_attribution_km,
 	             "the nearest place is beyond every attribution radius");
-	assert_equal(true, atlantic_text.find(qualified_name(atlantic.nearest)) != std::string::npos,
+	assert_equal(true, atlantic_text.contains(qualified_name(atlantic.nearest)),
 	             "the descriptor names the nearest place regardless of radius");
 
 	const auto outback = locations.find_attributed(-25.153, 131.75);
@@ -2154,7 +2159,7 @@ static void should_search_suburbs_by_their_enclosing_city()
 		items[i].ft = files::file_type_from_name(items[i].name);
 		items[i].safe_ps()->people = "Zac"_c;
 	}
-	items[0].safe_ps()->coordinate = {-27.480, 153.020}; // South Brisbane, GPS only.
+	items[0].safe_ps()->coordinate = {-27.480, 153.020};    // South Brisbane, GPS only.
 	items[1].safe_ps()->location_place = "Indooroopilly"_c; // No GPS and no "Brisbane" in the name.
 	items[1].safe_ps()->location_country = "Australia"_c;
 	items[2].safe_ps()->coordinate = {-27.623, 152.760}; // Ipswich is an independent town.
@@ -3190,7 +3195,7 @@ static void should_suggest_places_from_nearby_photos()
 	assert_equal(1_z, groups[1].items.size(), "and is not offered one");
 	assert_equal(second.str(), groups[1].items[0].path.str(), "to the one taken ten minutes after it");
 
-	core::unique_paths placed;
+	df::unique_paths placed;
 	placed.emplace(naples);
 	const auto after_placing = suggest_nearby_places(given, collection, placed, nearby_place_gap_s);
 	assert_equal(1_z, after_placing.size(), "a place the review wrote lends none on");

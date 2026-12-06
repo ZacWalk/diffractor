@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -55,7 +55,7 @@ extern "C"
 #include "libavutil/timecode.h"
 }
 
-df_assert_movable(av_stream_info);
+core_assert_movable(av_stream_info);
 
 ////////////////////////////////////////////////
 ////////////////////////////////////////////////
@@ -70,10 +70,16 @@ static void av_log(void*, [[maybe_unused]] const int level, [[maybe_unused]] con
 	{
 		if (strstr(format, "%td") == nullptr && strstr(format, "%ti") == nullptr) // Don't handle '%td'
 		{
-			const auto length = _vscprintf(format, argList);
-			std::string result(length + 1u, 0);
-			vsprintf_s(result.data(), length + 1u, format, argList);
-			core::debug_output(result);
+			va_list copy;
+			va_copy(copy, argList);
+			const auto length = std::vsnprintf(nullptr, 0, format, copy);
+			va_end(copy);
+			if (length > 0)
+			{
+				std::string result(static_cast<size_t>(length) + 1u, '\0');
+				std::vsnprintf(result.data(), result.size(), format, argList);
+				core::debug_output(result);
+			}
 		}
 	}
 #endif
@@ -1244,7 +1250,8 @@ double av_format_decoder::video_frame_rate() const
 
 	// The codec context often carries nothing, and a stream that declares no rate still has one that
 	// can be inferred from its timestamps, which is what av_guess_frame_rate is for.
-	const auto guessed = av_guess_frame_rate(_format_context, _format_context->streams[_video_stream_index], nullptr);
+	const auto guessed = av_guess_frame_rate(_format_context.get(), _format_context->streams[_video_stream_index],
+	                                         nullptr);
 
 	return guessed.num > 0 && guessed.den > 0 ? av_q2d(guessed) : 0.0;
 }
@@ -1429,7 +1436,7 @@ bool av_format_decoder::seek(const double wanted) const
 	auto success = false;
 	clear_sequential_frame_bracket();
 
-	auto* const fc = _format_context;
+	auto* const fc = _format_context.get();
 
 	if (fc)
 	{
@@ -1502,7 +1509,7 @@ bool av_format_decoder::scale_sequential_frame(core::surface_ptr& dest_surface, 
 
 av_packet_ptr av_format_decoder::read_packet() const
 {
-	auto* const fc = _format_context;
+	auto* const fc = _format_context.get();
 
 	if (!fc || _eof)
 	{
@@ -1532,7 +1539,7 @@ av_packet_ptr av_format_decoder::read_packet() const
 
 void av_format_decoder::extract_metadata(file_scan_result& sr, const bool with_tags) const
 {
-	const auto* const fc = _format_context;
+	const auto* const fc = _format_context.get();
 
 	if (fc)
 	{
@@ -1570,7 +1577,7 @@ void av_format_decoder::extract_metadata(file_scan_result& sr, const bool with_t
 		// frames rather than the container, so extract it from the first frame.
 		if (video_stream && video_stream->codecpar && video_stream->codecpar->codec_id == AV_CODEC_ID_DVVIDEO)
 		{
-			const auto dv_date = read_dv_rec_datetime(_format_context, video_stream->index);
+			const auto dv_date = read_dv_rec_datetime(_format_context.get(), video_stream->index);
 
 			if (dv_date.is_valid())
 			{
@@ -1621,7 +1628,7 @@ void av_format_decoder::extract_metadata(file_scan_result& sr, const bool with_t
 
 int64_t av_format_decoder::bitrate() const
 {
-	const auto* const fc = _format_context;
+	const auto* const fc = _format_context.get();
 
 	if (fc)
 	{
@@ -1631,19 +1638,43 @@ int64_t av_format_decoder::bitrate() const
 	return 0;
 }
 
+void av_format_decoder::format_close::operator()(AVFormatContext* fc) const noexcept
+{
+	// The I/O context is the decoder's own (open), which avformat_close_input leaves alone, and freeing it does not
+	// release its read buffer: both go here, or every file opened leaks its 256K buffer.
+	auto* pb = fc->pb;
+	avformat_close_input(&fc);
+
+	if (pb)
+	{
+		av_freep(&pb->buffer);
+		avio_context_free(&pb);
+	}
+}
+
+void av_format_decoder::codec_free::operator()(AVCodecContext* c) const noexcept
+{
+	avcodec_free_context(&c);
+}
+
+void av_format_decoder::buffer_unref::operator()(AVBufferRef* b) const noexcept
+{
+	av_buffer_unref(&b);
+}
+
 void av_format_decoder::close()
 {
 	// The codec contexts are about to be freed, so there is nothing to gain from
 	// draining them first - and draining a hardware decoder is far from free.
-	avcodec_free_context(&_video_context);
-	avcodec_free_context(&_audio_context);
-	avcodec_free_context(&_subtitle_context);
+	_video_context.reset();
+	_audio_context.reset();
+	_subtitle_context.reset();
 	_subtitle_stream_index = -1;
 	_subtitle_base = {};
 	_subtitle_script = {};
 	_subtitle_canvas = {};
 	_subtitle_forced = false;
-	av_buffer_unref(&_hw_device_ctx);
+	_hw_device_ctx.reset();
 
 	// Release this decoder's hold on the hardware-decode crash guard. Clearing on the
 	// 1->0 transition marks a clean end to HW decode so a later unrelated crash is not
@@ -1663,23 +1694,8 @@ void av_format_decoder::close()
 	_field_history.reset();
 	_field_history_gen = -1;
 
-	AVFormatContext* fc = nullptr;
-	std::swap(fc, _format_context);
-
-	if (fc)
-	{
-		auto* pb = fc->pb;
-		avformat_close_input(&fc);
-
-		if (pb)
-		{
-			// A caller-supplied AVIOContext (AVFMT_FLAG_CUSTOM_IO) is left alone by
-			// avformat_close_input, and avio_context_free does not release the read
-			// buffer - both must go or every opened file leaks its 256K buffer.
-			av_freep(&pb->buffer);
-			avio_context_free(&pb);
-		}
-	}
+	// Taken from the member first, so the I/O callbacks the close may still call find no file open.
+	_format_context.reset();
 
 	_scaler.reset();
 	_file.reset();
@@ -1902,19 +1918,19 @@ static std::vector<subtitle_event> to_subtitle_events(const AVSubtitle& sub, con
 
 bool av_format_decoder::open_subtitle_stream(const int stream_index)
 {
-	avcodec_free_context(&_subtitle_context);
+	_subtitle_context.reset();
 	_subtitle_stream_index = -1;
 
-	auto* const fc = _format_context;
+	auto* const fc = _format_context.get();
 	if (!fc || stream_index < 0 || stream_index >= static_cast<int>(fc->nb_streams)) return false;
 
 	auto* const stream = fc->streams[stream_index];
-	_subtitle_context = open_subtitle_decoder(stream);
+	_subtitle_context.reset(open_subtitle_decoder(stream));
 	if (!_subtitle_context) return false;
 
 	_subtitle_stream_index = stream_index;
 	_subtitle_base = {stream->time_base.num, stream->time_base.den};
-	_subtitle_script = script_of(_subtitle_context);
+	_subtitle_script = script_of(_subtitle_context.get());
 	_subtitle_canvas = {_subtitle_context->width, _subtitle_context->height};
 	_subtitle_forced = (stream->disposition & AV_DISPOSITION_FORCED) != 0;
 	stream->discard = AVDISCARD_DEFAULT;
@@ -1933,7 +1949,7 @@ std::vector<subtitle_event> av_format_decoder::decode_subtitle(const av_packet_p
 
 	AVSubtitle sub{};
 	auto got = 0;
-	if (avcodec_decode_subtitle2(_subtitle_context, &sub, &got, packet->pkt) < 0 || !got) return {};
+	if (avcodec_decode_subtitle2(_subtitle_context.get(), &sub, &got, packet->pkt) < 0 || !got) return {};
 
 	// A picture stream's canvas is often unknown as it opens - PGS states it in each picture, which Matroska does
 	// not record - so it is taken from the decoder as each picture decodes.
@@ -1957,7 +1973,7 @@ std::vector<subtitle_event> av_format_decoder::decode_subtitle(const av_packet_p
 
 void av_format_decoder::flush_subtitles()
 {
-	if (_subtitle_context) avcodec_flush_buffers(_subtitle_context);
+	if (_subtitle_context) avcodec_flush_buffers(_subtitle_context.get());
 }
 
 subtitle_file decode_subtitle_file(const core::file_path path)
@@ -2208,7 +2224,7 @@ bool av_format_decoder::open(const platform::file_ptr& file, const core::file_pa
 
 	av_dict_free(&opts);
 
-	_format_context = fc;
+	_format_context.reset(fc);
 	_path = path;
 
 	// avformat_find_stream_info keeps entropy-decoding H.264 until it has guessed the reorder delay -
@@ -2528,7 +2544,7 @@ static size_t hw_surface_bytes(const AVCodecParameters* par)
 void av_format_decoder::init_streams(int video_track, int audio_track, const bool can_use_hw, const bool video_only,
                                      const bool can_use_threads)
 {
-	auto* const fc = _format_context;
+	auto* const fc = _format_context.get();
 
 #ifdef _DEBUG
 #endif
@@ -2587,7 +2603,7 @@ void av_format_decoder::init_streams(int video_track, int audio_track, const boo
 
 				if (hw.device)
 				{
-					_hw_device_ctx = hw.device;
+					_hw_device_ctx.reset(hw.device);
 					vc->get_format = get_hw_format;
 
 					// The whole pool is one texture array created when the stream opens, so every
@@ -2602,7 +2618,7 @@ void av_format_decoder::init_streams(int video_track, int audio_track, const boo
 					// Frame threading costs one more pool surface per thread and buys almost nothing
 					// once the GPU is doing the decoding.
 					vc->thread_count = 1;
-					vc->hw_device_ctx = av_buffer_ref(_hw_device_ctx);
+					vc->hw_device_ctx = av_buffer_ref(_hw_device_ctx.get());
 				}
 				else
 				{
@@ -2635,7 +2651,7 @@ void av_format_decoder::init_streams(int video_track, int audio_track, const boo
 					_has_video = true;
 					_video_base = {video_stream->time_base.num, video_stream->time_base.den};
 					_video_stream_index = video_stream_index;
-					_video_context = vc;
+					_video_context.reset(vc);
 					_video_stream_aspect_ratio = {video_stream->sample_aspect_ratio.num,
 					                              video_stream->sample_aspect_ratio.den};
 					_orientation = calc_orientation_impl(get_display_turn(video_stream));
@@ -2695,7 +2711,7 @@ void av_format_decoder::init_streams(int video_track, int audio_track, const boo
 						_has_audio = true;
 						_audio_base = {audio_stream->time_base.num, audio_stream->time_base.den};
 						_audio_stream_index = aud_stream;
-						_audio_context = ac;
+						_audio_context.reset(ac);
 					}
 					else
 					{
@@ -2797,7 +2813,7 @@ av_media_info av_format_decoder::info() const
 	result.display_orientation = calc_orientation();
 	result.video_frame_rate = video_frame_rate();
 
-	const auto* ctx = _format_context;
+	const auto* ctx = _format_context.get();
 
 	if (ctx)
 	{
@@ -2937,7 +2953,7 @@ bool av_format_decoder::decode_nearest_frame(core::surface_ptr& dest_surface, co
 		return false;
 	}
 
-	auto* const ctx = _video_context;
+	auto* const ctx = _video_context.get();
 
 	if (!_scaler)
 	{
@@ -3073,7 +3089,7 @@ bool av_format_decoder::extract_seek_frame(core::surface_ptr& dest_surface, cons
 		return false;
 	}
 
-	auto* const ctx = _video_context;
+	auto* const ctx = _video_context.get();
 	const auto start = start_time();
 	const auto len = end_time() - start;
 
@@ -3105,7 +3121,7 @@ bool av_format_decoder::extract_thumbnail(core::surface_ptr& dest_surface, const
 
 	if (_has_video)
 	{
-		auto* const ctx = _video_context;
+		auto* const ctx = _video_context.get();
 		const auto duration = end_time() - start_time();
 		const auto time_wanted = duration * pos_numerator / pos_denominator;
 
@@ -3230,7 +3246,7 @@ bool av_format_decoder::extract_frame_at(core::surface_ptr& dest_surface, const 
 			return false;
 		}
 
-		avcodec_flush_buffers(_video_context);
+		avcodec_flush_buffers(_video_context.get());
 		_pts_vid.clear();
 		clear_sequential_frame_bracket();
 	}
@@ -3276,7 +3292,7 @@ struct av_key_frame_codec final : core::no_copy
 	// Which stream a thread's decoder was made for, never reused: two copies at one address are not one stream.
 	uint64_t id = 0;
 
-	~av_key_frame_codec() override { avcodec_parameters_free(&parameters); }
+	~av_key_frame_codec() { avcodec_parameters_free(&parameters); }
 };
 
 size_t av_key_frame::bytes() const
@@ -3286,7 +3302,7 @@ size_t av_key_frame::bytes() const
 
 std::optional<av_key_frame> av_format_decoder::read_key_frame(const double wanted, const bool in_order)
 {
-	auto* const fc = _format_context;
+	auto* const fc = _format_context.get();
 	if (!fc || !_video_context || _video_stream_index < 0) return {};
 	auto* const stream = fc->streams[_video_stream_index];
 	if ((stream->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0) return {};
@@ -3380,7 +3396,7 @@ core::surface_ptr av_decode_key_frame(const av_key_frame_codec& codec, const av_
 		AVCodecContext* context = nullptr;
 		av_scaler scaler;
 
-		~decoding() override { avcodec_free_context(&context); }
+		~decoding() { avcodec_free_context(&context); }
 	};
 
 	thread_local decoding d;
@@ -3577,7 +3593,7 @@ std::vector<uint8_t> av_format_decoder::extract_audio_peaks(const int buckets, c
 	const auto receive = [&, function = __FUNCTION__]
 	{
 		int status = 0;
-		while ((status = receive_audio_frame(_audio_context, frame.frm)) == 0)
+		while ((status = receive_audio_frame(_audio_context.get(), frame.frm)) == 0)
 		{
 			accumulate_audio_peaks(*frame.frm, result, samples_per_bucket, sample_index);
 			av_frame_unref(frame.frm);
@@ -3599,11 +3615,11 @@ std::vector<uint8_t> av_format_decoder::extract_audio_peaks(const int buckets, c
 
 		if (!packet || packet->eof)
 		{
-			auto status = try_avcodec_send_packet(_audio_context, nullptr);
+			auto status = try_avcodec_send_packet(_audio_context.get(), nullptr);
 			if (status == AVERROR(EAGAIN))
 			{
 				receive();
-				status = try_avcodec_send_packet(_audio_context, nullptr);
+				status = try_avcodec_send_packet(_audio_context.get(), nullptr);
 			}
 			if (status < 0 && status != AVERROR_EOF)
 			{
@@ -3621,11 +3637,11 @@ std::vector<uint8_t> av_format_decoder::extract_audio_peaks(const int buckets, c
 			continue;
 		}
 
-		auto status = try_avcodec_send_packet(_audio_context, packet->pkt);
+		auto status = try_avcodec_send_packet(_audio_context.get(), packet->pkt);
 		if (status == AVERROR(EAGAIN))
 		{
 			receive();
-			status = try_avcodec_send_packet(_audio_context, packet->pkt);
+			status = try_avcodec_send_packet(_audio_context.get(), packet->pkt);
 		}
 		if (status < 0)
 		{
@@ -3699,7 +3715,7 @@ std::vector<int16_t> av_format_decoder::extract_audio_pcm_range(const int sample
 	// Sought before the video track is set aside: a demuxer that finds key frames by reading them
 	// needs that track to land the seek.
 	seek(wanted_start);
-	avcodec_flush_buffers(_audio_context);
+	avcodec_flush_buffers(_audio_context.get());
 	_pts_aud.clear();
 	const auto keep_video_unread = discard_video_while_reading_audio();
 
@@ -3794,7 +3810,7 @@ std::vector<int16_t> av_format_decoder::extract_audio_pcm_range(const int sample
 		av_frame frame;
 		int status = AVERROR(EAGAIN);
 
-		while (!finished && (status = receive_audio_frame(_audio_context, frame.frm)) == 0)
+		while (!finished && (status = receive_audio_frame(_audio_context.get(), frame.frm)) == 0)
 		{
 			if (test_audio_pcm_frame) test_audio_pcm_frame(*frame.frm);
 			const auto format = frame_audio_info(*frame.frm, stream_format);
@@ -3846,12 +3862,12 @@ std::vector<int16_t> av_format_decoder::extract_audio_pcm_range(const int sample
 			continue;
 		}
 
-		auto status = try_avcodec_send_packet(_audio_context, packet->pkt);
+		auto status = try_avcodec_send_packet(_audio_context.get(), packet->pkt);
 		if (status == AVERROR(EAGAIN))
 		{
 			receive();
 			if (finished) break;
-			status = try_avcodec_send_packet(_audio_context, packet->pkt);
+			status = try_avcodec_send_packet(_audio_context.get(), packet->pkt);
 		}
 		if (status < 0)
 		{
@@ -3864,11 +3880,11 @@ std::vector<int16_t> av_format_decoder::extract_audio_pcm_range(const int sample
 
 	if (!finished)
 	{
-		auto status = try_avcodec_send_packet(_audio_context, nullptr);
+		auto status = try_avcodec_send_packet(_audio_context.get(), nullptr);
 		if (status == AVERROR(EAGAIN))
 		{
 			receive();
-			status = try_avcodec_send_packet(_audio_context, nullptr);
+			status = try_avcodec_send_packet(_audio_context.get(), nullptr);
 		}
 		if (status < 0 && status != AVERROR_EOF)
 		{
@@ -3911,15 +3927,17 @@ audio_resampler::audio_resampler(const audio_info_t& info) : _stream_info(info)
 {
 }
 
-audio_resampler::~audio_resampler()
-{
-	if (_aud_resampler)
-	{
-		swr_close(_aud_resampler);
-		swr_free(&_aud_resampler);
-	}
+audio_resampler::~audio_resampler() = default;
 
-	av_freep(&_out_buffer);
+void audio_resampler::resampler_free::operator()(SwrContext* swr) const noexcept
+{
+	swr_close(swr);
+	swr_free(&swr);
+}
+
+void audio_resampler::buffer_free::operator()(uint8_t* buffer) const noexcept
+{
+	av_free(buffer);
 }
 
 // Points `planes` at the reusable output buffer, growing it when the requested run
@@ -3950,12 +3968,12 @@ bool audio_resampler::prepare_output(uint8_t** planes, const int samples, const 
 
 	if (needed > _out_buffer_size)
 	{
-		av_freep(&_out_buffer);
-		_out_buffer = static_cast<uint8_t*>(av_malloc(needed));
+		_out_buffer.reset();
+		_out_buffer.reset(static_cast<uint8_t*>(av_malloc(needed)));
 		_out_buffer_size = _out_buffer ? needed : 0;
 	}
 
-	return _out_buffer && av_samples_fill_arrays(planes, nullptr, _out_buffer, channels, samples, fmt, 0) >= 0;
+	return _out_buffer && av_samples_fill_arrays(planes, nullptr, _out_buffer.get(), channels, samples, fmt, 0) >= 0;
 }
 
 void audio_resampler::flush()
@@ -3965,10 +3983,10 @@ void audio_resampler::flush()
 		return;
 	}
 
-	if (swr_init(_aud_resampler) < 0)
+	if (swr_init(_aud_resampler.get()) < 0)
 	{
 		core::log(__FUNCTION__, "Cannot reset audio resampler after discontinuity");
-		swr_free(&_aud_resampler);
+		_aud_resampler.reset();
 	}
 }
 
@@ -3990,7 +4008,7 @@ void audio_resampler::drain(audio_buffer& audio_buffer, const int gen)
 
 	for (int guard = 0; guard < 8; ++guard)
 	{
-		const auto pending = swr_get_out_samples(_aud_resampler, 0);
+		const auto pending = swr_get_out_samples(_aud_resampler.get(), 0);
 
 		if (pending <= 0)
 		{
@@ -4005,7 +4023,7 @@ void audio_resampler::drain(audio_buffer& audio_buffer, const int gen)
 		}
 
 		// NULL input flushes the resampler's internal buffer.
-		const auto out_samples = swr_convert(_aud_resampler, planes, pending, nullptr, 0);
+		const auto out_samples = swr_convert(_aud_resampler.get(), planes, pending, nullptr, 0);
 
 		if (out_samples <= 0)
 		{
@@ -4078,15 +4096,15 @@ void audio_resampler::resample(const AVFrame& frame, audio_buffer& audio_buffer,
 
 	if (!_aud_resampler || source_format != _frame_info || dest_format != _output_info)
 	{
-		SwrContext* swr = nullptr;
-		std::swap(swr, _aud_resampler);
+		// Set up again in place, so the context in hand is given to swr_alloc_set_opts2 to reuse.
+		auto* swr = _aud_resampler.release();
 
 		if (0 == swr_alloc_set_opts2(&swr, dest_format.channel_layout.get(), dest_sample_fmt, dest_format.sample_rate,
 		                             source_format.channel_layout.get(), to_AVSampleFormat(source_format.sample_fmt),
 		                             source_format.sample_rate, 0, nullptr) &&
 		    swr && swr_init(swr) == 0)
 		{
-			_aud_resampler = swr;
+			_aud_resampler.reset(swr);
 			_frame_info = source_format;
 			_output_info = dest_format;
 		}
@@ -4116,7 +4134,7 @@ void audio_resampler::resample(const AVFrame& frame, audio_buffer& audio_buffer,
 		is_valid = frame.extended_data[i] != nullptr;
 	}
 
-	const auto expected_out_samples = swr_get_out_samples(_aud_resampler, frame.nb_samples);
+	const auto expected_out_samples = swr_get_out_samples(_aud_resampler.get(), frame.nb_samples);
 	const auto out_num_channels = dest_format.channel_count();
 	const auto out_sample_size = dest_format.bytes_per_sample();
 
@@ -4137,7 +4155,7 @@ void audio_resampler::resample(const AVFrame& frame, audio_buffer& audio_buffer,
 		return;
 	}
 
-	const auto out_samples = swr_convert(_aud_resampler, planes, expected_out_samples, frame.extended_data,
+	const auto out_samples = swr_convert(_aud_resampler.get(), planes, expected_out_samples, frame.extended_data,
 	                                     frame.nb_samples);
 
 	if (out_samples < 0)
@@ -4154,15 +4172,16 @@ void audio_resampler::resample(const AVFrame& frame, audio_buffer& audio_buffer,
 	audio_buffer.append(planes[0], out_samples * out_num_channels * out_sample_size, time, generation);
 }
 
-av_scaler::~av_scaler()
-{
-	if (_scaler)
-	{
-		sws_freeContext(_scaler);
-		_scaler = nullptr;
-	}
+av_scaler::~av_scaler() = default;
 
-	av_frame_free(&_progressive);
+void av_scaler::scaler_free::operator()(SwsContext* sws) const noexcept
+{
+	sws_freeContext(sws);
+}
+
+void av_scaler::frame_free::operator()(AVFrame* frame) const noexcept
+{
+	av_frame_free(&frame);
 }
 
 namespace
@@ -4767,19 +4786,20 @@ bool av_scaler::convert_hdr(const AVFrame& frame, const core::tone_map_lut& lut,
 {
 	// The YUV matrix alone, into 16-bit R'G'B' for the cube: the same two steps the renderer takes, so a
 	// picture made here matches one the GPU draws.
-	_scaler = cached_scaler(_scaler, frame.width, frame.height, static_cast<AVPixelFormat>(frame.format),
-	                        dimensions_out.cx, dimensions_out.cy, AV_PIX_FMT_RGB48LE,
-	                        high_quality ? SWS_BICUBIC : SWS_BILINEAR, av_chroma_siting(frame.chroma_location));
+	_scaler.reset(cached_scaler(_scaler.release(), frame.width, frame.height, static_cast<AVPixelFormat>(frame.format),
+	                            dimensions_out.cx, dimensions_out.cy, AV_PIX_FMT_RGB48LE,
+	                            high_quality ? SWS_BICUBIC : SWS_BILINEAR, av_chroma_siting(frame.chroma_location)));
 	if (!_scaler) return false;
 
-	apply_colorspace_details(_scaler, av_frame_color_space(frame));
+	apply_colorspace_details(_scaler.get(), av_frame_color_space(frame));
 
 	const auto row_samples = static_cast<size_t>(dimensions_out.cx) * 3;
 	auto* const signal = hdr_signal_rows(dimensions_out);
 	uint8_t* dst_data[4] = {std::bit_cast<uint8_t*>(signal), nullptr, nullptr, nullptr};
 	const int dst_stride[4] = {static_cast<int>(row_samples * sizeof(uint16_t)), 0, 0, 0};
 
-	if (sws_scale(_scaler, frame.data, frame.linesize, 0, frame.height, dst_data, dst_stride) != dimensions_out.cy)
+	if (sws_scale(_scaler.get(), frame.data, frame.linesize, 0, frame.height, dst_data, dst_stride) !=
+	    dimensions_out.cy)
 	{
 		return false;
 	}
@@ -4825,14 +4845,14 @@ bool av_scaler::scale_surface(const core::const_surface_ptr& surface_in, core::s
 	const auto reduces = dimensions_out.cx < source_extent.cx || dimensions_out.cy < source_extent.cy;
 	const auto flags = high_quality ? SWS_BICUBIC : reduces ? SWS_AREA : SWS_FAST_BILINEAR;
 	constexpr auto output_fmt = AV_PIX_FMT_BGRA;
-	_scaler = cached_scaler(_scaler, source_extent.cx, source_extent.cy, source_fmt, dimensions_out.cx,
-	                        dimensions_out.cy, output_fmt, flags, surface_in->chroma_siting());
+	_scaler.reset(cached_scaler(_scaler.release(), source_extent.cx, source_extent.cy, source_fmt, dimensions_out.cx,
+	                            dimensions_out.cy, output_fmt, flags, surface_in->chroma_siting()));
 
 	if (_scaler)
 	{
 		// Without this a full-range JPEG NV12 surface would be converted as limited range here while the
 		// GPU sampler converts it as full range, so the same image shifts colour between scales.
-		apply_colorspace_details(_scaler, surface_in->color_space());
+		apply_colorspace_details(_scaler.get(), surface_in->color_space());
 
 		surface_out = std::make_shared<core::surface>();
 		// YUV carries no alpha, so a converted frame is opaque bgrx8 - flagging it bgra8 would force the
@@ -4861,7 +4881,7 @@ bool av_scaler::scale_surface(const core::const_surface_ptr& surface_in, core::s
 		uint8_t* dst_data[4] = {surface_out->pixels(), nullptr, nullptr, nullptr};
 		const int dst_stride[4] = {static_cast<int>(surface_out->stride()), 0, 0, 0};
 
-		const auto scaled = sws_scale(_scaler, src_data, src_stride, 0, source_extent.cy, dst_data, dst_stride);
+		const auto scaled = sws_scale(_scaler.get(), src_data, src_stride, 0, source_extent.cy, dst_data, dst_stride);
 
 		return scaled == dimensions_out.cy && is_valid(surface_out);
 	}
@@ -4883,11 +4903,11 @@ bool av_scaler::convert_yuv_surface(const core::surface& surface_in, const core:
 	const auto& lut = surface_in.tone_map();
 	const auto render_fmt = lut ? AV_PIX_FMT_RGB48LE : AV_PIX_FMT_BGRA;
 
-	_scaler = cached_scaler(_scaler, source_extent.cx, source_extent.cy, source_fmt, source_extent.cx, source_extent.cy,
-	                        render_fmt, SWS_POINT, surface_in.chroma_siting());
+	_scaler.reset(cached_scaler(_scaler.release(), source_extent.cx, source_extent.cy, source_fmt, source_extent.cx,
+	                            source_extent.cy, render_fmt, SWS_POINT, surface_in.chroma_siting()));
 	if (!_scaler) return false;
 
-	apply_colorspace_details(_scaler, surface_in.color_space());
+	apply_colorspace_details(_scaler.get(), surface_in.color_space());
 
 	if (!surface_out->alloc(source_extent, core::pixel_format::bgrx8, surface_in.orientation(), surface_in.time()))
 	{
@@ -4906,7 +4926,8 @@ bool av_scaler::convert_yuv_surface(const core::surface& surface_in, const core:
 		uint8_t* dst_data[4] = {surface_out->pixels(), nullptr, nullptr, nullptr};
 		const int dst_stride[4] = {static_cast<int>(surface_out->stride()), 0, 0, 0};
 
-		return sws_scale(_scaler, src_data, src_stride, 0, source_extent.cy, dst_data, dst_stride) == source_extent.cy;
+		return sws_scale(_scaler.get(), src_data, src_stride, 0, source_extent.cy, dst_data, dst_stride) ==
+		       source_extent.cy;
 	}
 
 	const auto row_samples = static_cast<size_t>(source_extent.cx) * 3;
@@ -4914,7 +4935,7 @@ bool av_scaler::convert_yuv_surface(const core::surface& surface_in, const core:
 	uint8_t* dst_data[4] = {std::bit_cast<uint8_t*>(signal), nullptr, nullptr, nullptr};
 	const int dst_stride[4] = {static_cast<int>(row_samples * sizeof(uint16_t)), 0, 0, 0};
 
-	if (sws_scale(_scaler, src_data, src_stride, 0, source_extent.cy, dst_data, dst_stride) != source_extent.cy)
+	if (sws_scale(_scaler.get(), src_data, src_stride, 0, source_extent.cy, dst_data, dst_stride) != source_extent.cy)
 	{
 		return false;
 	}
@@ -4962,19 +4983,19 @@ bool av_scaler::convert_frame(const AVFrame& frame, const core::color_space cs, 
 	const auto source_fmt = static_cast<AVPixelFormat>(frame.format);
 	constexpr auto render_fmt = AV_PIX_FMT_BGRA;
 
-	_scaler = cached_scaler(_scaler, src_extent.cx, src_extent.cy, source_fmt, src_extent.cx, src_extent.cy, render_fmt,
-	                        SWS_BILINEAR, av_chroma_siting(frame.chroma_location));
+	_scaler.reset(cached_scaler(_scaler.release(), src_extent.cx, src_extent.cy, source_fmt, src_extent.cx,
+	                            src_extent.cy, render_fmt, SWS_BILINEAR, av_chroma_siting(frame.chroma_location)));
 
 	if (!_scaler) return false;
 
-	apply_colorspace_details(_scaler, cs);
+	apply_colorspace_details(_scaler.get(), cs);
 
 	if (!surface_out->alloc(src_extent, core::pixel_format::bgrx8, orientation, time)) return false;
 
 	uint8_t* data[4] = {surface_out->pixels(), nullptr, nullptr, nullptr};
 	const int linesize[4] = {static_cast<int>(surface_out->stride()), 0, 0, 0};
 
-	const auto ret = sws_scale(_scaler, frame.data, frame.linesize, 0, src_extent.cy, data, linesize);
+	const auto ret = sws_scale(_scaler.get(), frame.data, frame.linesize, 0, src_extent.cy, data, linesize);
 
 	// alloc does not zero, so a short conversion would publish uninitialised heap below the rows it
 	// did convert. The sibling call sites require the full height for the same reason.
@@ -5205,7 +5226,7 @@ bool av_scaler::scale_frame(const AVFrame& frame, core::surface_ptr& surface, co
 	// that moved, so the field wanted is made whole first.
 	if (av_is_interlaced(frame) && av_can_deinterlace(frame.format))
 	{
-		if (!_progressive) _progressive = av_frame_alloc();
+		if (!_progressive) _progressive.reset(av_frame_alloc());
 
 		if (_progressive && av_deinterlace_field(frame, previous, second_field, *_progressive))
 		{
@@ -5249,12 +5270,12 @@ bool av_scaler::scale_frame(const AVFrame& frame, core::surface_ptr& surface, co
 		}
 	}
 
-	_scaler = cached_scaler(_scaler, src_dims.cx, src_dims.cy, fmt, dst_dims.cx, dst_dims.cy, AV_PIX_FMT_BGRA,
-	                        SWS_BICUBIC, av_chroma_siting(frame.chroma_location));
+	_scaler.reset(cached_scaler(_scaler.release(), src_dims.cx, src_dims.cy, fmt, dst_dims.cx, dst_dims.cy,
+	                            AV_PIX_FMT_BGRA, SWS_BICUBIC, av_chroma_siting(frame.chroma_location)));
 
 	if (_scaler)
 	{
-		apply_colorspace_details(_scaler, av_frame_color_space(frame));
+		apply_colorspace_details(_scaler.get(), av_frame_color_space(frame));
 
 		surface = std::make_shared<core::surface>();
 
@@ -5270,7 +5291,7 @@ bool av_scaler::scale_frame(const AVFrame& frame, core::surface_ptr& surface, co
 		uint8_t* data[4] = {(surface->pixels()), nullptr, nullptr, nullptr};
 		const int linesize[4] = {static_cast<int>(surface->stride()), 0, 0, 0};
 
-		success = sws_scale(_scaler, frame.data, frame.linesize, 0, src_dims.cy, data, linesize) == dst_dims.cy;
+		success = sws_scale(_scaler.get(), frame.data, frame.linesize, 0, src_dims.cy, data, linesize) == dst_dims.cy;
 
 		if (!success)
 		{
@@ -5403,7 +5424,7 @@ void av_format_decoder::receive_available_frames(AVCodecContext* const ctx, av_p
 		                            time_base, start);
 		frame->orientation = calc_orientation();
 
-		if (ctx == _video_context)
+		if (ctx == _video_context.get())
 		{
 			// An interlaced frame is two pictures, shown in turn as the camera took them.
 			if (auto second = prepare_fields(*frame, base))
@@ -5564,7 +5585,7 @@ void av_format_decoder::receive_frames(av_packet_queue& packets, av_frame_queue&
 
 	if (si == _video_stream_index)
 	{
-		c = _video_context;
+		c = _video_context.get();
 		pts = &_pts_vid;
 		base = _video_base;
 		start = _video_start_time;
@@ -5572,7 +5593,7 @@ void av_format_decoder::receive_frames(av_packet_queue& packets, av_frame_queue&
 	}
 	else if (si == _audio_stream_index)
 	{
-		c = _audio_context;
+		c = _audio_context.get();
 		pts = &_pts_aud;
 		base = _audio_base;
 		start = _audio_start_time;
@@ -5592,7 +5613,7 @@ void av_format_decoder::receive_frames(av_packet_queue& packets, av_frame_queue&
 			avcodec_send_packet(c, nullptr);
 			receive_available_frames(c, *pts, base, start, seek_gen, frames);
 			avcodec_flush_buffers(c); // reset for a later seek / replay
-			if (c == _video_context) _field_history.reset();
+			if (c == _video_context.get()) _field_history.reset();
 		}
 
 		auto eof_frame = std::make_shared<av_frame>();
@@ -5614,7 +5635,7 @@ void av_format_decoder::receive_frames(av_packet_queue& packets, av_frame_queue&
 		frames.clear();
 		pts->clear();
 		avcodec_flush_buffers(c);
-		if (c == _video_context) _field_history.reset();
+		if (c == _video_context.get()) _field_history.reset();
 		core::trace(std::format("av_format_decoder::receive_frames avcodec_flush_buffers {}", stream_name));
 		return;
 	}
@@ -6026,16 +6047,36 @@ namespace
 	}
 
 	// The file a copy reads, through Diffractor's file layer as every FFmpeg read is.
+	// An I/O context made over a buffer of its own, which goes with it.
+	struct io_context_free
+	{
+		void operator()(AVIOContext* pb) const noexcept
+		{
+			av_freep(&pb->buffer);
+			avio_context_free(&pb);
+		}
+	};
+
+	using io_context_ptr = std::unique_ptr<AVIOContext, io_context_free>;
+
 	class remux_source final : core::no_copy
 	{
-	public:
-		AVFormatContext* fc = nullptr;
-
-		~remux_source() override { close(); }
-
-		bool open(const core::file_path path, const core::cancel_token& cancel)
+		struct input_close
 		{
-			_cancel = &cancel;
+			void operator()(AVFormatContext* fc) const noexcept { avformat_close_input(&fc); }
+		};
+
+	public:
+		// cancel, which stops the reading, outlives the source.
+		explicit remux_source(const core::cancel_token& cancel) : _cancel(cancel) {}
+
+		~remux_source() { close(); }
+
+		// The file's container, once open.
+		AVFormatContext* context() const { return _fc.get(); }
+
+		bool open(const core::file_path path)
+		{
 			_file = platform::open_file(path, platform::file_open_mode::read);
 			if (!_file) return false;
 
@@ -6043,38 +6084,35 @@ namespace
 			auto* buffer = static_cast<uint8_t*>(av_malloc(buffer_size));
 			if (!buffer) return false;
 
-			_pb = avio_alloc_context(buffer, buffer_size, 0, this, read, nullptr, seek);
-			if (!_pb)
+			auto* const pb = avio_alloc_context(buffer, buffer_size, 0, this, read, nullptr, seek);
+			if (!pb)
 			{
 				av_free(buffer);
 				return false;
 			}
+			_pb.reset(pb);
 
-			fc = avformat_alloc_context();
+			auto* fc = avformat_alloc_context();
 			if (!fc) return false;
 
-			fc->pb = _pb;
+			fc->pb = _pb.get();
 			fc->interrupt_callback = {interrupt, this};
 
 			// On failure FFmpeg frees fc and nulls it; the I/O context stays this object's.
 			if (avformat_open_input(&fc, platform::utf8_to_a(path.str()).c_str(), nullptr, nullptr) != 0) return false;
-			return avformat_find_stream_info(fc, nullptr) >= 0;
+			_fc.reset(fc);
+			return avformat_find_stream_info(_fc.get(), nullptr) >= 0;
 		}
 
+		// The container goes before the I/O context it reads through, and that before the file.
 		void close()
 		{
-			if (fc) avformat_close_input(&fc);
-
-			if (_pb)
-			{
-				av_freep(&_pb->buffer);
-				avio_context_free(&_pb);
-			}
-
+			_fc.reset();
+			_pb.reset();
 			_file.reset();
 		}
 
-		bool should_stop() const { return platform::is_closing() || (_cancel && _cancel->is_cancelled()); }
+		bool should_stop() const { return platform::is_closing() || _cancel.is_cancelled(); }
 
 		// A read that failed before the end of the file. The demuxer sees only an early end, and a copy of what
 		// came before it must never stand in for the whole file.
@@ -6090,9 +6128,10 @@ namespace
 		}
 
 	private:
+		const core::cancel_token& _cancel;
 		platform::file_ptr _file;
-		AVIOContext* _pb = nullptr;
-		const core::cancel_token* _cancel = nullptr;
+		io_context_ptr _pb;
+		std::unique_ptr<AVFormatContext, input_close> _fc;
 		bool _failed = false;
 
 		static int read(void* opaque, uint8_t* buf, const int buf_size)
@@ -6134,18 +6173,26 @@ namespace
 	// what they wrote go back to their header once the packets are down.
 	class remux_destination final : core::no_copy
 	{
-	public:
-		AVFormatContext* oc = nullptr;
+		struct output_free
+		{
+			void operator()(AVFormatContext* oc) const noexcept { avformat_free_context(oc); }
+		};
 
-		~remux_destination() override { close(); }
+	public:
+		~remux_destination() { close(); }
+
+		// The copy's container, once made.
+		AVFormatContext* context() const { return _oc.get(); }
 
 		bool create(const core::file_path path, const std::string_view muxer)
 		{
 			const auto url = path.str();
+			AVFormatContext* oc = nullptr;
 			if (avformat_alloc_output_context2(&oc, nullptr, std::string(muxer).c_str(), url.c_str()) < 0 || !oc)
 			{
 				return false;
 			}
+			_oc.reset(oc);
 
 			_file = platform::open_file(path, platform::file_open_mode::create);
 			if (!_file) return false;
@@ -6154,48 +6201,41 @@ namespace
 			auto* buffer = static_cast<uint8_t*>(av_malloc(buffer_size));
 			if (!buffer) return false;
 
-			_pb = avio_alloc_context(buffer, buffer_size, 1, this, nullptr, write, seek);
-			if (!_pb)
+			auto* const pb = avio_alloc_context(buffer, buffer_size, 1, this, nullptr, write, seek);
+			if (!pb)
 			{
 				av_free(buffer);
 				return false;
 			}
+			_pb.reset(pb);
 
-			oc->pb = _pb;
-			oc->flags |= AVFMT_FLAG_CUSTOM_IO;
+			_oc->pb = _pb.get();
+			_oc->flags |= AVFMT_FLAG_CUSTOM_IO;
 			return true;
 		}
 
 		// Everything the muxer wrote, on disk.
 		bool finish() const
 		{
-			avio_flush(_pb);
+			avio_flush(_pb.get());
 			return _pb->error == 0 && !_failed && _file->flush();
 		}
 
 		// A write the disk refused, which no repair writes past.
 		bool failed() const { return _failed; }
 
+		// The container goes before the I/O context it writes through, and that before the file.
 		void close()
 		{
-			if (oc)
-			{
-				avformat_free_context(oc);
-				oc = nullptr;
-			}
-
-			if (_pb)
-			{
-				av_freep(&_pb->buffer);
-				avio_context_free(&_pb);
-			}
-
+			_oc.reset();
+			_pb.reset();
 			_file.reset();
 		}
 
 	private:
 		platform::file_ptr _file;
-		AVIOContext* _pb = nullptr;
+		io_context_ptr _pb;
+		std::unique_ptr<AVFormatContext, output_free> _oc;
 		bool _failed = false;
 
 		static int write(void* opaque, const uint8_t* buf, const int buf_size)
@@ -6494,11 +6534,11 @@ av_edit_plan av_plan_edits(const core::file_path path, std::string_view extensio
 	if (!format) return plan;
 
 	const core::cancel_token never;
-	remux_source source;
-	if (!source.open(path, never)) return plan;
+	remux_source source(never);
+	if (!source.open(path)) return plan;
 
 	plan.readable = true;
-	const auto* const fc = source.fc;
+	const auto* const fc = source.context();
 
 	for (unsigned i = 0; i < fc->nb_streams; ++i)
 	{
@@ -6541,9 +6581,9 @@ av_remux_result av_remux(const core::file_path source, const core::file_path des
 	// A copy into another container than its source's, an MP4 from anything else.
 	const auto converts = muxer != av_edit_muxer(source.extension());
 
-	remux_source in;
+	remux_source in(cancel);
 
-	if (!in.open(source, cancel))
+	if (!in.open(source))
 	{
 		if (!in.should_stop()) return fail("the file could not be read");
 		result.status = av_remux_status::cancelled;
@@ -6553,8 +6593,8 @@ av_remux_result av_remux(const core::file_path source, const core::file_path des
 	remux_destination out;
 	if (!out.create(destination, muxer)) return fail("the copy could not be created");
 
-	auto* const ic = in.fc;
-	auto* const oc = out.oc;
+	auto* const ic = in.context();
+	auto* const oc = out.context();
 
 	// Streams: what the copy keeps, each with its codec, tags and disposition as they were.
 	std::vector<int> mapping(ic->nb_streams, -1);

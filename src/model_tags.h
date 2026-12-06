@@ -39,7 +39,7 @@ public:
 	void append(const std::vector<std::string_view>& tags)
 	{
 		_tags.insert(_tags.end(), tags.begin(), tags.end());
-		std::ranges::sort(_tags, core::path_iless());
+		std::ranges::sort(_tags, df::path_iless());
 	}
 
 	size_t size() const { return _tags.size(); }

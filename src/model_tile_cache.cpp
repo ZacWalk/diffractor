@@ -155,7 +155,7 @@ bool tile_cache_test_seams::wrapper_transaction_active(const tile_cache_db& db)
 
 bool tile_cache_test_seams::sqlite_transaction_active(const tile_cache_db& db)
 {
-	return db._db != nullptr && sqlite3_get_autocommit(db._db) == 0;
+	return db._db != nullptr && sqlite3_get_autocommit(db._db.get()) == 0;
 }
 
 uint32_t tile_cache_test_seams::writes_since_prune(const tile_cache_db& db)
@@ -188,11 +188,11 @@ bool tile_cache_db::is_db_thread() const
 
 int tile_cache_db::exec(const std::string_view sql) const
 {
-	const auto result = sqlite3_exec(_db, std::string(sql).c_str(), nullptr, nullptr, nullptr);
+	const auto result = sqlite3_exec(_db.get(), std::string(sql).c_str(), nullptr, nullptr, nullptr);
 
 	if (result != SQLITE_OK)
 	{
-		tile_db_error(_db, sql);
+		tile_db_error(_db.get(), sql);
 	}
 
 	return result;
@@ -209,8 +209,8 @@ bool tile_cache_db::commit_transaction()
 
 	if (fail_next_commit_flag.exchange(false))
 	{
-		tile_db_error(_db, "COMMIT fault injection"sv);
-		if (sqlite3_get_autocommit(_db) == 0)
+		tile_db_error(_db.get(), "COMMIT fault injection"sv);
+		if (sqlite3_get_autocommit(_db.get()) == 0)
 		{
 			exec("ROLLBACK"sv);
 		}
@@ -226,7 +226,7 @@ bool tile_cache_db::commit_transaction()
 		return true;
 	}
 
-	if (sqlite3_get_autocommit(_db) == 0)
+	if (sqlite3_get_autocommit(_db.get()) == 0)
 	{
 		exec("ROLLBACK"sv);
 	}
@@ -239,7 +239,7 @@ int64_t tile_cache_db::pragma_value(const std::string_view pragma) const
 {
 	if (_db == nullptr) return 0;
 
-	const tile_stmt statement(_db, pragma);
+	const tile_stmt statement(_db.get(), pragma);
 	return statement.read() ? statement.int64(0) : 0;
 }
 
@@ -247,15 +247,20 @@ bool tile_cache_db::connect_and_prepare()
 {
 	_last_open_result = SQLITE_OK;
 
-	if (sqlite3_open(std::bit_cast<const char*>(_db_path.str().c_str()), &_db) != SQLITE_OK)
+	sqlite3* opened = nullptr;
+	const auto open_result = sqlite3_open(std::bit_cast<const char*>(_db_path.str().c_str()), &opened);
+	// Held even where the open failed, which the connection's deleter still closes.
+	_db.reset(opened);
+
+	if (open_result != SQLITE_OK)
 	{
-		_last_open_result = _db == nullptr ? SQLITE_NOMEM : sqlite3_errcode(_db);
+		_last_open_result = _db == nullptr ? SQLITE_NOMEM : sqlite3_errcode(_db.get());
 		core::log(__FUNCTION__, std::format("Failed to open tile cache: {}",
-		                                    _db ? core::utf8_cast(sqlite3_errmsg(_db)) : "out of memory"));
+		                                    _db ? core::utf8_cast(sqlite3_errmsg(_db.get())) : "out of memory"));
 		return false;
 	}
 
-	sqlite3_busy_timeout(_db, 1000);
+	sqlite3_busy_timeout(_db.get(), 1000);
 
 	// auto_vacuum only takes hold on a database that has no schema yet, and it is what lets a prune
 	// hand pages back to the filesystem instead of leaving a file that only ever grows.
@@ -267,23 +272,26 @@ bool tile_cache_db::connect_and_prepare()
 	if ((_last_open_result = exec(tile_schema_sql)) != SQLITE_OK) return false;
 	if ((_last_open_result = exec("PRAGMA user_version=1;"sv)) != SQLITE_OK) return false;
 
-	const auto prepare = [this](sqlite3_stmt** handle, const std::string_view sql)
+	const auto prepare = [this](statement_ptr& handle, const std::string_view sql)
 	{
-		if (sqlite3_prepare_v2(_db, sql.data(), static_cast<int>(sql.size()), handle, nullptr) != SQLITE_OK)
+		sqlite3_stmt* prepared = nullptr;
+
+		if (sqlite3_prepare_v2(_db.get(), sql.data(), static_cast<int>(sql.size()), &prepared, nullptr) != SQLITE_OK)
 		{
-			_last_open_result = sqlite3_errcode(_db);
-			tile_db_error(_db, sql);
-			*handle = nullptr;
+			_last_open_result = sqlite3_errcode(_db.get());
+			tile_db_error(_db.get(), sql);
+			handle.reset();
 			return false;
 		}
 
+		handle.reset(prepared);
 		return true;
 	};
 
-	return prepare(&_load, "SELECT bytes FROM tiles WHERE id = ?1"sv) &&
-	       prepare(&_store, "INSERT INTO tiles (id, fetched, accessed, bytes) VALUES (?1, ?2, ?2, ?3) "
-	                        "ON CONFLICT(id) DO UPDATE SET fetched = ?2, accessed = ?2, bytes = ?3"sv) &&
-	       prepare(&_touch, "UPDATE tiles SET accessed = ?2 WHERE id = ?1"sv);
+	return prepare(_load, "SELECT bytes FROM tiles WHERE id = ?1"sv) &&
+	       prepare(_store, "INSERT INTO tiles (id, fetched, accessed, bytes) VALUES (?1, ?2, ?2, ?3) "
+	                       "ON CONFLICT(id) DO UPDATE SET fetched = ?2, accessed = ?2, bytes = ?3"sv) &&
+	       prepare(_touch, "UPDATE tiles SET accessed = ?2 WHERE id = ?1"sv);
 }
 
 void tile_cache_db::delete_database_files() const
@@ -334,9 +342,20 @@ void tile_cache_db::open(core::file_path path)
 	core::log(__FUNCTION__, "Tile cache unavailable - map tiles will be fetched each session"sv);
 }
 
+void tile_cache_db::connection_close::operator()(sqlite3* const db) const noexcept
+{
+	if (sqlite3_close_v2(db) != SQLITE_OK) tile_db_error(db, "sqlite3_close_v2"sv);
+}
+
+void tile_cache_db::statement_finalize::operator()(sqlite3_stmt* const statement) const noexcept
+{
+	sqlite3_finalize(statement);
+}
+
 void tile_cache_db::close()
 {
 	if (_db == nullptr) return;
+	core::assert_true(is_db_thread());
 
 	try
 	{
@@ -347,21 +366,11 @@ void tile_cache_db::close()
 		core::log(__FUNCTION__, e.what());
 	}
 
-	for (auto** handle : {&_load, &_store, &_touch})
-	{
-		if (*handle != nullptr)
-		{
-			sqlite3_finalize(*handle);
-			*handle = nullptr;
-		}
-	}
-
-	if (sqlite3_close_v2(_db) != SQLITE_OK)
-	{
-		tile_db_error(_db, "sqlite3_close_v2"sv);
-	}
-
-	_db = nullptr;
+	// The statements go before the connection they were prepared on.
+	_load.reset();
+	_store.reset();
+	_touch.reset();
+	_db.reset();
 	_touched.clear();
 	_in_transaction = false;
 }
@@ -380,7 +389,7 @@ core::blob tile_cache_db::load(const int64_t key)
 
 	core::assert_true(is_db_thread());
 
-	const tile_stmt statement(_db, _load);
+	const tile_stmt statement(_db.get(), _load.get());
 	statement.bind(1, key);
 
 	auto result = statement.read() ? statement.blob(0) : core::blob{};
@@ -406,7 +415,7 @@ void tile_cache_db::store(const int64_t key, const core::cspan data, const core:
 
 	begin();
 
-	const tile_stmt statement(_db, _store);
+	const tile_stmt statement(_db.get(), _store.get());
 	statement.bind(1, key);
 	statement.bind(2, static_cast<int64_t>(when.to_int64()));
 	statement.bind(3, data);
@@ -429,7 +438,7 @@ void tile_cache_db::flush()
 
 		for (const auto key : _touched)
 		{
-			const tile_stmt statement(_db, _touch);
+			const tile_stmt statement(_db.get(), _touch.get());
 			statement.bind(1, key);
 			statement.bind(2, now);
 			statement.exec();
@@ -474,27 +483,27 @@ void tile_cache_db::prune(const uint32_t unused_days, const int64_t max_size_byt
 
 	{
 		const tile_stmt statement(
-			_db,
+			_db.get(),
 			"DELETE FROM tiles WHERE id IN (SELECT id FROM tiles WHERE accessed < ?1 AND fetched < ?2 LIMIT ?3)"sv);
 		statement.bind(1, days(unused_days));
 		statement.bind(2, protected_after);
 		statement.bind(3, remaining_rows);
 		statement.exec();
-		remaining_rows -= std::clamp(sqlite3_changes(_db), 0, remaining_rows);
+		remaining_rows -= std::clamp(sqlite3_changes(_db.get()), 0, remaining_rows);
 	}
 
 	for (auto pass = 0; pass < prune_max_batches && remaining_rows > 0 && used_bytes() > max_size_bytes; ++pass)
 	{
 		const auto rows = std::min(prune_batch_rows, remaining_rows);
 		const tile_stmt statement(
-			_db,
+			_db.get(),
 			"DELETE FROM tiles WHERE id IN (SELECT id FROM tiles WHERE fetched < ?1 ORDER BY accessed LIMIT ?2)"sv);
 		statement.bind(1, protected_after);
 		statement.bind(2, rows);
 		statement.exec();
 
 		// Nothing left to give: what remains is all inside the retention window.
-		const auto changed = sqlite3_changes(_db);
+		const auto changed = sqlite3_changes(_db.get());
 		if (changed == 0) break;
 		remaining_rows -= std::clamp(changed, 0, remaining_rows);
 	}
@@ -507,7 +516,7 @@ int64_t tile_cache_db::count() const
 {
 	if (_db == nullptr) return 0;
 
-	const tile_stmt statement(_db, "SELECT count(*) FROM tiles"sv);
+	const tile_stmt statement(_db.get(), "SELECT count(*) FROM tiles"sv);
 	return statement.read() ? statement.int64(0) : 0;
 }
 

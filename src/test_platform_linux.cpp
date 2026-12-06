@@ -26,7 +26,7 @@
 #include "model_search.h"
 #include "view_items.h"
 #include "libdesktop/ui/test_support.h"
-#include "libdesktop/platform/linux.h"
+#include "libdesktop/platform/posix.h"
 #include "app_record.h"
 #include "av_format.h"
 #include "av_movie_writer.h"
@@ -87,11 +87,11 @@ namespace
 	{
 		assert_equal(false, platform::can_eject(), "Linux cannot eject a drive");
 
-		const auto app = std::make_shared<app_frame>();
+		const auto app = std::make_unique<app_frame>();
 		app->initialise_commands();
 		app->create_toolbars();
-		app->_app_frame = std::make_shared<ui::null_frame>();
-		app->_view = app->_view_items;
+		app->_app_frame = std::make_unique<ui::null_frame>();
+		app->_view = app->_view_items.get();
 		app->update_button_state(false);
 
 		const auto eject = app->find_command(commands::tool_eject);
@@ -106,11 +106,11 @@ namespace
 	// without a share sheet is a mail draft: each command is absent rather than a button that does nothing.
 	void should_offer_no_command_whose_service_is_a_stand_in()
 	{
-		const auto app = std::make_shared<app_frame>();
+		const auto app = std::make_unique<app_frame>();
 		app->initialise_commands();
 		app->create_toolbars();
-		app->_app_frame = std::make_shared<ui::null_frame>();
-		app->_view = app->_view_items;
+		app->_app_frame = std::make_unique<ui::null_frame>();
+		app->_view = app->_view_items.get();
 		app->update_button_state(false);
 
 		for (const auto id : {commands::print, commands::tool_desktop_background, commands::tool_file_properties,
@@ -750,7 +750,7 @@ static void should_record_a_window_at_a_steady_rate()
 
 	// The markers are the moments named, and the movie's end.
 	const auto markers = read_test_file(screen_recording_markers_path(path));
-	assert_equal(true, markers.find("\tfirst\n") != std::string::npos, "the markers name the moment marked");
+	assert_equal(true, markers.contains("\tfirst\n"), "the markers name the moment marked");
 	assert_equal(true, markers.ends_with("1.000\tend\n"), "and the end of the movie");
 
 	// The pointer the script showed is in the frames: a white arrow at its point, over the window's grey.
@@ -829,12 +829,12 @@ static void should_commit_linux_ini_file_settings_after_durable_save()
 	assert_equal(true, settings->write("test_section", "string_value", "original"), "initial write");
 
 	for (const auto failure :
-	     {platform::linux_settings_test_failure::after_open, platform::linux_settings_test_failure::after_write,
-	      platform::linux_settings_test_failure::before_replace})
+	     {platform::posix_settings_test_failure::after_open, platform::posix_settings_test_failure::after_write,
+	      platform::posix_settings_test_failure::before_replace})
 	{
-		platform::test_linux_settings_failure(failure);
+		platform::test_posix_settings_failure(failure);
 		assert_equal(false, settings->write("test_section", "string_value", "updated"), "failed write reports false");
-		platform::test_linux_settings_failure(platform::linux_settings_test_failure::none);
+		platform::test_posix_settings_failure(platform::posix_settings_test_failure::none);
 
 		std::string same_instance;
 		assert_equal(true, settings->read("test_section", "string_value", same_instance),
@@ -864,13 +864,12 @@ static void should_skip_unchanged_linux_ini_file_settings()
 	platform::create_folder(settings_folder);
 	auto settings = platform::create_ini_file_settings(settings_folder);
 
-	platform::test_linux_reset_settings_save_count();
+	platform::test_posix_reset_settings_save_count();
 	assert_equal(true, settings->write("test_section", "string_value", "same"), "initial write");
-	const auto saves_after_first = platform::test_linux_settings_save_count();
+	const auto saves_after_first = platform::test_posix_settings_save_count();
 	assert_equal(true, saves_after_first > 0, "initial write saves");
-
 	assert_equal(true, settings->write("test_section", "string_value", "same"), "unchanged write succeeds");
-	assert_equal(saves_after_first, platform::test_linux_settings_save_count(), "unchanged write does not save");
+	assert_equal(saves_after_first, platform::test_posix_settings_save_count(), "unchanged write does not save");
 }
 
 static void should_commit_linux_ini_file_settings_from_owned_stage()
@@ -883,16 +882,16 @@ static void should_commit_linux_ini_file_settings_from_owned_stage()
 	assert_equal(true, first->write("test_section", "string_value", "original"), "initial write");
 
 	bool nested = false;
-	platform::test_linux_before_settings_replace = [&]
+	platform::test_posix_before_settings_replace = [&]
 	{
 		if (nested) return;
 		nested = true;
-		platform::test_linux_before_settings_replace = {};
+		platform::test_posix_before_settings_replace = {};
 		assert_equal(true, second->write("test_section", "string_value", "second"), "nested write");
 	};
 
 	const auto first_write = first->write("test_section", "string_value", "first");
-	platform::test_linux_before_settings_replace = {};
+	platform::test_posix_before_settings_replace = {};
 
 	assert_equal(true, first_write, "outer write succeeds with its own stage");
 	const auto reopened = platform::create_ini_file_settings(settings_folder);
@@ -939,8 +938,8 @@ static void should_preserve_linux_directory_move_on_unsupported_no_replace()
 	assert_equal(true, platform::create_folder(source).success(), "source directory exists");
 	write_test_file(source.combine_file("original.txt"), "original");
 
-	platform::test_linux_move_file_failures({true, false});
-	const core::scope_exit restore([] { platform::test_linux_clear_move_file_failures(); });
+	platform::test_posix_move_file_failures({true, false});
+	const core::scope_exit restore([] { platform::test_posix_clear_move_file_failures(); });
 	const auto result = platform::move_file(source, destination);
 	assert_equal(true, result.failed(), "unsupported atomic directory rename is a reported failure");
 	assert_equal("original", read_test_file(source.combine_file("original.txt")), "source is retained");
@@ -976,30 +975,30 @@ static void should_report_linux_copy_flush_failures()
 	platform::blob_save_to_file(source_bytes, source);
 	platform::blob_save_to_file(original_destination, destination);
 
-	platform::linux_copy_file_test_failures partial;
+	platform::posix_copy_file_test_failures partial;
 	partial.max_write_bytes = 2;
 	partial.interrupt_first_write = true;
-	platform::test_linux_copy_file_failures(partial);
+	platform::test_posix_copy_file_failures(partial);
 	const auto partial_result = platform::copy_file(source, root.combine_file("partial.bin"), true, false);
-	platform::test_linux_clear_copy_file_failures();
+	platform::test_posix_clear_copy_file_failures();
 	assert_equal(true, partial_result.success(), "partial and interrupted writes complete");
 	assert_equal(true, platform::blob_from_file(root.combine_file("partial.bin")) == source_bytes,
 	             "partial write copy has every byte");
 
-	platform::linux_copy_file_test_failures write_failure;
+	platform::posix_copy_file_test_failures write_failure;
 	write_failure.fail_write_after_calls = 0;
-	platform::test_linux_copy_file_failures(write_failure);
+	platform::test_posix_copy_file_failures(write_failure);
 	const auto write_result = platform::copy_file(source, destination, false, false);
-	platform::test_linux_clear_copy_file_failures();
+	platform::test_posix_clear_copy_file_failures();
 	assert_equal(true, write_result.failed(), "write failure is reported");
 	assert_equal(true, platform::blob_from_file(destination) == original_destination,
 	             "write failure preserves prior destination");
 
-	platform::linux_copy_file_test_failures close_failure;
+	platform::posix_copy_file_test_failures close_failure;
 	close_failure.fail_destination_close = true;
-	platform::test_linux_copy_file_failures(close_failure);
+	platform::test_posix_copy_file_failures(close_failure);
 	const auto close_result = platform::copy_file(source, destination, false, false);
-	platform::test_linux_clear_copy_file_failures();
+	platform::test_posix_clear_copy_file_failures();
 	assert_equal(true, close_result.failed(), "late close failure is reported");
 	assert_equal(true, platform::blob_from_file(destination) == original_destination,
 	             "late close failure preserves prior destination");
@@ -1019,7 +1018,7 @@ static void should_claim_linux_auto_rename_destinations_atomically()
 	platform::blob_save_to_file(source_bytes, source);
 
 	bool competed = false;
-	platform::test_linux_before_claim_file_path = [&](const core::file_path candidate)
+	platform::test_posix_before_claim_file_path = [&](const core::file_path candidate)
 	{
 		if (!competed)
 		{
@@ -1029,7 +1028,7 @@ static void should_claim_linux_auto_rename_destinations_atomically()
 	};
 
 	const auto result = platform::move_or_copy({source}, {}, target, false);
-	platform::test_linux_before_claim_file_path = {};
+	platform::test_posix_before_claim_file_path = {};
 
 	assert_equal(true, result.success(), "copy retries after a raced file candidate");
 	assert_equal(1_z, result.created_files.files.size(), "one copied file is reported");
@@ -1138,7 +1137,7 @@ static void should_move_or_copy_stop_on_inner_linux_folder_collision()
 	platform::blob_save_to_file(core::blob{5}, source.combine_file("inside.txt"));
 
 	bool competed = false;
-	platform::test_linux_before_copy_folder_file_path = [&](const core::file_path candidate)
+	platform::test_posix_before_copy_folder_file_path = [&](const core::file_path candidate)
 	{
 		if (!competed)
 		{
@@ -1148,7 +1147,7 @@ static void should_move_or_copy_stop_on_inner_linux_folder_collision()
 	};
 
 	const auto result = platform::move_or_copy({}, {source}, target, false);
-	platform::test_linux_before_copy_folder_file_path = {};
+	platform::test_posix_before_copy_folder_file_path = {};
 
 	assert_equal(true, result.failed(), "inner collision fails the claimed tree");
 	assert_equal(false, platform::exists(target.combine("album (2)")), "inner collision does not retry the top folder");
@@ -1164,9 +1163,9 @@ static void should_move_linux_no_replace_without_renameat_or_links()
 	const core::blob bytes = {4, 3, 2};
 	platform::blob_save_to_file(bytes, source);
 
-	platform::test_linux_move_file_failures({true, true});
+	platform::test_posix_move_file_failures({true, true});
 	const auto result = platform::move_file(source, destination, true);
-	platform::test_linux_clear_move_file_failures();
+	platform::test_posix_clear_move_file_failures();
 
 	assert_equal(true, result.success(), std::format("fallback move succeeds ({})", result.format_error()));
 	assert_equal(false, platform::exists(source), "source is removed after the exclusive copy");

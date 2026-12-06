@@ -21,12 +21,18 @@ if (NOT WIN32)
 
     target_sources(diffractor_archive PRIVATE "${_archive_src}/filter_fork_posix.c")
 
-    target_compile_definitions(diffractor_archive PRIVATE
-            PLATFORM_CONFIG_H="config_linux.h")
-    target_include_directories(diffractor_archive PRIVATE
-            "${CMAKE_CURRENT_LIST_DIR}/archive-linux")
-
-    target_link_libraries(diffractor_archive PRIVATE crypto)
+    if (APPLE)
+        target_compile_definitions(diffractor_archive PRIVATE
+                PLATFORM_CONFIG_H="config_macos.h")
+        target_include_directories(diffractor_archive PRIVATE
+                "${CMAKE_CURRENT_LIST_DIR}/archive-macos")
+    else ()
+        target_compile_definitions(diffractor_archive PRIVATE
+                PLATFORM_CONFIG_H="config_linux.h")
+        target_include_directories(diffractor_archive PRIVATE
+                "${CMAKE_CURRENT_LIST_DIR}/archive-linux")
+        target_link_libraries(diffractor_archive PRIVATE crypto)
+    endif ()
 else ()
     target_compile_definitions(diffractor_archive PRIVATE
             PLATFORM_CONFIG_H="config_windows.h")

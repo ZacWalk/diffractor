@@ -20,8 +20,7 @@ void rating_control::dispatch_event(const view_element_event& event)
 	if (event.type == view_element_event_type::invoke)
 	{
 		auto dlg = make_dlg(event.host->owner());
-		const auto results = std::make_shared<command_status>(_state._async, dlg, icon_index::star, tt.prop_name_rating,
-		                                                      1);
-		_state.toggle_rating(results, {_item}, _hover_rating, event.host);
+		command_status status(_state._async, *dlg, icon_index::star, tt.prop_name_rating, 1);
+		_state.toggle_rating(status.results(), {_item}, _hover_rating, event.host);
 	}
 }

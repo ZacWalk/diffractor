@@ -19,10 +19,7 @@
 // libdesktop's panel_element draws, so they read as panels of the same stack.
 inline void draw_stack_panel(render::draw_context& dc, const recti r)
 {
-	static const auto shade = std::make_shared<ui::panel_element>()->background_color;
-	auto c = shade;
-	c.a *= dc.colors.alpha;
-	dc.draw_rounded_rect(r, c, dc.padding1);
+	ui::draw_panel_background(dc, r);
 }
 
 // The task or selection, then its effect. Both lines are ordinary elements so they wrap, respond
@@ -30,8 +27,9 @@ inline void draw_stack_panel(render::draw_context& dc, const recti r)
 class view_info_element final : public view_elements
 {
 	icon_index _icon;
-	std::shared_ptr<text_element> _heading;
-	std::shared_ptr<text_element> _detail;
+	// Its two lines, made with it and held among its children while it lives.
+	text_element& _heading;
+	text_element& _detail;
 	recti _badge;
 
 	int arrange(render::measure_context& mc, int width, pointi origin, bool place) const;
@@ -45,16 +43,16 @@ public:
 	void render(render::draw_context& dc, pointi offset) const override;
 };
 
-class action_element final : public std::enable_shared_from_this<action_element>, public text_element_base
+class action_element final : public text_element_base
 {
 public:
-	explicit action_element(const std::string_view t) : text_element_base(t, flex_item::line_break | flex_item::new_line)
+	explicit action_element(const std::string_view t) :
+		text_element_base(t, flex_item::line_break | flex_item::new_line)
 	{
 		_font = render::font_face::dialog;
 		_text_style = render::text_style::multiline;
 		_foreground_clr = ui::style::tone_text(ui::style::tone::accent);
 	}
-
 };
 
 void add_shortcut_hint(view_hover_element& hover, std::string_view keys);
@@ -143,8 +141,8 @@ public:
 		if (!is_valid(_surface)) return {};
 		auto dimensions = displayed_dimensions();
 		if (_upright_face)
-			return core::scale_dimensions(dimensions, sizei{std::max(1, std::min(width_limit, _photo_limit.cx)),
-			                                               _photo_limit.cy});
+			return core::scale_dimensions(dimensions,
+			                              sizei{std::max(1, std::min(width_limit, _photo_limit.cx)), _photo_limit.cy});
 		dimensions = core::scale_dimensions(dimensions, _max_size > 0 ? _max_size : width_limit, true);
 
 		// Within max_size the width offered limits the width alone. A flex line measures again at the width it has just

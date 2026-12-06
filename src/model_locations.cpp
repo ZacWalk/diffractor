@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -17,9 +17,9 @@
 
 country_t country_t::null;
 
-df_assert_pod(location_t);
-df_assert_movable(country_t);
-df_assert_movable(location_match);
+core_assert_pod(location_t);
+core_assert_movable(country_t);
+core_assert_movable(location_match);
 
 static constexpr auto countries_file_name = "location-countries.txt";
 static constexpr auto states_file_name = "location-states.txt";
@@ -1137,6 +1137,10 @@ void location_cache::load_index()
 		}
 	}
 
+	_coords.shrink_to_fit();
+	_locations_by_id.shrink_to_fit();
+	_locations_by_ngram.shrink_to_fit();
+
 	std::sort(_locations_by_id.begin(), _locations_by_id.end());
 	std::sort(_locations_by_ngram.begin(), _locations_by_ngram.end());
 
@@ -1731,7 +1735,7 @@ gps_search_names::names gps_search_names::at(const location_cache& locations, co
 }
 
 uint32_t gps_search_names::parent_of(const location_cache& locations, const core::cached place,
-                                    const core::cached state, const core::cached country)
+                                     const core::cached state, const core::cached country)
 {
 	if (place.is_empty() || !locations.is_index_loaded()) return 0;
 	const std::array key{place.id, state.id, country.id};

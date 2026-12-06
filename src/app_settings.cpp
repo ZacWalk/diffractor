@@ -12,7 +12,6 @@
 #include "pch.h"
 
 #include "model_items.h"
-#include "libdesktop/core/log.h"
 
 static constexpr auto s_dest_path = "dest_path";
 static constexpr auto s_move = "move";
@@ -93,6 +92,7 @@ static constexpr auto s_items_scale = "items_scale";
 static constexpr auto s_items_scale_position = "items_scale_position";
 static constexpr auto s_item_splitter = "item_splitter";
 static constexpr auto s_view_splitters = "view_splitters";
+static constexpr auto s_strip_splitter = "strip_splitter";
 static constexpr auto s_auto_play = "auto_play";
 static constexpr auto s_auto_advance = "auto_advance";
 static constexpr auto s_zoom_navigator = "zoom_navigator";
@@ -100,9 +100,7 @@ static constexpr auto s_subtitles = "subtitles";
 static constexpr auto s_subtitle_language = "subtitle_language";
 static constexpr auto s_read_nfo = "read_nfo";
 static constexpr auto s_scale_up = "scale_up";
-static constexpr auto s_features = "features";
 static constexpr auto s_update_min = "update_min";
-static constexpr auto s_instantiations = "instantiations";
 static constexpr auto s_highlight_large_items = "highlight_large_items";
 static constexpr auto s_sort_dates_descending = "sort_dates_descending";
 static constexpr auto s_stop_at_ends = "stop_at_ends";
@@ -224,28 +222,6 @@ void connect_yuv_latch()
 		setting.use_yuv = false;
 		setting.write();
 	};
-}
-
-static std::atomic<uint64_t> s_feature_use{0};
-
-void record_feature_use(const uint64_t f)
-{
-	s_feature_use.fetch_or(f, std::memory_order_relaxed);
-}
-
-uint64_t features_used_since_last_report()
-{
-	return s_feature_use.load(std::memory_order_relaxed);
-}
-
-void load_feature_use(const uint64_t f)
-{
-	s_feature_use.store(f, std::memory_order_relaxed);
-}
-
-void clear_reported_feature_use(const uint64_t reported)
-{
-	s_feature_use.fetch_and(~reported, std::memory_order_relaxed);
 }
 
 constexpr uint32_t operator|(group_key_type lhs, group_key_type rhs)
@@ -457,8 +433,6 @@ settings_t::settings_t()
 	default_location = gps_coordinate(51.5255317687988, -0.116743430495262); // London
 	detail_items = default_detail_items;
 
-	instantiations = 0;
-
 	copyright_notice = std::format("\xC2\xA9 {} {} - All Rights Reserved", core::utc_now().year(),
 	                               platform::user_name());
 	copyright_creator = platform::user_name();
@@ -600,6 +574,7 @@ void settings_t::reset_presentation()
 	item_scale_position = defaults.item_scale_position;
 	item_splitter_pos = defaults.item_splitter_pos;
 	view_splitter_positions = defaults.view_splitter_positions;
+	strip_splitter_pos = defaults.strip_splitter_pos;
 	detail_items = defaults.detail_items;
 
 	// Not the defaults: a crash before the first frame is most often the graphics path, and the
@@ -713,6 +688,7 @@ void settings_t::read()
 	{
 		store->read(s_view_splitters, s_view_splitter_names[i], view_splitter_positions[i]);
 	}
+	store->read({}, s_strip_splitter, strip_splitter_pos);
 
 	store->read({}, s_update_min, min_show_update_day);
 	store->read({}, s_large_font, large_font);
@@ -782,11 +758,6 @@ void settings_t::read()
 	store->read({}, s_set_season, set_season);
 	store->read({}, s_set_track, set_track);
 	store->read({}, s_set_disk, set_disk);
-
-	uint64_t stored_feature_use = 0;
-	store->read({}, s_features, stored_feature_use);
-	load_feature_use(stored_feature_use);
-	store->read({}, s_instantiations, instantiations);
 
 	int last_run = 0;
 	store->read({}, s_last_run, last_run);
@@ -986,6 +957,7 @@ void settings_t::write() const
 	{
 		store->write(s_view_splitters, s_view_splitter_names[i], view_splitter_positions[i]);
 	}
+	store->write({}, s_strip_splitter, strip_splitter_pos);
 
 	store->write({}, s_update_min, min_show_update_day);
 	store->write({}, s_large_font, large_font);
@@ -1049,9 +1021,6 @@ void settings_t::write() const
 	store->write({}, s_set_season, set_season);
 	store->write({}, s_set_track, set_track);
 	store->write({}, s_set_disk, set_disk);
-
-	store->write({}, s_features, features_used_since_last_report());
-	store->write({}, s_instantiations, instantiations);
 
 	store->write(s_rename, s_template, rename.name_template);
 	store->write(s_rename, s_start, rename.start_seq);
@@ -1126,8 +1095,8 @@ void settings_t::write() const
 	store->write(s_faces, s_faces_tile_size, faces.tile_size);
 	store->write(s_faces, s_faces_next_after_naming, faces.next_after_naming);
 
-	const auto favorite_count = static_cast<int>(std::min(favorite_searches.size(),
-	                                                      static_cast<size_t>(max_favorite_searches)));
+	const auto favorite_count = static_cast<int>(
+		std::min(favorite_searches.size(), static_cast<size_t>(max_favorite_searches)));
 	store->write(s_favorite_searches, s_version, favorite_searches_version);
 	store->write(s_favorite_searches, s_count, favorite_count);
 

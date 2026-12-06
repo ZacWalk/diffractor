@@ -135,19 +135,18 @@ namespace
 		}
 	};
 
-	std::shared_ptr<ui::group_control> make_section(const std::string_view title)
+	std::unique_ptr<ui::group_control> make_section(const std::string_view title)
 	{
-		auto result = std::make_shared<ui::group_control>();
-		result->add(std::make_shared<ui::title_control>(title));
+		auto result = std::make_unique<ui::group_control>();
+		result->add(std::make_unique<ui::title_control>(title));
 		return result;
 	}
 
 	// A choice of one value from a menu, with what is chosen beside the button that opens it.
-	std::shared_ptr<ui::select_control> make_chooser(
-		const ui::frame_ptr& frame, std::string& text,
-		std::function<std::vector<ui::command_ptr>(const std::shared_ptr<ui::select_control>&)> commands)
+	std::unique_ptr<ui::select_control> make_chooser(
+		ui::frame& frame, std::string& text, std::function<std::vector<ui::command_ptr>(ui::select_control*)> commands)
 	{
-		return std::make_shared<ui::select_control>(frame, std::string_view{}, text, std::move(commands),
+		return std::make_unique<ui::select_control>(frame, std::string_view{}, text, std::move(commands),
 		                                            icon_index::down);
 	}
 
@@ -186,11 +185,17 @@ namespace
 	class collection_folder_list final : public view_elements
 	{
 		std::shared_ptr<options_view::edit_state> _edit;
-		// Held, not referenced: the page's frame is a local of the function that builds the page.
-		ui::frame_ptr _parent;
+		// The frame the page is drawn in, by id, which the controls are made for and laid out in again.
+		ui::frame_id _parent = 0;
 		std::vector<core::folder_path> _listed;
 		std::vector<core::folder_path> _roots;
 		bool _built = false;
+
+		ui::frame& parent() const
+		{
+			auto* const f = ui::find_frame(_parent);
+			return f ? *f : ui::no_frame();
+		}
 
 		void build()
 		{
@@ -198,7 +203,7 @@ namespace
 
 			if (_listed.empty())
 			{
-				add(std::make_shared<text_element>(tt.options_library_types_choose));
+				add(std::make_unique<text_element>(tt.options_library_types_choose));
 				return;
 			}
 
@@ -209,15 +214,17 @@ namespace
 				if (std::ranges::find(_roots, folder) != _roots.end())
 				{
 					// Named for its folder, so each box can be told apart - read aloud, or set by an agent session.
-					add(std::make_shared<ui::check_control>(
-						_parent, str_format(tt.options_include_subfolders.sv(), folder.text()), choice->subfolders));
+					add(std::make_unique<ui::check_control>(parent(),
+					                                        str_format(tt.options_include_subfolders.sv(),
+					                                                   folder.text()),
+					                                        choice->subfolders));
 				}
 				else
 				{
-					add(std::make_shared<text_element>(folder.text()));
+					add(std::make_unique<text_element>(folder.text()));
 				}
 
-				add(make_chooser(_parent, choice->kind_name, [choice](const std::shared_ptr<ui::select_control>& sel)
+				add(make_chooser(parent(), choice->kind_name, [choice](ui::select_control* const sel)
 				{
 					std::vector<ui::command_ptr> result;
 
@@ -241,8 +248,8 @@ namespace
 		}
 
 	public:
-		collection_folder_list(std::shared_ptr<options_view::edit_state> edit, ui::frame_ptr frame) :
-			_edit(std::move(edit)), _parent(std::move(frame))
+		collection_folder_list(std::shared_ptr<options_view::edit_state> edit, const ui::frame& frame) :
+			_edit(std::move(edit)), _parent(frame.id())
 		{
 			flex_container.direction = ui::flex_direction::column;
 			flex_container.wrap = ui::flex_wrap::no_wrap;
@@ -264,7 +271,7 @@ namespace
 			_built = true;
 			build();
 
-			if (lay_out && _parent) _parent->layout();
+			if (lay_out) parent().layout();
 		}
 	};
 }
@@ -315,15 +322,18 @@ std::vector<core::folder_path> library_type_folders(const settings_t::index_t& c
 std::vector<screen_choice> screen_choices(const std::span<const platform::monitor> all)
 {
 	std::vector<const platform::monitor*> by_place;
+	by_place.reserve(all.size());
 	for (const auto& m : all) by_place.push_back(&m);
-	std::ranges::stable_sort(by_place, {}, [](const platform::monitor* m)
-	{ return std::pair(m->bounds.left, m->bounds.top); });
+	std::ranges::stable_sort(by_place, {},
+	                         [](const platform::monitor* m) { return std::pair(m->bounds.left, m->bounds.top); });
 
 	std::vector<std::string> names;
+	names.reserve(by_place.size());
 	for (const auto* const m : by_place)
 		names.emplace_back(m->name.empty() ? prop::format_dimensions(m->bounds.extent()) : m->name);
 
 	std::vector<screen_choice> result;
+	result.reserve(by_place.size());
 	for (size_t i = 0; i < by_place.size(); ++i)
 	{
 		const auto same = std::ranges::count(names, names[i]);
@@ -564,31 +574,32 @@ bool options_view::leave()
 	return true;
 }
 
-options_leave_choice ask_to_save_options(const ui::frame_ptr& parent)
+options_leave_choice ask_to_save_options(ui::frame& parent)
 {
-	auto answer = std::make_shared<options_leave_choice>(options_leave_choice::stay);
+	auto answer = options_leave_choice::stay;
 	const auto dlg = make_dlg(parent);
-	const auto frame = dlg->_frame;
+	auto& frame = dlg->frame();
 
-	const std::vector<view_element_ptr> controls = {
-		set_margin(std::make_shared<ui::title_control2>(frame, icon_index::settings, tt.options_title,
-	                                                    tt.options_unsaved_prompt)),
-		std::make_shared<divider_element>(),
-		ui::save_discard_cancel(
-			[answer, frame]
+	if (dlg->show_modal(
+			{
+				set_margin(std::make_unique<ui::title_control2>(frame, icon_index::settings, tt.options_title,
+	                                                            tt.options_unsaved_prompt)),
+				std::make_unique<divider_element>(),
+				ui::save_discard_cancel(
+					[&answer, &frame]
 	{
-		*answer = options_leave_choice::save;
-		frame->close(false);
+		answer = options_leave_choice::save;
+		frame.close(false);
 	},
-			[answer, frame]
+					[&answer, &frame]
 	{
-		*answer = options_leave_choice::discard;
-		frame->close(false);
-	}, [frame] { frame->close(true); }),
-	};
-
-	if (dlg->show_modal(controls, {44}, {44}) != ui::close_result::ok) return options_leave_choice::stay;
-	return *answer;
+		answer = options_leave_choice::discard;
+		frame.close(false);
+	}, [&frame] { frame.close(true); }),
+			},
+			{44}, {44}) != ui::close_result::ok)
+		return options_leave_choice::stay;
+	return answer;
 }
 
 void options_view::help()
@@ -646,7 +657,7 @@ void options_view::save()
 	close();
 
 	// Face search is turned on as the Faces view turns it on, saying first what it will read.
-	if (faces_changed) turn_on_face_search(_state, _host->owner(), edited.faces.photos, edited.faces.videos);
+	if (faces_changed) turn_on_face_search(_state, _host.owner(), edited.faces.photos, edited.faces.videos);
 
 	if (language_changed && _actions.select_language) _actions.select_language(setting.language);
 }
@@ -662,52 +673,52 @@ view_bars options_view::bars() const
 	return task_view_bars({commands::options_help, commands::options_cancel, commands::options_save});
 }
 
-view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
+view_controls_host& options_view::controls(ui::frame& owner)
 {
-	auto result = std::make_shared<view_controls_host>(_state);
-	const auto& frame = owner;
-	result->_frame = frame;
+	_panel = std::make_unique<view_controls_host>(_state, _host);
+	auto* const result = _panel.get();
+	auto& frame = owner;
 
-	if (!_edit) return result;
+	if (!_edit) return *result;
 
 	const auto edit = _edit;
 	auto& s = edit->settings;
 	const auto local = platform::local_folders();
 
 	// Viewing
-	const auto viewing = make_section(tt.options_viewing_title);
-	viewing->add(std::make_shared<ui::check_control>(frame, tt.options_show_rotated, s.show_rotated));
-	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_scale_up, s.scale_up));
-	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_highlight_large_items, s.highlight_large_items));
-	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_sort_dates_descending, s.sort_dates_descending));
-	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_sort_names_descending, s.sort_names_descending));
-	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_sort_sizes_ascending, s.sort_sizes_ascending));
-	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_view_large_font, s.large_font));
-	viewing->add(std::make_shared<ui::check_control>(frame, tt.options_show_shadow, s.show_shadow));
-	viewing->add(std::make_shared<ui::check_control>(frame, tt.preview_show_preview, s.raw_preview));
-	viewing->add(std::make_shared<ui::check_control>(frame, tt.show_verbose_metadata, s.verbose_metadata));
-	viewing->add(std::make_shared<ui::check_control>(frame, tt.options_stop_at_ends, s.stop_at_ends));
-	viewing->add(std::make_shared<text_element>(tt.command_zoom_navigator));
-	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_zoom_navigator_auto_hide,
+	auto viewing = make_section(tt.options_viewing_title);
+	viewing->add(std::make_unique<ui::check_control>(frame, tt.options_show_rotated, s.show_rotated));
+	viewing->add(std::make_unique<ui::check_control>(frame, tt.command_scale_up, s.scale_up));
+	viewing->add(std::make_unique<ui::check_control>(frame, tt.command_highlight_large_items, s.highlight_large_items));
+	viewing->add(std::make_unique<ui::check_control>(frame, tt.command_sort_dates_descending, s.sort_dates_descending));
+	viewing->add(std::make_unique<ui::check_control>(frame, tt.command_sort_names_descending, s.sort_names_descending));
+	viewing->add(std::make_unique<ui::check_control>(frame, tt.command_sort_sizes_ascending, s.sort_sizes_ascending));
+	viewing->add(std::make_unique<ui::check_control>(frame, tt.command_view_large_font, s.large_font));
+	viewing->add(std::make_unique<ui::check_control>(frame, tt.options_show_shadow, s.show_shadow));
+	viewing->add(std::make_unique<ui::check_control>(frame, tt.preview_show_preview, s.raw_preview));
+	viewing->add(std::make_unique<ui::check_control>(frame, tt.show_verbose_metadata, s.verbose_metadata));
+	viewing->add(std::make_unique<ui::check_control>(frame, tt.options_stop_at_ends, s.stop_at_ends));
+	viewing->add(std::make_unique<text_element>(tt.command_zoom_navigator));
+	viewing->add(std::make_unique<ui::check_control>(frame, tt.command_zoom_navigator_auto_hide,
 	                                                 edit->navigator_auto_hide, true, false, nullptr,
 	                                                 radio_group_navigator));
-	viewing->add(std::make_shared<ui::check_control>(frame, tt.command_zoom_navigator_off, edit->navigator_off, true,
+	viewing->add(std::make_unique<ui::check_control>(frame, tt.command_zoom_navigator_off, edit->navigator_off, true,
 	                                                 false, nullptr, radio_group_navigator));
 
 	// docs/design.md#selection-and-viewing: what On this day leaves out - folders, each with the folders in it, and
 	// people by name - which a search typed never does. Names are not words, so nothing marks them misspelt.
-	const auto on_this_day = make_section(tt.options_on_this_day_title);
-	on_this_day->add(std::make_shared<text_element>(tt.options_on_this_day_help));
-	on_this_day->add(std::make_shared<text_element>(tt.collection_options_more_folders));
-	on_this_day->add(std::make_shared<ui::folder_picker_control>(frame, edit->on_this_day_folders, true));
-	on_this_day->add(std::make_shared<text_element>(tt.options_on_this_day_people));
-	on_this_day->add(std::make_shared<ui::multi_line_edit_control>(frame, edit->on_this_day_people, 4, true,
+	auto on_this_day = make_section(tt.options_on_this_day_title);
+	on_this_day->add(std::make_unique<text_element>(tt.options_on_this_day_help));
+	on_this_day->add(std::make_unique<text_element>(tt.collection_options_more_folders));
+	on_this_day->add(std::make_unique<ui::folder_picker_control>(frame, edit->on_this_day_folders, true));
+	on_this_day->add(std::make_unique<text_element>(tt.options_on_this_day_people));
+	on_this_day->add(std::make_unique<ui::multi_line_edit_control>(frame, edit->on_this_day_people, 4, true,
 	                                                               std::function<void(std::string_view)>{}, false));
 
 	// Application
-	const auto application = make_section(tt.options_app_options);
-	application->add(std::make_shared<text_element>(tt.command_language));
-	application->add(make_chooser(frame, edit->language_name, [edit](const std::shared_ptr<ui::select_control>& sel)
+	auto application = make_section(tt.options_app_options);
+	application->add(std::make_unique<text_element>(tt.command_language));
+	application->add(make_chooser(frame, edit->language_name, [edit](ui::select_control* const sel)
 	{
 		std::vector<ui::command_ptr> result;
 
@@ -726,31 +737,31 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 
 		return result;
 	}));
-	application->add(std::make_shared<ui::check_control>(frame, tt.options_show_hidden, s.show_hidden));
+	application->add(std::make_unique<ui::check_control>(frame, tt.options_show_hidden, s.show_hidden));
 	if (platform::can_receive_instance_requests())
 		application->add(
-			std::make_shared<ui::check_control>(frame, tt.options_reuse_existing_window, s.reuse_existing_window));
-	application->add(std::make_shared<ui::check_control>(frame, tt.options_show_help_tooltips, s.show_help_tooltips));
+			std::make_unique<ui::check_control>(frame, tt.options_reuse_existing_window, s.reuse_existing_window));
+	application->add(std::make_unique<ui::check_control>(frame, tt.options_show_help_tooltips, s.show_help_tooltips));
 
 	// Confirmations
-	const auto confirmations = make_section(tt.options_confirmations_title);
+	auto confirmations = make_section(tt.options_confirmations_title);
 	const auto& confirm_deletions_text = wastebasket_text(tt.options_confirm_del, tt.options_confirm_del_trash);
-	confirmations->add(std::make_shared<ui::check_control>(frame, confirm_deletions_text, s.confirm_deletions));
-	confirmations->add(std::make_shared<ui::check_control>(frame, tt.options_confirm_rotate, s.confirm_rotations));
+	confirmations->add(std::make_unique<ui::check_control>(frame, confirm_deletions_text, s.confirm_deletions));
+	confirmations->add(std::make_unique<ui::check_control>(frame, tt.options_confirm_rotate, s.confirm_rotations));
 
 	// Playback
-	const auto playback = make_section(tt.options_playback_title);
-	playback->add(std::make_shared<ui::check_control>(frame, tt.command_autoplay, s.auto_play));
-	playback->add(std::make_shared<ui::check_control>(frame, tt.command_auto_advance, s.auto_advance));
-	playback->add(std::make_shared<ui::check_control>(frame, tt.options_last_played_pos, s.last_played_pos));
-	playback->add(std::make_shared<ui::check_control>(frame, tt.command_repeat_none, edit->repeat_none, true, false,
+	auto playback = make_section(tt.options_playback_title);
+	playback->add(std::make_unique<ui::check_control>(frame, tt.command_autoplay, s.auto_play));
+	playback->add(std::make_unique<ui::check_control>(frame, tt.command_auto_advance, s.auto_advance));
+	playback->add(std::make_unique<ui::check_control>(frame, tt.options_last_played_pos, s.last_played_pos));
+	playback->add(std::make_unique<ui::check_control>(frame, tt.command_repeat_none, edit->repeat_none, true, false,
 	                                                  nullptr, radio_group_repeat));
-	playback->add(std::make_shared<ui::check_control>(frame, tt.command_repeat_one, edit->repeat_one, true, false,
+	playback->add(std::make_unique<ui::check_control>(frame, tt.command_repeat_one, edit->repeat_one, true, false,
 	                                                  nullptr, radio_group_repeat));
-	playback->add(std::make_shared<ui::check_control>(frame, tt.command_repeat_all, edit->repeat_all, true, false,
+	playback->add(std::make_unique<ui::check_control>(frame, tt.command_repeat_all, edit->repeat_all, true, false,
 	                                                  nullptr, radio_group_repeat));
-	playback->add(std::make_shared<text_element>(tt.audio_output_title));
-	playback->add(make_chooser(frame, edit->sound_device_name, [edit](const std::shared_ptr<ui::select_control>& sel)
+	playback->add(std::make_unique<text_element>(tt.audio_output_title));
+	playback->add(make_chooser(frame, edit->sound_device_name, [edit](ui::select_control* const sel)
 	{
 		std::vector<ui::command_ptr> result;
 		auto devices = platform::list_audio_playback_devices();
@@ -771,18 +782,18 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 
 		return result;
 	}));
-	playback->add(std::make_shared<text_element>(tt.option_slideshow_delay));
-	playback->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, s.slideshow_delay,
+	playback->add(std::make_unique<text_element>(tt.option_slideshow_delay));
+	playback->add(std::make_unique<ui::slider_row>(std::string_view{}, s.slideshow_delay,
 	                                               settings_t::min_slideshow_delay, settings_t::max_slideshow_delay));
 	// docs/design.md#keyboard: how far , and . and the wheel over the scrubber jump.
-	playback->add(std::make_shared<text_element>(tt.option_seek_step));
-	playback->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, s.seek_step, settings_t::min_seek_step,
+	playback->add(std::make_unique<text_element>(tt.option_seek_step));
+	playback->add(std::make_unique<ui::slider_row>(std::string_view{}, s.seek_step, settings_t::min_seek_step,
 	                                               settings_t::max_seek_step));
 
 	// docs/design.md#another-screen: the screen Show on another screen uses - Automatic, the first other one, unless
 	// one is chosen - and whether a line there names the picture.
-	const auto other_screen = make_section(tt.command_other_screen);
-	other_screen->add(make_chooser(frame, edit->screen_name, [edit](const std::shared_ptr<ui::select_control>& sel)
+	auto other_screen = make_section(tt.command_other_screen);
+	other_screen->add(make_chooser(frame, edit->screen_name, [edit](ui::select_control* const sel)
 	{
 		std::vector<ui::command_ptr> result;
 		const auto offer = [&result, &edit, &sel](const std::string& id, const std::string& name)
@@ -803,26 +814,28 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 		auto choices = screen_choices(platform::monitors());
 		// One chosen before and not plugged in now is offered by the name it had, so what is chosen can be seen.
 		const auto& chosen = edit->settings.other_screen;
-		const auto is_chosen = [&chosen](const screen_choice& c) { return c.id == chosen; };
+		const auto is_chosen = [&chosen](const screen_choice& c)
+		{
+			return c.id == chosen;
+		};
 		if (!chosen.empty() && std::ranges::none_of(choices, is_chosen))
 			choices.push_back({chosen, edit->settings.other_screen_name});
 		for (const auto& choice : choices) offer(choice.id, choice.name);
 		return result;
 	}));
 	other_screen->add(
-		std::make_shared<ui::check_control>(frame, tt.command_other_screen_captions, s.other_screen_captions));
+		std::make_unique<ui::check_control>(frame, tt.command_other_screen_captions, s.other_screen_captions));
 
 	// Subtitles
-	const auto subtitles = make_section(tt.subtitles_title);
-	subtitles->add(std::make_shared<ui::check_control>(frame, tt.subtitle_mode_foreign, edit->subtitles_foreign, true,
+	auto subtitles = make_section(tt.subtitles_title);
+	subtitles->add(std::make_unique<ui::check_control>(frame, tt.subtitle_mode_foreign, edit->subtitles_foreign, true,
 	                                                   false, nullptr, radio_group_subtitles));
-	subtitles->add(std::make_shared<ui::check_control>(frame, tt.subtitle_mode_always, edit->subtitles_always, true,
+	subtitles->add(std::make_unique<ui::check_control>(frame, tt.subtitle_mode_always, edit->subtitles_always, true,
 	                                                   false, nullptr, radio_group_subtitles));
-	subtitles->add(std::make_shared<ui::check_control>(frame, tt.subtitle_mode_off, edit->subtitles_off, true, false,
+	subtitles->add(std::make_unique<ui::check_control>(frame, tt.subtitle_mode_off, edit->subtitles_off, true, false,
 	                                                   nullptr, radio_group_subtitles));
-	subtitles->add(std::make_shared<text_element>(tt.subtitle_language_label));
-	subtitles->add(make_chooser(frame, edit->subtitle_language_name,
-	                            [edit](const std::shared_ptr<ui::select_control>& sel)
+	subtitles->add(std::make_unique<text_element>(tt.subtitle_language_label));
+	subtitles->add(make_chooser(frame, edit->subtitle_language_name, [edit](ui::select_control* const sel)
 	{
 		std::vector<ui::command_ptr> result;
 		std::vector<std::string_view> codes = {{}};
@@ -845,17 +858,18 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 	}));
 
 	// What each folder holds and whether its subfolders are in the collection, listed as the folders above change.
-	const auto folder_list = std::make_shared<collection_folder_list>(edit, frame);
-	const auto local_folder_check = [&frame, &folder_list](const core::folder_path folder, bool& in_collection)
+	auto folder_list = std::make_unique<collection_folder_list>(edit, frame);
+	auto* const folder_list_raw = folder_list.get();
+	const auto local_folder_check = [&frame, folder_list_raw](const core::folder_path folder, bool& in_collection)
 	{
-		return std::make_shared<ui::check_control>(frame, folder.text(), in_collection, false, false,
-		                                           [folder_list](const bool) { folder_list->refresh(); });
+		return std::make_unique<ui::check_control>(frame, folder.text(), in_collection, false, false,
+		                                           [folder_list_raw](const bool) { folder_list_raw->refresh(); });
 	};
 
 	// Collection folders
-	const auto folders = make_section(tt.collection_options_local_folders_title);
-	folders->add(std::make_shared<text_element>(tt.collection_info));
-	folders->add(std::make_shared<link_element>(tt.more_collection_options_information, [] { help(); }));
+	auto folders = make_section(tt.collection_options_local_folders_title);
+	folders->add(std::make_unique<text_element>(tt.collection_info));
+	folders->add(std::make_unique<link_element>(tt.more_collection_options_information, [] { help(); }));
 	folders->add(local_folder_check(local.pictures, s.collection.pictures));
 	folders->add(local_folder_check(local.video, s.collection.video));
 	folders->add(local_folder_check(local.music, s.collection.music));
@@ -870,42 +884,44 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 		folders->add(local_folder_check(local.dropbox_photos, s.collection.drop_box));
 
 	// Other folders
-	const auto other_folders = make_section(tt.collection_options_custom_folders_title);
-	other_folders->add(std::make_shared<text_element>(tt.collection_options_more_folders));
-	other_folders->add(std::make_shared<ui::folder_picker_control>(frame, edit->more_folders, true,
-	                                                               [folder_list](const std::string_view)
-	{ folder_list->refresh(); }));
-	other_folders->add(std::make_shared<text_element>(tt.collection_options_custom_locations_help));
-	other_folders->add(std::make_shared<text_element>(tt.collection_options_custom_folders_help));
+	auto other_folders = make_section(tt.collection_options_custom_folders_title);
+	other_folders->add(std::make_unique<text_element>(tt.collection_options_more_folders));
+	other_folders->add(std::make_unique<ui::folder_picker_control>(frame, edit->more_folders, true,
+	                                                               [folder_list_raw](const std::string_view)
+	{ folder_list_raw->refresh(); }));
+	other_folders->add(std::make_unique<text_element>(tt.collection_options_custom_locations_help));
+	other_folders->add(std::make_unique<text_element>(tt.collection_options_custom_folders_help));
 
 	// What each folder holds
-	const auto library = make_section(tt.options_library_types_title);
-	library->add(std::make_shared<text_element>(tt.options_library_types_help));
-	library->add(folder_list);
-	library->add(std::make_shared<ui::check_control>(frame, tt.options_read_nfo, s.read_nfo));
+	auto library = make_section(tt.options_library_types_title);
+	library->add(std::make_unique<text_element>(tt.options_library_types_help));
+	library->add(std::move(folder_list));
+	library->add(std::make_unique<ui::check_control>(frame, tt.options_read_nfo, s.read_nfo));
 
 	// Maintenance
-	const auto maintenance = make_section(tt.index_maintenance_title);
-	maintenance->add(std::make_shared<text_element>(format_index_text(_state)));
-	maintenance->add(std::make_shared<text_element>(tt.index_maintenance_help));
-	const auto compact = ui::push_button(tt.defragment_and_compact, [actions = _actions]
+	auto maintenance = make_section(tt.index_maintenance_title);
+	maintenance->add(std::make_unique<text_element>(format_index_text(_state)));
+	maintenance->add(std::make_unique<text_element>(tt.index_maintenance_help));
+	auto compact = ui::push_button(tt.defragment_and_compact, [actions = _actions]
 	{
 		if (actions.index_maintenance) actions.index_maintenance();
 	});
-	maintenance->add(compact);
+	maintenance->add(std::move(compact));
 	// Acts at once, as index maintenance does; the page's copy of the switches follows, so Save does not turn face
 	// search on again.
-	const auto face_search = make_section(tt.command_faces);
-	const auto photos_switch = std::make_shared<ui::check_control>(frame, tt.face_scan_photos, s.faces.photos);
-	const auto videos_switch = std::make_shared<ui::check_control>(frame, tt.face_scan_videos, s.faces.videos);
-	face_search->add(photos_switch);
-	face_search->add(videos_switch);
-	face_search->add(std::make_shared<text_element>(tt.face_search_local));
-	const auto delete_faces = ui::push_button(tt.face_search_delete, [this, photos_switch, videos_switch, frame]
+	auto face_search = make_section(tt.command_faces);
+	auto photos_switch = std::make_unique<ui::check_control>(frame, tt.face_scan_photos, s.faces.photos);
+	auto videos_switch = std::make_unique<ui::check_control>(frame, tt.face_scan_videos, s.faces.videos);
+	auto* const photos_raw = photos_switch.get();
+	auto* const videos_raw = videos_switch.get();
+	face_search->add(std::move(photos_switch));
+	face_search->add(std::move(videos_switch));
+	face_search->add(std::make_unique<text_element>(tt.face_search_local));
+	auto delete_faces = ui::push_button(tt.face_search_delete, [this, photos_raw, videos_raw]
 	{
-		if (!delete_face_data(_state, frame)) return;
-		photos_switch->checked(false);
-		videos_switch->checked(false);
+		if (!delete_face_data(_state, _host.owner())) return;
+		photos_raw->checked(false);
+		videos_raw->checked(false);
 
 		// Done already, as the switches now show, so leaving Options has nothing of it to save or to undo.
 		if (_opened)
@@ -916,96 +932,98 @@ view_controls_host_ptr options_view::controls(const ui::frame_ptr& owner)
 			_opened = std::make_shared<const settings_t>(std::move(opened));
 		}
 	});
-	face_search->add(delete_faces);
+	face_search->add(std::move(delete_faces));
 
 	// Sidebar
-	const auto sidebar = make_section(tt.options_sidebar_shown_title);
-	sidebar->add(std::make_shared<ui::check_control>(frame, tt.command_nav_bar, s.show_sidebar));
-	sidebar->add(std::make_shared<ui::check_control>(frame, tt.customize_show_total, s.sidebar.show_total_items));
-	sidebar->add(std::make_shared<ui::check_control>(frame, tt.customize_show_history, s.sidebar.show_history));
-	sidebar->add(std::make_shared<ui::check_control>(frame, tt.customize_show_world_map, s.sidebar.show_world_map));
-	sidebar->add(std::make_shared<ui::check_control>(frame, tt.customize_show_drives, s.sidebar.show_drives));
+	auto sidebar = make_section(tt.options_sidebar_shown_title);
+	sidebar->add(std::make_unique<ui::check_control>(frame, tt.command_nav_bar, s.show_sidebar));
+	sidebar->add(std::make_unique<ui::check_control>(frame, tt.customize_show_total, s.sidebar.show_total_items));
+	sidebar->add(std::make_unique<ui::check_control>(frame, tt.customize_show_history, s.sidebar.show_history));
+	sidebar->add(std::make_unique<ui::check_control>(frame, tt.customize_show_world_map, s.sidebar.show_world_map));
+	sidebar->add(std::make_unique<ui::check_control>(frame, tt.customize_show_drives, s.sidebar.show_drives));
 	sidebar->add(
-		std::make_shared<ui::check_control>(frame, tt.customize_show_searches, s.sidebar.show_favorite_searches));
-	sidebar->add(std::make_shared<ui::check_control>(frame, tt.customize_show_tags, s.sidebar.show_tags));
+		std::make_unique<ui::check_control>(frame, tt.customize_show_searches, s.sidebar.show_favorite_searches));
+	sidebar->add(std::make_unique<ui::check_control>(frame, tt.customize_show_tags, s.sidebar.show_tags));
 	sidebar->add(
-		std::make_shared<ui::check_control>(frame, tt.option_favorite_tags, s.sidebar.show_favorite_tags_only));
-	sidebar->add(std::make_shared<ui::check_control>(frame, tt.customize_ratings, s.sidebar.show_ratings));
-	sidebar->add(std::make_shared<ui::check_control>(frame, tt.customize_labels, s.sidebar.show_labels));
-	sidebar->add(std::make_shared<text_element>(tt.customize_history_start_year));
-	sidebar->add(std::make_shared<ui::num_control>(frame, std::string_view{}, s.sidebar.history_start_year, true));
+		std::make_unique<ui::check_control>(frame, tt.option_favorite_tags, s.sidebar.show_favorite_tags_only));
+	sidebar->add(std::make_unique<ui::check_control>(frame, tt.customize_ratings, s.sidebar.show_ratings));
+	sidebar->add(std::make_unique<ui::check_control>(frame, tt.customize_labels, s.sidebar.show_labels));
+	sidebar->add(std::make_unique<text_element>(tt.customize_history_start_year));
+	sidebar->add(std::make_unique<ui::num_control>(frame, std::string_view{}, s.sidebar.history_start_year, true));
 
 	// Favorite searches and tags
-	const auto searches = make_section(tt.customise_searches_title);
-	searches->add(std::make_shared<text_element>(tt.customize_searches_help));
-	searches->add(std::make_shared<ui::multi_line_edit_control>(frame, edit->favorite_searches, 12, true,
+	auto searches = make_section(tt.customise_searches_title);
+	searches->add(std::make_unique<text_element>(tt.customize_searches_help));
+	searches->add(std::make_unique<ui::multi_line_edit_control>(frame, edit->favorite_searches, 12, true,
 	                                                            std::function<void(std::string_view)>{}, false));
 
-	const auto tags = make_section(tt.customise_tags_title);
-	tags->add(std::make_shared<text_element>(tt.customise_tags_help));
-	tags->add(std::make_shared<text_element>(tt.help_tag1));
-	tags->add(std::make_shared<text_element>(tt.help_tag2));
-	tags->add(std::make_shared<ui::multi_line_edit_control>(frame, s.favorite_tags));
+	auto tags = make_section(tt.customise_tags_title);
+	tags->add(std::make_unique<text_element>(tt.customise_tags_help));
+	tags->add(std::make_unique<text_element>(tt.help_tag1));
+	tags->add(std::make_unique<text_element>(tt.help_tag2));
+	tags->add(std::make_unique<ui::multi_line_edit_control>(frame, s.favorite_tags));
 
 	// Saving
-	const auto saving = make_section(tt.options_save_options);
-	saving->add(std::make_shared<ui::check_control>(frame, tt.options_backup_copy, s.create_originals));
-	saving->add(std::make_shared<text_element>(tt.options_jpeg_quality));
-	saving->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, s.jpeg_save_quality, 0, 100));
-	saving->add(std::make_shared<text_element>(tt.options_webp_quality));
-	saving->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, s.webp_quality, 1, 100));
-	saving->add(std::make_shared<ui::check_control>(frame, tt.lossless_compression, s.webp_lossless));
-	saving->add(std::make_shared<text_element>(tt.options_jxl_quality));
-	saving->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, s.jxl_quality, 1, 100));
-	saving->add(std::make_shared<ui::check_control>(frame, tt.lossless_compression, s.jxl_lossless));
-	saving->add(std::make_shared<text_element>(tt.options_avif_quality));
-	saving->add(std::make_shared<ui::slider_row>(frame, std::string_view{}, s.avif_quality, 1, 100));
-	saving->add(std::make_shared<ui::check_control>(frame, tt.lossless_compression, s.avif_lossless));
+	auto saving = make_section(tt.options_save_options);
+	saving->add(std::make_unique<ui::check_control>(frame, tt.options_backup_copy, s.create_originals));
+	saving->add(std::make_unique<text_element>(tt.options_jpeg_quality));
+	saving->add(std::make_unique<ui::slider_row>(std::string_view{}, s.jpeg_save_quality, 0, 100));
+	saving->add(std::make_unique<text_element>(tt.options_webp_quality));
+	saving->add(std::make_unique<ui::slider_row>(std::string_view{}, s.webp_quality, 1, 100));
+	saving->add(std::make_unique<ui::check_control>(frame, tt.lossless_compression, s.webp_lossless));
+	saving->add(std::make_unique<text_element>(tt.options_jxl_quality));
+	saving->add(std::make_unique<ui::slider_row>(std::string_view{}, s.jxl_quality, 1, 100));
+	saving->add(std::make_unique<ui::check_control>(frame, tt.lossless_compression, s.jxl_lossless));
+	saving->add(std::make_unique<text_element>(tt.options_avif_quality));
+	saving->add(std::make_unique<ui::slider_row>(std::string_view{}, s.avif_quality, 1, 100));
+	saving->add(std::make_unique<ui::check_control>(frame, tt.lossless_compression, s.avif_lossless));
 
 	// Advanced
-	const auto advanced = make_section(tt.options_advanced);
+	auto advanced = make_section(tt.options_advanced);
 #ifndef DIFFRACTOR_PACKAGE_UPDATES
-	advanced->add(std::make_shared<ui::check_control>(frame, tt.options_check_for_update, s.check_for_updates));
+	advanced->add(std::make_unique<ui::check_control>(frame, tt.options_check_for_update, s.check_for_updates));
 #endif
 #ifndef WINSTORE
-	advanced->add(std::make_shared<ui::check_control>(frame, tt.options_send_crash_reports, s.send_crash_dumps));
+	advanced->add(std::make_unique<ui::check_control>(frame, tt.options_send_crash_reports, s.send_crash_dumps));
 #endif
-	advanced->add(std::make_shared<ui::check_control>(frame, tt.options_use_gpu, s.use_gpu));
-	advanced->add(std::make_shared<ui::check_control>(frame, tt.options_use_gpu_video, s.use_d3d11va));
-	advanced->add(std::make_shared<ui::check_control>(frame, tt.options_show_debug_info, s.show_debug_info));
+	advanced->add(std::make_unique<ui::check_control>(frame, tt.options_use_gpu, s.use_gpu));
+	advanced->add(std::make_unique<ui::check_control>(frame, tt.options_use_gpu_video, s.use_d3d11va));
+	advanced->add(std::make_unique<ui::check_control>(frame, tt.options_show_debug_info, s.show_debug_info));
 
 	// The page is in the sections a user looks for, each under a shaded header that names it and says what it
 	// covers, with its cards in columns below. The collection comes first: it is the first thing to set up.
-	const auto add_section = [&result](const icon_index icon, const std::string_view title, const std::string_view info,
-	                                   const std::initializer_list<std::shared_ptr<ui::group_control>> cards)
+	const auto add_section =
+		[&result](const icon_index icon, const std::string_view title, const std::string_view info, auto&&... cards)
 	{
-		auto header = std::make_shared<view_info_element>(icon, title, info);
-		const auto columns = std::make_shared<options_columns>();
-		for (const auto& card : cards) columns->add(card);
-		result->_controls.emplace_back(header);
-		result->_controls.emplace_back(set_margin(columns, 8, 8));
-		return header;
+		auto header = std::make_unique<view_info_element>(icon, title, info);
+		auto* const header_raw = header.get();
+		auto columns = std::make_unique<options_columns>();
+		(columns->add(std::move(cards)), ...);
+		result->_controls.emplace_back(std::move(header));
+		result->_controls.emplace_back(set_margin(std::move(columns), 8, 8));
+		return header_raw;
 	};
 
-	add_section(icon_index::set, tt.collection_title, tt.collection_options_info,
-	            {folders, other_folders, library, maintenance, face_search});
-	add_section(icon_index::preview, tt.options_section_viewing, tt.options_section_viewing_info,
-	            {viewing, playback, subtitles, on_this_day, other_screen});
-	const auto sidebar_header = add_section(icon_index::navigation, tt.customise_sidebar_title,
-	                                        tt.customise_sidebar_desc, {sidebar, searches, tags});
-	add_section(icon_index::edit, tt.options_section_editing, tt.options_section_editing_info, {confirmations, saving});
+	add_section(icon_index::set, tt.collection_title, tt.collection_options_info, std::move(folders),
+	            std::move(other_folders), std::move(library), std::move(maintenance), std::move(face_search));
+	add_section(icon_index::preview, tt.options_section_viewing, tt.options_section_viewing_info, std::move(viewing),
+	            std::move(playback), std::move(subtitles), std::move(on_this_day), std::move(other_screen));
+	auto* const sidebar_header = add_section(icon_index::navigation, tt.customise_sidebar_title,
+	                                         tt.customise_sidebar_desc, std::move(sidebar), std::move(searches),
+	                                         std::move(tags));
+	add_section(icon_index::edit, tt.options_section_editing, tt.options_section_editing_info, std::move(confirmations),
+	            std::move(saving));
 	add_section(icon_index::settings, tt.options_section_general, tt.options_section_general_info,
-	            {application, advanced});
+	            std::move(application), std::move(advanced));
 
 	// Opened from the sidebar's own link, the page starts at the Sidebar section; otherwise at the top.
 	if (_section == options_section::sidebar)
 	{
-		result->initial_focus = [weak = std::weak_ptr<view_controls_host>(result), start = sidebar_header]
+		result->initial_focus = [result, start = sidebar_header]
 		{
-			if (const auto host = weak.lock())
-				host->_scroller.scroll_offset(host, 0, std::max(0, start->bounds.top - 8));
+			result->_scroller.scroll_offset(*result, 0, std::max(0, start->bounds.top - 8));
 		};
 	}
 
-	return result;
+	return *result;
 }

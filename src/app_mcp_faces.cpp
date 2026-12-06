@@ -40,9 +40,9 @@ namespace
 	// Where a point of the view frame is, as fractions of the window - ui_input's `point at` - or none outside it.
 	std::optional<pointd> window_fraction(const app_frame& app, const pointi view_point)
 	{
-		if (!app._view_frame || app._extent.cx <= 0 || app._extent.cy <= 0) return {};
+		if (app._extent.cx <= 0 || app._extent.cy <= 0) return {};
 		const auto origin = app._app_frame->client_to_screen({0, 0});
-		const auto at = app._view_frame->frame()->client_to_screen(view_point);
+		const auto at = app.body().frame().client_to_screen(view_point);
 		const pointd fraction{(at.x - origin.x) / static_cast<double>(app._extent.cx),
 		                      (at.y - origin.y) / static_cast<double>(app._extent.cy)};
 		if (fraction.X < 0.0 || fraction.Y < 0.0 || fraction.X > 1.0 || fraction.Y > 1.0) return {};
@@ -156,7 +156,7 @@ namespace
 				const auto on_frame = !display->is_playing_media() &&
 				                      std::abs(display->media_pos() * 1000.0 - *f.frame_ms) <= 1.0;
 				json.number("time", *f.frame_ms / 1000.0).boolean("on_frame", on_frame);
-				const auto& seen = store->run_of_face(f.face).seen;
+				const auto seen = store->seen(store->entry(f.face).run);
 				json.key("seen").array();
 				if (static_cast<size_t>(position - 1) < seen.size())
 					for (const auto& s : seen[position - 1])
@@ -454,6 +454,7 @@ namespace
 			"cell index. What is selected is what the review commands act on. Answers with faces_state.";
 		t.input_schema =
 			R"({"type":"object","properties":{"rows":{"type":"array","items":{"type":"integer","minimum":0}},"people":{"type":"array","items":{"type":"string"},"description":"Keys or titles, as faces_state shows them"},"cells":{"type":"array","items":{"type":"integer","minimum":0}}},"additionalProperties":false})";
+		t.annotations.read_only = true;
 		t.handler = [&host, &app](const core::mcp::call_ptr& call)
 		{
 			const auto& view = app._view_faces;
@@ -534,6 +535,7 @@ namespace
 			"data and Import face data do, without the file pickers a session cannot show. Paths are full paths.";
 		t.input_schema =
 			R"({"type":"object","properties":{"export":{"type":"string"},"import":{"type":"string"}},"additionalProperties":false})";
+		t.annotations.destructive = true;
 		t.handler = [&host, &app](const core::mcp::call_ptr& call)
 		{
 			const auto is_export = call->has("export");

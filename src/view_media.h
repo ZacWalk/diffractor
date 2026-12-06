@@ -18,7 +18,7 @@
 inline view_element_ptr make_icon_command_link(view_state& s, const icon_index i, const commands id,
                                                const view_element_options& style_in)
 {
-	auto element = std::make_shared<link_element>(icon_to_utf8(i),
+	auto element = std::make_unique<link_element>(icon_to_utf8(i),
 	                                              [&s, id] { s.invoke(id); }, [&s, id](view_hover_element& hover) {
 		hover.command = s.find_command(id);
 	}, render::font_face::icons, render::text_style::single_line_center, style_in);
@@ -88,11 +88,13 @@ class media_view final : public view_base
 	using this_type = media_view;
 
 	view_state& _state;
-	view_host_ptr _host;
+	ui::element_host& _host;
 
 	view_element_ptr _left_arrow_element;
 	view_element_ptr _right_arrow_element;
-	view_element_ptr _media_element;
+	view_element_ptr _media_owner;
+	// What the view shows of the item, by id: the picture it owns alone, or the panel of the stack it is.
+	ui::element_id _media = 0;
 	view_elements_ptr _controls_element;
 	view_element_ptr _description_element;
 	display_state_ptr _display;
@@ -108,8 +110,8 @@ public:
 	float overlay_alpha = 1.0f;
 	float overlay_alpha_target = 1.0f;
 
-	media_view(view_state& state, view_host_ptr host) :
-		_state(state), _host(std::move(host)),
+	media_view(view_state& state, ui::element_host& host) :
+		_state(state), _host(host),
 		_left_arrow_element(
 			make_icon_command_link(state, icon_index::left, commands::browse_previous_item, view_element_style::none)),
 		_right_arrow_element(
@@ -121,8 +123,15 @@ public:
 
 	recti calc_media_bounds() const { return {0, 0, _client_extent.cx, _client_extent.cy}; }
 
-	// What the view shows of the item, as the last update_media_elements made it.
-	const view_element_ptr& media_element() const { return _media_element; }
+	// What the view shows of the item, as the last update_media_elements made it, found for this use alone.
+	view_element* media_element() const
+	{
+		if (!_media) return nullptr;
+		if (_media_owner && _media_owner->id() == _media) return _media_owner.get();
+		for (const auto& e : _stack)
+			if (e->id() == _media) return e.get();
+		return nullptr;
+	}
 
 	// The panels a selection that is not a picture is shown as, in order; empty for a picture.
 	const std::vector<view_element_ptr>& stack() const { return _stack; }
@@ -135,7 +144,7 @@ public:
 
 	void deactivate() override {}
 
-	void refresh() override { _state.open(_host, _state.search(), {}); }
+	void refresh() override { _state.open(&_host, _state.search(), {}); }
 
 	view_menu context_menu(const pointi /*loc*/) override { return media_view_menu(); }
 
@@ -146,17 +155,18 @@ public:
 
 		// The panel floating over the picture is drawn over it, so while it shows the scrubber in it takes the wheel
 		// turned over it first, as it does in Items.
-		if (!_is_stack && _controls_element && overlay_alpha_target > 0.0f && !notch.keys.control &&
+		if (!_is_stack && _controls_element && overlay_alpha_target > 0.0f && !notch.keys.primary() &&
 		    !_display->is_zoom_mode() && !_display->comparing() && !_controls_element->bounds.is_empty() &&
 		    _controls_element->wheel(loc, {}, notch.delta))
 			return true;
 
-		if (_media_element && _media_element->wheel(loc, {}, notch.delta)) return true;
+		auto* const media = media_element();
+		if (media && media->wheel(loc, {}, notch.delta)) return true;
 
 		// A panel that scrolls what it shows - a tracker's pattern - takes the wheel over it; anywhere else
 		// on the stack it steps through the items, as it does over a picture.
 		if (_is_stack && std::ranges::any_of(_stack, [&](const view_element_ptr& e)
-		{ return e != _media_element && e->wheel(loc, {}, notch.delta); }))
+		{ return e.get() != media && e->wheel(loc, {}, notch.delta); }))
 		{
 			return true;
 		}
@@ -176,12 +186,12 @@ public:
 
 			// Inspect zoom is a gesture the user is already holding, so its wheel adjusts the temporary
 			// magnification whatever the modifier says; in durable zoom mode Ctrl is the ladder.
-			if (_display->is_temporary_zoom() || notch.keys.control)
+			if (_display->is_temporary_zoom() || notch.keys.primary())
 			{
 				return step_zoom(loc, notch.steps);
 			}
 		}
-		else if (notch.keys.control)
+		else if (notch.keys.primary())
 		{
 			// Not an entry into zoom mode. Consumed so the cheapest possible input cannot reach
 			// something else's scale instead.
@@ -190,7 +200,7 @@ public:
 
 		if (!notch.is_vertical()) return false;
 		if (notch.delta == 0) return true;
-		_state.select_next(_host, notch.delta <= 0, false, notch.keys.shift);
+		_state.select_next(&_host, notch.delta <= 0, false, notch.keys.shift);
 		return true;
 	}
 
@@ -229,7 +239,7 @@ public:
 		return true;
 	}
 
-	void render(render::draw_context& dc, view_controller_ptr /*controller*/) override
+	void render(render::draw_context& dc, view_controller* /*controller*/) override
 	{
 		const auto original_colors = dc.colors;
 		dc.colors.overlay_alpha = overlay_alpha;
@@ -247,7 +257,7 @@ public:
 			return;
 		}
 
-		if (_media_element)
+		if (auto* const media = media_element())
 		{
 			// Subtitles rise over the controls only where the controls float over the picture.
 			const auto controls_float = _display && !_display->is_zoom_mode() && !_display->comparing() &&
@@ -263,7 +273,7 @@ public:
 				if (_display) _display->_overlay_top = 0;
 			});
 
-			_media_element->render(dc, {0, 0});
+			media->render(dc, {0, 0});
 		}
 
 		if (_display && !_display->is_zoom_mode() && !_display->comparing())
@@ -326,7 +336,7 @@ public:
 		if (_is_stack)
 		{
 			layout_stack(mc, avail_bounds.inflate(core::round(-4 * scale_factor)));
-			_host->frame()->invalidate();
+			_host.frame().invalidate();
 			return;
 		}
 
@@ -409,13 +419,13 @@ public:
 			media_bounds_avail.right -= arrow_cx + mc.padding2;
 		}
 
-		if (_media_element)
+		if (auto* const media = media_element())
 		{
 			auto media_bounds = media_bounds_avail;
 
 			if (!media_owns_client)
 			{
-				const auto media_extent = _media_element->measure(mc, media_bounds_avail.width());
+				const auto media_extent = media->measure(mc, media_bounds_avail.width());
 				media_bounds = recti(media_bounds_avail.top_left(), media_extent);
 
 				if (media_bounds.height() < media_bounds_avail.height() ||
@@ -423,17 +433,17 @@ public:
 				{
 					media_bounds = center_rect(media_bounds, media_bounds_avail);
 				}
-				else if (_media_element->flex.shrink > 0.0f && (media_bounds.height() > media_bounds_avail.height() ||
-				                                                media_bounds.width() > media_bounds_avail.width()))
+				else if (media->flex.shrink > 0.0f && (media_bounds.height() > media_bounds_avail.height() ||
+				                                       media_bounds.width() > media_bounds_avail.width()))
 				{
 					media_bounds = media_bounds_avail;
 				}
 			}
 
-			_media_element->layout(mc, media_bounds);
+			media->layout(mc, media_bounds);
 		}
 
-		_host->frame()->invalidate();
+		_host.frame().invalidate();
 	}
 
 	// The arrows keep the screen's edges, and the stack is centred between them.
@@ -454,19 +464,20 @@ public:
 		layout_media_stack(_stack, mc, stack_bounds);
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc,
 	                                             hit_test_context& ctx) override
 	{
 		constexpr pointi media_offset{};
 
 		if (_display && (_display->is_zoom_mode() || _display->comparing()))
 		{
-			return _media_element ? _media_element->controller_from_location(host, loc, media_offset, ctx) : nullptr;
+			auto* const media = media_element();
+			return media ? media->controller_from_location(host, loc, media_offset, ctx) : nullptr;
 		}
 
 		// The arrows float on the picture, so they are opaque only where they actually answer; asking
 		// first and recording the miss is what keeps the picture usable when they are not offered.
-		for (const auto& arrow : std::array<view_element_ptr, 2>{_left_arrow_element, _right_arrow_element})
+		for (auto* const arrow : std::array<view_element*, 2>{_left_arrow_element.get(), _right_arrow_element.get()})
 		{
 			if (!arrow) continue;
 			if (auto controller = arrow->controller_from_location(host, loc, media_offset, ctx)) return controller;
@@ -488,7 +499,7 @@ public:
 
 		// The panels are drawn backgrounds, so they are opaque throughout: a pointer on one must not
 		// reach the picture underneath even where the panel itself answers nothing.
-		for (const auto& panel : std::array<view_element_ptr, 2>{_controls_element, _description_element})
+		for (auto* const panel : std::array<view_element*, 2>{_controls_element.get(), _description_element.get()})
 		{
 			if (panel && ctx.occluded(panel->bounds))
 			{
@@ -496,7 +507,27 @@ public:
 			}
 		}
 
-		return _media_element ? _media_element->controller_from_location(host, loc, media_offset, ctx) : nullptr;
+		auto* const media = media_element();
+		return media ? media->controller_from_location(host, loc, media_offset, ctx) : nullptr;
+	}
+
+	// What the frame hit tests into, among which it finds the element a gesture acts on: the arrows, then the stack,
+	// or the panels over the picture and the picture.
+	void visit_elements(core::function_ref<void(view_element&, pointi)> visit) override
+	{
+		for (auto* const arrow : std::array<view_element*, 2>{_left_arrow_element.get(), _right_arrow_element.get()})
+			if (arrow) visit(*arrow, {});
+
+		if (_is_stack)
+		{
+			for (const auto& e : _stack)
+				if (e) visit(*e, {});
+			return;
+		}
+
+		for (auto* const panel : std::array<view_element*, 2>{_controls_element.get(), _description_element.get()})
+			if (panel) visit(*panel, {});
+		if (auto* const media = media_element()) visit(*media, {});
 	}
 
 	// docs/design.md#selection-and-viewing: Escape peels one layer. A region can be drawn here too, so clearing
@@ -504,7 +535,7 @@ public:
 	// picture.
 	bool escape() override
 	{
-		if (const auto photo = std::dynamic_pointer_cast<photo_control>(_media_element); photo && photo->has_region())
+		if (auto* const photo = dynamic_cast<photo_control*>(media_element()); photo && photo->has_region())
 		{
 			photo->clear_region();
 			return true;
@@ -522,8 +553,19 @@ public:
 	{
 		if (_display && (_display->is_zoom_mode() || _display->comparing())) return {};
 
-		auto roots = _is_stack ? _stack
-		                       : std::vector<view_element_ptr>{_media_element, _controls_element, _description_element};
+		std::vector<view_element*> roots;
+		if (_is_stack)
+		{
+			roots.reserve(_stack.size());
+			for (const auto& e : _stack)
+				if (e) roots.push_back(e.get());
+		}
+		else
+		{
+			if (auto* const media = media_element()) roots.push_back(media);
+			if (_controls_element) roots.push_back(_controls_element.get());
+			if (_description_element) roots.push_back(_description_element.get());
+		}
 		return {{keyboard_area::media, std::move(roots), {}, calc_media_bounds(), {}}};
 	}
 
@@ -543,7 +585,7 @@ public:
 
 		if (_controls_element) _controls_element->dispatch_event(event);
 		if (_description_element) _description_element->dispatch_event(event);
-		if (_media_element) _media_element->dispatch_event(event);
+		if (auto* const media = media_element()) media->dispatch_event(event);
 	}
 };
 
@@ -556,9 +598,11 @@ public:
 class presentation_view final : public view_base
 {
 	view_state& _state;
-	view_host_ptr _host;
+	ui::element_host& _host;
 	display_state_ptr _display;
-	view_element_ptr _media_element;
+	view_element_ptr _media_owner;
+	// What the view shows of the item, by id: the picture it owns alone, or the panel of the stack it is.
+	ui::element_id _media = 0;
 	std::vector<view_element_ptr> _stack;
 	bool _is_stack = false;
 
@@ -582,10 +626,10 @@ class presentation_view final : public view_base
 		ui::animate(this, [this]
 		{
 			const auto moving = _close_alpha.step();
-			_host->frame()->invalidate();
+			_host.frame().invalidate();
 			return moving;
 		});
-		_host->invalidate(ui::host_invalid::animations);
+		_host.invalidate(ui::host_invalid::animations);
 	}
 
 	void show_caption(const bool show)
@@ -596,14 +640,14 @@ class presentation_view final : public view_base
 		ui::animate(&_caption_alpha, [this]
 		{
 			const auto moving = _caption_alpha.step();
-			_host->frame()->invalidate();
+			_host.frame().invalidate();
 			return moving;
 		});
-		_host->invalidate(ui::host_invalid::animations);
+		_host.invalidate(ui::host_invalid::animations);
 	}
 
 public:
-	presentation_view(view_state& state, view_host_ptr host) : _state(state), _host(std::move(host)) {}
+	presentation_view(view_state& state, ui::element_host& host) : _state(state), _host(host) {}
 
 	~presentation_view() override
 	{
@@ -611,7 +655,16 @@ public:
 		ui::stop_animation(&_caption_alpha);
 	}
 
-	const view_element_ptr& media_element() const { return _media_element; }
+	// What the view shows of the item, found for this use alone.
+	view_element* media_element() const
+	{
+		if (!_media) return nullptr;
+		if (_media_owner && _media_owner->id() == _media) return _media_owner.get();
+		for (const auto& e : _stack)
+			if (e->id() == _media) return e.get();
+		return nullptr;
+	}
+
 	const std::vector<view_element_ptr>& stack() const { return _stack; }
 	recti close_bounds() const { return _close_bounds; }
 	float close_alpha() const { return _close_alpha.val(); }
@@ -654,34 +707,34 @@ public:
 		{
 			layout_media_stack(_stack, mc, avail.inflate(-mc.padding2));
 		}
-		else if (_media_element)
+		else if (auto* const media = media_element())
 		{
 			// A photo takes the screen, which it zooms in; anything else is of its own shape, centred, as fullscreen
 			// places it, but for a comparison, which takes the screen.
 			auto media_bounds = avail;
 
-			if (!std::dynamic_pointer_cast<photo_control>(_media_element) && !(_display && _display->comparing()))
+			if (!dynamic_cast<const photo_control*>(media) && !(_display && _display->comparing()))
 			{
-				const auto extent_wanted = _media_element->measure(mc, avail.width());
+				const auto extent_wanted = media->measure(mc, avail.width());
 				media_bounds = recti(avail.top_left(), extent_wanted);
 				if (media_bounds.height() < avail.height() || media_bounds.width() < avail.width())
 					media_bounds = center_rect(media_bounds, avail);
-				else if (_media_element->flex.shrink > 0.0f) media_bounds = avail;
+				else if (media->flex.shrink > 0.0f) media_bounds = avail;
 			}
 
-			_media_element->layout(mc, media_bounds);
+			media->layout(mc, media_bounds);
 		}
 
-		_host->frame()->invalidate();
+		_host.frame().invalidate();
 	}
 
-	void render(render::draw_context& dc, view_controller_ptr /*controller*/) override
+	void render(render::draw_context& dc, view_controller* /*controller*/) override
 	{
 		if (_is_stack)
 		{
 			for (const auto& e : _stack) e->render(dc, {0, 0});
 		}
-		else if (_media_element)
+		else if (auto* const media = media_element())
 		{
 			// Subtitles rise clear of the caption as it fades in, as they rise clear of fullscreen's panel.
 			if (_display)
@@ -694,7 +747,7 @@ public:
 				if (_display) _display->_other_overlay_top = 0;
 			});
 
-			_media_element->render(dc, {0, 0});
+			media->render(dc, {0, 0});
 		}
 
 		if (const auto alpha = _caption_alpha.val() * dc.colors.alpha; alpha > 0.0f && !_caption_bounds.is_empty())
@@ -714,7 +767,7 @@ public:
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc,
 	                                             hit_test_context& ctx) override
 	{
 		// Close answers wherever it is, faded in or not: a pointer over it has shown it, and it stays while the pointer
@@ -724,19 +777,40 @@ public:
 			return make_other_screen_close_controller(host, _state, _close_bounds);
 		}
 
-		for (const auto& e : _is_stack ? _stack : std::vector<view_element_ptr>{_media_element})
+		if (_is_stack)
 		{
-			if (e && ctx.occluded(e->bounds)) return e->controller_from_location(host, loc, {}, ctx);
+			for (const auto& e : _stack)
+			{
+				if (e && ctx.occluded(e->bounds)) return e->controller_from_location(host, loc, {}, ctx);
+			}
+		}
+		else if (auto* const media = media_element(); media && ctx.occluded(media->bounds))
+		{
+			return media->controller_from_location(host, loc, {}, ctx);
 		}
 
 		return nullptr;
 	}
 
+	// What the frame hit tests into, among which it finds the element a gesture acts on: the stack, or the picture.
+	void visit_elements(core::function_ref<void(view_element&, pointi)> visit) override
+	{
+		if (_is_stack)
+		{
+			for (const auto& e : _stack)
+				if (e) visit(*e, {});
+		}
+		else if (auto* const media = media_element())
+		{
+			visit(*media, {});
+		}
+	}
+
 	// The wheel zooms a photo here about the pointer, a notch a step of the window's ladder, and a tilt moves it.
 	bool mouse_wheel(const pointi loc, const platform::wheel_notch notch) override
 	{
-		if (_is_stack || !_display || !_display->other_screen_zooms() || !_media_element ||
-		    !_media_element->bounds.contains(loc))
+		auto* const media = media_element();
+		if (_is_stack || !_display || !_display->other_screen_zooms() || !media || !media->bounds.contains(loc))
 			return false;
 
 		if (notch.is_horizontal())
@@ -746,9 +820,9 @@ public:
 			return true;
 		}
 
-		const auto anchor = pointd(loc - _media_element->bounds.top_left());
+		const auto anchor = pointd(loc - media->bounds.top_left());
 		for (auto i = 0; i < std::abs(notch.steps); ++i) _display->step_other_zoom(notch.steps > 0 ? 1 : -1, anchor);
-		_host->invalidate(ui::host_invalid::controller);
+		_host.invalidate(ui::host_invalid::controller);
 		return true;
 	}
 
@@ -758,7 +832,7 @@ public:
 		if (const auto hover = _close_bounds.contains(loc); hover != _close_hover)
 		{
 			_close_hover = hover;
-			_host->frame()->invalidate();
+			_host.frame().invalidate();
 		}
 		show_close(true);
 	}
@@ -784,9 +858,9 @@ public:
 		{
 			for (const auto& e : _stack) e->dispatch_event(event);
 		}
-		else if (_media_element)
+		else if (auto* const media = media_element())
 		{
-			_media_element->dispatch_event(event);
+			media->dispatch_event(event);
 		}
 	}
 };

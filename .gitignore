@@ -50,7 +50,6 @@ intermediate/
 exe/tiles/*.png
 /build
 # dd's record of the build trees it configured, which dd clean trusts.
-/.dd/state/
 
 # Captured test output and ad-hoc search scratch at the repository root.
 /test_*.txt

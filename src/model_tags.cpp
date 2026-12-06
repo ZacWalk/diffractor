@@ -15,7 +15,7 @@ void tag_set::make_unique()
 {
 	// The comparator must match the sort: a case-sensitive unique would leave both
 	// "Beach" and "beach" behind, which every other tag operation treats as one tag.
-	std::ranges::sort(_tags, core::path_iless());
+	std::ranges::sort(_tags, df::path_iless());
 	_tags.erase(std::ranges::unique(_tags, core::ieq()).begin(), _tags.end());
 }
 

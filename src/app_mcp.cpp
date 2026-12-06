@@ -320,9 +320,9 @@ core::mcp::server_info diffractor_agent::agent_info()
 	return {.name = "Diffractor", .version = df::format_version(true), .instructions = std::string(instructions)};
 }
 
-ui::window_frame_ptr diffractor_agent::agent_window()
+ui::window_frame& diffractor_agent::agent_window()
 {
-	return _app._window_started ? _app._app_frame : nullptr;
+	return _app._window_started ? _app.window() : ui::no_frame();
 }
 
 ui::frame_host* diffractor_agent::agent_window_host()
@@ -334,7 +334,7 @@ bool diffractor_agent::make_agent_window(std::string& why)
 {
 	if (!_app.start_window(why)) return false;
 	// The platform shows the windows init made; this one comes later, and out of sight, so it is shown here.
-	_app._app_frame->show(true);
+	_app.window().show(true);
 	return true;
 }
 
@@ -365,10 +365,10 @@ std::vector<ui::agent_command> diffractor_agent::agent_commands()
 
 void diffractor_agent::agent_open_menu(const ui::command_ptr& c)
 {
-	const auto& view = _app._view_frame;
-	if (!c || !c->menu || !view) return;
-	const auto middle = view->frame()->client_to_screen(view->_view_bounds.center());
-	_app.track_menu(view->frame(), recti(middle, sizei{}), c->menu());
+	if (!c || !c->menu) return;
+	auto& view = _app.body();
+	const auto middle = view.frame().client_to_screen(view._view_bounds.center());
+	_app.track_menu(view.frame(), recti(middle, sizei{}), c->menu());
 }
 
 std::vector<std::string> diffractor_agent::agent_busy()
@@ -466,24 +466,25 @@ void diffractor_agent::agent_targets(ui::agent_walk& walk)
 	auto& app = _app;
 
 	// The bars' controls, the boxes and the slider each called by what it is for.
-	const auto walk_bar = [&app, &walk](const std::shared_ptr<bar_frame>& bar, const std::string_view scope)
+	const auto walk_bar = [&app, &walk](const bar_frame& bar, const std::string_view scope)
 	{
-		if (!bar || !app._show_bars) return;
-		const ui::agent_region region{.scope = std::string(scope), .frame = bar->frame()};
+		if (!app._show_bars) return;
+		const ui::agent_region region{.scope = std::string(scope), .frame = bar.frame().id()};
 
-		for (const auto& c : bar->_controls)
+		for (auto* const c : bar._controls)
 		{
-			const auto* const name = c == app._search_edit        ? "address"
-			                         : c == app._filter_edit      ? "filter"
-			                         : c == app._item_size        ? "item size"
-			                         : c == app._face_filter_edit ? "people filter"
-			                         : c == app._face_size        ? "face size"
-			                                                      : "";
-			walk.control(region, c, name);
+			if (!c) continue;
+			const auto* const name = c == app._search_edit.get()        ? "address"
+			                         : c == app._filter_edit.get()      ? "filter"
+			                         : c == app._item_size.get()        ? "item size"
+			                         : c == app._face_filter_edit.get() ? "people filter"
+			                         : c == app._face_size.get()        ? "face size"
+			                                                            : "";
+			walk.control(region, *c, name);
 		}
 	};
 
-	walk_bar(app._title_bar, "title");
+	walk_bar(app.title_bar(), "title");
 
 	// The logo beside the title, which opens the help.
 	if (app._show_bars && app._app_logo && !app._title_bounds.is_empty())
@@ -493,26 +494,26 @@ void diffractor_agent::agent_targets(ui::agent_walk& walk)
 		logo.label = "logo";
 		logo.bounds = app._title_bounds;
 		logo.command = app.find_command(commands::view_help);
-		walk.target({.scope = "title", .frame = app._title_bar->frame()}, std::move(logo));
+		walk.target({.scope = "title", .frame = app.title_bar().frame().id()}, std::move(logo));
 	}
 
-	if (const auto& view = app._view_frame)
 	{
+		auto* const view = &app.body();
 		for (auto& region : view->keyboard_regions())
 		{
 			const auto area = region.area;
 			const ui::agent_region walked{.scope = std::string(area_name(area)),
-			                              .frame = view->frame(),
+			                              .frame = view->frame().id(),
 			                              .visible = region.clip,
 			                              .reveal = region.reveal,
-			                              .focus =
-			                                  [view, area](const ui::element_ptr& e, const int part, const recti bounds)
+			                              .focus = [view, area](ui::element& e, const int part, const recti bounds)
 			{
-				const keyboard_part focused{e, part, bounds};
+				const keyboard_part focused{&e, part, bounds};
 				view->keyboard_to(area, &focused);
 			}};
 
-			for (const auto& root : region.roots) walk.elements(walked, root, region.offset);
+			for (auto* const root : region.roots)
+				if (root) walk.elements(walked, *root, region.offset);
 		}
 
 		if (!view->_view_bounds.is_empty())
@@ -525,60 +526,64 @@ void diffractor_agent::agent_targets(ui::agent_walk& walk)
 			{
 				app.focus_view();
 			};
-			walk.target({.scope = "view", .frame = view->frame()}, std::move(content));
+			walk.target({.scope = "view", .frame = view->frame().id()}, std::move(content));
 		}
 
-		if (view->_strip->is_visible() && app._selector_frame && !app._selector_frame->_view_bounds.is_empty())
+		if (view->_strip->is_visible() && !app.strip()._view_bounds.is_empty())
 		{
 			ui::agent_target strip;
 			strip.kind = "content";
 			strip.label = "strip";
-			strip.bounds = app._selector_frame->_view_bounds;
-			walk.target({.scope = "strip", .frame = app._selector_frame->frame()}, std::move(strip));
+			strip.bounds = app.strip()._view_bounds;
+			walk.target({.scope = "strip", .frame = app.strip().frame().id()}, std::move(strip));
 		}
 	}
 
-	walk_bar(app._status_bar, "status");
+	walk_bar(app.status_bar(), "status");
 }
 
-bool diffractor_agent::agent_describe(const ui::element_ptr& e, ui::agent_element& description)
+bool diffractor_agent::agent_describe(const ui::element& e, ui::agent_element& description)
 {
 	auto known = true;
 
-	if (const auto* const title = dynamic_cast<const ui::title_control*>(e.get()))
+	if (const auto* const title = dynamic_cast<const ui::title_control*>(&e))
 	{
 		description.title = title->text();
 	}
-	else if (const auto* const title2 = dynamic_cast<const ui::title_control2*>(e.get()))
+	else if (const auto* const title2 = dynamic_cast<const ui::title_control2*>(&e))
 	{
 		description.title = title2->title();
 		description.text = title2->details();
 	}
-	else if (const auto* const busy = dynamic_cast<const ui::busy_control*>(e.get()))
+	else if (const auto* const busy = dynamic_cast<const ui::busy_control*>(&e))
 	{
 		description.text = busy->text();
 	}
-	else if (const auto* const labelled = dynamic_cast<const ui::labelled_element*>(e.get()))
+	else if (const auto* const labelled = dynamic_cast<const ui::labelled_element*>(&e))
 	{
 		description.label = labelled->label();
 	}
-	else if (const auto* const row = dynamic_cast<const ui::labelled_row*>(e.get()))
+	else if (const auto* const row = dynamic_cast<const ui::labelled_row*>(&e))
 	{
 		description.label = row->row_label();
 	}
-	else if (const auto list = std::dynamic_pointer_cast<ui::results_list>(e))
+	else if (auto* const list = dynamic_cast<ui::results_list*>(const_cast<ui::element*>(&e)))
 	{
 		// A list a search fills - Copy to folder's folders, the people naming a face offers - each row chosen as a
 		// click chooses it.
 		for (const auto& r : list->_results)
 		{
 			if (!r) continue;
-			const auto selected = list->_completes && list->_completes->selected() == r;
+			const auto selected = list->_completes.selected() == r.get();
+			platform::borrowed<ui::auto_complete_match> borrowed(r.get());
 			description.rows.push_back({r->edit_text(), selected,
-			                            [list, r] { list->selected(r, ui::complete_strategy_t::select_type::click); }});
+			                            list->_scope.guard([list, borrowed]
+			{
+				if (auto* const row = borrowed.get()) list->selected(row, ui::complete_strategy_t::select_type::click);
+			})});
 		}
 	}
-	else if (const auto link = std::dynamic_pointer_cast<command_link_element>(e))
+	else if (const auto* const link = dynamic_cast<const command_link_element*>(&e))
 	{
 		description.command = link->command();
 	}
@@ -589,7 +594,7 @@ bool diffractor_agent::agent_describe(const ui::element_ptr& e, ui::agent_elemen
 
 	// The parts the keyboard steps through - the stars of a rating, a monitor's buttons - or none, for what is only
 	// pointed into.
-	if (const auto* const source = dynamic_cast<const keyboard_parts_source*>(e.get()))
+	if (const auto* const source = dynamic_cast<const keyboard_parts_source*>(&e))
 	{
 		description.parts = source->keyboard_parts();
 		known = true;
@@ -602,19 +607,18 @@ std::vector<ui::agent_dialog> diffractor_agent::agent_dialogs()
 {
 	std::vector<ui::agent_dialog> result;
 
-	for (const auto& weak : open_dialogs())
+	for (const auto id : open_dialogs())
 	{
-		const auto d = weak.lock();
+		const auto* const d = find_dialog(id);
 		if (!d) continue;
 
 		ui::agent_dialog listed;
-		listed.frame = d->_frame ? d->_frame : ui::no_frame();
-		listed.host = d;
+		listed.frame = id;
 		listed.shows_work = d->_shows_work;
-		// A dialog that reports work under way stops the work as its Cancel button does.
-		listed.cancel = [weak]
+		// A dialog that reports work under way stops the work as its Cancel button does, while it is there.
+		listed.cancel = [id]
 		{
-			const auto shown = weak.lock();
+			const auto* const shown = find_dialog(id);
 			if (!shown) return;
 			if (const auto stop = shown->_close_cb) stop();
 			else shown->close(true);

@@ -36,7 +36,7 @@ template <typename val_t, typename sorter_t> std::vector<val_t> top_vec(std::vec
 	return results;
 }
 
-inline std::vector<std::string_view> top_map(const core::string_counts& counts, const int limit)
+inline std::vector<std::string_view> top_map(const df::string_counts& counts, const int limit)
 {
 	std::vector<std::pair<int, std::string_view>> all;
 	all.reserve(counts.size());

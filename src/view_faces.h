@@ -20,7 +20,7 @@ namespace ui
 {
 	class check_control;
 }
-using view_controls_host_ptr = std::shared_ptr<view_controls_host>;
+using view_controls_host_ptr = std::unique_ptr<view_controls_host>;
 
 // docs/faces.md#96-a-folders-faces: what Unknown is limited to - a folder and its subfolders - or, empty, nothing.
 struct faces_scope
@@ -108,10 +108,10 @@ face_name_plan plan_name_writes(const index_state& index, const faces::face_book
 // docs/faces.md#31-turning-it-on-and-off, from the Faces view and from Options: turning face search on for photos,
 // videos or both, and deleting what it found, ask first; turning a kind off does not, and turning on neither turns face
 // search off. Each saves the setting.
-bool turn_on_face_search(view_state& state, const ui::frame_ptr& parent, bool photos = true, bool videos = true);
+bool turn_on_face_search(view_state& state, ui::frame& parent, bool photos = true, bool videos = true);
 void turn_off_face_search(view_state& state);
 void pause_face_search(view_state& state, bool paused);
-bool delete_face_data(view_state& state, const ui::frame_ptr& parent);
+bool delete_face_data(view_state& state, ui::frame& parent);
 
 // docs/faces.md#65-saving-and-moving-the-face-book: the face book written to a CSV file, and one read into it, on a
 // worker; `done` is called on the UI thread with what to tell the user, and whether it went well.
@@ -134,7 +134,7 @@ struct picture_named
 
 // docs/faces.md#93-faces-on-a-picture: name or rename this face without leaving the picture, in the popup
 // docs/faces.md#95-naming-a-face describes; `offer_next` offers going on to the next picture once it is named.
-picture_named name_picture_face(view_state& state, const ui::frame_ptr& parent, uint32_t face, picture_naming how,
+picture_named name_picture_face(view_state& state, ui::frame& parent, uint32_t face, picture_naming how,
                                 bool offer_next);
 // docs/faces.md#93-faces-on-a-picture: confirm the person a face on a picture is suggested as, or rule them out for it.
 bool review_picture_face(view_state& state, uint32_t face, bool confirm);
@@ -171,7 +171,7 @@ using person_vocabulary = std::function<std::vector<person_word>(std::string_vie
 
 // The naming popup's list, for tests: `dialog` is what a double-click on a row answers, and `offer` the name a folder
 // offers (docs/faces.md#96-a-folders-faces).
-std::shared_ptr<ui::complete_strategy_t> make_person_picker_for_test(view_state& state, ui::dialog_frame_ptr dialog,
+std::unique_ptr<ui::complete_strategy_t> make_person_picker_for_test(view_state& state, ui::dialog_frame& dialog,
                                                                      std::vector<std::string> likely,
                                                                      std::vector<std::string> recent,
                                                                      std::vector<std::string> leave_out, bool preselect,
@@ -179,7 +179,7 @@ std::shared_ptr<ui::complete_strategy_t> make_person_picker_for_test(view_state&
 
 class face_crop_queue;
 
-class faces_view final : public view_base, public std::enable_shared_from_this<faces_view>
+class faces_view final : public view_base
 {
 public:
 	// A row of the People pane.
@@ -294,7 +294,7 @@ public:
 
 private:
 	view_state& _state;
-	view_host_ptr _host;
+	ui::element_host& _host;
 	sizei _extent;
 	double _scale_factor = 1.0;
 	std::string _title;
@@ -320,7 +320,8 @@ private:
 	int _groups_content_height = 0;
 	std::string _filter;
 	recti _no_matches_bounds;
-	std::shared_ptr<link_element> _clear_filter_link;
+	std::unique_ptr<link_element> _clear_filter_link;
+	std::unique_ptr<view_element> _clear_filter_host;
 
 	// One selected row lists its faces; several list a representative preview of each instead.
 	struct person_preview
@@ -341,9 +342,9 @@ private:
 	// docs/faces.md#96-a-folders-faces: the folder Unknown is limited to, until All Unknown - the link its header ends
 	// in, in the view's coordinates - shows the whole of it again.
 	faces_scope _scope;
-	std::shared_ptr<link_element> _all_unknown_link;
+	std::unique_ptr<link_element> _all_unknown_link;
 	// docs/faces.md#92-faces: a named person's page header ends in Their years, which opens their years in Explore.
-	std::shared_ptr<link_element> _years_link;
+	std::unique_ptr<link_element> _years_link;
 	int _hover = -1;
 	view_scroller _faces_scroller;
 	int _faces_content_height = 0;
@@ -465,6 +466,7 @@ private:
 	std::string _last_placement;
 	std::string _undo_detail;
 	std::optional<faces::book_edit> _placement_edit;
+	bool _placement_refreshes_model = false;
 	bool _combining = false;
 	struct placement_target
 	{
@@ -473,17 +475,20 @@ private:
 		uint32_t person = 0;
 		uint64_t generation = 0;
 	} _destination;
-	std::vector<std::pair<commands, ui::button_ptr>> _panel_commands;
+	// The panel of the view's controls, which the view makes again as it needs (controls()); the ids below are of its
+	// parts, set as it is made and cleared as the view is left, and found in it as they are changed.
+	std::unique_ptr<view_controls_host> _panel;
+	std::vector<std::pair<commands, ui::element_id>> _panel_commands;
 
 	// Scan progress updates independently of the selection.
 	bool _scan_photos = false;
 	bool _scan_videos = false;
-	std::weak_ptr<ui::check_control> _photos_check;
-	std::weak_ptr<ui::check_control> _videos_check;
-	std::shared_ptr<text_element> _progress_text;
-	ui::button_ptr _pause_button;
-	std::shared_ptr<text_element> _book_text;
-	ui::button_ptr _delete_button;
+	ui::element_id _photos_check = 0;
+	ui::element_id _videos_check = 0;
+	ui::element_id _progress_text = 0;
+	ui::element_id _pause_button = 0;
+	ui::element_id _book_text = 0;
+	ui::element_id _delete_button = 0;
 
 	// Crops cut off the UI thread for the rows and faces in and near view, kept while they are near it.
 	struct crop
@@ -503,6 +508,8 @@ private:
 	int _bubble_picture_edge = 0;
 	// In a video, the frame the bubble's face was found in, which the bubble shows rather than the whole video's.
 	std::optional<uint32_t> _bubble_frame_ms;
+	// What the workers make for the view reaches it only while it lives.
+	platform::ui_scope _ui_scope;
 
 	void request_model();
 	void model_built(faces_view_model_ptr model, uint64_t request);
@@ -552,7 +559,7 @@ private:
 	const faces_view_model::shown* single_selected_face() const;
 	const faces_view_model::shown* face_search_target() const;
 	std::string person_search_target() const;
-	void open_items(const df::search_t& search, const core::unique_paths& selection = {});
+	void open_items(const df::search_t& search, const df::unique_paths& selection = {});
 	void open_picture_in_folder(core::file_path path);
 	faces::face_ref ref_of(const faces_view_model::shown& s) const;
 	bool ask_name(std::string_view title, std::string_view info, std::string& name) const;
@@ -606,8 +613,8 @@ private:
 	drop_target target_at(pointi loc) const;
 	void ensure_row_visible(int row);
 	void ensure_visible(int cell);
-	bool key_down_groups(char32_t key, platform::key_state keys);
-	bool key_down_faces(char32_t key, platform::key_state keys);
+	bool key_down_groups(platform::key key, platform::key_state keys);
+	bool key_down_faces(platform::key key, platform::key_state keys);
 	void draw_rows(render::draw_context& dc) const;
 	void draw_cells(render::draw_context& dc) const;
 	void draw_people_review(render::draw_context& dc) const;
@@ -616,7 +623,7 @@ private:
 	void draw_drag(render::draw_context& dc) const;
 
 public:
-	faces_view(view_state& state, view_host_ptr host);
+	faces_view(view_state& state, ui::element_host& host);
 	~faces_view() override;
 
 	// Opens the view, on a named person if supplied.
@@ -747,21 +754,23 @@ public:
 		model_built(std::move(model), _model_request);
 	}
 
-	view_controls_host_ptr controls(const ui::frame_ptr& owner);
+	view_controls_host& controls(ui::frame& owner);
+	view_controls_host* panel() override { return _panel.get(); }
 
 	// view_base
 	void activate(sizei extent) override;
 	void deactivate() override;
 	void refresh() override;
 	void layout(render::measure_context& mc, sizei extent) override;
-	void render(render::draw_context& dc, view_controller_ptr controller) override;
+	void render(render::draw_context& dc, view_controller* controller) override;
 	std::vector<keyboard_region> keyboard_regions() override;
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, hit_test_context& ctx) override;
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, hit_test_context& ctx) override;
+	void visit_elements(core::function_ref<void(view_element&, pointi)> visit) override;
 	// A right-click on a face or a group selects it, where it is not selected already, and offers what can be done to
 	// it; anywhere else, the view's own commands.
 	view_menu context_menu(pointi loc) override;
 	bool mouse_wheel(pointi loc, platform::wheel_notch notch) override;
-	bool key_down(char32_t key, platform::key_state keys) override;
+	bool key_down(platform::key key, platform::key_state keys) override;
 	bool can_scroll(pointi loc) const override;
 	recti keyboard_bounds() const override;
 	bool escape() override;

@@ -1599,7 +1599,8 @@ class files final : core::no_copy
 	av_scaler& scaler();
 	core::surface_ptr decode_jpeg(core::cspan data, sizei target_extent, bool can_use_yuv,
 	                              std::optional<core::orientation> orientation_override, bool& is_yuv,
-	                              const core::cancel_token& token, decode_intent intent, bool fit_within_target = false);
+	                              const core::cancel_token& token, decode_intent intent,
+	                              bool fit_within_target = false);
 
 	friend core::surface_ptr files_test_hooks::decode_jpeg(files& ff, core::cspan data, sizei target_extent,
 	                                                       bool can_use_yuv, decode_intent intent, bool& is_yuv);
@@ -1612,7 +1613,7 @@ class files final : core::no_copy
 
 public:
 	files();
-	~files() override;
+	~files();
 
 	df::const_image_ptr surface_to_image(const core::const_surface_ptr& surface_in,
 	                                     const libfiles::metadata_blocks& metadata, const file_encode_params& params,

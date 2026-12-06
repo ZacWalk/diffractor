@@ -113,8 +113,7 @@ void rename_view::run()
 	const auto processing_generation = this->processing_generation();
 	const auto cancel_source = processing_cancel_source();
 	_status = std::string(tt.processing.sv());
-	const auto results = make_run_status(shared_from_this(), processing_generation, cancel_source, review_status,
-	                                     detach);
+	const auto results = make_run_status(*this, processing_generation, cancel_source, review_status, detach);
 
 	_state.queue_async(async_queue::work,
 	                   [renames, results, &s = _state, &index = _state.item_index, function = __FUNCTION__]
@@ -170,7 +169,7 @@ void rename_view::run()
 		// and the row that owns it renames from there; anything still parked when the run ends goes
 		// back where it came from. The test matches the one the plan used, or the run would park a
 		// path the plan never counted as free.
-		std::set<std::string, core::path_key_less> vacating;
+		std::set<std::string, df::path_key_less> vacating;
 
 		for (const auto& rename : renames)
 		{
@@ -194,7 +193,7 @@ void rename_view::run()
 			bool is_folder = false;
 		};
 
-		std::map<std::string, parked_path, core::path_key_less> parked;
+		std::map<std::string, parked_path, df::path_key_less> parked;
 		std::string first_recovery_error;
 
 		const auto remember_recovery_error = [&](const platform::file_op_result& op)
@@ -493,64 +492,65 @@ void rename_view::refresh()
 	_state.invalidate_view(view_invalid::view_layout | view_invalid::controller | view_invalid::status |
 	                       view_invalid::command_state);
 
-	const std::weak_ptr<rename_view> weak_view = shared_from_this();
-	_state.queue_async(async_queue::work, [&s = _state, weak_view, sources, name_template, start_seq, policy,
-	                                       completion_status, generation]
+	auto publish = _scope.guard([this, completion_status, generation](std::vector<rename_item> renames)
+	{
+		if (generation != _analysis_generation) return;
+
+		const auto error_text_color = ui::style::tone_text(ui::style::tone::failed);
+		const auto rename_text_color = ui::style::tone_text(ui::style::tone::accent);
+		std::vector<row_element_ptr> rows;
+		rows.reserve(renames.size());
+		int count = 0;
+		for (const auto& rename : renames)
+		{
+			auto row = std::make_shared<row_element>(*this);
+			row->_text[0] = rename.original_name;
+			row->_text[2] = rename.new_name;
+			row->_text_color[2] = rename.valid ? rename_text_color : error_text_color;
+			if (rename.valid && !rename.noop) row->_icons[1] = icon_index::next;
+			row->_work_index = count++;
+			rows.emplace_back(std::move(row));
+		}
+
+		review_rows(std::move(rows));
+		_renames = std::move(renames);
+		_analysis_valid = true;
+		_reviewing = false;
+		_status = completion_status;
+
+		// A dimmed Run is only honest if the view says what would make it work,
+		// and a resolved collision is part of what Review promises.
+		const auto collisions = count_rename_collisions(_renames, setting.rename.collision);
+		if (const auto summary = format_collision_summary(setting.rename.collision, collisions); !summary.empty())
+		{
+			_status += "   ";
+			_status += summary;
+		}
+		else if (const auto blocked = run_blocked_reason(); !blocked.empty())
+		{
+			_status += "   ";
+			_status += blocked;
+		}
+
+		_state.invalidate_view(view_invalid::view_layout | view_invalid::controller | view_invalid::status |
+		                       view_invalid::command_state);
+	});
+
+	_state.queue_async(async_queue::work,
+	                   [&s = _state, publish = std::move(publish), sources, name_template, start_seq, policy]
 	{
 		auto renames = calc_item_renames(sources, name_template, start_seq, policy);
-		s.queue_ui([weak_view, renames = std::move(renames), completion_status, generation]() mutable
-		{
-			const auto view = weak_view.lock();
-			if (!view || generation != view->_analysis_generation) return;
-
-			const auto error_text_color = ui::style::tone_text(ui::style::tone::failed);
-			const auto rename_text_color = ui::style::tone_text(ui::style::tone::accent);
-			std::vector<row_element_ptr> rows;
-			rows.reserve(renames.size());
-			int count = 0;
-			for (const auto& rename : renames)
-			{
-				auto row = std::make_shared<row_element>(*view);
-				row->_text[0] = rename.original_name;
-				row->_text[2] = rename.new_name;
-				row->_text_color[2] = rename.valid ? rename_text_color : error_text_color;
-				if (rename.valid && !rename.noop) row->_icons[1] = icon_index::next;
-				row->_work_index = count++;
-				rows.emplace_back(std::move(row));
-			}
-
-			view->review_rows(std::move(rows));
-			view->_renames = std::move(renames);
-			view->_analysis_valid = true;
-			view->_reviewing = false;
-			view->_status = completion_status;
-
-			// A dimmed Run is only honest if the view says what would make it work,
-			// and a resolved collision is part of what Review promises.
-			const auto collisions = count_rename_collisions(view->_renames, setting.rename.collision);
-			if (const auto summary = format_collision_summary(setting.rename.collision, collisions); !summary.empty())
-			{
-				view->_status += "   ";
-				view->_status += summary;
-			}
-			else if (const auto blocked = view->run_blocked_reason(); !blocked.empty())
-			{
-				view->_status += "   ";
-				view->_status += blocked;
-			}
-
-			view->_state.invalidate_view(view_invalid::view_layout | view_invalid::controller | view_invalid::status |
-			                             view_invalid::command_state);
-		});
+		s.queue_ui([publish, renames = std::move(renames)]() mutable { publish(std::move(renames)); });
 	});
 }
 
-view_controls_host_ptr rename_view::controls(const ui::frame_ptr& owner)
+view_controls_host& rename_view::controls(ui::frame& owner)
 {
-	auto result = std::make_shared<view_controls_host>(_state);
+	_panel = std::make_unique<view_controls_host>(_state, _host);
+	auto* const result = _panel.get();
 
 	const auto& items = _state.selected_items();
-	const auto& frame = owner;
+	auto& frame = owner;
 
 	std::vector<std::string> folder_structure_completes{
 		setting.rename.name_template,
@@ -567,33 +567,36 @@ view_controls_host_ptr rename_view::controls(const ui::frame_ptr& owner)
 	const auto last = std::unique(folder_structure_completes.begin(), folder_structure_completes.end());
 	// Move duplicates
 	folder_structure_completes.erase(last, folder_structure_completes.end());
-	const auto selection_thumbnails = std::make_shared<ui::selection_thumbnails_control>(frame);
+	auto selection_thumbnails = std::make_unique<ui::selection_thumbnails_control>(frame);
 	selection_thumbnails->selection_async(items.thumbs(), items.size(), _state._async);
 
-	const auto name_template = std::make_shared<ui::edit_picker_control>(frame, setting.rename.name_template,
-	                                                                     folder_structure_completes,
-	                                                                     [this](std::string_view) { refresh(); });
+	auto name_template = std::make_unique<ui::edit_picker_control>(frame, setting.rename.name_template,
+	                                                               folder_structure_completes,
+	                                                               [this](std::string_view) { refresh(); });
+	auto* const name_template_raw = name_template.get();
 
-	const std::vector<view_element_ptr> controls = {
-		std::make_shared<view_info_element>(icon_index::rename, tt.command_rename_files, tt.rename_info),
-		selection_thumbnails,
-		std::make_shared<text_element>(format_plural_text(tt.rename_fmt, items)),
-		std::make_shared<divider_element>(),
-		std::make_shared<text_element>(tt.rename_template_label),
-		name_template,
-		std::make_shared<ui::edit_control>(frame, tt.rename_template_start_label, setting.rename.start_seq,
-	                                       [this](std::string_view) { refresh(); }),
-		create_collision_policy_control(frame, setting.rename.collision, [this] { refresh(); }),
-		std::make_shared<divider_element>(),
-		std::make_shared<text_element>(tt.rename_help_template_1),
-		std::make_shared<bullet_element>(icon_index::bullet, tt.rename_help_template_2),
-		std::make_shared<bullet_element>(icon_index::bullet, tt.rename_help_template_3),
-		std::make_shared<text_element>(tt.for_example),
-		std::make_shared<bullet_element>(icon_index::bullet, tt.rename_help_template_example_2),
-		std::make_shared<bullet_element>(icon_index::bullet, tt.rename_help_template_example_3),
-		std::make_shared<bullet_element>(icon_index::bullet, tt.rename_help_template_example_4),
-		std::make_shared<link_element>(tt.more_template_information, [] { platform::open(doc_template_url); }),
-	};
+	std::vector<view_element_ptr> controls;
+	controls.emplace_back(
+		std::make_unique<view_info_element>(icon_index::rename, tt.command_rename_files, tt.rename_info));
+	controls.emplace_back(std::move(selection_thumbnails));
+	controls.emplace_back(std::make_unique<text_element>(format_plural_text(tt.rename_fmt, items)));
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::make_unique<text_element>(tt.rename_template_label));
+	controls.emplace_back(std::move(name_template));
+	controls.emplace_back(std::make_unique<ui::edit_control>(frame, tt.rename_template_start_label,
+	                                                         setting.rename.start_seq,
+	                                                         [this](std::string_view) { refresh(); }));
+	controls.emplace_back(create_collision_policy_control(frame, setting.rename.collision, [this] { refresh(); }));
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::make_unique<text_element>(tt.rename_help_template_1));
+	controls.emplace_back(std::make_unique<bullet_element>(icon_index::bullet, tt.rename_help_template_2));
+	controls.emplace_back(std::make_unique<bullet_element>(icon_index::bullet, tt.rename_help_template_3));
+	controls.emplace_back(std::make_unique<text_element>(tt.for_example));
+	controls.emplace_back(std::make_unique<bullet_element>(icon_index::bullet, tt.rename_help_template_example_2));
+	controls.emplace_back(std::make_unique<bullet_element>(icon_index::bullet, tt.rename_help_template_example_3));
+	controls.emplace_back(std::make_unique<bullet_element>(icon_index::bullet, tt.rename_help_template_example_4));
+	controls.emplace_back(
+		std::make_unique<link_element>(tt.more_template_information, [] { platform::open(doc_template_url); }));
 
 	for (const auto& c : controls)
 	{
@@ -601,13 +604,12 @@ view_controls_host_ptr rename_view::controls(const ui::frame_ptr& owner)
 		c->margin.cy = 4;
 	}
 
-	result->_controls = controls;
-	result->_frame = frame;
+	result->_controls = std::move(controls);
 	// The template is the one thing this view exists to edit, so it opens ready for typing.
-	result->initial_focus = [name_template]
+	result->initial_focus = [name_template_raw]
 	{
-		name_template->focus();
+		name_template_raw->focus();
 	};
 
-	return result;
+	return *result;
 }

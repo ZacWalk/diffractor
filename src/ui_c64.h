@@ -37,10 +37,7 @@ void draw_c64_cartridge(render::draw_context& dc, recti r, std::string_view titl
 // The listing as the C64 lists a disk, in its own blue. A row naming something the machine can start is drawn
 // reversed under the pointer and runs it when clicked; a file holding just one such thing - a program file, a
 // tape of one program - has a Start button under it as well.
-class commodore_disk_control final :
-	public view_element,
-	public std::enable_shared_from_this<commodore_disk_control>,
-	public keyboard_parts_source
+class commodore_disk_control final : public view_element, public keyboard_parts_source
 {
 public:
 	commodore_disk_control(view_state& state, display_state_ptr display, const view_element_options& style_in);
@@ -51,7 +48,7 @@ public:
 	void hover(interaction_context& ic) override;
 	void tooltip(view_hover_element& hover, pointi loc, pointi element_offset) const override;
 	void dispatch_event(const view_element_event& event) override;
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 	                                             hit_test_context& ctx) override;
 	// Each row that runs, then Start.
 	std::vector<recti> keyboard_parts() const override;
@@ -97,10 +94,7 @@ private:
 
 // A cartridge file in the media pane: the cartridge drawn as one, in a panel of the stack, with Start under it.
 // A click on the cartridge or on Start runs it, as Start under a program's listing does.
-class c64_cartridge_control final :
-	public view_element,
-	public std::enable_shared_from_this<c64_cartridge_control>,
-	public keyboard_parts_source
+class c64_cartridge_control final : public view_element, public keyboard_parts_source
 {
 public:
 	c64_cartridge_control(view_state& state, display_state_ptr display);
@@ -111,7 +105,7 @@ public:
 	void hover(interaction_context& ic) override;
 	void tooltip(view_hover_element& hover, pointi loc, pointi element_offset) const override;
 	void dispatch_event(const view_element_event& event) override;
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 	                                             hit_test_context& ctx) override;
 	// Start, which the cartridge itself does too.
 	std::vector<recti> keyboard_parts() const override;
@@ -149,10 +143,7 @@ private:
 
 // The running machine: its picture, fitted to the pane, and under it Back, the port its joystick is in and the
 // keys it takes. The keys reach it through view_state::c64_key_down while the view has the focus.
-class c64_screen_control final :
-	public view_element,
-	public std::enable_shared_from_this<c64_screen_control>,
-	public keyboard_parts_source
+class c64_screen_control final : public view_element, public keyboard_parts_source
 {
 public:
 	// other_screen draws the picture alone, for what the window shows on another screen; the window's own draws its
@@ -164,7 +155,7 @@ public:
 	void render(render::draw_context& dc, pointi element_offset) const override;
 	void hover(interaction_context& ic) override;
 	void dispatch_event(const view_element_event& event) override;
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 	                                             hit_test_context& ctx) override;
 	// Back, then the joystick's port while the machine runs. The picture is the machine's, which has the keys.
 	std::vector<recti> keyboard_parts() const override;

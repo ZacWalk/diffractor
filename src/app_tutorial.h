@@ -124,7 +124,7 @@ struct tutorial_step
 	std::string text;
 	tutorial_anchor anchor;
 	commands command = commands::none;
-	char32_t key = 0;
+	platform::key key = platform::key::none;
 	// The modifiers of a click, a key or a select.
 	platform::key_state keys;
 	// tooltips on.
@@ -264,14 +264,14 @@ private:
 	pointi pointer_now() const;
 	void hover();
 	// The window a point on the screen is on: what the window shows on another screen, or the window.
-	ui::frame_ptr frame_at(pointi at) const;
+	ui::frame& frame_at(pointi at) const;
 	// Pointer input where the drawn pointer is, given to the window as its own; false where the window takes none.
 	bool send_pointer_input(platform::pointer_action input, platform::pointer_button button, platform::key_state keys,
 	                        pointi at);
 	void click(bool twice, platform::key_state keys);
 	void right_click(platform::key_state keys);
 	void wheel(int notches);
-	void key(char32_t key, platform::key_state keys);
+	void key(platform::key key, platform::key_state keys);
 	void finish(std::string_view outcome, bool ok);
 	void say(std::string_view text) const;
 	// What the window shows: the view, the search and how many items are selected, for the log of a run.
@@ -281,7 +281,6 @@ private:
 	app_frame& _app;
 	tutorial_options _options;
 	tutorial_outcome _outcome;
-	std::shared_ptr<bool> _alive = std::make_shared<bool>(true);
 
 	stage _stage = stage::loading;
 	double _stage_started = 0.0;
@@ -320,4 +319,6 @@ private:
 	// In a tick, which a dialog or menu a step opens ticks again from inside; and waiting for one to close.
 	bool _ticking = false;
 	bool _waiting = false;
+	// The script read on a worker reaches the player only while it lives.
+	platform::ui_scope _scope;
 };

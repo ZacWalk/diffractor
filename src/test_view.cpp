@@ -46,6 +46,7 @@
 #include "app_command_status.h"
 #include "libdesktop/render/software.h"
 #include "libdesktop/ui/test_support.h"
+#include "app.h"
 
 extern std::function<void()> test_during_detach_file_handles;
 
@@ -1682,7 +1683,8 @@ static void should_range_select_across_selector()
 
 	assert_equal(true, shown.size() > 4, "test folder has enough items for a range");
 
-	const auto selector = std::make_shared<selector_view>(f.state, nullptr, nullptr);
+	detached_test_host selector_host;
+	const auto selector = std::make_unique<selector_view>(f.state, selector_host, nullptr);
 	selector->filter(is_file_item);
 	selector->activate({0, 0});
 
@@ -1746,7 +1748,7 @@ static void should_show_selected_thumbnail_without_waiting()
 {
 	null_state_strategy ss;
 	null_async_strategy as;
-	const view_host_base_ptr view;
+	view_host_base* const view = nullptr;
 
 	const location_cache locations;
 	index_state index(as, locations);
@@ -1822,7 +1824,7 @@ static void should_stage_neighbour_stand_ins()
 {
 	null_state_strategy ss;
 	null_async_strategy as;
-	const view_host_base_ptr view;
+	view_host_base* const view = nullptr;
 
 	const location_cache locations;
 	index_state index(as, locations);
@@ -1880,52 +1882,53 @@ static void should_hold_media_column_still_as_detail_arrives()
 {
 	flex_test_measure_context mc;
 
-	const auto media = std::make_shared<flex_test_element>(sizei{200, 400});
-	media->flex = media->flex | flex_item::media;
+	flex_test_element media(sizei{200, 400});
+	media.flex = media.flex | flex_item::media;
+	flex_test_element group(sizei{200, 20});
 
-	const std::vector<view_element_ptr> priority{media, std::make_shared<flex_test_element>(sizei{200, 20})};
+	const std::vector<view_element*> priority{&media, &group};
 	const auto& all = priority;
 
 	constexpr recti pane{0, 0, 200, 600};
 
-	const auto arrange = [&](const std::vector<view_element_ptr>& detail)
+	const auto arrange = [&](const std::vector<view_element*>& detail)
 	{
-		const media_column_inputs in{&priority, &detail, &all, pane, media};
+		const media_column_inputs in{priority, detail, all, pane, &media};
 		return layout_media_column(in, mc);
 	};
 
 	// Enough detail to take the column past the pane, which is where a late row could have cost the
 	// picture its height.
-	const auto row = []
-	{
-		return std::make_shared<flex_test_element>(sizei{200, 300});
-	};
-	const std::vector<view_element_ptr> many_rows{row(), row()};
+	flex_test_element r1(sizei{200, 300});
+	flex_test_element r2(sizei{200, 300});
+	flex_test_element r3(sizei{200, 300});
+	const std::vector<view_element*> many_rows{&r1, &r2};
 	const auto height_with_many = arrange(many_rows);
-	const auto overflowing_bounds = media->bounds;
+	const auto overflowing_bounds = media.bounds;
 
 	assert_equal(pane.top, overflowing_bounds.top, "an overflowing column starts at the top of the pane");
 	assert_equal(400, overflowing_bounds.height(), "the media keeps its own height");
 
-	const std::vector<view_element_ptr> more_rows{row(), row(), row()};
+	const std::vector<view_element*> more_rows{&r1, &r2, &r3};
 	const auto height_with_more = arrange(more_rows);
 
-	assert_equal(true, media->bounds == overflowing_bounds, "detail past the pane height never moves the media");
+	assert_equal(true, media.bounds == overflowing_bounds, "detail past the pane height never moves the media");
 	assert_equal(true, height_with_more > height_with_many, "detail grows the scrollable height instead");
 
 	// While the column fits, it is centred as one composition, so the media gives up exactly half of
 	// what the new row took and never any of its own height.
-	const std::vector<view_element_ptr> no_detail;
+	const std::vector<view_element*> no_detail;
 	arrange(no_detail);
-	const auto centred_bounds = media->bounds;
+	const auto centred_bounds = media.bounds;
 
 	assert_equal(true, centred_bounds.top > pane.top, "a column that fits does not sit against the top");
 
-	const std::vector<view_element_ptr> one_row{std::make_shared<flex_test_element>(sizei{200, 40})};
+	flex_test_element small_row(sizei{200, 40});
+	const std::vector<view_element*> one_row{&small_row};
 	arrange(one_row);
 
-	assert_equal(centred_bounds.height(), media->bounds.height(), "a detail row never resizes the media");
-	assert_equal(centred_bounds.top - (40 + ui::panel_element::spacing) / 2, media->bounds.top,
+	assert_equal(centred_bounds.height(), media.bounds.height(), "a detail row never resizes the media");
+	assert_equal(centred_bounds.top - (40 + ui::panel_element::spacing) / 2, media.bounds.top,
 	             "it moves the composition by half the row and its standard gap");
 }
 
@@ -1936,31 +1939,31 @@ static void should_fit_the_whole_primary_block_in_the_media_column()
 {
 	flex_test_measure_context mc;
 	constexpr recti pane{0, 0, 200, 300};
-	const std::vector<view_element_ptr> no_detail;
+	const std::vector<view_element*> no_detail;
 
-	const auto arrange = [&](const sizei media_extent, const view_element_ptr& toggle)
+	const auto arrange = [&](const sizei media_extent, view_element& toggle)
 	{
-		const auto media = std::make_shared<flex_test_element>(media_extent);
+		auto media = std::make_unique<flex_test_element>(media_extent);
 		media->flex = media->flex | flex_item::media;
-		const std::vector<view_element_ptr> priority{media, std::make_shared<flex_test_element>(sizei{200, 20}),
-		                                             toggle};
-		const media_column_inputs in{&priority, &no_detail, &priority, pane, media};
+		flex_test_element middle(sizei{200, 20});
+		const std::vector<view_element*> priority{media.get(), &middle, &toggle};
+		const media_column_inputs in{priority, no_detail, priority, pane, media.get()};
 		layout_media_column(in, mc);
 		return media;
 	};
 
 	// Portrait: taller than the pane on its own, so the media must give way.
-	auto tall_toggle = std::make_shared<flex_test_element>(sizei{200, 20});
+	flex_test_element tall_toggle(sizei{200, 20});
 	const auto tall_media = arrange(sizei{200, 400}, tall_toggle);
 
 	assert_equal(true, tall_media->bounds.top >= pane.top, "a portrait image starts inside the pane");
-	assert_equal(true, tall_toggle->bounds.bottom <= pane.bottom, "the verbose toggle stays inside the pane");
+	assert_equal(true, tall_toggle.bounds.bottom <= pane.bottom, "the verbose toggle stays inside the pane");
 
 	// Landscape: everything fits, so the block centres rather than sitting at the top.
-	auto short_toggle = std::make_shared<flex_test_element>(sizei{200, 20});
+	flex_test_element short_toggle(sizei{200, 20});
 	const auto short_media = arrange(sizei{200, 100}, short_toggle);
 	const auto above = short_media->bounds.top - pane.top;
-	const auto below = pane.bottom - short_toggle->bounds.bottom;
+	const auto below = pane.bottom - short_toggle.bounds.bottom;
 
 	assert_equal(true, above > 0, "a block that fits does not sit against the top");
 	assert_equal(true, std::abs(above - below) <= 1, "it is centred vertically");
@@ -1968,14 +1971,14 @@ static void should_fit_the_whole_primary_block_in_the_media_column()
 	// Shorter than the block can be made even with the media at its floor. Centring the overflow would
 	// push the top of the image above the pane, where the scroller cannot reach it.
 	constexpr recti short_pane{0, 0, 200, 150};
-	const auto squeezed = std::make_shared<flex_test_element>(sizei{200, 400});
-	squeezed->flex = squeezed->flex | flex_item::media;
-	const auto big_group = std::make_shared<flex_test_element>(sizei{200, 120});
-	const std::vector<view_element_ptr> cramped{squeezed, big_group};
-	const media_column_inputs cramped_in{&cramped, &no_detail, &cramped, short_pane, squeezed};
+	flex_test_element squeezed(sizei{200, 400});
+	squeezed.flex = squeezed.flex | flex_item::media;
+	flex_test_element big_group(sizei{200, 120});
+	const std::vector<view_element*> cramped{&squeezed, &big_group};
+	const media_column_inputs cramped_in{cramped, no_detail, cramped, short_pane, &squeezed};
 	layout_media_column(cramped_in, mc);
 
-	assert_equal(true, squeezed->bounds.top >= short_pane.top, "an overflowing block is never clipped off the top");
+	assert_equal(true, squeezed.bounds.top >= short_pane.top, "an overflowing block is never clipped off the top");
 }
 
 // A description is placed under the block it belongs to rather than at the bottom edge of the pane.
@@ -1987,22 +1990,22 @@ static void should_follow_a_centred_block_with_its_detail()
 	flex_test_measure_context mc;
 	constexpr recti pane{0, 0, 200, 600};
 
-	const auto media = std::make_shared<flex_test_element>(sizei{200, 200});
-	media->flex = media->flex | flex_item::media;
-	const auto group = std::make_shared<flex_test_element>(sizei{200, 40});
-	const auto description = std::make_shared<flex_test_element>(sizei{200, 60});
+	flex_test_element media(sizei{200, 200});
+	media.flex = media.flex | flex_item::media;
+	flex_test_element group(sizei{200, 40});
+	flex_test_element description(sizei{200, 60});
 
-	const std::vector<view_element_ptr> priority{media, group};
-	const std::vector<view_element_ptr> detail{description};
-	const std::vector<view_element_ptr> all{media, group, description};
+	const std::vector<view_element*> priority{&media, &group};
+	const std::vector<view_element*> detail{&description};
+	const std::vector<view_element*> all{&media, &group, &description};
 
-	const media_column_inputs in{&priority, &detail, &all, pane, media};
+	const media_column_inputs in{priority, detail, all, pane, &media};
 	layout_media_column(in, mc);
 
-	assert_equal(group->bounds.bottom + ui::panel_element::spacing, description->bounds.top,
+	assert_equal(group.bounds.bottom + ui::panel_element::spacing, description.bounds.top,
 	             "the detail follows with the same gap as the primary panels");
-	assert_equal(true, description->bounds.bottom <= pane.bottom, "a short description is read without scrolling");
-	assert_equal(true, media->bounds.top > pane.top, "the block is still centred rather than held at the top");
+	assert_equal(true, description.bounds.bottom <= pane.bottom, "a short description is read without scrolling");
+	assert_equal(true, media.bounds.top > pane.top, "the block is still centred rather than held at the top");
 }
 
 // The information in the block was unbounded while the media was the only thing that ever gave way,
@@ -2014,31 +2017,31 @@ static void should_keep_half_the_pane_for_the_media()
 	flex_test_measure_context mc;
 	constexpr recti pane{0, 0, 200, 400};
 
-	const auto media = std::make_shared<flex_test_element>(sizei{200, 400});
-	media->flex = media->flex | flex_item::media;
+	flex_test_element media(sizei{200, 400});
+	media.flex = media.flex | flex_item::media;
 	// More information than the whole pane can hold: a panel plus a stream table.
-	const auto group = std::make_shared<flex_test_element>(sizei{200, 500});
+	flex_test_element group(sizei{200, 500});
 
-	const std::vector<view_element_ptr> priority{media, group};
-	const std::vector<view_element_ptr> no_detail;
+	const std::vector<view_element*> priority{&media, &group};
+	const std::vector<view_element*> no_detail;
 
-	const media_column_inputs in{&priority, &no_detail, &priority, pane, media};
+	const media_column_inputs in{priority, no_detail, priority, pane, &media};
 	const auto content_height = layout_media_column(in, mc);
 
-	assert_equal(pane.height() / 2, media->bounds.height(), "the media keeps half the pane");
-	assert_equal(media->bounds.bottom + ui::panel_element::spacing, group->bounds.top,
+	assert_equal(pane.height() / 2, media.bounds.height(), "the media keeps half the pane");
+	assert_equal(media.bounds.bottom + ui::panel_element::spacing, group.bounds.top,
 	             "the information follows with the standard gap");
 	assert_equal(true, content_height > pane.height(), "what does not fit scrolls rather than crushing the media");
 
 	// A media pane that never wanted the half keeps its own height; the budget is a floor on shrinking,
 	// never a reservation that pads a small picture out.
-	const auto small = std::make_shared<flex_test_element>(sizei{200, 80});
-	small->flex = small->flex | flex_item::media;
-	const std::vector<view_element_ptr> small_priority{small, group};
-	const media_column_inputs small_in{&small_priority, &no_detail, &small_priority, pane, small};
+	flex_test_element small(sizei{200, 80});
+	small.flex = small.flex | flex_item::media;
+	const std::vector<view_element*> small_priority{&small, &group};
+	const media_column_inputs small_in{small_priority, no_detail, small_priority, pane, &small};
 	layout_media_column(small_in, mc);
 
-	assert_equal(80, small->bounds.height(), "a picture shorter than the budget is not grown to it");
+	assert_equal(80, small.bounds.height(), "a picture shorter than the budget is not grown to it");
 }
 
 // Verbose metadata open. More of it than the pane can hold is the normal case, and the column then
@@ -2051,37 +2054,37 @@ static void should_follow_the_primary_block_when_verbose_is_open()
 	flex_test_measure_context mc;
 	constexpr recti pane{0, 0, 200, 300};
 
-	const auto media = std::make_shared<flex_test_element>(sizei{200, 100});
-	media->flex = media->flex | flex_item::media;
-	const auto group = std::make_shared<flex_test_element>(sizei{200, 20});
-	const auto verbose = std::make_shared<flex_test_element>(sizei{200, 50});
+	flex_test_element media(sizei{200, 100});
+	media.flex = media.flex | flex_item::media;
+	flex_test_element group(sizei{200, 20});
+	flex_test_element verbose(sizei{200, 50});
 
-	const std::vector<view_element_ptr> priority{media, group};
-	const std::vector<view_element_ptr> detail{verbose};
-	const std::vector<view_element_ptr> all{media, group, verbose};
+	const std::vector<view_element*> priority{&media, &group};
+	const std::vector<view_element*> detail{&verbose};
+	const std::vector<view_element*> all{&media, &group, &verbose};
 
-	const media_column_inputs in{&priority, &detail, &all, pane, media};
+	const media_column_inputs in{priority, detail, all, pane, &media};
 	const auto content_height = layout_media_column(in, mc);
 
-	const auto above = media->bounds.top - pane.top;
-	const auto below = pane.bottom - verbose->bounds.bottom;
+	const auto above = media.bounds.top - pane.top;
+	const auto below = pane.bottom - verbose.bounds.bottom;
 
 	assert_equal(true, above > 0, "a little metadata does not pin the picture to the top");
 	assert_equal(true, std::abs(above - below) <= 1, "the column centres as one composition");
-	assert_equal(group->bounds.bottom + ui::panel_element::spacing, verbose->bounds.top,
+	assert_equal(group.bounds.bottom + ui::panel_element::spacing, verbose.bounds.top,
 	             "verbose metadata follows with the standard panel gap");
-	assert_equal(true, content_height >= verbose->bounds.bottom - pane.top, "the scroll extent reaches it");
+	assert_equal(true, content_height >= verbose.bounds.bottom - pane.top, "the scroll extent reaches it");
 
 	// More metadata than the pane can hold: there is nothing to centre in, so the column starts at the
 	// top and the rest scrolls.
-	const auto long_verbose = std::make_shared<flex_test_element>(sizei{200, 400});
-	const std::vector<view_element_ptr> long_detail{long_verbose};
-	const std::vector<view_element_ptr> long_all{media, group, long_verbose};
-	const media_column_inputs long_in{&priority, &long_detail, &long_all, pane, media};
+	flex_test_element long_verbose(sizei{200, 400});
+	const std::vector<view_element*> long_detail{&long_verbose};
+	const std::vector<view_element*> long_all{&media, &group, &long_verbose};
+	const media_column_inputs long_in{priority, long_detail, long_all, pane, &media};
 	const auto long_height = layout_media_column(long_in, mc);
 
-	assert_equal(pane.top, media->bounds.top, "an overflowing column is aligned to the top");
-	assert_equal(group->bounds.bottom + ui::panel_element::spacing, long_verbose->bounds.top,
+	assert_equal(pane.top, media.bounds.top, "an overflowing column is aligned to the top");
+	assert_equal(group.bounds.bottom + ui::panel_element::spacing, long_verbose.bounds.top,
 	             "and preserves the same gap when the column scrolls");
 	assert_equal(true, long_height > pane.height(), "what does not fit scrolls");
 }
@@ -2093,17 +2096,17 @@ static void should_centre_a_media_column_with_no_detail()
 	flex_test_measure_context mc;
 	constexpr recti pane{0, 0, 200, 300};
 
-	const auto collage = std::make_shared<flex_test_element>(sizei{200, 100});
-	const auto controls = std::make_shared<flex_test_element>(sizei{200, 40});
+	flex_test_element collage(sizei{200, 100});
+	flex_test_element controls(sizei{200, 40});
 
-	const std::vector<view_element_ptr> priority{collage, controls};
-	const std::vector<view_element_ptr> no_detail;
+	const std::vector<view_element*> priority{&collage, &controls};
+	const std::vector<view_element*> no_detail;
 
-	const media_column_inputs in{&priority, &no_detail, &priority, pane, nullptr};
+	const media_column_inputs in{priority, no_detail, priority, pane, nullptr};
 	layout_media_column(in, mc);
 
-	const auto above = collage->bounds.top - pane.top;
-	const auto below = pane.bottom - controls->bounds.bottom;
+	const auto above = collage.bounds.top - pane.top;
+	const auto below = pane.bottom - controls.bounds.bottom;
 
 	assert_equal(true, above > 0, "a selection panel with no detail does not sit against the top");
 	assert_equal(true, std::abs(above - below) <= 1, "it is centred vertically");
@@ -2176,23 +2179,23 @@ static void should_preserve_view_scroller_anchor_across_layout()
 	view_scroller scroller;
 	constexpr recti client_bounds(0, 0, 100, 200);
 	constexpr recti scroll_bounds(90, 0, 100, 200);
-	const auto element = std::make_shared<text_element>("anchor");
+	const auto element = std::make_unique<text_element>("anchor");
 	element->bounds = {0, 350, 100, 450};
 
 	scroller.layout({100, 1000}, client_bounds, scroll_bounds);
 	scroller.scroll_offset({scroller.scroll_offset().x, 300});
-	const auto anchor = scroller.capture_anchor(element);
+	const auto anchor = scroller.capture_anchor(element.get());
 	assert_equal(50, anchor.device_top, "scroll anchor captures device position");
 
 	element->bounds = {0, 500, 100, 600};
 	scroller.layout({100, 1200}, client_bounds, scroll_bounds);
-	assert_equal(450, scroller.anchor_offset(anchor, true), "current element preserves device position");
-	assert_equal(375, scroller.anchor_offset(anchor, false), "replaced element preserves scroll ratio");
+	assert_equal(450, scroller.anchor_offset(anchor, element.get()), "current element preserves device position");
+	assert_equal(375, scroller.anchor_offset(anchor, nullptr), "replaced element preserves scroll ratio");
 
 	scroller.scroll_offset({scroller.scroll_offset().x, 0});
-	const auto top_anchor = scroller.capture_anchor(element);
+	const auto top_anchor = scroller.capture_anchor(element.get());
 	element->bounds = {0, 700, 100, 800};
-	assert_equal(0, scroller.anchor_offset(top_anchor, true), "top remains top after layout");
+	assert_equal(0, scroller.anchor_offset(top_anchor, element.get()), "top remains top after layout");
 }
 
 static void should_map_the_view_scroller_track_to_the_list()
@@ -2211,20 +2214,19 @@ static void should_map_the_view_scroller_track_to_the_list()
 	assert_equal(0, scroller.scrollbar_pos_to_logical(track.top), "track start maps to list start");
 }
 
-class scroller_test_host final : public std::enable_shared_from_this<scroller_test_host>, public view_host
+class scroller_test_host final : public view_host
 {
 public:
-	const ui::frame_ptr frame() const override { return ui::no_frame(); }
-	const ui::frame_ptr owner() override { return nullptr; }
+	// Destroyed in place, it lets go of its gesture first.
+	~scroller_test_host() override { reset_controller(); }
+	ui::frame& frame() const override { return ui::no_frame(); }
+	ui::frame& owner() override { return ui::no_frame(); }
 
 	void on_window_layout(render::measure_context& /*mc*/, const sizei /*extent*/, bool /*is_minimized*/) override {}
 	void on_window_paint(render::draw_context& /*dc*/) override {}
-	void tick() override {}
-	void activate(bool /*is_active*/) override {}
-	bool key_down(const char32_t /*c*/, const platform::key_state /*keys*/) override { return false; }
 	void track_menu(const recti /*bounds*/, const std::vector<ui::command_ptr>& /*commands*/) override {}
 	void controller_changed() override {}
-	void invalidate_element(const view_element_ptr& /*e*/) override {}
+	void invalidate_element(const view_element& /*e*/) override {}
 	void invalidate_view(const view_invalid /*invalid*/) override {}
 	view_controller_ptr controller_from_location(pointi /*loc*/, hit_test_context& /*ctx*/) override { return nullptr; }
 };
@@ -2245,18 +2247,18 @@ static void should_drag_view_scroller_thumb_from_grab_point()
 
 	// A drag holds the point it grabbed: releasing without moving must leave the thumb where it
 	// was, rather than re-centring it on the cursor as an unheld press on bare track does.
-	const auto host = std::make_shared<scroller_test_host>();
+	scroller_test_host host;
 	const auto grab = scroller.thumb_origin() + 3;
 	scroll_controller held(host, scroller, scroller.scroll_bounds());
-	held.on_pointer_down({.loc = {95, grab}});
-	held.on_pointer_up({.loc = {95, grab}});
+	held.send_event(ui::pointer_down_event{{.loc = {95, grab}}});
+	held.send_event(ui::pointer_up_event{{.loc = {95, grab}}});
 	assert_equal(400, scroller.scroll_offset().y, "grabbing the thumb does not move it");
 
 	const auto expected = scroller.scrollbar_pos_to_logical(scroller.thumb_origin() + 10);
 	scroll_controller dragged(host, scroller, scroller.scroll_bounds());
-	dragged.on_pointer_down({.loc = {95, grab}});
-	dragged.on_pointer_move({.loc = {95, grab + 10}});
-	dragged.on_pointer_up({.loc = {95, grab + 10}});
+	dragged.send_event(ui::pointer_down_event{{.loc = {95, grab}}});
+	dragged.send_event(ui::pointer_move_event{{.loc = {95, grab + 10}}});
+	dragged.send_event(ui::pointer_up_event{{.loc = {95, grab + 10}}});
 	assert_equal(expected, scroller.scroll_offset().y, "grab offset is preserved while dragging");
 }
 
@@ -2282,60 +2284,28 @@ static void should_close_view_scroller_bands_over_track()
 	assert_equal(track_height, bands.back().second, "bands close off the track");
 }
 
-// A host that has never been attached, or whose window has already been destroyed. Diffractor
-// 1.27.0 shipped a startup crash of exactly this shape: the sidebar borrowed the items view's
-// frame only when it was visible, but kept populating, counting and invalidating while hidden.
-class detached_test_host final : public std::enable_shared_from_this<detached_test_host>, public view_host
-{
-public:
-	int controller_requests = 0;
-	int controller_changes = 0;
-	int invalidations = 0;
-	// What the pointer finds over the host, for a test of how the host reuses and replaces it. Nothing by default.
-	std::function<view_controller_ptr(const view_host_ptr& host, pointi loc, hit_test_context& ctx)> hit_test;
-
-	// The whole point: no window, ever.
-	const ui::frame_ptr frame() const override { return ui::no_frame(); }
-	const ui::frame_ptr owner() override { return nullptr; }
-
-	void on_window_layout(render::measure_context& /*mc*/, const sizei /*extent*/, bool /*is_minimized*/) override {}
-	void on_window_paint(render::draw_context& /*dc*/) override {}
-	void tick() override {}
-	void activate(bool /*is_active*/) override {}
-	bool key_down(const char32_t /*c*/, const platform::key_state /*keys*/) override { return false; }
-	void track_menu(const recti /*bounds*/, const std::vector<ui::command_ptr>& /*commands*/) override {}
-	void controller_changed() override { ++controller_changes; }
-	void invalidate_element(const view_element_ptr& /*e*/) override { ++invalidations; }
-	void invalidate_view(const view_invalid /*invalid*/) override { ++invalidations; }
-
-	view_controller_ptr controller_from_location(const pointi loc, hit_test_context& ctx) override
-	{
-		++controller_requests;
-		return hit_test ? hit_test(shared_from_this(), loc, ctx) : nullptr;
-	}
-};
-
 static void should_survive_a_host_with_no_window()
 {
-	const auto host = std::make_shared<detached_test_host>();
-	host->extent({200, 400});
+	detached_test_host host;
+	host.extent({200, 400});
 
 	// Every entry point view_host offers, in the order a real pointer session reaches them. Each
 	// one dereferences frame() unconditionally, so a null there is an access violation.
-	host->on_pointer_move({.loc = {10, 10}});
-	host->on_pointer_down({.loc = {10, 10}});
-	host->on_pointer_up({.loc = {10, 10}});
-	host->on_pointer_down({.loc = {10, 10}, .button = platform::pointer_button::middle});
-	host->on_pointer_up({.loc = {10, 10}, .button = platform::pointer_button::middle});
-	host->on_double_click({.loc = {10, 10}});
-	host->on_pointer_leave({.loc = {10, 10}});
-	host->update_cursor();
-	host->show_cursor(false);
-	host->invalidate_element(nullptr);
+	host.send_event(ui::pointer_move_event{{.loc = {10, 10}}});
+	host.send_event(ui::pointer_down_event{{.loc = {10, 10}}});
+	host.send_event(ui::pointer_up_event{{.loc = {10, 10}}});
+	host.send_event(ui::pointer_down_event{{.loc = {10, 10}, .button = platform::pointer_button::middle}});
+	host.send_event(ui::pointer_up_event{{.loc = {10, 10}, .button = platform::pointer_button::middle}});
+	host.send_event(ui::double_click_event{{.loc = {10, 10}}});
+	host.send_event(ui::pointer_leave_event{{.loc = {10, 10}}});
+	host.update_cursor();
+	host.show_cursor(false);
+	text_element dummy("dummy");
+	host.invalidate_element(dummy);
 
-	assert_equal(false, host->escape_controller(), "nothing to escape without a controller");
-	assert_equal(false, host->key_down_controller(U'a', {}), "no controller claims a key");
-	assert_equal(true, host->controller_requests > 0, "hit testing still ran");
+	assert_equal(false, host.escape_controller(), "nothing to escape without a controller");
+	assert_equal(false, host.key_down_controller(platform::key::a, {}), "no controller claims a key");
+	assert_equal(true, host.controller_requests > 0, "hit testing still ran");
 
 	// Scrolling asks the host for its window twice: once to shift the pixels, once to repaint.
 	view_scroller scroller;
@@ -2353,54 +2323,65 @@ public:
 	bool tracking = false;
 	bool cancelled = false;
 	int performed = 0;
+	bool* cancelled_out = nullptr;
+	int* performed_out = nullptr;
 
-	cancellable_test_controller(view_host_ptr host, const recti bounds) : view_controller(std::move(host), bounds) {}
-
-	void on_pointer_down(const platform::pointer_event& e) override
+	cancellable_test_controller(ui::element_host& host, const recti bounds, bool* const cancelled_flag = nullptr,
+	                            int* const performed_count = nullptr) :
+		view_controller(host, bounds), cancelled_out(cancelled_flag), performed_out(performed_count)
 	{
-		if (e.button != platform::pointer_button::left) return;
-		view_controller::on_pointer_down(e);
-		tracking = true;
 	}
 
-	void on_pointer_up(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		if (!cancelled) ++performed;
-		tracking = false;
-	}
-
-	bool escape() override
-	{
-		if (!tracking) return false;
-		cancelled = true;
-		return true;
+		return ui::dispatch(event,
+		                    [this](const ui::pointer_down_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			tracking = true;
+		},
+		                    [this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			if (!cancelled)
+			{
+				++performed;
+				if (performed_out) ++*performed_out;
+			}
+			tracking = false;
+		}, [this](const ui::escape_event&) -> bool
+		{
+			if (!tracking) return false;
+			cancelled = true;
+			if (cancelled_out) *cancelled_out = true;
+			return true;
+		});
 	}
 };
 
-class cancelling_test_host final : public std::enable_shared_from_this<cancelling_test_host>, public view_host
+class cancelling_test_host final : public view_host
 {
 public:
-	std::vector<std::shared_ptr<cancellable_test_controller>> built;
+	// Destroyed in place, it lets go of its gesture first.
+	~cancelling_test_host() override { reset_controller(); }
+	int built_count = 0;
+	bool cancelled = false;
+	int performed = 0;
 
-	const ui::frame_ptr frame() const override { return ui::no_frame(); }
-	const ui::frame_ptr owner() override { return nullptr; }
+	ui::frame& frame() const override { return ui::no_frame(); }
+	ui::frame& owner() override { return ui::no_frame(); }
 
 	void on_window_layout(render::measure_context& /*mc*/, const sizei /*extent*/, bool /*is_minimized*/) override {}
 	void on_window_paint(render::draw_context& /*dc*/) override {}
-	void tick() override {}
-	void activate(bool /*is_active*/) override {}
-	bool key_down(const char32_t /*c*/, const platform::key_state /*keys*/) override { return false; }
 	void track_menu(const recti /*bounds*/, const std::vector<ui::command_ptr>& /*commands*/) override {}
 	void controller_changed() override {}
-	void invalidate_element(const view_element_ptr& /*e*/) override {}
+	void invalidate_element(const view_element& /*e*/) override {}
 	void invalidate_view(const view_invalid /*invalid*/) override {}
 
 	view_controller_ptr controller_from_location(const pointi /*loc*/, hit_test_context& /*ctx*/) override
 	{
-		auto controller = std::make_shared<cancellable_test_controller>(shared_from_this(), recti(0, 0, 200, 400));
-		built.emplace_back(controller);
-		return controller;
+		++built_count;
+		return std::make_unique<cancellable_test_controller>(*this, recti(0, 0, 200, 400), &cancelled, &performed);
 	}
 };
 
@@ -2409,19 +2390,19 @@ public:
 // with no memory of it, which then performed the gesture Escape had just refused.
 static void should_not_perform_a_cancelled_gesture_on_release()
 {
-	const auto host = std::make_shared<cancelling_test_host>();
-	host->extent({200, 400});
+	cancelling_test_host host;
+	host.extent({200, 400});
 
-	host->on_pointer_move({.loc = {10, 10}});
-	host->on_pointer_down({.loc = {10, 10}});
-	assert_equal(1u, static_cast<unsigned>(host->built.size()), "the press latched one controller");
+	host.send_event(ui::pointer_move_event{{.loc = {10, 10}}});
+	host.send_event(ui::pointer_down_event{{.loc = {10, 10}}});
+	assert_equal(1, host.built_count, "the press latched one controller");
 
-	assert_equal(true, host->escape_controller(), "escape cancelled the gesture");
-	assert_equal(1u, static_cast<unsigned>(host->built.size()), "the cancelled controller was not replaced");
-	assert_equal(true, host->built.front()->cancelled, "the cancel reached the controller holding the button");
+	assert_equal(true, host.escape_controller(), "escape cancelled the gesture");
+	assert_equal(1, host.built_count, "the cancelled controller was not replaced");
+	assert_equal(true, host.cancelled, "the cancel reached the controller holding the button");
 
-	host->on_pointer_up({.loc = {12, 12}});
-	assert_equal(0, host->built.front()->performed, "the release did not perform the cancelled gesture");
+	host.send_event(ui::pointer_up_event{{.loc = {12, 12}}});
+	assert_equal(0, host.performed, "the release did not perform the cancelled gesture");
 }
 
 class idle_escape_test_controller final : public view_controller
@@ -2429,75 +2410,77 @@ class idle_escape_test_controller final : public view_controller
 public:
 	bool escaped = false;
 
-	idle_escape_test_controller(view_host_ptr host, const recti bounds) : view_controller(std::move(host), bounds) {}
+	idle_escape_test_controller(ui::element_host& host, const recti bounds) : view_controller(host, bounds) {}
 
-	bool escape() override
+	bool on_event(const ui::controller_event& event) override
 	{
-		escaped = true;
-		return true;
+		return ui::dispatch(event, [this](const ui::escape_event&) -> bool
+		{
+			escaped = true;
+			return true;
+		});
 	}
 };
 
-class idle_escape_test_host final : public std::enable_shared_from_this<idle_escape_test_host>, public view_host
+class idle_escape_test_host final : public view_host
 {
 public:
-	std::shared_ptr<idle_escape_test_controller> built;
+	// Destroyed in place, it lets go of its gesture first.
+	~idle_escape_test_host() override { reset_controller(); }
+	idle_escape_test_controller* built = nullptr;
 
-	const ui::frame_ptr frame() const override { return ui::no_frame(); }
-	const ui::frame_ptr owner() override { return nullptr; }
+	ui::frame& frame() const override { return ui::no_frame(); }
+	ui::frame& owner() override { return ui::no_frame(); }
 
 	void on_window_layout(render::measure_context& /*mc*/, const sizei /*extent*/, bool /*is_minimized*/) override {}
 	void on_window_paint(render::draw_context& /*dc*/) override {}
-	void tick() override {}
-	void activate(bool /*is_active*/) override {}
-	bool key_down(const char32_t /*c*/, const platform::key_state /*keys*/) override { return false; }
 	void track_menu(const recti /*bounds*/, const std::vector<ui::command_ptr>& /*commands*/) override {}
 	void controller_changed() override {}
-	void invalidate_element(const view_element_ptr& /*e*/) override {}
+	void invalidate_element(const view_element& /*e*/) override {}
 	void invalidate_view(const view_invalid /*invalid*/) override {}
 
 	view_controller_ptr controller_from_location(const pointi /*loc*/, hit_test_context& /*ctx*/) override
 	{
-		built = std::make_shared<idle_escape_test_controller>(shared_from_this(), recti(0, 0, 200, 400));
-		return built;
+		auto c = std::make_unique<idle_escape_test_controller>(*this, recti(0, 0, 200, 400));
+		built = c.get();
+		return c;
 	}
 };
 
 static void should_offer_escape_to_an_idle_controller()
 {
-	const auto host = std::make_shared<idle_escape_test_host>();
-	host->extent({200, 400});
-	host->on_pointer_move({.loc = {10, 10}});
-	host->on_pointer_move({.loc = {10, 10}});
-	assert_equal(true, host->escape_controller(), "escape reaches the active controller");
-	assert_equal(true, host->built->escaped, "controller consumed escape");
+	idle_escape_test_host host;
+	host.extent({200, 400});
+	host.send_event(ui::pointer_move_event{{.loc = {10, 10}}});
+	host.send_event(ui::pointer_move_event{{.loc = {10, 10}}});
+	assert_equal(true, host.escape_controller(), "escape reaches the active controller");
+	assert_equal(true, host.built->escaped, "controller consumed escape");
 }
 
 // Hit tests reach the real items view; the modal drag is counted rather than run.
-class item_drag_test_host final : public std::enable_shared_from_this<item_drag_test_host>, public view_host
+class item_drag_test_host final : public view_host
 {
 public:
+	// Destroyed in place, it lets go of its gesture first.
+	~item_drag_test_host() override { reset_controller(); }
 	items_view& items;
 	int drags = 0;
 
 	explicit item_drag_test_host(items_view& view) : items(view) {}
 
-	const ui::frame_ptr frame() const override { return ui::no_frame(); }
-	const ui::frame_ptr owner() override { return nullptr; }
+	ui::frame& frame() const override { return ui::no_frame(); }
+	ui::frame& owner() override { return ui::no_frame(); }
 
 	void on_window_layout(render::measure_context& /*mc*/, const sizei /*extent*/, bool /*is_minimized*/) override {}
 	void on_window_paint(render::draw_context& /*dc*/) override {}
-	void tick() override {}
-	void activate(bool /*is_active*/) override {}
-	bool key_down(const char32_t /*c*/, const platform::key_state /*keys*/) override { return false; }
 	void track_menu(const recti /*bounds*/, const std::vector<ui::command_ptr>& /*commands*/) override {}
 	void controller_changed() override {}
-	void invalidate_element(const view_element_ptr& /*e*/) override {}
+	void invalidate_element(const view_element& /*e*/) override {}
 	void invalidate_view(const view_invalid /*invalid*/) override {}
 
 	view_controller_ptr controller_from_location(const pointi loc, hit_test_context& ctx) override
 	{
-		return items.items_controller_from_location(shared_from_this(), loc, ctx);
+		return items.items_controller_from_location(*this, loc, ctx);
 	}
 
 	platform::drop_effect perform_drag(const std::vector<core::file_path>& /*files*/,
@@ -2516,7 +2499,7 @@ static void should_start_one_drag_per_press_on_a_selected_item()
 {
 	null_state_strategy ss;
 	null_async_strategy as;
-	const view_host_base_ptr view;
+	view_host_base* const view = nullptr;
 
 	const location_cache locations;
 	index_state index(as, locations);
@@ -2535,31 +2518,34 @@ static void should_start_one_drag_per_press_on_a_selected_item()
 	flex_test_measure_context mc;
 	item->layout(mc, recti(0, 0, 100, 100));
 
-	items_view items(s, nullptr);
+	detached_test_host items_host;
+	items_view items(s, items_host);
 	const core::scope_exit clear_hook([] { test_during_detach_file_handles = {}; });
 
 	const auto drags_for = [&](const std::function<void(view_host&)>& while_releasing_media)
 	{
-		const auto host = std::make_shared<item_drag_test_host>(items);
-		host->extent({1000, 1000});
+		item_drag_test_host host{items};
+		host.extent({1000, 1000});
 
 		test_during_detach_file_handles = [&]
 		{
-			if (while_releasing_media) while_releasing_media(*host);
+			if (while_releasing_media) while_releasing_media(host);
 		};
-		host->on_pointer_down({.loc = {50, 50}});
-		host->on_pointer_move({.loc = {300, 300}, .captured = true});
+		host.send_event(ui::pointer_down_event{{.loc = {50, 50}}});
+		host.send_event(ui::pointer_move_event{{.loc = {300, 300}, .captured = true}});
 		test_during_detach_file_handles = {};
 
 		// The controller holds its host, so the pair is released as a closing window releases it.
-		host->on_window_destroy();
-		return host->drags;
+		host.send_event(ui::destroy_event{});
+		return host.drags;
 	};
 
 	assert_equal(1, drags_for({}), "a press that leaves the tile drags the selection once");
-	assert_equal(1, drags_for([](view_host& h) { h.on_pointer_move({.loc = {320, 320}, .captured = true}); }),
+	assert_equal(1,
+	             drags_for([](view_host& h)
+	{ h.send_event(ui::pointer_move_event{{.loc = {320, 320}, .captured = true}}); }),
 	             "a move handled while the media is released starts no second drag");
-	assert_equal(0, drags_for([](view_host& h) { h.on_pointer_up({.loc = {320, 320}}); }),
+	assert_equal(0, drags_for([](view_host& h) { h.send_event(ui::pointer_up_event{{.loc = {320, 320}}}); }),
 	             "a release handled meanwhile ends the gesture before any drag");
 	assert_equal(0, drags_for([](view_host& h) { h.escape_controller(); }), "and so does Escape");
 }
@@ -2570,7 +2556,7 @@ static void should_select_nothing_on_a_release_without_its_press()
 {
 	null_state_strategy ss;
 	null_async_strategy as;
-	const view_host_base_ptr view;
+	view_host_base* const view = nullptr;
 
 	const location_cache locations;
 	index_state index(as, locations);
@@ -2591,14 +2577,15 @@ static void should_select_nothing_on_a_release_without_its_press()
 	selected->layout(mc, recti(0, 0, 100, 100));
 	other->layout(mc, recti(200, 0, 300, 100));
 
-	items_view items(s, nullptr);
-	const auto host = std::make_shared<item_drag_test_host>(items);
-	host->extent({1000, 1000});
+	detached_test_host items_host;
+	items_view items(s, items_host);
+	item_drag_test_host host{items};
+	host.extent({1000, 1000});
 	const auto release = [&](const pointi at, const bool pressed)
 	{
-		host->on_pointer_move({.loc = at});
-		if (pressed) host->on_pointer_down({.loc = at});
-		host->on_pointer_up({.loc = at});
+		host.send_event(ui::pointer_move_event{{.loc = at}});
+		if (pressed) host.send_event(ui::pointer_down_event{{.loc = at}});
+		host.send_event(ui::pointer_up_event{{.loc = at}});
 	};
 
 	release({250, 50}, false);
@@ -2611,36 +2598,35 @@ static void should_select_nothing_on_a_release_without_its_press()
 	release({250, 50}, true);
 	assert_equal(true, other->is_selected() && !selected->is_selected(), "as a whole click does");
 
-	host->on_window_destroy();
+	host.send_event(ui::destroy_event{});
 }
 
 // Answers one controller over a fixed region, having first recorded an occluder, so what the host
 // caches can be told apart from what the controller itself claims.
-class stability_test_host final : public std::enable_shared_from_this<stability_test_host>, public view_host
+class stability_test_host final : public view_host
 {
 public:
+	// Destroyed in place, it lets go of its gesture first.
+	~stability_test_host() override { reset_controller(); }
 	recti answer_bounds{0, 0, 200, 400};
 	recti occluder;
 	int builds = 0;
 
-	const ui::frame_ptr frame() const override { return ui::no_frame(); }
-	const ui::frame_ptr owner() override { return nullptr; }
+	ui::frame& frame() const override { return ui::no_frame(); }
+	ui::frame& owner() override { return ui::no_frame(); }
 
 	void on_window_layout(render::measure_context& /*mc*/, const sizei /*extent*/, bool /*is_minimized*/) override {}
 	void on_window_paint(render::draw_context& /*dc*/) override {}
-	void tick() override {}
-	void activate(bool /*is_active*/) override {}
-	bool key_down(const char32_t /*c*/, const platform::key_state /*keys*/) override { return false; }
 	void track_menu(const recti /*bounds*/, const std::vector<ui::command_ptr>& /*commands*/) override {}
 	void controller_changed() override {}
-	void invalidate_element(const view_element_ptr& /*e*/) override {}
+	void invalidate_element(const view_element& /*e*/) override {}
 	void invalidate_view(const view_invalid /*invalid*/) override {}
 
 	view_controller_ptr controller_from_location(const pointi /*loc*/, hit_test_context& ctx) override
 	{
 		++builds;
 		ctx.occluded(occluder);
-		return std::make_shared<cancellable_test_controller>(shared_from_this(), answer_bounds);
+		return std::make_unique<cancellable_test_controller>(*this, answer_bounds);
 	}
 };
 
@@ -2649,40 +2635,40 @@ public:
 // stays reachable only because the pointer reaching it forces a fresh test.
 static void should_bound_a_reused_controller_by_what_it_passed_over()
 {
-	const auto host = std::make_shared<stability_test_host>();
-	host->extent({200, 400});
-	host->occluder = recti(120, 0, 160, 400);
+	stability_test_host host;
+	host.extent({200, 400});
+	host.occluder = recti(120, 0, 160, 400);
 
-	host->on_pointer_move({.loc = {40, 40}});
-	assert_equal(1, host->builds, "the first move ran one hit test");
-	assert_equal(true, host->controller_bounds().contains(pointi(40, 40)), "the cached region covers the pointer");
-	assert_equal(120, host->controller_bounds().right, "the cached region stops at what was passed over");
+	host.send_event(ui::pointer_move_event{{.loc = {40, 40}}});
+	assert_equal(1, host.builds, "the first move ran one hit test");
+	assert_equal(true, host.controller_bounds().contains(pointi(40, 40)), "the cached region covers the pointer");
+	assert_equal(120, host.controller_bounds().right, "the cached region stops at what was passed over");
 
-	host->on_pointer_move({.loc = {60, 60}});
-	assert_equal(1, host->builds, "moving inside the cached region reused the controller");
+	host.send_event(ui::pointer_move_event{{.loc = {60, 60}}});
+	assert_equal(1, host.builds, "moving inside the cached region reused the controller");
 
-	host->on_pointer_move({.loc = {130, 60}});
-	assert_equal(2, host->builds, "moving onto the passed-over region forced a fresh test");
+	host.send_event(ui::pointer_move_event{{.loc = {130, 60}}});
+	assert_equal(2, host.builds, "moving onto the passed-over region forced a fresh test");
 }
 
 // The controller's own region is never narrowed to describe what covers it: an element wider than
 // the answer it is cached for still owns all of itself.
 static void should_not_clip_a_controller_to_what_covers_it()
 {
-	const auto host = std::make_shared<stability_test_host>();
-	host->extent({200, 400});
-	host->answer_bounds = recti(0, 0, 200, 400);
-	host->occluder = recti(120, 0, 160, 400);
+	stability_test_host host;
+	host.extent({200, 400});
+	host.answer_bounds = recti(0, 0, 200, 400);
+	host.occluder = recti(120, 0, 160, 400);
 
-	host->on_pointer_move({.loc = {40, 40}});
+	host.send_event(ui::pointer_move_event{{.loc = {40, 40}}});
 
-	assert_equal(200, host->active_controller()->bounds().right, "the controller kept its own region");
-	assert_equal(120, host->controller_bounds().right, "only the cached region was narrowed");
+	assert_equal(200, host.active_controller()->bounds().right, "the controller kept its own region");
+	assert_equal(120, host.controller_bounds().right, "only the cached region was narrowed");
 }
 
 // An element that answers for part of itself. can_invoke is a style bit rather than a virtual, so
 // the bits are set rather than overridden.
-class invoke_counting_element final : public std::enable_shared_from_this<invoke_counting_element>, public view_element
+class invoke_counting_element final : public view_element
 {
 public:
 	int invokes = 0;
@@ -2699,8 +2685,8 @@ public:
 		if (event.type == view_element_event_type::invoke) ++invokes;
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
@@ -2711,10 +2697,10 @@ public:
 // covered half of a control therefore did nothing at all.
 static void should_keep_a_partly_covered_control_clickable()
 {
-	const auto host = std::make_shared<detached_test_host>();
-	host->extent({200, 400});
+	detached_test_host host;
+	host.extent({200, 400});
 
-	const auto element = std::make_shared<invoke_counting_element>();
+	const auto element = std::make_unique<invoke_counting_element>();
 
 	hit_test_context ctx{{20, 20}, recti(0, 0, 200, 400)};
 	ctx.occluded(recti(60, 0, 100, 100));
@@ -2724,8 +2710,8 @@ static void should_keep_a_partly_covered_control_clickable()
 	assert_equal(100, controller->bounds().right, "the controller kept the whole control");
 	assert_equal(60, ctx.stability().right, "the cover narrowed only what the answer is reused for");
 
-	controller->on_pointer_down({.loc = {70, 50}});
-	controller->on_pointer_up({.loc = {70, 50}});
+	controller->send_event(ui::pointer_down_event{{.loc = {70, 50}}});
+	controller->send_event(ui::pointer_up_event{{.loc = {70, 50}}});
 	assert_equal(1, element->invokes, "a click on the covered half still invoked");
 }
 
@@ -2734,26 +2720,26 @@ static void should_keep_a_partly_covered_control_clickable()
 // made in, so the action landed somewhere the user was no longer looking.
 static void should_not_invoke_an_escaped_click()
 {
-	const auto host = std::make_shared<detached_test_host>();
-	host->extent({200, 400});
+	detached_test_host host;
+	host.extent({200, 400});
 
-	const auto element = std::make_shared<invoke_counting_element>();
+	const auto element = std::make_unique<invoke_counting_element>();
 	hit_test_context ctx{{20, 20}, recti(0, 0, 200, 400)};
 	const auto controller = element->controller_from_location(host, {20, 20}, {}, ctx);
 	assert_equal(true, controller != nullptr, "the control answered");
 
-	controller->on_pointer_down({.loc = {20, 20}});
-	assert_equal(true, controller->escape(), "escape claimed the held press");
+	controller->send_event(ui::pointer_down_event{{.loc = {20, 20}}});
+	assert_equal(true, controller->send_event(ui::escape_event{}), "escape claimed the held press");
 
-	controller->on_pointer_up({.loc = {20, 20}});
+	controller->send_event(ui::pointer_up_event{{.loc = {20, 20}}});
 	assert_equal(0, element->invokes, "the release did not invoke the escaped click");
 
 	// The control is not left dead: the next press works as it always did.
-	controller->on_pointer_down({.loc = {20, 20}});
-	controller->on_pointer_up({.loc = {20, 20}});
+	controller->send_event(ui::pointer_down_event{{.loc = {20, 20}}});
+	controller->send_event(ui::pointer_up_event{{.loc = {20, 20}}});
 	assert_equal(1, element->invokes, "a fresh press still invokes");
 
-	assert_equal(false, controller->escape(), "escape claims nothing when no button is held");
+	assert_equal(false, controller->send_event(ui::escape_event{}), "escape claims nothing when no button is held");
 }
 
 // A region containing the pointer stops the walk; one that does not is cut away instead. Confining
@@ -2783,20 +2769,22 @@ class list_test_measure_context final : public render::measure_context
 public:
 	static constexpr int line_height = 20;
 
+	list_test_measure_context() { bind_measure(*this); }
+
 	sizei measure_text(const std::string_view text, render::font_face /*font*/, render::text_style /*style*/,
-	                   const int cx, int /*cy*/ = 0) override
+	                   const int cx, int /*cy*/ = 0)
 	{
 		return {std::min(cx, static_cast<int>(text.size()) * 8), line_height};
 	}
 
-	int text_line_height(render::font_face /*font*/) override { return line_height; }
-	render::text_layout_ptr create_text_layout(render::font_face /*font*/) override { return {}; }
+	int text_line_height(render::font_face /*font*/) { return line_height; }
+	render::text_layout_ptr create_text_layout(render::font_face /*font*/) { return {}; }
 };
 
 class forwarding_test_controller final : public view_controller
 {
 public:
-	forwarding_test_controller(view_host_ptr host, const recti bounds) : view_controller(std::move(host), bounds) {}
+	forwarding_test_controller(ui::element_host& host, const recti bounds) : view_controller(host, bounds) {}
 };
 
 class forwarding_child_element final : public view_element
@@ -2813,12 +2801,12 @@ public:
 		return is_visible() && bounds.offset(element_offset).contains(loc);
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& /*ctx*/) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& /*ctx*/) override
 	{
 		++controller_requests;
 		const auto device_bounds = bounds.offset(element_offset);
-		return device_bounds.contains(loc) ? std::make_shared<forwarding_test_controller>(host, device_bounds)
+		return device_bounds.contains(loc) ? std::make_unique<forwarding_test_controller>(host, device_bounds)
 		                                   : nullptr;
 	}
 };
@@ -3067,8 +3055,9 @@ static void should_save_a_heif_turned_in_edit_over_itself()
 	state._display = display;
 
 	edit_view_state draft(state);
-	const auto view = std::make_shared<edit_view>(state, std::make_shared<detached_test_host>(), draft);
-	view->controls(nullptr);
+	detached_test_host view_host;
+	const auto view = std::make_unique<edit_view>(state, view_host, draft);
+	view->controls(ui::no_frame());
 	view->activate({800, 600});
 
 	while (as.run_next(async_queue::load))
@@ -3105,7 +3094,7 @@ struct edit_photo_fixture
 	view_state state{ss, as, index, make_test_player()};
 	common_display_state_t common;
 	edit_view_state draft{state};
-	std::shared_ptr<detached_test_host> host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 	std::shared_ptr<edit_view> view;
 
 	explicit edit_photo_fixture(const core::file_path path)
@@ -3118,7 +3107,7 @@ struct edit_photo_fixture
 		state._edit_item = display->_item1;
 
 		view = std::make_shared<edit_view>(state, host, draft);
-		view->controls(nullptr);
+		view->controls(ui::no_frame());
 		view->activate({800, 600});
 
 		while (as.run_next(async_queue::load) || as.run_next(async_queue::render) ||
@@ -3225,7 +3214,7 @@ static void should_move_a_tone_slider_by_its_histogram_handle()
 	assert_equal(true, edit.view->can_edit_pixels(), "the photo is loaded to edit");
 	assert_equal(true, edit.view->histogram().samples > 0, "and its preview counted");
 
-	const auto panel = std::dynamic_pointer_cast<edit_view_controls>(edit.view->controls(nullptr));
+	auto* const panel = dynamic_cast<edit_view_controls*>(&edit.view->controls(ui::no_frame()));
 	ui::test::fake_measure_context mc;
 	const recti panel_bounds(0, 0, 400, 3000);
 	panel->layout_panel(mc, panel_bounds);
@@ -3253,21 +3242,21 @@ static void should_move_a_tone_slider_by_its_histogram_handle()
 	assert_equal(true, controller->cursor() == platform::cursor::left_right, "and is dragged sideways");
 
 	const pointi dragged(grab.x + core::round(width * 0.05), grab.y);
-	controller->on_pointer_down({.loc = grab});
-	controller->on_pointer_move({.loc = dragged});
-	controller->on_pointer_up({.loc = dragged});
+	controller->send_event(ui::pointer_down_event{{.loc = grab}});
+	controller->send_event(ui::pointer_move_event{{.loc = dragged}});
+	controller->send_event(ui::pointer_up_event{{.loc = dragged}});
 	assert_equal(true, std::abs(edit.draft._darks - 0.5) < 0.05,
 	             std::format("half its reach to the right raises the darks half way ({})", edit.draft._darks));
 	assert_equal(true, core::equiv(edit.draft._edits.darks(), edit.draft._darks), "which the edit takes");
 
 	const auto kept = edit.draft._darks;
-	controller->on_pointer_down({.loc = dragged});
-	controller->on_pointer_move({.loc = {dragged.x - core::round(width * 0.1), dragged.y}});
+	controller->send_event(ui::pointer_down_event{{.loc = dragged}});
+	controller->send_event(ui::pointer_move_event{{.loc = {dragged.x - core::round(width * 0.1), dragged.y}}});
 	assert_equal(true, edit.draft._darks < kept, "dragged back, they fall");
-	assert_equal(true, controller->escape(), "Escape takes the drag back");
+	assert_equal(true, controller->send_event(ui::escape_event{}), "Escape takes the drag back");
 	assert_equal(kept, edit.draft._darks, "to where it started");
 
-	controller->on_double_click({.loc = dragged});
+	controller->send_event(ui::double_click_event{{.loc = dragged}});
 	assert_equal(0.0, edit.draft._darks, "and a double click puts the handle back at 0");
 }
 
@@ -3286,20 +3275,9 @@ static void should_compare_an_edit_with_the_original_by_its_handle()
 
 		std::vector<picture> pictures;
 
-		using recording_draw_context::recording_draw_context;
-		using recording_draw_context::draw_texture;
-
-		void draw_texture(const render::texture_ptr& /*t*/, const quadd& dst, const recti /*src*/,
-		                  const float /*alpha*/, const render::texture_sampler /*sampler*/) override
+		explicit picture_draw_context(const core::recti clip) : recording_draw_context(clip)
 		{
-			pictures.push_back({false, dst.bounding_rect(), clip_bounds()});
-		}
-
-		void draw_texture(const render::texture_ptr& /*t*/, const quadd& dst, const recti /*src*/,
-		                  const float /*alpha*/, const render::texture_sampler /*sampler*/,
-		                  const render::texture_transform& transform) override
-		{
-			pictures.push_back({transform.has_color_changes, dst.bounding_rect(), clip_bounds()});
+			set_command_observer(this, &picture_draw_context::observe);
 		}
 
 		void redraw(edit_view& view)
@@ -3307,6 +3285,24 @@ static void should_compare_an_edit_with_the_original_by_its_handle()
 			reset();
 			pictures.clear();
 			view.render(*this, nullptr);
+		}
+
+	private:
+		static void observe(void* state, const render::draw_list& list, const size_t index)
+		{
+			auto& self = *static_cast<picture_draw_context*>(state);
+			self.record_texture_command(list, index);
+			const auto& cmd = list.cmds[index];
+			if (cmd.op == render::draw_op::texture_quad)
+			{
+				self.pictures.push_back(
+					{false, list.quads[cmd.p.tex_quad.quad_index].bounding_rect(), self.clip_bounds()});
+			}
+			else if (cmd.op == render::draw_op::texture_transform)
+			{
+				self.pictures.push_back({list.transforms[cmd.p.tex_quad.transform_index].has_color_changes,
+				                         list.quads[cmd.p.tex_quad.quad_index].bounding_rect(), self.clip_bounds()});
+			}
 		}
 	};
 
@@ -3339,8 +3335,8 @@ static void should_compare_an_edit_with_the_original_by_its_handle()
 	if (!controller) return;
 
 	const pointi middle(view_bounds.width() / 2, at.y);
-	controller->on_pointer_down({.loc = at});
-	controller->on_pointer_move({.loc = middle});
+	controller->send_event(ui::pointer_down_event{{.loc = at}});
+	controller->send_event(ui::pointer_move_event{{.loc = middle}});
 	const auto held = edit.view->compare_position();
 	assert_equal(true, held > 0.3f && held < 0.7f, std::format("held, its line follows the pointer ({})", held));
 
@@ -3355,17 +3351,17 @@ static void should_compare_an_edit_with_the_original_by_its_handle()
 	assert_equal(true, after.at.Height > after.at.Width, "and turned, as the edit will save it");
 	assert_equal(before.clip.right, after.clip.left, "the two meeting");
 	assert_equal(true, std::abs(before.clip.right - middle.x) <= 1, "under the pointer");
-	assert_equal(true, dc.drawn_text().find(tt.edit_original.sv()) != std::string::npos, "each side named");
+	assert_equal(true, dc.drawn_text().contains(tt.edit_original.sv()), "each side named");
 
-	controller->on_pointer_up({.loc = middle});
+	controller->send_event(ui::pointer_up_event{{.loc = middle}});
 	settle_animations();
 	assert_equal(0.0f, edit.view->compare_position(), "let go, it slides back to where it rests");
 	dc.redraw(*edit.view);
 	assert_equal(1_z, dc.pictures.size(), "and the edit shows whole again");
 
-	controller->on_pointer_down({.loc = at});
-	controller->on_pointer_move({.loc = middle});
-	assert_equal(true, controller->escape(), "Escape lets go of it too");
+	controller->send_event(ui::pointer_down_event{{.loc = at}});
+	controller->send_event(ui::pointer_move_event{{.loc = middle}});
+	assert_equal(true, controller->send_event(ui::escape_event{}), "Escape lets go of it too");
 	settle_animations();
 	assert_equal(0.0f, edit.view->compare_position(), "and it slides back");
 
@@ -3395,8 +3391,9 @@ static void should_preview_a_video_draft_in_edit()
 	state._display = display;
 
 	edit_view_state draft(state);
-	const auto view = std::make_shared<edit_view>(state, std::make_shared<detached_test_host>(), draft);
-	view->controls(nullptr);
+	detached_test_host view_host;
+	const auto view = std::make_unique<edit_view>(state, view_host, draft);
+	view->controls(ui::no_frame());
 	view->activate({800, 600});
 	assert_equal(true, view->is_av() && view->av_plan_pending(), "a video's plan is read on a worker");
 	assert_equal(false, view->edits_av(), "nothing is editable before it arrives");
@@ -3472,23 +3469,24 @@ static void should_drag_edit_trim_handles_along_the_scrubber()
 	const recti bounds(0, 0, 1000, extent.cy);
 	scrubber->layout(mc, bounds);
 	const auto width = scrubber->calc_track_bounds({}).width();
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 
 	const auto take = [&](const int handle)
 	{
 		const auto at = scrubber->trim_handle_bounds(handle, {}).center();
 		hit_test_context ctx{at, bounds};
-		const auto controller = scrubber->controller_from_location(host, at, {}, ctx);
-		return std::pair{std::dynamic_pointer_cast<scrubber_trim_controller>(controller), at};
+		auto controller = scrubber->controller_from_location(host, at, {}, ctx);
+		if (!dynamic_cast<scrubber_trim_controller*>(controller.get())) controller.reset();
+		return std::pair{std::move(controller), at};
 	};
 
 	const auto drag = [&](const int handle, const int dx)
 	{
-		const auto [controller, at] = take(handle);
+		auto [controller, at] = take(handle);
 		assert_equal(true, controller != nullptr, "a handle is taken");
-		controller->on_pointer_down({.loc = at});
-		controller->on_pointer_move({.loc = {at.x + dx, at.y}});
-		controller->on_pointer_up({.loc = {at.x + dx, at.y}});
+		controller->send_event(ui::pointer_down_event{{.loc = at}});
+		controller->send_event(ui::pointer_move_event{{.loc = {at.x + dx, at.y}}});
+		controller->send_event(ui::pointer_up_event{{.loc = {at.x + dx, at.y}}});
 	};
 
 	const auto near = [](const double expected, const double actual)
@@ -3502,18 +3500,22 @@ static void should_drag_edit_trim_handles_along_the_scrubber()
 	// The host reuses what it found under the pointer while the pointer stays where that holds. The handles were first
 	// left out of where the track's seek holds, so a pointer coming onto one along the track kept seeking, and a press
 	// on the handle sought instead of taking it.
-	host->extent({bounds.width(), bounds.height()});
-	host->hit_test = [&scrubber](const view_host_ptr& h, const pointi loc, hit_test_context& ctx)
+	host.extent({bounds.width(), bounds.height()});
+	host.hit_test = [&scrubber](ui::element_host& h, const pointi loc, hit_test_context& ctx)
 	{
 		return scrubber->controller_from_location(h, loc, {}, ctx);
 	};
+	host.shown = [&scrubber](const core::function_ref<void(view_element&, pointi)> visit)
+	{
+		visit(*scrubber, {});
+	};
 	const auto handle_at = scrubber->trim_handle_bounds(0, {}).center();
-	host->on_pointer_move({.loc = scrubber->calc_track_bounds({}).center()});
-	host->on_pointer_move({.loc = handle_at});
-	host->on_pointer_down({.loc = handle_at});
-	host->on_pointer_move({.loc = {handle_at.x + width / 4, handle_at.y}, .captured = true});
-	host->on_pointer_up({.loc = {handle_at.x + width / 4, handle_at.y}});
-	host->on_pointer_leave({.loc = {-1, -1}});
+	host.send_event(ui::pointer_move_event{{.loc = scrubber->calc_track_bounds({}).center()}});
+	host.send_event(ui::pointer_move_event{{.loc = handle_at}});
+	host.send_event(ui::pointer_down_event{{.loc = handle_at}});
+	host.send_event(ui::pointer_move_event{{.loc = {handle_at.x + width / 4, handle_at.y}, .captured = true}});
+	host.send_event(ui::pointer_up_event{{.loc = {handle_at.x + width / 4, handle_at.y}}});
+	host.send_event(ui::pointer_leave_event{{.loc = {-1, -1}}});
 	assert_equal(true, near(2.5, display->_trim_start),
 	             std::format("a handle reached along the track follows the pointer, to {}", display->_trim_start));
 	assert_equal(0.0, display->_trim_end, "and the end still keeps the rest");
@@ -3528,10 +3530,10 @@ static void should_drag_edit_trim_handles_along_the_scrubber()
 	const auto [start_handle, start_at] = take(0);
 	assert_equal(true, end_handle && start_handle, "handles standing together are each still taken");
 
-	end_handle->on_pointer_down({.loc = end_at});
-	end_handle->on_pointer_move({.loc = {end_at.x + width / 10, end_at.y}});
+	end_handle->send_event(ui::pointer_down_event{{.loc = end_at}});
+	end_handle->send_event(ui::pointer_move_event{{.loc = {end_at.x + width / 10, end_at.y}}});
 	assert_equal(true, near(6.0, display->_trim_end), "a handle moves while it is dragged");
-	assert_equal(true, end_handle->escape(), "Escape lets go of it");
+	assert_equal(true, end_handle->send_event(ui::escape_event{}), "Escape lets go of it");
 	assert_equal(true, near(5.0, display->_trim_end), "and puts the trim back as it was pressed");
 
 	drag(1, width);
@@ -3570,7 +3572,7 @@ static void should_return_to_the_playhead_when_a_trim_handle_is_let_go()
 	const recti bounds(0, 0, 1000, scrubber->measure(mc, 1000).cy);
 	scrubber->layout(mc, bounds);
 	const auto width = scrubber->calc_track_bounds({}).width();
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 
 	constexpr auto playhead = 1.5;
 	session->seek(playhead, false);
@@ -3581,21 +3583,20 @@ static void should_return_to_the_playhead_when_a_trim_handle_is_let_go()
 	{
 		const auto at = scrubber->trim_handle_bounds(handle, {}).center();
 		hit_test_context ctx{at, bounds};
-		auto controller = std::dynamic_pointer_cast<scrubber_trim_controller>(
-			scrubber->controller_from_location(host, at, {}, ctx));
-		assert_equal(true, controller != nullptr, "a handle is taken");
+		auto controller = scrubber->controller_from_location(host, at, {}, ctx);
+		assert_equal(true, dynamic_cast<scrubber_trim_controller*>(controller.get()) != nullptr, "a handle is taken");
 		return std::pair{std::move(controller), at};
 	};
 
 	const auto [start_handle, start_at] = take(0);
-	start_handle->on_pointer_down({.loc = start_at});
-	start_handle->on_pointer_move({.loc = {start_at.x + width / 2, start_at.y}});
+	start_handle->send_event(ui::pointer_down_event{{.loc = start_at}});
+	start_handle->send_event(ui::pointer_move_event{{.loc = {start_at.x + width / 2, start_at.y}}});
 	player->run_queued_commands();
 	assert_equal(false, session->is_playing(), "taking hold of a handle stops playback");
 	assert_equal(true, display->_trim_start > playhead, "the handle is taken past the playhead");
 	assert_equal(display->_trim_start, session->pos(core::now()), "and the picture shows the frame it is on");
 
-	start_handle->on_pointer_up({.loc = {start_at.x + width / 2, start_at.y}});
+	start_handle->send_event(ui::pointer_up_event{{.loc = {start_at.x + width / 2, start_at.y}}});
 	player->run_queued_commands();
 	assert_equal(playhead, session->pos(core::now()), "letting go puts the picture back where the playhead was");
 	assert_equal(true, session->is_playing(), "and playback carries on");
@@ -3603,15 +3604,142 @@ static void should_return_to_the_playhead_when_a_trim_handle_is_let_go()
 	player->pause(session);
 	player->run_queued_commands();
 	const auto [end_handle, end_at] = take(1);
-	end_handle->on_pointer_down({.loc = end_at});
-	end_handle->on_pointer_move({.loc = {end_at.x - width / 10, end_at.y}});
+	end_handle->send_event(ui::pointer_down_event{{.loc = end_at}});
+	end_handle->send_event(ui::pointer_move_event{{.loc = {end_at.x - width / 10, end_at.y}}});
 	player->run_queued_commands();
 	assert_equal(display->_trim_end, session->pos(core::now()), "the end handle shows its frame too");
-	assert_equal(true, end_handle->escape(), "Escape lets go of it");
+	assert_equal(true, end_handle->send_event(ui::escape_event{}), "Escape lets go of it");
 	player->run_queued_commands();
 	assert_equal(0.0, display->_trim_end, "putting the trim back");
 	assert_equal(playhead, session->pos(core::now()), "and the picture back where the playhead was");
 	assert_equal(false, session->is_playing(), "a video paused before stays paused");
+}
+
+// Issue #274 - scrubbing two compared videos must decode against the fixed compare pane viewport
+// (accounting for 90/270-degree display rotation) instead of feeding the previous display_bounds()
+// back into extract_seek_frame, and must sync both videos to the same initial timestamp on open.
+static void should_keep_video_compare_preview_size_stable_and_sync_at_start()
+{
+	assert_equal(true,
+	             display_state_t::compare_preview_max_dim({400, 711}, core::orientation::top_left, true) ==
+	                 sizei{400, 711},
+	             "upright compare pane keeps viewport dimensions");
+	assert_equal(true,
+	             display_state_t::compare_preview_max_dim({400, 711}, core::orientation::right_top, true) ==
+	                 sizei{711, 400},
+	             "90-degree rotated video swaps compare max_dim into coded orientation");
+	assert_equal(true,
+	             display_state_t::compare_preview_max_dim({400, 711}, core::orientation::left_bottom, true) ==
+	                 sizei{711, 400},
+	             "270-degree rotated video swaps compare max_dim into coded orientation");
+	assert_equal(true,
+	             display_state_t::compare_preview_max_dim({400, 711}, core::orientation::right_top, false) ==
+	                 sizei{400, 711},
+	             "disabling show_rotated leaves compare max_dim unswapped");
+	assert_equal(true,
+	             display_state_t::compare_preview_max_dim({}, core::orientation::top_left, true) == sizei{256, 256},
+	             "empty pane falls back to video_preview_size");
+
+	struct counting_preview_async final : null_async_strategy
+	{
+		size_t preview_loads = 0;
+		void queue_media_preview(std::function<void(media_preview_state&)>, bool) override { ++preview_loads; }
+	};
+
+	counting_preview_async async;
+	null_state_strategy ss;
+	const location_cache locations;
+	index_state index(async, locations);
+	view_state state(ss, async, index, make_test_player());
+	common_display_state_t common;
+	const auto display = std::make_shared<display_state_t>(async, common);
+	const auto path1 = test_files_folder().combine_file("test-video.mp4");
+	const auto path2 = test_files_folder().combine_file("test-video.mp4");
+	display->_is_two = true;
+	display->_is_compare_video = true;
+	display->_item1 = std::make_shared<df::item_element>(path1, df::index_file_item{});
+	display->_item2 = std::make_shared<df::item_element>(path2, df::index_file_item{});
+	display->_selected_texture1 = std::make_shared<texture_state>(async, display->_item1);
+	display->_selected_texture2 = std::make_shared<texture_state>(async, display->_item2);
+	display->_selected_texture1->display_dimensions({120, 90});
+	display->_selected_texture2->display_dimensions({120, 90});
+
+	detached_test_host host;
+	const auto photo = std::make_shared<side_by_side_control>(state, display, host);
+	photo->bounds = {0, 0, 1000, 600};
+	ui::test::fake_measure_context mc;
+	photo->layout(mc);
+
+	assert_equal(true, display->_compare_video_synced, "initial layout triggers synced compare preview load");
+	assert_equal(1_z, async.preview_loads, "exactly one initial synced preview load is queued");
+	assert_equal(true, display->_compare_pane_extents[0].cx >= 490 && display->_compare_pane_extents[0].cy >= 500,
+	             "pane extent tracks the full compare viewport, not the small 120x90 texture");
+
+	const auto first_pane = display->_compare_pane_extents[0];
+	photo->layout(mc);
+	assert_equal(true, display->_compare_pane_extents[0] == first_pane, "pane extent stays constant across layouts");
+	assert_equal(1_z, async.preview_loads, "subsequent layout does not re-queue initial sync");
+}
+
+// Issue #268 - Video Edit should undo trim, mute, and rotate with Ctrl+Z, coalesce a dragged trim handle
+// into a single undo step, and ignore Escape-cancelled drags.
+static void should_undo_video_edit_changes_with_ctrl_z_and_coalesce_trim_drags()
+{
+	null_async_strategy async;
+	null_state_strategy ss;
+	const location_cache locations;
+	index_state index(async, locations);
+	view_state state(ss, async, index, make_test_player());
+	edit_view_state edit_state(state);
+	detached_test_host host;
+	const auto view = std::make_unique<edit_view>(state, host, edit_state);
+
+	av_edit_plan plan;
+	plan.can_edit = true;
+	plan.has_video = true;
+	plan.has_audio = true;
+	plan.can_rotate = true;
+	plan.duration = 10.0;
+	view->set_av_plan_for_tests(plan);
+
+	assert_equal(false, view->can_undo_av(), "fresh video edit has nothing to undo");
+
+	// Coalesce a multi-move trim drag into one undo step.
+	view->trim_drag(true);
+	view->trim(1.0, 0.0);
+	view->trim(2.0, 0.0);
+	view->trim(3.0, 8.0);
+	view->trim_drag(false);
+	assert_equal(3.0, edit_state._trim_start, "trim start reflects dragged value");
+	assert_equal(8.0, edit_state._trim_end, "trim end reflects dragged value");
+	assert_equal(true, view->can_undo_av(), "committed drag pushes one undo step");
+
+	// A drag cancelled back to its starting trim pushes nothing.
+	view->trim_drag(true);
+	view->trim(4.5, 8.0);
+	view->trim(3.0, 8.0);
+	view->trim_drag(false);
+
+	// Rotate and remove sound each add one undo step.
+	view->rotate_clockwise();
+	assert_equal(1, edit_state._quarter_turns, "rotate clockwise applied");
+
+	edit_state._remove_sound = true;
+	view->remove_sound_changed(true);
+	assert_equal(true, edit_state._remove_sound, "remove sound applied");
+
+	assert_equal(true, view->key_down(platform::key::z, {.control = true}), "Ctrl+Z handled");
+	assert_equal(false, edit_state._remove_sound, "first Ctrl+Z undoes remove sound");
+	assert_equal(1, edit_state._quarter_turns, "rotation still intact");
+
+	assert_equal(true, view->key_down(platform::key::z, {.control = true}), "second Ctrl+Z handled");
+	assert_equal(0, edit_state._quarter_turns, "second Ctrl+Z undoes rotation");
+	assert_equal(3.0, edit_state._trim_start, "dragged trim still intact");
+
+	assert_equal(true, view->key_down(platform::key::z, {.control = true}), "third Ctrl+Z handled");
+	assert_equal(0.0, edit_state._trim_start, "third Ctrl+Z undoes whole dragged trim at once");
+	assert_equal(0.0, edit_state._trim_end, "trim end restored");
+	assert_equal(false, view->can_undo_av(), "undo stack is now empty");
 }
 
 // docs/design.md#keyboard: the wheel turned over the scrubber jumps a step of Playback's for each notch - away from the
@@ -3683,7 +3811,8 @@ static void should_pan_items_touch_on_magnified_media_like_fullscreen()
 	const location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	items_view items(state, nullptr);
+	detached_test_host items_host;
+	items_view items(state, items_host);
 	items._regions.media = {0, 0, 500, 400};
 
 	common_display_state_t expected_common;
@@ -3780,7 +3909,7 @@ static void should_retry_scroll_tooltip_after_failed_stage()
 	const auto failed = make_thumbnail_test_item("failed.jpg", make_corrupt_test_image());
 	const auto next = make_thumbnail_test_item("next.jpg", make_valid_test_image());
 	const df::item_group group(s, {failed, next}, df::item_group_display::icons, {});
-	const auto elements = std::make_shared<view_elements>();
+	view_elements elements;
 
 	group.scroll_tooltip(failed, elements, as);
 	assert_equal(true, as.run_next(async_queue::thumbnail_stage), "failed decode runs");
@@ -3807,7 +3936,7 @@ static void should_stage_one_scroll_tooltip_thumbnail()
 	}
 
 	const df::item_group group(s, items, df::item_group_display::icons, {});
-	const auto elements = std::make_shared<view_elements>();
+	view_elements elements;
 
 	group.scroll_tooltip(nullptr, elements, as);
 	group.scroll_tooltip(nullptr, elements, as);
@@ -3849,20 +3978,19 @@ static void should_discard_async_selection_strip_after_clear()
 	assert_equal(false, strip->is_visible(), "cleared strips reject stale async thumbnails");
 }
 
-// The frame's own child controls hold the strip in their callbacks, so a strip that owned its frame
-// closed a cycle that destroyed the frame while it was clearing those children: exiting after the
-// Import view had been open ended in heap corruption.
+// A strip refers to the frame it is shown in by the frame's id, so the frame can go first - as its window does when a
+// dialog closes - and the strip's decode, landing later, still publishes.
 static void should_not_keep_selection_strip_frame_alive()
 {
 	deferred_async_strategy as;
-	auto frame = std::make_shared<ui::null_frame>();
-	const std::weak_ptr<ui::null_frame> weak_frame = frame;
-	const auto strip = std::make_shared<ui::selection_thumbnails_control>(frame);
+	auto frame = std::make_unique<ui::null_frame>();
+	const auto frame_id = frame->id();
+	const auto strip = std::make_unique<ui::selection_thumbnails_control>(*frame);
 	const std::vector<df::const_image_ptr> images{make_valid_test_image()};
 
 	strip->selection_async(images, images.size(), as);
 	frame.reset();
-	assert_equal(true, weak_frame.expired(), "the strip does not own the frame it is shown in");
+	assert_equal(true, ui::find_frame(frame_id) == nullptr, "the strip does not keep the frame it is shown in");
 
 	assert_equal(true, as.run_next(async_queue::render), "strip decode runs");
 	as.drain_ui();
@@ -3948,7 +4076,8 @@ static void should_rearm_selector_decode_after_resource_event()
 	const location_cache locations;
 	index_state index(as, locations);
 	view_state s(ss, as, index, make_test_player());
-	selector_view selector(s, nullptr, nullptr);
+	detached_test_host selector_host;
+	selector_view selector(s, selector_host, nullptr);
 	selector.test_add_pending_decode_for_resource_event();
 
 	selector.broadcast_event({view_element_event_type::free_graphics_resources});
@@ -3977,24 +4106,25 @@ static void should_follow_the_view_s_item_along_the_strip()
 	{
 		chosen = item;
 	};
-	const auto selector = std::make_shared<selector_view>(s, std::make_shared<detached_test_host>(), choose);
+	detached_test_host selector_host;
+	const auto selector = std::make_unique<selector_view>(s, selector_host, choose);
 	selector->activate({0, 0});
 	s.select(f.view, items[0], false, false, false);
 
-	selector->key_down(platform::keys::RIGHT, {});
-	selector->key_down(platform::keys::RIGHT, {});
-	selector->key_down(platform::keys::RETURN, {});
+	selector->key_down(platform::key::right, {});
+	selector->key_down(platform::key::right, {});
+	selector->key_down(platform::key::enter, {});
 	assert_equal(true, chosen == items[2], "the arrows move along the strip from the view's item");
 
 	s.select(f.view, items[3], false, false, false);
-	selector->key_down(platform::keys::RETURN, {});
+	selector->key_down(platform::key::enter, {});
 	assert_equal(true, chosen == items[3], "and once the view moves to another item, the strip is on that one");
 
-	selector->key_down(platform::keys::END, {});
-	selector->key_down(platform::keys::RETURN, {});
+	selector->key_down(platform::key::end, {});
+	selector->key_down(platform::key::enter, {});
 	assert_equal(true, chosen == items.back(), "End goes to the last item, as in any list");
-	selector->key_down(platform::keys::HOME, {});
-	selector->key_down(platform::keys::RETURN, {});
+	selector->key_down(platform::key::home, {});
+	selector->key_down(platform::key::enter, {});
 	assert_equal(true, chosen == items.front(), "and Home to the first");
 }
 
@@ -4013,7 +4143,7 @@ static void should_mark_the_selection_on_the_items_scroll_bar()
 
 	assert_equal(true, items.size() > 2, "test folder has items to select");
 
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 	items_view view(s, host);
 	view._items_scroller.layout({800, 4000}, {0, 100, 800, 700}, {760, 100, 800, 700});
 	auto top = 100;
@@ -4084,7 +4214,7 @@ static void should_mark_the_selection_on_the_items_scroll_bar()
 static void should_keep_an_items_band_until_it_is_let_go()
 {
 	browsing_fixture f;
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 	items_view view(f.state, host);
 	view._items_scroller.layout({800, 4000}, {0, 100, 800, 700}, {760, 100, 800, 700});
 
@@ -4093,32 +4223,33 @@ static void should_keep_an_items_band_until_it_is_let_go()
 	const auto band = view.items_controller_from_location(host, press, ctx);
 	assert_equal(true, band != nullptr, "a press between items is taken");
 
-	band->on_pointer_down({.loc = press});
-	band->on_pointer_move({.loc = {402, 302}});
+	band->send_event(ui::pointer_down_event{{.loc = press}});
+	band->send_event(ui::pointer_move_event{{.loc = {402, 302}}});
 	assert_equal(true, band->cursor() == platform::cursor::normal, "a shaky press is still a click");
-	band->on_pointer_move({.loc = {480, 380}});
+	band->send_event(ui::pointer_move_event{{.loc = {480, 380}}});
 	assert_equal(true, band->cursor() == platform::cursor::select, "dragged out, it is a band");
-	band->on_pointer_move({.loc = {401, 301}});
+	band->send_event(ui::pointer_move_event{{.loc = {401, 301}}});
 	assert_equal(true, band->cursor() == platform::cursor::select, "and back over the press, still a band");
-	assert_equal(true, band->escape(), "until Escape lets it go");
+	assert_equal(true, band->send_event(ui::escape_event{}), "until Escape lets it go");
 	assert_equal(true, band->cursor() == platform::cursor::normal, "and it is no band");
 }
 
 // The texts a listing shows, looking into the rows and the footer that hold them; a link's is marked with a '>'.
-static std::vector<std::string> listing_texts(const std::vector<view_element_ptr>& elements)
+static std::vector<std::string> listing_texts(std::span<view_element* const> elements)
 {
 	std::vector<std::string> result;
-	std::function<void(const view_element_ptr&)> add = [&result, &add](const view_element_ptr& e)
+	std::function<void(view_element&)> add = [&result, &add](view_element& e)
 	{
-		if (const auto link = std::dynamic_pointer_cast<link_element>(e)) result.emplace_back(">" + link->text());
-		else if (const auto text = std::dynamic_pointer_cast<text_element>(e)) result.emplace_back(text->text());
-		e->visit_children(add);
+		if (const auto* const link = dynamic_cast<const link_element*>(&e)) result.emplace_back(">" + link->text());
+		else if (const auto* const text = dynamic_cast<const text_element*>(&e)) result.emplace_back(text->text());
+		e.visit_children(add);
 	};
-	for (const auto& e : elements) add(e);
+	for (auto* const e : elements)
+		if (e) add(*e);
 	return result;
 }
 
-static bool listing_shows(const std::vector<view_element_ptr>& elements, const std::string_view text)
+static bool listing_shows(std::span<view_element* const> elements, const std::string_view text)
 {
 	const auto texts = listing_texts(elements);
 	return std::ranges::find(texts, text) != texts.end();
@@ -4126,16 +4257,16 @@ static bool listing_shows(const std::vector<view_element_ptr>& elements, const s
 
 // Presses the listing's link whose label is this - its own text, without listing_texts' mark - as a click does.
 // Answers whether there was one.
-static bool press_listing_link(const std::vector<view_element_ptr>& elements, const std::string_view label)
+static bool press_listing_link(std::span<view_element* const> elements, const std::string_view label)
 {
-	std::shared_ptr<link_element> found;
-	std::function<void(const view_element_ptr&)> find = [&found, &find, label](const view_element_ptr& e)
+	link_element* found = nullptr;
+	std::function<void(view_element&)> find = [&found, &find, label](view_element& e)
 	{
-		if (const auto link = std::dynamic_pointer_cast<link_element>(e); link && !found && link->text() == label)
-			found = link;
-		e->visit_children(find);
+		if (auto* const link = dynamic_cast<link_element*>(&e); link && !found && link->text() == label) found = link;
+		e.visit_children(find);
 	};
-	for (const auto& e : elements) find(e);
+	for (auto* const e : elements)
+		if (e) find(*e);
 	if (found) found->dispatch_event({view_element_event_type::invoke, {}});
 	return found != nullptr;
 }
@@ -4159,13 +4290,13 @@ struct notice_fixture
 	location_cache locations;
 	index_state index;
 	view_state state;
-	view_host_base_ptr view;
+	view_host_base* view = nullptr;
 	bool collection_read = setting.collection_read;
 
 	explicit notice_fixture(const core::folder_path root) :
 		index(as, locations), state(ss, as, index, make_test_player())
 	{
-		core::index_roots roots;
+		df::index_roots roots;
 		roots.folders.emplace(root);
 		index.index_roots(roots);
 		index.cache_load_complete();
@@ -4193,26 +4324,31 @@ static void should_offer_either_word_when_no_item_has_both()
 	copy_test_photo(root, "beach-huts.jpg");
 
 	notice_fixture f(root);
-	items_view items(f.state, nullptr);
+	detached_test_host items_host;
+	items_view items(f.state, items_host);
 
 	f.open(df::search_t::parse("beach huts"));
 	items.items_changed(false);
 	const auto show_either = ">" + std::string(tt.search_notice_show_either.sv());
-	const auto offers_either = [&show_either](const std::string& text) { return text.starts_with(show_either); };
+	const auto offers_either = [&show_either](const std::string& text)
+	{
+		return text.starts_with(show_either);
+	};
 	assert_equal(1_z, f.state.search_items().size(), "two words one item has both of list it");
-	assert_equal(false, std::ranges::any_of(listing_texts(items._item_elements), offers_either),
+	assert_equal(false, std::ranges::any_of(listing_texts(items.item_elements()), offers_either),
 	             "and nothing is offered in their place");
 
 	f.open(df::search_t::parse("ski beach"));
 	items.items_changed(false);
 	assert_equal(0_z, f.state.search_items().size(), "two words no item has both of list nothing");
 	assert_equal(true,
-	             listing_shows(items._item_elements, str_format(tt.search_notice_both_fmt.sv(), "ski (1)", "beach (2)")),
+	             listing_shows(items.item_elements(),
+	                           str_format(tt.search_notice_both_fmt.sv(), "ski (1)", "beach (2)")),
 	             "the empty listing says no item has both, with what each lists alone");
-	assert_equal(true, listing_shows(items._item_elements, tt.nothing_found1.sv()), "under the line saying so");
+	assert_equal(true, listing_shows(items.item_elements(), tt.nothing_found1.sv()), "under the line saying so");
 
 	const auto either = std::format("{} (3)", tt.search_notice_show_either.sv());
-	assert_equal(true, press_listing_link(items._item_elements, either), "its button offers either word");
+	assert_equal(true, press_listing_link(items.item_elements(), either), "its button offers either word");
 	assert_equal(std::format("ski {} beach", tt.query_or.sv()), f.state.search().text(),
 	             "which opens the two joined by or");
 	assert_equal(3_z, f.state.search_items().size(), "and lists what its count says");
@@ -4228,18 +4364,20 @@ static void should_offer_the_subfolders_of_a_folder_of_folders()
 	copy_test_photo(year.combine("b"), "beach.jpg");
 
 	notice_fixture f(root);
-	items_view items(f.state, nullptr);
+	detached_test_host items_host;
+	items_view items(f.state, items_host);
 
 	f.open(df::search_t().add_selector(core::item_selector(year)).with(std::string_view("beach")));
 	items.items_changed(false);
 	assert_equal(0_z, f.state.search_items().size(), "the folder's own items do not match");
 	const auto line = str_format(tt.search_notice_only_folders_fmt.sv(), year.text().sv());
-	assert_equal(true, listing_shows(items._item_elements, line), "the empty listing says the folder holds only folders");
-	assert_equal(false, listing_shows(items._item_elements, tt.nothing_found2.sv()),
+	assert_equal(true, listing_shows(items.item_elements(), line),
+	             "the empty listing says the folder holds only folders");
+	assert_equal(false, listing_shows(items.item_elements(), tt.nothing_found2.sv()),
 	             "and nothing of the collection's edge, which a folder a search names does not meet");
 
 	const auto include = std::format("{} (2)", tt.search_notice_include_subfolders.sv());
-	assert_equal(true, press_listing_link(items._item_elements, include), "it offers the subfolders, counted");
+	assert_equal(true, press_listing_link(items.item_elements(), include), "it offers the subfolders, counted");
 	assert_equal(true, f.state.search().selectors().front().is_recursive(), "which includes them in the search");
 	assert_equal(2_z, f.state.search_items().size(), "and lists what its count says");
 }
@@ -4256,19 +4394,20 @@ static void should_say_a_folder_outside_the_collection_was_searched_without_its_
 	copy_test_photo(outside.combine("photos"), "beach.jpg");
 
 	notice_fixture f(root);
-	items_view items(f.state, nullptr);
+	detached_test_host items_host;
+	items_view items(f.state, items_host);
 
 	f.open(df::search_t().add_selector(core::item_selector(outside)).with(std::string_view("beach")));
 	items.items_changed(false);
 	assert_equal(0_z, f.state.search_items().size(), "the folder's own items do not match");
 	assert_equal(true,
-	             listing_shows(items._item_elements,
+	             listing_shows(items.item_elements(),
 	                           str_format(tt.search_notice_not_subfolders_fmt.sv(), outside.text().sv())),
 	             "the empty listing says the folder was searched, but not its subfolders");
-	assert_equal(false, listing_shows(items._item_elements, tt.nothing_found2.sv()),
+	assert_equal(false, listing_shows(items.item_elements(), tt.nothing_found2.sv()),
 	             "and does not say that search only covers the collection");
 
-	assert_equal(true, press_listing_link(items._item_elements, tt.search_notice_include_subfolders.sv()),
+	assert_equal(true, press_listing_link(items.item_elements(), tt.search_notice_include_subfolders.sv()),
 	             "it offers the subfolders, uncounted");
 	assert_equal(1_z, f.state.search_items().size(), "which lists the match in them");
 }
@@ -4281,18 +4420,21 @@ static void should_say_a_scope_it_does_not_know_above_the_results()
 	copy_test_photo(root, "beach.jpg");
 
 	notice_fixture f(root);
-	items_view items(f.state, nullptr);
+	detached_test_host items_host;
+	items_view items(f.state, items_host);
 	const auto line = str_format(tt.search_notice_unknown_scope_fmt.sv(), "abcdef", "beach");
 
 	f.open(df::search_t().parse_from_input("abcdef:beach"));
 	items.items_changed(false);
 	assert_equal(1_z, f.state.search_items().size(), "the word alone is searched for");
-	assert_equal(true, !items._item_elements.empty() && listing_shows({items._item_elements.front()}, line),
+	assert_equal(true,
+	             !items.item_elements().empty() &&
+	                 listing_shows(std::span<view_element* const>(items.item_elements()).first(1), line),
 	             "and the line above the results says the scope was not understood");
 
 	f.open(df::search_t().parse_from_input("beach"));
 	items.items_changed(false);
-	assert_equal(false, listing_shows(items._item_elements, line), "a search as asked says nothing of it");
+	assert_equal(false, listing_shows(items.item_elements(), line), "a search as asked says nothing of it");
 }
 
 // The occasion a plain word names is offered beside what the word finds, never in its place: the offer lists the
@@ -4337,21 +4479,23 @@ static void should_not_say_there_is_none_while_the_collection_is_read()
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
 	state.view_mode(view_type::items);
-	const view_host_base_ptr view;
-	items_view items(state, nullptr);
+	view_host_base* const view = nullptr;
+	detached_test_host items_host;
+	items_view items(state, items_host);
 
 	state.open(view, df::search_t::parse("beach"), {});
 	items.items_changed(false);
-	assert_equal(false, listing_shows(items._item_elements, tt.nothing_found1.sv()),
+	assert_equal(false, listing_shows(items.item_elements(), tt.nothing_found1.sv()),
 	             "a search while the collection is read does not say nothing was found");
-	assert_equal(true, listing_shows(items._item_elements, tt.indexing_message.sv()), "it says the collection is read");
+	assert_equal(true, listing_shows(items.item_elements(), tt.indexing_message.sv()),
+	             "it says the collection is read");
 
 	index.cache_load_complete();
 	index.index_folders(test_token);
 	items.items_changed(false);
-	assert_equal(true, listing_shows(items._item_elements, tt.nothing_found1.sv()),
+	assert_equal(true, listing_shows(items.item_elements(), tt.nothing_found1.sv()),
 	             "once the collection is read, nothing found is said");
-	assert_equal(true, listing_shows(items._item_elements, tt.nothing_found2.sv()), "with the collection's edge");
+	assert_equal(true, listing_shows(items.item_elements(), tt.nothing_found2.sv()), "with the collection's edge");
 }
 
 // docs/design.md#navigation-and-search: while a profile reads its collection for the first time, a line above Items
@@ -4370,30 +4514,33 @@ static void should_say_a_new_collection_is_read_until_its_first_read_ends()
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 
 	view_state state(ss, as, index, make_test_player());
 	state.view_mode(view_type::items);
-	const view_host_base_ptr view;
+	view_host_base* const view = nullptr;
 	state.open(view, df::search_t().add_selector(root), {});
-	items_view items(state, nullptr);
+	detached_test_host items_host;
+	items_view items(state, items_host);
 	items.items_changed(false);
 
 	const auto line = format_plural_text(tt.reading_collection_fmt, 0);
 	assert_equal(2_z, state.search_items().size(), "a folder opens while the collection is read");
-	assert_equal(true, !items._item_elements.empty() && listing_shows({items._item_elements.front()}, line),
+	assert_equal(true,
+	             !items.item_elements().empty() &&
+	                 listing_shows(std::span<view_element* const>(items.item_elements()).first(1), line),
 	             "and a line above its items says the collection is being read");
 
 	index.cache_load_complete();
 	index.index_folders(test_token);
 	items.items_changed(false);
-	assert_equal(true, listing_shows(items._item_elements, line), "the line stays until the read has read every item");
+	assert_equal(true, listing_shows(items.item_elements(), line), "the line stays until the read has read every item");
 
 	index.scan_uncached(test_token);
 	items.items_changed(false);
-	assert_equal(false, listing_shows(items._item_elements, line), "and goes when it has");
+	assert_equal(false, listing_shows(items.item_elements(), line), "and goes when it has");
 	assert_equal(true, setting.collection_read, "the profile has read its collection");
 
 	index_state next(as, locations);
@@ -4401,9 +4548,10 @@ static void should_say_a_new_collection_is_read_until_its_first_read_ends()
 	view_state again(ss, as, next, make_test_player());
 	again.view_mode(view_type::items);
 	again.open(view, df::search_t().add_selector(root), {});
-	items_view later(again, nullptr);
+	detached_test_host later_host;
+	items_view later(again, later_host);
 	later.items_changed(false);
-	assert_equal(false, listing_shows(later._item_elements, line), "so it is not told again when it reads it next");
+	assert_equal(false, listing_shows(later.item_elements(), line), "so it is not told again when it reads it next");
 }
 
 // A selected item scrolled out of the strip is still marked on its scroll bar, where the thumb's centre sits while the
@@ -4417,7 +4565,8 @@ static void should_mark_the_selection_on_the_strip_s_scroll_bar()
 
 	constexpr sizei extent{300, 140};
 	ui::test::fake_measure_context mc;
-	const auto selector = std::make_shared<selector_view>(f.state, std::make_shared<detached_test_host>(), nullptr);
+	detached_test_host selector_host;
+	const auto selector = std::make_unique<selector_view>(f.state, selector_host, nullptr);
 	selector->filter(is_file_item);
 	selector->activate(extent);
 	selector->layout(mc, extent);
@@ -4461,7 +4610,8 @@ static void should_show_the_strip_s_item_once_it_has_its_size()
 	f.state.select(f.view, on, false, false, false);
 
 	ui::test::fake_measure_context mc;
-	const auto selector = std::make_shared<selector_view>(f.state, std::make_shared<detached_test_host>(), nullptr);
+	detached_test_host selector_host;
+	const auto selector = std::make_unique<selector_view>(f.state, selector_host, nullptr);
 	selector->filter(is_file_item);
 	selector->activate({});
 	selector->layout(mc, {});
@@ -4484,7 +4634,8 @@ static void should_keep_the_strip_s_item_in_place_as_its_set_shrinks()
 	constexpr sizei extent{300, 140};
 	ui::test::fake_measure_context mc;
 	core::hash_set<const df::item_element*> hidden;
-	const auto selector = std::make_shared<selector_view>(f.state, std::make_shared<detached_test_host>(), nullptr);
+	detached_test_host selector_host;
+	const auto selector = std::make_unique<selector_view>(f.state, selector_host, nullptr);
 	selector->filter([&hidden](const df::item_element_ptr& i) { return is_file_item(i) && !hidden.contains(i.get()); });
 	selector->activate(extent);
 	selector->layout(mc, extent);
@@ -4548,52 +4699,21 @@ class absent_frame_complete_strategy final : public ui::complete_strategy_t
 {
 public:
 	std::string no_results_message() override { return {}; }
-	void selected(const ui::auto_complete_match_ptr&, select_type) override {}
-	ui::auto_complete_match_ptr selected() const override { return {}; }
-	void search(const std::string&, std::function<void(const ui::auto_complete_results&)> complete) override
-	{
-		complete({});
-	}
-	void initialise(std::function<void(const ui::auto_complete_results&)> complete) override { complete({}); }
+	void selected(ui::auto_complete_match*, select_type) override {}
+	ui::auto_complete_match* selected() const override { return nullptr; }
+	void search(const std::string&, std::function<void(ui::auto_complete_results)> complete) override { complete({}); }
+	void initialise(std::function<void(ui::auto_complete_results)> complete) override { complete({}); }
 };
 
 // A frame that cannot make the frames asked of it, as when creating a window fails.
 class null_list_frame_parent final : public ui::null_frame
 {
 public:
-	ui::frame_ptr create_frame(ui::frame_host_weak_ptr, const ui::frame_style&) override { return nullptr; }
-};
-
-// A search whose results are given, which remembers which was picked and how.
-class given_results_strategy final : public ui::complete_strategy_t
-{
-public:
-	ui::auto_complete_results results;
-	ui::auto_complete_match_ptr picked;
-	select_type how = select_type::init;
-
-	given_results_strategy() { auto_select_first = false; }
-
-	std::string no_results_message() override { return {}; }
-
-	void selected(const ui::auto_complete_match_ptr& m, const select_type st) override
-	{
-		picked = m;
-		how = st;
-	}
-
-	ui::auto_complete_match_ptr selected() const override { return picked; }
-
-	void search(const std::string&, std::function<void(const ui::auto_complete_results&)> complete) override
-	{
-		complete(results);
-	}
-
-	void initialise(std::function<void(const ui::auto_complete_results&)> complete) override { complete(results); }
+	ui::frame_ptr create_frame(ui::frame_host&, const ui::frame_style&) override { return nullptr; }
 };
 
 // A result picked with a press, as a folder in Copy/Move's search or a program in Open with's is.
-class pickable_match final : public ui::auto_complete_match, public std::enable_shared_from_this<pickable_match>
+class pickable_match final : public ui::auto_complete_match
 {
 public:
 	ui::complete_strategy_t& _parent;
@@ -4609,14 +4729,50 @@ public:
 	{
 		if (event.type == view_element_event_type::click)
 		{
-			_parent.selected(shared_from_this(), ui::complete_strategy_t::select_type::click);
+			_parent.selected(this, ui::complete_strategy_t::select_type::click);
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
+	}
+};
+
+// A search whose results are given, which remembers which was picked and how.
+class given_results_strategy final : public ui::complete_strategy_t
+{
+public:
+	int count = 0;
+	ui::auto_complete_match* first_result = nullptr;
+	platform::borrowed<ui::auto_complete_match> picked;
+	select_type how = select_type::init;
+
+	given_results_strategy() { auto_select_first = false; }
+
+	std::string no_results_message() override { return {}; }
+
+	void selected(ui::auto_complete_match* const m, const select_type st) override
+	{
+		picked = m;
+		how = st;
+	}
+
+	ui::auto_complete_match* selected() const override { return picked.get(); }
+
+	void search(const std::string&, std::function<void(ui::auto_complete_results)> complete) override
+	{
+		ui::auto_complete_results results;
+		results.reserve(count);
+		for (auto i = 0; i < count; ++i) results.emplace_back(std::make_unique<pickable_match>(*this));
+		first_result = results.empty() ? nullptr : results.front().get();
+		complete(std::move(results));
+	}
+
+	void initialise(std::function<void(ui::auto_complete_results)> complete) override
+	{
+		search({}, std::move(complete));
 	}
 };
 
@@ -4676,75 +4832,66 @@ public:
 	std::vector<recti> text_bounds;
 	std::vector<std::string> text_values;
 	std::vector<recti> highlighted_text_bounds;
-	recti clip;
 	int created = 0;
 
 	explicit slot_test_draw_context(std::vector<bool> fail_uploads_in) : fail_uploads(std::move(fail_uploads_in))
 	{
 		colors.alpha = 1.0f;
+		bind_measure(*this);
+		bind_resources(*this);
+		set_command_observer(this, &slot_test_draw_context::observe);
 	}
 
-	void clear(core::color) override {}
-	void draw_rounded_rect(recti, core::color, int) override {}
-	void draw_polygon(std::span<const core::pointd>, const render::polygon_style&) override {}
-	void draw_rect(const recti bounds, core::color) override { rectangles.emplace_back(bounds); }
-	void draw_line(core::pointd, core::pointd, core::color, double) override {}
-	void draw_polyline(std::span<const core::pointd>, core::color, double) override {}
-	void draw_ellipse(recti, core::color, double) override {}
-	void fill_ellipse(recti, core::color) override {}
-	void draw_text(const std::string_view text, const recti bounds, render::font_face, render::text_style, core::color,
-	               core::color) override
-	{
-		text_bounds.emplace_back(bounds);
-		text_values.emplace_back(text);
-	}
-	void draw_text(std::string_view, const std::vector<render::text_highlight_t>&, const recti bounds,
-	               render::font_face, render::text_style, core::color, core::color) override
-	{
-		highlighted_text_bounds.emplace_back(bounds);
-	}
-	void draw_text(const render::text_layout_ptr&, recti, core::color, core::color) override {}
-	void draw_border(recti, recti, core::color, core::color) override {}
-	void draw_texture(const render::texture_ptr& t, recti dst, float, render::texture_sampler) override
-	{
-		const auto texture = std::dynamic_pointer_cast<slot_test_texture>(t);
-		draws.push_back({texture ? texture->source_index : -1, dst, recti({}, t->dimensions())});
-	}
-	void draw_texture(const render::texture_ptr& t, recti dst, recti src, float, render::texture_sampler,
-	                  float) override
-	{
-		const auto texture = std::dynamic_pointer_cast<slot_test_texture>(t);
-		draws.push_back({texture ? texture->source_index : -1, dst, src});
-	}
-	void draw_texture(const render::texture_ptr& t, const quadd& dst, recti src, float,
-	                  render::texture_sampler) override
-	{
-		const auto texture = std::dynamic_pointer_cast<slot_test_texture>(t);
-		draws.push_back({texture ? texture->source_index : -1, dst.bounding_rect_i(), src});
-	}
-	void draw_texture(const render::texture_ptr& t, const quadd& dst, recti src, float, render::texture_sampler,
-	                  const render::texture_transform&) override
-	{
-		const auto texture = std::dynamic_pointer_cast<slot_test_texture>(t);
-		draws.push_back({texture ? texture->source_index : -1, dst.bounding_rect_i(), src});
-	}
-	void draw_vertices(const render::vertices_ptr&) override {}
-	sizei measure_text(std::string_view text, render::font_face, render::text_style, int width, int = 0) override
+	sizei measure_text(const std::string_view text, render::font_face, render::text_style, const int width, int = 0)
 	{
 		return {std::min(width, static_cast<int>(text.size()) * 8), 20};
 	}
-	int text_line_height(render::font_face) override { return 20; }
-	render::texture_ptr create_texture() override
+	int text_line_height(render::font_face) { return 20; }
+	render::texture_ptr create_texture()
 	{
 		const auto index = created++;
 		const auto fail = static_cast<size_t>(index) < fail_uploads.size() && fail_uploads[index];
 		return std::make_shared<slot_test_texture>(index, fail);
 	}
-	render::vertices_ptr create_vertices() override { return {}; }
-	render::text_layout_ptr create_text_layout(render::font_face) override { return {}; }
-	recti clip_bounds() const override { return clip; }
-	void clip_bounds(recti) override {}
-	void restore_clip() override {}
+	render::text_layout_ptr create_text_layout(render::font_face) { return {}; }
+
+private:
+	static void observe(void* state, const render::draw_list& list, const size_t index)
+	{
+		auto& self = *static_cast<slot_test_draw_context*>(state);
+		const auto& cmd = list.cmds[index];
+		switch (cmd.op)
+		{
+		case render::draw_op::fill_rect: self.rectangles.emplace_back(cmd.p.shape.rect); break;
+		case render::draw_op::text:
+			self.text_bounds.emplace_back(cmd.p.text.bounds);
+			self.text_values.emplace_back(list.text_of(cmd));
+			break;
+		case render::draw_op::text_highlights: self.highlighted_text_bounds.emplace_back(cmd.p.text.bounds); break;
+		case render::draw_op::texture_rect:
+		{
+			const auto& t = list.textures[cmd.p.tex.tex_index];
+			const auto texture = std::dynamic_pointer_cast<slot_test_texture>(t);
+			self.draws.push_back({texture ? texture->source_index : -1, cmd.p.tex.dst, recti({}, t->dimensions())});
+			break;
+		}
+		case render::draw_op::texture_src:
+		{
+			const auto texture = std::dynamic_pointer_cast<slot_test_texture>(list.textures[cmd.p.tex.tex_index]);
+			self.draws.push_back({texture ? texture->source_index : -1, cmd.p.tex.dst, cmd.p.tex.src});
+			break;
+		}
+		case render::draw_op::texture_quad:
+		case render::draw_op::texture_transform:
+		{
+			const auto texture = std::dynamic_pointer_cast<slot_test_texture>(list.textures[cmd.p.tex_quad.tex_index]);
+			self.draws.push_back({texture ? texture->source_index : -1,
+			                      list.quads[cmd.p.tex_quad.quad_index].bounding_rect_i(), cmd.p.tex_quad.src});
+			break;
+		}
+		default: break;
+		}
+	}
 };
 
 static void should_keep_video_thumbnails_clear_of_playback_progress_overlays()
@@ -4782,8 +4929,8 @@ static void should_keep_video_thumbnails_clear_of_playback_progress_overlays()
 	{
 		slot_test_draw_context dc({});
 		dc.scale_factor = scale;
-		dc.clip = {0, 0, 1000 * scale, 1000 * scale};
-		group.bounds = dc.clip;
+		dc.reset_clip({0, 0, 1000 * scale, 1000 * scale});
+		group.bounds = dc.clip_bounds();
 		item->bounds = {100 * scale, 100 * scale, 260 * scale, 190 * scale};
 		item->media_position(0);
 		item->render(dc, group, {});
@@ -4820,11 +4967,11 @@ static void should_draw_only_hex_rows_inside_the_clip()
 	const recti bounds{0, 400, 2000, 800};
 	hex->layout(dc, bounds);
 
-	dc.clip = {0, 0, 2000, 300};
+	dc.reset_clip({0, 0, 2000, 300});
 	hex->render(dc, {});
 	assert_equal(true, dc.highlighted_text_bounds.empty(), "nothing is drawn for a dump below the clip");
 
-	dc.clip = bounds;
+	dc.reset_clip(bounds);
 	hex->render(dc, {});
 	assert_equal(false, dc.highlighted_text_bounds.empty(), "a dump inside the clip is drawn");
 
@@ -4849,50 +4996,42 @@ public:
 	// What a formatted view draws, a run at a time, in the colour it draws it.
 	std::vector<std::pair<std::string, core::color>> runs;
 	std::vector<std::pair<recti, core::color>> rects;
-	recti clip{0, 0, 4000, 4000};
 
-	document_test_draw_context() { colors.alpha = 1.0f; }
+	document_test_draw_context()
+	{
+		colors.alpha = 1.0f;
+		reset_clip({0, 0, 4000, 4000});
+		bind_measure(*this);
+		set_command_observer(this, &document_test_draw_context::observe);
+	}
 
-	void clear(core::color) override {}
-	void draw_rounded_rect(recti, core::color, int) override {}
-	void draw_polygon(std::span<const core::pointd>, const render::polygon_style&) override {}
-	void draw_rect(const recti bounds, const core::color c) override { rects.emplace_back(bounds, c); }
-	void draw_line(core::pointd, core::pointd, core::color, double) override {}
-	void draw_polyline(std::span<const core::pointd>, core::color, double) override {}
-	void draw_ellipse(recti, core::color, double) override {}
-	void fill_ellipse(recti, core::color) override {}
-	void draw_text(const std::string_view text, recti, render::font_face, render::text_style, const core::color c,
-	               core::color) override
-	{
-		runs.emplace_back(std::string(text), c);
-	}
-	void draw_text(const std::string_view text, const std::vector<render::text_highlight_t>& highlights,
-	               const recti bounds, render::font_face, render::text_style, core::color, core::color) override
-	{
-		texts.push_back({std::string(text), highlights, bounds});
-	}
-	void draw_text(const render::text_layout_ptr&, recti, core::color, core::color) override {}
-	void draw_border(recti, recti, core::color, core::color) override {}
-	void draw_texture(const render::texture_ptr&, recti, float, render::texture_sampler) override {}
-	void draw_texture(const render::texture_ptr&, recti, recti, float, render::texture_sampler, float) override {}
-	void draw_texture(const render::texture_ptr&, const quadd&, recti, float, render::texture_sampler) override {}
-	void draw_texture(const render::texture_ptr&, const quadd&, recti, float, render::texture_sampler,
-	                  const render::texture_transform&) override
-	{
-	}
-	void draw_vertices(const render::vertices_ptr&) override {}
-	sizei measure_text(const std::string_view text, render::font_face, render::text_style, const int width,
-	                   int = 0) override
+	sizei measure_text(const std::string_view text, render::font_face, render::text_style, const int width, int = 0)
 	{
 		return {std::min(width, static_cast<int>(text.size()) * 8), 20};
 	}
-	int text_line_height(render::font_face) override { return 20; }
-	render::texture_ptr create_texture() override { return {}; }
-	render::vertices_ptr create_vertices() override { return {}; }
-	render::text_layout_ptr create_text_layout(render::font_face) override { return {}; }
-	recti clip_bounds() const override { return clip; }
-	void clip_bounds(recti) override {}
-	void restore_clip() override {}
+	int text_line_height(render::font_face) { return 20; }
+	render::text_layout_ptr create_text_layout(render::font_face) { return {}; }
+
+private:
+	static void observe(void* state, const render::draw_list& list, const size_t index)
+	{
+		auto& self = *static_cast<document_test_draw_context*>(state);
+		const auto& cmd = list.cmds[index];
+		if (cmd.op == render::draw_op::fill_rect)
+		{
+			self.rects.emplace_back(cmd.p.shape.rect, cmd.p.shape.color);
+		}
+		else if (cmd.op == render::draw_op::text)
+		{
+			self.runs.emplace_back(std::string(list.text_of(cmd)), cmd.p.text.color);
+		}
+		else if (cmd.op == render::draw_op::text_highlights)
+		{
+			const auto hl = list.highlights_of(cmd);
+			self.texts.push_back({std::string(list.text_of(cmd)),
+			                      std::vector<render::text_highlight_t>(hl.begin(), hl.end()), cmd.p.text.bounds});
+		}
+	}
 };
 
 // The panel's document for a display whose bytes are given, decoded as the load decodes them.
@@ -5189,8 +5328,8 @@ static void should_select_document_text_by_dragging()
 		return content.top_left() + pointi{x, y};
 	};
 
-	const auto host = std::make_shared<detached_test_host>();
-	host->extent({400, 400});
+	detached_test_host host;
+	host.extent({400, 400});
 	hit_test_context ctx(at(8, 10), recti(0, 0, 400, 400));
 	const auto controller = control->controller_from_location(host, at(8, 10), {}, ctx);
 	assert_equal(true, controller != nullptr, "the document takes a press");
@@ -5199,42 +5338,42 @@ static void should_select_document_text_by_dragging()
 	const auto& doc = *test.display->_document;
 	const auto& bytes = test.display->_selected_item_data;
 
-	controller->on_pointer_down({.loc = at(8, 10)});
-	controller->on_pointer_move({.loc = at(24, 34)});
-	controller->on_pointer_up({.loc = at(24, 34)});
+	controller->send_event(ui::pointer_down_event{{.loc = at(8, 10)}});
+	controller->send_event(ui::pointer_move_event{{.loc = at(24, 34)}});
+	controller->send_event(ui::pointer_up_event{{.loc = at(24, 34)}});
 	assert_equal("lpha beta\r\ngam", doc.selected_text(bytes), "from the press to the release");
 	assert_equal(true, doc.focused, "the press gives the document the keyboard");
 
-	controller->on_double_click({.loc = at(56, 10)});
+	controller->send_event(ui::double_click_event{{.loc = at(56, 10)}});
 	assert_equal("beta", doc.selected_text(bytes), "a double click selects a word");
 
 	// The word of the character under the pointer: the right half of a word's last letter is nearer the
 	// space after it, and past the end of a line is its last word.
-	controller->on_double_click({.loc = at(38, 10)});
+	controller->send_event(ui::double_click_event{{.loc = at(38, 10)}});
 	assert_equal("alpha", doc.selected_text(bytes), "a double click on the right half of a word's last letter");
-	controller->on_double_click({.loc = at(300, 10)});
+	controller->send_event(ui::double_click_event{{.loc = at(300, 10)}});
 	assert_equal("beta", doc.selected_text(bytes), "and past the end of the line");
 
 	platform::key_state shift;
 	shift.shift = true;
-	controller->on_pointer_down({.loc = at(40, 34), .keys = shift});
-	controller->on_pointer_up({.loc = at(40, 34), .keys = shift});
+	controller->send_event(ui::pointer_down_event{{.loc = at(40, 34), .keys = shift}});
+	controller->send_event(ui::pointer_up_event{{.loc = at(40, 34), .keys = shift}});
 	assert_equal("beta\r\ngamma", doc.selected_text(bytes), "Shift extends from the anchor");
 
-	controller->on_pointer_down({.loc = at(0, 10)});
-	controller->on_pointer_move({.loc = {200, 1000}});
-	assert_equal(true, controller->escape(), "Escape ends a drag in progress");
-	controller->on_pointer_up({.loc = {200, 1000}});
+	controller->send_event(ui::pointer_down_event{{.loc = at(0, 10)}});
+	controller->send_event(ui::pointer_move_event{{.loc = {200, 1000}}});
+	assert_equal(true, controller->send_event(ui::escape_event{}), "Escape ends a drag in progress");
+	controller->send_event(ui::pointer_up_event{{.loc = {200, 1000}}});
 	assert_equal("alpha beta\r\ngamma", doc.selected_text(bytes), "a drag below the document selects to its end");
-	assert_equal(false, controller->escape(), "with no drag there is nothing to end");
-	assert_equal(true, host->invalidations > 0, "each change repaints");
+	assert_equal(false, controller->send_event(ui::escape_event{}), "with no drag there is nothing to end");
+	assert_equal(true, host.invalidations > 0, "each change repaints");
 
 	// The wheel turns the pane under a drag, and the selection follows the text under the pointer, not
 	// where that text was when the press landed.
-	controller->on_pointer_down({.loc = at(0, 10)});
+	controller->send_event(ui::pointer_down_event{{.loc = at(0, 10)}});
 	test.display->media_offset = {0, -24};
-	controller->on_pointer_move({.loc = at(40, 10)});
-	controller->on_pointer_up({.loc = at(40, 10)});
+	controller->send_event(ui::pointer_move_event{{.loc = at(40, 10)}});
+	controller->send_event(ui::pointer_up_event{{.loc = at(40, 10)}});
 	assert_equal("alpha beta\r\ngamma", doc.selected_text(bytes), "a drag continues over the scrolled text");
 	test.display->media_offset = {};
 
@@ -5260,7 +5399,8 @@ static void should_release_the_document_on_a_press_elsewhere()
 	const location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	items_view items(state, nullptr);
+	detached_test_host items_host;
+	items_view items(state, items_host);
 
 	common_display_state_t common;
 	items._display = std::make_shared<display_state_t>(as, common);
@@ -5410,9 +5550,9 @@ static void should_use_common_document_panels_and_tables()
 	assert_equal(true, view != nullptr, "CSV uses the shared document table view");
 	const auto original = view->table().col_widths[0];
 	const pointi divider{(2 + original + 3) * view->font_extent().cx, view->font_extent().cy / 2};
-	view->on_pointer_down({.loc = divider});
-	view->on_pointer_move({.loc = {divider.x + 40, divider.y}, .captured = true});
-	view->on_pointer_up({.loc = {divider.x + 40, divider.y}});
+	view->send_event(ui::pointer_down_event{{.loc = divider}});
+	view->send_event(ui::pointer_move_event{{.loc = {divider.x + 40, divider.y}, .captured = true}});
+	view->send_event(ui::pointer_up_event{{.loc = {divider.x + 40, divider.y}}});
 	assert_equal(original + 5, view->table().col_widths[0], "the shared CSV divider resizes in the selection panel");
 	assert_equal(true, csv.display->_document->focused, "a formatted document press keeps document command targeting");
 	assert_equal(false, csv.display->_document->has_selection(), "a table resize is not a text selection");
@@ -5447,14 +5587,14 @@ static void should_use_common_document_panels_and_tables()
 		}
 	}
 	assert_equal(true, divider_x >= 0, "Markdown exposes its common table divider");
-	md->on_pointer_down({.loc = {divider_x, header_y}});
-	md->on_pointer_move({.loc = {divider_x + 40, header_y}, .captured = true});
-	md->on_pointer_up({.loc = {divider_x + 40, header_y}});
+	md->send_event(ui::pointer_down_event{{.loc = {divider_x, header_y}}});
+	md->send_event(ui::pointer_move_event{{.loc = {divider_x + 40, header_y}, .captured = true}});
+	md->send_event(ui::pointer_up_event{{.loc = {divider_x + 40, header_y}}});
 	assert_equal(true, md->cursor_at({divider_x + 40, header_y}) == platform::cursor::left_right,
 	             "Markdown table resizing moves its divider without editing the source");
 	platform::key_state control;
 	control.control = true;
-	md->on_key('A', control);
+	md->send_event(ui::key_event{platform::key::a, control});
 	assert_equal(true, markdown.display->_document->has_selection(), "shared keyboard selection reaches document Copy");
 	assert_equal(
 		"# Title\r\nsee [link](https://example.invalid)\r\n\r\n| Name | Value |\r\n| --- | --- |\r\n| alpha | 42 |",
@@ -5477,8 +5617,8 @@ static void should_draw_the_ordinary_text_of_formatted_documents()
 		panel->render(dc, {});
 
 		const std::string_view needle = word;
-		const auto drawn = std::ranges::find_if(dc.runs, [needle](const auto& run)
-		{ return run.first.find(needle) != std::string::npos; });
+		const auto drawn = std::ranges::find_if(dc.runs,
+		                                        [needle](const auto& run) { return run.first.contains(needle); });
 		assert_equal(true, drawn != dc.runs.end(), std::format("a {} document draws its ordinary text", extension));
 		assert_equal(true, drawn->second.a > 0.99f,
 		             std::format("a {} document draws it opaque, not at alpha {}", extension, drawn->second.a));
@@ -5500,7 +5640,7 @@ namespace
 		{
 			return {std::min(width, core::utf8_codepoint_count(text) * 8), 20};
 		}
-		std::vector<int> offset_xs(const std::vector<size_t>& offsets, int, int = 1000) override
+		std::vector<int> offset_xs(const std::span<const size_t> offsets, int, int = 1000) override
 		{
 			std::vector<int> result;
 			result.reserve(offsets.size());
@@ -5512,21 +5652,33 @@ namespace
 	class listing_draw_context final : public ui::test::fake_draw_context
 	{
 	public:
-		using ui::test::fake_draw_context::fake_draw_context;
-		using ui::test::fake_draw_context::draw_text;
+		listing_draw_context() { init_listing(); }
+		explicit listing_draw_context(const core::recti clip) : fake_draw_context(clip) { init_listing(); }
 
-		render::text_layout_ptr create_text_layout(render::font_face) override
+		render::text_layout_ptr create_text_layout(render::font_face) { return std::make_shared<listing_layout>(); }
+
+	private:
+		void init_listing()
 		{
-			return std::make_shared<listing_layout>();
+			bind_measure(*this);
+			set_command_observer(this, &listing_draw_context::observe);
 		}
 
-		void draw_text(const render::text_layout_ptr& value, const recti bounds, const core::color color,
-		               const core::color background) override
+		static void observe(void* state, const render::draw_list& list, const size_t index)
 		{
-			const auto layout = std::dynamic_pointer_cast<listing_layout>(value);
-			assert_equal(true, layout != nullptr, "the headless text layout is recorded, not silently discarded");
-			ui::test::fake_draw_context::draw_text(layout->text, bounds, render::font_face::dialog, layout->style,
-			                                       color, background);
+			auto& self = *static_cast<listing_draw_context*>(state);
+			const auto& cmd = list.cmds[index];
+			if (cmd.op == render::draw_op::text_layout)
+			{
+				const auto layout = std::dynamic_pointer_cast<listing_layout>(
+					list.text_layouts[cmd.p.layout.layout_index]);
+				assert_equal(true, layout != nullptr, "the headless text layout is recorded, not silently discarded");
+				self.texts.push_back({cmd.p.layout.bounds.left, cmd.p.layout.bounds.top, layout->text,
+				                      cmd.p.layout.color, cmd.p.layout.bg, cmd.p.layout.bounds,
+				                      render::font_face::dialog});
+				return;
+			}
+			self.record_base_command(list, index);
 		}
 	};
 }
@@ -5536,13 +5688,15 @@ static void should_use_shared_tables_for_file_listings()
 	struct listing_measure final : render::measure_context
 	{
 		std::vector<std::shared_ptr<listing_layout>> layouts;
-		sizei measure_text(const std::string_view text, render::font_face, render::text_style, const int width,
-		                   int = 0) override
+
+		listing_measure() { bind_measure(*this); }
+
+		sizei measure_text(const std::string_view text, render::font_face, render::text_style, const int width, int = 0)
 		{
 			return {std::min(width, core::utf8_codepoint_count(text) * 8), 20};
 		}
-		int text_line_height(render::font_face) override { return 20; }
-		render::text_layout_ptr create_text_layout(render::font_face) override
+		int text_line_height(render::font_face) { return 20; }
+		render::text_layout_ptr create_text_layout(render::font_face)
 		{
 			auto result = std::make_shared<listing_layout>();
 			layouts.push_back(result);
@@ -5566,17 +5720,17 @@ static void should_use_shared_tables_for_file_listings()
 
 	const auto table_in = [](const ui::elements& owner)
 	{
-		std::shared_ptr<ui::table_element> table;
-		owner.visit_children([&](const view_element_ptr& child)
+		ui::table_element* table = nullptr;
+		owner.visit_children([&](view_element& child)
 		{
-			if (const auto value = std::dynamic_pointer_cast<ui::table_element>(child)) table = value;
+			if (auto* const value = dynamic_cast<ui::table_element*>(&child)) table = value;
 		});
 		return table;
 	};
 	const auto cells_in = [](const ui::table_element& table)
 	{
 		int count = 0;
-		table.visit_children([&](const view_element_ptr&) { ++count; });
+		table.visit_children([&](view_element&) { ++count; });
 		return count;
 	};
 	deferred_async_strategy async;
@@ -5599,14 +5753,14 @@ static void should_use_shared_tables_for_file_listings()
 	             "archive sizes remain right aligned");
 	const auto width = table->column_widths()[0];
 	const auto point = table->divider_bounds(0).center();
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 	hit_test_context ctx(point, {0, 0, 800, 400});
 	const auto controller = archive->controller_from_location(host, point, {}, ctx);
 	assert_equal(true, controller != nullptr && controller->cursor() == platform::cursor::left_right,
 	             "an archive's column divider is reachable through its normal element tree");
-	controller->on_pointer_down({.loc = point});
-	controller->on_pointer_move({.loc = {point.x + 40, point.y}});
-	controller->on_pointer_up({.loc = {point.x + 40, point.y}});
+	controller->send_event(ui::pointer_down_event{{.loc = point}});
+	controller->send_event(ui::pointer_move_event{{.loc = {point.x + 40, point.y}}});
+	controller->send_event(ui::pointer_up_event{{.loc = {point.x + 40, point.y}}});
 	archive->layout(mc, {0, 0, 800, extent.cy});
 	assert_equal(width + 40, table->column_widths()[0], "archive columns resize with the common gesture");
 	display->_archive_items[0].filename = "updated.jpg";
@@ -5626,15 +5780,16 @@ static void should_use_shared_tables_for_file_listings()
 	hit_test_context limit_ctx(limit_point, {0, 0, 800, 400});
 	const auto limit_controller = archive->controller_from_location(host, limit_point, {}, limit_ctx);
 	assert_equal(true, limit_controller != nullptr, "a resized listing keeps its divider reachable");
-	limit_controller->on_pointer_down({.loc = limit_point});
-	limit_controller->on_pointer_move({.loc = {limit_point.x + 10000, limit_point.y}});
+	limit_controller->send_event(ui::pointer_down_event{{.loc = limit_point}});
+	limit_controller->send_event(ui::pointer_move_event{{.loc = {limit_point.x + 10000, limit_point.y}}});
 	archive->layout(mc, {0, 0, 800, extent.cy});
 	assert_equal(maximum_width, table->column_widths()[0],
 	             "a listing resize stops where the following columns leave room");
 	assert_equal(available_width, std::accumulate(table->column_widths().begin(), table->column_widths().end(), 0),
 	             "a bounded listing resize never extends beyond the table");
-	assert_equal(true, limit_controller->escape(), "Escape cancels a listing resize at its bound");
-	limit_controller->on_pointer_up({.loc = {limit_point.x + 10000, limit_point.y}});
+	assert_equal(true, limit_controller->send_event(ui::escape_event{}),
+	             "Escape cancels a listing resize at its bound");
+	limit_controller->send_event(ui::pointer_up_event{{.loc = {limit_point.x + 10000, limit_point.y}}});
 	archive->layout(mc, {0, 0, 800, extent.cy});
 	assert_equal(width + 40, table->column_widths()[0], "cancelled release restores the listing's user width");
 
@@ -5651,7 +5806,8 @@ static void should_use_shared_tables_for_file_listings()
 	// A rebuilt stack makes the listing again, and a sort by the packed size carries on once that column is back.
 	display->_archive_items = {{"first.jpg", core::file_size{4096}, core::file_size{2048}, {}}};
 	display->_table_choices["archive"] = {{}, 3, false};
-	const auto rebuilt = table_in(*std::make_shared<file_list_control>(display, flex_item::stretch));
+	file_list_control rebuilt_list(display, flex_item::stretch);
+	const auto* const rebuilt = table_in(rebuilt_list);
 	assert_equal(true,
 	             rebuilt != nullptr && rebuilt->headings().size() == 4 && rebuilt->sort_column() == 3 &&
 	                 !rebuilt->sort_ascending(),
@@ -5712,21 +5868,25 @@ static void should_offer_the_face_actions_the_face_book_allows_on_a_picture()
 	faces::set_active_store(store);
 	faces::set_active_overview(overview);
 
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 	const auto photo = std::make_shared<photo_control>(state, display, host);
 	ui::test::fake_draw_context dc;
 	dc.scale_metrics(1.0);
-	host->extent({600, 360});
-	photo->bounds = recti(host->extent());
+	host.extent({600, 360});
+	photo->bounds = recti(host.extent());
 	display->_selected_texture1->layout(dc, photo->bounds, display->_item1);
-	host->hit_test = [&](const view_host_ptr& h, const pointi loc, hit_test_context& ctx)
+	host.hit_test = [&](ui::element_host& h, const pointi loc, hit_test_context& ctx)
 	{
 		return photo->controller_from_location(h, loc, {}, ctx);
 	};
-	const core::scope_exit detach([&] { host->on_window_destroy(); });
+	host.shown = [&photo](const core::function_ref<void(view_element&, pointi)> visit)
+	{
+		visit(*photo, {});
+	};
+	const core::scope_exit detach([&] { host.send_event(ui::destroy_event{}); });
 	const auto hover = [&](const size_t face)
 	{
-		host->on_pointer_move({.loc = photo->face_bounds(face, {}).center()});
+		host.send_event(ui::pointer_move_event{{.loc = photo->face_bounds(face, {}).center()}});
 		dc.reset();
 		photo->render_faces(dc, {});
 	};
@@ -5737,14 +5897,14 @@ static void should_offer_the_face_actions_the_face_book_allows_on_a_picture()
 	};
 	const auto popup_at = [&](const pointi point)
 	{
-		host->on_pointer_move({.loc = point});
+		host.send_event(ui::pointer_move_event{{.loc = point}});
 		view_hover_element bubble;
 		bubble.clear();
-		if (host->active_controller()) host->active_controller()->popup_from_location(bubble);
+		if (host.active_controller()) host.active_controller()->popup_from_location(bubble);
 		std::string title;
-		bubble.elements->visit_children([&](const view_element_ptr& child)
+		bubble.elements->visit_children([&](view_element& child)
 		{
-			if (const auto action = std::dynamic_pointer_cast<action_element>(child)) title = action->text();
+			if (const auto* const action = dynamic_cast<const action_element*>(&child)) title = action->text();
 		});
 		return title;
 	};
@@ -5763,15 +5923,15 @@ static void should_offer_the_face_actions_the_face_book_allows_on_a_picture()
 	const auto strip = photo->face_strip();
 	assert_equal(true, std::abs(strip.center().x - unnamed_box.center().x) <= 1,
 	             "the icons are centred under the face's outline");
-	host->on_pointer_move({.loc = unnamed_box.center()});
+	host.send_event(ui::pointer_move_event{{.loc = unnamed_box.center()}});
 	view_hover_element face_bubble;
 	face_bubble.clear();
-	if (host->active_controller()) host->active_controller()->popup_from_location(face_bubble);
+	if (host.active_controller()) host.active_controller()->popup_from_location(face_bubble);
 	assert_equal(true,
 	             face_bubble.window_bounds == unnamed_box.make_union(strip) && face_bubble.active_bounds == unnamed_box,
 	             "the face's bubble stands beside the face and its icons, never over them, and goes as the pointer "
 	             "leaves the face");
-	host->on_pointer_move({.loc = {name.center().x, unnamed_box.bottom - 2}});
+	host.send_event(ui::pointer_move_event{{.loc = {name.center().x, unnamed_box.bottom - 2}}});
 	dc.reset();
 	photo->render_faces(dc, {});
 	assert_equal(false, text_bounds(icon_to_utf8(icon_index::rename)).is_empty(),
@@ -5780,8 +5940,8 @@ static void should_offer_the_face_actions_the_face_book_allows_on_a_picture()
 	// window is - the strip stays: it spans the face's whole height, not just its lower half.
 	hover(0);
 	assert_equal(true, strip.right > unnamed_box.right + 2, "the icons reach past the small face");
-	host->on_pointer_move({.loc = {unnamed_box.right - 1, unnamed_box.top + 1}});
-	host->on_pointer_move({.loc = {unnamed_box.right + 2, unnamed_box.top + 2}});
+	host.send_event(ui::pointer_move_event{{.loc = {unnamed_box.right - 1, unnamed_box.top + 1}}});
+	host.send_event(ui::pointer_move_event{{.loc = {unnamed_box.right + 2, unnamed_box.top + 2}}});
 	dc.reset();
 	photo->render_faces(dc, {});
 	assert_equal(tt.faces_name_face.sv(), popup_at(name.center()),
@@ -5823,12 +5983,12 @@ static void should_offer_the_face_actions_the_face_book_allows_on_a_picture()
 	             "and so does the one ruling them out");
 	assert_equal(tt.faces_name_someone_else.sv(), popup_at(someone_else.center()),
 	             "and the one naming the face as someone else says so");
-	host->on_pointer_down({.loc = on_name});
-	host->on_pointer_up({.loc = on_name});
+	host.send_event(ui::pointer_down_event{{.loc = on_name}});
+	host.send_event(ui::pointer_up_event{{.loc = on_name}});
 	assert_equal(true, state._pending_face == 1u, "clicking the name opens Faces on that face");
 	hover(1);
-	host->on_pointer_down({.loc = confirm.center()});
-	host->on_pointer_up({.loc = confirm.center()});
+	host.send_event(ui::pointer_down_event{{.loc = confirm.center()}});
+	host.send_event(ui::pointer_up_event{{.loc = confirm.center()}});
 	const auto confirmed = book.marks(path);
 	assert_equal(true,
 	             confirmed.size() == 1 && confirmed.front().person && book.people()->person(confirmed.front().person) &&
@@ -5883,10 +6043,10 @@ static void should_draw_image_errors_without_source_dimensions()
 				fail(display->_selected_texture2);
 			}
 
-			const auto host = std::make_shared<detached_test_host>();
+			detached_test_host host;
 			view_element_ptr control;
-			if (comparison) control = std::make_shared<side_by_side_control>(state, display, host);
-			else control = std::make_shared<photo_control>(state, display, host);
+			if (comparison) control = std::make_unique<side_by_side_control>(state, display, host);
+			else control = std::make_unique<photo_control>(state, display, host);
 			slot_test_draw_context dc({});
 			const auto measured = control->measure(dc, extent.cx);
 			control->layout(dc, {10, 20, 10 + extent.cx, 20 + extent.cy});
@@ -5911,7 +6071,7 @@ class processing_test_view final : public review_list
 public:
 	std::string _text;
 
-	processing_test_view(view_state& state, view_host_ptr host) : review_list(state, std::move(host)) {}
+	processing_test_view(view_state& state, ui::element_host& host) : review_list(state, host) {}
 
 	std::string_view status() override { return _text; }
 
@@ -5936,7 +6096,7 @@ public:
 class columns_test_view final : public review_list
 {
 public:
-	columns_test_view(view_state& state, view_host_ptr host) : review_list(state, std::move(host)) {}
+	columns_test_view(view_state& state, ui::element_host& host) : review_list(state, host) {}
 
 	void refresh() override {}
 
@@ -5982,8 +6142,8 @@ static void should_resize_list_columns_by_their_dividers()
 	index_state index(as, locations);
 	view_state s(ss, as, index, make_test_player());
 
-	const auto host = std::make_shared<detached_test_host>();
-	const auto view = std::make_shared<columns_test_view>(s, host);
+	detached_test_host host;
+	const auto view = std::make_unique<columns_test_view>(s, host);
 	view->add_row(std::string(60, 'o'), std::string(60, 'n'));
 
 	constexpr sizei extent{800, 300};
@@ -5996,38 +6156,38 @@ static void should_resize_list_columns_by_their_dividers()
 	const auto grab = view->divider(1).center();
 	hit_test_context ctx{grab, recti(extent)};
 	const auto controller = view->controller_from_location(host, grab, ctx);
-	assert_equal(true, std::dynamic_pointer_cast<ui::table_divider_controller>(controller) != nullptr,
+	assert_equal(true, dynamic_cast<const ui::table_divider_controller*>(controller.get()) != nullptr,
 	             "the divider after the old names can be grabbed");
 
 	const auto status_width = view->width(0);
 	const auto left = view->table_left();
 	const auto new_names = view->width(3);
 
-	controller->on_pointer_down({.loc = grab});
-	controller->on_pointer_up({.loc = grab});
+	controller->send_event(ui::pointer_down_event{{.loc = grab}});
+	controller->send_event(ui::pointer_up_event{{.loc = grab}});
 	view->layout(mc, extent);
 	assert_equal(shrunk, view->width(1), "a press that does not move sizes nothing");
 	assert_equal(false, view->is_user_sized(1), "and leaves the column sizing to its content");
 
-	controller->on_pointer_down({.loc = grab});
-	controller->on_pointer_move({.loc = {grab.x + 100, grab.y}});
+	controller->send_event(ui::pointer_down_event{{.loc = grab}});
+	controller->send_event(ui::pointer_move_event{{.loc = {grab.x + 100, grab.y}}});
 	view->layout(mc, extent);
 	assert_equal(shrunk + 100, view->width(1), "dragging the divider widens the column before it");
 	assert_equal(grab.x + 100, view->divider(1).center().x, "and the divider stays under the pointer");
 	assert_equal(status_width, view->width(0), "the columns before it stay as they were");
 	assert_equal(left, view->table_left(), "and where they were");
 	assert_equal(true, view->width(3) < new_names, "the column after it gives up the room");
-	controller->on_pointer_up({.loc = {grab.x + 100, grab.y}});
+	controller->send_event(ui::pointer_up_event{{.loc = {grab.x + 100, grab.y}}});
 
 	const auto dragged = view->width(1);
 	const auto moved = view->divider(1).center();
-	controller->on_pointer_down({.loc = moved});
-	controller->on_pointer_move({.loc = {moved.x - 60, moved.y}});
-	assert_equal(true, controller->escape(), "Escape takes a drag back");
+	controller->send_event(ui::pointer_down_event{{.loc = moved}});
+	controller->send_event(ui::pointer_move_event{{.loc = {moved.x - 60, moved.y}}});
+	assert_equal(true, controller->send_event(ui::escape_event{}), "Escape takes a drag back");
 	view->layout(mc, extent);
 	assert_equal(dragged, view->width(1), "to the width the column had before it");
 
-	controller->on_double_click({.loc = moved});
+	controller->send_event(ui::double_click_event{{.loc = moved}});
 	view->layout(mc, extent);
 	assert_equal(view->content_width(1), view->width(1), "a double-click fits the column to its old names");
 
@@ -6047,8 +6207,8 @@ static void should_show_a_run_on_the_rows_it_ran()
 	index_state index(as, locations);
 	view_state s(ss, as, index, make_test_player());
 
-	const auto host = std::make_shared<detached_test_host>();
-	const auto view = std::make_shared<columns_test_view>(s, host);
+	detached_test_host host;
+	const auto view = std::make_unique<columns_test_view>(s, host);
 	std::vector<review_list::row_element_ptr> rows;
 
 	for (const auto* const name : {"b-first", "a-second", "c-third"})
@@ -6095,8 +6255,8 @@ static void should_select_a_review_by_its_keys()
 	index_state index(as, locations);
 	view_state s(ss, as, index, make_test_player());
 
-	const auto host = std::make_shared<detached_test_host>();
-	const auto view = std::make_shared<columns_test_view>(s, host);
+	detached_test_host host;
+	const auto view = std::make_unique<columns_test_view>(s, host);
 	for (auto i = 0; i < 200; ++i) view->add_row(std::format("old-{}", i), std::format("new-{}", i));
 
 	constexpr sizei extent{800, 300};
@@ -6108,37 +6268,37 @@ static void should_select_a_review_by_its_keys()
 		return ring.top >= 0 && ring.bottom <= extent.cy;
 	};
 
-	assert_equal(true, view->key_down(platform::keys::DOWN, {}), "Down moves the cursor");
+	assert_equal(true, view->key_down(platform::key::down, {}), "Down moves the cursor");
 	assert_equal(0, view->cursor_index(), "onto the first row");
 	assert_equal(0, view->scroll_y(), "which is in sight already");
-	view->key_down(platform::keys::DOWN, {});
+	view->key_down(platform::key::down, {});
 	assert_equal(1, view->cursor_index(), "and then a row on");
 	assert_equal(true, view->_rows[1]->_selected && !view->_rows[0]->_selected, "picking out the row it reaches");
 
-	view->key_down(platform::keys::NEXT, {});
+	view->key_down(platform::key::page_down, {});
 	assert_equal(true, view->cursor_index() > 2 && in_sight(), "Page Down goes a page on, kept in sight");
-	view->key_down(platform::keys::END, {});
+	view->key_down(platform::key::end, {});
 	assert_equal(199, view->cursor_index(), "End goes to the last row");
 	assert_equal(true, view->scroll_y() > 0 && in_sight(), "scrolled to show it");
-	view->key_down(platform::keys::DOWN, {});
+	view->key_down(platform::key::down, {});
 	assert_equal(199, view->cursor_index(), "and Down no further");
 
 	platform::key_state shift;
 	shift.shift = true;
-	view->key_down(platform::keys::UP, shift);
-	view->key_down(platform::keys::UP, shift);
+	view->key_down(platform::key::up, shift);
+	view->key_down(platform::key::up, shift);
 	assert_equal(3_z, view->_selection.size(), "Shift extends what is picked out");
 	platform::key_state control;
 	control.control = true;
-	view->key_down(platform::keys::UP, control);
+	view->key_down(platform::key::up, control);
 	assert_equal(196, view->cursor_index(), "Ctrl moves the cursor");
 	assert_equal(3_z, view->_selection.size(), "and leaves what is picked out");
 
-	view->key_down(platform::keys::HOME, {});
+	view->key_down(platform::key::home, {});
 	assert_equal(0, view->cursor_index(), "Home goes back to the first row");
 	assert_equal(0, view->scroll_y(), "and the top of the list");
 
-	assert_equal(true, view->key_down(U'A', control), "Ctrl+A picks out every row");
+	assert_equal(true, view->key_down(platform::key::a, control), "Ctrl+A picks out every row");
 	assert_equal(200_z, view->_selection.size(), "all of them");
 	const auto text = view->selected_rows_text();
 	assert_equal(true, text.starts_with("\told-0\tnew-0\r\n\told-1\tnew-1"),
@@ -6147,7 +6307,7 @@ static void should_select_a_review_by_its_keys()
 	assert_equal(true, view->escape(), "Escape lets go of what is picked out");
 	assert_equal(true, view->_selection.empty() && !view->_rows[0]->_selected, "all of it");
 	assert_equal(false, view->escape(), "and then leaves Escape to close the task");
-	assert_equal(false, view->key_down(U'A', {}), "a letter is left to the window");
+	assert_equal(false, view->key_down(platform::key::a, {}), "a letter is left to the window");
 }
 
 // A review's headings sort its rows as every headed table's do: a first click the column's own way - the first
@@ -6162,8 +6322,8 @@ static void should_sort_a_review_from_its_headings()
 	index_state index(as, locations);
 	view_state s(ss, as, index, make_test_player());
 
-	const auto host = std::make_shared<detached_test_host>();
-	const auto view = std::make_shared<columns_test_view>(s, host);
+	detached_test_host host;
+	const auto view = std::make_unique<columns_test_view>(s, host);
 	std::vector<review_list::row_element_ptr> rows;
 
 	for (const auto& [action, rank, name] :
@@ -6195,8 +6355,8 @@ static void should_sort_a_review_from_its_headings()
 		hit_test_context ctx{at, recti(extent)};
 		const auto controller = view->controller_from_location(host, at, ctx);
 		if (!controller) return false;
-		controller->on_pointer_down({.loc = at});
-		controller->on_pointer_up({.loc = at});
+		controller->send_event(ui::pointer_down_event{{.loc = at}});
+		controller->send_event(ui::pointer_up_event{{.loc = at}});
 		return true;
 	};
 
@@ -6222,7 +6382,7 @@ static void should_sort_a_review_from_its_headings()
 	hit_test_context row_ctx{row_at, recti(extent)};
 	const auto row_press = view->controller_from_location(host, row_at, row_ctx);
 	assert_equal(true, row_press != nullptr && view->_rows[1]->_hovered, "a row is lit under the pointer");
-	row_press->on_pointer_down({.loc = row_at});
+	row_press->send_event(ui::pointer_down_event{{.loc = row_at}});
 	assert_equal(true, view->_rows[1]->_selected && view->cursor_index() == 1, "and picked out by a press");
 }
 
@@ -6239,57 +6399,63 @@ static void should_find_and_step_the_keyboard_s_parts()
 
 	const auto link_at = [](const recti bounds)
 	{
-		auto link = std::make_shared<link_element>("link", [] {});
+		auto link = std::make_unique<link_element>("link", [] {});
 		link->bounds = bounds;
 		return link;
 	};
 
-	const auto first = link_at({0, 0, 40, 20});
-	const auto second = link_at({60, 0, 100, 20});
-	const auto third = link_at({110, 0, 150, 20});
-	const auto below_left = link_at({0, 30, 40, 50});
-	const auto below_right = link_at({110, 30, 150, 50});
-	const auto hidden = link_at({0, 60, 40, 80});
+	auto first = link_at({0, 0, 40, 20});
+	auto second = link_at({60, 0, 100, 20});
+	auto third = link_at({110, 0, 150, 20});
+	auto below_left = link_at({0, 30, 40, 50});
+	auto below_right = link_at({110, 30, 150, 50});
+	auto hidden = link_at({0, 60, 40, 80});
 	hidden->is_visible(false);
-	const auto disabled = link_at({60, 60, 100, 80});
+	auto disabled = link_at({60, 60, 100, 80});
 	disabled->enable(false);
-	const auto picture = std::make_shared<pointed_into>();
+	auto picture = std::make_unique<pointed_into>();
 	picture->bounds = {0, 90, 150, 140};
 
 	auto rating = 0;
-	const auto stars = std::make_shared<rating_edit_control>(rating, nullptr);
+	auto stars = std::make_unique<rating_edit_control>(rating, nullptr);
 	ui::test::fake_measure_context mc({8, 16});
 	stars->measure(mc, 400);
 	stars->bounds = {0, 150, mc.icon_cxy * rating_edit_control::cell_count, 150 + mc.icon_cxy};
-	const auto button = ui::push_button("Button", [] {});
+	auto button = ui::push_button("Button", [] {});
 
-	const auto row = std::make_shared<view_elements>();
-	row->add(second);
-	row->add(third);
+	auto* const first_raw = first.get();
+	auto* const second_raw = second.get();
+	auto* const third_raw = third.get();
+	auto* const stars_raw = stars.get();
+
+	auto row = std::make_unique<view_elements>();
+	row->add(std::move(second));
+	row->add(std::move(third));
 
 	const pointi offset{10, 5};
-	const std::vector<view_element_ptr> roots{first,    row,     below_left, below_right, hidden,
-	                                          disabled, picture, stars,      button};
+	const std::array<view_element*, 9> roots{first.get(),       row.get(),    below_left.get(),
+	                                         below_right.get(), hidden.get(), disabled.get(),
+	                                         picture.get(),     stars.get(),  button.get()};
 	const auto targets = find_keyboard_targets(roots, offset);
 	const auto parts = find_keyboard_parts(roots, offset);
 
-	assert_equal(true, std::holds_alternative<ui::control_ptr>(targets.back()), "a control is a target of its own");
+	assert_equal(true, std::holds_alternative<ui::control*>(targets.back()), "a control is a target of its own");
 	assert_equal(5_z + rating_edit_control::cell_count, parts.size(),
 	             "every link that shows and acts, and each star, but nothing hidden, disabled or pointed into");
-	assert_equal(true, parts[0].element == first && parts[1].element == second && parts[2].element == third,
+	assert_equal(true, parts[0].element == first_raw && parts[1].element == second_raw && parts[2].element == third_raw,
 	             "in the order they are drawn, into what holds them");
-	assert_equal(true, parts[0].bounds == first->bounds.offset(offset), "each where it is drawn");
-	assert_equal(true, parts[5].element == stars && parts[10].element == stars && parts[10].index == 5,
+	assert_equal(true, parts[0].bounds == first_raw->bounds.offset(offset), "each where it is drawn");
+	assert_equal(true, parts[5].element == stars_raw && parts[10].element == stars_raw && parts[10].index == 5,
 	             "the stars, Reject first, each a part of one element");
 
-	assert_equal(1, step_keyboard_part(parts, 0, platform::keys::RIGHT), "Right steps on");
-	assert_equal(0, step_keyboard_part(parts, 0, platform::keys::LEFT), "and Left stops at the first");
-	assert_equal(10, step_keyboard_part(parts, 0, platform::keys::END), "End goes to the last");
-	assert_equal(0, step_keyboard_part(parts, 7, platform::keys::HOME), "and Home to the first");
-	assert_equal(4, step_keyboard_part(parts, 2, platform::keys::DOWN), "Down to the nearest part in the row below");
-	assert_equal(2, step_keyboard_part(parts, 4, platform::keys::UP), "and Up to the nearest in the row above");
-	assert_equal(1, step_keyboard_part(parts, 1, platform::keys::UP), "with nothing above, Up stays put");
-	assert_equal(-1, step_keyboard_part(parts, 0, U'A'), "a letter moves nothing");
+	assert_equal(1, step_keyboard_part(parts, 0, platform::key::right), "Right steps on");
+	assert_equal(0, step_keyboard_part(parts, 0, platform::key::left), "and Left stops at the first");
+	assert_equal(10, step_keyboard_part(parts, 0, platform::key::end), "End goes to the last");
+	assert_equal(0, step_keyboard_part(parts, 7, platform::key::home), "and Home to the first");
+	assert_equal(4, step_keyboard_part(parts, 2, platform::key::down), "Down to the nearest part in the row below");
+	assert_equal(2, step_keyboard_part(parts, 4, platform::key::up), "and Up to the nearest in the row above");
+	assert_equal(1, step_keyboard_part(parts, 1, platform::key::up), "with nothing above, Up stays put");
+	assert_equal(-1, step_keyboard_part(parts, 0, platform::key::a), "a letter moves nothing");
 }
 
 // A part is pressed as a click at its centre presses it, through the controller its host offers there: a link does
@@ -6304,23 +6470,26 @@ static void should_press_a_part_as_a_click_does()
 
 	auto pressed = 0;
 	auto rating = 0;
-	const auto link = std::make_shared<link_element>("Press", [&pressed] { ++pressed; });
-	const auto stars = std::make_shared<rating_edit_control>(rating, nullptr);
-	const auto panel = std::make_shared<view_controls_host>(s);
-	panel->_controls = {link, stars};
+	detached_test_host holder;
+	const auto panel = std::make_unique<view_controls_host>(s, holder);
+	panel->_controls.emplace_back(std::make_unique<link_element>("Press", [&pressed] { ++pressed; }));
+	panel->_controls.emplace_back(std::make_unique<rating_edit_control>(rating, nullptr));
 	ui::test::fake_measure_context mc({8, 16});
 	panel->layout_panel(mc, {0, 0, 400, 300});
 
-	const auto parts = find_keyboard_parts(panel->_controls, panel->elements_offset());
+	std::vector<view_element*> panel_roots;
+	panel_roots.reserve(panel->_controls.size());
+	for (const auto& c : panel->_controls) panel_roots.push_back(c.get());
+	const auto parts = find_keyboard_parts(panel_roots, panel->elements_offset());
 	assert_equal(1_z + rating_edit_control::cell_count, parts.size(), "the link, then Reject and the five stars");
 
-	press_keyboard_part(panel, parts[0]);
+	press_keyboard_part(*panel, parts[0]);
 	assert_equal(1, pressed, "pressing the link does what a click on it does");
-	press_keyboard_part(panel, parts[1 + 3]);
+	press_keyboard_part(*panel, parts[1 + 3]);
 	assert_equal(3, rating, "the third star rates three");
-	press_keyboard_part(panel, parts[1]);
+	press_keyboard_part(*panel, parts[1]);
 	assert_equal(-1, rating, "Reject rejects");
-	press_keyboard_part(panel, parts[1]);
+	press_keyboard_part(*panel, parts[1]);
 	assert_equal(0, rating, "and, pressed again, clears the mark, as a second click does");
 }
 
@@ -6337,8 +6506,8 @@ static void should_run_a_table_from_edge_to_edge()
 	index_state index(as, locations);
 	view_state s(ss, as, index, make_test_player());
 
-	const auto host = std::make_shared<detached_test_host>();
-	const auto view = std::make_shared<columns_test_view>(s, host);
+	detached_test_host host;
+	const auto view = std::make_unique<columns_test_view>(s, host);
 	view->add_row("abcdefghij", "klmnopqrst");
 
 	constexpr sizei extent{800, 300};
@@ -6360,15 +6529,15 @@ static void should_run_a_table_from_edge_to_edge()
 	const auto grab = view->divider(1).center();
 	hit_test_context ctx{grab, recti(extent)};
 	const auto controller = view->controller_from_location(host, grab, ctx);
-	assert_equal(true, std::dynamic_pointer_cast<ui::table_divider_controller>(controller) != nullptr,
+	assert_equal(true, dynamic_cast<const ui::table_divider_controller*>(controller.get()) != nullptr,
 	             "the divider after the first name column can be grabbed");
 
 	const auto first_width = view->width(0);
 	const auto start_width = view->width(1);
 	const auto last_width = view->width(3);
 
-	controller->on_pointer_down({.loc = grab});
-	controller->on_pointer_move({.loc = {grab.x - 200, grab.y}});
+	controller->send_event(ui::pointer_down_event{{.loc = grab}});
+	controller->send_event(ui::pointer_move_event{{.loc = {grab.x - 200, grab.y}}});
 	view->layout(mc, extent);
 	assert_equal(view->narrowest(), view->width(1), "the column narrows only as far as a column can");
 	assert_equal(margin, view->table_left(), "the table stays at its margin");
@@ -6376,13 +6545,13 @@ static void should_run_a_table_from_edge_to_edge()
 	assert_equal(last_width + start_width - view->narrowest(), view->width(3), "the last column takes the room");
 	assert_equal(right_edge, view->table_right(mc.padding2), "and the table still reaches the right edge");
 
-	controller->on_pointer_move({.loc = {grab.x + 50, grab.y}});
+	controller->send_event(ui::pointer_move_event{{.loc = {grab.x + 50, grab.y}}});
 	view->layout(mc, extent);
 	assert_equal(start_width + 50, view->width(1), "dragged the other way the column widens");
 	assert_equal(grab.x + 50, view->divider(1).center().x, "with the divider under the pointer");
 	assert_equal(last_width - 50, view->width(3), "and the last column makes the room");
 	assert_equal(right_edge, view->table_right(mc.padding2), "the table ending where it did");
-	controller->on_pointer_up({.loc = {grab.x + 50, grab.y}});
+	controller->send_event(ui::pointer_up_event{{.loc = {grab.x + 50, grab.y}}});
 
 	view->activate(extent);
 	view->layout(mc, extent);
@@ -6402,8 +6571,8 @@ static void should_keep_the_processing_row_clear_of_the_view_chrome()
 	index_state index(as, locations);
 	view_state s(ss, as, index, make_test_player());
 
-	const auto host = std::make_shared<detached_test_host>();
-	const auto view = std::make_shared<processing_test_view>(s, host);
+	detached_test_host host;
+	const auto view = std::make_unique<processing_test_view>(s, host);
 
 	constexpr sizei extent{400, 300};
 	constexpr auto band = list_test_measure_context::line_height + 8 * 2;
@@ -6441,8 +6610,8 @@ static void should_cancel_the_run_a_new_one_replaces()
 	index_state index(as, locations);
 	view_state s(ss, as, index, make_test_player());
 
-	const auto host = std::make_shared<detached_test_host>();
-	const auto view = std::make_shared<processing_test_view>(s, host);
+	detached_test_host host;
+	const auto view = std::make_unique<processing_test_view>(s, host);
 
 	view->begin_processing(1);
 	const auto first_source = view->processing_cancel_source();
@@ -6469,9 +6638,9 @@ static void should_not_let_a_late_place_search_override_the_map()
 	index_state index(as, locations);
 	view_state s(ss, as, index, make_test_player());
 
-	const auto host = std::make_shared<detached_test_host>();
-	const auto view = std::make_shared<locate_view>(s, host);
-	const auto panel = view->controls(ui::no_frame());
+	detached_test_host host;
+	const auto view = std::make_unique<locate_view>(s, host);
+	view->controls(ui::no_frame());
 	const auto search = view->place_search_for_tests();
 	assert_equal(true, search != nullptr, "the panel has a place search");
 
@@ -6503,7 +6672,7 @@ static void should_leave_a_running_sync_alone_on_refresh()
 	deferred_async_strategy as;
 	location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(local);
 	index.index_roots(roots);
 	view_state s(ss, as, index, make_test_player());
@@ -6517,7 +6686,8 @@ static void should_leave_a_running_sync_alone_on_refresh()
 	setting.sync.sync_delete_local = false;
 	setting.sync.sync_delete_remote = false;
 
-	const auto view = std::make_shared<sync_view>(s, nullptr);
+	detached_test_host view_host;
+	const auto view = std::make_unique<sync_view>(s, view_host);
 	view->analyze();
 	while (as.run_next(async_queue::work))
 	{
@@ -6544,26 +6714,26 @@ static void should_leave_a_running_sync_alone_on_refresh()
 }
 
 // The drawn controls in an element's tree, in its order, as a frame finds them.
-static std::vector<ui::control_ptr> tree_controls(const view_element_ptr& root, const bool with_hidden = false)
+static std::vector<ui::control*> tree_controls(view_element& root, const bool with_hidden = false)
 {
-	std::vector<ui::control_ptr> result;
+	std::vector<ui::control*> result;
 
 	ui::walk_tree(root, {}, with_hidden, [&result](ui::element& e, pointi, bool, bool)
 	{
-		if (e.kind == ui::element_kind::control) result.push_back(static_cast<ui::control&>(e).shared_from_this());
+		if (e.kind == ui::element_kind::control) result.push_back(&static_cast<ui::control&>(e));
 	});
 
 	return result;
 }
 
 // Whether a control in root's tree takes input: enabled itself, and under no disabled element.
-static bool takes_input(const view_element_ptr& root, const ui::control_ptr& control)
+static bool takes_input(view_element& root, const ui::control* const control)
 {
 	auto result = false;
 
-	ui::walk_tree(root, {}, true, [&result, &control](ui::element& e, pointi, bool, const bool ancestors_enabled)
+	ui::walk_tree(root, {}, true, [&result, control](ui::element& e, pointi, bool, const bool ancestors_enabled)
 	{
-		if (&e == control.get()) result = ancestors_enabled && e.is_enabled();
+		if (&e == control) result = ancestors_enabled && e.is_enabled();
 	});
 
 	return result;
@@ -6571,28 +6741,28 @@ static bool takes_input(const view_element_ptr& root, const ui::control_ptr& con
 
 static void should_answer_a_null_frame_without_side_effects()
 {
-	const auto& f = ui::no_frame();
-	assert_equal(true, f != nullptr, "the stand-in is a real object");
-	assert_equal(true, f == ui::no_frame(), "one shared instance, so it costs nothing to ask");
+	auto& f = ui::no_frame();
+	assert_equal(true, &f == &ui::no_frame(), "one shared instance, so it costs nothing to ask");
 
 	// Answers chosen so a caller that acts on them does less, never more: an absent window is
 	// occluded (skip drawing), invisible, unfocused, and its cursor is outside every client rect.
-	assert_equal(true, f->is_occluded(), "nothing drawn into it could be seen");
-	assert_equal(false, f->is_visible(), "not visible");
-	assert_equal(false, f->has_focus(), "cannot hold focus");
-	assert_equal(false, f->is_enabled(), "cannot be interacted with");
-	assert_equal(true, f->window_bounds().is_empty(), "occupies nothing");
-	assert_equal(true, f->cursor_location() == pointi(-1, -1), "cursor is outside every client rect");
+	assert_equal(true, f.is_occluded(), "nothing drawn into it could be seen");
+	assert_equal(false, f.is_visible(), "not visible");
+	assert_equal(false, f.has_focus(), "cannot hold focus");
+	assert_equal(false, f.is_enabled(), "cannot be interacted with");
+	assert_equal(true, f.window_bounds().is_empty(), "occupies nothing");
+	assert_equal(true, f.cursor_location() == pointi(-1, -1), "cursor is outside every client rect");
 }
 
 static void should_forward_checkbox_hits_to_visible_checked_child()
 {
-	const auto host = std::make_shared<detached_test_host>();
-	host->extent({200, 100});
+	detached_test_host host;
+	host.extent({200, 100});
 	auto checked = true;
-	auto checkbox = std::make_shared<ui::check_control>(ui::no_frame(), "Rating", checked);
-	const auto child = std::make_shared<forwarding_child_element>();
-	checkbox->child(child);
+	auto checkbox = std::make_unique<ui::check_control>(ui::no_frame(), "Rating", checked);
+	auto child_u = std::make_unique<forwarding_child_element>();
+	auto* const child = child_u.get();
+	checkbox->child(std::move(child_u));
 
 	hit_test_context ctx{{15, 25}, recti(0, 0, 200, 100)};
 	assert_equal(true, checkbox->is_control_area({15, 25}, {}), "checked child contributes control area");
@@ -6626,22 +6796,26 @@ static void should_keep_the_options_of_an_unchosen_format_disabled()
 {
 	auto jpeg = false;
 	auto jxl = true;
-	const auto jpeg_check = std::make_shared<ui::check_control>(ui::no_frame(), "JPEG", jpeg, true);
-	const auto jxl_check = std::make_shared<ui::check_control>(ui::no_frame(), "JPEG XL", jxl, true);
-	const auto jpeg_options = ui::text_input("90");
-	const auto jxl_options = ui::text_input("80");
-	jpeg_check->child(jpeg_options);
-	jxl_check->child(jxl_options);
+	auto jpeg_check_u = std::make_unique<ui::check_control>(ui::no_frame(), "JPEG", jpeg, true);
+	auto jxl_check_u = std::make_unique<ui::check_control>(ui::no_frame(), "JPEG XL", jxl, true);
+	auto jpeg_options_u = ui::text_input("90");
+	auto jxl_options_u = ui::text_input("80");
+	auto* const jpeg_check = jpeg_check_u.get();
+	auto* const jxl_check = jxl_check_u.get();
+	auto* const jpeg_options = jpeg_options_u.get();
+	auto* const jxl_options = jxl_options_u.get();
+	jpeg_check->child(std::move(jpeg_options_u));
+	jxl_check->child(std::move(jxl_options_u));
 
-	const auto panel = std::make_shared<ui::group_control>();
-	panel->add(jpeg_check);
-	panel->add(jxl_check);
+	ui::group_control panel;
+	panel.add(std::move(jpeg_check_u));
+	panel.add(std::move(jxl_check_u));
 
-	ui::enable_element(panel, false);
+	ui::enable_element(&panel, false);
 	assert_equal(false, takes_input(panel, jpeg_options), "a running task disables every option");
 	assert_equal(false, takes_input(panel, jxl_options), "the chosen format's included");
 
-	ui::enable_element(panel, true);
+	ui::enable_element(&panel, true);
 	assert_equal(true, takes_input(panel, jxl_options), "the chosen format's options come back");
 	assert_equal(false, takes_input(panel, jpeg_options), "an unchosen format's stay disabled");
 
@@ -6685,23 +6859,19 @@ static void should_reject_failed_dialog_thumbnail_decodes()
 static void should_use_non_null_search_list_frame()
 {
 	auto value = std::string{};
-	auto completes = std::make_shared<absent_frame_complete_strategy>();
-	const auto frame = std::make_shared<null_list_frame_parent>();
-	const auto search = std::make_shared<ui::search_control>(frame, value, completes);
+	absent_frame_complete_strategy completes;
+	null_list_frame_parent frame;
+	const auto search = std::make_unique<ui::search_control>(frame, value, completes);
 
 	auto children = 0;
-	search->visit_children([&children](const view_element_ptr& e)
-	{
-		assert_equal(true, e != nullptr, "the visitor receives nothing null");
-		++children;
-	});
+	search->visit_children([&children](view_element&) { ++children; });
 	assert_equal(2, children, "the edit and the list of results");
-	assert_equal(1_z, tree_controls(search).size(), "of which the edit is the frame's to give the keyboard");
+	assert_equal(1_z, tree_controls(*search).size(), "of which the edit is the frame's to give the keyboard");
 
 	list_test_measure_context mc;
 	search->measure(mc, 200);
 	search->layout(mc, recti(0, 0, 200, 200));
-	const auto edit = tree_controls(search).front();
+	auto* const edit = tree_controls(*search).front();
 	assert_equal(true, edit->bounds.top == 0 && edit->bounds.bottom < 200, "the edit is laid out at the top");
 }
 
@@ -6711,20 +6881,20 @@ static void should_reach_the_frames_inside_an_option_and_a_table()
 {
 	auto value = std::string{};
 	auto checked = true;
-	const auto completes = std::make_shared<absent_frame_complete_strategy>();
-	const auto frame = std::make_shared<null_list_frame_parent>();
+	absent_frame_complete_strategy completes;
+	null_list_frame_parent frame;
 
-	const auto option = std::make_shared<ui::check_control>(frame, "Search", checked);
-	option->child(std::make_shared<ui::search_control>(frame, value, completes));
+	ui::check_control option(frame, "Search", checked);
+	option.child(std::make_unique<ui::search_control>(frame, value, completes));
 
-	const auto table = std::make_shared<ui::table_element>();
-	table->add(std::make_shared<ui::text_element>("Find"),
-	           std::make_shared<ui::search_control>(frame, value, completes));
+	ui::table_element table;
+	table.add(std::make_unique<ui::text_element>("Find"),
+	          std::make_unique<ui::search_control>(frame, value, completes));
 
-	for (const auto& [name, container] : {std::pair<std::string_view, view_element_ptr>{"an option", option},
-	                                      std::pair<std::string_view, view_element_ptr>{"a table", table}})
+	for (const auto& [name, container] : {std::pair<std::string_view, view_element*>{"an option", &option},
+	                                      std::pair<std::string_view, view_element*>{"a table", &table}})
 	{
-		assert_equal(true, !tree_controls(container).empty(), std::format("{} reaches its search's edit", name));
+		assert_equal(true, !tree_controls(*container).empty(), std::format("{} reaches its search's edit", name));
 	}
 }
 
@@ -6734,27 +6904,28 @@ static void should_reach_the_frames_inside_an_option_and_a_table()
 static void should_pick_and_scroll_a_search_s_results_in_a_dialog()
 {
 	auto value = std::string{};
-	const auto completes = std::make_shared<given_results_strategy>();
-	for (auto i = 0; i < 40; ++i) completes->results.emplace_back(std::make_shared<pickable_match>(*completes));
+	given_results_strategy completes;
+	completes.count = 40;
 
-	const auto search = std::make_shared<ui::search_control>(ui::no_frame(), value, completes);
 	const auto dlg = make_dlg(ui::no_frame());
 	dlg->_max_width = {44};
 	dlg->_max_height = {88};
-	dlg->initialise({search});
+	std::vector<view_element_ptr> init_controls;
+	init_controls.emplace_back(std::make_unique<ui::search_control>(ui::no_frame(), value, completes));
+	dlg->initialise(std::move(init_controls));
 	list_test_measure_context mc;
 	dlg->layout(mc);
 
-	const auto first = completes->results.front();
+	const auto* const first = completes.first_result;
 	const auto loc = first->bounds.center();
 
 	hit_test_context ctx{loc, recti(0, 0, 1000, 1000)};
 	const auto controller = dlg->controller_from_location(loc, ctx);
 	assert_equal(true, controller != nullptr, "a result answers a press");
-	controller->on_pointer_down({.loc = loc});
-	controller->on_pointer_up({.loc = loc});
-	assert_equal(true, completes->picked == first, "and is picked by it");
-	assert_equal(true, completes->how == ui::complete_strategy_t::select_type::click, "with a click");
+	controller->send_event(ui::pointer_down_event{{.loc = loc}});
+	controller->send_event(ui::pointer_up_event{{.loc = loc}});
+	assert_equal(true, completes.picked.get() == first, "and is picked by it");
+	assert_equal(true, completes.how == ui::complete_strategy_t::select_type::click, "with a click");
 	assert_equal(true, dlg->is_control_area(loc), "a press on the results does not move the dialog");
 
 	assert_equal(true, dlg->on_wheel({.loc = loc, .delta = -120}), "the wheel over the results is theirs");
@@ -6763,9 +6934,9 @@ static void should_pick_and_scroll_a_search_s_results_in_a_dialog()
 	hit_test_context scrolled_ctx{loc, recti(0, 0, 1000, 1000)};
 	const auto scrolled = dlg->controller_from_location(loc, scrolled_ctx);
 	assert_equal(true, scrolled != nullptr, "the list scrolled under the pointer still answers");
-	scrolled->on_pointer_down({.loc = loc});
-	scrolled->on_pointer_up({.loc = loc});
-	assert_equal(true, completes->picked != first, "with a result further down");
+	scrolled->send_event(ui::pointer_down_event{{.loc = loc}});
+	scrolled->send_event(ui::pointer_up_event{{.loc = loc}});
+	assert_equal(true, completes.picked.get() != first, "with a result further down");
 }
 
 // A dialog's controls can need more or less room once it is up - Delete's title gets its thumbnails after the
@@ -6792,14 +6963,17 @@ static void should_fit_a_dialog_to_content_that_arrives_after_it_shows()
 		sizei measure(render::measure_context&, const int width_limit) const override { return {width_limit, height}; }
 	};
 
-	const auto content = std::make_shared<growing_element>();
+	auto content_u = std::make_unique<growing_element>();
+	auto* const content = content_u.get();
 	const auto dlg = make_dlg(ui::no_frame());
-	const auto frame = std::make_shared<placed_frame>();
-	dlg->_frame = frame;
+	dlg->_frame = std::make_unique<placed_frame>();
+	auto* const frame = static_cast<placed_frame*>(dlg->_frame.get());
 	dlg->_max_width = {44};
 	dlg->_max_height = {88};
 	dlg->_center = true;
-	dlg->initialise({content});
+	std::vector<view_element_ptr> init_controls;
+	init_controls.emplace_back(std::move(content_u));
+	dlg->initialise(std::move(init_controls));
 	list_test_measure_context mc;
 	dlg->on_window_layout(mc, {}, false);
 
@@ -6852,20 +7026,26 @@ static void should_list_a_batch_s_results_once_they_wait_on_close()
 
 	null_async_strategy as;
 	const auto before = open_dialogs().size();
+	// The dialog is its maker's, which keeps it while the status reports into it.
+	struct rated
+	{
+		dialog_ptr dlg;
+		std::unique_ptr<command_status> status;
+	};
 	const auto rating = [&as](const item_status second)
 	{
-		const auto dlg = make_dlg(ui::no_frame());
-		dlg->_frame = std::make_shared<open_frame>();
-		const auto status = std::make_shared<command_status>(as, dlg, icon_index::star, "Rating"sv, 2);
+		auto dlg = make_dlg(ui::no_frame());
+		dlg->_frame = std::make_unique<open_frame>();
+		auto status = std::make_unique<command_status>(as, *dlg, icon_index::star, "Rating"sv, 2);
 		status->start_item("first.heic"sv);
 		status->end_item("first.heic"sv, item_status::success);
 		status->start_item("second.heic"sv);
 		status->end_item("second.heic"sv, second);
-		return status;
+		return rated{std::move(dlg), std::move(status)};
 	};
 
 	{
-		const auto status = rating(item_status::fail);
+		const auto [dlg, status] = rating(item_status::fail);
 		assert_equal(before, open_dialogs().size(), "progress is not a dialog to answer");
 
 		status->complete();
@@ -6875,9 +7055,38 @@ static void should_list_a_batch_s_results_once_they_wait_on_close()
 		assert_equal(before, open_dialogs().size(), "until they have been closed");
 	}
 
-	const auto succeeded = rating(item_status::success);
+	const auto [succeeded_dlg, succeeded] = rating(item_status::success);
 	succeeded->complete();
 	assert_equal(before, open_dialogs().size(), "a batch that succeeds closes without waiting on anyone");
+}
+
+// command_status is UI-owned and hands workers a thread-safe df::results_ptr. If the status and
+// dialog are destroyed before the worker finishes, late progress and completion notifications are
+// safely ignored and the worker observes cancellation.
+static void should_drop_late_command_status_updates_after_destruction()
+{
+	struct open_frame final : ui::null_frame
+	{
+		bool is_canceled() const override { return false; }
+	};
+
+	deferred_async_strategy as;
+	const auto before = open_dialogs().size();
+	df::results_ptr worker_status;
+	{
+		auto dlg = make_dlg(ui::no_frame());
+		dlg->_frame = std::make_unique<open_frame>();
+		command_status status(as, *dlg, icon_index::star, "Rating"sv, 2);
+		worker_status = status.results();
+		worker_status->start_item("first.heic"sv);
+		assert_equal(false, worker_status->is_canceled(), "worker sees active status while UI lives");
+	}
+
+	assert_equal(true, worker_status->is_canceled(), "destroying command_status cancels any remaining worker");
+	worker_status->end_item("first.heic"sv, item_status::fail);
+	worker_status->complete("done"sv);
+	as.drain_ui();
+	assert_equal(before, open_dialogs().size(), "late UI callbacks after destruction do not reopen the dialog");
 }
 
 static void should_preserve_thumbnail_texture_slots_after_upload_failure()
@@ -7034,8 +7243,10 @@ static void should_accumulate_rtl_text_widths_in_logical_order()
 class slider_test_measure_context final : public render::measure_context
 {
 public:
+	slider_test_measure_context() { bind_measure(*this); }
+
 	sizei measure_text(const std::string_view text, render::font_face font, const render::text_style style,
-	                   const int width, int = 0) override
+	                   const int width, int = 0)
 	{
 		const auto natural_width = core::round(text.size() * 8 * scale_factor);
 		const auto lines = style == render::text_style::single_line
@@ -7044,8 +7255,8 @@ public:
 		return {std::min(width, natural_width), text_line_height(font) * lines};
 	}
 
-	int text_line_height(render::font_face) override { return core::round(20 * scale_factor); }
-	render::text_layout_ptr create_text_layout(render::font_face) override { return {}; }
+	int text_line_height(render::font_face) { return core::round(20 * scale_factor); }
+	render::text_layout_ptr create_text_layout(render::font_face) { return {}; }
 };
 
 static void should_keep_narrow_slider_rows_usable()
@@ -7064,12 +7275,12 @@ static void should_keep_narrow_slider_rows_usable()
 				mc.col_widths.c1 = core::round(190 * scale);
 				const auto width = core::round(width_dip * scale);
 				auto value = 0;
-				ui::slider_row slider(ui::no_frame(), label, value, -100, 100);
+				ui::slider_row slider(label, value, -100, 100);
 				const auto measured = slider.measure(mc, width);
 				const recti bounds{10, 20, 10 + width, 20 + measured.cy};
 				slider.layout(mc, bounds);
 				std::vector<recti> placed;
-				slider.visit_children([&placed](const view_element_ptr& e) { placed.push_back(e->bounds); });
+				slider.visit_children([&placed](view_element& e) { placed.push_back(e.bounds); });
 				assert_equal(2_z, placed.size(), "a row retains its slider and numeric field");
 				const auto track = placed[0];
 				const auto edit = placed[1];
@@ -7113,9 +7324,9 @@ static void should_keep_narrow_slider_rows_usable()
 static void should_lay_out_dialog_buttons_in_a_centred_row()
 {
 	slider_test_measure_context mc;
-	const auto& frame = ui::no_frame();
+	auto& frame = ui::no_frame();
 
-	const auto ok_cancel = std::make_shared<ui::ok_cancel_control>(frame, "Save", "A much longer cancel");
+	ui::ok_cancel_control ok_cancel(frame, "Save", "A much longer cancel");
 	const auto buttons = tree_controls(ok_cancel);
 	assert_equal(2_z, buttons.size(), "both buttons are in the row's tree, which its frame finds them in");
 
@@ -7124,11 +7335,11 @@ static void should_lay_out_dialog_buttons_in_a_centred_row()
 	assert_equal(true, save.cx + 8 < 100 && cancel.cx + 8 > 100, "one name is short and one long");
 
 	const auto height = std::max(save.cy, cancel.cy) + 8;
-	const auto extent = ok_cancel->measure(mc, 500);
+	const auto extent = ok_cancel.measure(mc, 500);
 	assert_equal(500, extent.cx, "the row spans the dialog");
 	assert_equal(height, extent.cy, "as tall as its taller button with padding2 added");
 
-	ok_cancel->layout(mc, recti(10, 20, 510, 20 + height));
+	ok_cancel.layout(mc, recti(10, 20, 510, 20 + height));
 
 	const auto cancel_width = cancel.cx + 8;
 	const auto left = 10 + (500 - (100 + 8 + cancel_width)) / 2;
@@ -7139,20 +7350,20 @@ static void should_lay_out_dialog_buttons_in_a_centred_row()
 
 	// A hidden row hides the buttons it holds, though they are not hidden themselves: its frame does not
 	// find them.
-	ok_cancel->is_visible(false);
+	ok_cancel.is_visible(false);
 	assert_equal(true, tree_controls(ok_cancel).empty(), "a hidden row keeps its buttons hidden");
 	assert_equal(2_z, tree_controls(ok_cancel, true).size(), "though they are still its own");
-	ok_cancel->is_visible(true);
+	ok_cancel.is_visible(true);
 
-	const auto close = std::make_shared<ui::close_control>(frame, true, "Close");
-	close->layout(mc, recti(10, 20, 510, 20 + close->measure(mc, 500).cy));
+	ui::close_control close(frame, true, "Close");
+	close.layout(mc, recti(10, 20, 510, 20 + close.measure(mc, 500).cy));
 	const auto lone = tree_controls(close);
 	assert_equal(1_z, lone.size(), "a lone button");
 	assert_equal(true, lone[0]->bounds.left == 210 && lone[0]->bounds.width() == 100,
 	             "is a fifth of the width, centred");
 
-	close->text("Done");
-	const auto done = std::static_pointer_cast<ui::button>(lone[0]);
+	close.text("Done");
+	const auto* const done = static_cast<const ui::button*>(lone[0]);
 	assert_equal("Done"sv, done->text(), "and keeps its text to change");
 }
 
@@ -7163,30 +7374,34 @@ static void should_wrap_a_panel_row_of_buttons_that_do_not_fit()
 	slider_test_measure_context mc;
 	const auto make = []
 	{
-		return std::vector<ui::control_ptr>{ui::push_button("Rotate left", [] {}),
-		                                    ui::push_button("Rotate right", [] {}),
-		                                    ui::push_button("Reset rotation", [] {})};
+		std::vector<ui::control_ptr> buttons;
+		buttons.emplace_back(ui::push_button("Rotate left", [] {}));
+		buttons.emplace_back(ui::push_button("Rotate right", [] {}));
+		buttons.emplace_back(ui::push_button("Reset rotation", [] {}));
+		return buttons;
 	};
-	const auto width_of = [&mc](const ui::control_ptr& b)
+	const auto width_of = [&mc](const ui::control* const b)
 	{
 		return b->measure_content(mc, 500).cx + 8;
 	};
 
-	const auto buttons = make();
-	const auto two = width_of(buttons[0]) + 8 + width_of(buttons[1]);
-	const auto width = two + 8 + width_of(buttons[2]) / 2;
+	auto buttons = make();
+	const auto two = width_of(buttons[0].get()) + 8 + width_of(buttons[1].get());
+	const auto width = two + 8 + width_of(buttons[2].get()) / 2;
 
-	const auto one_line = make();
-	const auto foot = std::make_shared<ui::button_row>(one_line);
-	foot->layout(mc, recti(10, 20, 10 + width, 20 + foot->measure(mc, width).cy));
-	assert_equal(true, one_line[2]->bounds.right > 10 + width, "the width is too narrow for the three on one line");
+	auto one_line = make();
+	const auto* const one_line_last = one_line[2].get();
+	ui::button_row foot(std::move(one_line));
+	foot.layout(mc, recti(10, 20, 10 + width, 20 + foot.measure(mc, width).cy));
+	assert_equal(true, one_line_last->bounds.right > 10 + width, "the width is too narrow for the three on one line");
 
-	const auto row = std::make_shared<ui::button_row>(buttons, ui::button_row_fit::wrap);
-	const auto extent = row->measure(mc, width);
+	ui::button_row row(std::move(buttons), ui::button_row_fit::wrap);
+	const auto extent = row.measure(mc, width);
 	const recti bounds(10, 20, 10 + width, 20 + extent.cy);
-	row->layout(mc, bounds);
+	row.layout(mc, bounds);
 
-	for (const auto& b : buttons)
+	const auto row_buttons = tree_controls(row);
+	for (const auto* const b : row_buttons)
 	{
 		assert_equal(true,
 		             b->bounds.left >= bounds.left && b->bounds.right <= bounds.right && b->bounds.top >= bounds.top &&
@@ -7194,22 +7409,28 @@ static void should_wrap_a_panel_row_of_buttons_that_do_not_fit()
 		             "every button is whole inside the row");
 	}
 
-	assert_equal(buttons[0]->bounds.top, buttons[1]->bounds.top, "the first two share a line");
-	assert_equal(buttons[0]->bounds.bottom + 8, buttons[2]->bounds.top, "the last starts the next, padding2 below");
-	assert_equal(bounds.left + bounds.right, buttons[2]->bounds.left + buttons[2]->bounds.right, "centred on it");
+	assert_equal(row_buttons[0]->bounds.top, row_buttons[1]->bounds.top, "the first two share a line");
+	assert_equal(row_buttons[0]->bounds.bottom + 8, row_buttons[2]->bounds.top,
+	             "the last starts the next, padding2 below");
+	assert_equal(bounds.left + bounds.right, row_buttons[2]->bounds.left + row_buttons[2]->bounds.right,
+	             "centred on it");
 }
 
 static void should_keep_the_unsaved_decision_outside_the_scrolling_body()
 {
 	const auto d = make_dlg(ui::no_frame());
-	const auto actions = ui::save_discard_cancel([] {}, [] {}, [] {});
-	d->_controls = {std::make_shared<text_element>("Unsaved changes"), std::make_shared<divider_element>(), actions};
+	auto actions_u = ui::save_discard_cancel([] {}, [] {}, [] {});
+	auto* const actions = actions_u.get();
+	d->_controls.clear();
+	d->_controls.emplace_back(std::make_unique<text_element>("Unsaved changes"));
+	d->_controls.emplace_back(std::make_unique<divider_element>());
+	d->_controls.emplace_back(std::move(actions_u));
 	assert_equal(1_z, d->body_end(), "the divider and decision stay outside the scrolling body");
-	const auto controls = tree_controls(actions);
+	const auto controls = tree_controls(*actions);
 	assert_equal(3_z, controls.size(), "three choices");
-	assert_equal(tt.button_save.sv(), std::static_pointer_cast<ui::button>(controls[0])->text(), "save first");
-	assert_equal(tt.button_dont_save.sv(), std::static_pointer_cast<ui::button>(controls[1])->text(), "discard second");
-	assert_equal(tt.button_cancel.sv(), std::static_pointer_cast<ui::button>(controls[2])->text(), "cancel last");
+	assert_equal(tt.button_save.sv(), static_cast<const ui::button*>(controls[0])->text(), "save first");
+	assert_equal(tt.button_dont_save.sv(), static_cast<const ui::button*>(controls[1])->text(), "discard second");
+	assert_equal(tt.button_cancel.sv(), static_cast<const ui::button*>(controls[2])->text(), "cancel last");
 	assert_equal(true, controls[2]->traits.default_button, "asking to leave a project defaults to staying");
 }
 
@@ -7223,7 +7444,8 @@ static void should_fit_a_cell_text_to_its_column_with_an_ellipsis()
 	const location_cache locations;
 	index_state index(as, locations);
 	view_state s(ss, as, index, make_test_player());
-	const auto view = std::make_shared<columns_test_view>(s, std::make_shared<detached_test_host>());
+	detached_test_host view_host;
+	const auto view = std::make_unique<columns_test_view>(s, view_host);
 	view->add_row("IMG_0001.jpg", "\xC3\x89t\xC3\xA9 \xC3\xA0 Paris.jpg");
 	const auto& row = view->_rows.front();
 	slot_test_draw_context mc({});
@@ -7242,7 +7464,7 @@ static void should_fit_a_cell_text_to_its_column_with_an_ellipsis()
 static void should_hold_a_typed_slider_value_to_its_range()
 {
 	auto value = 70;
-	ui::slider_row slider(ui::no_frame(), {}, value, 1, 100);
+	ui::slider_row slider({}, value, 1, 100);
 
 	slider.edit_change("150");
 	assert_equal(100, value, "above the range");
@@ -7257,17 +7479,17 @@ static void should_hold_a_typed_slider_value_to_its_range()
 static void should_show_and_take_a_slider_value_in_tenths_as_seconds()
 {
 	auto value = 40;
-	ui::slider_row slider(ui::no_frame(), {}, value, 1, 600, {}, {}, ui::slider_units::tenths);
-	ui::edit_ptr box;
-	slider.visit_children([&box](const view_element_ptr& e)
+	ui::slider_row slider({}, value, 1, 600, {}, {}, ui::slider_units::tenths);
+	ui::edit* box = nullptr;
+	slider.visit_children([&box](view_element& e)
 	{
-		if (const auto edit = std::dynamic_pointer_cast<ui::edit>(e)) box = edit;
+		if (auto* const edit = dynamic_cast<ui::edit*>(&e)) box = edit;
 	});
 	assert_equal(true, box != nullptr, "the row has its box");
 	assert_equal("4.0"sv, box->text(), "forty tenths show as seconds");
 
 	box->text(std::string_view{});
-	box->on_text("2.5");
+	box->send_event(ui::text_event{"2.5"});
 	assert_equal(25, value, "the box takes a typed point");
 	slider.edit_change("7,3");
 	assert_equal(73, value, "and reads a comma as one");
@@ -7422,50 +7644,50 @@ public:
 static void should_layout_flex_elements()
 {
 	flex_test_measure_context mc;
-	auto first = std::make_shared<flex_test_element>(sizei{40, 10});
-	auto second = std::make_shared<flex_test_element>(sizei{40, 20});
-	auto third = std::make_shared<flex_test_element>(sizei{40, 15});
-	const std::vector<view_element_ptr> wrapping{first, second, third};
+	flex_test_element first(sizei{40, 10});
+	flex_test_element second(sizei{40, 20});
+	flex_test_element third(sizei{40, 15});
+	const std::vector<view_element*> wrapping{&first, &second, &third};
 	const auto wrapped = calc_flex_layout(wrapping, mc, {100, 0}, {});
 	assert_equal(5, wrapped.layout_bounds[0].top, "short item is centered on first flex line");
 	assert_equal(0, wrapped.layout_bounds[1].top, "second item remains on first flex line");
 	assert_equal(20, wrapped.layout_bounds[2].top, "third item wraps to second flex line");
 	assert_equal(35, wrapped.extent.cy, "wrapped flex extent");
 
-	first->flex.grow = 1.0f;
-	second->flex.grow = 1.0f;
-	const std::vector<view_element_ptr> growing{first, second};
+	first.flex.grow = 1.0f;
+	second.flex.grow = 1.0f;
+	const std::vector<view_element*> growing{&first, &second};
 	const auto grown = calc_flex_layout(growing, mc, {100, 0}, {});
 	assert_equal(50, grown.layout_bounds[0].width(), "first flex item shares free space");
 	assert_equal(50, grown.layout_bounds[1].width(), "second flex item shares free space");
 
-	first->flex.grow = 0.0f;
-	second->flex.grow = 0.0f;
-	second->flex.main_start_auto = true;
+	first.flex.grow = 0.0f;
+	second.flex.grow = 0.0f;
+	second.flex.main_start_auto = true;
 	const auto justified = calc_flex_layout(growing, mc, {100, 0}, {});
 	assert_equal(60, justified.layout_bounds[1].left, "auto margin right aligns trailing flex item");
 
-	second->is_visible(false);
+	second.is_visible(false);
 	const auto hidden = calc_flex_layout(growing, mc, {100, 0}, {});
 	assert_equal(40, hidden.extent.cx, "hidden flex item consumes no space");
 	assert_equal(true, hidden.layout_bounds[1] == recti{}, "hidden flex item has empty bounds");
 
-	second->is_visible(true);
-	first->flex.shrink = 1.0f;
-	second->flex.shrink = 1.0f;
-	first->flex.basis = 60;
-	second->flex.basis = 60;
-	first->flex.min_size.cx = 55;
-	second->flex.min_size.cx = 40;
+	second.is_visible(true);
+	first.flex.shrink = 1.0f;
+	second.flex.shrink = 1.0f;
+	first.flex.basis = 60;
+	second.flex.basis = 60;
+	first.flex.min_size.cx = 55;
+	second.flex.min_size.cx = 40;
 	flex_container_layout no_wrap;
 	no_wrap.wrap = flex_wrap::no_wrap;
 	const auto shrunk = calc_flex_layout(growing, mc, {100, 0}, no_wrap);
 	assert_equal(55, shrunk.layout_bounds[0].width(), "flex shrink respects first minimum");
 	assert_equal(45, shrunk.layout_bounds[1].width(), "flex shrink redistributes after minimum");
 
-	auto column_first = std::make_shared<flex_test_element>(sizei{30, 10});
-	auto column_second = std::make_shared<flex_test_element>(sizei{40, 20});
-	const std::vector<view_element_ptr> column_elements{column_first, column_second};
+	flex_test_element column_first(sizei{30, 10});
+	flex_test_element column_second(sizei{40, 20});
+	const std::vector<view_element*> column_elements{&column_first, &column_second};
 	flex_container_layout column;
 	column.direction = flex_direction::column;
 	column.wrap = flex_wrap::no_wrap;
@@ -7474,9 +7696,9 @@ static void should_layout_flex_elements()
 	assert_equal(10, measured_column.layout_bounds[1].top, "unconstrained flex column stacks items");
 
 	mc.padding2 = 8;
-	auto divider = std::make_shared<divider_element>();
-	divider->padding(0);
-	const std::vector<view_element_ptr> divided_column{divider, column_second};
+	divider_element divider;
+	divider.padding(0);
+	const std::vector<view_element*> divided_column{&divider, &column_second};
 	const auto fixed_height_divider = calc_flex_layout(divided_column, mc, {100, 100}, column);
 	assert_equal(8, fixed_height_divider.layout_bounds[0].height(),
 	             "column divider keeps its intrinsic height instead of consuming free space");
@@ -7484,13 +7706,13 @@ static void should_layout_flex_elements()
 	             "control after a column divider remains adjacent and visible");
 	mc.padding2 = 0;
 
-	column_first->flex.break_after = true;
+	column_first.flex.break_after = true;
 	const auto broken_column = calc_flex_layout(column_elements, mc, {100, -1}, column);
 	assert_equal(30, broken_column.layout_bounds[1].left,
 	             "explicit break creates a new column when automatic wrapping is disabled");
 
-	column_first->flex.break_after = false;
-	column_first->flex.align_self = flex_align::stretch;
+	column_first.flex.break_after = false;
+	column_first.flex.align_self = flex_align::stretch;
 	column.padding = {5, 7};
 	const auto padded_column = calc_flex_layout(column_elements, mc, {100, -1}, column);
 	assert_equal(5, padded_column.layout_bounds[0].left, "column padding offsets the first item");
@@ -7504,7 +7726,7 @@ static void should_layout_flex_elements()
 	mc.scale_factor = 1.0;
 
 	const auto applied_extent = layout_flex_elements(column_elements, mc, {10, 20, 110, 80}, column);
-	assert_equal(15, column_first->bounds.left, "applied flex layout offsets child bounds");
+	assert_equal(15, column_first.bounds.left, "applied flex layout offsets child bounds");
 	assert_equal(padded_column.extent.cy, applied_extent.cy, "applied flex layout returns content extent");
 
 	column.padding = {};
@@ -7513,35 +7735,35 @@ static void should_layout_flex_elements()
 	assert_equal(35, centered_column.layout_bounds[0].top, "flex column centers intrinsic content vertically");
 
 	column.justify = flex_justify::start;
-	column_first->flex.align_self = flex_align::automatic;
-	column_first->flex = column_first->flex | flex_item::media;
-	column_first->flex.basis = 100;
+	column_first.flex.align_self = flex_align::automatic;
+	column_first.flex = column_first.flex | flex_item::media;
+	column_first.flex.basis = 100;
 	const auto shrunk_column = calc_flex_layout(column_elements, mc, {100, 100}, column);
 	assert_equal(80, shrunk_column.layout_bounds[0].height(), "flex column shrinks media to fit trailing controls");
 	assert_equal(80, shrunk_column.layout_bounds[1].top, "trailing control remains visible after media shrink");
 
-	auto fixed = std::make_shared<flex_test_element>(sizei{30, 10});
-	auto flexible_first = std::make_shared<flex_test_element>(sizei{40, 10});
-	auto flexible_second = std::make_shared<flex_test_element>(sizei{40, 10});
-	fixed->flex.basis = 30;
-	fixed->flex.shrink = 1.0f;
-	flexible_first->flex.basis = 0;
-	flexible_first->flex.grow = 1.0f;
-	flexible_second->flex.basis = 0;
-	flexible_second->flex.grow = 1.0f;
+	flex_test_element fixed(sizei{30, 10});
+	flex_test_element flexible_first(sizei{40, 10});
+	flex_test_element flexible_second(sizei{40, 10});
+	fixed.flex.basis = 30;
+	fixed.flex.shrink = 1.0f;
+	flexible_first.flex.basis = 0;
+	flexible_first.flex.grow = 1.0f;
+	flexible_second.flex.basis = 0;
+	flexible_second.flex.grow = 1.0f;
 	flex_container_layout columns;
 	columns.wrap = flex_wrap::no_wrap;
 	columns.gap.cx = 5;
-	const auto column_row = calc_flex_layout(std::vector<view_element_ptr>{fixed, flexible_first, flexible_second}, mc,
-	                                         {100, -1}, columns);
+	const std::vector<view_element*> column_row_els{&fixed, &flexible_first, &flexible_second};
+	const auto column_row = calc_flex_layout(column_row_els, mc, {100, -1}, columns);
 	assert_equal(30, column_row.layout_bounds[0].width(), "fixed flex column keeps its basis");
 	assert_equal(30, column_row.layout_bounds[1].width(), "first flexible column shares remaining width");
 	assert_equal(30, column_row.layout_bounds[2].width(), "second flexible column shares remaining width");
 
-	auto capped = std::make_shared<flex_wrapping_test_element>(sizei{40, 10});
-	capped->flex.max_size.cx = 25;
-	capped->flex.align_self = flex_align::center;
-	const std::vector<view_element_ptr> capped_elements{capped};
+	flex_wrapping_test_element capped(sizei{40, 10});
+	capped.flex.max_size.cx = 25;
+	capped.flex.align_self = flex_align::center;
+	const std::vector<view_element*> capped_elements{&capped};
 	const auto capped_column = calc_flex_layout(capped_elements, mc, {100, -1}, column);
 	assert_equal(25, capped_column.layout_bounds[0].width(), "column item is capped by its maximum width");
 	assert_equal(20, capped_column.extent.cy, "column item measures inside its maximum width");
@@ -7550,34 +7772,34 @@ static void should_layout_flex_elements()
 	assert_equal(25, capped_row.layout_bounds[0].width(), "row item is capped by its maximum width");
 	assert_equal(20, capped_row.extent.cy, "row item measures inside its maximum width");
 
-	auto padded_first = std::make_shared<flex_test_element>(sizei{20, 10});
-	auto padded_second = std::make_shared<flex_test_element>(sizei{20, 10});
+	flex_test_element padded_first(sizei{20, 10});
+	flex_test_element padded_second(sizei{20, 10});
 	flex_container_layout centered_row;
 	centered_row.wrap = flex_wrap::no_wrap;
 	centered_row.justify = flex_justify::center;
 	centered_row.padding = {10, 0};
-	const auto centered = calc_flex_layout(std::vector<view_element_ptr>{padded_first, padded_second}, mc, {100, -1},
-	                                       centered_row);
+	const std::vector<view_element*> padded_els{&padded_first, &padded_second};
+	const auto centered = calc_flex_layout(padded_els, mc, {100, -1}, centered_row);
 	assert_equal(30, centered.layout_bounds[0].left, "centred line keeps the container's leading padding");
 	assert_equal(100, centered.extent.cx, "a justified line reports the whole main axis it positions within");
 
-	auto capped_cross = std::make_shared<flex_test_element>(sizei{20, 10});
-	capped_cross->flex.align_self = flex_align::stretch;
-	capped_cross->flex.max_size.cy = 12;
-	auto tall = std::make_shared<flex_test_element>(sizei{20, 40});
+	flex_test_element capped_cross(sizei{20, 10});
+	capped_cross.flex.align_self = flex_align::stretch;
+	capped_cross.flex.max_size.cy = 12;
+	flex_test_element tall(sizei{20, 40});
 	flex_container_layout stretch_row;
 	stretch_row.wrap = flex_wrap::no_wrap;
-	const auto stretched = calc_flex_layout(std::vector<view_element_ptr>{capped_cross, tall}, mc, {100, -1},
-	                                        stretch_row);
+	const std::vector<view_element*> stretch_els{&capped_cross, &tall};
+	const auto stretched = calc_flex_layout(stretch_els, mc, {100, -1}, stretch_row);
 	assert_equal(12, stretched.layout_bounds[0].height(), "stretch respects the item's maximum cross size");
 
-	auto only_child = std::make_shared<flex_test_element>(sizei{20, 10});
-	only_child->is_visible(false);
+	flex_test_element only_child(sizei{20, 10});
+	only_child.is_visible(false);
 	flex_container_layout hidden_column;
 	hidden_column.direction = flex_direction::column;
 	hidden_column.padding = {10, 10};
-	const auto nothing_visible = calc_flex_layout(std::vector<view_element_ptr>{only_child}, mc, {100, -1},
-	                                              hidden_column);
+	const std::vector<view_element*> hidden_els{&only_child};
+	const auto nothing_visible = calc_flex_layout(hidden_els, mc, {100, -1}, hidden_column);
 	assert_equal(0, nothing_visible.extent.cx, "a container with nothing visible occupies no width");
 	assert_equal(0, nothing_visible.extent.cy, "a container with nothing visible occupies no height");
 }
@@ -7598,9 +7820,10 @@ static void should_keep_a_pictures_shape_in_a_flex_line()
 	{
 		const auto surface = std::make_shared<core::surface>();
 		surface->alloc(stored, core::pixel_format::bgrx8, orientation);
-		const auto picture = std::make_shared<surface_element>(surface, 40, flex_item::center | flex_item::new_line);
-		picture->padding(0);
-		const auto b = calc_flex_layout(std::vector<view_element_ptr>{picture}, mc, {width, -1}, {}).layout_bounds[0];
+		surface_element picture(surface, 40, flex_item::center | flex_item::new_line);
+		picture.padding(0);
+		const std::array<view_element*, 1> list{&picture};
+		const auto b = calc_flex_layout(list, mc, {width, -1}, {}).layout_bounds[0];
 		return std::format("{}x{}", b.width(), b.height());
 	};
 
@@ -7803,11 +8026,12 @@ static void should_keep_each_sorts_own_direction()
 		return std::make_shared<df::item_element>(core::file_path("c:\\" + name), indexed);
 	};
 
-	const auto group = std::make_shared<df::item_group>(
-		s,
-		df::item_elements{make_item("b.jpg", 300), make_item("a10.jpg", 100), make_item("a2.jpg", 300),
-	                      make_item("c.jpg", 200)},
-		df::item_group_display::icons, df::group_key{});
+	const auto group = std::make_shared<df::item_group>(s,
+	                                                    df::item_elements{make_item("b.jpg", 300),
+	                                                                      make_item("a10.jpg", 100),
+	                                                                      make_item("a2.jpg", 300),
+	                                                                      make_item("c.jpg", 200)},
+	                                                    df::item_group_display::icons, df::group_key{});
 
 	const auto order_of = [&group](const group_by grouping, const sort_by order)
 	{
@@ -7865,25 +8089,25 @@ static void should_group_by_year_artist_and_genre()
 	s.append_items({},
 	               df::item_set({
 					   make_item("one.mp3",
-				                 [](prop::item_metadata& md)
-				                 {
-									 md.artist = core::cache("Queen");
-									 md.genre = core::cache("Rock; Pop");
-									 md.year = 1998;
-								 }),
+	                             [](prop::item_metadata& md)
+	{
+		md.artist = core::cache("Queen");
+		md.genre = core::cache("Rock; Pop");
+		md.year = 1998;
+	}),
 					   make_item("two.mp3",
-				                 [](prop::item_metadata& md)
-				                 {
-									 md.album_artist = core::cache("Queen");
-									 md.year = 2005;
-								 }),
+	                             [](prop::item_metadata& md)
+	{
+		md.album_artist = core::cache("Queen");
+		md.year = 2005;
+	}),
 					   make_item("three.mp3",
-				                 [](prop::item_metadata& md)
-				                 {
-									 md.artist = core::cache("ABBA");
-									 md.genre = core::cache("Pop");
-									 md.year = 2005;
-								 }),
+	                             [](prop::item_metadata& md)
+	{
+		md.artist = core::cache("ABBA");
+		md.genre = core::cache("Pop");
+		md.year = 2005;
+	}),
 					   make_item("four.jpg", [](prop::item_metadata&) {}),
 				   }),
 	               {}, true, true);
@@ -7897,11 +8121,12 @@ static void should_group_by_year_artist_and_genre()
 		{
 			std::vector<std::string> parts;
 
-			for (const auto& e : df::build_group_title(s, {}, g)->elements)
+			// Not laid out, so its row holds every part.
+			df::build_group_title(s, {}, g)->visit_children([&parts](view_element& e)
 			{
-				if (const auto* const text = dynamic_cast<const ui::text_element_base*>(e.v.get()))
+				if (const auto* const text = dynamic_cast<const ui::text_element_base*>(&e))
 					parts.emplace_back(text->text());
-			}
+			});
 
 			result.emplace_back(core::combine(parts, "+", false));
 		}
@@ -8001,15 +8226,15 @@ static void should_sort_and_size_a_detail_group_from_its_headings()
 	assert_equal(true, !duration_cell.is_empty() && !cell_of(df::detail_column::title).is_empty(),
 	             "a heading for the name and for each column the rows fill");
 
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 	const auto press = [&](const pointi at, const pointi release)
 	{
 		hit_test_context ctx(at, recti(0, 0, 800, 1000));
-		const auto controller = group->controller_from_location(host, at, {}, ctx);
+		auto controller = group->controller_from_location(host, at, {}, ctx);
 		if (controller)
 		{
-			controller->on_pointer_down({.loc = at});
-			controller->on_pointer_up({.loc = release});
+			controller->send_event(ui::pointer_down_event{{.loc = at}});
+			controller->send_event(ui::pointer_up_event{{.loc = release}});
 		}
 		return controller;
 	};
@@ -8023,18 +8248,18 @@ static void should_sort_and_size_a_detail_group_from_its_headings()
 	// The listing the sort rebuilds stays where it was scrolled to: the group is where it was, and only its rows
 	// moved. Any other rebuild keeps the row in the middle of the view where it is.
 	assert_equal(true, s.take_items_scroll_hold(), "a heading's sort holds the listing's place");
-	const auto view_host = std::make_shared<detached_test_host>();
+	detached_test_host view_host;
 	items_view items(s, view_host);
 	items._items_scroller.layout({800, 4000}, {0, 0, 800, 600}, {});
 	items._items_scroller.scroll_offset(view_host, 0, 1000);
 	items._layout_center_item = group->items().front();
 	group->items().front()->bounds = recti(0, 1200, 800, 1220);
 	items.items_changed(false);
-	assert_equal(true, items._pending_items_anchor.element == group->items().front(),
+	assert_equal(true, items._pending_items_anchor.item == group->items().front()->id(),
 	             "a rebuild keeps the middle row where it is");
 	press(duration_cell.center(), duration_cell.center());
 	items.items_changed(false);
-	assert_equal(true, items._pending_items_anchor.valid && !items._pending_items_anchor.element,
+	assert_equal(true, items._pending_items_anchor.valid && items._pending_items_anchor.item == 0,
 	             "but one for a heading's sort keeps the listing's place instead");
 	assert_equal(false, s.take_items_scroll_hold(), "for that rebuild alone");
 	resort();
@@ -8073,13 +8298,13 @@ static void should_sort_and_size_a_detail_group_from_its_headings()
 	hit_test_context grip_ctx(grip, recti(0, 0, 800, 1000));
 	const auto drag = group->controller_from_location(host, grip, {}, grip_ctx);
 	assert_equal(true, drag && drag->cursor() == platform::cursor::left_right, "the divider answers a drag");
-	drag->on_pointer_down({.loc = grip});
-	drag->on_pointer_move({.loc = {grip.x - 30, grip.y}});
-	drag->on_pointer_up({.loc = {grip.x - 30, grip.y}});
+	drag->send_event(ui::pointer_down_event{{.loc = grip}});
+	drag->send_event(ui::pointer_move_event{{.loc = {grip.x - 30, grip.y}}});
+	drag->send_event(ui::pointer_up_event{{.loc = {grip.x - 30, grip.y}}});
 	draw();
 	assert_equal(width + 30, group->_row_draw_info.duration.width, "dragged towards the name, the column widens");
 	assert_equal(name_width - 30, group->_row_draw_info.title.width, "and the name gives it the room");
-	drag->on_double_click({.loc = grip});
+	drag->send_event(ui::double_click_event{{.loc = grip}});
 	draw();
 	assert_equal(width, group->_row_draw_info.duration.width, "a double-click fits it to what it holds again");
 
@@ -8108,19 +8333,19 @@ static void should_mark_the_hovered_item_at_once()
 
 	const auto first = make_item("first.mp3");
 	const auto second = make_item("second.mp3");
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 
-	s.hover_item(host, first, true);
+	s.hover_item(&host, first, true);
 	assert_equal(true, first->background_color.a > 0.0f, "the hovered item is marked the moment the pointer arrives");
 	assert_equal(false, ui::is_animating(first.get()), "with no fade to wait for");
-	assert_equal(true, host->invalidations > 0, "and the view repaints to show it");
+	assert_equal(true, host.invalidations > 0, "and the view repaints to show it");
 
-	s.hover_item(host, second, true);
+	s.hover_item(&host, second, true);
 	assert_equal(0.0f, first->background_color.a, "the item left is unmarked at once");
 	assert_equal(true, second->background_color.a > 0.0f, "as the next is marked");
 	assert_equal(false, ui::is_animating(first.get()) || ui::is_animating(second.get()), "neither fades");
 
-	s.hover_item(host, second, false);
+	s.hover_item(&host, second, false);
 	assert_equal(0.0f, second->background_color.a, "and the last when the pointer leaves");
 }
 
@@ -8133,7 +8358,7 @@ static void should_play_on_to_the_next_episode()
 	const location_cache locations;
 	index_state index(as, locations);
 	view_state s(ss, as, index, make_test_player());
-	const view_host_base_ptr view;
+	view_host_base* const view = nullptr;
 
 	const auto make_episode = [](const std::string& name, const int number, const core::date_t created)
 	{
@@ -8265,25 +8490,28 @@ static void should_offer_every_favourite_tag_in_the_tags_task()
 	const core::scope_exit restore([saved] { setting.favorite_tags = saved; });
 
 	std::vector<std::string> favourites;
+	favourites.reserve(30);
 	for (auto i = 0; i < 30; ++i) favourites.emplace_back(std::format("favourite{:02}", i));
 	setting.favorite_tags = core::combine(favourites);
 
-	const auto view = std::make_shared<tags_view>(s, nullptr);
-	const auto panel = view->controls(ui::no_frame());
+	detached_test_host view_host;
+	const auto view = std::make_unique<tags_view>(s, view_host);
+	auto& panel = view->controls(ui::no_frame());
 
 	size_t offered = 0;
-	std::function<void(const view_element_ptr&)> visit = [&offered, &visit](const view_element_ptr& e)
+	std::function<void(view_element&)> visit = [&offered, &visit](view_element& e)
 	{
-		if (const auto toolbar = std::dynamic_pointer_cast<ui::toolbar>(e))
+		if (const auto* const toolbar = dynamic_cast<const ui::toolbar*>(&e))
 		{
 			const auto buttons = toolbar->buttons();
 			if (std::ranges::any_of(buttons, [](const auto& b) { return b.text == "favourite00"; }))
 				offered = buttons.size();
 		}
-		e->visit_children(visit);
+		e.visit_children(visit);
 	};
 
-	for (const auto& c : panel->_controls) visit(c);
+	for (const auto& c : panel._controls)
+		if (c) visit(*c);
 	assert_equal(30_z, offered, "every favourite tag is offered, past the twenty it stopped at");
 }
 
@@ -8293,7 +8521,7 @@ static void should_track_the_active_row_across_a_reorder()
 {
 	null_state_strategy ss;
 	null_async_strategy as;
-	const view_host_base_ptr view;
+	view_host_base* const view = nullptr;
 
 	const location_cache locations;
 	index_state index(as, locations);
@@ -8307,7 +8535,8 @@ static void should_track_the_active_row_across_a_reorder()
 
 	assert_equal(true, s.selected_items().size() > 2, "test folder has a selection to review");
 
-	const auto tags = std::make_shared<tags_view>(s, nullptr);
+	detached_test_host tags_host;
+	const auto tags = std::make_unique<tags_view>(s, tags_host);
 	tags->activate({100, 100});
 
 	assert_equal(true, tags->_rows.size() > 2, "test folder fills the reviewed list");
@@ -8431,7 +8660,7 @@ static void should_complete_a_tag_typed_in_the_tags_editor()
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -8439,7 +8668,8 @@ static void should_complete_a_tag_typed_in_the_tags_editor()
 	index.update_summary();
 	view_state s(ss, as, index, make_test_player());
 
-	const auto completed = std::make_shared<tags_view>(s, nullptr)->tag_completion()("Keep sea", 8);
+	detached_test_host host;
+	const auto completed = tags_view(s, host).tag_completion()("Keep sea", 8);
 	assert_equal(5_z, completed.start, "the Tags editor completes the tag being typed");
 	assert_equal(true, completed.offers == std::vector<std::string>{"seaside", "seashell"},
 	             "from the collection's tags, the most held first, then the favourite ones");
@@ -8483,14 +8713,15 @@ static void should_take_a_tag_off_everywhere_and_put_it_back()
 	null_async_strategy as;
 	const location_cache locations;
 	index_state index(as, locations);
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
 	index.scan_uncached(test_token);
 	view_state s(ss, as, index, make_test_player());
 
-	const auto review = std::make_shared<tag_review_view>(s, nullptr);
+	detached_test_host review_host;
+	const auto review = std::make_unique<tag_review_view>(s, review_host);
 	review->review_tag("beach", false);
 	review->activate({100, 100});
 
@@ -9226,7 +9457,7 @@ static void should_keep_tracker_channel_headers_in_view()
 	assert_equal(static_cast<size_t>(tracker_sample_rate), render->read(0, pcm.data(), tracker_sample_rate),
 	             "native playback publishes real pattern data for the UI");
 	state._display->_tracker = render;
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 	tracker_monitor_control monitor(state, state._display, host);
 	ui::test::fake_draw_context dc;
 	dc.colors.alpha = 1;
@@ -9270,8 +9501,8 @@ static void should_keep_tracker_channel_headers_in_view()
 	tracker_frame_state frame;
 	assert_equal(true, render->frame_at(0, frame) && frame.pattern, "the current pattern exists");
 	assert_equal(true,
-	             std::ranges::any_of(dc.texts, [&](const auto& t)
-	{ return t.text.find(frame.pattern->cells[0].text) != std::string::npos; }),
+	             std::ranges::any_of(dc.texts,
+	                                 [&](const auto& t) { return t.text.contains(frame.pattern->cells[0].text); }),
 	             "the pattern's rows use the decoder's tracker notation");
 	assert_equal(true, std::ranges::any_of(dc.texts, [](const auto& t) { return t.text == "2"; }),
 	             "each channel is numbered in its header");
@@ -9309,8 +9540,8 @@ static void should_keep_tracker_channel_headers_in_view()
 		hit_test_context ctx{r.center(), monitor.bounds};
 		const auto controller = monitor.controller_from_location(host, r.center(), {}, ctx);
 		assert_equal(true, controller != nullptr, "something to press");
-		controller->on_pointer_down({.loc = r.center()});
-		controller->on_pointer_up({.loc = r.center()});
+		controller->send_event(ui::pointer_down_event{{.loc = r.center()}});
+		controller->send_event(ui::pointer_up_event{{.loc = r.center()}});
 	};
 
 	press(monitor.follow_toggle());
@@ -9323,14 +9554,14 @@ static void should_keep_tracker_channel_headers_in_view()
 	// The bank is a section of the stack of its own, in the common table.
 	const auto bank = make_tracker_bank_panel(state._display);
 	auto tables = 0;
-	std::function<void(const view_element_ptr&)> inspect = [&](const view_element_ptr& e)
+	std::function<void(view_element&)> inspect = [&](view_element& e)
 	{
-		if (dynamic_cast<ui::table_element*>(e.get())) ++tables;
-		e->visit_children(inspect);
+		if (dynamic_cast<ui::table_element*>(&e)) ++tables;
+		e.visit_children(inspect);
 	};
 	assert_equal(true, bank != nullptr && dynamic_cast<ui::panel_element*>(bank.get()) != nullptr,
 	             "the samples are a panel of the stack");
-	inspect(bank);
+	inspect(*bank);
 	assert_equal(1, tables, "in the common table");
 	listing_draw_context bank_dc({0, 0, 600, 600});
 	bank_dc.colors.alpha = 1;
@@ -9359,28 +9590,29 @@ static void should_keep_tracker_channel_headers_in_view()
 	assert_equal(std::string{}, tracker_note_range(details->sample_use[1]), "and nothing for a sample never played");
 
 	// The headings sort the bank, and the stack, rebuilt for the same module, keeps the order the user chose.
-	const auto table_of = [](const view_element_ptr& panel)
+	const auto table_of = [](view_element& panel)
 	{
-		std::shared_ptr<ui::table_element> found;
-		std::function<void(const view_element_ptr&)> find = [&](const view_element_ptr& e)
+		ui::table_element* found = nullptr;
+		std::function<void(view_element&)> find = [&](view_element& e)
 		{
-			if (const auto t = std::dynamic_pointer_cast<ui::table_element>(e)) found = t;
-			e->visit_children(find);
+			if (auto* const t = dynamic_cast<ui::table_element*>(&e)) found = t;
+			e.visit_children(find);
 		};
 		find(panel);
 		return found;
 	};
-	const auto table = table_of(bank);
+	auto* const table = table_of(*bank);
 	assert_equal(5_z, table->headings().size(), "the bank's columns are headed");
 	const auto notes_heading = table->heading_cell_bounds(2).center();
-	const auto bank_host = std::make_shared<detached_test_host>();
+	detached_test_host bank_host;
 	hit_test_context heading_ctx(notes_heading, {0, 0, 600, 600});
 	const auto heading_press = table->controller_from_location(bank_host, notes_heading, {}, heading_ctx);
 	assert_equal(true, heading_press != nullptr, "a heading answers a press");
-	heading_press->on_pointer_down({.loc = notes_heading});
-	heading_press->on_pointer_up({.loc = notes_heading});
+	heading_press->send_event(ui::pointer_down_event{{.loc = notes_heading}});
+	heading_press->send_event(ui::pointer_up_event{{.loc = notes_heading}});
 	assert_equal(2, table->sort_column(), "and sorts the bank by its column");
-	const auto rebuilt = table_of(make_tracker_bank_panel(state._display));
+	const auto rebuilt_panel = make_tracker_bank_panel(state._display);
+	auto* const rebuilt = table_of(*rebuilt_panel);
 	assert_equal(2, rebuilt->sort_column(), "which the rebuilt bank keeps");
 	assert_equal(table->sort_ascending(), rebuilt->sort_ascending(), "the same way round");
 }
@@ -9401,13 +9633,13 @@ static void should_share_ordinary_media_transport_with_native_monitors()
 		const auto panel = state.create_selection_controls();
 		auto play = 0;
 		auto seek = 0;
-		std::function<void(const view_element_ptr&)> inspect = [&](const view_element_ptr& e)
+		std::function<void(view_element&)> inspect = [&](view_element& e)
 		{
-			if (dynamic_cast<play_control*>(e.get())) ++play;
-			if (dynamic_cast<scrubber_element*>(e.get())) ++seek;
-			e->visit_children(inspect);
+			if (dynamic_cast<play_control*>(&e)) ++play;
+			if (dynamic_cast<scrubber_element*>(&e)) ++seek;
+			e.visit_children(inspect);
 		};
-		inspect(panel);
+		inspect(*panel);
 		assert_equal(1, play, "every playable format has one ordinary play control", name);
 		assert_equal(1, seek, "every playable format has one ordinary scrubber", name);
 		assert_equal(true, dynamic_cast<ui::panel_element*>(panel.get()) != nullptr,
@@ -9440,43 +9672,41 @@ static void should_keep_optional_stream_panels_outside_primary_media()
 		stream.audio_channels = 2;
 		stream.audio_sample_rate = 48000;
 	}
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 	items_view items(state, host);
 	listing_draw_context dc({0, 0, 2000, 20000});
 	constexpr recti landscape{0, 0, 1100, 500};
 	const auto arrange = [&]
 	{
-		const media_column_inputs input{&items._media_priority_elements, &items._media_detail_elements,
-		                                &items._media_elements, landscape, items._media_element};
-		layout_media_column(input, dc);
+		items.layout_media(dc, landscape);
 	};
 	const auto render_detail = [&]
 	{
 		dc.texts.clear();
-		for (const auto& e : items._media_detail_elements) e->render(dc, {});
+		for (const auto& e : items.media_detail_elements()) e->render(dc, {});
 		return std::ranges::any_of(dc.texts, [](const auto& text) { return text.text == "optional-stream-codec"; });
 	};
 	setting.verbose_metadata = false;
 	items.update_media_elements();
 	arrange();
-	assert_equal(2_z, items._media_priority_elements.size(), "only the monitor and ordinary controls are primary");
-	assert_equal(1_z, items._media_detail_elements.size(), "a streams-only file still offers the detail toggle");
+	assert_equal(2_z, items.media_priority_elements().size(), "only the monitor and ordinary controls are primary");
+	assert_equal(1_z, items.media_detail_elements().size(), "a streams-only file still offers the detail toggle");
 	assert_equal(false, render_detail(), "streams are not built or drawn until explicitly opened");
-	const auto media_height = items._media_element->bounds.height();
+	const auto media_height = items.media_element()->bounds.height();
 	assert_equal(core::round(ui::panel_element::spacing * dc.scale_factor),
-	             items._media_priority_elements[1]->bounds.top - items._media_element->bounds.bottom,
+	             items.media_priority_elements()[1]->bounds.top - items.media_element()->bounds.bottom,
 	             "the panel follows the monitor at the stack's gap, however much of its slot the monitor took");
 	assert_equal(true, media_height >= landscape.height() / 2, "landscape media retains its half-pane floor");
 
 	setting.verbose_metadata = true;
 	items.update_media_elements();
 	arrange();
-	assert_equal(2_z, items._media_priority_elements.size(), "opened streams never extend the primary block");
-	assert_equal(2_z, items._media_detail_elements.size(), "streams and their toggle live below the primary block");
-	assert_equal(media_height, items._media_element->bounds.height(), "opening many streams cannot shrink the media");
+	assert_equal(2_z, items.media_priority_elements().size(), "opened streams never extend the primary block");
+	assert_equal(2_z, items.media_detail_elements().size(), "streams and their toggle live below the primary block");
+	assert_equal(media_height, items.media_element()->bounds.height(), "opening many streams cannot shrink the media");
 	assert_equal(true, render_detail(), "the optional panel renders every stream's actual codec");
-	assert_equal(items._media_priority_elements.back()->bounds.bottom + ui::panel_element::spacing,
-	             items._media_detail_elements.front()->bounds.top, "priority and detail share the standard panel gap");
+	assert_equal(items.media_priority_elements().back()->bounds.bottom + ui::panel_element::spacing,
+	             items.media_detail_elements().front()->bounds.top, "priority and detail share the standard panel gap");
 }
 
 // A photo or a film has fullscreen to itself, with the panel over it; anything else is the stack the items view
@@ -9490,7 +9720,7 @@ static void should_present_pictures_alone_and_the_rest_as_a_stack()
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
 	common_display_state_t common;
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 
 	for (const auto& [name, picture] : std::initializer_list<std::pair<std::string_view, bool>>{{"photo.jpg", true},
 	                                                                                            {"film.mp4", true},
@@ -9505,7 +9735,7 @@ static void should_present_pictures_alone_and_the_rest_as_a_stack()
 
 		const auto presentation = make_media_presentation(state, display, host, true);
 		assert_equal(picture, presentation.picture, name, "a picture has the screen, and the rest stack");
-		assert_equal(true, presentation.media != nullptr && presentation.above.front() == presentation.media, name,
+		assert_equal(true, presentation.media != 0 && presentation.above.front()->id() == presentation.media, name,
 		             "the media stands above the panel");
 	}
 
@@ -9513,7 +9743,7 @@ static void should_present_pictures_alone_and_the_rest_as_a_stack()
 	several->_is_multi = true;
 	several->_selection_item_count = 3;
 	const auto collage = make_media_presentation(state, several, host, true);
-	assert_equal(true, !collage.picture && std::dynamic_pointer_cast<images_control2>(collage.media) != nullptr,
+	assert_equal(true, !collage.picture && dynamic_cast<images_control2*>(collage.media_element()) != nullptr,
 	             "several items stack their collage over the summary");
 
 	// Two files stand side by side only when they compare; any other pair is its summary alone, as Items shows it.
@@ -9530,8 +9760,8 @@ static void should_present_pictures_alone_and_the_rest_as_a_stack()
 		{
 			const auto presentation = make_media_presentation(state, pair, host, fullscreen);
 			assert_equal(compares, presentation.picture, second, "a pair that compares is the picture");
-			assert_equal(compares, std::dynamic_pointer_cast<side_by_side_control>(presentation.media) != nullptr,
-			             second, "standing side by side, while any other pair has nothing above its summary");
+			assert_equal(compares, dynamic_cast<side_by_side_control*>(presentation.media_element()) != nullptr, second,
+			             "standing side by side, while any other pair has nothing above its summary");
 			assert_equal(compares, !presentation.above.empty(), second, "and nothing stands in for the picture");
 		}
 	}
@@ -9549,7 +9779,7 @@ static void should_present_pictures_alone_and_the_rest_as_a_stack()
 	media.layout(dc, screen);
 
 	const auto& stack = media.stack();
-	assert_equal(true, stack.size() >= 2 && std::dynamic_pointer_cast<sid_monitor_control>(stack.front()) != nullptr,
+	assert_equal(true, stack.size() >= 2 && dynamic_cast<sid_monitor_control*>(stack.front().get()) != nullptr,
 	             "the monitor leads the stack");
 	assert_equal(media_stack_max_width, stack.front()->bounds.width(), "no wider than the stack grows");
 
@@ -9577,7 +9807,7 @@ static void should_show_the_selection_on_another_screen_without_its_panel()
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
 	common_display_state_t common;
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 	constexpr sizei screen{1920, 1080};
 	ui::test::fake_draw_context dc({0, 0, screen.cx, screen.cy});
 
@@ -9588,8 +9818,7 @@ static void should_show_the_selection_on_another_screen_without_its_panel()
 	presentation_view other(state, host);
 	other.activate(screen);
 	other.layout(dc, screen);
-	assert_equal(true,
-	             std::dynamic_pointer_cast<photo_control>(other.media_element()) != nullptr && other.stack().empty(),
+	assert_equal(true, dynamic_cast<photo_control*>(other.media_element()) != nullptr && other.stack().empty(),
 	             "a photo is shown alone");
 
 	const auto tune = std::make_shared<display_state_t>(as, common);
@@ -9602,10 +9831,77 @@ static void should_show_the_selection_on_another_screen_without_its_panel()
 	other.update_media_elements();
 	other.layout(dc, screen);
 	assert_equal(true,
-	             !other.stack().empty() &&
-	                 std::dynamic_pointer_cast<sid_monitor_control>(other.stack().front()) != nullptr,
+	             !other.stack().empty() && dynamic_cast<sid_monitor_control*>(other.stack().front().get()) != nullptr,
 	             "anything else is fullscreen's stack");
 	assert_equal(true, other.stack().size() < media.stack().size(), "less the selection panel and its description");
+}
+
+static void should_relayout_the_other_screen_when_the_selection_changes()
+{
+	common_display_state_t common;
+	null_async_strategy as;
+	app_frame app;
+	app._other_screen = std::make_unique<other_screen>(app, app._state, ui::no_frame());
+	constexpr recti screen{0, 0, 1920, 1080};
+	auto& other = *app._other_screen;
+	app._app_frame = ui::test::make_headless_window(app, other, screen.extent());
+	const core::scope_exit close([&app]
+	{
+		app._app_frame.reset();
+		app._other_screen.reset();
+	});
+
+	for (const auto name : {"landscape.jpg", "portrait.jpg", "film.mp4", "next.jpg"})
+	{
+		const auto dimensions = std::string_view(name) == "portrait.jpg" ? sizei{1000, 1600} : sizei{1600, 1000};
+		const auto display = std::make_shared<display_state_t>(as, common);
+		display->_item1 = make_thumbnail_test_item(name, {});
+		display->_is_one = true;
+		display->_selected_texture1 = std::make_shared<texture_state>(as, display->_item1);
+		display->_selected_texture1->display_dimensions(dimensions);
+		app._state._display = display;
+		other.view().update_media_elements();
+		// The monitor and its pane stay the same size while the media elements are replaced.
+		app._invalids = view_invalid::view_layout;
+		app.complete_pending_events();
+		const auto* const media = other.view().media_element();
+		assert_equal(true, media && !media->bounds.is_empty() && screen.intersection(media->bounds) == media->bounds,
+		             name, "each replacement is laid out in the existing presentation pane");
+		if (!media) continue;
+		const auto picture = dynamic_cast<const photo_control*>(media);
+		const auto video = dynamic_cast<const video_control*>(media);
+		const auto image = picture ? picture->_image_bounds : video ? video->_image_bounds : recti{};
+		assert_equal(true, !image.is_empty() && screen.intersection(image) == image, name,
+		             "the new picture fits the other screen");
+		auto fit = std::min(static_cast<double>(screen.width()) / dimensions.cx,
+		                    static_cast<double>(screen.height()) / dimensions.cy);
+		if (!setting.scale_up) fit = std::min(1.0, fit);
+		assert_equal(true, image.extent() == sizei(core::round(dimensions.cx * fit), core::round(dimensions.cy * fit)),
+		             name, "at the full fitted size");
+		assert_equal(true,
+		             std::abs(static_cast<double>(image.width()) * dimensions.cy -
+		                      static_cast<double>(image.height()) * dimensions.cx) <= dimensions.cx + dimensions.cy,
+		             name, "without changing its aspect ratio");
+	}
+
+	app._state._display.reset();
+	other.view().update_media_elements();
+	app._invalids = view_invalid::view_layout;
+	app.complete_pending_events();
+	slot_test_draw_context dc({});
+	other.view().render(dc, nullptr);
+	assert_equal(true, !dc.draws.empty(), "clearing the selection draws the application icon instead of black");
+	assert_equal(true, dc.text_values.empty(), "the presentation placeholder has no application name");
+	if (!dc.draws.empty())
+	{
+		const auto icon = dc.draws.front().destination;
+		assert_equal(true, screen.intersection(icon) == icon && !icon.is_empty(),
+		             "the empty-screen icon is visible within the monitor");
+		assert_equal(true,
+		             icon.width() == icon.height() && std::abs(icon.center().x - screen.center().x) <= 1 &&
+		                 std::abs(icon.center().y - screen.center().y) <= 1,
+		             "the icon itself is centered, without space reserved for a name");
+	}
 }
 
 // docs/design.md#another-screen: a photo or a video alone on another screen has a line naming when it was taken, where
@@ -9619,7 +9915,7 @@ static void should_caption_a_picture_on_the_other_screen_once_chosen()
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
 	common_display_state_t common;
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 	constexpr sizei screen{1920, 1080};
 	ui::test::fake_draw_context dc({0, 0, screen.cx, screen.cy});
 
@@ -9685,7 +9981,7 @@ static void should_lay_out_the_other_screen_apart_from_the_window()
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
 	common_display_state_t common;
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 	constexpr recti pane{0, 0, 400, 400};
 	constexpr recti screen{0, 0, 2560, 1440};
 	ui::test::fake_draw_context dc(screen);
@@ -9699,12 +9995,14 @@ static void should_lay_out_the_other_screen_apart_from_the_window()
 		display->_selected_texture1->display_dimensions({1600, 1000});
 		state._display = display;
 
-		const auto window = make_media_presentation(state, display, host, false).media;
-		const auto other = make_media_presentation(state, display, host, true, true).media;
-		const auto other_bounds = [&other]
+		const auto window_pres = make_media_presentation(state, display, host, false);
+		const auto other_pres = make_media_presentation(state, display, host, true, true);
+		auto* const window = window_pres.media_element();
+		auto* const other = other_pres.media_element();
+		const auto other_bounds = [other]
 		{
-			if (const auto photo = std::dynamic_pointer_cast<photo_control>(other)) return photo->_image_bounds;
-			if (const auto video = std::dynamic_pointer_cast<video_control>(other)) return video->_image_bounds;
+			if (const auto* const photo = dynamic_cast<const photo_control*>(other)) return photo->_image_bounds;
+			if (const auto* const video = dynamic_cast<const video_control*>(other)) return video->_image_bounds;
 			return recti{};
 		};
 
@@ -9739,7 +10037,7 @@ static void should_zoom_the_other_screen_apart_from_the_window()
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
 	common_display_state_t common;
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 	constexpr recti pane{0, 0, 400, 400};
 	constexpr sizei screen{2560, 1440};
 	ui::test::fake_draw_context dc({0, 0, screen.cx, screen.cy});
@@ -9752,12 +10050,12 @@ static void should_zoom_the_other_screen_apart_from_the_window()
 	display->_selected_texture1->display_dimensions({4000, 2500});
 	state._display = display;
 
-	const auto window = std::dynamic_pointer_cast<photo_control>(
-		make_media_presentation(state, display, host, false).media);
+	const auto window_pres = make_media_presentation(state, display, host, false);
+	auto* const window = dynamic_cast<photo_control*>(window_pres.media_element());
 	presentation_view other(state, host);
 	other.activate(screen);
 	other.layout(dc, screen);
-	const auto picture = std::dynamic_pointer_cast<photo_control>(other.media_element());
+	auto* const picture = dynamic_cast<photo_control*>(other.media_element());
 	assert_equal(true, window && picture, "a photo in the window and on the other screen");
 	if (!window || !picture) return;
 	window->layout(dc, pane);
@@ -9836,7 +10134,7 @@ static void should_link_the_folder_of_an_item_found_elsewhere()
 	const location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	const view_host_base_ptr view;
+	view_host_base* const view = nullptr;
 	const auto shown = test_files_folder();
 	assert_equal(true, state.open(view, df::search_t().add_selector(shown), {}), "the view shows a folder");
 	common_display_state_t common;
@@ -9939,7 +10237,7 @@ static void should_link_on_this_day_beside_a_pictures_date()
 	index.merge_folder(root, no_rows);
 	index.merge_folder(folder, rows);
 	index.cache_load_complete();
-	core::index_roots roots;
+	df::index_roots roots;
 	roots.folders.emplace(root);
 	index.index_roots(roots);
 	index.index_folders(test_token);
@@ -9962,15 +10260,15 @@ static void should_link_on_this_day_beside_a_pictures_date()
 	};
 
 	// The panel's element whose text starts so, or null.
-	const auto find_link = [](const view_element_ptr& panel)
+	const auto find_link = [](view_element& panel)
 	{
-		view_element_ptr found;
-		std::function<void(const view_element_ptr&)> visit = [&](const view_element_ptr& e)
+		view_element* found = nullptr;
+		std::function<void(view_element&)> visit = [&](view_element& e)
 		{
-			if (const auto* const text = dynamic_cast<const ui::text_element_base*>(e.get());
+			if (const auto* const text = dynamic_cast<const ui::text_element_base*>(&e);
 			    text && core::starts(text->text(), tt.related_group_on_this_day.sv()))
-				found = e;
-			e->visit_children(visit);
+				found = &e;
+			e.visit_children(visit);
 		};
 		visit(panel);
 		return found;
@@ -9982,23 +10280,31 @@ static void should_link_on_this_day_beside_a_pictures_date()
 	show("2019.jpg", core::date_t(2019, 12, 24, 12, 0, 0));
 	for (const auto compact : {false, true})
 	{
-		const auto link = find_link(state.create_selection_controls(compact));
-		const auto* const text = dynamic_cast<const ui::text_element_base*>(link.get());
+		const auto panel = state.create_selection_controls(compact);
+		auto* const link = find_link(*panel);
+		const auto* const text = dynamic_cast<const ui::text_element_base*>(link);
 		assert_equal(three_years, text ? text->text() : std::string{},
 		             compact ? "full screen counts the years too" : "the panel counts the years, this one among them");
 	}
 
-	const auto link = find_link(state.create_selection_controls());
-	if (link) link->dispatch_event({view_element_event_type::invoke, {}});
-	assert_equal(df::on_this_day_search(12, 24, {}).text(), state.search().text(), "and opens the search that lists them");
+	{
+		const auto panel = state.create_selection_controls();
+		if (auto* const link = find_link(*panel)) link->dispatch_event({view_element_event_type::invoke, {}});
+	}
+	assert_equal(df::on_this_day_search(12, 24, {}).text(), state.search().text(),
+	             "and opens the search that lists them");
 
 	show("boxing-day.jpg", core::date_t(2012, 12, 25, 12, 0, 0));
-	assert_equal(true, find_link(state.create_selection_controls()) == nullptr,
-	             "a day no other year has items on has no link");
+	{
+		const auto panel = state.create_selection_controls();
+		assert_equal(true, find_link(*panel) == nullptr, "a day no other year has items on has no link");
+	}
 
 	show("carol.mp3", core::date_t(2019, 12, 24, 12, 0, 0));
-	assert_equal(true, find_link(state.create_selection_controls()) == nullptr,
-	             "and a song, whose date is when it became a file, has none");
+	{
+		const auto panel = state.create_selection_controls();
+		assert_equal(true, find_link(*panel) == nullptr, "and a song, whose date is when it became a file, has none");
+	}
 }
 
 static void should_layout_nested_metadata_document_panels()
@@ -10008,7 +10314,8 @@ static void should_layout_nested_metadata_document_panels()
 	const location_cache locations;
 	index_state index(as, locations);
 	view_state state(ss, as, index, make_test_player());
-	items_view items(state, nullptr);
+	detached_test_host items_host;
+	items_view items(state, items_host);
 	metadata_block block;
 	block.standard = metadata_standard::exif;
 	auto& row = block.values.emplace_back();
@@ -10022,13 +10329,13 @@ static void should_layout_nested_metadata_document_panels()
 	items.add_metadata_elements(sections, block);
 	assert_equal(1_z, sections.size(), "one metadata block creates one shared panel");
 	const auto& section = sections.front();
-	std::shared_ptr<document_control> document;
-	std::function<void(const view_element_ptr&)> inspect = [&](const view_element_ptr& e)
+	document_control* document = nullptr;
+	std::function<void(view_element&)> inspect = [&](view_element& e)
 	{
-		if (const auto found = std::dynamic_pointer_cast<document_control>(e)) document = found;
-		e->visit_children(inspect);
+		if (auto* const found = dynamic_cast<document_control*>(&e)) document = found;
+		e.visit_children(inspect);
 	};
-	inspect(section);
+	inspect(*section);
 	assert_equal(true, document != nullptr, "nested document controls belong to the common element tree");
 	ui::test::fake_draw_context dc({0, 0, 1200, 1200});
 	const auto height = section->measure(dc, 600).cy;
@@ -10037,8 +10344,7 @@ static void should_layout_nested_metadata_document_panels()
 	             "layout reaches the document body rather than assigning only the outer panel bounds");
 	section->render(dc, {7, 11});
 	assert_equal(true,
-	             std::ranges::any_of(dc.texts, [](const auto& text)
-	{ return text.text.find("48 69 00 FF") != std::string::npos; }),
+	             std::ranges::any_of(dc.texts, [](const auto& text) { return text.text.contains("48 69 00 FF"); }),
 	             "an expanded metadata panel actually draws its bytes");
 	items._metadata_tree->expanded[std::format("{}/payload", static_cast<int>(block.standard))] = false;
 	const auto closed_height = section->measure(dc, 600).cy;
@@ -10057,7 +10363,7 @@ static void should_toggle_a_sid_voice_after_its_monitor_is_rebuilt()
 	common_display_state_t common;
 	s._display = std::make_shared<display_state_t>(as, common);
 
-	const auto host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 	alignas(sid_monitor_control) std::byte storage[sizeof(sid_monitor_control)] = {};
 	auto destroyed = false;
 	std::shared_ptr<sid_monitor_control> monitor(std::construct_at(reinterpret_cast<sid_monitor_control*>(storage), s,
@@ -10073,12 +10379,12 @@ static void should_toggle_a_sid_voice_after_its_monitor_is_rebuilt()
 	// The monitor finds its buttons where it last drew them, laid out from the same inputs as here.
 	document_test_draw_context dc;
 	monitor->render(dc, {});
-	view_element_ptr first_tree;
-	monitor->visit_children([&](const view_element_ptr& child) { first_tree = child; });
+	view_element* first_tree = nullptr;
+	monitor->visit_children([&](view_element& child) { first_tree = &child; });
 	dc.time_now += 0.1;
 	monitor->render(dc, {});
-	view_element_ptr next_tree;
-	monitor->visit_children([&](const view_element_ptr& child) { next_tree = child; });
+	view_element* next_tree = nullptr;
+	monitor->visit_children([&](view_element& child) { next_tree = &child; });
 	assert_equal(true, first_tree == next_tree, "a music tick reuses its laid-out flex tree");
 	const auto button_text = std::max(
 		dc.measure_text(tt.command_volume0, render::font_face::code, render::text_style::single_line, 10000).cx,
@@ -10090,7 +10396,7 @@ static void should_toggle_a_sid_voice_after_its_monitor_is_rebuilt()
 	{
 		hit_test_context ctx{button.center(), monitor->bounds};
 		auto controller = monitor->controller_from_location(host, button.center(), {}, ctx);
-		if (controller) controller->on_pointer_down({.loc = button.center()});
+		if (controller) controller->send_event(ui::pointer_down_event{{.loc = button.center()}});
 		return controller;
 	};
 
@@ -10101,18 +10407,18 @@ static void should_toggle_a_sid_voice_after_its_monitor_is_rebuilt()
 	monitor.reset();
 	assert_equal(true, destroyed, "the rebuild destroyed the monitor the presses were made on");
 
-	mute->on_pointer_up({.loc = l.mute[1].center()});
-	solo->on_pointer_up({.loc = l.solo[2].center()});
+	mute->send_event(ui::pointer_up_event{{.loc = l.mute[1].center()}});
+	solo->send_event(ui::pointer_up_event{{.loc = l.solo[2].center()}});
 	const auto& mix = s._display->_sid_mix;
 	assert_equal(true, mix.muted[1] && !mix.muted[0] && !mix.muted[2], "a release still mutes its voice alone");
 	assert_equal(2, mix.solo, "and the other solos its voice");
-	mute->on_pointer_up({.loc = l.mute[1].center()});
+	mute->send_event(ui::pointer_up_event{{.loc = l.mute[1].center()}});
 	assert_equal(true, mix.muted[1], "and a release with no press of its own does nothing");
 
 	const auto previous = s._display;
 	s._display = std::make_shared<display_state_t>(as, common);
-	mute->on_pointer_down({.loc = l.mute[1].center()});
-	mute->on_pointer_up({.loc = l.mute[1].center()});
+	mute->send_event(ui::pointer_down_event{{.loc = l.mute[1].center()}});
+	mute->send_event(ui::pointer_up_event{{.loc = l.mute[1].center()}});
 	assert_equal(-1, s._display->_sid_mix.solo, "a held control cannot copy the previous item's mix onto a new item");
 	assert_equal(2, previous->_sid_mix.solo, "the outgoing display's mix stays its own");
 }
@@ -10128,7 +10434,7 @@ struct c64_test_view
 	view_state state{ss, as, index, make_test_player()};
 	common_display_state_t common;
 	display_state_ptr display;
-	std::shared_ptr<detached_test_host> host = std::make_shared<detached_test_host>();
+	detached_test_host host;
 	items_view items{state, host};
 	listing_draw_context dc{{0, 0, 2000, 20000}};
 	static constexpr recti pane{0, 0, 1100, 700};
@@ -10148,19 +10454,17 @@ struct c64_test_view
 	void arrange()
 	{
 		items.update_media_elements();
-		const media_column_inputs input{&items._media_priority_elements, &items._media_detail_elements,
-		                                &items._media_elements, pane, items._media_element};
-		layout_media_column(input, dc);
+		items.layout_media(dc, pane);
 	}
 
 	// A press and release at a point of an element, as the pointer makes them.
-	void click(const view_element_ptr& e, const pointi loc)
+	void click(view_element* const e, const pointi loc)
 	{
 		hit_test_context ctx{loc, pane};
 		const auto controller = e->controller_from_location(host, loc, {}, ctx);
 		assert_equal(true, controller != nullptr, "something to click");
-		controller->on_pointer_down({.loc = loc});
-		controller->on_pointer_up({.loc = loc});
+		controller->send_event(ui::pointer_down_event{{.loc = loc}});
+		controller->send_event(ui::pointer_up_event{{.loc = loc}});
 	}
 };
 
@@ -10174,7 +10478,7 @@ static void should_run_a_commodore_disk_from_its_listing()
 								 }));
 
 	v.arrange();
-	const auto listing = std::dynamic_pointer_cast<commodore_disk_control>(v.items._media_elements.front());
+	auto* listing = dynamic_cast<commodore_disk_control*>(v.items._media_elements.front().get());
 	assert_equal(true, listing != nullptr, "the listing comes first, where media does");
 	assert_equal(true,
 	             v.items._media_elements.size() >= 2 &&
@@ -10196,30 +10500,33 @@ static void should_run_a_commodore_disk_from_its_listing()
 	assert_equal(true, v.display->is_running_c64(), "which counts as running from then");
 
 	v.arrange();
-	const auto screen = std::dynamic_pointer_cast<c64_screen_control>(v.items._media_element);
-	assert_equal(true, screen != nullptr && v.items._media_elements.front() == v.items._media_element,
+	auto* const screen = dynamic_cast<c64_screen_control*>(v.items.media_element());
+	assert_equal(true, screen != nullptr && v.items._media_elements.front().get() == v.items.media_element(),
 	             "the machine takes the listing's place");
 	assert_equal(0, v.items._media_scroller.scroll_offset().y, "at the top of the column");
-	assert_equal(2_z, v.items._media_priority_elements.size(), "held above the fold with the item's panel");
+	assert_equal(2_z, v.items.media_priority_elements().size(), "held above the fold with the item's panel");
 	assert_equal(true, screen->bounds.height() >= v.pane.height() / 2, "keeping half the pane, as media does");
 	assert_equal(true,
 	             !screen->picture_bounds().is_empty() &&
 	                 screen->picture_bounds().bottom < screen->part_bounds(c64_screen_control::part::back).top,
 	             "its picture above Back");
 
-	assert_equal(true, v.state.c64_key_down(platform::keys::UP, {}), "the arrows go to the machine");
-	assert_equal(true, v.state.c64_key_down(platform::keys::ESCAPE, {}), "and Escape");
+	assert_equal(true, v.state.c64_key_down(platform::key::up, {}), "the arrows go to the machine");
+	assert_equal(true, v.state.c64_key_down(platform::key::escape, {}), "and Escape");
 	assert_equal(true, v.display->_c64 == nullptr, "which leaves it");
-	assert_equal(false, v.state.c64_key_down(platform::keys::UP, {}), "after which the keys are the view's again");
+	assert_equal(false, v.state.c64_key_down(platform::key::up, {}), "after which the keys are the view's again");
 
+	v.arrange();
+	listing = dynamic_cast<commodore_disk_control*>(v.items._media_elements.front().get());
+	assert_equal(true, listing != nullptr, "showing the listing again");
 	v.click(listing, listing->part_bounds(1).center());
 	v.arrange();
-	const auto again = std::dynamic_pointer_cast<c64_screen_control>(v.items._media_element);
+	auto* const again = dynamic_cast<c64_screen_control*>(v.items.media_element());
 	assert_equal(true, again != nullptr, "the program runs again");
 	v.click(again, again->part_bounds(c64_screen_control::part::back).center());
 	assert_equal(true, v.display->_c64 == nullptr, "and Back leaves it as Escape does");
 	v.arrange();
-	assert_equal(true, std::dynamic_pointer_cast<commodore_disk_control>(v.items._media_elements.front()) != nullptr,
+	assert_equal(true, dynamic_cast<commodore_disk_control*>(v.items._media_elements.front().get()) != nullptr,
 	             "showing the listing again");
 }
 
@@ -10235,14 +10542,14 @@ static void should_start_a_commodore_cartridge()
 
 	c64_test_view v("game.crt", crt);
 	v.arrange();
-	const auto cartridge = std::dynamic_pointer_cast<c64_cartridge_control>(v.items._media_elements.front());
+	auto* const cartridge = dynamic_cast<c64_cartridge_control*>(v.items._media_elements.front().get());
 	assert_equal(true, cartridge != nullptr, "the cartridge stands where media does");
 	assert_equal(true,
 	             v.items._media_elements.size() >= 2 &&
 	                 cartridge->bounds.bottom <= v.items._media_elements[1]->bounds.top,
 	             "above the item's panel");
 	assert_equal("TEST CARTRIDGE"sv, cartridge->title(), "its label carries its header's name, in capitals");
-	assert_equal(2_z, v.items._media_priority_elements.size(), "held above the fold with the item's panel");
+	assert_equal(2_z, v.items.media_priority_elements().size(), "held above the fold with the item's panel");
 
 	const auto body = cartridge->part_bounds(c64_cartridge_control::part::cartridge);
 	const auto start = cartridge->part_bounds(c64_cartridge_control::part::start);
@@ -10267,7 +10574,7 @@ static void should_keep_a_commodore_64_running_only_where_it_is_seen()
 {
 	c64_test_view v("games.d64", make_test_d64({{"HELLO", 0x82, make_test_c64_program("HI")}}));
 	v.arrange();
-	const auto listing = std::dynamic_pointer_cast<commodore_disk_control>(v.items._media_elements.front());
+	auto* const listing = dynamic_cast<commodore_disk_control*>(v.items._media_elements.front().get());
 	assert_equal(true, listing != nullptr, "the disk is listed");
 	v.click(listing, listing->part_bounds(0).center());
 	assert_equal(true, v.display->_c64 != nullptr, "its program runs");
@@ -10276,7 +10583,7 @@ static void should_keep_a_commodore_64_running_only_where_it_is_seen()
 	v.state.view_mode(view_type::media);
 	media_view media(v.state, v.host);
 	media.activate(v.pane.extent());
-	assert_equal(true, std::dynamic_pointer_cast<c64_screen_control>(media.media_element()) != nullptr,
+	assert_equal(true, dynamic_cast<c64_screen_control*>(media.media_element()) != nullptr,
 	             "full screen shows the machine");
 	assert_equal(true, v.display->_c64 != nullptr, "which keeps running there");
 
@@ -10407,8 +10714,8 @@ struct explore_test_view
 	location_cache locations;
 	index_state index{as, locations};
 	view_state state{ss, as, index, make_test_player()};
-	std::shared_ptr<detached_test_host> host = std::make_shared<detached_test_host>();
-	std::shared_ptr<explore_view> view = std::make_shared<explore_view>(state, host);
+	detached_test_host host;
+	std::unique_ptr<explore_view> view = std::make_unique<explore_view>(state, host);
 	ui::test::fake_measure_context mc;
 	sizei extent = {1000, 800};
 
@@ -10475,7 +10782,8 @@ static void should_show_an_explore_model_only_once_laid_out()
 static void should_put_back_first_in_the_history_views_window_toolbar()
 {
 	explore_test_view f;
-	const auto faces = std::make_shared<faces_view>(f.state, nullptr);
+	detached_test_host faces_host;
+	const auto faces = std::make_unique<faces_view>(f.state, faces_host);
 	const std::vector<bar_entry> window_commands{commands::browse_back, commands::view_maximize, commands::view_restore,
 	                                             commands::view_close};
 
@@ -10488,7 +10796,8 @@ static void should_put_back_first_in_the_history_views_window_toolbar()
 static void should_offer_person_review_in_the_faces_toolbar()
 {
 	explore_test_view f;
-	const auto faces = std::make_shared<faces_view>(f.state, nullptr);
+	detached_test_host faces_host;
+	const auto faces = std::make_unique<faces_view>(f.state, faces_host);
 	const auto bar = faces->bars();
 	assert_equal(true, bar.bottom_leading == std::vector<bar_entry>{bar_control::face_filter, bar_control::face_size},
 	             "filter people and resize portraits without changing the review target");
@@ -10863,7 +11172,8 @@ static void should_end_explore_trip_labels_in_an_ellipsis()
 	ui::test::fake_draw_context dc;
 	f.view->render(dc, nullptr);
 	const auto ellipsis = "\xE2\x80\xA6"sv;
-	assert_equal(true, std::ranges::any_of(dc.texts, [&ellipsis](const auto& t)
+	assert_equal(true,
+	             std::ranges::any_of(dc.texts, [&ellipsis](const auto& t)
 	{ return t.text.starts_with("Saint") && t.text.ends_with(ellipsis); }),
 	             "a name too long for its label ends in an ellipsis", "explore trips");
 	assert_equal(name, f.view->link_name({kind::trip, 0}), "and its link is named whole", "explore trips");
@@ -11011,31 +11321,32 @@ static void should_open_the_days_and_dates_of_explore_s_calendar()
 
 	// The keyboard: Left from the timeline to the calendar, the arrows through its days, and Right off the end of a
 	// year back to the timeline.
-	assert_equal(true, f.view->key_down(platform::keys::LEFT, {}), "Left takes the keyboard to the calendar",
+	assert_equal(true, f.view->key_down(platform::key::left, {}), "Left takes the keyboard to the calendar",
 	             "explore calendar");
 	const auto on_day = [&f](const uint32_t d)
 	{
 		return f.view->keyboard_bounds().contains(f.view->calendar_day_bounds(d).center());
 	};
 	assert_equal(true, on_day(explore_day(2025, 8, 31)), "to the day the timeline stands at", "explore calendar");
-	f.view->key_down(platform::keys::DOWN, {});
+	f.view->key_down(platform::key::down, {});
 	assert_equal(true, on_day(explore_day(2024, 8, 31)), "Down goes to the same date a year older", "explore calendar");
-	f.view->key_down(platform::keys::LEFT, {});
+	f.view->key_down(platform::key::left, {});
 	assert_equal(true, on_day(explore_day(2024, 8, 30)), "Left to the day before", "explore calendar");
-	f.view->key_down(platform::keys::RETURN, {});
+	f.view->key_down(platform::key::enter, {});
 	assert_equal(true, f.state.search() == df::explore_days_search(explore_day(2024, 8, 30), explore_day(2024, 8, 30)),
 	             "and Enter lists it", "explore calendar");
-	f.view->key_down(platform::keys::UP, {});
-	f.view->key_down(platform::keys::END, {});
+	f.view->key_down(platform::key::up, {});
+	f.view->key_down(platform::key::end, {});
 	assert_equal(true, on_day(explore_day(2025, 12, 1)), "End goes to the year's last day that has come",
 	             "explore calendar");
-	f.view->key_down(platform::keys::RIGHT, {});
+	f.view->key_down(platform::key::right, {});
 	assert_equal(true, f.view->keyboard_bounds().left >= f.extent.cx / 2, "and Right past it back to the timeline",
 	             "explore calendar");
 
 	// The dates that come back are named for an agent session, and the lenses are chosen in the status bar.
 	const auto links = f.view->keyboard_links();
-	assert_equal(true, std::ranges::any_of(links, [column](const auto& l)
+	assert_equal(true,
+	             std::ranges::any_of(links, [column](const auto& l)
 	{ return l.first == explore_target{kind::calendar_column, static_cast<uint32_t>(column)}; }),
 	             "a date that comes back is a part of its own", "explore calendar");
 	assert_equal(true,
@@ -11075,7 +11386,7 @@ static void should_show_a_persons_years_in_explore()
 	f.view->open_person("Anna");
 	f.view->activate(f.extent);
 	assert_equal("Anna"s, f.view->person(), "Explore is scoped to her", "person's years");
-	assert_equal(true, f.view->title().find("Anna") != std::string_view::npos, "and says so", "person's years");
+	assert_equal(true, f.view->title().contains("Anna"), "and says so", "person's years");
 	assert_equal(true, f.view->bars().bottom_leading.empty(), "offering neither lens nor the globe's zoom",
 	             "person's years");
 
@@ -11238,6 +11549,8 @@ void register_view_tests(view_state& /*state*/, test_registry& tests)
 	          should_show_the_selection_on_another_screen_without_its_panel);
 	tests.add("Should caption a picture on the other screen once chosen"s,
 	          should_caption_a_picture_on_the_other_screen_once_chosen);
+	tests.add("Should relayout the other screen when the selection changes"s,
+	          should_relayout_the_other_screen_when_the_selection_changes);
 	tests.add("Should lay out the other screen apart from the window"s,
 	          should_lay_out_the_other_screen_apart_from_the_window);
 	tests.add("Should zoom the other screen apart from the window"s,
@@ -11442,6 +11755,10 @@ void register_view_tests(view_state& /*state*/, test_registry& tests)
 	          should_compare_an_edit_with_the_original_by_its_handle);
 	tests.add("Should preview a video draft in Edit"s, should_preview_a_video_draft_in_edit);
 	tests.add("Should drag Edit trim handles along the scrubber"s, should_drag_edit_trim_handles_along_the_scrubber);
+	tests.add("Should keep video compare preview size stable and sync at start"s,
+	          should_keep_video_compare_preview_size_stable_and_sync_at_start);
+	tests.add("Should undo Video Edit changes with Ctrl+Z and coalesce trim drags"s,
+	          should_undo_video_edit_changes_with_ctrl_z_and_coalesce_trim_drags);
 	tests.add("Should return to the playhead when a trim handle is let go"s,
 	          should_return_to_the_playhead_when_a_trim_handle_is_let_go);
 	tests.add("Should jump through what plays with the wheel over the scrubber"s,
@@ -11522,7 +11839,8 @@ void register_view_tests(view_state& /*state*/, test_registry& tests)
 	// Issue #107 - every word must match
 	tests.add("Should offer either word when no item has both"s, should_offer_either_word_when_no_item_has_both);
 	// Issue #154 - a folder searched without its subfolders
-	tests.add("Should offer the subfolders of a folder of folders"s, should_offer_the_subfolders_of_a_folder_of_folders);
+	tests.add("Should offer the subfolders of a folder of folders"s,
+	          should_offer_the_subfolders_of_a_folder_of_folders);
 	tests.add("Should say a folder outside the collection was searched without its subfolders"s,
 	          should_say_a_folder_outside_the_collection_was_searched_without_its_subfolders);
 	// Issue #178 - a word before a colon that names nothing to search by
@@ -11622,6 +11940,8 @@ void register_view_tests(view_state& /*state*/, test_registry& tests)
 	          should_take_a_dialog_off_the_open_dialogs_as_it_goes);
 	tests.add("Should list a batch's results once they wait on Close"s,
 	          should_list_a_batch_s_results_once_they_wait_on_close);
+	tests.add("Should drop late command status updates after destruction"s,
+	          should_drop_late_command_status_updates_after_destruction);
 	// G13 UI-012 - failed texture uploads leave a hole rather than compacting later thumbnails.
 	tests.add("Should preserve thumbnail texture slots after upload failure"s,
 	          should_preserve_thumbnail_texture_slots_after_upload_failure);

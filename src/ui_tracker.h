@@ -47,12 +47,45 @@ tracker_grid_fit fit_tracker_grid(std::string_view cell, int channels, double wi
 std::string tracker_note_name(int note);
 std::string tracker_note_range(const tracker_bank_use& use);
 
+// What of the tracker monitor updates with playback - rendered into an owned texture so scrolling rows and
+// channel meters present in place via redraw() without rebuilding the rest of the window's scene.
+class tracker_monitor_motion final : core::no_copy
+{
+public:
+	tracker_monitor_motion() = default;
+	~tracker_monitor_motion() = default;
+
+	render_valid update(const std::shared_ptr<tracker_tune_render>& tracker, double position, double time_now);
+
+	bool paint(const std::shared_ptr<class tracker_monitor_impl>& impl, recti local_bounds,
+	           const render::draw_context& host_dc, double time_now);
+
+	const render::texture_ptr& texture() const { return _texture; }
+	void set_texture(render::texture_ptr tex) { _texture = std::move(tex); }
+	void set_painting(const bool painting) { _painting = painting; }
+
+private:
+	bool paint_surface(class tracker_monitor_impl& impl, double time_now);
+
+	std::weak_ptr<class tracker_monitor_impl> _impl;
+	std::shared_ptr<tracker_tune_render> _tracker;
+	recti _local_bounds;
+	render::texture_ptr _texture;
+	core::surface_ptr _surface;
+	render::draw_context_device_ptr _dc;
+	double _scale_factor = 1.0;
+	int _base_font_size = render::default_font_size;
+	render::color_style _colors;
+	bool _frame_has_focus = false;
+	bool _painting = false;
+};
+
 class tracker_monitor_control final : public view_element, public keyboard_parts_source
 {
 	std::shared_ptr<class tracker_monitor_impl> _impl;
 
 public:
-	tracker_monitor_control(view_state& state, display_state_ptr display, view_host_ptr host);
+	tracker_monitor_control(view_state& state, display_state_ptr display, ui::element_host& host);
 	// Drawn apart from any view, as a frame of a movie is: it scrolls, mutes and solos nothing.
 	explicit tracker_monitor_control(display_state_ptr display);
 	~tracker_monitor_control() override;
@@ -60,7 +93,7 @@ public:
 	sizei measure(render::measure_context& mc, int width_limit) const override;
 	void layout(render::measure_context& mc, recti bounds) override;
 	void render(render::draw_context& dc, pointi element_offset) const override;
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 	                                             hit_test_context& ctx) override;
 	bool wheel(pointi loc, pointi element_offset, int delta) override;
 	// The arrows through the channels and Follow playback, then each shown channel's mute and solo.

@@ -192,7 +192,8 @@ struct index_statistic
 	int scan_items_ms = 0;
 	int update_presence_ms = 0;
 
-	core::file_size database_size;
+	// Written on the database's thread as it opens and tidies the index, and read on the UI's
+	std::atomic<core::file_size> database_size;
 	core::file_path database_path;
 };
 
@@ -682,10 +683,10 @@ struct index_histograms
 	                                                   gps_coordinate default_location) const;
 };
 
-using strings_by_prop = core::hash_map<prop::key_ref, core::dense_unique_strings>;
+using strings_by_prop = core::hash_map<prop::key_ref, df::dense_unique_strings>;
 using prop_text_summary = core::hash_map<std::string_view, df::file_group_histogram, core::ihash, core::ieq>;
 using prop_num_summary = std::array<df::file_group_histogram, 6>;
-using tag_companion_counts = core::hash_map<std::string, core::string_counts, core::ihash, core::ieq>;
+using tag_companion_counts = core::hash_map<std::string, df::string_counts, core::ihash, core::ieq>;
 using index_histograms_const_ptr = std::shared_ptr<const index_histograms>;
 
 // Pure prefix lookup over a term list sorted case-insensitively (by core::icmp). Returns the
@@ -708,7 +709,7 @@ word_prefix_range(const std::vector<std::string_view>& sorted_terms, const std::
 struct index_metadata_summary
 {
 	strings_by_prop _distinct_text;
-	core::dense_string_counts _distinct_words;
+	df::dense_string_counts _distinct_words;
 	std::vector<std::string_view> _sorted_words; // keys of _distinct_words sorted by core::icmp for prefix lookup
 	df::trigram_index _word_trigrams; // vocabulary trigram index: term-id (index into _sorted_words) by trigram
 
@@ -732,7 +733,7 @@ struct index_summary
 	index_summary(index_summary&&) noexcept = delete;
 	index_summary& operator=(index_summary&&) noexcept = delete;
 
-	core::index_roots _roots;
+	df::index_roots _roots;
 	// The roots taken without their subfolders, each one of _roots: set with them, and read under the same lock.
 	core::unique_folders _roots_without_subfolders;
 	// Each collection folder whose owner set what it holds. The nearest one above a folder answers for it.
@@ -850,16 +851,16 @@ struct nearby_item
 // one in `placed` - placed by the review itself, its place a suggestion taken - lends none on.
 std::vector<location_suggestion> suggest_nearby_places(const std::vector<nearby_item>& given,
                                                        std::vector<dated_location> located,
-                                                       const core::unique_paths& placed, int64_t max_gap_s);
+                                                       const df::unique_paths& placed, int64_t max_gap_s);
 
 // Membership by the declaration alone (docs/collections.md#33-the-resulting-rule), without_subfolders holding the
 // roots taken without their subfolders. The collection takes a folder's subfolders when the folder is, or lies below, a
 // root that takes its own, with no exclusion on the way: a root taken without them still passes them on where another
 // root reaches it. A folder is a member when it is a root, or a subfolder of a folder whose subfolders the collection
 // takes, and not excluded - the union of the roots, each by its own setting, less the exclusions.
-bool collection_takes_subfolders(const core::index_roots& roots, const core::unique_folders& without_subfolders,
+bool collection_takes_subfolders(const df::index_roots& roots, const core::unique_folders& without_subfolders,
                                  core::folder_path folder);
-bool collection_includes_folder(const core::index_roots& roots, const core::unique_folders& without_subfolders,
+bool collection_includes_folder(const df::index_roots& roots, const core::unique_folders& without_subfolders,
                                 core::folder_path folder);
 
 struct folder_scan_item
@@ -908,7 +909,7 @@ struct folder_scan_item
 //
 // SCANNING METHODS:
 //
-// scan_items(const core::index_roots&, bool recursive, bool scan_if_offline, core::cancel_token, unlisted)
+// scan_items(const df::index_roots&, bool recursive, bool scan_if_offline, core::cancel_token, unlisted)
 //   - Batch scan for a set of root folders
 //   - Used during initial indexing or import operations
 //   - Calls validate_folder() then scan_item() for each file
@@ -1234,7 +1235,7 @@ public:
 	// items (docs/design.md#selection-and-viewing).
 	std::vector<int> years_of_matches(const df::search_t& search, const core::cancel_token& token);
 	// The paths of the items a search lists in the collection.
-	core::unique_paths paths_of_matches(const df::search_t& search, const core::cancel_token& token);
+	df::unique_paths paths_of_matches(const df::search_t& search, const core::cancel_token& token);
 	// docs/design.md#explore: a person's years. Marks each of the request's samples as the person's, as only suggested
 	// as them, or as neither - as `person:"Anna"!` and `person:"Anna"` list them - and gathers, from their items, a
 	// face for each year and the people most often with them. On a worker, as every search is.
@@ -1384,7 +1385,7 @@ public:
 
 	void index_folders(core::cancel_token token, bool scan_collection = true);
 	// The collection's roots, and those of them taken without their subfolders, which take effect together.
-	void index_roots(core::index_roots roots, core::unique_folders without_subfolders = {});
+	void index_roots(df::index_roots roots, const core::unique_folders& without_subfolders = {});
 	// What each collection folder holds, as its owner set it in Options. Answers whether a video in it can
 	// be a film or an episode; a change takes effect through rederive_name_values. Returns whether it changed.
 	bool library_kinds(std::vector<std::pair<core::folder_path, prop::library_kind>> kinds);
@@ -1397,7 +1398,7 @@ public:
 	void scan_uncached(const core::cancel_token& token);
 	// Where unlisted is given, each folder whose files could not be listed goes in it: one never indexed then gives
 	// nothing to scan, which is not the same as holding nothing.
-	std::vector<folder_scan_item> scan_items(const core::index_roots& roots, bool recursive, bool scan_if_offline,
+	std::vector<folder_scan_item> scan_items(const df::index_roots& roots, bool recursive, bool scan_if_offline,
 	                                         const core::cancel_token& token,
 	                                         std::vector<core::folder_path>* unlisted = nullptr);
 	bool scan_items(const df::item_set& items, bool load_thumbs, bool refresh_from_file_system, bool only_if_needed,
@@ -1521,7 +1522,7 @@ public:
 	}
 
 	location_matrix build_location_matrix(const location_matrix_params& params,
-	                                      const core::unique_paths& excluded = {}) const;
+	                                      const df::unique_paths& excluded = {}) const;
 	// Every item in the collection that says both where and when it was taken, in the order taken.
 	std::vector<dated_location> dated_locations() const;
 	// Every item in the collection, as the Explore view reads it.
@@ -1535,7 +1536,7 @@ public:
 
 	std::vector<core::cached> distinct_genres() const;
 
-	core::dense_string_counts distinct_words() const
+	df::dense_string_counts distinct_words() const
 	{
 		index_metadata_summary_const_ptr summary;
 		{
@@ -1606,7 +1607,7 @@ public:
 		return summary->_distinct_ratings;
 	}
 
-	core::index_roots index_roots() const
+	df::index_roots index_roots() const
 	{
 		core::shared_lock lock(_summary_rw);
 		return _summary._roots;

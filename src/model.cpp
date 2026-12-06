@@ -26,6 +26,7 @@
 #include "ui_controls.h"
 #include "libdesktop/ui/table_headings.h"
 #include "ui_sid.h"
+#include "ui_tracker.h"
 #include "ui_music.h"
 #include "app_command_status.h"
 
@@ -35,7 +36,6 @@ static constexpr sizei video_preview_size = {256, 256};
 // anywhere within this fraction of the duration answers the hover. The scrubber has no such slack:
 // it promises the frame playback will jump to.
 static constexpr double hover_thumbnail_tolerance = 0.02;
-fast_fft av_visualizer::fft;
 
 static bool av_can_use_hw()
 {
@@ -65,7 +65,7 @@ int view_state::displayed_rating() const
 }
 
 void view_state::toggle_rating(const df::results_ptr& results, const df::item_elements& items, const int r,
-                               const view_host_base_ptr& view)
+                               view_host_base* view)
 {
 	bool add_rating = false;
 
@@ -96,13 +96,23 @@ void view_state::toggle_rating(const df::results_ptr& results, const df::item_el
 	modify_items(results, icon_index::star, tt.title_rate, items, edits, view);
 }
 
-void view_state::modify_items(const ui::frame_ptr& frame, const icon_index icon, const std::string_view title,
+void view_state::modify_items(ui::frame& frame, const icon_index icon, const std::string_view title,
                               const df::item_elements& items_to_modify, const metadata_edits& edits,
-                              const view_host_base_ptr& view)
+                              view_host_base* view)
 {
 	auto dlg = make_dlg(frame);
-	const auto results = std::make_shared<command_status>(_async, dlg, icon, title, selected_count());
-	modify_items(results, icon, title, items_to_modify, edits, view);
+	command_status status(_async, *dlg, icon, title, selected_count());
+	modify_items(status.results(), icon, title, items_to_modify, edits, view);
+}
+
+sizei display_state_t::compare_preview_max_dim(const sizei pane_extent, const core::orientation orientation,
+                                               const bool show_rotated)
+{
+	auto max_dim = pane_extent.is_empty() ? video_preview_size : pane_extent;
+	// extract_seek_frame scales the stored (unrotated) video frame before texture_state applies
+	// display orientation; swapping keeps rotated clips from shrinking on every scrub (#274).
+	if (show_rotated && core::flips_xy(orientation)) std::swap(max_dim.cx, max_dim.cy);
+	return max_dim;
 }
 
 void display_state_t::load_compare_preview(const int elapsed_numerator, const int elapsed_denominator)
@@ -128,20 +138,21 @@ void display_state_t::load_compare_preview(const int elapsed_numerator, const in
 		const auto path1 = i1->path();
 		const auto path2 = i2->path();
 
-		// The pane these land in, not the hover popup's 256 square: a compare pane is half the media
-		// area, so the hover constant would upscale visibly. Decoding at the source's own size is
-		// the other end of the same mistake - two 4K frames per pointer move, past the texture budget.
-		const auto pane1 = st1->display_bounds().extent();
-		const auto pane2 = st2->display_bounds().extent();
-		const auto max_dim1 = pane1.is_empty() ? video_preview_size : pane1;
-		const auto max_dim2 = pane2.is_empty() ? video_preview_size : pane2;
+		// Use the fixed compare pane viewport rather than st->display_bounds(): feeding the previous
+		// decoded surface's display_bounds() back into extract_seek_frame shrinks the preview on
+		// every scrub whenever rounding or 90/270-degree rotation reduces display_bounds() (#274).
+		const auto pane1 = _compare_pane_extents[0];
+		const auto pane2 = _compare_pane_extents[1];
+		const auto show_rotated = setting.show_rotated;
 
 		_async.queue_media_preview([t = ui_owned(_async, shared_from_this()), path1, path2, st1 = ui_owned(_async, st1),
-		                            st2 = ui_owned(_async, st2), pos1, pos2, duration1, duration2, max_dim1,
-		                            max_dim2](media_preview_state& decoder)
+		                            st2 = ui_owned(_async, st2), pos1, pos2, duration1, duration2, pane1, pane2,
+		                            show_rotated](media_preview_state& decoder)
 		{
 			if (decoder.open1(path1) && decoder.open2(path2))
 			{
+				const auto max_dim1 = compare_preview_max_dim(pane1, decoder.decoder1->orientation(), show_rotated);
+				const auto max_dim2 = compare_preview_max_dim(pane2, decoder.decoder2->orientation(), show_rotated);
 				auto surface1 = std::make_shared<core::surface>();
 				auto surface2 = std::make_shared<core::surface>();
 
@@ -723,24 +734,24 @@ bool media_preview_state::open2(const file_path file_path)
 	return decoder2 != nullptr;
 }
 
-core::unique_paths make_unique_paths(core::paths selection)
+df::unique_paths make_unique_paths(core::paths selection)
 {
-	core::unique_paths result(selection.files.begin(), selection.files.end());
+	df::unique_paths result(selection.files.begin(), selection.files.end());
 	for (const auto& f : selection.folders) result.emplace(f);
 	return result;
 }
 
-void view_state::browse_forward(const view_host_base_ptr& view)
+void view_state::browse_forward(view_host_base* view)
 {
 	browse_history(view, 1);
 }
 
-void view_state::browse_back(const view_host_base_ptr& view)
+void view_state::browse_back(view_host_base* view)
 {
 	browse_history(view, -1);
 }
 
-void view_state::browse_history(const view_host_base_ptr& view, const int direction)
+void view_state::browse_history(view_host_base* view, const int direction)
 {
 	// A task view, the options or a dialog's owner gives way only to a search it is asked about, so the history is
 	// stepped from where it is kept alone.
@@ -836,14 +847,14 @@ void view_state::move_changed(const std::vector<std::pair<core::folder_path, cor
 	move_changed(moves);
 }
 
-bool view_state::open_changed(const view_host_base_ptr& view, const std::vector<core::file_path>& paths)
+bool view_state::open_changed(view_host_base* view, const std::vector<core::file_path>& paths)
 {
 	if (paths.empty()) return false;
 
 	// Their folders as one search, each item selected where it is now; a change across very many folders opens the
 	// first of them rather than a search too long to read.
 	constexpr size_t max_folders = 16;
-	core::unique_paths selection;
+	df::unique_paths selection;
 	std::vector<core::folder_path> folders;
 	df::search_t search;
 
@@ -921,7 +932,6 @@ void view_state::view_mode(const view_type m)
 		}
 
 		_view_mode = m;
-		record_feature_use(features::view_bit(m));
 		_events.view_changed(_view_mode);
 
 		// A task view needs the top bar and its own controls, both of which full screen hides. Full
@@ -933,7 +943,7 @@ void view_state::view_mode(const view_type m)
 	}
 }
 
-void view_state::play(const view_host_base_ptr& /*view*/)
+void view_state::play(view_host_base* /*view*/)
 {
 	const auto d = _display;
 
@@ -994,8 +1004,8 @@ std::string view_state::other_screen_caption()
 	if (const auto taken = item->media_created(); taken.is_valid())
 	{
 		const auto day = taken.date();
-		core::join(result, std::format("{} {} {}", day.day, core::month(day.month, true), day.year),
-		           " \xC2\xB7 ", false);
+		core::join(result, std::format("{} {} {}", day.day, core::month(day.month, true), day.year), " \xC2\xB7 ",
+		           false);
 	}
 
 	// The most particular place the file names, or else the one its coordinate is known by once that is found.
@@ -1014,7 +1024,10 @@ std::string view_state::other_screen_caption()
 	std::vector<std::string> people;
 	const auto add_person = [&people](const std::string_view name)
 	{
-		const auto same = [name](const std::string& p) { return core::icmp(p, name) == 0; };
+		const auto same = [name](const std::string& p)
+		{
+			return core::icmp(p, name) == 0;
+		};
 		if (!name.empty() && std::ranges::none_of(people, same)) people.emplace_back(name);
 	};
 	const auto overview = faces::active_overview();
@@ -1044,7 +1057,7 @@ bool view_state::other_screen_caption_shown() const
 	return platform::seconds_since_user_action() < 5.0 || ui::is_command_active();
 }
 
-void view_state::toggle_slideshow(const view_host_base_ptr& view)
+void view_state::toggle_slideshow(view_host_base* view)
 {
 	const auto d = _display;
 
@@ -1062,8 +1075,6 @@ void view_state::toggle_slideshow(const view_host_base_ptr& view)
 	const auto start = displayed && displayed->is_media() ? displayed : next_media_item(true, true);
 
 	if (!start) return;
-
-	record_feature_use(features::slideshow);
 
 	// Set before selecting so the display state opened for the first item already knows a
 	// slideshow is running and starts any video or audio playing.
@@ -1235,8 +1246,9 @@ void view_state::start_c64(const size_t row) const
 	{
 		async.invalidate_view(view_invalid::animations);
 		platform::queue_idle();
-	}, [&async = _async](const std::string_view name, std::function<void(platform::worker_thread&)> loop)
-	{ return async.start_thread(name, std::move(loop)); });
+	}, [&async = _async](const std::string_view name, std::function<void(platform::worker_thread&)> loop) {
+		return async.start_thread(name, std::move(loop));
+	});
 
 	invalidate_view(view_invalid::media_elements | view_invalid::view_layout | view_invalid::screen_saver |
 	                view_invalid::command_state);
@@ -1256,12 +1268,12 @@ void view_state::stop_c64() const
 	                view_invalid::command_state);
 }
 
-bool view_state::c64_key_down(const char32_t key, const platform::key_state keys) const
+bool view_state::c64_key_down(const platform::key key, const platform::key_state keys) const
 {
 	const auto d = _display;
 	if (!d || !d->_c64 || keys.alt) return false;
 
-	if (key == platform::keys::ESCAPE)
+	if (key == platform::key::escape)
 	{
 		stop_c64();
 		return true;
@@ -1458,7 +1470,7 @@ df::unique_items view_state::existing_items() const
 	return results;
 }
 
-void view_state::append_items(const view_host_base_ptr& view, df::item_set items, const core::unique_paths& selection,
+void view_state::append_items(view_host_base* view, df::item_set items, const df::unique_paths& selection,
                               const bool is_first, const bool is_complete)
 {
 	df::item_elements select_list;
@@ -1524,8 +1536,7 @@ void view_state::append_items(const view_host_base_ptr& view, df::item_set items
 	invalidate_view(view_invalid::group_layout_complete);
 }
 
-void view_state::remove_items(const view_host_base_ptr& view, const df::item_set& gone,
-                              const df::item_element_ptr& next)
+void view_state::remove_items(view_host_base* view, const df::item_set& gone, const df::item_element_ptr& next)
 {
 	core::hash_set<const df::item_element*> removed;
 	for (const auto& i : gone.items()) removed.emplace(i.get());
@@ -1546,7 +1557,7 @@ void view_state::remove_items(const view_host_base_ptr& view, const df::item_set
 
 	for (const auto& i : gone.items())
 	{
-		if (i->is_selected()) i->select(false, view, i);
+		if (i->is_selected()) i->select(false, view);
 	}
 
 	const auto previous_focus = _focus;
@@ -1650,7 +1661,7 @@ df::item_element_ptr view_state::find_displayed_item_by_path(const core::file_pa
 	return nullptr;
 }
 
-bool view_state::select(const view_host_base_ptr& view, const std::string_view file_name, const bool toggle)
+bool view_state::select(view_host_base* view, const std::string_view file_name, const bool toggle)
 {
 	const auto i = find_displayed_item_by_name(file_name);
 
@@ -1663,7 +1674,7 @@ bool view_state::select(const view_host_base_ptr& view, const std::string_view f
 	return false;
 }
 
-void view_state::select(const view_host_base_ptr& view, const df::item_element_ptr& selected_item, const bool toggle,
+void view_state::select(view_host_base* view, const df::item_element_ptr& selected_item, const bool toggle,
                         const bool extend, const bool continue_slideshow)
 {
 	if (is_item_displayed(selected_item))
@@ -1703,11 +1714,11 @@ void view_state::select(const view_host_base_ptr& view, const df::item_element_p
 
 					if (is_selecting && !is_end)
 					{
-						i->select(true, view, i);
+						i->select(true, view);
 					}
 					else if (!toggle && i->is_selected())
 					{
-						i->select(i == _pin_item, view, i);
+						i->select(i == _pin_item, view);
 					}
 
 					if (i == end_item) is_end = true;
@@ -1716,7 +1727,7 @@ void view_state::select(const view_host_base_ptr& view, const df::item_element_p
 		}
 		else if (toggle)
 		{
-			selected_item->invert_selection(view, selected_item);
+			selected_item->invert_selection(view);
 		}
 		else
 		{
@@ -1726,11 +1737,11 @@ void view_state::select(const view_host_base_ptr& view, const df::item_element_p
 				{
 					if (i == selected_item)
 					{
-						i->select(true, view, i);
+						i->select(true, view);
 					}
 					else if (i->is_selected())
 					{
-						i->select(i == _pin_item, view, i);
+						i->select(i == _pin_item, view);
 					}
 				}
 			}
@@ -1758,7 +1769,7 @@ void view_state::select(const view_host_base_ptr& view, const df::item_element_p
 	}
 }
 
-void view_state::select(const view_host_base_ptr& view, const recti selection_bounds, const bool toggle)
+void view_state::select(view_host_base* view, const recti selection_bounds, const bool toggle)
 {
 	df::item_elements selections;
 
@@ -1782,9 +1793,9 @@ void view_state::select(const view_host_base_ptr& view, const recti selection_bo
 	}
 }
 
-void view_state::unselect(const view_host_base_ptr& view, const df::item_element_ptr& i)
+void view_state::unselect(view_host_base* view, const df::item_element_ptr& i)
 {
-	i->select(false, view, i);
+	i->select(false, view);
 
 	const auto f = first_selected();
 
@@ -1805,7 +1816,7 @@ void view_state::unselect(const view_host_base_ptr& view, const df::item_element
 	invalidate_view(view_invalid::selection_list);
 }
 
-void view_state::hover_item(const view_host_base_ptr& view, const df::item_element_ptr& i, const bool is_hover)
+void view_state::hover_item(view_host_base* view, const df::item_element_ptr& i, const bool is_hover)
 {
 	// The item under the pointer is marked at once rather than faded in: a fade trails behind a pointer
 	// moving down a list, so the mark reads as lagging.
@@ -1890,7 +1901,7 @@ bool view_state::is_item_displayed(const df::item_element_ptr& first_selection) 
 	return false;
 }
 
-void view_state::select(const view_host_base_ptr& view, const df::item_elements& items_to_select, const bool toggle)
+void view_state::select(view_host_base* view, const df::item_elements& items_to_select, const bool toggle)
 {
 	if (toggle)
 	{
@@ -1898,11 +1909,11 @@ void view_state::select(const view_host_base_ptr& view, const df::item_elements&
 		{
 			if (_pin_item == i)
 			{
-				i->select(true, view, i);
+				i->select(true, view);
 			}
 			else
 			{
-				i->select(!i->is_selected(), view, i);
+				i->select(!i->is_selected(), view);
 			}
 		}
 	}
@@ -1912,13 +1923,13 @@ void view_state::select(const view_host_base_ptr& view, const df::item_elements&
 		{
 			for (const auto& i : b->items())
 			{
-				i->select(_pin_item == i, view, i);
+				i->select(_pin_item == i, view);
 			}
 		}
 
 		for (const auto& i : items_to_select)
 		{
-			i->select(true, view, i);
+			i->select(true, view);
 		}
 	}
 
@@ -1947,26 +1958,26 @@ void view_state::select(const view_host_base_ptr& view, const df::item_elements&
 	invalidate_view(view_invalid::selection_list);
 }
 
-void view_state::select_all(const view_host_base_ptr& view)
+void view_state::select_all(view_host_base* view)
 {
 	for (const auto& b : _item_groups)
 	{
 		for (const auto& i : b->items())
 		{
-			i->select(true, view, i);
+			i->select(true, view);
 		}
 	}
 
 	invalidate_view(view_invalid::selection_list);
 }
 
-void view_state::select_nothing(const view_host_base_ptr& view)
+void view_state::select_nothing(view_host_base* view)
 {
 	for (const auto& b : _item_groups)
 	{
 		for (const auto& i : b->items())
 		{
-			i->select(false, view, i);
+			i->select(false, view);
 			i->set_style_bit(view_element_style::highlight, false);
 		}
 	}
@@ -1977,27 +1988,27 @@ void view_state::select_nothing(const view_host_base_ptr& view)
 	invalidate_view(view_invalid::selection_list);
 }
 
-void view_state::select_inverse(const view_host_base_ptr& view)
+void view_state::select_inverse(view_host_base* view)
 {
 	for (const auto& b : _item_groups)
 	{
 		for (const auto& i : b->items())
 		{
-			i->invert_selection(view, i);
+			i->invert_selection(view);
 		}
 	}
 
 	invalidate_view(view_invalid::selection_list);
 }
 
-void view_state::select_end(const view_host_base_ptr& view, const bool forward, const bool toggle, const bool extend)
+void view_state::select_end(view_host_base* view, const bool forward, const bool toggle, const bool extend)
 {
 	select(view, end_item(forward), toggle, extend, false);
 	stop_slideshow();
 	make_visible(focus_item());
 }
 
-void view_state::select_next(const view_host_base_ptr& view, const bool forward, const bool toggle, const bool extend)
+void view_state::select_next(view_host_base* view, const bool forward, const bool toggle, const bool extend)
 {
 	select(view, next_item(forward, toggle || extend), toggle, extend, false);
 	stop_slideshow();
@@ -2033,12 +2044,12 @@ void view_state::focus_end(const bool forward)
 	move_focus(end_item(forward));
 }
 
-void view_state::toggle_focus(const view_host_base_ptr& view)
+void view_state::toggle_focus(view_host_base* view)
 {
 	if (_focus && is_item_displayed(_focus)) select(view, _focus, true, false, false);
 }
 
-void view_state::select_next_media(const view_host_base_ptr& view, const bool forward)
+void view_state::select_next_media(view_host_base* view, const bool forward)
 {
 	if (const auto next = next_media_item(forward, false))
 	{
@@ -2065,7 +2076,7 @@ view_state::~view_state()
 	_focus = nullptr;
 }
 
-bool view_state::enter(const view_host_base_ptr& view)
+bool view_state::enter(view_host_base* view)
 {
 	if (_selected.size() == 1 && _selected.has_folders())
 	{
@@ -2110,7 +2121,7 @@ bool view_state::enter(const view_host_base_ptr& view)
 	return false;
 }
 
-class search_element final : public text_element_base, public std::enable_shared_from_this<search_element>
+class search_element final : public text_element_base
 {
 public:
 	view_state& _state;
@@ -2130,8 +2141,8 @@ public:
 	{
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
@@ -2141,11 +2152,11 @@ public:
 		if (_prop_key != prop::null)
 		{
 			result.elements->add(make_icon_element(_prop_key->icon, flex_item::no_break));
-			result.elements->add(std::make_shared<text_element>(_prop_key->text(), render::font_face::dialog,
+			result.elements->add(std::make_unique<text_element>(_prop_key->text(), render::font_face::dialog,
 			                                                    render::text_style::multiline, flex_item::line_break));
 		}
 
-		result.elements->add(std::make_shared<text_element>(_search.text(), render::font_face::dialog,
+		result.elements->add(std::make_unique<text_element>(_search.text(), render::font_face::dialog,
 		                                                    render::text_style::multiline, flex_item::line_break));
 
 		result.active_bounds = result.window_bounds = bounds.offset(element_offset);
@@ -2167,7 +2178,7 @@ public:
 static view_element_ptr make_link(view_state& s, std::string_view text, df::search_t& search, const prop::key_ref prop,
                                   const df::search_result& current_search)
 {
-	auto element = std::make_shared<search_element>(s, text, search, prop);
+	auto element = std::make_unique<search_element>(s, text, search, prop);
 	if (current_search.is_match(prop)) element->set_style_bit(view_element_style::important, true);
 	return element;
 }
@@ -2175,7 +2186,7 @@ static view_element_ptr make_link(view_state& s, std::string_view text, df::sear
 static view_element_ptr make_link(view_state& s, std::string_view text, const prop::key_ref prop,
                                   const df::search_result& current_search)
 {
-	auto element = std::make_shared<search_element>(s, text, df::search_t().with(prop, text), prop);
+	auto element = std::make_unique<search_element>(s, text, df::search_t().with(prop, text), prop);
 	if (current_search.is_match(prop)) element->set_style_bit(view_element_style::important, true);
 	return element;
 }
@@ -2198,8 +2209,9 @@ static view_element_ptr make_on_this_day_link(view_state& s, const df::item_elem
 
 	const auto text = std::format("{} \xC2\xB7 {}", tt.related_group_on_this_day.sv(),
 	                              format_plural_text(tt.on_this_day_years_fmt, static_cast<int64_t>(years->size())));
-	return std::make_shared<search_element>(
-		s, text, df::on_this_day_search(day.month, day.day, *df::current_on_this_day_exclusions()));
+	return std::make_unique<search_element>(s, text,
+	                                        df::on_this_day_search(day.month, day.day,
+	                                                               *df::current_on_this_day_exclusions()));
 }
 
 static uint32_t calc_rank_color()
@@ -2223,9 +2235,9 @@ static std::vector<view_element_ptr> format_dims(const uint16_t width, const uin
 		}
 
 		const auto dims = sizei{width, height};
-		auto element = std::make_shared<text_element>(prop::format_dimensions(dims));
+		auto element = std::make_unique<text_element>(prop::format_dimensions(dims));
 		if (is_rank) element->foreground_color(calc_rank_color());
-		results.emplace_back(element);
+		results.emplace_back(std::move(element));
 
 		if (ft->has_trait(file_traits::av))
 		{
@@ -2233,7 +2245,7 @@ static std::vector<view_element_ptr> format_dims(const uint16_t width, const uin
 
 			if (!video_res.empty())
 			{
-				results.emplace_back(std::make_shared<text_element>(video_res));
+				results.emplace_back(std::make_unique<text_element>(video_res));
 			}
 		}
 		else
@@ -2242,7 +2254,7 @@ static std::vector<view_element_ptr> format_dims(const uint16_t width, const uin
 
 			if (mp > 0.9)
 			{
-				results.emplace_back(std::make_shared<text_element>(prop::format_pixels(dims, ft)));
+				results.emplace_back(std::make_unique<text_element>(prop::format_pixels(dims, ft)));
 			}
 		}
 	}
@@ -2356,7 +2368,7 @@ static std::vector<view_element_ptr> create_contents_elements(view_state& s, con
 		else ++more;
 	}, [](const char c) { return c == '\n'; });
 
-	if (more > 0) results.emplace_back(std::make_shared<text_element>(std::format("+{}", more)));
+	if (more > 0) results.emplace_back(std::make_unique<text_element>(std::format("+{}", more)));
 	return results;
 }
 
@@ -2395,7 +2407,7 @@ static std::vector<view_element_ptr> create_location_elements(view_state& s, con
 	{
 		if (md->coordinate.is_valid())
 		{
-			results.emplace_back(std::make_shared<text_element>(tt.loading.sv()));
+			results.emplace_back(std::make_unique<text_element>(tt.loading.sv()));
 		}
 
 		return results;
@@ -2410,7 +2422,7 @@ static std::vector<view_element_ptr> create_location_elements(view_state& s, con
 
 	if (search_text.empty())
 	{
-		results.emplace_back(std::make_shared<text_element>(display));
+		results.emplace_back(std::make_unique<text_element>(display));
 	}
 	else
 	{
@@ -2424,7 +2436,7 @@ static std::vector<view_element_ptr> create_location_elements(view_state& s, con
 	// only "where was that?".
 	if (auto bearing = bearing_descriptor(*derived); !bearing.empty())
 	{
-		results.emplace_back(std::make_shared<text_element>(bearing));
+		results.emplace_back(std::make_unique<text_element>(bearing));
 	}
 
 	return results;
@@ -2449,7 +2461,7 @@ static std::vector<view_element_ptr> create_people_elements(view_state& s, const
 		else ++more;
 	}
 
-	if (more > 0) results.emplace_back(std::make_shared<text_element>(std::format("+{}", more)));
+	if (more > 0) results.emplace_back(std::make_unique<text_element>(std::format("+{}", more)));
 	return results;
 }
 
@@ -2490,22 +2502,21 @@ static std::vector<view_element_ptr> create_tag_elements(view_state& s, const pr
 
 	for (const auto& t : tag_parts)
 	{
-		auto e = std::make_shared<search_element>(s, t, df::search_t().with(prop::tag, t));
+		auto e = std::make_unique<search_element>(s, t, df::search_t().with(prop::tag, t));
 		if (search_result.is_match(prop::tag, t)) e->set_style_bit(view_element_style::important, true);
-		results.emplace_back(e);
+		results.emplace_back(std::move(e));
 	}
 
 	return results;
 }
 
-static void add_row(const std::shared_ptr<ui::table_element>& result, const std::string_view label,
-                    const std::vector<view_element_ptr>& e1, const std::vector<view_element_ptr>& e2)
+static void add_row(ui::table_element& result, const std::string_view label, std::vector<view_element_ptr> e1,
+                    std::vector<view_element_ptr> e2)
 {
 	if (!e1.empty() || !e2.empty())
 	{
-		result->add(std::vector<view_element_ptr>{std::make_shared<text_element>(label),
-		                                          std::make_shared<view_elements>(e1),
-		                                          std::make_shared<view_elements>(e2)});
+		result.add(std::make_unique<text_element>(label), std::make_unique<view_elements>(std::move(e1)),
+		           std::make_unique<view_elements>(std::move(e2)));
 	}
 }
 
@@ -2564,7 +2575,7 @@ static void add_media_elements(view_state& s, const prop::item_metadata_const_pt
 }
 
 // The same count badge the title draws, so the bubble opens with the number the pointer is on.
-class title_badge_element final : public std::enable_shared_from_this<title_badge_element>, public view_element
+class title_badge_element final : public view_element
 {
 	const std::string _text;
 	const core::color32 _background;
@@ -2590,7 +2601,7 @@ public:
 	}
 };
 
-class title_link_element final : public std::enable_shared_from_this<title_link_element>, public text_element_base
+class title_link_element final : public text_element_base
 {
 	view_state& _state;
 	const df::item_element_ptr _item;
@@ -2622,11 +2633,21 @@ class title_link_element final : public std::enable_shared_from_this<title_link_
 		_sidecar_attribute_pending = true;
 		const auto generation = ++_sidecar_attribute_generation;
 		const auto folder = _item->folder();
-		const auto weak = weak_from_this();
 		auto parts = sidecar_parts;
 		auto& async = _state._async;
 
-		_state.queue_async(async_queue::work, [weak, generation, folder, parts = std::move(parts), &async]() mutable
+		// The worker's answer lands only while the element lives.
+		auto read = _scope.guard([this, generation](std::vector<sidecar_attribute> attributes)
+		{
+			if (_sidecar_attribute_generation != generation) return;
+
+			_sidecar_attribute_pending = false;
+			_sidecar_attributes = std::move(attributes);
+			_state.invalidate_view(view_invalid::tooltip);
+		});
+
+		_state.queue_async(async_queue::work,
+		                   [read = std::move(read), folder, parts = std::move(parts), &async]() mutable
 		{
 			std::vector<sidecar_attribute> attributes;
 			attributes.reserve(parts.size());
@@ -2637,15 +2658,7 @@ class title_link_element final : public std::enable_shared_from_this<title_link_
 				attributes.push_back({part, core::date_t(attribs.modified), core::file_size(attribs.size)});
 			}
 
-			async.queue_ui([weak, generation, attributes = std::move(attributes)]() mutable
-			{
-				const auto self = weak.lock();
-				if (!self || self->_sidecar_attribute_generation != generation) return;
-
-				self->_sidecar_attribute_pending = false;
-				self->_sidecar_attributes = std::move(attributes);
-				self->_state.invalidate_view(view_invalid::tooltip);
-			});
+			async.queue_ui([read, attributes = std::move(attributes)]() mutable { read(std::move(attributes)); });
 		});
 	}
 
@@ -2785,8 +2798,8 @@ public:
 	{
 		const auto i = _item;
 
-		auto row = std::make_shared<view_elements>(flex_item::line_break);
-		row->add(std::make_shared<text_element>(tt.presence_tile, render::font_face::dialog,
+		auto row = std::make_unique<view_elements>(flex_item::line_break);
+		row->add(std::make_unique<text_element>(tt.presence_tile, render::font_face::dialog,
 		                                        render::text_style::single_line, view_element_style::none));
 
 		// The badges the title carries sit at the top right of the bubble, so the number the pointer
@@ -2797,14 +2810,14 @@ public:
 		{
 			for (const auto& badge : badge_list)
 			{
-				row->add(std::make_shared<title_badge_element>(badge.text, badge.background,
+				row->add(std::make_unique<title_badge_element>(badge.text, badge.background,
 				                                               view_element_style::none | flex_item::right_justified));
 			}
 		}
 
 		hover.elements->add(std::move(row));
 
-		hover.elements->add(std::make_shared<text_element>(item_presence_text(i->presence(), true),
+		hover.elements->add(std::make_unique<text_element>(item_presence_text(i->presence(), true),
 		                                                   render::font_face::dialog, render::text_style::multiline,
 		                                                   flex_item::line_break));
 
@@ -2815,14 +2828,14 @@ public:
 
 			if (has_sidecars)
 			{
-				const auto table = std::make_shared<ui::table_element>(flex_item::center);
+				auto table = std::make_unique<ui::table_element>(flex_item::center);
 				table->no_shrink_col[1] = true;
 				table->no_shrink_col[2] = true;
 
 				table->add(tt.prop_name_filename, tt.prop_name_modified, tt.prop_name_size);
 
 				const auto sidecar_parts = split(sidecars, true);
-				const std::set<std::string, core::path_iless> unique(sidecar_parts.begin(), sidecar_parts.end());
+				const std::set<std::string, df::path_iless> unique(sidecar_parts.begin(), sidecar_parts.end());
 				std::vector<std::string> ordered_unique(unique.begin(), unique.end());
 				queue_sidecar_attributes(ordered_unique);
 
@@ -2836,7 +2849,7 @@ public:
 					           found == _sidecar_attributes.end() ? std::string{} : platform::format_size(found->size));
 				}
 
-				hover.elements->add(table);
+				hover.elements->add(std::move(table));
 			}
 
 			// The copies the badge counts, then how this item stands against the collection. They are
@@ -2850,7 +2863,7 @@ public:
 
 				if (!related.empty())
 				{
-					const auto table = std::make_shared<ui::table_element>(flex_item::center);
+					auto table = std::make_unique<ui::table_element>(flex_item::center);
 					table->no_shrink_col[1] = true;
 					table->no_shrink_col[2] = true;
 					table->add(tt.prop_name_filename, tt.prop_name_modified, tt.prop_name_size);
@@ -2868,20 +2881,24 @@ public:
 						}
 					}
 
-					hover.elements->add(table);
+					hover.elements->add(std::move(table));
 				}
 			}
 		}
 
-		hover.elements->add(std::make_shared<action_element>(tt.show_related));
+		hover.elements->add(std::make_unique<action_element>(tt.show_related));
 		hover.active_bounds = hover.window_bounds = bounds.offset(element_offset);
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
+
+private:
+	// What the worker reads of the sidecars reaches the element only while it lives.
+	platform::ui_scope _scope;
 };
 
 static prop::item_metadata_const_ptr safe_metadata(const df::item_element_ptr& i)
@@ -2893,35 +2910,34 @@ static prop::item_metadata_const_ptr safe_metadata(const df::item_element_ptr& i
 static std::vector<view_element_ptr> create_comp_controls(view_state& s, const df::item_element_ptr& i)
 {
 	std::vector<view_element_ptr> controls;
-	controls.emplace_back(std::make_shared<rate_label_control>(s, i, true, view_element_style::none));
+	controls.emplace_back(std::make_unique<rate_label_control>(s, i, true, view_element_style::none));
 
 	if (i->file_type()->has_trait(file_traits::edit))
 	{
-		controls.emplace_back(std::make_shared<rating_control>(s, i, true, view_element_style::none));
+		controls.emplace_back(std::make_unique<rating_control>(s, i, true, view_element_style::none));
 	}
 
 	// Pin, Unselect, and Delete are the three ways a comparison ends: keep this one, drop this
 	// one, destroy this one. Pinning holds this column so the next item compares against it.
-	controls.emplace_back(std::make_shared<pin_control>(s, i, true, view_element_style::none));
-	controls.emplace_back(std::make_shared<delete_element>(s, i, view_element_style::none));
-	controls.emplace_back(std::make_shared<unselect_element>(s, i, view_element_style::none));
+	controls.emplace_back(std::make_unique<pin_control>(s, i, true, view_element_style::none));
+	controls.emplace_back(std::make_unique<delete_element>(s, i, view_element_style::none));
+	controls.emplace_back(std::make_unique<unselect_element>(s, i, view_element_style::none));
 	return controls;
 }
 
-void append_bullet(std::vector<view_element_ptr>& result, icon_index icon,
-                   const std::vector<view_element_ptr>& children)
+void append_bullet(std::vector<view_element_ptr>& result, icon_index icon, std::vector<view_element_ptr> children)
 {
 	if (!children.empty())
 	{
-		view_element_ptr elements = std::make_shared<view_elements>(children);
-		view_element_ptr bullet = std::make_shared<bullet_element>(icon, elements, view_element_style::none);
-		result.emplace_back(bullet);
+		view_element_ptr elements = std::make_unique<view_elements>(std::move(children));
+		view_element_ptr bullet = std::make_unique<bullet_element>(icon, std::move(elements), view_element_style::none);
+		result.emplace_back(std::move(bullet));
 	}
 }
 
-std::shared_ptr<text_element> make_rank_element(const std::string& text, const bool is_rank)
+std::unique_ptr<text_element> make_rank_element(const std::string& text, const bool is_rank)
 {
-	auto result = std::make_shared<text_element>(text);
+	auto result = std::make_unique<text_element>(text);
 	if (is_rank) result->foreground_color(calc_rank_color());
 	return result;
 }
@@ -2929,13 +2945,12 @@ std::shared_ptr<text_element> make_rank_element(const std::string& text, const b
 // The commands that act on the selection belong with the panel that describes it, so the command
 // and the thing it changes are always read together. Commands that cannot run dim in place rather
 // than disappearing, so the set stays stable as the selection changes.
-static void add_command_links(const view_state& s, const view_elements_ptr& row,
-                              const std::initializer_list<commands> ids)
+static void add_command_links(const view_state& s, view_elements& row, const std::initializer_list<commands> ids)
 {
 	for (const auto id : ids)
 	{
 		auto command = s.find_command(id);
-		if (command) row->add(std::make_shared<command_link_element>(std::move(command)));
+		if (command) row.add(std::make_unique<command_link_element>(std::move(command)));
 	}
 }
 
@@ -2943,16 +2958,16 @@ static void add_command_links(const view_state& s, const view_elements_ptr& row,
 // values is the way in. A neutral field icon plus a separate button would say the same thing twice,
 // and the line then reads the same whether it has values or not.
 static void append_editable_bullet(const view_state& s, std::vector<view_element_ptr>& elements, const commands id,
-                                   const std::vector<view_element_ptr>& values)
+                                   std::vector<view_element_ptr> values)
 {
-	auto row = std::make_shared<view_elements>();
+	auto row = std::make_unique<view_elements>();
 
 	if (auto command = s.find_command(id))
 	{
-		row->add(std::make_shared<command_link_element>(std::move(command), flex_item::no_break));
+		row->add(std::make_unique<command_link_element>(std::move(command), flex_item::no_break));
 	}
 
-	row->add(values);
+	row->add(std::move(values));
 
 	if (!row->is_empty()) elements.emplace_back(std::move(row));
 }
@@ -2967,667 +2982,686 @@ static bool is_shown_folder(const df::search_t& search, const core::folder_path 
 // The folder an item is in, as a link that opens it, for an item found away from the folder the view shows.
 static view_element_ptr make_folder_link(view_state& s, const core::folder_path folder)
 {
-	return std::make_shared<search_element>(s, folder.text(), df::search_t().add_selector(folder));
+	return std::make_unique<search_element>(s, folder.text(), df::search_t().add_selector(folder));
 }
 
 // A value the same as the first file's, in the second file's column, so what differs stands out.
 static view_element_ptr make_same_as_first()
 {
-	auto result = std::make_shared<text_element>("=");
+	auto result = std::make_unique<text_element>("=");
 	result->foreground_color(core::lerp(ui::style::colors.view_text, ui::style::colors.view_background, 0.45f));
 	return result;
 }
 
 // Selections that have no title row of their own still need stable navigation and selected-set
 // actions. Separate wrapping regions keep narrow panels from hiding trailing commands.
+void view_state::populate_single_media_controls(ui::panel_element& result, const display_state_ptr& d,
+                                                const bool compact)
+{
+	auto& s = *this;
+	std::vector<view_element_ptr> elements;
+	const auto item = d->_item1;
+	const auto ft = item->file_type();
+	const auto search_result = item->search();
+
+	const auto& info = d->_player_media_info;
+	const auto md = item->metadata();
+
+	// The decoder could not make media of this file - a TypeScript .ts is the usual case - so
+	// the panel offers no transport. The pane below it is a hex dump, and a scrubber over that
+	// claims a position in something there is no way to play.
+	const auto is_playable = ft->has_trait(file_traits::av) && !d->_av_open_failed;
+
+	if (is_playable)
+	{
+		elements.emplace_back(make_media_transport(s, d));
+	}
+
+	const auto name = item->path().file_name_without_extension();
+	const auto title_text = md && !is_empty(md->title) ? md->title.sv() : name;
+	flex_item_layout title_layout;
+	title_layout.shrink = 1.0f;
+	title_layout.min_size.cx = 64;
+	elements.emplace_back(std::make_unique<title_link_element>(*this, item, title_text, title_layout));
+
+	// The title takes the width it needs and everything after it is pushed to the right,
+	// so the viewing group carries the justification the badge used to.
+	auto viewing = std::make_unique<view_elements>(flex_item::right_justified);
+
+	if (is_playable)
+	{
+		add_command_links(s, *viewing, {commands::menu_playback});
+	}
+
+	if (auto slideshow_command = find_command(commands::slideshow))
+	{
+		auto link = std::make_unique<command_link_element>(std::move(slideshow_command));
+		// A held photo reports how much of the delay has elapsed. Video and audio report their
+		// own position on the scrubber, so the toggle shows the mode and no fill.
+		link->progress = [d]
+		{
+			return d->is_playing_slideshow() ? d->slideshow_pos() : -1;
+		};
+		viewing->add(std::move(link));
+	}
+
+	// Pin holds this item so the following one joins it instead of replacing it, which is how
+	// a user reaches comparison deliberately. It changes what is on screen, not the file.
+	viewing->add(std::make_unique<pin_control>(s, item, true, view_element_style::none));
+
+	if (md && md->orientation != core::orientation::top_left && md->orientation != core::orientation::none)
+	{
+		viewing->add(make_icon_link_element(icon_index::orientation,
+		                                    s.find_command(commands::option_show_rotated),
+		                                    view_element_style::none));
+	}
+
+	if (d->_selected_texture1 && d->_selected_texture1->can_preview())
+	{
+		viewing->add(
+			std::make_unique<preview_control>(s, d->_selected_texture1, true, view_element_style::none));
+	}
+
+	add_command_links(s, *viewing, {commands::option_scale_up, commands::view_fullscreen});
+	elements.emplace_back(std::move(viewing));
+
+	auto actions = std::make_unique<view_elements>();
+	actions->add(std::make_unique<rate_label_control>(s, item, true, view_element_style::none));
+
+	if (ft->has_trait(file_traits::edit))
+	{
+		actions->add(std::make_unique<rating_control>(s, item, true, view_element_style::none));
+	}
+
+	add_command_links(s, *actions,
+	                  {commands::tool_rotate_anticlockwise, commands::tool_rotate_clockwise,
+	                   commands::tool_edit, commands::menu_open, commands::menu_tools_toolbar});
+	elements.emplace_back(std::move(actions));
+	elements.emplace_back(std::make_unique<divider_element>());
+
+	if (compact)
+	{
+		// When the photo was taken describes the subject, not the file that holds it, so it
+		// survives full screen even though the folder, filename and size do not - and On this day
+		// with it.
+		std::vector<view_element_ptr> date_elements;
+		date_elements.emplace_back(std::make_unique<items_dates_control>(s, item));
+		if (auto on_this_day = make_on_this_day_link(s, item))
+			date_elements.emplace_back(std::move(on_this_day));
+		append_bullet(elements, icon_index::time, std::move(date_elements));
+	}
+	else
+	{
+		// The folder is a way there, offered wherever the item is not in a folder the view shows.
+		if (!is_shown_folder(_search, item->folder()))
+		{
+			elements.emplace_back(std::make_unique<bullet_element>(
+				icon_index::folder,
+				std::make_unique<link_element>(item->folder().text(),
+			                                   s.find_command(commands::browse_open_containingfolder)),
+				view_element_style::none));
+		}
+
+		std::vector<view_element_ptr> file_elements;
+		auto file_browser_element = std::make_unique<link_element>(
+			item->path().name(), s.find_command(commands::browse_open_in_file_browser));
+		if (search_result.is_match(prop::file_name))
+			file_browser_element->set_style_bit(view_element_style::important, true);
+		file_elements.emplace_back(std::move(file_browser_element));
+		file_elements.emplace_back(std::make_unique<items_dates_control>(s, item));
+		if (auto on_this_day = make_on_this_day_link(s, item))
+			file_elements.emplace_back(std::move(on_this_day));
+
+		auto file_size = std::make_unique<text_element>(platform::format_size(item->file_size()),
+		                                                view_element_style::none);
+		if (search_result.is_match(prop::file_size))
+			file_size->set_style_bit(view_element_style::important, true);
+		file_elements.emplace_back(std::move(file_size));
+
+		append_bullet(elements, icon_index::document, std::move(file_elements));
+	}
+
+	if (md)
+	{
+		// design.md: the overlay identifies, it does not summarise. A photograph or a video
+		// is already on screen, so its name, date, rating and label are the whole of what an
+		// overlay adds; anything more competes with the only thing the Media view exists for,
+		// and the questions it answers are asked in the panel and the metadata pane. Audio is
+		// the exception - the media is not a picture, so the overlay *is* the presentation.
+		const auto overlay_is_the_presentation = !compact || ft->has_trait(file_traits::music_metadata);
+
+		// Compact keeps what describes the subject and drops what describes the container,
+		// because full screen is where the picture is read, not the file.
+		std::vector<view_element_ptr> pixel_elements;
+		std::vector<view_element_ptr> audio_elements;
+
+		if (!compact)
+		{
+			if (md->width && md->height)
+			{
+				for (auto& e : format_dims(md->width, md->height, ft, false))
+				{
+					pixel_elements.emplace_back(std::move(e));
+				}
+			}
+
+			const auto video_codec = info.video_codec.is_empty() ? md->video_codec : info.video_codec;
+			const auto pixel_format = info.pixel_format.is_empty() ? md->pixel_format : info.pixel_format;
+			const auto bitrate = info.bitrate ? prop::format_bit_rate(info.bitrate) : md->bitrate.sz();
+			const auto audio_codec = prop::is_null(info.audio_codec) ? md->audio_codec : info.audio_codec;
+			const auto audio_channels = info.audio_channels == 0 ? md->audio_channels : info.audio_channels;
+			const auto audio_sample_rate = prop::is_null(info.audio_sample_rate) ? md->audio_sample_rate
+			                                                                     : info.audio_sample_rate;
+			const auto audio_sample_type = info.audio_sample_type == prop::audio_sample_t::none
+			                                   ? static_cast<prop::audio_sample_t>(md->audio_sample_type)
+			                                   : info.audio_sample_type;
+
+			if (!is_empty(video_codec))
+				pixel_elements.emplace_back(make_link(s, video_codec, prop::video_codec, search_result));
+			if (!is_empty(pixel_format))
+				pixel_elements.emplace_back(make_link(s, pixel_format, prop::pixel_format, search_result));
+			if (!core::is_empty(bitrate))
+				pixel_elements.emplace_back(make_link(s, bitrate, prop::bitrate, search_result));
+			add_coding_elements(s, md, pixel_elements, search_result);
+
+			if (!prop::is_null(audio_sample_rate))
+				audio_elements.emplace_back(
+					make_link(s, prop::format_audio_sample_rate(audio_sample_rate),
+				              df::search_t().with(prop::audio_sample_rate,
+				                                  static_cast<int>(audio_sample_rate)),
+				              prop::audio_sample_rate, search_result));
+			if (audio_sample_type != prop::audio_sample_t::none)
+				audio_elements.emplace_back(
+					make_link(s, format_audio_sample_type(audio_sample_type),
+				              df::search_t().with(prop::audio_sample_type,
+				                                  static_cast<int>(audio_sample_type)),
+				              prop::audio_sample_type, search_result));
+			if (!prop::is_null(audio_channels))
+				audio_elements.emplace_back(
+					make_link(s, prop::format_audio_channels(audio_channels),
+				              df::search_t().with(prop::audio_channels, audio_channels),
+				              prop::audio_channels, search_result));
+			if (!prop::is_null(audio_codec))
+				audio_elements.emplace_back(make_link(s, audio_codec, prop::audio_codec, search_result));
+
+			append_bullet(elements, ft->icon, std::move(pixel_elements));
+			append_bullet(elements, icon_index::audio, std::move(audio_elements));
+			append_bullet(elements, icon_index::camera, create_camera_elements(s, md, search_result));
+		}
+
+		if (overlay_is_the_presentation)
+		{
+			append_bullet(elements, icon_index::disk, create_album_elements(s, md, search_result));
+			append_bullet(elements, icon_index::person, create_artist_elements(s, md, search_result));
+			append_bullet(elements, icon_index::retro, create_retro_elements(s, md, search_result));
+		}
+
+		if (compact)
+		{
+			// Where it was taken and who is in it describe the subject as much as when it was, so they keep
+			// their places beside the date in full screen. They identify rather than invite an edit, so
+			// they carry no command icon, and are absent when the item has none.
+			append_bullet(elements, icon_index::album_artist, create_people_elements(s, md, search_result));
+			append_bullet(elements, icon_index::location, create_place_elements(s, md, search_result));
+		}
+
+		if (!compact)
+		{
+			append_bullet(elements, icon_index::copyright, create_copyright_elements(s, md, search_result));
+		}
+	}
+
+	if (!compact)
+	{
+		// Who is in it, then Location, Tags and Description close the panel. Location and Tags lead with
+		// the command that edits them, so the icon in front of the row both names the field and opens
+		// it; people are named on their faces, in Faces.
+		if (md)
+			append_bullet(elements, icon_index::album_artist, create_people_elements(s, md, search_result));
+
+		std::vector<view_element_ptr> location_elements;
+		if (md) location_elements = create_place_elements(s, md, search_result);
+		append_editable_bullet(s, elements, commands::tool_locate, std::move(location_elements));
+
+		std::vector<view_element_ptr> tag_elements;
+		if (md) tag_elements = create_tag_elements(s, md, search_result);
+		constexpr size_t max_tags = 6;
+		if (tag_elements.size() > max_tags)
+		{
+			const auto hidden_count = tag_elements.size() - max_tags;
+			tag_elements.resize(max_tags);
+			tag_elements.emplace_back(std::make_unique<text_element>(std::format("+{}", hidden_count)));
+		}
+		append_editable_bullet(s, elements, commands::tool_tag, std::move(tag_elements));
+
+		// A populated description gets its own section below this panel, and that section
+		// carries the same edit command, so only its absence needs an affordance here.
+		if (!md || is_empty(md->description))
+		{
+			if (auto description_command = s.find_command(commands::tool_edit_description))
+			{
+				elements.emplace_back(
+					std::make_unique<command_link_element>(std::move(description_command)));
+			}
+		}
+	}
+
+	result.add(std::move(elements));
+}
+
+void view_state::populate_single_file_controls(ui::panel_element& result, const df::item_element_ptr& item)
+{
+	auto& s = *this;
+	const auto ft = item->file_type();
+	const auto search_result = item->search();
+
+	auto table = std::make_unique<ui::table_element>(flex_item::center);
+	table->no_shrink_col[0] = true;
+
+	// Nothing here can be rotated, edited, or stepped through as media, so the row carries only
+	// what applies to an unsupported file: who it is, whether copies exist, the hold, its
+	// grade, the way out to an application that can open it, and the same route to the rest.
+	std::vector<view_element_ptr> controls;
+	controls.emplace_back(std::make_unique<title_link_element>(*this, item, item->name(), flex_item::grow));
+	controls.emplace_back(std::make_unique<pin_control>(s, item, true, view_element_style::none));
+	controls.emplace_back(std::make_unique<rate_label_control>(s, item, true, view_element_style::none));
+
+	if (auto open_command = s.find_command(commands::menu_open))
+	{
+		controls.emplace_back(std::make_unique<command_link_element>(std::move(open_command)));
+	}
+
+	if (auto tools_command = s.find_command(commands::menu_tools_toolbar))
+	{
+		controls.emplace_back(std::make_unique<command_link_element>(std::move(tools_command)));
+	}
+
+	table->add(tt.sort_by_name, std::make_unique<view_elements>(std::move(controls)));
+
+	if (!is_shown_folder(_search, item->folder()))
+	{
+		table->add(tt.folder_title,
+		           std::make_unique<link_element>(item->folder().text(),
+		                                          s.find_command(commands::browse_open_containingfolder)));
+	}
+
+	// What a Commodore image says of itself - its own name, its machine and the files it holds - each
+	// a way to the other images that share it.
+	if (const auto md = item->metadata())
+	{
+		if (!is_empty(md->title))
+			table->add(tt.prop_name_title, make_link(s, md->title, prop::title, search_result));
+		if (!is_empty(md->system))
+			table->add(tt.prop_name_system, make_link(s, md->system, prop::system, search_result));
+		if (!is_empty(md->contents))
+			table->add(tt.prop_name_contents,
+			           std::make_unique<view_elements>(create_contents_elements(s, md, search_result)));
+	}
+
+	auto file_size = std::make_unique<text_element>(platform::format_size(item->file_size()),
+	                                                view_element_style::none);
+	if (search_result.is_match(prop::file_size))
+		file_size->set_style_bit(view_element_style::important, true);
+	table->add(tt.size_title, std::move(file_size));
+
+	auto media_created = std::make_unique<text_element>(platform::format_date_time(item->media_created()),
+	                                                    view_element_style::none);
+	if (search_result.type == df::search_result_type::match_date &&
+	    s.search().is_match(prop::created_exif, item->media_created()))
+		media_created->set_style_bit(view_element_style::important, true);
+	table->add(tt_prep(tt.prop_name_original.sv()), std::move(media_created));
+
+	auto file_modified = std::make_unique<text_element>(platform::format_date_time(
+															platform::utc_to_local(item->file_modified())),
+	                                                    view_element_style::none);
+	if (search_result.type == df::search_result_type::match_date &&
+	    s.search().is_match(prop::modified, platform::utc_to_local(item->file_modified())))
+		file_modified->set_style_bit(view_element_style::important, true);
+	table->add(tt.prop_name_modified, std::move(file_modified));
+
+	const auto icon = ft->icon;
+	auto split = std::make_unique<split_element>(render::create_icon_surface(static_cast<char32_t>(icon)),
+	                                             std::move(table), flex_item::center);
+	split->padding = {4, 4};
+	split->margin = {4, 4};
+	result.add(std::move(split));
+}
+
+void view_state::populate_comparison_controls(ui::panel_element& result, const display_state_ptr& d,
+                                              const bool compact)
+{
+	auto& s = *this;
+
+	// No command row here: with two items displayed the target of an item action is ambiguous.
+	auto table = std::make_unique<ui::table_element>(flex_item::center);
+	table->no_shrink_col[0] = true;
+
+	const auto i1 = d->_item1;
+	const auto i2 = d->_item2;
+	const auto search_result1 = i1->search();
+	const auto search_result2 = i2->search();
+
+	// The names head the two columns, each with its file's own controls under it, so what keeps,
+	// grades or discards a file is read with that file's name.
+	std::vector<view_element_ptr> name1;
+	name1.emplace_back(std::make_unique<title_link_element>(*this, i1, i1->name(), flex_item::grow));
+	std::vector<view_element_ptr> name2;
+	name2.emplace_back(std::make_unique<title_link_element>(*this, i2, i2->name(), flex_item::grow));
+	table->add(tt.sort_by_name, std::make_unique<view_elements>(std::move(name1)),
+	           std::make_unique<view_elements>(std::move(name2)));
+
+	add_row(*table, {}, create_comp_controls(s, i1), create_comp_controls(s, i2));
+
+	// Where they are says something only when one is away from the folder the view shows, and the
+	// second says it again only when it is somewhere else.
+	const auto folder1 = i1->folder();
+	const auto folder2 = i2->folder();
+
+	if (!is_shown_folder(_search, folder1) || !is_shown_folder(_search, folder2))
+	{
+		table->add(tt.folder_title, make_folder_link(s, folder1),
+		           folder1 == folder2 ? make_same_as_first() : make_folder_link(s, folder2));
+	}
+
+	table->add(tt.size_title,
+	           make_rank_element(platform::format_size(i1->file_size()), i1->file_size() > i2->file_size()),
+	           make_rank_element(platform::format_size(i2->file_size()), i1->file_size() < i2->file_size()));
+
+	table->add(tt_prep(tt.prop_name_original.sv()),
+	           make_rank_element(platform::format_date_time(i1->media_created()),
+	                             i1->media_created() > i2->media_created()),
+	           make_rank_element(platform::format_date_time(i2->media_created()),
+	                             i1->media_created() < i2->media_created()));
+
+	table->add(tt.prop_name_modified,
+	           make_rank_element(platform::format_date_time(platform::utc_to_local(i1->file_modified())),
+	                             i1->file_modified() > i2->file_modified()),
+	           make_rank_element(platform::format_date_time(platform::utc_to_local(i2->file_modified())),
+	                             i1->file_modified() < i2->file_modified()));
+
+	// A comparison row states what has arrived. Waiting for both snapshots leaves the table blank
+	// while one side loads, which reads as no difference rather than not yet known.
+	const auto md1 = safe_metadata(i1);
+	const auto md2 = safe_metadata(i2);
+
+	if (md1->duration && md2->duration)
+	{
+		table->add(tt.prop_name_duration, core::format_seconds(md1->duration),
+		           core::format_seconds(md2->duration));
+	}
+
+	// uint16_t operands promote to int, which overflows past about 46341 x 46341
+	const auto pixels1 = static_cast<uint64_t>(md1->width) * md1->height;
+	const auto pixels2 = static_cast<uint64_t>(md2->width) * md2->height;
+
+	std::vector<view_element_ptr> video1 = format_dims(md1->width, md1->height, i1->file_type(),
+	                                                   pixels1 > pixels2);
+	std::vector<view_element_ptr> video2 = format_dims(md2->width, md2->height, i2->file_type(),
+	                                                   pixels1 < pixels2);
+	std::vector<view_element_ptr> audio1;
+	std::vector<view_element_ptr> audio2;
+
+	add_media_elements(s, md1, video1, audio1, search_result1);
+	add_media_elements(s, md2, video2, audio2, search_result2);
+
+	// A fact the same in both is said once, and the second file's column says it is the same, so what
+	// differs between the two is what stands out. Sizes, dates and dimensions keep both values, ranked.
+	const auto add_compared = [&table](const std::string_view label, std::vector<view_element_ptr> first,
+	                                   std::vector<view_element_ptr> second, const bool same)
+	{
+		if (same && !first.empty())
+		{
+			second.clear();
+			second.emplace_back(make_same_as_first());
+		}
+		add_row(*table, label, std::move(first), std::move(second));
+	};
+
+	add_row(*table, tt.pixels_title, std::move(video1), std::move(video2));
+	add_compared(tt.audio_title, std::move(audio1), std::move(audio2),
+	             md1->audio_codec == md2->audio_codec && md1->audio_channels == md2->audio_channels &&
+	                 md1->audio_sample_rate == md2->audio_sample_rate &&
+	                 md1->audio_sample_type == md2->audio_sample_type);
+
+	add_compared(tt.prop_name_camera, create_camera_elements(s, md1, search_result1),
+	             create_camera_elements(s, md2, search_result2),
+	             md1->camera_model == md2->camera_model && md1->exposure_time == md2->exposure_time &&
+	                 md1->f_number == md2->f_number && md1->iso_speed == md2->iso_speed &&
+	                 md1->focal_length == md2->focal_length && md1->lens == md2->lens &&
+	                 md1->focal_length_35mm_equivalent == md2->focal_length_35mm_equivalent);
+	add_compared(tt.prop_name_album, create_album_elements(s, md1, search_result1),
+	             create_album_elements(s, md2, search_result2),
+	             md1->album == md2->album && md1->show == md2->show && md1->year == md2->year &&
+	                 md1->genre == md2->genre);
+	add_compared(tt.prop_name_artist, create_artist_elements(s, md1, search_result1),
+	             create_artist_elements(s, md2, search_result2),
+	             md1->artist == md2->artist && md1->album_artist == md2->album_artist);
+	add_compared(tt.retro_title, create_retro_elements(s, md1, search_result1),
+	             create_retro_elements(s, md2, search_result2),
+	             md1->system == md2->system && md1->game == md2->game);
+	add_compared(tt.location_title, create_location_elements(s, md1, search_result1),
+	             create_location_elements(s, md2, search_result2),
+	             md1->location_place == md2->location_place && md1->location_state == md2->location_state &&
+	                 md1->location_country == md2->location_country && md1->coordinate == md2->coordinate);
+	add_compared(tt.copyright_title, create_copyright_elements(s, md1, search_result1),
+	             create_copyright_elements(s, md2, search_result2),
+	             md1->copyright_notice == md2->copyright_notice &&
+	                 md1->copyright_creator == md2->copyright_creator &&
+	                 md1->copyright_credit == md2->copyright_credit &&
+	                 md1->copyright_source == md2->copyright_source &&
+	                 md1->copyright_url == md2->copyright_url);
+	add_compared(tt.tags_title, create_tag_elements(s, md1, search_result1),
+	             create_tag_elements(s, md2, search_result2), md1->tags == md2->tags);
+
+	const auto add_prose =
+		[&table](const std::string_view label, const core::cached first, const core::cached second)
+	{
+		if (is_empty(first) && is_empty(second)) return;
+
+		if (first == second)
+		{
+			table->add(std::make_unique<text_element>(label), std::make_unique<text_element>(first.sv()),
+			           make_same_as_first());
+		}
+		else
+		{
+			table->add(label, first, second);
+		}
+	};
+
+	add_prose(tt.prop_name_description, md1->description, md2->description);
+	add_prose(tt.prop_name_comment, md1->comment, md2->comment);
+	add_prose(tt.prop_name_synopsis, md1->synopsis, md2->synopsis);
+
+	std::string_view identical_text;
+
+	const bool crc32_loaded = i1->crc32c() != 0 && i2->crc32c() != 0;
+	const auto file_size_same = i1->file_size() == i2->file_size();
+
+	if (crc32_loaded && file_size_same && i1->crc32c() == i2->crc32c())
+	{
+		identical_text = tt.items_identical;
+	}
+	else if (d->_pixel_difference == core::pixel_difference_result::equal)
+	{
+		identical_text = tt.pixels_identical_files_not_identical;
+	}
+	else if (d->_pixel_difference == core::pixel_difference_result::not_equal)
+	{
+		identical_text = tt.items_not_identical;
+	}
+
+	if (!compact)
+		result.add(std::make_unique<text_element>(tt.comparing_files, render::font_face::title,
+		                                           render::text_style::multiline, flex_item::line_break));
+	if (!identical_text.empty())
+	{
+		auto element = std::make_unique<text_element>(identical_text, render::font_face::dialog,
+		                                              render::text_style::multiline,
+		                                              flex_item::line_break | flex_item::center);
+		element->set_style_bit(view_element_style::info, true);
+		result.add(set_margin(std::move(element)));
+	}
+
+	result.add(std::move(table));
+}
+
+void view_state::populate_multi_selection_controls(ui::panel_element& result, const df::item_set& selected,
+                                                   const bool compact)
+{
+	auto& s = *this;
+
+	int folder_count = 0;
+	int item_count = 0;
+
+	df::item_element_ptr first_folder;
+	df::item_element_ptr first_item;
+
+	for (const auto& i : selected.items())
+	{
+		if (i->is_folder())
+		{
+			folder_count += 1;
+			if (!first_folder) first_folder = i;
+		}
+		else
+		{
+			item_count += 1;
+			if (!first_item) first_item = i;
+		}
+	}
+
+	auto elements = std::make_unique<view_elements>();
+
+	const auto summary_heading = !compact && selected.size() > 1;
+	if (summary_heading)
+		elements->add(std::make_unique<text_element>(tt.selection_summary_title, render::font_face::title,
+		                                             render::text_style::multiline, flex_item::line_break));
+	const auto count_font = summary_heading ? render::font_face::dialog : render::font_face::title;
+	if (folder_count > 0)
+	{
+		std::string title;
+
+		if (folder_count == 1)
+		{
+			title = str_format(tt.title_folder.sv(), first_folder->name());
+		}
+		else
+		{
+			title = format_plural_text(tt.title_folder_count_fmt, folder_count);
+		}
+
+		elements->add(std::make_unique<text_element>(title, count_font, render::text_style::multiline,
+		                                             flex_item::line_break));
+	}
+
+	if (item_count > 0)
+	{
+		std::string title;
+
+		if (item_count == 1)
+		{
+			title = std::format("{}:{}", first_item->file_type()->group->name, first_item->name());
+		}
+		else
+		{
+			title = format_plural_text(tt.title_item_count_fmt, item_count);
+		}
+
+		elements->add(std::make_unique<text_element>(title, count_font, render::text_style::multiline,
+		                                             flex_item::line_break));
+	}
+
+	if (folder_count + item_count > 0)
+	{
+		const auto summary = selected.summary();
+		elements->add(std::make_unique<summary_control>(summary, flex_item::new_line));
+	}
+
+	// Where a selection made away from the folders the view shows lives, as links that open each
+	// folder - a few of them, and how many more. A folder's path is its own, so it lives in its parent.
+	std::vector<core::folder_path> folders;
+
+	for (const auto& i : selected.items())
+	{
+		const auto folder = i->is_folder() ? i->folder().parent() : i->folder();
+		if (!folder.is_empty() && !is_shown_folder(_search, folder) &&
+		    std::ranges::find(folders, folder) == folders.end())
+		{
+			folders.emplace_back(folder);
+		}
+	}
+
+	if (!folders.empty())
+	{
+		constexpr size_t most_folders = 3;
+		auto links = std::make_unique<view_elements>();
+
+		for (auto f = 0_z; f < std::min(most_folders, folders.size()); ++f)
+		{
+			links->add(make_folder_link(s, folders[f]));
+		}
+
+		if (folders.size() > most_folders)
+		{
+			links->add(std::make_unique<text_element>(std::format("+{}", folders.size() - most_folders)));
+		}
+
+		elements->add(std::make_unique<bullet_element>(icon_index::folder, std::move(links),
+		                                               flex_item::new_line | flex_item::line_break));
+	}
+
+	// A set of files, drawn as a stack of sheets. It used to borrow the recursion glyph, which
+	// is an expand-all arrow and reads as a download. file_type::folder is built before the groups
+	// lend the types their icons, so it carries the default document glyph and is not asked here.
+	auto icon = icon_index::folder;
+	if (item_count > 0) icon = icon_index::set;
+	result.add(std::make_unique<split_element>(render::create_icon_surface(static_cast<char32_t>(icon)),
+	                                            std::move(elements), flex_item::center));
+	result.add(std::make_unique<divider_element>());
+
+	// What the selection is comes first, then everything that acts on it in one centred row,
+	// so the panel reads as a single statement instead of commands hunting for their subject.
+	// The row must fill its line before justify can centre anything inside it.
+	auto command_row = std::make_unique<view_elements>(flex_item::grow | flex_item::new_line |
+	                                                   flex_item::line_break);
+	command_row->flex_container.justify = flex_justify::center;
+	add_command_links(s, *command_row,
+	                  {commands::tool_rotate_anticlockwise, commands::tool_rotate_clockwise,
+	                   commands::tool_edit, commands::tool_tag, commands::menu_open,
+	                   commands::menu_tools_toolbar});
+
+	// A large selection cannot show the held item on every visible tile, so the panel names
+	// it and offers the same release the badge does.
+	if (_pin_item)
+	{
+		command_row->add(std::make_unique<pin_control>(s, _pin_item, true, view_element_style::none));
+		command_row->add(std::make_unique<text_element>(_pin_item->name(), render::font_face::dialog,
+		                                                render::text_style::single_line,
+		                                                view_element_style::none));
+	}
+
+	result.add(std::move(command_row));
+}
+
 view_elements_ptr view_state::create_selection_controls(const bool compact)
 {
-	auto result = std::make_shared<ui::panel_element>(flex_item::stretch);
-
-	auto& s = *this;
+	auto result = std::make_unique<ui::panel_element>(flex_item::stretch);
 	const auto& selected = selected_items();
-
 	const auto d = _display;
 
 	if (d)
 	{
 		if (d->is_one())
 		{
-			std::vector<view_element_ptr> elements;
-
-			const auto item = d->_item1;
-			const auto is_media = item->is_media();
-			const auto ft = item->file_type();
-			const auto search_result = item->search();
-
-			if (is_media)
-			{
-				const auto& info = d->_player_media_info;
-				const auto md = item->metadata();
-
-				// The decoder could not make media of this file - a TypeScript .ts is the usual case - so
-				// the panel offers no transport. The pane below it is a hex dump, and a scrubber over that
-				// claims a position in something there is no way to play.
-				const auto is_playable = ft->has_trait(file_traits::av) && !d->_av_open_failed;
-
-				if (is_playable)
-				{
-					elements.emplace_back(make_media_transport(s, d));
-				}
-
-				const auto name = item->path().file_name_without_extension();
-				const auto title_text = md && !is_empty(md->title) ? md->title.sv() : name;
-				flex_item_layout title_layout;
-				title_layout.shrink = 1.0f;
-				title_layout.min_size.cx = 64;
-				elements.emplace_back(std::make_shared<title_link_element>(*this, item, title_text, title_layout));
-
-				// The title takes the width it needs and everything after it is pushed to the right,
-				// so the viewing group carries the justification the badge used to.
-				auto viewing = std::make_shared<view_elements>(flex_item::right_justified);
-
-				if (is_playable)
-				{
-					add_command_links(s, viewing, {commands::menu_playback});
-				}
-
-				if (auto slideshow_command = find_command(commands::slideshow))
-				{
-					auto link = std::make_shared<command_link_element>(std::move(slideshow_command));
-					// A held photo reports how much of the delay has elapsed. Video and audio report their
-					// own position on the scrubber, so the toggle shows the mode and no fill.
-					link->progress = [d]
-					{
-						return d->is_playing_slideshow() ? d->slideshow_pos() : -1;
-					};
-					viewing->add(std::move(link));
-				}
-
-				// Pin holds this item so the following one joins it instead of replacing it, which is how
-				// a user reaches comparison deliberately. It changes what is on screen, not the file.
-				viewing->add(std::make_shared<pin_control>(s, item, true, view_element_style::none));
-
-				if (md && md->orientation != core::orientation::top_left && md->orientation != core::orientation::none)
-				{
-					viewing->add(make_icon_link_element(icon_index::orientation,
-					                                    s.find_command(commands::option_show_rotated),
-					                                    view_element_style::none));
-				}
-
-				if (d->_selected_texture1 && d->_selected_texture1->can_preview())
-				{
-					viewing->add(
-						std::make_shared<preview_control>(s, d->_selected_texture1, true, view_element_style::none));
-				}
-
-				add_command_links(s, viewing, {commands::option_scale_up, commands::view_fullscreen});
-				elements.emplace_back(viewing);
-
-				auto actions = std::make_shared<view_elements>();
-				actions->add(std::make_shared<rate_label_control>(s, item, true, view_element_style::none));
-
-				if (ft->has_trait(file_traits::edit))
-				{
-					actions->add(std::make_shared<rating_control>(s, item, true, view_element_style::none));
-				}
-
-				add_command_links(s, actions,
-				                  {commands::tool_rotate_anticlockwise, commands::tool_rotate_clockwise,
-				                   commands::tool_edit, commands::menu_open, commands::menu_tools_toolbar});
-				elements.emplace_back(actions);
-				elements.emplace_back(std::make_shared<divider_element>());
-
-				if (compact)
-				{
-					// When the photo was taken describes the subject, not the file that holds it, so it
-					// survives full screen even though the folder, filename and size do not - and On this day
-					// with it.
-					std::vector<view_element_ptr> date_elements = {std::make_shared<items_dates_control>(s, item)};
-					if (auto on_this_day = make_on_this_day_link(s, item)) date_elements.emplace_back(on_this_day);
-					append_bullet(elements, icon_index::time, date_elements);
-				}
-				else
-				{
-					// The folder is a way there, offered wherever the item is not in a folder the view shows.
-					if (!is_shown_folder(_search, item->folder()))
-					{
-						elements.emplace_back(std::make_shared<bullet_element>(
-							icon_index::folder,
-							std::make_shared<link_element>(item->folder().text(),
-						                                   s.find_command(commands::browse_open_containingfolder)),
-							view_element_style::none));
-					}
-
-					std::vector<view_element_ptr> file_elements;
-					auto file_browser_element = std::make_shared<link_element>(
-						item->path().name(), s.find_command(commands::browse_open_in_file_browser));
-					if (search_result.is_match(prop::file_name))
-						file_browser_element->set_style_bit(view_element_style::important, true);
-					file_elements.emplace_back(file_browser_element);
-					file_elements.emplace_back(std::make_shared<items_dates_control>(s, item));
-					if (auto on_this_day = make_on_this_day_link(s, item)) file_elements.emplace_back(on_this_day);
-
-					auto file_size = std::make_shared<text_element>(platform::format_size(item->file_size()),
-					                                                view_element_style::none);
-					if (search_result.is_match(prop::file_size))
-						file_size->set_style_bit(view_element_style::important, true);
-					file_elements.emplace_back(file_size);
-
-					append_bullet(elements, icon_index::document, file_elements);
-				}
-
-				if (md)
-				{
-					// design.md: the overlay identifies, it does not summarise. A photograph or a video
-					// is already on screen, so its name, date, rating and label are the whole of what an
-					// overlay adds; anything more competes with the only thing the Media view exists for,
-					// and the questions it answers are asked in the panel and the metadata pane. Audio is
-					// the exception - the media is not a picture, so the overlay *is* the presentation.
-					const auto overlay_is_the_presentation = !compact || ft->has_trait(file_traits::music_metadata);
-
-					// Compact keeps what describes the subject and drops what describes the container,
-					// because full screen is where the picture is read, not the file.
-					std::vector<view_element_ptr> pixel_elements;
-					std::vector<view_element_ptr> audio_elements;
-
-					if (!compact)
-					{
-						if (md->width && md->height)
-						{
-							for (const auto& e : format_dims(md->width, md->height, ft, false))
-							{
-								pixel_elements.emplace_back(e);
-							}
-						}
-
-						const auto video_codec = info.video_codec.is_empty() ? md->video_codec : info.video_codec;
-						const auto pixel_format = info.pixel_format.is_empty() ? md->pixel_format : info.pixel_format;
-						const auto bitrate = info.bitrate ? prop::format_bit_rate(info.bitrate) : md->bitrate.sz();
-						const auto audio_codec = prop::is_null(info.audio_codec) ? md->audio_codec : info.audio_codec;
-						const auto audio_channels = info.audio_channels == 0 ? md->audio_channels : info.audio_channels;
-						const auto audio_sample_rate = prop::is_null(info.audio_sample_rate) ? md->audio_sample_rate
-						                                                                     : info.audio_sample_rate;
-						const auto audio_sample_type = info.audio_sample_type == prop::audio_sample_t::none
-						                                   ? static_cast<prop::audio_sample_t>(md->audio_sample_type)
-						                                   : info.audio_sample_type;
-
-						if (!is_empty(video_codec))
-							pixel_elements.emplace_back(make_link(s, video_codec, prop::video_codec, search_result));
-						if (!is_empty(pixel_format))
-							pixel_elements.emplace_back(make_link(s, pixel_format, prop::pixel_format, search_result));
-						if (!core::is_empty(bitrate))
-							pixel_elements.emplace_back(make_link(s, bitrate, prop::bitrate, search_result));
-						add_coding_elements(s, md, pixel_elements, search_result);
-
-						if (!prop::is_null(audio_sample_rate))
-							audio_elements.emplace_back(
-								make_link(s, prop::format_audio_sample_rate(audio_sample_rate),
-							              df::search_t().with(prop::audio_sample_rate,
-							                                  static_cast<int>(audio_sample_rate)),
-							              prop::audio_sample_rate, search_result));
-						if (audio_sample_type != prop::audio_sample_t::none)
-							audio_elements.emplace_back(
-								make_link(s, format_audio_sample_type(audio_sample_type),
-							              df::search_t().with(prop::audio_sample_type,
-							                                  static_cast<int>(audio_sample_type)),
-							              prop::audio_sample_type, search_result));
-						if (!prop::is_null(audio_channels))
-							audio_elements.emplace_back(
-								make_link(s, prop::format_audio_channels(audio_channels),
-							              df::search_t().with(prop::audio_channels, audio_channels),
-							              prop::audio_channels, search_result));
-						if (!prop::is_null(audio_codec))
-							audio_elements.emplace_back(make_link(s, audio_codec, prop::audio_codec, search_result));
-
-						append_bullet(elements, ft->icon, pixel_elements);
-						append_bullet(elements, icon_index::audio, audio_elements);
-						append_bullet(elements, icon_index::camera, create_camera_elements(s, md, search_result));
-					}
-
-					if (overlay_is_the_presentation)
-					{
-						append_bullet(elements, icon_index::disk, create_album_elements(s, md, search_result));
-						append_bullet(elements, icon_index::person, create_artist_elements(s, md, search_result));
-						append_bullet(elements, icon_index::retro, create_retro_elements(s, md, search_result));
-					}
-
-					if (compact)
-					{
-						// Where it was taken and who is in it describe the subject as much as when it was, so they keep
-						// their places beside the date in full screen. They identify rather than invite an edit, so
-						// they carry no command icon, and are absent when the item has none.
-						append_bullet(elements, icon_index::album_artist, create_people_elements(s, md, search_result));
-						append_bullet(elements, icon_index::location, create_place_elements(s, md, search_result));
-					}
-
-					if (!compact)
-					{
-						append_bullet(elements, icon_index::copyright, create_copyright_elements(s, md, search_result));
-					}
-				}
-
-				if (!compact)
-				{
-					// Who is in it, then Location, Tags and Description close the panel. Location and Tags lead with
-					// the command that edits them, so the icon in front of the row both names the field and opens
-					// it; people are named on their faces, in Faces.
-					if (md)
-						append_bullet(elements, icon_index::album_artist, create_people_elements(s, md, search_result));
-
-					std::vector<view_element_ptr> location_elements;
-					if (md) location_elements = create_place_elements(s, md, search_result);
-					append_editable_bullet(s, elements, commands::tool_locate, location_elements);
-
-					std::vector<view_element_ptr> tag_elements;
-					if (md) tag_elements = create_tag_elements(s, md, search_result);
-					constexpr size_t max_tags = 6;
-					if (tag_elements.size() > max_tags)
-					{
-						const auto hidden_count = tag_elements.size() - max_tags;
-						tag_elements.resize(max_tags);
-						tag_elements.emplace_back(std::make_shared<text_element>(std::format("+{}", hidden_count)));
-					}
-					append_editable_bullet(s, elements, commands::tool_tag, tag_elements);
-
-					// A populated description gets its own section below this panel, and that section
-					// carries the same edit command, so only its absence needs an affordance here.
-					if (!md || is_empty(md->description))
-					{
-						if (auto description_command = s.find_command(commands::tool_edit_description))
-						{
-							elements.emplace_back(
-								std::make_shared<command_link_element>(std::move(description_command)));
-						}
-					}
-				}
-
-				result->add(elements);
-			}
-			else
-			{
-				const auto table = std::make_shared<ui::table_element>(flex_item::center);
-				table->no_shrink_col[0] = true;
-
-				// Nothing here can be rotated, edited, or stepped through as media, so the row carries only
-				// what applies to an unsupported file: who it is, whether copies exist, the hold, its
-				// grade, the way out to an application that can open it, and the same route to the rest.
-				std::vector<view_element_ptr> controls;
-				controls.emplace_back(std::make_shared<title_link_element>(*this, item, item->name(), flex_item::grow));
-				controls.emplace_back(std::make_shared<pin_control>(s, item, true, view_element_style::none));
-				controls.emplace_back(std::make_shared<rate_label_control>(s, item, true, view_element_style::none));
-
-				if (auto open_command = s.find_command(commands::menu_open))
-				{
-					controls.emplace_back(std::make_shared<command_link_element>(std::move(open_command)));
-				}
-
-				if (auto tools_command = s.find_command(commands::menu_tools_toolbar))
-				{
-					controls.emplace_back(std::make_shared<command_link_element>(std::move(tools_command)));
-				}
-
-				table->add(tt.sort_by_name, std::make_shared<view_elements>(controls));
-
-				if (!is_shown_folder(_search, item->folder()))
-				{
-					table->add(tt.folder_title,
-					           std::make_shared<link_element>(item->folder().text(),
-					                                          s.find_command(commands::browse_open_containingfolder)));
-				}
-
-				// What a Commodore image says of itself - its own name, its machine and the files it holds - each
-				// a way to the other images that share it.
-				if (const auto md = item->metadata())
-				{
-					if (!is_empty(md->title))
-						table->add(tt.prop_name_title, make_link(s, md->title, prop::title, search_result));
-					if (!is_empty(md->system))
-						table->add(tt.prop_name_system, make_link(s, md->system, prop::system, search_result));
-					if (!is_empty(md->contents))
-						table->add(tt.prop_name_contents,
-						           std::make_shared<view_elements>(create_contents_elements(s, md, search_result)));
-				}
-
-				auto file_size = std::make_shared<text_element>(platform::format_size(item->file_size()),
-				                                                view_element_style::none);
-				if (search_result.is_match(prop::file_size))
-					file_size->set_style_bit(view_element_style::important, true);
-				table->add(tt.size_title, file_size);
-
-				auto media_created = std::make_shared<text_element>(platform::format_date_time(item->media_created()),
-				                                                    view_element_style::none);
-				if (search_result.type == df::search_result_type::match_date &&
-				    s.search().is_match(prop::created_exif, item->media_created()))
-					media_created->set_style_bit(view_element_style::important, true);
-				table->add(tt_prep(tt.prop_name_original.sv()), media_created);
-
-				auto file_modified = std::make_shared<text_element>(platform::format_date_time(
-																		platform::utc_to_local(item->file_modified())),
-				                                                    view_element_style::none);
-				if (search_result.type == df::search_result_type::match_date &&
-				    s.search().is_match(prop::modified, platform::utc_to_local(item->file_modified())))
-					file_modified->set_style_bit(view_element_style::important, true);
-				table->add(tt.prop_name_modified, file_modified);
-
-				const auto icon = ft->icon;
-				auto split = std::make_shared<split_element>(render::create_icon_surface(static_cast<char32_t>(icon)),
-				                                             table, flex_item::center);
-				split->padding = {4, 4};
-				split->margin = {4, 4};
-				result->add(split);
-			}
+			if (d->_item1->is_media()) populate_single_media_controls(*result, d, compact);
+			else populate_single_file_controls(*result, d->_item1);
 		}
-		else if (d->is_comparison())
-		{
-			// No command row here: with two items displayed the target of an item action is ambiguous.
-			auto table = std::make_shared<ui::table_element>(flex_item::center);
-			table->no_shrink_col[0] = true;
-
-			const auto i1 = d->_item1;
-			const auto i2 = d->_item2;
-			const auto search_result1 = i1->search();
-			const auto search_result2 = i2->search();
-
-			// The names head the two columns, each with its file's own controls under it, so what keeps,
-			// grades or discards a file is read with that file's name.
-			std::vector<view_element_ptr> name1{
-				std::make_shared<title_link_element>(*this, i1, i1->name(), flex_item::grow)};
-			std::vector<view_element_ptr> name2{
-				std::make_shared<title_link_element>(*this, i2, i2->name(), flex_item::grow)};
-			table->add(tt.sort_by_name, std::make_shared<view_elements>(name1), std::make_shared<view_elements>(name2));
-
-			const auto controls1 = create_comp_controls(s, i1);
-			const auto controls2 = create_comp_controls(s, i2);
-			add_row(table, {}, controls1, controls2);
-
-			// Where they are says something only when one is away from the folder the view shows, and the
-			// second says it again only when it is somewhere else.
-			const auto folder1 = i1->folder();
-			const auto folder2 = i2->folder();
-
-			if (!is_shown_folder(_search, folder1) || !is_shown_folder(_search, folder2))
-			{
-				table->add(tt.folder_title, make_folder_link(s, folder1),
-				           folder1 == folder2 ? make_same_as_first() : make_folder_link(s, folder2));
-			}
-
-			table->add(tt.size_title,
-			           make_rank_element(platform::format_size(i1->file_size()), i1->file_size() > i2->file_size()),
-			           make_rank_element(platform::format_size(i2->file_size()), i1->file_size() < i2->file_size()));
-
-			table->add(tt_prep(tt.prop_name_original.sv()),
-			           make_rank_element(platform::format_date_time(i1->media_created()),
-			                             i1->media_created() > i2->media_created()),
-			           make_rank_element(platform::format_date_time(i2->media_created()),
-			                             i1->media_created() < i2->media_created()));
-
-			table->add(tt.prop_name_modified,
-			           make_rank_element(platform::format_date_time(platform::utc_to_local(i1->file_modified())),
-			                             i1->file_modified() > i2->file_modified()),
-			           make_rank_element(platform::format_date_time(platform::utc_to_local(i2->file_modified())),
-			                             i1->file_modified() < i2->file_modified()));
-
-			// A comparison row states what has arrived. Waiting for both snapshots leaves the table blank
-			// while one side loads, which reads as no difference rather than not yet known.
-			const auto md1 = safe_metadata(i1);
-			const auto md2 = safe_metadata(i2);
-
-			if (md1->duration && md2->duration)
-			{
-				table->add(tt.prop_name_duration, core::format_seconds(md1->duration),
-				           core::format_seconds(md2->duration));
-			}
-
-			// uint16_t operands promote to int, which overflows past about 46341 x 46341
-			const auto pixels1 = static_cast<uint64_t>(md1->width) * md1->height;
-			const auto pixels2 = static_cast<uint64_t>(md2->width) * md2->height;
-
-			std::vector<view_element_ptr> video1 = format_dims(md1->width, md1->height, i1->file_type(),
-			                                                   pixels1 > pixels2);
-			std::vector<view_element_ptr> video2 = format_dims(md2->width, md2->height, i2->file_type(),
-			                                                   pixels1 < pixels2);
-			std::vector<view_element_ptr> audio1;
-			std::vector<view_element_ptr> audio2;
-
-			add_media_elements(s, md1, video1, audio1, search_result1);
-			add_media_elements(s, md2, video2, audio2, search_result2);
-
-			// A fact the same in both is said once, and the second file's column says it is the same, so what
-			// differs between the two is what stands out. Sizes, dates and dimensions keep both values, ranked.
-			const auto add_compared = [&table](const std::string_view label, const std::vector<view_element_ptr>& first,
-			                                   std::vector<view_element_ptr> second, const bool same)
-			{
-				if (same && !first.empty()) second = {make_same_as_first()};
-				add_row(table, label, first, second);
-			};
-
-			add_row(table, tt.pixels_title, video1, video2);
-			add_compared(tt.audio_title, audio1, audio2,
-			             md1->audio_codec == md2->audio_codec && md1->audio_channels == md2->audio_channels &&
-			                 md1->audio_sample_rate == md2->audio_sample_rate &&
-			                 md1->audio_sample_type == md2->audio_sample_type);
-
-			add_compared(tt.prop_name_camera, create_camera_elements(s, md1, search_result1),
-			             create_camera_elements(s, md2, search_result2),
-			             md1->camera_model == md2->camera_model && md1->exposure_time == md2->exposure_time &&
-			                 md1->f_number == md2->f_number && md1->iso_speed == md2->iso_speed &&
-			                 md1->focal_length == md2->focal_length && md1->lens == md2->lens &&
-			                 md1->focal_length_35mm_equivalent == md2->focal_length_35mm_equivalent);
-			add_compared(tt.prop_name_album, create_album_elements(s, md1, search_result1),
-			             create_album_elements(s, md2, search_result2),
-			             md1->album == md2->album && md1->show == md2->show && md1->year == md2->year &&
-			                 md1->genre == md2->genre);
-			add_compared(tt.prop_name_artist, create_artist_elements(s, md1, search_result1),
-			             create_artist_elements(s, md2, search_result2),
-			             md1->artist == md2->artist && md1->album_artist == md2->album_artist);
-			add_compared(tt.retro_title, create_retro_elements(s, md1, search_result1),
-			             create_retro_elements(s, md2, search_result2),
-			             md1->system == md2->system && md1->game == md2->game);
-			add_compared(tt.location_title, create_location_elements(s, md1, search_result1),
-			             create_location_elements(s, md2, search_result2),
-			             md1->location_place == md2->location_place && md1->location_state == md2->location_state &&
-			                 md1->location_country == md2->location_country && md1->coordinate == md2->coordinate);
-			add_compared(tt.copyright_title, create_copyright_elements(s, md1, search_result1),
-			             create_copyright_elements(s, md2, search_result2),
-			             md1->copyright_notice == md2->copyright_notice &&
-			                 md1->copyright_creator == md2->copyright_creator &&
-			                 md1->copyright_credit == md2->copyright_credit &&
-			                 md1->copyright_source == md2->copyright_source &&
-			                 md1->copyright_url == md2->copyright_url);
-			add_compared(tt.tags_title, create_tag_elements(s, md1, search_result1),
-			             create_tag_elements(s, md2, search_result2), md1->tags == md2->tags);
-
-			const auto add_prose =
-				[&table](const std::string_view label, const core::cached first, const core::cached second)
-			{
-				if (is_empty(first) && is_empty(second)) return;
-
-				if (first == second)
-				{
-					table->add(std::vector<view_element_ptr>{std::make_shared<text_element>(label),
-					                                         std::make_shared<text_element>(first.sv()),
-					                                         make_same_as_first()});
-				}
-				else
-				{
-					table->add(label, first, second);
-				}
-			};
-
-			add_prose(tt.prop_name_description, md1->description, md2->description);
-			add_prose(tt.prop_name_comment, md1->comment, md2->comment);
-			add_prose(tt.prop_name_synopsis, md1->synopsis, md2->synopsis);
-
-			std::string_view identical_text;
-
-			const bool crc32_loaded = i1->crc32c() != 0 && i2->crc32c() != 0;
-			const auto file_size_same = i1->file_size() == i2->file_size();
-
-			if (crc32_loaded && file_size_same && i1->crc32c() == i2->crc32c())
-			{
-				identical_text = tt.items_identical;
-			}
-			else if (d->_pixel_difference == core::pixel_difference_result::equal)
-			{
-				identical_text = tt.pixels_identical_files_not_identical;
-			}
-			else if (d->_pixel_difference == core::pixel_difference_result::not_equal)
-			{
-				identical_text = tt.items_not_identical;
-			}
-
-			if (!compact)
-				result->add(std::make_shared<text_element>(tt.comparing_files, render::font_face::title,
-				                                           render::text_style::multiline, flex_item::line_break));
-			if (!identical_text.empty())
-			{
-				const auto element = std::make_shared<text_element>(identical_text, render::font_face::dialog,
-				                                                    render::text_style::multiline,
-				                                                    flex_item::line_break | flex_item::center);
-				element->set_style_bit(view_element_style::info, true);
-				result->add(set_margin(element));
-			}
-
-			result->add(table);
-		}
-		else if (!_selected.is_empty())
-		{
-			int folder_count = 0;
-			int item_count = 0;
-
-			df::item_element_ptr first_folder;
-			df::item_element_ptr first_item;
-
-			for (const auto& i : selected.items())
-			{
-				if (i->is_folder())
-				{
-					folder_count += 1;
-					if (!first_folder) first_folder = i;
-				}
-				else
-				{
-					item_count += 1;
-					if (!first_item) first_item = i;
-				}
-			}
-
-			const auto elements = std::make_shared<view_elements>();
-
-			const auto summary_heading = !compact && selected.size() > 1;
-			if (summary_heading)
-				elements->add(std::make_shared<text_element>(tt.selection_summary_title, render::font_face::title,
-				                                             render::text_style::multiline, flex_item::line_break));
-			const auto count_font = summary_heading ? render::font_face::dialog : render::font_face::title;
-			if (folder_count > 0)
-			{
-				std::string title;
-
-				if (folder_count == 1)
-				{
-					title = str_format(tt.title_folder.sv(), first_folder->name());
-				}
-				else
-				{
-					title = format_plural_text(tt.title_folder_count_fmt, folder_count);
-				}
-
-				elements->add(std::make_shared<text_element>(title, count_font, render::text_style::multiline,
-				                                             flex_item::line_break));
-			}
-
-			if (item_count > 0)
-			{
-				std::string title;
-
-				if (item_count == 1)
-				{
-					title = std::format("{}:{}", first_item->file_type()->group->name, first_item->name());
-				}
-				else
-				{
-					title = format_plural_text(tt.title_item_count_fmt, item_count);
-				}
-
-				elements->add(std::make_shared<text_element>(title, count_font, render::text_style::multiline,
-				                                             flex_item::line_break));
-			}
-
-			if (folder_count + item_count > 0)
-			{
-				const auto summary = selected.summary();
-				elements->add(std::make_shared<summary_control>(summary, flex_item::new_line));
-			}
-
-			// Where a selection made away from the folders the view shows lives, as links that open each
-			// folder - a few of them, and how many more. A folder's path is its own, so it lives in its parent.
-			std::vector<core::folder_path> folders;
-
-			for (const auto& i : selected.items())
-			{
-				const auto folder = i->is_folder() ? i->folder().parent() : i->folder();
-				if (!folder.is_empty() && !is_shown_folder(_search, folder) &&
-				    std::ranges::find(folders, folder) == folders.end())
-				{
-					folders.emplace_back(folder);
-				}
-			}
-
-			if (!folders.empty())
-			{
-				constexpr size_t most_folders = 3;
-				auto links = std::make_shared<view_elements>();
-
-				for (auto f = 0_z; f < std::min(most_folders, folders.size()); ++f)
-				{
-					links->add(make_folder_link(s, folders[f]));
-				}
-
-				if (folders.size() > most_folders)
-				{
-					links->add(std::make_shared<text_element>(std::format("+{}", folders.size() - most_folders)));
-				}
-
-				elements->add(std::make_shared<bullet_element>(icon_index::folder, links,
-				                                               flex_item::new_line | flex_item::line_break));
-			}
-
-			// A set of files, drawn as a stack of sheets. It used to borrow the recursion glyph, which
-			// is an expand-all arrow and reads as a download. file_type::folder is built before the groups
-			// lend the types their icons, so it carries the default document glyph and is not asked here.
-			auto icon = icon_index::folder;
-			if (item_count > 0) icon = icon_index::set;
-			result->add(std::make_shared<split_element>(render::create_icon_surface(static_cast<char32_t>(icon)),
-			                                            elements, flex_item::center));
-			result->add(std::make_shared<divider_element>());
-
-			// What the selection is comes first, then everything that acts on it in one centred row,
-			// so the panel reads as a single statement instead of commands hunting for their subject.
-			// The row must fill its line before justify can centre anything inside it.
-			auto command_row = std::make_shared<view_elements>(flex_item::grow | flex_item::new_line |
-			                                                   flex_item::line_break);
-			command_row->flex_container.justify = flex_justify::center;
-			add_command_links(s, command_row,
-			                  {commands::tool_rotate_anticlockwise, commands::tool_rotate_clockwise,
-			                   commands::tool_edit, commands::tool_tag, commands::menu_open,
-			                   commands::menu_tools_toolbar});
-
-			// A large selection cannot show the held item on every visible tile, so the panel names
-			// it and offers the same release the badge does.
-			if (_pin_item)
-			{
-				command_row->add(std::make_shared<pin_control>(s, _pin_item, true, view_element_style::none));
-				command_row->add(std::make_shared<text_element>(_pin_item->name(), render::font_face::dialog,
-				                                                render::text_style::single_line,
-				                                                view_element_style::none));
-			}
-
-			result->add(command_row);
-		}
+		else if (d->is_comparison()) populate_comparison_controls(*result, d, compact);
+		else if (!_selected.is_empty()) populate_multi_selection_controls(*result, selected, compact);
 	}
 
 	core::assert_true(selected.empty() || !result->is_empty());
-
 	return result;
 }
 
@@ -3646,15 +3680,15 @@ view_element_ptr view_state::create_selection_description()
 
 	const auto& primary = fields.front();
 
-	auto result = std::make_shared<ui::panel_element>(flex_item::stretch);
-	const auto title = std::make_shared<group_title_control>(primary.name);
+	auto result = std::make_unique<ui::panel_element>(flex_item::stretch);
+	auto title = std::make_unique<group_title_control>(primary.name);
 	title->flex.break_after = true;
 	if (auto command = find_command(commands::tool_edit_description))
 	{
-		title->elements.emplace_back(std::make_shared<command_link_element>(std::move(command)));
+		title->add(std::make_unique<command_link_element>(std::move(command)));
 	}
-	result->add(title);
-	result->add(std::make_shared<text_element>(primary.text, render::font_face::dialog, render::text_style::multiline,
+	result->add(std::move(title));
+	result->add(std::make_unique<text_element>(primary.text, render::font_face::dialog, render::text_style::multiline,
 	                                           flex_item::grow | flex_item::line_break));
 	return result;
 }
@@ -3761,9 +3795,9 @@ const std::vector<int>* view_state::on_this_day_years(const int month, const int
 	{
 		auto search = df::on_this_day_search(month, day, *df::current_on_this_day_exclusions());
 
-		_async.queue_async(async_queue::query, [this, key, search = std::move(search),
-		                                        generation = _on_this_day_generation,
-		                                        index_generation = _on_this_day_index_generation]
+		_async.queue_async(async_queue::query,
+		                   [this, key, search = std::move(search), generation = _on_this_day_generation,
+		                    index_generation = _on_this_day_index_generation]
 		{
 			// As for a day's count, no shared version: only shutdown should stop one.
 			auto years = item_index.years_of_matches(search, {});
@@ -3998,7 +4032,7 @@ void view_state::update_pixel_difference() const
 	}
 }
 
-bool view_state::escape(const view_host_base_ptr& view)
+bool view_state::escape(view_host_base* view)
 {
 	// Unwind most-local-first: the mode turned on last comes off first.
 	const auto d = _display;
@@ -4162,7 +4196,7 @@ df::search_parent find_parent_search(const df::search_t& search)
 	return result;
 }
 
-void view_state::open(const view_host_base_ptr& view, const std::string_view text)
+void view_state::open(view_host_base* view, const std::string_view text)
 {
 	// Recorded here so a search typed and entered is remembered the same way as one picked
 	// from the list.
@@ -4509,9 +4543,9 @@ df::item_element_ptr view_state::next_group_item(const bool forward) const
 	return nullptr;
 }
 
-core::string_counts view_state::selected_tags() const
+df::string_counts view_state::selected_tags() const
 {
-	core::string_counts result;
+	df::string_counts result;
 
 	for (const auto& i : _selected.items())
 	{
@@ -4531,14 +4565,14 @@ core::string_counts view_state::selected_tags() const
 	return result;
 }
 
-void view_state::open(const view_host_base_ptr& view, const core::file_path path)
+void view_state::open(view_host_base* view, const core::file_path path)
 {
-	core::unique_paths sel;
+	df::unique_paths sel;
 	sel.emplace(path);
 	open(view, df::search_t().add_selector(path.folder()), sel);
 }
 
-bool view_state::open_external_file(const view_host_base_ptr& view, const core::file_path path)
+bool view_state::open_external_file(view_host_base* view, const core::file_path path)
 {
 	return open_search(view, df::search_t().add_selector(path.folder()), {path}, true);
 }
@@ -4572,14 +4606,13 @@ bool view_state::finding_areas_only_adds(const df::search_t& search)
 	{ return term.type == df::search_term_type::area && term.location_cell_span == 0 && !term.modifiers.positive; });
 }
 
-bool view_state::open(const view_host_base_ptr& view, const df::search_t& new_search,
-                      const core::unique_paths& selection)
+bool view_state::open(view_host_base* view, const df::search_t& new_search, const df::unique_paths& selection)
 {
 	return open_search(view, new_search, selection, false);
 }
 
-bool view_state::open_search(const view_host_base_ptr& view, const df::search_t& new_search,
-                             const core::unique_paths& selection, const bool external_file)
+bool view_state::open_search(view_host_base* view, const df::search_t& new_search, const df::unique_paths& selection,
+                             const bool external_file)
 {
 	auto resolved_search = new_search;
 	resolve_area_search(resolved_search);
@@ -4626,8 +4659,7 @@ bool view_state::open_search(const view_host_base_ptr& view, const df::search_t&
 	return opened;
 }
 
-bool view_state::open_validated(const view_host_base_ptr& view, const df::search_t& new_search,
-                                const core::unique_paths& selection)
+bool view_state::open_validated(view_host_base* view, const df::search_t& new_search, const df::unique_paths& selection)
 {
 	static std::atomic_int version;
 	auto token = core::cancel_token(version);
@@ -4674,11 +4706,10 @@ bool view_state::open_validated(const view_host_base_ptr& view, const df::search
 
 	_events.invalidate_view(view_invalid::address);
 
-	// The host is UI-owned and is only ever used on the UI hop below, so it crosses the worker as a
-	// handle whose release is posted back rather than as a plain owning reference - a truncated
-	// query queue would otherwise run a view host destructor on the query thread.
+	// The host is the UI's and is used only on the UI hop below, so it crosses the worker as the frame it draws in,
+	// and the hop back finds whatever host draws that frame then - none once it has gone.
 	_async.queue_async(async_queue::query,
-	                   [this, view = ui_owned(_async, view), new_search, selection = std::move(publish_selection),
+	                   [this, view = view_host_ref(view), new_search, selection = std::move(publish_selection),
 	                    path_changed = publish_path_changed, token]
 	{
 		// A newer open supersedes this one before the worker reaches it, so retire
@@ -4702,7 +4733,7 @@ bool view_state::open_validated(const view_host_base_ptr& view, const df::search
 				if (new_search == _search)
 				{
 					auto append_items = item_index.materialize_query_items(query_items, existing_items());
-					this->append_items(view.shared(), std::move(append_items), selection, is_first, is_complete);
+					this->append_items(view.get(), std::move(append_items), selection, is_first, is_complete);
 
 					if (is_complete)
 					{
@@ -4722,7 +4753,7 @@ bool view_state::open_validated(const view_host_base_ptr& view, const df::search
 	return true;
 }
 
-void view_state::open(const view_host_base_ptr& view, const df::item_element_ptr& i)
+void view_state::open(view_host_base* view, const df::item_element_ptr& i)
 {
 	if (!i->is_selected())
 	{
@@ -4859,28 +4890,6 @@ void view_state::load_display_state()
 					new_display->load_selected_item_data();
 				}
 			}
-
-			const auto mt = display_file_type;
-
-			if (mt->group == file_group::photo)
-			{
-				if (files::is_raw(display_item->name()))
-				{
-					record_feature_use(features::show_raw);
-				}
-				else
-				{
-					record_feature_use(features::show_photo);
-				}
-			}
-			else if (mt->group == file_group::video)
-			{
-				record_feature_use(features::show_video);
-			}
-			else if (mt->group == file_group::audio)
-			{
-				record_feature_use(features::show_audio);
-			}
 		}
 		else if (new_display->is_two())
 		{
@@ -4966,7 +4975,7 @@ void view_state::close() const
 	_async.queue_media_preview([](media_preview_state& decoder) { decoder.close(); }, true);
 }
 
-void view_state::tick(const view_host_base_ptr& view, const double time_now)
+void view_state::tick(view_host_base* view, const double time_now)
 {
 	const auto d = _display;
 
@@ -6154,6 +6163,8 @@ render_valid display_state_t::update_for_present(const double time_now) const
 	auto result = render_valid::valid;
 	_present_bounds = {};
 	_present_whole = false;
+	_invalid_bounds = {};
+	_invalid_whole = false;
 
 	// What changed in place is shown again where it was drawn; something not yet drawn anywhere needs the
 	// whole view.
@@ -6161,6 +6172,12 @@ render_valid display_state_t::update_for_present(const double time_now) const
 	{
 		if (drawn.is_empty()) _present_whole = true;
 		else _present_bounds = _present_bounds.is_empty() ? drawn : _present_bounds.make_union(drawn);
+	};
+
+	const auto invalidated = [this](const recti drawn)
+	{
+		if (drawn.is_empty()) _invalid_whole = true;
+		else _invalid_bounds = _invalid_bounds.is_empty() ? drawn : _invalid_bounds.make_union(drawn);
 	};
 
 	if (_session)
@@ -6217,6 +6234,7 @@ render_valid display_state_t::update_for_present(const double time_now) const
 				if (update_texture_result == render_valid::invalid || result == render_valid::invalid)
 				{
 					result = render_valid::invalid;
+					_invalid_whole = true;
 				}
 				else if (update_texture_result == render_valid::present || result == render_valid::present)
 				{
@@ -6236,7 +6254,11 @@ render_valid display_state_t::update_for_present(const double time_now) const
 			if (_sid_motion)
 			{
 				const auto motion = _sid_motion->update(_sid, _session->pos(time_now), time_now);
-				if (motion == render_valid::invalid) result = render_valid::invalid;
+				if (motion == render_valid::invalid)
+				{
+					result = render_valid::invalid;
+					invalidated(_sid_monitor_bounds);
+				}
 				else if (motion == render_valid::present && result == render_valid::valid)
 					result = render_valid::present;
 				if (motion == render_valid::present) presented(_sid_monitor_bounds);
@@ -6245,24 +6267,49 @@ render_valid display_state_t::update_for_present(const double time_now) const
 			if (_other_sid_motion)
 			{
 				const auto motion = _other_sid_motion->update(_sid, _session->pos(time_now), time_now);
-				if (motion == render_valid::invalid) result = render_valid::invalid;
+				if (motion == render_valid::invalid)
+				{
+					result = render_valid::invalid;
+					invalidated(_sid_monitor_bounds);
+				}
 				else if (motion == render_valid::present && result == render_valid::valid)
 					result = render_valid::present;
 			}
 		}
 
-		// The tracker monitor is text, which only rebuilding the scene redraws. Following playback its pattern scrolls
-		// smoothly, so it is drawn for every present; otherwise its rows step and its levels move, which twenty times a
-		// second keeps up with. A monitor not drawn for a while is not on screen.
+		// The tracker monitor renders into an owned texture updated in place so smooth scrolling and channel
+		// meters present via redraw(_tracker_panel_bounds) without rebuilding the rest of the window's scene.
+		// Before the first paint (or if the texture is unavailable), fall back to invalidating its panel.
 		if (_tracker)
 		{
 			_session->mark_presented(time_now);
 			const auto position = _session->pos(time_now);
-			const auto interval = _tracker_follow ? 0.0 : 0.05;
-			if (time_now - _tracker_drawn_time <= 2.0 && time_now - _tracker_drawn_time >= interval &&
-			    (std::abs(position - _tracker_drawn_position) > 0.001 ||
-			     _tracker->revision() != _tracker_drawn_revision))
-				result = render_valid::invalid;
+
+			if (_tracker_motion)
+			{
+				const auto motion = _tracker_motion->update(_tracker, position, time_now);
+				if (motion == render_valid::invalid)
+				{
+					result = render_valid::invalid;
+					invalidated(_tracker_panel_bounds);
+				}
+				else if (motion == render_valid::present && result == render_valid::valid)
+				{
+					result = render_valid::present;
+				}
+				if (motion == render_valid::present) presented(_tracker_panel_bounds);
+			}
+			else
+			{
+				const auto interval = _tracker_follow ? 0.014 : 0.05;
+				if (time_now - _tracker_drawn_time <= 2.0 && time_now - _tracker_drawn_time >= interval &&
+				    (std::abs(position - _tracker_drawn_position) > 0.001 ||
+				     _tracker->revision() != _tracker_drawn_revision))
+				{
+					result = render_valid::invalid;
+					invalidated(_tracker_panel_bounds);
+				}
+			}
 		}
 
 		// A line can come, go or finish rasterising at any tick, with or without a new frame. The lines are
@@ -6277,6 +6324,7 @@ render_valid display_state_t::update_for_present(const double time_now) const
 			{
 				_subtitles_requested_key = shown_key;
 				result = render_valid::invalid;
+				_invalid_whole = true;
 			}
 		}
 	}
@@ -6291,6 +6339,7 @@ render_valid display_state_t::update_for_present(const double time_now) const
 		{
 			_c64_drawn_status = status;
 			result = render_valid::invalid;
+			_invalid_whole = true;
 			// A machine that failed to start no longer holds the screen saver off.
 			_async.invalidate_view(view_invalid::screen_saver);
 		}
@@ -6306,11 +6355,23 @@ render_valid display_state_t::update_for_present(const double time_now) const
 				const auto first = _c64_frame_number == 0;
 				_c64_texture->update(picture);
 				_c64_frame_number = number;
-				if (first) result = render_valid::invalid;
+				if (first)
+				{
+					result = render_valid::invalid;
+					_invalid_whole = true;
+				}
 				else if (result == render_valid::valid) result = render_valid::present;
 				presented(_c64_picture_bounds);
 			}
 		}
+	}
+
+	// If a partial invalidation (e.g. tracker or SID monitor) also had in-place presents in the same tick,
+	// cover both regions in the invalidation rect so nothing presented in place is skipped.
+	if (result == render_valid::invalid && !_invalid_whole)
+	{
+		if (_present_whole) _invalid_whole = true;
+		else if (!_present_bounds.is_empty()) invalidated(_present_bounds);
 	}
 
 	return result;
@@ -6564,21 +6625,20 @@ void texture_state::display_dimensions(const sizei dims)
 	}
 }
 
-df::process_result view_state::can_process_selection_and_mark_errors(const view_host_base_ptr& view,
+df::process_result view_state::can_process_selection_and_mark_errors(view_host_base* view,
                                                                      const df::process_items_type file_types) const
 {
 	return can_process_items_and_mark_errors(view, _selected, file_types);
 }
 
-df::process_result view_state::can_process_items_and_mark_errors(const view_host_base_ptr& view,
-                                                                 const df::item_set& items,
+df::process_result view_state::can_process_items_and_mark_errors(view_host_base* view, const df::item_set& items,
                                                                  const df::process_items_type file_types) const
 {
 	clear_error_items(view);
 	return items.can_process(file_types, true, view);
 }
 
-bool view_state::can_process_selection(const view_host_base_ptr& view, const df::process_items_type file_types) const
+bool view_state::can_process_selection(view_host_base* view, const df::process_items_type file_types) const
 {
 	return !_selected.empty() && _selected.can_process(file_types, false, view).success();
 }
@@ -6595,9 +6655,9 @@ df::process_result view_state::selection_process_result(const df::process_items_
 	return _selected.can_process(file_types, false, {});
 }
 
-core::folder_counts view_state::known_folders() const
+df::folder_counts view_state::known_folders() const
 {
-	core::folder_counts results;
+	df::folder_counts results;
 
 	const auto distinct_folders = item_index.distinct_folders();
 
@@ -6714,7 +6774,7 @@ bool view_state::has_next_path(const bool forward) const
 	return _search.has_date();
 }
 
-void view_state::open_next_path(const view_host_base_ptr& view, const bool forward)
+void view_state::open_next_path(view_host_base* view, const bool forward)
 {
 	if (_search.has_selector())
 	{

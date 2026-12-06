@@ -42,7 +42,7 @@ struct options_view_actions
 };
 
 // The question ask_to_save puts, in a dialog over `parent`.
-options_leave_choice ask_to_save_options(const ui::frame_ptr& parent);
+options_leave_choice ask_to_save_options(ui::frame& parent);
 
 // The folders whose library type the page offers: the collection's local folders that are ticked, the other
 // folders it names by path, and any folder given a type before. Device labels and exclusions have no type.
@@ -73,7 +73,7 @@ void apply_edited_options(const settings_t& from, settings_t& to);
 // Whether anything the Options view edits differs between `a` and `b`: the same settings Save copies.
 bool edited_options_differ(const settings_t& a, const settings_t& b);
 
-class options_view final : public view_base, public std::enable_shared_from_this<options_view>
+class options_view final : public view_base
 {
 public:
 	// The copy the page edits, with the text forms of what is stored another way. Shared with the panel's
@@ -119,7 +119,7 @@ public:
 
 private:
 	view_state& _state;
-	view_host_ptr _host;
+	ui::element_host& _host;
 	options_view_actions _actions;
 	std::shared_ptr<edit_state> _edit;
 	// The page's copy as Save would have stored it when the page opened. A change is a difference from this,
@@ -129,6 +129,8 @@ private:
 	options_section _section = options_section::top;
 	std::shared_ptr<void> _media_pause;
 	std::string _title;
+	// The page's controls, which the view makes again as it needs (controls()).
+	std::unique_ptr<view_controls_host> _panel;
 
 	// Back to Items, as every task view returns: Fullscreen is left when another view opens.
 	void close();
@@ -137,8 +139,8 @@ private:
 	bool leave();
 
 public:
-	options_view(view_state& state, view_host_ptr host, options_view_actions actions) :
-		_state(state), _host(std::move(host)), _actions(std::move(actions))
+	options_view(view_state& state, ui::element_host& host, options_view_actions actions) :
+		_state(state), _host(host), _actions(std::move(actions))
 	{
 		_show_render_window = false;
 	}
@@ -156,7 +158,8 @@ public:
 	// Whether the page holds a change Save would commit.
 	bool has_changes() const;
 
-	view_controls_host_ptr controls(const ui::frame_ptr& owner);
+	view_controls_host& controls(ui::frame& owner);
+	view_controls_host* panel() override { return _panel.get(); }
 
 	void activate(sizei /*extent*/) override {}
 

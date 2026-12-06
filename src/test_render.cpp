@@ -16,9 +16,79 @@
 #include "test_fixtures.h"
 #include "test_runner.h"
 #include "ui_elements.h"
-#include "ui_charts.h"
+#include "libdesktop/ui/charts.h"
 #include "ui_globe.h"
 #include "ui_panorama.h"
+
+// Compile-time contract across the three sibling pixel views: libdesktop's core::surface_view,
+// libfiles::image_view and libmug::image_view. Conversions between them are strictly member-wise
+// (core::view_as / core::view_of) - never reinterpret_cast - because orientation is std::uint16_t
+// in libfiles::image_view versus std::uint8_t-backed enums in libmug and libdesktop, and
+// core::surface_view carries trailing planar colour fields.
+static_assert(core::view_shaped<libfiles::image_view>);
+static_assert(core::view_shaped<libmug::image_view>);
+
+static_assert(static_cast<uint8_t>(core::pixel_format::bgrx8) == 0 &&
+              static_cast<uint8_t>(libfiles::pixel_format::bgrx8) == 0 &&
+              static_cast<uint8_t>(libmug::pixel_format::bgrx8) == 0);
+static_assert(static_cast<uint8_t>(core::pixel_format::nv12) == 1 &&
+              static_cast<uint8_t>(libfiles::pixel_format::nv12) == 1 &&
+              static_cast<uint8_t>(libmug::pixel_format::nv12) == 1);
+static_assert(static_cast<uint8_t>(core::pixel_format::bgra8) == 2 &&
+              static_cast<uint8_t>(libfiles::pixel_format::bgra8) == 2 &&
+              static_cast<uint8_t>(libmug::pixel_format::bgra8) == 2);
+static_assert(static_cast<uint8_t>(core::pixel_format::rgbx16) == 3 &&
+              static_cast<uint8_t>(libfiles::pixel_format::rgbx16) == 3);
+static_assert(static_cast<uint8_t>(core::pixel_format::rgba16) == 4 &&
+              static_cast<uint8_t>(libfiles::pixel_format::rgba16) == 4);
+static_assert(static_cast<uint8_t>(libfiles::pixel_format::gray8) == 5 &&
+              static_cast<uint8_t>(libmug::pixel_format::gray8) == 5);
+
+static_assert(std::is_same_v<decltype(core::surface_view::pixels), const uint8_t*> &&
+              std::is_same_v<decltype(libfiles::image_view::pixels), const uint8_t*> &&
+              std::is_same_v<decltype(libmug::image_view::pixels), const uint8_t*>);
+static_assert(std::is_same_v<decltype(core::surface_view::stride), std::ptrdiff_t> &&
+              std::is_same_v<decltype(libfiles::image_view::stride), std::ptrdiff_t> &&
+              std::is_same_v<decltype(libmug::image_view::stride), std::ptrdiff_t>);
+static_assert(std::is_same_v<decltype(core::surface_view::width), int> &&
+              std::is_same_v<decltype(libfiles::image_view::width), int> &&
+              std::is_same_v<decltype(libmug::image_view::width), int>);
+static_assert(std::is_same_v<decltype(core::surface_view::height), int> &&
+              std::is_same_v<decltype(libfiles::image_view::height), int> &&
+              std::is_same_v<decltype(libmug::image_view::height), int>);
+static_assert(std::is_same_v<decltype(core::surface_view::limited_range), bool> &&
+              std::is_same_v<decltype(libfiles::image_view::limited_range), bool> &&
+              std::is_same_v<decltype(libmug::image_view::limited_range), bool>);
+static_assert(std::is_same_v<decltype(core::surface_view::chroma), const uint8_t*> &&
+              std::is_same_v<decltype(libfiles::image_view::chroma), const uint8_t*> &&
+              std::is_same_v<decltype(libmug::image_view::chroma), const uint8_t*>);
+static_assert(std::is_same_v<decltype(core::surface_view::chroma_stride), std::ptrdiff_t> &&
+              std::is_same_v<decltype(libfiles::image_view::chroma_stride), std::ptrdiff_t> &&
+              std::is_same_v<decltype(libmug::image_view::chroma_stride), std::ptrdiff_t>);
+
+// Orientation differs in representation across the triad (uint16_t in libfiles versus uint8_t-backed
+// EXIF enums in libmug and libdesktop), so orientation is cast explicitly during member-wise conversion.
+static_assert(std::is_same_v<decltype(libfiles::image_view::orientation), std::uint16_t>);
+static_assert(std::is_same_v<decltype(libmug::image_view::orientation), libmug::orientation> &&
+              std::is_same_v<std::underlying_type_t<libmug::orientation>, std::uint8_t>);
+static_assert(std::is_same_v<decltype(core::surface_view::orientation), core::orientation> &&
+              std::is_same_v<std::underlying_type_t<core::orientation>, std::uint8_t>);
+static_assert(static_cast<uint8_t>(core::orientation::top_left) == 1 &&
+              static_cast<uint8_t>(libmug::orientation::top_left) == 1);
+static_assert(static_cast<uint8_t>(core::orientation::top_right) == 2 &&
+              static_cast<uint8_t>(libmug::orientation::top_right) == 2);
+static_assert(static_cast<uint8_t>(core::orientation::bottom_right) == 3 &&
+              static_cast<uint8_t>(libmug::orientation::bottom_right) == 3);
+static_assert(static_cast<uint8_t>(core::orientation::bottom_left) == 4 &&
+              static_cast<uint8_t>(libmug::orientation::bottom_left) == 4);
+static_assert(static_cast<uint8_t>(core::orientation::left_top) == 5 &&
+              static_cast<uint8_t>(libmug::orientation::left_top) == 5);
+static_assert(static_cast<uint8_t>(core::orientation::right_top) == 6 &&
+              static_cast<uint8_t>(libmug::orientation::right_top) == 6);
+static_assert(static_cast<uint8_t>(core::orientation::right_bottom) == 7 &&
+              static_cast<uint8_t>(libmug::orientation::right_bottom) == 7);
+static_assert(static_cast<uint8_t>(core::orientation::left_bottom) == 8 &&
+              static_cast<uint8_t>(libmug::orientation::left_bottom) == 8);
 
 static void should_keep_planar_surface_colour_across_views()
 {
@@ -40,8 +110,9 @@ static void should_keep_planar_surface_colour_across_views()
 	const auto mug = core::view_as<libmug::image_view>(source.view());
 	assert_equal(true, files.valid() && mug.valid() && files.pixels == mug.pixels && files.chroma == mug.chroma,
 	             "the real sibling views share the same borrowed planes");
-	assert_equal(true, files.limited_range && mug.limited_range && files.orientation == 6 &&
-	                       mug.orientation == libmug::orientation::right_top,
+	assert_equal(true,
+	             files.limited_range && mug.limited_range && files.orientation == 6 &&
+	                 mug.orientation == libmug::orientation::right_top,
 	             "the real sibling views keep the range and orientation");
 }
 
@@ -742,7 +813,7 @@ static void should_skip_alpha_animation_when_disabled()
 
 static void should_resize()
 {
-	const auto save_path = test_temps.next_path();
+	const auto save_path = test_temps.next_path(".jpg");
 	const auto load_path = test_files_folder().combine_file("Test.jpg");
 
 	image_edits edits;
@@ -772,7 +843,7 @@ static void should_rotate()
 	files ff;
 
 	{
-		const auto save_path = test_temps.next_path();
+		const auto save_path = test_temps.next_path(".jpg");
 		const auto load_path = test_files_folder().combine_file("Test.jpg");
 		const auto loaded = ff.load(load_path, false);
 
@@ -798,7 +869,7 @@ static void should_rotate()
 	}
 
 	{
-		const auto save_path = test_temps.next_path();
+		const auto save_path = test_temps.next_path(".jpg");
 		const auto load_path = test_files_folder().combine_file("exif-rotated.jpg");
 		const auto loaded = ff.load(load_path, false);
 
@@ -860,7 +931,7 @@ static void should_not_cpu_transform_planar_surfaces()
 
 static void should_rotate133()
 {
-	const auto save_path = test_temps.next_path();
+	const auto save_path = test_temps.next_path(".jpg");
 	const auto load_path = test_files_folder().combine_file("Test.jpg");
 
 	files ff;
@@ -1637,12 +1708,12 @@ static void should_render_a_projected_panorama()
 
 static void should_scale_month_blocks_logarithmically()
 {
-	assert_equal(0.0, chart_log_height(0, 1000), "an empty month has no block", "chart height");
-	assert_equal(1.0, chart_log_height(1000, 1000), "the fullest month fills the row", "chart height");
+	assert_equal(0.0, ui::chart_log_height(0, 1000), "an empty month has no block", "chart height");
+	assert_equal(1.0, ui::chart_log_height(1000, 1000), "the fullest month fills the row", "chart height");
 
 	// The point of the log: a month holding a hundredth of the busiest month still earns a third of
 	// the height. Scaled linearly it would be a line the user cannot see, let alone judge.
-	const auto hundredth = chart_log_height(10, 1000);
+	const auto hundredth = ui::chart_log_height(10, 1000);
 	assert_equal(true, hundredth > 0.3, "a quiet month stays visible beside a holiday month", "chart height");
 	assert_equal(true, hundredth < 1.0, "and still reads as the smaller of the two", "chart height");
 
@@ -1651,7 +1722,7 @@ static void should_scale_month_blocks_logarithmically()
 
 	for (uint64_t count = 0; count <= 1000; count += 7)
 	{
-		const auto height = chart_log_height(count, 1000);
+		const auto height = ui::chart_log_height(count, 1000);
 		if (height < previous) monotonic = false;
 		previous = height;
 	}
@@ -1661,35 +1732,36 @@ static void should_scale_month_blocks_logarithmically()
 
 static void should_point_at_the_pie_wedge_that_was_drawn()
 {
-	const auto build = [](const bool raise_back, chart_surface& chart)
+	const auto build = [](const bool raise_back, ui::chart_surface& chart)
 	{
 		assert_equal(true, chart.prepare({160, 160}), "prepare the pie surface", "pie chart");
 
-		pie_chart_scene scene;
+		ui::pie_chart_scene scene;
 
 		// Two halves, two colours, two identities. Segment zero is the back of the tilted disc,
 		// which is where the largest media type is placed, so a pixel that reports the wrong half
 		// would put the wrong search behind a click.
-		for (auto i = 0; i < pie_chart_segment_count; ++i)
+		for (auto i = 0; i < ui::pie_chart_segment_count; ++i)
 		{
-			const auto back = i < pie_chart_segment_count / 2;
+			const auto back = i < ui::pie_chart_segment_count / 2;
 			scene.wedges[i] = {
 				back ? core::rgba(255, 0, 0, 255) : core::rgba(0, 0, 255, 255),
-				static_cast<uint16_t>(back ? pie_chart_wedge_id_base : pie_chart_wedge_id_base + 1),
+				static_cast<uint16_t>(back ? ui::pie_chart_wedge_id_base : ui::pie_chart_wedge_id_base + 1),
 				back && raise_back,
 			};
 		}
 
 		scene.hole_color = core::rgba(0, 255, 0, 255);
-		render_pie_chart(chart, scene);
+		ui::render_pie_chart(chart, scene);
 	};
 
-	chart_surface chart;
+	ui::chart_surface chart;
 	build(false, chart);
 
 	const auto extent = chart.extent();
 
-	assert_equal(static_cast<int>(pie_chart_hole_id), static_cast<int>(chart.id_at({extent.cx / 2, extent.cy / 2})),
+	assert_equal(static_cast<int>(ui::pie_chart_hole_id),
+	             static_cast<int>(chart.id_at({extent.cx / 2, extent.cy / 2})),
 	             "the well floor is what the centre of the chart points at", "pie chart");
 
 	auto back_pixels = 0;
@@ -1702,9 +1774,9 @@ static void should_point_at_the_pie_wedge_that_was_drawn()
 		for (auto x = 1; x < extent.cx - 1; ++x)
 		{
 			const auto id = chart.id_at({x, y});
-			if (id < pie_chart_wedge_id_base) continue;
+			if (id < ui::pie_chart_wedge_id_base) continue;
 
-			const auto back = id == pie_chart_wedge_id_base;
+			const auto back = id == ui::pie_chart_wedge_id_base;
 			if (back) back_top = std::min(back_top, y);
 
 			// Only pixels the reduction did not mix, so this measures the identity buffer rather
@@ -1734,7 +1806,7 @@ static void should_point_at_the_pie_wedge_that_was_drawn()
 	assert_equal(true, front_pixels > 200, "the front half is drawn", "pie chart");
 	assert_equal(0, mismatches, "every identity names the wedge whose colour that pixel is", "pie chart");
 
-	chart_surface raised;
+	ui::chart_surface raised;
 	build(true, raised);
 
 	auto raised_back_top = extent.cy;
@@ -1743,7 +1815,7 @@ static void should_point_at_the_pie_wedge_that_was_drawn()
 	{
 		for (auto x = 0; x < extent.cx; ++x)
 		{
-			if (raised.id_at({x, y}) == pie_chart_wedge_id_base) raised_back_top = std::min(raised_back_top, y);
+			if (raised.id_at({x, y}) == ui::pie_chart_wedge_id_base) raised_back_top = std::min(raised_back_top, y);
 		}
 	}
 
@@ -1753,13 +1825,13 @@ static void should_point_at_the_pie_wedge_that_was_drawn()
 static void should_reach_every_month_block_in_the_calendar()
 {
 	const sizei extent(240, 20);
-	const calendar_chart_style style{3, 2, 4, 2};
+	const ui::calendar_chart_style style{3, 2, 4, 2};
 
-	const auto build = [extent, style](const bool raise, chart_surface& chart)
+	const auto build = [extent, style](const bool raise, ui::chart_surface& chart)
 	{
 		assert_equal(true, chart.prepare(extent), "prepare the calendar surface", "calendar chart");
 
-		std::vector<calendar_chart_cell> cells;
+		std::vector<ui::calendar_chart_cell> cells;
 
 		for (auto m = 0; m < 12; ++m)
 		{
@@ -1769,14 +1841,14 @@ static void should_reach_every_month_block_in_the_calendar()
 			cells.emplace_back(recti(core::mul_div(m, extent.cx, 12), 0, core::mul_div(m + 1, extent.cx, 12),
 			                         extent.cy),
 			                   future ? 0 : m, core::rgba(200, 200, 200, 255),
-			                   future ? chart_surface::no_id : static_cast<uint16_t>(m + 1), raise && m == 5);
+			                   future ? ui::chart_surface::no_id : static_cast<uint16_t>(m + 1), raise && m == 5);
 		}
 
-		render_calendar_chart(chart, cells, style);
+		ui::render_calendar_chart(chart, cells, style);
 		return cells;
 	};
 
-	chart_surface chart;
+	ui::chart_surface chart;
 	const auto cells = build(false, chart);
 
 	std::array<int, 13> found{};
@@ -1792,7 +1864,7 @@ static void should_reach_every_month_block_in_the_calendar()
 		for (auto x = 0; x < extent.cx; ++x)
 		{
 			const auto id = chart.id_at({x, y});
-			if (id == chart_surface::no_id) continue;
+			if (id == ui::chart_surface::no_id) continue;
 
 			found[id] += 1;
 			top[id] = std::min(top[id], y);
@@ -1816,7 +1888,7 @@ static void should_reach_every_month_block_in_the_calendar()
 	// Height is what carries the count, so the busiest month has to stand taller than a quiet one.
 	assert_equal(true, top[11] < top[2], "a busier month rises further", "calendar chart");
 
-	chart_surface raised;
+	ui::chart_surface raised;
 	build(true, raised);
 
 	auto raised_top = extent.cy;
@@ -1839,7 +1911,7 @@ static void should_keep_an_overlapped_month_selectable()
 	// of its own to be pointed at. This is the contract that clamp has to honour, and the second
 	// pass here is the negative control: without the clamp the month above is simply gone.
 	const sizei extent(60, 32);
-	const calendar_chart_style style{2, 2, 3, 2};
+	const ui::calendar_chart_style style{2, 2, 3, 2};
 	constexpr auto row_height = 16;
 	constexpr auto depth_y = 2;
 	constexpr auto min_exposed = 4;
@@ -1852,18 +1924,18 @@ static void should_keep_an_overlapped_month_selectable()
 
 	const auto reachable = [&](const int lower_height)
 	{
-		chart_surface chart;
+		ui::chart_surface chart;
 		assert_equal(true, chart.prepare(extent), "prepare the calendar surface", "calendar overlap");
 
 		// Cells are given in drawing order: the upper row first, so the block below occludes it.
-		const std::vector<calendar_chart_cell> cells{
+		const std::vector<ui::calendar_chart_cell> cells{
 			{recti(0, 0, 30, row_height), upper_height, core::rgba(200, 200, 200, 255), 1, false},
 			{recti(30, 0, 60, row_height), 0, core::rgba(200, 200, 200, 255), 2, false},
 			{recti(0, row_height, 30, row_height * 2), lower_height, core::rgba(120, 120, 120, 255), 3, false},
 			{recti(30, row_height, 60, row_height * 2), 10, core::rgba(120, 120, 120, 255), 4, false},
 		};
 
-		render_calendar_chart(chart, cells, style);
+		ui::render_calendar_chart(chart, cells, style);
 
 		std::array<int, 5> found{};
 
@@ -1872,7 +1944,7 @@ static void should_keep_an_overlapped_month_selectable()
 			for (auto x = 0; x < extent.cx; ++x)
 			{
 				const auto id = chart.id_at({x, y});
-				if (id != chart_surface::no_id) found[id] += 1;
+				if (id != ui::chart_surface::no_id) found[id] += 1;
 			}
 		}
 

@@ -295,10 +295,10 @@ namespace faces
 			return value >= 1 && value <= 8 ? static_cast<libmug::orientation>(value) : libmug::orientation::top_left;
 		}
 
-
 		// A decode as libmug reads it, without a copy: packed 32-bit as its blue, green and red, NV12 as its two
 		// planes, each with the orientation it is shown in. None for any other format.
-		std::optional<libmug::image_view> libmug_view(const core::const_surface_ptr& surface, const bool luma_only = false)
+		std::optional<libmug::image_view> libmug_view(const core::const_surface_ptr& surface,
+		                                              const bool luma_only = false)
 		{
 			if (!core::is_valid(surface)) return {};
 
@@ -308,9 +308,20 @@ namespace faces
 
 			// Detection uses only the luma plane, irrespective of the matrix used to reconstruct RGB.
 			if (nv12 && luma_only)
-				return libmug::image_view{v.pixels, v.stride, v.width, v.height, libmug::pixel_format::gray8,
-				                          v.limited_range, to_libmug(v.orientation)};
+				return libmug::image_view{v.pixels,
+				                          v.stride,
+				                          v.width,
+				                          v.height,
+				                          libmug::pixel_format::gray8,
+				                          v.limited_range,
+				                          to_libmug(v.orientation)};
 
+			static_assert(std::to_underlying(core::pixel_format::bgrx8) ==
+			              std::to_underlying(libmug::pixel_format::bgrx8));
+			static_assert(std::to_underlying(core::pixel_format::bgra8) ==
+			              std::to_underlying(libmug::pixel_format::bgra8));
+			static_assert(std::to_underlying(core::pixel_format::nv12) ==
+			              std::to_underlying(libmug::pixel_format::nv12));
 			auto view = core::view_as<libmug::image_view>(v);
 			if (!view.valid()) return {};
 			view.orientation = to_libmug(v.orientation);

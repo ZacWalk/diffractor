@@ -214,6 +214,7 @@ void av_platform_decode_lock(const AVHWFramesContext* frames, render::video_pict
 	                                                 : nullptr;
 	if (!hwctx) return;
 
+	picture.handle_kind = render::video_handle_kind::d3d11_texture2d;
 	picture.lock = hwctx->lock;
 	picture.unlock = hwctx->unlock;
 	picture.lock_context = hwctx->lock_ctx;

@@ -91,5 +91,11 @@ std::unique_ptr<screen_recording> start_screen_recording(const screen_recording_
 
 void register_platform_tests(view_state& state, test_registry& tests)
 {
+#ifdef __linux__
 	register_platform_linux_tests(state, tests);
+	register_platform_linux_mtp_tests(state, tests);
+#else
+	(void)state;
+	(void)tests;
+#endif
 }

@@ -4,15 +4,15 @@
 !define PRODUCT32_EXE "diffractor32.exe"
 !define PRODUCT64_EXE "diffractor64.exe"
 !define PRODUCT_PUBLISHER "Diffractor"
-!define BUILD_NUM "1317"
-!define PRODUCT_VERSION "1.27.5"
-!define FILE_VERSION "1.27.5.${BUILD_NUM}"
-!define PRODUCT_WEB_SITE "http://www.Diffractor.com/"
+!define BUILD_NUM "1318"
+!define PRODUCT_VERSION "1.27.6"
+!define FILE_VERSION "1.27.6.${BUILD_NUM}"
+!define PRODUCT_WEB_SITE "https://www.diffractor.com/"
 !define PRODUCT_STARTMENU_REGVAL "NSIS:StartMenuDir"
 !define PRODUCT_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
 !define PRODUCT_SETTINGS_KEY "Software\${PRODUCT_NAME}"
 !define PRODUCT_DEFAULT_DIR_KEY "${PRODUCT_SETTINGS_KEY}\InstallDir"
-!define PRODUCT_UNINST_ROOT_KEY "HKLM"
+!define PRODUCT_UNINST_ROOT_KEY "HKCU"
 
 ; Language Selection Dialog Settings
 !define MUI_LANGDLL_REGISTRY_ROOT "${PRODUCT_UNINST_ROOT_KEY}"
@@ -35,31 +35,41 @@ Unicode True
 
 ${StrStr} # Supportable for Install Sections and Functions
  
-Function un.CloseProgram 
+Function un.CloseProgram
   Exch $1
   Push $0
+  Push $2
+  StrCpy $2 0
   loop:
     FindWindow $0 $1
     IntCmp $0 0 done
+    IntCmp $2 50 done done
       SendMessage $0 ${WM_CLOSE} 0 0
-    Sleep 100 
-    Goto loop 
-  done: 
-  Pop $0 
+    IntOp $2 $2 + 1
+    Sleep 100
+    Goto loop
+  done:
+  Pop $2
+  Pop $0
   Pop $1
 FunctionEnd
 
-Function .CloseProgram 
+Function .CloseProgram
   Exch $1
   Push $0
+  Push $2
+  StrCpy $2 0
   loop:
     FindWindow $0 $1
     IntCmp $0 0 done
+    IntCmp $2 50 done done
       SendMessage $0 ${WM_CLOSE} 0 0
-    Sleep 100 
-    Goto loop 
-  done: 
-  Pop $0 
+    IntOp $2 $2 + 1
+    Sleep 100
+    Goto loop
+  done:
+  Pop $2
+  Pop $0
   Pop $1
 FunctionEnd
 
@@ -138,7 +148,7 @@ BrandingText "${PRODUCT_NAME} ${PRODUCT_VERSION}.${BUILD_NUM}"
 
 OutFile "..\diffractor-setup.exe"
 InstallDir "$LOCALAPPDATA\${PRODUCT_NAME}"
-InstallDirRegKey HKLM "${PRODUCT_DEFAULT_DIR_KEY}" ""
+InstallDirRegKey HKCU "${PRODUCT_DEFAULT_DIR_KEY}" ""
 ShowInstDetails show
 ShowUnInstDetails show
 SetCompressor /SOLID /FINAL lzma
@@ -418,11 +428,11 @@ Section "Diffractor"
 		StrCpy $PRODUCT_EXE "${PRODUCT32_EXE}"
 	${EndIf}  
 
-	; The running window is found by its class: DIFF_MAIN up to 1.27.2, LIBDESKTOP_MAIN since the
-	; window layer moved into libdesktop. Missing either leaves that build running, and its exe locked.
+	; The running window is found by its class: DIFF_MAIN up to 1.27.2, LIBDESKTOP_MAIN_diffractor from 1.27.6
+	; onwards (per-app class so updating Diffractor never closes other libdesktop apps).
 	Push "DIFF_MAIN"
 	Call .CloseProgram
-	Push "LIBDESKTOP_MAIN"
+	Push "LIBDESKTOP_MAIN_diffractor"
 	Call .CloseProgram
     
 	; Everything installed here is application data, never user data, and each release
@@ -572,7 +582,7 @@ Section "Uninstall"
 	; Both window classes, as the install section closes them.
 	Push "DIFF_MAIN"
 	Call un.CloseProgram
-	Push "LIBDESKTOP_MAIN"
+	Push "LIBDESKTOP_MAIN_diffractor"
 	Call un.CloseProgram
 
 	; remove registry keys

@@ -256,7 +256,7 @@ class av_session final : public std::enable_shared_from_this<av_session>
 	std::atomic<std::shared_ptr<audio_resampler>> _playback_resampler;
 	std::atomic<std::shared_ptr<audio_resampler>> _vis_resampler;
 
-	av_host& _host;
+	av_host _host;
 	std::function<void(core::file_path, double)> _save_media_position;
 
 	// Wakes the player's video decode thread, called when the presenter takes frames: the only point at which the
@@ -266,7 +266,7 @@ class av_session final : public std::enable_shared_from_this<av_session>
 	std::function<void()> _decode_wake;
 
 public:
-	av_session(av_host& host, std::function<void(core::file_path, double)> save_media_position,
+	av_session(const av_host host, std::function<void(core::file_path, double)> save_media_position,
 	           std::function<void()> decode_wake = {}) :
 		_host(host), _save_media_position(std::move(save_media_position)), _decode_wake(std::move(decode_wake))
 	{
@@ -1151,7 +1151,7 @@ class av_player final : public std::enable_shared_from_this<av_player>
 	mutable _Guarded_by_(_thread_mutex) std::string _play_audio_device_id;
 
 	_Guarded_by_(_queue_mutex) std::deque<std::function<void(std::shared_ptr<av_player>)>> _q;
-	av_host& _host;
+	av_host _host;
 	std::function<void(core::file_path, double)> _save_media_position;
 
 	// Each of the read, video and audio threads' loops while it runs, which a wake reaches. None before the loop
@@ -1165,7 +1165,7 @@ class av_player final : public std::enable_shared_from_this<av_player>
 	platform::worker_thread_ptr _audio_thread;
 
 public:
-	av_player(av_host& host, std::function<void(core::file_path, double)> save_media_position = {}) :
+	av_player(const av_host host, std::function<void(core::file_path, double)> save_media_position = {}) :
 		_host(host), _save_media_position(std::move(save_media_position))
 	{
 	}

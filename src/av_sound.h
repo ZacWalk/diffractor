@@ -61,8 +61,8 @@ public:
 		// A failed realloc answers null and leaves the old block where it was. Assigning the result
 		// unexamined leaked that block and kept a size describing memory that was not there, which
 		// the next append then wrote into. Refused, the buffer holds nothing and plays silence.
-		auto* const resized = static_cast<uint8_t*>(
-			_aligned_realloc(data, static_cast<size_t>(wanted) + static_cast<size_t>(data_padding), data_alignment));
+		auto* const resized = static_cast<uint8_t*>(core::aligned_realloc(
+			data, static_cast<size_t>(wanted) + static_cast<size_t>(data_padding), data_alignment));
 
 		if (resized)
 		{
@@ -78,7 +78,7 @@ public:
 		end_pos = 0;
 	}
 
-	~audio_buffer() override { _aligned_free(data); }
+	~audio_buffer() { core::aligned_free(data); }
 
 	bool is_empty() const { return start_pos == end_pos; }
 
@@ -127,7 +127,7 @@ public:
 		{
 			if (bytes_in <= size)
 			{
-				memcpy_s(data, size, data_in, bytes_in);
+				if (bytes_in > 0) std::memcpy(data, data_in, bytes_in);
 				start_pos = 0;
 				end_pos = bytes_in;
 				time = time_in;
@@ -140,14 +140,14 @@ public:
 
 			if (bytes_in > avail_bytes() && start_pos > 0)
 			{
-				memmove_s(data, size, data + start_pos, original_used_bytes);
+				if (original_used_bytes > 0) std::memmove(data, data + start_pos, original_used_bytes);
 				start_pos = 0;
 				end_pos = original_used_bytes;
 			}
 
 			if (bytes_in <= avail_bytes())
 			{
-				memcpy_s(data + end_pos, size - end_pos, data_in, bytes_in);
+				if (bytes_in > 0) std::memcpy(data + end_pos, data_in, bytes_in);
 				end_pos += bytes_in;
 
 				const auto bps = format.bytes_per_second();
@@ -163,7 +163,7 @@ public:
 		if (blank_bytes > avail_bytes() && start_pos > 0)
 		{
 			const auto bytes = used_bytes();
-			memmove_s(data, size, data + start_pos, bytes);
+			if (bytes > 0) std::memmove(data, data + start_pos, bytes);
 			start_pos = 0;
 			end_pos = bytes;
 		}

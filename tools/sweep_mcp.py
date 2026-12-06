@@ -567,6 +567,11 @@ class Sweep:
                 continue
             if command.get("needs") == "refused" or name in WINDOW or f"run {name}" in self.pressed:
                 continue
+            current = self.call("command_list", {"contains": name, "enabled_only": True}).get(
+                "structuredContent", {}).get("commands", [])
+            if not any(c["name"] == name for c in current):
+                self.skipped[name] = "no longer offered after another action changed the view"
+                continue
             if name.startswith("menu_") or name == "playback_menu":
                 if name == LANGUAGE_MENU:
                     self.skipped[name] = "its rows change the language every label is in"

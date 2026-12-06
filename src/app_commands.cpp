@@ -42,7 +42,7 @@
 
 extern bool toggle_details_state;
 
-bool can_process_selection_or_explain(const view_state& s, const view_host_base_ptr& view, const ui::frame_ptr& parent,
+bool can_process_selection_or_explain(const view_state& s, view_host_base* view, ui::frame& parent,
                                       const std::string_view title, const df::process_items_type type)
 {
 	const auto can_process = s.can_process_selection_and_mark_errors(view, type);
@@ -52,7 +52,7 @@ bool can_process_selection_or_explain(const view_state& s, const view_host_base_
 	return false;
 }
 
-static void zoom_invoke(const view_state& s, const ui::frame_ptr& /*parent*/)
+static void zoom_invoke(const view_state& s, ui::frame& /*parent*/)
 {
 	const auto display = s.display_state();
 
@@ -112,20 +112,19 @@ static void edit_invoke(view_state& s)
 	}
 }
 
-static void containing_folder_invoke(view_state& s, const ui::frame_ptr& /*parent*/, const view_host_base_ptr& view)
+static void containing_folder_invoke(view_state& s, ui::frame& /*parent*/, view_host_base* view)
 {
 	const auto i = s.command_item();
 
 	if (i)
 	{
-		core::unique_paths selection;
+		df::unique_paths selection;
 		selection.emplace(i->path());
 		s.open(view, i->containing(), selection);
 	}
 }
 
-static void open_in_file_browser_invoke(const view_state& s, const ui::frame_ptr& parent,
-                                        const view_host_base_ptr& view)
+static void open_in_file_browser_invoke(const view_state& s, ui::frame& parent, view_host_base* view)
 {
 	if (can_process_selection_or_explain(s, view, parent, tt.open_in_browser_title,
 	                                     df::process_items_type::local_file_or_folder))
@@ -144,7 +143,7 @@ static void open_in_file_browser_invoke(const view_state& s, const ui::frame_ptr
 	}
 }
 
-static void new_folder_invoke(view_state& s, const ui::frame_ptr& parent, const view_host_base_ptr& view)
+static void new_folder_invoke(view_state& s, ui::frame& parent, view_host_base* view)
 {
 	if (!s.search().is_showing_folder()) return;
 
@@ -168,13 +167,13 @@ static void new_folder_invoke(view_state& s, const ui::frame_ptr& parent, const 
 	}
 	else
 	{
-		core::unique_paths selection;
+		df::unique_paths selection;
 		selection.emplace(new_path);
 		s.open(view, s.search(), selection);
 	}
 }
 
-static void burn_command_invoke(view_state& s, const ui::frame_ptr& parent, const view_host_base_ptr& view)
+static void burn_command_invoke(view_state& s, ui::frame& parent, view_host_base* view)
 {
 	const auto dlg = make_dlg(parent);
 	const auto title = tt.burn_title;
@@ -184,23 +183,19 @@ static void burn_command_invoke(view_state& s, const ui::frame_ptr& parent, cons
 	if (can_process_selection_or_explain(s, view, parent, title, df::process_items_type::local_file_or_folder))
 	{
 		const auto items = s.selected_items();
-		auto title_control = std::make_shared<ui::title_control2>(dlg->_frame, icon_index::disk, title,
+		auto title_control = std::make_unique<ui::title_control2>(dlg->frame(), icon_index::disk, title,
 		                                                          format_plural_text(tt.burn_info_fmt, items),
 		                                                          std::vector<core::const_surface_ptr>{}, items.size());
 		title_control->selection_async(items.thumbs(), items.size(), s._async);
-		const std::vector<view_element_ptr> controls = {
-			set_margin(title_control),
-			std::make_shared<divider_element>(),
-			set_margin(std::make_shared<text_element>(tt.burn_help)),
-			std::make_shared<divider_element>(),
-			std::make_shared<ui::ok_cancel_control>(dlg->_frame, tt.burn_stage),
-		};
-
-		if (dlg->show_modal(controls) == ui::close_result::ok)
+		if (dlg->show_modal({
+				set_margin(std::move(title_control)),
+				std::make_unique<divider_element>(),
+				set_margin(std::make_unique<text_element>(tt.burn_help)),
+				std::make_unique<divider_element>(),
+				std::make_unique<ui::ok_cancel_control>(dlg->frame(), tt.burn_stage),
+			}) == ui::close_result::ok)
 		{
-			record_feature_use(features::burn_to_disk);
-
-			if (!platform::burn_to_cd(items.file_paths(true), items.folder_paths()))
+			if (!df::burn_to_cd(items.file_paths(true), items.folder_paths()))
 			{
 				dlg->show_message(icon_index::error, title, tt.burn_failed);
 			}
@@ -208,12 +203,11 @@ static void burn_command_invoke(view_state& s, const ui::frame_ptr& parent, cons
 	}
 }
 
-static void print_invoke(const view_state& s, const ui::frame_ptr& parent, const view_host_base_ptr& view)
+static void print_invoke(const view_state& s, ui::frame& parent, view_host_base* view)
 {
 	if (can_process_selection_or_explain(s, view, parent, tt.print_title, df::process_items_type::local_file))
 	{
 		const auto& items = s.selected_items();
-		record_feature_use(features::print);
 		platform::print(items.file_paths(false), items.folder_paths());
 	}
 }
@@ -225,7 +219,7 @@ quadd rotate_command_crop_bounds(const sizei dimensions, const core::orientation
 	return quadd(dimensions).transform(to_simple_transform_inv(current_orientation)).transform(transform);
 }
 
-static void rename_invoke(view_state& s, const ui::frame_ptr& parent, const view_host_base_ptr& view)
+static void rename_invoke(view_state& s, ui::frame& parent, view_host_base* view)
 {
 	const auto title = tt.command_rename;
 	constexpr auto icon = icon_index::rename;
@@ -246,21 +240,20 @@ static void rename_invoke(view_state& s, const ui::frame_ptr& parent, const view
 			const auto& file_system_items = items.items();
 			const auto i = file_system_items[0];
 			auto name = i->base_name();
-			auto title_control = std::make_shared<ui::title_control2>(dlg->_frame, icon, title,
+			auto title_control = std::make_unique<ui::title_control2>(dlg->frame(), icon, title,
 			                                                          format_plural_text(tt.rename_fmt, items),
 			                                                          std::vector<core::const_surface_ptr>{},
 			                                                          items.size());
 			title_control->selection_async(items.thumbs(), items.size(), s._async);
 
-			const std::vector<view_element_ptr> controls{set_margin(title_control),
-			                                             std::make_shared<divider_element>(),
-			                                             set_margin(std::make_shared<text_element>(tt.rename_label)),
-			                                             set_margin(
-															 std::make_shared<ui::edit_control>(dlg->_frame, name)),
-			                                             std::make_shared<divider_element>(),
-			                                             std::make_shared<ui::ok_cancel_control>(dlg->_frame)};
-
-			if (dlg->show_modal(controls) == ui::close_result::ok)
+			if (dlg->show_modal({
+					set_margin(std::move(title_control)),
+					std::make_unique<divider_element>(),
+					set_margin(std::make_unique<text_element>(tt.rename_label)),
+					set_margin(std::make_unique<ui::edit_control>(dlg->frame(), name)),
+					std::make_unique<divider_element>(),
+					std::make_unique<ui::ok_cancel_control>(dlg->frame()),
+				}) == ui::close_result::ok)
 			{
 				detach_file_handles detach(s);
 
@@ -310,7 +303,7 @@ static void rename_invoke(view_state& s, const ui::frame_ptr& parent, const view
 	}
 }
 
-static void file_properties_invoke(const view_state& s, const ui::frame_ptr& parent, const view_host_base_ptr& view)
+static void file_properties_invoke(const view_state& s, ui::frame& parent, view_host_base* view)
 {
 	if (can_process_selection_or_explain(s, view, parent, tt.open_properties_title,
 	                                     df::process_items_type::local_file_or_folder))
@@ -334,7 +327,7 @@ static void record_copy_or_move(view_state& s, const icon_index icon, const std:
 
 	// A sidecar that went with its item counts with it; given on its own, as a related search lists one, it is an item
 	// of its own. Told apart by what the index knows of each, before a move takes that knowledge to where it went.
-	core::unique_paths went_along;
+	df::unique_paths went_along;
 	if (pairs)
 	{
 		for (const auto& f : files)
@@ -411,7 +404,7 @@ std::vector<bool> folders_among(const std::vector<core::file_path>& paths)
 	return result;
 }
 
-static void edit_paste_invoke(view_state& s, const ui::frame_ptr& parent, const std::shared_ptr<view_frame>& view)
+static void edit_paste_invoke(view_state& s, ui::frame& parent, view_frame& view)
 {
 	const auto dlg = make_dlg(parent);
 	const auto data = platform::clipboard();
@@ -427,7 +420,7 @@ static void edit_paste_invoke(view_state& s, const ui::frame_ptr& parent, const 
 		given_is_folder = folders_among(given);
 
 		detach_file_handles detach(s);
-		shell_file_operation_ui processing(*view, parent);
+		shell_file_operation_ui processing(view, parent);
 		result = data->drop_files(s.save_path(), platform::drop_effect::none);
 		if (result.success() && (!result.created_files.files.empty() || !result.created_files.folders.empty()))
 			detach.keep_display_closed();
@@ -449,17 +442,17 @@ static void edit_paste_invoke(view_state& s, const ui::frame_ptr& parent, const 
 		{
 			const auto save_path = s.save_path();
 			const auto file_name = std::string(tt.pasted_file_name);
-			const auto results = std::make_shared<command_status>(s._async, dlg, icon_index::edit_paste,
-			                                                      tt.command_edit_paste, 1);
+			command_status status(s._async, *dlg, icon_index::edit_paste, tt.command_edit_paste, 1);
+			const auto results = status.results();
 
-			s.queue_async(async_queue::work, [&s, view = ui_owned(s._async, view), results, bitmap = std::move(bitmap),
-			                                  save_path, file_name]
+			// The view's frame is the application's, which drains its UI queue before it goes.
+			s.queue_async(async_queue::work, [&s, &view, results, bitmap = std::move(bitmap), save_path, file_name]
 			{
 				auto save_result = bitmap->save(save_path, file_name, true);
 
 				if (save_result.success())
 				{
-					s.queue_ui([&s, view, results, created_files = std::move(save_result.created_files)]
+					s.queue_ui([&s, &view, results, created_files = std::move(save_result.created_files)]
 					{
 						results->complete();
 						if (!created_files.files.empty() || !created_files.folders.empty())
@@ -467,7 +460,7 @@ static void edit_paste_invoke(view_state& s, const ui::frame_ptr& parent, const 
 							s.record_change(icon_index::edit_paste, tt.command_edit_paste.sv(), created_files.files);
 							detach_file_handles detach(s);
 							detach.keep_display_closed();
-							s.open(view.shared(), s.search(), make_unique_paths(created_files));
+							s.open(&view, s.search(), make_unique_paths(created_files));
 						}
 					});
 				}
@@ -492,11 +485,11 @@ static void edit_paste_invoke(view_state& s, const ui::frame_ptr& parent, const 
 	}
 	else
 	{
-		s.open(view, s.search(), make_unique_paths(result.created_files));
+		s.open(&view, s.search(), make_unique_paths(result.created_files));
 	}
 }
 
-static void show_flatten_invoke(view_state& s, const ui::frame_ptr& /*parent*/, const view_host_base_ptr& view)
+static void show_flatten_invoke(view_state& s, ui::frame& /*parent*/, view_host_base* view)
 {
 	const auto current_search = s.search();
 
@@ -532,8 +525,7 @@ static void zoom_navigator_mode_invoke(const view_state& state, const zoom_navig
 	state.invalidate_view(view_invalid::view_redraw | view_invalid::controller | view_invalid::options_save);
 }
 
-static void rotate_invoke(view_state& s, const ui::frame_ptr& parent, const view_host_base_ptr& view,
-                          const simple_transform t)
+static void rotate_invoke(view_state& s, ui::frame& parent, view_host_base* view, const simple_transform t)
 {
 	// Rotation rewrites each item in place, so it never needs a save folder. The only
 	// precondition is that the selection can be written back, which can_process checks below
@@ -557,31 +549,31 @@ static void rotate_invoke(view_state& s, const ui::frame_ptr& parent, const view
 		{
 			const auto surfaces = items.thumbnail_surfaces(1);
 			bool confirm_single = setting.confirm_rotations;
-			auto title_control = std::make_shared<ui::title_control2>(dlg->_frame, icon, title,
+			auto title_control = std::make_unique<ui::title_control2>(dlg->frame(), icon, title,
 			                                                          format_plural_text(tt.rotate_info_fmt, items),
 			                                                          std::vector<core::const_surface_ptr>{},
 			                                                          items.size());
 			title_control->selection_async(items.thumbs(), items.size(), s._async);
 
 			std::vector<view_element_ptr> controls;
-			controls.emplace_back(set_margin(title_control));
-			controls.emplace_back(std::make_shared<divider_element>());
+			controls.emplace_back(set_margin(std::move(title_control)));
+			controls.emplace_back(std::make_unique<divider_element>());
 
 			if (!surfaces.empty())
 			{
-				controls.emplace_back(std::make_shared<ui::before_after_control>(surfaces.front(), t));
+				controls.emplace_back(std::make_unique<ui::before_after_control>(surfaces.front(), t));
 			}
 
 			if (is_single)
 			{
 				controls.emplace_back(set_margin(
-					std::make_shared<ui::check_control>(dlg->_frame, tt.rotate_confirm_single, confirm_single)));
+					std::make_unique<ui::check_control>(dlg->frame(), tt.rotate_confirm_single, confirm_single)));
 			}
 
-			controls.emplace_back(std::make_shared<divider_element>());
-			controls.emplace_back(std::make_shared<ui::ok_cancel_control>(dlg->_frame, tt.button_rotate));
+			controls.emplace_back(std::make_unique<divider_element>());
+			controls.emplace_back(std::make_unique<ui::ok_cancel_control>(dlg->frame(), tt.button_rotate));
 
-			if (dlg->show_modal(controls) != ui::close_result::ok) return;
+			if (dlg->show_modal(std::move(controls)) != ui::close_result::ok) return;
 
 			if (is_single && confirm_single != setting.confirm_rotations)
 			{
@@ -591,9 +583,7 @@ static void rotate_invoke(view_state& s, const ui::frame_ptr& parent, const view
 		}
 
 		{
-			record_feature_use(features::rotate);
-
-			const auto results = std::make_shared<command_status>(s._async, dlg, icon, title, items.size());
+			command_status status(s._async, *dlg, icon, title, items.size());
 
 			batch_edit_spec spec;
 			spec.process_type = df::process_items_type::can_save_pixels;
@@ -643,31 +633,31 @@ static void rotate_invoke(view_state& s, const ui::frame_ptr& parent, const view
 				return result;
 			};
 
-			s.modify_items(results, items.items(), spec, view);
+			s.modify_items(status.results(), items.items(), spec, view);
 		}
 	}
 }
 
-static void desktop_background_invoke(view_state& s, const ui::frame_ptr& parent)
+static void desktop_background_invoke(view_state& s, ui::frame& parent)
 {
-	s.capture_display([&s, parent](const file_load_result& loaded)
+	// The picture arrives later, over the window while it is there.
+	s.capture_display([&s, parent = parent.id()](const file_load_result& loaded)
 	{
 		const auto title = tt.command_desktop_background;
-		auto dlg = make_dlg(parent);
+		auto dlg = make_dlg(frame_or_none(parent));
 		pause_media pause(s);
-		const std::vector<view_element_ptr> controls = {
-			set_margin(std::make_shared<ui::title_control2>(dlg->_frame, icon_index::wallpaper, title,
-		                                                    tt.desktop_background_info)),
-			std::make_shared<divider_element>(),
-			std::make_shared<wallpaper_control>(dlg->_frame, loaded, setting.desktop_background.maximize),
-			set_margin(std::make_shared<ui::check_control>(dlg->_frame, tt.maximize_image,
-		                                                   setting.desktop_background.maximize, false, false,
-		                                                   [d = dlg->_frame](bool /*checked*/) { d->invalidate(); })),
-			std::make_shared<divider_element>(),
-			std::make_shared<ui::ok_cancel_control>(dlg->_frame),
-		};
-
-		if (dlg->show_modal(controls) == ui::close_result::ok)
+		if (dlg->show_modal({
+				set_margin(std::make_unique<ui::title_control2>(dlg->frame(), icon_index::wallpaper, title,
+		                                                        tt.desktop_background_info)),
+				std::make_unique<divider_element>(),
+				std::make_unique<wallpaper_control>(dlg->frame(), loaded, setting.desktop_background.maximize),
+				set_margin(std::make_unique<ui::check_control>(dlg->frame(), tt.maximize_image,
+		                                                       setting.desktop_background.maximize, false, false,
+		                                                       [&d = dlg->frame()](bool /*checked*/)
+		{ d.invalidate(); })),
+				std::make_unique<divider_element>(),
+				std::make_unique<ui::ok_cancel_control>(dlg->frame()),
+			}) == ui::close_result::ok)
 		{
 			constexpr auto write_extension = ".png";
 			const auto write_path = core::file_path(known_path(platform::known_folder::app_data), "wallpaper",
@@ -679,7 +669,8 @@ static void desktop_background_invoke(view_state& s, const ui::frame_ptr& parent
 			const auto dimensions = setting.desktop_background.maximize ? sizei(max_dim, max_dim) : screen_extent;
 			const auto encode_params = make_file_encode_params();
 
-			const auto results = std::make_shared<command_status>(s._async, dlg, icon_index::wallpaper, title, 1);
+			command_status status(s._async, *dlg, icon_index::wallpaper, title, 1);
+			const auto results = status.results();
 
 			// Writing a screen-sized PNG twice is far too slow to run on the UI thread. Only the
 			// wallpaper switch comes back, and a failure is now reported instead of being
@@ -714,7 +705,7 @@ static void desktop_background_invoke(view_state& s, const ui::frame_ptr& parent
 				{
 					s.queue_ui([results, write_path]
 					{
-						platform::set_desktop_wallpaper(write_path);
+						df::set_desktop_wallpaper(write_path);
 						results->complete();
 					});
 				}
@@ -729,7 +720,7 @@ static void desktop_background_invoke(view_state& s, const ui::frame_ptr& parent
 	});
 }
 
-static void capture_invoke(view_state& s, const ui::frame_ptr& parent)
+static void capture_invoke(view_state& s, ui::frame& parent)
 {
 	// Read now, not when the frame arrives: the frame is of this item, so this is the name it has
 	// to be offered under. Reading it in the callback named the capture after whatever the display
@@ -739,7 +730,8 @@ static void capture_invoke(view_state& s, const ui::frame_ptr& parent)
 
 	if (!item) return;
 
-	s.capture_display([&s, parent, source_path = item->path()](const file_load_result& lr)
+	// The frame arrives later, over the window while it is there.
+	s.capture_display([&s, parent = parent.id(), source_path = item->path()](const file_load_result& lr)
 	{
 		if (!lr.is_empty())
 		{
@@ -760,7 +752,7 @@ static void capture_invoke(view_state& s, const ui::frame_ptr& parent)
 
 				if (!ff.save(save_path, lr))
 				{
-					const auto dlg = make_dlg(parent);
+					const auto dlg = make_dlg(frame_or_none(parent));
 					dlg->show_message(icon_index::error, tt.command_capture, tt.platform_text.error_save_image);
 				}
 			}
@@ -768,7 +760,7 @@ static void capture_invoke(view_state& s, const ui::frame_ptr& parent)
 	});
 }
 
-static void related_invoke(view_state& s, const ui::frame_ptr& /*parent*/, const view_host_base_ptr& view)
+static void related_invoke(view_state& s, ui::frame& /*parent*/, view_host_base* view)
 {
 	const auto i = s.command_item();
 
@@ -780,12 +772,13 @@ static void related_invoke(view_state& s, const ui::frame_ptr& /*parent*/, const
 	}
 }
 
-static void favorite_tags_invoke(view_state& s, const ui::frame_ptr& parent)
+static void favorite_tags_invoke(view_state& s, ui::frame& parent)
 {
 	auto dlg = make_dlg(parent);
 	auto favorite_tags = setting.favorite_tags;
-	auto edit = std::make_shared<ui::multi_line_edit_control>(dlg->_frame, favorite_tags);
-	auto content = std::make_shared<ui::group_control>();
+	auto edit = std::make_unique<ui::multi_line_edit_control>(dlg->frame(), favorite_tags);
+	auto* const edit_raw = edit.get();
+	auto content = std::make_unique<ui::group_control>();
 	const auto toolbar_refresh = std::make_shared<ui::recommended_words_control::refresh_group::element_type>();
 	const auto unique_favorites = [&favorite_tags]
 	{
@@ -803,7 +796,7 @@ static void favorite_tags_invoke(view_state& s, const ui::frame_ptr& parent)
 		return std::ranges::find_if(favorites, [tag](const std::string_view favorite)
 		{ return core::icmp(favorite, tag) == 0; }) != favorites.end();
 	};
-	const auto toggle_favorite = [&favorite_tags, edit, unique_favorites](const std::string_view tag)
+	const auto toggle_favorite = [&favorite_tags, edit_raw, unique_favorites](const std::string_view tag)
 	{
 		auto favorites = unique_favorites();
 		const auto found = std::ranges::find_if(favorites, [tag](const std::string_view favorite)
@@ -811,16 +804,16 @@ static void favorite_tags_invoke(view_state& s, const ui::frame_ptr& parent)
 		if (found == favorites.end()) favorites.emplace_back(tag);
 		else favorites.erase(found);
 		favorite_tags = core::combine(favorites);
-		edit->text(favorite_tags);
+		edit_raw->text(favorite_tags);
 	};
 	favorite_tags = core::combine(unique_favorites());
-	edit->text(favorite_tags);
+	edit_raw->text(favorite_tags);
 
-	content->add(set_margin(std::make_shared<text_element>(tt.help_tag1)));
-	content->add(set_margin(std::make_shared<text_element>(tt.help_tag2)));
-	content->add(edit);
+	content->add(set_margin(std::make_unique<text_element>(tt.help_tag1)));
+	content->add(set_margin(std::make_unique<text_element>(tt.help_tag2)));
+	content->add(std::move(edit));
 
-	core::string_counts common_counts;
+	df::string_counts common_counts;
 	for (const auto& tag : s.item_index.distinct_tags())
 	{
 		++common_counts[tag.first];
@@ -830,9 +823,9 @@ static void favorite_tags_invoke(view_state& s, const ui::frame_ptr& parent)
 	const auto common_tags = top_map(common_counts, 20);
 	if (!common_tags.empty())
 	{
-		content->add(std::make_shared<ui::title_control>(tt.tags_common_label));
+		content->add(std::make_unique<ui::title_control>(tt.tags_common_label));
 		content->add(
-			set_margin(std::make_shared<ui::recommended_words_control>(dlg->_frame, common_tags, toggle_favorite,
+			set_margin(std::make_unique<ui::recommended_words_control>(dlg->frame(), common_tags, toggle_favorite,
 		                                                               contains_favorite, toolbar_refresh)));
 	}
 
@@ -850,25 +843,25 @@ static void favorite_tags_invoke(view_state& s, const ui::frame_ptr& parent)
 	};
 	for (const auto tag : core::split(tt.default_favorite_tags, true)) append_workflow_tag(tag);
 	for (const auto tag : workflow_tags) append_workflow_tag(tag);
-	content->add(std::make_shared<ui::title_control>(tt.tags_workflow_label));
+	content->add(std::make_unique<ui::title_control>(tt.tags_workflow_label));
 	content->add(
-		set_margin(std::make_shared<ui::recommended_words_control>(dlg->_frame, workflow_suggestions, toggle_favorite,
+		set_margin(std::make_unique<ui::recommended_words_control>(dlg->frame(), workflow_suggestions, toggle_favorite,
 	                                                               contains_favorite, toolbar_refresh)));
 
 	std::vector<view_element_ptr> controls;
 	controls.emplace_back(
-		set_margin(std::make_shared<ui::title_control2>(dlg->_frame, icon_index::tag, tt.customise_tags_title,
+		set_margin(std::make_unique<ui::title_control2>(dlg->frame(), icon_index::tag, tt.customise_tags_title,
 	                                                    tt.customise_tags_help)));
-	controls.emplace_back(std::make_shared<divider_element>());
-	controls.emplace_back(content);
-	controls.emplace_back(std::make_shared<divider_element>());
-	controls.emplace_back(std::make_shared<ui::ok_cancel_control>(dlg->_frame));
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::move(content));
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::make_unique<ui::ok_cancel_control>(dlg->frame()));
 
 	pause_media pause(s);
 
 	// The edit box and the suggestion toolbars all write to the local copy, so Cancel and
 	// Escape leave the saved favourites alone.
-	if (dlg->show_modal(controls, {54}, {66}) != ui::close_result::ok) return;
+	if (dlg->show_modal(std::move(controls), {54}, {66}) != ui::close_result::ok) return;
 
 	favorite_tags = core::combine(unique_favorites());
 	setting.favorite_tags = favorite_tags;
@@ -876,7 +869,7 @@ static void favorite_tags_invoke(view_state& s, const ui::frame_ptr& parent)
 	                  view_invalid::tooltip);
 }
 
-static void rate_items_invoke(view_state& s, const ui::frame_ptr& parent, const view_host_base_ptr& view, int r)
+static void rate_items_invoke(view_state& s, ui::frame& parent, view_host_base* view, int r)
 {
 	auto dlg = make_dlg(parent);
 	metadata_edits edits;
@@ -884,13 +877,12 @@ static void rate_items_invoke(view_state& s, const ui::frame_ptr& parent, const 
 
 	constexpr auto icon = icon_index::star;
 	const auto title = tt.prop_name_rating;
-	const auto results = std::make_shared<command_status>(s._async, dlg, icon, title, s.selected_count());
+	command_status status(s._async, *dlg, icon, title, s.selected_count());
 
-	s.modify_items(results, icon, title, s.selected_items().items(), edits, view);
+	s.modify_items(status.results(), icon, title, s.selected_items().items(), edits, view);
 }
 
-static void label_items_invoke(view_state& s, const ui::frame_ptr& parent, const view_host_base_ptr& view,
-                               const std::string_view label)
+static void label_items_invoke(view_state& s, ui::frame& parent, view_host_base* view, const std::string_view label)
 {
 	const auto selected = s.selected_items();
 	const auto& items = selected.items();
@@ -907,13 +899,12 @@ static void label_items_invoke(view_state& s, const ui::frame_ptr& parent, const
 
 	constexpr auto icon = icon_index::flag;
 	const auto title = tt.prop_name_label;
-	const auto results = std::make_shared<command_status>(s._async, dlg, icon, title, items.size());
+	command_status status(s._async, *dlg, icon, title, items.size());
 
-	s.modify_items(results, icon, title, items, edits, view);
+	s.modify_items(status.results(), icon, title, items, edits, view);
 }
 
-static void cut_copy_invoke(const view_state& s, const ui::frame_ptr& parent, const view_host_base_ptr& view,
-                            const bool is_move)
+static void cut_copy_invoke(const view_state& s, ui::frame& parent, view_host_base* view, const bool is_move)
 {
 	const auto title = is_move ? tt.command_edit_cut : tt.command_edit_copy;
 
@@ -965,34 +956,71 @@ static void copy_item_path_invoke(const view_state& s)
 	if (!paths.empty()) platform::set_clipboard(paths);
 }
 
-class folder_auto_complete final :
-	public std::enable_shared_from_this<folder_auto_complete>,
-	public ui::complete_strategy_t
+// The user's own folders - home, Desktop, Documents, Downloads, the media folders and the sync clients' - each weighing
+// as a recent destination does, and the folders in each, a little. It asks the file system, so a worker reads it.
+static df::folder_counts read_destination_places()
+{
+	using platform::known_folder;
+	const auto local = platform::local_folders();
+	const core::folder_path places[] = {platform::known_path(known_folder::home),
+	                                    local.desktop,
+	                                    platform::known_path(known_folder::documents),
+	                                    local.downloads,
+	                                    local.pictures,
+	                                    local.video,
+	                                    local.music,
+	                                    local.onedrive_pictures,
+	                                    local.onedrive_video,
+	                                    local.onedrive_music,
+	                                    local.dropbox_photos};
+
+	df::folder_counts result;
+	for (const auto place : places)
+		if (!place.is_empty()) result[place] = 2 << 8;
+
+	core::unique_folders listed;
+	for (const auto place : places)
+	{
+		if (place.is_empty() || !listed.emplace(place).second) continue;
+
+		for (const auto& child : platform::select_folders(core::item_selector(place), setting.show_hidden))
+		{
+			const auto folder = place.combine(child.name);
+			if (!result.contains(folder)) result[folder] = 1 << 6;
+		}
+	}
+
+	return result;
+}
+
+class folder_auto_complete final : public ui::complete_strategy_t
 {
 	view_state& _state;
-	std::shared_ptr<const core::folder_counts> _folders;
+	std::shared_ptr<const df::folder_counts> _folders;
 	std::shared_ptr<std::atomic_uint64_t> _latest_request = std::make_shared<std::atomic_uint64_t>(0);
 	destination_folder_enumerator _enumerate_child_folders;
+	destination_places_reader _read_places;
+	// The user's own folders, as the first search's worker read them, for the searches after it.
+	std::shared_ptr<const df::folder_counts> _places;
 	std::vector<core::folder_path> _recents;
-	ui::frame_ptr _parent;
-	ui::auto_complete_match_ptr _selected;
+	platform::borrowed<ui::auto_complete_match> _selected;
 	uint64_t _request_id = 0;
-	std::weak_ptr<void> _picker_lifetime;
-	// The dialog a double-click on a folder answers, as OK does.
-	ui::dialog_frame_ptr _dialog;
+	// The dialog a double-click on a folder answers, as OK does, by id: none for a picker in no dialog.
+	ui::frame_id _dialog = 0;
+	// Says the folder chosen in the search box, while the box lives.
+	std::function<void(const std::string&)> _show_folder;
+	// What the worker finds reaches the picker only while it lives.
+	platform::ui_scope _scope;
 
 public:
 	std::string no_results_message() override { return std::string(tt.type_to_search); }
 
-	std::weak_ptr<ui::search_control> _search_control;
-
-	folder_auto_complete(view_state& s, ui::frame_ptr parent, const std::shared_ptr<void>& picker_lifetime = {},
-	                     std::shared_ptr<const core::folder_counts> folders = {},
-	                     destination_folder_enumerator enumerate_child_folders = {}, ui::dialog_frame_ptr dialog = {}) :
-		_state(s),
-		_folders(folders ? std::move(folders) : std::make_shared<core::folder_counts>(_state.known_folders())),
-		_enumerate_child_folders(std::move(enumerate_child_folders)), _parent(std::move(parent)),
-		_picker_lifetime(picker_lifetime), _dialog(std::move(dialog))
+	explicit folder_auto_complete(view_state& s, std::shared_ptr<const df::folder_counts> folders = {},
+	                              destination_folder_enumerator enumerate_child_folders = {},
+	                              const ui::frame_id dialog = 0, destination_places_reader read_places = {}) :
+		_state(s), _folders(folders ? std::move(folders) : std::make_shared<df::folder_counts>(_state.known_folders())),
+		_enumerate_child_folders(std::move(enumerate_child_folders)), _read_places(std::move(read_places)),
+		_dialog(dialog)
 	{
 		resize_to_show_results = false;
 		auto_select_first = false;
@@ -1029,13 +1057,13 @@ public:
 		}
 	}
 
-	void bind_search_control(const std::shared_ptr<ui::search_control>& search_control)
+	void bind_search_control(ui::search_control& search_control)
 	{
-		_search_control = search_control;
-		_picker_lifetime = search_control;
+		_show_folder = search_control._scope.guard([&search_control](const std::string& text)
+		{ search_control.update_edit_text(text); });
 	}
 
-	void initialise(std::function<void(const ui::auto_complete_results&)> complete) override
+	void initialise(std::function<void(ui::auto_complete_results)> complete) override
 	{
 		search({}, std::move(complete));
 	}
@@ -1068,58 +1096,98 @@ public:
 		results.emplace(folder, folder_completion_candidate{folder, std::move(m), weight});
 	}
 
+	// How well a folder's own name answers what was typed - all of it, from the name's start, from the start of a word
+	// in it, or within it - a typed path answering by its last part, the name being typed in the folder before it. 0
+	// where only the folders above it answer.
+	static int name_rank(const std::string_view query, const core::folder_path folder)
+	{
+		auto typed = core::trim(query);
+		if (core::is_path(typed))
+		{
+			const auto last_slash = core::find_last_slash(typed);
+			const core::folder_path typed_in(typed.substr(0, last_slash == 0 ? 1 : last_slash));
+			if (folder.parent() != typed_in) return 0;
+			typed = typed.substr(last_slash + 1);
+		}
+		if (typed.empty()) return 0;
+
+		const auto name = folder.name().sv();
+		if (core::icmp(name, typed) == 0) return 4;
+
+		auto rank = 0;
+		for (const auto word : core::split(typed, true))
+		{
+			const auto found = word.empty() ? std::string_view::npos : core::ifind(name, word);
+			if (found == std::string_view::npos) continue;
+			const auto starts_word = found == 0 || !std::isalnum(static_cast<unsigned char>(name[found - 1]));
+			rank = std::max(rank, found == 0 ? 3 : starts_word ? 2 : 1);
+		}
+		return rank;
+	}
+
 	static std::vector<folder_completion_candidate> find_matches(
-		const std::string& query, const core::folder_counts& folders,
+		const std::string& query, const df::folder_counts& folders, const df::folder_counts& places,
 		const destination_folder_enumerator& enumerate_child_folders, const size_t max_results,
 		const std::function<bool()>& is_stale = {})
 	{
 		core::hash_map<core::folder_path, folder_completion_candidate, core::ihash, core::ieq> candidates;
 		const auto query_parts = core::split(query, true);
-
-		for (const auto& folder : folders)
+		const auto consider = [&candidates, &query_parts](const core::folder_path folder, const int weight)
 		{
 			ui::match_highlights m;
+			if (find_auto_complete(query_parts, folder.text(), true, m))
+				add_candidate(candidates, folder, std::move(m), weight);
+		};
 
-			if (find_auto_complete(query_parts, folder.first.text(), true, m))
-			{
-				add_candidate(candidates, folder.first, std::move(m), folder.second);
-			}
-		}
+		for (const auto& folder : folders) consider(folder.first, folder.second);
+		for (const auto& place : places) consider(place.first, place.second);
 
 		if (is_stale && is_stale()) return {};
 
 		if (core::is_path(query))
 		{
+			// The folders in the one a typed path names, and those beside it, whose names its last part may be the
+			// start of.
 			const core::folder_path folder(query);
+			core::folder_paths listed{folder};
+			if (const auto parent = folder.parent(); parent != folder && !core::is_path_sep(query.back()))
+				listed.emplace_back(parent);
 
-			for (const auto& path : enumerate_child_folders(folder))
+			for (const auto list : listed)
 			{
-				ui::match_highlights m;
-
-				if (find_auto_complete(query_parts, path.text(), true, m))
+				for (const auto& path : enumerate_child_folders(list))
 				{
 					const auto known = folders.find(path);
 					const auto known_weight = candidates.contains(path) || known == folders.end() ? 0 : known->second;
-					add_candidate(candidates, path, std::move(m), 10 + known_weight);
+					consider(path, 10 + known_weight);
 				}
 			}
 		}
 
+		// A folder whose own name answers what was typed comes before one the folders above it answer for; how often
+		// it was a destination, or that it is the user's own, orders those that answer alike, and then the shorter.
+		constexpr auto most_weight = (1 << 24) - 1;
 		std::vector<folder_completion_candidate> results;
 		results.reserve(candidates.size());
-		for (auto&& candidate : candidates) results.emplace_back(std::move(candidate.second));
+		for (auto&& candidate : candidates)
+		{
+			auto& c = candidate.second;
+			c.weight = name_rank(query, c.folder) * (most_weight + 1) + std::min(c.weight, most_weight);
+			results.emplace_back(std::move(c));
+		}
 
 		std::ranges::sort(results, [](const auto& l, const auto& r)
 		{
-			const auto diff = l.weight - r.weight;
-			return diff == 0 ? core::icmp(l.folder.text(), r.folder.text()) < 0 : diff > 0;
+			if (l.weight != r.weight) return l.weight > r.weight;
+			if (l.folder.size() != r.folder.size()) return l.folder.size() < r.folder.size();
+			return core::icmp(l.folder.text(), r.folder.text()) < 0;
 		});
 
 		if (results.size() > max_results) results.resize(max_results);
 		return results;
 	}
 
-	void search(const std::string& query, const std::function<void(const ui::auto_complete_results&)> complete) override
+	void search(const std::string& query, const std::function<void(ui::auto_complete_results)> complete) override
 	{
 		core::assert_true(platform::is_ui_thread());
 		const auto request_id = ++_request_id;
@@ -1131,25 +1199,48 @@ public:
 
 			for (const auto& folder : _recents)
 			{
-				results.emplace_back(std::make_shared<folder_match>(*this, folder, ui::match_highlights{}, 1, true));
+				results.emplace_back(std::make_unique<folder_match>(*this, folder, ui::match_highlights{}, 1, true));
 			}
 
-			complete(results);
+			complete(std::move(results));
 		}
 		else
 		{
 			auto folders = _folders;
+			auto places = _places;
+			auto read_places = _read_places;
 			auto latest_request = _latest_request;
 			auto enumerate_child_folders = _enumerate_child_folders;
 			const auto max_results = max_predictions;
-			auto weak = weak_from_this();
+			// What asked for the folders is the search box's, which the worker can let go of last - a stale request
+			// returns early - so it goes back to the UI thread to be released.
 			auto complete_ui = ui_owned(_state._async,
-			                            std::make_shared<std::function<void(const ui::auto_complete_results&)>>(
-											complete));
+			                            std::make_shared<std::function<void(ui::auto_complete_results)>>(complete));
+			auto found_folders = _scope.guard(
+				[this, request_id, complete_ui = std::move(complete_ui)](std::vector<folder_completion_candidate> found,
+			                                                             std::shared_ptr<const df::folder_counts> read)
+			{
+				if (!_places) _places = std::move(read);
+				if (_request_id != request_id) return;
 
-			_state.queue_async(async_queue::work, [&s = _state, weak, query, folders = std::move(folders),
+				ui::auto_complete_results results;
+				results.reserve(found.size());
+
+				for (auto& candidate : found)
+				{
+					results.emplace_back(std::make_unique<folder_match>(*this, candidate.folder,
+					                                                    std::move(candidate.match), candidate.weight,
+					                                                    true));
+				}
+
+				(*complete_ui)(std::move(results));
+			});
+
+			_state.queue_async(async_queue::work, [&s = _state, found_folders = std::move(found_folders), query,
+			                                       folders = std::move(folders), places = std::move(places),
+			                                       read_places = std::move(read_places),
 			                                       enumerate_child_folders = std::move(enumerate_child_folders),
-			                                       latest_request, max_results, request_id, complete_ui]
+			                                       latest_request, max_results, request_id]
 			{
 				const auto is_stale = [latest_request, request_id]
 				{
@@ -1158,56 +1249,41 @@ public:
 
 				if (is_stale()) return;
 
-				auto found = find_matches(query, *folders, enumerate_child_folders, max_results, is_stale);
+				// The user's own folders are read once, by the first search to need them, and handed back for the rest.
+				const auto own = places ? places
+				                        : std::make_shared<const df::folder_counts>(read_places ? read_places()
+				                                                                                : df::folder_counts{});
+				auto found = find_matches(query, *folders, *own, enumerate_child_folders, max_results, is_stale);
 
-				s.queue_ui([weak, found = std::move(found), request_id, complete_ui]() mutable
-				{
-					const auto self = weak.lock();
-					if (!self || self->_request_id != request_id || self->_picker_lifetime.expired())
-					{
-						return;
-					}
-
-					ui::auto_complete_results results;
-					results.reserve(found.size());
-
-					for (auto& candidate : found)
-					{
-						results.emplace_back(std::make_shared<folder_match>(*self, candidate.folder,
-						                                                    std::move(candidate.match),
-						                                                    candidate.weight, true));
-					}
-
-					(*complete_ui)(results);
-				});
+				s.queue_ui([found_folders, found = std::move(found), own]() mutable
+				{ found_folders(std::move(found), own); });
 			});
 		}
 	}
 
-	void selected(const ui::auto_complete_match_ptr& i, const select_type st) override
+	void selected(ui::auto_complete_match* const i, const select_type st) override
 	{
 		_selected = i;
 
-		const auto c = _search_control.lock();
-
-		if (c && i)
-		{
-			c->update_edit_text(i->edit_text());
-		}
+		if (_show_folder && i) _show_folder(i->edit_text());
 
 		// A folder double-clicked is the destination chosen, as it is typed and OK pressed.
-		if (i && st == select_type::double_click && _dialog) _dialog->close(false);
+		if (i && st == select_type::double_click)
+		{
+			if (auto* const dialog = ui::find_window_frame(_dialog)) dialog->close(false);
+		}
 	}
 
-	ui::auto_complete_match_ptr selected() const override { return _selected; }
+	ui::auto_complete_match* selected() const override { return _selected.get(); }
 };
 
-std::shared_ptr<ui::complete_strategy_t> make_destination_folder_auto_complete_for_test(
-	view_state& state, const std::shared_ptr<void>& picker_lifetime, std::shared_ptr<const core::folder_counts> folders,
-	destination_folder_enumerator enumerate_child_folders, ui::dialog_frame_ptr dialog)
+std::unique_ptr<ui::complete_strategy_t> make_destination_folder_auto_complete_for_test(
+	view_state& state, std::shared_ptr<const df::folder_counts> folders,
+	destination_folder_enumerator enumerate_child_folders, const ui::frame_id dialog,
+	destination_places_reader read_places)
 {
-	return std::make_shared<folder_auto_complete>(state, nullptr, picker_lifetime, std::move(folders),
-	                                              std::move(enumerate_child_folders), std::move(dialog));
+	return std::make_unique<folder_auto_complete>(state, std::move(folders), std::move(enumerate_child_folders), dialog,
+	                                              std::move(read_places));
 }
 
 core::file_path selected_external_tool_target(const df::item_set& selected_items)
@@ -1216,8 +1292,7 @@ core::file_path selected_external_tool_target(const df::item_set& selected_items
 	return selected_items.items().front()->path();
 }
 
-static void copy_move_invoke(view_state& s, const ui::frame_ptr& parent, const std::shared_ptr<view_frame>& view,
-                             const bool is_move)
+static void copy_move_invoke(view_state& s, ui::frame& parent, view_frame& view, const bool is_move)
 {
 	const auto title = is_move ? tt.command_move : tt.command_copy;
 	const auto icon = is_move ? icon_index::move_to_folder : icon_index::copy_to_folder;
@@ -1225,33 +1300,34 @@ static void copy_move_invoke(view_state& s, const ui::frame_ptr& parent, const s
 
 	pause_media pause(s);
 
-	if (can_process_selection_or_explain(s, view, parent, title, df::process_items_type::local_file_or_folder))
+	if (can_process_selection_or_explain(s, &view, parent, title, df::process_items_type::local_file_or_folder))
 	{
 		// Opening with an empty box means OK fails on the state the dialog itself started in,
 		// so it starts on the destination last used.
 		std::string text = s.recent_folders.items().empty() ? std::string{} : s.recent_folders.items().back();
 
-		const auto auto_complete = std::make_shared<folder_auto_complete>(s, parent, std::shared_ptr<void>{}, nullptr,
-		                                                                  destination_folder_enumerator{}, dlg->_frame);
-		const auto search_control = std::make_shared<ui::search_control>(dlg->_frame, text, auto_complete);
-		auto_complete->bind_search_control(search_control);
+		folder_auto_complete auto_complete(s, nullptr, destination_folder_enumerator{}, dlg->frame().id(),
+		                                   read_destination_places);
+		auto search_control = std::make_unique<ui::search_control>(dlg->frame(), text, auto_complete);
+		auto_complete.bind_search_control(*search_control);
 
 		const auto& items = s.selected_items();
 		const auto items_message = format_plural_text(is_move ? tt.move_fmt : tt.copy_fmt, items);
-		auto title_control = std::make_shared<ui::title_control2>(dlg->_frame, icon, title, items_message,
+		auto title_control = std::make_unique<ui::title_control2>(dlg->frame(), icon, title, items_message,
 		                                                          std::vector<core::const_surface_ptr>{}, items.size());
 		title_control->selection_async(items.thumbs(), items.size(), s._async);
 
-		std::vector<view_element_ptr> controls = {
-			set_margin(title_control),
-			std::make_shared<divider_element>(),
-			search_control,
-			std::make_shared<ui::check_control>(dlg->_frame, tt.open_dest, setting.show_results),
-			std::make_shared<divider_element>(),
-			std::make_shared<ui::ok_cancel_control>(dlg->_frame),
-		};
-
-		if (ui::close_result::ok == dlg->show_modal(controls, {66}))
+		if (ui::close_result::ok ==
+		    dlg->show_modal(
+				{
+					set_margin(std::move(title_control)),
+					std::make_unique<divider_element>(),
+					std::move(search_control),
+					std::make_unique<ui::check_control>(dlg->frame(), tt.open_dest, setting.show_results),
+					std::make_unique<divider_element>(),
+					std::make_unique<ui::ok_cancel_control>(dlg->frame()),
+				},
+				{66}))
 		{
 			core::folder_path write_folder(text);
 
@@ -1281,14 +1357,14 @@ static void copy_move_invoke(view_state& s, const ui::frame_ptr& parent, const s
 
 					std::vector<view_element_ptr> collision_controls;
 					collision_controls.emplace_back(set_margin(
-						std::make_shared<ui::title_control2>(collision_dlg->_frame, icon, title,
+						std::make_unique<ui::title_control2>(collision_dlg->frame(), icon, title,
 					                                         format_plural_text(tt.would_overwrite_fmt, collisions))));
 					collision_controls.emplace_back(
-						create_collision_policy_control(collision_dlg->_frame, policy, [] {}, true, false));
-					collision_controls.emplace_back(std::make_shared<divider_element>());
-					collision_controls.emplace_back(std::make_shared<ui::ok_cancel_control>(collision_dlg->_frame));
+						create_collision_policy_control(collision_dlg->frame(), policy, [] {}, true, false));
+					collision_controls.emplace_back(std::make_unique<divider_element>());
+					collision_controls.emplace_back(std::make_unique<ui::ok_cancel_control>(collision_dlg->frame()));
 
-					if (collision_dlg->show_modal(collision_controls) != ui::close_result::ok) return;
+					if (collision_dlg->show_modal(std::move(collision_controls)) != ui::close_result::ok) return;
 					replace_existing = policy == collision_policy::replace;
 				}
 
@@ -1311,7 +1387,7 @@ static void copy_move_invoke(view_state& s, const ui::frame_ptr& parent, const s
 
 				{
 					detach_file_handles detach(s);
-					shell_file_operation_ui processing(*view, parent);
+					shell_file_operation_ui processing(view, parent);
 
 					const auto files = items.file_paths(true);
 					const auto folders = items.folder_paths();
@@ -1327,7 +1403,7 @@ static void copy_move_invoke(view_state& s, const ui::frame_ptr& parent, const s
 						if (setting.show_results)
 						{
 							detach.keep_display_closed();
-							s.open(view, df::search_t().add_selector(write_folder),
+							s.open(&view, df::search_t().add_selector(write_folder),
 							       make_unique_paths(result.created_files));
 						}
 						else if (is_move)
@@ -1358,13 +1434,13 @@ static void copy_move_invoke(view_state& s, const ui::frame_ptr& parent, const s
 				// their old paths until the index caught up (#249). The validation above still follows, and the
 				// refresh it asks for lists them again wherever the search still finds them. After the guard has
 				// let go, so the item landed on plays as a selected one does.
-				if (moved_away) s.remove_items(view, items, next);
+				if (moved_away) s.remove_items(&view, items, next);
 			}
 		}
 	}
 }
 
-static void repeat_mode_toggle(const view_state& s, const ui::frame_ptr& /*parent*/)
+static void repeat_mode_toggle(const view_state& s, ui::frame& /*parent*/)
 {
 	auto m = setting.repeat;
 
@@ -1385,13 +1461,13 @@ static void repeat_mode_toggle(const view_state& s, const ui::frame_ptr& /*paren
 	s.invalidate_view(view_invalid::tooltip | view_invalid::view_redraw | view_invalid::command_state);
 }
 
-static void font_invoke(const view_state& s, const ui::frame_ptr& /*parent*/)
+static void font_invoke(const view_state& s, ui::frame& /*parent*/)
 {
 	setting.large_font = !setting.large_font;
 	s.invalidate_view(view_invalid::visual_options);
 }
 
-static void toggle_layout_scale_invoke(view_state& /*s*/, const ui::frame_ptr& /*parent*/)
+static void toggle_layout_scale_invoke(view_state& /*s*/, ui::frame& /*parent*/)
 {
 	setting.step_item_scale(1, true);
 }
@@ -1425,9 +1501,7 @@ static void toggle_details_invoke(const view_state& s, const bool only_toggle_se
 	}
 }
 
-class open_with_auto_complete final :
-	public ui::complete_strategy_t,
-	public std::enable_shared_from_this<open_with_auto_complete>
+class open_with_auto_complete final : public ui::complete_strategy_t
 {
 	struct entry
 	{
@@ -1437,7 +1511,7 @@ class open_with_auto_complete final :
 		int weight = 0;
 	};
 
-	class open_with_match final : public ui::auto_complete_match, public std::enable_shared_from_this<open_with_match>
+	class open_with_match final : public ui::auto_complete_match
 	{
 	public:
 		entry _handler;
@@ -1480,54 +1554,46 @@ class open_with_auto_complete final :
 		{
 			if (event.type == view_element_event_type::click)
 			{
-				_parent.selected(shared_from_this(), select_type::click);
+				_parent.selected(this, select_type::click);
 			}
 			else if (event.type == view_element_event_type::double_click)
 			{
-				_parent.selected(shared_from_this(), select_type::double_click);
-			}
-			else if (event.type == view_element_event_type::invoke)
-			{
-				const auto items = _parent._items;
-
-				if (_handler.invoke)
-				{
-					_handler.invoke(items->file_paths(false), items->folder_paths());
-				}
-
-				_parent._state.recent_apps.add(_handler.name);
+				_parent.selected(this, select_type::double_click);
 			}
 		}
 
-		view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
+		view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc,
 		                                             const pointi element_offset, hit_test_context& ctx) override
 		{
 			return default_controller_from_location(*this, host, loc, element_offset, ctx);
 		}
 	};
 
-	using open_with_match_ptr = std::shared_ptr<open_with_match>;
+	using open_with_match_ptr = std::unique_ptr<open_with_match>;
 
 	core::hash_map<std::string, entry, core::ihash, core::ieq> _handlers;
 
 	view_state& _state;
-	ui::auto_complete_match_ptr _result;
+	platform::borrowed<ui::auto_complete_match> _selected;
+	std::optional<entry> _selected_handler;
 	std::vector<command_info_ptr> _cmds;
-	ui::dialog_frame_ptr _parent;
+	// The dialog the picker is in, which outlives it: the picker is its search box's, and the asking function's
+	// while the dialog is.
+	ui::dialog_frame& _parent;
 	std::shared_ptr<df::item_set> _items;
 
 public:
 	std::string no_results_message() override { return std::string(tt.type_to_search); }
 
-	open_with_auto_complete(view_state& s, std::shared_ptr<df::item_set> items, ui::dialog_frame_ptr parent,
+	open_with_auto_complete(view_state& s, std::shared_ptr<df::item_set> items, ui::dialog_frame& parent,
 	                        std::vector<command_info_ptr> cmds) :
-		_state(s), _cmds(std::move(cmds)), _parent(std::move(parent)), _items(std::move(items))
+		_state(s), _cmds(std::move(cmds)), _parent(parent), _items(std::move(items))
 	{
 		resize_to_show_results = false;
 		max_predictions = 20u;
 	}
 
-	void initialise(const std::function<void(const ui::auto_complete_results&)> complete) override
+	void initialise(const std::function<void(ui::auto_complete_results)> complete) override
 	{
 		for (const auto& c : _cmds)
 		{
@@ -1564,12 +1630,12 @@ public:
 			}
 		}
 
-		core::string_counts counts;
+		df::string_counts counts;
 		_state.recent_apps.count_strings(counts, 1);
 
 		for (const auto& c : counts)
 		{
-			const auto found = _handlers.find(std::string(c.first));
+			const auto found = _handlers.find(c.first);
 
 			if (found != _handlers.cend())
 			{
@@ -1586,7 +1652,7 @@ public:
 		return diff == 0 ? core::icmp(l->_handler.name, r->_handler.name) < 0 : diff < 0;
 	}
 
-	void search(const std::string& query, const std::function<void(const ui::auto_complete_results&)> complete) override
+	void search(const std::string& query, const std::function<void(ui::auto_complete_results)> complete) override
 	{
 		std::vector<open_with_match_ptr> results;
 
@@ -1594,7 +1660,7 @@ public:
 		{
 			for (const auto& i : _handlers)
 			{
-				results.emplace_back(std::make_shared<open_with_match>(*this, i.second));
+				results.emplace_back(std::make_unique<open_with_match>(*this, i.second));
 			}
 		}
 		else
@@ -1607,40 +1673,48 @@ public:
 
 				if (find_auto_complete(query_parts, i.first, false, m))
 				{
-					results.emplace_back(std::make_shared<open_with_match>(*this, i.second, m));
+					results.emplace_back(std::make_unique<open_with_match>(*this, i.second, m));
 				}
 			}
 		}
 
 		std::ranges::sort(results, compare_weight);
 		core::assert_true(platform::is_ui_thread());
-		complete(ui::auto_complete_results{results.begin(), results.end()});
+		ui::auto_complete_results matches;
+		matches.reserve(results.size());
+		for (auto& r : results) matches.emplace_back(std::move(r));
+		complete(std::move(matches));
 	}
 
-	void selected(const ui::auto_complete_match_ptr& i, const select_type st) override
+	void selected(ui::auto_complete_match* const i, const select_type st) override
 	{
-		_result = i;
+		_selected = i;
+		if (const auto* const match = dynamic_cast<const open_with_match*>(i)) _selected_handler = match->_handler;
+		else _selected_handler.reset();
 
 		if (st == select_type::click || st == select_type::double_click)
 		{
-			_parent->close(false);
+			_parent.close(false);
 		}
 	}
 
-	ui::auto_complete_match_ptr selected() const override { return _result; }
+	ui::auto_complete_match* selected() const override { return _selected.get(); }
 
 	void invoke() const
 	{
-		if (_result)
+		if (_selected_handler)
 		{
-			const view_element_event e{view_element_event_type::invoke, nullptr};
-			_result->dispatch_event(e);
+			if (_selected_handler->invoke)
+			{
+				_selected_handler->invoke(_items->file_paths(false), _items->folder_paths());
+			}
+
+			_state.recent_apps.add(_selected_handler->name);
 		}
 	}
 };
 
-static void open_with_invoke(view_state& s, const ui::frame_ptr& parent, const view_host_base_ptr& view,
-                             commands_map& commands)
+static void open_with_invoke(view_state& s, ui::frame& parent, view_host_base* view, commands_map& commands)
 {
 	const auto title = tt.open_with_app_tool;
 	const auto dlg = make_dlg(parent);
@@ -1663,20 +1737,18 @@ static void open_with_invoke(view_state& s, const ui::frame_ptr& parent, const v
 		};
 
 		const auto selected_items = std::make_shared<df::item_set>(s.selected_items());
-		const auto complete = std::make_shared<open_with_auto_complete>(s, selected_items, dlg->_frame, cmds);
+		open_with_auto_complete complete(s, selected_items, dlg->frame(), cmds);
 
 		std::string text;
-		const std::vector<view_element_ptr> controls = {
-			set_margin(std::make_shared<ui::title_control>(icon_index::next, title)),
-			std::make_shared<ui::search_control>(dlg->_frame, text, complete),
-			std::make_shared<divider_element>(),
-			std::make_shared<ui::ok_cancel_control>(dlg->_frame),
-		};
-
-		if (ui::close_result::ok == dlg->show_modal(controls))
+		if (ui::close_result::ok == dlg->show_modal({
+										set_margin(std::make_unique<ui::title_control>(icon_index::next, title)),
+										std::make_unique<ui::search_control>(dlg->frame(), text, complete),
+										std::make_unique<divider_element>(),
+										std::make_unique<ui::ok_cancel_control>(dlg->frame()),
+									}))
 		{
-			dlg->_frame->show(false);
-			complete->invoke();
+			dlg->frame().show(false);
+			complete.invoke();
 		}
 	}
 }
@@ -1705,16 +1777,15 @@ static std::string format_drive_details(const platform::drive_t& d)
 	return core::combine(parts, ", ", false);
 }
 
-static void show_eject_dialog(view_state& s, const ui::frame_ptr& parent, const platform::drives& drives)
+static void show_eject_dialog(view_state& s, ui::frame& parent, const platform::drives& drives)
 {
 	const auto title = tt.command_eject;
 	constexpr auto icon = icon_index::eject;
 	auto dlg = make_dlg(parent);
 
-	std::vector<view_element_ptr> controls = {
-		set_margin(std::make_shared<ui::title_control2>(dlg->_frame, icon, title, tt.eject_help)),
-		std::make_shared<divider_element>(),
-	};
+	std::vector<view_element_ptr> controls;
+	controls.emplace_back(set_margin(std::make_unique<ui::title_control2>(dlg->frame(), icon, title, tt.eject_help)));
+	controls.emplace_back(std::make_unique<divider_element>());
 
 	// Recorded by a drive button, reported once the dialog has closed. Showing a message from this
 	// frame while it is inside show_modal would destroy the controls of the running button.
@@ -1731,43 +1802,41 @@ static void show_eject_dialog(view_state& s, const ui::frame_ptr& parent, const 
 
 		found_removable = true;
 
-		controls.emplace_back(std::make_shared<ui::button_control>(dlg->_frame, drive_icon(d.type),
-		                                                           str_format(tt.eject_title_fmt.sv(), d.name),
-		                                                           format_drive_details(d),
-		                                                           [&s, weak_frame = std::weak_ptr(dlg->_frame),
-		                                                            path = core::folder_path(d.name), name = d.name,
-		                                                            failed_drive, ejecting]
+		// The ejection answers once it has finished, to the dialog while it is there.
+		controls.emplace_back(
+			std::make_unique<ui::button_control>(dlg->frame(), drive_icon(d.type),
+		                                         str_format(tt.eject_title_fmt.sv(), d.name), format_drive_details(d),
+		                                         [&s, &eject_dialog = *dlg, path = core::folder_path(d.name),
+		                                          name = d.name, failed_drive, ejecting]
 		{
 			if (*ejecting) return;
 			*ejecting = true;
 
-			s.queue_async(async_queue::work, [&s, weak_frame, path, name, failed_drive]
+			auto ejected = eject_dialog._scope.guard([&eject_dialog, name, failed_drive](const bool success)
+			{
+				if (!success) *failed_drive = name;
+				eject_dialog.frame().close(!success);
+			});
+
+			s.queue_async(async_queue::work, [&s, ejected = std::move(ejected), path]
 			{
 				const auto success = platform::eject(path);
-
-				s.queue_ui([weak_frame, name, failed_drive, success]
-				{
-					const auto frame = weak_frame.lock();
-					if (!frame) return;
-
-					if (!success) *failed_drive = name;
-					frame->close(!success);
-				});
+				s.queue_ui([ejected, success]() mutable { ejected(success); });
 			});
 		}));
 	}
 
 	if (!found_removable)
 	{
-		controls.emplace_back(set_margin(std::make_shared<text_element>(tt.eject_none_found)));
+		controls.emplace_back(set_margin(std::make_unique<text_element>(tt.eject_none_found)));
 	}
 
-	controls.emplace_back(std::make_shared<divider_element>());
-	controls.emplace_back(std::make_shared<ui::close_control>(dlg->_frame));
+	controls.emplace_back(std::make_unique<divider_element>());
+	controls.emplace_back(std::make_unique<ui::close_control>(dlg->frame()));
 
 	{
 		pause_media pause(s);
-		dlg->show_modal(controls);
+		dlg->show_modal(std::move(controls));
 	}
 
 	if (!failed_drive->empty())
@@ -1777,7 +1846,7 @@ static void show_eject_dialog(view_state& s, const ui::frame_ptr& parent, const 
 	}
 }
 
-static void eject_invoke(view_state& s, const ui::frame_ptr& parent, std::function<void()> complete)
+static void eject_invoke(view_state& s, ui::frame& parent, std::function<void()> complete)
 {
 	// The command is absent where eject cannot work; this keeps a route that skips its state from listing drives
 	// that eject is bound to fail on.
@@ -1787,33 +1856,26 @@ static void eject_invoke(view_state& s, const ui::frame_ptr& parent, std::functi
 		return;
 	}
 
-	s.queue_async(async_queue::work, [&s, weak_parent = std::weak_ptr(parent), complete = std::move(complete)]() mutable
+	// The drives are found off the UI thread, and the dialog shown over the window that asked while it is there.
+	s.queue_async(async_queue::work, [&s, parent = parent.id(), complete = std::move(complete)]() mutable
 	{
 		auto drives = platform::scan_drives();
 
-		s.queue_ui([&s, weak_parent, drives = std::move(drives), complete = std::move(complete)]
+		s.queue_ui([&s, parent, drives = std::move(drives), complete = std::move(complete)]
 		{
-			const auto parent_frame = weak_parent.lock();
-
-			if (parent_frame)
-			{
-				show_eject_dialog(s, parent_frame, drives);
-			}
-
+			if (auto* const parent_frame = ui::find_frame(parent)) show_eject_dialog(s, *parent_frame, drives);
 			if (complete) complete();
 		});
 	});
 }
 
-static void scan_invoke(view_state& s, const ui::frame_ptr& parent, const view_host_base_ptr& view)
+static void scan_invoke(view_state& s, ui::frame& parent, view_host_base* view)
 {
-	const auto scan_result = platform::scan(s.save_path());
+	const auto scan_result = df::scan(s.save_path());
 
 	if (scan_result.success)
 	{
-		record_feature_use(features::scan);
-
-		core::unique_paths selection;
+		df::unique_paths selection;
 		selection.emplace(scan_result.saved_file_path);
 		s.open(view, s.search(), selection);
 	}
@@ -1825,7 +1887,7 @@ static void scan_invoke(view_state& s, const ui::frame_ptr& parent, const view_h
 	}
 };
 
-static void browse_parent_invoke(view_state& s, const view_host_base_ptr& view)
+static void browse_parent_invoke(view_state& s, view_host_base* view)
 {
 	if (s.view_mode() != view_type::items)
 	{
@@ -1842,7 +1904,7 @@ static void browse_parent_invoke(view_state& s, const view_host_base_ptr& view)
 	}
 }
 
-static void favorite_invoke(view_state& state, const ui::frame_ptr& parent)
+static void favorite_invoke(view_state& state, ui::frame& parent)
 {
 	const auto search = state.search();
 
@@ -1855,7 +1917,7 @@ static void favorite_invoke(view_state& state, const ui::frame_ptr& parent)
 	else
 	{
 		auto dlg = make_dlg(parent);
-		auto dlg_parent = dlg->_frame;
+		auto& dlg_parent = dlg->frame();
 
 		const auto text = str_format(tt.favorite_add_fmt.sv(), search.text());
 		std::string title_text;
@@ -1865,19 +1927,18 @@ static void favorite_invoke(view_state& state, const ui::frame_ptr& parent)
 			title_text = search.selectors().front().folder().name();
 		}
 
-		std::vector<view_element_ptr> controls = {
-			set_margin(std::make_shared<ui::title_control>(icon_index::star_solid, tt.command_favorite)),
-			std::make_shared<divider_element>(),
-			set_margin(std::make_shared<text_element>(text)),
-			set_margin(std::make_shared<text_element>(tt.favorite_title)),
-			set_margin(std::make_shared<ui::edit_control>(dlg_parent, title_text)),
-			std::make_shared<divider_element>(),
-			std::make_shared<ui::ok_cancel_control>(dlg->_frame),
-		};
-
 		pause_media pause(state);
 
-		if (dlg->show_modal(controls) != ui::close_result::ok) return;
+		if (dlg->show_modal({
+				set_margin(std::make_unique<ui::title_control>(icon_index::star_solid, tt.command_favorite)),
+				std::make_unique<divider_element>(),
+				set_margin(std::make_unique<text_element>(text)),
+				set_margin(std::make_unique<text_element>(tt.favorite_title)),
+				set_margin(std::make_unique<ui::edit_control>(dlg_parent, title_text)),
+				std::make_unique<divider_element>(),
+				std::make_unique<ui::ok_cancel_control>(dlg->frame()),
+			}) != ui::close_result::ok)
+			return;
 
 		// A new favourite joins the end of the list, after the last of the user's groups.
 		setting.favorite_searches.push_back({title_text, search.text()});
@@ -2164,7 +2225,7 @@ void app_frame::run_test_action(const std::string_view action)
 	if (action == "reset-graphics")
 	{
 		_state._events.free_graphics_resources(false, false);
-		_app_frame->reset_graphics();
+		window().reset_graphics();
 	}
 	else if (action == "crash")
 	{
@@ -2178,7 +2239,7 @@ void app_frame::run_test_action(const std::string_view action)
 		platform::copy_file(known_path(platform::known_folder::test_files_folder).combine_file("Test.jpg"), dump, false,
 		                    false);
 		crash(dump);
-		_app_frame->show(true);
+		window().show(true);
 	}
 	else if (action == "new-version")
 	{
@@ -2224,8 +2285,6 @@ void app_frame::initialise_commands()
 	_commands[commands::label_review]->color = color_label_review;
 	_commands[commands::label_second]->color = color_label_second;
 
-	const auto t = shared_from_this();
-
 	add_command_invoke(commands::tool_adjust_date, [this]
 	{
 		_view_batch->mode(batch_tool_mode::adjust_date);
@@ -2254,7 +2313,7 @@ void app_frame::initialise_commands()
 		update_toolbar_text(commands::tool_run, std::string(_view_batch->run_text().sv()));
 		_state.view_mode(view_type::batch);
 	});
-	add_command_invoke(commands::exit, [this] { _app_frame->close(); });
+	add_command_invoke(commands::exit, [this] { window().close(); });
 	add_command_invoke(commands::playback_auto_play, [this] { setting.auto_play = !setting.auto_play; });
 	add_command_invoke(commands::playback_auto_advance, [this] { setting.auto_advance = !setting.auto_advance; });
 	add_command_invoke(commands::playback_last_played_pos,
@@ -2262,35 +2321,32 @@ void app_frame::initialise_commands()
 	add_command_invoke(commands::playback_repeat_one, [this] { setting.repeat = repeat_mode::repeat_one; });
 	add_command_invoke(commands::playback_repeat_none, [this] { setting.repeat = repeat_mode::repeat_none; });
 	add_command_invoke(commands::playback_repeat_all, [this] { setting.repeat = repeat_mode::repeat_all; });
-	add_command_invoke(commands::browse_back, [this] { _state.browse_back(_view_frame); });
-	add_command_invoke(commands::browse_forward, [this] { _state.browse_forward(_view_frame); });
+	add_command_invoke(commands::browse_back, [this] { _state.browse_back(&body()); });
+	add_command_invoke(commands::browse_forward, [this] { _state.browse_forward(&body()); });
 
-	add_command_invoke(commands::browse_next_folder, [this] { _state.open_next_path(_view_frame, true); });
+	add_command_invoke(commands::browse_next_folder, [this] { _state.open_next_path(&body(), true); });
 	add_command_invoke(commands::browse_next_group,
-	                   [this] { _state.select(_view_frame, _state.next_group_item(true), false, false, false); });
-	add_command_invoke(commands::browse_next_item, [this] { _state.select_next(_view_frame, true, false, false); });
-	add_command_invoke(commands::browse_next_item_extend,
-	                   [this] { _state.select_next(_view_frame, true, false, true); });
-	add_command_invoke(commands::browse_parent, [this] { browse_parent_invoke(_state, _view_frame); });
-	add_command_invoke(commands::browse_previous_folder, [this] { _state.open_next_path(_view_frame, false); });
+	                   [this] { _state.select(&body(), _state.next_group_item(true), false, false, false); });
+	add_command_invoke(commands::browse_next_item, [this] { _state.select_next(&body(), true, false, false); });
+	add_command_invoke(commands::browse_next_item_extend, [this] { _state.select_next(&body(), true, false, true); });
+	add_command_invoke(commands::browse_parent, [this] { browse_parent_invoke(_state, &body()); });
+	add_command_invoke(commands::browse_previous_folder, [this] { _state.open_next_path(&body(), false); });
 	add_command_invoke(commands::browse_previous_group,
-	                   [this] { _state.select(_view_frame, _state.next_group_item(false), false, false, false); });
-	add_command_invoke(commands::browse_previous_item,
-	                   [this] { _state.select_next(_view_frame, false, false, false); });
+	                   [this] { _state.select(&body(), _state.next_group_item(false), false, false, false); });
+	add_command_invoke(commands::browse_previous_item, [this] { _state.select_next(&body(), false, false, false); });
 	add_command_invoke(commands::browse_previous_item_extend,
-	                   [this] { _state.select_next(_view_frame, false, false, true); });
+	                   [this] { _state.select_next(&body(), false, false, true); });
 
-	add_command_invoke(commands::tool_burn, [this] { burn_command_invoke(_state, _app_frame, _view_frame); });
-	add_command_invoke(commands::tool_save_current_video_frame, [this] { capture_invoke(_state, _app_frame); });
-	add_command_invoke(commands::favorite, [this] { favorite_invoke(_state, _app_frame); });
+	add_command_invoke(commands::tool_burn, [this] { burn_command_invoke(_state, window(), &body()); });
+	add_command_invoke(commands::tool_save_current_video_frame, [this] { capture_invoke(_state, window()); });
+	add_command_invoke(commands::favorite, [this] { favorite_invoke(_state, window()); });
 	add_command_invoke(commands::explore, [this] { _view_explore->open(); });
 	add_command_invoke(commands::explore_item, [this]
 	{
 		if (const auto item = _state.command_item()) _view_explore->show_item(item->path());
 	});
 	add_command_invoke(commands::explore_places, [this] { _view_explore->show_lens(explore_view::lens::places); });
-	add_command_invoke(commands::explore_calendar,
-	                   [this] { _view_explore->show_lens(explore_view::lens::calendar); });
+	add_command_invoke(commands::explore_calendar, [this] { _view_explore->show_lens(explore_view::lens::calendar); });
 	add_command_invoke(commands::faces, [this]
 	{
 		// Opened from a face on a picture, the view shows that face among its group's; from a folder's menu, Unknown
@@ -2318,9 +2374,9 @@ void app_frame::initialise_commands()
 		const auto item = _state.command_item();
 		const auto target = item ? only_face_on_picture(_state, item->path()) : picture_face_target{};
 		if (!target.face) return;
-		const auto named = name_picture_face(_state, _app_frame, *target.face, picture_naming::anyone, true);
+		const auto named = name_picture_face(_state, window(), *target.face, picture_naming::anyone, true);
 		if (named.named) _state.invalidate_view(view_invalid::view_redraw | view_invalid::command_state);
-		if (named.next) _state.select_next(_view_frame, true, false, false);
+		if (named.next) _state.select_next(&body(), true, false, false);
 	});
 	add_command_invoke(commands::face_confirm, [this] { _view_faces->confirm(); });
 	add_command_invoke(commands::face_search, [this] { _view_faces->search_face(); });
@@ -2335,12 +2391,9 @@ void app_frame::initialise_commands()
 	add_command_invoke(commands::face_export, [this] { _view_faces->export_data(); });
 	add_command_invoke(commands::face_import, [this] { _view_faces->import_data(); });
 
-	add_command_invoke(commands::view_minimize,
-	                   [this] { _app_frame->sys_command(platform::sys_command_type::minimize); });
-	add_command_invoke(commands::view_maximize,
-	                   [this] { _app_frame->sys_command(platform::sys_command_type::maximize); });
-	add_command_invoke(commands::view_restore,
-	                   [this] { _app_frame->sys_command(platform::sys_command_type::restore); });
+	add_command_invoke(commands::view_minimize, [this] { window().sys_command(platform::sys_command_type::minimize); });
+	add_command_invoke(commands::view_maximize, [this] { window().sys_command(platform::sys_command_type::maximize); });
+	add_command_invoke(commands::view_restore, [this] { window().sys_command(platform::sys_command_type::restore); });
 	// Either one is, to Windows, the window's maximize button. The platform decides when it offers snap layouts on it.
 	find_or_create_command_info(commands::view_maximize)->caption = ui::caption_glyph::maximize;
 	find_or_create_command_info(commands::view_restore)->caption = ui::caption_glyph::restore;
@@ -2373,10 +2426,9 @@ void app_frame::initialise_commands()
 		update_toolbar_text(commands::tool_run, std::string(_view_batch->run_text().sv()));
 		_state.view_mode(view_type::batch);
 	});
-	add_command_invoke(commands::tool_copy_to_folder,
-	                   [this] { copy_move_invoke(_state, _app_frame, _view_frame, false); });
+	add_command_invoke(commands::tool_copy_to_folder, [this] { copy_move_invoke(_state, window(), body(), false); });
 	add_command_invoke(commands::tool_delete, [this] { delete_items(_state.selected_items()); });
-	add_command_invoke(commands::tool_desktop_background, [this] { desktop_background_invoke(_state, _app_frame); });
+	add_command_invoke(commands::tool_desktop_background, [this] { desktop_background_invoke(_state, window()); });
 	add_command_invoke(commands::tool_edit, [this] { edit_invoke(_state); });
 	add_command_invoke(commands::tool_movie, [this] { _state.view_mode(view_type::movie); });
 	add_command_invoke(commands::tool_movie_add, [this] { _view_movie->add_files(); });
@@ -2390,19 +2442,18 @@ void app_frame::initialise_commands()
 	add_command_invoke(commands::tool_movie_render, [this] { _view_movie->render_movie(); });
 	add_command_invoke(commands::edit_copy, [this]
 	{
-		if (!copy_document_selection(_state)) cut_copy_invoke(_state, _app_frame, _view_frame, false);
+		if (!copy_document_selection(_state)) cut_copy_invoke(_state, window(), &body(), false);
 	});
 	add_command_invoke(commands::edit_copy_item_path, [this] { copy_item_path_invoke(_state); });
 	add_command_invoke(commands::edit_cut, [this]
 	{
 		const auto document = document_with_keyboard(_state);
-		if (!document || !document->has_selection()) cut_copy_invoke(_state, _app_frame, _view_frame, true);
+		if (!document || !document->has_selection()) cut_copy_invoke(_state, window(), &body(), true);
 	});
-	add_command_invoke(commands::edit_paste, [this] { edit_paste_invoke(_state, _app_frame, _view_frame); });
+	add_command_invoke(commands::edit_paste, [this] { edit_paste_invoke(_state, window(), body()); });
 	add_command_invoke(commands::tool_eject, [this]
-	{ eject_invoke(_state, _app_frame, [this] { invalidate_view(view_invalid::sidebar_drives); }); });
-	add_command_invoke(commands::tool_file_properties,
-	                   [this] { file_properties_invoke(_state, _app_frame, _view_frame); });
+	{ eject_invoke(_state, window(), [this] { invalidate_view(view_invalid::sidebar_drives); }); });
+	add_command_invoke(commands::tool_file_properties, [this] { file_properties_invoke(_state, window(), &body()); });
 	add_command_invoke(commands::browse_search, [this] { _search_edit->focus(); });
 	add_command_invoke(commands::filter_items, [this] { focus_filter_edit(); });
 	add_command_invoke(commands::select_all, [this]
@@ -2418,10 +2469,10 @@ void app_frame::initialise_commands()
 		}
 		else
 		{
-			_state.select_all(_view_frame);
+			_state.select_all(&body());
 		}
 	});
-	add_command_invoke(commands::browse_recursive, [this] { show_flatten_invoke(_state, _app_frame, _view_frame); });
+	add_command_invoke(commands::browse_recursive, [this] { show_flatten_invoke(_state, window(), &body()); });
 	add_command_invoke(commands::view_fullscreen, [this] { toggle_full_screen(); });
 	add_command_invoke(commands::option_highlight_large_items, [this]
 	{ setting_invoke(_state, setting.highlight_large_items, !setting.highlight_large_items); });
@@ -2438,8 +2489,8 @@ void app_frame::initialise_commands()
 	{ setting_invoke(_state, setting.sort_names_descending, !setting.sort_names_descending); });
 	add_command_invoke(commands::sort_names_ascending,
 	                   [this] { setting_invoke(_state, setting.sort_names_descending, false); });
-	add_command_invoke(commands::sort_sizes_ascending, [this]
-	{ setting_invoke(_state, setting.sort_sizes_ascending, !setting.sort_sizes_ascending); });
+	add_command_invoke(commands::sort_sizes_ascending,
+	                   [this] { setting_invoke(_state, setting.sort_sizes_ascending, !setting.sort_sizes_ascending); });
 	add_command_invoke(commands::sort_sizes_descending,
 	                   [this] { setting_invoke(_state, setting.sort_sizes_ascending, false); });
 	add_command_invoke(commands::options, [this] { _view_options->open(options_section::top); });
@@ -2447,17 +2498,16 @@ void app_frame::initialise_commands()
 	add_command_invoke(commands::options_cancel, [this] { _view_options->cancel(); });
 	add_command_invoke(commands::options_help, [] { options_view::help(); });
 	add_command_invoke(commands::keyboard,
-	                   [this] { show_keyboard_reference(_state, _app_frame, _commands, _command_groups); });
+	                   [this] { show_keyboard_reference(_state, window(), _commands, _command_groups); });
 	add_command_invoke(commands::tool_locate, [this]
 	{
-		if (can_process_selection_or_explain(_state, _view_frame, _app_frame, tt.command_locate,
+		if (can_process_selection_or_explain(_state, &body(), window(), tt.command_locate,
 		                                     df::process_items_type::can_save_metadata))
 		{
 			_state.view_mode(view_type::locate);
 		}
 	});
-	add_command_invoke(commands::tool_move_to_folder,
-	                   [this] { copy_move_invoke(_state, _app_frame, _view_frame, true); });
+	add_command_invoke(commands::tool_move_to_folder, [this] { copy_move_invoke(_state, window(), body(), true); });
 	add_command_invoke(commands::view_show_sidebar,
 	                   [this] { setting_invoke(_state, setting.show_sidebar, !setting.show_sidebar); });
 	add_command_invoke(commands::view_other_screen, [this]
@@ -2466,20 +2516,19 @@ void app_frame::initialise_commands()
 		update_other_screen();
 		invalidate_view(view_invalid::command_state | view_invalid::options_save);
 	});
-	add_command_invoke(commands::tool_new_folder, [this] { new_folder_invoke(_state, _app_frame, _view_frame); });
+	add_command_invoke(commands::tool_new_folder, [this] { new_folder_invoke(_state, window(), &body()); });
 #ifndef DIFFRACTOR_PACKAGE_UPDATES
-	add_command_invoke(commands::info_new_version, [this] { show_update_dialog(_state, _app_frame); });
-	add_command_invoke(commands::info_check_for_updates, [this] { show_update_dialog(_state, _app_frame); });
+	add_command_invoke(commands::info_new_version, [this] { show_update_dialog(_state, window()); });
+	add_command_invoke(commands::info_check_for_updates, [this] { show_update_dialog(_state, window()); });
 #endif
 	add_command_invoke(commands::browse_open_containingfolder,
-	                   [this] { containing_folder_invoke(_state, _app_frame, _view_frame); });
+	                   [this] { containing_folder_invoke(_state, window(), &body()); });
 	add_command_invoke(commands::browse_open_googlemap, [this] { _state.open_gps_on_google_maps(); });
 	add_command_invoke(commands::browse_open_in_file_browser,
-	                   [this] { open_in_file_browser_invoke(_state, _app_frame, _view_frame); });
-	add_command_invoke(commands::tool_open_with,
-	                   [this] { open_with_invoke(_state, _app_frame, _view_frame, _commands); });
+	                   [this] { open_in_file_browser_invoke(_state, window(), &body()); });
+	add_command_invoke(commands::tool_open_with, [this] { open_with_invoke(_state, window(), &body(), _commands); });
 	add_command_invoke(commands::pin_item, [this] { pin_invoke(_state); });
-	add_command_invoke(commands::play, [this] { _state.play(_view_frame); });
+	add_command_invoke(commands::play, [this] { _state.play(&body()); });
 	add_command_invoke(commands::playback_seek_back, [this] { _state.seek_steps(-1); });
 	add_command_invoke(commands::playback_seek_forward, [this] { _state.seek_steps(1); });
 	add_command_invoke(commands::playback_other_screen_captions, [this]
@@ -2487,41 +2536,41 @@ void app_frame::initialise_commands()
 		setting.other_screen_captions = !setting.other_screen_captions;
 		invalidate_view(view_invalid::media_elements | view_invalid::command_state | view_invalid::options_save);
 	});
-	add_command_invoke(commands::slideshow, [this] { _state.toggle_slideshow(_view_frame); });
-	add_command_invoke(commands::print, [this] { print_invoke(_state, _app_frame, _view_frame); });
-	add_command_invoke(commands::rate_none, [this] { rate_items_invoke(_state, _app_frame, _view_frame, 0); });
-	add_command_invoke(commands::rate_1, [this] { rate_items_invoke(_state, _app_frame, _view_frame, 1); });
-	add_command_invoke(commands::rate_2, [this] { rate_items_invoke(_state, _app_frame, _view_frame, 2); });
-	add_command_invoke(commands::rate_3, [this] { rate_items_invoke(_state, _app_frame, _view_frame, 3); });
-	add_command_invoke(commands::rate_4, [this] { rate_items_invoke(_state, _app_frame, _view_frame, 4); });
-	add_command_invoke(commands::rate_5, [this] { rate_items_invoke(_state, _app_frame, _view_frame, 5); });
+	add_command_invoke(commands::slideshow, [this] { _state.toggle_slideshow(&body()); });
+	add_command_invoke(commands::print, [this] { print_invoke(_state, window(), &body()); });
+	add_command_invoke(commands::rate_none, [this] { rate_items_invoke(_state, window(), &body(), 0); });
+	add_command_invoke(commands::rate_1, [this] { rate_items_invoke(_state, window(), &body(), 1); });
+	add_command_invoke(commands::rate_2, [this] { rate_items_invoke(_state, window(), &body(), 2); });
+	add_command_invoke(commands::rate_3, [this] { rate_items_invoke(_state, window(), &body(), 3); });
+	add_command_invoke(commands::rate_4, [this] { rate_items_invoke(_state, window(), &body(), 4); });
+	add_command_invoke(commands::rate_5, [this] { rate_items_invoke(_state, window(), &body(), 5); });
 	add_command_invoke(commands::rate_rejected, [this]
 	{
 		const auto& items = _state.selected_items().items();
 		const auto all_rejected = !items.empty() && std::ranges::all_of(items, [](const df::item_element_ptr& item)
 		{ return item->rating() == -1; });
-		rate_items_invoke(_state, _app_frame, _view_frame, all_rejected ? 0 : -1);
+		rate_items_invoke(_state, window(), &body(), all_rejected ? 0 : -1);
 	});
 	add_command_invoke(commands::label_select,
-	                   [this] { label_items_invoke(_state, _app_frame, _view_frame, label_select_text); });
+	                   [this] { label_items_invoke(_state, window(), &body(), label_select_text); });
 	add_command_invoke(commands::label_second,
-	                   [this] { label_items_invoke(_state, _app_frame, _view_frame, label_second_text); });
+	                   [this] { label_items_invoke(_state, window(), &body(), label_second_text); });
 	add_command_invoke(commands::label_approved,
-	                   [this] { label_items_invoke(_state, _app_frame, _view_frame, label_approved_text); });
+	                   [this] { label_items_invoke(_state, window(), &body(), label_approved_text); });
 	add_command_invoke(commands::label_review,
-	                   [this] { label_items_invoke(_state, _app_frame, _view_frame, label_review_text); });
+	                   [this] { label_items_invoke(_state, window(), &body(), label_review_text); });
 	add_command_invoke(commands::label_to_do,
-	                   [this] { label_items_invoke(_state, _app_frame, _view_frame, label_to_do_text); });
-	add_command_invoke(commands::label_none, [this] { label_items_invoke(_state, _app_frame, _view_frame, {}); });
+	                   [this] { label_items_invoke(_state, window(), &body(), label_to_do_text); });
+	add_command_invoke(commands::label_none, [this] { label_items_invoke(_state, window(), &body(), {}); });
 	add_command_invoke(commands::refresh, [this] { reload(); });
-	add_command_invoke(commands::favorite_tags, [this] { favorite_tags_invoke(_state, _app_frame); });
-	add_command_invoke(commands::search_related, [this] { related_invoke(_state, _app_frame, _view_frame); });
-	add_command_invoke(commands::tool_rename, [this] { rename_invoke(_state, _app_frame, _view_frame); });
-	add_command_invoke(commands::repeat_toggle, [this] { repeat_mode_toggle(_state, _app_frame); });
+	add_command_invoke(commands::favorite_tags, [this] { favorite_tags_invoke(_state, window()); });
+	add_command_invoke(commands::search_related, [this] { related_invoke(_state, window(), &body()); });
+	add_command_invoke(commands::tool_rename, [this] { rename_invoke(_state, window(), &body()); });
+	add_command_invoke(commands::repeat_toggle, [this] { repeat_mode_toggle(_state, window()); });
 	add_command_invoke(commands::tool_rotate_anticlockwise,
-	                   [this] { rotate_invoke(_state, _app_frame, _view_frame, core::simple_transform::rot_270); });
+	                   [this] { rotate_invoke(_state, window(), &body(), core::simple_transform::rot_270); });
 	add_command_invoke(commands::tool_rotate_clockwise,
-	                   [this] { rotate_invoke(_state, _app_frame, _view_frame, core::simple_transform::rot_90); });
+	                   [this] { rotate_invoke(_state, window(), &body(), core::simple_transform::rot_90); });
 	add_command_invoke(commands::option_scale_up,
 	                   [this] { setting_invoke(_state, setting.scale_up, !setting.scale_up); });
 	add_command_invoke(commands::view_favorite_tags, [this]
@@ -2529,11 +2578,11 @@ void app_frame::initialise_commands()
 		setting.sidebar.show_favorite_tags_only = !setting.sidebar.show_favorite_tags_only;
 		_state.invalidate_view(view_invalid::sidebar);
 	});
-	add_command_invoke(commands::tool_scan, [this] { scan_invoke(_state, _app_frame, _view_frame); });
+	add_command_invoke(commands::tool_scan, [this] { scan_invoke(_state, window(), &body()); });
 	add_command_invoke(commands::options_sidebar, [this] { _view_options->open(options_section::sidebar); });
-	add_command_invoke(commands::select_invert, [this] { _state.select_inverse(_view_frame); });
-	add_command_invoke(commands::select_nothing, [this] { _state.select_nothing(_view_frame); });
-	add_command_invoke(commands::tool_share, [this] { share_invoke(_state, _app_frame, _view_frame); });
+	add_command_invoke(commands::select_invert, [this] { _state.select_inverse(&body()); });
+	add_command_invoke(commands::select_nothing, [this] { _state.select_nothing(&body()); });
+	add_command_invoke(commands::tool_share, [this] { share_invoke(_state, window(), &body()); });
 	add_command_invoke(commands::option_show_rotated,
 	                   [this] { setting_invoke(_state, setting.show_rotated, !setting.show_rotated); });
 	add_command_invoke(commands::verbose_metadata, [this]
@@ -2551,12 +2600,12 @@ void app_frame::initialise_commands()
 	                   [this] { toggle_details_invoke(_state, platform::current_key_state().shift); });
 	add_command_invoke(commands::option_toggle_item_size, [this]
 	{
-		toggle_layout_scale_invoke(_state, _app_frame);
+		toggle_layout_scale_invoke(_state, window());
 		invalidate_view(view_invalid::view_layout);
 	});
-	add_command_invoke(commands::view_help, [this] { about_invoke(_state, _app_frame, _commands, _command_groups); });
+	add_command_invoke(commands::view_help, [this] { about_invoke(_state, window(), _commands, _command_groups); });
 	add_command_invoke(commands::view_items, [this] { _view->exit(); });
-	add_command_invoke(commands::large_font, [this] { font_invoke(_state, _app_frame); });
+	add_command_invoke(commands::large_font, [this] { font_invoke(_state, window()); });
 	add_command_invoke(commands::playback_volume_toggle, [this] { toggle_volume(); });
 	add_command_invoke(commands::playback_volume200, [this] { setting.media_volume = media_volume_boost; });
 	add_command_invoke(commands::playback_volume100, [this] { setting.media_volume = media_volumes[0]; });
@@ -2564,7 +2613,7 @@ void app_frame::initialise_commands()
 	add_command_invoke(commands::playback_volume50, [this] { setting.media_volume = media_volumes[2]; });
 	add_command_invoke(commands::playback_volume25, [this] { setting.media_volume = media_volumes[3]; });
 	add_command_invoke(commands::playback_volume0, [this] { setting.media_volume = media_volumes[4]; });
-	add_command_invoke(commands::view_zoom, [this] { zoom_invoke(_state, _app_frame); });
+	add_command_invoke(commands::view_zoom, [this] { zoom_invoke(_state, window()); });
 	add_command_invoke(commands::view_zoom_fit, [this] { zoom_fit_invoke(_state); });
 	add_command_invoke(commands::view_zoom_fit_width,
 	                   [this] { zoom_fit_variant_invoke(_state, df::zoom_scale_mode::fit_width); });
@@ -2659,7 +2708,7 @@ void app_frame::initialise_commands()
 
 	add_command_invoke(commands::tags_run, [this]
 	{
-		if (_view == _view_tag_review) _view_tag_review->run();
+		if (_view == _view_tag_review.get()) _view_tag_review->run();
 		else _view_tags->run();
 	});
 	add_command_invoke(commands::tags_undo, [this] { _view_tag_review->undo(); });
@@ -2743,16 +2792,16 @@ void app_frame::initialise_commands()
 			{
 				auto command = std::make_shared<ui::command>();
 				command->text = str_format(tt.open_with_fmt.sv(), h.name);
-				command->invoke = [h, selected_items, f = _app_frame]
+				command->invoke = _scope.guard([this, h, selected_items]
 				{
 					const auto success = h.invoke(selected_items->file_paths(), selected_items->folder_paths());
 
 					if (!success)
 					{
-						const auto dlg = make_dlg(f);
+						const auto dlg = make_dlg(window());
 						dlg->show_message(icon_index::error, tt.open_with_title, tt.open_with_failed);
 					}
-				};
+				});
 
 				result.emplace_back(command);
 			}
@@ -2771,16 +2820,16 @@ void app_frame::initialise_commands()
 					{
 						auto command = std::make_shared<ui::command>();
 						command->text = str_format(tt.open_with_fmt.sv(), t->text);
-						command->invoke = [t, tool_target, f = _app_frame]
+						command->invoke = _scope.guard([this, t, tool_target]
 						{
 							const auto success = t->invoke(tool_target);
 
 							if (!success)
 							{
-								const auto dlg = make_dlg(f);
+								const auto dlg = make_dlg(window());
 								dlg->show_message(icon_index::error, tt.open_with_title, tt.open_with_failed);
 							}
-						};
+						});
 
 						file_tool_commands.emplace_back(command);
 					}
@@ -2843,7 +2892,7 @@ void app_frame::initialise_commands()
 			                                               static_cast<int64_t>(change.paths.size())));
 			command->invoke = [this, paths = change.paths]
 			{
-				_state.open_changed(_view_frame, paths);
+				_state.open_changed(&body(), paths);
 			};
 			result.emplace_back(command);
 		}

@@ -181,6 +181,8 @@ struct app_text_t
 	text_t error_create_folder_failed_fmt = "The destination folder '{}' cannot be opened or created.";
 	text_t error_create_window_failed = "Diffractor cannot be started. The main window could not be created.";
 	text_t error_index_database_failed = "Index database failed.";
+	text_t error_connect_scanner = "Could not connect to scanner";
+	text_t error_scanner = "Scanner reported an error";
 	text_t command_menu_group_sort = "Group or Sort";
 	text_t command_view_sort = "Sort";
 	text_t command_view_menu = "Menu";
@@ -205,9 +207,11 @@ struct app_text_t
 	text_t command_nav_bar = "Show sidebar";
 	text_t tooltip_nav_bar = "Contains common folders, searches and favorites";
 	text_t command_other_screen = "Show on another screen";
-	text_t tooltip_other_screen = "Shows the selection full screen on another monitor, while this window shows its details";
+	text_t tooltip_other_screen =
+		"Shows the selection full screen on another monitor, while this window shows its details";
 	text_t other_screen_shown = "Shown on the other screen";
-	text_t other_screen_shown_tooltip = "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click.";
+	text_t other_screen_shown_tooltip =
+		"Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click.";
 	// docs/design.md#another-screen: the screen Show on another screen uses, when none is chosen, and its captions.
 	text_t screen_automatic = "Automatic";
 	text_t command_other_screen_captions = "Captions on the other screen";

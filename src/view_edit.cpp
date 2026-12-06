@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -29,10 +29,7 @@ std::string format_edit_adjustment(const double value)
 	return text;
 }
 
-class log_slider_control final :
-	public view_element,
-	public ui::labelled_row,
-	public std::enable_shared_from_this<log_slider_control>
+class log_slider_control final : public view_element, public ui::labelled_row
 {
 	ui::slider_control_ptr _slider;
 	ui::edit_ptr _edit;
@@ -49,7 +46,7 @@ class log_slider_control final :
 	constexpr static int Range = 100;
 
 public:
-	log_slider_control(ui::frame_ptr& /*h*/, const std::string_view text, double& v, double min, double max,
+	log_slider_control(ui::frame& /*h*/, const std::string_view text, double& v, double min, double max,
 	                   std::function<void()> changed) noexcept :
 		_label(text), _val(v), _min(min), _max(max), _tracking(false), _changed(std::move(changed))
 	{
@@ -63,10 +60,10 @@ public:
 	void label(const std::string_view label) { _label = label; }
 	std::string_view row_label() const override { return _label; }
 
-	void visit_children(const std::function<void(const view_element_ptr&)>& visit) const override
+	void visit_children(core::function_ref<void(view_element&)> visit) const override
 	{
-		visit(_slider);
-		visit(_edit);
+		if (_slider) visit(*_slider);
+		if (_edit) visit(*_edit);
 	}
 
 	void dispatch_event(const view_element_event& event) override
@@ -853,33 +850,32 @@ document_detection_result detect_document(const core::const_surface_ptr& picture
 
 bool edit_view_controls::is_tracking() const
 {
-	const log_slider_control* sliders[] = {_straighten_slider.get(),
-	                                       _perspective_horizontal_slider.get(),
-	                                       _perspective_vertical_slider.get(),
-	                                       _vibrance_slider.get(),
-	                                       _darks_slider.get(),
-	                                       _midtones_slider.get(),
-	                                       _lights_slider.get(),
-	                                       _contrast_slider.get(),
-	                                       _brightness_slider.get(),
-	                                       _saturation_slider.get(),
-	                                       _temperature_slider.get(),
-	                                       _tint_slider.get()};
+	const log_slider_control* const sliders[] = {&_straighten_slider,
+	                                             &_perspective_horizontal_slider,
+	                                             &_perspective_vertical_slider,
+	                                             &_vibrance_slider,
+	                                             &_darks_slider,
+	                                             &_midtones_slider,
+	                                             &_lights_slider,
+	                                             &_contrast_slider,
+	                                             &_brightness_slider,
+	                                             &_saturation_slider,
+	                                             &_temperature_slider,
+	                                             &_tint_slider};
 
-	return std::ranges::any_of(sliders,
-	                           [](const log_slider_control* slider) { return slider && slider->is_tracking(); });
+	return std::ranges::any_of(sliders, [](const log_slider_control* slider) { return slider->is_tracking(); });
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-class task_toolbar_control final : public view_element, public std::enable_shared_from_this<task_toolbar_control>
+class task_toolbar_control final : public view_element
 {
 	ui::toolbar_ptr _tb;
 
 public:
-	task_toolbar_control(const ui::frame_ptr& /*h*/, const std::vector<ui::command_ptr>& buttons)
+	task_toolbar_control(ui::frame& /*h*/, const std::vector<ui::command_ptr>& buttons)
 	{
 		_tb = ui::make_toolbar({}, buttons);
 	}
@@ -889,7 +885,10 @@ public:
 		return {width_limit, ui::default_control_height(mc)};
 	}
 
-	void visit_children(const std::function<void(const view_element_ptr&)>& visit) const override { visit(_tb); }
+	void visit_children(core::function_ref<void(view_element&)> visit) const override
+	{
+		if (_tb) visit(*_tb);
+	}
 
 	void layout(render::measure_context& mc, const recti bounds_in) override
 	{
@@ -906,10 +905,7 @@ public:
 
 // Five stars, as many filled as the rating; pointing at one shows the rating choosing it would give, and
 // choosing it gives it.
-class star_rating final :
-	public view_element,
-	public std::enable_shared_from_this<star_rating>,
-	public keyboard_parts_source
+class star_rating final : public view_element, public keyboard_parts_source
 {
 public:
 	int _rating = -1;
@@ -960,85 +956,87 @@ public:
 		             clr, bg);
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 	                                             hit_test_context& ctx) override;
 };
 
 class star_rating_controller final : public view_controller
 {
-	std::shared_ptr<star_rating> _stars;
+	star_rating& _stars;
 	pointi _origin;
 	bool _pressed = false;
 
 	void hover_at(const int stars) const
 	{
-		if (_stars->_hover_rating == stars) return;
-		_stars->_hover_rating = stars;
-		_host->invalidate_element(_stars);
+		if (_stars._hover_rating == stars) return;
+		_stars._hover_rating = stars;
+		_host.invalidate_element(_stars);
 	}
 
 public:
-	star_rating_controller(const view_host_ptr& host, std::shared_ptr<star_rating> stars, const pointi origin) :
-		view_controller(host, stars->bounds.offset(origin)), _stars(std::move(stars)), _origin(origin)
+	star_rating_controller(ui::element_host& host, star_rating& stars, const pointi origin) :
+		view_controller(host, stars.bounds.offset(origin)), _stars(stars), _origin(origin)
 	{
 	}
 
-	~star_rating_controller() override
+private:
+	void released() noexcept override
 	{
-		_stars->_hover_rating = -1;
-		_host->invalidate_element(_stars);
+		_stars._hover_rating = -1;
+		_host.invalidate_element(_stars);
 	}
 
+public:
 	platform::cursor cursor() const override { return platform::cursor::link; }
 
-	void on_pointer_move(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		hover_at(_stars->point_to_stars(e.loc - _origin));
-	}
-
-	void on_pointer_down(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		_pressed = true;
-	}
-
-	// The rating is the click's, so a release whose press went elsewhere - the one that closed a menu - rates nothing.
-	void on_pointer_up(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		if (!std::exchange(_pressed, false)) return;
-		_stars->_rating = _stars->point_to_stars(e.loc - _origin);
-		_host->invalidate_element(_stars);
-		if (_stars->_chosen) _stars->_chosen(_stars->_rating);
+		return ui::dispatch(
+			event, [this](const ui::pointer_move_event& e) { hover_at(_stars.point_to_stars(e.loc - _origin)); },
+			[this](const ui::pointer_down_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			_pressed = true;
+		},
+			// The rating is the click's, so a release whose press went elsewhere - the one that closed a menu - rates nothing.
+			[this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			if (!std::exchange(_pressed, false)) return;
+			_stars._rating = _stars.point_to_stars(e.loc - _origin);
+			_host.invalidate_element(_stars);
+			if (_stars._chosen) _stars._chosen(_stars._rating);
+		});
 	}
 };
 
-view_controller_ptr star_rating::controller_from_location(const view_host_ptr& host, const pointi loc,
+view_controller_ptr star_rating::controller_from_location(ui::element_host& host, const pointi loc,
                                                           const pointi element_offset, hit_test_context& /*ctx*/)
 {
 	if (!bounds.offset(element_offset).contains(loc)) return nullptr;
-	return std::make_shared<star_rating_controller>(host, shared_from_this(), element_offset);
+	return std::make_unique<star_rating_controller>(host, *this, element_offset);
 }
 
-using star_rating_ptr = std::shared_ptr<star_rating>;
+using star_rating_ptr = std::unique_ptr<star_rating>;
 
-class rating_bar_control final : public view_element, public std::enable_shared_from_this<rating_bar_control>
+class rating_bar_control final : public view_element
 {
 	star_rating_ptr _stars;
 	ui::edit_ptr _edit;
-	ui::frame_ptr _owner;
+	// The frame it is drawn in, by id: repainted as the rating is typed, while it is there.
+	ui::frame_id _owner = 0;
 	std::string _label;
 	int& _val;
 
 public:
-	rating_bar_control(ui::frame_ptr owner, const std::string_view label, int& v) :
-		_owner(std::move(owner)), _label(label), _val(v)
+	rating_bar_control(ui::frame& owner, const std::string_view label, int& v) :
+		_owner(owner.id()), _label(label), _val(v)
 	{
 		ui::edit_styles edit_style;
 		edit_style.number = true;
 		edit_style.align_center = true;
 		_edit = ui::text_input({}, [this](const std::string_view text) { edit_change(text); }, edit_style);
-		_stars = std::make_shared<star_rating>([this](const int stars)
+		_stars = std::make_unique<star_rating>([this](const int stars)
 		{
 			_val = std::clamp(stars, 0, 5);
 			_edit->text(_val < 1 ? std::string{} : core::to_string(_val));
@@ -1047,10 +1045,10 @@ public:
 
 	void label(const std::string_view label) { _label = label; }
 
-	void visit_children(const std::function<void(const view_element_ptr&)>& visit) const override
+	void visit_children(core::function_ref<void(view_element&)> visit) const override
 	{
-		visit(_edit);
-		visit(_stars);
+		if (_edit) visit(*_edit);
+		if (_stars) visit(*_stars);
 	}
 
 	sizei measure(render::measure_context& mc, const int width_limit) const override
@@ -1092,8 +1090,8 @@ public:
 		render_children(dc, element_offset);
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return _stars->controller_from_location(host, loc, element_offset, ctx);
 	}
@@ -1114,7 +1112,7 @@ public:
 		if (_stars->_rating != _val)
 		{
 			_stars->_rating = _val;
-			if (_owner) _owner->invalidate();
+			if (auto* const f = ui::find_frame(_owner)) f->invalidate();
 		}
 	}
 };
@@ -1130,7 +1128,7 @@ public:
 // The colour histogram above the colour sliders: the photo's red, green and blue as the edit leaves them. Under it a
 // handle each for the darks, the midtones and the lights stands where its slider has moved that point of the tone
 // curve, and dragging one - or the histogram above it - moves the slider as dragging the slider does.
-class edit_histogram_control final : public view_element, public std::enable_shared_from_this<edit_histogram_control>
+class edit_histogram_control final : public view_element
 {
 public:
 	struct tone_handle
@@ -1326,13 +1324,13 @@ public:
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 	                                             hit_test_context& ctx) override;
 };
 
 class edit_tone_handle_controller final : public view_controller
 {
-	std::shared_ptr<edit_histogram_control> _parent;
+	edit_histogram_control& _parent;
 	int _handle;
 	pointi _origin;
 	// How far right of the handle it was grabbed, so a press alone moves nothing.
@@ -1340,87 +1338,88 @@ class edit_tone_handle_controller final : public view_controller
 	double _start = 0.0;
 	bool _tracking = false;
 
-	void drag_to(const pointi loc) const { _parent->drag(_handle, loc.x - _origin.x - _grab); }
+	void drag_to(const pointi loc) const { _parent.drag(_handle, loc.x - _origin.x - _grab); }
 
 public:
-	edit_tone_handle_controller(const view_host_ptr& host, std::shared_ptr<edit_histogram_control> parent,
-	                            const int handle, const pointi origin, const int reach) :
-		view_controller(host, parent->handle_bounds(handle, reach).offset(origin)), _parent(std::move(parent)),
-		_handle(handle), _origin(origin)
+	edit_tone_handle_controller(ui::element_host& host, edit_histogram_control& parent, const int handle,
+	                            const pointi origin, const int reach) :
+		view_controller(host, parent.handle_bounds(handle, reach).offset(origin)), _parent(parent), _handle(handle),
+		_origin(origin)
 	{
-		_parent->_hover = handle;
-		_host->invalidate_element(_parent);
+		_parent._hover = handle;
+		_host.invalidate_element(_parent);
 	}
 
-	~edit_tone_handle_controller() override
+private:
+	void released() noexcept override
 	{
-		_parent->_hover = -1;
-		_parent->_held = -1;
-		_host->invalidate_element(_parent);
+		_parent._hover = -1;
+		_parent._held = -1;
+		_host.invalidate_element(_parent);
 	}
 
+public:
 	platform::cursor cursor() const override { return platform::cursor::left_right; }
 
-	void on_pointer_down(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		_tracking = true;
-		_start = _parent->_handles[_handle].value;
-		_grab = e.loc.x - _origin.x - _parent->handle_x(_handle);
-		_parent->_held = _handle;
-		_host->invalidate_element(_parent);
-		_host->invalidate(ui::host_invalid::tooltip);
-	}
-
-	void on_pointer_move(const platform::pointer_event& e) override
-	{
-		if (_tracking) drag_to(e.loc);
-	}
-
-	void on_pointer_up(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		if (!std::exchange(_tracking, false)) return;
-		drag_to(e.loc);
-		_parent->_held = -1;
-		_host->invalidate_element(_parent);
-	}
-
-	// A double click puts the handle back where its slider is at 0.
-	void on_double_click(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		_tracking = false;
-		_parent->_held = -1;
-		_parent->set(_handle, 0.0);
-	}
-
-	bool escape() override
-	{
-		if (!std::exchange(_tracking, false)) return false;
-		_parent->_held = -1;
-		_parent->set(_handle, _start);
-		return true;
+		return ui::dispatch(event,
+		                    [this](const ui::pointer_down_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			_tracking = true;
+			_start = _parent._handles[_handle].value;
+			_grab = e.loc.x - _origin.x - _parent.handle_x(_handle);
+			_parent._held = _handle;
+			_host.invalidate_element(_parent);
+			_host.invalidate(ui::host_invalid::tooltip);
+		},
+		                    [this](const ui::pointer_move_event& e)
+		{
+			if (_tracking) drag_to(e.loc);
+		},
+		                    [this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			if (!std::exchange(_tracking, false)) return;
+			drag_to(e.loc);
+			_parent._held = -1;
+			_host.invalidate_element(_parent);
+		},
+		                    // A double click puts the handle back where its slider is at 0.
+		                    [this](const ui::double_click_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			_tracking = false;
+			_parent._held = -1;
+			_parent.set(_handle, 0.0);
+		}, [this](const ui::escape_event&) -> bool
+		{
+			if (!std::exchange(_tracking, false)) return false;
+			_parent._held = -1;
+			_parent.set(_handle, _start);
+			return true;
+		});
 	}
 
 	void popup_from_location(view_hover_element& hover) override
 	{
 		if (_tracking) return;
-		const auto& handle = _parent->_handles[_handle];
-		hover.elements->add(std::make_shared<text_element>(
+		const auto& handle = _parent._handles[_handle];
+		hover.elements->add(std::make_unique<text_element>(
 			std::format("{}: {}", handle.label.sv(), format_edit_adjustment(handle.value))));
 		hover.active_bounds = hover.window_bounds = _bounds;
 	}
 };
 
-view_controller_ptr edit_histogram_control::controller_from_location(const view_host_ptr& host, const pointi loc,
+view_controller_ptr edit_histogram_control::controller_from_location(ui::element_host& host, const pointi loc,
                                                                      const pointi element_offset,
                                                                      hit_test_context& /*ctx*/)
 {
 	const auto reach = std::max(4, _track.height() * 2 / 3);
 	const auto handle = handle_at(loc - element_offset, reach);
 	if (handle < 0) return nullptr;
-	return std::make_shared<edit_tone_handle_controller>(host, shared_from_this(), handle, element_offset, reach);
+	return std::make_unique<edit_tone_handle_controller>(host, *this, handle, element_offset, reach);
 }
 
 // The before-and-after handle beside the photo's left edge. Held, its line follows the pointer across the view: the
@@ -1434,16 +1433,18 @@ class edit_compare_controller final : public view_controller
 	bool _tracking = false;
 
 public:
-	edit_compare_controller(const view_host_ptr& host, edit_view& view, const recti bounds) :
+	edit_compare_controller(ui::element_host& host, edit_view& view, const recti bounds) :
 		view_controller(host, bounds), _view(view)
 	{
 	}
 
-	~edit_compare_controller() override
+private:
+	void released() noexcept override
 	{
 		if (_tracking) _view.compare_release();
 	}
 
+public:
 	platform::cursor cursor() const override { return platform::cursor::left_right; }
 
 	void draw(render::draw_context& dc) override
@@ -1456,39 +1457,39 @@ public:
 		}
 	}
 
-	void on_pointer_down(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		_tracking = true;
-		_grab = e.loc.x - _view.compare_line_x();
-		_view.compare_at(e.loc.x - _grab);
-		_host->invalidate(ui::host_invalid::tooltip);
-	}
-
-	void on_pointer_move(const platform::pointer_event& e) override
-	{
-		if (_tracking) _view.compare_at(e.loc.x - _grab);
-	}
-
-	void on_pointer_up(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		if (std::exchange(_tracking, false)) _view.compare_release();
-	}
-
-	bool escape() override
-	{
-		if (!std::exchange(_tracking, false)) return false;
-		_view.compare_release();
-		return true;
+		return ui::dispatch(event,
+		                    [this](const ui::pointer_down_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			_tracking = true;
+			_grab = e.loc.x - _view.compare_line_x();
+			_view.compare_at(e.loc.x - _grab);
+			_host.invalidate(ui::host_invalid::tooltip);
+		},
+		                    [this](const ui::pointer_move_event& e)
+		{
+			if (_tracking) _view.compare_at(e.loc.x - _grab);
+		},
+		                    [this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			if (std::exchange(_tracking, false)) _view.compare_release();
+		}, [this](const ui::escape_event&) -> bool
+		{
+			if (!std::exchange(_tracking, false)) return false;
+			_view.compare_release();
+			return true;
+		});
 	}
 
 	void popup_from_location(view_hover_element& hover) override
 	{
 		if (_tracking) return;
 		hover.elements->add(make_icon_element(icon_index::compare, flex_item::no_break));
-		hover.elements->add(std::make_shared<text_element>(tt.compare));
-		hover.elements->add(std::make_shared<text_element>(tt.edit_compare_tooltip));
+		hover.elements->add(std::make_unique<text_element>(tt.compare));
+		hover.elements->add(std::make_unique<text_element>(tt.edit_compare_tooltip));
 		hover.preferred_size = core::mul_div(hover.preferred_size, 5, 8);
 		hover.active_bounds = hover.window_bounds = _bounds;
 	}
@@ -1498,21 +1499,29 @@ public:
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-edit_view::edit_view(view_state& s, view_host_ptr host, edit_view_state& evs) :
-	_state(s), _host(std::move(host)), _edit_state(evs)
+edit_view::edit_view(view_state& s, ui::element_host& host, edit_view_state& evs) :
+	_state(s), _host(host), _edit_state(evs)
 {
 }
 
-view_controls_host_ptr edit_view::controls(const ui::frame_ptr& owner)
+edit_view::~edit_view()
 {
-	if (!_edit_controls)
-	{
-		_edit_controls = std::make_shared<edit_view_controls>(_state, _edit_state);
-		_edit_controls->_view = shared_from_this();
-		_edit_controls->_frame = owner;
-	}
+	ui::stop_animation(&_compare);
+}
 
-	return _edit_controls;
+// Made once and kept: the panel follows the item shown, filled again as it changes.
+view_controls_host& edit_view::controls(ui::frame& /*owner*/)
+{
+	if (!_edit_controls) _edit_controls = std::make_unique<edit_view_controls>(_state, _host, _edit_state, *this);
+	return *_edit_controls;
+}
+
+// The media the view plays, whose gestures act on it.
+void edit_view::visit_elements(core::function_ref<void(view_element&, pointi)> visit)
+{
+	if (_media_element) visit(*_media_element, {});
+	if (_play_element) visit(*_play_element, {});
+	if (_scrubber_element) visit(*_scrubber_element, {});
 }
 
 core::const_surface_ptr edit_view::build_preview_surface(const core::const_surface_ptr& source,
@@ -1543,11 +1552,6 @@ void edit_view::activate(const sizei extent)
 {
 	_extent = extent;
 
-	if (_edit_controls->_controls.empty())
-	{
-		_edit_controls->create_controls();
-	}
-
 	display_changed();
 
 	_state.stop();
@@ -1564,6 +1568,7 @@ void edit_view::deactivate()
 	_av_mp4_plan = {};
 	_is_av = false;
 	_av_plan_pending = false;
+	clear_av_undo();
 	_status.clear();
 	_media_display.reset();
 	_media_element.reset();
@@ -1588,7 +1593,7 @@ void edit_view::deactivate()
 void edit_view::refresh()
 {
 	_invalid = true;
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 }
 
 void edit_view::layout(render::measure_context& mc, const sizei extent)
@@ -1631,25 +1636,23 @@ void edit_view::update_media_elements()
 	const auto* const file_type = _media_display->_item1->file_type();
 	if (file_type->has_trait(file_traits::visualize_audio))
 	{
-		_media_element = std::make_shared<audio_control>(_state, _media_display, _host);
+		_media_element = std::make_unique<audio_control>(_state, _media_display, _host);
 	}
 	else if (file_type->has_trait(file_traits::av))
 	{
-		_media_element = std::make_shared<video_control>(_state, _media_display, _host);
+		_media_element = std::make_unique<video_control>(_state, _media_display, _host);
 	}
 	else
 	{
 		return;
 	}
 
-	_play_element = std::make_shared<play_control>(_state, view_element_style::none);
+	_play_element = std::make_unique<play_control>(_state, view_element_style::none);
 
 	// The scrubber's handles set the trim, while the display says a video's or a sound file's copy can be made.
-	auto scrubber = std::make_shared<scrubber_element>(_state._player, _media_display);
-	scrubber->trim_changed([weak = weak_from_this()](const double start, const double end)
-	{
-		if (const auto self = weak.lock()) self->trim(start, end);
-	});
+	auto scrubber = std::make_unique<scrubber_element>(_state._player, _media_display);
+	scrubber->trim_changed([this](const double start, const double end) { trim(start, end); });
+	scrubber->trim_drag([this](const bool active) { trim_drag(active); });
 	_scrubber_element = std::move(scrubber);
 }
 
@@ -1685,8 +1688,18 @@ void edit_view::queue_av_plan()
 	const auto display_generation = _display_generation;
 	_av_plan_pending = true;
 
-	_state.queue_async(async_queue::load, [weak = weak_from_this(), path, display_generation, &s = _state,
-	                                       loading = df::hold_loading_media()]
+	auto planned = _scope.guard([this, path, display_generation](av_edit_plan plan, av_edit_plan mp4_plan)
+	{
+		if (!should_accept_edit_async_result(_display_generation, display_generation) || _path != path) return;
+
+		_av_plan = std::move(plan);
+		_av_mp4_plan = std::move(mp4_plan);
+		_av_plan_pending = false;
+		av_changed();
+	});
+
+	_state.queue_async(async_queue::load,
+	                   [planned = std::move(planned), path, &s = _state, loading = df::hold_loading_media()]
 	{
 		auto plan = av_plan_edits(path);
 		// Save As offers MP4 beside a file's own format, which may keep less of it.
@@ -1694,21 +1707,8 @@ void edit_view::queue_av_plan()
 		auto mp4_plan = own.empty() || own == av_edit_muxer(av_mp4_extension) ? plan
 		                                                                      : av_plan_edits(path, av_mp4_extension);
 
-		s.queue_ui(
-			[weak, path, display_generation, plan = std::move(plan), mp4_plan = std::move(mp4_plan), loading]() mutable
-		{
-			const auto self = weak.lock();
-			if (!self || !should_accept_edit_async_result(self->_display_generation, display_generation) ||
-			    self->_path != path)
-			{
-				return;
-			}
-
-			self->_av_plan = std::move(plan);
-			self->_av_mp4_plan = std::move(mp4_plan);
-			self->_av_plan_pending = false;
-			self->av_changed();
-		});
+		s.queue_ui([planned, plan = std::move(plan), mp4_plan = std::move(mp4_plan), loading]() mutable
+		{ planned(std::move(plan), std::move(mp4_plan)); });
 	});
 }
 
@@ -1726,12 +1726,67 @@ bool edit_view::saves_av_as(const core::file_path path) const
 	return muxer == av_edit_muxer(av_mp4_extension) && _av_mp4_plan.can_edit;
 }
 
+edit_view::av_draft_snapshot edit_view::current_av_snapshot() const
+{
+	return {_edit_state._trim_start, _edit_state._trim_end, _edit_state._remove_sound, _edit_state._quarter_turns};
+}
+
+void edit_view::push_av_undo(const av_draft_snapshot& before)
+{
+	if (!_av_undo.empty() && _av_undo.back() == before) return;
+	constexpr size_t max_undo = 64;
+	if (_av_undo.size() >= max_undo) _av_undo.erase(_av_undo.begin());
+	_av_undo.push_back(before);
+}
+
+void edit_view::clear_av_undo()
+{
+	_av_undo.clear();
+	_av_drag_undo.reset();
+}
+
+bool edit_view::undo_av()
+{
+	if (!can_undo_av()) return false;
+	const auto previous = _av_undo.back();
+	_av_undo.pop_back();
+	_av_drag_undo.reset();
+	_edit_state._trim_start = previous.trim_start;
+	_edit_state._trim_end = previous.trim_end;
+	_edit_state._remove_sound = previous.remove_sound;
+	_edit_state._quarter_turns = previous.quarter_turns;
+	av_changed(av_change::layout);
+	return true;
+}
+
+void edit_view::trim_drag(const bool active)
+{
+	if (!edits_av())
+	{
+		_av_drag_undo.reset();
+		return;
+	}
+	if (active)
+	{
+		_av_drag_undo = current_av_snapshot();
+		return;
+	}
+	if (_av_drag_undo)
+	{
+		const auto before = *_av_drag_undo;
+		_av_drag_undo.reset();
+		if (before != current_av_snapshot()) push_av_undo(before);
+	}
+}
+
 void edit_view::trim(const double start, const double end)
 {
 	if (!edits_av()) return;
 
+	const auto before = current_av_snapshot();
 	_edit_state._trim_start = std::max(0.0, start);
 	_edit_state._trim_end = std::max(0.0, end);
+	if (!_av_drag_undo && before != current_av_snapshot()) push_av_undo(before);
 	av_changed(av_change::dragged_trim);
 }
 
@@ -1740,10 +1795,12 @@ void edit_view::trim_start_here()
 	const auto d = _state.display_state();
 	if (!edits_av() || !d) return;
 
+	const auto before = current_av_snapshot();
 	const auto pos = std::max(0.0, d->media_pos());
 	// The latest choice wins: a start at or after the end keeps the rest instead.
 	if (_edit_state._trim_end > 0.0 && pos >= _edit_state._trim_end) _edit_state._trim_end = 0.0;
 	_edit_state._trim_start = pos;
+	if (before != current_av_snapshot()) push_av_undo(before);
 	av_changed(av_change::trim);
 }
 
@@ -1755,20 +1812,35 @@ void edit_view::trim_end_here()
 	const auto pos = d->media_pos();
 	if (pos <= 0.0) return;
 
+	const auto before = current_av_snapshot();
 	// The latest choice wins: an end at or before the start keeps from the beginning instead.
 	if (pos <= _edit_state._trim_start) _edit_state._trim_start = 0.0;
 
 	// An end on the last frame keeps the rest, which is no trim at all.
 	const auto media_end = d->media_end() > 0.0 ? d->media_end() : _av_plan.duration;
 	_edit_state._trim_end = media_end > 0.0 && pos >= media_end - 0.05 ? 0.0 : pos;
+	if (before != current_av_snapshot()) push_av_undo(before);
 	av_changed(av_change::trim);
 }
 
 void edit_view::trim_clear()
 {
+	const auto before = current_av_snapshot();
 	_edit_state._trim_start = 0.0;
 	_edit_state._trim_end = 0.0;
+	if (before != current_av_snapshot()) push_av_undo(before);
 	av_changed(av_change::trim);
+}
+
+void edit_view::remove_sound_changed(const bool new_value)
+{
+	if (edits_av())
+	{
+		auto before = current_av_snapshot();
+		before.remove_sound = !new_value;
+		if (before != current_av_snapshot()) push_av_undo(before);
+	}
+	av_changed();
 }
 
 void edit_view::av_changed(const av_change change)
@@ -1794,11 +1866,11 @@ void edit_view::av_changed(const av_change change)
 
 	const auto relayout = change == av_change::layout;
 
-	if (_edit_controls && _edit_controls->_remove_sound_check)
+	if (_edit_controls)
 	{
-		_edit_controls->_remove_sound_check->show_bound_value();
+		_edit_controls->_remove_sound_check.show_bound_value();
 		const auto panel_changed = _edit_controls->update_notes();
-		if ((relayout || panel_changed) && _edit_controls->_frame) _edit_controls->_frame->layout();
+		if (relayout || panel_changed) _edit_controls->frame().layout();
 	}
 
 	// The picture's turn changes its shape; a trim only what is drawn on the scrubber. A dragged handle moves with the
@@ -1843,18 +1915,32 @@ void edit_view::update_status()
 	_state.invalidate_view(view_invalid::status);
 }
 
-bool edit_view::key_down(const char32_t key, const platform::key_state keys)
+bool edit_view::key_down(const platform::key key, const platform::key_state keys)
 {
-	if (!edits_av() || keys.control || keys.alt || keys.shift) return false;
+	if (keys.primary() && !keys.alt && !keys.shift && key == platform::key::z && edits_av())
+	{
+		undo_av();
+		return true;
+	}
+
+	if (keys.has_command_modifier() || keys.shift) return false;
+
+	if (key == platform::key::space && is_av())
+	{
+		_state.play(&_host);
+		return true;
+	}
+
+	if (!edits_av()) return false;
 
 	// A trim set at the frame on screen, as precisely as the picture can be stopped on it.
-	if (key == 'I')
+	if (key == platform::key::i)
 	{
 		trim_start_here();
 		return true;
 	}
 
-	if (key == 'O')
+	if (key == platform::key::o)
 	{
 		trim_end_here();
 		return true;
@@ -1977,16 +2063,16 @@ void edit_view::queue_source_load(source_load_request request)
 void edit_view::start_source_load(source_load_request request)
 {
 	_source_load_in_flight = true;
-	const auto weak = weak_from_this();
-	_state.queue_async(async_queue::load, [weak, request, &s = _state, loading = df::hold_loading_media()]
+	auto loaded_source = _scope.guard([this, request](file_load_result loaded)
+	{ complete_source_load(request, std::move(loaded)); });
+	_state.queue_async(async_queue::load, [loaded_source = std::move(loaded_source), request, &s = _state,
+	                                       loading = df::hold_loading_media()]
 	{
 		files loader;
 		// At the precision the source holds, as the save will load it, so the preview shows what is saved.
 		auto loaded = loader.load(request.path, false, decode_intent::edit);
-		s.queue_ui([weak, request, loaded = std::move(loaded), loading]() mutable
-		{
-			if (const auto self = weak.lock()) self->complete_source_load(request, std::move(loaded));
-		});
+		s.queue_ui([loaded_source, loaded = std::move(loaded), loading]() mutable
+		{ loaded_source(std::move(loaded)); });
 	});
 }
 
@@ -2022,31 +2108,27 @@ void edit_view::complete_source_load(const source_load_request& request, file_lo
 		{
 			const auto loaded_copy = _loaded;
 			const auto preview_dimensions = core::scale_dimensions(loaded_copy.dimensions(), 192);
-			const auto weak_dialog = weak_from_this();
 			const auto dialog_generation = _display_generation;
+			auto previewed = _scope.guard([this, dialog_generation](const core::const_surface_ptr& source)
+			{
+				if (_display_generation == dialog_generation) _dialog_preview_source = source;
+			});
 			_state.queue_async(async_queue::render,
-			                   [weak_dialog, loaded_copy, preview_dimensions, dialog_generation, &s = _state]
+			                   [previewed = std::move(previewed), loaded_copy, preview_dimensions, &s = _state]
 			{
 				// A dialog's thumbnail, for which a byte a channel is plenty.
 				const auto source = core::to_8_bit(loaded_copy.to_surface(preview_dimensions));
-				s.queue_ui([weak_dialog, source, dialog_generation]
-				{
-					if (const auto current = weak_dialog.lock();
-					    current && current->_display_generation == dialog_generation)
-					{
-						current->_dialog_preview_source = source;
-					}
-				});
+				s.queue_ui([previewed, source]() mutable { previewed(source); });
 			});
 		}
 
-		if (_edit_controls->_frame)
+		if (_edit_controls)
 		{
 			_edit_controls->populate();
-			_edit_controls->_frame->layout();
+			_edit_controls->frame().layout();
 		}
 		_state.invalidate_view(view_invalid::command_state | view_invalid::view_redraw | view_invalid::controller);
-		_host->frame()->invalidate();
+		_host.frame().invalidate();
 	}
 
 	if (should_start_edit_follow_up_request(_pending_source_load_request.has_value()))
@@ -2082,8 +2164,10 @@ void edit_view::start_preview_decode(const preview_decode_request& request)
 {
 	_preview_decode_in_flight = true;
 	_preview_request_dimensions = request.dimensions;
-	const auto weak = weak_from_this();
-	_state.queue_async(async_queue::render, [weak, request, &s = _state]
+	auto decoded = _scope.guard(
+		[this, request](const core::const_surface_ptr& source, const file_load_result::failure failure)
+	{ complete_preview_decode(request, source, failure); });
+	_state.queue_async(async_queue::render, [decoded = std::move(decoded), request, &s = _state]
 	{
 		auto source = request.loaded.to_surface(request.dimensions, false, {}, decode_intent::edit);
 		// An HDR picture's signal is shown as its SDR rendition, which its colour is edited on; colours a profile
@@ -2093,13 +2177,7 @@ void edit_view::start_preview_decode(const preview_decode_request& request)
 		else if (!request.loaded.signal.profile.empty())
 			source = profile_rendition(source, request.loaded.signal.profile, true);
 		const auto failure = edit_preview_failure(source, request.loaded, request.dimensions);
-		s.queue_ui([weak, request, source, failure]
-		{
-			if (const auto self = weak.lock())
-			{
-				self->complete_preview_decode(request, source, failure);
-			}
-		});
+		s.queue_ui([decoded, source, failure]() mutable { decoded(source, failure); });
 	});
 }
 
@@ -2119,7 +2197,7 @@ void edit_view::complete_preview_decode(const preview_decode_request& request, c
 			_histogram_samples = edit_histogram_samples(source);
 			_histogram_counted_at.reset();
 			_invalid = true;
-			_host->frame()->invalidate();
+			_host.frame().invalidate();
 		}
 		else if (is_valid(_preview_source))
 		{
@@ -2134,13 +2212,13 @@ void edit_view::complete_preview_decode(const preview_decode_request& request, c
 			_loaded = edit_load_without_preview(_loaded, failure);
 			_invalid = true;
 
-			if (_edit_controls->_frame)
+			if (_edit_controls)
 			{
 				_edit_controls->populate();
-				_edit_controls->_frame->layout();
+				_edit_controls->frame().layout();
 			}
 			_state.invalidate_view(view_invalid::command_state | view_invalid::view_redraw | view_invalid::controller);
-			_host->frame()->invalidate();
+			_host.frame().invalidate();
 		}
 	}
 
@@ -2179,54 +2257,53 @@ df::item_element_ptr edit_view::next_editable_item(const bool forward) const
 	return next == _state.focus_item() ? nullptr : next;
 }
 
-view_controller_ptr edit_view::controller_from_location(const view_host_ptr& host, const pointi loc,
-                                                        hit_test_context& ctx)
+view_controller_ptr edit_view::controller_from_location(ui::element_host& host, const pointi loc, hit_test_context& ctx)
 {
 	if (is_photo() && !_edit_state._preview_mode)
 	{
 		if (ctx.occluded(_compare_handle))
 		{
-			return std::make_shared<edit_compare_controller>(host, *this, _compare_handle);
+			return std::make_unique<edit_compare_controller>(host, *this, _compare_handle);
 		}
 
 		if (ctx.occluded(_crop_handle_tl.round().inflate(8)))
 		{
-			return std::make_shared<handle_move_controller<edit_view>>(host, *this, _crop_handle_tl, true, true, false,
+			return std::make_unique<handle_move_controller<edit_view>>(host, *this, _crop_handle_tl, true, true, false,
 			                                                           false);
 		}
 
 		if (ctx.occluded(_crop_handle_tr.round().inflate(8)))
 		{
-			return std::make_shared<handle_move_controller<edit_view>>(host, *this, _crop_handle_tr, false, true, true,
+			return std::make_unique<handle_move_controller<edit_view>>(host, *this, _crop_handle_tr, false, true, true,
 			                                                           false);
 		}
 
 		if (ctx.occluded(_crop_handle_bl.round().inflate(8)))
 		{
-			return std::make_shared<handle_move_controller<edit_view>>(host, *this, _crop_handle_bl, true, false, false,
+			return std::make_unique<handle_move_controller<edit_view>>(host, *this, _crop_handle_bl, true, false, false,
 			                                                           true);
 		}
 
 		if (ctx.occluded(_crop_handle_br.round().inflate(8)))
 		{
-			return std::make_shared<handle_move_controller<edit_view>>(host, *this, _crop_handle_br, false, false, true,
+			return std::make_unique<handle_move_controller<edit_view>>(host, *this, _crop_handle_br, false, false, true,
 			                                                           true);
 		}
 
 		if (_crop_bounds.contains(loc))
 		{
-			return std::make_shared<selection_move_controller<edit_view>>(host, *this, _crop_bounds.round());
+			return std::make_unique<selection_move_controller<edit_view>>(host, *this, _crop_bounds.round());
 		}
 	}
 	else if (_media_element)
 	{
 		constexpr pointi element_offset{};
 
-		if (const auto controller = _play_element->controller_from_location(host, loc, element_offset, ctx))
+		if (auto controller = _play_element->controller_from_location(host, loc, element_offset, ctx))
 			return controller;
 		ctx.passed_over(_play_element->bounds);
 
-		if (const auto controller = _scrubber_element->controller_from_location(host, loc, element_offset, ctx))
+		if (auto controller = _scrubber_element->controller_from_location(host, loc, element_offset, ctx))
 			return controller;
 		ctx.passed_over(_scrubber_element->bounds);
 
@@ -2478,11 +2555,11 @@ bool edit_view::select_path(core::file_path& path) const
 void edit_view::open_saved_copy(const core::file_path path)
 {
 	_state.view_mode(view_type::items);
-	_state.open(_host, path);
+	_state.open(&_host, path);
 	_state.item_index.queue_scan_modified_items(_state.selected_items());
 }
 
-bool edit_view::check_path(core::file_path& path, const ui::frame_ptr& owner) const
+bool edit_view::check_path(core::file_path& path, ui::frame& owner) const
 {
 	if (!path.is_save_valid())
 	{
@@ -2540,12 +2617,12 @@ bool edit_view::check_path(core::file_path& path, const ui::frame_ptr& owner) co
 			                                : as_avif      ? tt.button_save_as_avif.sv()
 			                                               : tt.button_save_as_jpeg.sv();
 			const std::vector<core::const_surface_ptr> previews{preview_surface()};
-			const auto title = std::make_shared<ui::title_control2>(dlg->_frame, icon_index::save, tt.save_changes,
-			                                                        message, previews);
-			const std::vector<view_element_ptr> controls{set_margin(title), std::make_shared<divider_element>(),
-			                                             std::make_shared<ui::ok_cancel_control>(dlg->_frame, button)};
-
-			const auto result = dlg->show_modal(controls);
+			const auto result = dlg->show_modal({
+				set_margin(std::make_unique<ui::title_control2>(dlg->frame(), icon_index::save, tt.save_changes,
+			                                                    message, previews)),
+				std::make_unique<divider_element>(),
+				std::make_unique<ui::ok_cancel_control>(dlg->frame(), button),
+			});
 
 			if (result != ui::close_result::ok)
 			{
@@ -2576,13 +2653,13 @@ bool edit_view::check_path(core::file_path& path, const ui::frame_ptr& owner) co
 		{
 			const auto confirm = make_dlg(owner);
 			const std::vector<core::const_surface_ptr> previews{preview_surface()};
-			const auto title = std::make_shared<ui::title_control2>(confirm->_frame, icon_index::save, tt.save_changes,
-			                                                        loss, previews);
-			const auto buttons = std::make_shared<ui::ok_cancel_control>(confirm->_frame, tt.button_save);
-			const std::vector<view_element_ptr> controls{set_margin(title), std::make_shared<divider_element>(),
-			                                             buttons};
-
-			if (confirm->show_modal(controls) != ui::close_result::ok) return false;
+			if (confirm->show_modal({
+					set_margin(std::make_unique<ui::title_control2>(confirm->frame(), icon_index::save, tt.save_changes,
+			                                                        loss, previews)),
+					std::make_unique<divider_element>(),
+					std::make_unique<ui::ok_cancel_control>(confirm->frame(), tt.button_save),
+				}) != ui::close_result::ok)
+				return false;
 		}
 	}
 
@@ -2599,42 +2676,40 @@ bool edit_view::can_exit()
 {
 	if (has_changes())
 	{
-		auto dlg = make_dlg(_host->owner());
+		const auto dlg = make_dlg(_host.owner());
+		auto& asking = *dlg;
 
-		auto save_fn = [dlg, this]
+		auto save_fn = [&asking, this]
 		{
 			auto path = _path;
 			const auto xmp_name = _xmp_name;
-			if (check_path(path, dlg->_frame))
+			if (check_path(path, asking.frame()))
 			{
-				save(_path, path, xmp_name, dlg->_frame, [dlg, weak = weak_from_this()](const bool success)
+				// The save can finish after the dialog asking has gone, so it finds the dialog again by its id.
+				save(_path, path, xmp_name, asking.frame(), [this, asked = asking.frame().id()](const bool success)
 				{
-					if (const auto self = weak.lock(); success && self)
-					{
-						// The edits are on disk now, so whatever the user was doing when they were asked to save
-						// must be allowed to continue rather than being refused for unsaved changes.
-						self->_edit_state._original_edits = self->_edit_state._edits;
-						dlg->close(false);
-						self->_state.view_mode(view_type::items);
-					}
+					if (!success) return;
+					// The edits are on disk now, so whatever the user was doing when they were asked to save
+					// must be allowed to continue rather than being refused for unsaved changes.
+					_edit_state._original_edits = _edit_state._edits;
+					if (auto* const d = find_dialog(asked)) d->close(false);
+					_state.view_mode(view_type::items);
 				});
 			}
 		};
-		auto cancel_fn = [dlg, this]
+		auto cancel_fn = [&asking, this]
 		{
-			dlg->close(false);
+			asking.close(false);
 			cancel();
 		};
 
-		const std::vector<view_element_ptr> controls = {
-			set_margin(std::make_shared<ui::title_control2>(dlg->_frame, icon_index::save, tt.changes,
+		dlg->show_modal({
+			set_margin(std::make_unique<ui::title_control2>(asking.frame(), icon_index::save, tt.changes,
 		                                                    str_format(tt.has_changes.sv(), _path.name()),
 		                                                    dialog_previews())),
-			std::make_shared<divider_element>(),
-			ui::save_discard_cancel(save_fn, cancel_fn, [dlg] { dlg->close(true); }, true),
-		};
-
-		dlg->show_modal(controls);
+			std::make_unique<divider_element>(),
+			ui::save_discard_cancel(save_fn, cancel_fn, [&asking] { asking.close(true); }, true),
+		});
 	}
 
 	return !has_changes();
@@ -2644,9 +2719,9 @@ void edit_view::select_item(const df::item_element_ptr& item)
 {
 	if (!item || item == _state.focus_item()) return;
 
-	auto select = [weak = weak_from_this(), item]
+	const auto select = [this, item]
 	{
-		if (const auto self = weak.lock()) self->_state.select(self->_host, item, false, false, false);
+		_state.select(&_host, item, false, false, false);
 	};
 
 	if (!has_changes())
@@ -2655,38 +2730,38 @@ void edit_view::select_item(const df::item_element_ptr& item)
 		return;
 	}
 
-	auto dlg = make_dlg(_host->owner());
-	auto save_fn = [dlg, select, this]
+	const auto dlg = make_dlg(_host.owner());
+	auto& asking = *dlg;
+	auto save_fn = [&asking, select, this]
 	{
 		auto path = _path;
 		const auto xmp_name = _xmp_name;
-		if (check_path(path, dlg->_frame))
+		if (check_path(path, asking.frame()))
 		{
-			save(_path, path, xmp_name, dlg->_frame, [dlg, select](const bool success)
+			// The save can finish after the dialog asking has gone, so it finds the dialog again by its id.
+			save(_path, path, xmp_name, asking.frame(), [asked = asking.frame().id(), select](const bool success)
 			{
 				if (success)
 				{
-					dlg->close(false);
+					if (auto* const d = find_dialog(asked)) d->close(false);
 					select();
 				}
 			});
 		}
 	};
-	auto discard_fn = [dlg, select]
+	auto discard_fn = [&asking, select]
 	{
-		dlg->close(false);
+		asking.close(false);
 		select();
 	};
 
-	const std::vector<view_element_ptr> controls = {
-		set_margin(std::make_shared<ui::title_control2>(dlg->_frame, icon_index::save, tt.changes,
+	dlg->show_modal({
+		set_margin(std::make_unique<ui::title_control2>(asking.frame(), icon_index::save, tt.changes,
 	                                                    str_format(tt.has_changes.sv(), _path.name()),
 	                                                    dialog_previews())),
-		std::make_shared<divider_element>(),
-		ui::save_discard_cancel(save_fn, discard_fn, [dlg] { dlg->close(true); }, true),
-	};
-
-	dlg->show_modal(controls);
+		std::make_unique<divider_element>(),
+		ui::save_discard_cancel(save_fn, discard_fn, [&asking] { asking.close(true); }, true),
+	});
 }
 
 void edit_view::save_current()
@@ -2695,18 +2770,17 @@ void edit_view::save_current()
 
 	auto path = _path;
 	const auto xmp_name = _xmp_name;
-	const auto owner = _host->owner();
+	auto& owner = _host.owner();
 
 	if (check_path(path, owner))
 	{
 		// A video or a sound file whose format Edit does not write was saved as a new file, shown as Save As shows one.
 		const auto saved_as_copy = edits_av() && path != _path;
-		save(_path, path, xmp_name, owner, [weak = weak_from_this(), path, saved_as_copy](const bool success)
+		save(_path, path, xmp_name, owner, [this, path, saved_as_copy](const bool success)
 		{
-			const auto self = weak.lock();
-			if (!success || !self) return;
-			if (saved_as_copy) self->open_saved_copy(path);
-			else self->display_changed();
+			if (!success) return;
+			if (saved_as_copy) open_saved_copy(path);
+			else display_changed();
 		});
 	}
 }
@@ -2735,7 +2809,7 @@ std::vector<core::const_surface_ptr> edit_view::dialog_previews() const
 }
 
 void edit_view::save(const core::file_path src_path, const core::file_path dst_path, const std::string_view xmp_name,
-                     const ui::frame_ptr& owner, std::function<void(bool)> complete)
+                     ui::frame& owner, std::function<void(bool)> complete)
 {
 	if (edits_av())
 	{
@@ -2744,23 +2818,27 @@ void edit_view::save(const core::file_path src_path, const core::file_path dst_p
 	}
 
 	auto update_result = std::make_shared<file_update_result>();
-	const auto dlg = make_dlg(owner);
-	dlg->show_status(icon_index::save, str_format(tt.saving_file_name.sv(), dst_path.name()));
+	auto& saving = start_saving(owner);
+	saving.show_status(icon_index::save, str_format(tt.saving_file_name.sv(), dst_path.name()));
+
+	auto finished = _scope.guard(
+		[this, &saving, complete = std::move(complete)](const bool success, const std::string& error)
+	{
+		if (!success) saving.show_message(icon_index::error, core::app_name(), error);
+		complete(success);
+		finish_saving(saving);
+	});
 
 	auto detach = std::make_shared<detach_file_handles>(_state);
 	const auto has_pixel_changes = _edit_state.has_pixel_changes();
 	const auto me = edit_view_state::save_metadata_edits(has_pixel_changes, _loaded.orientation());
 	const auto pe = has_pixel_changes ? _edit_state._edits : image_edits{};
 	const auto dimensions = _loaded.dimensions();
-	const auto photo_metadata = _mt->has_trait(file_traits::photo_metadata);
-	const auto video_metadata = _mt->has_trait(file_traits::video_metadata);
-	const auto music_metadata = _mt->has_trait(file_traits::music_metadata);
 	const auto scan_request = _state.item_index.make_scan_request(_state._edit_item, true, false);
 
-	_state.queue_async(async_queue::work,
-	                   [update_result, detach, dst_path, me, pe, &s = _state, src_path, scan_request, dimensions,
-	                    xmp_name = std::string(xmp_name), photo_metadata, video_metadata, music_metadata,
-	                    has_pixel_changes, dlg, complete = std::move(complete), function = __FUNCTION__]() mutable
+	_state.queue_async(async_queue::work, [update_result, detach, dst_path, me, pe, &s = _state, src_path, scan_request,
+	                                       dimensions, xmp_name = std::string(xmp_name), finished = std::move(finished),
+	                                       function = __FUNCTION__]() mutable
 	{
 		try
 		{
@@ -2815,49 +2893,59 @@ void edit_view::save(const core::file_path src_path, const core::file_path dst_p
 			update_result->error_message = core::utf8_cast(e.what());
 		}
 
-		s.queue_ui([&s, update_result, detach, dst_path, me, photo_metadata, video_metadata, music_metadata,
-		            has_pixel_changes, dlg, complete = std::move(complete)]() mutable
+		s.queue_ui([&s, update_result, detach, dst_path, finished]() mutable
 		{
 			detach.reset();
 
 			if (update_result->success())
 			{
 				s.record_change(icon_index::edit, tt.command_edit.sv(), {dst_path});
-
-				if (photo_metadata)
-				{
-					if (me.has_changes()) record_feature_use(features::edit_photo_metadata);
-					if (has_pixel_changes) record_feature_use(features::edit_photo_bitmap);
-				}
-				else if (video_metadata)
-				{
-					record_feature_use(features::edit_video_metadata);
-				}
-				else if (music_metadata)
-				{
-					record_feature_use(features::edit_audio_metadata);
-				}
 			}
-			else
-			{
-				dlg->show_message(icon_index::error, core::app_name(),
-				                  update_result->format_error(
-									  str_format(tt.error_create_file_failed_fmt.sv(), dst_path)));
-			}
-
-			complete(update_result->success());
+			finished(update_result->success(),
+			         update_result->success()
+			             ? std::string{}
+			             : update_result->format_error(str_format(tt.error_create_file_failed_fmt.sv(), dst_path)));
 		});
 	});
 }
 
+dialog& edit_view::start_saving(ui::frame& owner)
+{
+	return *_saving.emplace_back(make_dlg(owner));
+}
+
+void edit_view::finish_saving(const dialog& saving)
+{
+	std::erase_if(_saving, [&saving](const dialog_ptr& d) { return d.get() == &saving; });
+}
+
 void edit_view::save_av(const core::file_path src_path, const core::file_path dst_path, const std::string_view xmp_name,
-                        const ui::frame_ptr& owner, std::function<void(bool)> complete)
+                        ui::frame& owner, std::function<void(bool)> complete)
 {
 	auto update_result = std::make_shared<file_update_result>();
 	const auto cancelled = std::make_shared<std::atomic_bool>(false);
-	auto dlg = make_dlg(owner);
-	dlg->show_cancel_status(icon_index::save, str_format(tt.saving_file_name.sv(), dst_path.name()),
-	                        [cancelled] { *cancelled = true; });
+	auto& saving = start_saving(owner);
+	saving.show_cancel_status(icon_index::save, str_format(tt.saving_file_name.sv(), dst_path.name()),
+	                          [cancelled] { *cancelled = true; });
+
+	// What the save did, told in its dialog, and to the view while it still shows what was saved.
+	auto finished = _scope.guard(
+		[this, &saving, dst_path, complete = std::move(complete)](const bool success, const icon_index icon,
+	                                                              const std::string& report)
+	{
+		if (success && _path == dst_path)
+		{
+			// What was saved is no longer a draft, and the file now holds something else to plan from.
+			_edit_state.clear_av();
+			clear_av_undo();
+			av_changed();
+			queue_av_plan();
+		}
+
+		if (!report.empty()) saving.show_message(icon, core::app_name(), report);
+		complete(success);
+		finish_saving(saving);
+	});
 
 	// The player holds the file open, and the copy is swapped in over it; playing again afterwards from the
 	// handle that wrote it.
@@ -2866,7 +2954,6 @@ void edit_view::save_av(const core::file_path src_path, const core::file_path ds
 	auto edits = av_draft();
 	edits.index_first = setting.media_index_first && av_plan_for(dst_path).can_index_first;
 	edits.repair = setting.media_repair;
-	const auto is_video = _av_plan.has_video;
 	const auto scan_request = _state.item_index.make_scan_request(_state._edit_item, true, false);
 
 	// The rating and tags the item shows, which a format keeps besides its packet - where Windows reads them -
@@ -2876,10 +2963,9 @@ void edit_view::save_av(const core::file_path src_path, const core::file_path ds
 	if (md->rating != 0) carried.rating = md->rating;
 	if (!core::is_empty(md->tags)) carried.add_tags = tag_set(md->tags.sv());
 
-	_state.queue_async(async_queue::work,
-	                   [update_result, cancelled, detach, detached_av_path, dst_path, src_path, edits, carried,
-	                    scan_request, xmp_name = std::string(xmp_name), &s = _state, is_video, dlg,
-	                    complete = std::move(complete), weak = weak_from_this(), function = __FUNCTION__]() mutable
+	_state.queue_async(async_queue::work, [update_result, cancelled, detach, detached_av_path, dst_path, src_path,
+	                                       edits, carried, scan_request, xmp_name = std::string(xmp_name), &s = _state,
+	                                       finished = std::move(finished), function = __FUNCTION__]() mutable
 	{
 		try
 		{
@@ -2920,8 +3006,8 @@ void edit_view::save_av(const core::file_path src_path, const core::file_path ds
 			update_result->error_message = core::utf8_cast(e.what());
 		}
 
-		s.queue_ui([update_result = std::move(update_result), detach = std::move(detach), dst_path, &s, is_video,
-		            dlg = std::move(dlg), weak, complete = std::move(complete)]() mutable
+		s.queue_ui(
+			[update_result = std::move(update_result), detach = std::move(detach), dst_path, &s, finished]() mutable
 		{
 			const auto success = update_result->success();
 
@@ -2930,39 +3016,30 @@ void edit_view::save_av(const core::file_path src_path, const core::file_path ds
 			if (success) s.publish_written_handle(dst_path, std::move(update_result->display_handle));
 			detach.reset();
 
+			auto icon = icon_index::error;
+			std::string report;
+
 			if (success)
 			{
-				record_feature_use(is_video ? features::edit_video : features::edit_audio);
 				s.record_change(icon_index::edit, tt.command_edit.sv(), {dst_path});
-
-				// What was saved is no longer a draft, and the file now holds something else to plan from.
-				if (const auto self = weak.lock(); self && self->_path == dst_path)
-				{
-					self->_edit_state.clear_av();
-					self->av_changed();
-					self->queue_av_plan();
-				}
 
 				// A repaired copy says what it left out of the file it was made from.
 				if (update_result->repair_skipped > 0 || update_result->repair_ended_at >= 0.0)
 				{
-					dlg->show_message(icon_index::repair, core::app_name(),
-					                  edit_repair_report(update_result->repair_skipped,
-					                                     update_result->repair_ended_at));
+					icon = icon_index::repair;
+					report = edit_repair_report(update_result->repair_skipped, update_result->repair_ended_at);
 				}
 			}
 			else if (update_result->repair_needs_backup)
 			{
-				dlg->show_message(icon_index::error, core::app_name(), tt.edit_repair_needs_backup);
+				report = std::string(tt.edit_repair_needs_backup.sv());
 			}
 			else if (update_result->code != platform::file_op_result_code::cancelled)
 			{
-				dlg->show_message(icon_index::error, core::app_name(),
-				                  update_result->format_error(
-									  str_format(tt.error_create_file_failed_fmt.sv(), dst_path)));
+				report = update_result->format_error(str_format(tt.error_create_file_failed_fmt.sv(), dst_path));
 			}
 
-			complete(success);
+			finished(success, icon, report);
 		});
 	});
 }
@@ -2971,22 +3048,19 @@ void edit_view::save_and_next(const bool forward)
 {
 	auto path = _path;
 	const auto xmp_name = _xmp_name;
-	auto continue_next = [weak = weak_from_this(), forward]
+	auto continue_next = [this, forward]
 	{
-		const auto self = weak.lock();
-		if (!self) return;
-
-		const auto item = self->next_editable_item(forward);
+		const auto item = next_editable_item(forward);
 		if (item)
 		{
-			self->_state.select(self->_host, item, false, false, false);
-			self->_state.item_index.queue_scan_modified_items(self->_state.selected_items());
+			_state.select(&_host, item, false, false, false);
+			_state.item_index.queue_scan_modified_items(_state.selected_items());
 		}
 	};
 
 	if (has_changes())
 	{
-		const auto owner = _host->owner();
+		auto& owner = _host.owner();
 
 		if (!check_path(path, owner)) return;
 		save(_path, path, xmp_name, owner, [continue_next](const bool success)
@@ -3007,13 +3081,13 @@ void edit_view::save_as()
 	                                 edit_offers_avif(_path, _loaded));
 	const auto xmp_name = _xmp_name;
 
-	const auto owner = _host->owner();
+	auto& owner = _host.owner();
 
 	if (select_path(path) && check_path(path, owner))
 	{
-		save(_path, path, xmp_name, owner, [weak = weak_from_this(), path](const bool success)
+		save(_path, path, xmp_name, owner, [this, path](const bool success)
 		{
-			if (const auto self = weak.lock(); success && self) self->open_saved_copy(path);
+			if (success) open_saved_copy(path);
 		});
 	}
 }
@@ -3044,6 +3118,7 @@ void edit_view::rotate_anticlockwise()
 	if (edits_av())
 	{
 		if (!_av_plan.can_rotate) return;
+		push_av_undo(current_av_snapshot());
 		_edit_state._quarter_turns = (_edit_state._quarter_turns + 3) % 4;
 		av_changed();
 		return;
@@ -3064,6 +3139,7 @@ void edit_view::rotate_clockwise()
 	if (edits_av())
 	{
 		if (!_av_plan.can_rotate) return;
+		push_av_undo(current_av_snapshot());
 		_edit_state._quarter_turns = (_edit_state._quarter_turns + 1) % 4;
 		av_changed();
 		return;
@@ -3083,7 +3159,9 @@ void edit_view::rotate_reset()
 {
 	if (edits_av())
 	{
+		const auto before = current_av_snapshot();
 		_edit_state._quarter_turns = 0;
+		if (before != current_av_snapshot()) push_av_undo(before);
 		av_changed();
 		return;
 	}
@@ -3107,7 +3185,7 @@ void edit_view::color_reset()
 
 void edit_view::report_no_result(const std::string_view title) const
 {
-	make_dlg(_host->owner())->show_message(icon_index::question, title, tt.nothing_found1);
+	make_dlg(_host.owner())->show_message(icon_index::question, title, tt.nothing_found1);
 }
 
 // Decoding and scanning the image must not stall the window, so the analysis runs on a worker and
@@ -3122,38 +3200,31 @@ void edit_view::queue_auto_adjust(
 	const auto scale_hint = core::scale_dimensions(loaded.dimensions(), max_dimension, true);
 	const auto generation = _display_generation;
 	const auto edit_generation = _edit_generation;
-	const auto weak = weak_from_this();
+	auto analysed = _scope.guard([this, generation, edit_generation,
+	                              title = std::move(title)](const std::function<void(edit_view_state&)>& apply)
+	{
+		// The analysis describes the picture as it stood when it was asked
+		// for. Anything adjusted since is newer than its answer, and applying
+		// it now would undo the user's own work with a reply to a question
+		// they have already moved past.
+		if (!should_accept_edit_analysis(_display_generation, generation, _edit_generation, edit_generation)) return;
 
-	_state.queue_async(async_queue::render,
-	                   [weak, loaded, scale_hint, generation, edit_generation, title = std::move(title),
-	                    analyze = std::move(analyze), &s = _state]() mutable
+		if (!apply)
+		{
+			report_no_result(title);
+			return;
+		}
+
+		apply(_edit_state);
+		if (_edit_controls) _edit_controls->populate();
+		changed();
+	});
+
+	_state.queue_async(async_queue::render, [analysed = std::move(analysed), loaded, scale_hint,
+	                                         analyze = std::move(analyze), &s = _state]() mutable
 	{
 		auto apply = analyze(loaded.to_surface(scale_hint));
-
-		s.queue_ui([weak, generation, edit_generation, title = std::move(title), apply = std::move(apply)]
-		{
-			const auto self = weak.lock();
-			if (!self || !should_accept_edit_analysis(self->_display_generation, generation, self->_edit_generation,
-			                                          edit_generation))
-			{
-				return;
-			}
-
-			// The analysis describes the picture as it stood when it was asked
-			// for. Anything adjusted since is newer than its answer, and applying
-			// it now would undo the user's own work with a reply to a question
-			// they have already moved past.
-
-			if (!apply)
-			{
-				self->report_no_result(title);
-				return;
-			}
-
-			apply(self->_edit_state);
-			self->_edit_controls->populate();
-			self->changed();
-		});
+		s.queue_ui([analysed, apply = std::move(apply)]() mutable { analysed(apply); });
 	});
 }
 
@@ -3480,7 +3551,7 @@ void edit_view::toggle_preview()
 {
 	_edit_state._preview_mode = !_edit_state._preview_mode;
 	_state.invalidate_view(view_invalid::command_state | view_invalid::controller | view_invalid::view_redraw);
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 }
 
 // The colour the preview is drawn with: the edit's grade, where it changes the colour.
@@ -3523,7 +3594,7 @@ void edit_view::compare_at(const int x)
 	_comparing = true;
 	_compare.reset(static_cast<float>(
 		std::clamp((x - _compare_track.left) / static_cast<double>(_compare_track.width()), 0.0, 1.0)));
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 }
 
 int edit_view::compare_rest_x(const int picture_left, const int knob_diameter, const int margin, const int edge_gap)
@@ -3537,23 +3608,20 @@ void edit_view::compare_release()
 	_comparing = false;
 	_compare.target(0.0f);
 	animate();
-	_host->frame()->invalidate();
+	_host.frame().invalidate();
 }
 
 void edit_view::animate()
 {
-	const auto weak = weak_from_this();
-	ui::animate(&_compare, [weak]
+	ui::animate(&_compare, _scope.guard([this]
 	{
-		const auto self = weak.lock();
-		if (!self) return false;
 		// Both stepped every time: a short-circuit would hold the grid's fade until the line was back.
-		const auto line_moved = self->_compare.step();
-		const auto grid_faded = self->_edit_state.grid_alpha_animation.step();
-		if (line_moved || grid_faded) self->_host->frame()->invalidate();
+		const auto line_moved = _compare.step();
+		const auto grid_faded = _edit_state.grid_alpha_animation.step();
+		if (line_moved || grid_faded) _host.frame().invalidate();
 		return line_moved || grid_faded;
-	});
-	_host->invalidate(ui::host_invalid::animations);
+	}));
+	_host.invalidate(ui::host_invalid::animations);
 }
 
 void edit_view::draw_compare(render::draw_context& dc, const recti shown, const int line_x, const bool engaged,
@@ -3619,18 +3687,18 @@ void edit_view::changed()
 	++_edit_generation;
 	_state.invalidate_view(view_invalid::command_state);
 
-	if (_mt && _edit_controls && _edit_controls->_straighten_slider)
+	if (_mt && _edit_controls)
 	{
-		const auto geometry_tracking = _edit_controls->_straighten_slider->is_tracking() ||
-		                               _edit_controls->_perspective_horizontal_slider->is_tracking() ||
-		                               _edit_controls->_perspective_vertical_slider->is_tracking();
+		const auto geometry_tracking = _edit_controls->_straighten_slider.is_tracking() ||
+		                               _edit_controls->_perspective_horizontal_slider.is_tracking() ||
+		                               _edit_controls->_perspective_vertical_slider.is_tracking();
 		_edit_state.changed(_extent, geometry_tracking);
 		// The grid shows while the picture is straightened, and fades once it is let go.
 		if (_edit_state.grid_alpha_animation.val() != _edit_state.grid_alpha_animation.target()) animate();
 
 		if (_mt->has_trait(file_traits::bitmap))
 		{
-			_host->frame()->invalidate();
+			_host.frame().invalidate();
 		}
 		else
 		{
@@ -3646,95 +3714,91 @@ void edit_view::changed()
 
 void edit_view_controls::layout_controls(render::measure_context& mc)
 {
-	if (!_controls.empty())
-	{
-		const auto item = _state._edit_item;
-		const auto* const ft = item ? item->file_type() : file_type::other;
-		const auto is_bitmap = ft->has_trait(file_traits::bitmap);
-		const auto show_pixel_controls = edit_pixel_controls_visible(is_bitmap, _view && _view->can_edit_pixels());
-		_straighten_title->is_visible(show_pixel_controls);
-		_straighten_slider->is_visible(show_pixel_controls);
-		_perspective_horizontal_slider->is_visible(show_pixel_controls);
-		_perspective_vertical_slider->is_visible(show_pixel_controls);
-		_rotate_toolbar->is_visible(show_pixel_controls);
-		_color_divider->is_visible(show_pixel_controls);
-		_color_title->is_visible(show_pixel_controls);
-		_histogram->is_visible(show_pixel_controls);
-		_vibrance_slider->is_visible(show_pixel_controls);
-		_darks_slider->is_visible(show_pixel_controls);
-		_midtones_slider->is_visible(show_pixel_controls);
-		_lights_slider->is_visible(show_pixel_controls);
-		_contrast_slider->is_visible(show_pixel_controls);
-		_brightness_slider->is_visible(show_pixel_controls);
-		_saturation_slider->is_visible(show_pixel_controls);
-		_temperature_slider->is_visible(show_pixel_controls);
-		_tint_slider->is_visible(show_pixel_controls);
-		_color_toolbar->is_visible(show_pixel_controls);
+	const auto item = _state._edit_item;
+	const auto* const ft = item ? item->file_type() : file_type::other;
+	const auto is_bitmap = ft->has_trait(file_traits::bitmap);
+	const auto show_pixel_controls = edit_pixel_controls_visible(is_bitmap, _view.can_edit_pixels());
+	_straighten_title.is_visible(show_pixel_controls);
+	_straighten_slider.is_visible(show_pixel_controls);
+	_perspective_horizontal_slider.is_visible(show_pixel_controls);
+	_perspective_vertical_slider.is_visible(show_pixel_controls);
+	_rotate_toolbar.is_visible(show_pixel_controls);
+	_color_divider.is_visible(show_pixel_controls);
+	_color_title.is_visible(show_pixel_controls);
+	_histogram.is_visible(show_pixel_controls);
+	_vibrance_slider.is_visible(show_pixel_controls);
+	_darks_slider.is_visible(show_pixel_controls);
+	_midtones_slider.is_visible(show_pixel_controls);
+	_lights_slider.is_visible(show_pixel_controls);
+	_contrast_slider.is_visible(show_pixel_controls);
+	_brightness_slider.is_visible(show_pixel_controls);
+	_saturation_slider.is_visible(show_pixel_controls);
+	_temperature_slider.is_visible(show_pixel_controls);
+	_tint_slider.is_visible(show_pixel_controls);
+	_color_toolbar.is_visible(show_pixel_controls);
 
-		// A video or a sound file has its own controls, and its copy no quality to choose.
-		const auto is_av = _view && _view->is_av();
-		const auto edits_av = _view && _view->edits_av();
-		const av_edit_plan no_plan;
-		const auto& plan = _view ? _view->av_plan() : no_plan;
-		const auto can_trim = edits_av && plan.duration > 0.0;
-		_info->text(is_av ? tt.edit_av_info : tt.edit_info);
-		_trim_title->is_visible(can_trim);
-		_trim_hint->is_visible(can_trim);
-		_trim_buttons->is_visible(can_trim);
-		_remove_sound_check->is_visible(edits_av && plan.has_video && plan.has_audio);
-		_turn_title->is_visible(edits_av && plan.can_rotate);
-		_turn_buttons->is_visible(edits_av && plan.can_rotate);
-		_index_first_check->is_visible(edits_av && plan.can_index_first);
-		_repair_check->is_visible(edits_av);
-		update_notes();
-		_jpeg_quality_slider->is_visible(!is_av);
-		_webp_quality_slider->is_visible(!is_av);
-		_webp_lossless_check->is_visible(!is_av);
-		_jxl_quality_slider->is_visible(!is_av);
-		_jxl_lossless_check->is_visible(!is_av);
-		_avif_quality_slider->is_visible(!is_av);
-		_avif_lossless_check->is_visible(!is_av);
+	// A video or a sound file has its own controls, and its copy no quality to choose.
+	const auto is_av = _view.is_av();
+	const auto edits_av = _view.edits_av();
+	const auto& plan = _view.av_plan();
+	const auto can_trim = edits_av && plan.duration > 0.0;
+	_info.text(is_av ? tt.edit_av_info : tt.edit_info);
+	_trim_title.is_visible(can_trim);
+	_trim_hint.is_visible(can_trim);
+	_trim_buttons.is_visible(can_trim);
+	_remove_sound_check.is_visible(edits_av && plan.has_video && plan.has_audio);
+	_turn_title.is_visible(edits_av && plan.can_rotate);
+	_turn_buttons.is_visible(edits_av && plan.can_rotate);
+	_index_first_check.is_visible(edits_av && plan.can_index_first);
+	_repair_check.is_visible(edits_av);
+	update_notes();
+	_jpeg_quality_slider.is_visible(!is_av);
+	_webp_quality_slider.is_visible(!is_av);
+	_webp_lossless_check.is_visible(!is_av);
+	_jxl_quality_slider.is_visible(!is_av);
+	_jxl_lossless_check.is_visible(!is_av);
+	_avif_quality_slider.is_visible(!is_av);
+	_avif_lossless_check.is_visible(!is_av);
 
-		view_controls_host::layout_controls(mc);
-	}
+	view_controls_host::layout_controls(mc);
 }
 
 bool edit_view_controls::update_notes()
 {
-	const auto edits_av = _view && _view->edits_av();
+	const auto edits_av = _view.edits_av();
 	std::vector<std::string> notes;
 
 	if (edits_av)
 	{
-		const auto& plan = _view->av_plan();
+		const auto& plan = _view.av_plan();
 		if (plan.has_video && !plan.exact_start && _edit_state._trim_start > 0.0)
 			notes.emplace_back(tt.edit_trim_key_frame.sv());
 		if (!plan.dropped.empty())
 			notes.emplace_back(str_format(tt.edit_not_kept_fmt.sv(), core::combine(plan.dropped, ", ", false)));
 
 		// Save As offers MP4 beside the file's own format, which may hold less of it.
-		const auto& mp4 = _view->av_mp4_plan();
+		const auto& mp4 = _view.av_mp4_plan();
 		if (mp4.can_edit && !mp4.dropped.empty() && mp4.dropped != plan.dropped)
 			notes.emplace_back(str_format(tt.edit_not_kept_mp4_fmt.sv(), core::combine(mp4.dropped, ", ", false)));
 	}
-	else if (_view && _view->is_av() && !_view->av_plan_pending())
+	else if (_view.is_av() && !_view.av_plan_pending())
 	{
-		notes.emplace_back(_view->av_plan().readable ? tt.edit_av_unavailable.sv() : tt.edit_av_unreadable.sv());
+		notes.emplace_back(_view.av_plan().readable ? tt.edit_av_unavailable.sv() : tt.edit_av_unreadable.sv());
 	}
-	else if (_view && _view->is_photo())
+	else if (_view.is_photo())
 	{
-		if (const auto note = edit_photo_note(_view->signal()); !note.empty()) notes.emplace_back(note);
+		if (const auto note = edit_photo_note(_view.signal()); !note.empty()) notes.emplace_back(note);
 	}
 
 	// Each reset is there while there is something for it to undo.
-	_trim_reset->enable(_edit_state._trim_start > 0.0 || _edit_state._trim_end > 0.0);
-	_turn_reset->enable(_edit_state._quarter_turns % 4 != 0);
+	_trim_reset.enable(_edit_state._trim_start > 0.0 || _edit_state._trim_end > 0.0);
+	_turn_reset.enable(_edit_state._quarter_turns % 4 != 0);
 
 	const auto note = core::combine(notes, "\n\n", false);
-	const auto changed = note != _note_text || _note->is_visible() == notes.empty();
+	const auto changed = note != _note_text || _note.is_visible() == notes.empty();
 	_note_text = note;
-	_note->text(note);
-	_note->is_visible(!notes.empty());
+	_note.text(note);
+	_note.is_visible(!notes.empty());
 	return changed;
 }
 
@@ -3742,180 +3806,140 @@ void edit_view_controls::options_changed()
 {
 	view_controls_host::options_changed();
 
-	if (!_controls.empty())
-	{
-		_info->text(_view && _view->is_av() ? tt.edit_av_info : tt.edit_info);
-		_straighten_title->text(tt.straighten);
-		_perspective_horizontal_slider->label(tt.perspective_horizontal);
-		_perspective_vertical_slider->label(tt.perspective_vertical);
-		_color_title->text(tt.color);
-		_vibrance_slider->label(tt.vibrance);
-		_darks_slider->label(tt.darks);
-		_midtones_slider->label(tt.midtones);
-		_lights_slider->label(tt.lights);
-		_contrast_slider->label(tt.contrast);
-		_brightness_slider->label(tt.brightness);
-		_saturation_slider->label(tt.saturation);
-		_temperature_slider->label(tt.temperature);
-		_tint_slider->label(tt.tint);
-		_trim_title->text(tt.edit_trim_title);
-		_trim_hint->text(tt.edit_trim_hint);
-		_trim_reset->text(tt.edit_trim_clear);
-		_turn_title->text(tt.edit_turn_title);
-		_turn_left->text(tt.edit_rotate_left);
-		_turn_right->text(tt.edit_rotate_right);
-		_turn_reset->text(tt.command_rotate_reset);
-		update_notes();
-		_save_title->text(tt.options_save_options);
-		_jpeg_quality_slider->label(tt.options_jpeg_quality);
-		_webp_quality_slider->label(tt.options_webp_quality);
-		_jxl_quality_slider->label(tt.options_jxl_quality);
-		_avif_quality_slider->label(tt.options_avif_quality);
-	}
+	_info.text(_view.is_av() ? tt.edit_av_info : tt.edit_info);
+	_straighten_title.text(tt.straighten);
+	_perspective_horizontal_slider.label(tt.perspective_horizontal);
+	_perspective_vertical_slider.label(tt.perspective_vertical);
+	_color_title.text(tt.color);
+	_vibrance_slider.label(tt.vibrance);
+	_darks_slider.label(tt.darks);
+	_midtones_slider.label(tt.midtones);
+	_lights_slider.label(tt.lights);
+	_contrast_slider.label(tt.contrast);
+	_brightness_slider.label(tt.brightness);
+	_saturation_slider.label(tt.saturation);
+	_temperature_slider.label(tt.temperature);
+	_tint_slider.label(tt.tint);
+	_trim_title.text(tt.edit_trim_title);
+	_trim_hint.text(tt.edit_trim_hint);
+	_trim_reset.text(tt.edit_trim_clear);
+	_turn_title.text(tt.edit_turn_title);
+	_turn_left.text(tt.edit_rotate_left);
+	_turn_right.text(tt.edit_rotate_right);
+	_turn_reset.text(tt.command_rotate_reset);
+	update_notes();
+	_save_title.text(tt.options_save_options);
+	_jpeg_quality_slider.label(tt.options_jpeg_quality);
+	_webp_quality_slider.label(tt.options_webp_quality);
+	_jxl_quality_slider.label(tt.options_jxl_quality);
+	_avif_quality_slider.label(tt.options_avif_quality);
 }
 
-void edit_view_controls::create_controls()
+namespace
 {
 	// Each button is named as the window's command it stands for, whose bubble it shows.
-	const auto button = [](const commands id, const icon_index icon, std::function<void()> invoke)
+	ui::command_ptr edit_button(const commands id, const icon_index icon, std::function<void()> invoke)
 	{
 		return std::make_shared<ui::command>(
 			ui::command{.id = std::string(command_name(id)), .icon = icon, .invoke = std::move(invoke)});
-	};
+	}
+}
 
-	const std::vector<ui::command_ptr> rotate_buttons = {
-		button(commands::tool_rotate_anticlockwise, icon_index::rotate_anticlockwise,
-	           [this] { _view->rotate_anticlockwise(); }),
-		button(commands::tool_rotate_clockwise, icon_index::rotate_clockwise, [this] { _view->rotate_clockwise(); }),
-		button(commands::edit_item_auto_straighten, icon_index::lightbulb, [this] { _view->auto_straighten(); }),
-		button(commands::edit_item_auto_document, icon_index::scan_text, [this] { _view->auto_document(); }),
-		button(commands::tool_rotate_reset, icon_index::undo, [this] { _view->rotate_reset(); }),
-	};
-
-	const std::vector<ui::command_ptr> color_buttons = {
-		button(commands::edit_item_auto_color, icon_index::lightbulb, [this] { _view->auto_color(); }),
-		button(commands::edit_item_color_reset, icon_index::undo, [this] { _view->color_reset(); }),
-	};
-
-	auto changed_func = [this]
-	{
-		_view->changed();
-	};
-
-	_info = std::make_shared<view_info_element>(icon_index::edit, tt.command_edit, tt.edit_info);
-	_straighten_title = std::make_shared<ui::title_control>(icon_index::rotate_clockwise, tt.straighten);
-	_straighten_slider = std::make_shared<log_slider_control>(_frame, std::string_view{}, _edit_state._straighten,
-	                                                          -44.9, 44.9, changed_func);
-	_perspective_horizontal_slider = std::make_shared<log_slider_control>(_frame, tt.perspective_horizontal,
-	                                                                      _edit_state._perspective_horizontal, -0.6,
-	                                                                      0.6, changed_func);
-	_perspective_vertical_slider = std::make_shared<log_slider_control>(_frame, tt.perspective_vertical,
-	                                                                    _edit_state._perspective_vertical, -0.6, 0.6,
-	                                                                    changed_func);
-	_rotate_toolbar = std::make_shared<task_toolbar_control>(_frame, rotate_buttons);
-	_color_divider = std::make_shared<divider_element>();
-	_color_title = std::make_shared<ui::title_control>(icon_index::color, tt.color);
-	const std::array<edit_histogram_control::tone_handle, 3> tone_handles{
-		{{_edit_state._darks, tt.darks}, {_edit_state._midtones, tt.midtones}, {_edit_state._lights, tt.lights}}};
-	auto counted = [this]() -> const edit_histogram&
-	{
-		return _view->histogram();
-	};
-	auto tone_moved = [this]
-	{
-		populate();
-		_view->changed();
-	};
-	_histogram = std::make_shared<edit_histogram_control>(std::move(counted), tone_handles, std::move(tone_moved));
-	_vibrance_slider = std::make_shared<log_slider_control>(_frame, tt.vibrance, _edit_state._vibrance, -1, 1,
-	                                                        changed_func);
-	_darks_slider = std::make_shared<log_slider_control>(_frame, tt.darks, _edit_state._darks, -1, 1, changed_func);
-	_midtones_slider = std::make_shared<log_slider_control>(_frame, tt.midtones, _edit_state._midtones, -1, 1,
-	                                                        changed_func);
-	_lights_slider = std::make_shared<log_slider_control>(_frame, tt.lights, _edit_state._lights, -1, 1, changed_func);
-	_contrast_slider = std::make_shared<log_slider_control>(_frame, tt.contrast, _edit_state._contrast, -1, 1,
-	                                                        changed_func);
-	_brightness_slider = std::make_shared<log_slider_control>(_frame, tt.brightness, _edit_state._brightness, -1, 1,
-	                                                          changed_func);
-	_saturation_slider = std::make_shared<log_slider_control>(_frame, tt.saturation, _edit_state._saturation, -1, 1,
-	                                                          changed_func);
-	_temperature_slider = std::make_shared<log_slider_control>(_frame, tt.temperature, _edit_state._temperature, -1, 1,
-	                                                           changed_func);
-	_tint_slider = std::make_shared<log_slider_control>(_frame, tt.tint, _edit_state._tint, -1, 1, changed_func);
-	_color_toolbar = std::make_shared<task_toolbar_control>(_frame, color_buttons);
-	_trim_title = std::make_shared<ui::title_control>(icon_index::edit_cut, tt.edit_trim_title);
-	_trim_hint = std::make_shared<text_element>(tt.edit_trim_hint);
-	_trim_reset = ui::push_button(icon_index::undo, tt.edit_trim_clear, [this] { _view->trim_clear(); });
-	_trim_buttons = std::make_shared<ui::button_row>(std::vector<ui::control_ptr>{_trim_reset},
-	                                                 ui::button_row_fit::wrap);
-	_remove_sound_check = std::make_shared<ui::check_control>(_frame, tt.edit_remove_sound, _edit_state._remove_sound,
-	                                                          false, false, [this](bool) { _view->av_changed(); });
-	_turn_title = std::make_shared<ui::title_control>(icon_index::rotate_clockwise, tt.edit_turn_title);
-	_turn_left = ui::push_button(icon_index::rotate_anticlockwise, tt.edit_rotate_left,
-	                             [this] { _view->rotate_anticlockwise(); });
-	_turn_right = ui::push_button(icon_index::rotate_clockwise, tt.edit_rotate_right,
-	                              [this] { _view->rotate_clockwise(); });
-	_turn_reset = ui::push_button(icon_index::undo, tt.command_rotate_reset, [this] { _view->rotate_reset(); });
-	_turn_buttons = std::make_shared<ui::button_row>(std::vector<ui::control_ptr>{_turn_left, _turn_right, _turn_reset},
-	                                                 ui::button_row_fit::wrap);
-	_note = std::make_shared<text_element>(std::string_view{});
-	_save_divider = std::make_shared<divider_element>();
-	_save_title = std::make_shared<ui::title_control>(icon_index::save, tt.options_save_options);
-	_backup_check = std::make_shared<ui::check_control>(_frame, tt.options_backup_copy, setting.create_originals);
-	_index_first_check = std::make_shared<ui::check_control>(_frame, tt.edit_index_first, setting.media_index_first);
-	_repair_check = std::make_shared<ui::check_control>(_frame, tt.edit_repair, setting.media_repair);
-	_jpeg_quality_slider = std::make_shared<ui::slider_row>(_frame, tt.options_jpeg_quality, setting.jpeg_save_quality,
-	                                                        0, 100);
-	_webp_quality_slider = std::make_shared<ui::slider_row>(_frame, tt.options_webp_quality, setting.webp_quality, 1,
-	                                                        100);
-	_webp_lossless_check = std::make_shared<ui::check_control>(_frame, tt.lossless_compression, setting.webp_lossless);
-	_jxl_quality_slider = std::make_shared<ui::slider_row>(_frame, tt.options_jxl_quality, setting.jxl_quality, 1, 100);
-	_jxl_lossless_check = std::make_shared<ui::check_control>(_frame, tt.lossless_compression, setting.jxl_lossless);
-	_avif_quality_slider = std::make_shared<ui::slider_row>(_frame, tt.options_avif_quality, setting.avif_quality, 1,
-	                                                        100);
-	_avif_lossless_check = std::make_shared<ui::check_control>(_frame, tt.lossless_compression, setting.avif_lossless);
-	_controls = {
-		_info,
-		_straighten_title,
-		_straighten_slider,
-		_perspective_horizontal_slider,
-		_perspective_vertical_slider,
-		_rotate_toolbar,
-		_color_divider,
-		_color_title,
-		_histogram,
-		_vibrance_slider,
-		_darks_slider,
-		_midtones_slider,
-		_lights_slider,
-		_contrast_slider,
-		_brightness_slider,
-		_saturation_slider,
-		_temperature_slider,
-		_tint_slider,
-		_color_toolbar,
-		_trim_title,
-		_trim_hint,
-		_trim_buttons,
-		_remove_sound_check,
-		_turn_title,
-		_turn_buttons,
-		_note,
-		_save_divider,
-		_save_title,
-		_backup_check,
-		_index_first_check,
-		_repair_check,
-		_jpeg_quality_slider,
-		_webp_quality_slider,
-		_webp_lossless_check,
-		_jxl_quality_slider,
-		_jxl_lossless_check,
-		_avif_quality_slider,
-		_avif_lossless_check,
-	};
-
-	_clr = core::color(ui::style::colors.dialog_text);
+edit_view_controls::edit_view_controls(view_state& s, ui::element_host& holder, edit_view_state& es, edit_view& view) :
+	view_controls_host(s, holder), _edit_state(es), _view(view),
+	_info(add(std::make_unique<view_info_element>(icon_index::edit, tt.command_edit, tt.edit_info))),
+	_straighten_title(add(std::make_unique<ui::title_control>(icon_index::rotate_clockwise, tt.straighten))),
+	_straighten_slider(add(std::make_unique<log_slider_control>(frame(), std::string_view{}, _edit_state._straighten,
+                                                                -44.9, 44.9, [this] { _view.changed(); }))),
+	_perspective_horizontal_slider(add(std::make_unique<log_slider_control>(frame(), tt.perspective_horizontal,
+                                                                            _edit_state._perspective_horizontal, -0.6,
+                                                                            0.6, [this] { _view.changed(); }))),
+	_perspective_vertical_slider(
+		add(std::make_unique<log_slider_control>(frame(), tt.perspective_vertical, _edit_state._perspective_vertical,
+                                                 -0.6, 0.6, [this] { _view.changed(); }))),
+	_rotate_toolbar(add(std::make_unique<task_toolbar_control>(
+		frame(),
+		std::vector<ui::command_ptr>{
+			edit_button(commands::tool_rotate_anticlockwise, icon_index::rotate_anticlockwise,
+                        [this] { _view.rotate_anticlockwise(); }),
+			edit_button(commands::tool_rotate_clockwise, icon_index::rotate_clockwise,
+                        [this] { _view.rotate_clockwise(); }),
+			edit_button(commands::edit_item_auto_straighten, icon_index::lightbulb,
+                        [this] { _view.auto_straighten(); }),
+			edit_button(commands::edit_item_auto_document, icon_index::scan_text, [this] { _view.auto_document(); }),
+			edit_button(commands::tool_rotate_reset, icon_index::undo, [this] { _view.rotate_reset(); }),
+		}))),
+	_color_divider(add(std::make_unique<divider_element>())),
+	_color_title(add(std::make_unique<ui::title_control>(icon_index::color, tt.color))),
+	_histogram(add(std::make_unique<edit_histogram_control>(
+		[this]() -> const edit_histogram& { return _view.histogram(); },
+		std::array<edit_histogram_control::tone_handle, 3>{
+			{{_edit_state._darks, tt.darks}, {_edit_state._midtones, tt.midtones}, {_edit_state._lights, tt.lights}}},
+		[this]
+{
+	populate();
+	_view.changed();
+}))),
+	_vibrance_slider(add(std::make_unique<log_slider_control>(frame(), tt.vibrance, _edit_state._vibrance, -1, 1,
+                                                              [this] { _view.changed(); }))),
+	_darks_slider(add(std::make_unique<log_slider_control>(frame(), tt.darks, _edit_state._darks, -1, 1,
+                                                           [this] { _view.changed(); }))),
+	_midtones_slider(add(std::make_unique<log_slider_control>(frame(), tt.midtones, _edit_state._midtones, -1, 1,
+                                                              [this] { _view.changed(); }))),
+	_lights_slider(add(std::make_unique<log_slider_control>(frame(), tt.lights, _edit_state._lights, -1, 1,
+                                                            [this] { _view.changed(); }))),
+	_contrast_slider(add(std::make_unique<log_slider_control>(frame(), tt.contrast, _edit_state._contrast, -1, 1,
+                                                              [this] { _view.changed(); }))),
+	_brightness_slider(add(std::make_unique<log_slider_control>(frame(), tt.brightness, _edit_state._brightness, -1, 1,
+                                                                [this] { _view.changed(); }))),
+	_saturation_slider(add(std::make_unique<log_slider_control>(frame(), tt.saturation, _edit_state._saturation, -1, 1,
+                                                                [this] { _view.changed(); }))),
+	_temperature_slider(add(std::make_unique<log_slider_control>(frame(), tt.temperature, _edit_state._temperature, -1,
+                                                                 1, [this] { _view.changed(); }))),
+	_tint_slider(add(
+		std::make_unique<log_slider_control>(frame(), tt.tint, _edit_state._tint, -1, 1, [this] { _view.changed(); }))),
+	_color_toolbar(add(std::make_unique<task_toolbar_control>(
+		frame(),
+		std::vector<ui::command_ptr>{
+			edit_button(commands::edit_item_auto_color, icon_index::lightbulb, [this] { _view.auto_color(); }),
+			edit_button(commands::edit_item_color_reset, icon_index::undo, [this] { _view.color_reset(); }),
+		}))),
+	_trim_title(add(std::make_unique<ui::title_control>(icon_index::edit_cut, tt.edit_trim_title))),
+	_trim_hint(add(std::make_unique<text_element>(tt.edit_trim_hint))),
+	_trim_buttons(add(ui::wrapping_button_row(
+		ui::push_button(icon_index::undo, tt.edit_trim_clear, [this] { _view.trim_clear(); })))),
+	_trim_reset(_trim_buttons.button_at(0)),
+	_remove_sound_check(
+		add(std::make_unique<ui::check_control>(frame(), tt.edit_remove_sound, _edit_state._remove_sound, false, false,
+                                                [this](const bool v) { _view.remove_sound_changed(v); }))),
+	_turn_title(add(std::make_unique<ui::title_control>(icon_index::rotate_clockwise, tt.edit_turn_title))),
+	_turn_buttons(add(ui::wrapping_button_row(ui::push_button(icon_index::rotate_anticlockwise, tt.edit_rotate_left,
+                                                              [this] { _view.rotate_anticlockwise(); }),
+                                              ui::push_button(icon_index::rotate_clockwise, tt.edit_rotate_right,
+                                                              [this] { _view.rotate_clockwise(); }),
+                                              ui::push_button(icon_index::undo, tt.command_rotate_reset,
+                                                              [this] { _view.rotate_reset(); })))),
+	_turn_left(_turn_buttons.button_at(0)), _turn_right(_turn_buttons.button_at(1)),
+	_turn_reset(_turn_buttons.button_at(2)), _note(add(std::make_unique<text_element>(std::string_view{}))),
+	_save_divider(add(std::make_unique<divider_element>())),
+	_save_title(add(std::make_unique<ui::title_control>(icon_index::save, tt.options_save_options))),
+	_backup_check(add(std::make_unique<ui::check_control>(frame(), tt.options_backup_copy, setting.create_originals))),
+	_index_first_check(
+		add(std::make_unique<ui::check_control>(frame(), tt.edit_index_first, setting.media_index_first))),
+	_repair_check(add(std::make_unique<ui::check_control>(frame(), tt.edit_repair, setting.media_repair))),
+	_jpeg_quality_slider(
+		add(std::make_unique<ui::slider_row>(tt.options_jpeg_quality, setting.jpeg_save_quality, 0, 100))),
+	_webp_quality_slider(add(std::make_unique<ui::slider_row>(tt.options_webp_quality, setting.webp_quality, 1, 100))),
+	_webp_lossless_check(
+		add(std::make_unique<ui::check_control>(frame(), tt.lossless_compression, setting.webp_lossless))),
+	_jxl_quality_slider(add(std::make_unique<ui::slider_row>(tt.options_jxl_quality, setting.jxl_quality, 1, 100))),
+	_jxl_lossless_check(
+		add(std::make_unique<ui::check_control>(frame(), tt.lossless_compression, setting.jxl_lossless))),
+	_avif_quality_slider(add(std::make_unique<ui::slider_row>(tt.options_avif_quality, setting.avif_quality, 1, 100))),
+	_avif_lossless_check(
+		add(std::make_unique<ui::check_control>(frame(), tt.lossless_compression, setting.avif_lossless)))
+{
+	_scroller.scroll_child_controls = true;
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -3976,6 +4000,7 @@ void edit_view::display_changed()
 	_av_mp4_plan = {};
 	_is_av = false;
 	_av_plan_pending = false;
+	clear_av_undo();
 	const auto display_generation = ++_display_generation;
 	++_preview_generation;
 
@@ -4014,10 +4039,10 @@ void edit_view::display_changed()
 
 	if (_is_av) queue_av_plan();
 
-	if (_edit_controls->_frame)
+	if (_edit_controls)
 	{
 		_edit_controls->populate();
-		_edit_controls->_frame->layout();
+		_edit_controls->frame().layout();
 	}
 
 	changed();
@@ -4034,7 +4059,7 @@ void edit_view::draw_handle(render::draw_context& dc, const recti handle_bounds2
 	               handle_bg_clr);
 }
 
-void edit_view::render(render::draw_context& dc, view_controller_ptr /*controller*/)
+void edit_view::render(render::draw_context& dc, view_controller* /*controller*/)
 {
 	auto clip_rect = dc.clip_bounds();
 

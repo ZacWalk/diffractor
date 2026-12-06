@@ -9,6 +9,7 @@
 // and provides text translation services for the entire application.
 
 #include "pch.h"
+#include <fstream>
 #include "app_text.h"
 #include "av_format.h"
 #include "model_items.h"
@@ -46,13 +47,13 @@ std::string format_plural_text(const plural_text& fmt, const std::string_view fi
 		return platform::format_number(core::to_string(n));
 	};
 
-	auto substitute = [&](std::ostringstream& result, const std::string_view token)
+	auto substitute = [&](std::string& result, const std::string_view token)
 	{
-		if (token == "first-name") result << first_name;
-		else if (token == "count" || token.empty()) result << number(count);
-		else if (token == "other") result << number(count - 1);
-		else if (token == "total") result << number(of_total);
-		else if (token == "size") result << platform::format_size(size);
+		if (token == "first-name") result += first_name;
+		else if (token == "count" || token.empty()) result += number(count);
+		else if (token == "other") result += number(count - 1);
+		else if (token == "total") result += number(of_total);
+		else if (token == "size") result += platform::format_size(size);
 	};
 
 	return core::replace_tokens(template_text, substitute);
@@ -1227,15 +1228,13 @@ void app_text_t::calc_text_mapping()
 		empty,
 		ending_fmt,
 		platform_text.error_access_denied_src,
-		platform_text.error_atl_direct3d,
+		platform_text.error_graphics_init,
 		platform_text.error_cannot_continue,
-		platform_text.error_connect_scanner,
+		error_connect_scanner,
 		error_create_file_failed_fmt,
 		error_create_folder_failed_fmt,
 		error_create_window_failed,
-		platform_text.error_dest_is_cd_record,
-		platform_text.error_dest_is_cd_rom,
-		platform_text.error_dest_is_dvd,
+		platform_text.error_read_only_media,
 		platform_text.error_dest_same_tree,
 		platform_text.error_dest_subtree,
 		platform_text.error_diff_dir,
@@ -1259,10 +1258,7 @@ void app_text_t::calc_text_mapping()
 		error_rename_failed,
 		platform_text.error_same_file,
 		platform_text.error_save_image,
-		platform_text.error_scanner,
-		platform_text.error_src_is_cd_record,
-		platform_text.error_src_is_cdrom,
-		platform_text.error_src_is_dvd,
+		error_scanner,
 		platform_text.error_src_root_dir,
 		platform_text.error_sse2_needed,
 		platform_text.error_unknown,
@@ -1565,6 +1561,7 @@ void app_text_t::calc_text_mapping()
 		keyboard,
 		keyboard_accelerator_press,
 		platform_text.keyboard_alt,
+		platform_text.keyboard_meta,
 		platform_text.keyboard_back,
 		platform_text.keyboard_backspace,
 		keyboard_basics_title,

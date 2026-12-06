@@ -8,24 +8,11 @@
 
 include_guard(GLOBAL)
 include(FetchContent)
-
-set(DIFFRACTOR_LIBFILES_REVISION 6503ef64070f4eaf175c4d5d0e5dabec56e302a2)
-
-if (NOT DEFINED FETCHCONTENT_SOURCE_DIR_LIBFILES AND EXISTS "${CMAKE_SOURCE_DIR}/../libfiles/CMakeLists.txt")
-    set(FETCHCONTENT_SOURCE_DIR_LIBFILES "${CMAKE_SOURCE_DIR}/../libfiles" CACHE PATH
-            "A libfiles checkout to build instead of the pinned commit")
-endif ()
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dependencies.cmake")
 
 # GIF and TIFF pixel decoding remains FFmpeg's here; native document storage is ImageWalker's.
 set(LIBFILES_GIF OFF)
 set(LIBFILES_TIFF OFF)
-FetchContent_Declare(libfiles
-        GIT_REPOSITORY https://github.com/ZacWalk/libfiles.git
-        GIT_TAG ${DIFFRACTOR_LIBFILES_REVISION})
+dd_dependency_arguments("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dd-dependencies.json" libfiles _libfiles_args)
+FetchContent_Declare(libfiles ${_libfiles_args})
 FetchContent_MakeAvailable(libfiles)
-
-if (FETCHCONTENT_SOURCE_DIR_LIBFILES)
-    message(STATUS "libfiles: local checkout ${FETCHCONTENT_SOURCE_DIR_LIBFILES}")
-else ()
-    message(STATUS "libfiles: pinned ${DIFFRACTOR_LIBFILES_REVISION}")
-endif ()

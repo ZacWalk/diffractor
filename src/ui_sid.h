@@ -18,9 +18,8 @@
 
 // Where the monitor puts each part. Computed from the same inputs for drawing and for clicks, so the two
 // cannot disagree.
-struct sid_monitor_layout
+struct sid_monitor_geometry
 {
-	view_elements_ptr panels;
 	recti panel; // all of the monitor's panels, as wide as the space it is given
 	recti tunes; // the tune selector's panel; empty for a file with one tune, or a monitor without controls
 	recti tunes_label;
@@ -41,6 +40,11 @@ struct sid_monitor_layout
 	// Upright, the grid stands beside the voices: a column for each voice's registers, the filter's below them.
 	bool registers_by_voice = false;
 	int height = 0; // of all the panels and the gaps between them
+};
+
+struct sid_monitor_layout : sid_monitor_geometry
+{
+	view_elements_ptr panels;
 };
 
 // bounds is where the element sits; scale the display scale; mc supplies the user's font metrics;
@@ -120,10 +124,7 @@ private:
 	double _text_time = 0.0;
 };
 
-class sid_monitor_control final :
-	public view_element,
-	public std::enable_shared_from_this<sid_monitor_control>,
-	public keyboard_parts_source
+class sid_monitor_control final : public view_element, public keyboard_parts_source
 {
 public:
 	// other_screen draws it for what the window shows on another screen, with moving parts of its own; it only shows.
@@ -139,8 +140,8 @@ public:
 	void layout(render::measure_context& mc, recti bounds) override;
 	void render(render::draw_context& dc, pointi element_offset) const override;
 	void dispatch_event(const view_element_event& event) override;
-	void visit_children(const std::function<void(const view_element_ptr&)>& visit) const override;
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+	void visit_children(core::function_ref<void(view_element&)> visit) const override;
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 	                                             hit_test_context& ctx) override;
 	// The tune selector's chips or arrows, then each voice's mute and solo, as the layout last drawn placed them.
 	std::vector<recti> keyboard_parts() const override;
@@ -164,6 +165,6 @@ private:
 	mutable bool _layout_upright = false;
 
 	// The layout last drawn, for the clicks to find their targets in. UI thread only.
-	mutable sid_monitor_layout _drawn;
+	mutable sid_monitor_geometry _drawn;
 	mutable int _measured_songs = 0;
 };

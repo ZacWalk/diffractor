@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -13,7 +13,7 @@
 #include "app_util.h"
 #include "view_list.h"
 
-class import_view final : public review_list, public std::enable_shared_from_this<import_view>
+class import_view final : public review_list
 {
 	bool _select_other_folder = false;
 	std::vector<import_source> _sources;
@@ -33,11 +33,11 @@ class import_view final : public review_list, public std::enable_shared_from_thi
 
 	void invalidate_analysis();
 	// The phone or camera chosen as the source, if one is.
-	std::optional<platform::portable_device_t> selected_device() const;
+	std::optional<df::portable_device_t> selected_device() const;
 	void clear_staging();
 
 public:
-	import_view(view_state& state, view_host_ptr host) : review_list(state, std::move(host)) { col_count = 4; }
+	import_view(view_state& state, ui::element_host& host) : review_list(state, host) { col_count = 4; }
 
 	std::array<text_t, max_col_count> col_titles() override
 	{
@@ -85,8 +85,8 @@ public:
 	// processing.
 	void show_progress(size_t generation, std::string text);
 
-	view_controls_host_ptr controls(const ui::frame_ptr& owner);
-	void populate_controls(const view_controls_host_ptr& host, const ui::frame_ptr& frame);
+	view_controls_host& controls(ui::frame& owner);
+	void populate_controls(view_controls_host& panel, ui::frame& frame);
 
 	std::string_view operation_name() const override { return tt.command_import; }
 

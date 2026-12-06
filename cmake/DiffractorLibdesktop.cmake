@@ -10,13 +10,7 @@
 
 include_guard(GLOBAL)
 include(FetchContent)
-
-set(DIFFRACTOR_LIBDESKTOP_REVISION 9dc5619e4ec15cdfc052148fc254a77e372423d5)
-
-if (NOT DEFINED FETCHCONTENT_SOURCE_DIR_LIBDESKTOP AND EXISTS "${CMAKE_SOURCE_DIR}/../libdesktop/CMakeLists.txt")
-    set(FETCHCONTENT_SOURCE_DIR_LIBDESKTOP "${CMAKE_SOURCE_DIR}/../libdesktop" CACHE PATH
-            "A libdesktop checkout to build instead of the pinned commit")
-endif ()
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dependencies.cmake")
 
 # RapidJSON comes with libdesktop, which pins its archive. Trees configured while a copy of it was
 # vendored here still name that copy, which is gone.
@@ -27,14 +21,15 @@ endif ()
 # A Store build builds libdesktop's platform library for the Store package too, which defines WINSTORE.
 set(LIBDESKTOP_STORE_PACKAGE ${DIFFRACTOR_WINSTORE})
 
+# On Linux, share libfiles' static libjpeg-turbo with libdesktop's image loader instead of dlopen'ing
+# a system libjpeg.so.* (which varies in SONAME and package name across Ubuntu and Debian/LMDE).
+if (UNIX AND NOT APPLE)
+    set(LIBDESKTOP_JPEG_TARGET "libfiles::jpeg" CACHE STRING
+            "Static libjpeg target supplied to libdesktop-platform" FORCE)
+endif ()
+
+dd_dependency_arguments("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dd-dependencies.json" libdesktop _libdesktop_args)
 FetchContent_Declare(libdesktop
-        GIT_REPOSITORY https://github.com/ZacWalk/libdesktop.git
-        GIT_TAG ${DIFFRACTOR_LIBDESKTOP_REVISION}
+        ${_libdesktop_args}
         EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(libdesktop)
-
-if (FETCHCONTENT_SOURCE_DIR_LIBDESKTOP)
-    message(STATUS "libdesktop: local checkout ${FETCHCONTENT_SOURCE_DIR_LIBDESKTOP}")
-else ()
-    message(STATUS "libdesktop: pinned ${DIFFRACTOR_LIBDESKTOP_REVISION}")
-endif ()

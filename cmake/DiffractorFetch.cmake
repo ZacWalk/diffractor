@@ -8,26 +8,16 @@
 
 include_guard(GLOBAL)
 include(FetchContent)
+include("${CMAKE_SOURCE_DIR}/cmake/dependencies.cmake")
 
 function(diffractor_fetch NAME)
-    # file(READ) is not tracked: without this a pin change would leave the build on the old archive.
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/cmake/dd-dependencies.json")
-    file(READ "${CMAKE_SOURCE_DIR}/cmake/dd-dependencies.json" _pins)
-    string(JSON _url ERROR_VARIABLE _missing GET "${_pins}" dependencies ${NAME} url)
-
-    if (_missing)
-        message(FATAL_ERROR "${NAME} has no pin in cmake/dd-dependencies.json")
-    endif ()
-
-    string(JSON _sha256 GET "${_pins}" dependencies ${NAME} sha256)
+    dd_dependency_arguments("${CMAKE_SOURCE_DIR}/cmake/dd-dependencies.json" "${NAME}" _fetch_args)
 
     # The recipes build the archive's sources themselves; upstream's own CMakeLists, where there is
     # one, is never configured.
     FetchContent_Declare(${NAME}
-            URL "${_url}"
-            URL_HASH SHA256=${_sha256}
-            SOURCE_SUBDIR no-cmake-project
-            DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
+            ${_fetch_args}
+            SOURCE_SUBDIR no-cmake-project)
     FetchContent_MakeAvailable(${NAME})
     set(${NAME}_SOURCE_DIR "${${NAME}_SOURCE_DIR}" PARENT_SCOPE)
 endfunction()

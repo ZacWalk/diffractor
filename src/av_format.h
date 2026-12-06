@@ -330,7 +330,17 @@ struct video_info_t
 
 class audio_resampler final : core::no_copy
 {
-	SwrContext* _aud_resampler = nullptr;
+	// The resampler and its output buffer, each freed by its own deleter.
+	struct resampler_free
+	{
+		void operator()(SwrContext* swr) const noexcept;
+	};
+	struct buffer_free
+	{
+		void operator()(uint8_t* buffer) const noexcept;
+	};
+
+	std::unique_ptr<SwrContext, resampler_free> _aud_resampler;
 	audio_info_t _frame_info;
 	audio_info_t _output_info;
 	audio_info_t _stream_info;
@@ -338,14 +348,14 @@ class audio_resampler final : core::no_copy
 
 	// Reusable conversion scratch, sized for the output format and grown on demand
 	// so the playback path does not allocate per decoded frame.
-	uint8_t* _out_buffer = nullptr;
+	std::unique_ptr<uint8_t, buffer_free> _out_buffer;
 	int _out_buffer_size = 0;
 
 	bool prepare_output(uint8_t** planes, int samples, const audio_info_t& format);
 
 public:
 	audio_resampler(const audio_info_t& info);
-	~audio_resampler() override;
+	~audio_resampler();
 
 	// Reset after a discontinuity; unlike drain(), this discards filter history.
 	void flush();
@@ -362,7 +372,17 @@ public:
 
 class av_scaler final : public render::surface_scaler, core::no_copy
 {
-	SwsContext* _scaler = nullptr;
+	// The scaling context and the frame an interlaced one is made whole in, each freed by its own deleter.
+	struct scaler_free
+	{
+		void operator()(SwsContext* sws) const noexcept;
+	};
+	struct frame_free
+	{
+		void operator()(AVFrame* frame) const noexcept;
+	};
+
+	std::unique_ptr<SwsContext, scaler_free> _scaler;
 	// The 16-bit R'G'B' an HDR picture passes through on its way to the tone-mapping cube, kept between
 	// frames: at 4K it is 50 MB, which allocated and cleared for every frame cost as much as the
 	// conversion itself.
@@ -375,7 +395,7 @@ class av_scaler final : public render::surface_scaler, core::no_copy
 	// frame. Only the thread presentable_surface runs on touches it.
 	std::vector<core::surface_ptr> _presentation_surfaces;
 	// An interlaced frame scale_frame was given, made whole: kept between calls, as the frame it came from is.
-	AVFrame* _progressive = nullptr;
+	std::unique_ptr<AVFrame, frame_free> _progressive;
 
 	// A surface for the next prepared picture: one held here alone when there is one, else a new one.
 	core::surface_ptr reusable_surface();
@@ -449,7 +469,7 @@ template <typename T> class av_queue final : public core::no_copy
 public:
 	av_queue() = default;
 
-	~av_queue() override { clear(); }
+	~av_queue() { clear(); }
 
 	void clear()
 	{
@@ -659,7 +679,24 @@ struct av_pts_correction
 
 class av_format_decoder final : public core::no_copy
 {
-	AVFormatContext* _format_context = nullptr;
+	// FFmpeg's state for the open file, each part freed by its own deleter as it goes: the format context with the
+	// I/O context the decoder reads the file through, a codec context, the hardware device. close() lets them go in
+	// the order they depend on one another.
+	struct format_close
+	{
+		void operator()(AVFormatContext* fc) const noexcept;
+	};
+	struct codec_free
+	{
+		void operator()(AVCodecContext* c) const noexcept;
+	};
+	struct buffer_unref
+	{
+		void operator()(AVBufferRef* b) const noexcept;
+	};
+	using codec_context_ptr = std::unique_ptr<AVCodecContext, codec_free>;
+
+	std::unique_ptr<AVFormatContext, format_close> _format_context;
 	core::file_path _path;
 	mutable bool _eof = false;
 
@@ -671,7 +708,7 @@ class av_format_decoder final : public core::no_copy
 
 public:
 	av_format_decoder() = default;
-	~av_format_decoder() override { close(); }
+	~av_format_decoder() { close(); }
 
 	std::unique_ptr<audio_resampler> make_audio_resampler() const;
 
@@ -706,7 +743,7 @@ public:
 	void flush_subtitles();
 
 private:
-	AVCodecContext* _subtitle_context = nullptr;
+	codec_context_ptr _subtitle_context;
 	int _subtitle_stream_index = -1;
 	av_rational _subtitle_base;
 	subtitle_script _subtitle_script;
@@ -721,10 +758,10 @@ private:
 	// state, and _scaler is also reached from the read thread when a frame is captured.
 	std::unique_ptr<av_scaler> _presentation_scaler;
 
-	AVCodecContext* _video_context = nullptr;
-	AVCodecContext* _audio_context = nullptr;
+	codec_context_ptr _video_context;
+	codec_context_ptr _audio_context;
 
-	AVBufferRef* _hw_device_ctx = nullptr;
+	std::unique_ptr<AVBufferRef, buffer_unref> _hw_device_ctx;
 
 	// True while this decoder holds a reference on the process-wide hardware-decode crash
 	// guard (set when a HW decode context is opened, released on close). Ensures the guard
@@ -784,7 +821,7 @@ private:
 
 	public:
 		stream_discard_scope(AVStream* stream, int discard);
-		~stream_discard_scope() override;
+		~stream_discard_scope();
 	};
 
 	stream_discard_scope discard_video_while_reading_audio() const;
@@ -842,6 +879,7 @@ public:
 	int audio_stream_id() const { return _audio_stream_index; }
 
 	video_info_t video_information() const;
+	core::orientation orientation() const { return calc_orientation(); }
 	double video_frame_rate() const;
 	// The mean rate over the stream: its frames divided by its length. A phone's variable-rate video can
 	// declare a rate several times the one its frames come at. Zero when the container does not say.

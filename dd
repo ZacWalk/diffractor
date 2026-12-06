@@ -1,0 +1,68 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+
+case "$(uname -s)" in
+    Linux)  os=linux ;;
+    Darwin) os=macos ;;
+    *) echo "Unsupported OS: $(uname -s)" >&2; exit 1 ;;
+esac
+
+usage() {
+    cat <<'EOF'
+Usage: ./dd <command> [args...]
+
+Commands:
+  build         Configure and build Debug and Release
+  debug         Configure and build Debug
+  release       Configure and build Release
+  test          Build and run CTest for Debug and Release
+  test-debug    Build and run CTest for Debug
+  test-release  Build and run CTest for Release
+  run           Build Release and launch diffractor
+  setup         Install Linux build prerequisites (via tools/dd.py)
+  info          Show host, build paths and toolchain info (via tools/dd.py)
+  deb           Build Release and package .deb (via tools/dd.py)
+  clean         Remove build directories for this OS
+  fmt           Run clang-format on repo sources
+  help          Show this help
+EOF
+}
+
+build_cfg() {
+    cfg=$1; shift
+    cmake --preset "$os-$cfg"
+    cmake --build --preset "$os-$cfg" "$@"
+}
+
+test_cfg() {
+    cfg=$1; shift
+    build_cfg "$cfg"
+    ctest --preset "$os-$cfg" "$@"
+}
+
+cmd="${1:-}"
+if [ -z "$cmd" ] || [ "$cmd" = "help" ] || [ "$cmd" = "-h" ] || [ "$cmd" = "--help" ]; then
+    usage
+    exit 0
+fi
+shift
+
+case "$cmd" in
+    build)        build_cfg debug "$@" && build_cfg release "$@" ;;
+    debug)        build_cfg debug "$@" ;;
+    release)      build_cfg release "$@" ;;
+    test)         test_cfg debug "$@" && test_cfg release "$@" ;;
+    test-debug)   test_cfg debug "$@" ;;
+    test-release) test_cfg release "$@" ;;
+    run)          build_cfg release && exec "./build/$os-release/diffractor" "$@" ;;
+    setup|info|deb) exec python3 tools/dd.py "$cmd" "$@" ;;
+    clean)        rm -rf "build/$os-debug" "build/$os-release" ;;
+    fmt)          find src -type f \( -name '*.h' -o -name '*.hpp' -o -name '*.c' -o -name '*.cpp' -o -name '*.mm' \) -print0 2>/dev/null | xargs -0 -r clang-format -i ;;
+    *)
+        echo "Unknown command: $cmd" >&2
+        echo "" >&2
+        usage >&2
+        exit 2
+        ;;
+esac

@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -28,7 +28,7 @@ inline recti comparison_divider_device_bounds(const recti logical_bounds, const 
 // titles. Unlike link_element it follows the command's own visible, enable, checked and toolbar
 // text state and opens the command's menu in place, so a command reads and behaves the same
 // wherever it is placed on the render surface rather than only inside a toolbar band.
-class command_link_element final : public std::enable_shared_from_this<command_link_element>, public view_element
+class command_link_element final : public view_element
 {
 	ui::command_ptr _command;
 	std::string _toolbar_text;
@@ -144,8 +144,8 @@ public:
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		_device_bounds = bounds.offset(element_offset);
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
@@ -171,7 +171,7 @@ private:
 	}
 
 	// A disabled command still reports why it cannot run, so it dims rather than disappearing.
-	void invoke_command(const view_host_ptr& host) const
+	void invoke_command(ui::element_host* const host) const
 	{
 		if (!_command->enable) return;
 
@@ -188,7 +188,7 @@ private:
 	}
 };
 
-using command_link_element_ptr = std::shared_ptr<command_link_element>;
+using command_link_element_ptr = std::unique_ptr<command_link_element>;
 
 inline std::string_view orientation_to_string(const core::orientation& o) noexcept
 {
@@ -213,10 +213,7 @@ namespace ui
 	std::vector<recti> layout_collage(recti draw_bounds, const std::vector<sizei>& dimensions);
 }
 
-class rating_control final :
-	public std::enable_shared_from_this<rating_control>,
-	public view_element,
-	public keyboard_parts_source
+class rating_control final : public view_element, public keyboard_parts_source
 {
 	view_state& _state;
 
@@ -325,8 +322,8 @@ public:
 		return parts;
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
@@ -337,10 +334,7 @@ public:
 // The grading picker for a pending value rather than an item. The batch metadata surface edits a
 // number that has not been written anywhere yet, so it cannot reuse rating_control, but the user
 // must still see the same vocabulary - Reject plus five stars - that grading shows everywhere else.
-class rating_edit_control final :
-	public std::enable_shared_from_this<rating_edit_control>,
-	public view_element,
-	public keyboard_parts_source
+class rating_edit_control final : public view_element, public keyboard_parts_source
 {
 	int& _val;
 	std::function<void(int)> _changed;
@@ -421,8 +415,8 @@ public:
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
@@ -445,7 +439,7 @@ public:
 // The compact grading badge. It shows the mark the item currently carries - a colour label, or
 // Reject when that wins - and opens the full vocabulary as a menu on click, so the panel spends one
 // icon of width instead of six.
-class rate_label_control final : public std::enable_shared_from_this<rate_label_control>, public view_element
+class rate_label_control final : public view_element
 {
 	view_state& _state;
 	const df::item_element_ptr _item;
@@ -477,14 +471,14 @@ public:
 	void dispatch_event(const view_element_event& event) override;
 	void tooltip(view_hover_element& hover, pointi loc, pointi element_offset) const override;
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
 };
 
-class preview_control final : public std::enable_shared_from_this<preview_control>, public view_element
+class preview_control final : public view_element
 {
 	view_state& _state;
 	const texture_state_ptr _ts;
@@ -508,14 +502,14 @@ public:
 	void dispatch_event(const view_element_event& event) override;
 	void tooltip(view_hover_element& hover, pointi loc, pointi element_offset) const override;
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
 };
 
-class items_dates_control final : public std::enable_shared_from_this<items_dates_control>, public view_element
+class items_dates_control final : public view_element
 {
 	view_state& _state;
 	const df::item_element_ptr _item;
@@ -608,14 +602,14 @@ public:
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
 };
 
-class pin_control final : public std::enable_shared_from_this<pin_control>, public view_element
+class pin_control final : public view_element
 {
 	view_state& _state;
 	const df::item_element_ptr _item;
@@ -683,8 +677,8 @@ public:
 		hover.active_bounds = hover.window_bounds = bounds.offset(element_offset);
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
@@ -699,27 +693,30 @@ class unpin_badge_controller final : public view_controller
 	bool _pressed = false;
 
 public:
-	unpin_badge_controller(const view_host_ptr& host, view_state& state, const recti bounds) :
+	unpin_badge_controller(ui::element_host& host, view_state& state, const recti bounds) :
 		view_controller(host, bounds), _state(state)
 	{
 	}
 
 	platform::cursor cursor() const override { return platform::cursor::link; }
 
-	void on_pointer_down(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		_pressed = true;
-	}
-
-	void on_pointer_up(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		if (std::exchange(_pressed, false) && _bounds.contains(e.loc))
+		return ui::dispatch(event,
+		                    [this](const ui::pointer_down_event& e)
 		{
-			_state._pin_item.reset();
-			_state.invalidate_view(view_invalid::view_layout | view_invalid::view_redraw | view_invalid::command_state);
-		}
+			if (e.button != platform::pointer_button::left) return;
+			_pressed = true;
+		}, [this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			if (std::exchange(_pressed, false) && _bounds.contains(e.loc))
+			{
+				_state._pin_item.reset();
+				_state.invalidate_view(view_invalid::view_layout | view_invalid::view_redraw |
+				                       view_invalid::command_state);
+			}
+		});
 	}
 
 	void popup_from_location(view_hover_element& hover) override
@@ -757,16 +754,14 @@ public:
 		return {mc.icon_cxy, mc.icon_cxy};
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(static_cast<T&>(*this), host, loc, element_offset, ctx);
 	}
 };
 
-class unselect_element final :
-	public std::enable_shared_from_this<unselect_element>,
-	public item_icon_element<unselect_element>
+class unselect_element final : public item_icon_element<unselect_element>
 {
 public:
 	unselect_element(view_state& s, df::item_element_ptr i, const view_element_options& style_in) noexcept :
@@ -785,14 +780,12 @@ public:
 	void tooltip(view_hover_element& hover, const pointi /*loc*/, const pointi element_offset) const override
 	{
 		hover.elements->add(make_icon_element(_icon, flex_item::no_break));
-		hover.elements->add(std::make_shared<text_element>(str_format(tt.unselect_fmt.sv(), _item->name())));
+		hover.elements->add(std::make_unique<text_element>(str_format(tt.unselect_fmt.sv(), _item->name())));
 		hover.active_bounds = hover.window_bounds = bounds.offset(element_offset);
 	}
 };
 
-class delete_element final :
-	public std::enable_shared_from_this<delete_element>,
-	public item_icon_element<delete_element>
+class delete_element final : public item_icon_element<delete_element>
 {
 public:
 	delete_element(view_state& s, df::item_element_ptr i, const view_element_options& style_in) noexcept :
@@ -813,12 +806,12 @@ public:
 	void tooltip(view_hover_element& hover, const pointi /*loc*/, const pointi element_offset) const override
 	{
 		hover.elements->add(make_icon_element(_icon, flex_item::no_break));
-		hover.elements->add(std::make_shared<text_element>(str_format(tt.delete_fmt.sv(), _item->name())));
+		hover.elements->add(std::make_unique<text_element>(str_format(tt.delete_fmt.sv(), _item->name())));
 		hover.active_bounds = hover.window_bounds = bounds.offset(element_offset);
 	}
 };
 
-class stream_element final : public std::enable_shared_from_this<stream_element>, public view_element
+class stream_element final : public view_element
 {
 	view_state& _state;
 	const df::item_element_ptr _item;
@@ -901,21 +894,21 @@ public:
 	void tooltip(view_hover_element& hover, const pointi /*loc*/, const pointi element_offset) const override
 	{
 		hover.elements->add(make_icon_element(icon_index::audio, flex_item::no_break));
-		hover.elements->add(std::make_shared<text_element>(_text));
+		hover.elements->add(std::make_unique<text_element>(_text));
 		hover.active_bounds = hover.window_bounds = bounds.offset(element_offset);
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
 };
 
-inline std::shared_ptr<text_element> listing_text_cell(const std::string_view text, const bool right_align = false,
+inline std::unique_ptr<text_element> listing_text_cell(const std::string_view text, const bool right_align = false,
                                                        const core::color32 color = 0)
 {
-	auto result = std::make_shared<text_element>(text, render::font_face::dialog,
+	auto result = std::make_unique<text_element>(text, render::font_face::dialog,
 	                                             right_align ? render::text_style::single_line_far
 	                                                         : render::text_style::single_line,
 	                                             view_element_options{});
@@ -926,32 +919,32 @@ inline std::shared_ptr<text_element> listing_text_cell(const std::string_view te
 class listing_icon_cell_element final : public ui::elements
 {
 	static constexpr int icon_width = 24;
-	view_element_ptr _image;
-	std::shared_ptr<text_element> _label;
+	// Its icon and its text, made with it and held among its children while it lives.
+	view_element& _image;
+	text_element& _label;
 
 public:
 	listing_icon_cell_element(const icon_index icon, const std::string_view text, const bool right_align,
 	                          const core::color32 color) :
-		_image(make_icon_element(icon, view_element_options{})), _label(listing_text_cell(text, right_align, color))
+		_image(add_child(*this, make_icon_element(icon, view_element_options{}))),
+		_label(add_child(*this, listing_text_cell(text, right_align, color)))
 	{
 		flex_container.wrap = flex_wrap::no_wrap;
-		_image->flex.basis = _image->flex.max_size.cx = icon_width;
-		_image->flex.shrink = 1.0f;
-		_label->flex.grow = 1.0f;
-		_label->flex.shrink = 1.0f;
-		add(_image);
-		add(_label);
+		_image.flex.basis = _image.flex.max_size.cx = icon_width;
+		_image.flex.shrink = 1.0f;
+		_label.flex.grow = 1.0f;
+		_label.flex.shrink = 1.0f;
 	}
 
 	sizei measure(render::measure_context& mc, const int width_limit) const override
 	{
 		// The label grows when placed, not when the table asks for its natural column width.
-		const auto image_porch = _image->porch() * mc.scale_factor;
-		const auto label_porch = _label->porch() * mc.scale_factor;
+		const auto image_porch = _image.porch() * mc.scale_factor;
+		const auto label_porch = _label.porch() * mc.scale_factor;
 		const auto image_width = core::round(icon_width * mc.scale_factor);
 		const auto fixed_width = image_width + (image_porch.cx + label_porch.cx) * 2;
-		const auto label = _label->measure(mc, std::max(0, width_limit - fixed_width));
-		const auto image = _image->measure(mc, image_width);
+		const auto label = _label.measure(mc, std::max(0, width_limit - fixed_width));
+		const auto image = _image.measure(mc, image_width);
 		return {std::min(std::max(0, width_limit), fixed_width + label.cx),
 		        std::max(image.cy + image_porch.cy * 2, label.cy + label_porch.cy * 2)};
 	}
@@ -960,7 +953,7 @@ public:
 inline view_element_ptr listing_icon_cell(const icon_index icon, const std::string_view text,
                                           const bool right_align = false, const core::color32 color = 0)
 {
-	return std::make_shared<listing_icon_cell_element>(icon, text, right_align, color);
+	return std::make_unique<listing_icon_cell_element>(icon, text, right_align, color);
 }
 
 // A heading over a table of the stack: text names the column; numbers - sizes, dates, counts - sit at its right
@@ -973,7 +966,7 @@ inline ui::table_heading stack_heading(const std::string_view title, const bool 
 // The stack is rebuilt beneath a selection for many reasons - details arriving, a rescan, a session closing - and
 // each rebuild makes its tables again. What the user made of one, its widths and its sort, is kept on the display by
 // the table's name, so the replacement carries on from it. Call once the headings are set.
-inline void keep_table_choices(const std::shared_ptr<ui::table_element>& table, const display_state_ptr& display,
+inline void keep_table_choices(ui::table_element* const table, const display_state_ptr& display,
                                const std::string_view name)
 {
 	if (!table || !display) return;
@@ -994,23 +987,23 @@ inline void keep_table_choices(const std::shared_ptr<ui::table_element>& table, 
 class summary_control final : public ui::elements
 {
 	const df::file_group_histogram _summary;
-	std::shared_ptr<ui::table_element> _table = std::make_shared<ui::table_element>();
+	// Made with it and held among its children while it lives.
+	ui::table_element& _table;
 
 public:
-	summary_control(const df::file_group_histogram& summary, const view_element_options& style_in) noexcept :
-		ui::elements(style_in), _summary(summary)
+	summary_control(const df::file_group_histogram& summary, const view_element_options& style_in) :
+		ui::elements(style_in), _summary(summary), _table(add_child(*this, std::make_unique<ui::table_element>()))
 	{
 		flex_container.direction = flex_direction::column;
 		flex_container.wrap = flex_wrap::no_wrap;
 		flex_container.align_items = flex_align::stretch;
 		flex_container.justify = flex_justify::end;
-		add(_table);
 		populate_lines();
 	}
 
 	void populate_lines()
 	{
-		_table->clear();
+		_table.clear();
 		for (auto i = 0; i < file_group::max_count; ++i)
 		{
 			const auto& c = _summary.counts[i];
@@ -1022,9 +1015,9 @@ public:
 				const auto text = ft->display_name(c.count > 1);
 				const auto num = platform::format_number(core::to_string(c.count));
 
-				_table->add(listing_icon_cell(ft->icon, num, true),
-				            listing_text_cell(text, false, ft->text_color(ui::style::colors.view_text)),
-				            listing_text_cell(size, true));
+				_table.add(listing_icon_cell(ft->icon, num, true),
+				           listing_text_cell(text, false, ft->text_color(ui::style::colors.view_text)),
+				           listing_text_cell(size, true));
 			}
 		}
 	}
@@ -1044,7 +1037,8 @@ public:
 class file_list_control final : public ui::panel_element
 {
 	display_state_ptr _display;
-	std::shared_ptr<ui::table_element> _table = std::make_shared<ui::table_element>();
+	// Made with it and held among its children while it lives.
+	ui::table_element& _table;
 
 	static std::vector<ui::table_heading> headings(const bool packed)
 	{
@@ -1055,19 +1049,19 @@ class file_list_control final : public ui::panel_element
 	}
 
 public:
-	file_list_control(display_state_ptr display, const view_element_options& style_in) noexcept :
-		ui::panel_element(style_in), _display(std::move(display))
+	file_list_control(display_state_ptr display, const view_element_options& style_in) :
+		ui::panel_element(style_in), _display(std::move(display)),
+		_table(add_child(*this, std::make_unique<ui::table_element>()))
 	{
 		flex_container.direction = flex_direction::column;
 		flex_container.wrap = flex_wrap::no_wrap;
 		flex_container.align_items = flex_align::stretch;
-		add(_table);
 		populate();
 	}
 
 	void populate()
 	{
-		_table->clear();
+		_table.clear();
 
 		const auto& items = _display->_archive_items;
 		const auto packed = std::ranges::any_of(items,
@@ -1075,10 +1069,10 @@ public:
 
 		// The columns first, then what the user made of them: a sort by the packed size can only be kept once there
 		// is a column for it.
-		if (_table->headings().size() != (packed ? 4u : 3u))
+		if (_table.headings().size() != (packed ? 4u : 3u))
 		{
-			_table->headings(headings(packed));
-			keep_table_choices(_table, _display, "archive");
+			_table.headings(headings(packed));
+			keep_table_choices(&_table, _display, "archive");
 		}
 
 		const auto size_key = [](const core::file_size size)
@@ -1096,9 +1090,11 @@ public:
 				return is_empty || size.is_empty() ? std::string{} : platform::format_size(size);
 			};
 
-			std::vector<view_element_ptr> cells = {listing_icon_cell(ft->icon, i.filename, false, color),
-			                                       listing_text_cell(prop::format_date(i.modified)),
-			                                       listing_text_cell(format_size(i.uncompressed_size), true)};
+			std::vector<view_element_ptr> cells;
+			cells.reserve(packed ? 4 : 3);
+			cells.push_back(listing_icon_cell(ft->icon, i.filename, false, color));
+			cells.push_back(listing_text_cell(prop::format_date(i.modified)));
+			cells.push_back(listing_text_cell(format_size(i.uncompressed_size), true));
 			std::vector<ui::table_sort_key> keys = {ui::table_sort_key(i.filename),
 			                                        i.modified.is_valid() ? ui::table_sort_key(i.modified.to_int64())
 			                                                              : ui::table_sort_key{},
@@ -1110,7 +1106,7 @@ public:
 				keys.emplace_back(is_empty ? ui::table_sort_key{} : size_key(i.compressed_size));
 			}
 
-			_table->add_row(cells, std::move(keys));
+			_table.add_row(std::move(cells), std::move(keys));
 		}
 	}
 
@@ -1124,7 +1120,7 @@ public:
 	}
 };
 
-class play_control final : public std::enable_shared_from_this<play_control>, public view_element
+class play_control final : public view_element
 {
 public:
 	view_state& _state;
@@ -1165,8 +1161,8 @@ public:
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
@@ -1181,16 +1177,14 @@ public:
 // Seeks to where it is clicked, which the keyboard has no centre for, and a step of Playback's back or on for each notch
 // of the wheel turned over it. In Edit, a handle at each end of the track sets the trim of the video or sound being
 // edited.
-class scrubber_element final :
-	public std::enable_shared_from_this<scrubber_element>,
-	public view_element,
-	public no_keyboard_parts
+class scrubber_element final : public view_element, public no_keyboard_parts
 {
 	display_state_ptr _display;
 	std::shared_ptr<av_player> _player;
 	// Edit's: told the range a dragged trim handle leaves kept - seconds on the timeline, an end of 0 keeping the
 	// rest. The handles are offered while the display says the trim can be set.
 	std::function<void(double start, double end)> _trim_changed;
+	std::function<void(bool active)> _trim_drag;
 	// docs/design.md#keyboard: the keys that jump through what plays, which the bubble names while they work; empty
 	// where they do not.
 	std::function<std::string()> _seek_keys;
@@ -1201,10 +1195,12 @@ class scrubber_element final :
 	static constexpr double wheel_notch = 60.0;
 	// The handle being dragged, drawn as held: 0 the start, 1 the end.
 	int _held_handle = -1;
-	// The handle under the pointer, drawn lit, and the controller that lit it: one torn down after its successor was
-	// built must not put out the successor's light.
+	// The handle under the pointer, drawn lit, and the gesture that lit it, by the number trim_gesture() gave it: one
+	// that goes after its successor was made - a gesture replaced in an event goes once the event returns - must not
+	// put out the successor's light.
 	int _hover_handle = -1;
-	const void* _hover_owner = nullptr;
+	uint64_t _trim_gestures = 0;
+	uint64_t _hovered_by = 0;
 	// A handle's width, and how far either side of it a press takes it; from the scale at measure.
 	mutable int _handle_width = 8;
 	mutable int _handle_grab = 8;
@@ -1234,6 +1230,7 @@ public:
 	}
 
 	void trim_changed(std::function<void(double start, double end)> changed) { _trim_changed = std::move(changed); }
+	void trim_drag(std::function<void(bool active)> drag) { _trim_drag = std::move(drag); }
 	void found_by(std::function<found_spans()> found) { _found = std::move(found); }
 	void seek_keys(std::function<std::string()> keys) { _seek_keys = std::move(keys); }
 
@@ -1361,6 +1358,7 @@ public:
 	bool hold_trim_handle(const int handle)
 	{
 		_held_handle = handle;
+		if (_trim_drag) _trim_drag(true);
 		const auto playing = _display->_session && _display->_session->is_playing();
 		if (playing) _player->pause(_display->_session);
 		return playing;
@@ -1371,18 +1369,22 @@ public:
 	void release_trim_handle(const double position, const bool resume)
 	{
 		_held_handle = -1;
+		if (_trim_drag) _trim_drag(false);
 		if (!_display->_session) return;
 
 		_player->seek(_display->_session, position, false);
 		if (resume) _player->play(_display->_session);
 	}
 
-	// Lights the handle a controller stands over, or, given -1, puts out the light that controller lit.
-	void hover_trim_handle(const void* owner, const int handle)
-	{
-		if (handle < 0 && owner != _hover_owner) return;
+	// A number for a gesture over the handles, which it lights them by.
+	uint64_t trim_gesture() { return ++_trim_gestures; }
 
-		_hover_owner = handle < 0 ? nullptr : owner;
+	// Lights the handle a gesture stands over, or, given -1, puts out the light that gesture lit.
+	void hover_trim_handle(const uint64_t gesture, const int handle)
+	{
+		if (handle < 0 && gesture != _hovered_by) return;
+
+		_hovered_by = handle < 0 ? 0 : gesture;
 		_hover_handle = handle;
 		// The track keeps its hovered look over a handle, as over the rest of it.
 		set_style_bit(view_element_style::hover, handle >= 0);
@@ -1396,6 +1398,7 @@ public:
 	void render(render::draw_context& dc, const pointi element_offset) const override
 	{
 		const auto logical_bounds = bounds.offset(element_offset);
+		_display->_scrubber_bounds = logical_bounds;
 		render_background(dc, element_offset);
 
 		const auto track_bounds = calc_track_bounds(element_offset);
@@ -1590,21 +1593,23 @@ public:
 		const auto x = std::clamp(loc.x, track_bounds.left, track_bounds.right);
 		const auto media_start = _display->media_start();
 		const auto media_len = std::max(0.0, _display->media_end() - media_start);
-		const auto time = picture ? surface->time()
-		                          : media_start + (x - track_bounds.left) * media_len / std::max(1, track_bounds.width());
+		const auto time = picture
+		                      ? surface->time()
+		                      : media_start + (x - track_bounds.left) * media_len / std::max(1, track_bounds.width());
 
-		if (picture) hover.elements->add(std::make_shared<surface_element>(surface, 200, view_element_style::none));
-		hover.elements->add(std::make_shared<text_element>(core::format_seconds(core::round(time)),
+		if (picture) hover.elements->add(std::make_unique<surface_element>(surface, 200, view_element_style::none));
+		hover.elements->add(std::make_unique<text_element>(core::format_seconds(core::round(time)),
 		                                                   render::font_face::dialog, render::text_style::single_line,
 		                                                   flex_item::center | flex_item::new_line));
 		add_shortcut_hint(hover, keys);
 
+		hover.active_delay = picture ? bubble_delay::immediate : bubble_delay::scrollbar_entry;
 		hover.window_bounds = track_bounds;
 		hover.active_bounds = recti(x, track_bounds.top, x + 1, track_bounds.bottom);
 		hover.x_focus = _display->_hover_scrubber_pos;
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 	                                             hit_test_context& ctx) override;
 };
 
@@ -1614,70 +1619,72 @@ public:
 class scrubber_trim_controller final : public view_controller
 {
 public:
-	scrubber_trim_controller(view_host_ptr host, std::shared_ptr<scrubber_element> scrubber,
-	                         const pointi element_offset, const int handle) :
-		view_controller(std::move(host), scrubber->trim_handle_bounds(handle, element_offset)),
-		_scrubber(std::move(scrubber)), _handle(handle)
+	scrubber_trim_controller(ui::element_host& host, scrubber_element& scrubber, const pointi element_offset,
+	                         const int handle) :
+		view_controller(host, scrubber, scrubber.trim_handle_bounds(handle, element_offset)), _scrubber(scrubber),
+		_gesture(scrubber.trim_gesture()), _handle(handle)
 	{
-		_scrubber->hover_trim_handle(this, handle);
+		_scrubber.hover_trim_handle(_gesture, handle);
 	}
 
-	~scrubber_trim_controller() override
+private:
+	void released() noexcept override
 	{
 		// Torn down mid-drag, as when the item changes, the trim stays where it was taken to.
 		if (_held) let_go();
-		_scrubber->hover_trim_handle(this, -1);
+		_scrubber.hover_trim_handle(_gesture, -1);
 	}
 
+public:
 	platform::cursor cursor() const override { return platform::cursor::left_right; }
 
-	void on_pointer_down(const platform::pointer_event& e) override
+	bool on_event(const ui::controller_event& event) override
 	{
-		if (e.button != platform::pointer_button::left) return;
-		view_controller::on_pointer_down(e);
+		return ui::dispatch(event,
+		                    [this](const ui::pointer_down_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
 
-		_held = true;
-		_press_x = e.loc.x;
-		_pressed_trim = _scrubber->trim();
-		_pressed_kept = _scrubber->kept_range();
-		_pressed_position = _scrubber->position();
-		_was_playing = _scrubber->hold_trim_handle(_handle);
-		_scrubber->drag_trim_handle(_handle, _pressed_kept, 0);
-		_host->frame()->invalidate();
-	}
+			_held = true;
+			_press_x = e.loc.x;
+			_pressed_trim = _scrubber.trim();
+			_pressed_kept = _scrubber.kept_range();
+			_pressed_position = _scrubber.position();
+			_was_playing = _scrubber.hold_trim_handle(_handle);
+			_scrubber.drag_trim_handle(_handle, _pressed_kept, 0);
+			_host.frame().invalidate();
+		},
+		                    [this](const ui::pointer_move_event& e)
+		{
+			if (_held) _scrubber.drag_trim_handle(_handle, _pressed_kept, e.loc.x - _press_x);
+		},
+		                    [this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left) return;
+			if (!_held) return;
 
-	void on_pointer_move(const platform::pointer_event& e) override
-	{
-		if (_held) _scrubber->drag_trim_handle(_handle, _pressed_kept, e.loc.x - _press_x);
-	}
+			_scrubber.drag_trim_handle(_handle, _pressed_kept, e.loc.x - _press_x);
+			let_go();
+		}, [this](const ui::escape_event&) -> bool
+		{
+			if (!_held) return false;
 
-	void on_pointer_up(const platform::pointer_event& e) override
-	{
-		if (e.button != platform::pointer_button::left) return;
-		if (!_held) return;
-
-		_scrubber->drag_trim_handle(_handle, _pressed_kept, e.loc.x - _press_x);
-		let_go();
-	}
-
-	bool escape() override
-	{
-		if (!_held) return false;
-
-		_scrubber->trim(_pressed_trim.first, _pressed_trim.second);
-		let_go();
-		return true;
+			_scrubber.trim(_pressed_trim.first, _pressed_trim.second);
+			let_go();
+			return true;
+		});
 	}
 
 private:
 	void let_go()
 	{
 		_held = false;
-		_scrubber->release_trim_handle(_pressed_position, _was_playing);
-		_host->frame()->invalidate();
+		_scrubber.release_trim_handle(_pressed_position, _was_playing);
+		_host.frame().invalidate();
 	}
 
-	std::shared_ptr<scrubber_element> _scrubber;
+	scrubber_element& _scrubber;
+	const uint64_t _gesture;
 	int _handle;
 	int _press_x = 0;
 	std::pair<double, double> _pressed_trim;
@@ -1687,7 +1694,7 @@ private:
 	bool _held = false;
 };
 
-inline view_controller_ptr scrubber_element::controller_from_location(const view_host_ptr& host, const pointi loc,
+inline view_controller_ptr scrubber_element::controller_from_location(ui::element_host& host, const pointi loc,
                                                                       const pointi element_offset,
                                                                       hit_test_context& ctx)
 {
@@ -1695,7 +1702,7 @@ inline view_controller_ptr scrubber_element::controller_from_location(const view
 
 	if (const auto handle = trim_handle_at(loc, element_offset, ctx); handle >= 0)
 	{
-		return std::make_shared<scrubber_trim_controller>(host, shared_from_this(), element_offset, handle);
+		return std::make_unique<scrubber_trim_controller>(host, *this, element_offset, handle);
 	}
 
 	return default_controller_from_location(*this, host, loc, element_offset, ctx);
@@ -1703,71 +1710,52 @@ inline view_controller_ptr scrubber_element::controller_from_location(const view
 
 class group_title_control final : public view_element
 {
+	// What the title holds, in its row's order, and which of them the row had room for as it was last laid out.
+	std::vector<view_element_ptr> _parts;
+	std::vector<bool> _shown;
+
 public:
-	struct title_element
-	{
-		view_element_ptr v;
-		mutable sizei extent;
-		mutable bool visible = true;
-
-		title_element() = default;
-
-		title_element(view_element_ptr vv) : v(std::move(vv)) {}
-	};
-
-	std::vector<title_element> elements;
-
 	group_title_control() noexcept = default;
 
-	group_title_control(const std::string_view title, const std::vector<view_element_ptr>& other_controls = {}) noexcept
+	group_title_control(const std::string_view title, std::vector<view_element_ptr> other_controls = {})
 	{
-		elements.emplace_back(std::make_shared<text_element>(title, render::font_face::title,
-		                                                     render::text_style::multiline, flex_item::grow));
-		for (const auto& e : other_controls) elements.emplace_back(e);
+		add(std::make_unique<text_element>(title, render::font_face::title, render::text_style::multiline,
+		                                   flex_item::grow));
+		for (auto& e : other_controls) add(std::move(e));
 	}
 
-	// Elements are only appended while the title is being built, so a size check is enough to keep
-	// this in step. Rebuilding it per measure/layout cost an allocation per group per frame.
-	const std::vector<view_element_ptr>& children() const
+	// Puts part at the end of the title's row, which holds it from then on.
+	void add(view_element_ptr part)
 	{
-		if (_children.size() != elements.size())
-		{
-			_children.clear();
-			_children.reserve(elements.size());
-			for (const auto& e : elements) _children.emplace_back(e.v);
-		}
-
-		return _children;
+		_parts.emplace_back(std::move(part));
+		_shown.push_back(true);
 	}
 
 	void render(render::draw_context& dc, const pointi element_offset) const override
 	{
 		render_background(dc, element_offset);
 
-		for (const auto& e : elements)
+		for (size_t i = 0; i < _parts.size(); ++i)
 		{
-			if (e.visible)
-			{
-				e.v->render(dc, element_offset);
-			}
+			if (_shown[i]) _parts[i]->render(dc, element_offset);
 		}
 	}
 
 	sizei measure(render::measure_context& mc, const int width_limit) const override
 	{
-		for (const auto& e : elements)
+		for (const auto& part : _parts)
 		{
-			if (e.v->flex.grow > 0.0f)
+			if (part->flex.grow > 0.0f)
 			{
-				e.v->flex.shrink = 1.0f;
-				e.v->flex.min_size.cx = 64;
+				part->flex.shrink = 1.0f;
+				part->flex.min_size.cx = 64;
 			}
 		}
 
 		flex_container_layout row;
 		row.wrap = flex_wrap::no_wrap;
 		row.gap.cx = core::round(mc.padding1 / mc.scale_factor);
-		return {width_limit, calc_flex_layout(children(), mc, {width_limit, -1}, row).extent.cy};
+		return {width_limit, calc_flex_layout(_parts, mc, {width_limit, -1}, row).extent.cy};
 	}
 
 	void layout(render::measure_context& mc, const recti bounds_in) override
@@ -1777,50 +1765,42 @@ public:
 		flex_container_layout row;
 		row.wrap = flex_wrap::no_wrap;
 		row.gap.cx = core::round(mc.padding1 / mc.scale_factor);
-		const auto calculated = calc_flex_layout(children(), mc, bounds.extent(), row);
-		for (auto i = 0u; i < elements.size(); ++i)
+		const auto calculated = calc_flex_layout(_parts, mc, bounds.extent(), row);
+		for (size_t i = 0; i < _parts.size(); ++i)
 		{
-			const auto& element = elements[i];
 			const auto child_bounds = calculated.layout_bounds[i].offset(bounds.top_left());
-			element.visible = child_bounds.right <= bounds.right;
-			if (element.visible) element.v->layout(mc, child_bounds);
+			_shown[i] = child_bounds.right <= bounds.right;
+			if (_shown[i]) _parts[i]->layout(mc, child_bounds);
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
-		view_controller_ptr result;
-		for (const auto& e : elements)
+		for (size_t i = 0; i < _parts.size(); ++i)
 		{
-			if (e.visible)
-			{
-				result = e.v->controller_from_location(host, loc, element_offset, ctx);
-				if (result) break;
-			}
+			if (!_shown[i]) continue;
+			if (auto result = _parts[i]->controller_from_location(host, loc, element_offset, ctx)) return result;
 		}
-		return result;
+		return nullptr;
 	}
 
 	void dispatch_event(const view_element_event& event) override
 	{
-		for (const auto& i : elements)
+		for (const auto& part : _parts)
 		{
-			i.v->dispatch_event(event);
+			part->dispatch_event(event);
 		}
 	}
 
 	// What the title holds as it draws them: those its row had room for.
-	void visit_children(const std::function<void(const view_element_ptr&)>& visit) const override
+	void visit_children(core::function_ref<void(view_element&)> visit) const override
 	{
-		for (const auto& e : elements)
+		for (size_t i = 0; i < _parts.size(); ++i)
 		{
-			if (e.visible) visit(e.v);
+			if (_shown[i] && _parts[i]) visit(*_parts[i]);
 		}
 	}
-
-private:
-	mutable std::vector<view_element_ptr> _children;
 };
 
 // docs/faces.md#93-faces-on-a-picture: whether the display shows one picture whole, upright and flat, where the faces
@@ -1867,24 +1847,31 @@ public:
 	mutable uint64_t _faces_book = 0;
 	mutable int _hover_face = -1;
 	mutable int _hover_face_button = -1;
+	// The gestures made over the faces so far, and the one whose face is hovered.
+	uint64_t _face_gestures = 0;
+	uint64_t _hovered_by = 0;
 	mutable int _buttons_face = -1;
 	mutable std::array<recti, 4> _face_buttons{};
 	mutable std::array<face_button, 4> _face_button_actions{};
 
-	picture_faces(view_state& state, view_host_ptr host) : _face_state(state), _face_host(std::move(host)) {}
+	picture_faces(view_state& state, ui::element_host& host) : _face_state(state), _face_host(host) {}
 	virtual ~picture_faces() = default;
 
 	const std::vector<face_on_picture>& faces_on_picture() const;
 	recti face_bounds(size_t face, pointi element_offset) const;
 	// The buttons drawn under the hovered face, as one rectangle; empty while none are.
 	recti face_strip() const;
-	void hover_face(int face, int button);
+	// A number for a gesture over the faces, which it says what it is over by.
+	uint64_t face_gesture() { return ++_face_gestures; }
+	// The face the gesture is over, and which of its buttons; given no face, it takes that back - unless another
+	// gesture has spoken since, as one replaced in an event goes once the event returns, after its successor.
+	void hover_face(uint64_t gesture, int face, int button);
 	void press_face_button(size_t face, int button);
 	void render_faces(render::draw_context& dc, pointi element_offset) const;
 
 protected:
 	view_state& _face_state;
-	view_host_ptr _face_host;
+	ui::element_host& _face_host;
 
 	// What the control shows: the item, where its picture is on screen, what the buttons are kept inside, and whether
 	// a face is on it now - none while a region is drawn, a video plays, or another of its frames shows.
@@ -1896,29 +1883,25 @@ protected:
 	virtual bool faces_hidden() const = 0;
 	virtual bool face_showing(const face_on_picture& face) const = 0;
 
-	// The face the pointer is over, or the buttons of one, as the control's controller; `picture` is what a press on a
-	// face that misses its buttons does. Null over no face.
-	view_controller_ptr face_controller(const view_host_ptr& host, const std::shared_ptr<picture_faces>& self,
-	                                    pointi element_offset, hit_test_context& ctx,
-	                                    const view_controller_ptr& picture) const;
+	// The face the pointer is over, or the buttons of one, as the control's controller - self, the control these faces
+	// are part of, is what it acts on; `picture` is what a press on a face that misses its buttons does. Null over no
+	// face.
+	view_controller_ptr face_controller(ui::element_host& host, const view_element& self, pointi element_offset,
+	                                    hit_test_context& ctx, view_controller_ptr& picture);
 };
 
 // docs/design.md#another-screen: where the window, or the other screen, shows part of a picture, drawn on the picture
 // the other one shows - a white frame edged in black, which reads on a light picture and a dark one alike.
 void draw_shown_elsewhere(render::draw_context& dc, recti bounds);
 // The other screen's Close, at bounds in that screen's pixels: turns Show on another screen off.
-view_controller_ptr make_other_screen_close_controller(const view_host_ptr& host, view_state& state, recti bounds);
+view_controller_ptr make_other_screen_close_controller(ui::element_host& host, view_state& state, recti bounds);
 
-class photo_control final :
-	public view_element,
-	public std::enable_shared_from_this<photo_control>,
-	public no_keyboard_parts,
-	public picture_faces
+class photo_control final : public view_element, public no_keyboard_parts, public picture_faces
 {
 public:
 	view_state& _state;
 	display_state_ptr _display;
-	view_host_ptr _host;
+	ui::element_host& _host;
 	// What the window shows on another screen: the picture alone, laid out at that screen's size and zoomed there
 	// apart from the window (docs/design.md#another-screen).
 	bool _other_screen = false;
@@ -1976,7 +1959,7 @@ public:
 	void region(const rectd source_rect)
 	{
 		_state.drawn_region(region_item(), source_rect);
-		_host->invalidate(ui::host_invalid::redraw | ui::host_invalid::controller);
+		_host.invalidate(ui::host_invalid::redraw | ui::host_invalid::controller);
 	}
 
 	void clear_region()
@@ -1984,7 +1967,7 @@ public:
 		if (!has_region()) return;
 		_state.drawn_region(region_item(), {});
 		_state.end_region_drag();
-		_host->invalidate(ui::host_invalid::redraw | ui::host_invalid::controller);
+		_host.invalidate(ui::host_invalid::redraw | ui::host_invalid::controller);
 	}
 
 	// Where the whole picture lands on screen at the current scale, which is what the region maps
@@ -2047,7 +2030,7 @@ public:
 	void begin_region_drag()
 	{
 		_state.begin_region_drag(region_item(), true);
-		_host->invalidate(ui::host_invalid::redraw | ui::host_invalid::controller);
+		_host.invalidate(ui::host_invalid::redraw | ui::host_invalid::controller);
 	}
 
 	// Moving keeps the rectangle; only the buttons go, because the pointer is over them. They are
@@ -2055,7 +2038,7 @@ public:
 	void begin_region_move()
 	{
 		_state.begin_region_drag(region_item(), false);
-		_host->invalidate(ui::host_invalid::redraw | ui::host_invalid::controller);
+		_host.invalidate(ui::host_invalid::redraw | ui::host_invalid::controller);
 	}
 
 	void release_region_drag() { _state.end_region_drag(); }
@@ -2074,7 +2057,7 @@ public:
 		// replaced what was there, so too small puts it back rather than destroying it.
 		const auto drawn = region_bounds(element_offset);
 		if (drawn.width() < 8 || drawn.height() < 8) region(_state.region_drag_restore());
-		else _host->invalidate(ui::host_invalid::redraw | ui::host_invalid::controller);
+		else _host.invalidate(ui::host_invalid::redraw | ui::host_invalid::controller);
 	}
 
 	void cancel_region_drag()
@@ -2084,20 +2067,21 @@ public:
 		region(restore);
 	}
 
-	photo_control(view_state& state, display_state_ptr display, view_host_ptr host, const bool other_screen = false) :
+	photo_control(view_state& state, display_state_ptr display, ui::element_host& host,
+	              const bool other_screen = false) :
 		view_element(view_element_style::can_invoke | flex_item::media), picture_faces(state, host), _state(state),
-		_display(std::move(display)), _host(std::move(host)), _other_screen(other_screen)
+		_display(std::move(display)), _host(host), _other_screen(other_screen)
 	{
 		if (_display->is_one() && !_other_screen)
 		{
 			const auto& item = _display->_item1;
-			_zoom_grading_element = std::make_shared<view_elements>();
+			_zoom_grading_element = std::make_unique<view_elements>();
 			_zoom_grading_element->add(
-				std::make_shared<rate_label_control>(_state, item, true, view_element_style::none));
+				std::make_unique<rate_label_control>(_state, item, true, view_element_style::none));
 			if (item->file_type()->has_trait(file_traits::edit))
 			{
 				_zoom_grading_element->add(
-					std::make_shared<rating_control>(_state, item, true, view_element_style::none));
+					std::make_unique<rating_control>(_state, item, true, view_element_style::none));
 			}
 		}
 	}
@@ -2113,15 +2097,12 @@ public:
 			if (generation != _zoom_quality_generation)
 			{
 				_zoom_quality_generation = generation;
-				const auto weak = weak_from_this();
-				ui::animate(&_zoom_quality_generation, [weak]
+				ui::animate(&_zoom_quality_generation, _scope.guard([this]
 				{
-					const auto element = weak.lock();
-					if (!element) return false;
-					element->_host->invalidate(ui::host_invalid::redraw);
-					return element->_display->zoom_interactive(core::now());
-				});
-				_host->invalidate(ui::host_invalid::animations);
+					_host.invalidate(ui::host_invalid::redraw);
+					return _display->zoom_interactive(core::now());
+				}));
+				_host.invalidate(ui::host_invalid::animations);
 			}
 		}
 
@@ -2326,7 +2307,7 @@ public:
 		if (_zoom_grading_element) _zoom_grading_element->dispatch_event(event);
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 	                                             hit_test_context& ctx) override;
 
 	friend class zoom_controller;
@@ -2334,29 +2315,29 @@ public:
 	friend class zoom_navigator_controller;
 	friend class zoom_command_controller;
 	friend class zoom_options_controller;
+
+private:
+	// The sharpening once a zoom stops steps only while the control lives.
+	platform::ui_scope _scope;
 };
 
 // Space plays and pauses it, as a click on it does, so the picture itself is no part of the keyboard's.
-class video_control final :
-	public view_element,
-	public std::enable_shared_from_this<video_control>,
-	public no_keyboard_parts,
-	public picture_faces
+class video_control final : public view_element, public no_keyboard_parts, public picture_faces
 {
 public:
 	view_state& _state;
 	display_state_ptr _display;
-	view_host_ptr _host;
+	ui::element_host& _host;
 	// What the window shows on another screen: the frames alone, at that screen's size (photo_control's).
 	bool _other_screen = false;
 	recti _image_bounds;
 	// The face a video was opened at is outlined once, as if pointed at, until the pointer finds another.
 	mutable bool _opened_face_taken = false;
 
-	video_control(view_state& s, display_state_ptr display, view_host_ptr host,
+	video_control(view_state& s, display_state_ptr display, ui::element_host& host,
 	              const bool other_screen = false) noexcept :
 		view_element(view_element_style::can_invoke | flex_item::media), picture_faces(s, host), _state(s),
-		_display(std::move(display)), _host(std::move(host)), _other_screen(other_screen)
+		_display(std::move(display)), _host(host), _other_screen(other_screen)
 	{
 	}
 
@@ -2456,7 +2437,7 @@ public:
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 	                                             hit_test_context& ctx) override;
 
 	core::file_path faces_item() const override
@@ -2511,14 +2492,11 @@ public:
 // picture: fullscreen stacks it with the selection panel rather than giving it the screen. Until the cover's
 // picture arrives its place is left empty rather than greyed as a photo's is while it loads. Space plays and pauses
 // it, as a click on it does, so the panel itself is no part of the keyboard's.
-class audio_control final :
-	public view_element,
-	public std::enable_shared_from_this<audio_control>,
-	public no_keyboard_parts
+class audio_control final : public view_element, public no_keyboard_parts
 {
 public:
 	view_state& _state;
-	view_host_ptr _host;
+	ui::element_host& _host;
 	display_state_ptr _display;
 	// Fullscreen has more height to give the band and the art.
 	const bool _fullscreen;
@@ -2528,9 +2506,9 @@ public:
 	recti _art;
 	recti _band;
 
-	audio_control(view_state& s, display_state_ptr display, view_host_ptr host, const bool fullscreen = false,
+	audio_control(view_state& s, display_state_ptr display, ui::element_host& host, const bool fullscreen = false,
 	              const bool other_screen = false) noexcept :
-		view_element(view_element_style::can_invoke | flex_item::media), _state(s), _host(std::move(host)),
+		view_element(view_element_style::can_invoke | flex_item::media), _state(s), _host(host),
 		_display(std::move(display)), _fullscreen(fullscreen), _other_screen(other_screen)
 	{
 		// Its panel meets the column's edges, as the selection panel below it does.
@@ -2667,21 +2645,21 @@ public:
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 	                                             hit_test_context& ctx) override;
 
 	friend class zoom_controller;
 	friend class pan_controller;
 };
 
-class side_by_side_control final : public view_element, public std::enable_shared_from_this<side_by_side_control>
+class side_by_side_control final : public view_element
 {
 public:
 	static constexpr int compare_timeline_height = 64;
 	static constexpr int compare_timeline_top_padding = 12;
 	view_state& _state;
 	display_state_ptr _display;
-	view_host_ptr _host;
+	ui::element_host& _host;
 	// What the window shows on another screen: the pair side by side, or the one magnified, at that screen's size
 	// (photo_control's); the split, the timeline and the pane markers are the window's.
 	bool _other_screen = false;
@@ -2699,20 +2677,20 @@ public:
 	// Height reserved above the images for the A and B pane markers; zero while magnified or split.
 	mutable int _pane_marker_height = 0;
 
-	side_by_side_control(view_state& state, display_state_ptr display, view_host_ptr host,
+	side_by_side_control(view_state& state, display_state_ptr display, ui::element_host& host,
 	                     const bool other_screen = false) :
-		view_element(flex_item::media), _state(state), _display(std::move(display)), _host(std::move(host)),
+		view_element(flex_item::media), _state(state), _display(std::move(display)), _host(host),
 		_other_screen(other_screen)
 	{
 		const std::array items{_display->_item1, _display->_item2};
 		for (auto index = 0u; index < items.size(); ++index)
 		{
 			const auto& item = items[index];
-			auto grading = std::make_shared<view_elements>();
-			grading->add(std::make_shared<rate_label_control>(_state, item, true, view_element_style::none));
+			auto grading = std::make_unique<view_elements>();
+			grading->add(std::make_unique<rate_label_control>(_state, item, true, view_element_style::none));
 			if (item->file_type()->has_trait(file_traits::edit))
 			{
-				grading->add(std::make_shared<rating_control>(_state, item, true, view_element_style::none));
+				grading->add(std::make_unique<rating_control>(_state, item, true, view_element_style::none));
 			}
 			_zoom_grading_elements[index] = std::move(grading);
 		}
@@ -3044,6 +3022,7 @@ public:
 						if (i == 0) tex_bounds = tex_bounds.offset(-1, 0);
 						if (i == 1) tex_bounds = tex_bounds.offset(1, 0);
 					}
+					_display->_compare_pane_extents[i] = tex_bounds.extent();
 					const auto source = sized(selected_textures[i]->calc_display_dimensions());
 					const auto viewport = sized(tex_bounds.extent());
 					_display->zoom_layout(source, viewport, pointd(tex_bounds.top_left()), pane);
@@ -3056,6 +3035,7 @@ public:
 					continue;
 				}
 
+				_display->_compare_pane_extents[i] = tex_bounds.extent();
 				selected_textures[i]->layout(mc, center_rect(layout_extent[i], tex_bounds), selected_items[i]);
 			}
 
@@ -3075,6 +3055,15 @@ public:
 				                                               .inflate(-mc.padding2, -mc.padding2);
 				_display->_compare_video_scrubber_bounds.top += compare_timeline_top_padding;
 				_display->_compare_video_scrubber_bounds.right -= _display->_time_width + mc.padding1;
+
+				// Sync both compared videos to the same initial timestamp (0:00) regardless of any
+				// single-file resume frame retained on either texture (#274).
+				if (!_display->_compare_video_synced && !_display->_compare_pane_extents[0].is_empty() &&
+				    !_display->_compare_pane_extents[1].is_empty())
+				{
+					_display->_compare_video_synced = true;
+					_display->load_compare_preview(0, 1);
+				}
 			}
 
 			auto handle_bounds = bounds;
@@ -3127,7 +3116,7 @@ public:
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, pointi loc, pointi element_offset,
+	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
 	                                             hit_test_context& ctx) override;
 
 	void compare(const int x, const bool tracking) const
@@ -3162,7 +3151,7 @@ public:
 };
 
 // The selection's thumbnails as a collage, in a panel of the media stack like the others.
-class images_control2 final : public view_element, public std::enable_shared_from_this<images_control2>
+class images_control2 final : public view_element
 {
 	view_state& _state;
 	display_state_ptr _display;
@@ -3339,21 +3328,21 @@ public:
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& /*ctx*/) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& /*ctx*/) override
 	{
 		const auto badge = _pin_badge_bounds.offset(element_offset);
 
 		if (!_pin_badge_bounds.is_empty() && badge.contains(loc))
 		{
-			return std::make_shared<unpin_badge_controller>(host, _state, badge);
+			return std::make_unique<unpin_badge_controller>(host, _state, badge);
 		}
 
 		return nullptr;
 	}
 };
 
-class split_element final : public view_element, public std::enable_shared_from_this<split_element>
+class split_element final : public view_element
 {
 	const core::const_surface_ptr _surface;
 	const view_element_ptr _child;
@@ -3424,13 +3413,16 @@ public:
 		}
 	}
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return _child->controller_from_location(host, loc, element_offset, ctx);
 	}
 
-	void visit_children(const std::function<void(const view_element_ptr&)>& visit) const override { visit(_child); }
+	void visit_children(core::function_ref<void(view_element&)> visit) const override
+	{
+		if (_child) visit(*_child);
+	}
 
 	sizei measure(render::measure_context& mc, const int width_limit) const override
 	{
@@ -3440,7 +3432,7 @@ public:
 	}
 };
 
-class bullet_element final : public view_element, public std::enable_shared_from_this<bullet_element>
+class bullet_element final : public view_element
 {
 	const int _icon_padding = 16;
 	const icon_index _icon;
@@ -3455,7 +3447,7 @@ public:
 	}
 
 	bullet_element(const icon_index i, const std::string_view text) :
-		_icon(i), _child(std::make_shared<text_element>(text))
+		_icon(i), _child(std::make_unique<text_element>(text))
 	{
 	}
 
@@ -3493,15 +3485,15 @@ public:
 
 	void dispatch_event(const view_element_event& event) override { _child->dispatch_event(event); }
 
-	view_controller_ptr controller_from_location(const view_host_ptr& host, const pointi loc,
-	                                             const pointi element_offset, hit_test_context& ctx) override
+	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
+	                                             hit_test_context& ctx) override
 	{
 		return _child->controller_from_location(host, loc, element_offset, ctx);
 	}
 
-	void visit_children(const std::function<void(const view_element_ptr&)>& visit) const override
+	void visit_children(core::function_ref<void(view_element&)> visit) const override
 	{
-		if (_child) visit(_child);
+		if (_child) visit(*_child);
 	}
 
 	sizei measure(render::measure_context& mc, const int width_limit) const override

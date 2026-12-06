@@ -348,7 +348,7 @@ of the next write, or of `close`. Sound is AAC-LC at the audio bitrate asked, fr
 frames of 1024 the encoder takes. The MP4 has its index first, so it plays while it is still being uploaded. The times
 a caller gives are kept: a frame later than the next shows what came before it until then, and a gap in the sound is
 silence, as the Windows sink writes them; a time that is not after the last is refused. The screen recorder
-([agents](agents.md#7-tutorial-videos)) writes through the same seam.
+([mcp](mcp.md#7-tutorial-videos)) writes through the same seam.
 
 The render worker receives an
 immutable project snapshot, precomputes item timing once, walks frames in order and uses CPU surfaces
@@ -420,7 +420,7 @@ unavailable where the system has no movie writer.
 
 The `movie_check` and `movie_render` tools check and render projects without opening a window, so an agent
 that writes a `.dfv` can make its movie - in an agent session, or called once from the command line with
-`-tool:` ([agents](agents.md)). Each takes the full path of one project or of a folder, as `projects`, whose
+`-tool:` ([mcp](mcp.md)). Each takes the full path of one project or of a folder, as `projects`, whose
 projects are the `.dfv` files directly inside it. In a session the work runs on the agent's own thread, beside
 the window; no source or project is ever modified.
 

@@ -76,6 +76,7 @@ class music_measure_context final : public render::measure_context
 public:
 	music_measure_context(render::measure_context& source, const double scale) : _source(source)
 	{
+		bind_measure(*this);
 		scale_factor = scale;
 		padding1 = source.padding1;
 		padding2 = source.padding2;
@@ -84,12 +85,13 @@ public:
 	}
 
 	sizei measure_text(const std::string_view text, const render::font_face font, const render::text_style style,
-	                   const int width, const int height = 0) override
+	                   const int width, const int height = 0)
 	{
 		return _source.measure_text(text, font, style, width, height);
 	}
-	int text_line_height(const render::font_face font) override { return _source.text_line_height(font); }
-	render::text_layout_ptr create_text_layout(const render::font_face font) override
+	int text_line_height(const render::font_face font) { return _source.text_line_height(font); }
+	int text_baseline(const render::font_face font) { return _source.text_baseline(font); }
+	render::text_layout_ptr create_text_layout(const render::font_face font)
 	{
 		return _source.create_text_layout(font);
 	}
