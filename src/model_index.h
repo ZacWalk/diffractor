@@ -982,6 +982,13 @@ class index_state final : public core::no_copy
 	_Guarded_by_(_summary_rw) index_summary _summary;
 	_Guarded_by_(_summary_rw) uint64_t _summary_generation = 0;
 	std::atomic_uint64_t _predictions_generation = 0;
+	// docs/collections.md#74-what-redundancy-reporting-will-not-do: the duplicate pass last made to its end - none until
+	// the first - the batches of pictures still being hashed for the next, whether a pass changed any copy set since a
+	// search of them was told, and whether that search was last told the copies were all found.
+	std::atomic_uint64_t _predictions_made = std::numeric_limits<uint64_t>::max();
+	std::atomic_int _phash_batches = 0;
+	std::atomic_bool _duplicates_changed = false;
+	std::atomic_bool _duplicates_settled = false;
 	// Numbers each published search index. Written only by update_search_index, which runs on the
 	// search index queue alone.
 	uint64_t _search_index_generation = 0;
@@ -1207,7 +1214,8 @@ public:
 	void save_crc(core::file_path id, index_file_revision revision, uint32_t crc);
 	void save_phash(core::file_path id, index_file_revision revision, const crypto::phash_rotations& phash,
 	                bool persist = true);
-	void save_phashes(std::vector<phash_result> hashes, bool continue_predictions = true);
+	// The final batch of a pass's hashes ends it once it has asked for the pass that reads them.
+	void save_phashes(std::vector<phash_result> hashes, bool continue_predictions = true, bool ends_batch = false);
 	void queue_calc_perceptual_hashes(std::vector<phash_request> requests);
 	void save_thumbnail(core::file_path id, const df::const_image_ptr& thumbnail_image,
 	                    const df::const_image_ptr& cover_art, core::date_t scan_timestamp);
@@ -1382,6 +1390,16 @@ public:
 	                       uint64_t thumbnail_generation = 0);
 	bool needs_scan(const df::item_element_ptr&) const;
 	bool is_in_collection(core::folder_path folder) const;
+	// docs/collections.md#74-what-redundancy-reporting-will-not-do: whether the collection's copies are still being
+	// worked out - no duplicate pass made yet, one asked for and not yet made, or pictures still being hashed for one.
+	bool finding_duplicates() const
+	{
+		return _predictions_made.load() != _predictions_generation.load() || _phash_batches.load() > 0;
+	}
+	// A search of the copies that lists none is about to say whether they are still being found: the pass that next
+	// finds them all asks it to look again, whether or not that pass changed a set. Said before finding_duplicates is
+	// asked, so a pass ending between the two is not missed.
+	void duplicates_listed_empty() { _duplicates_settled = false; }
 
 	void index_folders(core::cancel_token token, bool scan_collection = true);
 	// The collection's roots, and those of them taken without their subfolders, which take effect together.

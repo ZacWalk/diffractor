@@ -1109,7 +1109,7 @@ public:
 	void open_keyboard_menu();
 	void item_size_changed(int pos, bool tracking);
 	void update_item_size_slider() const;
-	void crash(core::file_path dump_file_path) override;
+	void crash(const platform::crash_info& info) override;
 	std::string restart_command_line() override;
 	void save_recovery_state() override;
 	void invalidate_view(view_invalid invalid) override;

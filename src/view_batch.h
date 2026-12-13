@@ -50,6 +50,25 @@ class batch_tool_view final : public review_list
 	int _metadata_season = 0;
 	core::xy8 _metadata_track = {0, 0};
 	core::xy8 _metadata_disk = {0, 0};
+	// docs/design.md#metadata-editing-and-files: what each field was last filled with from the selection, and the
+	// selection it was filled from. A field typed into since keeps what was typed as the selection changes.
+	struct metadata_seed
+	{
+		std::string title, comment, synopsis, artist, caption, album, album_artist, genre, show;
+		std::string copyright_notice, copyright_creator, copyright_source, copyright_credit, copyright_url;
+		int rating = 0, year = 0, season = 0;
+		core::xy8 episode = {0, 0}, track = {0, 0}, disk = {0, 0};
+		core::date_t date_original, date_created;
+	};
+	metadata_seed _metadata_seed;
+	std::vector<core::file_path> _metadata_seeded_for;
+	bool _metadata_seeded = false;
+	// The fields the selected items disagree on, by the value each control edits: they open empty and say so.
+	std::vector<const void*> _metadata_mixed;
+	// Edit description asked for the keyboard in Description as the panel opens.
+	bool _focus_description = false;
+	// Fills each field with what every selected item holds, when the editor opens and when the selection changes.
+	void seed_metadata_fields();
 	metadata_edits metadata_changes() const;
 	void update_date_start();
 	void refresh_convert();
@@ -96,11 +115,35 @@ public:
 		col_count = value == batch_tool_mode::adjust_date ? 4 : 3;
 	}
 	batch_tool_mode mode() const { return _mode; }
+	// Edit description: Edit metadata, opening with the keyboard in Description.
+	void focus_description_on_opening() { _focus_description = true; }
 	// The start Adjust Date moves the selection to, as its date control sets it.
 	void new_start_for_tests(const core::date_t value)
 	{
 		_new_start = value;
 		_new_start_seeded = true;
+	}
+	// What Edit metadata's Title, Comment and Year fields hold, and whether Title says the selection differs.
+	struct metadata_fields_shown
+	{
+		std::string title;
+		std::string comment;
+		int year = 0;
+		bool title_mixed = false;
+	};
+	metadata_fields_shown metadata_fields_for_tests() const
+	{
+		return {_metadata_title, _metadata_comment, _metadata_year,
+		        std::ranges::find(_metadata_mixed, static_cast<const void*>(&_metadata_title)) !=
+		            _metadata_mixed.end()};
+	}
+	// Types into Edit metadata's Title field, as a user does, which ticks it while it holds something other than what
+	// it opened with.
+	void type_title_for_tests(const std::string_view text)
+	{
+		_metadata_title = text;
+		setting.set_title = _metadata_title != _metadata_seed.title;
+		refresh();
 	}
 	void run();
 	text_t run_text() const;

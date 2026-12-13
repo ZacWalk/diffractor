@@ -12,6 +12,7 @@
 
 #include "pch.h"
 #include "libdesktop/core/geometry.h"
+#include "libdesktop/ui/selectable_text.h"
 #include "model.h"
 #include "app_commands.h"
 #include "app_text.h"
@@ -2700,6 +2701,18 @@ static void add_keyboard_targets(view_element& e, const pointi offset, std::vect
 		return;
 	}
 
+	// Text to read is no part itself, but each link in it is one, which a key opens as a click does.
+	if (e.element_content() == ui::content_kind::selectable_text)
+	{
+		auto index = 0;
+		for (const auto& link : static_cast<const ui::selectable_text&>(e).link_bounds())
+		{
+			if (!link.is_empty()) targets.emplace_back(keyboard_part{&e, index, link.offset(offset)});
+			++index;
+		}
+		return;
+	}
+
 	// What an element holds is where its parts are: a row of links is no part itself, though it reports that one
 	// of them acts.
 	auto holds = false;
@@ -2800,6 +2813,27 @@ void press_keyboard_part(ui::element_host& host, const keyboard_part& part)
 		controller->send_event(ui::pointer_down_event{{.loc = at}});
 		controller->send_event(ui::pointer_up_event{{.loc = at}});
 	}
+}
+
+std::vector<ui::command_ptr> link_commands(const std::string_view url)
+{
+	auto open = std::make_shared<ui::command>();
+	open->icon = icon_index::link;
+	open->text = tt.open_link;
+	open->invoke = [url = std::string(url)]
+	{
+		platform::open(url);
+	};
+
+	auto copy = std::make_shared<ui::command>();
+	copy->icon = icon_index::edit_copy;
+	copy->text = tt.copy_link_address;
+	copy->invoke = [url = std::string(url)]
+	{
+		platform::set_clipboard(url);
+	};
+
+	return {std::move(open), std::move(copy)};
 }
 
 void scroll_into_view(view_scroller& scroller, ui::element_host& host, const recti bounds)

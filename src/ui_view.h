@@ -320,6 +320,19 @@ public:
 	std::vector<recti> keyboard_parts() const override { return {}; }
 };
 
+// What an element offers in the menu a right-click on it opens, above the menu of the pane it is in - a title's Copy,
+// the Open and Copy address of a link in it - for the click at loc, the element's content coordinates moved by
+// element_offset as hit testing moves them.
+class context_commands_source
+{
+public:
+	virtual ~context_commands_source() = default;
+	virtual std::vector<ui::command_ptr> context_commands(pointi loc, pointi element_offset) const = 0;
+};
+
+// What a link offers in a menu: to open it, and to copy its address.
+std::vector<ui::command_ptr> link_commands(std::string_view url);
+
 // One part the keyboard can be on: which part of which element, and where it is drawn in its frame.
 struct keyboard_part
 {

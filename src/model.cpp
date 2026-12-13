@@ -315,6 +315,47 @@ void display_state_t::load_xmp_sidecar()
 	});
 }
 
+void display_state_t::scan_media_info()
+{
+	core::assert_true(platform::is_ui_thread());
+
+	const auto item = _item1;
+	if (!item) return;
+
+	_media_info_scanned = true;
+	_media_info_version = item->file_modified();
+	const auto generation = ++_media_info_generation;
+
+	_async.queue_async(async_queue::load,
+	                   [self = ui_owned(_async, shared_from_this()), path = item->path(), xmp = item->xmp(),
+	                    file_type = item->file_type(), generation, loading = df::hold_loading_media()]
+	{
+		files ff;
+		const auto scan_result = ff.scan_file(path, false, file_type, xmp, {}, libfiles::scan_intent::inspect);
+		auto mi = scan_result.to_info();
+
+		self->_async.queue_ui([self, mi = std::move(mi), generation, loading]() mutable
+		{
+			// A later read was asked for since, and its answer is the one to show.
+			if (self->_media_info_generation != generation) return;
+
+			self->_player_media_info = std::move(mi);
+			self->_full_metadata_loaded = true;
+			self->_async.invalidate_view(view_invalid::view_layout | view_invalid::app_layout |
+			                             view_invalid::media_elements | view_invalid::command_state);
+		});
+	});
+}
+
+void display_state_t::refresh_media_info()
+{
+	// Not while a write holds the files: the read follows once the write lets them go.
+	if (!_media_info_scanned || !_item1 || df::file_handles_detached != 0) return;
+	if (_item1->file_modified() == _media_info_version) return;
+
+	scan_media_info();
+}
+
 void display_state_t::calc_pixel_difference()
 {
 	const auto st1 = _selected_texture1;
@@ -763,7 +804,7 @@ void view_state::browse_history(view_host_base* view, const int direction)
 	if (e.is_view())
 	{
 		// Explore or Faces as it was left, over the listing Items keeps behind it.
-		history.commit_history_pos(direction, _selected.ids());
+		history.commit_history_pos(direction, _selected.ids(), selection_surroundings());
 		view_mode(e.view);
 		return;
 	}
@@ -773,26 +814,80 @@ void view_state::browse_history(view_host_base* view, const int direction)
 	if (leaving_view && e.search == _search)
 	{
 		// The listing behind the view is the one the entry names, so Items shows it as it is.
-		history.commit_history_pos(direction, _selected.ids());
+		history.commit_history_pos(direction, _selected.ids(), selection_surroundings());
 		view_mode(view_type::items);
 		return;
 	}
 
-	_pending_history_move = {e.search, direction, _selected.ids()};
+	_pending_history_move = {e.search, direction, _selected.ids(), selection_surroundings()};
+	_history_landing = history_landing_t{e.search, e.around};
 
 	if (!open(view, e.search, make_unique_paths(e.selected)))
 	{
 		_pending_history_move.reset();
+		_history_landing.reset();
 		return;
 	}
 
 	if (leaving_view) view_mode(view_type::items);
 }
 
+std::vector<core::file_path> view_state::selection_surroundings() const
+{
+	// Enough to step past the rest of a set that left with the selection: a listing of copies drops every copy of one
+	// deleted.
+	constexpr size_t kept = 8;
+
+	std::vector<const df::item_element*> listed;
+	for (const auto& g : _item_groups)
+		for (const auto& i : g->items()) listed.emplace_back(i.get());
+
+	const auto is_selected = [](const df::item_element* const i)
+	{
+		return i->is_selected();
+	};
+	const auto first = std::ranges::find_if(listed, is_selected);
+	if (first == listed.end()) return {};
+	const auto last = std::ranges::find_if(listed.rbegin(), listed.rend(), is_selected).base();
+
+	std::vector<core::file_path> result;
+	const auto keep = [&result](const df::item_element* const i)
+	{
+		if (!i->is_selected() && !i->is_folder()) result.emplace_back(i->path());
+	};
+
+	for (auto i = last; i != listed.end() && result.size() < kept; ++i) keep(*i);
+	const auto after = result.size();
+	for (auto i = std::make_reverse_iterator(first); i != listed.rend() && result.size() < after + kept; ++i) keep(*i);
+	return result;
+}
+
+void view_state::land_after_history(view_host_base* view, const df::search_t& search)
+{
+	if (!_history_landing || _history_landing->search != search) return;
+	const auto around = std::move(_history_landing->around);
+	_history_landing.reset();
+
+	// What the entry had selected is listed again: it is landed on as it was.
+	if (!_selected.is_empty()) return;
+
+	// docs/design.md#navigation-and-search: else on what followed it, as deleting lands, rather than at the top.
+	for (const auto& path : around)
+	{
+		if (const auto item = find_displayed_item_by_path(path))
+		{
+			select(view, item, false, false, false);
+			update_selection();
+			invalidate_view(view_invalid::focus_item_visible);
+			return;
+		}
+	}
+}
+
 void view_state::open_in_history(const view_type v, df::search_t scope)
 {
 	if (_view_mode == v) return;
-	history.history_add_view(v, _selected.ids(), std::move(scope));
+	history.history_add_view(v, _selected.ids(), std::move(scope), selection_surroundings());
 	view_mode(v);
 }
 
@@ -915,7 +1010,7 @@ void view_state::view_mode(const view_type m)
 		// stands on the history's entry for its listing, so Back and Forward go on from what is shown.
 		if ((m == view_type::items || m == view_type::media) && !is_items_or_media_view())
 		{
-			history.return_to_items(_search, _selected.ids());
+			history.return_to_items(_search, _selected.ids(), selection_surroundings());
 
 			// A listing face search answers may have changed while another view was shown, the Faces view's sorting
 			// among what changes it, so it is run again.
@@ -2601,10 +2696,54 @@ public:
 	}
 };
 
-class title_link_element final : public text_element_base
+// A web or mail address in a title, which a click opens rather than searching for what is related.
+class title_url_controller final : public view_controller
+{
+	std::string _url;
+	bool _pressed = false;
+
+public:
+	title_url_controller(ui::element_host& host, const view_element& title, const recti bounds, std::string url) :
+		view_controller(host, title, bounds), _url(std::move(url))
+	{
+	}
+
+	platform::cursor cursor() const override { return platform::cursor::link; }
+
+	bool on_event(const ui::controller_event& event) override
+	{
+		return ui::dispatch(event, [this](const ui::pointer_down_event& e)
+		{ _pressed = e.button == platform::pointer_button::left; },
+		                    [this](const ui::pointer_up_event& e)
+		{
+			if (e.button != platform::pointer_button::left || !_pressed) return;
+			_pressed = false;
+			if (_bounds.contains(e.loc)) platform::open(_url);
+		}, [this](const ui::escape_event&) -> bool
+		{
+			const auto pressed = _pressed;
+			_pressed = false;
+			return pressed;
+		});
+	}
+
+	void popup_from_location(view_hover_element& hover) override
+	{
+		hover.elements->add(make_icon_element(icon_index::link, flex_item::no_break));
+		hover.elements->add(std::make_unique<text_element>(str_format(tt.open_link_fmt.sv(), _url)));
+		hover.active_bounds = hover.window_bounds = _bounds;
+	}
+};
+
+class title_link_element final : public text_element_base, public context_commands_source
 {
 	view_state& _state;
 	const df::item_element_ptr _item;
+	// docs/selection-controls.md#text-to-read: the web and mail addresses in the title, each a link a click opens, and
+	// where each was drawn last in content coordinates - none while the title is cut short to fit.
+	std::vector<core::url_range> _links;
+	mutable std::vector<std::pair<size_t, recti>> _link_bounds;
+
 	struct sidecar_attribute
 	{
 		std::string name;
@@ -2666,10 +2805,15 @@ public:
 	title_link_element(view_state& s, df::item_element_ptr i, const std::string_view text,
 	                   const view_element_options& style_in) noexcept :
 		text_element_base(text, style_in | view_element_style::has_tooltip | view_element_style::can_invoke), _state(s),
-		_item(std::move(i))
+		_item(std::move(i)), _links(core::url_ranges(text))
 	{
 		_font = render::font_face::title;
 		_text_style = render::text_style::single_line_center;
+	}
+
+	[[nodiscard]] std::string_view link_url(const size_t index) const
+	{
+		return std::string_view(_text).substr(_links[index].start, _links[index].end - _links[index].start);
 	}
 
 	void dispatch_event(const view_element_event& event) override
@@ -2779,7 +2923,14 @@ public:
 
 			auto text_bounds = logical_bounds;
 			text_bounds.right = text_bounds.left + text_width;
-			dc.draw_text(tl, text_bounds, text_clr, {});
+			_link_bounds.clear();
+
+			// The addresses in a title are drawn as links where the whole title fits, so where each is can be found.
+			if (_links.empty() || text_extent.cx + dc.padding2 > text_bounds.width() ||
+			    !draw_with_links(dc, text_bounds, element_offset, text_clr))
+			{
+				dc.draw_text(tl, text_bounds, text_clr, {});
+			}
 
 			auto x = text_bounds.right;
 
@@ -2893,10 +3044,100 @@ public:
 	view_controller_ptr controller_from_location(ui::element_host& host, const pointi loc, const pointi element_offset,
 	                                             hit_test_context& ctx) override
 	{
+		// An address in the title opens; anywhere else the title searches for what is related.
+		for (const auto& [index, link_bounds] : _link_bounds)
+		{
+			const auto drawn = link_bounds.offset(element_offset);
+
+			if (is_visible() && drawn.contains(loc))
+				return std::make_unique<title_url_controller>(host, *this, drawn, std::string(link_url(index)));
+
+			ctx.passed_over(drawn);
+		}
+
 		return default_controller_from_location(*this, host, loc, element_offset, ctx);
 	}
 
+	// The link under the pointer opened or its address copied - or, from a title cut short, any of its links opened -
+	// and the title copied.
+	std::vector<ui::command_ptr> context_commands(const pointi loc, const pointi element_offset) const override
+	{
+		std::vector<ui::command_ptr> result;
+		const auto on = std::ranges::find_if(_link_bounds, [&](const auto& link)
+		{ return link.second.offset(element_offset).contains(loc); });
+
+		if (on != _link_bounds.end())
+		{
+			result = link_commands(link_url(on->first));
+		}
+		else
+		{
+			for (size_t i = 0; i < _links.size(); ++i)
+			{
+				auto open = std::make_shared<ui::command>();
+				open->icon = icon_index::link;
+				open->text = str_format(tt.open_link_fmt.sv(), ui::escape_mnemonic(link_url(i)));
+				open->invoke = [url = std::string(link_url(i))]
+				{
+					platform::open(url);
+				};
+				result.emplace_back(std::move(open));
+			}
+		}
+
+		auto copy = std::make_shared<ui::command>();
+		copy->icon = icon_index::edit_copy;
+		copy->text = tt.copy_title;
+		copy->invoke = [text = _text]
+		{
+			platform::set_clipboard(text);
+		};
+		result.emplace_back(std::move(copy));
+		return result;
+	}
+
 private:
+	// Draws the title with its addresses in the links' colour, and keeps where each is; false where the title cannot be
+	// shaped to find them.
+	bool draw_with_links(render::draw_context& dc, const recti text_bounds, const pointi element_offset,
+	                     const core::color clr) const
+	{
+		const auto layout = dc.create_text_layout(render::font_face::title);
+		if (!layout) return false;
+
+		std::vector<size_t> offsets;
+		offsets.reserve(_links.size() * 2 + 1);
+
+		for (const auto& link : _links)
+		{
+			offsets.push_back(link.start);
+			offsets.push_back(link.end);
+		}
+
+		offsets.push_back(_text.size());
+		layout->update(_text, render::text_style::single_line);
+		const auto xs = layout->offset_xs(offsets, 100000);
+		if (xs.size() != offsets.size()) return false;
+
+		const auto left = text_bounds.left + (text_bounds.width() - xs.back()) / 2;
+		const core::color link_clr(ui::link_foreground_color(), dc.colors.alpha);
+		std::vector<render::text_highlight_t> highlights;
+		highlights.reserve(_links.size());
+
+		for (size_t i = 0; i < _links.size(); ++i)
+		{
+			const auto& link = _links[i];
+			highlights.push_back(
+				{static_cast<uint32_t>(link.start), static_cast<uint32_t>(link.end - link.start), link_clr});
+			const recti drawn(left + xs[i * 2], text_bounds.top, left + xs[i * 2 + 1], text_bounds.bottom);
+			_link_bounds.emplace_back(i, drawn.offset(-element_offset));
+		}
+
+		dc.draw_text(_text, highlights, text_bounds, render::font_face::title, render::text_style::single_line_center,
+		             clr, {});
+		return true;
+	}
+
 	// What the worker reads of the sidecars reaches the element only while it lives.
 	platform::ui_scope _scope;
 };
@@ -4647,6 +4888,11 @@ bool view_state::open_search(view_host_base* view, const df::search_t& new_searc
 		_pending_history_move.reset();
 	}
 
+	if (_history_landing && _history_landing->search != new_search)
+	{
+		_history_landing.reset();
+	}
+
 	if (external_file)
 	{
 		// A refused navigation changes nothing; an accepted external open must not hide its target.
@@ -4676,12 +4922,14 @@ bool view_state::open_validated(view_host_base* view, const df::search_t& new_se
 
 		if (_pending_history_move && _pending_history_move->search == new_search)
 		{
-			history.commit_history_pos(_pending_history_move->direction, std::move(_pending_history_move->selected));
+			history.commit_history_pos(_pending_history_move->direction, std::move(_pending_history_move->selected),
+			                           std::move(_pending_history_move->around));
 			_pending_history_move.reset();
 		}
 		else
 		{
-			history.history_add(new_search, _selected.ids());
+			// The listing being left, as it is still listed: its selection, and where Back lands should that go.
+			history.history_add(new_search, _selected.ids(), selection_surroundings());
 		}
 	}
 	else if (_pending_history_move && _pending_history_move->search == new_search)
@@ -4739,6 +4987,7 @@ bool view_state::open_validated(view_host_base* view, const df::search_t& new_se
 					{
 						// Settled: nothing this open asked for is owed any more.
 						_unpublished_open.reset();
+						land_after_history(view.get(), new_search);
 						_events.search_complete(new_search, path_changed);
 					}
 				}
@@ -4818,7 +5067,6 @@ void view_state::load_display_state()
 		{
 			const auto display_file_type = display_item->file_type();
 			const auto display_path = display_item->path();
-			const auto display_xmp = display_item->xmp();
 			const auto is_bitmap = display_file_type->has_trait(file_traits::bitmap);
 			const auto is_av = display_file_type->has_trait(file_traits::av);
 			const auto is_playable = display_item && display_file_type->is_playable();
@@ -4847,23 +5095,7 @@ void view_state::load_display_state()
 			}
 			else
 			{
-				_async.queue_async(async_queue::load,
-				                   [new_display = ui_owned(_async, new_display), display_path, display_xmp,
-				                    display_file_type, loading = df::hold_loading_media()]
-				{
-					files ff;
-					const auto scan_result = ff.scan_file(display_path, false, display_file_type, display_xmp, {},
-					                                      libfiles::scan_intent::inspect);
-					auto mi = scan_result.to_info();
-
-					new_display->_async.queue_ui([new_display, mi, loading]
-					{
-						new_display->_player_media_info = mi;
-						new_display->_full_metadata_loaded = true;
-						new_display->_async.invalidate_view(view_invalid::view_layout | view_invalid::app_layout |
-						                                    view_invalid::media_elements | view_invalid::command_state);
-					});
-				});
+				new_display->scan_media_info();
 			}
 
 			if (!is_bitmap && !is_av)
@@ -5122,6 +5354,8 @@ void view_state::tick(view_host_base* view, const double time_now)
 		{
 			d->_selected_texture2->refresh(d->_item2);
 		}
+
+		d->refresh_media_info();
 	}
 }
 

@@ -262,41 +262,156 @@ platform::file_op_result df::write_shell_tags(const core::file_path path, const 
 	return {platform::file_op_result_code::ok};
 }
 
+namespace
+{
+	std::optional<std::string> read_shell_text(IPropertyStore& store, const PROPERTYKEY& key)
+	{
+		std::optional<std::string> result;
+		PROPVARIANT value;
+		PropVariantInit(&value);
+
+		if (SUCCEEDED(store.GetValue(key, &value)))
+		{
+			if (value.vt == VT_LPWSTR && value.pwszVal) result = core::utf16_to_utf8(value.pwszVal);
+			PropVariantClear(&value);
+		}
+
+		return result;
+	}
+
+	std::vector<std::string> read_shell_texts(IPropertyStore& store, const PROPERTYKEY& key)
+	{
+		std::vector<std::string> result;
+		PROPVARIANT value;
+		PropVariantInit(&value);
+
+		if (SUCCEEDED(store.GetValue(key, &value)))
+		{
+			if (value.vt == (VT_VECTOR | VT_LPWSTR))
+			{
+				for (ULONG i = 0; i < value.calpwstr.cElems; ++i)
+					result.emplace_back(core::utf16_to_utf8(value.calpwstr.pElems[i]));
+			}
+			PropVariantClear(&value);
+		}
+
+		return result;
+	}
+
+	// The store takes its own copy of the value, which is cleared here whether it took it or not.
+	HRESULT write_shell_value(IPropertyStore& store, const PROPERTYKEY& key, PROPVARIANT& value)
+	{
+		const auto hr = store.SetValue(key, value);
+		PropVariantClear(&value);
+		return hr;
+	}
+
+	HRESULT write_shell_text(IPropertyStore& store, const PROPERTYKEY& key, const std::optional<std::string>& text)
+	{
+		if (!text) return S_OK;
+
+		PROPVARIANT value;
+		PropVariantInit(&value);
+
+		if (!text->empty())
+		{
+			const auto hr = InitPropVariantFromString(core::utf8_to_utf16(*text).c_str(), &value);
+			if (FAILED(hr)) return hr;
+		}
+
+		return write_shell_value(store, key, value);
+	}
+
+	HRESULT write_shell_texts(IPropertyStore& store, const PROPERTYKEY& key, const std::vector<std::string>& texts)
+	{
+		if (texts.empty()) return S_OK;
+
+		std::vector<std::wstring> wide;
+		wide.reserve(texts.size());
+		for (const auto& text : texts) wide.emplace_back(core::utf8_to_utf16(text));
+
+		std::vector<PCWSTR> pointers;
+		pointers.reserve(wide.size());
+		for (const auto& text : wide) pointers.push_back(text.c_str());
+
+		PROPVARIANT value;
+		const auto hr = InitPropVariantFromStringVector(pointers.data(), static_cast<ULONG>(pointers.size()), &value);
+		return FAILED(hr) ? hr : write_shell_value(store, key, value);
+	}
+}
+
+platform::file_op_result df::write_shell_metadata(const core::file_path path, const metadata_result& values)
+{
+	const auto fail = [](const std::string_view step, const HRESULT hr)
+	{
+		return platform::file_op_result{platform::file_op_result_code::failed,
+		                                std::format("{} failed: {:#010x}", step, static_cast<uint32_t>(hr))};
+	};
+
+	ComPtr<IPropertyStore> store;
+	const auto w = platform::to_shell_path(path);
+	auto hr = SHGetPropertyStoreFromParsingName(w.c_str(), nullptr, GPS_READWRITE, IID_PPV_ARGS(&store));
+	if (FAILED(hr)) return fail("SHGetPropertyStoreFromParsingName"sv, hr);
+
+	hr = write_shell_text(*store.Get(), PKEY_Title, values.title);
+	if (SUCCEEDED(hr)) hr = write_shell_text(*store.Get(), PKEY_Comment, values.comment);
+	if (SUCCEEDED(hr)) hr = write_shell_text(*store.Get(), PKEY_Subject, values.subject);
+	if (SUCCEEDED(hr)) hr = write_shell_text(*store.Get(), PKEY_Copyright, values.copyright);
+	if (SUCCEEDED(hr)) hr = write_shell_texts(*store.Get(), PKEY_Author, values.authors);
+	if (SUCCEEDED(hr)) hr = write_shell_texts(*store.Get(), PKEY_Keywords, values.tags);
+
+	if (SUCCEEDED(hr) && values.rating)
+	{
+		PROPVARIANT value;
+		hr = InitPropVariantFromUInt32(static_cast<ULONG>(*values.rating), &value);
+		if (SUCCEEDED(hr)) hr = write_shell_value(*store.Get(), PKEY_Rating, value);
+	}
+
+	if (SUCCEEDED(hr) && values.date_taken)
+	{
+		// The shell holds a time as UTC, and turns it into the photo's local time as it writes it.
+		const auto utc = ts_to_ft(platform::local_to_utc(*values.date_taken).to_int64());
+		PROPVARIANT value;
+		hr = InitPropVariantFromFileTime(&utc, &value);
+		if (SUCCEEDED(hr)) hr = write_shell_value(*store.Get(), PKEY_Photo_DateTaken, value);
+	}
+
+	if (FAILED(hr)) return fail("IPropertyStore::SetValue"sv, hr);
+
+	hr = store->Commit();
+	if (FAILED(hr)) return fail("IPropertyStore::Commit"sv, hr);
+
+	return {platform::file_op_result_code::ok};
+}
+
 df::metadata_result df::read_shell_metadata(const core::file_path path)
 {
 	metadata_result result;
 
-	ComPtr<IPropertyStore> propStore;
+	ComPtr<IPropertyStore> store;
 	const auto w = platform::to_shell_path(path);
-	HRESULT hr = SHGetPropertyStoreFromParsingName(w.c_str(), nullptr, GPS_DEFAULT, IID_PPV_ARGS(&propStore));
+	if (FAILED(SHGetPropertyStoreFromParsingName(w.c_str(), nullptr, GPS_DEFAULT, IID_PPV_ARGS(&store)))) return result;
 
-	if (FAILED(hr)) return result;
+	result.title = read_shell_text(*store.Get(), PKEY_Title);
+	result.comment = read_shell_text(*store.Get(), PKEY_Comment);
+	result.subject = read_shell_text(*store.Get(), PKEY_Subject);
+	result.copyright = read_shell_text(*store.Get(), PKEY_Copyright);
+	result.authors = read_shell_texts(*store.Get(), PKEY_Author);
+	result.tags = read_shell_texts(*store.Get(), PKEY_Keywords);
 
-	PROPVARIANT propVar;
-	PropVariantInit(&propVar);
-
-	if (SUCCEEDED(propStore->GetValue(PKEY_Keywords, &propVar)))
+	PROPVARIANT value;
+	PropVariantInit(&value);
+	if (SUCCEEDED(store->GetValue(PKEY_Rating, &value)))
 	{
-		if (propVar.vt == (VT_VECTOR | VT_LPWSTR))
-		{
-			for (ULONG i = 0; i < propVar.calpwstr.cElems; ++i)
-				result.tags.emplace_back(core::utf16_to_utf8(propVar.calpwstr.pElems[i]));
-		}
-		PropVariantClear(&propVar);
+		if (value.vt == VT_UI4) result.rating = static_cast<int>(value.ulVal);
+		PropVariantClear(&value);
 	}
 
-	PropVariantInit(&propVar);
-	if (SUCCEEDED(propStore->GetValue(PKEY_Title, &propVar)))
+	PropVariantInit(&value);
+	if (SUCCEEDED(store->GetValue(PKEY_Photo_DateTaken, &value)))
 	{
-		if (propVar.vt == VT_LPWSTR && propVar.pwszVal) result.title = core::utf16_to_utf8(propVar.pwszVal);
-		PropVariantClear(&propVar);
-	}
-
-	PropVariantInit(&propVar);
-	if (SUCCEEDED(propStore->GetValue(PKEY_Rating, &propVar)))
-	{
-		if (propVar.vt == VT_UI4) result.rating = static_cast<int>(propVar.ulVal);
-		PropVariantClear(&propVar);
+		if (value.vt == VT_FILETIME) result.date_taken = platform::utc_to_local(core::date_t(ft_to_ts(value.filetime)));
+		PropVariantClear(&value);
 	}
 
 	return result;

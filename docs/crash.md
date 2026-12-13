@@ -7,66 +7,93 @@ document.
 
 ## 1. What a report contains
 
-On Windows libdesktop's exception filter calls `app_frame::crash` ([app.cpp](../src/app.cpp)) in the crashing
-process, which posts a `crash.zip` to diffractor.com under the subject `Diffractor CRASH report`, beside form
-fields carrying `calc_app_info` - the block the logo's tooltip shows with debug info on. The zip holds:
+Nothing is sent from the process that crashes. libdesktop's crash reporter writes a report into the data folder,
+and **the next start** sends it to diffractor.com (libdesktop's `platform::send_crash_reports`, to the
+destination `df::crash_report_destination` in [app_crash_report.cpp](../src/app_crash_report.cpp) names) as a
+`crash.zip` under the subject `Diffractor CRASH report`.
+On Windows the reporter writes it from a thread of its own, with a minidump beside it, for an unhandled exception
+and for what the C runtime ends the process for - `abort` and so `std::terminate`, an invalid parameter, a pure
+virtual call - and then calls `app_frame::crash` ([app.cpp](../src/app.cpp)) there, which adds what the crashed
+thread had open to the skip list, logs `*** CRASH ***` with the open files, the last file type opened and the
+rendering function, and closes the log. On Linux its signal handler writes the report and the process ends with
+its signal; nothing of Diffractor's runs. The `message` is what the crashed run told its report at startup
+(`Release`, `Build`, `Version`, `Windows`, `Id`), then `Crash`, `Thread`, `Running`, `Build id`, `Reported: by the
+start after the crash`, and `Open file <type> in <stage>` for each file open. The `diffractor` and `build` fields
+name the release and build that crashed, not the one that sends, and say `unknown` for a crash before the run could
+say. The zip holds:
 
-- `Diffractor-<version>-<build>-<yyyymmdd>-<hhmmss>.dmp` (UTC) — a user minidump.
-- `diffractor.log` — the crashing session.
-- `diffractor.previous.log` — the session before it.
-
-On Linux nothing of Diffractor's runs in the process that crashes: libdesktop's signal handler writes a report
-file and the process ends with its signal, and **the next start** sends the report through the same post
-(`df::post_crash_report`, [app_crash_report.cpp](../src/app_crash_report.cpp)), under the same subject and with
-the same form fields. The `message` is what the crashed run told its report at startup (`Release`, `Build`,
-`Version`, `Windows`, `Id`), then `Crash`, `Thread`, `Running`, `Build id`, `Reported: by the start after the
-crash`, and `Open file <type> in <stage>` for each file open, as a crash in process logs them. The `diffractor`
-and `build` fields name the release and build that crashed, not the one that sends, and say `unknown` for a crash
-before the run could say. The zip holds:
-
-- `Diffractor-<release>-<build>-<yyyymmdd>-<hhmmss>.crash.txt` (UTC) — the report ([section 8](#8-linux-reports)),
-  where the dump would be.
+- `Diffractor-<release>-<build>-<yyyymmdd>-<hhmmss>.crash.txt` (UTC) — the report.
+- `Diffractor-<release>-<build>-<yyyymmdd>-<hhmmss>.dmp` — on Windows, a user minidump.
 - `diffractor.log` — the crashing session, when the file the restart rotated to `diffractor.previous.log` is that
   session's: its last write falls between the run's start and its end. The session before it is not kept, since
   this start's log took the name, and a log a later run has written since is not sent as the crash's.
+
+A Windows report is the Linux one's text ([section 8](#8-linux-reports)) without `-- status`, `-- maps` and
+`-- backtrace`, which the minidump stands in for. Its `signal` is the exception code in hex with its name -
+`SIGABRT` for abort, `STATUS_INVALID_CRUNTIME_PARAMETER`, `PURE_VIRTUAL_CALL` - and for an access violation `code`
+is what the access was (1 a read, 2 a write, 3 an execute) and `address` where it was to. `build-id` is the PDB's
+GUID and age, and `image-key` the executable's time stamp and size, as the symbol store keeps them
+([section 3](#3-symbols)):
+
+```
+libdesktop crash report 1
+application: Diffractor
+executable: C:\Program Files\Diffractor\diffractor64.exe
+system: Windows 10.0.26100 x64
+build-id: 2381F095F87042C49FF900B4DD8CB65C1
+image-key: 6B1D3B2F8eb000
+signal: 0xc0000005 EXCEPTION_ACCESS_VIOLATION
+code: 1 read
+address: 0x0000000000000010
+thread: 10540
+thread-name: thumbnail_decode
+pc: 0x00007ff79c39e38f
+-- text 118
+Release: 1.27.5
+...
+```
 
 **Support** (`send_info`, [app_dialogs.cpp](../src/app_dialogs.cpp)) posts the same block and logs to the
 same endpoint as `logs.zip` under `Diffractor LOG`, with no dump. Read the subject first: a `LOG` report is
 a user asking for help, not a fault.
 
-The dump is the part most likely to be missing: writing it needs `dbghelp` and a writable temp file, and
-without either the logs go alone, the log saying `no minidump was written - reporting logs only`. A report
-with no `.dmp` is therefore a real crash, not a truncated upload. The zip is deleted once the attempt ends, and
-libdesktop deletes the dump when `crash` returns, sent or not, so nothing is left on the user's machine to ask
-for. On Linux the report stays in the data folder until it is sent or dropped.
+The minidump is the part most likely to be missing: the reporter writes the report first, and the minidump only
+once it is safe, giving up on it - `dbghelp` missing, a lock the crashed thread holds - after twenty seconds; the
+log then says `no minidump was written`. A report with no `.dmp` is therefore a real crash, not a truncated upload.
+The report and the minidump stay in the data folder until they are sent or dropped; the zip is deleted once the
+attempt ends.
 
-One thread claims the handler (`df::handling_crash`), so a report never duplicates a second fault inside
-the first; on Linux libdesktop's handler claims it, and a thread that faults meanwhile waits for that report.
-Before anything else, and whether or not it reports, the handler adds the files the faulting thread had open to the
-skip list ([crash-loop protection](implementation.md#crash-loop-protection)); on Linux the next start does,
-from the report's work, before anything scans (`app_frame::init`), for a report of its own release line. No report
-comes from the Store build, which compiles the filter and the post out (`WINSTORE`) - its crashes reach
-Partner Center's health reports through the `.appxsym` symbols in the upload `.\dd.ps1 store` builds - nor with
-`setting.send_crash_dumps` off, from a run with `-profile:`, or from an agent session without `network`
-(`app_frame::apply_run_settings`); Linux packages, Flatpak among them, report as any build does. When Windows ends
-a hung or crashing process, in either build, its recovery callback (`save_recovery_state`) logs
-`*** recover callback ***` and `Open file <type> in <stage>` for each open file, and adds them to the skip list.
+libdesktop reports one crash: a thread that crashes while it is reported waits for it. Before anything else, and
+whether or not it reports, `app_frame::crash` adds the files the crashed thread had open to the skip list
+([crash-loop protection](implementation.md#crash-loop-protection)); the next start does too, from the report's
+work, before anything scans (`app_frame::init`), for a report of its own release line. No report comes from the
+Store build (`WINSTORE`), for which libdesktop writes none - its crashes reach Partner Center's health reports
+through the `.appxsym` symbols in the upload `.\dd.ps1 store` builds, and `app_frame::crash` still keeps the skip
+list - nor with `setting.send_crash_dumps` off, from a run with `-profile:`, or from an agent session without
+`network` (`app_frame::apply_run_settings`), nor from the self-test (`/test`), whose crashes are the developer's to
+see (`df::run_reports_to_diffractor`); Linux packages, Flatpak among them, report as any build does. When
+Windows ends a hung or crashing process, in either build, its recovery callback (`save_recovery_state`) logs
+`*** recover callback ***` and `Open file <type> in <stage>` for each open file, and adds them all to the skip list.
 
-A Linux start decides each report it finds (`df::decide_crash_report_fate`), and the settings that count are the
-ones Windows asks, asked of both runs:
+A start decides each report it finds (libdesktop's `platform::decide_crash_report_fate`), asking the settings of both
+runs:
 
 | Report | Fate |
 |---|---|
-| The run that crashed said `Reports: no` — a `-profile:` run, or a session without `network` | removed, unsent |
+| The run that crashed said `Reports: no` — a `-profile:` run, the self-test (`/test`), or a session without `network` | removed, unsent |
 | This run has `-profile:`, or is a session without `network` | kept for a run that may send it |
 | `Send crash reports` is off | removed, unsent |
 | There is no network | kept |
-| The server answers 2xx, or 4xx | sent, or refused: removed |
-| The transfer fails, or the server answers 5xx | kept, and sent again at the next start |
+| The server answers 2xx, or a 4xx other than 408 and 429 | sent, or refused: removed |
+| The transfer fails, or the server answers 408, 429 or 5xx | kept, with every report not yet sent, and sent again at the next start |
+
+The newest report goes first, so a server that takes only so many - diffractor.com takes ten in five minutes from
+one address - takes the crash the user has just had. One instance deals with the reports at a time, so two started
+together do not send one twice.
 
 A report is sent from the web queue once the window is up, so a start that never makes one - an agent session with
-no window - leaves it for the next. libdesktop keeps the sixteen newest, so a crash at every start cannot fill the
-folder.
+no window - leaves it for the next. libdesktop keeps the sixteen newest, and the minidumps of the four newest, so a
+crash at every start cannot fill the folder.
 
 ## 2. Read the logs before the dump
 
@@ -75,13 +102,14 @@ milliseconds since the first line, and its context - usually the function that l
 account name as `%user%`. Take:
 
 - **Lines 1-2** — version, build, OS, bit-ness, `debug`/`release`, core count.
-- **Startup block** — settings backend, GPU adapter and vendor/device IDs, whether the D3D11 device was
-  created, `p010`/`nv12` support, image budgets.
+- **Startup block** — settings backend, GPU adapter and vendor/device IDs, its driver version, whether the
+  D3D11 device was created, `p010`/`nv12` support, image budgets.
 - **Timeline** — compare the last line's time with `Process Uptime` in the dump: a long gap means the
   fault has no logged neighbour and the log is only context.
-- **The tail** — `Add file type to crash list <type>`, then `*** CRASH ***`, plus `Last file type opened`
-  and `Rendering function` (from `render::rendering_func`, maintained by `render::scope_rendering_func`)
-  when they were set.
+- **The tail** — `Add file type to crash list <type>` and `Open file <type> in <stage>` for each open file, the
+  crashed thread's marked `(faulting thread)`, then `*** CRASH ***`, plus `Last file type opened` and `Rendering
+  function` (from `render::rendering_func`, maintained by `render::scope_rendering_func`) when they were set. The
+  reporter's thread writes them once the report is safe, so a crash that holds the log's lock has none.
 - **`skipping <n> file(s) that crashed a previous run of this release`** — files earlier crashes listed,
   left unscanned in this session.
 - **The previous log** — if it shows the same anomaly, the crash is reproducible on that machine and the
@@ -95,11 +123,11 @@ crash tail is missing. Anything a `__try`/`__except` or `catch` swallowed appear
 swallowed fault minutes before the crash is a suspect, not a footnote.
 
 A Linux log has no such tail, for the crashing process cannot log from its handler and the file's own buffer is
-lost with it. The report's `-- log` section holds the last 16 KiB the log was given, lines the file never got
-included, and the `Open file` lines are in the message and the report's work. The start that sends the report logs
-what it found - `<n> crash report(s) were left by earlier runs, and <m> file(s) they had open are skipped`, then
-`Add file type to crash list <type>` for each - and what became of each (`crash report <name> was sent (200)`, `is
-kept for a run that can send it`, `is not sent: ...`).
+lost with it. The report's `-- log` section, on both systems, holds the last 16 KiB the log was given, lines the
+file never got included, and the `Open file` lines are in the message and the report's work. The start that sends
+the report logs what it found - `<n> crash report(s) were left by earlier runs, and <m> file(s) they had open are
+skipped`, then `Add file type to crash list <type>` for each - and what became of each (`crash report <name> was
+sent (200)`, `is kept for a run that can send it`, `is not sent: ...`).
 
 ## 3. Symbols
 
@@ -260,7 +288,7 @@ set again once the command line says whether the run reports. The rest are secti
 
 What is sent is the report without its work, with only programs and libraries named in the memory map (a decoder's
 mapped photo is the user's), and with the account name in a path replaced by `%user%`, as the log does. The files
-that were open go in the message by type and stage, as a crash in process logs them.
+that were open go in the message by type and stage, as the log lists them.
 
 **Symbolizing.** A Release build from source is compiled without `-g`, so its report resolves to function names
 from the binary's symbol table, and to lines only against debug information of the same build; the Flatpak is
@@ -293,10 +321,13 @@ here than on Windows ([section 7](#7-attribution)).
 
 | Crash-handling subject | Source |
 |---|---|
-| Report contents and posting | `app_frame::crash` and `calc_app_info` in [app.cpp](../src/app.cpp); `df::post_crash_report` in [app_crash_report.cpp](../src/app_crash_report.cpp); `send_info` in [app_dialogs.cpp](../src/app_dialogs.cpp) |
-| Exception filter, minidump writing, and restart and recovery registration | libdesktop's [process.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/win/process.cpp) |
-| A Linux report: the signal handler, the file, the text and work it keeps, and the stacks it runs on | libdesktop's [posix/crash.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/posix/crash.cpp), [linux/crash.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/linux/crash.cpp) and [crash.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/platform/crash.h) |
-| What a run tells its Linux report, and what the next start does with one: skip list, send, drop or keep | [app_crash_report.cpp](../src/app_crash_report.cpp), called from `app_frame::pre_init`, `parse_command_line` and `init`, and `check_for_updates_and_location` in [app.cpp](../src/app.cpp) |
+| What the crashing process keeps of a crash | `app_frame::crash` in [app.cpp](../src/app.cpp); `send_info` and `calc_app_info` in [app_dialogs.cpp](../src/app_dialogs.cpp) and [app.cpp](../src/app.cpp) for Support's report |
+| A Windows report: the exception filter and the C runtime's fatal paths, the reporter's thread, the report and minidump it writes, and the stack a thread keeps | libdesktop's [win/crash.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/win/crash.cpp) |
+| Restart and recovery registration | libdesktop's [process.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/win/process.cpp) |
+| A Linux report: the signal handler, the file, and the stacks it runs on | libdesktop's [posix/crash.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/posix/crash.cpp) and [linux/crash.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/linux/crash.cpp) |
+| The text and work a report keeps, and finding, reading, tidying and removing reports | libdesktop's [crash_reports.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/crash_reports.cpp) and [crash.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/platform/crash.h) |
+| What a run tells its report, and what the next start does with one: skip list, send, drop or keep | [app_crash_report.cpp](../src/app_crash_report.cpp), called from `app_frame::pre_init`, `parse_command_line` and `init`, and `check_for_updates_and_location` in [app.cpp](../src/app.cpp) |
+| A report's message, its zip and the post, and which reports are sent, dropped or kept | libdesktop's [crash_send.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/crash_send.cpp) and [crash_send.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/platform/crash_send.h); the zip's compressor is `df::deflate_raw` in [util_zip.cpp](../src/util_zip.cpp) |
 | The open-file list a fault records, and its bounds | [util_crash_files_db.h](../src/util_crash_files_db.h); `app_frame::save_recovery_state` in [app.cpp](../src/app.cpp) |
 | The graphics crash guard and hardware-acceleration fallback | libdesktop's [settings.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/platform/win/settings.cpp) keeps the guards; `apply_gpu_crash_guard` in [app.cpp](../src/app.cpp) falls back from them |
 | The safe start after two unsettled launches | `app_frame::load_settings` in [app.cpp](../src/app.cpp), `decide_startup` in [app_settings.h](../src/app_settings.h), `reset_presentation` in [app_settings.cpp](../src/app_settings.cpp) |

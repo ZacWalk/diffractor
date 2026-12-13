@@ -321,6 +321,10 @@ public:
 	// The sidebar before the listing, and the links among the listing and the media pane after it.
 	std::vector<keyboard_region> keyboard_regions() override;
 	recti keyboard_bounds() const override;
+	// The panel's text that holds the selection, where the media pane shows it: empty where it shows none of it.
+	recti selected_text_bounds() const;
+	// Whether one of the panel's texts is drawn at loc.
+	bool text_at(pointi loc) const;
 	// A press anywhere but on the panel's document gives Copy and Select all back to the items.
 	void mouse_down(pointi loc) override;
 	void release_document() const;
@@ -443,8 +447,9 @@ public:
 	void add_metadata_elements(std::vector<view_element_ptr>& elements, const metadata_block& block);
 	void add_stream_elements(std::vector<view_element_ptr>& elements, const display_state_ptr& display,
 	                         const df::item_element_ptr& item);
+	// The item's prose fields, and each of Windows' values that differs from the item's own.
 	void add_description_elements(std::vector<view_element_ptr>& elements, const df::item_element_ptr& item,
-	                              const prop::item_metadata_const_ptr& md);
+	                              const prop::item_metadata_const_ptr& md, const prop::windows_text& windows);
 
 	void draw_splitter(render::draw_context& dc, recti bounds, bool active, bool tracking) const;
 

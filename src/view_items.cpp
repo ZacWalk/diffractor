@@ -423,14 +423,21 @@ void items_view::deactivate()
 	release_document();
 }
 
-// The panel's document gives Copy, Cut and Select all back to the items.
+// The panel's document and texts give Copy, Cut and Select all back to the items; what is selected in them stays,
+// dimmed.
 void items_view::release_document() const
 {
-	if (_display && _display->_document && _display->_document->focused)
+	if (!_display) return;
+
+	auto released = _display->_texts && _display->_texts->release();
+
+	if (_display->_document && _display->_document->focused)
 	{
 		_display->_document->focused = false;
-		_host.invalidate(ui::host_invalid::redraw);
+		released = true;
 	}
+
+	if (released) _host.invalidate(ui::host_invalid::redraw);
 }
 
 void items_view::refresh()
@@ -1248,11 +1255,27 @@ void items_view::items_changed(const bool path_changed)
 		// docs/collections.md#6-the-collections-edge: a search of the collection while it is read says so rather than
 		// that there is none. A folder a search names is read whether or not the collection is.
 		const auto still_reading = reading && !query.has_selector() && !has_filtered_out;
+		// docs/collections.md#74-what-redundancy-reporting-will-not-do: nor does a search of its copies while they are
+		// still being worked out - and the pass that ends that work asks it to look again.
+		if (!still_reading && !has_filtered_out && query.is_duplicates()) _state.item_index.duplicates_listed_empty();
+		const auto finding_copies = !still_reading && !has_filtered_out && query.is_duplicates() &&
+		                            _state.item_index.has_index_roots() && _state.item_index.finding_duplicates();
+		// A search of a collection folder's copies needs no folders adding to the collection.
+		const auto copies_of_member = std::ranges::any_of(query.terms(), [this](const df::search_term& term)
+		{
+			return term.type == df::search_term_type::duplicate && !term.text.empty() &&
+			       _state.item_index.is_in_collection(core::folder_path(term.text));
+		});
 
 		if (still_reading)
 		{
 			// The line above says it while the collection is read the first time.
 			if (!first_read) add_status(tt.indexing_message, render::font_face::dialog);
+		}
+		else if (finding_copies)
+		{
+			add_status(tt.searching_text, render::font_face::title);
+			add_status(tt.finding_copies, render::font_face::dialog);
 		}
 		else
 		{
@@ -1260,7 +1283,7 @@ void items_view::items_changed(const bool path_changed)
 			           render::font_face::title);
 		}
 
-		if (!browsing_folder && !has_filtered_out && !still_reading)
+		if (!browsing_folder && !has_filtered_out && !still_reading && !finding_copies)
 		{
 			// docs/design.md#system-states-and-consistency: a location query that finds nothing must explain itself
 			// and offer the next action. That moment is where trust in the search is won or lost.
@@ -1323,9 +1346,10 @@ void items_view::items_changed(const bool path_changed)
 			}
 		}
 
-		// State the collection's edge, then offer the one move that widens it. A folder a search names is read
-		// wherever it is, so only a search of the collection meets the edge.
-		if (!browsing_folder && !has_filtered_out && !still_reading && !query.has_selector())
+		// State the collection's edge, then offer the one move that widens it. A folder a search names is read wherever it
+		// is, so only a search of the collection meets the edge - and not one of a collection folder's copies.
+		if (!browsing_folder && !has_filtered_out && !still_reading && !finding_copies && !copies_of_member &&
+		    !query.has_selector())
 		{
 			add_status(tt.nothing_found2, render::font_face::dialog);
 			add_action(tt.nothing_found_add_folders.sv(),
@@ -1350,8 +1374,8 @@ void items_view::items_changed(const bool path_changed)
 		                                                             : commands::sort_dates_descending));
 	}
 
-	// The sort by name or size chosen offers its other direction here, as the dates do; a related search and a
-	// shuffle keep their own order.
+	// The sort by name or size chosen offers its other direction here, as the dates do, and size groups the size
+	// direction they follow; a related search and a shuffle keep their own order.
 	const auto sorts_by_choice = has_items && shown_order != group_by::related && shown_order != group_by::shuffle;
 
 	if (sorts_by_choice && _state.sort_order() == sort_by::name)
@@ -1361,7 +1385,8 @@ void items_view::items_changed(const bool path_changed)
 		           _state.find_command(setting.sort_names_descending ? commands::sort_names_ascending
 		                                                             : commands::sort_names_descending));
 	}
-	else if (sorts_by_choice && _state.sort_order() == sort_by::size)
+
+	if (sorts_by_choice && (_state.sort_order() == sort_by::size || shown_order == group_by::size))
 	{
 		add_action(setting.sort_sizes_ascending ? tt.command_sort_sizes_descending.sv()
 		                                        : tt.command_sort_sizes_ascending.sv(),
@@ -1386,7 +1411,9 @@ void items_view::items_changed(const bool path_changed)
 			                                        render::font_face::dialog, render::text_style::single_line_center,
 			                                        flex_item::center));
 
-			auto show = std::make_unique<link_element>(format_plural_text(tt.show_all_copies_fmt, copies.total),
+			// The search takes in the folder's subfolders and the copies it holds of its own items too, so it can list more
+			// than the line counts: the link names no number.
+			auto show = std::make_unique<link_element>(tt.show_all_copies.sv(),
 			                                           std::function<void()>([this, copies_search]
 			{ _state.open(&_host, copies_search, {}); }),
 			                                           std::function<void(view_hover_element&)>(
@@ -1530,8 +1557,8 @@ public:
 };
 
 // docs/design.md#selection-and-viewing: Escape peels one layer. With a rectangle on the picture it clears it, and
-// with text selected in the panel's document it clears that; without either it falls through to the unwind
-// ladder view_state::escape owns, so there is one order rather than two.
+// with text selected in the panel's document or its other texts it clears that; without either it falls through to
+// the unwind ladder view_state::escape owns, so there is one order rather than two.
 bool items_view::escape()
 {
 	if (auto* const photo = dynamic_cast<photo_control*>(media_element()); photo && photo->has_region())
@@ -1547,10 +1574,16 @@ bool items_view::escape()
 		return true;
 	}
 
+	if (_display && _display->_texts && _display->_texts->focused && _display->_texts->clear())
+	{
+		_host.invalidate(ui::host_invalid::redraw);
+		return true;
+	}
+
 	return false;
 }
 
-// The view sees a press before any controller does, so a press on the document clears its focus here
+// The view sees a press before any controller does, so a press on the document or a text clears its focus here
 // and its own controller takes it back.
 void items_view::mouse_down(const pointi /*loc*/)
 {
@@ -1792,6 +1825,46 @@ static const view_menu s_sidebar_menu = {
 		},
 };
 
+// docs/selection-controls.md#text-to-read: what the element under a right-click offers above the pane's menu - a
+// title's own, or on text to read, the link under the pointer opened or its address copied and the whole text selected
+// for Copy.
+static std::vector<ui::command_ptr> context_commands_at(view_state& s, view_element& e, const pointi loc,
+                                                        const pointi offset)
+{
+	if (!e.is_visible() || !e.bounds.offset(offset).contains(loc)) return {};
+	if (const auto* const source = dynamic_cast<const context_commands_source*>(&e))
+		return source->context_commands(loc, offset);
+
+	if (e.element_content() == ui::content_kind::selectable_text)
+	{
+		const auto& text = static_cast<const ui::selectable_text&>(e);
+		std::vector<ui::command_ptr> result;
+
+		if (const auto link = text.link_at(loc, offset); link >= 0)
+			result = link_commands(text.links()[static_cast<size_t>(link)].url);
+
+		auto select_all = std::make_shared<ui::command>();
+		select_all->text = tt.command_select_all;
+		select_all->invoke = [&s, texts = text.texts(), name = text.name(), shown = text.text()]
+		{
+			texts->select(name, shown, 0, shown.size());
+			s.invalidate_view(view_invalid::view_redraw);
+		};
+		result.emplace_back(std::move(select_all));
+		return result;
+	}
+
+	std::vector<ui::command_ptr> found;
+	const auto children = offset + e.children_offset();
+
+	e.visit_children([&](view_element& c)
+	{
+		if (found.empty()) found = context_commands_at(s, c, loc, children);
+	});
+
+	return found;
+}
+
 // Each part of Items offers a menu about what is under the pointer: an item of the listing, or the listing itself;
 // a row of the sidebar, or the sidebar; the picture in the media pane, or the details beside it.
 view_menu items_view::context_menu(const pointi loc)
@@ -1816,6 +1889,18 @@ view_menu items_view::context_menu(const pointi loc)
 	// it offers the listing's menu -- the same answer the wheel gives it.
 	if (region == view_region::items || region == view_region::items_scroll)
 	{
+		// docs/design.md#application-structure: a details list's headings offer its columns, to show or hide.
+		if (region == view_region::items)
+		{
+			for (const auto& group : _state.groups())
+			{
+				if (!group->_heading_drawn.contains(loc)) continue;
+				view_menu menu;
+				menu.own = group->column_commands();
+				return menu;
+			}
+		}
+
 		const auto i = region == view_region::items ? _state.item_from_location(_items_scroller.device_to_logical(loc))
 		                                            : nullptr;
 
@@ -1839,7 +1924,22 @@ view_menu items_view::context_menu(const pointi loc)
 	const auto* const media = media_element();
 	const auto on_media = _display && (_display->is_zoom_mode() || _display->comparing() ||
 	                                   (media && media->bounds.offset(-_media_scroller.scroll_offset()).contains(loc)));
-	return on_media ? media_view_menu() : media_details_menu();
+
+	// A menu opened on one of the panel's texts may copy what is selected in it. One opened anywhere else in the pane
+	// is about what is there - the picture's Copy copies the picture - so the texts give the keyboard back first.
+	if (_display && _display->_texts && (on_media || !text_at(loc)) && _display->_texts->release())
+		_host.invalidate(ui::host_invalid::redraw);
+
+	if (on_media) return media_view_menu();
+
+	auto menu = media_details_menu();
+
+	for (const auto& e : _media_elements)
+	{
+		if (e && menu.own.empty()) menu.own = context_commands_at(_state, *e, loc, -_media_scroller.scroll_offset());
+	}
+
+	return menu;
 }
 
 // A picture zoomed or compared fills the view and has the keyboard alone: the arrows pan it.
@@ -1869,13 +1969,49 @@ std::vector<keyboard_region> items_view::keyboard_regions()
 	return regions;
 }
 
-// The document in the media pane while it has the keyboard; otherwise the focused item, where it is drawn.
+// The text holding the selection while the panel's texts have the keyboard - so the keyboard's menu opens on it, as a
+// right-click there does - or the document while it has it; otherwise the focused item, where it is drawn.
 recti items_view::keyboard_bounds() const
 {
+	if (_display && _display->_texts && _display->_texts->focused)
+	{
+		const auto text = selected_text_bounds();
+		return text.is_empty() ? _regions.media : text;
+	}
+
 	if (_display && _display->_document && _display->_document->focused) return _regions.media;
 
 	const auto focus = _state.focus_item();
 	return focus && is_visible(focus) ? focus->bounds.offset(-_items_scroller.scroll_offset()) : recti{};
+}
+
+recti items_view::selected_text_bounds() const
+{
+	recti found;
+
+	for (const auto& e : _media_elements)
+	{
+		if (!e || !found.is_empty()) continue;
+
+		ui::walk_tree(*e, -_media_scroller.scroll_offset(), false,
+		              [&found](ui::element& c, const pointi origin, bool, bool)
+		{
+			if (found.is_empty() && c.element_content() == ui::content_kind::selectable_text &&
+			    static_cast<const ui::selectable_text&>(c).holds_selection())
+				found = c.bounds.offset(origin);
+		});
+	}
+
+	return found.intersection(_regions.media);
+}
+
+bool items_view::text_at(const pointi loc) const
+{
+	if (!_regions.media.contains(loc)) return false;
+
+	const auto offset = -_media_scroller.scroll_offset();
+	return std::ranges::any_of(_media_elements, [loc, offset](const view_element_ptr& e)
+	{ return e && static_cast<bool>(ui::selectable_text_at(*e, loc, offset)); });
 }
 
 // docs/zoom.md#the-wheel: the pointer chooses the surface and the modifier chooses which of that surface's axes
@@ -2797,7 +2933,7 @@ public:
 		{
 			auto c = std::make_shared<ui::command>();
 			c->icon = icon_index::link;
-			c->text = url;
+			c->text = ui::escape_mnemonic(url);
 			c->invoke = [url]
 			{
 				platform::open(url);
@@ -3059,7 +3195,15 @@ public:
 	{
 	}
 
-	std::vector<recti> keyboard_parts() const override { return expandable_part_bounds(); }
+	// Each row that opens, and the links in the prose open below one, in the order they are drawn.
+	std::vector<recti> keyboard_parts() const override
+	{
+		auto parts = expandable_part_bounds();
+		std::ranges::move(link_bounds(), std::back_inserter(parts));
+		std::ranges::stable_sort(parts, [](const recti a, const recti b)
+		{ return a.top != b.top ? a.top < b.top : a.left < b.left; });
+		return parts;
+	}
 };
 
 void items_view::add_metadata_elements(std::vector<view_element_ptr>& elements, const metadata_block& block)
@@ -3140,34 +3284,49 @@ static std::string single_line_preview(const std::string_view text)
 }
 
 void items_view::add_description_elements(std::vector<view_element_ptr>& elements, const df::item_element_ptr& item,
-                                          const prop::item_metadata_const_ptr& md)
+                                          const prop::item_metadata_const_ptr& md, const prop::windows_text& windows)
 {
 	core::assert_true(platform::is_ui_thread());
 
 	if (!md) return;
 
+	// docs/metadata.md#windows-own-tags: a photo's title, subject or comment that Windows' Explorer shows otherwise is
+	// listed after the item's own fields, so the two are seen apart until an edit writes them alike.
 	const auto fields = prop::descriptive_fields(*md);
-	if (fields.empty()) return;
+	const auto differences = prop::windows_differences(*md, windows);
+
+	struct entry
+	{
+		std::string_view id;
+		std::string_view name;
+		std::string_view text;
+		bool duplicate = false;
+	};
+
+	std::vector<entry> entries;
+	for (const auto& f : fields) entries.push_back({f.id, f.name, f.text.sv(), f.duplicate});
+	for (const auto& d : differences) entries.push_back({d.id, d.name, d.text});
+	if (entries.empty()) return;
 
 	// The header names the content: the field itself while there is only one, the section once
 	// there is a list to hold together.
-	const auto title = fields.size() == 1 ? fields.front().name : std::string_view(tt.prop_name_description);
+	const auto title = entries.size() == 1 ? entries.front().name : std::string_view(tt.prop_name_description);
 
 	std::string all_text;
 	std::string copy_text;
 
-	for (const auto& f : fields)
+	for (const auto& e : entries)
 	{
 		if (!all_text.empty()) all_text += '\n';
-		all_text += f.text.sv();
+		all_text += e.text;
 
-		if (fields.size() > 1)
+		if (entries.size() > 1)
 		{
-			copy_text += f.name;
+			copy_text += e.name;
 			copy_text += ":\n";
 		}
 
-		copy_text += f.text.sv();
+		copy_text += e.text;
 		copy_text += '\n';
 	}
 
@@ -3191,24 +3350,26 @@ void items_view::add_description_elements(std::vector<view_element_ptr>& element
 	// bound here that collapsed a long lone field to one clipped line with nothing to say it could be
 	// opened -- and the eviction it was written for is gone, because the stream summary it used to
 	// displace now sits above this section rather than below it. A byte count was also the wrong
-	// measure: 400 bytes is a paragraph in English and a sentence in Japanese.
-	if (fields.size() == 1)
+	// measure: 400 bytes is a paragraph in English and a sentence in Japanese. Either way the text is
+	// read rather than edited, so it is selected and copied as text is, and the addresses in it open.
+	if (entries.size() == 1)
 	{
-		body = std::make_unique<text_element>(fields.front().text);
+		body = std::make_unique<ui::selectable_text>(entries.front().text, _display ? _display->_texts : nullptr,
+		                                             std::format("description/{}", entries.front().id));
 	}
 	else
 	{
 		metadata_kv_list rows;
-		rows.reserve(fields.size());
+		rows.reserve(entries.size());
 
-		for (const auto& f : fields)
+		for (const auto& e : entries)
 		{
 			// A repeat is still worth listing -- both fields really are populated -- but not worth
 			// reading twice, so it says so and opens only if asked.
-			auto& row = rows.emplace_back(f.name, f.duplicate ? std::string(tt.duplicate_text)
-			                                                  : single_line_preview(f.text.sv()));
-			row.detail = metadata_text_detail{std::string(f.text.sv())};
-			row.id = f.id;
+			auto& row = rows.emplace_back(e.name,
+			                              e.duplicate ? std::string(tt.duplicate_text) : single_line_preview(e.text));
+			row.detail = metadata_text_detail{std::string(e.text)};
+			row.id = e.id;
 			row.prose = true;
 			row.open_by_default = rows.size() == 1;
 		}
@@ -3484,6 +3645,8 @@ void items_view::update_media_elements()
 	}
 
 	_display = display;
+	// The prose of the metadata trees shares the one selection of the item's texts.
+	_metadata_tree->texts = display ? display->_texts : nullptr;
 
 	// Only some selections produce a media element. Without this the previous item's control -- and
 	// through it its display state, decoded surface and player references -- would be retained for
@@ -3520,7 +3683,7 @@ void items_view::update_media_elements()
 			const auto has_verbose_content = std::ranges::any_of(media_info.metadata, [](const auto& m)
 			{ return !m.values.empty() || !m.raw.empty() || !m.parsed; });
 
-			add_description_elements(elements, item, md);
+			add_description_elements(elements, item, md, display->_player_media_info.windows);
 			std::ranges::move(presentation.below, std::back_inserter(elements));
 
 			if (setting.verbose_metadata)

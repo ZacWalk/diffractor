@@ -3230,10 +3230,8 @@ msgid_plural "{count} items here have copies in other folders"
 msgstr[0] "{count} elemento de aquí tiene copias en otras carpetas"
 msgstr[1] "{count} elementos de aquí tienen copias en otras carpetas"
 
-msgid "Show all {count}"
-msgid_plural "Show all {count}"
-msgstr[0] "Mostrar {count}"
-msgstr[1] "Mostrar los {count}"
+msgid "Show all"
+msgstr "Mostrar todo"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3390,8 +3388,8 @@ msgstr "Se canceló el borrador de correo electrónico."
 msgid "Maximum dimension must be at least 1 pixel."
 msgstr "La dimensión máxima debe ser de al menos 1 píxel."
 
-msgid "Select at least one metadata field to update. Checked empty fields clear existing values; unchecked fields are unchanged."
-msgstr "Selecciona al menos un campo de metadatos para actualizar. Los campos vacíos marcados borran los valores existentes; los campos sin marcar no se modifican."
+msgid "A field you change is ticked and written to every selected item; untick it to leave it as it is. A field the items differ on stays empty until you type in it, and clearing a field removes its value."
+msgstr "Un campo que cambie se marca y se escribe en cada elemento seleccionado; desmárquelo para dejarlo como está. Un campo en el que los elementos difieren queda vacío hasta que escriba en él, y vaciar un campo elimina su valor."
 
 msgid "{first-name} was canceled."
 msgid_plural "{count} items were canceled."
@@ -3515,8 +3513,8 @@ msgstr "Elija una carpeta de destino."
 msgid "Enter a maximum dimension in pixels."
 msgstr "Introduzca una dimensión máxima en píxeles."
 
-msgid "Check one or more fields to change."
-msgstr "Marque uno o más campos para cambiar."
+msgid "Change a field to update it."
+msgstr "Cambie un campo para actualizarlo."
 
 msgid "Select items before using this tool"
 msgstr "Seleccione elementos antes de usar esta herramienta"
@@ -3671,8 +3669,8 @@ msgstr "Desactivado: las fotos y los vídeos más pequeños que la ventana se mu
 msgid "Convert the selected photos to another format and optionally limit their size. The originals are kept and new files are written to the destination folder."
 msgstr "Convierte las fotos seleccionadas a otro formato y, opcionalmente, limita su tamaño. Los originales se conservan y los archivos nuevos se escriben en la carpeta de destino."
 
-msgid "Write the same metadata values to every selected item. Only the fields you check are changed; image and video data is untouched."
-msgstr "Escribe los mismos valores de metadatos en cada elemento seleccionado. Solo se cambian los campos que marque; los datos de imagen y vídeo no se modifican."
+msgid "Change what the selected items hold. Each field shows their current value, only the fields you change are written, and image and video data is untouched."
+msgstr "Cambie lo que contienen los elementos seleccionados. Cada campo muestra su valor actual, solo se escriben los campos que cambie y los datos de imagen y vídeo no se modifican."
 
 msgid "Shift the dates of the selected items so the earliest item starts at a new date and time. Only metadata is changed; image and video data is untouched."
 msgstr "Desplaza las fechas de los elementos seleccionados para que el más antiguo empiece en una nueva fecha y hora. Solo se cambian los metadatos; los datos de imagen y vídeo no se modifican."
@@ -4987,3 +4985,30 @@ msgstr "El destino o el origen está en un medio de solo lectura."
 
 msgid "cmd"
 msgstr "cmd"
+
+msgid "Columns"
+msgstr "Columnas"
+
+msgid "The selected items differ"
+msgstr "Los elementos seleccionados difieren"
+
+msgid "Diffractor is still comparing your collection. Copies appear here as they are found."
+msgstr "Diffractor todavía está comparando su colección. Las copias aparecen aquí a medida que se encuentran."
+
+msgid "Windows title"
+msgstr "Título de Windows"
+
+msgid "Windows subject"
+msgstr "Asunto de Windows"
+
+msgid "Windows comment"
+msgstr "Comentario de Windows"
+
+msgid "Open link"
+msgstr "Abrir enlace"
+
+msgid "Copy link address"
+msgstr "Copiar dirección del enlace"
+
+msgid "Copy title"
+msgstr "Copiar título"

@@ -35,4 +35,7 @@ namespace df
 
 	// Whether an entry starting at this archive offset and holding this many bytes needs ZIP64 headers.
 	bool zip_entry_needs_zip64(uint64_t offset, uint64_t size);
+
+	// The bytes as raw deflate (RFC 1951), as a zip's file holds them, or nothing where zlib could not.
+	std::optional<std::vector<uint8_t>> deflate_raw(std::span<const uint8_t> data);
 }

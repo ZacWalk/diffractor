@@ -74,7 +74,7 @@ msgid "Capture metadata and the Windows file created time will be shifted to sta
 msgstr "Das Aufnahmedatum in den Metadaten und die Windows-Erstellungszeit der Datei werden auf ein neues lokales Anfangsdatum mit Uhrzeit verschoben."
 
 msgid "Time gaps between dated items are preserved. Items without a known date receive the new starting date."
-msgstr "Zeitabstände zwischen datierten Items bleiben erhalten. Items ohne ein bekanntes Datum erhalten das neue Anfangsdatum."
+msgstr "Zeitlücken zwischen datierten Items bleiben erhalten. Items ohne ein bekanntes Datum erhalten das neue Startdatum."
 
 msgid "This is useful if your camera date was set wrongly and you need to fix photo and video dates."
 msgstr "Dies ist nützlich, wenn Ihr Kameradatum falsch eingestellt wurde und Sie Datums- und Zeitangaben von Foto und Video korrigieren müssen."
@@ -618,7 +618,7 @@ msgid "Show largest items first"
 msgstr "Größte Items zuerst zeigen"
 
 msgid "Sort by Group order (Default)"
-msgstr "Sortieren nach Gruppenreihenfolge (Standard)"
+msgstr "Sortieren nach Gruppenreihenfolge (Default)"
 
 msgid "Sort by Name"
 msgstr "Sortieren nach Name"
@@ -726,7 +726,7 @@ msgid "Sidebar"
 msgstr "Seitenleiste"
 
 msgid "Define what items are shown in the sidebar."
-msgstr "Definieren Sie, welche Items in der Seitenleiste gezeigt werden."
+msgstr "Definieren Sie, welche Items in der Seitenleiste angezeigt werden."
 
 msgid "Add a list of your favorite tags here to save time when tagging."
 msgstr "Fügen Sie hier eine Liste Ihrer favorisierten Tags hinzu, um beim Tagging Zeit zu sparen."
@@ -1674,7 +1674,7 @@ msgid "Vintage"
 msgstr "Vintage"
 
 msgid "Vocal"
-msgstr "Gesangsstück"
+msgstr "Vocal"
 
 msgid "War"
 msgstr "Krieg"
@@ -1803,7 +1803,7 @@ msgid "Show items rotated"
 msgstr "Items rotiert zeigen"
 
 msgid "This item is shown oriented based on camera information. [{}]"
-msgstr "Dieses Item wird orientiert gezeigt, basierend auf den Kamerainformationen. [{}]"
+msgstr "Dieses Item wird orientiert angezeigt, basierend auf den Kamerainformationen. [{}]"
 
 msgid "Files are identical."
 msgstr "Dateien sind identisch."
@@ -2767,7 +2767,7 @@ msgid "Album-Show"
 msgstr "Album-Show"
 
 msgid "Group order (Default)"
-msgstr "Gruppenreihenfolge (Standard)"
+msgstr "Gruppenreihenfolge (Default)"
 
 msgid "Extension"
 msgstr "Dateiendung"
@@ -3230,10 +3230,8 @@ msgid_plural "{count} items here have copies in other folders"
 msgstr[0] "{count} Item hier hat Kopien in anderen Ordnern"
 msgstr[1] "{count} Items hier haben Kopien in anderen Ordnern"
 
-msgid "Show all {count}"
-msgid_plural "Show all {count}"
-msgstr[0] "{count} zeigen"
-msgstr[1] "Alle {count} zeigen"
+msgid "Show all"
+msgstr "Alle zeigen"
 
 msgid "1 sidecar item"
 msgid_plural "{count} sidecar items"
@@ -3390,8 +3388,8 @@ msgstr "E-Mail-Entwurf wurde abgebrochen."
 msgid "Maximum dimension must be at least 1 pixel."
 msgstr "Maximale Dimension muss mindestens 1 Pixel betragen."
 
-msgid "Select at least one metadata field to update. Checked empty fields clear existing values; unchecked fields are unchanged."
-msgstr "Wählen Sie mindestens ein zu aktualisierendes Metadatenfeld aus. Markierte leere Felder löschen vorhandene Werte; nicht markierte Felder bleiben unverändert."
+msgid "A field you change is ticked and written to every selected item; untick it to leave it as it is. A field the items differ on stays empty until you type in it, and clearing a field removes its value."
+msgstr "Ein geändertes Feld wird aktiviert und in jedes ausgewählte Item geschrieben; deaktivieren Sie es, um es unverändert zu lassen. Ein Feld, in dem sich die Items unterscheiden, bleibt leer, bis Sie etwas eingeben, und das Leeren eines Felds entfernt seinen Wert."
 
 msgid "{first-name} was canceled."
 msgid_plural "{count} items were canceled."
@@ -3514,8 +3512,8 @@ msgstr "Wählen Sie einen Zielordner."
 msgid "Enter a maximum dimension in pixels."
 msgstr "Geben Sie eine maximale Dimension in Pixeln ein."
 
-msgid "Check one or more fields to change."
-msgstr "Aktivieren Sie ein oder mehrere zu ändernde Felder."
+msgid "Change a field to update it."
+msgstr "Ändern Sie ein Feld, um es zu aktualisieren."
 
 msgid "Select items before using this tool"
 msgstr "Wählen Sie Items aus, bevor Sie dieses Tool verwenden"
@@ -3584,7 +3582,7 @@ msgid "Places from nearby photos"
 msgstr "Orte von Fotos aus der Nähe"
 
 msgid "The selected items without a place, in groups each taken within 15 minutes of a photo with one, which is shown first. Tick the groups to give them that photo's place. Nothing is written until you press Add location, and a place already set is kept."
-msgstr "Die ausgewählten Items ohne Ort, in Gruppen, die jeweils innerhalb von 15 Minuten nach einem Foto mit Ort aufgenommen wurden; dieses wird zuerst gezeigt. Haken Sie die Gruppen an, die den Ort dieses Fotos erhalten sollen. Nichts wird geschrieben, bis Sie Standort hinzufügen drücken, und ein bereits gesetzter Ort bleibt erhalten."
+msgstr "Die ausgewählten Items ohne Ort, in Gruppen, die jeweils innerhalb von 15 Minuten nach einem Foto mit Ort aufgenommen wurden; dieses wird zuerst angezeigt. Haken Sie die Gruppen an, die den Ort dieses Fotos erhalten sollen. Nichts wird geschrieben, bis Sie Standort hinzufügen drücken, und ein bereits gesetzter Ort bleibt erhalten."
 
 msgid "None of the selected items without a place was taken within 15 minutes of a photo with one."
 msgstr "Keines der ausgewählten Items ohne Ort wurde innerhalb von 15 Minuten nach einem Foto mit Ort aufgenommen."
@@ -3665,13 +3663,13 @@ msgid "Select one photo, video or sound file to edit."
 msgstr "Wählen Sie ein Foto, ein Video oder eine Audiodatei zum Bearbeiten aus."
 
 msgid "Off: photos and videos smaller than the window are shown at their real size. On: they are enlarged to fit the window. Media larger than the window is always scaled down to fit."
-msgstr "Aus: Fotos und Videos, die kleiner als das Fenster sind, werden in ihrer tatsächlichen Größe angezeigt. Ein: Sie werden auf die Fenstergröße vergrößert. Medien, die größer als das Fenster sind, werden immer passend verkleinert."
+msgstr "Aus: Fotos und Videos, die kleiner als das Fenster sind, werden in ihrer tatsächlichen Größe angezeigt. Ein: Sie werden so vergrößert, dass sie in das Fenster passen. Medien, die größer als das Fenster sind, werden immer passend verkleinert."
 
 msgid "Convert the selected photos to another format and optionally limit their size. The originals are kept and new files are written to the destination folder."
 msgstr "Konvertiert die ausgewählten Fotos in ein anderes Format und begrenzt optional ihre Größe. Die Originale bleiben erhalten, neue Dateien werden in den Zielordner geschrieben."
 
-msgid "Write the same metadata values to every selected item. Only the fields you check are changed; image and video data is untouched."
-msgstr "Schreibt dieselben Metadatenwerte in jedes ausgewählte Item. Nur die aktivierten Felder werden geändert; Bild- und Videodaten bleiben unberührt."
+msgid "Change what the selected items hold. Each field shows their current value, only the fields you change are written, and image and video data is untouched."
+msgstr "Ändern Sie, was die ausgewählten Items enthalten. Jedes Feld zeigt ihren aktuellen Wert, nur die geänderten Felder werden geschrieben, und Bild- und Videodaten bleiben unberührt."
 
 msgid "Shift the dates of the selected items so the earliest item starts at a new date and time. Only metadata is changed; image and video data is untouched."
 msgstr "Verschiebt die Daten der ausgewählten Items, sodass das früheste Item mit einem neuen Datum und einer neuen Uhrzeit beginnt. Nur Metadaten werden geändert; Bild- und Videodaten bleiben unberührt."
@@ -3758,7 +3756,7 @@ msgid "Recovered from a startup problem"
 msgstr "Nach einem Startproblem wiederhergestellt"
 
 msgid "Diffractor closed unexpectedly before it finished starting, so this run uses the default layout with hardware acceleration turned off. Your files, collection and recent items are unchanged. You can restore your settings from Options."
-msgstr "Diffractor wurde unerwartet geschlossen, bevor der Start abgeschlossen war, daher verwendet dieser Durchlauf das Standard-Layout mit ausgeschalteter Hardware-Beschleunigung. Ihre Dateien, Ihre Kollektion und die zuletzt verwendeten Items sind unverändert. Sie können Ihre Einstellungen unter Optionen wiederherstellen."
+msgstr "Diffractor wurde unerwartet geschlossen, bevor der Start abgeschlossen war, daher verwendet dieser Durchlauf das per Default vorgegebene Layout mit ausgeschalteter Hardware-Beschleunigung. Ihre Dateien, Ihre Kollektion und die zuletzt verwendeten Items sind unverändert. Sie können Ihre Einstellungen unter Optionen wiederherstellen."
 
 msgid "Original//date"
 msgstr "Original"
@@ -3773,7 +3771,7 @@ msgid "Movie mixer"
 msgstr "Film-Mixer"
 
 msgid "Assemble the selected photos, videos and audio files into one video, with screens of text where you want them. Add, remove and reorder items on the strip below, and edit the selected one here. The preview is what will be rendered; nothing is written until you render or save."
-msgstr "Fügen Sie die ausgewählten Fotos, Videos und Audiodateien zu einem Video zusammen, mit Texttafeln, wo Sie sie haben möchten. Fügen Sie Elemente im Streifen unten hinzu, entfernen und ordnen Sie sie neu, und bearbeiten Sie das ausgewählte Element hier. Die Vorschau zeigt, was gerendert wird; es wird nichts geschrieben, bis Sie rendern oder speichern."
+msgstr "Setzen Sie die ausgewählten Fotos, Videos und Audiodateien zu einem Video zusammen und fügen Sie an den gewünschten Stellen Textfelder ein. Fügen Sie Items in der Leiste unten hinzu, entfernen Sie sie oder ordnen Sie sie neu an, und bearbeiten Sie das ausgewählte Item hier. Die Vorschau zeigt das Ergebnis nach dem Rendern; es wird nichts gespeichert, bis Sie das Video rendern oder speichern."
 
 msgid "Movie"
 msgstr "Film"
@@ -3782,7 +3780,7 @@ msgid "Selected clip"
 msgstr "Ausgewählter Clip"
 
 msgid "Text screen"
-msgstr "Texttafel"
+msgstr "Textbildschirm"
 
 msgid "Text"
 msgstr "Text"
@@ -3791,7 +3789,7 @@ msgid "Caption"
 msgstr "Beschriftung"
 
 msgid "Shown for (seconds)"
-msgstr "Anzeigedauer (in Sekunden)"
+msgstr "Angezeigt für (Sekunden)"
 
 msgid "Stabilize (not applied yet)"
 msgstr "Stabilisieren (noch nicht angewendet)"
@@ -3803,10 +3801,10 @@ msgid "Output {} x {} at {} fps, {} long."
 msgstr "Ausgabe {} x {} mit {} fps, Länge {}."
 
 msgid "{} - item {} of {}, starting at {}."
-msgstr "{} - Element {} von {}, beginnt bei {}."
+msgstr "{} - Item {} von {}, beginnt bei {}."
 
 msgid "Item {} of {}, starting at {}."
-msgstr "Element {} von {}, beginnt bei {}."
+msgstr "Item {} von {}, beginnt bei {}."
 
 msgid "Movie project"
 msgstr "Filmprojekt"
@@ -3830,7 +3828,7 @@ msgid "Add text screen"
 msgstr "Texttafel hinzufügen"
 
 msgid "Add a screen of text on black after the selected item."
-msgstr "Fügt nach dem ausgewählten Element eine Tafel mit Text auf Schwarz hinzu."
+msgstr "Fügt nach dem ausgewählten Item einen Textbildschirm auf schwarzem Hintergrund ein."
 
 msgid "Remove from movie"
 msgstr "Aus Film entfernen"
@@ -3848,7 +3846,7 @@ msgid "Video"
 msgstr "Video"
 
 msgid "Rendering the movie"
-msgstr "Film wird gerendert"
+msgstr "Rendering des Films"
 
 msgid "The movie could not be rendered. {}"
 msgstr "Der Film konnte nicht gerendert werden. {}"
@@ -3872,25 +3870,25 @@ msgid "That name belongs to a clip in this movie. Choose another name."
 msgstr "Dieser Name gehört zu einem Clip in diesem Film. Wählen Sie einen anderen Namen."
 
 msgid "Rendered {}."
-msgstr "{} wurde gerendert."
+msgstr "{} gerendert."
 
 msgid "Rendering was canceled. Nothing was written."
-msgstr "Das Rendern wurde abgebrochen. Es wurde nichts geschrieben."
+msgstr "Rendering wurde abgebrochen. Es wurde nichts geschrieben."
 
 msgid "YouTube Short: upright, three minutes at most"
 msgstr "YouTube-Short: hochkant, höchstens drei Minuten"
 
 msgid "Its items run {}, so it fades out at three minutes."
-msgstr "Seine Elemente dauern {}, daher wird es nach drei Minuten ausgeblendet."
+msgstr "Seine Items dauern {}, daher wird es nach drei Minuten ausgeblendet."
 
 msgid "It ends where the tune starts again, so YouTube loops it seamlessly."
 msgstr "Es endet dort, wo die Melodie von vorn beginnt, sodass YouTube es nahtlos wiederholt."
 
 msgid "Render each item as its own Short"
-msgstr "Jedes Element als eigenen Short rendern"
+msgstr "Jedes Item als eigenen Short rendern"
 
 msgid "Rendering Short {} of {}"
-msgstr "Short {} von {} wird gerendert"
+msgstr "Rendering des Short {} von {}"
 
 msgid "{} could not be rendered. {}"
 msgstr "{} konnte nicht gerendert werden. {}"
@@ -3953,7 +3951,7 @@ msgid "Instruments"
 msgstr "Instrumente"
 
 msgid "Follow playback"
-msgstr "Wiedergabe folgen"
+msgstr "Playback folgen"
 
 msgid "Notes"
 msgstr "Noten"
@@ -4010,7 +4008,7 @@ msgid "Same film"
 msgstr "Gleicher Film"
 
 msgid "Viewing and playback"
-msgstr "Anzeige und Wiedergabe"
+msgstr "Betrachtung und Playback"
 
 msgid "How photos, videos and music are shown and played."
 msgstr "Wie Fotos, Videos und Musik angezeigt und abgespielt werden."
@@ -4040,13 +4038,13 @@ msgid "You changed some options. Save them before closing?"
 msgstr "Sie haben einige Optionen geändert. Vor dem Schließen speichern?"
 
 msgid "Viewing"
-msgstr "Anzeige"
+msgstr "Betrachtung"
 
 msgid "What each folder holds"
 msgstr "Was jeder Ordner enthält"
 
 msgid "Films and TV shows are named, numbered and dated from their file names. Personal recordings and music are left as they are. Decided by each file's name treats a file as a film or an episode when its name reads like a release."
-msgstr "Filme und Serien werden anhand ihrer Dateinamen benannt, nummeriert und datiert. Eigene Aufnahmen und Musik bleiben unverändert. „Nach dem Namen jeder Datei“ behandelt eine Datei als Film oder Episode, wenn ihr Name wie eine Veröffentlichung aussieht."
+msgstr "Filme und Fernsehsendungen werden anhand ihrer Dateinamen benannt, nummeriert und datiert. Persönliche Aufzeichnungen und Musik bleiben unverändert. „Entschieden nach dem Namen jeder Datei“ behandelt eine Datei als Film oder Episode, wenn ihr Name wie eine Veröffentlichung aussieht."
 
 msgid "Choose collection folders above to say what each holds."
 msgstr "Wählen Sie oben Kollektionsordner aus, um anzugeben, was jeder enthält."
@@ -4058,13 +4056,13 @@ msgid "Read titles, plots, seasons, episodes and dates from the .nfo files Kodi,
 msgstr "Titel, Handlungen, Staffeln, Episoden und Daten aus den .nfo-Dateien lesen, die Kodi, Jellyfin und Emby neben Videos ablegen. Die Kollektion wird erneut eingelesen, wenn sich dies ändert."
 
 msgid "Decided by each file's name"
-msgstr "Nach dem Namen jeder Datei"
+msgstr "Entschieden nach dem Namen jeder Datei"
 
 msgid "Personal recordings"
-msgstr "Eigene Aufnahmen"
+msgstr "Persönliche Aufzeichnungen"
 
 msgid "Films and TV shows"
-msgstr "Filme und Serien"
+msgstr "Filme und Fernsehsendungen"
 
 msgid "Music"
 msgstr "Musik"
@@ -4079,13 +4077,13 @@ msgid "When the speech is in another language"
 msgstr "Wenn in einer anderen Sprache gesprochen wird"
 
 msgid "Show subtitles in"
-msgstr "Untertitel anzeigen auf"
+msgstr "Untertitel zeigen in"
 
 msgid "The language Diffractor is shown in"
 msgstr "Die Sprache, in der Diffractor angezeigt wird"
 
 msgid "The system's default"
-msgstr "Standard des Systems"
+msgstr "Vorgabe des Systems"
 
 msgid "forced"
 msgstr "erzwungen"
@@ -4102,7 +4100,7 @@ msgstr[0] "1 der angezeigten Elemente"
 msgstr[1] "{count} der angezeigten Elemente"
 
 msgid "Trim"
-msgstr "Kürzen"
+msgstr "Trimmen"
 
 msgid "Keep all"
 msgstr "Alles behalten"
@@ -4249,31 +4247,31 @@ msgid "Nothing in {}"
 msgstr "{}: nichts"
 
 msgid "Nothing yet in {}"
-msgstr "{}: noch nichts"
+msgstr "Noch nichts in {}"
 
 msgid "Taken from {} to {}"
 msgstr "Aufgenommen von {} bis {}"
 
 msgid "Taken in {}"
-msgstr "Aufgenommen im Jahr {}"
+msgstr "Aufgenommen in {}"
 
 msgid "Click to show the items taken there that year."
 msgstr "Klicken, um die in diesem Jahr dort aufgenommenen Items anzuzeigen."
 
 msgid "Click to show the year's items."
-msgstr "Klicken, um die Items des Jahres anzuzeigen."
+msgstr "Klicken, um die Items des Jahres zu zeigen."
 
 msgid "Click to show the month's items."
-msgstr "Klicken, um die Items des Monats anzuzeigen."
+msgstr "Klicken, um die Items des Monats zu zeigen."
 
 msgid "Click to show the week's items, or drag up or down to take in more weeks."
-msgstr "Klicken, um die Items der Woche anzuzeigen, oder nach oben oder unten ziehen, um weitere Wochen einzubeziehen."
+msgstr "Klicken, um die Items der Woche zu zeigen, oder nach oben oder unten ziehen, um weitere Wochen einzubeziehen."
 
 msgid "Release to show these weeks' items."
-msgstr "Loslassen, um die Items dieser Wochen anzuzeigen."
+msgstr "Loslassen, um die Items dieser Wochen zu zeigen."
 
 msgid "Click to show the items taken there on this trip."
-msgstr "Klicken, um die auf dieser Reise dort aufgenommenen Items anzuzeigen."
+msgstr "Klicken, um die auf diesem Trip dort aufgenommenen Items anzuzeigen."
 
 msgid "Nothing was taken then."
 msgstr "In dieser Zeit wurde nichts aufgenommen."
@@ -4285,7 +4283,7 @@ msgid "Show these years one by one"
 msgstr "Diese Jahre einzeln zeigen"
 
 msgid "Fold these years into one row"
-msgstr "Diese Jahre zu einer Zeile zusammenfassen"
+msgstr "Diese Jahre in einer Reihe zusammenlegen"
 
 msgid "Calendar"
 msgstr "Kalender"
@@ -4328,7 +4326,7 @@ msgstr[0] "1 Jahr"
 msgstr[1] "{count} Jahre"
 
 msgid "Show in Explore"
-msgstr "In Erkunden anzeigen"
+msgstr "In Erkunden zeigen"
 
 msgid "Expand the globe into Explore: where the collection was taken, beside when."
 msgstr "Den Globus zu Erkunden vergrößern: wo und wann die Kollektion aufgenommen wurde."
@@ -4376,10 +4374,10 @@ msgid "Name every face in this group as one person: choose a name, or type a new
 msgstr "Benennt alle Gesichter dieser Gruppe als eine Person: Wählen Sie einen Namen oder geben Sie einen neuen ein."
 
 msgid "Hide every face in this group from review. Hidden lists them, and Show again brings them back."
-msgstr "Blendet alle Gesichter dieser Gruppe aus der Prüfung aus. „Ausgeblendet“ listet sie auf, und „Wieder anzeigen“ holt sie zurück."
+msgstr "Jedes Gesicht in dieser Gruppe aus der nochmaligen Durchsicht ausblenden. „Ausgeblendet“ listet sie auf, und „Erneut zeigen“ bringt diese zurück."
 
 msgid "Mark every face here as not a face. Hidden lists them under Not faces, and Show again brings them back."
-msgstr "Markiert jedes Gesicht hier als kein Gesicht. „Ausgeblendet“ listet sie unter „Keine Gesichter“ auf, und „Wieder anzeigen“ holt sie zurück."
+msgstr "Markiert jedes Gesicht hier als kein Gesicht. „Ausgeblendet“ listet sie unter „Keine Gesichter“ auf, und „Erneut zeigen“ bringt diese zurück."
 
 msgid "Move to {}"
 msgstr "Nach {} verschieben"
@@ -4403,7 +4401,7 @@ msgid "Selection summary"
 msgstr "Auswahlübersicht"
 
 msgid "Choose a date or trip to open its items."
-msgstr "Wählen Sie ein Datum oder eine Reise, um die zugehörigen Elemente zu öffnen."
+msgstr "Wählen Sie ein Datum oder einen Trip, um die zugehörigen Items zu öffnen."
 
 msgid "Hidden"
 msgstr "Ausgeblendet"
@@ -4442,10 +4440,10 @@ msgid "{} could not be read: {}."
 msgstr "{} konnte nicht gelesen werden: {}."
 
 msgid "Click to show their pictures."
-msgstr "Klicken, um die Bilder dieser Person anzuzeigen."
+msgstr "Klicken, um ihre Bilder zu zeigen."
 
 msgid "Show in face view"
-msgstr "In der Gesichteransicht anzeigen"
+msgstr "In Gesichtsansicht zeigen"
 
 msgid "Name face"
 msgstr "Gesicht benennen"
@@ -4542,7 +4540,7 @@ msgid "Hide"
 msgstr "Ausblenden"
 
 msgid "Show again"
-msgstr "Wieder anzeigen"
+msgstr "Erneut zeigen"
 
 msgid "Not a face"
 msgstr "Kein Gesicht"
@@ -4551,7 +4549,7 @@ msgid "Person search"
 msgstr "Personensuche"
 
 msgid "Their years"
-msgstr "Ihre Jahre"
+msgstr "Deren Jahre"
 
 msgid "Open in folder"
 msgstr "Im Ordner öffnen"
@@ -4777,10 +4775,10 @@ msgid "Never suggest this person for these faces again. They can still be named 
 msgstr "Diese Person wird für diese Gesichter nicht mehr vorgeschlagen. Sie können sie weiterhin einer anderen Person zuordnen."
 
 msgid "Show these faces again without changing their names or rejections."
-msgstr "Zeigt die Gesichter wieder an. Namen und abgelehnte Vorschläge bleiben erhalten."
+msgstr "Diese Gesichter wieder zeigen, ohne ihre Namen oder Ablehnungen zu ändern."
 
 msgid "Say the selected faces are not faces at all, such as a statue or a poster. They are hidden and counted as no faces, and faces very like them are listed apart. Show again brings them back."
-msgstr "Gibt an, dass die ausgewählten Gesichter gar keine Gesichter sind, etwa eine Statue oder ein Plakat. Sie werden ausgeblendet und nicht als Gesichter gezählt, und sehr ähnliche Gesichter werden gesondert aufgeführt. „Wieder anzeigen“ holt sie zurück."
+msgstr "Gibt an, dass die ausgewählten Gesichter gar keine Gesichter sind, etwa eine Statue oder ein Plakat. Sie werden ausgeblendet und nicht als Gesichter gezählt, und sehr ähnliche Gesichter werden gesondert aufgeführt. „Erneut zeigen“ bringt diese zurück."
 
 msgid "Delete the picture or video each selected face is in, as Delete does in Items."
 msgstr "Löscht das Bild oder Video, in dem jedes ausgewählte Gesicht ist, wie „Löschen“ in „Items“."
@@ -4843,13 +4841,13 @@ msgid "Updating suggestions..."
 msgstr "Vorschläge werden aktualisiert…"
 
 msgid "Hide the selected faces from review. Similar faces stay visible. Choose Show again to bring them back."
-msgstr "Blendet die ausgewählten Gesichter aus. Ähnliche Gesichter bleiben sichtbar. Mit „Wieder anzeigen“ holen Sie sie zurück."
+msgstr "Die ausgewählten Gesichter aus der nochmaligen Durchsicht ausblenden. Ähnliche Gesichter bleiben sichtbar. Wählen Sie „Erneut zeigen“, um diese wieder zurückzubringen."
 
 msgid "Combine people?"
-msgstr "Personen zusammenführen?"
+msgstr "Personen zusammenbringen?"
 
 msgid "A person named {1} already exists. Combine {0} with {1}? This changes only the face book, not your photos."
-msgstr "Eine Person namens {1} ist bereits vorhanden. {0} mit {1} zusammenführen? Nur das Gesichtsbuch wird geändert, nicht die Fotos."
+msgstr "Eine Person namens {1} ist bereits vorhanden. {0} mit {1} zusammenbringen? Nur das Face Book wird geändert, nicht die Fotos."
 
 msgid "Combined {} with {}."
 msgstr "{} mit {} zusammengeführt."
@@ -4960,7 +4958,7 @@ msgid "&Retry"
 msgstr "&Wiederholen"
 
 msgid "Show on another screen"
-msgstr "Auf anderem Bildschirm anzeigen"
+msgstr "Auf anderem Bildschirm zeigen"
 
 msgid "Captions on the other screen"
 msgstr "Bildunterschriften auf dem anderen Bildschirm"
@@ -4986,3 +4984,30 @@ msgstr "Das Ziel oder die Quelle befindet sich auf einem schreibgeschützten Med
 
 msgid "cmd"
 msgstr "Cmd"
+
+msgid "Columns"
+msgstr "Spalten"
+
+msgid "The selected items differ"
+msgstr "Die ausgewählten Items unterscheiden sich"
+
+msgid "Diffractor is still comparing your collection. Copies appear here as they are found."
+msgstr "Diffractor vergleicht Ihre Kollektion noch. Kopien erscheinen hier, sobald sie gefunden werden."
+
+msgid "Windows title"
+msgstr "Windows-Titel"
+
+msgid "Windows subject"
+msgstr "Windows-Betreff"
+
+msgid "Windows comment"
+msgstr "Windows-Kommentar"
+
+msgid "Open link"
+msgstr "Link öffnen"
+
+msgid "Copy link address"
+msgstr "Linkadresse kopieren"
+
+msgid "Copy title"
+msgstr "Titel kopieren"

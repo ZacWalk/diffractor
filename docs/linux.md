@@ -56,7 +56,7 @@ own ([Install](#install)).
 ### Crashes
 
 A fatal signal ends the run as the system's default would, once libdesktop's handler has written a report; the
-next start skips the files the faulting thread had open and sends the report as Windows sends a crash.
+next start skips the files the faulting thread had open and sends the report, as it sends a Windows run's.
 [crash.md](crash.md#8-linux-reports) owns the report and how to resolve one - against the Debian package's `.debug`
 file ([Debian package](#debian-package)) or the Flatpak's `.Debug` extension
 ([packaging](../packaging/flatpak/README.md)). `debug_action`'s deliberate crashes are Windows' alone
@@ -161,11 +161,12 @@ relative link to it), `share/applications/com.diffractor.Diffractor.desktop`,
 ### Debian package
 
 `python3 tools/dd.py deb` - `.\dd.ps1 deb` from Windows, which builds in WSL - builds Release and packages what
-`cmake --install --prefix /usr` lays out as `diffractor_<version>_<architecture>.deb` in the repository
-root, with the version the application reports. It installs on the release it was built on and later ones:
-built on Ubuntu 24.04, the floor CI builds on, it serves Ubuntu 24.04 and later, while Debian names some of
-its libraries otherwise. `sudo apt install ./diffractor_<version>_amd64.deb` installs it, with what it
-depends on, and `sudo apt remove diffractor` removes it.
+`cmake --install --prefix /usr` lays out as a single `diffractor_<version>_<architecture>.deb` in the repository
+root, with the version the application reports. Built on Ubuntu 24.04, the floor CI builds on, that one package
+serves Ubuntu 24.04+, Linux Mint 22+, Debian 13 (Trixie) and LMDE 7, since they share the `t64` library package
+names and Debian 13 satisfies Ubuntu 24.04's `libstdc++6` floor; older pre-`t64` Debian/Ubuntu releases and
+non-Debian distributions use the [Flatpak](#flatpak). `sudo apt install ./diffractor_<version>_amd64.deb` installs
+it, with what it depends on, and `sudo apt remove diffractor` removes it.
 
 - Its dependencies are the libraries dpkg-shlibdeps finds the binary linked against, and those it loads
   while it runs, which [tools/dd.py](../tools/dd.py) names: SDL's X11, Wayland, EGL and ALSA backends

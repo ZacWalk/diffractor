@@ -2460,6 +2460,39 @@ static void should_collect_descriptive_fields()
 	assert_equal(true, ordered[2].duplicate, "text already shown is marked a repeat");
 }
 
+// docs/metadata.md#windows-own-tags: what Windows' Explorer shows of a photo is listed beside the item's own only where
+// it is another text - not where it is the same, with Windows' line breaks or space around it, or where Windows has
+// none.
+static void should_find_where_windows_shows_another_text()
+{
+	prop::item_metadata md;
+	md.title = "Interstellar"_c;
+	md.description = "A poster\nof the film"_c;
+	md.comment = "https://www.youtube.com/watch?v=zSWdZVtXT7E"_c;
+
+	prop::windows_text same;
+	same.title = "Interstellar";
+	same.subject = " A poster\r\nof the film ";
+	same.comment = md.comment.sv();
+	assert_equal(size_t{0}, prop::windows_differences(md, same).size(), "the same texts are no difference");
+	assert_equal(size_t{0}, prop::windows_differences(md, {}).size(), "nor is a file Windows has none in");
+
+	prop::windows_text other;
+	other.title = "https://www.youtube.com/watch?v=zSWdZVtXT7E";
+	other.subject = "BLU-RAY";
+	other.comment = "Seen in 2022";
+	const auto differences = prop::windows_differences(md, other);
+	assert_equal(size_t{3}, differences.size(), "each other text is listed");
+	assert_equal("windows_title", differences[0].id, "Windows' title");
+	assert_equal(other.title, differences[0].text, "as Windows has it");
+	assert_equal("windows_subject", differences[1].id, "its subject, against the description");
+	assert_equal("windows_comment", differences[2].id, "and its comment");
+
+	prop::item_metadata untitled;
+	const auto only_windows = prop::windows_differences(untitled, other);
+	assert_equal(size_t{3}, only_windows.size(), "Windows' texts where the item shows none");
+}
+
 static void should_scan_info_from_title()
 {
 	const auto assert_name = [](const std::string_view name, const media_name_props& expected)
@@ -4423,6 +4456,8 @@ void register_metadata_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should read keywords and bylines whole"s, should_read_keywords_and_bylines_whole);
 	tests.add("Should read back every xmp packet libfiles writes"s, should_read_back_every_xmp_packet_libfiles_writes);
 	tests.add("Should collect descriptive fields"s, should_collect_descriptive_fields);
+	tests.add("Should find where Windows shows another text in the metadata"s,
+	          should_find_where_windows_shows_another_text);
 	tests.add("Should scan info from title"s, should_scan_info_from_title);
 	tests.add("Should read show and season from folders"s, should_read_show_and_season_from_folders);
 	tests.add("Should derive values from names"s, should_derive_values_from_names);

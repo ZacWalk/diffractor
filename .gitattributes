@@ -12,6 +12,8 @@ exe/test-generated/** binary
 /tools/test_generate_icon.py text eol=lf
 /tools/iconlib.py -text linguist-vendored
 /installer/Diffractor.ico -text
+/installer/installer-header.bmp -text
+/installer/installer-welcome.bmp -text
 /src/Res/app.ico -text
 /src/Res/app-icon.bmp -text
 /src/Res/app.png -text

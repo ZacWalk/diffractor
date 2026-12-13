@@ -11,7 +11,7 @@
 # Drive this through dd rather than by hand. On Windows x64 dd configures it with a preset from
 # CMakePresets.json and builds it:
 #
-#   .\dd.ps1 build debug     configure and build Debug, exe\diffractor64-d.exe
+#   .\dd.ps1 debug           configure and build Debug, exe\diffractor64-d.exe
 #   .\dd.ps1 test            build both configurations and run the tests registered at the end
 #   .\dd.ps1 run             build Release and run it
 #

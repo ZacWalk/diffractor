@@ -305,12 +305,15 @@ static df::group_key related_key(const df::item_element_ptr& i)
 	return result;
 }
 
+// A file's size, in the order the size direction lists sizes: largest first unless smallest first is chosen. A file of
+// no size is grouped apart, last either way.
 static df::group_key size_key(const df::item_element_ptr& i)
 {
 	df::group_key result;
 	const auto size_bucket = prop::size_bucket(i->file_size().to_int64());
 	if (size_bucket == 0) return {group_key_type::grouped_no_value};
-	result.order1 = core::round(std::sqrt(size_bucket));
+	const auto bucket = core::round(std::sqrt(size_bucket));
+	result.order1 = setting.sort_sizes_ascending ? bucket : -bucket;
 	result.type = group_key_type::grouped_value;
 	return result;
 }
@@ -783,7 +786,9 @@ static void sort_items(df::item_elements& items, const group_by group_mode, cons
 	}
 	else if (group_mode == group_by::size)
 	{
-		apply(size_sorter);
+		// docs/design.md#application-structure: size groups run in the size direction, their items with them.
+		if (setting.sort_sizes_ascending) apply(size_ascending_sorter);
+		else apply(size_sorter);
 	}
 	else if (group_mode == group_by::date_modified)
 	{
@@ -2266,6 +2271,62 @@ static detail_heading_def detail_heading(const df::detail_column c, const group_
 	return {};
 }
 
+// What the settings call each column that can be hidden, apart from the order the columns are drawn in.
+static std::string_view detail_column_name(const df::detail_column c)
+{
+	using enum df::detail_column;
+
+	switch (c)
+	{
+	case disk: return "disk";
+	case track: return "track";
+	case episode: return "episode";
+	case year: return "year";
+	case flag: return "label";
+	case presence: return "duplicates";
+	case sidecars: return "sidecars";
+	case items: return "items";
+	case duration: return "duration";
+	case file_size: return "size";
+	case bitrate: return "bitrate";
+	case info: return "info";
+	case dimensions: return "dimensions";
+	case pixel_format: return "pixel_format";
+	case audio_sample_rate: return "sample_rate";
+	case created: return "created";
+	case modified: return "modified";
+	case icon:
+	case title: break;
+	}
+
+	return {};
+}
+
+bool df::is_detail_column_hidden(const detail_column c)
+{
+	const auto name = detail_column_name(c);
+	if (name.empty()) return false;
+	const auto hidden = core::split(setting.hidden_detail_columns, false);
+	return std::ranges::find(hidden, name) != hidden.end();
+}
+
+void df::hide_detail_column(const detail_column c, const bool hidden)
+{
+	if (detail_column_name(c).empty() || is_detail_column_hidden(c) == hidden) return;
+
+	std::string names;
+
+	for (auto i = 0; i < detail_column_count; ++i)
+	{
+		const auto column = static_cast<detail_column>(i);
+		if (!(column == c ? hidden : is_detail_column_hidden(column))) continue;
+		if (!names.empty()) names += ' ';
+		names += detail_column_name(column);
+	}
+
+	setting.hidden_detail_columns = std::move(names);
+}
+
 void df::item_group::update_row_layout(render::measure_context& mc) const
 {
 	_row_draw_info.icon.width = _row_draw_info.icon.extent;
@@ -2287,6 +2348,13 @@ void df::item_group::update_row_layout(render::measure_context& mc) const
 	_row_draw_info.audio_sample_rate.width = _row_draw_info.audio_sample_rate.extent;
 	_row_draw_info.modified.width = _row_draw_info.modified.extent;
 	_row_draw_info.created.width = _row_draw_info.created.extent;
+
+	// A column hidden from details lists takes no room, as one no row fills.
+	for (auto i = static_cast<int>(detail_column::disk); i < detail_column_count; ++i)
+	{
+		const auto c = static_cast<detail_column>(i);
+		if (is_detail_column_hidden(c)) _row_draw_info.column(c).width = 0;
+	}
 
 	// A column some row fills is as wide as its heading, so the heading reads whole; and as wide as the user
 	// dragged it, if they did. The name takes what is left.
@@ -2548,6 +2616,41 @@ std::vector<std::pair<df::detail_column, recti>> df::item_group::heading_divider
 	}
 
 	return result;
+}
+
+std::vector<ui::command_ptr> df::item_group::column_commands() const
+{
+	std::vector<ui::command_ptr> result;
+	auto heading = std::make_shared<ui::command>();
+	heading->text = tt.detail_columns_title;
+	heading->enable = false;
+	result.emplace_back(std::move(heading));
+
+	const auto group_order = _state.group_order();
+
+	for (auto i = static_cast<int>(detail_column::disk); i < detail_column_count; ++i)
+	{
+		const auto c = static_cast<detail_column>(i);
+		const auto& column = _row_draw_info.column(c);
+		const auto title = detail_heading(c, group_order).title;
+		// A column no row of this group fills - discs all numbered one among them - is offered by the groups that do.
+		if (c == detail_column::title || title.empty() || column.extent <= 0 ||
+		    (c == detail_column::disk && column.val_max <= 1))
+			continue;
+
+		auto command = std::make_shared<ui::command>();
+		command->text = title;
+		command->checkable = true;
+		command->checked = !is_detail_column_hidden(c);
+		command->invoke = [&state = _state, c]
+		{
+			hide_detail_column(c, !is_detail_column_hidden(c));
+			state.invalidate_view(view_invalid::group_layout | view_invalid::view_layout | view_invalid::options_save);
+		};
+		result.emplace_back(std::move(command));
+	}
+
+	return result.size() > 1 ? result : std::vector<ui::command_ptr>{};
 }
 
 namespace

@@ -25,24 +25,27 @@ package; see [docs/linux.md](docs/linux.md).
 | **Movies** | Movie mixer joins photos, videos, sound files and screens of text into one MP4 with captions and crossfades, or into upright YouTube Shorts of up to three minutes |
 | **Languages** | English plus 13 translation catalogs |
 
+Don't need an index? [ImageWalker 3.0](https://imagewalker.com/) is Diffractor's minimal sibling: Diffractor's viewer,
+player and editing tools for folders as they are, without indexing.
+
 ## Building
 
 ```bash
 git clone https://github.com/ZacWalk/diffractor.git
 ```
 
-The build uses CMake and requires Visual Studio with the C++ workload, Ninja, Python 3 and PowerShell 7.4. CMake
+The build uses CMake and requires Visual Studio with the C++ workload, Ninja, Python 3 and PowerShell 7. CMake
 fetches the dependencies at the versions `cmake/dd-dependencies.json` pins, upstream [FFmpeg](https://github.com/FFmpeg/FFmpeg)
 among them.
 `dd.ps1` (Windows PowerShell 5.1 and 7+) and `./dd` (Linux/macOS POSIX `sh`) find the toolchain, configure with the
-presets in `CMakePresets.json`, build with Ninja in `build/<preset>` and put the binary in `exe/`.
+presets in `CMakePresets.json`, build with Ninja in `build/<preset>` and, on Windows, put the binary in `exe/`.
 
 ```powershell
 .\dd.ps1 debug                                           # Debug x64: exe\diffractor64-d.exe
 .\dd.ps1 release                                         # Release x64: exe\diffractor64.exe
 .\dd.ps1 test                                            # both builds; includes the MCP session test
 .\dd.ps1 test-release -L unit                            # the full unit suite and translation validator
-.\dd.ps1 run                                             # build Release, run it and wait for it to exit
+.\dd.ps1 run                                             # build Release and launch it
 .\dd.ps1 help                                            # list all build and packaging commands
 python tools/dd.py build --config Release --arch x86     # the 32-bit desktop binary
 python tools/dd.py build --winstore                      # the Store binary
@@ -63,10 +66,13 @@ architecture, linking the subject documents; and [AGENTS.md](AGENTS.md) contribu
 
 ### The installer
 
-[installer/diff.nsi](installer/diff.nsi), which `desktop` compiles into `diffractor-setup.exe`, installs for the
-current user alone, into `%LOCALAPPDATA%\Diffractor`, beside the collection's profile, face book and caches;
-uninstalling removes only what the installer wrote. A tick box puts Diffractor in Explorer's right-click menu for
-folders: ticked on a first install, kept as it was by an update, and clearing it removes the entry.
+[installer/diff.nsi](installer/diff.nsi), which `desktop` compiles into an installer for each build -
+`diffractor-setup.exe` with the 64-bit program and `diffractor-setup-x86.exe` with the 32-bit one, each installing on
+its own Windows alone - installs for the current user alone, into `%LOCALAPPDATA%\Diffractor`, beside the
+collection's profile, face book and caches; uninstalling removes only what the installer wrote. `diffractor.zip` and
+`diffractor-x86.zip` hold the same programs, and an update fetches the installer for the Windows Diffractor runs on.
+A tick box puts Diffractor in Explorer's right-click menu for folders: ticked on a first install, kept as it was by an
+update, and clearing it removes the entry.
 
 | Switch | Effect |
 |--------|--------|
@@ -76,9 +82,10 @@ folders: ticked on a first install, kept as it was by an update, and clearing it
 
 ### Icon artwork
 
-`python tools\generate_icon.py` makes the desktop and installer ICOs, logo PNGs, macOS `.icns` and Linux artwork from the
-interlocking square geometry of `tools\logo.html`, with a saturated palette; `--check` checks the committed bytes
-without writing, and `--output tmp\icon-128.png --size 128` makes another size.
+`python tools\generate_icon.py` makes the desktop and installer ICOs, the installer's header and welcome pictures,
+logo PNGs, macOS `.icns` and Linux artwork from the interlocking square geometry of `tools\logo.html`, with a
+saturated palette; `--check` checks the committed bytes without writing, and `--output tmp\icon-128.png --size 128`
+makes another size.
 `python tools\generate_store_assets.py --output exe\Assets` makes the Store artwork from the same vectors, and also
 accepts `--check`. Both need only Python 3.9+'s standard library and the self-contained `tools\iconlib.py`: no
 fonts or Pillow.
@@ -138,5 +145,5 @@ libiptcdata (LGPL-2.1-or-later), as well as libaom and the libfacedetection and 
 for their text with a binary. Before distributing one, meet the obligations
 [third-party](docs/third-party.md#licensing) lists: ship the licence texts in [licences](licences) beside it, let
 its users relink it with modified versions of the LGPL libraries, and permit modification and reverse engineering
-for that. The [dependency inventory](docs/third-party.md#dependency-inventory) lists every fetched library's
-licence.
+for that. Every other fetched library keeps its own licence and notices; the
+[dependency inventory](docs/third-party.md#dependency-inventory) lists them all.

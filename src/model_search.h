@@ -1718,8 +1718,8 @@ namespace df
 		std::shared_ptr<const faces::overview> _face_people;
 		std::shared_ptr<const faces::roster> _face_roster;
 
-		// docs/design.md#navigation-and-search: the copy sets each folder a duplicates: term names holds a member of and
-		// has a member outside, as the index answered them before the search began; by the term's folder.
+		// docs/design.md#navigation-and-search: the copy sets each folder a duplicates: term names, or a folder below it,
+		// holds a member of, as the index answered them before the search began; by the term's folder.
 		core::hash_map<std::string, core::hash_set<uint32_t>, core::ihash, core::ieq> _copy_groups;
 
 		attributed_location attributed(gps_coordinate coord) const;

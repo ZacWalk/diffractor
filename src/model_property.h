@@ -627,6 +627,27 @@ namespace prop
 
 	std::vector<text_field> descriptive_fields(const item_metadata& md);
 
+	// What Windows' Explorer shows first of a photo's title, comment and subject: its own XP tags, else the EXIF ones
+	// it reads next. Empty where the file holds none of them.
+	struct windows_text
+	{
+		std::string title;
+		std::string comment;
+		std::string subject;
+	};
+
+	// One of Windows' values that differs from the item's own: Explorer's subject is the item's description.
+	struct windows_difference
+	{
+		std::string_view id; // stable across display languages, unlike name
+		std::string_view name;
+		std::string text;
+	};
+
+	// docs/metadata.md#windows-own-tags: each of Windows' values that is not the one the item shows, so the panel shows
+	// it beside the item's own until an edit writes them alike.
+	std::vector<windows_difference> windows_differences(const item_metadata& md, const windows_text& windows);
+
 	const key* from_id(uint16_t id);
 	const key* from_prefix(std::string_view scope);
 

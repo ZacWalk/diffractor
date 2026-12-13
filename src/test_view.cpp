@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -5436,6 +5436,126 @@ static void should_release_the_document_on_a_press_elsewhere()
 	assert_equal(false, doc.focused, "and so does leaving the view");
 }
 
+// docs/selection-controls.md#text-to-read: the panel's prose is text to read. A drag selects it and a click on an
+// address in it opens it; its texts share one selection, which a press elsewhere takes the keyboard from and Escape
+// clears. The keyboard reaches each link, and a right-click on one offers to open it or copy its address.
+static void should_select_the_panels_text_and_open_its_links()
+{
+	null_state_strategy ss;
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	view_state state(ss, as, index, make_test_player());
+	detached_test_host items_host;
+	items_view items(state, items_host);
+
+	common_display_state_t common;
+	items._display = std::make_shared<display_state_t>(as, common);
+	items._metadata_tree->texts = items._display->_texts;
+	const auto texts = items._display->_texts;
+
+	df::index_file_item indexed;
+	indexed.name = core::cache("heat.jpg");
+	indexed.ft = files::file_type_from_name(indexed.name);
+	const auto item = std::make_shared<df::item_element>(core::file_path("c:\\heat.jpg"), indexed);
+	const auto md = std::make_shared<prop::item_metadata>();
+	md->description = core::cache("Trailer https://example.com/heat now");
+
+	std::vector<view_element_ptr> elements;
+	items.add_description_elements(elements, item, md, {});
+	assert_equal(1_z, elements.size(), "the description is a section");
+	ui::test::fake_measure_context mc;
+	auto& section = *elements.front();
+	const auto extent = section.measure(mc, 400);
+	section.layout(mc, {0, 0, 400, extent.cy});
+
+	const std::vector<view_element*> roots = {&section};
+	const auto parts = find_keyboard_parts(roots, {});
+	const auto link_part = std::ranges::find_if(parts, [](const keyboard_part& p)
+	{ return p.element && p.element->element_content() == ui::content_kind::selectable_text; });
+	assert_equal(true, link_part != parts.end(), "the keyboard reaches the address in the text");
+	if (link_part == parts.end()) return;
+
+	auto& text = static_cast<ui::selectable_text&>(*link_part->element);
+	std::vector<std::string> opened;
+	text.open_links_with([&opened](const std::string_view url) { opened.emplace_back(url); });
+
+	const auto press = [&](const pointi from, const pointi to)
+	{
+		hit_test_context ctx(from, recti(0, 0, 1000, 1000));
+		const auto c = section.controller_from_location(items_host, from, {}, ctx);
+		if (!c) return;
+		c->send_event(ui::pointer_down_event{{.loc = from}});
+		if (to != from) c->send_event(ui::pointer_move_event{{.loc = to, .captured = true}});
+		c->send_event(ui::pointer_up_event{{.loc = to}});
+	};
+
+	const auto link_at = link_part->bounds.center();
+	press(link_at, link_at);
+	assert_equal(1_z, opened.size(), "a click on the address opens it");
+	assert_equal_strict("https://example.com/heat", opened.empty() ? std::string{} : opened.front(),
+	                    "the address it opens is the one in the text");
+
+	const auto start = text.bounds.top_left() + pointi{1, 4};
+	press(start, start + pointi{55, 0});
+	assert_equal(true, texts->focused, "a press on the text gives it the keyboard");
+	assert_equal_strict("Trailer", texts->selected_text(), "a drag selects what it passes over");
+
+	items.mouse_down({900, 900});
+	assert_equal(false, texts->focused, "a press elsewhere gives the keyboard back to the items");
+	assert_equal(true, texts->has_selection(), "and leaves the selection to be seen");
+	assert_equal(false, items.escape(), "a selection without the keyboard is not Escape's to clear");
+	texts->focused = true;
+	assert_equal(true, items.escape(), "Escape clears the selection of a text with the keyboard");
+	assert_equal(false, texts->has_selection(), "which is gone");
+
+	items._regions.media = {0, 0, 1000, 1000};
+	items._media_elements.push_back(std::move(elements.front()));
+	const auto own = [&items](const pointi loc)
+	{
+		std::vector<std::string> result;
+		for (const auto& c : items.context_menu(loc).own) result.emplace_back(c ? c->text : std::string{});
+		return result;
+	};
+	assert_equal(true,
+	             own(link_at) == std::vector<std::string>{std::string(tt.open_link), std::string(tt.copy_link_address),
+	                                                      std::string(tt.command_select_all)},
+	             "a right-click on the address offers to open it or copy it, and to select the text");
+	const auto on_text = items.context_menu(start).own;
+	assert_equal(1_z, on_text.size(), "a right-click on the text offers to select all of it");
+	if (!on_text.empty()) on_text.front()->invoke();
+	assert_equal_strict("Trailer https://example.com/heat now", texts->selected_text(), "Select all takes the text");
+	assert_equal(true, texts->focused, "and gives it the keyboard, for Copy");
+
+	// The keyboard's menu opens on the text holding the selection and leaves it the keyboard, as a right-click there
+	// does. A right-click anywhere else in the pane is about what is there, so Copy no longer takes the text.
+	const auto keyboard_menu_at = items.keyboard_bounds().center();
+	assert_equal(true, text.bounds.contains(keyboard_menu_at), "the keyboard is on the text holding the selection");
+	items.context_menu(keyboard_menu_at);
+	assert_equal(true, texts->focused, "so its menu leaves the text the keyboard");
+	items.context_menu({900, 900});
+	assert_equal(false, texts->focused, "a right-click off the text takes the keyboard back");
+	assert_equal(true, texts->has_selection(), "and leaves the selection to be seen");
+
+	// Several fields are a tree, whose open prose shares the one selection and whose links the keyboard reaches.
+	md->comment = core::cache("Write to mailto:me@example.com");
+	std::vector<view_element_ptr> fields;
+	items.add_description_elements(fields, item, md, {});
+	auto& tree_section = *fields.front();
+	tree_section.layout(mc, {0, 0, 400, tree_section.measure(mc, 400).cy});
+	const std::vector<view_element*> tree_roots = {&tree_section};
+	const auto tree_parts = find_keyboard_parts(tree_roots, {});
+	const auto in_tree = std::ranges::count_if(tree_parts, [](const keyboard_part& p)
+	{ return dynamic_cast<ui::property_tree_element*>(p.element) != nullptr; });
+	assert_equal(3, static_cast<int>(in_tree), "the keyboard reaches each field and the address in the open one");
+	const auto prose_part = std::ranges::find_if(tree_parts, [&tree_section](const keyboard_part& p)
+	{ return static_cast<bool>(ui::selectable_text_at(tree_section, p.bounds.center(), {})); });
+	assert_equal(true,
+	             prose_part != tree_parts.end() &&
+	                 ui::selectable_text_at(tree_section, prose_part->bounds.center(), {}).text->texts() == texts,
+	             "the tree's prose shares the panel's selection");
+}
+
 // The selection is drawn behind its text, a column wider at the end of a line whose break it takes,
 // and the text it covers loses its syntax colour so that it reads on the selection.
 static void should_draw_the_document_selection_behind_its_text()
@@ -8056,8 +8176,14 @@ static void should_keep_each_sorts_own_direction()
 	setting.sort_sizes_ascending = true;
 	assert_equal("a10.jpg,c.jpg,a2.jpg,b.jpg"s, order_of(group_by::file_type, sort_by::size),
 	             "sizes smallest first, a tie by name A to Z");
+	assert_equal("a10.jpg,c.jpg,a2.jpg,b.jpg"s, order_of(group_by::size, sort_by::def),
+	             "as a size group's items are with no sort chosen");
 	assert_equal(shuffled, order_of(group_by::shuffle, sort_by::name), "a shuffle keeps its own order");
 	assert_equal(related, order_of(group_by::related, sort_by::size), "and a related search its own");
+
+	setting.sort_sizes_ascending = false;
+	assert_equal("a2.jpg,b.jpg,c.jpg,a10.jpg"s, order_of(group_by::size, sort_by::def),
+	             "and largest first when it is not ticked");
 }
 
 // Issue #147 and #113 - grouped by Year, Artist or Genre, items fall under what their files state, the artist else
@@ -8153,6 +8279,56 @@ static void should_group_by_year_artist_and_genre()
 	setting.sort_dates_descending = false;
 	s.update_item_groups();
 	assert_equal("1998,2005," + unspecified, titles(), "or oldest first, as dates are");
+}
+
+// Issue #271 - grouped by size, the groups and the items in them run largest first unless Show smallest items first
+// is ticked, as a sort by size does.
+static void should_group_by_size_in_the_size_direction()
+{
+	null_state_strategy ss;
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	view_state s(ss, as, index, make_test_player());
+	s.view_mode(view_type::items);
+
+	const auto sizes_ascending = setting.sort_sizes_ascending;
+	const core::scope_exit restore([sizes_ascending] { setting.sort_sizes_ascending = sizes_ascending; });
+
+	const auto make_item = [](const std::string& name, const int64_t size)
+	{
+		df::index_file_item indexed;
+		indexed.name = core::cache(name);
+		indexed.ft = files::file_type_from_name(indexed.name);
+		indexed.size = core::file_size(size);
+		return std::make_shared<df::item_element>(core::file_path("c:\\" + name), indexed);
+	};
+
+	s.append_items({},
+	               df::item_set({make_item("big.jpg", 5'000'000), make_item("tiny.jpg", 700),
+	                             make_item("mid.jpg", 400'000), make_item("tiny2.jpg", 800),
+	                             make_item("empty.jpg", 0)}),
+	               {}, true, true);
+
+	const auto order = [&s]
+	{
+		std::vector<std::string> names;
+		for (const auto& g : s.groups())
+			for (const auto& i : g->items()) names.emplace_back(i->name());
+		return core::combine(names, ",", false);
+	};
+
+	setting.sort_sizes_ascending = false;
+	s.group_order(group_by::size, {});
+	s.update_item_groups();
+	assert_equal(4_z, s.groups().size(), "the two small items share a group, and a file of no size has its own");
+	assert_equal("big.jpg,mid.jpg,tiny2.jpg,tiny.jpg,empty.jpg"s, order(),
+	             "largest first, the groups and the items in them, with the file of no size last");
+
+	setting.sort_sizes_ascending = true;
+	s.update_item_groups();
+	assert_equal("tiny.jpg,tiny2.jpg,mid.jpg,big.jpg,empty.jpg"s, order(),
+	             "and smallest first when it is ticked, the file of no size last still");
 }
 
 // A detail group is headed by its columns, which sort that group alone - its own way first, then the other - and
@@ -8312,6 +8488,81 @@ static void should_sort_and_size_a_detail_group_from_its_headings()
 	resort();
 	assert_equal("a.mp3,b.mp3,c.mp3"s, names(*group), "a sort from the toolbar is every group's");
 	assert_equal(-1, s.detail_choice(audio)->sort_column, "and sets the headings' sorts aside");
+}
+
+// docs/design.md#application-structure: a detail group's headings open a menu of its columns, each ticked while it is
+// shown; one hidden there leaves every details list until it is shown again (#275).
+static void should_hide_a_details_column_from_its_headings()
+{
+	null_state_strategy ss;
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	view_state s(ss, as, index, make_test_player());
+
+	const auto saved = setting.hidden_detail_columns;
+	const core::scope_exit restore([saved] { setting.hidden_detail_columns = saved; });
+	setting.hidden_detail_columns.clear();
+
+	const auto make_item = [](const std::string& name, const int duration)
+	{
+		df::index_file_item indexed;
+		indexed.name = core::cache(name);
+		indexed.ft = files::file_type_from_name(indexed.name);
+		indexed.size = core::file_size{static_cast<uint64_t>(duration) * 1000};
+		const auto md = std::make_shared<prop::item_metadata>();
+		md->duration = static_cast<uint16_t>(duration);
+		indexed.metadata.store(md);
+		return std::make_shared<df::item_element>(core::file_path("c:\\" + name), indexed);
+	};
+	const auto group = std::make_shared<df::item_group>(s,
+	                                                    df::item_elements{make_item("b.mp3", 30),
+	                                                                      make_item("a.mp3", 90)},
+	                                                    df::item_group_display::detail,
+	                                                    df::group_key(group_key_type::audio));
+
+	listing_draw_context dc({0, 0, 800, 1000});
+	const auto draw = [&]
+	{
+		const auto extent = group->measure(dc, 800);
+		group->layout(dc, recti(0, 0, 800, extent.cy));
+		for (const auto& i : group->items()) group->update_detail_row_layout(dc, i, false);
+		group->update_row_layout(dc);
+		group->render_headings(dc, {}, recti(0, 0, 800, 1000));
+	};
+	const auto headed = [&group](const df::detail_column c)
+	{
+		return std::ranges::find(group->_heading_cells, c, &df::item_group::heading_cell::column) !=
+		       group->_heading_cells.end();
+	};
+	const auto size_row = [](const std::vector<ui::command_ptr>& menu)
+	{
+		const auto found = std::ranges::find_if(menu, [](const ui::command_ptr& c)
+		{ return c && c->text == tt.prop_name_size.sv(); });
+		return found == menu.end() ? nullptr : *found;
+	};
+
+	draw();
+	assert_equal(true, headed(df::detail_column::file_size) && headed(df::detail_column::duration),
+	             "the size and the length head their columns");
+
+	const auto shown = size_row(group->column_commands());
+	assert_equal(true, shown && shown->checked, "the headings' menu offers Size, ticked as it is shown");
+	if (!shown) return;
+	shown->invoke();
+	draw();
+	assert_equal(false, headed(df::detail_column::file_size), "chosen, it hides the column");
+	assert_equal(0, group->_row_draw_info.file_size.width, "and its values");
+	assert_equal(true, headed(df::detail_column::duration), "and that column alone");
+	assert_equal("size"s, setting.hidden_detail_columns, "from every details list, kept with the settings");
+
+	const auto hidden = size_row(group->column_commands());
+	assert_equal(true, hidden && !hidden->checked, "offered again, unticked");
+	if (!hidden) return;
+	hidden->invoke();
+	draw();
+	assert_equal(true, headed(df::detail_column::file_size), "to show it");
+	assert_equal(std::string{}, setting.hidden_detail_columns, "in every details list");
 }
 
 // The item under the pointer is marked at once: a fade trails a pointer moving down a list.
@@ -10164,6 +10415,82 @@ static void should_link_the_folder_of_an_item_found_elsewhere()
 	assert_equal(true, draws_folder(elsewhere, "notes.bin"), "so does a file that is not media");
 }
 
+// docs/selection-controls.md#text-to-read: an address in a title is a link of its own - a click on it opens it, where a
+// click on the rest searches for what is related - and the title's menu opens or copies it, and copies the title.
+static void should_open_an_address_in_a_title()
+{
+	null_state_strategy ss;
+	null_async_strategy as;
+	const location_cache locations;
+	index_state index(as, locations);
+	view_state state(ss, as, index, make_test_player());
+	common_display_state_t common;
+
+	const auto title = "Heat https://example.com/heat"sv;
+	const auto md = std::make_shared<prop::item_metadata>();
+	md->title = core::cache(title);
+	df::index_file_item indexed;
+	indexed.name = core::cache("heat.jpg"sv);
+	indexed.ft = files::file_type_from_name(indexed.name);
+	indexed.metadata.store(md);
+	state._display = std::make_shared<display_state_t>(as, common);
+	state._display->_item1 = std::make_shared<df::item_element>(test_files_folder().combine_file("heat.jpg"), indexed);
+	state._display->_is_one = true;
+
+	const auto panel = state.create_selection_controls();
+	listing_draw_context dc({0, 0, 1000, 1000});
+	dc.colors.alpha = 1;
+	panel->layout(dc, recti(0, 0, 800, panel->measure(dc, 800).cy));
+	panel->render(dc, {});
+
+	view_element* title_element = nullptr;
+	pointi title_offset;
+	const std::function<void(view_element&, pointi)> find = [&](view_element& e, const pointi offset)
+	{
+		if (title_element) return;
+		if (dynamic_cast<const context_commands_source*>(&e))
+		{
+			title_element = &e;
+			title_offset = offset;
+			return;
+		}
+		e.visit_children([&](view_element& c) { find(c, offset + e.children_offset()); });
+	};
+	find(*panel, {});
+	const auto drawn = std::ranges::find_if(dc.texts, [title](const auto& t) { return t.text == title; });
+	assert_equal(true, title_element && drawn != dc.texts.end(), "the title is drawn, and offers commands of its own");
+	if (!title_element || drawn == dc.texts.end()) return;
+
+	// The title is centred where it is drawn, its address after "Heat ".
+	const auto left = drawn->clip.left + (drawn->clip.width() - static_cast<int>(title.size()) * 8) / 2;
+	const pointi on_address{left + 17 * 8, drawn->clip.center().y};
+	const pointi on_word{left + 2 * 8, drawn->clip.center().y};
+
+	detached_test_host host;
+	hit_test_context ctx(on_address, recti(0, 0, 1000, 1000));
+	const auto controller = title_element->controller_from_location(host, on_address, title_offset, ctx);
+	assert_equal(true, controller && controller->bounds().width() == 24 * 8,
+	             "the address is a link of its own, apart from the search the rest of the title runs");
+
+	const auto& source = dynamic_cast<const context_commands_source&>(*title_element);
+	const auto names = [&](const pointi loc)
+	{
+		std::vector<std::string> result;
+		for (const auto& c : source.context_commands(loc, title_offset)) result.emplace_back(c->text);
+		return result;
+	};
+	assert_equal(true,
+	             names(on_address) == std::vector<std::string>{std::string(tt.open_link),
+	                                                           std::string(tt.copy_link_address),
+	                                                           std::string(tt.copy_title)},
+	             "a right-click on the address offers to open it or copy it, and to copy the title");
+	assert_equal(true,
+	             names(on_word) ==
+	                 std::vector<std::string>{str_format(tt.open_link_fmt.sv(), "https://example.com/heat"),
+	                                          std::string(tt.copy_title)},
+	             "on the rest of the title, to open the address it holds, and to copy the title");
+}
+
 // Whom a picture names stands beside where and when it was taken - each name a way to the other pictures naming them
 // - in the panel and in full screen alike.
 static void should_name_the_people_in_a_picture()
@@ -11981,6 +12308,8 @@ void register_view_tests(view_state& /*state*/, test_registry& tests)
 	          should_record_the_state_each_document_line_starts_in);
 	tests.add("Should select document text by dragging"s, should_select_document_text_by_dragging);
 	tests.add("Should release the document on a press elsewhere"s, should_release_the_document_on_a_press_elsewhere);
+	tests.add("Should select the panel's text and open its links"s, should_select_the_panels_text_and_open_its_links);
+	tests.add("Should open an address in a title"s, should_open_an_address_in_a_title);
 	tests.add("Should draw the document selection behind its text"s,
 	          should_draw_the_document_selection_behind_its_text);
 	tests.add("Should use common document panels and tables"s, should_use_common_document_panels_and_tables);
@@ -12012,8 +12341,10 @@ void register_view_tests(view_state& /*state*/, test_registry& tests)
 	tests.add("Should keep each sort's own direction"s, should_keep_each_sorts_own_direction);
 	// Issue #147 and #113 - group by year, artist and genre
 	tests.add("Should group by year, artist and genre"s, should_group_by_year_artist_and_genre);
+	tests.add("Issue #271: Should group by size in the size direction"s, should_group_by_size_in_the_size_direction);
 	tests.add("Should sort and size a detail group from its headings"s,
 	          should_sort_and_size_a_detail_group_from_its_headings);
+	tests.add("Should hide a details column from its headings"s, should_hide_a_details_column_from_its_headings);
 	tests.add("Should mark the hovered item at once"s, should_mark_the_hovered_item_at_once);
 	tests.add("Should play on to the next episode"s, should_play_on_to_the_next_episode);
 }

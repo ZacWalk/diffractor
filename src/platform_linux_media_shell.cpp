@@ -45,6 +45,11 @@ platform::file_op_result df::write_shell_tags(core::file_path, const std::vector
 	return {platform::file_op_result_code::failed, "shell tags are not available on this platform"};
 }
 
+platform::file_op_result df::write_shell_metadata(core::file_path, const metadata_result&)
+{
+	return {platform::file_op_result_code::failed, "shell properties are not available on this platform"};
+}
+
 df::metadata_result df::read_shell_metadata(core::file_path)
 {
 	return {};

@@ -174,11 +174,12 @@ namespace ui
 	public:
 		edit_control(frame& /*h*/, const std::string_view label, std::string& v,
 		             const std::function<void(std::string_view)>& changed = {},
-		             std::function<word_completions(std::string_view, size_t)> complete_word = {}) :
-			labelled_edit_element(label), _val(v)
+		             std::function<word_completions(std::string_view, size_t)> complete_word = {},
+		             std::string cue = {}) : labelled_edit_element(label), _val(v)
 		{
 			edit_styles edit_style;
 			edit_style.complete_word = std::move(complete_word);
+			edit_style.cue = std::move(cue);
 			_edit = ui::text_input(v, [this, changed](const std::string_view text)
 			{
 				_val = text;
@@ -232,10 +233,11 @@ namespace ui
 
 	public:
 		edit_picker_control(frame& parent, std::string& v, std::vector<std::string> auto_completes,
-		                    std::function<void(std::string_view)> changed = {}) :
+		                    std::function<void(std::string_view)> changed = {}, std::string cue = {}) :
 			_val(v), _auto_completes(std::move(auto_completes)), _parent(parent.id()), _changed(std::move(changed))
 		{
 			edit_styles edit_style;
+			edit_style.cue = std::move(cue);
 			_edit = ui::text_input(v, [this](const std::string_view text) { changed_to(text); }, edit_style);
 
 			const auto c = std::make_shared<command>();
@@ -342,14 +344,15 @@ namespace ui
 		// Text that is not prose - a search, a folder - is not spell checked.
 		multi_line_edit_control(frame& /*h*/, std::string& v, const int height = 6, const bool wants_return = false,
 		                        std::function<void(std::string_view)> changed = {}, const bool spelling = true,
-		                        std::function<word_completions(std::string_view, size_t)> complete_word = {}) :
-			_text(v), _edit_height(height), _changed(std::move(changed))
+		                        std::function<word_completions(std::string_view, size_t)> complete_word = {},
+		                        std::string cue = {}) : _text(v), _edit_height(height), _changed(std::move(changed))
 		{
 			edit_styles edit_style;
 			edit_style.multi_line = true;
 			edit_style.want_return = wants_return;
 			if (spelling) edit_style.spelling = &spell_dictionary();
 			edit_style.complete_word = std::move(complete_word);
+			edit_style.cue = std::move(cue);
 			_edit = ui::text_input(v, [this](const std::string_view text)
 			{
 				_text = text;
@@ -2018,6 +2021,7 @@ namespace ui
 		bool& _val;
 		bool _is_wide_format;
 		bool _collapse_child = false;
+		bool _child_always_enabled = false;
 		mutable sizei _check_extent;
 		mutable sizei _child_extent;
 		view_element_ptr _child;
@@ -2025,6 +2029,7 @@ namespace ui
 		std::string _details;
 
 		bool child_shown() const { return _child && (!_collapse_child || _val); }
+		bool child_enabled() const { return _val || _child_always_enabled; }
 
 		void make_check(const std::string_view text, const bool is_radio, std::function<void(bool checked)> f,
 		                const int radio_group)
@@ -2059,7 +2064,7 @@ namespace ui
 		void child(view_element_ptr child)
 		{
 			_child = std::move(child);
-			if (_child) enable_element(_child, _val);
+			if (_child) enable_element(_child, child_enabled());
 		}
 
 		// Opt in to collapsing: an unchecked box then shows only its label, so a long form of
@@ -2070,6 +2075,14 @@ namespace ui
 			if (_child) show_element(_child, _val);
 		}
 
+		// Opt in to a child that works whatever the box says: the box then says only whether what the
+		// child holds is in play, as for a field written once it is changed.
+		void keep_child_enabled()
+		{
+			_child_always_enabled = true;
+			if (_child) enable_element(_child, true);
+		}
+
 		// The box, then the options it governs, which an unticked box disables.
 		void visit_children(core::function_ref<void(view_element&)> visit) const override
 		{
@@ -2077,12 +2090,12 @@ namespace ui
 			if (_child) visit(*_child);
 		}
 
-		bool child_interactive() const { return _val && child_shown() && _child && _child->is_visible(); }
+		bool child_interactive() const { return child_enabled() && child_shown() && _child && _child->is_visible(); }
 
 		void on_check(const bool checked) const
 		{
 			_val = checked;
-			if (_child) enable_element(_child, checked);
+			if (_child) enable_element(_child, child_enabled());
 			if (_child && _collapse_child) show_element(_child, checked);
 		}
 
@@ -2179,7 +2192,7 @@ namespace ui
 		{
 			if (event.type == view_element_event_type::initialise)
 			{
-				if (_child) enable_element(_child, _val);
+				if (_child) enable_element(_child, child_enabled());
 				if (_child && _collapse_child) show_element(_child, _val);
 			}
 		}

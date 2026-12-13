@@ -10,7 +10,7 @@
 
 .PARAMETER Command
     The command to execute:
-    - desktop     : Build desktop versions (diffractor32.exe, diffractor64.exe), create ZIP and NSIS installer
+    - desktop     : Build desktop versions (diffractor32.exe, diffractor64.exe), and an installer and a ZIP of each
     - store       : Build Windows Store version (MSIX package)
     - deploy      : Deploy build artifacts to Google Cloud Storage
     - release     : Create GitHub release with tag and upload installer/zip assets
@@ -38,7 +38,8 @@
 
 .EXAMPLE
     pwsh -File tools/diffractor.ps1 release
-    Create GitHub release, tag code, and upload diffractor-setup.exe and diffractor.zip
+    Create GitHub release, tag code, and upload each build's installer and zip: diffractor-setup.exe and
+    diffractor.zip (64-bit), diffractor-setup-x86.exe and diffractor-x86.zip (32-bit)
 
 .EXAMPLE
     pwsh -File tools/diffractor.ps1 cpu
@@ -272,11 +273,11 @@ function Show-Usage {
     Write-Host ""
     Write-Host "Current Version: $($version.FileVersion)" -ForegroundColor Green
     Write-Host ""
-    Write-Host "Usage: pwsh -File tools/diffractor.ps1 <command>, or .\dd.ps1 <command> through dd"
+    Write-Host "Usage: pwsh -File tools/diffractor.ps1 <command>; .\dd.ps1 publish runs its release command"
     Write-Host ""
     Write-Host "Commands:"
-    Write-Host "  desktop      Build desktop versions (Win32 + x64), runs tests, auto-increments build number"
-    Write-Host "               (-NoBump here, --no-bump true through dd, keeps it)"
+    Write-Host "  desktop      Build desktop versions (Win32 + x64) and an installer and ZIP of each, runs tests,"
+    Write-Host "               auto-increments build number (-NoBump keeps it)"
     Write-Host "  store        Build Windows Store version (MSIX), runs tests, auto-increments build number (-NoBump keeps it)"
     Write-Host "  deploy       Deploy desktop build artifacts to Google Cloud Storage"
     Write-Host "  release      Create GitHub release with tag and upload installers"
@@ -562,6 +563,22 @@ function Copy-LicenceTexts {
     Copy-Item (Join-Path $RepoRoot "licences/Apache-2.0.txt") (Join-Path $Destination "LICENSE.sface.txt") -Force
 }
 
+function Get-DesktopPackages {
+    # Each desktop build ships as an installer and a zip of its own. The 64-bit build's keep the names every earlier
+    # release gave the one installer and zip that carried both builds - the names the updaters of copies already
+    # installed fetch from diffractor.com - and the 32-bit build's end in -x86. installer/diff.nsi names its installers
+    # the same, and the updater asks for the one for the Windows it runs on.
+    @(
+        [pscustomobject]@{ Arch = 'x64'; Exe = 'diffractor64.exe'; Setup = 'diffractor-setup.exe'; Zip = 'diffractor.zip'; Label = '64-bit' }
+        [pscustomobject]@{ Arch = 'x86'; Exe = 'diffractor32.exe'; Setup = 'diffractor-setup-x86.exe'; Zip = 'diffractor-x86.zip'; Label = '32-bit' }
+    )
+}
+
+function Get-DesktopArtifacts {
+    # What desktop leaves in the repository root, and release and deploy publish: each build's installer and zip.
+    foreach ($package in Get-DesktopPackages) { $package.Setup; $package.Zip }
+}
+
 function Build-Desktop {
     param(
         [switch]$NoBump
@@ -583,10 +600,7 @@ function Build-Desktop {
     # Clean previous builds
     Write-Host ""
     Write-Host "Cleaning previous release artifacts..." -ForegroundColor Yellow
-    $filesToClean = @(
-        "diffractor-setup.exe",
-        "diffractor.zip"
-    )
+    $filesToClean = Get-DesktopArtifacts
     foreach ($file in $filesToClean) {
         $path = Join-Path $RepoRoot $file
         if (Test-Path $path) {
@@ -608,7 +622,7 @@ function Build-Desktop {
     # Gate on the exact binary being shipped, before it is signed and packaged
     Invoke-Tests -Exe $exe64
 
-    # The installer and the zip ship the 32-bit binary too, and a compiler can break that one alone: MSVC 19.51's x86
+    # The installers and the zips ship the 32-bit binary too, and a compiler can break that one alone: MSVC 19.51's x86
     # whole-program optimisation left FFmpeg's buffer references uninitialised while every x64 test passed.
     Write-Host ""
     Write-Host "Running unit tests ($([System.IO.Path]::GetFileName($exe32)))..." -ForegroundColor Yellow
@@ -622,12 +636,12 @@ function Build-Desktop {
     Write-Host ""
     Invoke-SignTool -Description "desktop executables" -Files @($exe32, $exe64)
 
-    # Staged into exe\ before either package is made: the installer and the zip both take them from there.
+    # Staged into exe\ before any package is made: the installers and the zips all take them from there.
     Copy-LicenceTexts -Destination $SourceFilesDir
     
-    # Build NSIS installer
+    # Build the NSIS installers, one for each build
     Write-Host ""
-    Write-Host "Building NSIS installer..." -ForegroundColor Yellow
+    Write-Host "Building NSIS installers..." -ForegroundColor Yellow
     $nsis = "C:\Program Files (x86)\NSIS\makensis.exe"
     $nsiScript = Join-Path $InstallerDir "diff.nsi"
     
@@ -635,18 +649,21 @@ function Build-Desktop {
         Write-Host "Error: NSIS not found at $nsis" -ForegroundColor Red
         exit 1
     }
-    
-    & $nsis /INPUTCHARSET UTF8 $nsiScript
-    
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "Error: NSIS installer build failed" -ForegroundColor Red
-        exit $LASTEXITCODE
+
+    $packages = Get-DesktopPackages
+    foreach ($package in $packages) {
+        & $nsis /INPUTCHARSET UTF8 "/DARCH=$($package.Arch)" $nsiScript
+
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "Error: NSIS $($package.Label) installer build failed" -ForegroundColor Red
+            exit $LASTEXITCODE
+        }
     }
     
-    # Sign installer
+    # Sign installers
     Write-Host ""
-    $installer = Join-Path $RepoRoot "diffractor-setup.exe"
-    Invoke-SignTool -Description "installer" -Files @($installer)
+    $installers = @($packages | ForEach-Object { Join-Path $RepoRoot $_.Setup })
+    Invoke-SignTool -Description "installers" -Files $installers
     
     # Add symbols to symbol store
     Write-Host ""
@@ -656,15 +673,13 @@ function Build-Desktop {
     Add-ToSymbolStore -File (Join-Path $SourceFilesDir "diffractor64.exe")
     Add-ToSymbolStore -File (Join-Path $SourceFilesDir "diffractor64.pdb")
     
-    # Create portable ZIP
+    # Create the portable ZIPs, one for each build
     Write-Host ""
-    Write-Host "Creating portable ZIP..." -ForegroundColor Yellow
+    Write-Host "Creating portable ZIPs..." -ForegroundColor Yellow
     $sevenZip = Get-SevenZip
     Push-Location $SourceFilesDir
     
-    $zipFiles = @(
-        "diffractor32.exe",
-        "diffractor64.exe",
+    $sharedFiles = @(
         "diffractor-tools.json",
         "LICENSE.txt",
         "COPYING.LGPLv3.txt",
@@ -681,13 +696,16 @@ function Build-Desktop {
         "dictionaries\en_US.aff",
         "dictionaries\en_US.dic"
     )
-    
-    & $sevenZip a -tzip -mx9 "..\diffractor.zip" @zipFiles
-    
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "Error: ZIP creation failed" -ForegroundColor Red
-        Pop-Location
-        exit $LASTEXITCODE
+
+    foreach ($package in $packages) {
+        $zipFiles = @($package.Exe) + $sharedFiles
+        & $sevenZip a -tzip -mx9 "..\$($package.Zip)" @zipFiles
+
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "Error: $($package.Label) ZIP creation failed" -ForegroundColor Red
+            Pop-Location
+            exit $LASTEXITCODE
+        }
     }
     
     Pop-Location
@@ -700,10 +718,12 @@ function Build-Desktop {
     Write-Host "Version: $($version.FileVersion)"
     Write-Host ""
     Write-Host "Output files:"
-    Write-Host "  diffractor-setup.exe    Desktop installer"
-    Write-Host "  diffractor.zip          Portable distribution"
-    Write-Host "  exe\diffractor32.exe    32-bit executable"
-    Write-Host "  exe\diffractor64.exe    64-bit executable"
+    foreach ($package in $packages) {
+        Write-Host ("  {0,-26}Desktop installer ({1})" -f $package.Setup, $package.Label)
+        Write-Host ("  {0,-26}Portable distribution ({1})" -f $package.Zip, $package.Label)
+    }
+    Write-Host "  exe\diffractor32.exe      32-bit executable"
+    Write-Host "  exe\diffractor64.exe      64-bit executable"
     Write-Host ""
 }
 
@@ -1161,12 +1181,8 @@ function New-GitHubRelease {
     $releaseName = "Diffractor $($version.VersionString)"
     
     # Check that build artifacts exist
-    $installer = Join-Path $RepoRoot "diffractor-setup.exe"
-    $zipFile = Join-Path $RepoRoot "diffractor.zip"
-    
-    $missingFiles = @()
-    if (-not (Test-Path $installer)) { $missingFiles += "diffractor-setup.exe" }
-    if (-not (Test-Path $zipFile)) { $missingFiles += "diffractor.zip" }
+    $artifacts = @(Get-DesktopArtifacts)
+    $missingFiles = @($artifacts | Where-Object { -not (Test-Path (Join-Path $RepoRoot $_)) })
     
     if ($missingFiles.Count -gt 0) {
         Write-Host "Error: Missing build artifacts:" -ForegroundColor Red
@@ -1228,12 +1244,12 @@ function New-GitHubRelease {
         exit 1
     }
 
+    $assetPaths = @($artifacts | ForEach-Object { Join-Path $RepoRoot $_ })
     & gh release create $tagName `
         --title $releaseName `
         --target $releaseTarget `
         --generate-notes `
-        $installer `
-        $zipFile
+        @assetPaths
     
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Error: Failed to create GitHub release" -ForegroundColor Red
@@ -1250,8 +1266,7 @@ function New-GitHubRelease {
     Write-Host "URL: https://github.com/ZacWalk/diffractor/releases/tag/$tagName"
     Write-Host ""
     Write-Host "Uploaded assets:"
-    Write-Host "  - diffractor-setup.exe"
-    Write-Host "  - diffractor.zip"
+    foreach ($file in $artifacts) { Write-Host "  - $file" }
     Write-Host ""
 }
 
@@ -1517,12 +1532,8 @@ function Deploy-Desktop {
     Write-Host "============================================================================" -ForegroundColor Cyan
     
     # Check that build artifacts exist
-    $installer = Join-Path $RepoRoot "diffractor-setup.exe"
-    $zipFile = Join-Path $RepoRoot "diffractor.zip"
-    
-    $missingFiles = @()
-    if (-not (Test-Path $installer)) { $missingFiles += "diffractor-setup.exe" }
-    if (-not (Test-Path $zipFile)) { $missingFiles += "diffractor.zip" }
+    $artifacts = @(Get-DesktopArtifacts)
+    $missingFiles = @($artifacts | Where-Object { -not (Test-Path (Join-Path $RepoRoot $_)) })
     
     if ($missingFiles.Count -gt 0) {
         Write-Host "Error: Missing build artifacts:" -ForegroundColor Red
@@ -1545,7 +1556,8 @@ function Deploy-Desktop {
     Write-Host ""
     Write-Host "Uploading to gs://diffractor/..." -ForegroundColor Yellow
     
-    & gsutil -m cp $installer $zipFile gs://diffractor/
+    $assetPaths = @($artifacts | ForEach-Object { Join-Path $RepoRoot $_ })
+    & gsutil -m cp @assetPaths gs://diffractor/
     
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Error: Upload failed" -ForegroundColor Red
@@ -1558,8 +1570,7 @@ function Deploy-Desktop {
     Write-Host "============================================================================" -ForegroundColor Green
     Write-Host ""
     Write-Host "Uploaded files:"
-    Write-Host "  https://storage.googleapis.com/diffractor/diffractor-setup.exe"
-    Write-Host "  https://storage.googleapis.com/diffractor/diffractor.zip"
+    foreach ($file in $artifacts) { Write-Host "  https://storage.googleapis.com/diffractor/$file" }
     Write-Host ""
 }
 

@@ -3619,7 +3619,7 @@ df::search_result df::search_matcher::match_term(const core::cached folder_name,
 		const auto duplicates = file.duplicates.load();
 		auto has_dups = duplicates.count > 1;
 
-		// A folder's copies: the sets the index found it shares with another folder.
+		// A folder's copies: the sets the index found with a member in it or a folder below it.
 		if (!term.text.empty())
 		{
 			const auto found = _copy_groups.find(term.text);

@@ -82,15 +82,25 @@ namespace df
 	bool can_scan();
 	scan_result scan(core::folder_path save_path);
 
-	// Shell metadata, tags, and cloud-placeholder thumbnails
+	// Shell metadata, tags, and cloud-placeholder thumbnails. What Explorer shows of a file, as its property store reads
+	// it - for a JPEG or TIFF, through Windows' photo handler and its policies over EXIF, IPTC and XMP. The rating is
+	// the shell's, 1 to 99, and the date taken local time, as Explorer shows them.
 	struct metadata_result
 	{
 		std::optional<std::string> title;
+		std::optional<std::string> comment;
+		std::optional<std::string> subject;
+		std::vector<std::string> authors;
+		std::optional<std::string> copyright;
 		std::vector<std::string> tags;
 		std::optional<int> rating;
+		std::optional<core::date_t> date_taken;
 	};
 
 	platform::file_op_result write_shell_tags(core::file_path path, const std::vector<std::string>& tags);
+	// Writes through the same store, as an edit in Explorer's Details does: each value given, an empty text taking its
+	// property out, and the authors and tags where there are any.
+	platform::file_op_result write_shell_metadata(core::file_path path, const metadata_result& values);
 	metadata_result read_shell_metadata(core::file_path path);
 
 	enum class get_cached_file_properties_response

@@ -59,7 +59,9 @@ A session reads by default; the client's configuration, which is the user's, gra
 The tiers hold however a command is reached, as libdesktop's agent mode
 [says](https://github.com/ZacWalk/libdesktop/blob/main/docs/mcp.md#what-a-session-may-do). Diffractor's commands
 need what [app_mcp.cpp](../src/app_mcp.cpp)'s `rule_of` says: those that change files, the face book, the
-clipboard or the system need `write`, and those that open the help, a file's folder or a map need `launch`.
+clipboard or the system need `write`, and those that open the help, a file's folder or a map need `launch`. So
+does an address in the panel's text, which `ui_controls` lists as a link that needs `launch` and `ui_act` will not
+press without it ([selection controls](selection-controls.md#text-to-read)).
 `command_run` refuses `exit` - closing the input ends the session - and the commands that work through the
 system's own windows or install another version. Steps of `ui_input` or `tutorial_run` that would run a refused
 command are refused before any is played. The window's own Close is left to whoever watches a visible session.
@@ -240,7 +242,16 @@ pictures it shows, and `-profile:<folder>` for its settings.
 JPEG, WebP, JPEG XL or AVIF as well as PNG, by the path's extension, with libfiles' encoders. Pictures for the
 documentation take a session with `-mcp-allow:capture` - and `write`, for `ui_input` - a collection and profile of
 its own, `window` to set the size, then `navigate`, `select`, `command_run` and `ui_input` to set the scene;
-libdesktop's `mcp_client.py` saves them compressed.
+libdesktop's `mcp_client.py` saves them compressed. The README's `screenshot.webp` is one, of the sample collection
+in `C:\diffractor\collection` with a copy of its profile:
+
+```powershell
+Copy-Item C:\diffractor\Profile C:\Temp\diffractor-shot -Recurse
+python ..\libdesktop\tools\mcp_client.py --exe .\exe\diffractor64.exe --allow write,capture --size 1415x874 `
+  --args "/profile:C:\Temp\diffractor-shot" "/collection:C:\diffractor\collection" --call wait_until_idle timeout_s=120 `
+  --call navigate "to=C:\diffractor\collection" --call wait_until_idle `
+  --call select "names=2021-01-05 18.45.43.jpg" --call wait_until_idle --call screenshot path=screenshot.webp
+```
 
 ## 9. Testing and diagnostics
 

@@ -32,6 +32,11 @@ static constexpr auto support_url = "https://github.com/ZacWalk/diffractor/issue
 static constexpr auto donate_url = "https://www.paypal.com/donate/?hosted_button_id=HX5NRS9JGKLRL";
 
 #ifndef DIFFRACTOR_PACKAGE_UPDATES
+std::string_view update_installer_name(const platform::machine_arch machine)
+{
+	return machine == platform::machine_arch::x86 ? "diffractor-setup-x86.exe"sv : "diffractor-setup.exe"sv;
+}
+
 void show_update_dialog(view_state& s, ui::frame& parent)
 {
 	const auto title = tt.update_title;
@@ -166,11 +171,12 @@ void show_update_dialog(view_state& s, ui::frame& parent)
 		};
 
 		constexpr std::string_view expected_signer = "Zachariah Walker";
+		// The Windows, not the build: a 32-bit Diffractor on 64-bit Windows updates to the 64-bit one, as the
+		// installer that carried both builds installed.
+		const auto installer = std::string(update_installer_name(platform::environment().machine));
 
-		s.queue_async(async_queue::web, [download_complete, expected_signer] {
-			platform::download_and_verify("diffractor.com"sv, "diffractor-setup.exe"sv, expected_signer,
-			                              download_complete);
-		});
+		s.queue_async(async_queue::web, [download_complete, expected_signer, installer]
+		{ platform::download_and_verify("diffractor.com"sv, installer, expected_signer, download_complete); });
 
 		if (dlg->show_modal(std::move(controls)) == ui::close_result::ok)
 		{

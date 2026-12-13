@@ -4299,8 +4299,7 @@ bool app_frame::pre_init()
 	(void)crash_files();
 
 #ifndef WINSTORE
-	// What a crash report says of this run, in case it is the one a fatal signal ends (a run that crashes in process
-	// has the whole of it in front of it, and needs none of this).
+	// What a crash report says of this run, in case it is the one a crash ends.
 	df::keep_crash_report_text();
 #endif
 
@@ -4401,10 +4400,10 @@ bool app_frame::init(const std::string_view command_line_text)
 	core::log(__FUNCTION__, std::format("is_app_installed {}", is_app_installed()));
 
 #ifndef WINSTORE
-	// A run that was ended by a fatal signal left a report, which says what it had open: those files are skipped
-	// from here on, before anything scans, and the report is dealt with once the window is up (the settings it is
-	// dealt with by are this run's own, and are final by now). Linux's runs leave them; Windows reports in process.
-	df::collect_crash_reports(crash_files(), df::read_pending_crash_reports(),
+	// A run that crashed left a report, which says what it had open: those files are skipped from here on, before
+	// anything scans, and the report is dealt with once the window is up (the settings it is dealt with by are this
+	// run's own, and are final by now).
+	df::collect_crash_reports(crash_files(), platform::read_pending_crash_reports(),
 	                          {.run_may_report = df::run_reports_to_diffractor(),
 	                           .user_allows = setting.send_crash_dumps});
 #endif
@@ -4781,79 +4780,40 @@ int main(int argc, char** argv)
 	return platform::run(app, argc, argv);
 }
 
-void app_frame::crash([[maybe_unused]] const core::file_path dump_file_path)
+void app_frame::crash(const platform::crash_info& info)
 {
-	// Claimed atomically: a test-then-increment let a second thread faulting inside this handler
-	// start its own report and post a duplicate.
+	// Told on the crash reporter's thread while the thread that crashed waits, so nothing here waits on another thread
+	// or sends to a window. The report and minidump are written by now, and the next start sends them; what is left is
+	// what this machine keeps of the crash.
 	auto unclaimed = 0;
 
 	if (df::handling_crash.compare_exchange_strong(unclaimed, 1))
 	{
 		const core::scope_exit release_claim([] { --df::handling_crash; });
 
-		if (_app_frame)
+		flush_open_files_to_crash_files_list(info.thread);
+		log_open_files_to_crash_files_list(info.thread);
+
+		core::log(__FUNCTION__, "*** CRASH ***");
+
+		if (const auto last_loaded = df::last_loaded_path.load(std::memory_order_relaxed); !last_loaded.is_empty())
 		{
-			_app_frame->show(false);
+			core::log(__FUNCTION__, std::format("Last file type opened: {}", last_loaded.extension()));
 		}
 
-		flush_open_files_to_crash_files_list();
+		const auto* const render_func = render::rendering_func.load(std::memory_order_relaxed);
 
-#ifndef WINSTORE
-		// Asked here too: an agent session's Options page can tick crash reports back on.
-		if (setting.send_crash_dumps && df::network_allowed)
+		if (!core::is_empty(render_func))
 		{
-			core::log(__FUNCTION__, "*** CRASH ***");
-
-			if (const auto last_loaded = df::last_loaded_path.load(std::memory_order_relaxed); !last_loaded.is_empty())
-			{
-				core::log(__FUNCTION__, std::format("Last file type opened: {}", last_loaded.extension()));
-			}
-
-			const auto* const render_func = render::rendering_func.load(std::memory_order_relaxed);
-
-			if (!core::is_empty(render_func))
-			{
-				core::log(__FUNCTION__, std::format("Rendering function: {}", core::utf8_cast(render_func)));
-			}
-
-			if (dump_file_path.is_empty())
-			{
-				// Reported anyway: the logs carry the timeline, the configuration and the last file opened,
-				// which is often enough to attribute the fault without a dump.
-				core::log(__FUNCTION__, "no minidump was written - reporting logs only");
-			}
-
-			const auto log_file_path = platform::close_log();
-			const auto previous_log_path = platform::previous_log_path;
-
-			const auto now = core::utc_now();
-			const auto date = now.date();
-
-			const auto name = std::format("Diffractor-{}-{}-{:04}{:02}{:02}-{:02}{:02}{:02}.dmp", s_app_version,
-			                              g_app_build, date.year, date.month, date.day, date.hour, date.minute,
-			                              date.second);
-
-			df::crash_submission submission;
-			submission.version = s_app_version;
-			submission.build = g_app_build;
-
-			if (!dump_file_path.is_empty()) submission.files.emplace_back(dump_file_path, name);
-			if (platform::exists(log_file_path))
-				submission.files.emplace_back(log_file_path, std::string(log_file_path.name().sv()));
-			if (platform::exists(previous_log_path))
-				submission.files.emplace_back(previous_log_path, std::string(previous_log_path.name().sv()));
-
-			std::ostringstream message;
-
-			for (const auto& i : calc_app_info(_state.item_index, true))
-			{
-				message << i.first << " " << i.second << '\n';
-			}
-
-			submission.message = message.str();
-			df::post_crash_report(submission);
+			core::log(__FUNCTION__, std::format("Rendering function: {}", core::utf8_cast(render_func)));
 		}
-#endif
+
+		// The logs carry the timeline, the configuration and the last file opened, which is often enough to place
+		// the fault without a dump.
+		if (info.dump.is_empty()) core::log(__FUNCTION__, "no minidump was written");
+
+		// Flushed, so the next start sends the whole of it beside the report.
+		platform::close_log();
 	}
 }
 
@@ -5036,9 +4996,10 @@ std::string app_frame::restart_command_line()
 
 void app_frame::save_recovery_state()
 {
-	// First, so the files open when Windows terminated the process are skipped on the next start.
-	log_open_files_to_crash_files_list();
-	flush_open_files_to_crash_files_list();
+	// First, so the files open when Windows terminated the process are skipped on the next start. Which thread was
+	// the cause is not known here, so every open file is.
+	log_open_files_to_crash_files_list(0);
+	flush_open_files_to_crash_files_list(0);
 	save_options();
 }
 

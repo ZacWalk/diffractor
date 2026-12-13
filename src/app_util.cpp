@@ -35,14 +35,14 @@ crash_files_db& crash_files()
 	return instance;
 }
 
-void flush_open_files_to_crash_files_list()
+void flush_open_files_to_crash_files_list(const uint32_t crashed_thread)
 {
-	crash_files().flush_open_files();
+	crash_files().flush_open_files(crashed_thread);
 }
 
-void log_open_files_to_crash_files_list()
+void log_open_files_to_crash_files_list(const uint32_t crashed_thread)
 {
-	crash_files().log_open_files();
+	crash_files().log_open_files(crashed_thread);
 }
 
 // What a metadata write does, as the session's recent changes name it: the rating, label or tags it sets, or else

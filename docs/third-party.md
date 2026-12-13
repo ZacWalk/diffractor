@@ -11,7 +11,7 @@ MPL-2.0, apart from the files libfiles ports from libexif and libiptcdata, which
 libmug are MIT. libheif and libde265 are LGPL-3.0-or-later and FFmpeg is LGPL-2.1-or-later, all statically linked,
 so a released binary carries their LGPL obligations. Before distributing a binary:
 
-- Ship the licence texts beside it, as every release package - the installer, the portable zip and the Store
+- Ship the licence texts beside it, as every release package - the installers, the portable zips and the Store
   package - does from [licences](../licences), with Diffractor's own licence: the LGPL-3.0, the GPL-3.0 it
   incorporates and the LGPL-2.1, and the licences of libaom and of the libfacedetection and SFace weights libmug
   compiles in, each of which asks for its text with a copy. They stay out of the repository root and out of a

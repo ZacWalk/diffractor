@@ -174,6 +174,11 @@ void batch_tool_view::deactivate()
 	_original_start = {};
 	_new_start = {};
 	_new_start_seeded = false;
+	// The next opening fills Edit metadata's fields from its own selection.
+	_metadata_seeded = false;
+	_metadata_seeded_for.clear();
+	_metadata_mixed.clear();
+	_focus_description = false;
 }
 
 metadata_edits batch_tool_view::metadata_changes() const
@@ -202,6 +207,118 @@ metadata_edits batch_tool_view::metadata_changes() const
 	if (setting.set_copyright_credit) edits.copyright_credit = setting.copyright_credit;
 	if (setting.set_copyright_url) edits.copyright_url = setting.copyright_url;
 	return edits;
+}
+
+void batch_tool_view::seed_metadata_fields()
+{
+	if (_mode != batch_tool_mode::metadata) return;
+
+	const auto& items = _state.selected_items();
+	std::vector<core::file_path> selection;
+	selection.reserve(items.size());
+	for (const auto& item : items.items()) selection.emplace_back(item->path());
+	if (_metadata_seeded && selection == _metadata_seeded_for) return;
+
+	// Opening fills every field afresh; a new selection refills only the fields not typed into since.
+	const auto opening = !_metadata_seeded;
+	_metadata_seeded = true;
+	_metadata_seeded_for = std::move(selection);
+	_metadata_mixed.clear();
+
+	std::vector<prop::item_metadata_const_ptr> metadata;
+	metadata.reserve(items.size());
+	for (const auto& item : items.items()) metadata.emplace_back(item->metadata());
+
+	// What every selected item holds, an item holding nothing holding the empty value. Where two differ the field
+	// holds nothing: inventing one of the answers would be worse than saying they differ. A field filled afresh is
+	// out of the run - its box clear - until it is changed.
+	const auto fill = [&](auto& value, auto& seeded, bool& in_run, const auto& of)
+	{
+		using value_type = std::remove_cvref_t<decltype(value)>;
+		if (!opening && !(value == seeded)) return;
+
+		std::optional<value_type> held;
+		auto differ = false;
+
+		for (const auto& md : metadata)
+		{
+			auto v = md ? value_type(of(*md)) : value_type{};
+			if (!held) held = std::move(v);
+			else if (!(*held == v))
+			{
+				differ = true;
+				break;
+			}
+		}
+
+		value = differ || !held ? value_type{} : std::move(*held);
+		seeded = value;
+		in_run = false;
+		if (differ) _metadata_mixed.emplace_back(&value);
+	};
+
+	// The picker cannot show an empty date, so a selection holding none, or two, starts from today.
+	const auto fill_date = [&](core::date_t& value, core::date_t& seeded, bool& in_run, const prop::date_concept kind)
+	{
+		if (!opening && !(value == seeded)) return;
+
+		std::optional<core::date_t> held;
+		auto differ = false;
+
+		for (const auto& md : metadata)
+		{
+			const auto v = md ? md->dates.resolve(kind) : core::date_t{};
+			if (!held) held = v;
+			else if (!(*held == v))
+			{
+				differ = true;
+				break;
+			}
+		}
+
+		value = !differ && held && held->is_valid() ? *held : core::utc_now();
+		seeded = value;
+		in_run = false;
+	};
+
+	const auto text = [](core::cached prop::item_metadata::* const field)
+	{
+		return [field](const prop::item_metadata& md)
+		{
+			return (md.*field).sv();
+		};
+	};
+
+	auto& s = _metadata_seed;
+	fill(_metadata_title, s.title, setting.set_title, text(&prop::item_metadata::title));
+	fill(_metadata_comment, s.comment, setting.set_comment, text(&prop::item_metadata::comment));
+	fill(_metadata_synopsis, s.synopsis, setting.set_synopsis, text(&prop::item_metadata::synopsis));
+	fill(setting.artist, s.artist, setting.set_artist, text(&prop::item_metadata::artist));
+	fill(setting.caption, s.caption, setting.set_caption, text(&prop::item_metadata::description));
+	fill(setting.album, s.album, setting.set_album, text(&prop::item_metadata::album));
+	fill(setting.album_artist, s.album_artist, setting.set_album_artist, text(&prop::item_metadata::album_artist));
+	fill(setting.genre, s.genre, setting.set_genre, text(&prop::item_metadata::genre));
+	fill(setting.tv_show, s.show, setting.set_tv_show, text(&prop::item_metadata::show));
+	fill(setting.copyright_notice, s.copyright_notice, setting.set_copyright_notice,
+	     text(&prop::item_metadata::copyright_notice));
+	fill(setting.copyright_creator, s.copyright_creator, setting.set_copyright_creator,
+	     text(&prop::item_metadata::copyright_creator));
+	fill(setting.copyright_source, s.copyright_source, setting.set_copyright_source,
+	     text(&prop::item_metadata::copyright_source));
+	fill(setting.copyright_credit, s.copyright_credit, setting.set_copyright_credit,
+	     text(&prop::item_metadata::copyright_credit));
+	fill(setting.copyright_url, s.copyright_url, setting.set_copyright_url, text(&prop::item_metadata::copyright_url));
+	fill(_metadata_rating, s.rating, setting.set_rating,
+	     [](const prop::item_metadata& md) { return static_cast<int>(md.rating); });
+	fill(_metadata_year, s.year, setting.set_year,
+	     [](const prop::item_metadata& md) { return static_cast<int>(md.year); });
+	fill(_metadata_season, s.season, setting.set_season,
+	     [](const prop::item_metadata& md) { return static_cast<int>(md.season); });
+	fill(_metadata_episode, s.episode, setting.set_episode, [](const prop::item_metadata& md) { return md.episode; });
+	fill(_metadata_track, s.track, setting.set_track, [](const prop::item_metadata& md) { return md.track; });
+	fill(_metadata_disk, s.disk, setting.set_disk, [](const prop::item_metadata& md) { return md.disk; });
+	fill_date(_metadata_date_original, s.date_original, setting.set_original, prop::date_concept::original);
+	fill_date(_metadata_date_created, s.date_created, setting.set_created, prop::date_concept::created);
 }
 
 void batch_tool_view::refresh_convert()
@@ -450,7 +567,11 @@ void batch_tool_view::refresh()
 		return;
 	}
 
-	if (_mode == batch_tool_mode::metadata) refresh_metadata();
+	if (_mode == batch_tool_mode::metadata)
+	{
+		seed_metadata_fields();
+		refresh_metadata();
+	}
 	else refresh_dates();
 
 	append_blocked_reason();
@@ -934,83 +1055,144 @@ view_controls_host& batch_tool_view::controls(ui::frame& owner)
 	}
 	else if (_mode == batch_tool_mode::metadata)
 	{
+		// The fields are filled before the controls showing them are made, as the panel is made before the view opens.
+		seed_metadata_fields();
 		controls.emplace_back(std::make_unique<view_info_element>(icon_index::edit_metadata, tt.command_edit_metadata,
 		                                                          tt.edit_metadata_info));
 		controls.emplace_back(std::move(selection_thumbnails));
 		controls.emplace_back(std::make_unique<text_element>(format_plural_text(tt.edit_metadata_fmt, items)));
 		controls.emplace_back(std::make_unique<divider_element>());
 		controls.emplace_back(std::make_unique<text_element>(tt.metadata_select_field));
-		// Only a checked field shows its editor, so the panel stays a readable list of field names
-		// until the user chooses what this run is about.
+		// docs/design.md#metadata-editing-and-files: every field shows what the selection holds, and is in the run -
+		// its box ticked - while it holds something else. A box ticked or cleared by hand puts a field in the run as it
+		// is, or leaves it out.
 		auto make_check = [&](const text_t& label, bool& selected)
 		{
-			return std::make_unique<ui::check_control>(frame, label, selected, false, false,
-			                                           [this, &panel = *result](bool)
+			auto check = std::make_unique<ui::check_control>(frame, label, selected, false, false,
+			                                                 [this](bool) { refresh(); });
+			check->keep_child_enabled();
+			return check;
+		};
+		// What a field's control calls as it changes: the box follows whether the field still holds what it opened
+		// with. The control is the box's child, so it never outlives the box.
+		const auto follow = [this](ui::check_control& box, std::function<bool()> changed_since_opening)
+		{
+			return [this, box = &box, changed = std::move(changed_since_opening)]
 			{
+				box->checked(changed());
 				refresh();
-				panel.scroll_controls();
-			});
+			};
 		};
-		auto add_field = [&](const text_t& label, bool& selected, std::string& value, const bool multiline = false)
+		// A field the selected items disagree on opens empty, saying so.
+		const auto cue_of = [this](const void* const value)
+		{
+			return std::ranges::find(_metadata_mixed, value) != _metadata_mixed.end()
+			           ? std::string(tt.metadata_items_differ.sv())
+			           : std::string{};
+		};
+		const auto& opened = _metadata_seed;
+		// A text field, and what puts the keyboard in it.
+		auto add_field = [&](const text_t& label, bool& selected, std::string& value, const std::string& opened_with,
+		                     const bool multiline = false) -> std::function<void()>
 		{
 			auto check = make_check(label, selected);
-			if (multiline)
-				check->child(std::make_unique<ui::multi_line_edit_control>(frame, value, 6, true,
-				                                                           [this](std::string_view) { refresh(); }));
-			else
-				check->child(std::make_unique<ui::edit_control>(frame, std::string_view{}, value,
-				                                                [this](std::string_view) { refresh(); }));
-			check->collapse_child_when_unchecked();
-			controls.emplace_back(std::move(check));
-		};
-		auto add_control_field = [&](const text_t& label, bool& selected, view_element_ptr child)
-		{
-			auto check = make_check(label, selected);
-			check->child(std::move(child));
-			check->collapse_child_when_unchecked();
-			controls.emplace_back(std::move(check));
-		};
-		add_field(tt.prop_name_title, setting.set_title, _metadata_title);
-		add_field(tt.prop_name_comment, setting.set_comment, _metadata_comment, true);
-		add_field(tt.prop_name_synopsis, setting.set_synopsis, _metadata_synopsis, true);
-		add_field(tt.prop_name_artist, setting.set_artist, setting.artist);
-		add_field(tt.prop_name_description, setting.set_caption, setting.caption, true);
-		add_field(tt.prop_name_album, setting.set_album, setting.album);
-		add_field(tt.album_artist, setting.set_album_artist, setting.album_artist);
-		auto genre_group = std::make_unique<ui::group_control>();
-		genre_group->add(std::make_unique<ui::edit_picker_control>(frame, setting.genre,
-		                                                           genre_suggestions(_state, items),
-		                                                           [this](std::string_view) { refresh(); }));
-		genre_group->add(std::make_unique<text_element>(tt.genre_separator_help));
-		add_control_field(tt.prop_name_genre, setting.set_genre, std::move(genre_group));
-		add_field(tt.prop_name_show, setting.set_tv_show, setting.tv_show);
-		add_control_field(tt.prop_name_rating, setting.set_rating,
-		                  std::make_unique<rating_edit_control>(_metadata_rating, [this](int) { refresh(); }));
-		add_control_field(tt.prop_name_year, setting.set_year,
-		                  std::make_unique<ui::num_control>(frame, std::string_view{}, _metadata_year, true,
-		                                                    [this](int) { refresh(); }));
-		// A date field carries what the item holds now, inside the checkbox: the value a run is about
-		// to replace is worth seeing beside its replacement, and worth nothing while the field is not
-		// in the run.
-		auto add_date_field =
-			[&](const text_t& label, bool& selected, core::date_t& value, const prop::date_concept kind)
-		{
-			auto group = std::make_unique<ui::group_control>();
-			group->add(std::make_unique<ui::date_control>(frame, value, true, [this] { refresh(); }));
-
-			if (const auto current = agreed_date(items, label.sv(), kind))
+			auto changed = follow(*check,
+			                      [value = &value, opened_with = &opened_with] { return *value != *opened_with; });
+			auto typed = [changed = std::move(changed)](std::string_view)
 			{
-				auto table = std::make_unique<ui::table_element>();
-				table->add(current->label, current->value, current->source);
-				group->add(std::move(table));
+				changed();
+			};
+			std::function<void()> focus;
+
+			if (multiline)
+			{
+				auto edit = std::make_unique<ui::multi_line_edit_control>(frame, value, 3, true, std::move(typed), true,
+				                                                          nullptr, cue_of(&value));
+				focus = [edit = edit.get()]
+				{
+					edit->focus();
+				};
+				check->child(std::move(edit));
+			}
+			else
+			{
+				auto edit = std::make_unique<ui::edit_control>(frame, std::string_view{}, value, std::move(typed),
+				                                               nullptr, cue_of(&value));
+				focus = [edit = edit.get()]
+				{
+					edit->focus();
+				};
+				check->child(std::move(edit));
 			}
 
-			add_control_field(label, selected, std::move(group));
+			controls.emplace_back(std::move(check));
+			return focus;
+		};
+		// Any other field: its control, made given what to call as it changes.
+		auto add_control_field = [&](const text_t& label, bool& selected, std::function<bool()> changed_since_opening,
+		                             const std::function<view_element_ptr(std::function<void()>)>& make)
+		{
+			auto check = make_check(label, selected);
+			check->child(make(follow(*check, std::move(changed_since_opening))));
+			controls.emplace_back(std::move(check));
+		};
+		add_field(tt.prop_name_title, setting.set_title, _metadata_title, opened.title);
+		add_field(tt.prop_name_comment, setting.set_comment, _metadata_comment, opened.comment, true);
+		add_field(tt.prop_name_synopsis, setting.set_synopsis, _metadata_synopsis, opened.synopsis, true);
+		add_field(tt.prop_name_artist, setting.set_artist, setting.artist, opened.artist);
+		auto focus_description = add_field(tt.prop_name_description, setting.set_caption, setting.caption,
+		                                   opened.caption, true);
+		add_field(tt.prop_name_album, setting.set_album, setting.album, opened.album);
+		add_field(tt.album_artist, setting.set_album_artist, setting.album_artist, opened.album_artist);
+		add_control_field(tt.prop_name_genre, setting.set_genre, [this]
+		{ return setting.genre != _metadata_seed.genre; }, [&](std::function<void()> changed) -> view_element_ptr
+		{
+			auto genre_group = std::make_unique<ui::group_control>();
+			genre_group->add(std::make_unique<ui::edit_picker_control>(frame, setting.genre,
+			                                                           genre_suggestions(_state, items),
+			                                                           [changed = std::move(changed)](std::string_view)
+			{ changed(); }, cue_of(&setting.genre)));
+			genre_group->add(std::make_unique<text_element>(tt.genre_separator_help));
+			return genre_group;
+		});
+		add_field(tt.prop_name_show, setting.set_tv_show, setting.tv_show, opened.show);
+		add_control_field(tt.prop_name_rating, setting.set_rating, [this]
+		{ return _metadata_rating != _metadata_seed.rating; }, [this](std::function<void()> changed) -> view_element_ptr
+		{
+			return std::make_unique<rating_edit_control>(_metadata_rating,
+			                                             [changed = std::move(changed)](int) { changed(); });
+		});
+		add_control_field(tt.prop_name_year, setting.set_year, [this] { return _metadata_year != _metadata_seed.year; },
+		                  [&](std::function<void()> changed) -> view_element_ptr
+		{
+			return std::make_unique<ui::num_control>(frame, std::string_view{}, _metadata_year, true,
+			                                         [changed = std::move(changed)](int) { changed(); });
+		});
+		// A date field carries what the item holds now, inside the checkbox: the value a run is about
+		// to replace is worth seeing beside its replacement.
+		auto add_date_field = [&](const text_t& label, bool& selected, core::date_t& value,
+		                          const core::date_t& opened_with, const prop::date_concept kind)
+		{
+			add_control_field(label, selected, [value = &value, opened_with = &opened_with]
+			{ return !(*value == *opened_with); }, [&](std::function<void()> changed) -> view_element_ptr
+			{
+				auto group = std::make_unique<ui::group_control>();
+				group->add(std::make_unique<ui::date_control>(frame, value, true, std::move(changed)));
+
+				if (const auto current = agreed_date(items, label.sv(), kind))
+				{
+					auto table = std::make_unique<ui::table_element>();
+					table->add(current->label, current->value, current->source);
+					group->add(std::move(table));
+				}
+
+				return group;
+			});
 		};
 		add_date_field(tt_prep(tt.prop_name_original.sv()), setting.set_original, _metadata_date_original,
-		               prop::date_concept::original);
+		               opened.date_original, prop::date_concept::original);
 		add_date_field(tt_prep(tt.prop_name_created.sv()), setting.set_created, _metadata_date_created,
-		               prop::date_concept::created);
+		               opened.date_created, prop::date_concept::created);
 		// Modified is a fact about the file rather than a field, so the editor reports it and does not
 		// offer it. Named only where the whole selection agrees, for the reason above.
 		if (const auto modified = agreed_date(items, tt_prep(tt.prop_name_modified.sv()), prop::date_concept::modified))
@@ -1019,23 +1201,39 @@ view_controls_host& batch_tool_view::controls(ui::frame& owner)
 			table->add(modified->label, modified->value, modified->source);
 			controls.emplace_back(std::move(table));
 		}
-		add_control_field(tt.prop_name_episode, setting.set_episode,
-		                  std::make_unique<ui::num_pair_control>(frame, std::string_view{}, _metadata_episode,
-		                                                         [this] { refresh(); }));
-		add_control_field(tt.prop_name_season, setting.set_season,
-		                  std::make_unique<ui::num_control>(frame, std::string_view{}, _metadata_season, true,
-		                                                    [this](int) { refresh(); }));
-		add_control_field(tt.prop_name_track, setting.set_track,
-		                  std::make_unique<ui::num_pair_control>(frame, std::string_view{}, _metadata_track,
-		                                                         [this] { refresh(); }));
-		add_control_field(tt.prop_name_disk, setting.set_disk,
-		                  std::make_unique<ui::num_pair_control>(frame, std::string_view{}, _metadata_disk,
-		                                                         [this] { refresh(); }));
-		add_field(tt.copyright_notice, setting.set_copyright_notice, setting.copyright_notice, true);
-		add_field(tt.copyright_creator, setting.set_copyright_creator, setting.copyright_creator);
-		add_field(tt.copyright_source, setting.set_copyright_source, setting.copyright_source);
-		add_field(tt.copyright_credit, setting.set_copyright_credit, setting.copyright_credit);
-		add_field(tt.copyright_url, setting.set_copyright_url, setting.copyright_url);
+		const auto add_pair_field =
+			[&](const text_t& label, bool& selected, core::xy8& value, const core::xy8& opened_with)
+		{
+			add_control_field(label, selected, [value = &value, opened_with = &opened_with]
+			{ return !(*value == *opened_with); }, [&](std::function<void()> changed) -> view_element_ptr
+			{ return std::make_unique<ui::num_pair_control>(frame, std::string_view{}, value, std::move(changed)); });
+		};
+		add_pair_field(tt.prop_name_episode, setting.set_episode, _metadata_episode, opened.episode);
+		add_control_field(tt.prop_name_season, setting.set_season, [this]
+		{ return _metadata_season != _metadata_seed.season; }, [&](std::function<void()> changed) -> view_element_ptr
+		{
+			return std::make_unique<ui::num_control>(frame, std::string_view{}, _metadata_season, true,
+			                                         [changed = std::move(changed)](int) { changed(); });
+		});
+		add_pair_field(tt.prop_name_track, setting.set_track, _metadata_track, opened.track);
+		add_pair_field(tt.prop_name_disk, setting.set_disk, _metadata_disk, opened.disk);
+		add_field(tt.copyright_notice, setting.set_copyright_notice, setting.copyright_notice, opened.copyright_notice,
+		          true);
+		add_field(tt.copyright_creator, setting.set_copyright_creator, setting.copyright_creator,
+		          opened.copyright_creator);
+		add_field(tt.copyright_source, setting.set_copyright_source, setting.copyright_source, opened.copyright_source);
+		add_field(tt.copyright_credit, setting.set_copyright_credit, setting.copyright_credit, opened.copyright_credit);
+		add_field(tt.copyright_url, setting.set_copyright_url, setting.copyright_url, opened.copyright_url);
+		// Edit description opens with the keyboard in Description, once: the panel made as the editor opens can be made
+		// again before it is first laid out, so the request lasts until a panel has taken it.
+		if (_focus_description)
+		{
+			result->initial_focus = [this, focus = std::move(focus_description)]
+			{
+				_focus_description = false;
+				focus();
+			};
+		}
 	}
 	else
 	{

@@ -1,8 +1,30 @@
 ;NSIS Modern User Interface
 
+; One installer for each build: makensis makes diffractor-setup.exe, with the 64-bit program, and /DARCH=x86
+; diffractor-setup-x86.exe, with the 32-bit one. Each installs on its own Windows alone, as the one installer that
+; carried both chose, and an update fetches the one for the Windows it runs on.
+!ifndef ARCH
+!define ARCH "x64"
+!endif
+
 !define PRODUCT_NAME "Diffractor"
 !define PRODUCT32_EXE "diffractor32.exe"
 !define PRODUCT64_EXE "diffractor64.exe"
+
+!if "${ARCH}" == "x64"
+!define SETUP_FILE "diffractor-setup.exe"
+!define ARCH_EXE "${PRODUCT64_EXE}"
+!define OTHER_EXE "${PRODUCT32_EXE}"
+; KB, as reported by Add/Remove Programs: the program and the data beside it.
+!define ESTIMATED_SIZE 96000
+!else if "${ARCH}" == "x86"
+!define SETUP_FILE "diffractor-setup-x86.exe"
+!define ARCH_EXE "${PRODUCT32_EXE}"
+!define OTHER_EXE "${PRODUCT64_EXE}"
+!define ESTIMATED_SIZE 82000
+!else
+!error "Define ARCH as x64 or x86."
+!endif
 !define PRODUCT_PUBLISHER "Diffractor"
 !define BUILD_NUM "1318"
 !define PRODUCT_VERSION "1.27.6"
@@ -146,7 +168,7 @@ Name "${PRODUCT_NAME}"
 Caption "${PRODUCT_NAME} ${PRODUCT_VERSION} Setup"
 BrandingText "${PRODUCT_NAME} ${PRODUCT_VERSION}.${BUILD_NUM}"
 
-OutFile "..\diffractor-setup.exe"
+OutFile "..\${SETUP_FILE}"
 InstallDir "$LOCALAPPDATA\${PRODUCT_NAME}"
 InstallDirRegKey HKCU "${PRODUCT_DEFAULT_DIR_KEY}" ""
 ShowInstDetails show
@@ -175,14 +197,17 @@ VIAddVersionKey LegalCopyright "Copyright (C) 2026 Zac Walker"
 !define MUI_LANGDLL_ALLLANGUAGES
 
 !define MUI_ABORTWARNING
+; tools\generate_icon.py draws these from the logo: the logo at the right of the inner pages' header, and the
+; welcome and finish pages' panel - the compare view's two panes over the logo lit from behind - for both the
+; installer and the uninstaller.
 !define MUI_ICON "Diffractor.ico"
 !define MUI_UNICON "Diffractor.ico"
 !define MUI_HEADERIMAGE
-!define MUI_HEADERIMAGE_BITMAP "logo.bmp"
+!define MUI_HEADERIMAGE_BITMAP "installer-header.bmp"
 !define MUI_HEADERIMAGE_BITMAP_NOSTRETCH
 !define MUI_HEADERIMAGE_RIGHT
-!define MUI_WELCOMEFINISHPAGE_BITMAP "install.bmp"
-!define MUI_UNWELCOMEFINISHPAGE_BITMAP "uninstall.bmp"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "installer-welcome.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "installer-welcome.bmp"
 ; The components page holds one choice, whose tick box says what it is.
 !define MUI_COMPONENTSPAGE_NODESC
 
@@ -334,6 +359,26 @@ Function .onInit
     Quit
   ${EndIf}
 
+  ; The other Windows has an installer of its own, which diffractor.com offers.
+!if "${ARCH}" == "x64"
+  ${IfNot} ${RunningX64}
+    MessageBox MB_YESNO|MB_ICONINFORMATION "This installer is for 64-bit Windows. Diffractor for 32-bit Windows is diffractor-setup-x86.exe.$\r$\n$\r$\nOpen diffractor.com to download it?" /SD IDNO IDNO wrong_windows
+    ExecShell "open" "${PRODUCT_WEB_SITE}#download"
+    Goto wrong_windows
+  ${EndIf}
+!else
+  ${If} ${RunningX64}
+    MessageBox MB_YESNO|MB_ICONINFORMATION "This installer is for 32-bit Windows. Diffractor for 64-bit Windows is diffractor-setup.exe.$\r$\n$\r$\nOpen diffractor.com to download it?" /SD IDNO IDNO wrong_windows
+    ExecShell "open" "${PRODUCT_WEB_SITE}#download"
+    Goto wrong_windows
+  ${EndIf}
+!endif
+  Goto right_windows
+wrong_windows:
+  SetErrorLevel 1
+  Quit
+right_windows:
+
   ; Detect an existing installation so we can treat this run as an update.
   ; On an update we must NOT recreate the desktop shortcut: if the user has
   ; deleted it, recreating it on every update is unwanted (issue #173). The
@@ -393,19 +438,11 @@ Function .onInstSuccess
 	${GetParameters} $1
 	${StrStr} $0 $1 "/RR"
 	${If} $0 != ""
-		${If} ${RunningX64}
-			Exec "$INSTDIR\${PRODUCT64_EXE}"
-		${Else}
-			Exec "$INSTDIR\${PRODUCT32_EXE}"
-		${EndIf} 		
+		Exec "$INSTDIR\${ARCH_EXE}"
 	${EndIf}
 FunctionEnd
 Function StartDiffractor
-    ${If} ${RunningX64}
-		Exec "$INSTDIR\${PRODUCT64_EXE}"
-	${Else}
-		Exec "$INSTDIR\${PRODUCT32_EXE}"
-	${EndIf} 		
+	Exec "$INSTDIR\${ARCH_EXE}"
 FunctionEnd
 
 Function MyWelcomeShowCallback
@@ -421,12 +458,7 @@ Section "Diffractor"
 	SectionIn RO
 
 	Var /GLOBAL PRODUCT_EXE
-
-	${If} ${RunningX64}
-		StrCpy $PRODUCT_EXE "${PRODUCT64_EXE}"
-	${Else}
-		StrCpy $PRODUCT_EXE "${PRODUCT32_EXE}"
-	${EndIf}  
+	StrCpy $PRODUCT_EXE "${ARCH_EXE}"
 
 	; The running window is found by its class: DIFF_MAIN up to 1.27.2, LIBDESKTOP_MAIN_diffractor from 1.27.6
 	; onwards (per-app class so updating Diffractor never closes other libdesktop apps).
@@ -467,8 +499,9 @@ Section "Diffractor"
 	File "..\exe\LICENSE.libfacedetection.txt"
 	File "..\exe\LICENSE.sface.txt"
 
-	File "..\exe\${PRODUCT32_EXE}"
-	File "..\exe\${PRODUCT64_EXE}"
+	; The other build an earlier installer left - one installer carried both - would stay behind at its old version.
+	Delete "$INSTDIR\${OTHER_EXE}"
+	File "..\exe\${ARCH_EXE}"
 		
     ${If} ${Silent}
         ; Dont add desktop icon if in silent mode
@@ -488,8 +521,7 @@ Section "Diffractor"
 	WriteRegStr SHCTX "${PRODUCT_UNINST_KEY}" "DisplayIcon" "$INSTDIR\$PRODUCT_EXE"	
 	WriteRegStr SHCTX "${PRODUCT_UNINST_KEY}" "URLInfoAbout" "${PRODUCT_WEB_SITE}"
 	WriteRegStr SHCTX "${PRODUCT_UNINST_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
-	; KB, as reported by Add/Remove Programs. Both executables plus the location data.
-	WriteRegDWord SHCTX "${PRODUCT_UNINST_KEY}" "EstimatedSize" 108000
+	WriteRegDWord SHCTX "${PRODUCT_UNINST_KEY}" "EstimatedSize" ${ESTIMATED_SIZE}
 	WriteRegDWORD SHCTX "${PRODUCT_UNINST_KEY}" "NoModify" 1
 	WriteRegDWORD SHCTX "${PRODUCT_UNINST_KEY}" "NoRepair" 1
 	WriteRegStr SHCTX "${PRODUCT_UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'

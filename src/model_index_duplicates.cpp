@@ -602,6 +602,7 @@ void index_state::update_predictions()
 	// the new ones. Presence never asks for predictions, so this cannot cycle the way refresh_items did.
 	if (duplicates_changed)
 	{
+		_duplicates_changed = true;
 		_async.invalidate_view(view_invalid::presence);
 	}
 
@@ -616,10 +617,17 @@ void index_state::update_predictions()
 // several rounds instead of stalling on the first.
 void index_state::queue_calc_perceptual_hashes(std::vector<phash_request> requests)
 {
+	// docs/collections.md#74-what-redundancy-reporting-will-not-do: the copies are still being looked for until the pass
+	// reading these hashes is asked for.
+	++_phash_batches;
 	_async.queue_async(async_queue::crc, [this, requests = std::move(requests)]
 	{
 		const auto permit = _faces->scan_io().start_index();
-		if (!permit) return;
+		if (!permit)
+		{
+			--_phash_batches;
+			return;
+		}
 
 		// Results are published in groups. Hashing a file takes milliseconds, so publishing each one on
 		// its own found both the work queue and the write queue empty every time and woke two threads
@@ -655,7 +663,20 @@ void index_state::queue_calc_perceptual_hashes(std::vector<phash_request> reques
 					core::blob owner;
 					readable = true;
 					core::bump(df::index_perf.phash_bytes, stream.size());
-					hash = ff.calc_perceptual_hash_rotations(stream.view_all(owner));
+
+					// A file cut short, or a drive gone, while it is read is one not read, as one that will not open
+					// is: the batch goes on to its end, which is what says the copies are no longer being looked for.
+					try
+					{
+						hash = ff.calc_perceptual_hash_rotations(stream.view_all(owner));
+					}
+					catch (const std::exception& e)
+					{
+						core::log(__FUNCTION__, std::format("{}: {}", path.str(), e.what()));
+						core::bump(df::index_perf.phash_unreadable);
+						readable = false;
+						hash = {};
+					}
 				}
 				else
 				{
@@ -688,7 +709,7 @@ void index_state::queue_calc_perceptual_hashes(std::vector<phash_request> reques
 
 		// Published even when shutdown cut the loop short, so attempts already made are not repeated.
 		published_any = published_any || !hashed.empty();
-		save_phashes(std::move(hashed), published_any);
+		save_phashes(std::move(hashed), published_any, true);
 	});
 }
 

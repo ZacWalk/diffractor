@@ -58,19 +58,19 @@
     },
     "libdesktop": {
       "url": "https://github.com/ZacWalk/libdesktop.git",
-      "commit": "583a631f81d9feba60cbd145ff66f701f765b0ad",
+      "commit": "b5d080ac031148c1569ee87180f21468acc52cc9",
       "method": "application",
       "sibling": "../libdesktop"
     },
     "libfiles": {
       "url": "https://github.com/ZacWalk/libfiles.git",
-      "commit": "0c38bb23b180369611455fca3cd24d6603bb68d6",
+      "commit": "aa69d8814864ed43c1dca714900cd9525a97d278",
       "method": "application",
       "sibling": "../libfiles"
     },
     "lib64": {
       "url": "https://github.com/ZacWalk/lib64.git",
-      "commit": "11bfacf91a78201877ffd0aa83b9d652428c4f11",
+      "commit": "14f26b9d71f7b3b1e0bbec039fde13a9cf4c236b",
       "method": "application",
       "sibling": "../lib64"
     },
