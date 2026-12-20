@@ -9,245 +9,297 @@
 // pictures on the video's canvas - which track a video shows, from its own streams and the sidecars beside
 // it, and the events a playing session keeps. Events are rasterised off the UI thread into bitmaps laid out
 // for the picture as it is drawn - turned, for a video shown turned - which the video control draws scaled
-// to the picture. FFmpeg decodes them, in av_format.cpp; nothing here touches a file or the UI thread's
+// to the picture. FFmpeg decodes them, in av_format.c; nothing here touches a file or the UI thread's
 // drawing.
 
-#pragma once
+#ifndef DF_AV_SUBTITLE_H
+#define DF_AV_SUBTITLE_H
 
-// A style from an ASS script's [V4+ Styles], with the fields a player is asked to honour. Sizes and margins
-// are in the script's own pixels; colours are 0xAABBGGRR with straight alpha.
-struct subtitle_style
+#include "df_base.h"
+#include "libdesktop/sys/sync.h"
+
+#ifdef __cplusplus
+extern "C"
 {
-	std::string name = "Default";
-	std::string font = "Arial";
-	double size = 16;
-	uint32_t primary = 0xFFFFFFFF;
-	uint32_t outline_color = 0xFF000000;
-	double outline = 1;
-	bool bold = false;
-	bool italic = false;
-	// As a numeric keypad lays them out: 1 to 3 along the bottom, 4 to 6 the middle, 7 to 9 the top.
-	int alignment = 2;
-	int margin_l = 10;
-	int margin_r = 10;
-	int margin_v = 10;
-};
+#endif
 
-// An ASS script's header: the canvas its positions and sizes are in, and its styles. FFmpeg gives every text
-// subtitle decoder one, so SRT and WebVTT read through the same styles as ASS does.
-struct subtitle_script
+/* A style from an ASS script's [V4+ Styles], with the fields a player is asked to honour. Sizes and margins
+   are in the script's own pixels; colours are 0xAABBGGRR with straight alpha. */
+typedef struct df_subtitle_style
 {
-	int play_res_x = 384;
-	int play_res_y = 288;
-	std::vector<subtitle_style> styles;
+	dd_string name; /* interned */
+	dd_string font; /* interned */
+	double size;
+	uint32_t primary;
+	uint32_t outline_color;
+	double outline;
+	bool bold;
+	bool italic;
+	/* As a numeric keypad lays them out: 1 to 3 along the bottom, 4 to 6 the middle, 7 to 9 the top. */
+	int32_t alignment;
+	int32_t margin_l;
+	int32_t margin_r;
+	int32_t margin_v;
+} df_subtitle_style;
 
-	// The named style, or the first, or a default one: a dialogue line naming a missing style still shows.
-	const subtitle_style& style(std::string_view name) const;
-};
+df_subtitle_style df_subtitle_style_default(void);
 
-subtitle_script parse_ass_header(std::string_view header);
-
-// The fields FFmpeg gives an ASS rectangle: "ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text".
-struct ass_event_fields
+/* An ASS script's header: the canvas its positions and sizes are in, and its styles. FFmpeg gives every text
+   subtitle decoder one, so SRT and WebVTT read through the same styles as ASS does. */
+typedef struct df_subtitle_script
 {
-	std::string_view style;
-	std::string_view text;
-	int margin_l = 0;
-	int margin_r = 0;
-	int margin_v = 0;
-};
+	int32_t play_res_x;
+	int32_t play_res_y;
+	df_array styles; /* df_subtitle_style */
+} df_subtitle_script;
 
-ass_event_fields split_ass_event(std::string_view ass);
+void df_subtitle_script_init(df_subtitle_script* script);
+void df_subtitle_script_free(df_subtitle_script* script);
+dd_status df_subtitle_script_copy(df_subtitle_script* dst, const df_subtitle_script* src);
 
-// One line of dialogue, as runs styled by the overrides it carries and the style it names: bold, italic,
-// colour, alignment and position. Other overrides are dropped, and so is drawing-mode text.
-struct subtitle_text
+/* The named style, or the first, or a default one: a dialogue line naming a missing style still shows. */
+df_subtitle_style df_subtitle_script_style(const df_subtitle_script* script, dd_string name);
+
+void df_parse_ass_header(dd_string header, df_subtitle_script* out);
+
+/* The fields FFmpeg gives an ASS rectangle: "ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text". */
+typedef struct df_ass_event_fields
 {
-	std::vector<render::text_run> runs;
-	std::string font = "Arial";
-	double size = 16;
-	double outline = 1;
-	uint32_t outline_color = 0xFF000000;
-	int alignment = 2;
-	int margin_l = 10;
-	int margin_r = 10;
-	int margin_v = 10;
-	// \pos(x,y), in the script's pixels.
-	std::optional<pointd> position;
+	dd_string style;
+	dd_string text;
+	int32_t margin_l;
+	int32_t margin_r;
+	int32_t margin_v;
+} df_ass_event_fields;
 
-	std::string plain_text() const;
-};
+df_ass_event_fields df_split_ass_event(dd_string ass);
 
-subtitle_text parse_ass_dialogue(std::string_view text, const subtitle_style& style);
-
-// A picture subtitle as decoded - Blu-ray PGS, DVD VobSub, DVB - kept as palette indices, a quarter of the
-// size the bitmap it becomes takes, until it is near enough to be shown.
-struct subtitle_image
+typedef struct df_subtitle_run
 {
-	recti rect;
-	std::vector<uint8_t> indices;
-	// 0xAARRGGBB, as FFmpeg gives a palette.
-	std::vector<uint32_t> palette;
-};
+	dd_string text; /* interned */
+	uint32_t color;
+	bool bold;
+	bool italic;
+} df_subtitle_run;
 
-core::surface_ptr subtitle_image_surface(const subtitle_image& image);
-
-// A rasterised subtitle, placed on the canvas: the video's pixels.
-struct subtitle_bitmap
+/* One line of dialogue, as runs styled by the overrides it carries and the style it names: bold, italic,
+   colour, alignment and position. Other overrides are dropped, and so is drawing-mode text. */
+typedef struct df_subtitle_text
 {
-	core::const_surface_ptr surface;
-	rectd bounds;
-};
+	df_array runs;  /* df_subtitle_run */
+	dd_string font; /* interned */
+	double size;
+	double outline;
+	uint32_t outline_color;
+	int32_t alignment;
+	int32_t margin_l;
+	int32_t margin_r;
+	int32_t margin_v;
+	bool has_position;
+	df_pointd position; /* \pos(x,y), in the script's pixels */
+} df_subtitle_text;
 
-// One subtitle on the presentation timeline.
-struct subtitle_event
+void df_subtitle_text_init(df_subtitle_text* text);
+void df_subtitle_text_free(df_subtitle_text* text);
+dd_status df_subtitle_text_copy(df_subtitle_text* dst, const df_subtitle_text* src);
+dd_string df_subtitle_text_plain(const df_subtitle_text* text, dd_slice_u8 out);
+void df_parse_ass_dialogue(dd_string text, const df_subtitle_style* style, df_subtitle_text* out);
+
+/* A picture subtitle as decoded - Blu-ray PGS, DVD VobSub, DVB - kept as palette indices, a quarter of the
+   size the bitmap it becomes takes, until it is near enough to be shown. */
+typedef struct df_subtitle_image
 {
-	double start = 0;
-	double end = 0;
-	// The seek generation an embedded event was decoded in; a seek drops the older ones, as it drops
-	// frames. Zero for a sidecar's events, which are read whole and kept for the session.
-	int gen = 0;
-	uint64_t id = 0;
-	// A forced subtitle translates foreign speech in a film otherwise in the viewer's language, and shows
-	// even when subtitles are off.
-	bool forced = false;
-	// The coordinate space its positions are in: the script's canvas for an image subtitle, the video's
-	// pixels for everything once placed.
-	sizei canvas;
-	std::optional<subtitle_text> text;
-	std::vector<subtitle_image> images;
-	// Filled while the event is near enough to show, and released once it is behind or far ahead.
-	std::vector<subtitle_bitmap> bitmaps;
-};
+	ld_rect rect;
+	df_array indices; /* uint8_t */
+	df_array palette; /* uint32_t, 0xAARRGGBB */
+} df_subtitle_image;
 
-// Rasterises a text event into one bitmap per block, placed as its alignment, margins and position say on a
-// video of `video` pixels. Called by the thread that decodes, never the UI thread.
-std::vector<subtitle_bitmap> render_subtitle_text(const subtitle_text& text, const subtitle_script& script,
-                                                  sizei video);
+void df_subtitle_image_init(df_subtitle_image* image);
+void df_subtitle_image_free(df_subtitle_image* image);
+dd_status df_subtitle_image_copy(df_subtitle_image* dst, const df_subtitle_image* src);
 
-// Converts an image event's pictures from its own canvas to the video's pixels.
-std::vector<subtitle_bitmap> render_subtitle_images(const std::vector<subtitle_image>& images, sizei canvas,
-                                                    sizei video);
+/* Converts image's palette-indexed pixels to a BGRA8 df_image (refs 1). Caller must release. */
+df_image* df_subtitle_image_surface(const df_subtitle_image* image);
 
-// Where a block of width x height lands on the video for an alignment, margins and an optional position, in
-// the script's pixels scaled to the video's.
-rectd place_subtitle(sizei video, sizei script_canvas, sized block, int alignment, int margin_l, int margin_r,
-                     int margin_v, std::optional<pointd> position);
-
-// One bitmap on show and where it lands in the view.
-struct subtitle_placement
+/* A rasterised subtitle, placed on the canvas: the video's pixels. */
+typedef struct df_subtitle_bitmap
 {
-	const subtitle_bitmap* bitmap = nullptr;
-	recti bounds;
-};
+	const df_image* surface; /* retained */
+	df_rectd bounds;
+} df_subtitle_bitmap;
 
-// Where the bitmaps on show land in the view: scaled from the video's pixels onto the picture, a line that would
-// cover an earlier one moved off it, away from the edge it is placed against, and the lines in the lower half
-// raised to clear `clear_above` - the top of controls floating over the picture, or zero for none - by `gap`,
-// as far as `raise` (0 to 1, as the controls fade in) says.
-std::vector<subtitle_placement> place_subtitles_on_picture(const std::vector<subtitle_event>& shown, sizei video,
-                                                           recti picture, int clear_above, double raise, int gap);
+void df_subtitle_bitmap_free(df_subtitle_bitmap* bitmap);
 
-// Every subtitle event a session holds. Written by the read thread as packets decode, or all at once from a
-// sidecar when the session opens; read by the UI thread, which takes only finished bitmaps.
-class subtitle_events
+/* One subtitle on the presentation timeline. */
+typedef struct df_subtitle_event
 {
-	mutable core::mutex _mutex;
-	_Guarded_by_(_mutex) std::vector<subtitle_event> _events;
-	_Guarded_by_(_mutex) subtitle_script _script;
-	_Guarded_by_(_mutex) sizei _video;
-	_Guarded_by_(_mutex) uint64_t _next_id = 1;
+	double start;
+	double end;
+	/* The seek generation an embedded event was decoded in; a seek drops the older ones, as it drops
+	   frames. Zero for a sidecar's events, which are read whole and kept for the session. */
+	int32_t gen;
+	uint64_t id;
+	/* A forced subtitle translates foreign speech in a film otherwise in the viewer's language, and shows
+	   even when subtitles are off. */
+	bool forced;
+	/* The coordinate space its positions are in: the script's canvas for an image subtitle, the video's
+	   pixels for everything once placed. */
+	ld_size canvas;
+	bool has_text;
+	df_subtitle_text text;
+	df_array images;  /* df_subtitle_image */
+	df_array bitmaps; /* df_subtitle_bitmap */
+} df_subtitle_event;
 
-public:
-	void reset(subtitle_script script, sizei video);
-	// A picture ends the one on show before it, whatever end that one states: an image stream shows one picture
-	// at a time, and PGS states no end at all.
-	void add(subtitle_event e);
-	void add_all(std::vector<subtitle_event> events);
-	// The size lines are laid out for: the video as its picture is drawn, turned when it is shown turned. A new
-	// size drops the bitmaps laid out for the old one, and prepare() lays them out again.
-	void layout(sizei video);
-	sizei layout() const;
-	// A seek drops the embedded events of earlier generations; a sidecar's stay.
-	void drop_older_than(int gen);
-	// An image stream's clear: the pictures on show at `t` end there.
-	void end_open(double t);
-	// Rasterises what is near `pos` and releases what is not, so memory follows the playhead rather than
-	// the length of the film. Rasterising runs outside the lock, on the calling thread.
-	void prepare(double pos);
-	// The bitmaps on show at `pos`: events of the current generation or a sidecar's, in start order.
-	std::vector<subtitle_event> at(double pos, int gen, bool forced_only) const;
-	// Names what at() would show, without copying it: the UI compares it with what it drew to know when a
-	// line has come, gone, or finished rasterising while the picture stood still. Zero when nothing shows.
-	uint64_t shown_key(double pos, int gen, bool forced_only) const;
-	size_t size() const;
-};
+void df_subtitle_event_init(df_subtitle_event* event);
+void df_subtitle_event_free(df_subtitle_event* event);
 
-// The key of a set of events on show, as shown_key gives it.
-uint64_t subtitle_shown_key(const std::vector<subtitle_event>& shown);
+/* Rasterises a text event into one bitmap per block, placed as its alignment, margins and position say on a
+   video of video pixels. out_bitmaps must be initialized with stride sizeof(df_subtitle_bitmap). */
+void df_render_subtitle_text(const df_subtitle_text* text, const df_subtitle_script* script, ld_size video,
+                             df_array* out_bitmaps);
 
-// A subtitle file's events as they show: one picture at a time, each picture, and each clear - an event with
-// neither text nor pictures - ending the one before it. Sorts them by start and drops the clears.
-void end_replaced_pictures(std::vector<subtitle_event>& events);
+/* Converts an image event's pictures from its own canvas to the video's pixels.
+   images is a df_array of df_subtitle_image; out_bitmaps is a df_array of df_subtitle_bitmap. */
+void df_render_subtitle_images(const df_array* images, ld_size canvas, ld_size video, df_array* out_bitmaps);
 
-// A subtitle the player can show: one of the file's own streams, or a sidecar file beside it.
-struct subtitle_choice
+/* Where a block of width x height lands on the video for an alignment, margins and an optional position, in
+   the script's pixels scaled to the video's. */
+df_rectd df_place_subtitle(ld_size video, ld_size script_canvas, df_sized block, int32_t alignment, int32_t margin_l,
+                           int32_t margin_r, int32_t margin_v, bool has_position, df_pointd position);
+
+/* One bitmap on show and where it lands in the view. */
+typedef struct df_subtitle_placement
 {
-	int stream = -1;
-	core::file_path sidecar;
+	const df_subtitle_bitmap* bitmap;
+	ld_rect bounds;
+} df_subtitle_placement;
 
-	bool is_none() const { return stream < 0 && sidecar.is_empty(); }
-	friend bool operator==(const subtitle_choice&, const subtitle_choice&) = default;
-};
+/* Where the bitmaps on show land in the view. shown is a df_array of df_subtitle_event; out_placements is a
+   df_array of df_subtitle_placement. */
+void df_place_subtitles_on_picture(const df_array* shown, ld_size video, ld_rect picture, int32_t clear_above,
+                                   double raise, int32_t gap, df_array* out_placements);
 
-// A subtitle a video offers, for the track menu and the automatic choice.
-struct subtitle_offer
+/* Every subtitle event a session holds. Written by the read thread as packets decode, or all at once from a
+   sidecar when the session opens; read by the UI thread, which takes only finished bitmaps. */
+typedef struct df_subtitle_events
 {
-	subtitle_choice choice;
-	std::string language;
-	std::string title;
-	bool forced = false;
-};
+	sys_mutex mutex;
+	df_array events; /* df_subtitle_event */
+	df_subtitle_script script;
+	ld_size video;
+	uint64_t next_id;
+} df_subtitle_events;
 
-// The language a sidecar names after its video's name, and whether it is forced: Movie.en.srt,
-// Movie.English.forced.srt, Movie.pt-BR.sdh.srt. Empty when it names none. Only the words after the video's
-// name count, so It.2017.srt beside It.2017.mkv names no language.
-struct sidecar_subtitle_name
+void df_subtitle_events_init(df_subtitle_events* se);
+void df_subtitle_events_free(df_subtitle_events* se);
+void df_subtitle_events_reset(df_subtitle_events* se, const df_subtitle_script* script, ld_size video);
+/* Takes ownership of e's arrays/bitmaps (caller must not free e after). */
+void df_subtitle_events_add(df_subtitle_events* se, df_subtitle_event* e);
+/* Takes ownership of events' elements and clears events. */
+void df_subtitle_events_add_all(df_subtitle_events* se, df_array* events);
+void df_subtitle_events_set_layout(df_subtitle_events* se, ld_size video);
+ld_size df_subtitle_events_layout(df_subtitle_events* se);
+void df_subtitle_events_drop_older_than(df_subtitle_events* se, int32_t gen);
+void df_subtitle_events_end_open(df_subtitle_events* se, double t);
+void df_subtitle_events_prepare(df_subtitle_events* se, double pos);
+/* Appends matching df_subtitle_event copies (with retained bitmap surfaces) into out_shown (df_array of
+   df_subtitle_event). Caller must free each event in out_shown with df_subtitle_event_free. */
+void df_subtitle_events_at(df_subtitle_events* se, double pos, int32_t gen, bool forced_only, df_array* out_shown);
+uint64_t df_subtitle_events_shown_key(df_subtitle_events* se, double pos, int32_t gen, bool forced_only);
+size_t df_subtitle_events_size(df_subtitle_events* se);
+
+uint64_t df_subtitle_shown_key(const df_array* shown);
+void df_end_replaced_pictures(df_array* events);
+
+typedef enum df_subtitle_mode
 {
-	std::string language;
-	bool forced = false;
-};
+	DF_SUBTITLE_MODE_OFF = 0,
+	DF_SUBTITLE_MODE_ALWAYS = 1,
+	DF_SUBTITLE_MODE_FOREIGN = 2
+} df_subtitle_mode;
 
-sidecar_subtitle_name read_sidecar_subtitle_name(std::string_view sidecar_name, std::string_view video_name);
-
-// Whether two language names - ISO 639-1 or -2 codes, or English names - name the same language.
-bool same_language(std::string_view a, std::string_view b);
-
-// Whether a word names a language: an ISO 639-1 or -2 code, with or without its region (pt-BR), or an English name.
-bool is_language_word(std::string_view word);
-
-// The track a video opens with: the preferred language's, when the mode asks for one; otherwise a forced
-// track in the viewer's language, if there is one, because a forced track only translates what the viewer
-// would not understand.
-subtitle_choice choose_subtitles(const std::vector<subtitle_offer>& offers, subtitle_mode mode,
-                                 std::string_view preferred_language, std::string_view audio_language);
-
-// What the viewer asks of a video as it opens: a track picked from the menu, or the preferences that pick
-// one; and the sidecars beside it, which only the index knows of.
-struct subtitle_request
+typedef struct df_subtitle_choice
 {
-	std::optional<subtitle_choice> chosen;
-	std::vector<subtitle_offer> sidecars;
-	subtitle_mode mode = subtitle_mode::foreign;
-	std::string language;
-};
+	int32_t stream;    /* -1: none */
+	dd_string sidecar; /* interned */
+} df_subtitle_choice;
 
-// What a session shows and could show, for the track menu.
-struct subtitle_state
+static inline df_subtitle_choice df_subtitle_choice_none(void)
 {
-	std::vector<subtitle_offer> offers;
-	subtitle_choice choice;
-};
+	df_subtitle_choice c;
+	c.stream = -1;
+	c.sidecar = df_string_empty();
+	return c;
+}
 
-// The sidecar subtitles beside a video, from the sidecar names its index entry records.
-std::vector<subtitle_offer> sidecar_subtitle_offers(core::file_path video, std::string_view sidecars);
+static inline bool df_subtitle_choice_is_none(const df_subtitle_choice* c)
+{
+	return c == NULL || (c->stream < 0 && c->sidecar.len == 0);
+}
+
+static inline bool df_subtitle_choice_equal(const df_subtitle_choice* a, const df_subtitle_choice* b)
+{
+	return a->stream == b->stream && dd_string_eq(a->sidecar, b->sidecar);
+}
+
+typedef struct df_subtitle_offer
+{
+	df_subtitle_choice choice;
+	dd_string language; /* interned */
+	dd_string title;    /* interned */
+	bool forced;
+} df_subtitle_offer;
+
+typedef struct df_sidecar_subtitle_name
+{
+	dd_string language; /* view into sidecar_name */
+	bool forced;
+} df_sidecar_subtitle_name;
+
+df_sidecar_subtitle_name df_read_sidecar_subtitle_name(dd_string sidecar_name, dd_string video_name);
+bool df_same_language(dd_string a, dd_string b);
+bool df_is_language_word(dd_string word);
+
+/* offers is a df_array of df_subtitle_offer. */
+df_subtitle_choice df_choose_subtitles(const df_array* offers, df_subtitle_mode mode, dd_string preferred_language,
+                                       dd_string audio_language);
+
+typedef struct df_subtitle_request
+{
+	bool has_chosen;
+	df_subtitle_choice chosen;
+	df_array sidecars; /* df_subtitle_offer */
+	df_subtitle_mode mode;
+	dd_string language; /* interned */
+} df_subtitle_request;
+
+typedef struct df_subtitle_state
+{
+	df_array offers; /* df_subtitle_offer */
+	df_subtitle_choice choice;
+} df_subtitle_state;
+
+/* Populates out_offers (df_array of df_subtitle_offer) from sidecar names separated by newlines/tabs. */
+void df_sidecar_subtitle_offers(dd_string video_path, dd_string sidecars, df_array* out_offers);
+
+/* Styled text specification for rasterising a subtitle line into a BGRA8 image. */
+typedef struct df_styled_text_spec
+{
+	const df_subtitle_run* runs;
+	size_t run_count;
+	dd_string font_family;
+	float font_px;
+	float outline_px;
+	uint32_t outline_color;
+	int32_t alignment;
+	int32_t wrap_width;
+} df_styled_text_spec;
+
+df_image* df_render_styled_text(const df_styled_text_spec* spec);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

@@ -37,8 +37,8 @@ add_library(diffractor_minizip STATIC
 target_include_directories(diffractor_minizip PUBLIC
         "${minizip_SOURCE_DIR}"
         "${CMAKE_CURRENT_LIST_DIR}/minizip"
-        "$<TARGET_PROPERTY:diffractor_bzip2,INTERFACE_INCLUDE_DIRECTORIES>"
-        "${lzma_SOURCE_DIR}/src/liblzma/api"
+        "$<TARGET_PROPERTY:libfiles::bzip2,INTERFACE_INCLUDE_DIRECTORIES>"
+        "$<TARGET_PROPERTY:libfiles::lzma,INTERFACE_INCLUDE_DIRECTORIES>"
 )
 
 # zlib comes with libfiles, and with it its headers.

@@ -169,7 +169,6 @@ msgstr "Diffractor peut être utilisé gratuitement. Si vous le trouvez utile, a
 msgid "Donate online."
 msgstr "Faites un don en ligne."
 
-
 msgid "Changes"
 msgstr "Changements"
 
@@ -872,12 +871,6 @@ msgstr "Vide"
 msgid "Ending {}"
 msgstr "Fin de {}"
 
-msgid "Security options denied access to the source."
-msgstr "Les options de sécurité ont refusé l'accès à la source."
-
-msgid "Diffractor has a serious problem and cannot continue."
-msgstr "Diffractor a un problème sérieux et ne peut pas continuer."
-
 msgid "Could not connect to scanner"
 msgstr "Impossible de se connecter au scanner"
 
@@ -890,35 +883,8 @@ msgstr "Le dossier de destination « {} » ne peut pas être ouvert ou créé."
 msgid "Diffractor cannot be started. The main window could not be created."
 msgstr "Diffractor ne peut pas être démarré. La fenêtre principale n'a pas pu être créée."
 
-msgid "The source and destination have the same parent folder."
-msgstr "La source et la destination ont le même dossier parent."
-
-msgid "The destination is a subtree of the source."
-msgstr "La destination est un sous-arbre de la source."
-
-msgid "Rename operation was specified but the destination path is a different directory. Use the move operation instead."
-msgstr "L'opération de renommage a été spécifiée mais le chemin de destination est un répertoire différent. Utilisez plutôt l'opération de déplacement."
-
-msgid "Destination is a root directory and cannot be renamed."
-msgstr "La destination est un répertoire racine et ne peut pas être renommée."
-
-msgid "The destination path is an existing folder."
-msgstr "Le chemin de destination est un dossier existant."
-
-msgid "The file involved in the operation is too large for the destination media or file system."
-msgstr "Le fichier impliqué dans l'opération est trop volumineux pour le support de destination ou le système de fichiers."
-
-msgid "The name of the file exceeds MAX_PATH."
-msgstr "Le nom du fichier dépasse MAX_PATH."
-
-msgid "The destination path is an existing file."
-msgstr "Le chemin de destination est un fichier existant."
-
 msgid "Index database failed."
 msgstr "La base de données d'index a échoué."
-
-msgid "The path in the source or destination or both was invalid."
-msgstr "Le chemin dans la source ou la destination, ou les deux, n'était pas valide."
 
 msgid "The file name you have chosen '{}' is invalid."
 msgstr "Le nom de fichier que vous avez choisi « {} » n'est pas valide."
@@ -926,59 +892,20 @@ msgstr "Le nom de fichier que vous avez choisi « {} » n'est pas valide."
 msgid "File names cannot contain the following characters:"
 msgstr "Les noms de fichiers ne peuvent pas contenir les caractères suivants :"
 
-msgid "The operation involved multiple destination paths, which can fail in the case of a move operation."
-msgstr "L'opération impliquait plusieurs chemins de destination, qui peuvent échouer en cas d'opération de déplacement."
-
-msgid "Multiple file paths were specified in the source buffer, but only one destination file path."
-msgstr "Plusieurs chemins de fichiers ont été spécifiés dans le tampon source, mais un seul chemin de fichier de destination."
-
-msgid "MAX_PATH was exceeded during the operation."
-msgstr "MAX_PATH a été dépassé pendant l'opération."
-
-msgid "OleInitialize Failed"
-msgstr "Échec de OleInitialize"
-
-msgid "An unspecified error occurred on the destination."
-msgstr "Une erreur non spécifiée s'est produite sur la destination."
-
-msgid "The operation was canceled."
-msgstr "L'opération a été annulée."
-
 msgid "The analysis was canceled."
 msgstr "L'analyse a été annulée."
 
 msgid "Cancel"
 msgstr "Annuler"
 
-msgid "The source or destination path exceeded or would exceed MAX_PATH."
-msgstr "Le chemin source ou de destination a dépassé ou dépasserait MAX_PATH."
-
 msgid "Failed to rename."
 msgstr "Échec du changement de nom."
-
-msgid "The source and destination files are the same file."
-msgstr "Les fichiers source et destination sont le même fichier."
 
 msgid "Failed to save image."
 msgstr "Échec de l'enregistrement de l'image."
 
 msgid "Scanner reported an error"
 msgstr "Le scanner a signalé une erreur"
-
-msgid "The source is a root directory, which cannot be moved or renamed."
-msgstr "La source est un répertoire racine qui ne peut être ni déplacé ni renommé."
-
-msgid "Diffractor requires a processor with sse2."
-msgstr "Diffractor nécessite un processeur avec sse2."
-
-msgid "An unknown error occurred."
-msgstr "Une erreur inconnue s'est produite."
-
-msgid "Diffractor requires Windows 7 or newer."
-msgstr "Diffractor nécessite Windows 7 ou une version plus récente."
-
-msgid "Failed to initialize Winsock"
-msgstr "Échec de l'initialisation de Winsock"
 
 msgid "EXIF"
 msgstr "EXIF"
@@ -1823,35 +1750,11 @@ msgstr "appuyer"
 msgid "alt"
 msgstr "alt"
 
-msgid "back"
-msgstr "retour"
-
 msgid "backspace"
 msgstr "retour arrière"
 
 msgid "Basics"
 msgstr "Les bases"
-
-msgid "browser-back"
-msgstr "retour du navigateur"
-
-msgid "browser-favorites"
-msgstr "favoris du navigateur"
-
-msgid "browser-forward"
-msgstr "avance du navigateur"
-
-msgid "browser-home"
-msgstr "accueil du navigateur"
-
-msgid "browser-refresh"
-msgstr "actualisation du navigateur"
-
-msgid "browser-search"
-msgstr "recherche dans le navigateur"
-
-msgid "browser-stop"
-msgstr "arrêt du navigateur"
 
 msgid "ctrl"
 msgstr "Ctrl"
@@ -1931,18 +1834,6 @@ msgstr "gauche"
 msgid "Move to the next or previous item."
 msgstr "Passer à l'élément suivant ou précédent."
 
-msgid "media-next-track"
-msgstr "médias-suivant-piste"
-
-msgid "media-play-pause"
-msgstr "lecture-pause-média"
-
-msgid "media-prev-track"
-msgstr "média-piste-précédente"
-
-msgid "media-stop"
-msgstr "arrêt des médias"
-
 msgid "Navigation"
 msgstr "Navigation"
 
@@ -1960,9 +1851,6 @@ msgstr "+"
 
 msgid "Options"
 msgstr "Options"
-
-msgid "OR"
-msgstr "ou"
 
 msgid "Media playback"
 msgstr "Lecture multimédia"
@@ -1987,15 +1875,6 @@ msgstr "tab"
 
 msgid "up"
 msgstr "en haut"
-
-msgid "volume-down"
-msgstr "baisser le volume"
-
-msgid "volume-mute"
-msgstr "volume-muet"
-
-msgid "volume-up"
-msgstr "augmenter le volume"
 
 msgid "km from"
 msgstr "kilomètres de"
@@ -2032,9 +1911,6 @@ msgstr "Maximiser l'image"
 
 msgid "Media"
 msgstr "Médias"
-
-msgid "Add '{}'"
-msgstr "Ajouter « {} »"
 
 msgid "Move"
 msgstr "Déplacer"
@@ -2735,9 +2611,6 @@ msgstr "7 derniers jours"
 msgid "Searching..."
 msgstr "Recherche..."
 
-msgid "Select Folder..."
-msgstr "Sélectionnez un dossier..."
-
 msgid "Select a location"
 msgstr "Sélectionnez un emplacement"
 
@@ -2846,8 +2719,8 @@ msgstr "Améliorer automatiquement l'exposition et l'équilibre des couleurs"
 msgid "Automatically straighten horizontal and vertical lines"
 msgstr "Redresser automatiquement les lignes horizontales et verticales"
 
-msgid "Show the final cropped image"
-msgstr "Afficher l'image finale recadrée"
+msgid "Show the original and edited image side by side"
+msgstr "Afficher côte à côte l'image originale et l'image modifiée"
 
 msgid "Drag across the photo to compare the edit with the original."
 msgstr "Faites glisser sur la photo pour comparer la retouche avec l'original."
@@ -2953,9 +2826,6 @@ msgstr "faux"
 
 msgid "true"
 msgstr "vrai"
-
-msgid "Diffractor ERROR"
-msgstr "ERREUR Diffractor"
 
 msgid "folder:{}"
 msgstr "dossier : {}"
@@ -3414,7 +3284,6 @@ msgstr "Désactivé"
 
 msgid "Slideshow"
 msgstr "Diaporama"
-
 
 msgid "Altitude"
 msgstr "Altitude"
@@ -3921,7 +3790,6 @@ msgid_plural "{count} clips cannot find their source files."
 msgstr[0] "1 clip ne trouve pas son fichier source."
 msgstr[1] "{count} clips ne trouvent pas leurs fichiers sources."
 
-
 msgid "Rendered 1 Short."
 msgid_plural "Rendered {count} Shorts."
 msgstr[0] "1 Short a été rendu."
@@ -4028,6 +3896,9 @@ msgstr "Général"
 msgid "The language Diffractor is shown in, its help, and how it runs."
 msgstr "La langue d'affichage de Diffractor, son aide et son fonctionnement."
 
+msgid "Save && close"
+msgstr "Enregistrer et fermer"
+
 msgid "Save options and close"
 msgstr "Enregistrer les options et fermer"
 
@@ -4048,6 +3919,12 @@ msgstr "Choisissez ci-dessus les dossiers de la collection pour indiquer ce que 
 
 msgid "Include subfolders of {0}"
 msgstr "Inclure les sous-dossiers de {0}"
+
+msgid "Include subfolders"
+msgstr "Inclure les sous-dossiers"
+
+msgid "Read .nfo metadata"
+msgstr "Lire les métadonnées .nfo"
 
 msgid "Read titles, plots, seasons, episodes and dates from the .nfo files Kodi, Jellyfin and Emby keep beside videos. The collection is read again when this changes."
 msgstr "Lire les titres, résumés, saisons, épisodes et dates dans les fichiers .nfo que Kodi, Jellyfin et Emby conservent à côté des vidéos. La collection est relue lorsque ce réglage change."
@@ -4864,96 +4741,6 @@ msgstr "Le registre des visages est en cours de mise à jour. Attendez la fin de
 msgid "{} cannot be read right now. {}"
 msgstr "{} ne peut pas être lu pour le moment. {}"
 
-msgid "All files"
-msgstr "Tous les fichiers"
-
-msgid "&Open"
-msgstr "&Ouvrir"
-
-msgid "&Replace"
-msgstr "&Remplacer"
-
-msgid "Select &Folder"
-msgstr "Sélectionner le &dossier"
-
-msgid "&Up"
-msgstr "Dossier &parent"
-
-msgid "Cannot read '{}'"
-msgstr "Impossible de lire « {} »"
-
-msgid "Choose a file to open"
-msgstr "Choisissez un fichier à ouvrir"
-
-msgid "{} folders, {} files"
-msgstr "{} dossiers, {} fichiers"
-
-msgid "This folder is empty"
-msgstr "Ce dossier est vide"
-
-msgid "That is not a name a file can have"
-msgstr "Un fichier ne peut pas porter ce nom"
-
-msgid "Name:"
-msgstr "Nom :"
-
-msgid "No folders in here"
-msgstr "Aucun dossier ici"
-
-msgid "Nothing matches"
-msgstr "Aucune correspondance"
-
-msgid "'{}' was not found"
-msgstr "« {} » est introuvable"
-
-msgid "Open File"
-msgstr "Ouvrir un fichier"
-
-msgid "Open Files"
-msgstr "Ouvrir des fichiers"
-
-msgid "Desktop"
-msgstr "Bureau"
-
-msgid "Documents"
-msgstr "Documents"
-
-msgid "Downloads"
-msgstr "Téléchargements"
-
-msgid "Home"
-msgstr "Dossier personnel"
-
-msgid "Pictures"
-msgstr "Images"
-
-msgid "Videos"
-msgstr "Vidéos"
-
-msgid "'{}' already exists. Do you want to replace it?"
-msgstr "« {} » existe déjà. Voulez-vous le remplacer ?"
-
-msgid "Replace File"
-msgstr "Remplacer le fichier"
-
-msgid "Save As"
-msgstr "Enregistrer sous"
-
-msgid "Type a name to save as"
-msgstr "Tapez un nom pour enregistrer"
-
-msgid "OK"
-msgstr "OK"
-
-msgid "&Yes"
-msgstr "&Oui"
-
-msgid "&No"
-msgstr "&Non"
-
-msgid "&Retry"
-msgstr "&Réessayer"
-
 msgid "Show on another screen"
 msgstr "Afficher sur un autre écran"
 
@@ -4971,13 +4758,6 @@ msgstr "Affiché sur l'autre écran"
 
 msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
 msgstr "Faites glisser le cadre pour déplacer ce qu'affiche l'autre écran. Zoomez-y avec la molette ou un double-clic."
-
-
-msgid "Failed to initialize graphics."
-msgstr "Échec de l'initialisation des graphismes."
-
-msgid "The destination or source is on read-only media."
-msgstr "La destination ou la source se trouve sur un support en lecture seule."
 
 msgid "cmd"
 msgstr "Cmd"
@@ -5008,3 +4788,21 @@ msgstr "Copier l'adresse du lien"
 
 msgid "Copy title"
 msgstr "Copier le titre"
+
+msgid "Recent"
+msgstr "Récent"
+
+msgid "No matching folders. Type a full path, or browse for one."
+msgstr "Aucun dossier correspondant. Tapez un chemin complet ou recherchez un dossier."
+
+msgid "Another copy or move is still running."
+msgstr "Une autre copie ou un autre déplacement est toujours en cours."
+
+msgid "Browse for a folder"
+msgstr "Rechercher un dossier"
+
+msgid "No matching apps or tools."
+msgstr "Aucune application ni aucun outil correspondant."
+
+msgid "The copy or move was canceled."
+msgstr "La copie ou le déplacement a été annulé."

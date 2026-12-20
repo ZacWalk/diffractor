@@ -1,0 +1,2 @@
+# Pango's Fontconfig font cache stays allocated at process exit. Do not suppress application or FFmpeg stacks.
+leak:libfontconfig.so

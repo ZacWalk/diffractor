@@ -185,7 +185,6 @@ msgstr ""
 msgid "Donate online."
 msgstr "Darujte online."
 
-
 msgid "Changes"
 msgstr "Změny"
 
@@ -908,12 +907,6 @@ msgstr "Prázdný"
 msgid "Ending {}"
 msgstr "Ukončuje se {}"
 
-msgid "Security options denied access to the source."
-msgstr "Možnosti zabezpečení odepřely přístup ke zdroji."
-
-msgid "Diffractor has a serious problem and cannot continue."
-msgstr "Diffractor má vážný problém a nemůže pokračovat."
-
 msgid "Could not connect to scanner"
 msgstr "Nelze se připojit ke skeneru"
 
@@ -926,43 +919,8 @@ msgstr "Cílovou složku '{}' nelze otevřít ani vytvořit."
 msgid "Diffractor cannot be started. The main window could not be created."
 msgstr "Diffractor nelze spustit. Hlavní okno se nepodařilo vytvořit."
 
-msgid "The source and destination have the same parent folder."
-msgstr "Zdroj a cíl mají stejnou nadřazenou složku."
-
-msgid "The destination is a subtree of the source."
-msgstr "Cíl je podstrom zdroje."
-
-msgid ""
-"Rename operation was specified but the destination path is a different "
-"directory. Use the move operation instead."
-msgstr ""
-"Byla zadána operace přejmenování, ale cílová cesta je jiný adresář. Místo "
-"toho použijte operaci přesunu."
-
-msgid "Destination is a root directory and cannot be renamed."
-msgstr "Cíl je kořenový adresář a nelze jej přejmenovat."
-
-msgid "The destination path is an existing folder."
-msgstr "Cílová cesta je existující složka."
-
-msgid ""
-"The file involved in the operation is too large for the destination media or"
-" file system."
-msgstr ""
-"Soubor zapojený do operace je příliš velký pro cílové médium nebo systém "
-"souborů."
-
-msgid "The name of the file exceeds MAX_PATH."
-msgstr "Název souboru přesahuje MAX_PATH."
-
-msgid "The destination path is an existing file."
-msgstr "Cílová cesta je existující soubor."
-
 msgid "Index database failed."
 msgstr "Databáze indexu se nezdařila."
-
-msgid "The path in the source or destination or both was invalid."
-msgstr "Cesta ve zdroji nebo cíli nebo obojí byla neplatná."
 
 msgid "The file name you have chosen '{}' is invalid."
 msgstr "Vybraný název souboru '{}' je neplatný."
@@ -970,67 +928,20 @@ msgstr "Vybraný název souboru '{}' je neplatný."
 msgid "File names cannot contain the following characters:"
 msgstr "Názvy souborů nesmí obsahovat následující znaky:"
 
-msgid ""
-"The operation involved multiple destination paths, which can fail in the "
-"case of a move operation."
-msgstr ""
-"Operace zahrnovala více cílových cest, které mohou v případě operace přesunu"
-" selhat."
-
-msgid ""
-"Multiple file paths were specified in the source buffer, but only one "
-"destination file path."
-msgstr ""
-"Ve zdrojové vyrovnávací paměti bylo zadáno více cest k souboru, ale pouze "
-"jedna cesta k cílovému souboru."
-
-msgid "MAX_PATH was exceeded during the operation."
-msgstr "Během operace byla překročena MAX_PATH."
-
-msgid "OleInitialize Failed"
-msgstr "OleInitialize se nezdařilo"
-
-msgid "An unspecified error occurred on the destination."
-msgstr "V cíli došlo k nespecifikované chybě."
-
-msgid "The operation was canceled."
-msgstr "Operace byla zrušena."
-
 msgid "The analysis was canceled."
 msgstr "Analýza byla zrušena."
 
 msgid "Cancel"
 msgstr "Zrušit"
 
-msgid "The source or destination path exceeded or would exceed MAX_PATH."
-msgstr "Zdrojová nebo cílová cesta překročila nebo by překročila MAX_PATH."
-
 msgid "Failed to rename."
 msgstr "Přejmenování se nezdařilo."
-
-msgid "The source and destination files are the same file."
-msgstr "Zdrojové a cílové soubory jsou stejný soubor."
 
 msgid "Failed to save image."
 msgstr "Obrázek se nepodařilo uložit."
 
 msgid "Scanner reported an error"
 msgstr "Skener ohlásil chybu"
-
-msgid "The source is a root directory, which cannot be moved or renamed."
-msgstr "Zdrojem je kořenový adresář, který nelze přesunout ani přejmenovat."
-
-msgid "Diffractor requires a processor with sse2."
-msgstr "Diffractor vyžaduje procesor s SSE2."
-
-msgid "An unknown error occurred."
-msgstr "Došlo k neznámé chybě."
-
-msgid "Diffractor requires Windows 7 or newer."
-msgstr "Diffractor vyžaduje Windows 7 nebo novější."
-
-msgid "Failed to initialize Winsock"
-msgstr "Inicializace Winsock se nezdařila"
 
 msgid "EXIF"
 msgstr "EXIF"
@@ -1888,35 +1799,11 @@ msgstr "stiskněte"
 msgid "alt"
 msgstr "alt"
 
-msgid "back"
-msgstr "Zpět"
-
 msgid "backspace"
 msgstr "Backspace"
 
 msgid "Basics"
 msgstr "Základy"
-
-msgid "browser-back"
-msgstr "prohlížeč-zpět"
-
-msgid "browser-favorites"
-msgstr "oblíbené v prohlížeči"
-
-msgid "browser-forward"
-msgstr "prohlížeč-dopředu"
-
-msgid "browser-home"
-msgstr "prohlížeč-domů"
-
-msgid "browser-refresh"
-msgstr "prohlížeč-obnovit"
-
-msgid "browser-search"
-msgstr "vyhledávání v prohlížeči"
-
-msgid "browser-stop"
-msgstr "prohlížeč-stop"
 
 msgid "ctrl"
 msgstr "ctrl"
@@ -1996,18 +1883,6 @@ msgstr "Vlevo"
 msgid "Move to the next or previous item."
 msgstr "Přechod na další nebo předchozí položku."
 
-msgid "media-next-track"
-msgstr "media-next-track"
-
-msgid "media-play-pause"
-msgstr "media-play-pause"
-
-msgid "media-prev-track"
-msgstr "media-prev-track"
-
-msgid "media-stop"
-msgstr "media-stop"
-
 msgid "Navigation"
 msgstr "Navigace"
 
@@ -2025,9 +1900,6 @@ msgstr "+"
 
 msgid "Options"
 msgstr "Možnosti"
-
-msgid "OR"
-msgstr "NEBO"
 
 msgid "Media playback"
 msgstr "Přehrávání médií"
@@ -2052,15 +1924,6 @@ msgstr "Tabulátor"
 
 msgid "up"
 msgstr "Nahoru"
-
-msgid "volume-down"
-msgstr "snížení hlasitosti"
-
-msgid "volume-mute"
-msgstr "ztlumit hlasitost"
-
-msgid "volume-up"
-msgstr "zvýšení hlasitosti"
 
 msgid "km from"
 msgstr "km od"
@@ -2097,9 +1960,6 @@ msgstr "Maximalizovat obrázek"
 
 msgid "Media"
 msgstr "Média"
-
-msgid "Add '{}'"
-msgstr "Přidat '{}'"
 
 msgid "Move"
 msgstr "Přesunout"
@@ -2821,9 +2681,6 @@ msgstr "Posledních 7 dní"
 msgid "Searching..."
 msgstr "Hledání..."
 
-msgid "Select Folder..."
-msgstr "Vybrat složku..."
-
 msgid "Select a location"
 msgstr "Vyberte umístění"
 
@@ -2932,8 +2789,8 @@ msgstr "Automaticky zlepšit expozici a vyvážení barev"
 msgid "Automatically straighten horizontal and vertical lines"
 msgstr "Automaticky vyrovnat vodorovné a svislé linie"
 
-msgid "Show the final cropped image"
-msgstr "Zobrazit výsledný oříznutý obrázek"
+msgid "Show the original and edited image side by side"
+msgstr "Zobrazit původní a upravený obrázek vedle sebe"
 
 msgid "Drag across the photo to compare the edit with the original."
 msgstr "Přetažením přes fotografii porovnáte úpravy s originálem."
@@ -3039,9 +2896,6 @@ msgstr "nepravda"
 
 msgid "true"
 msgstr "pravda"
-
-msgid "Diffractor ERROR"
-msgstr "Diffractor CHYBA"
 
 msgid "folder:{}"
 msgstr "složka:{}"
@@ -3569,7 +3423,6 @@ msgstr "Vypnuto"
 msgid "Slideshow"
 msgstr "Prezentace"
 
-
 msgid "Altitude"
 msgstr "Nadmořská výška"
 
@@ -4077,7 +3930,6 @@ msgstr[0] "1 klip nemůže najít svůj zdrojový soubor."
 msgstr[1] "{count} klipy nemohou najít své zdrojové soubory."
 msgstr[2] "{count} klipů nemůže najít své zdrojové soubory."
 
-
 msgid "Rendered 1 Short."
 msgid_plural "Rendered {count} Shorts."
 msgstr[0] "Vykreslen 1 Short."
@@ -4186,6 +4038,9 @@ msgstr "Obecné"
 msgid "The language Diffractor is shown in, its help, and how it runs."
 msgstr "Jazyk, ve kterém se Diffractor zobrazuje, jeho nápověda a jak běží."
 
+msgid "Save && close"
+msgstr "Uložit a zavřít"
+
 msgid "Save options and close"
 msgstr "Uložit možnosti a zavřít"
 
@@ -4206,6 +4061,12 @@ msgstr "Vyberte výše složky sbírky a určete, co každá obsahuje."
 
 msgid "Include subfolders of {0}"
 msgstr "Zahrnout podsložky složky {0}"
+
+msgid "Include subfolders"
+msgstr "Zahrnout podsložky"
+
+msgid "Read .nfo metadata"
+msgstr "Načítat metadata .nfo"
 
 msgid "Read titles, plots, seasons, episodes and dates from the .nfo files Kodi, Jellyfin and Emby keep beside videos. The collection is read again when this changes."
 msgstr "Načítat názvy, děje, řady, epizody a data ze souborů .nfo, které Kodi, Jellyfin a Emby ukládají vedle videí. Při změně této volby se sbírka načte znovu."
@@ -5050,96 +4911,6 @@ msgstr "Záznamy o tvářích se aktualizují. Počkejte na dokončení rozpozn�
 msgid "{} cannot be read right now. {}"
 msgstr "{} nelze momentálně načíst. {}"
 
-msgid "All files"
-msgstr "Všechny soubory"
-
-msgid "&Open"
-msgstr "&Otevřít"
-
-msgid "&Replace"
-msgstr "&Nahradit"
-
-msgid "Select &Folder"
-msgstr "Vybrat &složku"
-
-msgid "&Up"
-msgstr "&Nahoru"
-
-msgid "Cannot read '{}'"
-msgstr "Nelze načíst '{}'"
-
-msgid "Choose a file to open"
-msgstr "Vyberte soubor, který chcete otevřít"
-
-msgid "{} folders, {} files"
-msgstr "Složek: {}, souborů: {}"
-
-msgid "This folder is empty"
-msgstr "Tato složka je prázdná"
-
-msgid "That is not a name a file can have"
-msgstr "Takový název soubor mít nemůže"
-
-msgid "Name:"
-msgstr "Název:"
-
-msgid "No folders in here"
-msgstr "Zde nejsou žádné složky"
-
-msgid "Nothing matches"
-msgstr "Nic neodpovídá"
-
-msgid "'{}' was not found"
-msgstr "'{}' nebylo nalezeno"
-
-msgid "Open File"
-msgstr "Otevřít soubor"
-
-msgid "Open Files"
-msgstr "Otevřít soubory"
-
-msgid "Desktop"
-msgstr "Plocha"
-
-msgid "Documents"
-msgstr "Dokumenty"
-
-msgid "Downloads"
-msgstr "Stažené"
-
-msgid "Home"
-msgstr "Domů"
-
-msgid "Pictures"
-msgstr "Obrázky"
-
-msgid "Videos"
-msgstr "Videa"
-
-msgid "'{}' already exists. Do you want to replace it?"
-msgstr "'{}' již existuje. Chcete jej nahradit?"
-
-msgid "Replace File"
-msgstr "Nahradit soubor"
-
-msgid "Save As"
-msgstr "Uložit jako"
-
-msgid "Type a name to save as"
-msgstr "Zadejte název pro uložení"
-
-msgid "OK"
-msgstr "OK"
-
-msgid "&Yes"
-msgstr "&Ano"
-
-msgid "&No"
-msgstr "&Ne"
-
-msgid "&Retry"
-msgstr "&Opakovat"
-
 msgid "Show on another screen"
 msgstr "Zobrazit na jiné obrazovce"
 
@@ -5157,13 +4928,6 @@ msgstr "Zobrazeno na druhé obrazovce"
 
 msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
 msgstr "Přetažením rámečku posunete, co druhá obrazovka zobrazuje. Přiblížíte ho kolečkem nebo poklepáním."
-
-
-msgid "Failed to initialize graphics."
-msgstr "Nepodařilo se inicializovat grafiku."
-
-msgid "The destination or source is on read-only media."
-msgstr "Cíl nebo zdroj je na médiu jen pro čtení."
 
 msgid "cmd"
 msgstr "cmd"
@@ -5194,3 +4958,21 @@ msgstr "Kopírovat adresu odkazu"
 
 msgid "Copy title"
 msgstr "Kopírovat název"
+
+msgid "Recent"
+msgstr "Nedávno"
+
+msgid "No matching folders. Type a full path, or browse for one."
+msgstr "Žádné odpovídající složky. Zadejte úplnou cestu nebo složku vyhledejte."
+
+msgid "Another copy or move is still running."
+msgstr "Jiné kopírování nebo přesouvání stále probíhá."
+
+msgid "Browse for a folder"
+msgstr "Vyhledat složku"
+
+msgid "No matching apps or tools."
+msgstr "Žádné odpovídající aplikace ani nástroje."
+
+msgid "The copy or move was canceled."
+msgstr "Kopírování nebo přesouvání bylo zrušeno."

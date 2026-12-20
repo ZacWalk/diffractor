@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -8,706 +8,510 @@
 // Purpose: Property definitions and metadata formatting. Defines all item property types
 // (dimensions, dates, camera info, etc.) and provides formatting functions for display.
 
-#pragma once
+#ifndef DF_MODEL_PROPERTY_H
+#define DF_MODEL_PROPERTY_H
 
+#include "app_icons.h"
+#include "app_text.h"
+#include "df_base.h"
 #include "model_dates.h"
 #include "model_location.h"
+#include "model_property_ids.h"
 
-enum class icon_index : int;
-class file_type;
-class file_group;
+#include <math.h>
 
-using file_type_ref = const file_type*;
-using file_group_ref = const file_group*;
-
-namespace core
+#ifdef __cplusplus
+extern "C"
 {
-	class surface;
-	enum class orientation : uint8_t;
+#endif
+
+struct df_file_type;
+struct df_file_group;
+typedef const struct df_file_type* df_file_type_ref;
+typedef const struct df_file_group* df_file_group_ref;
+
+/* Compact category-presence mask used only to reject impossible search candidates. */
+typedef uint32_t df_search_presence_mask;
+
+enum
+{
+	DF_PRESENCE_DUPLICATES = 1u << 30,
+	DF_PRESENCE_CRC32C = 1u << 29,
+
+	DF_PRESENCE_ALBUM = 1u << 8,
+	DF_PRESENCE_ARTIST = 1u << 9,
+	DF_PRESENCE_CAMERA = 1u << 10,
+	DF_PRESENCE_CAMERA_SETTINGS = 1u << 11,
+	DF_PRESENCE_CODEC = 1u << 12,
+	DF_PRESENCE_AUDIO_CODEC = 1u << 13,
+	DF_PRESENCE_CREATED = 1u << 14,
+	DF_PRESENCE_CREDIT = 1u << 15,
+	DF_PRESENCE_DURATION = 1u << 16,
+	DF_PRESENCE_GENERAL = 1u << 17,
+	DF_PRESENCE_GENRE = 1u << 18,
+	DF_PRESENCE_LOCATION = 1u << 19,
+	DF_PRESENCE_RATING_LABEL = 1u << 20,
+	DF_PRESENCE_GAME = 1u << 21,
+	DF_PRESENCE_SEASON = 1u << 22,
+	DF_PRESENCE_TAG = 1u << 23,
+	DF_PRESENCE_TEXT = 1u << 24,
+	DF_PRESENCE_YEAR = 1u << 25,
+	DF_PRESENCE_DOC_ID = 1u << 26,
+	DF_PRESENCE_PANORAMA = 1u << 27,
+	DF_PRESENCE_PERSON = 1u << 28
+};
+
+static inline bool df_presence_contains_required(df_search_presence_mask has, df_search_presence_mask required)
+{
+	return (has & required) == required;
 }
 
-// Compact category-presence mask used only to reject impossible search candidates.
-// It is not a probabilistic hash: shared category bits may produce false positives,
-// and the exact search matcher must always decide whether a candidate matches.
-struct search_presence_mask
+static const char DF_LABEL_SELECT_TEXT[] = "select";
+static const char DF_LABEL_SECOND_TEXT[] = "second";
+static const char DF_LABEL_APPROVED_TEXT[] = "approved";
+static const char DF_LABEL_REVIEW_TEXT[] = "review";
+static const char DF_LABEL_TO_DO_TEXT[] = "to do";
+
+/* Database-only properties, deliberately absent from the public media-property registry. */
+enum
 {
-	static constexpr uint32_t duplicates = 1 << 30u;
-	static constexpr uint32_t crc32c = 1 << 29u;
-
-	static constexpr uint32_t album = 1 << 8u;
-	static constexpr uint32_t artist = 1 << 9u;
-	static constexpr uint32_t camera = 1 << 10u;
-	static constexpr uint32_t camera_settings = 1 << 11u;
-	static constexpr uint32_t codec = 1 << 12u;
-	static constexpr uint32_t audio_codec = 1 << 13u;
-	static constexpr uint32_t created = 1 << 14u;
-	static constexpr uint32_t credit = 1 << 15u;
-	static constexpr uint32_t duration = 1 << 16u;
-	static constexpr uint32_t general = 1 << 17u;
-	static constexpr uint32_t genre = 1 << 18u;
-	static constexpr uint32_t location = 1 << 19u;
-	static constexpr uint32_t rating_label = 1 << 20u;
-	static constexpr uint32_t game = 1 << 21u;
-	static constexpr uint32_t season = 1 << 22u;
-	static constexpr uint32_t tag = 1 << 23u;
-	static constexpr uint32_t text = 1 << 24u;
-	static constexpr uint32_t year = 1 << 25u;
-	static constexpr uint32_t doc_id = 1 << 26u;
-	static constexpr uint32_t panorama = 1 << 27u;
-	static constexpr uint32_t person = 1 << 28u;
-
-	uint32_t types = 0;
-
-	search_presence_mask() noexcept = default;
-	~search_presence_mask() noexcept = default;
-	search_presence_mask(const search_presence_mask&) noexcept = default;
-	search_presence_mask& operator=(const search_presence_mask&) noexcept = default;
-	search_presence_mask(search_presence_mask&&) noexcept = default;
-	search_presence_mask& operator=(search_presence_mask&&) noexcept = default;
-
-	const search_presence_mask& operator|=(const search_presence_mask& other)
-	{
-		types |= other.types;
-		return *this;
-	}
-
-	bool contains_required(const search_presence_mask& required) const
-	{
-		return (types & required.types) == required.types;
-	}
+	DF_CACHE_FACES = 0xfffe
 };
 
-constexpr auto label_select_text = "select";
-constexpr auto label_second_text = "second";
-constexpr auto label_approved_text = "approved";
-constexpr auto label_review_text = "review";
-constexpr auto label_to_do_text = "to do";
-
-namespace df
+/* The projection a file's own GPano metadata declares. Persisted in the index. */
+typedef enum df_panorama_projection
 {
-	struct search_term;
+	DF_PANORAMA_NONE = 0,
+	DF_PANORAMA_EQUIRECTANGULAR = 1,
+	DF_PANORAMA_CYLINDRICAL = 2,
+	DF_PANORAMA_UNSPECIFIED = 3
+} df_panorama_projection;
+
+/* What makes a picture or a video HDR, as the file itself says. Persisted in the index. */
+typedef enum df_hdr_kind
+{
+	DF_HDR_NONE = 0,
+	DF_HDR_PQ = 1,
+	DF_HDR_HLG = 2,
+	DF_HDR_GAIN_MAP = 3
+} df_hdr_kind;
+
+/* What a picture holds beyond its pixels, as its file says. Persisted in the index as bits. */
+enum
+{
+	DF_PICTURE_ANIMATED = 1u << 0,
+	DF_PICTURE_ALPHA = 1u << 1,
+	DF_PICTURE_GAIN_MAP = 1u << 2,
+	DF_PICTURE_VIDEO = 1u << 3
 };
 
-// Metadata Constants
-namespace prop
+/* Which patch of the sphere a file's pixels cover, in GPano's terms. */
+typedef struct df_panorama_geometry
 {
-	struct item_metadata;
-	class key;
-
-	// Database-only properties, deliberately absent from the public media-property registry.
-	namespace cache
-	{
-		constexpr uint16_t faces = 0xfffe;
-	}
-
-	// The projection a file's own GPano metadata declares. Persisted in the index, so a value's
-	// meaning is fixed once assigned: retire one by leaving its number unused, never by reusing it.
-	// `none` is the answer for a file carrying no panorama projection metadata at all, so anything
-	// else is the flag - the file says it is a panorama, rather than merely being shaped like one.
-	enum class panorama_projection : uint8_t
-	{
-		none = 0,
-		equirectangular = 1,
-		cylindrical = 2,
-		// GPano panorama properties are present but name no projection this build knows. Still a
-		// panorama, and recorded as one, because the declaration is the fact being stored.
-		unspecified = 3,
-	};
-
-	// What makes a picture or a video HDR, as the file itself says. Persisted in the index, so a value's
-	// meaning is fixed once assigned: retire one by leaving its number unused, never by reusing it.
-	enum class hdr_kind : uint8_t
-	{
-		none = 0,
-		// Coded with SMPTE ST 2084's perceptual quantizer: HDR10, and the base Dolby Vision builds on.
-		pq = 1,
-		// Coded with hybrid log-gamma: the HDR video phones record, and broadcast HDR.
-		hlg = 2,
-		// An SDR picture that carries a gain map - Ultra HDR, ISO 21496-1 or Apple's - by which a display that
-		// shows HDR brightens it.
-		gain_map = 3,
-	};
-
-	// What a picture holds beyond its pixels, as its file says. Persisted in the index as bits, so a bit's meaning
-	// is fixed once assigned: retire one by leaving it unused, never by reusing it.
-	namespace picture_flag
-	{
-		// The first of several frames an animation shows: an animated GIF, WebP or PNG, or an image sequence.
-		constexpr uint8_t animated = 1 << 0;
-		// An alpha channel: the picture may be transparent in places.
-		constexpr uint8_t alpha = 1 << 1;
-		// A gain map, by which a display that shows HDR brightens the picture: Ultra HDR, ISO 21496-1 or Apple's.
-		constexpr uint8_t gain_map = 1 << 2;
-		// Its colour description is a video stream's, whose primaries are named as video editors name them.
-		constexpr uint8_t video = 1 << 3;
-	}
-
-	// Which patch of the sphere a file's pixels cover, in GPano's terms: a notional full panorama
-	// of full_width x full_height spanning the whole sphere, and the file's own pixels as a crop
-	// out of it. Read from the file at display time rather than indexed, because only the item
-	// being looked at needs it and the answer is worth no field of its own.
-	struct panorama_geometry
-	{
-		int full_width = 0;
-		int full_height = 0;
-		int cropped_left = 0;
-		int cropped_top = 0;
-		int cropped_width = 0;
-		int cropped_height = 0;
-
-		bool operator==(const panorama_geometry&) const noexcept = default;
-
-		// Every member arrives straight from the file as a 32-bit integer, so the two sums are widened:
-		// adding two declarations near the top of the range is signed overflow, and a wrapped negative
-		// would pass the bound this test exists to enforce.
-		bool is_valid() const noexcept
-		{
-			return full_width > 0 && full_height > 0 && cropped_width > 0 && cropped_height > 0 && cropped_left >= 0 &&
-			       cropped_top >= 0 && static_cast<int64_t>(cropped_left) + cropped_width <= full_width &&
-			       static_cast<int64_t>(cropped_top) + cropped_height <= full_height;
-		}
-
-		// A writer that declared equirectangular and no crop. The pixels are taken to span the full
-		// circle and to sit on the horizon, which is the identity for a true 2:1 sphere and the
-		// least wrong guess for anything else - assuming a strip runs pole to pole would bend the
-		// horizon of every panorama ever stitched.
-		static panorama_geometry assumed(const sizei source) noexcept
-		{
-			if (source.cx <= 0 || source.cy <= 0) return {};
-
-			const auto full_height = std::max(source.cy, source.cx / 2);
-
-			return {source.cx, full_height, 0, (full_height - source.cy) / 2, source.cx, source.cy};
-		}
-
-		// Fills in whatever the file left out, and rejects a declaration that contradicts the
-		// pixels. A crop wider than the full panorama, or a cropped extent that is not the image,
-		// describes a different file than the one being drawn.
-		static panorama_geometry resolve(const panorama_geometry& declared, const sizei source) noexcept
-		{
-			if (declared.is_valid() && declared.cropped_width == source.cx && declared.cropped_height == source.cy)
-			{
-				return declared;
-			}
-
-			return assumed(source);
-		}
-	};
-
-	enum class data_type
-	{
-		int32 = 1,
-		size = 2,
-		date = 3,
-		float32 = 4,
-		string = 5,
-		int_pair = 7,
-		uint32 = 8,
-		string2 = string,
-	};
-
-	enum class audio_sample_t
-	{
-		none = 0,
-		unsigned_8bit = 8,
-		signed_16bit = 16,
-		signed_24bit = 24,
-		signed_32bit = 32,
-		signed_64bit = 64,
-		signed_float = 32 | 1,
-		signed_double = 64 | 1,
-		// What FFmpeg's decoders put out, which older scans recorded; a scan records the coded samples.
-		unsigned_planar_8bit = 8 | 2,
-		signed_planar_16bit = 16 | 2,
-		signed_planar_32bit = 32 | 2,
-		signed_planar_64bit = 64 | 2,
-		planar_float = 32 | 1 | 2,
-		planar_double = 64 | 1 | 2,
-	};
-
-	namespace style
-	{
-		enum
-		{
-			none = 0,
-			groupable = 1 << 1,
-			sortable = 1 << 2,
-			multi_value = 1 << 3,
-			fuzzy_search = 1 << 4,
-			auto_complete = 1 << 5,
-		};
-	};
-
-	class key;
-	using key_ref = const key*;
-
-	class key
-	{
-		key(const key& other) = delete;
-		key& operator=(const key& other) = delete;
-		key(key&& other) noexcept = delete;
-		key& operator=(key&& other) = delete;
-
-	public:
-		key(uint16_t id, std::string_view sn, std::string_view n, text_t& tx, icon_index i, data_type t, uint32_t f,
-		    uint32_t bit);
-
-		uint16_t id = 0;
-		icon_index icon = {};
-		core::cached short_name = {};
-		core::cached name = {};
-		text_t& text_key;
-		data_type data_type = {};
-		uint32_t flags = 0;
-		uint32_t search_presence_bit = 0;
-
-		friend bool operator==(const key& lhs, const key& rhs) { return lhs.id == rhs.id; }
-
-		friend bool operator!=(const key& lhs, const key& rhs) { return !(lhs == rhs); }
-
-		constexpr bool operator<(const key& other) const { return id < other.id; }
-
-		constexpr operator key_ref() const { return this; }
-
-		std::string text() const;
-	};
-
-	extern key album;
-	extern key artist;
-	extern key album_artist;
-	extern key audio_codec;
-	extern key audio_sample_rate;
-	extern key audio_sample_rate_full;
-	extern key audio_sample_type;
-	extern key bitrate;
-	extern key camera_manufacturer;
-	extern key camera_model;
-	extern key audio_channels;
-	extern key location_place;
-	extern key comment;
-	extern key description;
-	extern key disk_num;
-	extern key composer;
-	extern key copyright_credit;
-	extern key copyright_source;
-	extern key copyright_creator;
-	extern key copyright_notice;
-	extern key copyright_url;
-	extern key location_country;
-	extern key created_exif;
-	extern key created_digitized;
-	extern key created_utc;
-	extern key dates_packed;
-	extern key dimensions;
-	extern key duration;
-	extern key encoder;
-	extern key encoding_tool;
-	extern key episode;
-	extern key exposure_time;
-	extern key f_number;
-	extern key focal_length_35mm_equivalent;
-	extern key focal_length;
-	extern key pixel_format;
-	extern key genre;
-	extern key iso_speed;
-	extern key altitude;
-	extern key gps_speed;
-	extern key latitude;
-	extern key lens;
-	extern key longitude;
-	extern key media_category;
-	extern key megapixels;
-	extern key modified;
-	extern key null;
-	extern key orientation;
-	extern key publisher;
-	extern key performer;
-	extern key rating;
-	extern key season;
-	extern key show;
-	extern key file_size;
-	extern key location_state;
-	extern key streams;
-	extern key synopsis;
-	extern key tag;
-	extern key track_num;
-	extern key title;
-	extern key video_codec;
-	extern key year;
-	extern key unique_id;
-	extern key file_name;
-	extern key raw_file_name;
-	extern key system;
-	extern key game;
-	extern key crc32c;
-	extern key label;
-	extern key doc_id;
-	extern key panorama;
-	extern key color_profile;
-	extern key hdr;
-	extern key bit_depth;
-	extern key frame_rate;
-	extern key contents;
-	extern key picture_flags;
-	extern key person;
-	extern key face_regions;
-	extern key icc_profile;
-	extern key colour_coding;
-
-	constexpr bool is_null(const std::string_view s)
-	{
-		return core::is_empty(s);
-	}
-
-	constexpr bool is_null(const float n)
-	{
-		return core::is_zero(n);
-	}
-
-	constexpr bool is_null(const int n)
-	{
-		return n == 0;
-	}
-
-	constexpr bool is_null(const uint32_t n)
-	{
-		return n == 0;
-	}
-
-	inline bool is_null(const core::date_t d)
-	{
-		return !d.is_valid();
-	}
-
-	constexpr bool is_null(const sizei s)
-	{
-		return s.is_empty();
-	}
-
-	constexpr bool is_null(const core::xy32 xy)
-	{
-		return xy.is_empty();
-	}
-
-	// A number with an optional total - track 3, or 3 of 12. Only a missing number is null: a track or episode
-	// with no total is still that track or episode.
-	constexpr bool is_null(const core::xy8 xy)
-	{
-		return xy.x == 0;
-	}
-
-	// The number and total that core::xy8 holds in 16 bits each; its constructor takes bytes.
-	constexpr core::xy8 number_pair(const int n, const int of)
-	{
-		core::xy8 result{0, 0};
-		result.x = static_cast<int16_t>(std::clamp(n, 0, static_cast<int>(INT16_MAX)));
-		result.y = static_cast<int16_t>(std::clamp(of, 0, static_cast<int>(INT16_MAX)));
-		return result;
-	}
-
-	// What an item is to a library of films and television. Derived on load from its name, its tags and its
-	// collection folder's library type, and never stored.
-	enum class media_kind : uint8_t
-	{
-		none,
-		film,
-		episode,
-	};
-
-	// Started and not finished: past its first minute - or its first twentieth, for a short recording - and short
-	// of its last twentieth, where the credits leave a finished film's position.
-	inline bool is_in_progress(const double position, const int length_seconds)
-	{
-		if (position <= 0.0 || length_seconds <= 0) return false;
-		const auto length = static_cast<double>(length_seconds);
-		return position >= std::min(60.0, length * 0.05) && position <= length * 0.95;
-	}
-
-	// What a collection folder holds, as its owner sets it in Options. Stored in settings by name.
-	enum class library_kind : uint8_t
-	{
-		// Names decide: a release name - one with a resolution, codec or source tag - is a film or an episode.
-		automatic,
-		// The user's own recordings: nothing in it is a film or an episode, whatever its name.
-		personal,
-		// Films and television: every video is an episode when its name numbers one, and otherwise a film.
-		films_tv,
-		// Music: its videos are music videos, never films.
-		music,
-	};
-
-	// Which of an item's values were read from its name or folders rather than from the file. They are derived
-	// afresh whenever the item loads or is scanned, so a better reading of names reaches every item without a
-	// rescan, and they are never written to the index.
-	namespace from_name
-	{
-		constexpr uint8_t show = 1 << 0;
-		constexpr uint8_t title = 1 << 1;
-		constexpr uint8_t year = 1 << 2;
-		constexpr uint8_t season = 1 << 3;
-		constexpr uint8_t episode = 1 << 4;
-	}
-
-#pragma pack(push, 1)
-
-	struct item_metadata
-	{
-		item_metadata() noexcept = default;
-
-		sizei dimensions() const { return {width, height}; }
-
-		core::cached album;
-		core::cached album_artist;
-		core::cached artist;
-		core::cached audio_codec;
-		core::cached bitrate;
-		core::cached camera_manufacturer;
-		core::cached camera_model;
-		core::cached comment;
-		core::cached composer;
-		core::cached copyright_creator;
-		core::cached copyright_credit;
-		core::cached copyright_url;
-		core::cached copyright_notice;
-		core::cached copyright_source;
-		core::cached description;
-		core::cached encoder;
-		core::cached file_name;
-		core::cached genre;
-		core::cached lens;
-		core::cached location_place;
-		core::cached location_country;
-		core::cached location_state;
-		core::cached performer;
-		core::cached pixel_format;
-		core::cached publisher;
-		core::cached show;
-		core::cached synopsis;
-		core::cached title;
-		core::cached video_codec;
-		core::cached raw_file_name;
-		core::cached tags;
-		core::cached game;
-		core::cached system;
-		core::cached label;
-		core::cached doc_id;
-		// The colour space the file says its pixels are in: an ICC profile's own name, or the primaries a coded
-		// colour description names - "Display P3", "BT.2020". Read, with hdr, from the colour the file states below.
-		core::cached color_profile;
-		// The colour the file states, kept as it states it, from which color_profile and hdr are read as the record
-		// is, so a correction to how they are named needs nothing read again: its ICC profile's name, and the H.273
-		// primaries and transfer its coded colour description names, 0 where it names none.
-		core::cached icc_profile;
-		uint8_t colour_primaries = 0;
-		uint8_t colour_transfer = 0;
-		// What a Commodore disk or tape holds: the names of the files on it, one a line, as it lists them.
-		core::cached contents;
-		// Whom the picture's metadata names, joined as tags are: docs/faces.md#21-reading-names.
-		core::cached people;
-		// Its face regions as the file states them, packed by faces::pack_regions and turned upright, against the
-		// dimensions and orientation above, by faces::unpack_regions.
-		core::cached face_regions;
-
-		gps_coordinate coordinate;
-
-		date_pack dates;
-
-		float exposure_time = 0.0f;
-		float f_number = 0.0f;
-		float focal_length = 0.0f;
-		// A video's frames a second, averaged where the container times each frame.
-		float frame_rate = 0.0f;
-
-		// docs/locations.md#item-locations: metres relative to sea level, negative below it, and km/h. Zero means
-		// unknown, which reads the same as sea level or standing still and so claims nothing.
-		float altitude = 0.0f;
-		float gps_speed = 0.0f;
-
-		uint16_t duration = 0;
-		uint16_t focal_length_35mm_equivalent = 0;
-		uint16_t height = 0;
-		uint16_t iso_speed = 0;
-		int16_t rating = 0;
-		uint16_t audio_channels = 0;
-		uint32_t audio_sample_rate = 0;
-		uint16_t audio_sample_type = 0;
-		uint16_t width = 0;
-		uint16_t year = 0;
-		uint16_t season = 0;
-		panorama_projection panorama = panorama_projection::none;
-		// Bits a sample, as the picture or video is coded: 8, 10, 12, 16. Zero where the file does not say.
-		uint8_t bit_depth = 0;
-		// prop::picture_flag bits.
-		uint8_t picture_flags = 0;
-		hdr_kind hdr = hdr_kind::none;
-		core::orientation orientation = core::orientation::top_left;
-		core::xy8 disk = {0, 0};
-		core::xy8 episode = {0, 0};
-		core::xy8 track = {0, 0};
-
-		// prop::from_name bits: the values read from the name, which are never stored.
-		uint8_t from_name = 0;
-		media_kind kind = media_kind::none;
-		// An episode named S03E00: a special, which an episode number of 0 cannot say on its own.
-		bool is_special = false;
-
-		double media_position = 0.0;
-
-		core::cached sidecars;
-		core::cached xmp;
-
-		// The one date shown where there is room for one. docs/metadata.md#dates owns the ladder;
-		// this is the only place it is implemented.
-		core::date_t created() const { return dates.best(); }
-
-		search_presence_mask calc_search_presence() const;
-
-		// The file's own declaration, not a guess from its shape. An image merely wide enough to
-		// look like a panorama answers false here.
-		bool is_panorama() const { return panorama != panorama_projection::none; }
-
-		// docs/zoom.md: what the *display* treats as a panorama, which is a wider question than what
-		// the file declares. Failing a declaration, an aspect ratio of at least 2:1 with a long edge
-		// of at least 4000 pixels qualifies. Aspect alone would claim every wide screenshot, and the
-		// size floor excludes them. Both halves are stored dimensions, so the shape test costs no
-		// field and can be retuned without a re-index. `@panorama` stays the declaration alone,
-		// because a search is an assertion about the file rather than about how it is drawn.
-		bool displays_as_panorama() const
-		{
-			if (is_panorama()) return true;
-
-			constexpr int min_long_edge = 4000;
-			const auto long_edge = std::max<int>(width, height);
-			const auto short_edge = std::min<int>(width, height);
-
-			return short_edge > 0 && long_edge >= min_long_edge && long_edge >= short_edge * 2;
-		}
-
-		bool has_gps() const { return coordinate.is_valid(); }
-
-		bool is_hdr() const { return hdr != hdr_kind::none; }
-		bool is_animated() const { return (picture_flags & picture_flag::animated) != 0; }
-		bool has_alpha() const { return (picture_flags & picture_flag::alpha) != 0; }
-
-		// Whether the file states anything of its colour, and color_profile and hdr read from what it states.
-		bool has_stated_colour() const
-		{
-			return !is_empty(icc_profile) || colour_primaries != 0 || colour_transfer != 0 ||
-			       (picture_flags & picture_flag::gain_map) != 0;
-		}
-		void read_colour();
-
-		// The size the picture is shown at: turned a quarter where its orientation turns it, so a photo the camera
-		// held upright is taller than it is wide whatever its sensor recorded.
-		sizei displayed_dimensions() const
-		{
-			return core::flips_xy(orientation) ? sizei{height, width} : sizei{width, height};
-		}
-
-		bool is_in_progress() const { return prop::is_in_progress(media_position, duration); }
-
-		std::string format(std::string_view name) const;
-	};
-
-#pragma pack(pop)
-
-	using item_metadata_ptr = std::shared_ptr<item_metadata>;
-	using item_metadata_aptr = std::atomic<std::shared_ptr<item_metadata>>;
-	using item_metadata_const_ptr = std::shared_ptr<const item_metadata>;
-
-	// One populated prose field, in the order the description panel presents them. `duplicate` marks
-	// a field repeating text an earlier field already carries, which sidecar round trips make common.
-	struct text_field
-	{
-		std::string_view id; // stable across display languages, unlike name
-		std::string_view name;
-		core::cached text;
-		bool duplicate = false;
-	};
-
-	std::vector<text_field> descriptive_fields(const item_metadata& md);
-
-	// What Windows' Explorer shows first of a photo's title, comment and subject: its own XP tags, else the EXIF ones
-	// it reads next. Empty where the file holds none of them.
-	struct windows_text
-	{
-		std::string title;
-		std::string comment;
-		std::string subject;
-	};
-
-	// One of Windows' values that differs from the item's own: Explorer's subject is the item's description.
-	struct windows_difference
-	{
-		std::string_view id; // stable across display languages, unlike name
-		std::string_view name;
-		std::string text;
-	};
-
-	// docs/metadata.md#windows-own-tags: each of Windows' values that is not the one the item shows, so the panel shows
-	// it beside the item's own until an edit writes them alike.
-	std::vector<windows_difference> windows_differences(const item_metadata& md, const windows_text& windows);
-
-	const key* from_id(uint16_t id);
-	const key* from_prefix(std::string_view scope);
-
-	struct prop_scope
-	{
-		std::string scope;
-		const key* type;
-	};
-
-	std::vector<prop_scope> search_scopes();
-	std::vector<prop_scope> key_scopes();
-
-	int64_t size_bucket(int64_t n);
-	double closest_fstop(double fs);
-	int64_t exp_round(double d);
-
-	std::string format_f_num(double d);
-	std::string format_date(core::date_t d);
-
-	std::string format_duration(int d);
-	std::string format_exposure(double d);
-	std::string format_focal_length(double d, int filmEquivalent);
-
-	std::string format_gps(double d);
-	std::string format_gps(double lat, double lon);
-	std::string format_iso(int i);
-	std::string format_audio_sample_rate(int v);
-	std::string format_audio_sample_rate(uint32_t v);
-	std::string format_audio_sample_rate(uint16_t v);
-	std::string format_audio_sample_type(audio_sample_t v);
-	std::string format_audio_channels(int v);
-	std::string format_magnitude(const core::file_size& s);
-	std::string format_streams(int s);
-
-	std::string format_rating(int i);
-	std::string format_label(std::string_view label);
-	std::string format_bit_rate(int64_t i);
-	std::string format_dimensions(sizei v);
-	std::string format_pixels(sizei v, file_type_ref ft);
-	std::string format_video_resolution(sizei v);
-	// "PQ", "HLG" or "gain map": what makes the item HDR, as a search for it is typed.
-	std::string_view format_hdr(hdr_kind v);
-	// "10bit", as a sample type and a pixel format say it.
-	std::string format_bit_depth(int v);
-	// "29.97fps", as a frame rate is typed, the way "48kHz" is.
-	std::string format_frame_rate(double v);
-
-	std::string replace_tokens(std::string_view name_template, const item_metadata_const_ptr& md, std::string_view name,
-	                           core::date_t created);
-
-	// An episode's place in its show as a library names it - S01E02, S03E00 for a special, E426 numbered without
-	// a season, 2 / 6 for a part, or the day it aired - interned, as it is drawn for every visible item. Empty
-	// for anything that is no episode.
-	core::cached episode_label(const item_metadata& md);
-	// What a library titles an item: "S01E02 · Pilot" for an episode, "Dont Look Up (2021)" for a film, and the
-	// title alone for anything else.
-	core::cached library_caption(const item_metadata& md);
-
-	inline double aperture_to_fstop(const double d)
-	{
-		return std::exp(std::log(2.0) * d / 2.0);
-	}
+	int32_t full_width;
+	int32_t full_height;
+	int32_t cropped_left;
+	int32_t cropped_top;
+	int32_t cropped_width;
+	int32_t cropped_height;
+} df_panorama_geometry;
+
+bool df_panorama_geometry_equal(const df_panorama_geometry* a, const df_panorama_geometry* b);
+bool df_panorama_geometry_is_valid(const df_panorama_geometry* g);
+df_panorama_geometry df_panorama_geometry_assumed(ld_size source);
+df_panorama_geometry df_panorama_geometry_resolve(const df_panorama_geometry* declared, ld_size source);
+
+typedef enum df_prop_data_type
+{
+	DF_PROP_TYPE_INT32 = 1,
+	DF_PROP_TYPE_SIZE = 2,
+	DF_PROP_TYPE_DATE = 3,
+	DF_PROP_TYPE_FLOAT32 = 4,
+	DF_PROP_TYPE_STRING = 5,
+	DF_PROP_TYPE_INT_PAIR = 7,
+	DF_PROP_TYPE_UINT32 = 8
+} df_prop_data_type;
+
+typedef enum df_audio_sample_t
+{
+	DF_AUDIO_SAMPLE_NONE = 0,
+	DF_AUDIO_SAMPLE_UNSIGNED_8BIT = 8,
+	DF_AUDIO_SAMPLE_SIGNED_16BIT = 16,
+	DF_AUDIO_SAMPLE_SIGNED_24BIT = 24,
+	DF_AUDIO_SAMPLE_SIGNED_32BIT = 32,
+	DF_AUDIO_SAMPLE_SIGNED_64BIT = 64,
+	DF_AUDIO_SAMPLE_SIGNED_FLOAT = 32 | 1,
+	DF_AUDIO_SAMPLE_SIGNED_DOUBLE = 64 | 1,
+	DF_AUDIO_SAMPLE_UNSIGNED_PLANAR_8BIT = 8 | 2,
+	DF_AUDIO_SAMPLE_SIGNED_PLANAR_16BIT = 16 | 2,
+	DF_AUDIO_SAMPLE_SIGNED_PLANAR_32BIT = 32 | 2,
+	DF_AUDIO_SAMPLE_SIGNED_PLANAR_64BIT = 64 | 2,
+	DF_AUDIO_SAMPLE_PLANAR_FLOAT = 32 | 1 | 2,
+	DF_AUDIO_SAMPLE_PLANAR_DOUBLE = 64 | 1 | 2
+} df_audio_sample_t;
+
+enum
+{
+	DF_PROP_STYLE_NONE = 0,
+	DF_PROP_STYLE_GROUPABLE = 1u << 1,
+	DF_PROP_STYLE_SORTABLE = 1u << 2,
+	DF_PROP_STYLE_MULTI_VALUE = 1u << 3,
+	DF_PROP_STYLE_FUZZY_SEARCH = 1u << 4,
+	DF_PROP_STYLE_AUTO_COMPLETE = 1u << 5
 };
+
+typedef struct df_prop_key
+{
+	df_prop_id id;
+	df_icon icon;
+	dd_string short_name;
+	dd_string name;
+	df_text_id text;
+	df_prop_data_type data_type;
+	uint32_t flags;
+	uint32_t search_presence_bit;
+} df_prop_key;
+
+/* Returns the descriptor for id, or the DF_PROP_NONE descriptor if id is DF_PROP_NONE or unknown. Static. */
+const df_prop_key* df_prop_key_of(df_prop_id id);
+
+/* Returns the descriptor for a raw 16-bit id, or the DF_PROP_NONE descriptor if unknown. Static. */
+const df_prop_key* df_prop_from_id(uint16_t id);
+
+/* Returns the descriptor matching a search prefix/alias (case-insensitive), or the DF_PROP_NONE descriptor. Static. */
+const df_prop_key* df_prop_from_prefix(dd_string scope);
+
+/* Returns the localized display text for k (or its fallback name for internal keys). */
+dd_string df_prop_key_text(const df_prop_key* k);
+
+/* Number pairs (C++'s core::xy32 and core::xy8). */
+typedef struct df_xy32
+{
+	int32_t x;
+	int32_t y;
+} df_xy32;
+
+typedef struct df_xy16
+{
+	int16_t x;
+	int16_t y;
+} df_xy16;
+
+static inline bool df_xy32_is_null(df_xy32 xy)
+{
+	return xy.x == 0 && xy.y == 0;
+}
+
+static inline bool df_xy16_is_null(df_xy16 xy)
+{
+	return xy.x == 0;
+}
+
+static inline df_xy16 df_number_pair(int32_t n, int32_t of)
+{
+	df_xy16 result;
+	result.x = (int16_t)df_clamp_i32(n, 0, INT16_MAX);
+	result.y = (int16_t)df_clamp_i32(of, 0, INT16_MAX);
+	return result;
+}
+
+df_xy32 df_xy32_parse(dd_string r);
+df_xy16 df_xy16_parse(dd_string r);
+dd_string df_xy32_str(df_xy32 xy, dd_slice_u8 out);
+dd_string df_xy16_str(df_xy16 xy, dd_slice_u8 out);
+
+/* What an item is to a library of films and television. Derived on load and never stored. */
+typedef enum df_media_kind
+{
+	DF_MEDIA_KIND_NONE = 0,
+	DF_MEDIA_KIND_FILM,
+	DF_MEDIA_KIND_EPISODE
+} df_media_kind;
+
+/* Started and not finished: past its first minute - or first twentieth - and short of its last twentieth. */
+bool df_is_in_progress(double position, int32_t length_seconds);
+
+/* What a collection folder holds, as its owner sets it in Options. */
+typedef enum df_library_kind
+{
+	DF_LIBRARY_KIND_AUTOMATIC = 0,
+	DF_LIBRARY_KIND_PERSONAL,
+	DF_LIBRARY_KIND_FILMS_TV,
+	DF_LIBRARY_KIND_MUSIC
+} df_library_kind;
+
+/* df_from_name bits: values read from the name, never stored. */
+enum
+{
+	DF_FROM_NAME_SHOW = 1u << 0,
+	DF_FROM_NAME_TITLE = 1u << 1,
+	DF_FROM_NAME_YEAR = 1u << 2,
+	DF_FROM_NAME_SEASON = 1u << 3,
+	DF_FROM_NAME_EPISODE = 1u << 4
+};
+
+/* Plain fixed struct holding all item metadata. Every string field is interned (df_intern); copied by value,
+   owning nothing. */
+typedef struct df_item_metadata
+{
+	df_xy16 disk;
+	df_xy16 episode;
+	df_xy16 track;
+
+	dd_string album;
+	dd_string album_artist;
+	dd_string artist;
+	dd_string audio_codec;
+	dd_string bitrate;
+	dd_string camera_manufacturer;
+	dd_string camera_model;
+	dd_string comment;
+	dd_string composer;
+	dd_string copyright_creator;
+	dd_string copyright_credit;
+	dd_string copyright_url;
+	dd_string copyright_notice;
+	dd_string copyright_source;
+	dd_string description;
+	dd_string encoder;
+	dd_string file_name;
+	dd_string genre;
+	dd_string lens;
+	dd_string location_place;
+	dd_string location_country;
+	dd_string location_state;
+	dd_string performer;
+	dd_string pixel_format;
+	dd_string publisher;
+	dd_string show;
+	dd_string synopsis;
+	dd_string title;
+	dd_string video_codec;
+	dd_string raw_file_name;
+	dd_string tags;
+	dd_string game;
+	dd_string system;
+	dd_string label;
+	dd_string doc_id;
+	dd_string color_profile;
+	dd_string icc_profile;
+	uint8_t colour_primaries;
+	uint8_t colour_transfer;
+	dd_string contents;
+	dd_string people;
+	dd_string face_regions;
+
+	df_gps coordinate;
+	df_date_pack dates;
+
+	float exposure_time;
+	float f_number;
+	float focal_length;
+	float frame_rate;
+	float altitude;
+	float gps_speed;
+
+	uint16_t duration;
+	uint16_t focal_length_35mm_equivalent;
+	uint16_t height;
+	uint16_t iso_speed;
+	int16_t rating;
+	uint16_t audio_channels;
+	uint32_t audio_sample_rate;
+	uint16_t audio_sample_type;
+	uint16_t width;
+	uint16_t year;
+	uint16_t season;
+	df_panorama_projection panorama;
+	uint8_t bit_depth;
+	uint8_t picture_flags;
+	df_hdr_kind hdr;
+	dd_orientation orientation;
+
+	uint8_t from_name;
+	df_media_kind kind;
+	bool is_special;
+
+	double media_position;
+
+	dd_string sidecars;
+	dd_string xmp;
+} df_item_metadata;
+
+/* Returns an initialized empty df_item_metadata (coordinate = df_gps_empty(), orientation = TOP_LEFT). */
+df_item_metadata df_item_metadata_empty(void);
+
+static inline ld_size df_item_metadata_dimensions(const df_item_metadata* md)
+{
+	ld_size s = {(int32_t)md->width, (int32_t)md->height};
+	return s;
+}
+
+static inline int64_t df_item_metadata_created(const df_item_metadata* md)
+{
+	return df_date_pack_best(&md->dates);
+}
+
+df_search_presence_mask df_item_metadata_calc_search_presence(const df_item_metadata* md);
+
+static inline bool df_item_metadata_is_panorama(const df_item_metadata* md)
+{
+	return md->panorama != DF_PANORAMA_NONE;
+}
+
+bool df_item_metadata_displays_as_panorama(const df_item_metadata* md);
+
+static inline bool df_item_metadata_has_gps(const df_item_metadata* md)
+{
+	return df_gps_is_valid(md->coordinate);
+}
+
+static inline bool df_item_metadata_is_hdr(const df_item_metadata* md)
+{
+	return md->hdr != DF_HDR_NONE;
+}
+
+static inline bool df_item_metadata_is_animated(const df_item_metadata* md)
+{
+	return (md->picture_flags & DF_PICTURE_ANIMATED) != 0;
+}
+
+static inline bool df_item_metadata_has_alpha(const df_item_metadata* md)
+{
+	return (md->picture_flags & DF_PICTURE_ALPHA) != 0;
+}
+
+static inline bool df_item_metadata_has_stated_colour(const df_item_metadata* md)
+{
+	return md->icc_profile.len != 0 || md->colour_primaries != 0 || md->colour_transfer != 0 ||
+	       (md->picture_flags & DF_PICTURE_GAIN_MAP) != 0;
+}
+
+void df_item_metadata_read_colour(df_item_metadata* md);
+
+static inline ld_size df_item_metadata_displayed_dimensions(const df_item_metadata* md)
+{
+	if (dd_orientation_swaps_axes(md->orientation))
+	{
+		ld_size s = {(int32_t)md->height, (int32_t)md->width};
+		return s;
+	}
+	ld_size s = {(int32_t)md->width, (int32_t)md->height};
+	return s;
+}
+
+static inline bool df_item_metadata_is_in_progress(const df_item_metadata* md)
+{
+	return df_is_in_progress(md->media_position, (int32_t)md->duration);
+}
+
+/* Returns the interned string field named by name (case-insensitive), or empty. */
+dd_string df_item_metadata_format(const df_item_metadata* md, dd_string name);
+
+/* One populated prose field, in the order the description panel presents them. */
+typedef struct df_text_field
+{
+	dd_string id;
+	dd_string name;
+	dd_string text;
+	bool duplicate;
+} df_text_field;
+
+typedef struct df_text_field_slice
+{
+	df_text_field* p;
+	size_t len;
+} df_text_field_slice;
+
+/* Fills out (up to out.len, at most 3) with populated descriptive fields; returns count written. */
+size_t df_descriptive_fields(const df_item_metadata* md, df_text_field_slice out);
+
+typedef struct df_windows_text
+{
+	dd_string title;
+	dd_string comment;
+	dd_string subject;
+} df_windows_text;
+
+typedef struct df_windows_difference
+{
+	dd_string id;
+	dd_string name;
+	dd_string text;
+} df_windows_difference;
+
+typedef struct df_windows_difference_slice
+{
+	df_windows_difference* p;
+	size_t len;
+} df_windows_difference_slice;
+
+/* Fills out (up to out.len, at most 3) with Windows values differing from md; returns count written. */
+size_t df_windows_differences(const df_item_metadata* md, const df_windows_text* windows,
+                              df_windows_difference_slice out);
+
+typedef struct df_prop_scope
+{
+	dd_string scope;
+	const df_prop_key* type;
+} df_prop_scope;
+
+typedef struct df_prop_scope_slice
+{
+	df_prop_scope* p;
+	size_t len;
+} df_prop_scope_slice;
+
+/* Fills out (up to out.len, at most DF_PROP_KEY_COUNT + 1) with sorted search scopes; returns count written. */
+size_t df_search_scopes(df_prop_scope_slice out);
+
+/* Fills out (up to out.len, at most DF_PROP_KEY_COUNT) with sorted key scopes; returns count written. */
+size_t df_key_scopes(df_prop_scope_slice out);
+
+int64_t df_size_bucket(int64_t n);
+double df_closest_fstop(double fs);
+int64_t df_exp_round(double d);
+
+static inline double df_aperture_to_fstop(double d)
+{
+	return exp(log(2.0) * d / 2.0);
+}
+
+/* Formatting functions: write into out and return a view of out. */
+dd_string df_format_f_num(double d, dd_slice_u8 out);
+dd_string df_format_date(int64_t instant, dd_slice_u8 out);
+dd_string df_format_duration(int32_t seconds, dd_slice_u8 out);
+dd_string df_format_exposure(double d, dd_slice_u8 out);
+dd_string df_format_focal_length(double d, int32_t film_equivalent, dd_slice_u8 out);
+dd_string df_format_gps(double d, dd_slice_u8 out);
+dd_string df_format_gps_pair(double lat, double lon, dd_slice_u8 out);
+dd_string df_format_iso(int32_t i, dd_slice_u8 out);
+dd_string df_format_audio_sample_rate(uint32_t v, dd_slice_u8 out);
+dd_string df_format_audio_sample_type(df_audio_sample_t v);
+dd_string df_format_audio_channels(int32_t v, dd_slice_u8 out);
+dd_string df_format_magnitude(uint64_t bytes);
+dd_string df_format_streams(int32_t s, dd_slice_u8 out);
+dd_string df_format_rating(int32_t i, dd_slice_u8 out);
+dd_string df_format_label(dd_string label);
+dd_string df_format_bit_rate(int64_t br, dd_slice_u8 out);
+dd_string df_format_dimensions(ld_size v, dd_slice_u8 out);
+dd_string df_format_pixels(ld_size v, df_file_type_ref ft, dd_slice_u8 out);
+dd_string df_format_video_resolution(ld_size v);
+dd_string df_format_hdr(df_hdr_kind v);
+dd_string df_format_bit_depth(int32_t v, dd_slice_u8 out);
+dd_string df_format_frame_rate(double v, dd_slice_u8 out);
+
+dd_string df_replace_tokens(dd_string name_template, const df_item_metadata* md, dd_string name, int64_t created,
+                            dd_slice_u8 out);
+
+/* Returns interned episode label ("S01E02", "S03E00", "E426", "2 / 6", or "YYYY-MM-DD") or empty. */
+dd_string df_episode_label(const df_item_metadata* md);
+
+/* Returns interned library caption ("S01E02 · Pilot", "Dont Look Up (2021)", or md->title). */
+dd_string df_library_caption(const df_item_metadata* md);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

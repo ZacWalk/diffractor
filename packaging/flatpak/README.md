@@ -13,8 +13,8 @@ diffractor, libdesktop, libfiles, lib64 and libmug - rather than from their pins
 ```bash
 D=~/.cache/flatpak-diffractor
 flatpak-builder --user --force-clean --state-dir=$D/state --repo=$D/repo $D/build com.diffractor.Diffractor.yml
-flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo $D/repo $D/diffractor-1.27.6.flatpak com.diffractor.Diffractor
-flatpak install --user -y --bundle $D/diffractor-1.27.6.flatpak
+flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo $D/repo $D/diffractor-1.28.0.flatpak com.diffractor.Diffractor
+flatpak install --user -y --bundle $D/diffractor-1.28.0.flatpak
 flatpak run com.diffractor.Diffractor
 ```
 
@@ -28,5 +28,5 @@ repository keeps. A crash report resolves only against the build it names by its
 the extension:
 
 ```bash
-flatpak build-bundle --runtime $D/repo $D/diffractor-1.27.6.Debug.flatpak com.diffractor.Diffractor.Debug
+flatpak build-bundle --runtime $D/repo $D/diffractor-1.28.0.Debug.flatpak com.diffractor.Diffractor.Debug
 ```

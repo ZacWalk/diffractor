@@ -5,78 +5,141 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Presents decoded documents in the common flex panel, using libdesktop's Markdown and CSV
-// views and source-preserving text and dump contents. Selection and column sizes survive panel rebuilds.
+// Purpose: Presents decoded documents (model_document) as a libdesktop view or embedded canvas:
+// UI_CODE bound with ui_bind_document for text, UI_MARKDOWN for Markdown, and a UI_CANVAS drawing
+// model_document's layout for hex dumps and source-preserving views, with selection, copy and search.
 
-#pragma once
+#ifndef DF_UI_DOCUMENT_H
+#define DF_UI_DOCUMENT_H
 
-#include "model.h"
+#include "df_base.h"
+#include "libdesktop/text/buffer.h"
+#include "libdesktop/ui/controls.h"
+#include "libdesktop/ui/def.h"
+#include "libdesktop/ui/event.h"
+#include "libdesktop/ui/theme.h"
 #include "model_document.h"
-#include "ui_elements.h"
-#include "libdesktop/ui/views/document_panel.h"
 
-class document_content final : public view_element
+#ifdef __cplusplus
+extern "C"
 {
-public:
-	// The display's document, decoded when its bytes were read.
-	document_content(display_state_ptr display, const view_element_options& style_in) noexcept;
-	// A dump of bytes this control holds itself.
-	document_content(std::vector<uint8_t> bytes, const view_element_options& style_in) noexcept;
+#endif
 
-	sizei measure(render::measure_context& mc, int width_limit) const override;
-	void render(render::draw_context& dc, pointi element_offset) const override;
-	void layout(render::measure_context& mc, recti bounds_in) override;
-	void visit_children(core::function_ref<void(view_element&)> visit) const override;
-	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
-	                                             hit_test_context& ctx) override;
-
-	document_state& document() const { return *_document; }
-
-	// The display whose document this is; none for a dump of bytes the control holds.
-	const display_state_ptr& display() const { return _display; }
-
-	core::cspan bytes() const;
-
-	// The position under a point. Above the document is its start and below it its end, so a drag
-	// that leaves the document still selects to the edge it left by. With character set, the
-	// character under the point rather than the gap nearest it - what a double click selects.
-	document_position position_from_point(pointi loc, pointi element_offset, bool character = false) const;
-
-private:
-	static constexpr int padding = 4;
-	static constexpr int byte_step = 4;
-	static constexpr int max_bytes_per_line = 32;
-
-	display_state_ptr _display;
-	std::vector<uint8_t> _bytes;
-	std::shared_ptr<document_state> _document;
-	render::font_face _font = render::font_face::code;
-
-	mutable int _line_height = 0;
-	mutable double _char_width = 0.0;
-	// A dump is centred on the width of its rows, as the hex view always was.
-	mutable int _dump_width = 0;
-	std::shared_ptr<ui::doc_view> _formatted;
-
-	int text_left(recti logical_bounds) const;
+enum
+{
+	DF_DOC_FIND_CAP = 256
 };
 
-class document_control final : public ui::document_panel
+/* ---- Canvas state for model_document layout (hex dumps & source-preserving text) ----------------------------- */
+
+typedef struct df_document_canvas_state
 {
-	// The panel's content, which the panel holds for as long as it lives.
-	document_content& _content;
-	document_control(std::unique_ptr<document_content> content, const view_element_options& options);
+	df_document_state* doc; /* borrowed, or owned when owns_doc is true */
+	dd_view_u8 bytes;       /* borrowed bytes for hex dump */
+	uint8_t* owned_bytes;   /* optional owned copy from df_alloc() */
+	size_t owned_bytes_cap;
+	const dd_allocator* alloc;
+	bool owns_doc;
 
-public:
-	document_control(display_state_ptr display, const view_element_options& options);
-	document_control(std::vector<uint8_t> bytes, const view_element_options& options);
+	float line_height_dip;
+	double char_width_dip;
+	float dump_width_dip;
+	float layout_width_dip;
+	float scroll_y;
+	float viewport_h;
+	bool tracking;
+	bool allow_select;
+	uint32_t generation;
 
-	document_state& document() const { return _content.document(); }
-	const display_state_ptr& display() const { return _content.display(); }
-	core::cspan bytes() const { return _content.bytes(); }
-	recti content_bounds() const { return _content.bounds; }
-	document_position position_from_point(pointi loc, pointi element_offset, bool character = false) const
-	{
-		return _content.position_from_point(loc, element_offset, character);
-	}
+	char find_query[DF_DOC_FIND_CAP];
+	df_document_position find_at;
+} df_document_canvas_state;
+
+void df_document_canvas_init(df_document_canvas_state* self, bool allow_select);
+void df_document_canvas_free(df_document_canvas_state* self);
+
+/* Binds a borrowed df_document_state and borrowed bytes to the canvas. */
+void df_document_canvas_set_borrowed(df_document_canvas_state* self, df_document_state* doc, dd_view_u8 bytes);
+
+/* Creates an owned binary dump df_document_state from a copy of bytes. */
+dd_status df_document_canvas_set_dump_bytes(df_document_canvas_state* self, dd_view_u8 bytes);
+
+/* Computes layout for width_dip and returns total content height in dips. */
+float df_document_canvas_measure(df_document_canvas_state* self, draw_text_cache* text_cache, draw_font code_font,
+                                 float scale, float width_dip);
+
+/* Maps a point in canvas dips to a document position. */
+df_document_position df_document_canvas_position_from_point(const df_document_canvas_state* self, ld_rectf bounds,
+                                                            ld_pointf loc, bool character);
+
+/* Paints the visible rows of self->doc inside bounds (canvas dips). */
+void df_document_canvas_paint(df_document_canvas_state* self, const ui_paint_event* p, const ui_theme* theme,
+                              draw_font code_font, ld_rectf bounds);
+
+/* Handles pointer input (press, move, release, double-click, wheel) in canvas dips. Returns true if handled. */
+bool df_document_canvas_pointer(df_document_canvas_state* self, ld_rectf bounds, const ui_input* in,
+                                bool* out_need_redraw);
+
+/* Handles keyboard input (Ctrl+C copy, Ctrl+A select all, Escape) on the canvas. Returns true if handled. */
+bool df_document_canvas_key(df_document_canvas_state* self, uint16_t key, uint16_t mods, bool* out_need_redraw);
+
+/* Copies the current selection to the system clipboard. Returns DD_OK if copied, DD_NOT_FOUND if no selection. */
+dd_status df_document_canvas_copy(const df_document_canvas_state* self);
+
+/* Finds the next occurrence of query (UTF-8) from the current caret/find_at and selects it.
+   Returns true if a match was found. */
+bool df_document_canvas_find(df_document_canvas_state* self, dd_string query, bool forward);
+
+/* Answers UI_Q_SNAPSHOT for the document canvas. */
+dd_status df_document_canvas_snapshot(const df_document_canvas_state* self, ld_rectf bounds, ui_reply* reply);
+
+/* ---- Self-contained document view (UI_SWITCH: UI_CODE / UI_MARKDOWN / UI_CANVAS) ----------------------------- */
+
+enum
+{
+	DF_DOC_ID_SWITCH = 1,
+	DF_DOC_ID_CODE = 2,
+	DF_DOC_ID_MARKDOWN = 3,
+	DF_DOC_ID_CANVAS = 4
 };
+
+typedef enum df_document_view_mode
+{
+	DF_DOC_MODE_CODE = 0,
+	DF_DOC_MODE_MARKDOWN = 1,
+	DF_DOC_MODE_CANVAS = 2
+} df_document_view_mode;
+
+typedef struct df_document_view
+{
+	ui_view view;
+	ui_switch_state switcher;
+	ui_code_state code;
+	char find_buf[DF_DOC_FIND_CAP];
+	ui_markdown_state markdown;
+	ui_canvas_state canvas;
+
+	txt_buffer* buffer;
+	df_document_canvas_state canvas_state;
+	uint32_t generation;
+	draw_font code_font;
+} df_document_view;
+
+/* Initializes a df_document_view block (must be zeroed or uninitialized; sets view.def/count/size). */
+dd_status df_document_view_init(df_document_view* self, dd_string name);
+
+/* Frees owned txt_buffer and canvas resources. Call after UI_EV_CLOSED. */
+void df_document_view_free(df_document_view* self);
+
+/* Binds doc + bytes to the view, choosing UI_MARKDOWN, UI_CODE (with UI_DOC_WRAP | UI_DOC_NAVIGATE), or
+   UI_CANVAS (for hex dumps / binary). Calls ui_update on the view if shown. */
+dd_status df_document_view_bind(df_document_view* self, df_document_state* doc, dd_view_u8 bytes);
+
+/* The view callback for df_document_view. */
+uint32_t df_document_view_fn(void* app, ui_view* view, const ui_event* e, ui_reply* reply);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

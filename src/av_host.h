@@ -9,48 +9,47 @@
 // this on the UI thread. Kept apart from av_player.h so the application's strategies can implement
 // it without compiling the player.
 
-#pragma once
+#ifndef DF_AV_HOST_H
+#define DF_AV_HOST_H
 
-#include "ui_view.h"
+#include "df_async.h"
+#include "df_base.h"
 
-#include <concepts>
-#include <functional>
-#include <type_traits>
-#include <utility>
-
-// Non-virtual compile-time handle for the two callbacks a media session asks of its host.
-class av_host
+#ifdef __cplusplus
+extern "C"
 {
-public:
-	template <typename Host>
-		requires(!std::same_as<std::remove_cvref_t<Host>, av_host> &&
-	             requires(Host& h, view_invalid invalid, std::function<void()> f) {
-					 h.invalidate_view(invalid);
-					 h.queue_ui(std::move(f));
-				 })
-	av_host(Host& host) noexcept : _object(&host), _ops(&ops_for<Host>())
+#endif
+
+/* Non-virtual handle for the two callbacks a media session asks of its host.
+   invalidate_view may be called from any thread (or UI thread as the host allows);
+   post_ui brings a parcel to the UI thread and never fails to, as df_ui_post_parcel does, which it defaults to. */
+typedef struct df_av_host
+{
+	void (*invalidate_view)(void* ctx, uint32_t invalid);
+	void (*post_ui)(void* ctx, df_ui_parcel* parcel, df_ui_parcel_fn* fn);
+	void* ctx;
+} df_av_host;
+
+static inline void df_av_host_invalidate_view(const df_av_host* host, uint32_t invalid)
+{
+	if (host != NULL && host->invalidate_view != NULL)
 	{
+		host->invalidate_view(host->ctx, invalid);
 	}
+}
 
-	void invalidate_view(const view_invalid invalid) const { _ops->invalidate_view(_object, invalid); }
-	void queue_ui(std::function<void()> f) const { _ops->queue_ui(_object, std::move(f)); }
-
-private:
-	struct ops
+static inline void df_av_host_post_ui(const df_av_host* host, df_ui_parcel* parcel, df_ui_parcel_fn* fn)
+{
+	if (host != NULL && host->post_ui != NULL)
 	{
-		void (*invalidate_view)(void*, view_invalid);
-		void (*queue_ui)(void*, std::function<void()>);
-	};
-
-	template <typename Host> static const ops& ops_for() noexcept
-	{
-		static constexpr ops table{
-			[](void* p, const view_invalid invalid) { static_cast<Host*>(p)->invalidate_view(invalid); },
-			[](void* p, std::function<void()> f) { static_cast<Host*>(p)->queue_ui(std::move(f)); },
-		};
-		return table;
+		host->post_ui(host->ctx, parcel, fn);
+		return;
 	}
+	df_ui_post_parcel(parcel, fn);
+}
 
-	void* _object = nullptr;
-	const ops* _ops = nullptr;
-};
+#ifdef __cplusplus
+}
+#endif
+
+#endif

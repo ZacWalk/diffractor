@@ -5,166 +5,154 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: A flex-based SID monitor in Diffractor's colours, drawn as panels of the media stack: the file's other
-// tunes, each voice's waveform, note, envelope and ADSR, the chip's output, its filter and volume, and the
-// registers the tune writes - with the tune selector and per-voice mute and solo as controls, which the keyboard
-// reaches as the pointer does and one drawn for a movie leaves out. What moves with the music is drawn through a
-// vertex buffer the display updates for every present, as the audio visualizer is.
+// Purpose: A SID monitor in Diffractor's colours, drawn as panels of the media stack: the file's other tunes,
+// each voice's waveform, note, envelope and ADSR, the chip's output, its filter and volume, and the registers
+// the tune writes - with the tune selector and per-voice mute and solo as controls.
 
-#pragma once
+#ifndef DF_UI_SID_H
+#define DF_UI_SID_H
 
-#include "ui_elements.h"
-#include "model_display.h"
+#include "av_sid.h"
+#include "df_base.h"
+#include "libdesktop/draw/text.h"
+#include "libdesktop/ui/controls.h"
+#include "libdesktop/ui/event.h"
 
-// Where the monitor puts each part. Computed from the same inputs for drawing and for clicks, so the two
-// cannot disagree.
-struct sid_monitor_geometry
+#ifdef __cplusplus
+extern "C"
 {
-	recti panel; // all of the monitor's panels, as wide as the space it is given
-	recti tunes; // the tune selector's panel; empty for a file with one tune, or a monitor without controls
-	recti tunes_label;
-	std::vector<recti> tune_chips; // the first tune's first; empty when there are too many to show
-	recti previous_tune;           // used instead of chips when there are too many
-	recti next_tune;
-	recti tune_counter;
-	std::array<recti, 3> voices = {};
-	std::array<recti, 3> mute = {}; // empty for a monitor without controls
-	std::array<recti, 3> solo = {};
-	bool controls = true;      // the tune selector and each voice's mute and solo, which a movie's frame has no use for
-	bool compact = false;      // no ADSR row: the voices keep only their waveform, meters and gate
-	bool buttons_wrap = false; // mute and solo take a row of their own below the gate and the note
-	recti output;
-	recti filter;
-	bool filter_wraps = false; // the mode and routing badges take a row of their own below the meters
-	recti registers;
-	// Upright, the grid stands beside the voices: a column for each voice's registers, the filter's below them.
-	bool registers_by_voice = false;
-	int height = 0; // of all the panels and the gaps between them
+#endif
+
+struct df_display_state;
+
+enum
+{
+	DF_SID_MAX_TUNE_CHIPS = 128
 };
 
-struct sid_monitor_layout : sid_monitor_geometry
+/* Where the monitor puts each part in the canvas's pixel coordinates. Computed from the same inputs for drawing
+   and for clicks, so the two cannot disagree. */
+typedef struct df_sid_monitor_geometry
 {
-	view_elements_ptr panels;
-};
+	ld_rect panel;
+	ld_rect tunes;
+	ld_rect tunes_label;
+	ld_rect tune_chips[DF_SID_MAX_TUNE_CHIPS];
+	size_t tune_chip_count;
+	ld_rect previous_tune;
+	ld_rect next_tune;
+	ld_rect tune_counter;
+	ld_rect voices[3];
+	ld_rect mute[3];
+	ld_rect solo[3];
+	bool controls;
+	bool compact;
+	bool buttons_wrap;
+	ld_rect output;
+	ld_rect filter;
+	bool filter_wraps;
+	ld_rect registers;
+	bool registers_by_voice;
+	int32_t height;
+} df_sid_monitor_geometry;
 
-// bounds is where the element sits; scale the display scale; mc supplies the user's font metrics;
-// button_text the width of the wider of the mute and solo labels. detail says how much to show when space is
-// short: 4 is everything, 3 drops the register grid, 2 the filter as well, 1 the output, and 0 is compact. Without
-// controls there is no tune selector and no mute or solo. upright, as a Short's frame is, stacks the voices, all one
-// width, with the register grid down their right side, and the output and the filter across the column below.
-sid_monitor_layout layout_sid_monitor(recti bounds, double scale, int songs, render::measure_context& mc,
-                                      int detail = 4, int button_text = 0, bool controls = true, bool upright = false);
-
-// The fullest layout that fits bounds, at its top: at full size if it can be, as large as fits down to three
-// quarters of it if that is enough, and with fewer parts, in detail's order, only when it is not. used_scale is
-// the scale it was laid out at. Its height says what it took; a compact monitor still too tall is cut off.
-sid_monitor_layout fit_sid_monitor(recti bounds, double scale, int songs, render::measure_context& mc, int button_text,
-                                   double& used_scale, bool controls = true, bool upright = false);
-
-// How far the register grid's highlight has faded for each register: 1 for one written with a new value in
-// the frame shown, falling to 0 over the frames before it. frames are oldest first, the shown frame last.
-std::array<float, lib64::host::sid_register_count> sid_register_activity(const lib64::host::sid_frame_state* frames,
-                                                                         size_t count);
-
-// What of the monitor moves with the music - the voices' waveforms, meters and gates, the output scope, the
-// filter's meters and lamps, the volume and the register grid's highlight - drawn through a vertex buffer, so a
-// playing tune is presented every frame without its scene being rebuilt. The monitor places the parts each time
-// it draws; the display brings them up to the session's position for every present in between.
-class sid_monitor_motion final : core::no_copy
+/* Interactive part ids for hit testing and hover/press tracking. */
+typedef enum df_sid_part_kind
 {
-public:
-	struct voice_parts
-	{
-		recti shape;
-		recti frequency; // the meters' tracks
-		recti envelope;
-		recti gate;
-	};
+	DF_SID_PART_NONE = 0,
+	DF_SID_PART_TUNE_CHIP,
+	DF_SID_PART_PREV_TUNE,
+	DF_SID_PART_NEXT_TUNE,
+	DF_SID_PART_MUTE,
+	DF_SID_PART_SOLO
+} df_sid_part_kind;
 
-	// Where each part goes, in the view's coordinates; empty for a part the layout left out.
-	struct parts
-	{
-		std::array<voice_parts, 3> voices = {};
-		recti scope;
-		recti cutoff;
-		recti resonance;
-		std::array<recti, 6> filter_lamps = {}; // LP, BP and HP, then V1, V2 and V3
-		std::array<recti, 15> volume = {};
-		std::array<recti, lib64::host::sid_register_count> registers = {};
-		int thickness = 2; // of the traces, in pixels
-		int column = 1;    // the width of a trace's columns
-		int inset = 1;     // between a lamp and the badge it lights
-	};
-
-	// Called by the monitor as it draws: where the parts are now, what they show, and the frame the text
-	// it drew beside them came from.
-	void place(const parts& p, std::shared_ptr<lib64::host::sid_tune_render> sid, const lib64::host::sid_voice_mix& mix,
-	           float alpha, double position, const lib64::host::sid_frame_state& text_state, double time_now);
-
-	// Brings the parts up to a playback position. present when they moved; invalid when the text beside them
-	// has fallen behind, or the tune is no longer the one placed, so the scene is due to be rebuilt; valid
-	// when there is nothing to do - which is also the answer once the monitor is no longer being drawn.
-	render_valid update(const std::shared_ptr<lib64::host::sid_tune_render>& sid, double position, double time_now);
-
-	// The geometry for a playback position, as update hands it to the vertex buffer. Exposed for the tests.
-	const std::vector<render::vertex_rect>& build(double position);
-
-	render::vertices_ptr _verts;
-
-private:
-	parts _parts;
-	std::shared_ptr<lib64::host::sid_tune_render> _sid;
-	lib64::host::sid_voice_mix _mix;
-	float _alpha = 1.0f;
-	double _built_position = -1.0;
-	std::vector<render::vertex_rect> _rects;
-
-	// The frame the monitor's text was last drawn from, and when.
-	lib64::host::sid_frame_state _text_state;
-	double _text_time = 0.0;
-};
-
-class sid_monitor_control final : public view_element, public keyboard_parts_source
+typedef struct df_sid_part
 {
-public:
-	// other_screen draws it for what the window shows on another screen, with moving parts of its own; it only shows.
-	sid_monitor_control(view_state& state, display_state_ptr display, bool other_screen = false);
-	// Drawn apart from any view, as a frame of a movie is: it plays, picks and mixes nothing, so it shows no
-	// controls to do so.
-	explicit sid_monitor_control(display_state_ptr display);
+	df_sid_part_kind kind;
+	int32_t index; /* song index (0-based) for TUNE_CHIP; voice (0..2) for MUTE/SOLO */
+} df_sid_part;
 
-	// A Short's upright frame stacks the voices beside the register grid; see layout_sid_monitor.
-	void arrange_upright(bool upright);
+typedef struct df_sid_activity
+{
+	float values[C64_SID_REGISTER_COUNT];
+} df_sid_activity;
 
-	sizei measure(render::measure_context& mc, int width_limit) const override;
-	void layout(render::measure_context& mc, recti bounds) override;
-	void render(render::draw_context& dc, pointi element_offset) const override;
-	void dispatch_event(const view_element_event& event) override;
-	void visit_children(core::function_ref<void(view_element&)> visit) const override;
-	view_controller_ptr controller_from_location(ui::element_host& host, pointi loc, pointi element_offset,
-	                                             hit_test_context& ctx) override;
-	// The tune selector's chips or arrows, then each voice's mute and solo, as the layout last drawn placed them.
-	std::vector<recti> keyboard_parts() const override;
+/* State embedded by the media view in its block for the SID monitor UI_CANVAS. */
+typedef struct df_sid_monitor_state
+{
+	ui_canvas_state canvas;
+	struct df_display_state* display; /* borrowed from media view */
+	bool has_controls;
+	bool other_screen;
+	bool upright;
 
-private:
-	int song_count() const;
-	void update_layout(render::measure_context& mc, bool force = false) const;
+	/* Cached layout in pixels. */
+	ld_rect layout_bounds;
+	double layout_scale;
+	double used_scale;
+	int32_t layout_line_height;
+	int32_t layout_button_width;
+	int32_t layout_songs;
+	bool layout_upright;
+	int32_t measured_songs;
+	df_sid_monitor_geometry drawn;
 
-	// Null for a monitor drawn apart from any view.
-	view_state* _state = nullptr;
-	display_state_ptr _display;
-	bool _other_screen = false;
-	bool _upright = false;
-	mutable view_elements_ptr _panels;
-	mutable recti _layout_bounds;
-	mutable double _layout_scale = 0;
-	mutable double _used_scale = 1;
-	mutable int _layout_line_height = 0;
-	mutable int _layout_button_width = 0;
-	mutable int _layout_songs = 0;
-	mutable bool _layout_upright = false;
+	/* Pointer interaction state. */
+	df_sid_part hot;
+	df_sid_part tracked;
+	bool pressed;
 
-	// The layout last drawn, for the clicks to find their targets in. UI thread only.
-	mutable sid_monitor_geometry _drawn;
-	mutable int _measured_songs = 0;
-};
+	/* Motion / refresh tracking. */
+	c64_sid_frame_state text_state;
+	double text_time;
+	double built_position;
+} df_sid_monitor_state;
+
+/* Computes the layout of the SID monitor inside bounds at scale. UI thread. */
+df_sid_monitor_geometry df_sid_layout_monitor(ld_rect bounds, double scale, int32_t songs, draw_text_cache* text,
+                                              draw_font code_font, int32_t detail, int32_t button_text, bool controls,
+                                              bool upright);
+
+/* Computes the fullest layout that fits bounds, scaling down to 0.75*scale then dropping detail. Writes the chosen
+   scale to *out_used_scale. UI thread. */
+df_sid_monitor_geometry df_sid_fit_monitor(ld_rect bounds, double scale, int32_t songs, draw_text_cache* text,
+                                           draw_font code_font, int32_t button_text, double* out_used_scale,
+                                           bool controls, bool upright);
+
+/* Computes register highlight fade values in [0, 1] from frames (oldest first). */
+df_sid_activity df_sid_register_activity(const c64_sid_frame_state* frames, size_t count);
+
+/* Initializes *s for display. Does not allocate. UI thread. */
+void df_sid_monitor_init(df_sid_monitor_state* s, struct df_display_state* display, bool has_controls,
+                         bool other_screen);
+
+/* Sets upright arrangement (used for vertical/Short layouts). UI thread. */
+void df_sid_monitor_set_upright(df_sid_monitor_state* s, bool upright);
+
+/* Measures the natural height in pixels for width_limit and scale. UI thread. */
+int32_t df_sid_monitor_measure_height(df_sid_monitor_state* s, draw_text_cache* text, float scale, int32_t width_limit);
+
+/* Paints the SID monitor into p. UI thread (paint). */
+void df_sid_monitor_paint(df_sid_monitor_state* s, ui_view* view, const ui_paint_event* p);
+
+/* Handles UI_EV_POINTER for tune selection, voice mute/solo, and play/pause. UI thread. */
+uint32_t df_sid_monitor_pointer(df_sid_monitor_state* s, ui_view* view, const ui_input* in);
+
+/* Handles UI_EV_KEY for keyboard activation. UI thread. */
+uint32_t df_sid_monitor_key(df_sid_monitor_state* s, ui_view* view, const ui_input* in);
+
+/* Handles UI_EV_STEP to advance live waveforms, meters, and register highlights. UI thread. */
+uint32_t df_sid_monitor_step(df_sid_monitor_state* s, ui_view* view, const ui_step* step);
+
+/* Answers UI_Q_SNAPSHOT for the SID monitor canvas. UI thread. */
+uint32_t df_sid_monitor_snapshot(const df_sid_monitor_state* s, ui_reply* reply);
+
+/* Called by the media view when the playing SID tune or display changes. UI thread. */
+void df_sid_monitor_tune_changed(df_sid_monitor_state* s, ui_view* view);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

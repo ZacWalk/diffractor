@@ -9,155 +9,146 @@
 // through its row each is, and the patterns either side - how the patterns use the module's samples and
 // instruments, and which channels they leave empty.
 
-#pragma once
+#ifndef DF_AV_TRACKER_H
+#define DF_AV_TRACKER_H
 
 #include "av_pcm.h"
-#include <deque>
 
-constexpr int tracker_sample_rate = 48000;
-
-bool is_tracker_extension(std::string_view extension);
-
-// libopenmpt numbers notes from 1, C-0, to 128; the values above them are commands such as note off and cut.
-constexpr int tracker_highest_note = 128;
-
-// How the patterns play one sample or instrument: how many notes start it, the lowest and highest of them, and
-// on how many channels. A sample no note plays has none of these.
-struct tracker_bank_use
+#ifdef __cplusplus
+extern "C"
 {
-	int notes = 0;
-	int lowest = 0;
-	int highest = 0;
-	int channels = 0;
+#endif
+
+enum
+{
+	DF_TRACKER_SAMPLE_RATE = 48000,
+	/* libopenmpt numbers notes from 1, C-0, to 128; the values above them are commands such as note off and cut. */
+	DF_TRACKER_HIGHEST_NOTE = 128
 };
 
-struct tracker_tune_details
+bool df_is_tracker_extension(dd_string extension);
+
+/* How the patterns play one sample or instrument: how many notes start it, the lowest and highest of them, and
+   on how many channels. A sample no note plays has none of these. */
+typedef struct df_tracker_bank_use
 {
-	std::string title;
-	std::string artist;
-	std::string type;
-	std::string tracker;
-	std::string message;
-	std::string date;
-	// One of the module's pattern cells as the decoder writes it - note, instrument, volume and effect - which it
-	// writes at one width for the whole module, so this is what the pattern grid is sized by.
-	std::string cell;
-	std::vector<std::string> channels;
-	// Which channels have nothing in them - no note, instrument, volume or effect - in any pattern the module plays.
-	// Empty for a module too large to read through.
-	std::vector<bool> empty_channels;
-	std::vector<std::string> samples;
-	std::vector<std::string> instruments;
-	// How the patterns play the bank their instrument column names, read in the order they play: the
-	// instruments, where the module has them, and its samples where not. The other is empty, and both are for
-	// a module too large to read through.
-	std::vector<tracker_bank_use> sample_use;
-	std::vector<tracker_bank_use> instrument_use;
-	std::vector<int> orders;
-	double duration = 0;
-	int patterns = 0;
-};
+	int32_t notes;
+	int32_t lowest;
+	int32_t highest;
+	int32_t channels;
+} df_tracker_bank_use;
 
-struct tracker_channel_mix
+typedef struct df_tracker_tune_details
 {
-	std::vector<bool> muted;
-	int solo = -1;
+	df_shared shared; /* kind DF_SHARED_TRACKER_DETAILS */
+	dd_string title;
+	dd_string artist;
+	dd_string type;
+	dd_string tracker;
+	dd_string message;
+	dd_string date;
+	/* One of the module's pattern cells as the decoder writes it - note, instrument, volume and effect - which it
+	   writes at one width for the whole module, so this is what the pattern grid is sized by. */
+	dd_string cell;
+	df_array channels;       /* dd_string */
+	df_array empty_channels; /* uint8_t (0 or 1); empty when too large */
+	df_array samples;        /* dd_string */
+	df_array instruments;    /* dd_string */
+	df_array sample_use;     /* df_tracker_bank_use */
+	df_array instrument_use; /* df_tracker_bank_use */
+	df_array orders;         /* int32_t */
+	double duration;
+	int32_t patterns;
+	dd_arena arena; /* owns strings */
+} df_tracker_tune_details;
 
-	bool is_silent(const int channel) const
-	{
-		return solo >= 0 ? channel != solo
-		                 : channel >= 0 && static_cast<size_t>(channel) < muted.size() && muted[channel];
-	}
+const df_tracker_tune_details* df_tracker_tune_details_retain(const df_tracker_tune_details* d);
+void df_tracker_tune_details_release(const df_tracker_tune_details* d);
 
-	friend bool operator==(const tracker_channel_mix&, const tracker_channel_mix&) = default;
-};
-
-struct tracker_pattern_cell
+typedef struct df_tracker_channel_mix
 {
-	std::string text;
-	std::string highlight;
-	int instrument = 0;
-};
+	df_array muted; /* uint8_t (0 or 1) */
+	int32_t solo;   /* -1: no solo */
+} df_tracker_channel_mix;
 
-struct tracker_pattern
+void df_tracker_channel_mix_init(df_tracker_channel_mix* mix);
+void df_tracker_channel_mix_free(df_tracker_channel_mix* mix);
+dd_status df_tracker_channel_mix_copy(df_tracker_channel_mix* dst, const df_tracker_channel_mix* src);
+bool df_tracker_channel_mix_equal(const df_tracker_channel_mix* a, const df_tracker_channel_mix* b);
+bool df_tracker_channel_mix_is_silent(const df_tracker_channel_mix* mix, int32_t channel);
+
+typedef struct df_tracker_pattern_cell
 {
-	int index = 0;
-	int rows = 0;
-	int channels = 0;
-	std::vector<tracker_pattern_cell> cells;
-};
+	dd_string text;
+	dd_string highlight;
+	int32_t instrument;
+} df_tracker_pattern_cell;
 
-struct tracker_frame_state
+typedef struct df_tracker_pattern
 {
-	int order = 0;
-	int row = 0;
-	// How far through the row the moment is, from 0 as it starts towards 1 as the next does.
-	double row_progress = 0;
-	int speed = 0;
-	double tempo = 0;
-	std::vector<float> levels;
-	std::shared_ptr<const tracker_pattern> pattern;
-	// The pattern played before this one, and the last of its rows played; and the pattern the order list plays
-	// after it. Null where there is none.
-	std::shared_ptr<const tracker_pattern> previous_pattern;
-	int previous_row = 0;
-	std::shared_ptr<const tracker_pattern> next_pattern;
-};
+	df_shared shared; /* kind DF_SHARED_TRACKER_PATTERN */
+	int32_t index;
+	int32_t rows;
+	int32_t channels;
+	df_array cells; /* df_tracker_pattern_cell */
+	dd_arena text_arena;
+} df_tracker_pattern;
 
-class tracker_tune_render final : public pcm_audio_render<float>
+const df_tracker_pattern* df_tracker_pattern_retain(const df_tracker_pattern* p);
+void df_tracker_pattern_release(const df_tracker_pattern* p);
+
+typedef struct df_tracker_frame_state
 {
-public:
-	explicit tracker_tune_render(core::file_path path, platform::file_ptr file = {});
-	~tracker_tune_render() override;
+	int32_t order;
+	int32_t row;
+	/* How far through the row the moment is, from 0 as it starts towards 1 as the next does. */
+	double row_progress;
+	int32_t speed;
+	double tempo;
+	df_array levels; /* float */
+	const df_tracker_pattern* pattern;
+	/* The pattern played before this one, and the last of its rows played; and the pattern the order list plays
+	   after it. NULL where there is none. */
+	const df_tracker_pattern* previous_pattern;
+	int32_t previous_row;
+	const df_tracker_pattern* next_pattern;
+} df_tracker_frame_state;
 
-	bool load() override;
-	rendered_audio_format format() const override { return {tracker_sample_rate, 2}; }
-	uint64_t sample_count() const override;
-	size_t read(uint64_t first, float* out, size_t count) override;
-	core::file_path path() const override { return _path; }
-	void describe(av_media_info& info) const override;
+void df_tracker_frame_state_init(df_tracker_frame_state* state);
+void df_tracker_frame_state_free(df_tracker_frame_state* state);
+dd_status df_tracker_frame_state_copy(df_tracker_frame_state* dst, const df_tracker_frame_state* src);
 
-	std::shared_ptr<const tracker_tune_details> details() const;
-	bool frame_at(double seconds, tracker_frame_state& out) const;
-	uint64_t revision() const;
-	void mix(const tracker_channel_mix& mix);
+typedef struct df_tracker_tune_render df_tracker_tune_render;
 
-private:
-	struct snapshot
-	{
-		uint64_t first = 0;
-		uint64_t end = 0;
-		tracker_frame_state state;
-	};
+/* Creates a tracker render for path. optional_file may be NULL (in which case load() reads path from disk).
+   If non-NULL, optional_file is borrowed during load() (caller must keep it valid until load() completes).
+   Returns NULL on allocation failure. Caller holds 1 reference; release with df_tracker_tune_render_release. */
+df_tracker_tune_render* df_tracker_tune_render_create(dd_string path, const dd_file_reader* optional_file);
+const df_tracker_tune_render* df_tracker_tune_render_retain(const df_tracker_tune_render* render);
+void df_tracker_tune_render_release(const df_tracker_tune_render* render);
 
-	void publish_frame(uint64_t first, uint64_t end);
-	// Puts the module at a sample of its timeline exactly.
-	void place(uint64_t first);
-	// One of the module's patterns, formatted once while it or a neighbour plays; null for none.
-	std::shared_ptr<const tracker_pattern> formatted_pattern(int index);
+bool df_tracker_tune_render_load(df_tracker_tune_render* render);
+df_rendered_audio_format df_tracker_tune_render_format(const df_tracker_tune_render* render);
+uint64_t df_tracker_tune_render_sample_count(df_tracker_tune_render* render);
+size_t df_tracker_tune_render_read(df_tracker_tune_render* render, uint64_t first, dd_slice_f32 out);
+dd_string df_tracker_tune_render_path(const df_tracker_tune_render* render);
+void df_tracker_tune_render_describe(df_tracker_tune_render* render, struct df_av_media_info* info);
 
-	const core::file_path _path;
-	platform::file_ptr _file;
-	mutable core::mutex _render_mutex;
-	std::unique_ptr<class tracker_decoder> _decoder;
-	bool _loaded = false;
-	bool _ok = false;
-	uint64_t _next_sample = 0;
-	uint64_t _cache_start = 0;
-	std::vector<float> _pcm;
-	tracker_channel_mix _applied_mix;
-	std::shared_ptr<const tracker_pattern> _pattern;
-	// The order the frames last published were in, its neighbours, and the patterns formatted for them.
-	int _order = -1;
-	int _row = 0;
-	std::shared_ptr<const tracker_pattern> _previous_pattern;
-	int _previous_row = 0;
-	std::shared_ptr<const tracker_pattern> _next_pattern;
-	std::map<int, std::shared_ptr<const tracker_pattern>> _formatted;
+/* Returns a retained reference to the tune details, or NULL if not yet loaded. Caller must release. */
+const df_tracker_tune_details* df_tracker_tune_render_details(df_tracker_tune_render* render);
 
-	mutable core::mutex _data_mutex;
-	std::shared_ptr<const tracker_tune_details> _details;
-	std::deque<snapshot> _frames;
-	tracker_channel_mix _mix;
-	uint64_t _revision = 0;
-};
+/* Populates out (caller must have initialized or will overwrite via df_tracker_frame_state_free/init) with the
+   snapshot at seconds. Returns false if unavailable. Caller must call df_tracker_frame_state_free(out). */
+bool df_tracker_tune_render_frame_at(df_tracker_tune_render* render, double seconds, df_tracker_frame_state* out);
+
+uint64_t df_tracker_tune_render_revision(df_tracker_tune_render* render);
+void df_tracker_tune_render_mix(df_tracker_tune_render* render, const df_tracker_channel_mix* mix);
+
+/* Opens a WAV-framed df_rendered_audio_stream reading from render (retaining render for the stream's lifetime). */
+df_rendered_audio_stream* df_open_tracker_audio_stream(df_tracker_tune_render* render);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

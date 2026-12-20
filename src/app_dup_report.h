@@ -6,26 +6,52 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Purpose: The duplicate report: a read-only measurement, over a real library, of what perceptual-hash duplicate
-// grouping does, which the duplicate_report tool runs (app_mcp_tools.cpp).
+// grouping does, which the duplicate_report agent tool runs.
 
-#pragma once
+#ifndef DF_APP_DUP_REPORT_H
+#define DF_APP_DUP_REPORT_H
 
-struct duplicate_report_test_photo
+#include "crypto.h"
+#include "df_base.h"
+
+#ifdef __cplusplus
+extern "C"
 {
-	core::file_path path;
-	uint64_t created_key = 0;
-	std::array<uint64_t, 4> phash{};
-};
+#endif
 
-struct duplicate_report_anchor_stats
+typedef struct df_duplicate_report_test_photo
 {
-	size_t sets = 0;
-	size_t grouped_photos = 0;
-	size_t declined_capture_times = 0;
-};
+	dd_string path;
+	uint64_t created_key;
+	df_phash_rotations phash;
+} df_duplicate_report_test_photo;
 
-// Reports to print as it goes, and to the output file too where one is named; zero once the report is complete.
-int run_duplicate_report(std::string_view folder_text, std::string_view output_text,
-                         const std::function<void(std::string_view)>& print);
-duplicate_report_anchor_stats calc_duplicate_report_anchor_stats_for_tests(
-	const std::vector<duplicate_report_test_photo>& photos);
+typedef struct df_duplicate_report_test_photo_view
+{
+	const df_duplicate_report_test_photo* p;
+	size_t len;
+} df_duplicate_report_test_photo_view;
+
+typedef struct df_duplicate_report_anchor_stats
+{
+	size_t sets;
+	size_t grouped_photos;
+	size_t declined_capture_times;
+} df_duplicate_report_anchor_stats;
+
+typedef void df_dup_report_print_fn(void* ctx, dd_string line);
+
+/* Reports to print(ctx, line) as it goes, and to output_text file too when non-empty. A run that cancel cancels
+   past cancel_gen stops at its next folder or file, and reports that it stopped; cancel may be NULL.
+   Returns 0 once the report is complete, 1 on error or when stopped. Any thread. */
+int32_t df_run_duplicate_report(dd_string folder_text, dd_string output_text, df_dup_report_print_fn* print, void* ctx,
+                                const df_cancel* cancel, uint32_t cancel_gen);
+
+df_duplicate_report_anchor_stats df_calc_duplicate_report_anchor_stats_for_tests(
+	df_duplicate_report_test_photo_view photos);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

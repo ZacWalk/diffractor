@@ -5,44 +5,44 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Diffractor's part in its crash reports, which libdesktop writes and sends (platform/crash_send.h): what a
-// run tells its report of itself, the crash-loop protection a report a crashed run left earns, the hand-off that
-// sends it once the window is up, and where reports go. docs/crash.md owns what a report holds.
+// Purpose: Diffractor's part in its crash reports, which libdesktop writes and sends (sys/crash.h, web/crash.h):
+// what a run tells its report of itself, the crash-loop protection a report a crashed run left earns, the
+// hand-off that sends it once the window is up, and where reports go.
 
-#pragma once
+#ifndef DF_APP_CRASH_REPORT_H
+#define DF_APP_CRASH_REPORT_H
 
-#ifndef WINSTORE
+#include "df_base.h"
+#include "libdesktop/web/crash.h"
 
-class crash_files_db;
+struct df_crash_files_db;
+struct df_crash_files_scratch;
 
-namespace df
-{
-	// Where Diffractor's crash reports go, and how its zip is compressed.
-	platform::crash_report_destination crash_report_destination();
+/* Where Diffractor's crash reports go, and how its zip is compressed. */
+web_crash_destination df_crash_report_destination(void);
 
-	// Whether this run may report to diffractor.com at all. A run with a profile of its own - a tutorial or a test -
-	// reports nothing, for a fresh profile would count as a new install, and nor does the self-test (/test), whose
-	// crashes are the developer's to see, or an agent session that was not started to reach the network.
-	bool run_reports_to_diffractor();
+/* Whether this run may report to diffractor.com at all. */
+bool df_run_reports_to_diffractor(void);
 
-	// What the run tells a crash report of itself - its release and build, platform, and whether it reports - kept
-	// beside the report where the handler reads it, and set again once the run's settings are known.
-	std::string crash_report_text();
-	void keep_crash_report_text();
+/* Formats what the run tells a crash report of itself into out and returns a view of it. */
+dd_string df_crash_report_text(dd_slice_u8 out);
 
-	// Records the files the runs that wrote these reports had open when they crashed, so that no run scans them again
-	// before a fix: what the thread that faulted had open, else all of it, and only for a report of this release line,
-	// which is the one a fix has not reached. Answers how many were recorded. Before any work starts, since it is
-	// the work that reads the list.
-	size_t record_reported_crash_files(crash_files_db& files, const std::vector<platform::crash_report>& reports);
+/* Writes df_crash_report_text into sys_crash_set_text. */
+void df_keep_crash_report_text(void);
 
-	// The startup hand-off: collect_crash_reports gives the crash-loop protection each report earned, and holds the
-	// reports with the policy the run decided; send_collected_crash_reports, later and on a worker, deals with them
-	// (platform::send_crash_reports) - once, so a second call finds none - and answers how many were sent. A run that
-	// never gets as far as a window leaves them for the next.
-	void collect_crash_reports(crash_files_db& files, std::vector<platform::crash_report> reports,
-	                           const platform::crash_report_policy& policy);
-	size_t send_collected_crash_reports();
-}
+/* Records the files the runs that wrote these reports had open when they crashed, for this release line. */
+size_t df_record_reported_crash_files(struct df_crash_files_db* files, const web_crash_reports* reports,
+                                      struct df_crash_files_scratch* scratch);
+
+/* Startup hand-off: records crash files, then holds reports and policy until df_send_collected_crash_reports
+   runs on a worker. Takes ownership of *reports and zeroes *reports. */
+void df_collect_crash_reports(struct df_crash_files_db* files, web_crash_reports* reports,
+                              const web_crash_policy* policy, struct df_crash_files_scratch* scratch);
+
+/* Sends collected crash reports (once) and frees them. Returns how many were sent. */
+size_t df_send_collected_crash_reports(void);
+
+/* Overrides the crash report HTTP transport for tests. Pass NULL to restore default network transport. */
+void df_crash_report_set_transport_for_test(int32_t (*post)(void* ctx, const web_request* request), void* ctx);
 
 #endif

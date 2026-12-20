@@ -74,6 +74,15 @@
       }
     },
     {
+      "name": "asan",
+      "displayName": "Debug with AddressSanitizer (x64 Windows)",
+      "inherits": "windows",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "DIFFRACTOR_SANITIZE": "ON"
+      }
+    },
+    {
       "name": "release",
       "displayName": "Release (x64 Windows)",
       "inherits": "windows",
@@ -87,6 +96,15 @@
       "inherits": "linux",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "linux-asan",
+      "displayName": "Debug with ASan and UBSan (Linux)",
+      "inherits": "linux",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "DIFFRACTOR_SANITIZE": "ON"
       }
     },
     {
@@ -106,6 +124,15 @@
       }
     },
     {
+      "name": "macos-asan",
+      "displayName": "Debug with AddressSanitizer (macOS)",
+      "inherits": "macos",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "DIFFRACTOR_SANITIZE": "ON"
+      }
+    },
+    {
       "name": "macos-release",
       "displayName": "Release (macOS)",
       "inherits": "macos",
@@ -115,6 +142,18 @@
     }
   ],
   "buildPresets": [
+    {
+      "name": "asan",
+      "configurePreset": "asan"
+    },
+    {
+      "name": "linux-asan",
+      "configurePreset": "linux-asan"
+    },
+    {
+      "name": "macos-asan",
+      "configurePreset": "macos-asan"
+    },
     {
       "name": "debug",
       "configurePreset": "debug",
@@ -165,6 +204,24 @@
     }
   ],
   "testPresets": [
+    {
+      "name": "asan",
+      "configurePreset": "asan",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
+    {
+      "name": "linux-asan",
+      "configurePreset": "linux-asan",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
+    {
+      "name": "macos-asan",
+      "configurePreset": "macos-asan",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
     {
       "name": "debug",
       "configurePreset": "debug",

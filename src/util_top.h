@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -8,43 +8,15 @@
 // Purpose: Top-N tracking container. Maintains a sorted list of the
 // N largest or most frequent items for statistical summaries.
 
-#pragma once
+#ifndef DF_UTIL_TOP_H
+#define DF_UTIL_TOP_H
 
-template <typename val_t, typename sorter_t> std::vector<val_t> top_vec(std::vector<std::pair<int, val_t>> all, int max)
-{
-	if (max <= 0 || all.empty()) return {};
+#include "df_base.h"
+#include "util_text.h"
 
-	const auto result_count = std::min(static_cast<size_t>(max), all.size());
-	const auto by_count_then_value = [](const auto& l, const auto& r)
-	{
-		if (l.first != r.first) return l.first > r.first;
-		return sorter_t{}(l.second, r.second);
-	};
+/* Selects up to limit most frequent words from counts (breaking ties case-insensitively), then sorts the
+   selected words case-insensitively and appends their dd_string values to out (df_array of dd_string).
+   The strings point into counts->arena. */
+dd_status df_top_strings(const df_text_word_counts* counts, size_t limit, df_array* out);
 
-	std::ranges::partial_sort(all, all.begin() + static_cast<ptrdiff_t>(result_count), by_count_then_value);
-
-	std::vector<val_t> results;
-	results.reserve(result_count);
-
-	for (auto i = 0_z; i < result_count; ++i)
-	{
-		results.emplace_back(all[i].second);
-	}
-
-	std::ranges::sort(results, sorter_t());
-
-	return results;
-}
-
-inline std::vector<std::string_view> top_map(const df::string_counts& counts, const int limit)
-{
-	std::vector<std::pair<int, std::string_view>> all;
-	all.reserve(counts.size());
-
-	for (const auto& i : counts)
-	{
-		all.emplace_back(i.second, i.first);
-	}
-
-	return top_vec<std::string_view, core::iless>(std::move(all), limit);
-}
+#endif

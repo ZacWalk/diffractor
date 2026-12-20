@@ -1,66 +1,84 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Tag management utilities. Provides tag_set class for managing keyword
-// collections with add/remove operations and string formatting, and same_tag, whether two spellings name one tag.
+// Purpose: Tag management utilities. Provides df_tag_set for managing keyword
+// collections with add/remove operations and string formatting, and df_same_tag, whether two spellings name one tag.
 
-#pragma once
+#ifndef DF_MODEL_TAGS_H
+#define DF_MODEL_TAGS_H
 
-#include "libdesktop/core/util.h"
+#include "df_base.h"
 
-using float_counts_type = core::hash_map<double, core::int_counter>;
-using id_counts_type = core::hash_map<int, core::int_counter>;
-
-class tag_set
+#ifdef __cplusplus
+extern "C"
 {
-	std::vector<std::string> _tags;
+#endif
 
-public:
-	tag_set() noexcept = default;
-	tag_set(const tag_set&) = default;
-	tag_set& operator=(const tag_set&) = default;
-	tag_set(tag_set&&) noexcept = default;
-	tag_set& operator=(tag_set&&) noexcept = default;
+typedef struct df_tag_set
+{
+	df_array tags; /* elements are dd_string (interned) */
+} df_tag_set;
 
-	tag_set(const std::string_view tags) { append(core::split(tags, true)); }
+/* Initializes an empty tag set. Writes self. */
+void df_tag_set_init(df_tag_set* self);
 
-	tag_set(const std::vector<std::string_view>& tags) { append(tags); }
+/* Frees the tag set's array. Writes self. */
+void df_tag_set_free(df_tag_set* self);
 
-	tag_set(std::vector<std::string> tags) : _tags(std::move(tags)) {}
+/* Clears all tags while keeping capacity. Writes self. */
+void df_tag_set_clear(df_tag_set* self);
 
-	friend bool operator==(const tag_set& lhs, const tag_set& rhs) { return lhs._tags == rhs._tags; }
+/* Replaces dst's contents with a copy of src's tags. Writes dst, reads src. */
+dd_status df_tag_set_copy(df_tag_set* dst, const df_tag_set* src);
 
-	friend bool operator!=(const tag_set& lhs, const tag_set& rhs) { return !(lhs == rhs); }
+/* Parses a separator-delimited tag string (quote-aware) and appends the tags, sorted. Writes self. */
+dd_status df_tag_set_parse(df_tag_set* self, dd_string tags);
 
-	void append(const std::vector<std::string_view>& tags)
-	{
-		_tags.insert(_tags.end(), tags.begin(), tags.end());
-		std::ranges::sort(_tags, df::path_iless());
-	}
+/* Appends tags from a view of strings and sorts. Writes self. */
+dd_status df_tag_set_append(df_tag_set* self, dd_view_string tags);
 
-	size_t size() const { return _tags.size(); }
+/* Appends one tag (interned) without sorting or deduplicating. Writes self. */
+dd_status df_tag_set_add_one(df_tag_set* self, dd_string tag);
 
-	bool is_empty() const { return _tags.empty(); }
+/* Sorts tags case-insensitively and removes case-insensitive duplicates. Writes self. */
+dd_status df_tag_set_make_unique(df_tag_set* self);
 
-	void clear() { _tags.clear(); }
+/* Adds all tags from other and makes unique. Writes self, reads other. */
+dd_status df_tag_set_add(df_tag_set* self, const df_tag_set* other);
 
-	std::string to_string(const std::string_view join = " ", const bool quote = true) const
-	{
-		return core::combine(_tags, join, quote);
-	}
+/* Removes any tag present in other (case-insensitive). Writes self, reads other. */
+dd_status df_tag_set_remove(df_tag_set* self, const df_tag_set* other);
 
-	const std::string& operator[](const int i) const { return _tags[i]; }
+/* Whether a and b have the exact same tags in order. Reads a and b. */
+bool df_tag_set_equal(const df_tag_set* a, const df_tag_set* b);
 
-	void add_one(const std::string_view tag) { _tags.emplace_back(tag); };
+static inline size_t df_tag_set_size(const df_tag_set* self)
+{
+	return self->tags.count;
+}
 
-	void make_unique();
-	void add(const tag_set& other);
-	void remove(const tag_set& other);
-};
+static inline bool df_tag_set_is_empty(const df_tag_set* self)
+{
+	return self->tags.count == 0;
+}
 
-// Whether two spellings name one tag: whatever their case or Unicode form, as a search for one finds the other.
-bool same_tag(std::string_view a, std::string_view b);
+static inline dd_string df_tag_set_at(const df_tag_set* self, size_t i)
+{
+	return *(const dd_string*)df_array_at(&self->tags, i);
+}
+
+/* Joins tags into out with join separator and optional quoting, returning a view of out. */
+dd_string df_tag_set_to_string(const df_tag_set* self, dd_string join, bool quote, dd_slice_u8 out);
+
+/* Whether two spellings name one tag: whatever their case or Unicode form, as a search for one finds the other. */
+bool df_same_tag(dd_string a, dd_string b);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

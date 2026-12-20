@@ -1,391 +1,285 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Common interfaces and abstract types. Defines shared interfaces
-// used across modules for decoupling and extensibility, and the few small helpers they share, such as where a
-// path is once its folder has moved.
+// Purpose: Common interfaces and abstract types. Defines shared enums, process-wide counters,
+// locked handoff queues, metadata rows, status sinks, and small helpers shared across modules.
 
-#pragma once
+#ifndef DF_UTIL_INTERFACES_H
+#define DF_UTIL_INTERFACES_H
 
-#include <deque>
-#include <variant>
+#include "df_base.h"
+#include "libdesktop/sys/sync.h"
 
-namespace df
+/* ---- Process-wide atomic counters and flags ------------------------------------------------------------------ */
+
+uint32_t df_file_handles_detached_inc(void);
+uint32_t df_file_handles_detached_dec(void);
+uint32_t df_file_handles_detached_read(void);
+
+uint32_t df_jobs_running_inc(void);
+uint32_t df_jobs_running_dec(void);
+uint32_t df_jobs_running_read(void);
+
+uint32_t df_loading_media_inc(void);
+uint32_t df_loading_media_dec(void);
+uint32_t df_loading_media_read(void);
+
+/* Counts in loading_media while a hold is kept: taken when work is queued, released when the result
+   reaches the UI thread or is dropped. */
+void df_loading_media_hold(void);
+void df_loading_media_release(void);
+
+uint32_t df_dragging_items_inc(void);
+uint32_t df_dragging_items_dec(void);
+uint32_t df_dragging_items_read(void);
+
+uint32_t df_handling_crash_inc(void);
+uint32_t df_handling_crash_dec(void);
+uint32_t df_handling_crash_read(void);
+
+/* The type of the file last loaded - the first bytes of its extension that fit a word, not cut in the middle of a
+   character - for a crash's log. get writes ".jpg" into out, or nothing before the first load. Any thread, and a crash
+   handler. */
+dd_string df_last_loaded_type_get(dd_slice_u8 out);
+void df_last_loaded_type_set(dd_string path);
+
+/* Whether work on the user's behalf may reach the network: an update check, a crash report, a map's tiles.
+   An agent session clears it unless it was started with -mcp-allow:network. Any thread. */
+bool df_network_allowed(void);
+void df_set_network_allowed(bool allowed);
+
+/* ---- Handoff queue ------------------------------------------------------------------------------------------- */
+
+/* What threads hand to one that takes it all at once - the database's writes, the face book's, the window's
+   callbacks. push answers whether the queue was empty, so a producer wakes its consumer once for a run of values
+   rather than once a value. */
+typedef struct df_handoff_queue
 {
-	extern std::atomic_int file_handles_detached;
-	extern std::atomic_int jobs_running;
-	extern std::atomic_int loading_media;
-	extern std::atomic_int dragging_items;
-	extern std::atomic_int handling_crash;
-	extern std::atomic<core::file_path> last_loaded_path;
-	// Whether work on the user's behalf may reach the network: an update check, a crash report, a map's tiles, a
-	// spelling dictionary. An agent session clears it unless it was started with -mcp-allow:network.
-	extern std::atomic_bool network_allowed;
+	sys_mutex lock;
+	df_array values;
+} df_handoff_queue;
 
-	// Counts in loading_media while any copy is held. Work for the window takes one as it is queued and hands a copy
-	// to the task that brings its result back, so the window reads as busy from the queue until the result reaches it
-	// - or the work is dropped - and not only while a worker runs.
-	using loading_media_hold = std::shared_ptr<const core::scope_locked_inc>;
+void df_handoff_queue_init(df_handoff_queue* q, size_t stride);
+void df_handoff_queue_free(df_handoff_queue* q);
 
-	inline loading_media_hold hold_loading_media()
-	{
-		return std::make_shared<core::scope_locked_inc>(loading_media);
-	}
+/* Appends one record of q->values.stride bytes. Sets *was_empty (if non-NULL) to whether the queue was empty
+   before the push. */
+dd_status df_handoff_queue_push(df_handoff_queue* q, const void* value, bool* was_empty);
 
-	// What threads hand to one that takes it all at once - the database's writes, the face book's, the window's
-	// callbacks. push answers whether the queue was empty, so a producer wakes its consumer once for a run of values
-	// rather than once a value.
-	template <typename T> class handoff_queue
-	{
-		core::mutex _rw;
-		_Guarded_by_(_rw) std::deque<T> _values;
+/* Appends records.len / stride records under one lock. Sets *was_empty (if non-NULL) to whether the queue was
+   empty before and non-empty after. */
+dd_status df_handoff_queue_push_all(df_handoff_queue* q, dd_view_u8 records, bool* was_empty);
 
-	public:
-		bool push(T value)
-		{
-			core::exclusive_lock lock(_rw);
-			const auto was_empty = _values.empty();
-			_values.emplace_back(std::move(value));
-			return was_empty;
-		}
+/* Moves every waiting record into *out (which must be initialized with the same stride and empty). The caller
+   processes and frees *out outside the lock. */
+void df_handoff_queue_take_all(df_handoff_queue* q, df_array* out);
 
-		// A run of values under one lock, with one answer for the run.
-		bool push_all(std::vector<T> values)
-		{
-			core::exclusive_lock lock(_rw);
-			const auto was_empty = _values.empty();
-			for (auto& v : values) _values.emplace_back(std::move(v));
-			return was_empty && !_values.empty();
-		}
+/* ---- Folder move path helper --------------------------------------------------------------------------------- */
 
-		// Everything waiting, which the caller destroys outside the lock, since it may own what it captured.
-		std::deque<T> take_all()
-		{
-			std::deque<T> result;
+typedef struct df_folder_move
+{
+	dd_string from;
+	dd_string to;
+} df_folder_move;
 
-			{
-				core::exclusive_lock lock(_rw);
-				std::swap(result, _values);
-			}
+typedef struct df_folder_move_view
+{
+	const df_folder_move* p;
+	size_t len;
+} df_folder_move_view;
 
-			return result;
-		}
-	};
+/* Where a path is once folders have moved: beneath one of them, by the platform's rule for when two paths name
+   one place, it moves with the first that holds it and writes the new path into out (setting *moved); otherwise
+   returns false. */
+bool df_moved_with_folder(dd_string path, df_folder_move_view moves, dd_slice_u8 out, dd_string* moved);
 
-	// Where a path is once folders have moved: beneath one of them, by the platform's rule for when two paths name one
-	// place - case aside on Windows, not on Linux - it moves with the first that holds it; elsewhere it stays put.
-	inline std::optional<core::file_path> moved_with_folder(
-		const core::file_path path, const std::span<const std::pair<core::folder_path, core::folder_path>> folder_moves)
-	{
-		const auto text = path.str();
+/* ---- Shared enums -------------------------------------------------------------------------------------------- */
 
-		for (const auto& [from, to] : folder_moves)
-		{
-			const auto prefix = from.text().sv();
-			const auto consumed = core::path_prefix_length(text, prefix);
-			if (consumed == std::string_view::npos) continue;
-			// A root keeps its separator, so the boundary is tested on the text without it.
-			const auto boundary = prefix.empty() ? size_t{0} : consumed - (core::is_path_sep(prefix.back()) ? 1 : 0);
-			if (boundary >= text.size() || !core::is_path_sep(text[boundary])) continue;
-			return core::file_path(std::format("{}{}", to.text(), std::string_view(text).substr(boundary)));
-		}
+typedef enum df_command_group
+{
+	DF_CMD_GROUP_NONE = 0,
+	DF_CMD_GROUP_NAVIGATION,
+	DF_CMD_GROUP_SELECTION,
+	DF_CMD_GROUP_OPEN,
+	DF_CMD_GROUP_TOOLS,
+	DF_CMD_GROUP_RATE_FLAG,
+	DF_CMD_GROUP_OPTIONS,
+	DF_CMD_GROUP_MEDIA_PLAYBACK,
+	DF_CMD_GROUP_HELP,
+	DF_CMD_GROUP_FILE_MANAGEMENT,
+	DF_CMD_GROUP_GROUP_BY,
+	DF_CMD_GROUP_SORT_BY,
+	DF_CMD_GROUP_EDIT_ITEM
+} df_command_group;
 
-		return {};
-	}
+typedef enum df_view_type
+{
+	DF_VIEW_TYPE_NONE = 0,
+	DF_VIEW_TYPE_ITEMS,
+	DF_VIEW_TYPE_MEDIA,
+	DF_VIEW_TYPE_EDIT,
+	DF_VIEW_TYPE_MOVIE,
+	DF_VIEW_TYPE_RENAME,
+	DF_VIEW_TYPE_BATCH,
+	DF_VIEW_TYPE_IMPORT,
+	DF_VIEW_TYPE_SYNC,
+	DF_VIEW_TYPE_LOCATE,
+	DF_VIEW_TYPE_TAGS,
+	DF_VIEW_TYPE_EXPLORE,
+	DF_VIEW_TYPE_FACES,
+	DF_VIEW_TYPE_OPTIONS
+} df_view_type;
+
+typedef enum df_repeat_mode
+{
+	DF_REPEAT_NONE = 0,
+	DF_REPEAT_ALL,
+	DF_REPEAT_ONE
+} df_repeat_mode;
+
+static inline bool df_is_valid_repeat_mode(uint32_t value)
+{
+	return value <= (uint32_t)DF_REPEAT_ONE;
 }
 
-// The app's commands, which app_commands.h enumerates; declared here for the headers that only name one.
-enum class commands;
-
-// The groups the app's commands fall in, which app_frame keeps for each (command_groups): the keyboard reference lists
-// a command under its group, and a zoomed picture leaves the keys of the rate_flag group working. None comes first,
-// so a value-initialized group is none.
-enum class command_group
+typedef enum df_playback_advance
 {
-	none,
-	navigation,
-	selection,
-	open,
-	tools,
-	rate_flag,
-	options,
-	media_playback,
-	help,
-	file_management,
-	group_by,
-	sort_by,
-	edit_item
+	DF_PLAYBACK_NONE = 0,
+	DF_PLAYBACK_STOP,
+	DF_PLAYBACK_HOLD,
+	DF_PLAYBACK_ADVANCE
+} df_playback_advance;
+
+typedef struct df_playback_tick
+{
+	bool is_slideshow;
+	bool is_photo;
+	bool is_av;
+	bool media_ended;
+	bool photo_delay_elapsed;
+	bool can_next;
+	bool has_next;
+	bool next_is_current;
+	bool has_wrapped_next;
+	bool wrapped_is_current;
+	df_repeat_mode repeat;
+	bool auto_advance;
+} df_playback_tick;
+
+df_playback_advance df_calc_playback_advance(const df_playback_tick* t);
+
+typedef enum df_collision_policy
+{
+	DF_COLLISION_BLOCK_RUN = 0,
+	DF_COLLISION_SKIP,
+	DF_COLLISION_REPLACE,
+	DF_COLLISION_AUTO_RENAME
+} df_collision_policy;
+
+typedef enum df_item_status
+{
+	DF_ITEM_SUCCESS = 0,
+	DF_ITEM_FAIL,
+	DF_ITEM_IGNORE,
+	DF_ITEM_CANCEL
+} df_item_status;
+
+enum
+{
+	DF_THUMBNAIL_QUALITY = 85,
+	DF_THUMBNAIL_WEBP_QUALITY = 80
 };
 
-// The tree of view elements, libdesktop's UI element tree (libdesktop/ui/elements.h), named here for the
-// headers that pass one around.
-namespace ui
+/* ---- Metadata key-value rows --------------------------------------------------------------------------------- */
+
+typedef enum df_metadata_detail_kind
 {
-	class elements;
-}
+	DF_META_DETAIL_NONE = 0,
+	DF_META_DETAIL_TEXT,
+	DF_META_DETAIL_BINARY,
+	DF_META_DETAIL_NUMERIC,
+	DF_META_DETAIL_IMAGE
+} df_metadata_detail_kind;
 
-using view_elements = ui::elements;
-using view_elements_ptr = std::unique_ptr<view_elements>;
-
-enum class view_type
+typedef struct df_metadata_kv
 {
-	none,
-	items,
-	media,
-	edit,
-	movie,
-	rename,
-	batch,
-	import,
-	sync,
-	locate,
-	tags,
-	// The collection on a globe beside its timeline; not a task, and opens its items in Items.
-	explore,
-	// The people the collection names and the faces nobody has named (docs/faces.md#9-the-faces-view); not a task.
-	faces,
-	// Every setting, on one page; not a task, and not reached from one.
-	options
-};
-
-enum class repeat_mode
-{
-	repeat_none = 0,
-	repeat_all,
-	repeat_one
-};
-
-constexpr bool is_valid_repeat_mode(const uint32_t value) noexcept
-{
-	return value <= static_cast<uint32_t>(repeat_mode::repeat_one);
-}
-
-// docs/design.md#selection-and-viewing: what a tick does when the displayed item reaches its end.
-enum class playback_advance
-{
-	none,    // nothing has ended yet
-	stop,    // the sequence cannot continue
-	hold,    // stay on this item - repeat one, or a wrap that lands back on it
-	advance, // move to the next item
-};
-
-// Everything the decision depends on. The caller resolves the candidates because finding them walks
-// the visible items; deciding what to do with them is separable, and is what the rules are about.
-struct playback_tick
-{
-	bool is_slideshow = false;
-	bool is_photo = false;
-	bool is_av = false;
-	bool media_ended = false;
-	bool photo_delay_elapsed = false;
-
-	// False when nothing is displayed, or the view cannot play. A running command or an open menu does not
-	// reach here: the item waits at its end until it has gone.
-	bool can_next = false;
-
-	bool has_next = false; // a next media item without wrapping
-	bool next_is_current = false;
-	bool has_wrapped_next = false; // a next media item once wrapping is allowed
-	bool wrapped_is_current = false;
-
-	repeat_mode repeat = repeat_mode::repeat_none;
-	bool auto_advance = false;
-};
-
-inline playback_advance calc_playback_advance(const playback_tick& t)
-{
-	// A slideshow that has landed on something that can neither play nor time out would stall
-	// forever, so it ends instead.
-	if (t.is_slideshow && !t.is_photo && !t.is_av) return playback_advance::stop;
-
-	if (!(t.is_photo ? t.photo_delay_elapsed : t.media_ended)) return playback_advance::none;
-
-	if (!t.can_next) return playback_advance::stop;
-
-	// Repeat one holds on the current item; photos simply restart their delay.
-	if (t.repeat == repeat_mode::repeat_one) return playback_advance::hold;
-
-	// Continuing while browsing normally is a preference; a slideshow always continues, because
-	// continuing is what the mode means.
-	if (!t.is_slideshow && !t.auto_advance) return playback_advance::stop;
-
-	if (t.has_next) return t.next_is_current ? playback_advance::hold : playback_advance::advance;
-
-	// Only repeat all returns to the first item after the last.
-	if (t.repeat == repeat_mode::repeat_all && t.has_wrapped_next)
+	dd_string key;
+	dd_string value;
+	dd_string shape;
+	dd_string id;
+	int32_t depth;
+	bool container;
+	bool open_by_default;
+	bool prose;
+	df_metadata_detail_kind detail_kind;
+	union
 	{
-		return t.wrapped_is_current ? playback_advance::hold : playback_advance::advance;
-	}
+		dd_string text;
+		struct
+		{
+			dd_view_u8 bytes;
+			bool is_image;
+		} binary;
+		struct
+		{
+			dd_view_u16 values;
+			int32_t columns;
+		} numeric;
+		const df_image* image; /* retained; released by df_metadata_kv_list_free */
+	} detail;
+} df_metadata_kv;
 
-	return playback_advance::stop;
-}
-
-// docs/design.md#metadata-editing-and-files: every destination-writing operation resolves
-// destination collisions with exactly one explicitly named policy. Block Run is the
-// conservative default - the run is refused and the reason is stated.
-enum class collision_policy
+typedef struct df_metadata_kv_list
 {
-	block_run = 0,
-	skip,
-	replace,
-	auto_rename
-};
+	df_array items; /* df_metadata_kv */
+	dd_arena arena; /* owns copied strings and binary/numeric payloads */
+} df_metadata_kv_list;
 
-enum class item_status
+void df_metadata_kv_list_init(df_metadata_kv_list* list);
+void df_metadata_kv_list_free(df_metadata_kv_list* list);
+void df_metadata_kv_list_clear(df_metadata_kv_list* list);
+
+/* Appends a copy of row, copying its strings and detail bytes/values into list->arena and retaining row->detail.image
+   if DF_META_DETAIL_IMAGE. */
+dd_status df_metadata_kv_list_add(df_metadata_kv_list* list, const df_metadata_kv* row);
+
+/* ---- Status sink (replaces C++ status_i) --------------------------------------------------------------------- */
+
+typedef struct df_status_sink
 {
-	success = 0,
-	fail,
-	ignore,
-	cancel
-};
+	void* ctx;
+	void (*start_item)(void* ctx, dd_string name);
+	void (*end_item)(void* ctx, dd_string name, df_item_status status);
+	bool (*has_failures)(void* ctx);
+	void (*abort)(void* ctx, dd_string error_message);
+	void (*complete)(void* ctx, dd_string message);
+	void (*show_errors)(void* ctx);
+	void (*message)(void* ctx, dd_string message, int64_t pos, int64_t total);
+	void (*show_message)(void* ctx, dd_string message);
+	bool (*is_canceled)(void* ctx);
+	void (*wait_for_complete)(void* ctx);
+} df_status_sink;
 
-enum class async_queue
+/* What a batch reports to: the sink it calls, and the shared block that owns the sink's ctx - a command status - which
+   the batch holds a reference to for as long as it runs, so its maker may let go as soon as the batch is started. hold
+   may be null when ctx outlives the batch anyway (a test's recorder). A zeroed df_results reports nowhere. */
+typedef struct df_results
 {
-	crc,
-	scan_folder,
-	scan_modified_items,
-	scan_displayed_items,
-	// Decodes, scales and encodes the stills scan_displayed_items has read, on several threads, so the thread
-	// that reads the visible plan's sources moves on to the next file while the last one decodes.
-	thumbnail_decode,
-	// Decodes the thumbnails items hold into the surfaces they are drawn from, on several threads: a folder opening
-	// asks for hundreds at once, which one thread works through for the best part of a second, and nothing else
-	// waits behind them.
-	thumbnail_stage,
-	work,
-	auto_complete,
-	cloud,
-	load,
-	load_raw,
-	render,
-	render_display,
-	query,
-	sidebar,
-	index,
-	index_predictions_single,
-	index_summary_single,
-	index_presence_single,
-	// Reads the collection into the search index. Its own thread, so a build never waits behind, or
-	// holds up, the indexing, search, sidebar and summary queues.
-	index_search_single,
-	web,
-	map_tile,
-	// An agent's long work - a Movie render, the duplicate report, the documentation (app_mcp_tools.cpp): its own
-	// thread, started on first use, so the window's work queue never waits behind a render.
-	agent,
-	// Face search's scan (docs/faces.md#32-the-scan): one thread reading pictures in order, started on first use,
-	// and the few that decode, detect and embed what it read, and lend the overview a hand with its comparisons.
-	faces,
-	faces_work,
-	// The overview of people and suggestions (docs/faces.md#7-recognizing-people): its own thread, started on first
-	// use, so a pass never holds back a picture being read, and a long one never waits behind them.
-	faces_overview,
-};
+	df_status_sink sink;
+	const df_shared* hold;
+} df_results;
 
-constexpr auto thumbnail_quality = 85;
-constexpr auto thumbnail_webp_quality = 80;
+/* A copy of results for a batch that outlives the call, its hold retained; a null results gives a zeroed copy. */
+df_results df_results_retain(const df_results* results);
 
-struct metadata_text_detail
-{
-	std::string text;
-};
+/* Gives back what df_results_retain took, and zeroes results. */
+void df_results_release(df_results* results);
 
-struct metadata_binary_detail
-{
-	std::vector<uint8_t> bytes;
-	// A complete encoded image rather than an opaque payload, so the pane may show it instead of dumping it.
-	bool is_image = false;
-};
+/* Calls results' complete, with no message, when it has one. Null is ignored. */
+void df_results_complete(const df_results* results);
 
-// Decoded off the UI thread by whoever built the block, because painting never decodes.
-struct metadata_image_detail
-{
-	core::const_surface_ptr surface;
-};
-
-struct metadata_numeric_detail
-{
-	std::vector<uint16_t> values;
-	int columns = 0;
-};
-
-using metadata_detail = std::variant<std::monostate, metadata_text_detail, metadata_binary_detail,
-                                     metadata_numeric_detail, metadata_image_detail>;
-
-// A metadata row. A list is held in the source block's own document order; `depth` and `container`
-// describe the hierarchy that block actually has, and `detail` holds one typed expanded presentation.
-// Metadata belongs to the displayed scan result, so none of its text enters the process-lifetime
-// intern pool.
-struct metadata_kv
-{
-	std::string key;
-	std::string value;
-	std::string shape;
-	metadata_detail detail;
-	std::string id;
-	int depth = 0;
-	bool container = false;
-	bool open_by_default = false; // a section worth reading before the user asks, whatever its size
-	// Detail is prose rather than a dump, so it is drawn in the reading face and replaces the
-	// value preview while open instead of repeating its first line.
-	bool prose = false;
-
-	metadata_kv() = default;
-
-	metadata_kv(std::string k, std::string v) noexcept : key(std::move(k)), value(std::move(v)) {}
-
-	metadata_kv(const std::string_view k, const std::string_view v) : key(k), value(v) {}
-
-	metadata_kv(const std::string_view k, const char* v) : key(k), value(v) {}
-
-	metadata_kv(const core::cached k, std::string v) : key(k.sv()), value(std::move(v)) {}
-
-	metadata_kv(const core::cached k, const std::string_view v) : key(k.sv()), value(v) {}
-
-	metadata_kv(const core::cached k, const char* v) : key(k.sv()), value(v) {}
-};
-
-using metadata_kv_list = std::vector<metadata_kv>;
-
-namespace df
-{
-	class search_t;
-	class item_element;
-	struct index_file_item;
-
-	using item_element_ptr = std::shared_ptr<item_element>;
-
-	struct status_i
-	{
-		virtual ~status_i() = default;
-		virtual void start_item(std::string_view name) = 0;
-		virtual void end_item(std::string_view name, item_status status) = 0;
-
-		virtual bool has_failures() const = 0;
-		virtual void abort(std::string_view error_message) = 0;
-		virtual void complete(std::string_view message = {}) = 0;
-		virtual void show_errors() = 0;
-
-		virtual void message(std::string_view message, int64_t pos, int64_t total) = 0;
-
-		virtual void show_message(std::string_view message) = 0;
-		virtual bool is_canceled() const = 0;
-		virtual void wait_for_complete() const = 0;
-	};
-
-	using results_ptr = std::shared_ptr<status_i>;
-
-	struct async_i
-	{
-		virtual void queue_ui(std::function<void()> f) = 0;
-		virtual void queue_async(async_queue q, std::function<void()> f) = 0;
-		// A thread of its own for a long-running loop - a machine the user plays - until the handle is let go or
-		// stopped: platform::start_thread's, ready for the shell; none where a test only notes that it was asked for.
-		virtual platform::worker_thread_ptr start_thread(std::string_view name,
-		                                                 std::function<void(platform::worker_thread&)> loop) = 0;
-	};
-};
+#endif

@@ -7,318 +7,210 @@
 
 // Purpose: Tutorial scripts (.dft), for tutorial videos made from the running application: a scene set before the
 // recording starts, then beats - a line of narration each, and what is shown while it is spoken. The reader is here,
-// with the player that acts a script out in app_frame - its pointer and keys given to the window as its own input,
+// with the player that acts a script out in the window - its pointer and keys given to the window as its own input,
 // never the system's mouse and keyboard - while the recorder (app_record.h) films the window and names where each beat
-// starts, so its narration can be laid under the film. The tutorial_run and ui_input tools (app_mcp_ui.cpp) play
-// them; ui_input's steps are a script's steps.
+// starts, so its narration can be laid under the film. The tutorial_run and ui_input tools play them; ui_input's steps
+// are a script's steps.
 
-#pragma once
+#ifndef DF_APP_TUTORIAL_H
+#define DF_APP_TUTORIAL_H
 
 #include "app_commands.h"
+#include "df_base.h"
 
-// A script is one step a line; # starts a comment line. Text is 'single-quoted', reading \n, \' and \\ as .dfv
-// does, or "double-quoted" and taken as it stands. The steps before the first say set the scene, before the
-// recording starts; each say starts a beat, whose steps run while its narration is spoken. A beat ends once its
-// steps are done and its narration has been spoken.
-//
-//   say <id> '<narration>'      starts a beat. narration\<script>\<id>.timing beside the script says how long its
-//                               voice lasts, and where its cues fall; without it, both are guessed from the text.
-//                               {name} in the narration marks a cue and is not spoken.
-//   cue <name>                  waits for the narration to reach {name}
-//   wait <seconds>
-//   settle                      waits for searching, indexing and loading to finish
-//   point <anchor> [<seconds>]  the pointer glides to the anchor, over 0.8 seconds unless given
-//   hide                        hides the pointer
-//   click [ctrl] [shift]        clicks what the pointer is on
-//   double-click                double-clicks it
-//   right-click [ctrl] [shift]  right-clicks it, which opens its menu
-//   drag <anchor> [<seconds>]   presses where the pointer is, glides to the anchor - over 0.8 seconds unless given -
-//                               and lets go there
-//   wheel up|down [<notches>]   turns the wheel where the pointer is, a notch unless given
-//   type '<text>'               types into the address box
-//   text '<text>'               types into whatever has the keyboard - a box, the view - as a keyboard does
-//   key <key>                   presses a key: ctrl+, shift+ or alt+ before a letter, a digit or enter, escape,
-//                               space, tab, backspace, delete, insert, left, right, up, down, home, end, page-up,
-//                               page-down, plus, minus, apps, or f1 to f12
-//   command <name>              runs a command: one tutorial_command names
-//   open ['<folder or search>'] opens it, or with none the folder the window opened on
-//   select '<file name>' [ctrl] selects an item shown, or with ctrl adds it to the selection
-//   tooltips on|off             shows the tooltip where the pointer rests; off until a script turns it on
-//   list                        writes what the window shows to the console, naming the items in view: an aid to
-//                               writing a script, since the console is all a rehearsal shows of the window
-//
-// An anchor is where the pointer goes: address (the address box), sidebar, types, map, calendar (the sidebar's
-// charts), month <yyyy>-<mm> (one of the calendar's, its year scrolled to), items, preview (the media pane), view
-// (the whole view), button <command> (a toolbar's), tile '<file name>' [<x> <y>] (an item's, scrolled to: its
-// middle, or x and y across it as fractions of it), at <x> <y> (fractions of the window from its top left), or
-// presentation <x> <y> (fractions of what the window shows on another screen). The
-// pointer's input goes where a user's goes, given to the window as its own: a click on the address box takes the
-// keyboard there, one on a month opens it, one on a button runs its command or opens its menu, and one on anything
-// else - a control, a link, the view - is a click there. Keys and text go to whatever has the keyboard.
-//
-// A script cannot work a dialog or a menu. A step that opens one - a command that explains why it cannot run, a
-// right-click - stops the script, which says so and waits until the dialog or menu is closed: dialog_respond and
-// menu_respond answer them.
-
-enum class tutorial_step_kind
+#ifdef __cplusplus
+extern "C"
 {
-	cue,
-	wait,
-	settle,
-	point,
-	hide,
-	click,
-	double_click,
-	right_click,
-	drag,
-	wheel,
-	type,
-	text,
-	key,
-	command,
-	open,
-	select,
-	tooltips,
-	list,
-};
+#endif
 
-enum class tutorial_anchor_kind
+struct df_view_state;
+
+typedef enum df_tutorial_step_kind
 {
-	address,
-	sidebar,
-	types,
-	map,
-	calendar,
-	month,
-	items,
-	preview,
-	view,
-	button,
-	tile,
-	at,
-	presentation,
-};
+	DF_TUTORIAL_STEP_CUE = 0,
+	DF_TUTORIAL_STEP_WAIT,
+	DF_TUTORIAL_STEP_SETTLE,
+	DF_TUTORIAL_STEP_POINT,
+	DF_TUTORIAL_STEP_HIDE,
+	DF_TUTORIAL_STEP_CLICK,
+	DF_TUTORIAL_STEP_DOUBLE_CLICK,
+	DF_TUTORIAL_STEP_RIGHT_CLICK,
+	DF_TUTORIAL_STEP_DRAG,
+	DF_TUTORIAL_STEP_WHEEL,
+	DF_TUTORIAL_STEP_TYPE,
+	DF_TUTORIAL_STEP_TEXT,
+	DF_TUTORIAL_STEP_KEY,
+	DF_TUTORIAL_STEP_COMMAND,
+	DF_TUTORIAL_STEP_OPEN,
+	DF_TUTORIAL_STEP_SELECT,
+	DF_TUTORIAL_STEP_TOOLTIPS,
+	DF_TUTORIAL_STEP_LIST
+} df_tutorial_step_kind;
 
-struct tutorial_anchor
+typedef enum df_tutorial_anchor_kind
 {
-	tutorial_anchor_kind kind = tutorial_anchor_kind::view;
-	// A tile's file name.
-	std::string name;
-	commands command = commands::none;
-	// A month's year, and its month from 1.
-	int year = 0;
-	int month = 0;
-	// at: from the window's top left, presentation: from the other screen's, and tile: from the tile's, as fractions
-	// of its width and height.
-	double x = 0.0;
-	double y = 0.0;
-};
+	DF_TUTORIAL_ANCHOR_ADDRESS = 0,
+	DF_TUTORIAL_ANCHOR_SIDEBAR,
+	DF_TUTORIAL_ANCHOR_TYPES,
+	DF_TUTORIAL_ANCHOR_MAP,
+	DF_TUTORIAL_ANCHOR_CALENDAR,
+	DF_TUTORIAL_ANCHOR_MONTH,
+	DF_TUTORIAL_ANCHOR_ITEMS,
+	DF_TUTORIAL_ANCHOR_PREVIEW,
+	DF_TUTORIAL_ANCHOR_VIEW,
+	DF_TUTORIAL_ANCHOR_BUTTON,
+	DF_TUTORIAL_ANCHOR_TILE,
+	DF_TUTORIAL_ANCHOR_AT,
+	DF_TUTORIAL_ANCHOR_PRESENTATION
+} df_tutorial_anchor_kind;
 
-struct tutorial_step
+typedef struct df_tutorial_anchor
 {
-	tutorial_step_kind kind = tutorial_step_kind::wait;
-	int line = 0;
-	// wait's length; point's and drag's glide.
-	double seconds = 0.0;
-	// cue's name; type's, text's, open's and select's text.
-	std::string text;
-	tutorial_anchor anchor;
-	commands command = commands::none;
-	platform::key key = platform::key::none;
-	// The modifiers of a click, a key or a select.
-	platform::key_state keys;
-	// tooltips on.
-	bool on = false;
-	// wheel's turn: notches away from the user - up - or towards, down, below zero.
-	int notches = 0;
-};
+	df_tutorial_anchor_kind kind;
+	char name[DF_NAME_CAP];
+	df_command command;
+	int32_t year;
+	int32_t month;
+	double x;
+	double y;
+} df_tutorial_anchor;
 
-struct tutorial_beat
+typedef struct df_tutorial_step
 {
-	std::string id;
-	// As written, cues and all.
-	std::string narration;
-	int line = 0;
-	std::vector<tutorial_step> steps;
-};
+	df_tutorial_step_kind kind;
+	int32_t line;
+	double seconds;
+	char text[DF_PATH_CAP];
+	df_tutorial_anchor anchor;
+	df_command command;
+	uint16_t key;  /* PF_KEY_* */
+	uint16_t mods; /* PF_MOD_* */
+	bool on;
+	int32_t notches;
+} df_tutorial_step;
 
-struct tutorial_script
+typedef struct df_tutorial_beat
 {
-	std::vector<tutorial_step> scene;
-	std::vector<tutorial_beat> beats;
-	// "line <n>: <problem>", for each line that could not be read. A script with any is not played.
-	std::vector<std::string> problems;
-};
+	char id[128];
+	char narration[DF_MESSAGE_CAP];
+	int32_t line;
+	df_array steps; /* df_tutorial_step */
+} df_tutorial_beat;
 
-tutorial_script parse_tutorial_script(std::string_view text);
-
-// The commands a script names, and the name each has.
-std::optional<commands> tutorial_command(std::string_view name);
-
-// How long a beat's voice lasts, and when it reaches each of its cues, in seconds from its start.
-struct tutorial_narration
+typedef struct df_tutorial_line_msg
 {
-	double seconds = 0.0;
-	std::vector<std::pair<std::string, double>> cues;
-	// Measured from the voice; otherwise guessed from the text.
-	bool measured = false;
+	char text[DF_LINE_CAP];
+} df_tutorial_line_msg;
 
-	std::optional<double> cue(std::string_view name) const;
-};
-
-// The narration as it is spoken: its cues taken out.
-std::string tutorial_spoken_text(std::string_view narration);
-// Guessed from the text, at an even pace: before there is a voice, a rehearsal runs to this.
-tutorial_narration estimate_tutorial_narration(std::string_view narration);
-// A .timing file, as tutorial.py writes it: "length<TAB><seconds>", then "cue<TAB><name><TAB><seconds>" for each
-// cue, one a line. Nothing for one that does not give a length.
-std::optional<tutorial_narration> parse_tutorial_timing(std::string_view text);
-
-class app_frame;
-
-// What a played script came to.
-struct tutorial_outcome
+typedef struct df_tutorial_script
 {
-	bool ok = false;
-	std::string summary;
-	// Steps that found nothing to act on: an anchor not shown, a click on nothing.
-	int missed = 0;
-	// When each beat starts in the film, in seconds, and how long the film runs.
-	std::vector<std::pair<std::string, double>> beats;
-	double film_seconds = 0.0;
-	// The film and its markers, where one was made.
-	core::file_path movie;
-	core::file_path markers;
-};
+	df_array scene;    /* df_tutorial_step */
+	df_array beats;    /* df_tutorial_beat */
+	df_array problems; /* df_tutorial_line_msg */
+} df_tutorial_script;
 
-struct tutorial_options
+void df_tutorial_script_init(df_tutorial_script* s);
+void df_tutorial_script_free(df_tutorial_script* s);
+
+/* Parses a .dft tutorial script. Caller initializes/frees out via df_tutorial_script_free. Any thread. */
+df_tutorial_script df_parse_tutorial_script(dd_string text);
+
+/* Returns the command for a script command name (short name or full agent name), or DF_CMD_NONE. Any thread. */
+df_command df_tutorial_command(dd_string name);
+
+typedef struct df_tutorial_cue
 {
-	// The script's file - its narration's timing is read from beside it - or, where it is given, its text.
-	core::file_path script;
-	std::string text;
-	// Where the film goes; empty rehearses, recording nothing.
-	core::file_path record;
-	// Steps alone, as ui_input sends them: no beats, no recording, and no settling but what the steps ask for. A
-	// dialog or menu opening ends them, since what they would act on is behind it.
-	bool steps_only = false;
-	// Why a command the steps would run may not be, or empty where it may: an agent session refuses one needing a tier
-	// it was not granted, as command_run does. A script that would run one is not played. Unset, any may be.
-	std::function<std::string(commands)> refusal;
-	// Each line the player says as it goes, and its outcome once it has finished, on the UI thread.
-	std::function<void(std::string_view)> said;
-	std::function<void(const tutorial_outcome&)> finished;
-};
+	char name[128];
+	double seconds;
+} df_tutorial_cue;
 
-// Acts a script out in the window, a step at a time from the frame tick: sets its scene, waits for the window to
-// settle, starts its recording if it is to make one, plays each beat, and says how it went once it has finished.
-class tutorial_player
+typedef struct df_tutorial_narration
 {
-public:
-	tutorial_player(app_frame& app, tutorial_options options);
-	~tutorial_player();
-	tutorial_player(const tutorial_player&) = delete;
-	tutorial_player& operator=(const tutorial_player&) = delete;
+	double seconds;
+	df_array cues; /* df_tutorial_cue */
+	bool measured;
+} df_tutorial_narration;
 
-	void tick();
-	bool shows_tooltips() const { return _tooltips; }
-	bool is_finished() const { return _stage == stage::finished; }
-	// Stops it where it is, as a client cancelling its call does.
-	void cancel();
+void df_tutorial_narration_init(df_tutorial_narration* n);
+void df_tutorial_narration_free(df_tutorial_narration* n);
+bool df_tutorial_narration_cue(const df_tutorial_narration* n, dd_string name, double* out_seconds);
 
-private:
-	enum class stage
-	{
-		loading,
-		waiting_for_window,
-		setting_scene,
-		starting_recording,
-		lead_in,
-		beats,
-		lead_out,
-		finished,
-	};
+/* Writes narration without {cue} markers into out and returns a view of it. Any thread. */
+dd_string df_tutorial_spoken_text(dd_string narration, dd_slice_u8 out);
 
-	struct loaded
-	{
-		tutorial_script script;
-		std::vector<tutorial_narration> narration;
-		std::string failure;
-	};
+/* Estimates narration duration and cue timestamps from spoken text. Caller frees with df_tutorial_narration_free. */
+df_tutorial_narration df_estimate_tutorial_narration(dd_string narration);
 
-	void load();
-	void loaded_script(loaded result);
-	// The steps that would run a command the options refuse, each as "line <n>: <why>".
-	std::vector<std::string> refused_steps(const tutorial_script& script) const;
-	void enter(stage s);
-	// The step running now, if one is.
-	const tutorial_step* current_step() const;
-	// Runs the steps that are due; true once every one has finished.
-	bool run_steps(const std::vector<tutorial_step>& steps, double beat_time, const tutorial_narration* narration);
-	// Starts a step: false where it has nothing more to do.
-	void begin_step(const tutorial_step& step);
-	// Whether a started step has finished.
-	bool step_is_done(const tutorial_step& step, double beat_time, const tutorial_narration* narration);
-	bool is_settled();
-	std::optional<pointi> anchor_point(const tutorial_anchor& anchor);
-	void move_pointer(std::optional<pointi> to, double seconds);
-	pointi pointer_now() const;
-	void hover();
-	// The window a point on the screen is on: what the window shows on another screen, or the window.
-	ui::frame& frame_at(pointi at) const;
-	// Pointer input where the drawn pointer is, given to the window as its own; false where the window takes none.
-	bool send_pointer_input(platform::pointer_action input, platform::pointer_button button, platform::key_state keys,
-	                        pointi at);
-	void click(bool twice, platform::key_state keys);
-	void right_click(platform::key_state keys);
-	void wheel(int notches);
-	void key(platform::key key, platform::key_state keys);
-	void finish(std::string_view outcome, bool ok);
-	void say(std::string_view text) const;
-	// What the window shows: the view, the search and how many items are selected, for the log of a run.
-	std::string shown() const;
-	double now() const;
+/* Parses a .timing file ("length<TAB>..." and "cue<TAB>name<TAB>..."). Returns true if valid. */
+bool df_parse_tutorial_timing(dd_string text, df_tutorial_narration* out);
 
-	app_frame& _app;
-	tutorial_options _options;
-	tutorial_outcome _outcome;
+typedef struct df_tutorial_beat_time
+{
+	char id[128];
+	double seconds;
+} df_tutorial_beat_time;
 
-	stage _stage = stage::loading;
-	double _stage_started = 0.0;
-	tutorial_script _script;
-	std::vector<tutorial_narration> _narration;
+typedef struct df_tutorial_outcome
+{
+	bool ok;
+	char summary[DF_LINE_CAP];
+	int32_t missed;
+	df_array beats; /* df_tutorial_beat_time */
+	double film_seconds;
+	char movie[DF_PATH_CAP];
+	char markers[DF_PATH_CAP];
+} df_tutorial_outcome;
 
-	size_t _beat = 0;
-	double _beat_started = 0.0;
-	size_t _step = 0;
-	bool _step_begun = false;
-	double _step_started = 0.0;
-	double _step_seconds = 0.0;
-	double _settled_since = -1.0;
-	size_t _typed = 0;
+void df_tutorial_outcome_init(df_tutorial_outcome* o);
+void df_tutorial_outcome_free(df_tutorial_outcome* o);
 
-	// The pointer, on the screen: shown, gliding from one point to another over a time.
-	bool _pointer_shown = false;
-	pointi _pointer_from;
-	pointi _pointer_to;
-	double _pointer_moved = 0.0;
-	double _pointer_seconds = 0.0;
-	std::optional<tutorial_anchor> _pointed;
-	std::optional<pointi> _hovered;
-	// Where on another screen the pointer last moved, in screen pixels: it leaves that screen as it goes.
-	std::optional<pointi> _hovered_elsewhere;
-	// A drag under way: the pointer holds what it pressed, which follows it as it glides.
-	bool _dragging = false;
-	pointi _dragged_to;
+typedef struct df_tutorial_options
+{
+	dd_string script;
+	dd_string text;
+	dd_string record;
+	bool steps_only;
+	dd_string (*refusal)(void* ctx, df_command cmd, dd_slice_u8 out);
+	void* refusal_ctx;
+	void (*said)(void* ctx, dd_string text);
+	void* said_ctx;
+	void (*finished)(void* ctx, const df_tutorial_outcome* outcome);
+	void* finished_ctx;
+} df_tutorial_options;
 
-	bool _tooltips = false;
-	// Whether the recording is the one it started, which it ends; one it did not start it only draws into.
-	bool _owns_recording = false;
-	double _started = 0.0;
-	// When the film starts: the recording's first frame, or for a rehearsal the moment one would have been.
-	double _film_started = 0.0;
-	// In a tick, which a dialog or menu a step opens ticks again from inside; and waiting for one to close.
-	bool _ticking = false;
-	bool _waiting = false;
-	// The script read on a worker reaches the player only while it lives.
-	platform::ui_scope _scope;
-};
+typedef struct df_tutorial_player df_tutorial_player;
+
+/* Creates a player, which reads its script on DF_QUEUE_WORK and acts it out as it is ticked. It calls
+   options->finished once for every player it returns - before it returns, where the script cannot be read - and never
+   where it returns NULL, short of memory. UI thread. */
+df_tutorial_player* df_tutorial_player_create(struct df_view_state* vs, const df_tutorial_options* options);
+
+/* Destroys a tutorial player and frees its resources, without calling finished: cancel one still playing first. UI
+   thread. */
+void df_tutorial_player_destroy(df_tutorial_player* p);
+
+/* Advances the tutorial player one tick. UI thread. */
+void df_tutorial_player_tick(df_tutorial_player* p);
+
+bool df_tutorial_player_shows_tooltips(const df_tutorial_player* p);
+bool df_tutorial_player_is_finished(const df_tutorial_player* p);
+/* Stops the player, which says why and calls finished, unless it has finished. UI thread. */
+void df_tutorial_player_cancel(df_tutorial_player* p);
+
+/* Whether any tutorial player is currently active (not finished). UI thread. */
+bool df_tutorial_is_running(void);
+
+/* Plays a tutorial as the one player, stopping one already playing; false, without calling finished, where it could
+   not be made. UI thread. */
+bool df_tutorial_start(const df_tutorial_options* options);
+/* Stops and destroys the tutorial playing, if one is: an agent's cancel, and the close, which must stop it while the
+   window and the view state it reports on still stand. UI thread. */
+void df_tutorial_cancel(void);
+/* Ticks the tutorial playing, destroying it once it has finished. UI thread. */
+void df_tutorial_tick(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

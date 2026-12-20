@@ -11,9 +11,6 @@ include_guard(GLOBAL)
 include(FetchContent)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dependencies.cmake")
 
-# Its kernels on the Highway libfiles builds, so the application links one copy. Kept explicit so both the pinned
-# commit and the sibling checkout (which also auto-reuses libfiles::highway) resolve to the same target.
-set(LIBMUG_HIGHWAY_TARGET libfiles::highway)
 dd_dependency_arguments("${CMAKE_CURRENT_SOURCE_DIR}/cmake/dd-dependencies.json" libmug _libmug_args)
 FetchContent_Declare(libmug ${_libmug_args})
 FetchContent_MakeAvailable(libmug)

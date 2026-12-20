@@ -48,8 +48,7 @@ APT_DEPENDENCIES = [
     "libsqlite3-dev",
     "libwebp-dev",
     "libarchive-dev",
-    "libhunspell-dev",  # util_spell.cpp
-    "libminizip-dev",  # util_zip.cpp
+    "libminizip-dev",  # util_zip.c
 ]
 
 # libdesktop-render's window layer: Pango sets text, and SDL3, built from its pin, drives X11 and
@@ -155,17 +154,19 @@ def build_dir(args: argparse.Namespace) -> Path:
     return REPO_ROOT / "tmp" / name
 
 
-def binary_path(args: argparse.Namespace) -> Path:
+def binary_path(args: argparse.Namespace, *, tests: bool = False) -> Path:
     """Where the build puts the executable, under the name the rest of the toolchain expects."""
     if not is_windows():
-        return build_dir(args) / "diffractor"
+        return build_dir(args) / ("diffractor-tests" if tests else "diffractor")
 
     stem = {"x64": "diffractor64", "x86": "diffractor32"}.get(args.arch, "diffractor-arm64")
 
     # The Store package ships one binary called diffractor.exe, and it is Release only.
     if getattr(args, "winstore", False) and args.arch != "arm64":
         stem = "diffractor"
-    elif args.config == "Debug":
+    if tests:
+        stem += "-tests"
+    if args.config == "Debug":
         stem += "-d"
 
     return REPO_ROOT / "exe" / f"{stem}.exe"
@@ -462,9 +463,13 @@ def cmd_linux(args: argparse.Namespace) -> None:
 
 
 def cmd_test(args: argparse.Namespace) -> None:
-    binary = binary_path(args)
+    binary = binary_path(args, tests=bool(args.rest))
     if not binary.exists():
         sys.exit(f"{binary} does not exist. Run 'python3 tools/dd.py build' first.")
+    if not args.rest:
+        ctest = str(Path(find_cmake()).with_name("ctest"))
+        sys.exit(run([ctest, "--test-dir", str(build_dir(args)), "-R", r"^diffractor\.",
+                      "--output-on-failure", "--no-tests=error"], check=False))
     # '/' begins a path, not a switch, outside Windows.
     switch = "/test" if is_windows() else "--test"
     sys.exit(run([str(binary), switch, *args.rest], check=False))
@@ -519,12 +524,12 @@ DEB_RUNTIME_RECOMMENDS = ("libpulse", "libpipewire-0.3", "libdecor-0", "libdbus-
 
 
 def app_version() -> str:
-    """The version the application reports: s_app_version and g_app_build in src/app.cpp."""
-    text = (REPO_ROOT / "src" / "app.cpp").read_text(encoding="utf-8")
-    version = re.search(r's_app_version\s*=\s*"([0-9.]+)"', text)
-    build = re.search(r'g_app_build\s*=\s*"([0-9]+)"', text)
+    """The version the application reports: df_app_version_text and df_app_build_text in src/app_version.c."""
+    text = (REPO_ROOT / "src" / "app_version.c").read_text(encoding="utf-8")
+    version = re.search(r'df_app_version_text\s*\([^)]*\)\s*\{\s*return\s+df_cs\("([0-9.]+)"\)', text)
+    build = re.search(r'df_app_build_text\s*\([^)]*\)\s*\{\s*return\s+df_cs\("([0-9]+)"\)', text)
     if not version or not build:
-        sys.exit("src/app.cpp has no s_app_version or g_app_build to version the package by")
+        sys.exit("src/app_version.c has no df_app_version_text or df_app_build_text to version the package by")
     return f"{version.group(1)}.{build.group(1)}"
 
 

@@ -108,39 +108,39 @@ $NsiFile = Join-Path $InstallerDir "diff.nsi"
 $AppxManifestFile = Join-Path $SourceFilesDir "AppxManifest.xml"
 $ResourceFile = Join-Path $RepoRoot "src/platform_win_res.rc"
 $AppManifestFile = Join-Path $RepoRoot "src/platform_win.manifest"
-$AppCppFile = Join-Path $RepoRoot "src/app.cpp"
+$AppVersionFile = Join-Path $RepoRoot "src/app_version.c"
 
 # ============================================================================
 # Version Management Functions
 # ============================================================================
 
 function Get-CurrentVersion {
-    # Read version from app.cpp as the source of truth
-    $content = Get-Content $AppCppFile -Raw
+    # Read version from app_version.c as the source of truth
+    $content = Get-Content $AppVersionFile -Raw
     
-    # Extract version: const std::string_view s_app_version = "1.27.4";
-    if ($content -match 'const std::string_view s_app_version = "(\d+)\.(\d+)\.(\d+)";') {
+    # Extract major.minor.patch from df_app_version_text.
+    if ($content -match 'df_app_version_text\s*\([^)]*\)\s*\{\s*return\s+df_cs\("(\d+)\.(\d+)\.(\d+)"\);') {
         $major = [int]$Matches[1]
         $minor = [int]$Matches[2]
         $patchNum = [int]$Matches[3]
     }
     # Builds up to 1.27.4.1316 wrote the two-part form, the major folded into the minor: "127.4"
-    elseif ($content -match 'const std::string_view s_app_version = "(\d)(\d+)\.(\d+)";') {
+    elseif ($content -match 'df_app_version_text\s*\([^)]*\)\s*\{\s*return\s+df_cs\("(\d)(\d+)\.(\d+)"\);') {
         $major = [int]$Matches[1]
         $minor = [int]$Matches[2]
         $patchNum = [int]$Matches[3]
     }
     else {
-        Write-Host "Error: Could not parse version from app.cpp" -ForegroundColor Red
+        Write-Host "Error: Could not parse version from app_version.c" -ForegroundColor Red
         exit 1
     }
     
-    # Extract build: const std::string_view g_app_build = "1206";
-    if ($content -match 'const std::string_view g_app_build = "(\d+)";') {
+    # Extract the build number from df_app_build_text.
+    if ($content -match 'df_app_build_text\s*\([^)]*\)\s*\{\s*return\s+df_cs\("(\d+)"\);') {
         $build = [int]$Matches[1]
     }
     else {
-        Write-Host "Error: Could not parse build number from app.cpp" -ForegroundColor Red
+        Write-Host "Error: Could not parse build number from app_version.c" -ForegroundColor Red
         exit 1
     }
     
@@ -175,12 +175,12 @@ function Update-AllVersionFiles {
     Write-Host "  Build: $Build"
     Write-Host ""
     
-    # Update app.cpp
-    Write-Host "Updating $AppCppFile..." -ForegroundColor Yellow
-    $content = Get-Content $AppCppFile -Raw
-    $content = $content -replace 'const std::string_view s_app_version = "\d+(\.\d+){1,2}";', "const std::string_view s_app_version = `"$appVersion`";"
-    $content = $content -replace 'const std::string_view g_app_build = "\d+";', "const std::string_view g_app_build = `"$Build`";"
-    Set-Content $AppCppFile $content -NoNewline
+    # Update app_version.c
+    Write-Host "Updating $AppVersionFile..." -ForegroundColor Yellow
+    $content = Get-Content $AppVersionFile -Raw
+    $content = $content -replace '(df_app_version_text\s*\([^)]*\)\s*\{\s*return\s+df_cs\(")\d+(?:\.\d+){1,2}("\);)', "`${1}$appVersion`$2"
+    $content = $content -replace '(df_app_build_text\s*\([^)]*\)\s*\{\s*return\s+df_cs\(")\d+("\);)', "`${1}$Build`$2"
+    Set-Content $AppVersionFile $content -NoNewline
     
     # Update diff.nsi
     Write-Host "Updating $NsiFile..." -ForegroundColor Yellow
@@ -308,7 +308,7 @@ function Show-Usage {
     Write-Host "  .\dd.ps1 bump-ver     Increment version before a major release"
     Write-Host "  .\dd.ps1 run32        Run diffractor32.exe"
     Write-Host "  .\dd.ps1 cpu          Run diffractor64.exe using CPU software rendering"
-    Write-Host "  .\dd.ps1 vs           Debug diffractor64-d.exe in Visual Studio and read a crash's call stack"
+    Write-Host "  .\dd.ps1 vs-debug     Debug diffractor64-d.exe in Visual Studio and read a crash's call stack"
     Write-Host "  .\dd.ps1 linux        Build and run the Linux build in WSL (Release; --config Debug for Debug)"
     Write-Host ""
 }
@@ -1033,7 +1033,7 @@ function Build-App {
     else {
         $exeTime = (Get-Item $exe).LastWriteTimeUtc
         $srcDir = Join-Path $RepoRoot "src"
-        $newestSrc = Get-ChildItem -Path $srcDir -Recurse -File -Include *.cpp, *.h, *.rc, *.manifest -ErrorAction SilentlyContinue |
+        $newestSrc = Get-ChildItem -Path $srcDir -Recurse -File -Include *.c, *.h, *.rc, *.manifest -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
         if ($newestSrc -and $newestSrc.LastWriteTimeUtc -gt $exeTime) {
             Write-Host "Source changes detected since last build - rebuilding..." -ForegroundColor Yellow

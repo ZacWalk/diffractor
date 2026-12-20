@@ -26,9 +26,9 @@
 !error "Define ARCH as x64 or x86."
 !endif
 !define PRODUCT_PUBLISHER "Diffractor"
-!define BUILD_NUM "1318"
-!define PRODUCT_VERSION "1.27.6"
-!define FILE_VERSION "1.27.6.${BUILD_NUM}"
+!define BUILD_NUM "1319"
+!define PRODUCT_VERSION "1.28.0"
+!define FILE_VERSION "1.28.0.${BUILD_NUM}"
 !define PRODUCT_WEB_SITE "https://www.diffractor.com/"
 !define PRODUCT_STARTMENU_REGVAL "NSIS:StartMenuDir"
 !define PRODUCT_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"

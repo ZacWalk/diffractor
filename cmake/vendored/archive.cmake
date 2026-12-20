@@ -151,8 +151,8 @@ add_library(diffractor_archive STATIC
 
 target_include_directories(diffractor_archive PUBLIC
         "${libarchive_SOURCE_DIR}/libarchive"
-        "$<TARGET_PROPERTY:diffractor_bzip2,INTERFACE_INCLUDE_DIRECTORIES>"
-        "${lzma_SOURCE_DIR}/src/liblzma/api"
+        "$<TARGET_PROPERTY:libfiles::bzip2,INTERFACE_INCLUDE_DIRECTORIES>"
+        "$<TARGET_PROPERTY:libfiles::lzma,INTERFACE_INCLUDE_DIRECTORIES>"
 )
 
 # zlib comes with libfiles, and with it its headers.

@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -10,225 +10,281 @@
 // database the face book is kept in (model_db_faces.h); and the import history alone, on a connection of its
 // own, for an import without the index.
 
-#pragma once
+#ifndef DF_MODEL_DB_H
+#define DF_MODEL_DB_H
 
+#include "df_base.h"
+#include "files.h"
+#include "libdesktop/sys/instance.h"
+#include "model_db_faces.h"
 #include "model_items.h"
+#include "model_property.h"
 
-struct item_db_write;
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
 struct sqlite3;
+struct sqlite3_stmt;
+struct df_index_state;
+struct df_face_search;
 
-// Closes a connection to an SQLite file, which is how whatever holds one lets it go.
-struct sqlite_connection_close
+/* The index's database, in the profile's cache folder: its file's name, without the extension. */
+static const dd_string DF_INDEX_DATABASE_NAME = DD_STR("diffractor-cache");
+
+/* ---- Test seams ---------------------------------------------------------------------------------------------- */
+
+typedef bool df_folder_visit_fn(void* ctx, dd_string folder);
+typedef dd_status df_folder_enumerate_fn(void* ctx, dd_string folder, df_array* out_folders);
+
+bool df_database_test_schema_failure_allows_replacement(int32_t sqlite_result);
+int32_t df_database_test_set_journal_mode(struct sqlite3* db, dd_string requested);
+int32_t df_database_test_probe_journal_mode(struct sqlite3* db);
+void df_database_test_fail_next_journal_probe(int32_t sqlite_result);
+size_t df_database_test_folder_thumbnail_visit_budget(void);
+void df_database_test_visit_folder_thumbnail_candidates(dd_string root, df_folder_visit_fn* visit, void* visit_ctx,
+                                                        df_folder_enumerate_fn* enumerate, void* enumerate_ctx);
+/* Appends int32_t version numbers to out_versions (initialized df_array of int32_t). */
+dd_status df_database_test_metadata_change_versions(df_array* out_versions);
+int32_t df_database_test_metadata_version(void);
+
+/* ---- Import history ------------------------------------------------------------------------------------------ */
+
+typedef struct df_item_import
 {
-	void operator()(sqlite3* db) const noexcept;
-};
+	dd_string name;   /* interned */
+	int64_t modified; /* sys time */
+	uint64_t size;
+	int64_t imported; /* sys time */
+} df_item_import;
 
-using sqlite_connection = std::unique_ptr<sqlite3, sqlite_connection_close>;
+int32_t df_item_import_cmp(const df_item_import* a, const df_item_import* b);
+uint64_t df_item_import_hash(const df_item_import* i);
 
-class metadata_packer;
-class index_state;
-class db_statement;
-class face_database;
-
-namespace faces
+typedef struct df_item_import_set
 {
-	class face_search;
-	struct book_write;
+	df_array items; /* df_item_import */
+	df_hash by_key; /* df_item_import_hash -> index in items */
+} df_item_import_set;
+
+void df_item_import_set_init(df_item_import_set* set);
+void df_item_import_set_free(df_item_import_set* set);
+void df_item_import_set_clear(df_item_import_set* set);
+dd_status df_item_import_set_add(df_item_import_set* set, const df_item_import* item);
+bool df_item_import_set_contains(const df_item_import_set* set, const df_item_import* item);
+
+/* The import history alone, in the index's database: what an import without the index reads and adds to.
+   A connection of its own, used on one owning thread, beside the index's own in this process or another. */
+typedef struct df_import_history
+{
+	struct sqlite3* db;
+} df_import_history;
+
+void df_import_history_init(df_import_history* self);
+dd_status df_import_history_open(df_import_history* self, dd_string path, dd_error* error);
+void df_import_history_close(df_import_history* self);
+dd_status df_import_history_load(const df_import_history* self, df_item_import_set* imports, dd_error* error);
+dd_status df_import_history_add(const df_import_history* self, const df_item_import_set* imports, dd_error* error);
+
+/* ---- Database write and read records ------------------------------------------------------------------------- */
+
+/* A write of metadata alone that Diffractor made, from the modified time and orientation the file had to those it
+   has: a face record current at the first is stamped with the second, and turned with the picture where its
+   orientation alone changed. */
+typedef struct df_face_restamp
+{
+	int64_t from;
+	int64_t to;
+	dd_orientation orientation_from;
+	dd_orientation orientation_to;
+} df_face_restamp;
+
+/* Fixed record in df_array for batched database writes. Owns retained references to thumb, cover_art, and faces;
+   caller frees with df_item_db_write_free (consumed by df_database_perform_writes_batch). */
+typedef struct df_item_db_write
+{
+	dd_string path; /* interned full path */
+	bool has_md;
+	bool clear_md;
+	df_item_metadata md;
+	bool has_modified;
+	int64_t modified;
+	bool has_media_position;
+	double media_position;
+	const df_encoded_image* thumb;     /* retained; NULL if none */
+	const df_encoded_image* cover_art; /* retained; NULL if none */
+	bool has_thumb_scanned;
+	int64_t thumb_scanned;
+	bool has_metadata_scanned;
+	int64_t metadata_scanned;
+	bool has_crc32c;
+	uint32_t crc32c;
+	bool has_phash;
+	df_phash_rotations phash;
+	bool clear_hashes;
+	bool has_faces;
+	const df_bytes* faces; /* retained; NULL or empty means remove faces */
+	uint64_t faces_session;
+	bool has_restamp_faces;
+	df_face_restamp restamp_faces;
+} df_item_db_write;
+
+void df_item_db_write_init(df_item_db_write* w, dd_string path);
+void df_item_db_write_free(df_item_db_write* w);
+
+typedef struct df_db_item
+{
+	dd_string path; /* interned file name */
+	int64_t metadata_scanned;
+	bool has_metadata;
+	df_item_metadata metadata;
+	uint32_t crc32c;
+	df_phash_rotations phash;
+} df_db_item;
+
+typedef struct df_db_thumbnail
+{
+	const df_encoded_image* thumb;     /* retained; caller releases */
+	const df_encoded_image* cover_art; /* retained; caller releases */
+	int64_t last_indexed;              /* sys time */
+} df_db_thumbnail;
+
+void df_db_thumbnail_free(df_db_thumbnail* t);
+
+typedef struct df_thumbnail_request
+{
+	uint64_t item_key;
+	dd_string path;   /* interned */
+	dd_string folder; /* interned */
+	uint64_t generation;
+	bool is_folder;
+	bool has_thumbnail;
+} df_thumbnail_request;
+
+typedef struct df_thumbnail_result
+{
+	uint64_t item_key;
+	dd_string path;                    /* interned */
+	const df_encoded_image* thumb;     /* retained; receiver releases */
+	const df_encoded_image* cover_art; /* retained; receiver releases */
+	int64_t last_indexed;              /* sys time */
+	uint64_t generation;
+} df_thumbnail_result;
+
+void df_thumbnail_result_free(df_thumbnail_result* r);
+
+/* ---- The index database -------------------------------------------------------------------------------------- */
+
+/* Owned and used by the thread serving DF_QUEUE_DATABASE (except make_thumbnail_request/requests on UI thread and
+   has_errors/is_open). */
+typedef struct df_database
+{
+	struct df_index_state* state;
+	dd_string db_path; /* interned */
+	uint64_t db_thread_id;
+	struct sqlite3* db;
+
+	struct sqlite3_stmt* find_web_request;
+	struct sqlite3_stmt* find_folder_thumbnail;
+	struct sqlite3_stmt* find_thumbnail;
+
+	uint32_t web_cache_pruned_day;
+	uint32_t optimized_day;
+
+	df_face_database face_db;
+	dd_string face_path; /* interned */
+	sys_instance_lock face_writer;
+	bool face_unsaved;
+	uint64_t face_written;
+} df_database;
+
+void df_database_init(df_database* self, struct df_index_state* state);
+
+/* Makes the calling thread the one that owns both connections, before either is opened: what DF_QUEUE_DATABASE runs
+   then finds the database closed rather than on the wrong thread, should opening it fail. */
+void df_database_serve(df_database* self);
+
+/* Closes both the index connection and the face database. Runs on DF_QUEUE_DATABASE (or after workers stop). */
+void df_database_destroy(df_database* self);
+
+bool df_database_is_open(const df_database* self);
+bool df_database_has_errors(const df_database* self);
+
+/* Opens the database file in folder/file_name.db and loads the index. Runs on DF_QUEUE_DATABASE. */
+dd_status df_database_open(df_database* self, dd_string folder, dd_string file_name, dd_error* error);
+
+/* Reopens the database at self->db_path. Runs on DF_QUEUE_DATABASE. */
+dd_status df_database_reopen(df_database* self, dd_error* error);
+
+/* Closes the index connection and finalizes prepared statements. Runs on DF_QUEUE_DATABASE. */
+void df_database_close(df_database* self);
+
+/* Loads all cached item_properties rows into self->state. Runs on DF_QUEUE_DATABASE. */
+dd_status df_database_load_index_values(const df_database* self, dd_error* error);
+
+/* Loads face records into faces when face search is turned on, or deletes them when turned off.
+   Runs on DF_QUEUE_DATABASE. */
+void df_database_load_face_records(const df_database* self, struct df_face_search* faces);
+void df_database_delete_face_records(const df_database* self);
+
+/* Opens, writes, polls, and closes the face database on DF_QUEUE_DATABASE. */
+void df_database_open_faces(df_database* self, dd_string path);
+void df_database_write_faces(df_database* self, const df_book_write* write);
+void df_database_close_faces(df_database* self);
+void df_database_poll_faces(df_database* self);
+
+/* Reads or writes web_service_cache. Runs on DF_QUEUE_DATABASE. out_value is an initialized df_array of uint8_t. */
+dd_status df_database_web_service_cache_get(const df_database* self, dd_string key, df_array* out_value);
+void df_database_web_service_cache_put(df_database* self, dd_string key, dd_string value);
+
+/* Reads or writes item_imports. Runs on DF_QUEUE_DATABASE. */
+void df_database_load_item_imports(const df_database* self, df_item_import_set* out_imports);
+void df_database_write_item_imports(const df_database* self, const df_item_import_set* items);
+
+/* Updates last_indexed and prunes expired properties, cache entries, and orphan thumbnails. Runs on DF_QUEUE_DATABASE. */
+void df_database_clean(const df_database* self, dd_view_string indexed_items);
+
+/* Loads one item or folder thumbnail. Caller releases out with df_db_thumbnail_free. Runs on DF_QUEUE_DATABASE. */
+df_db_thumbnail df_database_load_thumbnail(const df_database* self, dd_string id);
+df_db_thumbnail df_database_load_folder_thumbnail(const df_database* self, dd_string folder);
+
+/* Builds thumbnail requests from items. Runs on UI thread. */
+df_thumbnail_request df_database_make_thumbnail_request(const df_item* item, uint64_t generation);
+dd_status df_database_make_thumbnail_requests(const df_item_set* items, df_array* out_requests);
+
+/* Loads requested thumbnails and publishes them to index. Runs on DF_QUEUE_DATABASE. */
+void df_database_load_thumbnails(const df_database* self, struct df_index_state* index, const df_array* requests);
+
+/* Metadata schema upgrade and rescan helpers. Runs on DF_QUEUE_DATABASE. */
+typedef bool df_rescan_admits_fn(void* ctx, dd_string name);
+
+void df_database_upgrade_cached_metadata(const df_database* self);
+bool df_database_invalidate_cached_metadata(const df_database* self);
+bool df_database_request_date_pack_rescan(const df_database* self);
+bool df_database_request_rescan(const df_database* self, df_rescan_admits_fn* admits, void* ctx);
+bool df_database_request_rescan_since(const df_database* self, int32_t stored_version);
+
+bool df_database_is_audio_or_video_metadata(dd_string name);
+bool df_database_is_tracker_module(dd_string name);
+bool df_database_is_picture_or_video(dd_string name);
+bool df_database_is_picture(dd_string name);
+
+/* Drains pending index and face writes and runs daily PRAGMA optimize. Runs on DF_QUEUE_DATABASE. */
+void df_database_perform_writes(df_database* self);
+
+/* Executes a batch of df_item_db_write records in one transaction, freeing each record. Runs on DF_QUEUE_DATABASE. */
+void df_database_perform_writes_batch(const df_database* self, df_array* writes);
+
+/* Vacuums (and optionally resets) the index database. Runs on DF_QUEUE_DATABASE. */
+dd_status df_database_maintenance(df_database* self, bool is_reset, dd_error* error);
+
+#ifdef __cplusplus
 }
+#endif
 
-using item_writes_t = df::handoff_queue<item_db_write>;
-
-namespace database_test_seams
-{
-	bool schema_failure_allows_replacement(int sqlite_result);
-	int set_journal_mode(sqlite3* db, std::string_view requested);
-	int probe_journal_mode(sqlite3* db);
-	void fail_next_journal_probe(int sqlite_result);
-	size_t folder_thumbnail_visit_budget();
-	void visit_folder_thumbnail_candidates(
-		const core::folder_path& root, const std::function<bool(const core::folder_path&)>& visit,
-		const std::function<std::vector<core::folder_path>(const core::folder_path&)>& enumerate);
-	// The versions whose changes to the cached record an upgrade reads files again for, and the current one.
-	std::vector<int> metadata_change_versions();
-	int metadata_version();
-}
-
-struct item_import
-{
-	core::cached name = {};
-	core::date_t modified = {};
-	core::file_size size = {};
-	core::date_t imported = {};
-
-	int compare(const item_import& other) const
-	{
-		const auto cam_diff = icmp(name, other.name);
-		if (cam_diff != 0) return cam_diff;
-		if (modified.to_int64() < other.modified.to_int64()) return -1;
-		if (modified.to_int64() > other.modified.to_int64()) return 1;
-		if (size.to_int64() < other.size.to_int64()) return -1;
-		if (size.to_int64() > other.size.to_int64()) return 1;
-		return 0;
-	}
-};
-
-struct item_import_hash
-{
-	size_t operator()(const item_import& i) const
-	{
-		return crypto::hash_gen(i.name).append(i.modified.to_int64()).append(i.size.to_int64()).result();
-	}
-};
-
-struct item_import_eq
-{
-	bool operator()(const item_import& l, const item_import& r) const { return l.compare(r) == 0; }
-};
-
-using item_import_set = core::hash_set<item_import, item_import_hash, item_import_eq>;
-
-// The index's database, in the profile's cache folder (app_cache_folder): its file's name, without the extension.
-constexpr std::string_view index_database_name = "diffractor-cache";
-
-// The import history alone, in the index's database: what an import without the index reads and adds to - the
-// import_files tool's (app_import_batch.h). A connection of its own, used on one thread, beside the index's own in this
-// process or another, so a scheduled import and the window's Import share one history.
-class import_history final : public core::no_copy
-{
-	sqlite_connection _db;
-
-	std::string last_error() const;
-
-public:
-	~import_history();
-
-	// Empty once open, made with the index's tables where the file is not there yet; otherwise why not.
-	std::string open(core::file_path path);
-	void close();
-	// What earlier imports took. Empty once read, otherwise why not.
-	std::string load(item_import_set& imports) const;
-	// Empty once added, otherwise why not.
-	std::string add(const item_import_set& imports) const;
-};
-
-class database final : public core::no_copy
-{
-	index_state& _state;
-	core::file_path _db_path;
-	uint32_t _db_thread_id = 0;
-	sqlite_connection _db;
-
-	std::unique_ptr<db_statement> find_web_request;
-	std::unique_ptr<db_statement> find_folder_thumbnail;
-	std::unique_ptr<db_statement> find_thumbnail;
-
-	// Day of the last web-service-cache age prune, so that full-table pass runs once a day
-	// rather than on every cache write.
-	mutable uint32_t _web_cache_pruned_day = 0;
-
-	// Day of the last PRAGMA optimize, so a session-long connection re-analyses as the index grows.
-	uint32_t _optimized_day = 0;
-
-	// docs/faces.md#64-the-face-database: the face book's own file, which resetting the index leaves alone.
-	std::unique_ptr<face_database> _face_db;
-	core::file_path _face_path;
-	// Held while this process writes the face database: one Diffractor process writes it, and another window on the
-	// same profile reads it until this one closes.
-	platform::instance_lock_ptr _face_writer;
-	// A change could not be written: the book is written whole at the next chance, replacing what the file holds.
-	bool _face_unsaved = false;
-	// The generation of the book last written whole: changes made before it are already in the file.
-	uint64_t _face_written = 0;
-
-	void write_faces_whole();
-
-	bool is_db_thread() const;
-	bool connect();
-	bool prepare_database(bool can_replace);
-	platform::file_op_result delete_database_files() const;
-
-public:
-	struct thumbnail_request
-	{
-		std::weak_ptr<df::item_element> lifetime;
-		core::file_path path;
-		core::folder_path folder;
-		uint64_t generation = 0;
-		bool is_folder = false;
-		bool has_thumbnail = false;
-
-		thumbnail_request(std::weak_ptr<df::item_element> lifetime, core::file_path path, core::folder_path folder,
-		                  const uint64_t generation, const bool is_folder, const bool has_thumbnail) noexcept;
-	};
-
-	using thumbnail_requests = std::vector<thumbnail_request>;
-	static thumbnail_request make_thumbnail_request(const df::item_element_ptr& item, uint64_t generation);
-
-	struct db_thumbnail
-	{
-		df::const_image_ptr thumb;
-		df::const_image_ptr cover_art;
-		core::date_t last_indexed;
-
-		db_thumbnail() noexcept = default;
-		db_thumbnail(const db_thumbnail&) = delete;
-		db_thumbnail& operator=(const db_thumbnail&) = delete;
-		db_thumbnail(db_thumbnail&&) noexcept = default;
-		db_thumbnail& operator=(db_thumbnail&&) noexcept = default;
-	};
-
-	database(index_state& s);
-	~database();
-
-	bool is_open() const;
-	void load_index_values() const;
-	// docs/faces.md#31-turning-it-on-and-off: every picture's face record, read into face search as it is turned
-	// on; and removed, as its data is deleted.
-	void load_face_records(faces::face_search& faces) const;
-	void delete_face_records() const;
-	// docs/faces.md#64-the-face-database: opens the face database, on this thread, and reads it into the face book,
-	// before the index loads so the first people and groups are made with it; and writes a change of the book.
-	void open_faces(core::file_path path);
-	void write_faces(const faces::book_write& write);
-	// Closes the face database and gives up writing it, on the thread that opened it.
-	void close_faces();
-	// Asked every few seconds while the face book needs it: a window that only reads the face database takes over
-	// writing it once the window that wrote it closes, and reads it again where that window changed it; a book whose
-	// last change could not be written is written whole.
-	void poll_faces();
-
-	bool has_errors() const;
-
-	std::string web_service_cache(std::string_view key) const;
-	void web_service_cache(std::string_view key, std::string_view value) const;
-
-	item_import_set load_item_imports() const;
-	void writes_item_imports(const item_import_set& items) const;
-
-	void close();
-
-	void clean(const std::vector<core::file_path>& indexed_items) const;
-	db_thumbnail load_thumbnail(core::file_path id) const;
-	db_thumbnail load_folder_thumbnail(core::cached folder) const;
-	static thumbnail_requests make_thumbnail_requests(const df::item_set& items);
-	void load_thumbnails(const index_state& index, const thumbnail_requests& requests) const;
-	void open();
-	void open(core::folder_path folder, std::string_view file_name);
-	void upgrade_cached_metadata();
-	bool invalidate_cached_metadata() const;
-	bool request_date_pack_rescan() const;
-	// Asks the rows whose names a predicate admits to be re-scanned, keeping what they hold to answer meanwhile.
-	bool request_rescan(const std::function<bool(std::string_view name)>& admits) const;
-	// Asks the files whose cached metadata a version after stored_version changed to be re-scanned.
-	bool request_rescan_since(int stored_version) const;
-	static bool is_audio_or_video_metadata(std::string_view name);
-	static bool is_tracker_module(std::string_view name);
-	static bool is_picture_or_video(std::string_view name);
-	static bool is_picture(std::string_view name);
-	void perform_writes();
-	void perform_writes(std::deque<item_db_write> writes) const;
-	void maintenance(bool is_reset);
-
-	friend class bucket;
-	friend class db_blob_builder;
-};
+#endif

@@ -8,343 +8,329 @@
 // Purpose: Faces - the face regions a picture's metadata names, packed as the index keeps them, and face
 // detection: the faces in a decoded picture as boxes and landmarks in the upright space the picture is shown
 // in, in a stable order. Owned by docs/faces.md. Nothing here reads a file, touches the database or needs a
-// window; libmug finds the faces and makes their vectors, and model_faces.cpp hands it the decoded pictures.
+// window; libmug finds the faces and makes their vectors, and model_faces.c hands it the decoded pictures.
 
-#pragma once
+#ifndef DF_MODEL_FACES_H
+#define DF_MODEL_FACES_H
 
+#include "df_base.h"
 #include "libmug/detect.h"
 #include "libmug/embed.h"
 
-namespace faces
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C"
 {
-	// A face region as a file's metadata keeps it: whom it names, if anyone, and where it is on the picture
-	// as stored - fractions of its width and height from its top left - where the file says.
-	struct stored_region
-	{
-		std::string name;
-		std::optional<rectd> area;
-	};
+#endif
 
-	// A face region as the index keeps it: whom it names, if anyone, and where it is as fractions of the
-	// upright picture, empty where the file places it nowhere or its place is no longer known.
-	struct named_region
-	{
-		std::string name;
-		rectd area;
-
-		bool has_area() const { return area.Width > 0.0 && area.Height > 0.0; }
-		bool operator==(const named_region&) const = default;
-	};
-
-	// The space a packet's areas were measured in, by the shape of the picture mwg-rs:AppliedToDimensions names
-	// - `applied_to`, empty where it names none - against the stored picture's: docs/faces.md#22-where-a-region-is.
-	enum class region_space
-	{
-		stored,
-		upright,
-		// The picture has been cropped since: its areas no longer say where anything is.
-		stale,
-	};
-
-	region_space space_of_regions(sizei applied_to, sizei stored, core::orientation orientation);
-
-	// A file's face regions turned upright: docs/faces.md#22-where-a-region-is. `applied_to` is the
-	// picture mwg-rs:AppliedToDimensions says the areas were measured on, empty where it says none, and
-	// `stored` the picture's own dimensions as the file stores them.
-	std::vector<named_region> upright_regions(std::span<const stored_region> regions, sizei applied_to, sizei stored,
-	                                          core::orientation orientation);
-
-	// A rectangle of fractions of a picture as stored, turned as the picture is shown, and back.
-	rectd to_upright(const rectd& stored, core::orientation orientation);
-	rectd to_stored(const rectd& upright, core::orientation orientation);
-
-	// The regions as one interned value, as an item's metadata holds them: as the file states them - each area as the
-	// writer measured it, with the dimensions it says it measured them on - so how a region's space is judged is
-	// decided whenever they are read, and a correction to that judgment needs no picture read again. Unpacking turns
-	// them upright against the picture's stored dimensions and orientation, which the item's metadata holds beside
-	// them; a packing from before regions were kept as stated is already upright, and is read as it is. A value that
-	// is not a packing this build reads unpacks to none.
-	core::cached pack_regions(std::span<const stored_region> regions, sizei applied_to);
-	std::vector<named_region> unpack_regions(core::cached packed, sizei stored, core::orientation orientation);
-
-	constexpr int landmark_count = 5;
-
-	// Both eye centres, the nose tip, then both mouth corners, in that order: the detector's.
-	using landmarks = std::array<pointd, landmark_count>;
-
-	// Kept together so measurement has one place to correct. See docs/faces.md.
-	struct tuning
-	{
-		// The detector reports confidence as an integer percentage. Detections below this are dropped.
-		int detector_confidence = 70;
-		// The long edge the detector's own input is reduced to. Detection cost is linear in pixels,
-		// and the smallest face it can still find grows as this shrinks.
-		int detector_edge = 640;
-		// Smallest face reported by the first pass, as a fraction of the picture's short edge.
-		double min_face_edge_fraction = 0.03;
-
-		// The long edge of the decode a face's aligned crop is sampled from (docs/faces.md#42-alignment).
-		int decode_edge = 1600;
-		// A picture keeps at most this many faces, the largest.
-		int max_faces = 64;
-		// A crop sampling more than this fraction outside the picture is refused rather than embedded.
-		double max_outside = 0.25;
-
-		// A good face (docs/faces.md#44-quality): eyes at least this far apart in the decode, square-on
-		// at least this much, and found at least this confidently.
-		double good_eye_distance = 28.0;
-		double good_frontal = 0.6;
-		int good_confidence = 80;
-
-		// docs/faces.md#53-comparing-faces. `similar` starts at SFace's published operating point for one
-		// person, and `confident` is the bar above it.
-		float similar = 0.363f;
-		float confident = 0.50f;
-		// How much more a face must resemble the person it is offered to than anyone else: young children resemble
-		// each other more than a threshold can separate, while each still resembles their own faces most.
-		float margin = 0.05f;
-		// docs/faces.md#62-marks: a face read again after its picture's pixels changed resembles itself at least this
-		// much, far above any two people, even brothers and sisters. An unknown face this like one marked not a face is
-		// listed as probably not a face (docs/faces.md#91-people).
-		float same_face = 0.8f;
-		// Maximum positive (and separately negative) exemplars per person: docs/faces.md#72-suggestions.
-		int exemplars = 64;
-		// docs/faces.md#33-videos: faces from two of a video's frames are one person's where they resemble each
-		// other at least `video_same`, or `video_nearby` where they stand in one place a frame read apart.
-		float video_same = 0.6f;
-		float video_nearby = 0.45f;
-	};
-
-	const tuning& defaults();
-
-	// One face, in the upright space the picture is shown in: its box, its landmarks and the
-	// detector's confidence as a percentage. A box can reach past the picture's edge where the face
-	// does.
-	struct face
-	{
-		rectd bounds;
-		landmarks marks{};
-		int confidence = 0;
-	};
-
-	// The faces in one picture.
-	struct face_set
-	{
-		// The upright dimensions the faces are measured in: those of the surface detection ran on,
-		// turned as the picture is shown. A bounded decode makes these smaller than the file's own,
-		// so a caller scales by them rather than assuming the file's.
-		sizei extent;
-		// In libmug's stable order: left to right, then top to bottom, then larger first.
-		std::vector<face> faces;
-	};
-
-	// The faces in one decoded picture - packed 32-bit or NV12, as the decode ladder produces it - found by
-	// libmug, upright. Any other picture finds none. One detector serves one thread at a time.
-	face_set find_faces(libmug::face_detector& detector, const core::const_surface_ptr& surface,
-	                    const tuning& t = defaults());
-
-	// The dimensions a picture of these stored dimensions is shown at.
-	sizei upright_extent(sizei extent, core::orientation orientation);
-
-	// ---- Embedding (docs/faces.md#42-alignment, #43-embedding) -----------------------------------------
-
-	constexpr int vector_size = libmug::vector_size;
-
-	// What SFace makes of a face: 128 values, normalised, so a comparison is a dot product.
-	using face_vector = libmug::face_vector;
-
-	// The vector of the face whose upright landmarks are `marks` in a decoded picture - packed 32-bit or NV12 - as
-	// libmug makes it: fitted to SFace's template, sampled and embedded. False where it makes none: the crop lies
-	// more than t.max_outside past the picture, or the network gives nothing finite. One embedder serves one thread
-	// at a time.
-	bool embed_face(libmug::face_embedder& embedder, const core::const_surface_ptr& decoded, const landmarks& marks,
-	                face_vector& result, const tuning& t = defaults());
-
-	// A square of the upright picture as the Faces view shows a face, `edge` pixels a side, cut from a packed
-	// decode: a box widened to take in the head, kept inside the picture, or the middle of the whole picture where the
-	// box is empty. None for a decode that is not packed.
-	core::surface_ptr cut_tile(const core::const_surface_ptr& decoded, const rectd& upright_box, int edge);
-
-	// One number for everything a face hash depends on: libmug's model id - its networks, and how it finds, aligns
-	// and samples a face - and how Diffractor decodes the picture libmug reads. Two face hashes are compared only
-	// when they carry the same one.
-	uint32_t model_id();
-
-	// ---- Quality (docs/faces.md#44-quality) -------------------------------------------------------------
-
-	// How far apart the eyes are, in the decode's pixels, and how square-on the face is, from 0 to 1: how evenly
-	// the nose sits between the eyes, and how level they are.
-	struct face_quality
-	{
-		double eye_distance = 0.0;
-		double frontal = 0.0;
-	};
-
-	face_quality measure_quality(const landmarks& marks);
-	bool is_good(const face_quality& quality, int confidence, const tuning& t = defaults());
-
-	// ---- Face hashes (docs/faces.md#51-the-face-record) -------------------------------------------------
-
-	// A normalised vector quantized to 128 signed bytes and one scale.
-	struct face_hash
-	{
-		std::array<int8_t, vector_size> values{};
-		float scale = 0.0f;
-
-		bool is_empty() const { return scale <= 0.0f; }
-		bool operator==(const face_hash&) const = default;
-	};
-
-	face_hash quantize(const face_vector& v);
-	// The dot product of two face hashes' values, unscaled.
-	int32_t dot_values(const int8_t* a, const int8_t* b);
-	// The cosine between two faces: the dot product of their face hashes, scaled.
-	float similarity(const face_hash& a, const face_hash& b);
-	float similarity(const face_vector& a, const face_vector& b);
-
-	// ---- The face record (docs/faces.md#51-the-face-record) ---------------------------------------------
-
-	// A stretch of a video, in milliseconds on the timeline playback uses.
-	struct time_span
-	{
-		uint32_t start = 0;
-		uint32_t end = 0;
-
-		bool operator==(const time_span&) const = default;
-	};
-
-	enum class record_status : uint8_t
-	{
-		read = 0,
-		// The file opened but did not decode, so it is not read again until it changes.
-		undecodable = 1,
-	};
-
-	// Persisted bits: retire one by leaving it unused, never by reusing it.
-	namespace face_flag
-	{
-		// Large and square-on enough to carry an identity: docs/faces.md#44-quality.
-		constexpr uint8_t good = 1 << 0;
-		// Put away by the user before the face book kept marks: honoured where no mark says otherwise
-		// (docs/faces.md#62-marks).
-		constexpr uint8_t hidden = 1 << 1;
-		// Found by looking again within a named region the detector's first look missed.
-		constexpr uint8_t in_region = 1 << 2;
-	}
-
-	// One face a picture's record keeps, its box and landmarks as fractions of the upright picture.
-	struct found_face
-	{
-		rectd box;
-		landmarks marks{};
-		uint8_t confidence = 0;
-		// How square-on, 0 to 255.
-		uint8_t frontal = 0;
-		// The distance between its eyes, in the pixels of the decode it was measured on.
-		uint16_t eye_distance = 0;
-		uint8_t flags = 0;
-		// Empty where the face could not be embedded.
-		face_hash hash;
-		// The people it was dismissed for before the face book kept marks: carried, so a record written back loses
-		// nothing, and no longer read.
-		std::vector<std::string> dismissed;
-		// In a video, the frame it was found in, in milliseconds on the timeline playback uses; 0 in a picture.
-		uint32_t time_ms = 0;
-		// In a video, the parts its person was seen in: docs/faces.md#33-videos. Empty in a picture.
-		std::vector<time_span> seen;
-
-		bool is_good() const { return (flags & face_flag::good) != 0; }
-		bool is_hidden() const { return (flags & face_flag::hidden) != 0; }
-		bool operator==(const found_face&) const = default;
-	};
-
-	// Bumped when detection adds faces without changing how previous faces are measured.
-	constexpr uint8_t face_detection_revision = 1;
-
-	struct face_record
-	{
-		uint32_t model = 0;
-		// The file's modified time when it was read.
-		core::date_t stamp;
-		// The upright dimensions its faces were measured on.
-		sizei extent;
-		record_status status = record_status::read;
-		std::vector<found_face> faces;
-		uint8_t detection_revision = face_detection_revision;
-		// Read from a video's frames rather than from a picture: docs/faces.md#33-videos.
-		bool video = false;
-
-		bool operator==(const face_record&) const = default;
-	};
-
-	std::vector<uint8_t> pack_record(const face_record& record);
-	// None for a record this build does not read: malformed, or in a later format than it knows.
-	std::optional<face_record> unpack_record(std::span<const uint8_t> data);
-
-	// A picture's record turned with it, where a write turned its declared orientation alone: the boxes and
-	// landmarks move, and the face hashes, which unchanged pixels still describe, stay.
-	face_record turn_record(face_record record, core::orientation from, core::orientation to);
-
-	// A picture read again with its pixels unchanged - by a new model, or a corrected way of finding faces - keeps
-	// the marks the user put on its faces: each face found again where a marked face was takes its hidden mark and
-	// its dismissals, so a correction released later never costs the user what they told Diffractor.
-	void carry_marks(const face_record& from, face_record& to);
-
-	// ---- Reading a picture (docs/faces.md#4-finding-a-face) -------------------------------------------
-
-	// How much of a face's box a named region covers, where they are one face: docs/faces.md#45-named-regions-and-found-faces.
-	// Zero for two that are not.
-	double region_overlap(const rectd& face_box, const rectd& region);
-
-	// Each named region's found face, by index into faces, or -1: each matched once, the largest overlap first.
-	std::vector<int> match_regions(std::span<const named_region> regions, std::span<const found_face> faces);
-
-	// The faces in one bounded decode - found, measured and embedded - in the stable order, then any recovered
-	// from named regions or a second detection pass. The stamp is the caller's.
-	face_record read_record(libmug::face_detector& detector, libmug::face_embedder& embedder,
-	                        const core::const_surface_ptr& decoded, std::span<const named_region> regions,
-	                        const tuning& t = defaults());
-
-	// ---- Reading a video (docs/faces.md#33-videos) --------------------------------------------------
-
-	// A video is read at the first key frame in each of this many equal parts of its length: a short clip at every key
-	// frame, a long one at no more than this.
-	constexpr int video_slices = 256;
-
-	// Reads a video's key frames by `read(from)`, which reads the first key frame at or after `from` seconds and answers
-	// its time, or nothing past the last: the first in each of `slices` equal parts of `length`, or, where the length
-	// is not known, each in turn up to `slices` of them. Answers how many were read.
-	template <typename Read> int read_video_slices(const double length, Read&& read, const int slices = video_slices)
-	{
-		// Rounding between time bases can place a key frame a hair before the time it was sought by.
-		constexpr auto after = 0.002;
-		auto taken = 0;
-		auto slice = 0;
-		auto from = 0.0;
-
-		while (taken < slices && slice < slices)
-		{
-			if (length > 0.0) from = std::max(from, length * slice / slices);
-			const std::optional<double> time = read(from);
-			if (!time) break;
-			++taken;
-			from = std::max(from, *time + after);
-			slice = length > 0.0 ? std::max(slice, static_cast<int>(std::floor(*time / length * slices))) + 1
-			                     : slice + 1;
-		}
-
-		return taken;
-	}
-
-	// One of a video's frames read for faces: when it is shown, and what read_record found in it.
-	struct video_frame
-	{
-		double time = 0.0;
-		face_record found;
-	};
-
-	// docs/faces.md#33-videos: a video's frames made one record - each person once, by the clearest face of theirs,
-	// with the parts of the video, `length` seconds long, they were seen in. Two faces in one frame are never one
-	// person's, and a face with no face hash to compare is left out. Undecodable where no frame decoded.
-	face_record merge_video_frames(std::vector<video_frame> frames, double length, const tuning& t = defaults());
+static inline bool df_rectd_has_area(df_rectd r)
+{
+	return r.width > 0.0 && r.height > 0.0;
 }
+
+/* A face region as a file's metadata keeps it: whom it names, if anyone, and where it is on the picture
+   as stored - fractions of its width and height from its top left - where the file says. */
+typedef struct df_faces_stored_region
+{
+	dd_string name; /* interned */
+	bool has_area;
+	df_rectd area;
+} df_faces_stored_region;
+
+typedef struct df_faces_stored_region_view
+{
+	const df_faces_stored_region* p;
+	size_t len;
+} df_faces_stored_region_view;
+
+/* A face region as the index keeps it: whom it names, if anyone, and where it is as fractions of the
+   upright picture, empty where the file places it nowhere or its place is no longer known. */
+typedef struct df_faces_named_region
+{
+	dd_string name; /* interned */
+	df_rectd area;
+} df_faces_named_region;
+
+typedef struct df_faces_named_region_view
+{
+	const df_faces_named_region* p;
+	size_t len;
+} df_faces_named_region_view;
+
+static inline bool df_faces_named_region_has_area(const df_faces_named_region* r)
+{
+	return r->area.width > 0.0 && r->area.height > 0.0;
+}
+
+bool df_faces_named_region_eq(const df_faces_named_region* a, const df_faces_named_region* b);
+
+/* The space a packet's areas were measured in, by the shape of the picture mwg-rs:AppliedToDimensions names
+   - `applied_to`, empty where it names none - against the stored picture's: docs/faces.md#22-where-a-region-is. */
+typedef enum df_faces_region_space
+{
+	DF_FACES_SPACE_STORED = 0,
+	DF_FACES_SPACE_UPRIGHT = 1,
+	/* The picture has been cropped since: its areas no longer say where anything is. */
+	DF_FACES_SPACE_STALE = 2,
+} df_faces_region_space;
+
+df_faces_region_space df_faces_space_of_regions(ld_size applied_to, ld_size stored, dd_orientation orientation);
+
+/* A file's face regions turned upright: docs/faces.md#22-where-a-region-is. Writes df_faces_named_region
+   records into out (caller initializes/frees out). */
+dd_status df_faces_upright_regions(df_faces_stored_region_view regions, ld_size applied_to, ld_size stored,
+                                   dd_orientation orientation, df_array* out);
+
+df_rectd df_faces_to_upright(df_rectd stored, dd_orientation orientation);
+df_rectd df_faces_to_stored(df_rectd upright, dd_orientation orientation);
+
+/* Packs stored regions as one interned string, as an item's metadata holds them. */
+dd_string df_faces_pack_regions(df_faces_stored_region_view regions, ld_size applied_to);
+
+/* Unpacks regions into out (df_array of df_faces_named_region; names are interned). */
+dd_status df_faces_unpack_regions(dd_string packed, ld_size stored, dd_orientation orientation, df_array* out);
+
+enum
+{
+	DF_FACES_LANDMARK_COUNT = 5,
+	DF_FACES_VECTOR_SIZE = MUG_VECTOR_SIZE,
+	DF_FACES_VIDEO_SLICES = 256,
+	DF_FACES_DETECTION_REVISION = 1
+};
+
+/* Both eye centres, the nose tip, then both mouth corners, in that order: the detector's. */
+typedef struct df_faces_landmarks
+{
+	df_pointd points[DF_FACES_LANDMARK_COUNT];
+} df_faces_landmarks;
+
+/* Kept together so measurement has one place to correct. See docs/faces.md. */
+typedef struct df_faces_tuning
+{
+	int32_t detector_confidence;
+	int32_t detector_edge;
+	double min_face_edge_fraction;
+	int32_t decode_edge;
+	int32_t max_faces;
+	double max_outside;
+	double good_eye_distance;
+	double good_frontal;
+	int32_t good_confidence;
+	float similar;
+	float confident;
+	float margin;
+	float same_face;
+	int32_t exemplars;
+	float video_same;
+	float video_nearby;
+} df_faces_tuning;
+
+const df_faces_tuning* df_faces_defaults(void);
+
+typedef struct df_faces_face
+{
+	df_rectd bounds;
+	df_faces_landmarks marks;
+	int32_t confidence;
+} df_faces_face;
+
+typedef struct df_faces_set
+{
+	ld_size extent;
+	df_array faces; /* df_faces_face */
+} df_faces_set;
+
+void df_faces_set_init(df_faces_set* self);
+void df_faces_set_free(df_faces_set* self);
+
+/* libmug's detector and embedder, each made over the networks every thread shares. Null where libmug
+   cannot make one. Caller frees with df_faces_destroy_detector / df_faces_destroy_embedder. */
+mug_detector* df_faces_make_detector(void);
+void df_faces_destroy_detector(mug_detector* detector);
+
+mug_embedder* df_faces_make_embedder(void);
+void df_faces_destroy_embedder(mug_embedder* embedder);
+
+/* Initializes a growable scratch arena for a worker thread; caller frees with dd_arena_free. */
+void df_faces_init_scratch(dd_arena* scratch);
+
+/* The faces in one decoded picture - packed 32-bit or NV12 - found by libmug, upright. */
+dd_status df_faces_find(const mug_detector* detector, dd_arena* scratch, const df_image* surface,
+                        const df_faces_tuning* t, df_faces_set* out);
+
+ld_size df_faces_upright_extent(ld_size extent, dd_orientation orientation);
+
+/* ---- Embedding (docs/faces.md#42-alignment, #43-embedding) ------------------------------------------- */
+
+typedef struct df_faces_vector
+{
+	float v[DF_FACES_VECTOR_SIZE];
+} df_faces_vector;
+
+bool df_faces_embed(const mug_embedder* embedder, dd_arena* scratch, const df_image* decoded, df_faces_landmarks marks,
+                    df_faces_vector* result, const df_faces_tuning* t);
+
+/* A square of the upright picture as the Faces view shows a face, `edge` pixels a side, cut from a
+   packed decode. Returns a df_image with refs 1 (caller releases with df_image_release), or NULL. */
+df_image* df_faces_cut_tile(const df_image* decoded, df_rectd upright_box, int32_t edge);
+
+/* One number for everything a face hash depends on. */
+uint32_t df_faces_model_id(void);
+
+/* ---- Quality (docs/faces.md#44-quality) --------------------------------------------------------------- */
+
+typedef struct df_faces_quality
+{
+	double eye_distance;
+	double frontal;
+} df_faces_quality;
+
+df_faces_quality df_faces_measure_quality(df_faces_landmarks marks);
+bool df_faces_is_good(df_faces_quality quality, int32_t confidence, const df_faces_tuning* t);
+
+/* ---- Face hashes (docs/faces.md#51-the-face-record) --------------------------------------------------- */
+
+typedef struct df_faces_hash
+{
+	int8_t values[DF_FACES_VECTOR_SIZE];
+	float scale;
+} df_faces_hash;
+
+static inline bool df_faces_hash_is_empty(const df_faces_hash* h)
+{
+	return h->scale <= 0.0f;
+}
+
+bool df_faces_hash_eq(const df_faces_hash* a, const df_faces_hash* b);
+
+df_faces_hash df_faces_quantize(const df_faces_vector* v);
+int32_t df_faces_dot_values(const int8_t* a, const int8_t* b);
+float df_faces_similarity_hash(const df_faces_hash* a, const df_faces_hash* b);
+float df_faces_similarity_vector(const df_faces_vector* a, const df_faces_vector* b);
+
+/* ---- The face record (docs/faces.md#51-the-face-record) ----------------------------------------------- */
+
+typedef struct df_faces_time_span
+{
+	uint32_t start;
+	uint32_t end;
+} df_faces_time_span;
+
+typedef enum df_faces_record_status
+{
+	DF_FACES_RECORD_READ = 0,
+	DF_FACES_RECORD_UNDECODABLE = 1,
+} df_faces_record_status;
+
+typedef enum df_faces_flag
+{
+	DF_FACES_FLAG_GOOD = 1u << 0,
+	DF_FACES_FLAG_HIDDEN = 1u << 1,
+	DF_FACES_FLAG_IN_REGION = 1u << 2,
+} df_faces_flag;
+
+typedef struct df_faces_found_face
+{
+	df_rectd box;
+	df_faces_landmarks marks;
+	uint8_t confidence;
+	uint8_t frontal;
+	uint16_t eye_distance;
+	uint8_t flags;
+	df_faces_hash hash;
+	df_array dismissed; /* dd_string (interned) */
+	uint32_t time_ms;
+	df_array seen; /* df_faces_time_span */
+} df_faces_found_face;
+
+typedef struct df_faces_found_face_view
+{
+	const df_faces_found_face* p;
+	size_t len;
+} df_faces_found_face_view;
+
+void df_faces_found_face_init(df_faces_found_face* self);
+void df_faces_found_face_free(df_faces_found_face* self);
+dd_status df_faces_found_face_copy(df_faces_found_face* dst, const df_faces_found_face* src);
+bool df_faces_found_face_eq(const df_faces_found_face* a, const df_faces_found_face* b);
+
+static inline bool df_faces_found_face_is_good(const df_faces_found_face* f)
+{
+	return (f->flags & DF_FACES_FLAG_GOOD) != 0;
+}
+
+static inline bool df_faces_found_face_is_hidden(const df_faces_found_face* f)
+{
+	return (f->flags & DF_FACES_FLAG_HIDDEN) != 0;
+}
+
+typedef struct df_faces_record
+{
+	uint32_t model;
+	int64_t stamp; /* UTC 100ns intervals since 1601 */
+	ld_size extent;
+	df_faces_record_status status;
+	df_array faces; /* df_faces_found_face */
+	uint8_t detection_revision;
+	bool video;
+} df_faces_record;
+
+void df_faces_record_init(df_faces_record* self);
+void df_faces_record_free(df_faces_record* self);
+dd_status df_faces_record_copy(df_faces_record* dst, const df_faces_record* src);
+bool df_faces_record_eq(const df_faces_record* a, const df_faces_record* b);
+
+/* Packs record into out_bytes (df_array of uint8_t). Exact byte-for-byte format as C++. */
+dd_status df_faces_pack_record(const df_faces_record* record, df_array* out_bytes);
+
+/* Unpacks data into out (caller initializes/frees out). Returns DD_MALFORMED for unknown/corrupt data. */
+dd_status df_faces_unpack_record(dd_view_u8 data, df_faces_record* out);
+
+/* Turns a record's boxes and landmarks when orientation changes without changing pixels. */
+void df_faces_turn_record(df_faces_record* record, dd_orientation from, dd_orientation to);
+
+/* Carries hidden marks and dismissals from `from` onto matching faces in `to`. */
+dd_status df_faces_carry_marks(const df_faces_record* from, df_faces_record* to);
+
+/* ---- Reading a picture (docs/faces.md#4-finding-a-face) ----------------------------------------------- */
+
+double df_faces_region_overlap(df_rectd face_box, df_rectd region);
+
+/* Fills out_indices (df_array of int32_t, same length as regions) with each region's matched face index or -1. */
+dd_status df_faces_match_regions(df_faces_named_region_view regions, df_faces_found_face_view faces,
+                                 df_array* out_indices);
+
+/* Detects, measures and embeds faces in decoded, returning the record in *out. */
+dd_status df_faces_read_record(const mug_detector* detector, const mug_embedder* embedder, dd_arena* scratch,
+                               const df_image* decoded, df_faces_named_region_view regions, const df_faces_tuning* t,
+                               df_faces_record* out);
+
+/* ---- Reading a video (docs/faces.md#33-videos) -------------------------------------------------------- */
+
+typedef bool df_faces_video_read_fn(void* ctx, double from_seconds, double* out_time);
+
+int32_t df_faces_read_video_slices(double length, df_faces_video_read_fn* read_fn, void* ctx, int32_t slices);
+
+typedef struct df_faces_video_frame
+{
+	double time;
+	df_faces_record found;
+} df_faces_video_frame;
+
+typedef struct df_faces_video_frame_view
+{
+	const df_faces_video_frame* p;
+	size_t len;
+} df_faces_video_frame_view;
+
+dd_status df_faces_merge_video_frames(df_faces_video_frame_view frames, double length, const df_faces_tuning* t,
+                                      df_faces_record* out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

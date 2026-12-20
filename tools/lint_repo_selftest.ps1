@@ -3,8 +3,8 @@
     Self-test for tools/lint_repo.ps1: proves each rule can actually fail.
 
 .DESCRIPTION
-    docs/testing.md#proving-a-test-is-worth-having: "A test must be able to fail for the defect it
-    claims to cover." That applies to the lint itself -- a rule whose regex silently stopped
+    ../dd/docs/testing.md, "A test that can fail": "break the behaviour, watch the test fail,
+    restore it." That applies to the lint itself -- a rule whose regex silently stopped
     matching would report PASS forever and quietly stop guarding its boundary.
 
     Each case appends a deliberate violation to a real file, runs the lint, asserts the matching
@@ -24,25 +24,22 @@ Push-Location $repo
 
 # Each case must break exactly one rule, in a file that rule actually covers.
 $cases = @(
-    @{ Rule = 'no-app-threads'; File = 'src/model_search.cpp'; Text = "`nstd::thread lint_selftest_thread;`n" }
-    @{ Rule = 'platform-containment'; File = 'src/model_search.cpp'; Text = "`n#include <windows.h>`n" }
-    @{ Rule = 'sqlite-containment'; File = 'src/model_search.cpp'; Text = "`n// sqlite3_step`n" }
-    @{ Rule = 'no-const-pointer-cast'; File = 'src/model_search.cpp'; Text = "`n// const_pointer_cast`n" }
-    # The lambda copies s and the same call moves it; MSVC evaluates the move first.
-    @{ Rule = 'no-capture-and-move'; File = 'src/model_search.cpp'; Text = "`nstatic void lint_selftest_capture(std::string s) { consume([s] { return s; }, std::move(s)); }`n" }
-    # An init-capture that copies is the same defect as a plain one; only the moving form is exempt.
-    @{ Rule = 'no-capture-and-move'; File = 'src/model_search.cpp'; Text = "`nstatic void lint_selftest_init_capture(std::string s) { consume([t = s] { return t; }, std::move(s)); }`n" }
-    # A digit separator is not a character literal: read as one, it hid the rest of the file.
-    @{ Rule = 'no-capture-and-move'; File = 'src/model_search.cpp'; Text = "`nconstexpr auto lint_selftest_count = 100'000;`nstatic void lint_selftest_separated(std::string s) { consume([s] { return s; }, std::move(s)); }`n" }
-    @{ Rule = 'frame-accessor'; File = 'src/app_sidebar.h'; Text = "`n// _frame->invalidate();`n" }
+    @{ Rule = 'no-app-threads'; File = 'src/model_search.c'; Text = "`nstatic void lint_selftest_thread(void) { CreateThread(NULL, 0, NULL, NULL, 0, NULL); }`n" }
+    @{ Rule = 'platform-containment'; File = 'src/model_search.c'; Text = "`n#include <windows.h>`n" }
+    @{ Rule = 'sqlite-containment'; File = 'src/model_search.c'; Text = "`n// sqlite3_step`n" }
     @{ Rule = 'doc-links'; File = 'docs/testing.md'; Text = "`n[nope](does-not-exist.md)`n" }
     @{ Rule = 'doc-anchors'; File = 'docs/testing.md'; Text = "`n[nope](design.md#no-such-heading)`n" }
-    @{ Rule = 'doc-code-anchors'; File = 'docs/testing.md'; Text = "`nsrc/model_does_not_exist.cpp`n" }
+    @{ Rule = 'doc-code-anchors'; File = 'docs/testing.md'; Text = "`nsrc/model_does_not_exist.c`n" }
     # Key is not named Remove: Hashtable exposes Remove as a method, and dot access would
     # return the method object -- always truthy -- silently sending every case down this branch.
-    @{ Rule = 'test-taxonomy'; File = 'docs/testing.md'; RenameToken = 'test_search.cpp' }
+    @{ Rule = 'test-taxonomy'; File = 'docs/testing.md'; RenameToken = 'test_search.c' }
     @{ Rule = 'doc-where-this-lives'; File = 'docs/zoom.md'; RenameToken = '## Where this lives' }
 )
+
+# A link into a sibling repository is checked only where the sibling is checked out beside this one.
+if (Test-Path (Join-Path (Split-Path -Parent $repo) 'dd')) {
+    $cases += @{ Rule = 'doc-links'; File = 'docs/testing.md'; Text = "`n[nope](../../dd/docs/does-not-exist.md)`n" }
+}
 
 $lint = Join-Path $PSScriptRoot 'lint_repo.ps1'
 $missed = 0
@@ -71,7 +68,7 @@ try {
 
         try {
             if ($c.ContainsKey('RenameToken')) {
-                $text = [System.Text.Encoding]::UTF8.GetString($original).Replace($c['RenameToken'], 'test_renamed_by_selftest.cpp')
+                $text = [System.Text.Encoding]::UTF8.GetString($original).Replace($c['RenameToken'], 'test_renamed_by_selftest.c')
                 Set-FileBytes $path ([System.Text.Encoding]::UTF8.GetBytes($text))
             }
             else {

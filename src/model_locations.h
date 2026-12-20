@@ -1,344 +1,281 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Purpose: Gazetteer index and reverse geocoding. Declares location_cache, which loads the
+// Purpose: Gazetteer index and reverse geocoding. Declares df_location_cache, which loads the
 // place database into a KD-tree plus name and ngram indexes, reads full records back from the
-// source file by offset, and answers bounded attribution, name search and auto-complete.
+// mapped source file by offset, and answers bounded attribution, name search and auto-complete.
 
-#pragma once
+#ifndef DF_MODEL_LOCATIONS_H
+#define DF_MODEL_LOCATIONS_H
 
-#include "util_kdtree.h"
+#include "df_base.h"
+#include "libdesktop/sys/mapping.h"
+#include "libdesktop/sys/sync.h"
 #include "model_location.h"
+#include "util_kdtree.h"
 
-class database;
-class db_statement;
+#ifdef __cplusplus
+extern "C"
+{
+#endif
 
-static constexpr auto max_country_alt_names = 16;
+enum
+{
+	DF_MAX_COUNTRY_ALT_NAMES = 16,
+	/* docs/locations.md#place-data: index of the default name column in a current location-places.txt
+	   (id, latitude, longitude, stateCode, countryCode, population, langmask, flags, name).
+	   model_locations.c _Static_asserts this against the col_index enum. */
+	DF_LOCATION_CACHE_DEFAULT_NAME_COL = 8,
+	DF_LOCATION_MATCH_HIGHLIGHTS_MAX = 16,
+	DF_LOCATION_NGRAM_DEPTH = 4
+};
 
-constexpr uint32_t to_code2(const std::string_view s)
+/* Encodes up to 4 ASCII characters (upper-cased) into a packed 32-bit country or state code. Reads s. */
+static inline uint32_t df_to_code2(dd_string s)
 {
 	uint32_t result = 0;
-	for (const auto c : s) result = result << 8 | core::to_upper(c);
+	for (size_t i = 0; i < s.len; ++i)
+	{
+		const uint8_t c = s.p[i];
+		const uint32_t up = (c >= 'a' && c <= 'z') ? (uint32_t)(c - 'a' + 'A') : (uint32_t)c;
+		result = (result << 8) | up;
+	}
 	return result;
 }
 
-struct country_loc
+typedef struct df_country_loc
 {
-	uint32_t code = {};
-	core::cached name = {};
-	gps_coordinate centroid = {};
-};
+	uint32_t code;
+	dd_string name; /* interned, canonical English */
+	df_gps centroid;
+} df_country_loc;
 
-core::cached normalize_county_abbreviation(core::cached country);
-core::cached normalize_county_name(core::cached country);
-
-// True when the token is an ISO 3166-1 country code (or a well-known alias such as UK).
-// Used to recognise a country qualifier in unquoted location search input, where the
-// gazetteer is not available because it is owned by the location worker.
-bool is_country_code(std::string_view token);
-
-// Conservative longitude span for a spherical radius query at `latitude`. Exposed so tests can
-// pin the antimeridian/pole contract without reaching into the gazetteer index.
-double location_longitude_span_degrees(double latitude, double max_km);
-
-// Issue #119: returns the record column offset for a display-language bit relative to the
-// default name column (0 = default name, 1 = first localized name, ...). A place record
-// stores one localized name per set bit in langmask, ordered by ascending bit index; the
-// name for bit N therefore sits after popcount(langmask below N) earlier localized names.
-// Returns 0 (use the default name) when the bit is unset or the language is not selected.
-int location_localized_name_offset(uint32_t langmask, int lang_bit);
-
-class country_t
+static inline df_country_loc df_country_loc_empty(void)
 {
-	char _code[3]{};
-	core::cached _name = {};
-	std::vector<core::cached> _alt_names;
-	core::hash_map<uint32_t, core::cached> _states;
-	gps_coordinate _centroid;
+	df_country_loc c;
+	c.code = 0;
+	c.name = df_string_empty();
+	c.centroid = df_gps_empty();
+	return c;
+}
 
-	// Issue #119: localized country names ordered by language bit index, one per set bit in
-	// _langmask (mirrors the place-name scheme). Empty when no translations were available.
-	std::vector<core::cached> _localized;
-	uint32_t _langmask = 0;
+/* Normalizes a country abbreviation or name using the tables loaded from location-countries.txt.
+   Thread-safe (takes an internal lock). Returns an interned string, or country unchanged if not mapped. */
+dd_string df_normalize_county_abbreviation(dd_string country);
+dd_string df_normalize_county_name(dd_string country);
 
-public:
-	static country_t null;
+/* True when the token is an ISO 3166-1 country code (or a well-known alias such as UK).
+   Used to recognise a country qualifier in unquoted location search input, where the
+   gazetteer is not available because it is owned by the location worker. Pure, any thread. */
+bool df_is_country_code(dd_string token);
 
-	country_t() = default;
-	~country_t() noexcept = default;
-	country_t(const country_t&) = default;
-	country_t& operator=(const country_t&) = default;
-	country_t(country_t&&) noexcept = default;
-	country_t& operator=(country_t&&) noexcept = default;
+/* Conservative longitude span for a spherical radius query at `latitude`. Exposed so tests can
+   pin the antimeridian/pole contract without reaching into the gazetteer index. Pure, any thread. */
+double df_location_longitude_span_degrees(double latitude, double max_km);
 
-	country_t(const std::string_view code, const core::cached name, std::vector<core::cached> alt_names,
-	          const uint32_t langmask = 0, std::vector<core::cached> localized = {}) noexcept :
-		_name(name), _alt_names(std::move(alt_names)), _localized(std::move(localized)), _langmask(langmask)
-	{
-		_code[0] = code[0];
-		_code[1] = code[1];
-		_code[2] = 0;
-	}
+/* Issue #119: returns the record column offset for a display-language bit relative to the
+   default name column (0 = default name, 1 = first localized name, ...). A place record
+   stores one localized name per set bit in langmask, ordered by ascending bit index; the
+   name for bit N therefore sits after popcount(langmask below N) earlier localized names.
+   Returns 0 (use the default name) when the bit is unset or the language is not selected. Pure, any thread. */
+int32_t df_location_localized_name_offset(uint32_t langmask, int32_t lang_bit);
 
-	void state(const std::string_view code, const core::cached name) { _states[to_code2(code)] = name; }
-
-	std::string_view code() const { return {_code, 2}; }
-
-	uint32_t code2() const { return to_code2(_code); }
-
-	const core::cached name() const { return _name; }
-
-	// Issue #119: country name in the given display-language bit, or the default name when the
-	// language has no translation (or none is selected, i.e. lang_bit < 0).
-	core::cached localized_name(const int lang_bit) const
-	{
-		const auto offset = location_localized_name_offset(_langmask, lang_bit);
-		if (offset == 0 || offset > static_cast<int>(_localized.size())) return _name;
-		const auto localized = _localized[offset - 1];
-		return core::is_empty(localized) ? _name : localized;
-	}
-
-	const std::vector<core::cached>& alt_names() const { return _alt_names; }
-
-	const std::vector<core::cached>& localized_names() const { return _localized; }
-
-	core::cached state(const uint32_t code) const
-	{
-		const auto found = _states.find(code);
-		if (found != _states.cend()) return found->second;
-		return {};
-	}
-
-	const gps_coordinate& centroid() const { return _centroid; }
-
-	bool operator<(const country_t& other) const { return icmp(_name, other._name) < 0; }
-
-	friend bool operator==(const country_t& lhs, const country_t& rhs) { return icmp(lhs._name, rhs._name) == 0; }
-
-	friend bool operator!=(const country_t& lhs, const country_t& rhs) { return !(lhs == rhs); }
-
-	friend class location_cache;
-};
-
-struct csv_entry;
-
-// docs/locations.md#place-data: index of the default name column in a current location-places.txt
-// (id, latitude, longitude, stateCode, countryCode, population, langmask, flags, name).
-// model_locations.cpp static_asserts this against the Cols enum.
-constexpr int location_cache_default_name_col = 8;
-
-struct location_match_part
+/* A country record in df_location_cache. Plain data; its string views are interned and its
+   alt_names/localized slices live in the owning df_location_cache's arena. */
+typedef struct df_country
 {
-	core::cached text;
-	std::vector<core::part_t> highlights;
-};
+	char code[3];
+	dd_string name;           /* interned */
+	dd_view_string alt_names; /* interned strings in cache arena */
+	dd_view_string localized; /* interned strings in cache arena */
+	df_gps centroid;
+	uint32_t langmask;
+} df_country;
 
-struct location_match
+static inline df_country df_country_empty(void)
 {
-	location_match_part city;
-	location_match_part state;
-	location_match_part country;
-	double distance_away{};
-	location_t location;
-};
+	df_country c;
+	memset(&c, 0, sizeof c);
+	c.centroid = df_gps_empty();
+	return c;
+}
 
-using location_matches = std::vector<location_match>;
-
-class location_cache final : public core::no_copy
+static inline dd_string df_country_code(const df_country* c)
 {
-	mutable core::mutex _rw;
-	_Guarded_by_(_rw) kd_tree _tree;
-	_Guarded_by_(_rw) core::hash_map<uint32_t, country_t> _countries;
-	_Guarded_by_(_rw) const core::file_path _locations_path;
+	return c->code[0] != 0 ? dd_string_make((const uint8_t*)c->code, 2) : df_string_empty();
+}
 
-	struct location_id_and_offset
+static inline uint32_t df_country_code2(const df_country* c)
+{
+	return df_to_code2(df_country_code(c));
+}
+
+/* Issue #119: country name in the given display-language bit, or the default name when the
+   language has no translation (or none is selected, i.e. lang_bit < 0). Reads c. */
+static inline dd_string df_country_localized_name(const df_country* c, int32_t lang_bit)
+{
+	const int32_t offset = df_location_localized_name_offset(c->langmask, lang_bit);
+	if (offset <= 0 || (size_t)offset > c->localized.len)
 	{
-		uint32_t id;
-		uint32_t offset;
-
-		bool operator<(const location_id_and_offset& other) const { return id < other.id; }
-	};
-
-	struct ngram_t
-	{
-		static constexpr int depth = 4;
-		uint8_t text[depth];
-
-		ngram_t() noexcept = default;
-		~ngram_t() noexcept = default;
-		ngram_t(const ngram_t&) = default;
-		ngram_t& operator=(const ngram_t&) = default;
-		ngram_t(ngram_t&&) noexcept = default;
-		ngram_t& operator=(ngram_t&&) noexcept = default;
-
-		explicit ngram_t(const std::string_view r) noexcept
-		{
-			text[0] = 0;
-
-			auto* p_out = text;
-			const auto* const p_out_limit = text + depth;
-
-			auto p_in = r.begin();
-			const auto p_in_limit = r.end();
-
-			while (p_out < p_out_limit && p_in < p_in_limit)
-			{
-				*p_out++ = static_cast<uint8_t>(core::normalize_for_compare(core::pop_utf8_char(p_in, p_in_limit)));
-			}
-
-			while (p_out < p_out_limit)
-			{
-				*p_out++ = 0;
-			}
-		}
-
-		bool is_possible_match(const ngram_t& other) const
-		{
-			return other.text[0] == text[0] && (other.text[1] == 0 || other.text[1] == text[1]) &&
-			       (other.text[2] == 0 || other.text[2] == text[2]) && (other.text[3] == 0 || other.text[3] == text[3]);
-		}
-
-		int cmp(const ngram_t& other) const noexcept { return memcmp(text, other.text, 4); }
-	};
-
-	struct location_ngram_and_offset
-	{
-		ngram_t ngram;
-		uint32_t offset;
-
-		location_ngram_and_offset() noexcept = default;
-		~location_ngram_and_offset() noexcept = default;
-		location_ngram_and_offset(const location_ngram_and_offset&) = default;
-		location_ngram_and_offset& operator=(const location_ngram_and_offset&) = default;
-		location_ngram_and_offset(location_ngram_and_offset&&) noexcept = default;
-		location_ngram_and_offset& operator=(location_ngram_and_offset&&) noexcept = default;
-
-		location_ngram_and_offset(const std::string_view r, const uint32_t off) noexcept : ngram(r), offset(off) {}
-
-		location_ngram_and_offset(const ngram_t& n, const uint32_t off) noexcept : ngram(n), offset(off) {}
-
-		bool operator<(const location_ngram_and_offset& other) const { return ngram.cmp(other.ngram) < 0; }
-	};
-
-	_Guarded_by_(_rw) kd_points _coords;
-	_Guarded_by_(_rw) std::vector<location_id_and_offset> _locations_by_id;
-	_Guarded_by_(_rw) std::vector<location_ngram_and_offset> _locations_by_ngram;
-
-	// Issue #119: bit index (into location_language_codes) of the UI display language,
-	// or -1 for none. Selects the localized place name from a record's language bitmap.
-	std::atomic<int> _display_lang_bit = -1;
-
-	// docs/locations.md#place-data: column index of the default name in location-places.txt. A current
-	// file carries the fixed-width flags column before the name, so the name sits one column
-	// later. A stale pre-flags file is detected once during load_index and read with the old
-	// offsets, so it degrades to over-qualified names rather than wrong names.
-	_Guarded_by_(_rw) int _place_name_col = location_cache_default_name_col;
-
-	void load_countries();
-	void load_states();
-
-	static int scan_entries(std::string_view line, csv_entry* entries);
-
-	// The whole gazetteer, mapped read-only for the life of a loaded index. Reading a record is
-	// then pointer arithmetic against clean shared pages rather than a seek and a getline, which
-	// matters because auto-complete reads one record per ngram hit. Only touched pages become
-	// resident, so the mapping costs the process no private memory for records nobody looks at.
-	_Guarded_by_(_rw) platform::mapped_file_ptr _places_map;
-
-	// The record starting at offset, without its line terminator. Empty when the offset is not
-	// inside the mapping, which is how a stale offset fails safely rather than reading past the
-	// end. Caller holds _rw.
-	std::string_view record_at(uint32_t offset) const;
-
-	std::atomic<uint32_t> _load_generation = 0;
-
-	// Readiness is published outside _rw so a UI-thread check does not queue behind the exclusive
-	// lock load_index holds across the whole gazetteer read, sort and tree build.
-	std::atomic<bool> _index_loaded = false;
-
-	// Shared locks here are not recursive: re-acquiring one while a writer waits deadlocks. Every
-	// internal caller already holds _rw, so they use these and only the public entry points lock.
-	const country_t& find_country_locked(const uint32_t code) const
-	{
-		const auto found = _countries.find(code);
-		return found != _countries.cend() ? found->second : country_t::null;
+		return c->name;
 	}
+	const dd_string localized = c->localized.p[offset - 1];
+	return localized.len == 0 ? c->name : localized;
+}
 
-	location_t find_closest_locked(double x, double y, country_loc* country) const;
-	kd_coordinates_t find_closest_geo_locked(double latitude, double longitude) const;
+static inline int32_t df_country_cmp(const df_country* lhs, const df_country* rhs)
+{
+	return df_text_ieq(lhs->name, rhs->name) ? 0 : (lhs->name.len < rhs->name.len ? -1 : 1);
+}
 
-	// Collects every place within max_km of (x, y). Latitude is clamped: a box reaching past a
-	// pole covers no places the clamped box misses. Longitude wraps, so a box crossing the
-	// antimeridian is asked as two - left as one it would be empty and an item near the date
-	// line would get no candidates at all. Caller holds _rw.
-	void collect_within_km(double x, double y, double max_km, std::vector<kd_coordinates_t>& candidates) const;
+typedef struct df_location_highlight
+{
+	size_t offset;
+	size_t length;
+} df_location_highlight;
 
-	location_t build_location(uint32_t offset) const;
-	location_t build_location(const csv_entry* entries) const;
-	location_t find_named_record(std::string_view query, bool require_common_parent) const;
+typedef struct df_location_match_part
+{
+	dd_string text; /* interned */
+	df_location_highlight highlights[DF_LOCATION_MATCH_HIGHLIGHTS_MAX];
+	size_t highlight_count;
+} df_location_match_part;
 
-public:
-	location_cache();
-	~location_cache() = default;
+typedef struct df_location_match
+{
+	df_location_match_part city;
+	df_location_match_part state;
+	df_location_match_part country;
+	double distance_away;
+	df_location location;
+} df_location_match;
 
-	void load_index();
+typedef struct df_location_id_and_offset
+{
+	uint32_t id;
+	uint32_t offset;
+} df_location_id_and_offset;
 
-	// Issue #119: select the UI display language for localized place names. Accepts a
-	// .po language code (e.g. "de", "es"); unknown codes fall back to the default name.
-	void set_display_language(std::string_view code);
+typedef struct df_location_ngram
+{
+	uint8_t text[DF_LOCATION_NGRAM_DEPTH];
+} df_location_ngram;
 
-	// Issue #119: bit index of the active display language (or -1 for the default names).
-	// Consumers that cache resolved place names watch this to drop stale-language entries.
-	int display_language_bit() const { return _display_lang_bit.load(std::memory_order_relaxed); }
+typedef struct df_location_ngram_and_offset
+{
+	df_location_ngram ngram;
+	uint32_t offset;
+} df_location_ngram_and_offset;
 
-	bool is_index_loaded() const { return _index_loaded.load(std::memory_order_acquire); }
+/* Gazetteer cache. One instance owns its KD-tree, coordinate points, id/ngram indexes,
+   country/state tables, arena, and read-only file mapping of location-places.txt.
+   Loading runs on DF_QUEUE_LOCATION; read queries take a shared lock on rw and are safe
+   from DF_QUEUE_LOCATION, DF_QUEUE_AUTO_COMPLETE, DF_QUEUE_INDEX, or the UI thread. */
+typedef struct df_location_cache
+{
+	sys_mutex rw;
+	df_kd_tree tree;
+	df_kd_points coords;
+	df_array countries;          /* df_country */
+	df_hash country_index;       /* uint64_t code2 -> index in countries */
+	df_array state_names;        /* dd_string (interned) */
+	df_hash state_index;         /* ((uint64_t)country_code2 << 32) | state_code2 | (1ULL << 63) -> index */
+	dd_arena arena;              /* owns country alt_names & localized string arrays */
+	df_array locations_by_id;    /* df_location_id_and_offset */
+	df_array locations_by_ngram; /* df_location_ngram_and_offset */
+	sys_mapping places_map;      /* read-only mapping of location-places.txt */
+	char locations_path[DF_PATH_CAP];
+	size_t locations_path_len;
+	uint32_t display_lang_bit; /* atomic via sys_atomic_*_u32; stored as (uint32_t)(bit + 1), 0 = -1 */
+	int32_t place_name_col;
+	uint32_t load_generation; /* atomic via sys_atomic_*_u32 */
+	uint32_t index_loaded;    /* atomic via sys_atomic_*_u32 (0 or 1) */
+	uint32_t stop_requested;  /* atomic via sys_atomic_*_u32 (0 or 1) */
+} df_location_cache;
 
-	uint64_t search_names_version() const
-	{
-		return static_cast<uint64_t>(_load_generation.load()) << 32 | static_cast<uint32_t>(display_language_bit() + 1);
-	}
+/* Initializes self and probes for location-places.txt in the running program's folder.
+   Call df_location_cache_free when done. */
+void df_location_cache_init(df_location_cache* self);
 
-	country_loc find_country(double x, double y) const;
-	location_t find_closest(double x, double y) const;
-	location_t find_closest(double x, double y, country_loc* country) const;
-	location_t find_by_id(uint32_t id) const;
+/* Frees all memory and unmaps location-places.txt owned by self. Caller must ensure no
+   tasks are still using self. */
+void df_location_cache_free(df_location_cache* self);
 
-	// docs/locations.md#location-search: resolve a place query to its canonical record. Exact name match,
-	// optionally qualified by region or country, largest population wins.
-	location_t find_by_name(std::string_view query) const;
-	uint32_t find_enclosing_city(std::string_view query) const;
-	location_t find_largest(double min_latitude, double min_longitude, double max_latitude, double max_longitude) const;
+/* Frees process-wide country normalization tables on shutdown. */
+void df_location_cache_shutdown(void);
 
-	// A map cluster needs a recognizable landmark rather than the nearest small feature.
-	// Returns the highest-population place whose normal `At` radius contains the coordinate.
-	location_t find_largest_attributed(double x, double y,
-	                                   double max_km = location_attribution_radius_km(1000000.0)) const;
+/* Signals an in-progress df_location_cache_load_index to abandon cleanly. Any thread. */
+void df_location_cache_request_stop(df_location_cache* self);
 
-	location_t find_largest_attributed(const gps_coordinate coord) const
-	{
-		return find_largest_attributed(coord.latitude(), coord.longitude());
-	}
+/* Loads location-countries.txt, location-states.txt and location-places.txt, builds the
+   KD-tree and id/ngram indexes. Runs on DF_QUEUE_LOCATION (or inline in tests). */
+void df_location_cache_load_index(df_location_cache* self);
 
-	// docs/locations.md#item-locations: bounded attribution. Unlike find_closest this refuses to name a place
-	// that is too far away to be a truthful answer, and says Remote instead. The optional
-	// country is canonical (English) for the same reason find_country's is: it doubles as a
-	// search term, while located_place::place carries the localized display names.
-	located_place find_attributed(double x, double y, country_loc* country = nullptr) const;
+/* Posts df_location_cache_load_index(self) to DF_QUEUE_LOCATION. self must outlive the task. */
+dd_status df_location_cache_post_load_index(df_location_cache* self);
 
-	located_place find_attributed(const gps_coordinate coord, country_loc* country = nullptr) const
-	{
-		return find_attributed(coord.latitude(), coord.longitude(), country);
-	}
+/* Issue #119: select the UI display language for localized place names. Accepts a .po language
+   code (e.g. "de", "es"); unknown codes fall back to the default name. Any thread. */
+void df_location_cache_set_display_language(df_location_cache* self, dd_string code);
 
-	location_matches auto_complete(std::string_view query, uint32_t max_results, gps_coordinate default_location) const;
+/* Issue #119: bit index of the active display language (or -1 for the default names). Any thread. */
+int32_t df_location_cache_display_language_bit(const df_location_cache* self);
 
-	const country_t& find_country(const uint32_t code) const
-	{
-		core::shared_lock lock(_rw);
-		return find_country_locked(code);
-	}
-};
+/* True once load_index has published a non-empty KD-tree. Any thread. */
+bool df_location_cache_is_index_loaded(const df_location_cache* self);
+
+/* Version token combining load generation and display language bit; consumers that cache
+   resolved place names watch this to drop stale entries. Any thread. */
+uint64_t df_location_cache_search_names_version(const df_location_cache* self);
+
+/* Nearest-country lookup (canonical English name). Thread-safe (shared lock). */
+df_country_loc df_location_cache_find_country(df_location_cache* self, double x, double y);
+
+/* Nearest-place lookup; country may be NULL. Thread-safe (shared lock). */
+df_location df_location_cache_find_closest(df_location_cache* self, double x, double y, df_country_loc* country);
+
+/* Lookup by GeoNames id. Returns empty df_location if not found. Thread-safe (shared lock). */
+df_location df_location_cache_find_by_id(df_location_cache* self, uint32_t id);
+
+/* docs/locations.md#location-search: resolve a place query to its canonical record. Exact name match,
+   optionally qualified by region or country, largest population wins. Thread-safe (shared lock). */
+df_location df_location_cache_find_by_name(df_location_cache* self, dd_string query);
+
+/* Resolves query to a common enclosing city id if all matching records agree. Thread-safe (shared lock). */
+uint32_t df_location_cache_find_enclosing_city(df_location_cache* self, dd_string query);
+
+/* Highest-population place inside the given latitude/longitude box. Thread-safe (shared lock). */
+df_location df_location_cache_find_largest(df_location_cache* self, double min_latitude, double min_longitude,
+                                           double max_latitude, double max_longitude);
+
+/* Highest-population place whose normal `At` radius contains (x, y), bounded by max_km.
+   Pass df_location_attribution_radius_km(1000000.0) for the default. Thread-safe (shared lock). */
+df_location df_location_cache_find_largest_attributed(df_location_cache* self, double x, double y, double max_km);
+
+/* docs/locations.md#item-locations: bounded attribution. Unlike find_closest this refuses to name a place
+   that is too far away to be a truthful answer, and says Remote instead. country may be NULL; when
+   non-NULL it receives the canonical (English) country. Thread-safe (shared lock). */
+df_located_place df_location_cache_find_attributed(df_location_cache* self, double x, double y,
+                                                   df_country_loc* country);
+
+/* Auto-complete search over countries and places. Appends up to max_results df_location_match
+   records to out (an initialized df_array of stride sizeof(df_location_match)). Thread-safe (shared lock). */
+dd_status df_location_cache_auto_complete(df_location_cache* self, dd_string query, uint32_t max_results,
+                                          df_gps default_location, df_array* out);
+
+/* Copies the country record for code into *out and returns true if found. Thread-safe (shared lock). */
+bool df_location_cache_find_country_by_code(df_location_cache* self, uint32_t code, df_country* out);
+
+/* Returns the interned state name for (country_code, state_code), or empty if not found.
+   Thread-safe (shared lock). */
+dd_string df_location_cache_country_state(df_location_cache* self, uint32_t country_code, uint32_t state_code);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

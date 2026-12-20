@@ -8,1762 +8,1263 @@
 // Purpose: Core file operations and format handling. Coordinates format detection, metadata extraction,
 // image loading/saving, and file type classification for photos, videos, and archives.
 
-#pragma once
+#ifndef DF_FILES_H
+#define DF_FILES_H
 
-#include "model_tags.h"
+#include "crypto.h"
+#include "df_base.h"
+#include "model_dates.h"
+#include "model_faces.h"
 #include "model_location.h"
 #include "model_property.h"
+#include "model_tags.h"
+#include "util_interfaces.h"
+
+#include "libdesktop/draw/surface.h"
+#include "libdesktop/platform/clipboard.h"
+#include "libdesktop/platform/dialogs.h"
+#include "libdesktop/sys/file.h"
 
 #include "lib64/listing.h"
+
+#include "libfiles/base.h"
 #include "libfiles/decode.h"
 #include "libfiles/encode.h"
 #include "libfiles/exif.h"
+#include "libfiles/hdr.h"
+#include "libfiles/identify.h"
+#include "libfiles/media.h"
+#include "libfiles/pixels.h"
 #include "libfiles/properties.h"
-#include "libfiles/stream.h"
+#include "libfiles/scan.h"
+#include "libfiles/types.h"
+#include "libfiles/xmp.h"
 
-enum class group_key_type : uint32_t
+#ifdef __cplusplus
+extern "C"
 {
-	folder = 1 << 0,
-	photo = 1 << 1,
-	video = 1 << 2,
-	audio = 1 << 3,
-	grouped_value = 1 << 4,
-	grouped_no_value = 1 << 5,
-	archive = 1 << 6,
-	retro = 1 << 7,
-	other = 1 << 8,
+#endif
+
+struct df_av_media_info;
+struct df_av_scaler;
+struct df_av_edits;
+struct df_files;
+struct df_file_scan_result;
+
+/* ---- Group key types and encoded images ---------------------------------------------------------------------- */
+
+typedef enum df_group_key_type
+{
+	DF_GROUP_KEY_FOLDER = 1u << 0,
+	DF_GROUP_KEY_PHOTO = 1u << 1,
+	DF_GROUP_KEY_VIDEO = 1u << 2,
+	DF_GROUP_KEY_AUDIO = 1u << 3,
+	DF_GROUP_KEY_GROUPED_VALUE = 1u << 4,
+	DF_GROUP_KEY_GROUPED_NO_VALUE = 1u << 5,
+	DF_GROUP_KEY_ARCHIVE = 1u << 6,
+	DF_GROUP_KEY_RETRO = 1u << 7,
+	DF_GROUP_KEY_OTHER = 1u << 8
+} df_group_key_type;
+
+/* The formats Diffractor keeps an encoded picture in: a file's own bytes shown without re-encoding, a thumbnail,
+   an encode's output. */
+typedef enum df_image_format
+{
+	DF_IMAGE_FORMAT_UNKNOWN = 0,
+	DF_IMAGE_FORMAT_JPEG,
+	DF_IMAGE_FORMAT_PNG,
+	DF_IMAGE_FORMAT_WEBP,
+	DF_IMAGE_FORMAT_JXL,
+	DF_IMAGE_FORMAT_AVIF
+} df_image_format;
+
+/* An encoded picture - its bytes, the size and orientation they decode to, and their format - shared between threads
+   as one immutable df_shared block (the encoded bytes follow the header). Written by its maker until shared, then
+   immutable. */
+typedef struct df_encoded_image
+{
+	df_shared shared; /* kind DF_SHARED_ENCODED_IMAGE */
+	size_t len;
+	ld_size dimensions;
+	df_image_format format;
+	dd_orientation orientation;
+	/* len bytes follow */
+} df_encoded_image;
+
+/* Allocates a df_encoded_image copying data, refs 1. Returns NULL when refused. Any thread. */
+df_encoded_image* df_encoded_image_make(dd_view_u8 data, ld_size dimensions, df_image_format format,
+                                        dd_orientation orientation);
+
+const df_encoded_image* df_encoded_image_retain(const df_encoded_image* image);
+void df_encoded_image_release(const df_encoded_image* image);
+
+/* View over the encoded bytes of image (empty if image is NULL). Valid while image is retained. */
+dd_view_u8 df_encoded_image_data(const df_encoded_image* image);
+
+static inline bool df_encoded_image_is_empty(const df_encoded_image* i)
+{
+	return i == NULL || i->format == DF_IMAGE_FORMAT_UNKNOWN || i->len == 0 || i->dimensions.width == 0 ||
+	       i->dimensions.height == 0;
+}
+
+static inline bool df_encoded_image_is_valid(const df_encoded_image* i)
+{
+	return !df_encoded_image_is_empty(i);
+}
+
+static inline bool df_encoded_image_is_jpeg(const df_encoded_image* i)
+{
+	return i != NULL && i->format == DF_IMAGE_FORMAT_JPEG;
+}
+
+/* Returns the canonical extension without dot ("jpg", "png", "webp", "jxl", "avif") for f. Static storage. */
+dd_string df_image_format_extension(df_image_format f);
+
+/* Returns display name ("JPEG", "PNG", "WEBP", "JXL", "AVIF", "Unknown") for f. Static storage. */
+dd_string df_image_format_to_string(df_image_format f);
+
+/* ---- Media name properties ----------------------------------------------------------------------------------- */
+
+typedef struct df_media_name_props
+{
+	char show[DF_LINE_CAP];
+	char title[DF_LINE_CAP];
+	int32_t season;
+	int32_t episode;
+	int32_t episode_of;
+	int32_t year;
+	/* An episode marker was found, so an episode of 0 is a special (S03E00) rather than no episode. */
+	bool has_episode;
+	/* The name carries a release tag - a resolution, codec, disc or broadcast source, or a frame size - so it
+	   names a download rather than a recording of the user's own. */
+	bool is_release;
+	/* A dated episode (Show.2024.01.07) aired on this day of `year`. */
+	int32_t aired_month;
+	int32_t aired_day;
+} df_media_name_props;
+
+/* ---- File traits, groups, types, and tools ------------------------------------------------------------------- */
+
+typedef uint32_t df_file_traits;
+
+enum
+{
+	DF_FILE_TRAIT_NONE = 0,
+	DF_FILE_TRAIT_RAW = 1u << 0,
+	DF_FILE_TRAIT_EMBEDDED_XMP = 1u << 1,
+	/* A metadata-only edit that fits the space the file holds is patched where the file lies; one that
+	   does not is staged. */
+	DF_FILE_TRAIT_IN_PLACE_METADATA = 1u << 2,
+	DF_FILE_TRAIT_NO_METADATA_GROUPING = 1u << 3,
+	DF_FILE_TRAIT_DISK_IMAGE = 1u << 4,
+	DF_FILE_TRAIT_TEXT = 1u << 5,
+	DF_FILE_TRAIT_VISUALIZE_AUDIO = 1u << 6,
+	DF_FILE_TRAIT_PREVIEW_VIDEO = 1u << 7,
+	DF_FILE_TRAIT_CACHE_METADATA = 1u << 8,
+	DF_FILE_TRAIT_ZOOM = 1u << 9,
+	DF_FILE_TRAIT_HIDE_OVERLAYS = 1u << 12,
+	DF_FILE_TRAIT_THUMBNAIL = 1u << 13,
+	DF_FILE_TRAIT_MUSIC_METADATA = 1u << 15,
+	DF_FILE_TRAIT_VIDEO_METADATA = 1u << 16,
+	DF_FILE_TRAIT_PHOTO_METADATA = 1u << 17,
+	DF_FILE_TRAIT_EDIT = 1u << 18,
+	DF_FILE_TRAIT_AV = 1u << 20,
+	DF_FILE_TRAIT_BITMAP = 1u << 21,
+	DF_FILE_TRAIT_ARCHIVE = 1u << 22,
+	DF_FILE_TRAIT_COMMODORE = 1u << 23,
+	/* A tune lib64 plays: the player reads it through av_sid's WAV stream rather than opening the file. */
+	DF_FILE_TRAIT_SID_TUNE = 1u << 24,
+
+	/* Upper bound on a decodable image edge. Header fields are attacker-controlled, so this
+	   bounds allocations and keeps width * height * bytes_per_pixel well inside 32 bits. */
+	DF_MAX_IMAGE_DIMENSION = 65535,
+
+	DF_FILE_GROUP_MAX_COUNT = 7,
+	DF_FILE_GROUP_MAX_SIDECARS = 16
 };
 
-namespace libfiles::xmp
+typedef struct df_file_tool
 {
-	class meta;
+	dd_string exe;         /* interned */
+	dd_string invoke_text; /* interned */
+	dd_string text;        /* interned */
+	dd_string extensions;  /* interned */
+	dd_string group;       /* interned */
+	dd_string exe_path;    /* interned */
+} df_file_tool;
+
+typedef struct df_file_tool_view
+{
+	const df_file_tool* p;
+	size_t len;
+} df_file_tool_view;
+
+typedef struct df_file_tool_ref_view
+{
+	const df_file_tool* const* p;
+	size_t len;
+} df_file_tool_ref_view;
+
+/* Launches tool on path. Returns false if tool->exe_path is empty or launch fails. Any thread. */
+bool df_file_tool_invoke(const df_file_tool* tool, dd_string path);
+
+static inline bool df_file_tool_exists(const df_file_tool* tool)
+{
+	return tool != NULL && tool->exe_path.len != 0;
 }
 
-namespace libfiles
+typedef struct df_file_group
 {
-	struct media_scan_result;
+	int32_t id;
+	dd_string name;
+	dd_string plural_name;
+	df_group_key_type key;
+	uint32_t color; /* 0x00RRGGBB */
+	df_icon icon;
+	df_file_traits traits;
+	dd_string sidecars[DF_FILE_GROUP_MAX_SIDECARS];
+	size_t sidecar_count;
+} df_file_group;
+
+extern const df_file_group df_file_group_other;
+extern const df_file_group df_file_group_folder;
+extern const df_file_group df_file_group_photo;
+extern const df_file_group df_file_group_video;
+extern const df_file_group df_file_group_audio;
+extern const df_file_group df_file_group_archive;
+extern const df_file_group df_file_group_commodore;
+
+typedef struct df_file_group_ref_view
+{
+	const df_file_group_ref* p;
+	size_t len;
+} df_file_group_ref_view;
+
+/* Translates g->name (or g->plural_name when is_plural) into out and returns a view of out. Any thread. */
+dd_string df_file_group_display_name(df_file_group_ref g, bool is_plural, dd_slice_u8 out);
+
+static inline uint32_t df_file_group_search_presence_bit(df_file_group_ref g)
+{
+	return UINT32_C(1) << (uint32_t)(g->id % 8);
 }
 
-class read_stream;
-class files;
-class av_media_info;
-class av_scaler;
-struct av_edits;
-class file_scan_result;
-struct nfo_details;
-class file_group;
-struct file_tool;
-
-// Tools are shared so a menu command can keep the one it captured alive across a config reload.
-using file_tool_ptr = std::shared_ptr<file_tool>;
-
-namespace df
+static inline bool df_file_group_has_trait(df_file_group_ref g, df_file_traits t)
 {
-	// The formats Diffractor keeps an encoded picture in: a file's own bytes shown without re-encoding, a thumbnail,
-	// an encode's output.
-	enum class image_format
+	return (g->traits & t) != 0;
+}
+
+uint32_t df_file_group_text_color(df_file_group_ref g, uint32_t default_text_color);
+
+typedef struct df_file_type
+{
+	df_file_group_ref group;
+	dd_string extension;
+	dd_string text;
+	df_file_traits traits;
+	df_icon icon;
+	dd_string sidecars[DF_FILE_GROUP_MAX_SIDECARS];
+	size_t sidecar_count;
+	uint32_t index;
+} df_file_type;
+
+extern const df_file_type df_file_type_folder;
+extern const df_file_type df_file_type_other;
+
+typedef struct df_file_type_ref_view
+{
+	const df_file_type_ref* p;
+	size_t len;
+} df_file_type_ref_view;
+
+static inline bool df_file_type_has_trait(df_file_type_ref ft, df_file_traits t)
+{
+	return (ft->traits & t) != 0 || df_file_group_has_trait(ft->group, t);
+}
+
+static inline bool df_file_type_is_media(df_file_type_ref ft)
+{
+	return df_file_type_has_trait(ft, DF_FILE_TRAIT_BITMAP) || df_file_type_has_trait(ft, DF_FILE_TRAIT_AV);
+}
+
+static inline bool df_file_type_can_cache(df_file_type_ref ft)
+{
+	return df_file_type_has_trait(ft, DF_FILE_TRAIT_CACHE_METADATA);
+}
+
+static inline bool df_file_type_is_playable(df_file_type_ref ft)
+{
+	return df_file_type_has_trait(ft, DF_FILE_TRAIT_AV);
+}
+
+static inline bool df_file_type_can_edit(df_file_type_ref ft)
+{
+	return df_file_type_has_trait(ft, DF_FILE_TRAIT_EDIT);
+}
+
+/* The single test for what the photo edit view accepts, so entry, the selector filter
+   and save-and-next navigation cannot drift apart. */
+static inline bool df_file_type_can_edit_photo(df_file_type_ref ft)
+{
+	return df_file_type_has_trait(ft, DF_FILE_TRAIT_BITMAP) && df_file_type_can_edit(ft);
+}
+
+static inline dd_string df_file_type_display_name(df_file_type_ref ft, bool is_plural, dd_slice_u8 out)
+{
+	return df_file_group_display_name(ft->group, is_plural, out);
+}
+
+static inline uint32_t df_file_type_text_color(df_file_type_ref ft, uint32_t default_text_color)
+{
+	return df_file_group_text_color(ft->group, default_text_color);
+}
+
+/* Creates the default icon thumbnail surface for ft (refs 1). Caller releases with df_image_release. */
+df_image* df_file_type_default_thumbnail(df_file_type_ref ft);
+
+/* Fills out (initialized df_array of const df_file_tool*) with extension matches then group matches in config order.
+   UI thread. */
+dd_status df_file_type_all_tools(df_file_type_ref ft, df_array* out);
+
+/* Comparison is like with like. Two selected files is a cardinality fact, not a claim that the
+   pair can be compared, so eligibility reads stable traits only. */
+static inline bool df_can_compare_file_types(df_file_type_ref ft1, df_file_type_ref ft2)
+{
+	if (ft1 == NULL || ft2 == NULL)
 	{
-		Unknown = 0,
-		JPEG,
-		PNG,
-		WEBP,
-		JXL,
-		AVIF,
-	};
+		return false;
+	}
+	const bool both_bitmap = df_file_type_has_trait(ft1, DF_FILE_TRAIT_BITMAP) &&
+	                         df_file_type_has_trait(ft2, DF_FILE_TRAIT_BITMAP);
+	const bool both_video = df_file_type_has_trait(ft1, DF_FILE_TRAIT_PREVIEW_VIDEO) &&
+	                        df_file_type_has_trait(ft2, DF_FILE_TRAIT_PREVIEW_VIDEO);
+	const bool both_audio = df_file_type_has_trait(ft1, DF_FILE_TRAIT_VISUALIZE_AUDIO) &&
+	                        df_file_type_has_trait(ft2, DF_FILE_TRAIT_VISUALIZE_AUDIO);
+	return both_bitmap || both_video || both_audio;
+}
 
-	// An encoded picture - its bytes, the size and orientation they decode to, and their format - decoded only when
-	// something draws or edits it.
-	class image final
+typedef struct df_file_map_link
+{
+	dd_string text; /* interned */
+	dd_string url;  /* interned */
+} df_file_map_link;
+
+typedef struct df_file_map_link_view
+{
+	const df_file_map_link* p;
+	size_t len;
+} df_file_map_link_view;
+
+/* Detached result of reading diffractor-tools.json and locating the configured executables.
+   Produced on a worker by df_scan_tools; handed to df_apply_tools on the UI thread. */
+typedef struct df_file_tools_result
+{
+	df_array tools;     /* df_file_tool */
+	df_array map_links; /* df_file_map_link */
+} df_file_tools_result;
+
+void df_file_tools_result_init(df_file_tools_result* r);
+void df_file_tools_result_free(df_file_tools_result* r);
+
+df_file_group_ref df_file_group_from_index(int32_t from_id);
+df_file_group_ref df_parse_file_group(dd_string text);
+
+/* Teaches df_parse_file_group the plural and current-language spellings of every media type. Called at
+   startup and again whenever a catalog is loaded. UI thread (publishes immutable snapshot for workers). */
+void df_register_file_group_spellings(void);
+
+/* Initializes the static file type and group tables once per process. Safe from any thread. */
+void df_load_file_types(void);
+
+/* Reads diffractor-tools.json and locates executables into *out. Worker thread. */
+void df_scan_tools(df_file_tools_result* out);
+
+/* Publishes tools from result into the module's tables (takes ownership of result's contents). UI thread. */
+void df_apply_tools(df_file_tools_result* result);
+
+df_file_group_ref_view df_all_file_groups(void);
+df_file_type_ref_view df_all_file_types(void);
+df_file_map_link_view df_all_map_links(void);
+
+/* ---- File operation stats & test hooks ----------------------------------------------------------------------- */
+
+typedef enum df_file_op_stat
+{
+	DF_FILE_OP_READ = 0,
+	DF_FILE_OP_PATCH_IN_PLACE,
+	DF_FILE_OP_REPLACE,
+	DF_FILE_OP_SIDECAR,
+	DF_FILE_OP_WRITE_FAILED,
+	DF_FILE_OP_COUNT
+} df_file_op_stat;
+
+void df_record_file_op(df_file_type_ref ft, df_file_op_stat stat);
+void df_log_file_op_summary(void);
+
+void df_files_test_fail_next_webp_chunk(dd_string fourcc);
+void df_files_test_set_jpeg_photoshop_resource_cap(size_t bytes);
+size_t df_files_test_jpeg_photoshop_resource_cap(void);
+void df_files_set_before_update_publish_hook(void (*fn)(void* ctx, dd_string destination), void* ctx);
+
+/* ---- NFO details --------------------------------------------------------------------------------------------- */
+
+typedef enum df_nfo_kind
+{
+	DF_NFO_NONE = 0,
+	DF_NFO_FILM,
+	DF_NFO_EPISODE,
+	DF_NFO_SHOW,
+	DF_NFO_MUSIC_VIDEO
+} df_nfo_kind;
+
+typedef struct df_nfo_details
+{
+	df_nfo_kind type;
+	char title[DF_LINE_CAP];
+	char show[DF_LINE_CAP];
+	char plot[DF_MESSAGE_CAP];
+	char genre[DF_LINE_CAP];
+	char studio[DF_LINE_CAP];
+	int32_t year;
+	int32_t season;   /* -1 when unset */
+	int32_t episode;  /* -1 when unset */
+	int64_t released; /* sys time (wall clock); 0 when unset */
+} df_nfo_details;
+
+static inline bool df_nfo_details_is_empty(const df_nfo_details* nfo)
+{
+	return nfo == NULL || nfo->type == DF_NFO_NONE;
+}
+
+/* A df_nfo_details is 12 KB, so these fill the caller's rather than return one: *out is empty when the text, or the
+   video, has no media manager's details. */
+void df_parse_nfo(dd_string text, df_nfo_details* out);
+bool df_is_named_for_its_folder(dd_string stem, dd_string folder);
+void df_read_video_nfo(dd_string video_path, df_nfo_details* out);
+void df_apply_nfo(df_item_metadata* md, const df_nfo_details* nfo);
+
+/* ---- File scan result ---------------------------------------------------------------------------------------- */
+
+typedef struct df_file_scan_result
+{
+	lf_image_format format;
+	uint32_t width;
+	uint32_t height;
+	dd_string pixel_format; /* interned */
+	lf_picture_format picture;
+	dd_orientation orientation;
+	bool orientation_applied;
+	bool thumbnail_orientation_applied;
+	bool animated;
+	bool hdr;
+	bool gain_map;
+	uint8_t colour_primaries;
+	uint8_t colour_transfer;
+	double frame_rate;
+	dd_string contents; /* interned */
+
+	const df_encoded_image* thumbnail_image; /* retained */
+	const df_image* thumbnail_surface;       /* retained */
+	const df_encoded_image* cover_art;       /* retained */
+	const df_encoded_image* full_image;      /* retained */
+
+	const lf_scan_parts* still;
+	const dd_allocator* still_alloc;
+	bool still_allocated;
+
+	bool has_xmp_packet;
+	df_array xmp_packet; /* uint8_t */
+
+	df_metadata_kv_list ffmpeg_metadata;
+	df_metadata_kv_list libraw_metadata;
+
+	const lf_media_scan_result* media;
+	const dd_allocator* media_alloc;
+	bool media_allocated;
+
+	/* Owned (df_alloc()), NULL when the video has no .nfo. Out of line, since scan results are returned by value. */
+	df_nfo_details* nfo;
+
+	df_metadata_kv_list structure_metadata;
+
+	int64_t created_utc;   /* sys time, UTC; 0: none */
+	int64_t created_local; /* sys time, local wall clock; 0: none */
+	df_date_source created_local_source;
+	int32_t iso_speed;
+	float exposure_time;
+	float f_number;
+	float focal_length;
+
+	dd_string comment;             /* interned */
+	dd_string artist;              /* interned */
+	dd_string camera_model;        /* interned */
+	dd_string camera_manufacturer; /* interned */
+	dd_string video_codec;         /* interned */
+	dd_string copyright_notice;    /* interned */
+	dd_string title;               /* interned */
+	df_array keywords;             /* dd_string, interned */
+	df_array windows_categories;   /* dd_string, interned */
+
+	uint32_t nb_streams;
+	double duration;
+
+	dd_string audio_codec; /* interned */
+	int32_t audio_sample_rate;
+	int32_t audio_channels;
+	df_audio_sample_t audio_sample_type;
+	dd_string bitrate; /* interned */
+	df_gps gps;
+	uint32_t crc32c;
+	bool success;
+} df_file_scan_result;
+
+void df_file_scan_result_init(df_file_scan_result* r);
+void df_file_scan_result_free(df_file_scan_result* r);
+
+static inline ld_size df_file_scan_result_dimensions(const df_file_scan_result* r)
+{
+	ld_size s = {(int32_t)r->width, (int32_t)r->height};
+	return s;
+}
+
+/* Views borrowing from r (valid while r is alive). */
+dd_view_u8 df_file_scan_result_exif_bytes(const df_file_scan_result* r);
+dd_view_u8 df_file_scan_result_iptc_bytes(const df_file_scan_result* r);
+dd_view_u8 df_file_scan_result_xmp_bytes(const df_file_scan_result* r);
+dd_view_u8 df_file_scan_result_icc_bytes(const df_file_scan_result* r);
+dd_view_u8 df_file_scan_result_photoshop_bytes(const df_file_scan_result* r);
+const lf_exif_data* df_file_scan_result_tiff_metadata(const df_file_scan_result* r);
+
+/* Builds lf_embedded_metadata borrowing from r or writing fallback EXIF into fallback (df_array of uint8_t). */
+lf_embedded_metadata df_file_scan_result_save_metadata(const df_file_scan_result* r, df_array* fallback);
+
+/* Converts r into *out (plain fixed df_item_metadata). */
+void df_file_scan_result_to_props(const df_file_scan_result* r, df_item_metadata* out);
+
+/* Converts only the requested metadata blocks (1=EXIF, 2=IPTC, 4=XMP, 7=ALL) into *out. */
+void df_file_scan_result_to_props_flags(const df_file_scan_result* r, uint32_t meta_flags, df_item_metadata* out);
+
+/* Populates info with streams and metadata blocks from r. */
+void df_file_scan_result_to_info(const df_file_scan_result* r, struct df_av_media_info* info);
+
+/* Applies reconciled libfiles properties from block/data onto md. */
+void df_apply_properties(df_item_metadata* md, const dd_block* block, const lf_properties_data* data);
+
+/* ---- Decode intent, signal, gain map, load result ------------------------------------------------------------ */
+
+typedef enum df_decode_intent
+{
+	DF_DECODE_INTENT_DISPLAY = 0,
+	DF_DECODE_INTENT_THUMBNAIL,
+	DF_DECODE_INTENT_EDIT
+} df_decode_intent;
+
+typedef struct df_picture_signal
+{
+	bool has_hdr;
+	lf_hdr_description hdr;
+	bool narrowed;
+	bool tone_mapped;
+	bool gain_map;
+	df_array profile; /* uint8_t */
+} df_picture_signal;
+
+void df_picture_signal_init(df_picture_signal* s);
+void df_picture_signal_free(df_picture_signal* s);
+dd_status df_picture_signal_copy(df_picture_signal* dst, const df_picture_signal* src);
+
+static inline bool df_picture_signal_is_hdr(const df_picture_signal* s)
+{
+	return s->has_hdr || s->tone_mapped || s->gain_map;
+}
+
+typedef struct df_gain_map_surface
+{
+	const df_image* pixels; /* retained */
+	lf_gain_map_metadata metadata;
+} df_gain_map_surface;
+
+void df_gain_map_surface_init(df_gain_map_surface* g);
+void df_gain_map_surface_free(df_gain_map_surface* g);
+void df_gain_map_surface_copy(df_gain_map_surface* dst, const df_gain_map_surface* src);
+
+typedef enum df_file_load_failure
+{
+	DF_LOAD_FAILURE_NONE = 0,
+	DF_LOAD_FAILURE_UNREADABLE,
+	DF_LOAD_FAILURE_TOO_LARGE
+} df_file_load_failure;
+
+typedef struct df_file_load_result
+{
+	bool success;
+	bool is_preview;
+	df_file_load_failure reason;
+	ld_size source_dimensions;
+	const df_image* s;         /* retained */
+	const df_encoded_image* i; /* retained */
+	df_picture_signal signal;
+} df_file_load_result;
+
+void df_file_load_result_init(df_file_load_result* r);
+void df_file_load_result_free(df_file_load_result* r);
+void df_file_load_result_clear(df_file_load_result* r);
+dd_status df_file_load_result_copy(df_file_load_result* dst, const df_file_load_result* src);
+ld_size df_file_load_result_dimensions(const df_file_load_result* r);
+
+/* Returns a retained df_image (refs 1) for r at scale_hint and intent, or NULL. Caller releases with df_image_release. */
+const df_image* df_file_load_result_to_surface(const df_file_load_result* r, ld_size scale_hint, bool can_use_yuv,
+                                               const df_cancel* cancel, uint32_t cancel_gen, df_decode_intent intent);
+
+draw_pixel_difference df_file_load_result_calc_pixel_difference(const df_file_load_result* a,
+                                                                const df_file_load_result* b);
+
+static inline bool df_file_load_result_is_empty(const df_file_load_result* r)
+{
+	return r->s == NULL && df_encoded_image_is_empty(r->i);
+}
+
+static inline dd_orientation df_file_load_result_orientation(const df_file_load_result* r)
+{
+	if (r->success)
 	{
-		core::blob _data;
-		sizei _dimensions;
-		image_format _format = image_format::Unknown;
-		mutable core::orientation _orientation = core::orientation::top_left;
-
-	public:
-		image() noexcept = default;
-		~image() noexcept = default;
-
-		// Images are only ever owned through const_image_ptr; a copy would deep-copy the encoded blob.
-		image(const image&) = delete;
-		image& operator=(const image&) = delete;
-		image(image&&) noexcept = default;
-		image& operator=(image&&) noexcept = default;
-
-		image(core::blob&& data, const sizei d, const image_format f, const core::orientation orientation) noexcept :
-			_data(std::move(data)), _dimensions(d), _format(f), _orientation(orientation)
+		if (df_encoded_image_is_valid(r->i))
 		{
+			return r->i->orientation;
 		}
-
-		// Not noexcept: the copy can be large, and its std::bad_alloc must reach the caller's catch
-		// rather than terminate the process.
-		image(const core::cspan data, const sizei d, const image_format f, const core::orientation orientation) :
-			_data(data.begin(), data.end()), _dimensions(d), _format(f), _orientation(orientation)
+		if (r->s != NULL)
 		{
+			return r->s->orientation;
 		}
-
-		friend bool operator==(const image& lhs, const image& rhs)
-		{
-			return lhs._data == rhs._data && lhs._dimensions == rhs._dimensions;
-		}
-
-		friend bool operator!=(const image& lhs, const image& rhs) { return !(lhs == rhs); }
-
-		bool empty() const
-		{
-			return _format == image_format::Unknown || _data.empty() || _dimensions.cx == 0 || _dimensions.cy == 0;
-		}
-
-		const sizei dimensions() const noexcept { return _dimensions; }
-
-		image_format format() const { return _format; }
-
-		uint32_t width() const noexcept { return _dimensions.cx; }
-
-		uint32_t height() const noexcept { return _dimensions.cy; }
-
-		core::orientation orientation() const noexcept { return _orientation; }
-
-		void orientation(const core::orientation ori) const noexcept { _orientation = ori; }
-
-		const core::blob& data() const noexcept { return _data; }
-
-		void clear() noexcept
-		{
-			_data.clear();
-			_dimensions.cx = 0;
-			_dimensions.cy = 0;
-		}
-
-		std::string_view extension() const
-		{
-			switch (_format)
-			{
-			case image_format::JPEG: return "jpg";
-			case image_format::PNG: return "png";
-			case image_format::WEBP: return "webp";
-			case image_format::JXL: return "jxl";
-			case image_format::AVIF: return "avif";
-			case image_format::Unknown: break;
-			default: break;
-			}
-
-			core::assert_true(false); // Unknown extension
-			return "x";
-		}
-	};
-
-	using image_ptr = std::shared_ptr<image>;
-	using const_image_ptr = std::shared_ptr<const image>;
-
-	inline bool is_empty(const const_image_ptr& i)
-	{
-		return i == nullptr || i->empty();
 	}
-
-	inline bool is_valid(const const_image_ptr& i)
-	{
-		return !is_empty(i);
-	}
-
-	inline bool is_jpeg(const const_image_ptr& i)
-	{
-		return i != nullptr && i->format() == image_format::JPEG;
-	}
+	return DD_ORIENTATION_NONE;
 }
 
-struct media_name_props
+static inline bool df_file_load_result_is_jpeg(const df_file_load_result* r)
 {
-	std::string show;
-	std::string title;
-
-	int season = 0;
-	int episode = 0;
-	int episode_of = 0;
-	int year = 0;
-
-	// An episode marker was found, so an episode of 0 is a special (S03E00) rather than no episode.
-	bool has_episode = false;
-	// The name carries a release tag - a resolution, codec, disc or broadcast source, or a frame size - so it
-	// names a download rather than a recording of the user's own.
-	bool is_release = false;
-	// A dated episode (Show.2024.01.07) aired on this day of `year`.
-	int aired_month = 0;
-	int aired_day = 0;
-};
-
-using file_group_by_name = core::hash_map<std::string_view, file_group_ref, core::ihash, core::ieq>;
-using file_type_by_extension = core::hash_map<std::string_view, file_type_ref, core::ihash, core::ieq>;
-
-// Many tools can open the same extension or group, so every match is kept in declaration order.
-using file_tool_by_extension = core::hash_map<std::string_view, std::vector<file_tool_ptr>, core::ihash, core::ieq>;
-using file_tool_by_group = core::hash_map<std::string_view, std::vector<file_tool_ptr>, core::ihash, core::ieq>;
-
-enum class file_traits : uint32_t
-{
-	none = 0,
-	raw = 1 << 0,
-	embedded_xmp = 1 << 1,
-	// A metadata-only edit that fits the space the file holds is patched where the file lies; one that
-	// does not is staged.
-	in_place_metadata = 1 << 2,
-	no_metadata_grouping = 1 << 3,
-	disk_image = 1 << 4,
-	text = 1 << 5,
-	visualize_audio = 1 << 6,
-	preview_video = 1 << 7,
-	cache_metadata = 1 << 8,
-	zoom = 1 << 9,
-	hide_overlays = 1 << 12,
-	thumbnail = 1 << 13,
-	music_metadata = 1 << 15,
-	video_metadata = 1 << 16,
-	photo_metadata = 1 << 17,
-	edit = 1 << 18,
-
-	av = 1 << 20,
-	bitmap = 1 << 21,
-	archive = 1 << 22,
-	commodore = 1 << 23,
-	// A tune lib64 plays: the player reads it through av_sid's WAV stream rather than opening the file.
-	sid_tune = 1 << 24,
-};
-
-constexpr file_traits operator|(file_traits a, file_traits b)
-{
-	return static_cast<file_traits>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
+	return r->success && df_encoded_image_is_jpeg(r->i);
 }
 
-constexpr file_traits operator&(file_traits a, file_traits b)
+/* Copies loaded to the system clipboard as PNG/DIB. UI thread. */
+dd_status df_clipboard_set_loaded_image(const df_file_load_result* loaded);
+pf_clip_data df_clipboard_image_of(const df_file_load_result* loaded);
+
+/* ---- Encode params, rescan spec, file op/update results ------------------------------------------------------ */
+
+typedef struct df_file_encode_params
 {
-	return static_cast<file_traits>(static_cast<uint32_t>(a) & static_cast<uint32_t>(b));
+	int32_t jpeg_save_quality;
+	bool webp_lossless;
+	int32_t webp_quality;
+	bool webp_lossy_alpha;
+	bool webp_fast;
+	bool jxl_lossless;
+	int32_t jxl_quality;
+	bool avif_lossless;
+	int32_t avif_quality;
+	int32_t avif_bit_depth;
+	bool has_hdr;
+	lf_hdr_description hdr;
+	bool has_gain_map;
+	df_gain_map_surface gain_map;
+	dd_view_u8 jpeg_source;
+	bool reencode;
+} df_file_encode_params;
+
+df_file_encode_params df_file_encode_params_default(void);
+
+typedef struct df_rescan_spec
+{
+	bool wanted;
+	bool load_thumbnail;
+	bool want_image;
+	bool want_handle;
+	df_file_type_ref file_type;
+	char xmp_sidecar[DF_NAME_CAP];
+	ld_size max_thumb_size;
+	lf_scan_intent intent;
+} df_rescan_spec;
+
+typedef enum df_file_op_status
+{
+	DF_FILE_OP_OK = 0,
+	DF_FILE_OP_FAILED,
+	DF_FILE_OP_CANCELLED
+} df_file_op_status;
+
+typedef struct df_file_op_result
+{
+	df_file_op_status code;
+	char error_message[DF_MESSAGE_CAP];
+	int64_t modified;
+	sys_file coherent_handle;
+} df_file_op_result;
+
+static inline bool df_file_op_result_success(const df_file_op_result* r)
+{
+	return r->code == DF_FILE_OP_OK;
 }
 
-constexpr bool operator&&(file_traits a, file_traits b)
+static inline bool df_file_op_result_failed(const df_file_op_result* r)
 {
-	return (static_cast<uint32_t>(a) & static_cast<uint32_t>(b)) != 0;
+	return r->code != DF_FILE_OP_OK;
 }
 
-// Upper bound on a decodable image edge. Header fields are attacker-controlled, so this
-// bounds allocations and keeps width * height * bytes_per_pixel well inside 32 bits.
-constexpr int64_t max_image_dimension = 65535;
-
-class file_group
+typedef struct df_file_update_result
 {
-public:
-	file_group(const std::string_view name, const std::string_view plural_name, const core::color32 color,
-	           const icon_index icon, const file_traits traits, const group_key_type key,
-	           std::vector<std::string_view> sidecars) :
-		name(name), plural_name(plural_name), key(key), color(color), icon(icon), traits(traits),
-		sidecars(std::move(sidecars))
-	{
-	}
+	df_file_op_result op;
+	bool staged;
+	bool scanned;
+	bool coherent;
+	bool live_file_maybe_changed;
+	df_file_scan_result scan;
+	df_file_load_result loaded;
+	sys_file display_handle;
+	int32_t repair_skipped;
+	double repair_ended_at;
+	bool repair_needs_backup;
+} df_file_update_result;
 
-	std::string_view name;
-	std::string_view plural_name;
-	group_key_type key;
-	core::color32 color;
-	icon_index icon = icon_index::document;
-	file_traits traits = file_traits::none;
-	std::vector<std::string_view> sidecars;
+void df_file_update_result_init(df_file_update_result* r);
+void df_file_update_result_free(df_file_update_result* r);
 
-	// Groups are handed out as const refs, so the tool list resolved at startup is mutable like id.
-	mutable std::vector<file_tool_ptr> tools;
-
-	mutable int id = -1;
-
-	static file_group other;
-	static file_group folder;
-	static file_group photo;
-	static file_group video;
-	static file_group audio;
-	static file_group archive;
-	static file_group commodore;
-
-	// An int because it bounds the int indexes file_group_from_index takes.
-	static constexpr int max_count = 7;
-
-	std::string display_name(bool is_plural) const;
-
-	uint32_t search_presence_bit() const { return 1 << (id % 8); }
-
-	bool has_trait(const file_traits t) const { return traits && t; }
-
-	core::color32 text_color(const core::color32 default_text_color) const
-	{
-		return core::average(default_text_color, color);
-	}
-
-	operator file_group_ref() const { return this; }
-};
-
-class file_type
+typedef struct df_file_update_publish
 {
-public:
-	file_group_ref group = nullptr;
-	std::string_view extension;
-	std::string_view text;
-	file_traits traits = file_traits::none;
-	icon_index icon = icon_index::document;
-	std::vector<std::string_view> sidecars;
-	std::vector<file_tool_ptr> tools;
+	bool fail_if_exists;
+	bool require_unchanged_destination;
+	sys_file_info destination_attributes;
+} df_file_update_publish;
 
-	static file_type folder;
-	static file_type other;
+/* ---- Structure row helpers ----------------------------------------------------------------------------------- */
 
-	file_type(const file_group_ref group, const std::string_view extension, const std::string_view text,
-	          const file_traits traits) : group(group), extension(extension), text(text), traits(traits)
-	{
-	}
+void df_add_structure_row(df_metadata_kv_list* kv, dd_string key, dd_string value, dd_string shape, dd_string detail);
+void df_add_structure_bytes(df_metadata_kv_list* kv, dd_string key, dd_string value, dd_string shape,
+                            dd_view_u8 payload);
+void df_add_structure_section(df_metadata_kv_list* kv, dd_string key, dd_string id, bool open_by_default);
+void df_finish_structure_sections(df_metadata_kv_list* kv);
 
-	bool has_trait(const file_traits t) const { return (traits && t) || group->has_trait(t); }
+/* ---- Media name & sidecar helpers ---------------------------------------------------------------------------- */
 
-	bool is_media() const { return has_trait(file_traits::bitmap) || has_trait(file_traits::av); }
+df_media_name_props df_scan_info_from_title(dd_string name);
+bool df_is_subtitle_extension(dd_string ext);
+bool df_is_subtitle_suffix(dd_string word);
 
-	bool can_cache() const { return has_trait(file_traits::cache_metadata); }
+/* Writes moved sidecar path into out and returns a view of out. */
+dd_string df_moved_sidecar_path(dd_string primary, dd_string destination, dd_string sidecar, dd_slice_u8 out);
 
-	bool is_playable() const { return has_trait(file_traits::av); }
+df_media_name_props df_scan_info_from_path(dd_string name, dd_string folder, dd_string parent_folder);
+void df_derive_name_values(df_item_metadata* md, dd_string name, dd_string folder, dd_string parent_folder,
+                           df_library_kind library);
 
-	bool can_edit() const { return has_trait(file_traits::edit); }
+/* ---- Load diagnostic & decoders ------------------------------------------------------------------------------ */
 
-	// The single test for what the photo edit view accepts, so entry, the selector filter
-	// and save-and-next navigation cannot drift apart.
-	bool can_edit_photo() const { return has_trait(file_traits::bitmap) && can_edit(); }
-
-	std::string display_name(const bool is_plural) const { return group->display_name(is_plural); }
-
-	core::color32 text_color(const core::color32 default_text_color) const
-	{
-		return group->text_color(default_text_color);
-	}
-
-	core::const_surface_ptr default_thumbnail() const;
-
-	// Extension matches first, then group matches, both in config order so the menu is stable.
-	std::vector<file_tool_ptr> all_tools() const
-	{
-		std::vector<file_tool_ptr> result;
-		result.reserve(tools.size() + group->tools.size());
-
-		const auto append = [&result](const std::vector<file_tool_ptr>& src)
-		{
-			for (const auto& t : src)
-			{
-				if (std::ranges::find(result, t) == result.end()) result.emplace_back(t);
-			}
-		};
-
-		append(tools);
-		append(group->tools);
-		return result;
-	}
-
-	operator file_type_ref() const { return this; }
-};
-
-// Comparison is like with like. Two selected files is a cardinality fact, not a claim that the
-// pair can be compared, so eligibility reads stable traits only: never online status, metadata
-// arrival, or panel width.
-inline bool can_compare_file_types(const file_type_ref ft1, const file_type_ref ft2)
+typedef struct df_load_diagnostic
 {
-	if (!ft1 || !ft2) return false;
-
-	const auto both = [ft1, ft2](const file_traits t)
-	{
-		return ft1->has_trait(t) && ft2->has_trait(t);
-	};
-	return both(file_traits::bitmap) || both(file_traits::preview_video);
-}
-
-struct file_tool
-{
-	core::cached exe = {};
-	core::cached invoke_text = {};
-	core::cached text = {};
-	core::cached extensions = {};
-	core::cached group = {};
-	core::file_path exe_path = {};
-
-	bool invoke(core::file_path path) const;
-
-	bool exists() const { return !exe_path.is_empty(); }
-};
-
-// A configurable map/location service (from diffractor-tools.json). The url may
-// contain {latitude} and {longitude} tokens that are substituted with the GPS
-// coordinate of the focused item before the link is opened in the browser.
-struct file_map_link
-{
-	core::cached text = {};
-	core::cached url = {};
-};
-
-// Detached result of reading diffractor-tools.json and locating the configured executables.
-// Produced on a worker by scan_tools; handed to apply_tools on the UI thread, which owns the
-// file type and group tables it is published into.
-struct file_tools_result
-{
-	file_tool_by_extension by_extension;
-	file_tool_by_group by_group;
-	std::vector<file_map_link> map_links;
-};
-
-file_group_ref file_group_from_index(int from_id);
-file_group_ref parse_file_group(const std::string& text);
-// Teaches parse_file_group the plural and current-language spellings of every media type. Called at
-// startup and again whenever a catalog is loaded, because format_term writes the translated name.
-void register_file_group_spellings();
-void load_file_types();
-file_tools_result scan_tools();
-void apply_tools(file_tools_result result);
-std::vector<file_group_ref> all_file_groups();
-std::vector<file_type_ref> all_file_types();
-std::vector<file_map_link> all_map_links();
-
-// How a file type was actually touched during a session. The write paths are mutually exclusive
-// per update, so reading one row tells you whether a container patched its live bytes or was
-// staged and swapped - the assumption that is otherwise only inferable from traits.
-enum class file_op_stat
-{
-	read,
-	patch_in_place,
-	replace,
-	sidecar,
-	write_failed,
-	count,
-};
-
-void record_file_op(file_type_ref ft, file_op_stat stat);
-void log_file_op_summary();
-
-//
-//
-
-namespace files_test_hooks
-{
-	void fail_next_webp_chunk(std::string_view fourcc);
-	void set_jpeg_photoshop_resource_cap(size_t bytes);
-	size_t jpeg_photoshop_resource_cap();
-}
-
-class file_scan_result
-{
-	void parse_metadata_ffmpeg_kv(prop::item_metadata& result) const;
-	void parse_media_properties(prop::item_metadata& result) const;
-
-public:
-	libfiles::image_format format = libfiles::image_format::unknown;
-
-	uint32_t width = 0;
-	uint32_t height = 0;
-
-	core::cached pixel_format = {};
-	// The same in libfiles' one vocabulary, which tells a picture coded as RGB from one coded as YCbCr 4:4:4.
-	libfiles::picture_format picture;
-	core::orientation orientation = core::orientation::top_left;
-	// The decoder already rotated the pixels for a transform stored in the container (HEIF 'irot'
-	// / 'imir'), so `orientation` describes nothing further to do. Tracked separately for the
-	// thumbnail because it is a distinct item that need not carry the same transform.
-	bool orientation_applied = false;
-	bool thumbnail_orientation_applied = false;
-	// The picture is the first frame of an animation, so a picture written back from it would keep that
-	// frame alone (libfiles::scan_result::animated).
-	bool animated = false;
-	// The picture's own colour description names PQ or HLG, which it is shown by in place of its ICC profile
-	// (libfiles::scan_result::hdr).
-	bool hdr = false;
-	// The photo carries a gain map (libfiles::scan_result::gain_map).
-	bool gain_map = false;
-	// The H.273 code points a picture's or a video's own colour description gives its primaries and its transfer;
-	// 2, unspecified, where it gives none.
-	uint8_t colour_primaries = 2;
-	uint8_t colour_transfer = 2;
-	// A video's frames a second.
-	double frame_rate = 0.0;
-	// What a Commodore disk or tape holds: its files' names, one a line.
-	core::cached contents = {};
-
-	mutable df::const_image_ptr thumbnail_image;
-	core::surface_ptr thumbnail_surface;
-	mutable df::const_image_ptr cover_art;
-	// The whole encoded file wrapped for display. Set only where the scan already read the file into
-	// memory and the bytes are directly displayable (JPEG/PNG/WEBP), so it costs nothing to keep.
-	df::const_image_ptr full_image;
-
-	// The blocks as libfiles read them. Move-only: each is a full metadata buffer, so an implicit copy
-	// would be a silent deep copy.
-	libfiles::metadata_blocks metadata;
-	std::optional<libfiles::exif_metadata> tiff_metadata;
-
-	metadata_kv_list ffmpeg_metadata;
-	metadata_kv_list libraw_metadata;
-	// An audio or video file as libfiles read it: its properties and tags stand in for FFmpeg's metadata,
-	// and the info panel shows its tags and structure.
-	std::shared_ptr<const libfiles::media_scan_result> media;
-	// What a media manager's .nfo beside a video says of it, when the user asks for those to be read.
-	std::shared_ptr<const nfo_details> nfo;
-
-	// How the file itself is assembled, as read by the format scanner rather than a metadata parser.
-	metadata_kv_list structure_metadata;
-
-	core::date_t created_utc;
-	core::date_t created_local;
-	prop::date_source created_local_source = prop::date_source::none;
-	int iso_speed = 0;
-	float exposure_time = 0;
-	float f_number = 0;
-	float focal_length = 0;
-
-	core::cached comment = {};
-	core::cached artist = {};
-	core::cached camera_model = {};
-	core::cached camera_manufacturer = {};
-	core::cached video_codec = {};
-	core::cached copyright_notice = {};
-	core::cached title = {};
-	mutable std::vector<core::cached> keywords;
-	mutable std::vector<core::cached> windows_categories;
-
-	uint32_t nb_streams = 0;
-	double duration = 0.0;
-
-	core::cached audio_codec = {};
-	int audio_sample_rate = 0;
-	int audio_channels = 0;
-	prop::audio_sample_t audio_sample_type = prop::audio_sample_t::none;
-	core::cached bitrate = {};
-	mutable gps_coordinate gps;
-	uint32_t crc32c = 0;
-	bool success = false;
-
-	file_scan_result() noexcept = default;
-	file_scan_result(const file_scan_result&) = delete;
-	file_scan_result& operator=(const file_scan_result&) = delete;
-	file_scan_result(file_scan_result&&) noexcept = default;
-	file_scan_result& operator=(file_scan_result&&) noexcept = default;
-
-	sizei dimensions() const { return {static_cast<int>(width), static_cast<int>(height)}; }
-
-	// Borrows the scanned blocks; fallback holds synthesised EXIF when nothing was scanned.
-	const libfiles::metadata_blocks& save_metadata(libfiles::metadata_blocks& fallback) const;
-	prop::item_metadata_ptr to_props() const;
-	av_media_info to_info() const;
-};
-
-// What a block, or blocks libfiles reconciled, state, onto an item: each property stated replaces the
-// item's, even empty, and each date joins the item's dates. libfiles reads each block by its one table
-// and reconciles them by its one rule, libfiles::overlay; this is where its properties meet an item's.
-void apply_properties(prop::item_metadata& md, const libfiles::properties& p);
-
-// What the decoded pixels are for. `display` is anything the user looks at full size, where cheap
-// chroma upsampling shows as blocky colour on saturated edges; `thumbnail` covers small previews,
-// hashes and scans, where speed wins. Scale alone cannot tell these apart - a display shrunk below
-// half size still deserves the better filter.
-enum class decode_intent : uint8_t
-{
-	display,
-	thumbnail,
-	// For an edit to work on: as display, at sixteen bits a channel where the file holds more than eight - a
-	// 16-bit PNG, a HEIF, AVIF or JPEG XL of more than eight, a raw file developed - and an HDR picture as its
-	// signal, where the budget holds them at that, so the edit's resampling and colour are worked out at the
-	// precision and in the range the picture has, and rounded once, when it is saved. Colours an ICC profile
-	// describes stay the file's own, where display and thumbnail show them as sRGB's.
-	edit
-};
-
-// What a decode for an edit found of the picture beyond its pixels: its depth and range, its gain map and its
-// profile.
-struct picture_signal
-{
-	// The pixels are an HDR picture's signal - PQ or HLG, at sixteen bits - described so, rather than the SDR
-	// rendition it is shown as.
-	std::optional<libfiles::hdr_description> hdr;
-	// The picture holds more than a byte a channel, or is HDR, but the decode budget held it only at a byte a
-	// channel, so it is edited at that.
-	bool narrowed = false;
-	// Narrowed from HDR: the pixels are its SDR rendition, and an edit saved over it would lose its HDR.
-	bool tone_mapped = false;
-	// The photo holds a gain map: a JPEG's after its primary, a HEIF's ISO 21496-1 or Apple one.
-	bool gain_map = false;
-	// The ICC profile the pixels' colours are in, where they are not sRGB's - a phone's Display P3, a camera's Adobe
-	// RGB (1998): the edit shows and adjusts their sRGB rendition, and the save carries the change back into them,
-	// the profile kept. Empty for sRGB, a profile libfiles cannot map, and an HDR picture.
-	std::vector<uint8_t> profile;
-
-	bool is_hdr() const { return hdr.has_value() || tone_mapped || gain_map; }
-};
-
-// A gain map an edit carries with its photo: its pixels, a byte a channel, standing as the photo does once
-// decoded, and how it applies, in ISO 21496-1's terms.
-struct gain_map_surface
-{
-	core::const_surface_ptr pixels;
-	libfiles::gain_map_metadata metadata;
-};
-
-struct file_load_result
-{
-	// Why a load produced nothing. `too_large` is a property of the file rather than a transient
-	// fault, so it is never retried and the display can name it.
-	enum class failure
-	{
-		none,
-		unreadable,
-		too_large
-	};
-
-	bool success = false;
-	bool is_preview = false;
-	failure reason = failure::none;
-	// Read from the header, so it survives a refusal that decoded nothing.
-	sizei source_dimensions;
-
-	core::const_surface_ptr s;
-	df::const_image_ptr i;
-	// For an edit's load: the picture's depth, range and gain map. An HDR picture's s is its signal, which to_surface
-	// gives an edit as it is and anything else as its SDR rendition.
-	picture_signal signal;
-
-	file_load_result() noexcept = default;
-	file_load_result(const file_load_result&) = default;
-	file_load_result& operator=(const file_load_result&) = default;
-	file_load_result(file_load_result&&) noexcept = default;
-	file_load_result& operator=(file_load_result&&) noexcept = default;
-
-	sizei dimensions() const;
-	// The picture as the intent takes it: an edit's at the precision and in the range it was loaded at, and anything
-	// else's at a byte a channel - an HDR picture's signal as its SDR rendition, colours a profile describes as their
-	// sRGB rendition.
-	core::const_surface_ptr to_surface(sizei scale_hint = {}, bool can_use_yuv = false,
-	                                   const core::cancel_token& token = {},
-	                                   decode_intent intent = decode_intent::display) const;
-	core::pixel_difference_result calc_pixel_difference(const file_load_result& other) const;
-
-	void clear()
-	{
-		s.reset();
-		i.reset();
-		success = false;
-		reason = failure::none;
-		source_dimensions = {};
-		signal = {};
-	}
-
-	bool is_empty() const { return core::is_empty(s) && df::is_empty(i); }
-
-	core::orientation orientation() const
-	{
-		if (success)
-		{
-			if (is_valid(i)) return i->orientation();
-			if (is_valid(s)) return s->orientation();
-		}
-		return {};
-	}
-
-	bool is_jpeg() const { return success && df::is_jpeg(i); }
-};
-
-// A loaded picture as the clipboard offers it: decoded into a target's rows only when one asks. Null
-// when the load produced nothing.
-platform::clipboard_image_ptr clipboard_image_of(const file_load_result& loaded);
-
-struct file_encode_params
-{
-	int jpeg_save_quality = 85;
-	bool webp_lossless = false;
-	int webp_quality = 70;
-	bool webp_lossy_alpha = false;
-	// Trades a few percent of size for a several-times cheaper encode, for output nothing reads back.
-	bool webp_fast = false;
-	bool jxl_lossless = false;
-	// libjxl's own default, which it calls visually lossless.
-	int jxl_quality = 90;
-	bool avif_lossless = false;
-	// 0 to 100, as libheif reads it for libaom; libfiles' default, high.
-	int avif_quality = 75;
-	// Bits a sample an AVIF takes from sixteen-bit pixels: 10, or 12 for a picture that had twelve.
-	int avif_bit_depth = 10;
-	// The surface is an HDR picture's signal, described so: AVIF, JPEG XL and PNG write the description with it.
-	std::optional<libfiles::hdr_description> hdr;
-	// A gain map written with the photo: by an AVIF beside it, and by a JPEG after it.
-	std::optional<gain_map_surface> gain_map;
-
-	// The JPEG an edit is being written back over, when there is one. Encoding against its own
-	// quantization tables and chroma sampling leaves an untouched block quantizing to itself,
-	// where the quality slider's tables would re-quantize the whole image.
-	core::cspan jpeg_source;
-	// A conversion: the pixels are encoded afresh with these settings wherever the result goes to a
-	// new path, even into the source's own format - not copied, transformed losslessly, or encoded
-	// against the source's tables. A write over the source itself is never re-encoded for it.
-	bool reencode = false;
-};
-
-// What a post-write re-scan needs. files::update runs the scan itself, while the file it just wrote
-// is still open, so no caller ever reopens it by name (see docs/file-io.md#coherent-read-back).
-struct rescan_spec
-{
-	bool wanted = false;
-	bool load_thumbnail = false;
-	// Also return the full-size image for the display, which the photo scan already decodes.
-	bool want_image = false;
-	// Also hand back the open handle. An AV container is far too large to pass as bytes, so the
-	// display that is about to reopen the file takes the handle rather than opening the path again.
-	bool want_handle = false;
-	file_type_ref file_type = nullptr;
-	std::string xmp_sidecar;
-	sizei max_thumb_size;
-	libfiles::scan_intent intent = libfiles::scan_intent::index;
-};
-
-struct file_update_result : platform::file_op_result
-{
-	// True when the write staged a replacement and swapped it in, rather than patching the live
-	// file in place or touching only a sidecar.
-	bool staged = false;
-	// True when scan holds a result the caller should apply.
-	bool scanned = false;
-	// True when the scan was taken through the post-swap handle, so modified is authoritative.
-	bool coherent = false;
-	// True when an in-place writer failed after it may have changed the live destination. The
-	// operation remains failed, but callers must force a rescan because cached state may be stale.
-	bool live_file_maybe_changed = false;
-	file_scan_result scan;
-	// The written bytes as a displayable image, for the item currently on screen. Free for
-	// JPEG/PNG/WEBP because the scan already materialises and wraps them.
-	file_load_result loaded;
-	// The still-open handle over the written file, when the caller asked for it. The only way a
-	// handle leaves update(), and only to a caller that reopens the same file straight away.
-	platform::file_ptr display_handle;
-	// What a repairing copy of a damaged video or sound file left out: the damaged parts it skipped, and where it ends,
-	// in seconds, when the file could be read no further - negative when it was read to its end.
-	int repair_skipped = 0;
-	double repair_ended_at = -1.0;
-	// A repaired copy that was not put in place of its file: it leaves part of the file out, and no backup keeps it.
-	bool repair_needs_backup = false;
-
-	file_update_result() noexcept = default;
-	file_update_result(const file_update_result&) = delete;
-	file_update_result& operator=(const file_update_result&) = delete;
-	file_update_result(file_update_result&&) noexcept = default;
-	file_update_result& operator=(file_update_result&&) noexcept = default;
-};
-
-struct file_update_publish
-{
-	bool fail_if_exists = false;
-	bool require_unchanged_destination = false;
-	platform::file_attributes_t destination_attributes;
-};
-
-extern std::function<void(core::file_path destination)> test_before_file_update_publish;
-
-// Shared by the format scanners to build the file-structure block: a leaf row, a section heading,
-// and a pass that drops the sections a given file had nothing to put in.
-void add_structure_row(metadata_kv_list& kv, std::string_view key, std::string value, std::string_view shape = {},
-                       std::string detail = {});
-
-// As above, but `payload` is the segment's own bytes; the hex listing is built only once the row is
-// opened, so a scan never formats a dump nobody reads.
-void add_structure_bytes(metadata_kv_list& kv, std::string_view key, std::string value, std::string_view shape,
-                         const uint8_t* payload, size_t payload_len);
-void add_structure_section(metadata_kv_list& kv, std::string_view key, std::string_view id,
-                           bool open_by_default = false);
-void finish_structure_sections(metadata_kv_list& kv);
-
-media_name_props scan_info_from_title(std::string_view name);
-// A subtitle sidecar's extension, with or without its dot: srt, vtt, ass, ssa, smi, sub, idx, sup or mpl2.
-bool is_subtitle_extension(std::string_view ext);
-// A word a subtitle's file name adds after its video's: a language (en, eng, English, pt-BR) or a flag (forced,
-// sdh, cc), as in Movie.en.forced.srt. No other word is one: Alien.Resurrection.srt is another film's.
-bool is_subtitle_suffix(std::string_view word);
-// Where a sidecar of `primary` goes when that file is renamed, moved or copied to `destination`: the new name,
-// then whatever the sidecar's own name carries after the old one's. Movie.en.forced.srt beside Movie.mkv becomes
-// New.en.forced.srt, so two sidecars that share an extension never land on one name.
-core::file_path moved_sidecar_path(core::file_path primary, core::file_path destination, core::file_path sidecar);
-// The name's reading, with the show and season an episode's folders give when its name leaves them out:
-// Show/Season 2/S02E05.mkv, or Show.Name.S01.1080p/E05.mkv. Folder names, not paths.
-media_name_props scan_info_from_path(std::string_view name, std::string_view folder, std::string_view parent_folder);
-// Fills what a video's tags leave out from its name and folders, marking each value so none is stored, and
-// replacing what an earlier call filled - so it runs on every load and scan, and a better reading of names needs
-// no rescan. A container title or comment that is only a release name, a website or the file's name counts as
-// absent. The library type decides whether the item is a film or an episode; one that is files under its release
-// year or air date when its own dates name another.
-void derive_name_values(prop::item_metadata& md, std::string_view name, std::string_view folder,
-                        std::string_view parent_folder, prop::library_kind library);
-
-// What a media manager - Kodi, Jellyfin, Emby - keeps about a film or an episode in the .nfo beside it. A scene
-// release's .nfo shares the extension but is a text file, not XML, so it reads as nothing.
-struct nfo_details
-{
-	enum class kind
-	{
-		none,
-		film,
-		episode,
-		show,
-		music_video,
-	};
-
-	kind type = kind::none;
-	std::string title;
-	// The show an episode belongs to; a show's own .nfo names it as its title.
-	std::string show;
-	std::string plot;
-	std::string genre;
-	std::string studio;
-	int year = 0;
-	// -1 when the .nfo does not say: season 0 holds a show's specials.
-	int season = -1;
-	int episode = -1;
-	// A film's premiere or an episode's air date, at the precision the .nfo gives.
-	core::date_t released;
-
-	bool is_empty() const { return type == kind::none; }
-};
-
-// The first film, episode, show or music video an .nfo document describes.
-nfo_details parse_nfo(std::string_view text);
-// Whether a film is kept in a folder of its own name, as media managers lay films out: Dune (2021)/Dune.2021.mkv.
-// What such a folder keeps beside the film - its movie.nfo, its poster - is the film's.
-bool is_named_for_its_folder(std::string_view stem, std::string_view folder);
-// What the .nfo files about a video say: its own (Movie.nfo, or a film folder's movie.nfo when the film is named
-// for its folder), with the show its tvshow.nfo names, in its folder or the one above. Reads the file system.
-nfo_details read_video_nfo(core::file_path video);
-// Sets what an .nfo says over what the container's tags said: a media manager's details are chosen by the user,
-// where a container's are often a release group's. A file's XMP is applied after, so the user's own edits win.
-void apply_nfo(prop::item_metadata& md, const nfo_details& nfo);
-
-// What a loader read from the header before it committed to decoding. Lets a caller tell "too big
-// for this machine" apart from "broken", and report the size either way.
-struct load_diagnostic
-{
-	sizei source_dimensions;
-	bool over_budget = false;
-};
-
-// Records what a loader read and answers whether decoding must be refused because the frame would
-// not fit in render::max_decode_bytes at bytes_per_pixel. Called before any pixels are allocated.
-bool reject_over_budget_source(load_diagnostic* diagnostic, sizei source_dimensions, std::string_view format,
-                               int bytes_per_pixel = 4);
-
-// A PSD's composite image, decoded by libfiles. Throws for a file cut short, so a damaged PSD is not
-// offered to ffmpeg. map_to_srgb shows colours its ICC profile describes as sRGB's.
-core::surface_ptr load_psd(read_stream& s, load_diagnostic* diagnostic = nullptr, bool map_to_srgb = false);
-// wide develops a raw file at sixteen bits a channel, where the budget holds it at that.
-file_load_result load_raw(core::file_path path, bool can_load_preview, bool wide = false);
-// wide keeps a 16-bit PNG's sixteen bits, where the budget holds it at that. With an edit's signal, an HDR PNG is kept
-// as its signal too, and the signal says what was kept. map_to_srgb shows colours an iCCP profile describes as sRGB's.
-core::surface_ptr load_png(core::cspan data, bool wide = false, picture_signal* edit = nullptr,
-                           bool map_to_srgb = false);
-// map_to_srgb shows colours an ICC profile describes as sRGB's, and a WebP in such colours is never planar.
-core::surface_ptr load_webp(core::cspan data, bool can_use_yuv = false, sizei target_extent = {},
-                            bool map_to_srgb = false);
-// With an edit's signal, a picture of more than eight bits is decoded at sixteen and an HDR one as its signal, where
-// the budget holds that, and the signal says what was kept; otherwise at a byte a channel, HDR mapped to SDR, and
-// map_to_srgb shows colours its ICC profile describes as sRGB's.
-core::surface_ptr load_heif(read_stream& s, load_diagnostic* diagnostic = nullptr, picture_signal* edit = nullptr,
-                            bool map_to_srgb = false);
-// The libheif decoder plugin HEVC goes to - "ffmpeg" where libheif carries that plugin - or null.
-const char* heif_hevc_decoder_id();
-// The decoder plugin a file's primary image is steered to, or null where libheif keeps its own choice.
-const char* heif_primary_decoder_id(read_stream& s);
-// The gain map a HEIF or AVIF holds - its ISO 21496-1 tone map's input, or Apple's - as a byte a channel, turned as its
-// photo decodes; nothing when it holds none. With a probe, only whether it holds one, nothing decoded.
-std::optional<gain_map_surface> load_heif_gain_map(read_stream& s, bool probe = false);
-// As load_heif.
-core::surface_ptr load_jxl(read_stream& s, load_diagnostic* diagnostic = nullptr, picture_signal* edit = nullptr);
-
-// An HDR picture's signal as an SDR display shows it, as libfiles maps one: at sixteen bits a channel, or a byte.
-core::surface_ptr sdr_rendition(const core::const_surface_ptr& signal, const libfiles::hdr_description& hdr, bool wide);
-// Pixels in a profile's colours as an sRGB display shows them, as libfiles maps them: at sixteen bits a channel where
-// they have sixteen and wide asks, else a byte. The pixels as they are where the profile needs no mapping or they
-// cannot be mapped - planar, say.
-core::const_surface_ptr profile_rendition(const core::const_surface_ptr& pixels, std::span<const uint8_t> profile,
-                                          bool wide);
-// A packed surface - bgrx8, bgra8, rgbx16 or rgba16 - as libfiles reads it, and nothing for a planar one.
-std::optional<libfiles::image_view> libfiles_view(const core::surface& s);
-// A surface's pixels as libfiles reads them, as the format given, upright.
-libfiles::image_view libfiles_view(const core::surface& s, libfiles::pixel_format format);
-// The gain map a JPEG holds after its primary, decoded, with how it applies; nothing when it holds none, or says
-// nothing a gain map applies by. Apple's is said in ISO 21496-1's terms, its headroom from the primary's maker note.
-std::optional<gain_map_surface> load_jpeg_gain_map(std::span<const uint8_t> jpeg);
-
-df::image_ptr save_png(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
-                       const std::optional<libfiles::hdr_description>& hdr = {});
-df::image_ptr save_webp(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
-                        const file_encode_params& params);
-// Written by encoder, the caller's long-lived one, or by one of its own when none is given.
-df::image_ptr save_jpeg(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
-                        const file_encode_params& encoder_params, libfiles::jpeg_encoder* encoder = nullptr);
-// The pixels' orientation goes in the codestream, and the metadata in boxes, so the packet given is the
-// one the file is written with. An orientation given overrides the surface's, which an edited surface
-// does not hold reliably.
-df::image_ptr save_jxl(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
-                       const file_encode_params& params, std::optional<core::orientation> orientation = {});
-// As save_jxl: the orientation goes in the file as the image's rotation and mirror, which a HEIF reader turns the
-// picture by whatever the EXIF says, and the metadata in items of their own.
-df::image_ptr save_avif(const core::const_surface_ptr& surface_in, const libfiles::metadata_blocks& metadata,
-                        const file_encode_params& params, std::optional<core::orientation> orientation = {});
-df::image_ptr save_surface(const df::image_format& format, const core::const_surface_ptr& surface,
-                           const libfiles::metadata_blocks& metadata, const file_encode_params& params);
-df::image_format extension_to_format(std::string_view ext);
-
-// What Diffractor adds to libfiles' JPEG codecs - its decode budget for a lossless turn, its log and its
-// errors - and the signatures the metadata blocks in a JPEG's markers begin with. libfiles encodes,
-// decodes and turns JPEGs; its jpeg_encoder and jpeg_transformer are used directly.
-inline constexpr auto xmp_signature = "http://ns.adobe.com/xap/1.0/\0"sv;
-inline constexpr auto icc_signature = "ICC_PROFILE\0"sv;
-inline constexpr std::array<uint8_t, 6> exif_signature = {0x45, 0x78, 0x69, 0x66, 0x00, 0x00};
-
-bool is_exif_signature(std::span<const uint8_t> block);
-
-inline constexpr size_t xmp_signature_len = xmp_signature.size();
-
-// A JPEG turned losslessly, encoder writing the result. Empty when the turn cannot be lossless - it
-// would land on a partial MCU - or the stream cannot be read. over_budget, when given, is set when it
-// could have been but its coefficients would not fit the decode budget: a refusal a caller must not
-// answer with a re-encode, which holds more still. A libjpeg failure part way is logged and thrown as an
-// app_exception; both codecs stay usable.
-core::blob turn_jpeg_losslessly(const libfiles::jpeg_transformer& transformer, libfiles::jpeg_encoder& encoder,
-                                std::span<const uint8_t> src, simple_transform transform, bool* over_budget = nullptr);
-
-struct pack128
+	ld_size source_dimensions;
+	bool over_budget;
+	bool truncated;
+} df_load_diagnostic;
+
+bool df_reject_over_budget_source(df_load_diagnostic* diagnostic, ld_size source_dimensions, dd_string format,
+                                  int32_t bytes_per_pixel);
+
+df_image* df_load_psd(dd_view_u8 data, df_load_diagnostic* diagnostic, bool map_to_srgb);
+df_file_load_result df_load_raw(dd_string path, bool can_load_preview, bool wide);
+df_image* df_load_png(dd_view_u8 data, bool wide, df_picture_signal* edit, bool map_to_srgb);
+df_image* df_load_webp(dd_view_u8 data, bool can_use_yuv, ld_size target_extent, bool map_to_srgb);
+df_image* df_load_heif(dd_view_u8 data, df_load_diagnostic* diagnostic, df_picture_signal* edit, bool map_to_srgb);
+const char* df_heif_hevc_decoder_id(void);
+const char* df_heif_primary_decoder_id(const dd_file_reader* reader);
+bool df_load_heif_gain_map(dd_view_u8 data, bool probe, df_gain_map_surface* out);
+df_image* df_load_jxl(dd_view_u8 data, df_load_diagnostic* diagnostic, df_picture_signal* edit);
+
+df_image* df_sdr_rendition(const df_image* signal, const lf_hdr_description* hdr, bool wide);
+const df_image* df_profile_rendition(const df_image* pixels, dd_view_u8 profile, bool wide);
+bool df_libfiles_view(const df_image* s, dd_image_view* out);
+dd_image_view df_libfiles_view_as(const df_image* s, dd_pixel_format format);
+bool df_load_jpeg_gain_map(dd_view_u8 jpeg, df_gain_map_surface* out);
+
+df_encoded_image* df_save_png(const df_image* surface_in, const lf_embedded_metadata* metadata,
+                              const lf_hdr_description* hdr, dd_error* error);
+df_encoded_image* df_save_webp(const df_image* surface_in, const lf_embedded_metadata* metadata,
+                               const df_file_encode_params* params, dd_error* error);
+df_encoded_image* df_save_jpeg(const df_image* surface_in, const lf_embedded_metadata* metadata,
+                               const df_file_encode_params* params, lf_jpeg_encoder* encoder, dd_error* error);
+df_encoded_image* df_save_jxl(const df_image* surface_in, const lf_embedded_metadata* metadata,
+                              const df_file_encode_params* params, dd_orientation orientation_override,
+                              dd_error* error);
+df_encoded_image* df_save_avif(const df_image* surface_in, const lf_embedded_metadata* metadata,
+                               const df_file_encode_params* params, dd_orientation orientation_override,
+                               dd_error* error);
+df_encoded_image* df_save_surface(df_image_format format, const df_image* surface, const lf_embedded_metadata* metadata,
+                                  const df_file_encode_params* params, dd_error* error);
+df_image_format df_extension_to_format(dd_string ext);
+
+extern const uint8_t DF_XMP_SIGNATURE[29];
+extern const uint8_t DF_ICC_SIGNATURE[12];
+extern const uint8_t DF_EXIF_SIGNATURE[6];
+
+bool df_is_exif_signature(dd_view_u8 block);
+
+dd_status df_turn_jpeg_losslessly(lf_jpeg_transformer* transformer, lf_jpeg_encoder* encoder, dd_view_u8 src,
+                                  draw_simple_transform transform, df_array* out_bytes, bool* over_budget,
+                                  dd_error* error);
+
+/* ---- Pack128, codec_info, image_edits, metadata_edits -------------------------------------------------------- */
+
+typedef struct df_pack128
 {
 	uint32_t u1;
 	uint32_t u2;
 	uint32_t u3;
 	uint32_t u4;
+} df_pack128;
 
-	operator core::cspan() const { return {std::bit_cast<const uint8_t*>(this), 16}; }
-
-	operator std::span<const uint8_t>() const { return {std::bit_cast<const uint8_t*>(this), 16}; }
-};
-
-class read_stream
+typedef struct df_codec_info
 {
-protected:
-	uint64_t _file_size = 0;
+	bool item_only;
+	char title[DF_LINE_CAP];
+	char key[DF_SHORT_TEXT_CAP];
+	char extension_default[DF_SHORT_TEXT_CAP];
+} df_codec_info;
 
-	// Overflow-safe range check. All parsing here runs over untrusted file data,
-	// so pos + len must never be evaluated directly.
-	void check_range(const uint64_t pos, const uint64_t len) const
-	{
-		if (pos > _file_size || len > _file_size - pos) throw app_exception("read past end of file"s);
-	}
+static const double DF_PHOTO_EDIT_DEFAULT_BRIGHTNESS = 0.0;
+static const double DF_PHOTO_EDIT_DEFAULT_CONTRAST = 0.0;
+static const double DF_PHOTO_EDIT_DEFAULT_DARKS = 0.0;
+static const double DF_PHOTO_EDIT_DEFAULT_VIBRANCE = 0.0;
+static const double DF_PHOTO_EDIT_DEFAULT_LIGHTS = 0.0;
+static const double DF_PHOTO_EDIT_DEFAULT_MIDTONES = 0.0;
+static const double DF_PHOTO_EDIT_DEFAULT_ROTATION = 0.0;
+static const double DF_PHOTO_EDIT_DEFAULT_SATURATION = 0.0;
+static const double DF_PHOTO_EDIT_DEFAULT_STRAIGHTEN = 0.0;
+static const double DF_PHOTO_EDIT_DEFAULT_PERSPECTIVE_H = 0.0;
+static const double DF_PHOTO_EDIT_DEFAULT_PERSPECTIVE_V = 0.0;
+static const double DF_PHOTO_EDIT_DEFAULT_TEMPERATURE = 0.0;
+static const double DF_PHOTO_EDIT_DEFAULT_TINT = 0.0;
 
-public:
-	virtual ~read_stream() = default;
-
-	virtual uint8_t peek8(uint64_t pos) = 0;
-	virtual uint16_t peek16(uint64_t pos) = 0;
-	virtual uint32_t peek32(uint64_t pos) = 0;
-	virtual uint64_t peek64(uint64_t pos) = 0;
-	virtual pack128 peek128(uint64_t pos) = 0;
-
-	virtual core::blob read_all() = 0;
-	virtual core::blob read(uint64_t pos, size_t len) = 0;
-	virtual void read(uint64_t pos, uint8_t* buffer, size_t len) = 0;
-
-	// As read, but bypassing any window the stream keeps, for a caller that buffers for itself.
-	virtual void read_through(const uint64_t pos, uint8_t* buffer, const size_t len) { read(pos, buffer, len); }
-
-	// Empty unless the whole stream is already resident and can be borrowed without copying.
-	virtual core::cspan view() const { return {}; }
-
-	// Borrows the whole stream when possible, otherwise loads it into owner and borrows that.
-	core::cspan view_all(core::blob& owner)
-	{
-		const auto borrowed = view();
-		if (!borrowed.empty()) return borrowed;
-		owner = read_all();
-		return owner;
-	}
-
-	const uint64_t size() const { return _file_size; }
-};
-
-class mem_read_stream final : public read_stream
+typedef struct df_quadd
 {
-	const uint8_t* const _data = nullptr;
+	df_pointd points[4];
+} df_quadd;
 
-public:
-	mem_read_stream(const core::cspan cs) : _data(cs.data) { _file_size = cs.size; }
+df_quadd df_quadd_from_size(ld_size size);
+bool df_quadd_is_empty(df_quadd q);
+bool df_quadd_eq(df_quadd a, df_quadd b);
+double df_quadd_angle(df_quadd q);
+bool df_quadd_has_point(df_quadd q, df_pointd p);
+df_pointd df_quadd_center_point(df_quadd q);
+df_rectd df_quadd_bounding_rect(df_quadd q);
+df_quadd df_quadd_rotate(df_quadd q, double angle, df_pointd center);
+df_quadd df_quadd_crop(df_quadd q, df_rectd bounds);
+df_quadd df_quadd_transform(df_quadd q, draw_simple_transform t);
 
-	template <typename T> T peek(const uint64_t pos)
-	{
-		check_range(pos, sizeof(T));
-		T result;
-		memcpy(&result, _data + pos, sizeof(T));
-		return result;
-	}
-
-	uint8_t peek8(const uint64_t pos) override { return peek<uint8_t>(pos); }
-
-	uint16_t peek16(const uint64_t pos) override { return peek<uint16_t>(pos); }
-
-	uint32_t peek32(const uint64_t pos) override { return peek<uint32_t>(pos); }
-
-	uint64_t peek64(const uint64_t pos) override { return peek<uint64_t>(pos); }
-
-	pack128 peek128(const uint64_t pos) override { return peek<pack128>(pos); }
-
-	void read(const uint64_t pos, uint8_t* buffer, const size_t len) override
-	{
-		check_range(pos, len);
-		memcpy(buffer, _data + pos, len);
-	}
-
-	core::blob read(const uint64_t pos, const size_t len) override
-	{
-		check_range(pos, len);
-		core::blob result(len);
-		memcpy(result.data(), _data + pos, len);
-		return result;
-	}
-
-	core::cspan view() const override { return {_data, static_cast<size_t>(_file_size)}; }
-
-	core::blob read_all() override
-	{
-		core::blob result(static_cast<size_t>(_file_size));
-		memcpy(result.data(), _data, static_cast<size_t>(_file_size));
-		return result;
-	}
-};
-
-class file_read_stream final : public read_stream
+typedef struct df_image_edits
 {
-	platform::file_ptr _h;
-	uint8_t* _buffer = nullptr;
-	// 64-bit throughout: positions can exceed 4 GB and size_t is 32-bit on Win32.
-	uint64_t _loaded_start_pos = 0;
-	uint64_t _loaded_end_pos = 0;
-	uint64_t _buffer_size = 0;
-	uint64_t _block_size = 0;
+	df_quadd crop;
+	ld_size scale;
+	double brightness;
+	double contrast;
+	double darks;
+	double vibrance;
+	double lights;
+	double midtones;
+	double saturation;
+	double perspective_horizontal;
+	double perspective_vertical;
+	double temperature;
+	double tint;
+} df_image_edits;
 
-	void load_buffer(uint64_t pos, size_t len);
+void df_image_edits_init(df_image_edits* e);
+void df_image_edits_clear(df_image_edits* e);
+bool df_image_edits_eq(const df_image_edits* a, const df_image_edits* b);
 
-public:
-	file_read_stream() = default;
-	// It owns _buffer, which the destructor frees, so a copy would free it twice.
-	file_read_stream(const file_read_stream&) = delete;
-	file_read_stream& operator=(const file_read_stream&) = delete;
-
-	bool open(core::file_path path);
-	bool open(platform::file_ptr h);
-	void close();
-
-	~file_read_stream() override;
-
-	template <typename T> T peek(const uint64_t pos)
-	{
-		load_buffer(pos, sizeof(T));
-		T result;
-		memcpy(&result, _buffer + (pos - _loaded_start_pos), sizeof(T));
-		return result;
-	}
-
-	uint8_t peek8(const uint64_t pos) override { return peek<uint8_t>(pos); }
-
-	uint16_t peek16(const uint64_t pos) override { return peek<uint16_t>(pos); }
-
-	uint32_t peek32(const uint64_t pos) override { return peek<uint32_t>(pos); }
-
-	uint64_t peek64(const uint64_t pos) override { return peek<uint64_t>(pos); }
-
-	pack128 peek128(const uint64_t pos) override { return peek<pack128>(pos); }
-
-	void read(uint64_t pos, uint8_t* buffer, size_t len) override;
-	void read_through(uint64_t pos, uint8_t* buffer, size_t len) override;
-
-	core::blob read(const uint64_t pos, const size_t len) override
-	{
-		// Validate before sizing the buffer - len comes from untrusted file fields.
-		check_range(pos, len);
-		core::blob result(len);
-		read(pos, result.data(), len);
-		return result;
-	}
-
-	// Reads straight off the handle: routing the whole file through the sliding window would
-	// allocate and copy it a second time.
-	core::blob read_all() override;
-};
-
-// A read_stream as libfiles' positional stream. libfiles keeps its own window, so the reads go through
-// read_through and the file is not buffered twice.
-class read_stream_source final : public libfiles::stream
+static inline bool df_image_edits_has_scale(const df_image_edits* e)
 {
-	read_stream& _s;
-
-public:
-	explicit read_stream_source(read_stream& s) : _s(s) {}
-
-	uint64_t size() override { return _s.size(); }
-
-	size_t read(const uint64_t offset, void* data, const size_t size) override
-	{
-		if (offset >= _s.size()) return 0;
-
-		const auto n = static_cast<size_t>(std::min<uint64_t>(size, _s.size() - offset));
-		_s.read_through(offset, static_cast<uint8_t*>(data), n);
-		return n;
-	}
-};
-
-struct codec_info final : core::no_copy
-{
-	bool item_only = false;
-	std::string title;
-	std::string key;
-	std::string extension_default;
-};
-
-namespace photo_edits_default
-{
-	constexpr double Brightness = 0.0;
-	constexpr double Contrast = 0.0;
-	constexpr double Darks = 0.0;
-	constexpr double Vibrance = 0.0;
-	constexpr double Lights = 0.0;
-	constexpr double Midtones = 0.0;
-	constexpr double Rotation = 0.0;
-	constexpr double Saturation = 0.0;
-	constexpr double Straighten = 0.0;
-	constexpr double PerspectiveHorizontal = 0.0;
-	constexpr double PerspectiveVertical = 0.0;
-	constexpr double Temperature = 0.0;
-	constexpr double Tint = 0.0;
-};
-
-class image_edits
-{
-	quadd _crop;
-	sizei _scale{0, 0};
-
-	double _brightness = photo_edits_default::Brightness;
-	double _contrast = photo_edits_default::Contrast;
-	double _darks = photo_edits_default::Darks;
-	double _vibrance = photo_edits_default::Vibrance;
-	double _lights = photo_edits_default::Lights;
-	double _midtones = photo_edits_default::Midtones;
-	double _saturation = photo_edits_default::Saturation;
-	double _perspective_horizontal = photo_edits_default::PerspectiveHorizontal;
-	double _perspective_vertical = photo_edits_default::PerspectiveVertical;
-	double _temperature = photo_edits_default::Temperature;
-	double _tint = photo_edits_default::Tint;
-
-public:
-	image_edits() = default;
-
-	image_edits(const int s) : _scale(s, s) {}
-
-	image_edits(const sizei s) : _scale(s) {}
-
-	image_edits(const image_edits& other) = default;
-	image_edits& operator=(const image_edits& other) = default;
-
-	friend bool operator==(const image_edits& lhs, const image_edits& rhs)
-	{
-		return lhs._crop == rhs._crop && lhs._scale == rhs._scale && lhs._brightness == rhs._brightness &&
-		       lhs._contrast == rhs._contrast && lhs._darks == rhs._darks && lhs._vibrance == rhs._vibrance &&
-		       lhs._lights == rhs._lights && lhs._midtones == rhs._midtones && lhs._saturation == rhs._saturation &&
-		       lhs._perspective_horizontal == rhs._perspective_horizontal &&
-		       lhs._perspective_vertical == rhs._perspective_vertical && lhs._temperature == rhs._temperature &&
-		       lhs._tint == rhs._tint;
-	}
-
-	friend bool operator!=(const image_edits& lhs, const image_edits& rhs) { return !(lhs == rhs); }
-
-	void clear()
-	{
-		_crop.clear();
-		_scale.cx = 0;
-		_scale.cy = 0;
-		_brightness = photo_edits_default::Brightness;
-		_contrast = photo_edits_default::Contrast;
-		_darks = photo_edits_default::Darks;
-		_vibrance = photo_edits_default::Vibrance;
-		_lights = photo_edits_default::Lights;
-		_midtones = photo_edits_default::Midtones;
-		_saturation = photo_edits_default::Saturation;
-		_perspective_horizontal = photo_edits_default::PerspectiveHorizontal;
-		_perspective_vertical = photo_edits_default::PerspectiveVertical;
-		_temperature = photo_edits_default::Temperature;
-		_tint = photo_edits_default::Tint;
-	}
-
-	bool has_scale() const { return _scale.cx != 0 && _scale.cy != 0; }
-
-	void scale(const sizei s) { _scale = s; }
-
-	void scale(const int s)
-	{
-		_scale.cx = s;
-		_scale.cy = s;
-	}
-
-	sizei scale() const { return _scale; }
-
-	const quadd& crop_bounds() const { return _crop; }
-
-	const quadd crop_bounds(const sizei size) const
-	{
-		if (_crop.is_empty()) return quadd(size);
-		return _crop;
-	}
-
-	bool has_crop_bounds() const { return !_crop.is_empty(); }
-
-	quadd perspective_bounds(sizei size) const;
-	quadd effective_crop_bounds(sizei size) const;
-
-	void crop_bounds(const quadd& v) { _crop = v; }
-
-	double contrast() const { return _contrast; }
-
-	void contrast(const double v) { _contrast = v; }
-
-	double brightness() const { return _brightness; }
-
-	void brightness(const double v) { _brightness = v; }
-
-	double saturation() const { return _saturation; }
-
-	void saturation(const double v) { _saturation = v; }
-
-	double vibrance() const { return _vibrance; }
-
-	void vibrance(const double v) { _vibrance = v; }
-
-	double darks() const { return _darks; }
-
-	void darks(const double v) { _darks = v; }
-
-	double lights() const { return _lights; }
-
-	void lights(const double v) { _lights = v; }
-
-	double midtones() const { return _midtones; }
-
-	void midtones(const double v) { _midtones = v; }
-
-	double perspective_horizontal() const { return _perspective_horizontal; }
-
-	void perspective_horizontal(const double v) { _perspective_horizontal = v; }
-
-	double perspective_vertical() const { return _perspective_vertical; }
-
-	void perspective_vertical(const double v) { _perspective_vertical = v; }
-
-	bool has_perspective() const
-	{
-		return _perspective_horizontal != photo_edits_default::PerspectiveHorizontal ||
-		       _perspective_vertical != photo_edits_default::PerspectiveVertical;
-	}
-
-	double temperature() const { return _temperature; }
-
-	void temperature(const double v) { _temperature = v; }
-
-	double tint() const { return _tint; }
-
-	void tint(const double v) { _tint = v; }
-
-	bool has_color_changes() const
-	{
-		return _brightness != photo_edits_default::Brightness || _contrast != photo_edits_default::Contrast ||
-		       _saturation != photo_edits_default::Saturation || _vibrance != photo_edits_default::Vibrance ||
-		       _darks != photo_edits_default::Darks || _midtones != photo_edits_default::Midtones ||
-		       _lights != photo_edits_default::Lights || _temperature != photo_edits_default::Temperature ||
-		       _tint != photo_edits_default::Tint;
-	}
-
-	bool has_changes(sizei image_extent) const;
-	// Conservative: false guarantees has_changes is false for every frame, so a caller can decide
-	// without reading the source. True does not guarantee the reverse - only a crop needs the frame.
-	bool is_empty() const;
-	bool has_crop(sizei image_extent) const;
-	bool is_no_loss(sizei image_extent) const;
-
-	bool has_rotation() const { return rotation_angle() != 0.0; };
-
-	double rotation_angle() const;
-};
-
-// The edits applied to a surface: perspective, straightening, crop and scale, then the colour. The
-// surface itself when none of them changes it; empty when a canvas cannot be had or the token cancels.
-// An HDR picture's signal, described by hdr, has its colour changed as its SDR rendition is shown changed:
-// the rendition is adjusted, and the signal's light scaled to match (libfiles' carry_sdr_edit). Pixels in a
-// profile's colours, likewise as their sRGB rendition: the change is carried back into them (carry_srgb_edit).
-core::const_surface_ptr apply_image_edits(const core::const_surface_ptr& source, const image_edits& photo_edits,
-                                          const core::cancel_token& token = {},
-                                          const libfiles::hdr_description* hdr = nullptr,
-                                          std::span<const uint8_t> profile = {});
-
-// A gain map edited as its photo is - the edits that move the photo's pixels, at the map's own scale - for a photo of
-// photo_extent.
-std::optional<gain_map_surface> edited_gain_map(const gain_map_surface& gain_map, const image_edits& edits,
-                                                sizei photo_extent);
-
-// A change to whom a picture's faces name, written into its face regions: docs/faces.md#10-saving-names-to-files.
-struct face_name_edit
-{
-	enum class kind : uint8_t
-	{
-		// Names the face at `area`: in the region there, or in a new one.
-		name,
-		// Takes `name` off the face at `area` - its region goes - or, with no area, out of the names the packet
-		// states without one.
-		remove,
-		// Changes `name` to `to` wherever the packet states it.
-		rename,
-	};
-
-	kind what = kind::name;
-	// Where the face is, as fractions of the upright picture.
-	std::optional<rectd> area;
-	std::string name;
-	std::string to;
-};
-
-struct face_name_edits
-{
-	std::vector<face_name_edit> edits;
-	// The picture's pixels as stored, and the orientation it is shown in: areas are written in the stored space.
-	sizei stored;
-	core::orientation orientation = core::orientation::top_left;
-};
-
-class metadata_edits
-{
-public:
-	std::optional<std::string> title;
-	std::optional<std::string> copyright_notice;
-	std::optional<std::string> copyright_creator;
-	std::optional<std::string> copyright_source;
-	std::optional<std::string> copyright_credit;
-	std::optional<std::string> copyright_url;
-	std::optional<std::string> description;
-	std::optional<std::string> comment;
-	std::optional<std::string> synopsis;
-	std::optional<std::string> artist;
-	std::optional<std::string> album;
-	std::optional<std::string> album_artist;
-	std::optional<std::string> genre;
-	std::optional<std::string> show;
-	std::optional<core::date_t> date_original;
-	std::optional<core::date_t> date_created;
-
-	std::optional<int> season;
-	std::optional<core::xy8> episode;
-	std::optional<int> year;
-	std::optional<int> rating;
-	std::optional<std::string> label;
-	std::optional<core::orientation> orientation;
-
-	std::optional<core::xy8> track_num;
-	std::optional<core::xy8> disk_num;
-
-	tag_set add_tags;
-	tag_set remove_tags;
-
-	bool remove_rating = false;
-
-	std::optional<gps_coordinate> location_coordinate;
-	// Takes the coordinate out - of the packet and wherever else the format keeps one - as undoing a place written
-	// does. A location_coordinate set beside it is written instead.
-	bool remove_location_coordinate = false;
-	std::optional<std::string> location_place;
-	std::optional<std::string> location_state;
-	std::optional<std::string> location_country;
-
-	std::optional<face_name_edits> faces;
-
-	metadata_edits() noexcept = default;
-	~metadata_edits() = default;
-	metadata_edits(const metadata_edits&) = default;
-	metadata_edits& operator=(const metadata_edits&) = default;
-	metadata_edits(metadata_edits&&) noexcept = default;
-	metadata_edits& operator=(metadata_edits&&) noexcept = default;
-
-	void apply(libfiles::xmp::meta& meta) const;
-
-	bool has_changes() const
-	{
-		return title.has_value() || copyright_notice.has_value() || copyright_creator.has_value() ||
-		       copyright_source.has_value() || copyright_credit.has_value() || copyright_url.has_value() ||
-		       description.has_value() || comment.has_value() || synopsis.has_value() || artist.has_value() ||
-		       album.has_value() || album_artist.has_value() || genre.has_value() || show.has_value() ||
-		       date_original.has_value() || date_created.has_value() || season.has_value() || episode.has_value() ||
-		       year.has_value() || rating.has_value() || label.has_value() || track_num.has_value() ||
-		       disk_num.has_value() || location_coordinate.has_value() || location_place.has_value() ||
-		       location_state.has_value() || location_country.has_value() || orientation.has_value() ||
-		       !add_tags.is_empty() || !remove_tags.is_empty() || remove_rating || remove_location_coordinate ||
-		       (faces.has_value() && !faces->edits.empty());
-	}
-
-	// Orientation is the only edit here that changes what is drawn. Every other field leaves both the
-	// decoded pixels and the transform applied to them valid, so a held image stays correct.
-	bool changes_presentation() const { return orientation.has_value(); }
-
-	friend class files;
-};
-
-struct archive_item
-{
-	std::string filename;
-	core::file_size uncompressed_size;
-	// Empty where the reader cannot tell, as libarchive's cannot.
-	core::file_size compressed_size;
-	// When the entry was last changed, which is the one time a zip records for it.
-	core::date_t modified;
-};
-
-// What a caller decoding in-memory bytes asks for: the extent the result has to fit, whether planar
-// YUV may come back, and whether it is for display or a thumbnail.
-struct still_decode_request
-{
-	sizei target_extent;
-	bool can_use_yuv = false;
-	decode_intent intent = decode_intent::display;
-	// The caller fits the result within target_extent: a JPEG is reduced as far as its fitted size allows, where
-	// otherwise it keeps enough to cover target_extent in both dimensions.
-	bool fit_within_target = false;
-};
-
-// Everything Diffractor knows about one still image format libfiles names from its first bytes: the
-// file type it registers, how its header is read without decoding, and how it decodes. A format with
-// no decoder of its own is decoded by ffmpeg. Supporting another is one entry in files.cpp's
-// s_still_formats, plus a still_file_type line at its place in the extension table.
-struct still_format
-{
-	libfiles::image_format format = libfiles::image_format::unknown;
-	std::string_view extensions;
-	std::string_view description;
-	file_traits traits = file_traits::none;
-	// A loaded file keeps its encoded bytes in this form rather than decoding them.
-	df::image_format encoded = df::image_format::Unknown;
-	// Dimensions, metadata and, when asked for, a thumbnail, read without decoding the frame.
-	file_scan_result (*scan)(read_stream& s, libfiles::scan_intent intent, bool want_thumbnail,
-	                         files* decoder) = nullptr;
-	// Decodes a whole file for a load. The diagnostic names a source refused for its size. An edit's signal asks for
-	// the picture at the precision and in the range it holds, and is told what was kept.
-	core::surface_ptr (*load)(read_stream& s, load_diagnostic* diagnostic, picture_signal* edit) = nullptr;
-	// Decodes in-memory bytes for display or a thumbnail.
-	core::surface_ptr (*decode)(files& ff, core::cspan data, const still_decode_request& request) = nullptr;
-};
-
-std::span<const still_format> still_formats();
-const still_format* find_still_format(libfiles::image_format format);
-// The extension-table entry for a still format, built from its still_format.
-file_type still_file_type(libfiles::image_format format);
-// The JPEG entry's decoder. A friend of files, whose decoder state it uses.
-core::surface_ptr decode_still_jpeg(files& ff, core::cspan data, const still_decode_request& request);
-
-// Formats whose loaded files stay encoded: the bytes are the image.
-inline bool is_image_format(const libfiles::image_format& format)
-{
-	const auto* const still = find_still_format(format);
-	return still && still->encoded != df::image_format::Unknown;
+	return e->scale.width != 0 && e->scale.height != 0;
 }
 
-df::image_ptr load_image_file(core::cspan data);
-// want_thumbnail is opt-in because extracting an embedded thumbnail is not free: it reads the
-// thumbnail's bytes off the file and copies them, or decodes them, none of which a metadata scan
-// has any use for. decoder is the caller's own files instance, borrowed only when a thumbnail in
-// an awkward format has to be decoded; a null one makes the scan build its own.
-file_scan_result scan_photo(read_stream& s, libfiles::scan_intent intent = libfiles::scan_intent::index,
-                            bool want_thumbnail = false, files* decoder = nullptr);
-// The scan of a still libfiles reads with nothing added: JPEG, PNG, WebP, GIF, TIFF, PSD and BMP.
-file_scan_result scan_photo_libfiles(read_stream& s, libfiles::scan_intent intent = libfiles::scan_intent::index,
-                                     bool want_thumbnail = false, files* decoder = nullptr);
-// libfiles' rows of a structure or a listing, as the info pane's rows.
-metadata_kv_list to_metadata_kv(std::vector<libfiles::structure_row>& rows);
-// What a still format adds to a scan through libfiles.
-struct still_scan_extras
+static inline bool df_image_edits_has_crop_bounds(const df_image_edits* e)
 {
-	// Decompresses a JPEG XL's Brotli-compressed metadata box into at most max_size bytes, or answers
-	// nothing.
-	std::function<std::optional<std::vector<uint8_t>>(std::span<const uint8_t> compressed, std::string_view box_type,
-	                                                  size_t max_size)>
-		brotli;
-	// Decodes a thumbnail the container holds as a coded image - a HEIF thumbnail item - which a libfiles
-	// scan counts and leaves to a decoder. Run only for a caller that wants a thumbnail, before the Exif
-	// one.
-	std::function<void(read_stream& s, file_scan_result& result)> container_thumbnail;
-};
-
-file_scan_result scan_still_libfiles(read_stream& s, libfiles::scan_intent intent, bool want_thumbnail, files* decoder,
-                                     const still_scan_extras& extras);
-// HEIF/AVIF and JPEG XL through libfiles, including a HEIF thumbnail item and compressed JPEG XL boxes.
-file_scan_result scan_heif_libfiles(read_stream& s, libfiles::scan_intent intent, bool want_thumbnail, files* decoder);
-file_scan_result scan_jxl_libfiles(read_stream& s, libfiles::scan_intent intent, bool want_thumbnail, files* decoder);
-// An audio or video file as libfiles reads it, with its cover art's encoded bytes when asked for.
-struct media_scan_read
-{
-	std::shared_ptr<const libfiles::media_scan_result> scan;
-	core::blob cover_art;
-};
-
-// The ID3 picture type a file marks its front cover with. ID3 and FLAC type every picture they carry, and FFmpeg
-// names the type in an attached picture's comment.
-constexpr int id3_front_cover = 3;
-
-// Whether a picture a file carries, by its ID3 picture type, shows the recording and so can be its cover art. A
-// file's icons do not, and nor does "a bright coloured fish": the type a store embeds its drawing of the track's
-// waveform under, so that players do not take it for the cover.
-bool is_cover_art_picture_type(int id3_type);
-
-// Reads the container through libfiles, leaving the handle at the start for a decoder opened next.
-media_scan_read scan_media_file(const platform::file_ptr& f, libfiles::scan_intent intent, bool want_cover_art);
-// Takes the packet, cover art, tags and properties of a scan libfiles read, and its streams' facts too
-// when stream_facts is set: a scan that was not complete leaves those to FFmpeg.
-void apply_media_scan(file_scan_result& result, media_scan_read&& read, bool stream_facts);
-// The audio sample type as a stream codes its samples: a depth for PCM and lossless audio, none for lossy.
-prop::audio_sample_t coded_sample_type(unsigned bits_per_sample, bool float_samples);
-// The info panel's blocks for a scan: its tags under their native names, its packet when with_xmp, and
-// its structure.
-void add_media_blocks(const libfiles::media_scan_result& scan, av_media_info& info, bool with_xmp);
-// The info panel's streams and summary, from a scan alone.
-void describe_media_streams(const libfiles::media_scan_result& scan, av_media_info& info);
-// libfiles' descriptions over the rows of a session FFmpeg opened - each matched by the container's
-// stream number where FFmpeg records one (stream_ids[i] is info.streams[i]'s AVStream::id), else by its
-// place among the streams of its kind - and its blocks in place of FFmpeg's metadata.
-void overlay_media_scan(const libfiles::media_scan_result& scan, av_media_info& info,
-                        const std::vector<uint64_t>& stream_ids);
-// True when an ISO 639-2 code, bibliographic or terminological, names the UI's two-letter language.
-bool language_matches_ui(std::string_view iso639, std::string_view ui_language);
-
-namespace files_test_hooks
-{
-	// files::decode_jpeg, which every path that decodes a JPEG takes.
-	core::surface_ptr decode_jpeg(files& ff, core::cspan data, sizei target_extent, bool can_use_yuv,
-	                              decode_intent intent, bool& is_yuv);
+	return !df_quadd_is_empty(e->crop);
 }
 
-class files final : core::no_copy
+static inline df_quadd df_image_edits_crop_bounds(const df_image_edits* e, ld_size size)
 {
-	// libfiles' JPEG codecs, long-lived because setting libjpeg up is not free; each use resets them.
-	libfiles::jpeg_transformer _jpeg_transformer;
-	libfiles::jpeg_encoder _jpeg_encoder;
+	return df_quadd_is_empty(e->crop) ? df_quadd_from_size(size) : e->crop;
+}
 
-	// libfiles' decoders, which keep their codecs' state between images.
-	libfiles::decoder _decoder;
+df_quadd df_image_edits_perspective_bounds(const df_image_edits* e, ld_size size);
+df_quadd df_image_edits_effective_crop_bounds(const df_image_edits* e, ld_size size);
 
-	std::unique_ptr<av_scaler> _scaler{};
+static inline bool df_image_edits_has_perspective(const df_image_edits* e)
+{
+	return e->perspective_horizontal != DF_PHOTO_EDIT_DEFAULT_PERSPECTIVE_H ||
+	       e->perspective_vertical != DF_PHOTO_EDIT_DEFAULT_PERSPECTIVE_V;
+}
 
-	file_scan_result scan_raw(core::file_path path, std::string_view xmp_sidecar, bool load_thumb, sizei max,
-	                          libfiles::scan_intent intent);
+static inline bool df_image_edits_has_color_changes(const df_image_edits* e)
+{
+	return e->brightness != DF_PHOTO_EDIT_DEFAULT_BRIGHTNESS || e->contrast != DF_PHOTO_EDIT_DEFAULT_CONTRAST ||
+	       e->saturation != DF_PHOTO_EDIT_DEFAULT_SATURATION || e->vibrance != DF_PHOTO_EDIT_DEFAULT_VIBRANCE ||
+	       e->darks != DF_PHOTO_EDIT_DEFAULT_DARKS || e->midtones != DF_PHOTO_EDIT_DEFAULT_MIDTONES ||
+	       e->lights != DF_PHOTO_EDIT_DEFAULT_LIGHTS || e->temperature != DF_PHOTO_EDIT_DEFAULT_TEMPERATURE ||
+	       e->tint != DF_PHOTO_EDIT_DEFAULT_TINT;
+}
 
-	// The scan of a still held whole in memory. Takes the bytes because a still kept encoded becomes its own
-	// thumbnail and full image without a copy.
-	file_scan_result scan_still_bytes(core::blob data, libfiles::scan_intent intent, bool load_thumb, bool want_image,
-	                                  sizei max_thumb_size);
+static inline double df_image_edits_rotation_angle(const df_image_edits* e)
+{
+	return df_quadd_angle(e->crop);
+}
 
-	// The write itself. update() wraps it so the post-write re-scan happens where the coherent
-	// handle is still valid and the handle never escapes. An audio or video copy is staged from the
-	// source's packets by av_remux, and then given the source's metadata, with the edits as their own;
-	// what a repairing copy left out is told to `av_report`.
-	platform::file_op_result update_impl(core::file_path path_src, core::file_path path_dst,
-	                                     const metadata_edits& metadata_edits, const image_edits& photo_edits,
-	                                     const file_encode_params& params, bool create_original,
-	                                     std::string_view src_xmp_name, std::string_view dst_xmp_name,
-	                                     const file_update_publish& publish, bool* live_file_maybe_changed,
-	                                     const av_edits* av = nullptr, const core::cancel_token* cancel = nullptr,
-	                                     file_update_result* av_report = nullptr);
+static inline bool df_image_edits_has_rotation(const df_image_edits* e)
+{
+	return df_image_edits_rotation_angle(e) != 0.0;
+}
 
-	// What every write does once it is down: the re-scan through the handle that wrote it.
-	void finish_update(file_update_result& result, bool live_file_maybe_changed, core::file_path path_dst,
-	                   std::string_view dst_xmp_name, const rescan_spec& rescan);
+bool df_image_edits_has_crop(const df_image_edits* e, ld_size image_extent);
+bool df_image_edits_has_changes(const df_image_edits* e, ld_size image_extent);
+bool df_image_edits_is_empty(const df_image_edits* e);
+bool df_image_edits_is_no_loss(const df_image_edits* e, ld_size image_extent);
 
-	// The JPEG an edit wrote of source, with source's gain map after it, edited as the photo was; or, when
-	// source has none or it cannot be edited, saying none follows. A gain map is the photo's own frame at a
-	// resolution of its own, so what moves the photo's pixels moves its pixels the same way, at its scale;
-	// the photo's colour edits change what it scales, not it. turn is the lossless turn the photo took,
-	// which the gain map takes losslessly too where its blocks allow. The edits are read against
-	// photo_extent, the photo's stored frame.
-	core::blob with_edited_gain_map(std::span<const uint8_t> edited, std::span<const uint8_t> source,
-	                                const image_edits& edits, sizei photo_extent, simple_transform turn);
-	std::vector<uint8_t> edit_gain_map(std::span<const uint8_t> gain_map, const image_edits& edits, sizei photo_extent,
-	                                   simple_transform turn);
-	// A JPEG with a gain map from another format, or one made for an HDR picture, attached after it as Ultra HDR
-	// writes one: encoded, given its metadata in Adobe's and ISO 21496-1's schemes, and signalled in the primary. The
-	// primary as it was, the gain map left behind, when that cannot be done.
-	core::blob with_gain_map(std::span<const uint8_t> primary, const gain_map_surface& gain_map);
-	// A gain map encoded as a JPEG holds one, bare of what makes it a gain map, against the tables of the JPEG it
-	// was where tables are given.
-	std::vector<uint8_t> encode_gain_map(const core::const_surface_ptr& map, std::span<const uint8_t> tables);
+const df_image* df_apply_image_edits(const df_image* source, const df_image_edits* photo_edits, const df_cancel* cancel,
+                                     uint32_t cancel_gen, const lf_hdr_description* hdr, dd_view_u8 profile);
 
-	av_scaler& scaler();
-	core::surface_ptr decode_jpeg(core::cspan data, sizei target_extent, bool can_use_yuv,
-	                              std::optional<core::orientation> orientation_override, bool& is_yuv,
-	                              const core::cancel_token& token, decode_intent intent,
-	                              bool fit_within_target = false);
+bool df_edited_gain_map(const df_gain_map_surface* gain_map, const df_image_edits* edits, ld_size photo_extent,
+                        df_gain_map_surface* out);
 
-	friend core::surface_ptr files_test_hooks::decode_jpeg(files& ff, core::cspan data, sizei target_extent,
-	                                                       bool can_use_yuv, decode_intent intent, bool& is_yuv);
+typedef enum df_face_name_edit_kind
+{
+	DF_FACE_EDIT_NAME = 0,
+	DF_FACE_EDIT_REMOVE,
+	DF_FACE_EDIT_RENAME
+} df_face_name_edit_kind;
 
-	// The still_format entry for JPEG decodes through the decoder state this object holds.
-	friend core::surface_ptr decode_still_jpeg(files& ff, core::cspan data, const still_decode_request& request);
+typedef struct df_face_name_edit
+{
+	df_face_name_edit_kind what;
+	bool has_area;
+	df_rectd area;
+	char name[DF_NAME_CAP];
+	char to[DF_NAME_CAP];
+} df_face_name_edit;
 
-	// Shared by the two fit_within overloads; defined in files.cpp, where both instantiate it.
-	template <typename Ptr> Ptr fit_within_impl(Ptr surface_in, sizei ceiling);
+typedef struct df_face_name_edits
+{
+	df_array edits; /* df_face_name_edit */
+	ld_size stored;
+	dd_orientation orientation;
+} df_face_name_edits;
 
-public:
-	files();
-	~files();
+void df_face_name_edits_init(df_face_name_edits* f);
+void df_face_name_edits_free(df_face_name_edits* f);
+dd_status df_face_name_edits_copy(df_face_name_edits* dst, const df_face_name_edits* src);
 
-	df::const_image_ptr surface_to_image(const core::const_surface_ptr& surface_in,
-	                                     const libfiles::metadata_blocks& metadata, const file_encode_params& params,
-	                                     df::image_format format);
-	df::const_image_ptr surface_to_thumbnail(const core::const_surface_ptr& surface_in);
-	core::surface_ptr image_to_surface(const df::const_image_ptr& image, sizei scale_hint = {},
-	                                   bool can_use_yuv = false, const core::cancel_token& token = {},
-	                                   decode_intent intent = decode_intent::display);
-	core::surface_ptr image_to_surface(core::cspan data, sizei scale_hint = {}, bool can_use_yuv = false,
-	                                   decode_intent intent = decode_intent::display);
-	// In-memory bytes decoded as the request asks; image_to_surface asks for the target alone.
-	core::surface_ptr decode_still(core::cspan data, const still_decode_request& request);
+typedef struct df_metadata_edits
+{
+	bool has_title;
+	char title[DF_LINE_CAP];
+	bool has_copyright_notice;
+	char copyright_notice[DF_LINE_CAP];
+	bool has_copyright_creator;
+	char copyright_creator[DF_LINE_CAP];
+	bool has_copyright_source;
+	char copyright_source[DF_LINE_CAP];
+	bool has_copyright_credit;
+	char copyright_credit[DF_LINE_CAP];
+	bool has_copyright_url;
+	char copyright_url[DF_LINE_CAP];
+	bool has_description;
+	char description[DF_MESSAGE_CAP];
+	bool has_comment;
+	char comment[DF_MESSAGE_CAP];
+	bool has_synopsis;
+	char synopsis[DF_MESSAGE_CAP];
+	bool has_artist;
+	char artist[DF_LINE_CAP];
+	bool has_album;
+	char album[DF_LINE_CAP];
+	bool has_album_artist;
+	char album_artist[DF_LINE_CAP];
+	bool has_genre;
+	char genre[DF_LINE_CAP];
+	bool has_show;
+	char show[DF_LINE_CAP];
 
-	// Reduces a surface to fit within a ceiling, never enlarging: a picture already inside it comes
-	// back untouched, and so does one no resampler would take. Whoever asks for a ceiling wants a
-	// bound on the pixels it will hold, not a size to fill.
-	core::surface_ptr fit_within(core::surface_ptr surface_in, sizei ceiling);
-	core::const_surface_ptr fit_within(core::const_surface_ptr surface_in, sizei ceiling);
+	bool has_date_original;
+	int64_t date_original;
+	bool has_date_created;
+	int64_t date_created;
 
-	// A 64-bit perceptual hash of the picture, or 0 when it has too little detail to identify.
-	// Reads the stored pixels, not the oriented ones, so a file whose only change is an orientation
-	// tag still hashes as the same picture. Decoding at the hash's own extent is the point: a JPEG
-	// scales in the DCT domain, so this costs a fraction of a full decode.
-	uint64_t calc_perceptual_hash(core::cspan encoded);
-	static uint64_t calc_perceptual_hash(const core::const_surface_ptr& surface);
+	bool has_season;
+	int32_t season;
+	bool has_episode;
+	df_xy16 episode;
+	bool has_year;
+	int32_t year;
+	bool has_rating;
+	int32_t rating;
+	bool has_label;
+	char label[DF_SHORT_TEXT_CAP];
+	bool has_orientation;
+	dd_orientation orientation;
 
-	// The same picture hashed in all four quarter turns, so a rotated copy can be recognised. One
-	// decode and one reduction serve all four.
-	crypto::phash_rotations calc_perceptual_hash_rotations(core::cspan encoded);
-	static crypto::phash_rotations calc_perceptual_hash_rotations(const core::const_surface_ptr& surface);
+	bool has_track_num;
+	df_xy16 track_num;
+	bool has_disk_num;
+	df_xy16 disk_num;
 
-	// Bytes a decode must allocate before its result can be scaled down. libjpeg reduces while
-	// decoding, by up to 1/8, so a JPEG never materialises its full frame; the other deferred codecs
-	// build the whole thing at native size first.
-	static int64_t estimate_decode_bytes(const df::const_image_ptr& image, sizei scale_hint);
-	static int64_t estimate_decode_bytes(sizei source_dimensions, int bytes_per_pixel = 4);
+	df_tag_set add_tags;
+	df_tag_set remove_tags;
 
-	// True when that allocation is more than render::max_decode_bytes allows on this machine.
-	static bool exceeds_decode_budget(const df::const_image_ptr& image, sizei scale_hint);
-	static bool exceeds_decode_budget(sizei source_dimensions, int bytes_per_pixel = 4);
-	core::pixel_difference_result pixel_difference(const df::const_image_ptr& expected,
-	                                               const df::const_image_ptr& actual);
+	bool remove_rating;
 
-	bool save(core::file_path path, const file_load_result& loaded);
+	bool has_location_coordinate;
+	df_gps location_coordinate;
+	bool remove_location_coordinate;
+	bool has_location_place;
+	char location_place[DF_LINE_CAP];
+	bool has_location_state;
+	char location_state[DF_LINE_CAP];
+	bool has_location_country;
+	char location_country[DF_LINE_CAP];
 
-	static std::string_view to_string(const df::image_format f)
-	{
-		switch (f)
-		{
-		case df::image_format::JPEG: return "JPEG";
-		case df::image_format::PNG: return "PNG";
-		case df::image_format::WEBP: return "WEBP";
-		case df::image_format::JXL: return "JXL";
-		case df::image_format::AVIF: return "AVIF";
-		case df::image_format::Unknown: break;
-		default:;
-		}
+	bool has_faces;
+	df_face_name_edits faces;
+} df_metadata_edits;
 
-		return "Unknown";
-	}
+void df_metadata_edits_init(df_metadata_edits* m);
+void df_metadata_edits_free(df_metadata_edits* m);
+dd_status df_metadata_edits_copy(df_metadata_edits* dst, const df_metadata_edits* src);
+bool df_metadata_edits_has_changes(const df_metadata_edits* m);
 
-	static file_type_ref file_type_from_name(core::file_path path);
-	static file_type_ref file_type_from_name(std::string_view name);
+static inline bool df_metadata_edits_changes_presentation(const df_metadata_edits* m)
+{
+	return m->has_orientation;
+}
 
-	// A few media extensions are also common source extensions - .ts is both an MPEG-2 transport
-	// stream and a TypeScript file. Where the container carries a signature strong enough to settle
-	// it, the header answers before anything tries to decode the bytes as media. Only extensions
-	// has_media_header_rule accepts are covered; everything else is left to the decoder as before.
-	static constexpr size_t media_header_probe_bytes = libfiles::identify_bytes;
-	static bool has_media_header_rule(std::string_view extension);
-	static bool media_header_matches(std::string_view extension, core::cspan header);
+typedef struct df_archive_item
+{
+	char filename[DF_PATH_CAP];
+	dd_string full_name;
+	uint64_t uncompressed_size;
+	uint64_t compressed_size;
+	int64_t modified;
+} df_archive_item;
 
-	// Whether pixels can be written to a file of this extension: JPEG, PNG, WebP and JPEG XL. A file
-	// is rewritten in place only where its format is also one Diffractor edits.
-	static bool can_save(core::file_path path);
-	static bool can_save_extension(std::string_view ext);
-	// What a save picker offers for a picture: the formats Diffractor writes, JPEG first.
-	static std::vector<platform::file_dialog_filter> picture_save_filters();
-	// Whether Rotate turns the file in place: one whose pixels Diffractor saves, or a HEIF or JPEG XL, whose own
-	// structure keeps the turn.
-	static bool can_turn(core::file_path path);
-	// Whether an edit of a picture of these dimensions is saved over the file itself: any edit in a format Diffractor
-	// writes, and quarter turns alone in one that keeps a turn. Anything else is saved as a JPEG of its own.
-	static bool saves_in_place(core::file_path path, const image_edits& edits, sizei dimensions);
-	// Whether a save of these edits over the file leaves its pixels as they are: quarter turns alone, of a HEIF or a
-	// JPEG XL whose own structure keeps them. Reads a JPEG XL's header.
-	static bool turns_in_place(core::file_path path, const image_edits& edits, sizei dimensions);
-	static bool is_jpeg(core::file_path path);
-	static bool is_jpeg(std::string_view name);
-	static bool is_raw(core::file_path path);
-	static bool is_raw(std::string_view name);
-	static bool is_jpeg(uint32_t header);
+/* ---- Still format table & scan/decode helpers ---------------------------------------------------------------- */
 
-	// want_image asks for `full_image`: the whole encoded file wrapped for display. A still read whole is
-	// wrapped as read, so it costs holding the bytes; a scan that will not display them leaves it unset.
-	file_scan_result scan_file(core::file_path path, bool load_thumb, file_type_ref ft,
-	                           std::string_view xmp_sidecar = {}, sizei max_thumb_size = {},
-	                           libfiles::scan_intent intent = libfiles::scan_intent::index, bool want_image = false);
+typedef struct df_still_decode_request
+{
+	ld_size target_extent;
+	bool can_use_yuv;
+	df_decode_intent intent;
+	bool fit_within_target;
+} df_still_decode_request;
 
-	// Scan an already-open file (see files.cpp). Lets a just-edited file be re-scanned
-	// through the coherent handle returned by replace_file, avoiding a stale SMB by-name reopen.
-	file_scan_result scan_file(const platform::file_ptr& f, core::file_path path, bool load_thumb, file_type_ref ft,
-	                           std::string_view xmp_sidecar = {}, sizei max_thumb_size = {},
-	                           libfiles::scan_intent intent = libfiles::scan_intent::index, bool want_image = false);
+typedef struct df_still_format
+{
+	lf_image_format format;
+	dd_string extensions;
+	dd_string description;
+	df_file_traits traits;
+	df_image_format encoded;
+	df_file_scan_result (*scan)(const dd_file_reader* reader, lf_scan_intent intent, bool want_thumbnail,
+	                            struct df_files* decoder);
+	df_image* (*load)(dd_view_u8 data, df_load_diagnostic* diagnostic, df_picture_signal* edit);
+	df_image* (*decode)(struct df_files* ff, dd_view_u8 data, const df_still_decode_request* request);
+} df_still_format;
 
-	// The bytes of a still that a thumbnail scan reads whole, read on their own so that reading is the only
-	// file access the scan makes: scan_thumbnail_source needs no file, so a caller can keep every read on one
-	// thread and decode on others. Empty when the file is not such a still, cannot be read whole, or is past
-	// the size scan_file reads whole - which reads it in pieces instead, for its metadata alone.
-	static core::blob read_thumbnail_source(core::file_path path, file_type_ref ft);
-	// scan_file's thumbnail scan of a still, from the bytes read_thumbnail_source read.
-	file_scan_result scan_thumbnail_source(core::blob data, sizei max_thumb_size);
+typedef struct df_still_format_view
+{
+	const df_still_format* p;
+	size_t len;
+} df_still_format_view;
 
-	// An edit's intent develops a raw file at sixteen bits a channel; a file kept encoded is decoded at the
-	// intent its to_surface asks for.
-	file_load_result load(core::file_path path, bool can_load_preview, decode_intent intent = decode_intent::display);
+df_still_format_view df_still_formats(void);
+const df_still_format* df_find_still_format(lf_image_format format);
+df_file_type df_still_file_type(lf_image_format format);
+df_image* df_decode_still_jpeg(struct df_files* ff, dd_view_u8 data, const df_still_decode_request* request);
 
-	file_update_result update(core::file_path path_src, core::file_path path_dst, const metadata_edits& metadata_edits,
-	                          const image_edits& photo_edits, const file_encode_params& params, bool create_original,
-	                          std::string_view src_xmp_name, std::string_view dst_xmp_name = {},
-	                          const rescan_spec& rescan = {}, const file_update_publish& publish = {});
+static inline bool df_is_image_format(lf_image_format format)
+{
+	const df_still_format* still = df_find_still_format(format);
+	return still != NULL && still->encoded != DF_IMAGE_FORMAT_UNKNOWN;
+}
 
-	file_update_result update(const core::file_path path, const metadata_edits& metadata_edits,
-	                          const image_edits& photo_edits, const file_encode_params& params,
-	                          const bool create_original, const std::string_view xmp_name,
-	                          const rescan_spec& rescan = {})
-	{
-		return update(path, path, metadata_edits, photo_edits, params, create_original, xmp_name, xmp_name, rescan);
-	}
+df_encoded_image* df_load_image_file(dd_view_u8 data);
+const df_image* df_load_image_file_bytes(dd_view_u8 data);
+df_file_scan_result df_scan_photo(const dd_file_reader* reader, lf_scan_intent intent, bool want_thumbnail,
+                                  struct df_files* decoder);
+df_file_scan_result df_scan_photo_libfiles(const dd_file_reader* reader, lf_scan_intent intent, bool want_thumbnail,
+                                           struct df_files* decoder);
+void df_to_metadata_kv(const dd_block* block, lf_structure_row_list rows, df_metadata_kv_list* out);
 
-	// Edit's lossless audio and video edits, written as update() writes a photo's: the copy is staged beside
-	// the destination, given the source's metadata - its packet, with the rating and tags in `carried`, which
-	// a format keeps besides its packet too - kept as a backup when asked, swapped in and re-scanned. A
-	// cancelled copy reports CANCELLED and leaves nothing behind. An MP4 asked for its index first, or whose
-	// source had it there, has it moved there last of all, where no metadata update can move it again. A repaired
-	// copy that left part of the file out replaces it only when a backup keeps the file.
-	file_update_result update_av(core::file_path path_src, core::file_path path_dst, const av_edits& edits,
-	                             const metadata_edits& carried, bool create_original, std::string_view src_xmp_name,
-	                             std::string_view dst_xmp_name, const rescan_spec& rescan,
-	                             const core::cancel_token& cancel);
+typedef struct df_still_scan_extras
+{
+	lf_brotli_decompressor brotli;
+	/* Returns the unpublished thumbnail and reports its own transform on success. */
+	df_image* (*container_thumbnail)(void* ctx, const dd_file_reader* reader, bool* orientation_applied);
+	void* container_ctx;
+} df_still_scan_extras;
 
-	static std::vector<archive_item> list_archive(core::file_path zip_file_path);
+df_file_scan_result df_scan_still_libfiles(const dd_file_reader* reader, lf_scan_intent intent, bool want_thumbnail,
+                                           struct df_files* decoder, const df_still_scan_extras* extras);
+df_file_scan_result df_scan_heif_libfiles(const dd_file_reader* reader, lf_scan_intent intent, bool want_thumbnail,
+                                          struct df_files* decoder);
+df_file_scan_result df_scan_jxl_libfiles(const dd_file_reader* reader, lf_scan_intent intent, bool want_thumbnail,
+                                         struct df_files* decoder);
 
-	// A Commodore 64 image's listing, as lib64 lists it, drawn by lib64 into a bgrx8 surface eight pixels a
-	// character, the glyphs in fg on bg; null when there is nothing to draw. The caller scales the texture to
-	// fit the space it has.
-	static core::const_surface_ptr c64_listing_surface(const lib64::media_listing& listing, uint32_t fg, uint32_t bg);
-	// A Commodore 64 image's listing as its properties: the name it gives itself as its title, and the names of
-	// the files it holds as its contents, so a search finds a game by a file on its disk.
-	static file_scan_result scan_c64_media(core::cspan data);
-	// A .sid tune's header as its properties: title, author, release, tunes and chip.
-	static file_scan_result scan_sid(core::cspan data);
+/* ---- Media scan helpers -------------------------------------------------------------------------------------- */
+
+typedef struct df_media_scan_read
+{
+	const lf_media_scan_result* scan;
+	const dd_allocator* scan_alloc;
+	bool scan_allocated;
+	df_array cover_art; /* uint8_t */
+} df_media_scan_read;
+
+void df_media_scan_read_init(df_media_scan_read* r);
+void df_media_scan_read_free(df_media_scan_read* r);
+
+enum
+{
+	DF_ID3_FRONT_COVER = 3
 };
+
+bool df_is_cover_art_picture_type(int32_t id3_type);
+df_media_scan_read df_scan_media_file(const sys_file* f, lf_scan_intent intent, bool want_cover_art);
+const lf_media_scan_result* df_scan_media_reader(dd_file_reader reader, lf_scan_intent intent, bool inspect_structure);
+void df_apply_media_scan(df_file_scan_result* result, df_media_scan_read* read, bool stream_facts);
+df_audio_sample_t df_coded_sample_type(uint32_t bits_per_sample, bool float_samples);
+void df_add_media_blocks(const lf_media_scan_result* scan, struct df_av_media_info* info, bool with_xmp);
+void df_describe_media_streams(const lf_media_scan_result* scan, struct df_av_media_info* info);
+void df_overlay_media_scan(const lf_media_scan_result* scan, struct df_av_media_info* info, dd_view_u64 stream_ids);
+bool df_language_matches_ui(dd_string iso639, dd_string ui_language);
+
+/* ---- The df_files instance ----------------------------------------------------------------------------------- */
+
+typedef struct df_files
+{
+	lf_jpeg_transformer* jpeg_transformer;
+	lf_jpeg_encoder* jpeg_encoder;
+	lf_decoder* decoder;
+	struct df_av_scaler* scaler;
+} df_files;
+
+dd_status df_files_init(df_files* self);
+void df_files_free(df_files* self);
+
+/* metadata and params may be NULL: none, and df_file_encode_params_default's. */
+const df_encoded_image* df_files_surface_to_image(df_files* self, const df_image* surface_in,
+                                                  const lf_embedded_metadata* metadata,
+                                                  const df_file_encode_params* params, df_image_format format,
+                                                  dd_error* error);
+const df_encoded_image* df_files_surface_to_thumbnail(df_files* self, const df_image* surface_in);
+df_image* df_files_image_to_surface(df_files* self, const df_encoded_image* image, ld_size scale_hint, bool can_use_yuv,
+                                    const df_cancel* cancel, uint32_t cancel_gen, df_decode_intent intent);
+df_image* df_files_bytes_to_surface(df_files* self, dd_view_u8 data, ld_size scale_hint, bool can_use_yuv,
+                                    df_decode_intent intent);
+df_image* df_files_decode_still(df_files* self, dd_view_u8 data, const df_still_decode_request* request);
+
+const df_image* df_files_fit_within(df_files* self, const df_image* surface_in, ld_size ceiling);
+
+uint64_t df_files_calc_perceptual_hash(df_files* self, dd_view_u8 encoded);
+uint64_t df_files_calc_perceptual_hash_surface(const df_image* surface);
+df_phash_rotations df_files_calc_perceptual_hash_rotations(df_files* self, dd_view_u8 encoded);
+df_phash_rotations df_files_calc_perceptual_hash_rotations_surface(const df_image* surface);
+
+int64_t df_files_estimate_decode_bytes_image(const df_encoded_image* image, ld_size scale_hint);
+int64_t df_files_estimate_decode_bytes(ld_size source_dimensions, int32_t bytes_per_pixel);
+bool df_files_exceeds_decode_budget_image(const df_encoded_image* image, ld_size scale_hint);
+bool df_files_exceeds_decode_budget(ld_size source_dimensions, int32_t bytes_per_pixel);
+int64_t df_render_max_decode_bytes(void);
+void df_render_set_max_decode_bytes(int64_t bytes);
+draw_pixel_difference df_files_pixel_difference(df_files* self, const df_encoded_image* expected,
+                                                const df_encoded_image* actual);
+
+bool df_files_save(df_files* self, dd_string path, const df_file_load_result* loaded);
+
+df_file_type_ref df_files_file_type_from_name(dd_string name);
+
+enum
+{
+	DF_MEDIA_HEADER_PROBE_BYTES = LF_IDENTIFY_BYTES
+};
+
+bool df_files_has_media_header_rule(dd_string extension);
+bool df_files_media_header_matches(dd_string extension, dd_view_u8 header);
+
+bool df_files_can_save(dd_string path);
+bool df_files_can_save_extension(dd_string ext);
+pf_file_filters df_files_picture_save_filters(pf_file_filter out[5]);
+bool df_files_can_turn(dd_string path);
+bool df_files_saves_in_place(dd_string path, const df_image_edits* edits, ld_size dimensions);
+bool df_files_turns_in_place(dd_string path, const df_image_edits* edits, ld_size dimensions);
+bool df_files_is_jpeg(dd_string name_or_path);
+bool df_files_is_raw(dd_string name_or_path);
+
+df_file_scan_result df_files_scan_file(df_files* self, dd_string path, bool load_thumb, df_file_type_ref ft,
+                                       dd_string xmp_sidecar, ld_size max_thumb_size, lf_scan_intent intent,
+                                       bool want_image);
+df_file_scan_result df_files_scan_open_file(df_files* self, const sys_file* f, dd_string path, bool load_thumb,
+                                            df_file_type_ref ft, dd_string xmp_sidecar, ld_size max_thumb_size,
+                                            lf_scan_intent intent, bool want_image);
+df_file_scan_result df_files_scan_reader(df_files* self, const dd_file_reader* reader, dd_string path, bool load_thumb,
+                                         df_file_type_ref ft, dd_string xmp_sidecar, ld_size max_thumb_size,
+                                         lf_scan_intent intent, bool want_image);
+
+/* Reads a still's bytes for thumbnailing into out (df_array of uint8_t). */
+dd_status df_files_read_thumbnail_source(dd_string path, df_file_type_ref ft, df_array* out);
+df_file_scan_result df_files_scan_thumbnail_source(df_files* self, dd_view_u8 data, ld_size max_thumb_size);
+
+df_file_load_result df_files_load(df_files* self, dd_string path, bool can_load_preview, df_decode_intent intent);
+
+df_file_update_result df_files_update(df_files* self, dd_string path_src, dd_string path_dst,
+                                      const df_metadata_edits* metadata_edits, const df_image_edits* photo_edits,
+                                      const df_file_encode_params* params, bool create_original, dd_string src_xmp_name,
+                                      dd_string dst_xmp_name, const df_rescan_spec* rescan,
+                                      const df_file_update_publish* publish);
+
+df_file_update_result df_files_update_in_place(df_files* self, dd_string path, const df_metadata_edits* metadata_edits,
+                                               const df_image_edits* photo_edits, const df_file_encode_params* params,
+                                               bool create_original, dd_string xmp_name, const df_rescan_spec* rescan);
+
+df_file_update_result df_files_update_av(df_files* self, dd_string path_src, dd_string path_dst,
+                                         const struct df_av_edits* edits, const df_metadata_edits* carried,
+                                         bool create_original, dd_string src_xmp_name, dd_string dst_xmp_name,
+                                         const df_rescan_spec* rescan, const df_cancel* cancel, uint32_t cancel_gen);
+
+/* Appends df_archive_item records to out (initialized df_array of df_archive_item). */
+dd_status df_files_list_archive(dd_string zip_file_path, df_array* out);
+
+/* Draws listing into a BGRX8 df_image (refs 1). Caller releases with df_image_release. */
+const df_image* df_files_c64_listing_surface(const c64_listing* listing, uint32_t fg, uint32_t bg);
+df_file_scan_result df_files_scan_c64_media(dd_view_u8 data);
+df_file_scan_result df_files_scan_sid(dd_view_u8 data);
+
+df_file_op_result df_replace_file(dd_string dst, dd_string src, bool create_original);
+
+df_file_op_result df_replacement_flush_result(bool flushed, dd_string error_message);
+
+typedef struct df_file_read_stream
+{
+	sys_file file;
+	uint64_t size;
+	uint64_t window_start;
+	size_t window_len;
+	df_array buffer;
+} df_file_read_stream;
+
+void df_file_read_stream_init(df_file_read_stream* s);
+bool df_file_read_stream_open(df_file_read_stream* s, dd_string path);
+bool df_file_read_stream_read(df_file_read_stream* s, uint64_t offset, uint8_t* out, size_t len);
+void df_file_read_stream_close(df_file_read_stream* s);
+
+void df_files_set_before_update_publish_for_test(void (*fn)(dd_string path));
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

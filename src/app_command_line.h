@@ -1,4 +1,4 @@
-﻿// This file is part of the Diffractor photo and video organizer
+// This file is part of the Diffractor photo and video organizer
 // Copyright 2026  Zac Walker
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
@@ -9,37 +9,48 @@
 // passes, the test suite's switches, an agent session (-mcp) and its options, a single tool call (-tool:), and the
 // profile and collection a run keeps apart from the user's.
 
-#pragma once
+#ifndef DF_APP_COMMAND_LINE_H
+#define DF_APP_COMMAND_LINE_H
 
+#include "df_base.h"
 #include "libdesktop/ui/agent.h"
 
-struct command_line_t
+typedef struct df_command_line
 {
-	core::file_path selection;
-	core::item_selector folder_path;
+	char selection[DF_PATH_CAP];
+	char folder_path[DF_PATH_CAP];
+	bool folder_recursive;
 
-	bool no_gpu = false;
-	bool no_indexing = false;
-	bool new_window = false;
-	bool console_test = false;
-	std::string test_filter = "*";
-	std::string test_temp_folder;
-	bool validate_po = false;
+	bool no_gpu;
+	bool no_indexing;
+	bool new_window;
+	bool console_test;
+	char test_filter[256];
+	char test_temp_folder[DF_PATH_CAP];
+	bool validate_po;
 
-	// -mcp: serve tools to an agent on stdin and stdout, -mcp-ui: where its window is, -mcp-allow: what beyond reading
-	// it may do, and -tool:<name> key=value...: one tool, called once without a session, its result printed as JSON.
-	// docs/mcp.md owns the session.
-	ui::agent_command_line agent;
+	ui_agent_command_line agent;
 
-	// Keeps settings, the index and the map's tiles in this folder instead of the user's (-profile:<folder>).
-	std::string profile_folder;
-	// The collection is this folder and no other, and the window opens on it (-collection:<folder>). With no
-	// -profile it implies -profile:<folder>-profile, so the user's own collection settings are never replaced.
-	std::string collection_folder;
+	char profile_folder[DF_PATH_CAP];
+	char collection_folder[DF_PATH_CAP];
 
-	void parse(std::string_view command_line_text);
-	std::string format_restart_cmd_line() const;
-	bool can_forward_file() const;
-};
+	/* Backing storage for agent's dd_string views so they stay valid as long as this struct does. */
+	char raw_text[DF_MESSAGE_CAP];
+} df_command_line;
 
-extern command_line_t command_line;
+/* Process-wide parsed command line. UI thread during startup, read-only afterwards. */
+df_command_line* df_command_line_get(void);
+
+/* Resets cl to defaults ("*" test_filter, all flags false, empty paths). */
+void df_command_line_reset(df_command_line* cl);
+
+/* Parses command_line_text into cl. */
+dd_status df_command_line_parse(df_command_line* cl, dd_string command_line_text);
+
+/* Formats the restart flags (" -no-gpu -no-indexing -new-window") into out and returns a view. */
+dd_string df_command_line_format_restart(const df_command_line* cl, dd_slice_u8 out);
+
+/* Whether this command line is a plain file open that can be forwarded to an existing window. */
+bool df_command_line_can_forward_file(const df_command_line* cl);
+
+#endif

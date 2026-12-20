@@ -46,7 +46,7 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
-    <release version="1.27.6" date="2026-12-13">
+    <release version="1.28.0" date="2026-12-20">
       <url type="details">https://www.diffractor.com/releases</url>
     </release>
   </releases>

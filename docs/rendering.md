@@ -1,268 +1,351 @@
 # Rendering
 
-This document owns what Diffractor draws through libdesktop's renderer: image budgets, presentation, video
-decode and hardware decode, HDR, subtitles, Diffractor's own software rasterisers, and graphics fallbacks. The
-draw backends - Direct3D 11 and the software renderer, devices, text, textures and the texture pool - are
-libdesktop's, and its [render.md](https://github.com/ZacWalk/libdesktop/blob/main/docs/render.md) describes them.
-[Design](design.md) owns visible behavior, [Zoom](zoom.md) scale, center and sampling, [File I/O](file-io.md)
-decoded-image acquisition, and [Implementation](implementation.md) thread publication.
+How Diffractor gets its pixels to the screen. libdesktop owns the backends, surfaces, textures, the draw list and
+presentation ([draw.md](../../libdesktop/docs/draw.md), [drawing](../../libdesktop/docs/design.md#drawing)), and its
+platform layer owns the graphics device, its loss and the GPU crash guard
+([platform.md](../../libdesktop/docs/platform.md)). This document holds what is Diffractor's own: which renderer draws
+each window, what stays decoded, how stills, video and audio reach the screen, the pictures Diffractor rasterises
+itself, subtitles, video decode, HDR video and stills, colour profiles, and what follows a lost device or a failed
+decode. Scale and centre are [zoom.md](zoom.md)'s; reading files is [file-io.md](file-io.md)'s.
 
 ## Backends
 
-The view draws with Direct3D 11 where it works. Dialogs and popups draw with the software renderer, and so does
-every window when GPU use is off (`-no-gpu`, which `.\dd.ps1 cpu` passes) or once the device is lost. Both must
-show the same picture: a change that differs between them is incomplete until they agree or this document states
-the difference. Two differences are intended: Direct3D dithers a colour an eight-bit target cannot hold, and it
-draws the audio visualizer's bars as blocks of coloured glass where the software renderer draws the classic
-raised bars ([render.md](https://github.com/ZacWalk/libdesktop/blob/main/docs/render.md#textures-video-and-vertices)).
-A picture with a look of its own - the sidebar's charts, the cartridge's shadow - is rasterised on the CPU into a
-surface and drawn as a texture, so it cannot differ.
+dd's [rendering rule](../../dd/docs/apps.md#rendering) has Diffractor choose its renderer: `df_app_config` asks
+libdesktop for `PF_RENDER_AUTO`. libdesktop reads `-gpu` and `-cpu` only for an application whose default is
+software, so Diffractor's executable takes neither, and its command line ignores them as it ignores every switch it
+does not know.
 
-Alpha animation runs only while `render::animations_enabled()` allows it, and only through `ui::animate_alpha`.
-Under the software renderer every transition completes at once, with the same result.
+libdesktop draws a window on the CPU when the window asks for software, while an agent session runs, and when the
+window is neither the application's main window (`PF_WINDOW_APP`) nor one that asks for the GPU (`PF_WINDOW_GPU`). No
+Diffractor window asks for the GPU:
 
-## Image Budgets
+| Window | Drawn by |
+| --- | --- |
+| The main window, on Windows | Direct3D 11 on a hardware device; the CPU rasteriser when none can be made |
+| The other screen | The CPU rasteriser |
+| Menus, popups and dialogs | The CPU rasteriser |
+| Every window of an agent session (`-mcp`, `-tool:`) | The CPU rasteriser |
+| Every window on Linux | The CPU rasteriser, its frames presented through SDL_GPU |
 
-Decoded surfaces and textures are bounded separately from encoded thumbnails and source bytes. A source whose
-decode would pass the decode budget is refused before allocation
-([File I/O](file-io.md#when-an-image-cannot-be-shown)). An edit's sixteen bits a channel cost twice the bytes, so
-where only a byte a channel fits, the edit is decoded at that, an HDR picture as its SDR rendition. A texture's
-extent is fitted, aspect kept, inside the budget the renderer publishes - the pixels a texture may cost, which
-libdesktop takes from the GPU's memory, and the largest edge the device accepts - so an over-wide panorama is
-shown scaled down rather than failing its upload.
+Both renderers draw the same draw list, so a window looks the same whichever draws it. The visualiser's bars are
+rounded rectangles in that list, and the globe, the sidebar's charts and the plasma are Diffractor's own rasters,
+uploaded as textures ([Diffractor's own rasterisers](#diffractors-own-rasterisers)). One difference shows: the
+toolbar's plasma keeps drifting once it has faded only while the main window is drawn on the GPU with animations on.
 
-Visible content has priority. Off the display, a decoded surface is kept only where it has no compressed form to
-return to - HEIF, JPEG XL, PSD and a developed RAW - and those are released oldest first beyond about the
-displayed image's own budget. An eviction leaves a cheaper path back, such as an encoded image or SQLite
-thumbnail, and keeps layout dimensions. Decode and scaling run on workers; textures are uploaded lazily on the UI
-thread, which owns the draw context, once publication has checked item identity and generation.
+### What does not choose the renderer
 
-FFmpeg's still-image fallback constrains stream creation while probing, so every probe decoder it opens inherits
-the application's pixel ceiling. Containers that create streams while reading packets are checked again before
-decoder setup, but their probe decoder uses FFmpeg's default ceiling.
+- **`-no-gpu`**, which `.\dd.ps1 cpu` passes, turns hardware video decode off for the run. A restart keeps it, and a
+  launch that carries it is never handed to a running instance.
+- **Options' "Use hardware acceleration to draw the Diffractor user interface"** sets `use_gpu`, which, for all its
+  label, gates hardware video decode alone.
+- **Options' "Use hardware acceleration to decode video"** sets `use_d3d11va`. Both settings are on by default, and
+  safe start turns both off ([crash-loop protection](design.md#crash-loop-protection)); what they gate is
+  [Hardware video](#hardware-video)'s.
+
+### YUV and P010 textures
+
+`use_yuv`, on by default and without a control in Options, is read once at start (`df_connect_yuv_latch`). While it
+holds (`df_yuv_textures_allowed`), a thumbnail may decode and upload as YUV planes - NV12 from a JPEG or a WebP - and a
+video frame uploads as NV12, or at 10 bits as P010 (`df_render_p010_textures_enabled`, on). A still on show always
+decodes to packed pixels.
+
+## Image budgets
+
+| Limit | Value | Named |
+| --- | --- | --- |
+| A file read whole to decode | 256 MiB | `DF_MAX_BLOB_SIZE` |
+| A decode | 512 MiB of pixels | `df_render_max_decode_bytes` |
+| A picture's texture | 256 MiB, and 16384 pixels a side | `DF_MAX_TEXTURE_BYTES`, `DF_MAX_TEXTURE_DIMENSION` |
+| Pictures kept for going back | 5, holding 256 MiB decoded while not on show | `DF_MAX_RECENT_TEXTURES` |
+| The gallery's thumbnails | 512 textures in 64 MiB | `DF_THUMB_CACHE_SLOTS`, `DF_THUMB_CACHE_BUDGET` |
+
+**Before a decode.** A file over 256 MiB is not read; the load fails as too large and the log gives its size. The
+decoded size is estimated as width x height x bytes a pixel, a JPEG's divided by the square of the factor it decodes
+down by, and an estimate over the budget marks the picture too large and decodes nothing. Each codec checks its own
+header against the budget too (`df_reject_over_budget_source`: FFmpeg's stills, TGA, BMP, HEIF and its gain map, JPEG
+XL, PNG, WebP and PSD) and logs the format, its size, what it needs and the budget. FFmpeg's decoders, video's
+included, refuse a picture of more pixels than the budget divided by what a pixel costs them: 10 bytes for Motion
+JPEG and lossless JPEG, 4 for the rest (`df_av_codec_pixel_ceiling`).
+
+**Editing.** A photo opened in Edit whose 16-bit or HDR decode would pass the budget is decoded at 8 bits and as SDR
+(HEIF, JPEG XL, RAW and PNG), and the Edit panel says it is too large to edit in HDR, or at its full depth
+(`df_edit_photo_note`).
+
+**Fitting the texture.** A still is decoded at the size it is shown (`df_texture_state_calc_scale_hint`): the source
+is divided by the largest whole factor, 2 or more, that still covers the larger of the view and the other screen
+(`presentation_extent`), then held within the texture's limits - 64 Mi pixels, 16384 a side. A panorama asks for the
+share of its full width its field of view needs. Sharper decodes for zoom are [zoom.md](zoom.md)'s.
+
+**From thumbnail to picture.** A picture starts from its item's thumbnail: the encoded thumbnail stands in as what is
+loaded, and the decoded thumbnail is staged as the first texture unless a texture, a staged surface or a problem is
+already there (`df_texture_state_seed_placeholder`). When the file's load arrives, the still decodes on
+`DF_QUEUE_RENDER_DISPLAY` (a stand-in's decode runs on `DF_QUEUE_RENDER`), holding the loading indicator meanwhile
+(`df_loading_media_hold`). A new request cancels the last and moves `decode_generation` on, so a late result is
+dropped. The UI thread uploads each decode in `df_texture_state_prepare_picture`, replacing the texture, and keeps the
+larger of it and the decode it holds (`retained_surface`). A RAW shows its embedded preview first, and then, unless
+the display options keep RAW files to their previews (`raw_preview`), reads the whole file on `DF_QUEUE_LOAD_RAW`,
+which keeps only the newest read.
+
+**Failure.** A load that fails is tried three times in all (`load_retry_count`). One that still fails, or a picture
+that is too large, cancels its decode and lets go of the stand-in thumbnail and every surface and texture, so a
+thumbnail never passes for the picture: the frame is left empty, keeping the source's dimensions where they are known,
+and the log says why. An upload that fails keeps the texture already there. A RAW whose whole read fails keeps its
+preview.
+
+**Going back.** The display keeps the last 5 pictures shown, by path (`df_common_display_state_retain_texture`). A
+kept picture not on show lets go of its decodes and textures (`df_texture_state_release_decoded_surfaces`) and keeps
+what it loaded - a JPEG's, PNG's or WebP's encoded bytes, the decoded surface of any other format - so showing it again
+rebuilds it without reading the file. While the kept pictures not on show hold more than 256 MiB decoded, the oldest
+is let go whole (`df_retained_texture_eviction_indexes`). The gallery's thumbnail textures make room by dropping the
+least recently used one that is out of view. A lost device lets go of the kept pictures, and of the shown pictures'
+textures alone ([Resilience](#resilience)).
 
 ## Presentation
 
-Decoded associated-alpha images are normalized to straight alpha before publication, so drawing and later
-encoding do not multiply their colors by alpha a second time. Color transforms and image edits are applied in the
-shared render layer; backends sample, compose and present, and do not reinterpret metadata. Resources are keyed
-by every input that changes their pixels or geometry, and DPI, font, theme, device and graphics resets invalidate
-the caches that depend on them.
+`df_classify_media_presentation` decides how the display shows what is selected:
 
-A picture an edit loads at sixteen bits a channel ([File I/O](file-io.md#writing)) is uploaded as R16G16B16A16,
-so the Edit view previews the precision the save works at; an HDR picture is previewed, and its colour edited, as
-its SDR rendition at sixteen bits. The edit's colour, libdesktop's `render::color_adjust`, is one piece of
-arithmetic in the shader, the software renderer and the save; its model is in
-[render.md](https://github.com/ZacWalk/libdesktop/blob/main/docs/render.md#textures-video-and-vertices).
+| Selected | Shown as |
+| --- | --- |
+| Two items to compare | The two side by side, as pictures unless the first is audio to visualise |
+| Several items | A collage, which fullscreen and the other screen show in the stack |
+| A photo | The picture |
+| A video | The picture, with its subtitles over it |
+| A SID tune | The SID player (`src/ui_sid.c`) |
+| A tracker module | The tracker (`src/ui_tracker.c`), with its bank below unless fullscreen |
+| Other audio | The visualiser (`src/ui_music.c`) |
+| An archive | Its listing below, which scrolls, unless fullscreen |
+| A running C64 program | The C64's screen, as a picture, with its controls |
+| A C64 cartridge | The cartridge (`src/ui_c64.c`) |
+| Other Commodore media | Its listing (`src/ui_c64.c`), which scrolls, unless fullscreen |
+| Anything else | Its document, which scrolls, unless fullscreen |
 
-The media area is laid out for what the item is, and whatever is drawn into it - a stand-in staged before the
-decode among them - is fitted at its own shape rather than stretched to the item's, which would distort it until
-the decode landed. Video is the exception: a decoded frame can carry non-square pixels, so it is fitted at the
-container's declared display dimensions.
+A tune or a video that cannot be opened is shown as its document, or as nothing in fullscreen. With nothing to show,
+the canvas draws the application's logo at four times its size.
 
-## Diffractor's Rasterisers
+**Pictures.** A photo and a comparison are drawn by libdesktop's picture viewer (`UI_VIEWER`), which receives the
+shown texture and, for a comparison, the second, side by side; whether a better decode is on its way; and smooth
+sampling. Fit maps
+to the viewer's fit, Fit width and Fill to its fill, and an explicit zoom passes its scale and centre
+([zoom.md](zoom.md)). A panorama whose geometry is known and that is not flat is projected (`UI_PROJECT_PANORAMA`)
+from its yaw, pitch, field of view and crop; its field of view steps through 13 stops from 120 to 9 degrees, starting
+at 85 (`src/ui_panorama.c`). The other screen is given no panorama, so it shows one flat, at its own zoom.
 
-The sidebar globe and Explore's, the sidebar's file-type pie and history calendar, and a projected panorama on the
-software renderer are drawn by Diffractor's own software rasterisers into surfaces uploaded like any other image,
-so their pixels are the same under either backend. The globe's model, projection, selection and hit testing are
-shared, and the charts match the pointer against the pixels they drew. Tile and globe cache identities include
-projection, dimensions, theme and source revision.
+**Video.** Each new frame replaces the video's texture, and the viewer draws it with an overlay, where the subtitles
+are drawn ([Subtitles](#subtitles)). A still that replaces a video's frame lets go of the frame's texture.
 
-Zoomed in, the globe rasteriser drapes map tiles over the sphere as [locations](locations.md#explores-globe)
-describes, each strip of the disc sampling its tile level through the tiles' Mercator projection, so a frame never
-waits on a tile. Each pixel depends only on the view, the map and the tiles, so on Windows bands of rows are drawn
-side by side on the system's thread pool; elsewhere, where the standard library would need TBB for it, the bands
-are drawn in turn. The tiles a frame wanted are named after it is drawn, and fetching them is the
-[tile cache](locations.md#tile-cache)'s.
+**Audio.** The visualiser (`df_music_visualizer_paint`) draws 32 bars a channel from levels of 0 to 1000 that
+`src/av_visualizer.c` computes: an FFT of 1024 samples, binned by log frequency and smoothed. The left channel's bars
+rise in the theme's light accent and the right's fall in its accent, each a rounded rectangle, across a band half the
+panel's inner width high, held to 96-300 dips (420 in fullscreen), over a rest line in the text colour at 12% opacity.
+A left click runs Play (`DF_CMD_PLAY`).
 
-Where the backend projects panoramas, the GPU projects the frame with a shader; elsewhere the panorama rasteriser
-draws the same frame from the same camera. [Zoom](zoom.md#panorama) owns what the camera does.
+**The C64.** In Items and Fullscreen, the UI thread copies lib64's latest published BGRX8 picture into the view's own
+buffer when notified. Libdesktop's `UI_FRAMEBUFFER` uploads only a new picture and fits it without stretching.
+Replacing or leaving the screen unbinds the pixels and drops the view's texture. A disk's listing is a separate
+texture, point-sampled at a whole scale and smoothed at any other.
+
+## Diffractor's own rasterisers
+
+Four pictures are drawn by Diffractor's code into CPU surfaces, which libdesktop then draws as textures, so they look
+the same under either renderer.
+
+**The globe** (`src/render_globe.c`) projects an equirectangular world map, with up to 16 mip levels, onto an
+orthographic sphere in BGRA8. It works in bands of 16 rows, inverting the projection exactly every 16 pixels and
+interpolating between, except beyond 80 degrees of latitude, where it inverts every pixel. It is lit in the view
+plane, feathered at the limb and premultiplied. Explore's globe lays map tiles over it, to level 18 and nearest the
+centre first, with stand-ins from a cache of 64 slots a band; it renders again when the view changes, and a change of
+tiles alone waits 100 ms. The sidebar's globe draws without tiles and is point-sampled. Both callers pass no dispatch,
+so the bands run on the UI thread.
+
+**The sidebar's charts.** The pie (`pie_rasterize`) and the history chart (`history_rasterize`) draw into a
+`df_chart_surface`: its pixels, a sample buffer at twice the size, and an id for each pixel that
+`df_chart_surface_id_at` hit-tests. The pie draws again only when its size, its hole's colour, its data's
+generation, its raised wedge or the hover over its centre changes; the focused wedge is lightened by 0.14 and raised,
+and the hole takes the accent colour while the pointer is over it. The history chart draws at twice its size and
+averages each 2 x 2 block down. Both are point-sampled.
+
+**The plasma** (`src/ui_plasma.c`) behind the toolbar's logo is a 96 x 96 BGRX8 field, made at most 20 times a second
+(`DF_PLASMA_FPS`). It shows its colours while work runs or the pointer is over it, and otherwise fades over 8 s to
+the sidebar's tone and moves at an eighth of its speed. The toolbar steps it while the window is not occluded and the
+plasma is animated, busy, hovered or still active, and animates the faded plasma only while the window is drawn on
+the GPU with animations on. `df_app_logo_paint` draws it smoothed. The logo's hover highlight fades in and out, and
+changes at once with animations off (`df_app_logo_step_background`).
 
 ## Subtitles
 
-A subtitle is rasterised off the UI thread into a bitmap in the pixels of the picture as it is drawn - turned, for
-a video recorded turned and shown upright - then scaled with the picture; a picture that changes shape has its
-lines laid out again. Text goes through libdesktop's `render::render_styled_text`, which sets styled runs over an
-outline in straight alpha. Picture subtitles - Blu-ray, DVD and DVB - are expanded from their palettes, each on
-the canvas its stream states as it decodes, and a picture stream shows one picture at a time: the next picture,
-or a clear, ends the one before it.
+**Choosing.** Options' subtitle setting is Foreign (the default), Always or Off, and the preferred language is
+Options' subtitle language, or the application's language when that is empty. When a video opens
+(`session_open_subtitles`), the offers are its embedded subtitle streams, each with its language, title and forced
+flag, and the subtitle files beside it; the speech's language is the playing audio stream's. `df_choose_subtitles`
+picks:
 
-Sizes follow the script's canvas, so a line takes the same share of the picture at every window size. The UI
-thread uploads each bitmap once while it stays up and draws it over the frame the picture last drew. A line
-coming, going or finishing its rasterising rebuilds the scene once, since the lines are recorded into it. Two
-lines up at once are stacked rather than drawn over each other, and lines in the lower half rise clear of media
-controls floating over the picture as those fade in - on [another screen](design.md#another-screen), of the
-caption under the picture as that fades in.
+1. When subtitles are wanted - Always, or Foreign when the speech is in a known language other than the preferred
+   one - an unforced offer in the preferred language, or else the only offer, when it names no language and is not
+   forced.
+2. Failing that, in every mode, Off included, a forced offer in the preferred language.
+3. Failing that, none.
 
-## Video Decode
+The playback menu's Subtitles section lists Off and every offer. A choice made there reopens the video with it
+(`df_view_state_change_subtitles`) and holds while the video is shown.
 
-Decoding, and preparing each picture for display, run off the UI thread: the decode thread converts each picture
-into the texture the renderer uploads - NV12 or P010 planes where the renderer samples YUV and the picture is
-4:2:0 at an even size, with P010 only where the device samples it too, and packed BGRA otherwise - so presenting
-a frame is an upload and nothing more. A prepared picture is written over once the queue, the presenter and the
-renderer have all let it go, rather than allocated for every frame. A decoder reads only the streams it decodes;
-the demuxer discards the others. Closing a session, or abandoning an audio walk, interrupts a read blocked inside
-the demuxer rather than waiting it out. Software decode uses frame and slice threads, bounded by the core count
-and by the memory each frame thread holds.
+**Subtitle files.** A file beside the video is offered when its name starts with the video's name less its extension,
+and its extension is srt, vtt, ass, ssa, smi, sub, idx, sup or mpl2; a `.sub` beside an `.idx` of the same name is
+left out. The rest of its name, split at dots, spaces and underscores, may say `forced` or name its language; the
+first language named counts (`df_sidecar_subtitle_offers`).
 
-The decode thread decodes every queued packet while its frame queue wants frames, asking the reader for more as
-soon as there is room, and the presenter taking a frame wakes it again, so a stream with no audio never waits out
-a poll. The playing session and Movie's frame sources share the thread in turns of a few packets. The presenter
-takes every frame its clock has reached and shows the nearest, so content faster than the tick, or a late tick,
-drops frames rather than falling behind its audio. Of several seeks waiting for the read thread, only the latest
-is made. A window that cannot be seen skips drawing while playback keeps its clock's pace, so the picture is
-current the moment it can be seen again.
+**Decoding.** Embedded subtitles decode on the player's read thread, tagged with the seek's generation, and a seek
+drops what came before it. An empty event ends the pictures on show; text without an end lasts 5 s, and a picture
+without one an hour. A subtitle file is read whole on the player's thread (`df_decode_subtitle_file`, up to 128 MiB
+and 100000 events) and kept across seeks. ASS and SSA are parsed with their styles, and SRT and WebVTT are given an
+ASS header, so all text takes one path. A style carries a font, size, colours, outline, bold, italic, an alignment of
+1 to 9 and margins; a run within a line carries bold, italic, colour, alignment and a `\pos` position. Pictures (PGS,
+VobSub, DVB) are expanded to BGRA8 only as their time nears. The store drops a duplicate event and cuts overlapping
+pictures short.
 
-A file's timeline starts where it starts to be shown. An MP4 whose edit list starts it after a key frame, as a
-copy Edit trimmed does, holds frames before that start that are decoded and never shown, so a seek reaches back
-past the start for the key frame it needs.
+**Rasterising.** After each round of the player's I/O, the events from 2 s behind to 8 s ahead are rasterised outside
+the store's lock, embedded events that ended more than 60 s ago are removed, and a result made for a layout that has
+since changed is thrown away. Text (`df_render_subtitle_text`) is scaled from the script's play resolution to the
+video's, its outline at least a pixel, wrapped at the video's width less the margins, laid out with libdesktop's text
+layout in Arial unless its style names a font, outlined by stamping it at 8 offsets, and rasterised to BGRA8.
+`df_place_subtitle` puts each on a 3 x 3 grid by its alignment, inside the scaled margins, or at its `\pos`, held
+inside the video.
 
-A picture is converted by the matrix and range its stream states, and an untagged one by the matrix players
-assume (`av_video_matrix`): BT.2020's only where its primaries or transfer are BT.2020's or HDR's, BT.709's for
-anything larger than SD - UHD included, since untagged 4K is ordinary SDR video far more often than BT.2020 - and
-BT.601's for SD. Its chroma is read where the stream sites it - with the left luma column for MPEG-2, H.264 and
-HEVC's 4:2:0 and for a stream that does not say, centred for JPEG's - by both renderers and every swscale
-conversion. The info pane's stream table names the matrix, marked assumed where the stream states none
-([Selection controls](selection-controls.md#verbose-metadata-blocks)).
+**Drawing.** The picture viewer's overlay - in the media view, the gallery's stack and on the other screen - calls
+`df_display_state_draw_subtitles`. It takes the video's size from the shown texture, asks the session for what is on
+at that size (a new size clears the bitmaps), and places it on the picture with an 8-dip margin
+(`df_place_subtitles_on_picture`): a bitmap that overlaps one placed before it moves above that one in the picture's
+lower half and below it in the upper, up to 8 times, and is then mapped from the video onto the picture. Subtitles
+keep their place whether or not the media controls show. Each bitmap is uploaded once, kept by its surface, drawn
+smoothed and let go once off; with no session, an empty picture or nothing on, all are let go. The view
+redraws when the session's subtitle key changes (`df_av_session_subtitles_key`).
 
-Interlaced video is shown a field at a time, a field period apart - fifty pictures a second from 25 frames - each
-made whole on the CPU by a motion-adaptive deinterlacer from its own field and the fields either side of it
-(`av_deinterlace_field`), so movement shows neither the comb of two instants woven together nor the judder of one
-picture a frame.
+## Video decode
 
-Movie's bounded PCM reads place converted audio by its source timestamp minus the resampler's buffered delay.
-Continuous source audio stays continuous when its sample rate changes; genuine timestamp gaps remain gaps, and
-the resampler's delayed tail is drained at the end of a read. Rate, sample-format and channel-layout changes are
-taken from decoded frames, and pending audio is drained before the conversion changes; a seek instead resets
-filter history. Waveform extraction drains delayed decoder frames at end of stream as playback does. A packet the
-decoder rejects costs only its own samples: waveform and PCM extraction continue with the packets after it.
+FFmpeg decodes video on the player's threads ([threads](design.md#threads)). A software decoder runs a thread for
+each core, from 1 to 8, and one that threads by frame is held as well to the frames 192 MiB can hold in flight, from
+2 to 8, so 1080p may use eight threads and 8K two. Cover art decodes on one thread, and AV1's software decoder is
+libdav1d. Read-ahead holds 24 MiB of frames, from 3 to 16, and the queue never passes 256 items or 32 MiB.
 
-Software AV1 decodes through libdav1d: FFmpeg's own `av1` decoder only drives hardware acceleration.
+**Presenting.** Frames are timed by the audio clock when there is one. Without one, a stall of more than a second
+between presents, or time running backwards, is taken out of the clock, so the video resumes rather than skipping
+ahead. A seek within 0.1 s of the last, while that one settles or during a scrub, is merged with it
+(`df_should_coalesce_seek_request`), and a settled frame more than half a frame past its target asks for one real
+seek. Each new frame replaces the video's texture (`df_av_session_update_texture`); a frame that has not changed is
+skipped, and a hardware frame is copied to memory first.
 
-## Hardware Video
+**To a texture.** `df_av_scaler_presentable_surface` makes a frame NV12 when it is 8-bit 4:2:0 and not HDR, P010 when
+it is 10-bit 4:2:0, and BGRX8, converted on the CPU, otherwise; NV12 and P010 also need YUV textures allowed and an
+even size, as Direct3D does. An interlaced frame is deinterlaced into two pictures (`df_av_deinterlace_field`). Its
+colour matrix is the one the stream states, or else BT.2020 for BT.2020, PQ or HLG video, BT.709 for video 1280 wide
+or more than 576 high, and BT.601 below that; the range is limited unless the stream says full.
 
-Hardware decode is chosen per stream, before the decoder is opened, and only where FFmpeg's D3D11 acceleration
-covers the stream and the driver reports a decoder for its profile and format. A stream the driver still refuses
-decodes in software from the same context rather than producing no pictures.
+## Hardware video
 
-One D3D11 decode device serves every video in the process, and is replaced only once it is no longer usable.
-Where the render device carries the video interfaces it is the decode device, so a picture reaches the screen in
-one copy on one device. Otherwise the decode device is made on the adapter the renderer draws with, found by its
-LUID, because a shared texture cannot cross adapters and the default adapter FFmpeg would choose can change with
-docking or a new primary display; where the renderer has no adapter, or it is gone, it falls back to that default.
+Windows decodes video through D3D11VA when `df_av_can_use_hw` allows it: Options' two hardware switches on
+(`use_d3d11va`, `use_gpu`), no `-no-gpu`, and no hold on the GPU from a recovery run (`sys_guard_suppressed`). It is
+asked as each video opens, so a change applies to the next video. Linux decodes in software: its hardware target
+names no device (`df_av_platform_hw_decode_target`).
 
-The decoder publishes an immutable frame description, and the renderer copies its picture into a render-owned
-texture under the decoder's lock, as libdesktop's render.md describes. The session keeps the frame on show, and
-so its decoder surface, until the next replaces it, and the decoder's surface pool allows for that. Session
-generation is verified before display.
+| Codec | Decoded in hardware at |
+| --- | --- |
+| H.264, MPEG-2, VC-1, WMV3 | 8-bit 4:2:0 |
+| HEVC, VP9, AV1 | 8-bit and 10-bit 4:2:0 |
 
-A renderer that cannot open the shared texture, or cannot sample its format because the device has no plane views
-or YUV presentation is off, asks for CPU frames of that surface layout, as does the software renderer when a
-hardware picture reaches it: from then on hardware pictures of that layout are downloaded and prepared on the
-decode thread, while other layouts are still shared. The renderers see a frame only through `render::video_frame`
-and convert any other picture with the application's scaler (`render::make_surface_scaler`), so no renderer
-includes FFmpeg.
+Other formats - 10-bit or 4:2:2 H.264, 4:2:2 HEVC - decode in software from the start (`df_av_hw_decode_eligible`),
+a stream whose format the probe did not settle is left for the decoder to answer, and cover art never decodes in
+hardware. Every hardware session shares one decode device (`acquire_hw_decode_device`): the render device when it
+carries the video interfaces, else a device of its own on the render adapter, else FFmpeg's default; a device that
+has been removed is replaced as the next video opens. `src/platform_win_av.c` asks the device for the codec's
+profile, an output format - P010 above 8 bits, NV12 otherwise - and a decoder configuration at the video's size, and
+a video it cannot decode logs "no ... hardware decoder at ... - decoding in software". A hardware decoder runs one
+thread with the read-ahead's frames and 4 more (`extra_hw_frames`). libdesktop's textures take pixels, so its frames
+are copied to memory to upload (`df_av_frame_request_cpu_frames`). A decoder that offers no hardware surface falls
+back to software and logs "hardware decode refused - decoding ... in software"; a frame that cannot be copied is
+logged once.
 
-When hardware decoding, shared textures or YUV presentation are unavailable, playback falls back to
-software-decoded surfaces, keeping timing, orientation, color intent and playback state. Closing or superseding a
-session releases decoder resources on their owning context before the render-side reference is discarded.
+## HDR video
 
-## HDR Video
+Video with a PQ or HLG transfer is HDR. Its reference white is 203 nits, and a PQ stream's peak is its MaxCLL, else
+its mastering display's maximum, each held to 203-10000 nits, else 1000 nits. swscale maps the signal into BT.709 as
+a 33 x 33 x 33 cube: PQ through the BT.2390 roll-off, HLG without one, highlights desaturated, and the output encoded
+for BT.1886. HDR10+ metadata is ignored. Eight cubes are cached, and a signal swscale cannot map logs "swscale could
+not map this HDR signal". The cube is applied on the CPU (`tone_map_rows`, through `draw_tone_map_apply`) where a
+frame is converted there: a frame shown as BGRX8, and the frames `df_av_scaler_scale_av_frame` makes for frame grabs
+and thumbnails.
 
-PQ and HLG video is shown as the BT.709 SDR picture an SDR display can show, with 203 nits - where BT.2408 puts
-HDR reference white - as SDR white. A clip's frames share one mapping, a 33-sample cube over R'G'B' signal made
-once per clip: swscale takes the signal to light and maps the wide gamut into BT.709 without moving any light
-level. The two transfers then part:
+## HDR stills
 
-- PQ is absolute light. The BT.2390 EETF rolls highlights off on luminance from the content's peak (its MaxCLL,
-  else its mastering display's, else 1000 nits) into SDR white; midtones pass untouched.
-- HLG is relative: it describes the scene, and each display renders it for its own peak. It is rendered by
-  FFmpeg's BT.2100 HLG EOTF for a display whose peak is SDR white, at the system gamma of 1.0 that EOTF uses below
-  1000 nits, so the signal's peak lands on white, HLG's own log segment rolls the highlights off, and reference
-  white shows at about a quarter of white's light. Rendering it as 1000-nit light rolled off as PQ is would
-  squeeze phone HLG, most of which lies above reference white, into the top of the range. A file's mastering
-  display is not used for HLG.
+An HDR still is shown as SDR. Only Edit asks to keep HDR or 16 bits (`keep_hdr`, `allow_16bit`), so any other decode
+of an HDR still is tone-mapped to SDR, its reference white at 203 nits (`LF_SDR_WHITE_NITS`). A gain map is kept for
+saving, and the primary picture is shown as SDR. Edit's HDR decode reaches the screen through its HDR description
+([colour profiles](#colour-profiles)).
 
-A saturated highlight that would carry one channel past white is desaturated towards its own luminance instead of
-clipped, which keeps its hue. HDR10+ per-scene metadata is not used: the cube holds one static mapping per clip.
+## Colour profiles
 
-The cube is the parity mechanism. The GPU samples it after the YUV matrix in dedicated shader variants, so SDR
-video pays nothing; the software renderer and every CPU conversion - thumbnails, packed frames, captures - apply
-the same cube with the same trilinear arithmetic. HDR planes are uploaded only as P010 with their cube; an 8-bit
-HDR stream, or any HDR on a device that samples no P010, is tone mapped into BGRA on the decode thread instead.
+Pictures reach the screen as sRGB; neither the monitor's profile nor HDR output is used. A still decoded for display
+asks libfiles to map its ICC profile to sRGB (`map_to_srgb`): JPEG, PNG, WebP, PSD and HEIF do, and JPEG XL's display
+decode does not. A still that falls back to FFmpeg is shown as sRGB (`df_show_profile_as_srgb`).
 
-## HDR Stills
+`df_file_load_result_to_surface` readies a decode for display: an HDR picture in a wide format goes through its HDR
+description (`df_sdr_rendition`), a picture with a profile through the profile (`df_profile_rendition`), and any
+other wide picture to 8 bits. Edit keeps the decode as it is, with its HDR description, or its profile where libfiles
+can map it (`lf_icc_maps_to_srgb`), and its preview uses the wide forms of the same renditions.
 
-A PQ or HLG still - a HEIF or AVIF its colour box marks so, a JPEG XL by its colour encoding, a PNG by its cICP
-chunk - is shown as SDR by the [HDR video](#hdr-video) policy above. libfiles maps it as it decodes, a pixel at a
-time through tables rather than a cube, whose error a still's saturated highlights would show, and encodes it with
-the sRGB curve, as stills are shown, where video takes BT.1886's.
-
-A JPEG, HEIF or AVIF with a gain map - Ultra HDR's, Adobe's, Apple's or ISO 21496-1's - is shown as its SDR photo,
-since the view presents SDR. An edit keeps the gain map for the HDR displays that show it, and keeps a PQ or HLG
-still HDR: it is loaded as its signal and saved with its description, or as an SDR JPEG with a gain map made for it
-([File I/O](file-io.md#writing)).
-
-## Colour Profiles
-
-A still whose ICC profile describes colours other than sRGB's - a phone's Display P3, a camera's Adobe RGB (1998),
-ProPhoto RGB, a grey of another gamma - is shown and thumbnailed in sRGB's: libfiles maps each pixel as a JPEG,
-PNG, WebP, HEIF, AVIF or PSD decodes, through the profile's tone curves and colorants, white to white, and clips
-what sRGB cannot show, as colour-managed viewers do; such a JPEG or WebP never reaches the GPU as YUV planes. A
-TIFF, which FFmpeg decodes, has the profile its scan reads applied to what FFmpeg gives, in the same way. A
-profile libfiles cannot apply - a press's CMYK, one of lookup tables alone - leaves the picture as it was, and an
-HDR still is shown by its own description instead. The info
-pane's ICC block says which. An edit works in the file's own colours and shows, and adjusts, their sRGB rendition
-([File I/O](file-io.md#writing)).
+The metadata's ICC block ends with a "Shown" row (`df_metadata_icc_to_info`) that says which applies: "mapped to
+sRGB", "as sRGB", "without the profile", or, for an HDR picture, "by its HDR description, not the profile".
 
 ## Resilience
 
-Risky graphics capabilities are guarded by durable crash markers, and a crash is attributed to the narrowest one.
-A crash during hardware video decode turns hardware decode off and keeps GPU rendering. A crash with the GPU
-active and no decode in progress draws the next session in software; the user's GPU preference is kept, and tried
-again once that session exits cleanly. A driver fault on planar textures turns YUV presentation off
-(`render::on_yuv_fault`). A clean exit clears the markers. Repeated unsettled starts belong to
-[Implementation](implementation.md#crash-loop-protection).
+Both renderers draw the same picture ([Backends](#backends)), so falling back to the CPU changes speed, not what is
+shown, and dialogs and popups are drawn on the CPU always.
 
-Device loss is expected: libdesktop draws every window on the software renderer for the rest of the session
-([render.md](https://github.com/ZacWalk/libdesktop/blob/main/docs/render.md#drawing-on-a-window)). Diffractor
-releases what it holds on the GPU, and view-owned graphics objects are released when their device generation
-changes, whether or not the view is visible. View, selection, zoom and playback state are independent of the
-device and survive it, and repeated failure never loops device creation.
+**A lost device.** libdesktop reports a lost device once (`PF_SYS_GRAPHICS_DEVICE_LOST`). On Windows it makes a new
+device at most twice a run, at least 5 s apart, and after that draws on the CPU for the rest of the run
+([platform.md](../../libdesktop/docs/platform.md)). Diffractor answers the report (`on_graphics_device_lost`) by
+freeing what lived on the device (`df_frame_free_graphics_resources`): the shown pictures' and the collage's
+textures, the pictures kept for going back, and every item's cached surface. The gallery stages its visible
+thumbnails again, and the window lays out and redraws. The shown pictures keep their decoded surfaces and are drawn
+again, and zoom's scale and centre are untouched.
+
+**The crash guard.** libdesktop marks a run as drawing on the GPU before it makes the device and clears the mark with
+the first frame presented; a run that finds the mark draws on the CPU, and an agent session reads and writes none
+([platform.md](../../libdesktop/docs/platform.md)). Diffractor adds a mark for hardware video decode
+(`SYS_GUARD_HW_VIDEO_DECODE`), set when the first hardware session opens and cleared when the last closes. A run that
+finds it (`apply_gpu_crash_guard`) turns hardware video decode off in the settings, keeping GPU drawing, logs
+"Previous run crashed during hardware video decode - disabling HW video decode (GPU rendering kept)", and clears both
+marks. A recovery run keeps hardware decode off too (`sys_guard_suppressed`), and safe start turns both hardware
+settings off ([crash-loop protection](design.md#crash-loop-protection)).
+
+**A failed decode.** A still that will not load is tried three times, and then shows an empty frame, never its
+thumbnail; the log says why ([Image budgets](#image-budgets)). A RAW whose whole read fails keeps its preview. A tune
+or a video that cannot be opened shows its document instead ([Presentation](#presentation)). A hardware decoder that
+is refused gives way to software, and a hardware decode device that has been removed is made again
+(`acquire_hw_decode_device`).
 
 ## Where this lives
 
-- [model.cpp](../src/model.cpp) and [model.h](../src/model.h): `texture_state`, the texture-budget
-  fit and the retained textures it releases, and `display_state_t::draw_subtitles`, which draws
-  subtitles over the picture.
-- [av_format.cpp](../src/av_format.cpp): video decode, hardware decode selection, decode-thread
-  picture preparation, the matrix an untagged picture is assumed to have and where its chroma lies,
-  the HDR mapping - by the PQ and BT.2390 functions of libfiles' `hdr.h`, which show HDR stills - and
-  hardware-frame publication.
-- [av_deinterlace.cpp](../src/av_deinterlace.cpp): the deinterlacer that makes each field of an
-  interlaced frame a whole picture.
-- [platform_win_av.cpp](../src/platform_win_av.cpp): the D3D11VA decoder the renderer presents from,
-  the driver's answer on whether it decodes a stream, the decode device - the render device where it
-  carries the video interfaces, else one on the renderer's GPU - and the lock a hardware picture lends
-  the renderer.
-- [av_player.h](../src/av_player.h): the playback threads, the presenter that takes the frames its
-  clock has reached, and the queue that makes only the latest waiting seek.
-- [av_subtitle.cpp](../src/av_subtitle.cpp): subtitle placement, stacking and rasterising.
-- [render_globe.cpp](../src/render_globe.cpp) and [ui_globe.h](../src/ui_globe.h),
-  libdesktop's [charts.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/ui/charts.h), and
-  [render_panorama.cpp](../src/render_panorama.cpp) and [ui_panorama.h](../src/ui_panorama.h): the
-  globes and the map tiles draped over them, the sidebar's charts, and the panorama projection.
-- [app.cpp](../src/app.cpp)'s `apply_gpu_crash_guard` and [app_settings.cpp](../src/app_settings.cpp)'s
-  `connect_yuv_latch`: the graphics fallbacks.
-- libdesktop's [render.h](https://github.com/ZacWalk/libdesktop/blob/main/include/libdesktop/render.h):
-  the draw interfaces, and the video frame and scaler interfaces the application hands the renderers;
-  its [yuv_common.hlsli](https://github.com/ZacWalk/libdesktop/blob/main/src/render/shaders/yuv_common.hlsli)
-  and [surface.cpp](https://github.com/ZacWalk/libdesktop/blob/main/src/core/surface.cpp) sample the
-  HDR cube on the GPU and on the CPU, and its
-  [common.hlsli](https://github.com/ZacWalk/libdesktop/blob/main/src/render/shaders/common.hlsli) averages a
-  picture drawn small over each pixel's footprint and dithers what an eight-bit target cannot hold.
-- libfiles' [hdr.cpp](https://github.com/ZacWalk/libfiles/blob/main/src/hdr.cpp): the HDR still
-  mapping, and the carrying of an edit of the SDR rendition onto the signal; its
-  [icc.cpp](https://github.com/ZacWalk/libfiles/blob/main/src/icc.cpp): the mapping of a profile's
-  colours to sRGB, and the carrying of an edit of that rendition back into them; and
-  [media_edit.cpp](../src/media_edit.cpp): an edit's resampling, at a byte a channel or sixteen bits.
+| Part | Where |
+| --- | --- |
+| The renderer asked for, the windows, a lost device, the crash guard | `src/app.c` |
+| Command-line switches | `src/app_command_line.c` |
+| Hardware, YUV and subtitle settings | `src/app_settings.c`, `src/view_options.c` |
+| Texture states: decode, upload, failure, release | `src/model.h`, `src/model_selection.c` |
+| The pictures kept for going back, hardware decode allowed | `src/model.c` |
+| Budgets and the step from a load to a surface | `src/files.c`, `src/files_update.c` |
+| Presentation kinds, the gallery's thumbnail textures | `src/view_items.c` |
+| The media view and the picture viewer's feed | `src/view_media.c` |
+| Drawing subtitles | `src/model_display.c` |
+| Subtitle offers, choice, parsing, rasterising and placing | `src/av_subtitle.h`, `src/av_subtitle.c` |
+| The player: sessions, presenting, upload | `src/av_player.h`, `src/av_player.c` |
+| Decoding: threads, read-ahead, matrices, hardware eligibility | `src/av_format.h`, `src/av_format.c` |
+| Frames to textures, HDR cubes | `src/av_format_convert.c`, `src/av_deinterlace.c` |
+| D3D11VA; no hardware decode on Linux | `src/platform_win_av.c`, `src/platform_linux_app.c` |
+| The visualiser | `src/ui_music.c`, `src/av_visualizer.c` |
+| SID, tracker, C64 and panorama views | `src/ui_sid.c`, `src/ui_tracker.c`, `src/ui_c64.c`, `src/ui_panorama.c` |
+| The globe | `src/render_globe.h`, `src/render_globe.c`, `src/view_explore.c` |
+| The sidebar's charts and globe, the logo | `src/app_sidebar.h`, `src/app_sidebar.c` |
+| The plasma | `src/ui_plasma.h`, `src/ui_plasma.c`, `src/app_toolbar.c` |
+| HDR stills: what a decode keeps | `src/files.c`, `src/files_update.c`, `src/files_heif.c`, `src/files_jxl.c` |
+| The ICC block's Shown row | `src/metadata.c` |
+| Backends, surfaces, textures and the draw list | [draw.md](../../libdesktop/docs/draw.md) |
+| Windows, the device, its recovery and the GPU guard | [platform.md](../../libdesktop/docs/platform.md) |

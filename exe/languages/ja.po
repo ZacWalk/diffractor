@@ -169,7 +169,6 @@ msgstr "Diffractorは無料でお使いいただけます。もし便利だと�
 msgid "Donate online."
 msgstr "オンラインで寄付する。"
 
-
 msgid "Changes"
 msgstr "変更"
 
@@ -872,12 +871,6 @@ msgstr "空"
 msgid "Ending {}"
 msgstr "{} を終了中"
 
-msgid "Security options denied access to the source."
-msgstr "セキュリティオプションによりソースへのアクセスが拒否されました。"
-
-msgid "Diffractor has a serious problem and cannot continue."
-msgstr "Diffractorで重大な問題が発生したため、続行できません。"
-
 msgid "Could not connect to scanner"
 msgstr "スキャナーに接続できませんでした"
 
@@ -890,35 +883,8 @@ msgstr "コピー先フォルダー '{}' を開く、または作成できませ
 msgid "Diffractor cannot be started. The main window could not be created."
 msgstr "Diffractorを起動できません。メインウィンドウを作成できませんでした。"
 
-msgid "The source and destination have the same parent folder."
-msgstr "コピー元とコピー先が同じ親フォルダーにあります。"
-
-msgid "The destination is a subtree of the source."
-msgstr "コピー先はコピー元のサブツリーです。"
-
-msgid "Rename operation was specified but the destination path is a different directory. Use the move operation instead."
-msgstr "名前の変更操作が指定されましたが、コピー先パスが異なるディレクトリです。代わりに移動操作を使用してください。"
-
-msgid "Destination is a root directory and cannot be renamed."
-msgstr "コピー先はルートディレクトリのため、名前を変更できません。"
-
-msgid "The destination path is an existing folder."
-msgstr "コピー先パスに既存のフォルダーが存在します。"
-
-msgid "The file involved in the operation is too large for the destination media or file system."
-msgstr "操作対象のファイルは、コピー先のメディアまたはファイルシステムに対して大きすぎます。"
-
-msgid "The name of the file exceeds MAX_PATH."
-msgstr "ファイル名がMAX_PATHを超えています。"
-
-msgid "The destination path is an existing file."
-msgstr "コピー先パスに既存のファイルが存在します。"
-
 msgid "Index database failed."
 msgstr "インデックスデータベースでエラーが発生しました。"
-
-msgid "The path in the source or destination or both was invalid."
-msgstr "コピー元またはコピー先、あるいはその両方のパスが無効です。"
 
 msgid "The file name you have chosen '{}' is invalid."
 msgstr "選択したファイル名 '{}' は無効です。"
@@ -926,59 +892,20 @@ msgstr "選択したファイル名 '{}' は無効です。"
 msgid "File names cannot contain the following characters:"
 msgstr "ファイル名に次の文字を含めることはできません:"
 
-msgid "The operation involved multiple destination paths, which can fail in the case of a move operation."
-msgstr "この操作には複数のコピー先パスが含まれており、移動操作の場合に失敗する可能性があります。"
-
-msgid "Multiple file paths were specified in the source buffer, but only one destination file path."
-msgstr "コピー元バッファに複数のファイルパスが指定されましたが、コピー先ファイルパスは1つだけです。"
-
-msgid "MAX_PATH was exceeded during the operation."
-msgstr "操作中にMAX_PATHを超えました。"
-
-msgid "OleInitialize Failed"
-msgstr "OleInitializeに失敗しました"
-
-msgid "An unspecified error occurred on the destination."
-msgstr "コピー先で不明なエラーが発生しました。"
-
-msgid "The operation was canceled."
-msgstr "操作がキャンセルされました。"
-
 msgid "The analysis was canceled."
 msgstr "分析がキャンセルされました。"
 
 msgid "Cancel"
 msgstr "キャンセル"
 
-msgid "The source or destination path exceeded or would exceed MAX_PATH."
-msgstr "コピー元またはコピー先のパスがMAX_PATHを超えているか、超える可能性があります。"
-
 msgid "Failed to rename."
 msgstr "名前の変更に失敗しました。"
-
-msgid "The source and destination files are the same file."
-msgstr "コピー元ファイルとコピー先ファイルが同じです。"
 
 msgid "Failed to save image."
 msgstr "画像の保存に失敗しました。"
 
 msgid "Scanner reported an error"
 msgstr "スキャナーがエラーを報告しました"
-
-msgid "The source is a root directory, which cannot be moved or renamed."
-msgstr "コピー元はルートディレクトリのため、移動や名前の変更はできません。"
-
-msgid "Diffractor requires a processor with sse2."
-msgstr "DiffractorにはSSE2対応のプロセッサが必要です。"
-
-msgid "An unknown error occurred."
-msgstr "不明なエラーが発生しました。"
-
-msgid "Diffractor requires Windows 7 or newer."
-msgstr "DiffractorにはWindows 7以降が必要です。"
-
-msgid "Failed to initialize Winsock"
-msgstr "Winsockの初期化に失敗しました"
 
 msgid "EXIF"
 msgstr "EXIF"
@@ -1823,35 +1750,11 @@ msgstr "押す"
 msgid "alt"
 msgstr "Alt"
 
-msgid "back"
-msgstr "戻る"
-
 msgid "backspace"
 msgstr "Backspace"
 
 msgid "Basics"
 msgstr "基本"
-
-msgid "browser-back"
-msgstr "ブラウザーの戻る"
-
-msgid "browser-favorites"
-msgstr "ブラウザーのお気に入り"
-
-msgid "browser-forward"
-msgstr "ブラウザーの進む"
-
-msgid "browser-home"
-msgstr "ブラウザーのホーム"
-
-msgid "browser-refresh"
-msgstr "ブラウザーの更新"
-
-msgid "browser-search"
-msgstr "ブラウザーの検索"
-
-msgid "browser-stop"
-msgstr "ブラウザーの停止"
 
 msgid "ctrl"
 msgstr "Ctrl"
@@ -1931,18 +1834,6 @@ msgstr "左矢印"
 msgid "Move to the next or previous item."
 msgstr "次または前のアイテムに移動します。"
 
-msgid "media-next-track"
-msgstr "次のトラック"
-
-msgid "media-play-pause"
-msgstr "再生/一時停止"
-
-msgid "media-prev-track"
-msgstr "前のトラック"
-
-msgid "media-stop"
-msgstr "停止"
-
 msgid "Navigation"
 msgstr "ナビゲーション"
 
@@ -1960,9 +1851,6 @@ msgstr "+"
 
 msgid "Options"
 msgstr "オプション"
-
-msgid "OR"
-msgstr "または"
 
 msgid "Media playback"
 msgstr "メディア再生"
@@ -1987,15 +1875,6 @@ msgstr "Tab"
 
 msgid "up"
 msgstr "上矢印"
-
-msgid "volume-down"
-msgstr "音量を下げる"
-
-msgid "volume-mute"
-msgstr "ミュート"
-
-msgid "volume-up"
-msgstr "音量を上げる"
 
 msgid "km from"
 msgstr "km離れた場所"
@@ -2032,9 +1911,6 @@ msgstr "画像を最大化"
 
 msgid "Media"
 msgstr "メディア"
-
-msgid "Add '{}'"
-msgstr "'{}' を追加"
 
 msgid "Move"
 msgstr "移動"
@@ -2735,9 +2611,6 @@ msgstr "過去7日間"
 msgid "Searching..."
 msgstr "検索中..."
 
-msgid "Select Folder..."
-msgstr "フォルダーを選択..."
-
 msgid "Select a location"
 msgstr "場所を選択"
 
@@ -2846,8 +2719,8 @@ msgstr "露出とカラーバランスを自動的に改善します"
 msgid "Automatically straighten horizontal and vertical lines"
 msgstr "水平線と垂直線を自動的に補正します"
 
-msgid "Show the final cropped image"
-msgstr "最終的に切り抜かれた画像を表示します"
+msgid "Show the original and edited image side by side"
+msgstr "元の画像と編集後の画像を並べて表示します"
 
 msgid "Drag across the photo to compare the edit with the original."
 msgstr "写真の上をドラッグして、編集結果を元の画像と比較します。"
@@ -2953,9 +2826,6 @@ msgstr "false"
 
 msgid "true"
 msgstr "true"
-
-msgid "Diffractor ERROR"
-msgstr "Diffractorエラー"
 
 msgid "folder:{}"
 msgstr "フォルダー:{}"
@@ -3414,7 +3284,6 @@ msgstr "オフ"
 
 msgid "Slideshow"
 msgstr "スライドショー"
-
 
 msgid "Altitude"
 msgstr "高度"
@@ -3921,7 +3790,6 @@ msgid_plural "{count} clips cannot find their source files."
 msgstr[0] "1 個のクリップがソース ファイルを見つけられません。"
 msgstr[1] "{count} 個のクリップがソース ファイルを見つけられません。"
 
-
 msgid "Rendered 1 Short."
 msgid_plural "Rendered {count} Shorts."
 msgstr[0] "1 本のショートをレンダリングしました。"
@@ -4028,6 +3896,9 @@ msgstr "全般"
 msgid "The language Diffractor is shown in, its help, and how it runs."
 msgstr "Diffractor の表示言語、ヘルプ、動作です。"
 
+msgid "Save && close"
+msgstr "保存して閉じる"
+
 msgid "Save options and close"
 msgstr "オプションを保存して閉じる"
 
@@ -4048,6 +3919,12 @@ msgstr "上でコレクションのフォルダーを選ぶと、それぞれの
 
 msgid "Include subfolders of {0}"
 msgstr "{0} のサブフォルダーを含める"
+
+msgid "Include subfolders"
+msgstr "サブフォルダーを含める"
+
+msgid "Read .nfo metadata"
+msgstr ".nfo メタデータを読み取る"
 
 msgid "Read titles, plots, seasons, episodes and dates from the .nfo files Kodi, Jellyfin and Emby keep beside videos. The collection is read again when this changes."
 msgstr "Kodi、Jellyfin、Emby が動画の横に保存する .nfo ファイルから、タイトル、あらすじ、シーズン、エピソード、日付を読み取ります。これを変更すると、コレクションが読み直されます。"
@@ -4864,96 +4741,6 @@ msgstr "顔の記録を更新しています。認識が完了したら、もう
 msgid "{} cannot be read right now. {}"
 msgstr "{} は現在読み込めません。{}"
 
-msgid "All files"
-msgstr "すべてのファイル"
-
-msgid "&Open"
-msgstr "開く(&O)"
-
-msgid "&Replace"
-msgstr "置き換える(&R)"
-
-msgid "Select &Folder"
-msgstr "フォルダーを選択(&F)"
-
-msgid "&Up"
-msgstr "上へ(&U)"
-
-msgid "Cannot read '{}'"
-msgstr "'{}' を読み込めません"
-
-msgid "Choose a file to open"
-msgstr "開くファイルを選択してください"
-
-msgid "{} folders, {} files"
-msgstr "{} 個のフォルダー、{} 個のファイル"
-
-msgid "This folder is empty"
-msgstr "このフォルダーは空です"
-
-msgid "That is not a name a file can have"
-msgstr "ファイルにその名前は付けられません"
-
-msgid "Name:"
-msgstr "名前:"
-
-msgid "No folders in here"
-msgstr "ここにはフォルダーがありません"
-
-msgid "Nothing matches"
-msgstr "一致するものはありません"
-
-msgid "'{}' was not found"
-msgstr "'{}' が見つかりません"
-
-msgid "Open File"
-msgstr "ファイルを開く"
-
-msgid "Open Files"
-msgstr "複数のファイルを開く"
-
-msgid "Desktop"
-msgstr "デスクトップ"
-
-msgid "Documents"
-msgstr "ドキュメント"
-
-msgid "Downloads"
-msgstr "ダウンロード"
-
-msgid "Home"
-msgstr "ホーム"
-
-msgid "Pictures"
-msgstr "画像"
-
-msgid "Videos"
-msgstr "ビデオ"
-
-msgid "'{}' already exists. Do you want to replace it?"
-msgstr "'{}' は既に存在します。置き換えますか？"
-
-msgid "Replace File"
-msgstr "ファイルを置き換える"
-
-msgid "Save As"
-msgstr "名前を付けて保存"
-
-msgid "Type a name to save as"
-msgstr "保存する名前を入力してください"
-
-msgid "OK"
-msgstr "OK"
-
-msgid "&Yes"
-msgstr "はい(&Y)"
-
-msgid "&No"
-msgstr "いいえ(&N)"
-
-msgid "&Retry"
-msgstr "再試行(&R)"
-
 msgid "Show on another screen"
 msgstr "別の画面に表示"
 
@@ -4971,13 +4758,6 @@ msgstr "別の画面に表示中"
 
 msgid "Drag the frame to move what the other screen shows. Zoom it there with the wheel or a double-click."
 msgstr "枠をドラッグすると、別の画面に表示される範囲を移動できます。ホイールまたはダブルクリックでそこを拡大します。"
-
-
-msgid "Failed to initialize graphics."
-msgstr "グラフィックスの初期化に失敗しました。"
-
-msgid "The destination or source is on read-only media."
-msgstr "移動先または移動元が読み取り専用メディア上にあります。"
 
 msgid "cmd"
 msgstr "Cmd"
@@ -5008,3 +4788,21 @@ msgstr "リンクのアドレスをコピー"
 
 msgid "Copy title"
 msgstr "タイトルをコピー"
+
+msgid "Recent"
+msgstr "最近使用"
+
+msgid "No matching folders. Type a full path, or browse for one."
+msgstr "一致するフォルダーがありません。完全なパスを入力するか、フォルダーを参照してください。"
+
+msgid "Another copy or move is still running."
+msgstr "別のコピーまたは移動がまだ実行中です。"
+
+msgid "Browse for a folder"
+msgstr "フォルダーの参照"
+
+msgid "No matching apps or tools."
+msgstr "一致するアプリまたはツールがありません。"
+
+msgid "The copy or move was canceled."
+msgstr "コピーまたは移動がキャンセルされました。"

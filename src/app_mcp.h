@@ -13,61 +13,131 @@
 // selection and task panels, its input acted out as a tutorial's steps, tutorials and recordings, and faces.
 // docs/mcp.md owns Diffractor's part of the session.
 
-#pragma once
+#ifndef DF_APP_MCP_H
+#define DF_APP_MCP_H
 
+#include "app_command_ids.h"
+#include "df_async.h"
+#include "df_base.h"
 #include "libdesktop/ui/agent.h"
+#include "util_interfaces.h"
 
-class app_frame;
-
-// What the agent host asks of Diffractor.
-class diffractor_agent final : public ui::agent_app
+#ifdef __cplusplus
+extern "C"
 {
-public:
-	explicit diffractor_agent(app_frame& app) : _app(app) {}
+#endif
 
-	core::mcp::server_info agent_info() override;
-	ui::window_frame& agent_window() override;
-	ui::frame_host* agent_window_host() override;
-	bool make_agent_window(std::string& why) override;
-	std::vector<std::pair<std::string, std::string>> agent_help() override;
-	std::vector<ui::agent_command> agent_commands() override;
-	void agent_open_menu(const ui::command_ptr& c) override;
-	std::vector<std::string> agent_busy() override;
-	bool agent_caught_up() override;
-	void agent_update() override;
-	std::string agent_status(core::json::writer& json) override;
-	void agent_window_status(core::json::writer& json) override;
-	std::string agent_view(core::json::writer& json, size_t listed) override;
-	std::vector<std::pair<std::string, std::string>> agent_facts() override;
-	std::vector<std::pair<std::string, int64_t>> agent_counters() override;
-	void agent_targets(ui::agent_walk& walk) override;
-	bool agent_describe(const ui::element& e, ui::agent_element& description) override;
-	std::vector<ui::agent_dialog> agent_dialogs() override;
-	std::vector<std::string> agent_image_types() override;
-	std::vector<uint8_t> agent_encode(const core::const_surface_ptr& image, std::string_view extension) override;
+/* Returns Diffractor's static ui_agent_app table for pf_config.agent. Valid for the process. Any thread. */
+const ui_agent_app* df_mcp_app(void);
 
-private:
-	app_frame& _app;
-};
+/* Returns Diffractor's own tool table and its count in *count. Valid for the process. Any thread. */
+const ui_agent_tool* df_mcp_tools(size_t* count);
 
-// Diffractor's own tools, offered beside the host's. Each area's.
-void add_diffractor_tools(ui::agent_host& host, app_frame& app);
-void add_engine_tools(ui::agent_host& host, app_frame& app);
-void add_library_tools(ui::agent_host& host, app_frame& app);
-void add_ui_tools(ui::agent_host& host, app_frame& app);
-void add_face_tools(ui::agent_host& host, app_frame& app);
+/* Returns the agent-facing name of view v ("items", "media", ..., "none"). Static storage. Any thread. */
+dd_string df_mcp_view_name(df_view_type v);
 
-// A command as a session runs it: its name, and what it needs beyond reading - write, network, launch, or refused -
-// and why.
-ui::agent_command agent_command_of(const app_frame& app, commands id);
-// Whether the window has caught up with what was done: nothing waiting to be laid out or drawn, and no task's review
-// still being worked out.
-bool agent_window_caught_up(const app_frame& app);
-// What keeps the window busy - loading, scanning, indexing, acting out steps, running a task - which the host waits
-// out.
-std::vector<std::string> agent_window_busy(const app_frame& app);
-std::string_view agent_view_name(view_type v);
-// The view, the search and the items shown, naming the first `listed` of them and of the selection: into an open
-// object, and as text.
-void write_agent_view(core::json::writer& json, const app_frame& app, size_t listed);
-std::string agent_view_text(const app_frame& app, size_t listed);
+/* Returns the agent permission tier required to run command id, and optionally a static reason string in *why
+   (which may be NULL). Any thread. */
+ui_agent_tier df_mcp_command_tier(df_command id, dd_string* why);
+
+/* Whether the window has caught up with what was done (no pending task review). UI thread. */
+bool df_mcp_window_caught_up(void);
+
+/* Reports whether the window is busy and appends its reasons to either optional output. UI thread. */
+bool df_mcp_busy_reasons(ui_agent_list* list, txt_json_writer* json);
+
+/* Writes the current view, search, items, selection, media, zoom and other-screen state into out->json (an open
+   object) and out->text, naming at most `listed` items and selected items. UI thread. */
+void df_mcp_write_view(ui_agent_out* out, size_t listed);
+
+/* Formats the one-line-plus-items view summary into storage and returns a view of it. UI thread. */
+dd_string df_mcp_view_text(dd_slice_u8 storage, size_t listed);
+
+/* Drains the jobs' messages - progress, output, answers and retirements - on the loop's thread: each app step, and
+   the nudge a message posts. UI thread. */
+void df_mcp_drain_jobs(void);
+
+/* ---- Jobs ---------------------------------------------------------------------------------------------------- */
+
+/* A tool's long work runs as a job, which its call waits for: stages on the pool's strands, in a session and under
+   -tool: alike. The job owns its context, and the extra it is given, from df_mcp_start_job until the UI thread
+   retires it, which frees extra with free_extra. Each stage reports through the df_mcp_job_* calls below, and either
+   names the next stage or returns to end the job. A job that ends without an answer - refused, dropped at the close,
+   or out of memory - fails, saying why. */
+typedef struct df_mcp_job_ctx df_mcp_job_ctx;
+typedef void df_mcp_job_stage_fn(df_mcp_job_ctx* job);
+/* Frees a job's extra: on the UI thread when the job retires, or before df_mcp_start_job returns where it cannot
+   start. */
+typedef void df_mcp_job_free_fn(void* extra);
+
+/* Starts tool's job, whose first stage runs on queue, and makes call wait for it. The job owns extra from here, even
+   where it cannot start. UI thread. */
+void df_mcp_start_job(ui_agent_call* call, dd_string tool, df_queue queue, df_mcp_job_stage_fn* stage,
+                      df_mcp_job_free_fn* free_extra, void* extra);
+/* df_mcp_start_job as a session's call (console false) or -tool:'s (console true). Tests only. UI thread. */
+void df_mcp_start_job_for_test(ui_agent_call* call, bool console, dd_string tool, df_queue queue,
+                               df_mcp_job_stage_fn* stage, df_mcp_job_free_fn* free_extra, void* extra);
+
+/* The job's extra, whether it answers -tool:, and its tool's name. The job's stages. */
+void* df_mcp_job_extra(const df_mcp_job_ctx* job);
+bool df_mcp_job_console(const df_mcp_job_ctx* job);
+dd_string df_mcp_job_tool(const df_mcp_job_ctx* job);
+/* Whether the job should stop: job_cancel cancelled it, or Diffractor is closing. The token and its generation, for
+   work that takes a df_cancel: both cancel it. The job's stages. */
+bool df_mcp_job_cancelled(const df_mcp_job_ctx* job);
+const df_cancel* df_mcp_job_cancel_token(const df_mcp_job_ctx* job);
+uint32_t df_mcp_job_cancel_gen(const df_mcp_job_ctx* job);
+/* How far the job has got, from 0 to 1 or below 0 for unknown, and what it is doing: dropped under -tool:. A line it
+   reports: a session shows the latest, -tool: writes each to its notes. Either is dropped where memory runs out. The
+   job's stages. */
+void df_mcp_job_progress(df_mcp_job_ctx* job, double fraction, dd_string message);
+void df_mcp_job_output(df_mcp_job_ctx* job, dd_string line);
+/* The job's answer, copied: its text, and its JSON where json is not empty. Only the first counts. The job's
+   stages. */
+void df_mcp_job_complete(df_mcp_job_ctx* job, dd_string text, dd_string json, bool is_error);
+/* Runs stage on queue once the current stage returns. The job's stages. */
+void df_mcp_job_next(df_mcp_job_ctx* job, df_queue queue, df_mcp_job_stage_fn* stage);
+
+/* Cancels every job, as the close begins. UI thread. */
+void df_mcp_cancel_jobs(void);
+/* Retires and frees every job, once df_async_stop has joined the workers. UI thread. */
+void df_mcp_end_jobs(void);
+
+/* ---- Shared helpers for app_mcp_*.c -------------------------------------------------------------------------- */
+
+/* Whether the current process is running a single -tool: invocation rather than an -mcp session. Any thread. */
+bool df_mcp_is_console(void);
+
+/* Checks whether a modal dialog or menu is currently holding the main window; if so, fails `call` with the standard
+   refusal message and returns true. UI thread. */
+bool df_mcp_refused_while_modal(ui_agent_call* call);
+
+/* Returns the wait_s argument clamped to [0, 600], defaulting to 50.0 when absent. UI thread. */
+double df_mcp_wait_seconds(const ui_agent_call* call);
+
+/* Shared scratch arena for formatting tool results on the UI thread. UI thread only. */
+dd_arena* df_mcp_scratch(void);
+
+/* Appends a signed 64-bit integer to b. Any thread. */
+void df_mcp_buf_add_i64(ld_string_buf* b, int64_t value);
+
+/* Appends a uint64_t integer to b. Any thread. */
+void df_mcp_buf_add_u64(ld_string_buf* b, uint64_t value);
+
+/* Writes a date as XMP "YYYY-MM-DDThh:mm:ss" into json under key when valid. Any thread. */
+void df_mcp_write_date(txt_json_writer* json, dd_string key, int64_t date);
+
+/* Writes text into json under key when non-empty. Any thread. */
+void df_mcp_write_text_if(txt_json_writer* json, dd_string key, dd_string value);
+
+/* Tool tables from each area (called once by df_mcp_tools / df_mcp_app). */
+const ui_agent_tool* df_mcp_engine_tools(size_t* count);
+const ui_agent_tool* df_mcp_library_tools(size_t* count);
+const ui_agent_tool* df_mcp_ui_tools(size_t* count);
+const ui_agent_tool* df_mcp_face_tools(size_t* count);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

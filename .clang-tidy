@@ -2,7 +2,8 @@
 # (SIMD pointer casts, Win32 handle casts, zero-initialised API descriptors, pixel rounding, public control classes
 # that forward to their one implementation by name, pixel offsets within a row computed in int - row offsets are
 # widened where they are formed - integer geometry that truncates on purpose before it meets a float, loops that step
-# time or coordinates in floating point, and lenient atoi-style parsing an emulator reproduces) or that need a
+# time or coordinates in floating point, lenient atoi-style parsing an emulator reproduces, and length-delimited text
+# copied with memcpy, which is never NUL-terminated by design) or that need a
 # behaviour change to satisfy (exception specifications, allocation failure). Compiler warnings come from /W4.
 Checks: >
   -*,
@@ -25,6 +26,7 @@ Checks: >
   -bugprone-invalid-enum-default-initialization,
   -bugprone-multi-level-implicit-pointer-conversion,
   -bugprone-narrowing-conversions,
+  -bugprone-not-null-terminated-result,
   -bugprone-random-generator-seed,
   -bugprone-switch-missing-default-case,
   -bugprone-throwing-static-initialization,
